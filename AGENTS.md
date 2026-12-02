@@ -69,7 +69,10 @@ Read `README.md` first for what the repository is.
   and a form reads only whether something does. A part is given only the
   folds, the selection and the errors in it (`narrow`); something new
   that's by path is narrowed there, with a law that the part is drawn
-  the same (`tree_inside`). A node's label is its
+  the same (`tree_inside`). Whether a cell hangs open depends on its
+  definition and the fold at its path, and the walk that hangs cells
+  again passes a subtree by those two (`missed_node`, `folded_off`):
+  something new it depends on needs one that answers for it. A node's label is its
   value without what's inside (`shallow`); a node drawn from more has its
   whole value (`reads`), and is given its label again by every write
   beneath it.

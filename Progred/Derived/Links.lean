@@ -8,9 +8,11 @@ is drawn. So the tree is a function of the value, the definitions and the
 folds, and an edit of any of them is an edit of the tree.
 
 A write goes where it lands (`rewrite`). An edit of the definitions or the
-folds walks the tree for its cells (`relink`): one that opens or closes, or
-whose definition is written, has what hangs under it made again; one that
-stays as it is is walked on into. `treed_ok` is the law.
+folds walks the tree for its cells (`relinkTree`): one that opens or
+closes, or whose definition is written, has what hangs under it made
+again; one that stays as it is is walked on into. The walk goes beside
+notes of the tree, and passes a subtree that whoever asks says is hung as
+it was. `treed_df_ok` is the law.
 -/
 
 open Deui
@@ -114,40 +116,48 @@ def follows : Nat := 32
 
 section relink
 
-variable (inner : Label → List (Tree Label) → List (Tree.Edit Label))
+variable {M : Type} (inner : Label → List (Tree Label) → List (Tree M) → List (Tree.Edit Label))
+  (enter : Label → Bool) (miss : M → Bool)
 
 mutual
 /-- The edits of a tree for its cells, each as `inner` says, from the
-cell's label and what hangs under it. A subtree with no cell edited gives
+cell's label, what hangs under it, and that's notes. The walk goes beside
+the tree's notes, and passes a subtree `enter` doesn't hold of the top of
+and whose note `miss` holds of. A subtree with no cell edited gives
 none. -/
-def relinkTree : Tree Label → List (Tree.Edit Label)
-  | .node l kids =>
-    match l.value with
-    | .cell _ => inner l kids
-    | _ =>
-      let runs := relinkKids kids
-      if runs.isEmpty then [] else [.each runs]
+def relinkTree : Tree Label → Tree M → List (Tree.Edit Label)
+  | .node l kids, .node m ns =>
+    if !enter l && miss m then []
+    else
+      match l.value with
+      | .cell _ => inner l kids ns
+      | _ =>
+        let runs := relinkKids kids ns
+        if runs.isEmpty then [] else [.each runs]
 
-def relinkKids : List (Tree Label) → List (List (Tree.Edit Label))
-  | [] => []
-  | k :: ks =>
-    let run := relinkTree k
-    let rest := relinkKids ks
+def relinkKids : List (Tree Label) → List (Tree M) → List (List (Tree.Edit Label))
+  | k :: ks, n :: ns =>
+    let run := relinkTree k n
+    let rest := relinkKids ks ns
     if run.isEmpty && rest.isEmpty then [] else run :: rest
+  | _, _ => []
 end
 
-variable (hang hang' : Path → Hint → CellId → List (Tree Label))
+variable (μ : Label → M) (join : M → M → M) (hang hang' : Path → Hint → CellId → List (Tree Label))
 
 /-- A kid's run and the runs of the kids after it, applied, where each
 takes its own where it goes. -/
 theorem relinkKids_cons (k k' : Tree Label) (ks ks' : List (Tree Label))
-    (hk : run (Tree.edits Label) (relinkTree inner k) k = k')
-    (ih : Tree.Edit.applyEach (relinkKids inner ks) ks = ks') :
-    Tree.Edit.applyEach (relinkKids inner (k :: ks)) (k :: ks) = k' :: ks' := by
-  simp only [relinkKids]
-  cases hn : ((relinkTree inner k).isEmpty && (relinkKids inner ks).isEmpty) with
+    (hk : run (Tree.edits Label) (relinkTree inner enter miss k (Tree.notes μ join k)) k = k')
+    (ih : Tree.Edit.applyEach (relinkKids inner enter miss ks (Tree.notesAll μ join ks)) ks = ks') :
+    Tree.Edit.applyEach (relinkKids inner enter miss (k :: ks) (Tree.notesAll μ join (k :: ks))) (k :: ks) =
+      k' :: ks' := by
+  simp only [Tree.notesAll, relinkKids]
+  cases hn : ((relinkTree inner enter miss k (Tree.notes μ join k)).isEmpty &&
+      (relinkKids inner enter miss ks (Tree.notesAll μ join ks)).isEmpty) with
   | true =>
-    obtain ⟨h1, h2⟩ : relinkTree inner k = [] ∧ relinkKids inner ks = [] := by simpa using hn
+    obtain ⟨h1, h2⟩ : relinkTree inner enter miss k (Tree.notes μ join k) = [] ∧
+        relinkKids inner enter miss ks (Tree.notesAll μ join ks) = [] := by simpa using hn
     rw [h1] at hk
     rw [h2, Tree.Edit.applyEach_nil] at ih
     simp only [ite_true, Tree.Edit.applyEach_nil]
@@ -157,30 +167,36 @@ theorem relinkKids_cons (k k' : Tree Label) (ks ks' : List (Tree Label))
     simp only [Bool.false_eq_true, ite_false, Tree.Edit.applyEach, Tree.Edit.applyRun_eq]
     rw [hk, ih]
 
-/-- A node that isn't a cell, with its kids' runs applied. -/
+/-- A node that isn't a cell, with its kids' runs applied: if, where it's
+passed, its kids are as they were. -/
 theorem relink_node (l : Label) (ks ks' : List (Tree Label)) (hl : ∀ c, l.value ≠ .cell c)
-    (h : Tree.Edit.applyEach (relinkKids inner ks) ks = ks') :
-    run (Tree.edits Label) (relinkTree inner (.node l ks)) (.node l ks) = .node l ks' := by
-  have step : relinkTree inner (.node l ks) =
-      if (relinkKids inner ks).isEmpty then [] else [.each (relinkKids inner ks)] := by
-    rw [relinkTree]
-    cases hv : l.value with
-    | cell c => exact absurd hv (hl c)
-    | blob _ => rfl
-    | list _ => rfl
-    | record _ => rfl
-  rw [step]
-  cases he : (relinkKids inner ks).isEmpty with
+    (hskip : enter l = false → miss (Tree.top (Tree.notes μ join (.node l ks))) = true → ks' = ks)
+    (h : Tree.Edit.applyEach (relinkKids inner enter miss ks (Tree.notesAll μ join ks)) ks = ks') :
+    run (Tree.edits Label) (relinkTree inner enter miss (.node l ks) (Tree.notes μ join (.node l ks))) (.node l ks) =
+      .node l ks' := by
+  have e : Tree.notes μ join (.node l ks) =
+      .node (Tree.sum join (μ l) (Tree.notesAll μ join ks)) (Tree.notesAll μ join ks) := by simp only [Tree.notes]
+  rw [e] at hskip ⊢
+  rw [relinkTree]
+  cases hp : (!enter l && miss (Tree.sum join (μ l) (Tree.notesAll μ join ks))) with
   | true =>
-    have none_ : relinkKids inner ks = [] := by simpa using he
-    rw [none_, Tree.Edit.applyEach_nil] at h
+    simp only [Bool.and_eq_true, Bool.not_eq_true'] at hp
     simp only [ite_true]
-    show Tree.node l ks = _
-    rw [h]
+    rw [hskip hp.1 hp.2]
+    rfl
   | false =>
     simp only [Bool.false_eq_true, ite_false]
-    show Tree.Edit.apply (.each (relinkKids inner ks)) (.node l ks) = _
-    simp only [Tree.Edit.apply, h]
+    cases he : (relinkKids inner enter miss ks (Tree.notesAll μ join ks)).isEmpty with
+    | true =>
+      have none_ : relinkKids inner enter miss ks (Tree.notesAll μ join ks) = [] := by simpa using he
+      rw [none_, Tree.Edit.applyEach_nil] at h
+      simp only [ite_true]
+      show Tree.node l ks = _
+      rw [h]
+    | false =>
+      simp only [Bool.false_eq_true, ite_false]
+      show Tree.Edit.apply (.each (relinkKids inner enter miss ks (Tree.notesAll μ join ks))) (.node l ks) = _
+      simp only [Tree.Edit.apply, h]
 
 theorem label_not_cell (path : Path) (hint : Hint) (v : Value) (hv : ∀ c, v ≠ .cell c) :
     ∀ c, (label path hint v).value ≠ .cell c := by
@@ -192,54 +208,83 @@ theorem label_not_cell (path : Path) (hint : Hint) (v : Value) (hv : ∀ c, v �
   | record _ => intro e; cases e
 
 mutual
-/-- Relinking takes a value's tree hung one way to its tree hung another,
-if `inner` takes each cell there. -/
+/-- Relinking takes a value's tree hung one way to its tree hung another:
+if `inner` takes each cell there, and a subtree that's passed is hung the
+same both ways. -/
 theorem relinkTree_ok
     (hinner : ∀ path hint c, run (Tree.edits Label)
-        (relinkTree inner (tree hang path hint (.cell c))) (tree hang path hint (.cell c)) =
-      tree hang' path hint (.cell c)) :
+        (relinkTree inner enter miss (tree hang path hint (.cell c)) (Tree.notes μ join (tree hang path hint (.cell c))))
+        (tree hang path hint (.cell c)) =
+      tree hang' path hint (.cell c))
+    (hskip : ∀ (v : Value) (path : Path) (hint : Hint) (l : Label) (ks : List (Tree Label)),
+      tree hang path hint v = .node l ks → enter l = false →
+        miss (Tree.top (Tree.notes μ join (.node l ks))) = true → tree hang' path hint v = tree hang path hint v) :
     ∀ (v : Value) (path : Path) (hint : Hint),
-      run (Tree.edits Label) (relinkTree inner (tree hang path hint v)) (tree hang path hint v) =
+      run (Tree.edits Label)
+          (relinkTree inner enter miss (tree hang path hint v) (Tree.notes μ join (tree hang path hint v)))
+          (tree hang path hint v) =
         tree hang' path hint v
   | .cell c, path, hint => hinner path hint c
   | .blob b, path, hint => by
     rw [tree, tree]
-    exact relink_node inner _ [] [] (label_not_cell path hint (.blob b) (fun c e => by cases e)) rfl
+    exact relink_node inner enter miss μ join _ [] [] (label_not_cell path hint (.blob b) (fun c e => by cases e))
+      (fun _ _ => rfl) rfl
   | .list items, path, hint => by
+    have same := hskip (.list items) path hint
+    rw [tree, tree] at same
     rw [tree, tree]
-    exact relink_node inner _ _ _ (label_not_cell path hint (.list items) (fun c e => by cases e))
-      (relinkItems_ok hinner items path (itemHint hint))
+    exact relink_node inner enter miss μ join _ _ _ (label_not_cell path hint (.list items) (fun c e => by cases e))
+      (fun he hm => by injection same _ _ rfl he hm)
+      (relinkItems_ok hinner hskip items path (itemHint hint))
   | .record fields, path, hint => by
+    have same := hskip (.record fields) path hint
+    rw [tree, tree] at same
     rw [tree, tree]
     cases hleaf : (label path hint (.record fields)).leaf with
     | true =>
       simp only [ite_true]
-      exact relink_node inner _ [] [] (label_not_cell path hint (.record fields) (fun c e => by cases e)) rfl
+      exact relink_node inner enter miss μ join _ [] []
+        (label_not_cell path hint (.record fields) (fun c e => by cases e)) (fun _ _ => rfl) rfl
     | false =>
-      simp only [Bool.false_eq_true, ite_false]
-      exact relink_node inner _ _ _ (label_not_cell path hint (.record fields) (fun c e => by cases e))
-        (relinkFields_ok hinner fields path hint _)
+      simp only [hleaf, Bool.false_eq_true, ite_false] at same ⊢
+      exact relink_node inner enter miss μ join _ _ _
+        (label_not_cell path hint (.record fields) (fun c e => by cases e))
+        (fun he hm => by injection same _ _ rfl he hm)
+        (relinkFields_ok hinner hskip fields path hint _)
 
 theorem relinkItems_ok
     (hinner : ∀ path hint c, run (Tree.edits Label)
-        (relinkTree inner (tree hang path hint (.cell c))) (tree hang path hint (.cell c)) =
-      tree hang' path hint (.cell c)) :
+        (relinkTree inner enter miss (tree hang path hint (.cell c)) (Tree.notes μ join (tree hang path hint (.cell c))))
+        (tree hang path hint (.cell c)) =
+      tree hang' path hint (.cell c))
+    (hskip : ∀ (v : Value) (path : Path) (hint : Hint) (l : Label) (ks : List (Tree Label)),
+      tree hang path hint v = .node l ks → enter l = false →
+        miss (Tree.top (Tree.notes μ join (.node l ks))) = true → tree hang' path hint v = tree hang path hint v) :
     ∀ (items : List (Position × Value)) (path : Path) (hint : Hint),
-      Tree.Edit.applyEach (relinkKids inner (itemTrees hang path hint items)) (itemTrees hang path hint items) =
+      Tree.Edit.applyEach
+          (relinkKids inner enter miss (itemTrees hang path hint items) (Tree.notesAll μ join (itemTrees hang path hint items)))
+          (itemTrees hang path hint items) =
         itemTrees hang' path hint items
   | [], _, _ => by
     simp only [itemTrees]
     rfl
   | (p, x) :: rest, path, hint => by
     simp only [itemTrees]
-    exact relinkKids_cons inner _ _ _ _ (relinkTree_ok hinner x _ _) (relinkItems_ok hinner rest path hint)
+    exact relinkKids_cons inner enter miss μ join _ _ _ _ (relinkTree_ok hinner hskip x _ _)
+      (relinkItems_ok hinner hskip rest path hint)
 
 theorem relinkFields_ok
     (hinner : ∀ path hint c, run (Tree.edits Label)
-        (relinkTree inner (tree hang path hint (.cell c))) (tree hang path hint (.cell c)) =
-      tree hang' path hint (.cell c)) :
+        (relinkTree inner enter miss (tree hang path hint (.cell c)) (Tree.notes μ join (tree hang path hint (.cell c))))
+        (tree hang path hint (.cell c)) =
+      tree hang' path hint (.cell c))
+    (hskip : ∀ (v : Value) (path : Path) (hint : Hint) (l : Label) (ks : List (Tree Label)),
+      tree hang path hint v = .node l ks → enter l = false →
+        miss (Tree.top (Tree.notes μ join (.node l ks))) = true → tree hang' path hint v = tree hang path hint v) :
     ∀ (fields : List (CellId × Value)) (path : Path) (hint : Hint) (kind : Option CellId),
-      Tree.Edit.applyEach (relinkKids inner (fieldTrees hang path hint kind fields))
+      Tree.Edit.applyEach
+          (relinkKids inner enter miss (fieldTrees hang path hint kind fields)
+            (Tree.notesAll μ join (fieldTrees hang path hint kind fields)))
           (fieldTrees hang path hint kind fields) =
         fieldTrees hang' path hint kind fields
   | [], _, _, _ => by
@@ -247,7 +292,8 @@ theorem relinkFields_ok
     rfl
   | (l, x) :: rest, path, hint, kind => by
     simp only [fieldTrees]
-    exact relinkKids_cons inner _ _ _ _ (relinkTree_ok hinner x _ _) (relinkFields_ok hinner rest path hint kind)
+    exact relinkKids_cons inner enter miss μ join _ _ _ _ (relinkTree_ok hinner hskip x _ _)
+      (relinkFields_ok hinner hskip rest path hint kind)
 end
 
 end relink
@@ -256,18 +302,18 @@ end relink
 `touched` says whether a cell's definition was written. A cell that's hung
 before and after with the definition it had is walked on into; any other
 whose hanging changes has it made again. -/
-def relinkCell (ln ln' : Links) (touched : CellId → Bool) :
-    Nat → Label → List (Tree Label) → List (Tree.Edit Label)
-  | 0, _, _ => []
-  | n + 1, l, kids =>
+def relinkCell {M : Type} (ln ln' : Links) (touched : CellId → Bool) (enter : Label → Bool) (miss : M → Bool) :
+    Nat → Label → List (Tree Label) → List (Tree M) → List (Tree.Edit Label)
+  | 0, _, _, _ => []
+  | n + 1, l, kids, ns =>
     match l.value with
     | .cell c =>
-      match target ln l.path l.hint c, target ln' l.path l.hint c, kids with
-      | none, none, _ => []
-      | some _, some _, [kid] =>
+      match target ln l.path l.hint c, target ln' l.path l.hint c, kids, ns with
+      | none, none, _, _ => []
+      | some _, some _, [kid], [nk] =>
         if touched c then [.replace (tree (linked ln' (n + 1)) l.path l.hint (.cell c))]
-        else (relinkTree (relinkCell ln ln' touched n) kid).map (.kid 0)
-      | _, _, _ => [.replace (tree (linked ln' (n + 1)) l.path l.hint (.cell c))]
+        else (relinkTree (relinkCell ln ln' touched enter miss n) enter miss kid nk).map (.kid 0)
+      | _, _, _, _ => [.replace (tree (linked ln' (n + 1)) l.path l.hint (.cell c))]
     | _ => []
 
 theorem cell_tree (hang : Path → Hint → CellId → List (Tree Label)) (path : Path) (hint : Hint) (c : CellId) :
@@ -276,55 +322,86 @@ theorem cell_tree (hang : Path → Hint → CellId → List (Tree Label)) (path 
   rw [tree]
 
 /-- A cell's node, relinked, is the node hung the new way: if a cell that
-isn't touched has the definition it had. -/
-theorem relinkCell_ok (ln ln' : Links) (touched : CellId → Bool)
-    (hsame : ∀ c, touched c = false → lookup ln'.cells c = lookup ln.cells c) :
+isn't touched has the definition it had, and a subtree that's passed is
+hung the same both ways. -/
+theorem relinkCell_ok {M : Type} (ln ln' : Links) (touched : CellId → Bool) (enter : Label → Bool) (miss : M → Bool)
+    (μ : Label → M) (join : M → M → M)
+    (hsame : ∀ c, touched c = false → lookup ln'.cells c = lookup ln.cells c)
+    (hskip : ∀ (n : Nat) (v : Value) (path : Path) (hint : Hint) (l : Label) (ks : List (Tree Label)),
+      tree (linked ln n) path hint v = .node l ks → enter l = false →
+        miss (Tree.top (Tree.notes μ join (.node l ks))) = true →
+        tree (linked ln' n) path hint v = tree (linked ln n) path hint v) :
     ∀ (n : Nat) (path : Path) (hint : Hint) (c : CellId),
       run (Tree.edits Label)
-          (relinkTree (relinkCell ln ln' touched n) (tree (linked ln n) path hint (.cell c)))
+          (relinkTree (relinkCell ln ln' touched enter miss n) enter miss (tree (linked ln n) path hint (.cell c))
+            (Tree.notes μ join (tree (linked ln n) path hint (.cell c))))
           (tree (linked ln n) path hint (.cell c)) =
-        tree (linked ln' n) path hint (.cell c)
-  | 0, path, hint, c => by
-    rw [cell_tree, cell_tree, relinkTree]
+        tree (linked ln' n) path hint (.cell c) := by
+  intro n path hint c
+  have same := hskip n (.cell c) path hint _ _ (cell_tree (linked ln n) path hint c)
+  rw [cell_tree (linked ln n)] at same ⊢
+  have e : Tree.notes μ join
+        (.node { label path hint (.cell c) with opened := !(linked ln n path hint c).isEmpty } (linked ln n path hint c)) =
+      .node (Tree.sum join (μ { label path hint (.cell c) with opened := !(linked ln n path hint c).isEmpty })
+          (Tree.notesAll μ join (linked ln n path hint c))) (Tree.notesAll μ join (linked ln n path hint c)) := by
+    simp only [Tree.notes]
+  rw [e] at same ⊢
+  rw [relinkTree]
+  cases hp : (!enter { label path hint (.cell c) with opened := !(linked ln n path hint c).isEmpty } &&
+      miss (Tree.sum join (μ { label path hint (.cell c) with opened := !(linked ln n path hint c).isEmpty })
+        (Tree.notesAll μ join (linked ln n path hint c)))) with
+  | true =>
+    simp only [Bool.and_eq_true, Bool.not_eq_true'] at hp
+    simp only [ite_true]
+    rw [same hp.1 hp.2]
     rfl
-  | n + 1, path, hint, c => by
-    have ih := relinkTree_ok (relinkCell ln ln' touched n) (linked ln n) (linked ln' n)
-      (relinkCell_ok ln ln' touched hsame n)
-    rw [cell_tree (linked ln (n + 1)), relinkTree]
-    simp only [label, labelOf, shallow, relinkCell]
-    cases ht : target ln path hint c with
-    | none =>
-      have lk : linked ln (n + 1) path hint c = [] := by simp only [linked, ht]
-      rw [lk]
-      cases ht' : target ln' path hint c with
+  | false =>
+    simp only [Bool.false_eq_true, ite_false]
+    cases n with
+    | zero =>
+      rw [cell_tree (linked ln' 0)]
+      rfl
+    | succ n =>
+      have ih := relinkTree_ok (relinkCell ln ln' touched enter miss n) enter miss μ join (linked ln n) (linked ln' n)
+        (relinkCell_ok ln ln' touched enter miss μ join hsame hskip n) (hskip n)
+      simp only [label, labelOf, shallow, relinkCell]
+      cases ht : target ln path hint c with
       | none =>
-        have lk' : linked ln' (n + 1) path hint c = [] := by simp only [linked, ht']
-        rw [cell_tree (linked ln' (n + 1)), lk']
-        rfl
-      | some d' => rfl
-    | some d =>
-      have lk : linked ln (n + 1) path hint c = [tree (linked ln n) (path ++ [.follow]) (linkHint hint) d] := by
-        simp only [linked, ht]
-      rw [lk]
-      cases ht' : target ln' path hint c with
-      | none => rfl
-      | some d' =>
-        cases htc : touched c with
-        | true => rfl
-        | false =>
-          have same : d' = d := by
-            simp only [target] at ht ht'
-            split at ht <;> split at ht' <;> simp_all [hsame c htc]
-          subst same
-          have lk' : linked ln' (n + 1) path hint c =
-              [tree (linked ln' n) (path ++ [.follow]) (linkHint hint) d'] := by simp only [linked, ht']
+        have lk : linked ln (n + 1) path hint c = [] := by simp only [linked, ht]
+        rw [lk]
+        cases ht' : target ln' path hint c with
+        | none =>
+          have lk' : linked ln' (n + 1) path hint c = [] := by simp only [linked, ht']
           rw [cell_tree (linked ln' (n + 1)), lk']
-          have step := Tree.run_kid
-            ({ label path hint (.cell c) with opened := true } : Label)
-            [] (tree (linked ln n) (path ++ [.follow]) (linkHint hint) d') []
-            (relinkTree (relinkCell ln ln' touched n) (tree (linked ln n) (path ++ [.follow]) (linkHint hint) d'))
-          rw [ih d' (path ++ [Step.follow]) (linkHint hint)] at step
-          exact step
+          rfl
+        | some d' => rfl
+      | some d =>
+        have lk : linked ln (n + 1) path hint c = [tree (linked ln n) (path ++ [.follow]) (linkHint hint) d] := by
+          simp only [linked, ht]
+        rw [lk]
+        cases ht' : target ln' path hint c with
+        | none => rfl
+        | some d' =>
+          simp only [Tree.notesAll]
+          cases htc : touched c with
+          | true => rfl
+          | false =>
+            have same' : d' = d := by
+              simp only [target] at ht ht'
+              split at ht <;> split at ht' <;> simp_all [hsame c htc]
+            subst same'
+            have lk' : linked ln' (n + 1) path hint c =
+                [tree (linked ln' n) (path ++ [.follow]) (linkHint hint) d'] := by simp only [linked, ht']
+            rw [cell_tree (linked ln' (n + 1)), lk']
+            have step := Tree.run_kid
+              ({ label path hint (.cell c) with opened := true } : Label)
+              [] (tree (linked ln n) (path ++ [.follow]) (linkHint hint) d') []
+              (relinkTree (relinkCell ln ln' touched enter miss n) enter miss
+                (tree (linked ln n) (path ++ [.follow]) (linkHint hint) d')
+                (Tree.notes μ join (tree (linked ln n) (path ++ [.follow]) (linkHint hint) d')))
+            rw [ih d' (path ++ [Step.follow]) (linkHint hint)] at step
+            exact step
+termination_by n => n
 
 /-! ## The tree, as an incremental function -/
 
@@ -629,54 +706,45 @@ theorem linked_nested (ln : Links) : ∀ (n : Nat) (p : Path) (h : Hint) (c : Ce
 /-! ## The tree's edits -/
 
 /-- The tree's edits and the seed after, for an edit of what it's under
-and a run of edits of the seed: its cells relinked, unless `still` says
-the tree hangs as it did; then the seed's edits. `u'` is what it's under
-after the edit, which whoever asks has worked out. -/
-def treed.dfWith (still : Bool) (u' u : Under.Value) (seed : Seed) (t : Tree Label) (d : Under.Edit)
-    (es : List Seed.Edit) : List (Tree.Edit Label) × Seed :=
-  let first :=
-    if still then [] else relinkTree (relinkCell (links u) (links u') (touchedBy d.2) follows) t
+and a run of edits of the seed: its cells relinked, by its notes, then the
+seed's edits. `u'` is what it's under after the edit, which whoever asks
+has worked out. -/
+def treed.df {M : Type} (enter : Label → Bool) (miss : M → Bool) (u' u : Under.Value) (seed : Seed) (t : Tree Label)
+    (n : Tree M) (d : Under.Edit) (es : List Seed.Edit) : List (Tree.Edit Label) × Seed :=
+  let first := relinkTree (relinkCell (links u) (links u') (touchedBy d.2) enter miss follows) enter miss t n
   let made := reseeds (linked (links u') follows) es seed
   (first ++ made.1, made.2)
 
-/-- An edit that writes no definition and leaves the folds hangs every
-tree as it was. -/
-theorem still_of_calm (u : Under.Value) (d : Under.Edit) (seed : Seed) (h1 : d.2 = []) (h2 : d.1.folds = u.1.folds) :
-    seed.tree (linked (links (Under.apply d u)) follows) = seed.tree (linked (links u) follows) := by
-  obtain ⟨seen, cells⟩ := u
-  obtain ⟨seen', ces⟩ := d
-  cases h1
-  show seed.tree (linked ⟨cells, seen'.folds⟩ follows) = seed.tree (linked ⟨cells, seen.folds⟩ follows)
-  rw [h2]
-
 /-- The tree's edits are right: they take the seed's tree to the tree of
-the seed after its edits, hung with what it's under after its edit. -/
-theorem treed_df_ok (still : Bool) (u : Under.Value) (seed : Seed) (d : Under.Edit) (es : List Seed.Edit)
-    (hstill : still = true →
-      seed.tree (linked (links (Under.apply d u)) follows) = seed.tree (linked (links u) follows)) :
-    (treed.dfWith still (Under.apply d u) u seed (seed.tree (linked (links u) follows)) d es).2 = run Seeds es seed ∧
+the seed after its edits, hung with what it's under after its edit; if a
+subtree the walk passes is hung the same before the edit and after. -/
+theorem treed_df_ok {M : Type} (enter : Label → Bool) (miss : M → Bool) (μ : Label → M) (join : M → M → M)
+    (u : Under.Value) (seed : Seed) (d : Under.Edit) (es : List Seed.Edit)
+    (hskip : ∀ (n : Nat) (v : Value) (path : Path) (hint : Hint) (l : Label) (ks : List (Tree Label)),
+      tree (linked (links u) n) path hint v = .node l ks → enter l = false →
+        miss (Tree.top (Tree.notes μ join (.node l ks))) = true →
+        tree (linked (links (Under.apply d u)) n) path hint v = tree (linked (links u) n) path hint v) :
+    (treed.df enter miss (Under.apply d u) u seed (seed.tree (linked (links u) follows))
+        (Tree.notes μ join (seed.tree (linked (links u) follows))) d es).2 = run Seeds es seed ∧
       run (Tree.edits Label)
-          (treed.dfWith still (Under.apply d u) u seed (seed.tree (linked (links u) follows)) d es).1
+          (treed.df enter miss (Under.apply d u) u seed (seed.tree (linked (links u) follows))
+            (Tree.notes μ join (seed.tree (linked (links u) follows))) d es).1
           (seed.tree (linked (links u) follows)) =
         (run Seeds es seed).tree (linked (links (Under.apply d u)) follows) := by
   obtain ⟨r1, r2⟩ := reseeds_ok (linked (links (Under.apply d u)) follows) es seed
   refine ⟨r1, ?_⟩
-  simp only [treed.dfWith]
+  simp only [treed.df]
   rw [run_append]
   have first : run (Tree.edits Label)
-      (if still then []
-        else relinkTree (relinkCell (links u) (links (Under.apply d u)) (touchedBy d.2) follows)
-          (seed.tree (linked (links u) follows))) (seed.tree (linked (links u) follows)) =
-      seed.tree (linked (links (Under.apply d u)) follows) := by
-    cases hc : still with
-    | true => exact (hstill hc).symm
-    | false =>
-      simp only [Bool.false_eq_true, ite_false]
-      exact relinkTree_ok _ _ _
-        (relinkCell_ok (links u) (links (Under.apply d u)) (touchedBy d.2)
-          (fun c hc => by
-            show ((run cellsEdits d.2 u.2)[c]?).orElse _ = (u.2[c]?).orElse _
-            rw [cells_untouched d.2 u.2 c hc]) follows) seed.value seed.path seed.hint
+      (relinkTree (relinkCell (links u) (links (Under.apply d u)) (touchedBy d.2) enter miss follows) enter miss
+        (seed.tree (linked (links u) follows)) (Tree.notes μ join (seed.tree (linked (links u) follows))))
+      (seed.tree (linked (links u) follows)) =
+      seed.tree (linked (links (Under.apply d u)) follows) :=
+    relinkTree_ok _ enter miss μ join _ _
+      (relinkCell_ok (links u) (links (Under.apply d u)) (touchedBy d.2) enter miss μ join
+        (fun c hc => by
+          show ((run cellsEdits d.2 u.2)[c]?).orElse _ = (u.2[c]?).orElse _
+          rw [cells_untouched d.2 u.2 c hc]) hskip follows) (hskip follows) seed.value seed.path seed.hint
   rw [first]
   exact r2
 

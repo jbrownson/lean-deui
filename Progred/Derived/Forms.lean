@@ -546,8 +546,8 @@ def view (seen : Display.Seen) (l : Label) : View :=
 /-- What an edit of what a part is drawn under is, worked out once for a
 walk: the states before and after, how deep each one's selection is,
 whether what evaluations and functions gave, and what errors are about,
-is the very same, whether any definition is written, and whether the
-selection is another. -/
+is the very same, whether any definition is written, whether the
+selection is another, and whether the folds are. -/
 structure Edited where
   before : Under.Value
   edit : Under.Edit
@@ -557,11 +557,12 @@ structure Edited where
   sameFailing : Bool
   written : Bool
   moved : Bool
+  refolded : Bool
 
 def edited (c : Under.Value) (d : Under.Edit) : Edited :=
   ⟨c, d, depthOf c.1.selection, depthOf d.1.selection,
     equal d.1.results c.1.results && equal d.1.layouts c.1.layouts, equal d.1.failing c.1.failing, !d.2.isEmpty,
-    decide (d.1.selection ≠ c.1.selection)⟩
+    decide (d.1.selection ≠ c.1.selection), !equal d.1.folds c.1.folds⟩
 
 /-- Whether what a node sees could differ across an edit. A node nowhere
 near either selection sees neither; one not drawn from its whole value
@@ -686,6 +687,35 @@ theorem enters_under (p : Edited) (l x : Label) (h : l.path <+: x.path) (hl : en
   rcases hl with hl | hl
   · exact Or.inl hl
   · exact Or.inr ⟨onWay_under _ l x h hl.1, onWay_under _ l x h hl.2⟩
+
+/-- Whether a node is on the way to a fold, one set before an edit or one
+set after, where the folds aren't the very same. -/
+def folded (p : Edited) (l : Label) : Bool :=
+  p.refolded &&
+    (p.before.1.folds.any (fun f => l.path.isPrefixOf f.1) || p.edit.1.folds.any (fun f => l.path.isPrefixOf f.1))
+
+/-- No fold is set at a path under one that's on the way to none. -/
+theorem find_off (folds : List (Path × Bool)) (l x : Path) (h : l <+: x)
+    (hl : folds.any (fun f => l.isPrefixOf f.1) = false) : folds.find? (·.1 == x) = none := by
+  rw [List.find?_eq_none]
+  intro f hf hx
+  have e : f.1 = x := by simpa using hx
+  have on : l.isPrefixOf f.1 = true := List.isPrefixOf_iff_prefix.mpr (e ▸ h)
+  simp only [List.any_eq_false] at hl
+  exact hl f hf on
+
+/-- A node under one that's on the way to no fold has the fold it had,
+set or not. -/
+theorem folded_off (c : Under.Value) (d : Under.Edit) (l x : Label) (h : l.path <+: x.path)
+    (hl : folded (edited c d) l = false) :
+    d.1.folds.find? (·.1 == x.path) = c.1.folds.find? (·.1 == x.path) := by
+  simp only [folded, Bool.and_eq_false_iff, Bool.or_eq_false_iff] at hl
+  rcases hl with hl | hl
+  · have same : d.1.folds = c.1.folds := equal_sound _ _ (by simpa [edited] using hl)
+    rw [same]
+  · have before := find_off c.1.folds _ _ h hl.1
+    have after := find_off d.1.folds _ _ h hl.2
+    rw [before, after]
 
 /-- Where what evaluations and functions gave and what errors are about
 is the same, a node that isn't entered sees what it saw. -/
@@ -1024,16 +1054,17 @@ drawn under and a run of edits of its seed. The nodes the edit makes
 stale are drawn again by one walk, which goes two ways at once: along the
 selection's path, where it was and where it is, and wherever a note has
 a definition that's written. Where what evaluations or functions gave
-changed, or what errors are about, every node is asked. The tree hangs as
-it did if its top note has no definition written and no fold changed, and
-else its cells are relinked; the notes are taken again where a note has
-one. Then the seed's edits, as the tree's, the frames' and the notes'. -/
+changed, or what errors are about, every node is asked. The tree's cells
+are hung again by a walk beside the notes too: to the folds, where they
+changed, and wherever a note has a definition that's written; and the
+notes are taken again where a note has one. Then the seed's edits, as
+the tree's, the frames' and the notes'. -/
 def framed.df (u : Under.Value) (seed : Seed) (t : Tree Label) (n : Tree Nat) (d : Under.Edit)
     (es : List Seed.Edit) : Framed.Edit × (Under.Value × Seed × Tree Label × Tree Nat) :=
   let u' := Under.apply d u
   let p := edited u d
   let w := wrote u d
-  let made := treed.dfWith (w.miss (Tree.top n) && decide (d.1.folds = u.1.folds)) u' u seed t d es
+  let made := treed.df (folded p) w.miss u' u seed t n d es
   let first :=
     if p.same && p.sameFailing then Tree.refreshGuided (own u') (stale p) (enters p) w.miss t n
     else Tree.refresh (own u') (stale p) t
@@ -1059,22 +1090,25 @@ theorem framed_ok : framed.ok := by
   have nested : Tree.nested Label.over (seed.tree (linked (links u) follows)) :=
     tree_nested _ (linked_under (links u) follows) (linked_nested (links u) follows) _ _ _
   generalize ht : seed.tree (linked (links u) follows) = t at nested
-  -- What a subtree whose note the edit misses has of each of its nodes.
-  have under : (wrote u du).miss (Tree.top (Tree.notes (note u) join t)) = true →
-      ∀ l ∈ Tree.labels t, (wrote u du).miss (note u l) = true :=
-    Tree.notes_all (note u) join (wrote u du).miss (wrote u du).miss_join t
-  -- The tree's edits.
-  have hstill : ((wrote u du).miss (Tree.top (Tree.notes (note u) join t)) && decide (du.1.folds = u.1.folds)) = true →
-      seed.tree (linked (links (Under.apply du u)) follows) = seed.tree (linked (links u) follows) := by
-    intro h
-    simp only [Bool.and_eq_true, decide_eq_true_eq] at h
-    refine linked_same (links u) (links (Under.apply du u))
-      (fun l => ∀ x, l.value = .cell x → touchedBy du.2 x = false) ?_ follows seed.value seed.path seed.hint ?_
-    · intro l x hl hv
-      exact target_same _ _ _ _ x (congrArg (List.find? (·.1 == l.path)) h.2) (cells_untouched du.2 u.2 x (hl x hv))
-    · intro l hl
-      exact (missed_node u du l (under h.1 l (ht ▸ hl))).2.2
-  obtain ⟨t1, t2⟩ := treed_df_ok _ u seed du es hstill
+  -- The tree's edits: a subtree the relinking passes is hung as it was.
+  obtain ⟨t1, t2⟩ := treed_df_ok (folded (edited u du)) (wrote u du).miss (note u) join u seed du es
+    (fun n v p h l ks e he hm => by
+      have nest : Tree.nested Label.over (tree (linked (links u) n) p h v) :=
+        tree_nested _ (linked_under (links u) n) (linked_nested (links u) n) v p h
+      rw [e] at nest
+      simp only [Tree.nested] at nest
+      refine linked_same (links u) (links (Under.apply du u))
+        (fun x => (∀ c, x.value = .cell c → touchedBy du.2 c = false) ∧ l.path <+: x.path) ?_ n v p h ?_
+      · intro x c hq hv
+        exact target_same _ _ _ _ c (folded_off u du l x hq.2 he) (cells_untouched du.2 u.2 c (hq.1 c hv))
+      · intro x hx
+        rw [e] at hx
+        refine ⟨(missed_node u du x
+          (Tree.notes_all (note u) join (wrote u du).miss (wrote u du).miss_join _ hm x hx)).2.2, ?_⟩
+        rw [Tree.labels_node] at hx
+        rcases List.mem_cons.mp hx with rfl | hx
+        · exact List.prefix_refl _
+        · exact nest.1 x hx)
   rw [ht] at t1 t2
   -- The frames' edits: the guided walk gives what the walk of every node does.
   have first : run (Fit.edits Span)
@@ -1102,15 +1136,15 @@ theorem framed_ok : framed.ok := by
           exact Or.inr quiet) t nested]
       exact whole
   have frames := Tree.redrawn_ok (own u) (own (Under.apply du u)) _ t
-    (treed.dfWith ((wrote u du).miss (Tree.top (Tree.notes (note u) join t)) && decide (du.1.folds = u.1.folds))
-      (Under.apply du u) u seed t du es).1 first
+    (treed.df (folded (edited u du)) (wrote u du).miss (Under.apply du u) u seed t (Tree.notes (note u) join t)
+      du es).1 first
   rw [t2] at frames
   -- The notes' edits.
   have notes0 := Tree.renote_ok (note u) (note (Under.apply du u)) join (wrote u du).miss (wrote u du).miss_join
     (fun l h => (missed_node u du l h).2.1) t
   have notes := Tree.Edit.noteRun_run (note (Under.apply du u)) join
-    (treed.dfWith ((wrote u du).miss (Tree.top (Tree.notes (note u) join t)) && decide (du.1.folds = u.1.folds))
-      (Under.apply du u) u seed t du es).1 t
+    (treed.df (folded (edited u du)) (wrote u du).miss (Under.apply du u) u seed t (Tree.notes (note u) join t)
+      du es).1 t
   rw [t2] at notes
   show ((du.1.ribbon, run (Fit.edits Span) _ _), (Under.apply du u, _, _, _)) = _
   simp only [framed, framed.df, ht, t1, t2, frames, notes0, notes]

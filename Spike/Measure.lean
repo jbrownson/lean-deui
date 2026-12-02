@@ -92,18 +92,43 @@ def main (args : List String) : IO Unit := do
         let _ ← timed "the wheel, 3000 times" m ((List.replicate 1500 (.scroll 0 0 0 (-1))) ++ List.replicate 1500 (.scroll 0 0 0 1))
         return
       if args.contains "structure" then
-        -- What changes of structure cost, one at a time: an element of the first entry's list.
-        let mut m ← timed "to a number in a list" m (List.replicate 7 (key 63235))
+        -- What changes of structure cost, one at a time: an element of the first entry's list, and a cell's fold.
+        let onto (m : M) (there : Model → Selection → Bool) : M := Id.run do
+          let mut m := m
+          let mut steps := 0
+          while steps < 80 && !((m.state.selection.map (there m.state)).getD false) do
+            m := (App.turn Editor.app m (key 63235)).1
+            steps := steps + 1
+          return m
+        let number (s : Model) (sel : Selection) : Bool :=
+          sel.editing.isNone && sel.path.contains (.key Kinds.fields) &&
+            (match sel.path.getLast?, s.at? sel.path with
+              | some (.element _), some (.blob _) => true
+              | _, _ => false)
+        let cell (s : Model) (sel : Selection) : Bool :=
+          sel.editing.isNone && (match s.at? sel.path with
+            | some (.cell _) => true
+            | _ => false)
+        let mut m := onto m number
         if args.contains "element" then
           let _ ← timed "an element added and taken away, 100 times" m
             ((List.range 100).flatMap fun _ => [key 13, .text "5", key 13, key 127, key 127])
           return
+        if args.contains "fold" then
+          let _ ← timed "a cell shut and opened, 200 times" (onto m cell) (List.replicate 400 (.text " "))
+          return
+        if args.contains "hole" then
+          let _ ← timed "an element to a hole and back by undo, 200 times" m
+            ((List.range 200).flatMap fun _ => [key 127, .key 'z'.toNat.toUInt32 true 2])
+          return
         for (name, e) in [("Return: a place for an element", key 13), ("typing a digit", .text "5"),
             ("Return: the element", key 13), ("Backspace: the element to a hole", key 127),
             ("Backspace: the hole gone", key 127), ("undo", .key 'z'.toNat.toUInt32 true 2),
-            ("undo", .key 'z'.toNat.toUInt32 true 2), ("redo", .key 'z'.toNat.toUInt32 true 3),
-            ("Space: a fold", .text " ")] do
+            ("undo", .key 'z'.toNat.toUInt32 true 2), ("redo", .key 'z'.toNat.toUInt32 true 3)] do
           m ← timed name m [e]
+        m := onto m cell
+        for name in ["Space: a cell shut", "Space: and opened"] do
+          m ← timed name m [.text " "]
         return
       let m ← timed "an arrow key" m (List.replicate 20 (key 63233))
       if args.contains "arrow" then

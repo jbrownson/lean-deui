@@ -240,7 +240,10 @@ completion, defs' `projection` and `offers`, handlers written in Grap.
   definitions and the folds. An edit of the definitions or the folds
   walks the tree for its cells: one that opens or shuts, or whose
   definition is written, has what hangs under it made again; one that
-  stays as it is is walked on into (`relinkCell`, `treed_df_ok`).
+  stays as it is is walked on into (`relinkCell`, `treed_df_ok`). The
+  walk goes by the part's notes, and by the folds' paths: it passes a
+  subtree whose note has none of the cells written and that no fold is
+  set in, before the edit or after (`folded`, `folded_off`).
 - **A part is drawn with what's its own** (`Progred/Derived/Part.lean`):
   the selection if it's in the part, the folds in it, and the values its
   evaluations' errors are about. An edit that writes no definition, isn't
@@ -372,10 +375,11 @@ drawn by derivative, as it is:
 | a new entry, typed | 0.24 ms | 0.13 ms | 2.6 ms | 0.3 ms |
 | a function added | 0.52 ms | 0.4 ms | 20 ms | 0.6 to 1.4 ms |
 | typing in its definition | 0.24 ms | 0.08 ms | 0.5 ms | 0.27 ms |
-| undo, and redo | 0.46 ms | 0.4 to 0.5 ms | 32 to 49 ms | 1.0 to 1.7 ms |
+| undo, and redo | 0.46 ms | 0.4 to 0.5 ms | 32 to 49 ms | 0.6 to 0.9 ms |
 | a definition a tenth of the entries reach, written | 3.4 ms | 4.7 ms | 32 to 50 ms | 9 ms |
 | every definition written at once | 61 ms | 46 ms | | 94 to 114 ms |
-| a place for an element, the element, and gone | 0.2 to 0.6 ms | 0.1 to 0.4 ms | | 0.5 to 1.8 ms |
+| a place for an element, the element, and gone | 0.2 to 0.6 ms | 0.1 to 0.3 ms | | 0.3 to 0.85 ms |
+| a cell shut, or opened | | 0.13 ms | | 0.23 ms |
 
 What that says, and what's owed:
 
@@ -392,9 +396,11 @@ What that says, and what's owed:
   then each part is walked as far as the nodes with that bit, which look
   and find nothing, and that undo costs 1.6 ms. More bits a note would
   make that rarer.
-- A part that does read a definition written, or has a fold changed in
-  it, still has its whole tree walked for its cells to hang again
-  (`relinkTree`); only the drawing and the notes go by the notes.
+- A part that reads a definition written, or has a fold changed in it,
+  had its whole tree walked for its cells to hang again. That walk goes
+  by the notes now, as the drawing does, and to the folds by their
+  paths: a cell shut or opened in one long part, 0.6 ms to 0.23; an undo
+  there, 1.0 to 1.7 ms to 0.6 to 0.9.
 - A definition a tenth of the entries show gives 66 edits of lines where
   it gave 2 of the whole window. The lines after the layout are a list,
   and each edit of it walks to its place; many small edits at once cost
@@ -407,7 +413,8 @@ What that says, and what's owed:
   the view and by the handlers that read it.
 - A function added in one long part, or the undo of one, depends on the
   new cell's bit as a notebook's does: where it's a bit a label every
-  record reads has, the walk reaches every record, 1.4 ms for 0.6.
+  record reads has, the walks reach every record, 1.4 ms for 0.6, and an
+  undo 1.3 to 2.3.
 - 300 nodes renamed in one part cost what growing the part again did. A
   frame takes a run of edits for each of its kids in one walk, so the
   layout is no longer what that costs; the lines are, 300 splices each
@@ -485,11 +492,9 @@ Not here yet:
     it costs its width. In one large part of 3,000 lines that's what a
     keystroke's 0.3 to 0.45 ms is. A sequence held as a tree would make
     these the logarithm.
-  - A part that reads a definition written, or has a fold changed in it,
-    has its whole tree walked for its cells to hang again (`relinkTree`):
-    the drawing and the notes go by the notes, and the hanging doesn't
-    yet. In a notebook that's an entry; in one large part it's every node
-    (a fold there, 4 to 7 ms at 3,000 lines).
+  - A fold changed sends the walk that hangs cells again to every place
+    in the part a fold is set, before or after: the folds arrive whole,
+    not as the one that changed.
   - What Lean gave, or what its errors are about, changed: every part
     asks every node whether it's stale, and a node that isn't drawn from
     its whole value says no at once. Which node shows a result depends
