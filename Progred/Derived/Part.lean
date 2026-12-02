@@ -111,10 +111,80 @@ def failing (results : List (Value × Outcome)) (s : Seed) : List Path :=
     failingIn results s.path s.value
   else []
 
+/-- Whether a path is in a part: at an entry or under it, or anywhere when
+the part is the whole root. -/
+def inside (e : Entry) (path : Path) : Bool :=
+  match e with
+  | .entry p _ => (Display.entryAt p).isPrefixOf path
+  | .whole _ => true
+  | .end_ => false
+
+/-- The folds in a part. -/
+def foldsIn (e : Entry) (folds : List (Path × Bool)) : List (Path × Bool) := folds.filter fun f => inside e f.1
+
 /-- What of the editor's state a part is drawn with. -/
 def narrow (e : Entry) (seen : Display.Seen) : Display.Seen :=
   { seen with selection := seen.selection.filter (within e), named := [],
-              failing := failing seen.results (seed e) }
+              failing := failing seen.results (seed e), folds := foldsIn e seen.folds }
+
+/-- The fold at a path in a part is among the part's. -/
+theorem find_inside (e : Entry) (path : Path) (h : inside e path = true) : ∀ folds : List (Path × Bool),
+    (foldsIn e folds).find? (·.1 == path) = folds.find? (·.1 == path)
+  | [] => rfl
+  | f :: fs => by
+    have ih := find_inside e path h fs
+    simp only [foldsIn] at ih ⊢
+    cases hf : f.1 == path with
+    | true =>
+      have hin : inside e f.1 = true := by rw [eq_of_beq hf]; exact h
+      simp [hin, hf]
+    | false =>
+      cases hin : inside e f.1 with
+      | true => simp [hin, hf, ih]
+      | false => simp [hin, hf, ih]
+
+/-- Every cell of a part's tree is in the part. -/
+theorem cells_inside (e : Entry) (hang : Path → Hint → CellId → List (Tree Label))
+    (hh : ∀ p h c, ∀ l ∈ Tree.labelsAll (hang p h c), p <+: l.path) :
+    ∀ l ∈ Tree.labels ((seed e).tree hang), ∀ c, l.value = .cell c → inside e l.path = true := by
+  intro l hl c hv
+  cases e with
+  | whole root => rfl
+  | end_ =>
+    simp only [seed, Seed.tree] at hl
+    rw [tree, Tree.labels_node] at hl
+    simp only [itemTrees, Tree.labelsAll, List.mem_cons, List.not_mem_nil, or_false] at hl
+    subst hl
+    simp [label, labelOf, Display.shallow] at hv
+  | entry p v =>
+    simp only [seed, Seed.tree] at hl
+    rw [tree, Tree.labels_node] at hl
+    rcases List.mem_cons.mp hl with rfl | hl
+    · simp [label, labelOf, Display.shallow] at hv
+    · simp only [itemTrees, Tree.labelsAll_cons, Tree.labelsAll, List.append_nil] at hl
+      exact List.isPrefixOf_iff_prefix.mpr (tree_under hang hh v _ _ l hl)
+
+/-- A part's tree hangs the same by the folds in the part as by all the
+folds: a fold elsewhere isn't one of its cells'. -/
+theorem tree_inside (e : Entry) (cells : Cells) (folds : List (Path × Bool)) :
+    (seed e).tree (linked ⟨cells, foldsIn e folds⟩ follows) = (seed e).tree (linked ⟨cells, folds⟩ follows) := by
+  refine linked_same ⟨cells, folds⟩ ⟨cells, foldsIn e folds⟩
+    (fun l => ∀ c, l.value = .cell c → inside e l.path = true) ?_ follows _ _ _ ?_
+  · intro l c hl hv
+    exact target_same _ _ _ _ c (find_inside e l.path (hl c hv) folds) rfl
+  · exact cells_inside e _ (linked_under ⟨cells, folds⟩ follows)
+
+/-- A part is drawn the same with the folds in it as with all the folds. -/
+theorem lines_inside (e : Entry) (seen : Display.Seen) (cells : Cells) :
+    (lines.f ((narrow e seen, cells), seed e)).1 =
+      (lines.f (({ narrow e seen with folds := seen.folds }, cells), seed e)).1 := by
+  have same : (framed.f ((narrow e seen, cells), seed e)).1 =
+      (framed.f (({ narrow e seen with folds := seen.folds }, cells), seed e)).1 := by
+    show (_, Tree.frame _ ((seed e).tree (linked ⟨cells, foldsIn e seen.folds⟩ follows))) =
+      (_, Tree.frame _ ((seed e).tree (linked ⟨cells, seen.folds⟩ follows)))
+    rw [tree_inside]
+    rfl
+  simp only [lines, compose, same]
 
 /-- A part, as its seed under what it's drawn with. It keeps the part. -/
 def seeded : Cached (prod Under (runs Entry.edits)) (prod Under (runs Seeds)) where
@@ -135,17 +205,23 @@ def seededLines : Cached (prod Under (runs Entry.edits)) Lines := compose seeded
 theorem seededLines_ok : seededLines.ok := compose_ok _ _ seeded_ok lines_ok
 
 /-- Whether a part is drawn with the same by two states: most keystrokes
-are in another part, and this is all that part does about them. -/
+are in another part, and this is all that part does about them. The folds
+are looked through only when they're not the very same. -/
 def sameFor (e : Entry) (seen seen' : Display.Seen) : Bool :=
-  seen'.ribbon == seen.ribbon && equal seen'.folds seen.folds && equal seen'.results seen.results &&
-    equal seen'.layouts seen.layouts &&
+  seen'.ribbon == seen.ribbon &&
+    (equal seen'.folds seen.folds || decide (foldsIn e seen'.folds = foldsIn e seen.folds)) &&
+    equal seen'.results seen.results && equal seen'.layouts seen.layouts &&
     decide (seen'.selection.filter (within e) = seen.selection.filter (within e))
 
 theorem narrow_same (e : Entry) (seen seen' : Display.Seen) (h : sameFor e seen seen' = true) :
     narrow e seen' = narrow e seen := by
-  simp only [sameFor, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
+  simp only [sameFor, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq, decide_eq_true_eq] at h
   obtain ⟨⟨⟨⟨hr, hf⟩, hres⟩, hl⟩, hs⟩ := h
-  simp only [narrow, hr, equal_sound _ _ hf, equal_sound _ _ hres, equal_sound _ _ hl, hs]
+  have hf' : foldsIn e seen'.folds = foldsIn e seen.folds := by
+    rcases hf with hf | hf
+    · rw [equal_sound _ _ hf]
+    · exact hf
+  simp only [narrow, hr, hf', equal_sound _ _ hres, equal_sound _ _ hl, hs]
 
 /-- A part's lines, as an incremental function of what parts are drawn
 under and the part. It keeps what it was last drawn with: an edit that

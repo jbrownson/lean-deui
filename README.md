@@ -88,7 +88,13 @@ module does.
   to that. A node drawn from what its keys look up is stale when an edit
   touches one of its keys (`reading_touched`); nothing is recorded while
   drawing; `reading2` is the same for a node that reads through a first
-  answer to a second. Progred's view is built on it (`Progred/Derived/`).
+  answer to a second. Which keys a node reads is a function of the tree,
+  and a summary of it can be kept beside the tree: a note for each node,
+  of itself and everything under it (`notes`), kept by the tree's own
+  edits (`Edit.note_ok`). A walk that asks each node what its note
+  answers then goes only where a note says to, and gives what the walk
+  of every node gives (`refreshBy_eq`, `renote_ok`). Progred's view is
+  built on it (`Progred/Derived/`).
 - `App.lean`: an app: a state, a `Cached` view from runs of its edits to
   runs of the scene's, and handlers, from the state and what a press hit,
   a key, text typed or the wheel, to edits; a handler also reads what the
@@ -153,11 +159,15 @@ version does, what this one decides, and what isn't here yet.
   node labelled with its path, how its place asks it to be drawn, and its
   value without what's inside. A write is an edit of the tree where it
   lands (`rewrite_ok`). A cell drawn open has its definition's tree hung
-  under it (`Derived/Links.lean`, `treed_ok`). A form draws a node's own
-  doc from its label, the definitions its keys look up, and the selection
-  where it's at the node or a step in (`Derived/Forms.lean`); so an edit
-  draws again the nodes that could show it, and no others. `part_ok` is
-  the law of a part's lines (`Derived/Part.lean`).
+  under it (`Derived/Links.lean`, `treed_df_ok`). A form draws a node's
+  own doc from its label, the definitions its keys look up, and the
+  selection where it's at the node or a step in (`Derived/Forms.lean`); so
+  an edit draws again the nodes that could show it, and no others. A part
+  keeps notes of which cells its nodes read, a few bits a node, so a
+  definition written goes only to the nodes whose notes have it
+  (`framed_ok`). `part_ok` is the law of a part's lines
+  (`Derived/Part.lean`); a part is drawn with the selection, the folds
+  and the errors that are in it (`tree_inside`).
 - `Model.lean`, `Editing.lean`: the editor: selection, navigation by what's
   drawn, holes answered by offers as you type, lines typed in place, and
   undo, which is the changes that take a step back (`back_ok`).
@@ -195,10 +205,10 @@ long as its amount.
 On a notebook of 3,300 lines in 300 entries (`progred_measure 300`): the
 wheel takes about 25 µs, an arrow key 55 µs, a keystroke of typing 0.1 to
 0.3 ms, an element added or taken away up to 0.4 ms, a function added
-1.2 ms, and writing a definition that a tenth of the entries reach 6 ms,
+0.4 ms, and writing a definition that a tenth of the entries reach 5 ms,
 against 21 ms to lay the document out from nothing. On the same entries
 as one part, a list at the root (`progred_measure 300 one`): an arrow key
-50 µs, a keystroke 1.2 ms, a function added 2 ms. `docs/progred-port.md`
+50 µs, a keystroke 1.2 to 1.6 ms, a function added 2 ms. `docs/progred-port.md`
 says what each of those is made of, and what's owed.
 
 Keys: Tab and Shift+Tab go to the next and previous place a value can go;

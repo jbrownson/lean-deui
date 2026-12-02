@@ -72,7 +72,8 @@ def main (args : List String) : IO Unit := do
     match parsed with
     | .error e => IO.println s!"{path}: {e}"
     | .ok d =>
-      let model : Model := { doc := d }
+      -- Fresh ids, as the editor is given from outside: without them every new cell would have the same one.
+      let model : Model := { doc := d, ids := ← (List.range 64).mapM fun _ => CellId.new }
       let t0 ← IO.monoNanosNow
       let mut lines := 0
       for i in [0:10] do
@@ -114,6 +115,9 @@ def main (args : List String) : IO Unit := do
       let m ← timed "typing in its definition" m ("named".toList.map fun c => App.Event.text c.toString)
       if args.contains "line" then
         let _ ← timed "typing in a line, 600 times" m ((List.replicate 300 (App.Event.text "x")) ++ List.replicate 300 (key 127))
+        return
+      if args.contains "undo" then
+        let _ ← timed "undo, and redo, 400 times" m ((List.range 200).flatMap fun _ => [.key 'z'.toNat.toUInt32 true 2, .key 'z'.toNat.toUInt32 true 3])
         return
       let m ← timed "undo, and redo" m ((List.range 10).flatMap fun _ => [.key 'z'.toNat.toUInt32 true 2, .key 'z'.toNat.toUInt32 true 3])
       let m ← if path.toNat?.isSome then do

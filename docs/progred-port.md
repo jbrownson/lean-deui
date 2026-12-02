@@ -240,17 +240,35 @@ completion, defs' `projection` and `offers`, handlers written in Grap.
   definitions and the folds. An edit of the definitions or the folds
   walks the tree for its cells: one that opens or shuts, or whose
   definition is written, has what hangs under it made again; one that
-  stays as it is is walked on into (`relinkCell`, `treed_ok`).
+  stays as it is is walked on into (`relinkCell`, `treed_df_ok`).
 - **A part is drawn with what's its own** (`Progred/Derived/Part.lean`):
-  the selection if it's in the part, and the values its evaluations'
-  errors are about. An edit that writes no definition, isn't of the part
-  and leaves that as it was is told so by the part, and goes no further
-  (`part_ok`).
-- **Nothing is recorded, and nothing compared but tokens.** A part keeps
-  its value and its tree. It keeps no list of what it read, compares no
-  node with what it saw before, and matches no kids by key. The one
-  comparison left is the layout's, of tokens at the front and the end of
-  a frame walked again (`Fit.mend`).
+  the selection if it's in the part, the folds in it, and the values its
+  evaluations' errors are about. An edit that writes no definition, isn't
+  of the part and leaves that as it was is told so by the part, and goes
+  no further (`part_ok`). A fold elsewhere isn't one of the part's cells',
+  so the part hangs the same by its own folds as by all of them
+  (`tree_inside`, `lines_inside`).
+- **Which cells a part reads is kept, as a function of its tree.** Which
+  definitions a node reads depends on its value: the cell it is, its
+  record's labels, the kind it reads through. So a definition written
+  can't be sent to the nodes that read it by anything known beforehand,
+  and asking every node costs every node. A part keeps a note for each
+  node beside the tree: a few bits, one for each cell the node reads or
+  anything under it does (`Forms.lean`, `note`; `Deui/Tree.lean`,
+  `notes`). The notes are what they'd be from nothing: the tree's edits
+  edit them along the same path (`Edit.note_ok`), and a definition
+  written has them taken again where it's read (`renote_ok`). A walk for
+  a definition written goes only where a note has one of its bits, and
+  gives what the walk of every node gives (`refreshBy_eq`); a part whose
+  top note has none is told so by one test. Two cells may share a bit:
+  then a walk reaches a node it needn't have, which looks, and finds
+  nothing to do.
+- **Nothing is logged while drawing, and nothing compared but tokens.** A
+  part keeps its value, its tree and the tree's notes. The notes are
+  defined from the tree, not gathered from what a drawing happened to
+  ask; a part compares no node with what it saw before, and matches no
+  kids by key. The one comparison left is the layout's, of tokens at the
+  front and the end of a frame walked again (`Fit.mend`).
 - **Layout is a derivative** (`Deui/Fit.lean`). A part's frames are laid
   out as text within the ribbon, and kept as they're laid: each frame with
   where it started, and each kid as it was laid there. A frame grown again
@@ -328,34 +346,41 @@ drawn otherwise on purpose: a record's name is bare wherever it's drawn,
 a layout's part too, which was in quotes; and the `: _` after a label
 being typed is the record's own, where it was no occurrence.
 
-`progred_measure`, on 300 entries, before and after:
+`progred_measure`, on 300 entries: grown, as the view was first made, and
+drawn by derivative, as it is:
 
-| | a notebook: before | now | one list at the root: before | now |
+| | a notebook: grown | by derivative | one list at the root: grown | by derivative |
 |---|---|---|---|---|
-| from nothing | 20 ms | 21 ms | 21 ms | 20 ms |
-| the wheel | 23 µs | 22 µs | 30 µs | 28 µs |
-| an arrow key | 51 µs | 55 µs | 48 µs | 48 µs |
-| a keystroke, typing | 0.34 ms | 0.27 ms | 0.5 to 0.67 ms | 1.2 ms |
-| a new entry, typed | 0.24 ms | 0.3 ms | 2.6 ms | 1 ms |
-| a function added | 0.52 ms | 1.2 ms | 20 ms | 2 ms |
-| typing in its definition | 0.24 ms | 0.1 ms | 0.5 ms | 0.8 ms |
-| undo, and redo | 0.46 ms | 2.1 ms | 32 to 49 ms | 2.5 ms |
-| a definition a tenth of the entries reach, written | 3.4 ms | 6.1 ms | 32 to 50 ms | 10 ms |
-| every definition written at once | 61 ms | 48 ms | | 105 ms |
-| a place for an element, the element, and gone | 0.2 to 0.6 ms | 0.1 to 0.4 ms | | 1.6 to 3.4 ms |
+| from nothing | 20 ms | 21 ms | 21 ms | 22 ms |
+| the wheel | 23 µs | 21 µs | 30 µs | 27 µs |
+| an arrow key | 51 µs | 52 µs | 48 µs | 47 µs |
+| a keystroke, typing | 0.34 ms | 0.24 ms | 0.5 to 0.67 ms | 1.2 to 1.6 ms |
+| a new entry, typed | 0.24 ms | 0.13 ms | 2.6 ms | 0.9 to 1.3 ms |
+| a function added | 0.52 ms | 0.4 ms | 20 ms | 1.8 to 2.3 ms |
+| typing in its definition | 0.24 ms | 0.08 ms | 0.5 ms | 0.8 to 1.1 ms |
+| undo, and redo | 0.46 ms | 0.4 to 0.5 ms | 32 to 49 ms | 1.1 to 1.4 ms |
+| a definition a tenth of the entries reach, written | 3.4 ms | 4.7 ms | 32 to 50 ms | 9 ms |
+| every definition written at once | 61 ms | 46 ms | | 94 to 114 ms |
+| a place for an element, the element, and gone | 0.2 to 0.6 ms | 0.1 to 0.4 ms | | 0.7 to 2.4 ms |
 
 What that says, and what's owed:
 
 - One long part no longer pays its whole length for a definition written
   or a function added, an undo of either, or a fold: a tenth to a
   twentieth of what it did.
-- A definition written costs every part two walks of its nodes, one of
-  the tree for its cells and one of the nodes for their keys: 4 µs a
-  part, where a part used to look in the list of cells it had asked for,
-  1 µs. So with a part an entry, a function added, and the undo of it,
-  are two to four times dearer, though a millisecond or two. What would
-  take that down is an index from cell to the nodes with that key, kept
-  as a function of the tree.
+- A definition written is followed by each part's notes of which cells
+  its nodes read. Before the notes it cost every part two walks of its
+  nodes, 4 µs a part: a function added 1.2 ms, the undo of it 2.1 ms.
+  With a part an entry, a part that reads none of what's written now
+  says so in one test, and a fold changed is told only to the part it's
+  in: 0.4 ms each. A new cell shares a bit with a label every entry reads
+  about one time in six (an entry here reads ten cells, of 62 bits);
+  then each part is walked as far as the nodes with that bit, which look
+  and find nothing, and that undo costs 1.6 ms. More bits a note would
+  make that rarer.
+- A part that does read a definition written, or has a fold changed in
+  it, still has its whole tree walked for its cells to hang again
+  (`relinkTree`); only the drawing and the notes go by the notes.
 - A definition a tenth of the entries show gives 66 edits of lines where
   it gave 2 of the whole window. The lines after the layout are a list,
   and each edit of it walks to its place; many small edits at once cost
@@ -364,13 +389,17 @@ What that says, and what's owed:
   selection was at were found by its path; now every node is asked
   whether it sees the selection, and most say no by one number in their
   label: 6,000 nodes, 0.4 ms, most of it reaching them in memory. What
-  would take it away is the context narrowing as it goes down: a node
-  whose path the selection's doesn't start with passes none to its kids,
-  and a subtree that's passed nothing new isn't walked.
+  would take it away is a walk that goes by the selection's path, as the
+  walk for a definition goes by the notes: a node whose path the
+  selection's doesn't start with has nothing under it that sees it.
 - 300 nodes renamed in one part cost what growing the part again did. A
   frame takes a run of edits for each of its kids in one walk, so the
   layout is no longer what that costs; the lines are, 300 splices each
   made in a list of 3,300 lines by walking to its place.
+
+`progred_measure` gives its model fresh cell ids, as the editor is given
+them from outside. Without them every new cell had the one id, and what a
+new cell's bits cost was the same on every run.
 
 ## Where it stands against the Rust version
 
@@ -411,10 +440,10 @@ the window was driven under Xvfb):
   notebook of 3,300 lines in 300 entries, a tenth of which reach each of
   ten definitions: the wheel about 25 µs, an arrow key 55 µs, a keystroke
   0.1 to 0.3 ms, an element added or taken away 0.1 to 0.4 ms, a function
-  added 1.2 ms, a definition written 6 ms, against 21 ms to lay it out
+  added 0.4 ms, a definition written 5 ms, against 21 ms to lay it out
   from nothing. On the same entries as one part, a list of 300 records at
   the root (`progred_measure 300 one`): an arrow key 50 µs, a keystroke
-  1.2 ms, a function added 2 ms, a definition written 10 ms. What the
+  1.2 to 1.6 ms, a function added 2 ms, a definition written 9 ms. What the
   view costs, above, has the rest. `progred_measure 300 structure` times
   changes of structure one at a time.
 

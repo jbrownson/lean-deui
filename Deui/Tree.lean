@@ -236,6 +236,22 @@ def refreshKids (own : L → Fit.Doc S) (stale : L → Bool) : List (Tree L) →
     if run.isEmpty && rest.isEmpty then [] else run :: rest
 end
 
+mutual
+/-- A tree's labels: the node's, then its kids', in order. -/
+def labels : Tree L → List L
+  | .node l kids => l :: labelsAll kids
+
+def labelsAll : List (Tree L) → List L
+  | [] => []
+  | k :: ks => labels k ++ labelsAll ks
+end
+
+theorem labels_node (l : L) (kids : List (Tree L)) : labels (.node l kids) = l :: labelsAll kids := by
+  rw [labels]
+
+theorem labelsAll_cons (k : Tree L) (ks : List (Tree L)) : labelsAll (k :: ks) = labels k ++ labelsAll ks := by
+  rw [labelsAll]
+
 theorem kept_all {α : Type} (d : α) (xs : List α) :
     (List.range xs.length).map (fun j => (xs[j]?).getD d) = xs := by
   apply List.ext_getElem
@@ -249,11 +265,13 @@ theorem applyEach_nil (ks : List (Fit.Frame S)) : Fit.Edit.applyEach [] ks = ks 
 
 mutual
 /-- Drawing the stale nodes again takes the frames to the ones the new way
-of drawing gives, if every node that isn't stale is drawn the same by it. -/
-theorem refresh_ok (own own' : L → Fit.Doc S) (stale : L → Bool) (h : ∀ l, stale l = false → own' l = own l) :
-    ∀ t : Tree L, run (Fit.edits S) (refresh own' stale t) (frame own t) = frame own' t
-  | .node l kids => by
-    have below := refreshKids_ok own own' stale h kids
+of drawing gives, if every node of the tree that isn't stale is drawn the
+same by it. -/
+theorem refresh_ok (own own' : L → Fit.Doc S) (stale : L → Bool) :
+    ∀ t : Tree L, (∀ l ∈ labels t, stale l = false → own' l = own l) →
+      run (Fit.edits S) (refresh own' stale t) (frame own t) = frame own' t
+  | .node l kids, h => by
+    have below := refreshKids_ok own own' stale kids fun x hx => h x (by simp [labels_node, hx])
     -- The kids' runs, on a node with any doc.
     have deep : ∀ doc : Fit.Doc S,
         run (Fit.edits S) (if (refreshKids own' stale kids).isEmpty then []
@@ -287,15 +305,16 @@ theorem refresh_ok (own own' : L → Fit.Doc S) (stale : L → Bool) (h : ∀ l,
       exact deep (own' l)
     | false =>
       simp only [Bool.false_eq_true, ite_false]
-      rw [← h l hs]
+      rw [← h l (by simp [labels_node]) hs]
       exact deep (own' l)
 
-theorem refreshKids_ok (own own' : L → Fit.Doc S) (stale : L → Bool) (h : ∀ l, stale l = false → own' l = own l) :
-    ∀ ks : List (Tree L), Fit.Edit.applyEach (refreshKids own' stale ks) (frames own ks) = frames own' ks
-  | [] => rfl
-  | k :: ks => by
-    have first := refresh_ok own own' stale h k
-    have rest := refreshKids_ok own own' stale h ks
+theorem refreshKids_ok (own own' : L → Fit.Doc S) (stale : L → Bool) :
+    ∀ ks : List (Tree L), (∀ l ∈ labelsAll ks, stale l = false → own' l = own l) →
+      Fit.Edit.applyEach (refreshKids own' stale ks) (frames own ks) = frames own' ks
+  | [], _ => rfl
+  | k :: ks, h => by
+    have first := refresh_ok own own' stale k fun x hx => h x (by simp [labelsAll_cons, hx])
+    have rest := refreshKids_ok own own' stale ks fun x hx => h x (by simp [labelsAll_cons, hx])
     simp only [refreshKids, frames]
     cases hn : ((refresh own' stale k).isEmpty && (refreshKids own' stale ks).isEmpty) with
     | true =>
@@ -310,6 +329,343 @@ theorem refreshKids_ok (own own' : L → Fit.Doc S) (stale : L → Bool) (h : �
       rw [first, rest]
 end
 
+/-! ## What agrees on a tree's labels -/
+
+mutual
+/-- Two ways of drawing that agree on a tree's labels give it the same
+frames. -/
+theorem frame_congr (own own' : L → Fit.Doc S) : ∀ t : Tree L,
+    (∀ l ∈ labels t, own' l = own l) → frame own' t = frame own t
+  | .node l kids, h => by
+    simp only [frame]
+    rw [h l (by simp [labels_node]),
+      frames_congr own own' kids fun x hx => h x (by simp [labels_node, hx])]
+
+theorem frames_congr (own own' : L → Fit.Doc S) : ∀ ks : List (Tree L),
+    (∀ l ∈ labelsAll ks, own' l = own l) → frames own' ks = frames own ks
+  | [], _ => rfl
+  | k :: ks, h => by
+    simp only [frames]
+    rw [frame_congr own own' k fun x hx => h x (by simp [labelsAll_cons, hx]),
+      frames_congr own own' ks fun x hx => h x (by simp [labelsAll_cons, hx])]
+end
+
+/-! ## A kept summary
+
+Each node's note is what its own label and every label under it add up
+to: a note for the label, joined with its kids' notes. Kept beside the
+tree, the note at the top says something of every node at once, so a walk
+that would find nothing can be told so before it starts. An edit of the
+tree is an edit of its notes along the same path. -/
+
+variable {M : Type}
+
+/-- The note at a tree of notes' top. -/
+def top : Tree M → M
+  | .node m _ => m
+
+/-- A node's note: its own, joined with its kids'. -/
+def sum (join : M → M → M) (own : M) (ns : List (Tree M)) : M := ns.foldl (fun m n => join m (top n)) own
+
+mutual
+/-- A tree's notes. -/
+def notes (μ : L → M) (join : M → M → M) : Tree L → Tree M
+  | .node l kids =>
+    let ns := notesAll μ join kids
+    .node (sum join (μ l) ns) ns
+
+def notesAll (μ : L → M) (join : M → M → M) : List (Tree L) → List (Tree M)
+  | [] => []
+  | k :: ks => notes μ join k :: notesAll μ join ks
+end
+
+theorem notesAll_eq (μ : L → M) (join : M → M → M) (ks : List (Tree L)) :
+    notesAll μ join ks = ks.map (notes μ join) := by
+  induction ks with
+  | nil => rfl
+  | cons k ks ih => simp [notesAll, ih]
+
+theorem notes_node (μ : L → M) (join : M → M → M) (l : L) (kids : List (Tree L)) :
+    notes μ join (.node l kids) = .node (sum join (μ l) (kids.map (notes μ join))) (kids.map (notes μ join)) := by
+  rw [notes, notesAll_eq]
+
+/-- The note of a kid a source gives; none for a kid the node never had. -/
+def Source.note (μ : L → M) (join : M → M → M) (ns : List (Tree M)) : Source L → Option (Tree M)
+  | .kept j => ns[j]?
+  | .fresh t => some (notes μ join t)
+
+mutual
+/-- A tree's notes after an edit, from the tree and its notes before: the
+notes of what's new, and each node's above it joined again. -/
+def Edit.note (μ : L → M) (join : M → M → M) : Edit L → Tree L → Tree M → Tree M
+  | .replace t, _, _ => Tree.notes μ join t
+  | .kid i e, .node l kids, .node m ns =>
+    match kids[i]? with
+    | some k =>
+      let ns' := ns.modify i (Edit.note μ join e k)
+      .node (sum join (μ l) ns') ns'
+    | none => .node m ns
+  | .reshape l sources, .node _ _, .node _ ns =>
+    let ns' := sources.filterMap (Source.note μ join ns)
+    .node (sum join (μ l) ns') ns'
+  | .each runs, .node l kids, .node _ ns =>
+    let ns' := Edit.noteEach μ join runs kids ns
+    .node (sum join (μ l) ns') ns'
+
+def Edit.noteRun (μ : L → M) (join : M → M → M) : List (Edit L) → Tree L → Tree M → Tree M
+  | [], _, n => n
+  | e :: es, t, n => Edit.noteRun μ join es (Edit.apply e t) (Edit.note μ join e t n)
+
+def Edit.noteEach (μ : L → M) (join : M → M → M) : List (List (Edit L)) → List (Tree L) → List (Tree M) → List (Tree M)
+  | es :: runs, k :: ks, n :: ns => Edit.noteRun μ join es k n :: Edit.noteEach μ join runs ks ns
+  | _, _, ns => ns
+end
+
+mutual
+/-- The notes after an edit are the notes of the tree after it. -/
+theorem Edit.note_ok (μ : L → M) (join : M → M → M) : ∀ (e : Edit L) (t : Tree L),
+    Edit.note μ join e t (notes μ join t) = notes μ join (e.apply t)
+  | .replace _, .node _ _ => by
+    rw [notes_node]
+    rfl
+  | .kid i e, .node l kids => by
+    rw [notes_node]
+    simp only [Edit.apply, Edit.note]
+    cases hk : kids[i]? with
+    | none =>
+      have out : kids.length ≤ i := by
+        rcases Nat.lt_or_ge i kids.length with h | h
+        · simp [List.getElem?_eq_getElem h] at hk
+        · exact h
+      simp only [List.modify_eq_self out]
+      rw [notes_node]
+    | some k =>
+      simp only
+      rw [notes_node, modify_map (notes μ join) _ (Edit.apply e) kids i fun x hx => by
+        rw [hk] at hx
+        cases hx
+        exact Edit.note_ok μ join e k]
+  | .reshape l' sources, .node l kids => by
+    rw [notes_node]
+    simp only [Edit.apply, Edit.note]
+    rw [notes_node]
+    have same : sources.filterMap (Source.note μ join (kids.map (notes μ join))) =
+        (sources.filterMap (Source.tree? kids)).map (notes μ join) := by
+      induction sources with
+      | nil => rfl
+      | cons s rest ih =>
+        cases s with
+        | fresh t => simp [Source.note, Source.tree?, ih]
+        | kept j => cases hj : kids[j]? <;> simp [Source.note, Source.tree?, hj, ih]
+    rw [same]
+  | .each runs, .node l kids => by
+    simp only [Edit.apply]
+    rw [notes, notes]
+    simp only [Edit.note, Edit.noteEach_ok μ join runs kids]
+
+theorem Edit.noteRun_ok (μ : L → M) (join : M → M → M) : ∀ (es : List (Edit L)) (t : Tree L),
+    Edit.noteRun μ join es t (notes μ join t) = notes μ join (Edit.applyRun es t)
+  | [], _ => rfl
+  | e :: es, t => by
+    simp only [Edit.noteRun, Edit.applyRun]
+    rw [Edit.note_ok μ join e t]
+    exact Edit.noteRun_ok μ join es (Edit.apply e t)
+
+theorem Edit.noteEach_ok (μ : L → M) (join : M → M → M) : ∀ (runs : List (List (Edit L))) (ks : List (Tree L)),
+    Edit.noteEach μ join runs ks (notesAll μ join ks) = notesAll μ join (Edit.applyEach runs ks)
+  | [], ks => by
+    cases ks <;> simp [Edit.noteEach, Edit.applyEach, notesAll]
+  | es :: runs, [] => by simp [Edit.noteEach, Edit.applyEach, notesAll]
+  | es :: runs, k :: ks => by
+    simp only [Edit.noteEach, Edit.applyEach, notesAll]
+    rw [Edit.noteRun_ok μ join es k, Edit.noteEach_ok μ join runs ks]
+end
+
+/-- A run of edits' notes are the notes of the tree after the run. -/
+theorem Edit.noteRun_run (μ : L → M) (join : M → M → M) (es : List (Edit L)) (t : Tree L) :
+    Edit.noteRun μ join es t (notes μ join t) = notes μ join (run (edits L) es t) := by
+  rw [Edit.noteRun_ok, Edit.applyRun_eq]
+
+mutual
+/-- Two notes for a label that agree on a tree's labels give it the same
+notes. -/
+theorem notes_congr (μ μ' : L → M) (join : M → M → M) : ∀ t : Tree L,
+    (∀ l ∈ labels t, μ' l = μ l) → notes μ' join t = notes μ join t
+  | .node l kids, h => by
+    simp only [notes]
+    rw [h l (by simp [labels_node]),
+      notesAll_congr μ μ' join kids fun x hx => h x (by simp [labels_node, hx])]
+
+theorem notesAll_congr (μ μ' : L → M) (join : M → M → M) : ∀ ks : List (Tree L),
+    (∀ l ∈ labelsAll ks, μ' l = μ l) → notesAll μ' join ks = notesAll μ join ks
+  | [], _ => rfl
+  | k :: ks, h => by
+    simp only [notesAll]
+    rw [notes_congr μ μ' join k fun x hx => h x (by simp [labelsAll_cons, hx]),
+      notesAll_congr μ μ' join ks fun x hx => h x (by simp [labelsAll_cons, hx])]
+end
+
+/-- What holds of a sum holds of what was summed, if it holds of both that
+are joined when it holds of what they're joined to. -/
+theorem sum_all (holds : M → Bool) (join : M → M → M)
+    (h : ∀ a b, holds (join a b) = true → holds a = true ∧ holds b = true) :
+    ∀ (ns : List (Tree M)) (m : M), holds (sum join m ns) = true →
+      holds m = true ∧ ∀ n ∈ ns, holds (top n) = true
+  | [], _, hs => ⟨hs, fun _ hn => by simp at hn⟩
+  | n :: ns, m, hs => by
+    obtain ⟨h1, h2⟩ := sum_all holds join h ns (join m (top n)) hs
+    obtain ⟨h3, h4⟩ := h m (top n) h1
+    refine ⟨h3, fun x hx => ?_⟩
+    rcases List.mem_cons.mp hx with rfl | hx
+    · exact h4
+    · exact h2 x hx
+
+mutual
+/-- What holds of the note at the top holds of the note of every label in
+the tree. -/
+theorem notes_all (μ : L → M) (join : M → M → M) (holds : M → Bool)
+    (h : ∀ a b, holds (join a b) = true → holds a = true ∧ holds b = true) : ∀ t : Tree L,
+    holds (top (notes μ join t)) = true → ∀ l ∈ labels t, holds (μ l) = true
+  | .node l kids, hs, x, hx => by
+    rw [notes] at hs
+    obtain ⟨h0, hk⟩ := sum_all holds join h (notesAll μ join kids) (μ l) hs
+    rw [labels_node] at hx
+    rcases List.mem_cons.mp hx with rfl | hx
+    · exact h0
+    · exact notesAll_all μ join holds h kids hk x hx
+
+theorem notesAll_all (μ : L → M) (join : M → M → M) (holds : M → Bool)
+    (h : ∀ a b, holds (join a b) = true → holds a = true ∧ holds b = true) : ∀ ks : List (Tree L),
+    (∀ n ∈ notesAll μ join ks, holds (top n) = true) → ∀ l ∈ labelsAll ks, holds (μ l) = true
+  | [], _, x, hx => by simp [labelsAll] at hx
+  | k :: ks, hk, x, hx => by
+    rw [labelsAll_cons] at hx
+    rcases List.mem_append.mp hx with hx | hx
+    · exact notes_all μ join holds h k (hk _ (by simp [notesAll])) x hx
+    · exact notesAll_all μ join holds h ks (fun n hn => hk n (by simp [notesAll, hn])) x hx
+end
+
+/-! ## Walks the notes guide
+
+A walk that asks each node something its note answers can go by the notes
+kept beside the tree: where a note says no for a whole subtree, the walk
+doesn't enter it. What it gives is what the walk of every node gives. -/
+
+mutual
+/-- A tree with nothing stale in it has no node to draw again. -/
+theorem refresh_none (own : L → Fit.Doc S) (stale : L → Bool) : ∀ t : Tree L,
+    (∀ l ∈ labels t, stale l = false) → refresh own stale t = []
+  | .node l kids, h => by
+    simp only [refresh, h l (by simp [labels_node]),
+      refreshKids_none own stale kids fun x hx => h x (by simp [labels_node, hx])]
+    rfl
+
+theorem refreshKids_none (own : L → Fit.Doc S) (stale : L → Bool) : ∀ ks : List (Tree L),
+    (∀ l ∈ labelsAll ks, stale l = false) → refreshKids own stale ks = []
+  | [], _ => rfl
+  | k :: ks, h => by
+    simp only [refreshKids, refresh_none own stale k fun x hx => h x (by simp [labelsAll_cons, hx]),
+      refreshKids_none own stale ks fun x hx => h x (by simp [labelsAll_cons, hx])]
+    rfl
+end
+
+mutual
+/-- The edits that draw again each stale node, by the tree's notes: a
+subtree whose note `miss` holds of isn't entered. -/
+def refreshBy (own : L → Fit.Doc S) (stale : L → Bool) (miss : M → Bool) : Tree L → Tree M → List (Fit.Edit S)
+  | .node l kids, .node m ns =>
+    if miss m then []
+    else
+      let runs := refreshKidsBy own stale miss kids ns
+      let below := if runs.isEmpty then [] else [Fit.Edit.each runs]
+      if stale l then .reshape (own l) ((List.range kids.length).map .kept) :: below else below
+
+def refreshKidsBy (own : L → Fit.Doc S) (stale : L → Bool) (miss : M → Bool) :
+    List (Tree L) → List (Tree M) → List (List (Fit.Edit S))
+  | k :: ks, n :: ns =>
+    let run := refreshBy own stale miss k n
+    let rest := refreshKidsBy own stale miss ks ns
+    if run.isEmpty && rest.isEmpty then [] else run :: rest
+  | _, _ => []
+end
+
+mutual
+/-- Going by the notes gives the edits the whole walk gives, if what
+`miss` holds of a sum it holds of what was summed, and no node whose own
+note it holds of is stale. -/
+theorem refreshBy_eq (own : L → Fit.Doc S) (stale : L → Bool) (μ : L → M) (join : M → M → M) (miss : M → Bool)
+    (hjoin : ∀ a b, miss (join a b) = true → miss a = true ∧ miss b = true)
+    (hmiss : ∀ l, miss (μ l) = true → stale l = false) :
+    ∀ t : Tree L, refreshBy own stale miss t (notes μ join t) = refresh own stale t
+  | .node l kids => by
+    have e : notes μ join (.node l kids) =
+        .node (sum join (μ l) (notesAll μ join kids)) (notesAll μ join kids) := by simp only [notes]
+    rw [e, refreshBy]
+    cases hm : miss (sum join (μ l) (notesAll μ join kids)) with
+    | true =>
+      simp only [ite_true]
+      refine (refresh_none own stale _ fun x hx => hmiss x ?_).symm
+      exact notes_all μ join miss hjoin (.node l kids) (by rw [e]; exact hm) x hx
+    | false =>
+      simp only [Bool.false_eq_true, ite_false, refresh,
+        refreshKidsBy_eq own stale μ join miss hjoin hmiss kids]
+
+theorem refreshKidsBy_eq (own : L → Fit.Doc S) (stale : L → Bool) (μ : L → M) (join : M → M → M) (miss : M → Bool)
+    (hjoin : ∀ a b, miss (join a b) = true → miss a = true ∧ miss b = true)
+    (hmiss : ∀ l, miss (μ l) = true → stale l = false) :
+    ∀ ks : List (Tree L), refreshKidsBy own stale miss ks (notesAll μ join ks) = refreshKids own stale ks
+  | [] => by simp only [refreshKidsBy, refreshKids]
+  | k :: ks => by
+    simp only [notesAll, refreshKidsBy, refreshKids, refreshBy_eq own stale μ join miss hjoin hmiss k,
+      refreshKidsBy_eq own stale μ join miss hjoin hmiss ks]
+end
+
+mutual
+/-- A tree's notes by another way of noting, from its notes by the first:
+a subtree whose note `miss` holds of keeps its notes. -/
+def renote (μ : L → M) (join : M → M → M) (miss : M → Bool) : Tree L → Tree M → Tree M
+  | .node l kids, .node m ns =>
+    if miss m then .node m ns
+    else
+      let ns' := renoteAll μ join miss kids ns
+      .node (sum join (μ l) ns') ns'
+
+def renoteAll (μ : L → M) (join : M → M → M) (miss : M → Bool) : List (Tree L) → List (Tree M) → List (Tree M)
+  | k :: ks, n :: ns => renote μ join miss k n :: renoteAll μ join miss ks ns
+  | _, ns => ns
+end
+
+mutual
+/-- The notes kept are the notes from nothing by the other way, if it
+notes the same every node whose own note `miss` holds of. -/
+theorem renote_ok (μ μ' : L → M) (join : M → M → M) (miss : M → Bool)
+    (hjoin : ∀ a b, miss (join a b) = true → miss a = true ∧ miss b = true)
+    (hmiss : ∀ l, miss (μ l) = true → μ' l = μ l) :
+    ∀ t : Tree L, renote μ' join miss t (notes μ join t) = notes μ' join t
+  | .node l kids => by
+    have e : ∀ ν : L → M, notes ν join (.node l kids) =
+        .node (sum join (ν l) (notesAll ν join kids)) (notesAll ν join kids) := fun ν => by simp only [notes]
+    rw [e μ, renote]
+    cases hm : miss (sum join (μ l) (notesAll μ join kids)) with
+    | true =>
+      simp only [ite_true]
+      rw [← e μ]
+      refine (notes_congr μ μ' join _ fun x hx => hmiss x ?_).symm
+      exact notes_all μ join miss hjoin (.node l kids) (by rw [e μ]; exact hm) x hx
+    | false =>
+      simp only [Bool.false_eq_true, ite_false, renoteAll_ok μ μ' join miss hjoin hmiss kids]
+      rw [e μ']
+
+theorem renoteAll_ok (μ μ' : L → M) (join : M → M → M) (miss : M → Bool)
+    (hjoin : ∀ a b, miss (join a b) = true → miss a = true ∧ miss b = true)
+    (hmiss : ∀ l, miss (μ l) = true → μ' l = μ l) :
+    ∀ ks : List (Tree L), renoteAll μ' join miss ks (notesAll μ join ks) = notesAll μ' join ks
+  | [] => by simp only [notesAll, renoteAll]
+  | k :: ks => by
+    simp only [notesAll, renoteAll, renote_ok μ μ' join miss hjoin hmiss k,
+      renoteAll_ok μ μ' join miss hjoin hmiss ks]
+end
+
 /-! ## Under a context -/
 
 variable {cc : EditStructure}
@@ -321,6 +677,32 @@ def redraw (own' : L → Fit.Doc S) (stale : L → Bool) (calm : Bool) (t : Tree
     List (Fit.Edit S) :=
   let after := lift.run (framed own') es t
   if calm then after else refresh own' stale t ++ after
+
+/-- Drawing again is right, if a calm change leaves the tree's frames as
+they were, and one that isn't has the stale nodes' edits take them there. -/
+theorem redraw_ok (own own' : L → Fit.Doc S) (stale : L → Bool) (calm : Bool) (t : Tree L) (es : List (Edit L))
+    (hcalm : calm = true → frame own' t = frame own t)
+    (hstale : calm = false → run (Fit.edits S) (refresh own' stale t) (frame own t) = frame own' t) :
+    run (Fit.edits S) (redraw own' stale calm t es) (frame own t) = frame own' (run (edits L) es t) := by
+  have after := lift_ok (framed (S := S) own') (framed_ok _) t es
+  simp only [redraw]
+  cases hc : calm with
+  | true =>
+    simp only [ite_true]
+    rw [← hcalm hc]
+    exact after
+  | false =>
+    simp only [Bool.false_eq_true, ite_false]
+    rw [run_append, hstale hc]
+    exact after
+
+/-- A tree's edits follow whatever edits take its frames to the new way
+of drawing. -/
+theorem redrawn_ok (own own' : L → Fit.Doc S) (first : List (Fit.Edit S)) (t : Tree L) (es : List (Edit L))
+    (h : run (Fit.edits S) first (frame own t) = frame own' t) :
+    run (Fit.edits S) (first ++ lift.run (framed own') es t) (frame own t) = frame own' (run (edits L) es t) := by
+  rw [run_append, h]
+  exact lift_ok (framed (S := S) own') (framed_ok _) t es
 
 /-- A tree's frames, as an incremental function of a context and the tree.
 `prepare` works out once what an edit of the context is; `stale` says
@@ -352,7 +734,8 @@ theorem drawn_ok {P : Type} (own : cc.Value → L → Fit.Doc S) (prepare : cc.V
     exact after
   | false =>
     simp only [Bool.false_eq_true, ite_false]
-    rw [run_append, refresh_ok (own a.1) (own (cc.apply d.1 a.1)) (stale (prepare a.1 d.1)) (hstale a.1 d.1) a.2]
+    rw [run_append, refresh_ok (own a.1) (own (cc.apply d.1 a.1)) (stale (prepare a.1 d.1)) a.2
+      fun l _ => hstale a.1 d.1 l]
     exact after
 
 /-! ## Drawn from what's looked up -/

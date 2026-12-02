@@ -54,13 +54,19 @@ Read `README.md` first for what the repository is.
   own doc, the layout, the rows.
 - A form (`Derived/Forms.lean`) draws a node from its label and what it's
   given, and nothing else. It reads definitions only through `look`; a
-  cell it reads is one of the node's keys (`keys1`, `through`), or its
-  name won't be drawn. It reads the selection, results and errors only
+  cell it reads is one of the node's keys (`stored`, `through`), or its
+  name won't be drawn. A part's notes are of those keys (`note`), and a
+  definition written reaches a node only by them; the one key no note
+  has is the label the selection is adding (`pending`, `selKey`). It
+  reads the selection, results and errors only
   through the node's `View`; something new a doc depends on goes into
   `View`, `view` and `differs`. A value the node hasn't got is a hole the
   node draws itself: the selection never changes the tree.
 - What hangs under a cell is the tree's to say (`Derived/Links.lean`),
-  and a form reads only whether something does. A node's label is its
+  and a form reads only whether something does. A part is given only the
+  folds, the selection and the errors in it (`narrow`); something new
+  that's by path is narrowed there, with a law that the part is drawn
+  the same (`tree_inside`). A node's label is its
   value without what's inside (`shallow`); a node drawn from more has its
   whole value (`reads`), and is given its label again by every write
   beneath it.

@@ -43,8 +43,14 @@ or a new axiom. -/
 /-- info: 'Progred.Derived.lines_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Derived.lines_ok
 
-/-- info: 'Progred.Derived.treed_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms Progred.Derived.treed_ok
+/-- info: 'Progred.Derived.treed_df_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Derived.treed_df_ok
+
+/-- info: 'Progred.Derived.missed_node' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Derived.missed_node
+
+/-- info: 'Progred.Derived.lines_inside' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Derived.lines_inside
 
 /-- info: 'Progred.Derived.part_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Derived.part_ok

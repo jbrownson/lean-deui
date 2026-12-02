@@ -406,54 +406,213 @@ theorem reseeds_ok (hang : Path → Hint → CellId → List (Tree Label)) :
 /-- Whether a run of edits of the definitions writes a cell. -/
 def touchedBy (ces : List Model.CellsEdit) (c : CellId) : Bool := ces.any (writes c)
 
+/-! ### A tree no edit reaches -/
+
+section same
+
+variable (hang hang' : Path → Hint → CellId → List (Tree Label)) (quiet : Label → Prop)
+
+mutual
+/-- A value's tree is the same hung two ways, if each of its cells is:
+`quiet` is something that holds of every label in it. -/
+theorem tree_same
+    (hcell : ∀ p h c, (∀ l ∈ Tree.labels (tree hang p h (.cell c)), quiet l) →
+      tree hang' p h (.cell c) = tree hang p h (.cell c)) :
+    ∀ (v : Value) (p : Path) (h : Hint), (∀ l ∈ Tree.labels (tree hang p h v), quiet l) →
+      tree hang' p h v = tree hang p h v
+  | .cell c, p, h, hq => hcell p h c hq
+  | .blob b, p, h, _ => by rw [tree, tree]
+  | .list items, p, h, hq => by
+    rw [tree] at hq
+    rw [tree, tree, itemTrees_same hcell items p (itemHint h) fun l hl => hq l (by simp [Tree.labels_node, hl])]
+  | .record fields, p, h, hq => by
+    rw [tree] at hq
+    rw [tree, tree]
+    cases hleaf : (label p h (.record fields)).leaf with
+    | true => simp only [ite_true]
+    | false =>
+      simp only [hleaf, Bool.false_eq_true, ite_false] at hq ⊢
+      rw [fieldTrees_same hcell fields p h _ fun l hl => hq l (by simp [Tree.labels_node, hl])]
+
+theorem itemTrees_same
+    (hcell : ∀ p h c, (∀ l ∈ Tree.labels (tree hang p h (.cell c)), quiet l) →
+      tree hang' p h (.cell c) = tree hang p h (.cell c)) :
+    ∀ (items : List (Position × Value)) (p : Path) (h : Hint),
+      (∀ l ∈ Tree.labelsAll (itemTrees hang p h items), quiet l) → itemTrees hang' p h items = itemTrees hang p h items
+  | [], _, _, _ => by simp only [itemTrees]
+  | (q, x) :: rest, p, h, hq => by
+    simp only [itemTrees] at hq ⊢
+    rw [tree_same hcell x _ _ fun l hl => hq l (by simp [Tree.labelsAll_cons, hl]),
+      itemTrees_same hcell rest p h fun l hl => hq l (by simp [Tree.labelsAll_cons, hl])]
+
+theorem fieldTrees_same
+    (hcell : ∀ p h c, (∀ l ∈ Tree.labels (tree hang p h (.cell c)), quiet l) →
+      tree hang' p h (.cell c) = tree hang p h (.cell c)) :
+    ∀ (fields : List (CellId × Value)) (p : Path) (h : Hint) (kind : Option CellId),
+      (∀ l ∈ Tree.labelsAll (fieldTrees hang p h kind fields), quiet l) →
+        fieldTrees hang' p h kind fields = fieldTrees hang p h kind fields
+  | [], _, _, _, _ => by simp only [fieldTrees]
+  | (f, x) :: rest, p, h, kind, hq => by
+    simp only [fieldTrees] at hq ⊢
+    rw [tree_same hcell x _ _ fun l hl => hq l (by simp [Tree.labelsAll_cons, hl]),
+      fieldTrees_same hcell rest p h kind fun l hl => hq l (by simp [Tree.labelsAll_cons, hl])]
+end
+
+end same
+
+section under
+
+variable (hang : Path → Hint → CellId → List (Tree Label))
+
+mutual
+/-- Every node of a value's tree is at the value or under it, if what
+hangs under each cell is under the cell. -/
+theorem tree_under (hh : ∀ p h c, ∀ l ∈ Tree.labelsAll (hang p h c), p <+: l.path) :
+    ∀ (v : Value) (p : Path) (h : Hint), ∀ l ∈ Tree.labels (tree hang p h v), p <+: l.path
+  | .cell c, p, h, l, hl => by
+    rw [cell_tree, Tree.labels_node] at hl
+    rcases List.mem_cons.mp hl with rfl | hl
+    · exact List.prefix_refl _
+    · exact hh p h c l hl
+  | .blob b, p, h, l, hl => by
+    rw [tree, Tree.labels_node] at hl
+    rcases List.mem_cons.mp hl with rfl | hl
+    · exact List.prefix_refl _
+    · simp [Tree.labelsAll] at hl
+  | .list items, p, h, l, hl => by
+    rw [tree, Tree.labels_node] at hl
+    rcases List.mem_cons.mp hl with rfl | hl
+    · exact List.prefix_refl _
+    · exact itemTrees_under hh items p (itemHint h) l hl
+  | .record fields, p, h, l, hl => by
+    rw [tree, Tree.labels_node] at hl
+    rcases List.mem_cons.mp hl with rfl | hl
+    · exact List.prefix_refl _
+    · split at hl
+      · simp [Tree.labelsAll] at hl
+      · exact fieldTrees_under hh fields p h _ l hl
+
+theorem itemTrees_under (hh : ∀ p h c, ∀ l ∈ Tree.labelsAll (hang p h c), p <+: l.path) :
+    ∀ (items : List (Position × Value)) (p : Path) (h : Hint),
+      ∀ l ∈ Tree.labelsAll (itemTrees hang p h items), p <+: l.path
+  | [], _, _, l, hl => by simp [itemTrees, Tree.labelsAll] at hl
+  | (q, x) :: rest, p, h, l, hl => by
+    simp only [itemTrees, Tree.labelsAll_cons, List.mem_append] at hl
+    rcases hl with hl | hl
+    · exact (List.prefix_append p [.element q]).trans (tree_under hh x _ _ l hl)
+    · exact itemTrees_under hh rest p h l hl
+
+theorem fieldTrees_under (hh : ∀ p h c, ∀ l ∈ Tree.labelsAll (hang p h c), p <+: l.path) :
+    ∀ (fields : List (CellId × Value)) (p : Path) (h : Hint) (kind : Option CellId),
+      ∀ l ∈ Tree.labelsAll (fieldTrees hang p h kind fields), p <+: l.path
+  | [], _, _, _, l, hl => by simp [fieldTrees, Tree.labelsAll] at hl
+  | (f, x) :: rest, p, h, kind, l, hl => by
+    simp only [fieldTrees, Tree.labelsAll_cons, List.mem_append] at hl
+    rcases hl with hl | hl
+    · exact (List.prefix_append p [.key f]).trans (tree_under hh x _ _ l hl)
+    · exact fieldTrees_under hh rest p h kind l hl
+end
+
+end under
+
+/-- What hangs under a cell is under the cell. -/
+theorem linked_under (ln : Links) : ∀ (n : Nat) (p : Path) (h : Hint) (c : CellId),
+    ∀ l ∈ Tree.labelsAll (linked ln n p h c), p <+: l.path
+  | 0, _, _, _, l, hl => by simp [linked, Tree.labelsAll] at hl
+  | n + 1, p, h, c, l, hl => by
+    simp only [linked] at hl
+    cases ht : target ln p h c with
+    | none => simp [ht, Tree.labelsAll] at hl
+    | some d =>
+      simp only [ht, Tree.labelsAll_cons, List.mem_append] at hl
+      rcases hl with hl | hl
+      · exact (List.prefix_append p [.follow]).trans (tree_under (linked ln n) (linked_under ln n) d _ _ l hl)
+      · simp [Tree.labelsAll] at hl
+
+/-- A cell is hung the same by two sets of links that agree on the fold
+where it is and on its definition. -/
+theorem target_same (ln ln' : Links) (p : Path) (h : Hint) (c : CellId)
+    (hfolds : ln'.folds.find? (·.1 == p) = ln.folds.find? (·.1 == p))
+    (hc : ln'.cells[c]? = ln.cells[c]?) : target ln' p h c = target ln p h c := by
+  have look : lookup ln'.cells c = lookup ln.cells c := by simp only [lookup, hc]
+  have open_ : ∀ plain, isOpen ln' p c plain = isOpen ln p c plain := by
+    intro plain
+    simp only [isOpen, hfolds, look, hc]
+  have opens_ : opens ln' p h c = opens ln p h c := by
+    cases h <;> simp only [opens, open_]
+  simp only [target, opens_, look]
+
+/-- A value's tree is the same hung by two sets of links, if they hang
+every cell in it the same: nothing in it is opened, shut or redefined. -/
+theorem linked_same (ln ln' : Links) (quiet : Label → Prop)
+    (htarget : ∀ l c, quiet l → l.value = .cell c → target ln' l.path l.hint c = target ln l.path l.hint c) :
+    ∀ (n : Nat) (v : Value) (p : Path) (h : Hint),
+      (∀ l ∈ Tree.labels (tree (linked ln n) p h v), quiet l) → tree (linked ln' n) p h v = tree (linked ln n) p h v
+  | 0, v, p, h, hq =>
+    tree_same (linked ln 0) (linked ln' 0) quiet (fun p h c _ => by rw [cell_tree, cell_tree]; rfl) v p h hq
+  | n + 1, v, p, h, hq =>
+    tree_same (linked ln (n + 1)) (linked ln' (n + 1)) quiet (fun p h c hc => by
+      rw [cell_tree] at hc
+      have ht : target ln' p h c = target ln p h c :=
+        htarget { label p h (.cell c) with opened := !(linked ln (n + 1) p h c).isEmpty } c
+          (hc _ (by simp [Tree.labels_node])) rfl
+      rw [cell_tree, cell_tree]
+      simp only [linked, ht]
+      cases hd : target ln p h c with
+      | none => rfl
+      | some d =>
+        have inner : ∀ l ∈ Tree.labels (tree (linked ln n) (p ++ [Step.follow]) (linkHint h) d), quiet l := by
+          intro l hl
+          refine hc l ?_
+          simp only [linked, hd, Tree.labels_node, Tree.labelsAll_cons, List.mem_cons, List.mem_append]
+          exact Or.inr (Or.inl hl)
+        simp only
+        rw [linked_same ln ln' quiet htarget n d _ _ inner]) v p h hq
+
+/-! ## The tree's edits -/
+
 /-- The tree's edits and the seed after, for an edit of what it's under
-and a run of edits of the seed: its cells relinked, unless neither the
-definitions nor the folds change; then the seed's edits. `u'` is what
-it's under after the edit, which whoever asks has worked out. -/
-def treed.dfWith (u' u : Under.Value) (seed : Seed) (t : Tree Label) (d : Under.Edit) (es : List Seed.Edit) :
-    List (Tree.Edit Label) × Seed :=
+and a run of edits of the seed: its cells relinked, unless `still` says
+the tree hangs as it did; then the seed's edits. `u'` is what it's under
+after the edit, which whoever asks has worked out. -/
+def treed.dfWith (still : Bool) (u' u : Under.Value) (seed : Seed) (t : Tree Label) (d : Under.Edit)
+    (es : List Seed.Edit) : List (Tree.Edit Label) × Seed :=
   let first :=
-    if d.2.isEmpty && decide (d.1.folds = u.1.folds) then []
-    else relinkTree (relinkCell (links u) (links u') (touchedBy d.2) follows) t
+    if still then [] else relinkTree (relinkCell (links u) (links u') (touchedBy d.2) follows) t
   let made := reseeds (linked (links u') follows) es seed
   (first ++ made.1, made.2)
 
-/-- With what it's under after the edit worked out here. -/
-def treed.df (u : Under.Value) (seed : Seed) (t : Tree Label) (d : Under.Edit) (es : List Seed.Edit) :
-    List (Tree.Edit Label) × Seed :=
-  treed.dfWith (Under.apply d u) u seed t d es
+/-- An edit that writes no definition and leaves the folds hangs every
+tree as it was. -/
+theorem still_of_calm (u : Under.Value) (d : Under.Edit) (seed : Seed) (h1 : d.2 = []) (h2 : d.1.folds = u.1.folds) :
+    seed.tree (linked (links (Under.apply d u)) follows) = seed.tree (linked (links u) follows) := by
+  obtain ⟨seen, cells⟩ := u
+  obtain ⟨seen', ces⟩ := d
+  cases h1
+  show seed.tree (linked ⟨cells, seen'.folds⟩ follows) = seed.tree (linked ⟨cells, seen.folds⟩ follows)
+  rw [h2]
 
-/-- A seed's tree hung with definitions, as an incremental function of
-what it's under and the seed. It keeps them, and the tree. -/
-def treed : Cached (prod Under (runs Seeds)) (runs (Tree.edits Label)) where
-  Cache := Under.Value × Seed × Tree Label
-  f a := (a.2.tree (linked (links a.1) follows), (a.1, a.2, a.2.tree (linked (links a.1) follows)))
-  df k d :=
-    let made := treed.df k.1 k.2.1 k.2.2 d.1 d.2
-    (made.1, (Under.apply d.1 k.1, made.2, run (Tree.edits Label) made.1 k.2.2))
-
-theorem treed_df_ok (u : Under.Value) (seed : Seed) (d : Under.Edit) (es : List Seed.Edit) :
-    (treed.df u seed (seed.tree (linked (links u) follows)) d es).2 = run Seeds es seed ∧
-      run (Tree.edits Label) (treed.df u seed (seed.tree (linked (links u) follows)) d es).1
+/-- The tree's edits are right: they take the seed's tree to the tree of
+the seed after its edits, hung with what it's under after its edit. -/
+theorem treed_df_ok (still : Bool) (u : Under.Value) (seed : Seed) (d : Under.Edit) (es : List Seed.Edit)
+    (hstill : still = true →
+      seed.tree (linked (links (Under.apply d u)) follows) = seed.tree (linked (links u) follows)) :
+    (treed.dfWith still (Under.apply d u) u seed (seed.tree (linked (links u) follows)) d es).2 = run Seeds es seed ∧
+      run (Tree.edits Label)
+          (treed.dfWith still (Under.apply d u) u seed (seed.tree (linked (links u) follows)) d es).1
           (seed.tree (linked (links u) follows)) =
         (run Seeds es seed).tree (linked (links (Under.apply d u)) follows) := by
   obtain ⟨r1, r2⟩ := reseeds_ok (linked (links (Under.apply d u)) follows) es seed
   refine ⟨r1, ?_⟩
-  simp only [treed.df, treed.dfWith]
+  simp only [treed.dfWith]
   rw [run_append]
   have first : run (Tree.edits Label)
-      (if d.2.isEmpty && decide (d.1.folds = u.1.folds) then []
+      (if still then []
         else relinkTree (relinkCell (links u) (links (Under.apply d u)) (touchedBy d.2) follows)
           (seed.tree (linked (links u) follows))) (seed.tree (linked (links u) follows)) =
       seed.tree (linked (links (Under.apply d u)) follows) := by
-    cases hc : (d.2.isEmpty && decide (d.1.folds = u.1.folds)) with
-    | true =>
-      obtain ⟨h1, h2⟩ : d.2 = [] ∧ d.1.folds = u.1.folds := by simpa using hc
-      obtain ⟨seen, cells⟩ := u
-      obtain ⟨seen', ces⟩ := d
-      cases h1
-      show seed.tree (linked ⟨cells, seen.folds⟩ follows) = seed.tree (linked ⟨cells, seen'.folds⟩ follows)
-      rw [h2]
+    cases hc : still with
+    | true => exact (hstill hc).symm
     | false =>
       simp only [Bool.false_eq_true, ite_false]
       exact relinkTree_ok _ _ _
@@ -463,13 +622,5 @@ theorem treed_df_ok (u : Under.Value) (seed : Seed) (d : Under.Edit) (es : List 
             rw [cells_untouched d.2 u.2 c hc]) follows) seed.value seed.path seed.hint
   rw [first]
   exact r2
-
-theorem treed_ok : treed.ok := by
-  intro a d
-  obtain ⟨h1, h2⟩ := treed_df_ok a.1 a.2 d.1 d.2
-  show (run (Tree.edits Label) _ (a.2.tree (linked (links a.1) follows)), _) =
-    ((run Seeds d.2 a.2).tree (linked (links (Under.apply d.1 a.1)) follows), _)
-  simp only [treed, h1, h2]
-  rfl
 
 end Progred.Derived
