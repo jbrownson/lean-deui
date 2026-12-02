@@ -60,8 +60,11 @@ Read `README.md` first for what the repository is.
   has is the label the selection is adding (`pending`, `selKey`). It
   reads the selection, results and errors only
   through the node's `View`; something new a doc depends on goes into
-  `View`, `view` and `differs`. A value the node hasn't got is a hole the
-  node draws itself: the selection never changes the tree.
+  `View`, `view` and `differs`. A node sees the selection only at itself
+  or a step in: the walk for a selection moved goes by its path
+  (`enters`, `differs_off`), so a form that showed a selection further off would
+  break that law. A value the node hasn't got is a hole the node draws
+  itself: the selection never changes the tree.
 - What hangs under a cell is the tree's to say (`Derived/Links.lean`),
   and a form reads only whether something does. A part is given only the
   folds, the selection and the errors in it (`narrow`); something new

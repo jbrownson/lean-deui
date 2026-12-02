@@ -86,14 +86,14 @@ new axiom. -/
 /-- info: 'Deui.Tree.Edit.note_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Deui.Tree.Edit.note_ok
 
-/-- info: 'Deui.Tree.refreshBy_eq' depends on axioms: [propext] -/
-#guard_msgs in #print axioms Deui.Tree.refreshBy_eq
-
 /-- info: 'Deui.Tree.renote_ok' depends on axioms: [propext] -/
 #guard_msgs in #print axioms Deui.Tree.renote_ok
 
 /-- info: 'Deui.Tree.redrawn_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Deui.Tree.redrawn_ok
+
+/-- info: 'Deui.Tree.refreshGuided_eq' depends on axioms: [propext] -/
+#guard_msgs in #print axioms Deui.Tree.refreshGuided_eq
 
 /-- info: 'Deui.Cached.keeping_ok' does not depend on any axioms -/
 #guard_msgs in #print axioms Deui.Cached.keeping_ok

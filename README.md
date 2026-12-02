@@ -91,10 +91,13 @@ module does.
   answer to a second. Which keys a node reads is a function of the tree,
   and a summary of it can be kept beside the tree: a note for each node,
   of itself and everything under it (`notes`), kept by the tree's own
-  edits (`Edit.note_ok`). A walk that asks each node what its note
-  answers then goes only where a note says to, and gives what the walk
-  of every node gives (`refreshBy_eq`, `renote_ok`). Progred's view is
-  built on it (`Progred/Derived/`).
+  edits (`Edit.note_ok`, `renote_ok`). A walk can then be guided two
+  ways at once: by the notes, which say what's read under a node, and by
+  the node's own label, where how the nodes under it stand to it is
+  known from how the tree is made (`nested`). It passes a subtree both
+  say nothing's stale in, and gives what the walk of every node gives
+  (`refreshGuided_eq`). Progred's view is built on it
+  (`Progred/Derived/`).
 - `App.lean`: an app: a state, a `Cached` view from runs of its edits to
   runs of the scene's, and handlers, from the state and what a press hit,
   a key, text typed or the wheel, to edits; a handler also reads what the
@@ -164,8 +167,8 @@ version does, what this one decides, and what isn't here yet.
   selection where it's at the node or a step in (`Derived/Forms.lean`); so
   an edit draws again the nodes that could show it, and no others. A part
   keeps notes of which cells its nodes read, a few bits a node, so a
-  definition written goes only to the nodes whose notes have it
-  (`framed_ok`). `part_ok` is the law of a part's lines
+  definition written goes only to the nodes whose notes have it, and the
+  selection goes only to the nodes its path passes (`framed_ok`). `part_ok` is the law of a part's lines
   (`Derived/Part.lean`); a part is drawn with the selection, the folds
   and the errors that are in it (`tree_inside`).
 - `Model.lean`, `Editing.lean`: the editor: selection, navigation by what's
@@ -208,7 +211,7 @@ wheel takes about 25 µs, an arrow key 55 µs, a keystroke of typing 0.1 to
 0.4 ms, and writing a definition that a tenth of the entries reach 5 ms,
 against 21 ms to lay the document out from nothing. On the same entries
 as one part, a list at the root (`progred_measure 300 one`): an arrow key
-50 µs, a keystroke 1.2 to 1.6 ms, a function added 2 ms. `docs/progred-port.md`
+50 µs, a keystroke 0.3 to 0.45 ms, a function added 0.6 to 1.4 ms. `docs/progred-port.md`
 says what each of those is made of, and what's owed.
 
 Keys: Tab and Shift+Tab go to the next and previous place a value can go;

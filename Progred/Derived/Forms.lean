@@ -545,8 +545,9 @@ def view (seen : Display.Seen) (l : Label) : View :=
 
 /-- What an edit of what a part is drawn under is, worked out once for a
 walk: the states before and after, how deep each one's selection is,
-whether what evaluations and functions gave is the very same, and whether
-any definition is written. -/
+whether what evaluations and functions gave, and what errors are about,
+is the very same, whether any definition is written, and whether the
+selection is another. -/
 structure Edited where
   before : Under.Value
   edit : Under.Edit
@@ -555,10 +556,12 @@ structure Edited where
   same : Bool
   sameFailing : Bool
   written : Bool
+  moved : Bool
 
 def edited (c : Under.Value) (d : Under.Edit) : Edited :=
   ⟨c, d, depthOf c.1.selection, depthOf d.1.selection,
-    equal d.1.results c.1.results && equal d.1.layouts c.1.layouts, equal d.1.failing c.1.failing, !d.2.isEmpty⟩
+    equal d.1.results c.1.results && equal d.1.layouts c.1.layouts, equal d.1.failing c.1.failing, !d.2.isEmpty,
+    decide (d.1.selection ≠ c.1.selection)⟩
 
 /-- Whether what a node sees could differ across an edit. A node nowhere
 near either selection sees neither; one not drawn from its whole value
@@ -620,18 +623,88 @@ def ownBy (seen : Display.Seen) (u : Under.Value) (l : Label) : Doc :=
 /-- A node's own doc, under what a part is drawn under. -/
 def own (u : Under.Value) (l : Label) : Doc := ownBy u.1 u l
 
+/-! ## Where the selection is
+
+A node sees the selection only where it's at the node or a step in, so the
+nodes an edit of the selection can change are on the way to it: at paths
+the selection's starts with. A node's path says so, and every node under
+it is at a path that goes on from its own (`tree_nested`); so a walk for
+the selection enters only the nodes on the way, to where it was and to
+where it is, and none when it hasn't moved. -/
+
+/-- Whether a node is on the way to a selection: the selection's path
+starts with the node's. -/
+def onWay (sel : Option Selection) (l : Label) : Bool :=
+  match sel with
+  | some s => l.path.isPrefixOf s.path
+  | none => false
+
+/-- Whether a node is on the way to the selection before an edit, or to
+the one after, where they're not the same. -/
+def enters (p : Edited) (l : Label) : Bool :=
+  p.moved && (onWay p.before.1.selection l || onWay p.edit.1.selection l)
+
+theorem stepIn_prefix (a b : Path) (h : stepIn a b = true) : b <+: a := by
+  induction a generalizing b with
+  | nil => cases b <;> simp [stepIn] at h
+  | cons x xs ih =>
+    cases b with
+    | nil => exact List.nil_prefix
+    | cons y ys =>
+      simp only [stepIn, Bool.and_eq_true, beq_iff_eq] at h
+      rw [h.1]
+      exact List.cons_prefix_cons.mpr ⟨rfl, ih ys h.2⟩
+
+/-- A node that isn't on the way to a selection isn't near it. -/
+theorem near_off (depth : Nat) (sel : Option Selection) (x : Label) (h : onWay sel x = false) :
+    near depth sel x = false := by
+  cases sel with
+  | none => rfl
+  | some s =>
+    simp only [onWay] at h
+    have off : ¬ x.path <+: s.path := fun hp => by simp [List.isPrefixOf_iff_prefix.mpr hp] at h
+    have at_ : (s.path == x.path) = false :=
+      Bool.eq_false_iff.mpr fun e => off (by rw [eq_of_beq e]; exact List.prefix_refl _)
+    have in_ : stepIn s.path x.path = false := Bool.eq_false_iff.mpr fun e => off (stepIn_prefix _ _ e)
+    simp only [near, at_, in_, Bool.and_false, Bool.or_self]
+
+/-- Nor is any node under it on the way. -/
+theorem onWay_under (sel : Option Selection) (l x : Label) (h : l.path <+: x.path) (hl : onWay sel l = false) :
+    onWay sel x = false := by
+  cases sel with
+  | none => rfl
+  | some s =>
+    simp only [onWay] at hl ⊢
+    refine Bool.eq_false_iff.mpr fun hx => ?_
+    have on : l.path <+: s.path := h.trans (List.isPrefixOf_iff_prefix.mp hx)
+    simp [List.isPrefixOf_iff_prefix.mpr on] at hl
+
+/-- Nor is a node under one that isn't entered. -/
+theorem enters_under (p : Edited) (l x : Label) (h : l.path <+: x.path) (hl : enters p l = false) :
+    enters p x = false := by
+  simp only [enters, Bool.and_eq_false_iff, Bool.or_eq_false_iff] at hl ⊢
+  rcases hl with hl | hl
+  · exact Or.inl hl
+  · exact Or.inr ⟨onWay_under _ l x h hl.1, onWay_under _ l x h hl.2⟩
+
+/-- Where what evaluations and functions gave and what errors are about
+is the same, a node that isn't entered sees what it saw. -/
+theorem differs_off (c : Under.Value) (d : Under.Edit) (hs : (edited c d).same = true)
+    (hf : (edited c d).sameFailing = true) (x : Label) (h : enters (edited c d) x = false) :
+    differs (edited c d) x = false := by
+  simp only [enters, Bool.and_eq_false_iff, Bool.or_eq_false_iff] at h
+  rcases h with h | h
+  · have same : d.1.selection = c.1.selection := by simpa [edited] using h
+    simp only [edited, Bool.and_eq_true] at hs hf
+    simp [differs, edited, same, hs.1, hs.2, hf]
+  · simp [differs, near_off _ _ x h.1, near_off _ _ x h.2, hs, hf]
+
 /-- Whether an edit could change a node's own doc: it changes what the
 node sees, or writes one of its keys. -/
 def stale (p : Edited) (l : Label) : Bool :=
   differs p l ||
     (p.written &&
       Tree.touched2 get touches (fun l' => keys1 (seenBy l' p.before.1.selection) l') keys2 p.before p.edit l)
-
-/-- Whether an edit leaves the selection, what evaluations gave, what
-functions gave and what errors are about as they were. -/
-def seenSame (c : Under.Value) (d : Under.Edit) : Bool :=
-  decide (d.1.selection = c.1.selection) && equal d.1.results c.1.results &&
-    equal d.1.layouts c.1.layouts && equal d.1.failing c.1.failing
 
 /-- A node that sees the same by two states is drawn the same by them,
 under the same definitions. -/
@@ -647,12 +720,6 @@ theorem ownBy_cells (seen : Display.Seen) (u u' : Under.Value) (l : Label) (h : 
     funext k
     simp only [Tree.only, get, h]
   simp only [ownBy, Tree.reading2, same]
-
-theorem view_same (c : Under.Value) (d : Under.Edit) (l : Label) (h : seenSame c d = true) :
-    view d.1 l = view c.1 l := by
-  simp only [seenSame, Bool.and_eq_true, decide_eq_true_eq] at h
-  obtain ⟨⟨⟨h2, h3⟩, h4⟩, h5⟩ := h
-  simp only [view, h2, equal_sound _ _ h3, equal_sound _ _ h4, equal_sound _ _ h5]
 
 /-- A node none of whose keys an edit writes is drawn, by what it saw, as
 it was. -/
@@ -953,21 +1020,23 @@ abbrev Framed : EditStructure := prod (latest Nat) (runs (Fit.edits Span))
 abbrev Lines : EditStructure := runs (Lists.editStructure (Deui.whole (plain Line)))
 
 /-- The frames' edit and what's kept after, for an edit of what a part is
-drawn under and a run of edits of its seed. The definitions written are
-followed by the notes: the tree hangs as it did if its top note has none
-of them and no fold changed, and else its cells are relinked; the nodes
-that read one are drawn again, and noted again, by walks that go only
-where a note has one. An edit of what nodes see besides draws again every
-node that sees something else. Then the seed's edits, as the tree's, the
-frames' and the notes'. -/
+drawn under and a run of edits of its seed. The nodes the edit makes
+stale are drawn again by one walk, which goes two ways at once: along the
+selection's path, where it was and where it is, and wherever a note has
+a definition that's written. Where what evaluations or functions gave
+changed, or what errors are about, every node is asked. The tree hangs as
+it did if its top note has no definition written and no fold changed, and
+else its cells are relinked; the notes are taken again where a note has
+one. Then the seed's edits, as the tree's, the frames' and the notes'. -/
 def framed.df (u : Under.Value) (seed : Seed) (t : Tree Label) (n : Tree Nat) (d : Under.Edit)
     (es : List Seed.Edit) : Framed.Edit × (Under.Value × Seed × Tree Label × Tree Nat) :=
   let u' := Under.apply d u
+  let p := edited u d
   let w := wrote u d
   let made := treed.dfWith (w.miss (Tree.top n) && decide (d.1.folds = u.1.folds)) u' u seed t d es
   let first :=
-    if seenSame u d then Tree.refreshBy (own u') (touched u d) w.miss t n
-    else Tree.refresh (own u') (stale (edited u d)) t
+    if p.same && p.sameFailing then Tree.refreshGuided (own u') (stale p) (enters p) w.miss t n
+    else Tree.refresh (own u') (stale p) t
   ((d.1.ribbon, first ++ lift.run (Tree.framed (own u')) made.1 t),
     (u', made.2, run (Tree.edits Label) made.1 t,
       Tree.Edit.noteRun (note u') join made.1 t (Tree.renote (note u') join w.miss t n)))
@@ -987,7 +1056,9 @@ theorem framed_ok : framed.ok := by
   intro a d
   obtain ⟨u, seed⟩ := a
   obtain ⟨du, es⟩ := d
-  generalize ht : seed.tree (linked (links u) follows) = t
+  have nested : Tree.nested Label.over (seed.tree (linked (links u) follows)) :=
+    tree_nested _ (linked_under (links u) follows) (linked_nested (links u) follows) _ _ _
+  generalize ht : seed.tree (linked (links u) follows) = t at nested
   -- What a subtree whose note the edit misses has of each of its nodes.
   have under : (wrote u du).miss (Tree.top (Tree.notes (note u) join t)) = true →
       ∀ l ∈ Tree.labels t, (wrote u du).miss (note u l) = true :=
@@ -998,28 +1069,38 @@ theorem framed_ok : framed.ok := by
     intro h
     simp only [Bool.and_eq_true, decide_eq_true_eq] at h
     refine linked_same (links u) (links (Under.apply du u))
-      (fun l => ∀ c, l.value = .cell c → touchedBy du.2 c = false) ?_ follows seed.value seed.path seed.hint ?_
-    · intro l c hl hv
-      exact target_same _ _ _ _ c (congrArg (List.find? (·.1 == l.path)) h.2) (cells_untouched du.2 u.2 c (hl c hv))
+      (fun l => ∀ x, l.value = .cell x → touchedBy du.2 x = false) ?_ follows seed.value seed.path seed.hint ?_
+    · intro l x hl hv
+      exact target_same _ _ _ _ x (congrArg (List.find? (·.1 == l.path)) h.2) (cells_untouched du.2 u.2 x (hl x hv))
     · intro l hl
       exact (missed_node u du l (under h.1 l (ht ▸ hl))).2.2
   obtain ⟨t1, t2⟩ := treed_df_ok _ u seed du es hstill
   rw [ht] at t1 t2
-  -- The frames' edits.
+  -- The frames' edits: the guided walk gives what the walk of every node does.
   have first : run (Fit.edits Span)
-      (if seenSame u du then
-        Tree.refreshBy (own (Under.apply du u)) (touched u du) (wrote u du).miss t (Tree.notes (note u) join t)
+      (if (edited u du).same && (edited u du).sameFailing then
+        Tree.refreshGuided (own (Under.apply du u)) (stale (edited u du)) (enters (edited u du)) (wrote u du).miss t
+          (Tree.notes (note u) join t)
       else Tree.refresh (own (Under.apply du u)) (stale (edited u du)) t)
       (Tree.frame (own u) t) = Tree.frame (own (Under.apply du u)) t := by
-    cases hs : seenSame u du with
-    | false => exact Tree.refresh_ok _ _ _ t fun l _ h => own_stale u du l h
+    have whole := Tree.refresh_ok (own u) (own (Under.apply du u)) (stale (edited u du)) t
+      fun l _ h => own_stale u du l h
+    cases hp : ((edited u du).same && (edited u du).sameFailing) with
+    | false => exact whole
     | true =>
+      simp only [Bool.and_eq_true] at hp
       simp only [ite_true]
-      rw [Tree.refreshBy_eq _ _ (note u) join _ (wrote u du).miss_join (fun l h => (missed_node u du l h).1) t]
-      refine Tree.refresh_ok _ _ _ t fun l _ h => ?_
-      show ownBy du.1 (Under.apply du u) l = ownBy u.1 u l
-      rw [ownBy_view u.1 du.1 _ l (view_same u du l hs)]
-      exact own_untouched u du l h
+      rw [Tree.refreshGuided_eq _ _ (enters (edited u du)) Label.over (note u) join _ (wrote u du).miss_join
+        (fun l x hl hx hm => by
+          have off : enters (edited u du) x = false := by
+            rcases hx with rfl | hx
+            · exact hl
+            · exact enters_under _ l x hx hl
+          have quiet := (missed_node u du x hm).1
+          simp only [touched] at quiet
+          simp only [stale, differs_off u du hp.1 hp.2 x off, Bool.false_or, Bool.and_eq_false_iff]
+          exact Or.inr quiet) t nested]
+      exact whole
   have frames := Tree.redrawn_ok (own u) (own (Under.apply du u)) _ t
     (treed.dfWith ((wrote u du).miss (Tree.top (Tree.notes (note u) join t)) && decide (du.1.folds = u.1.folds))
       (Under.apply du u) u seed t du es).1 first

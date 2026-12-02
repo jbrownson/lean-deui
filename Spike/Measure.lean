@@ -94,6 +94,10 @@ def main (args : List String) : IO Unit := do
       if args.contains "structure" then
         -- What changes of structure cost, one at a time: an element of the first entry's list.
         let mut m ← timed "to a number in a list" m (List.replicate 7 (key 63235))
+        if args.contains "element" then
+          let _ ← timed "an element added and taken away, 100 times" m
+            ((List.range 100).flatMap fun _ => [key 13, .text "5", key 13, key 127, key 127])
+          return
         for (name, e) in [("Return: a place for an element", key 13), ("typing a digit", .text "5"),
             ("Return: the element", key 13), ("Backspace: the element to a hole", key 127),
             ("Backspace: the hole gone", key 127), ("undo", .key 'z'.toNat.toUInt32 true 2),

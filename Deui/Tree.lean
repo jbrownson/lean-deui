@@ -545,11 +545,15 @@ theorem notesAll_all (μ : L → M) (join : M → M → M) (holds : M → Bool)
     · exact notesAll_all μ join holds h ks (fun n hn => hk n (by simp [notesAll, hn])) x hx
 end
 
-/-! ## Walks the notes guide
+/-! ## Walks that are guided
 
-A walk that asks each node something its note answers can go by the notes
-kept beside the tree: where a note says no for a whole subtree, the walk
-doesn't enter it. What it gives is what the walk of every node gives. -/
+A walk that asks each node whether it's stale needn't enter a subtree
+that it can tell has nothing stale in it. Two things can tell it. The
+notes kept beside the tree: a note says no for everything under it at
+once. And the tree's own shape: where a node's label says nothing under
+it could be stale, which takes knowing how every node under a node stands
+to it (`nested`), a property of how the tree was made. What the guided
+walk gives is what the walk of every node gives. -/
 
 mutual
 /-- A tree with nothing stale in it has no node to draw again. -/
@@ -570,54 +574,80 @@ theorem refreshKids_none (own : L → Fit.Doc S) (stale : L → Bool) : ∀ ks :
 end
 
 mutual
-/-- The edits that draw again each stale node, by the tree's notes: a
-subtree whose note `miss` holds of isn't entered. -/
-def refreshBy (own : L → Fit.Doc S) (stale : L → Bool) (miss : M → Bool) : Tree L → Tree M → List (Fit.Edit S)
+/-- Whether every node of a tree has each node under it standing to it as
+`below` says. -/
+def nested (below : L → L → Prop) : Tree L → Prop
+  | .node l kids => (∀ x ∈ labelsAll kids, below l x) ∧ nestedAll below kids
+
+def nestedAll (below : L → L → Prop) : List (Tree L) → Prop
+  | [] => True
+  | k :: ks => nested below k ∧ nestedAll below ks
+end
+
+mutual
+/-- The edits that draw again each stale node, by the tree's labels and
+its notes: a subtree is entered only if `enter` holds of its node's label
+or `miss` doesn't of its note. -/
+def refreshGuided (own : L → Fit.Doc S) (stale : L → Bool) (enter : L → Bool) (miss : M → Bool) :
+    Tree L → Tree M → List (Fit.Edit S)
   | .node l kids, .node m ns =>
-    if miss m then []
+    if !enter l && miss m then []
     else
-      let runs := refreshKidsBy own stale miss kids ns
+      let runs := refreshKidsGuided own stale enter miss kids ns
       let below := if runs.isEmpty then [] else [Fit.Edit.each runs]
       if stale l then .reshape (own l) ((List.range kids.length).map .kept) :: below else below
 
-def refreshKidsBy (own : L → Fit.Doc S) (stale : L → Bool) (miss : M → Bool) :
+def refreshKidsGuided (own : L → Fit.Doc S) (stale : L → Bool) (enter : L → Bool) (miss : M → Bool) :
     List (Tree L) → List (Tree M) → List (List (Fit.Edit S))
   | k :: ks, n :: ns =>
-    let run := refreshBy own stale miss k n
-    let rest := refreshKidsBy own stale miss ks ns
+    let run := refreshGuided own stale enter miss k n
+    let rest := refreshKidsGuided own stale enter miss ks ns
     if run.isEmpty && rest.isEmpty then [] else run :: rest
   | _, _ => []
 end
 
 mutual
-/-- Going by the notes gives the edits the whole walk gives, if what
-`miss` holds of a sum it holds of what was summed, and no node whose own
-note it holds of is stale. -/
-theorem refreshBy_eq (own : L → Fit.Doc S) (stale : L → Bool) (μ : L → M) (join : M → M → M) (miss : M → Bool)
+/-- The guided walk gives the edits the whole walk gives: if what `miss`
+holds of a sum it holds of what was summed; and if, at a node `enter`
+doesn't hold of or under one, a node whose own note `miss` holds of isn't
+stale. -/
+theorem refreshGuided_eq (own : L → Fit.Doc S) (stale : L → Bool) (enter : L → Bool) (below : L → L → Prop)
+    (μ : L → M) (join : M → M → M) (miss : M → Bool)
     (hjoin : ∀ a b, miss (join a b) = true → miss a = true ∧ miss b = true)
-    (hmiss : ∀ l, miss (μ l) = true → stale l = false) :
-    ∀ t : Tree L, refreshBy own stale miss t (notes μ join t) = refresh own stale t
-  | .node l kids => by
+    (hskip : ∀ l x, enter l = false → (x = l ∨ below l x) → miss (μ x) = true → stale x = false) :
+    ∀ t : Tree L, nested below t → refreshGuided own stale enter miss t (notes μ join t) = refresh own stale t
+  | .node l kids, h => by
     have e : notes μ join (.node l kids) =
         .node (sum join (μ l) (notesAll μ join kids)) (notesAll μ join kids) := by simp only [notes]
-    rw [e, refreshBy]
-    cases hm : miss (sum join (μ l) (notesAll μ join kids)) with
+    simp only [nested] at h
+    rw [e, refreshGuided]
+    cases hs : (!enter l && miss (sum join (μ l) (notesAll μ join kids))) with
     | true =>
+      simp only [Bool.and_eq_true, Bool.not_eq_true'] at hs
       simp only [ite_true]
-      refine (refresh_none own stale _ fun x hx => hmiss x ?_).symm
-      exact notes_all μ join miss hjoin (.node l kids) (by rw [e]; exact hm) x hx
+      have all := notes_all μ join miss hjoin (.node l kids) (by rw [e]; exact hs.2)
+      refine (refresh_none own stale _ fun x hx => ?_).symm
+      refine hskip l x hs.1 ?_ (all x hx)
+      rw [labels_node] at hx
+      rcases List.mem_cons.mp hx with rfl | hx
+      · exact Or.inl rfl
+      · exact Or.inr (h.1 x hx)
     | false =>
       simp only [Bool.false_eq_true, ite_false, refresh,
-        refreshKidsBy_eq own stale μ join miss hjoin hmiss kids]
+        refreshKidsGuided_eq own stale enter below μ join miss hjoin hskip kids h.2]
 
-theorem refreshKidsBy_eq (own : L → Fit.Doc S) (stale : L → Bool) (μ : L → M) (join : M → M → M) (miss : M → Bool)
+theorem refreshKidsGuided_eq (own : L → Fit.Doc S) (stale : L → Bool) (enter : L → Bool) (below : L → L → Prop)
+    (μ : L → M) (join : M → M → M) (miss : M → Bool)
     (hjoin : ∀ a b, miss (join a b) = true → miss a = true ∧ miss b = true)
-    (hmiss : ∀ l, miss (μ l) = true → stale l = false) :
-    ∀ ks : List (Tree L), refreshKidsBy own stale miss ks (notesAll μ join ks) = refreshKids own stale ks
-  | [] => by simp only [refreshKidsBy, refreshKids]
-  | k :: ks => by
-    simp only [notesAll, refreshKidsBy, refreshKids, refreshBy_eq own stale μ join miss hjoin hmiss k,
-      refreshKidsBy_eq own stale μ join miss hjoin hmiss ks]
+    (hskip : ∀ l x, enter l = false → (x = l ∨ below l x) → miss (μ x) = true → stale x = false) :
+    ∀ ks : List (Tree L), nestedAll below ks →
+      refreshKidsGuided own stale enter miss ks (notesAll μ join ks) = refreshKids own stale ks
+  | [], _ => by simp only [refreshKidsGuided, refreshKids]
+  | k :: ks, h => by
+    simp only [nestedAll] at h
+    simp only [notesAll, refreshKidsGuided, refreshKids,
+      refreshGuided_eq own stale enter below μ join miss hjoin hskip k h.1,
+      refreshKidsGuided_eq own stale enter below μ join miss hjoin hskip ks h.2]
 end
 
 mutual

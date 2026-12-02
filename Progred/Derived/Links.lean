@@ -513,6 +513,51 @@ theorem fieldTrees_under (hh : ∀ p h c, ∀ l ∈ Tree.labelsAll (hang p h c),
     · exact fieldTrees_under hh rest p h kind l hl
 end
 
+/-- A node is over another when the other's path goes on from its own. -/
+def Label.over (a b : Label) : Prop := a.path <+: b.path
+
+mutual
+/-- Every node of a value's tree has the nodes under it at paths that go
+on from its own, if that's so of what hangs under each cell. -/
+theorem tree_nested (hh : ∀ p h c, ∀ l ∈ Tree.labelsAll (hang p h c), p <+: l.path)
+    (hn : ∀ p h c, Tree.nestedAll Label.over (hang p h c)) :
+    ∀ (v : Value) (p : Path) (h : Hint), Tree.nested Label.over (tree hang p h v)
+  | .cell c, p, h => by
+    rw [cell_tree]
+    simp only [Tree.nested]
+    exact ⟨fun x hx => hh p h c x hx, hn p h c⟩
+  | .blob b, p, h => by
+    rw [tree]
+    simp [Tree.nested, Tree.nestedAll, Tree.labelsAll]
+  | .list items, p, h => by
+    rw [tree]
+    simp only [Tree.nested]
+    exact ⟨fun x hx => itemTrees_under hang hh items p (itemHint h) x hx, itemTrees_nested hh hn items p (itemHint h)⟩
+  | .record fields, p, h => by
+    rw [tree]
+    simp only [Tree.nested]
+    split
+    · simp [Tree.nestedAll, Tree.labelsAll]
+    · exact ⟨fun x hx => fieldTrees_under hang hh fields p h _ x hx, fieldTrees_nested hh hn fields p h _⟩
+
+theorem itemTrees_nested (hh : ∀ p h c, ∀ l ∈ Tree.labelsAll (hang p h c), p <+: l.path)
+    (hn : ∀ p h c, Tree.nestedAll Label.over (hang p h c)) :
+    ∀ (items : List (Position × Value)) (p : Path) (h : Hint), Tree.nestedAll Label.over (itemTrees hang p h items)
+  | [], _, _ => by simp [itemTrees, Tree.nestedAll]
+  | (q, x) :: rest, p, h => by
+    simp only [itemTrees, Tree.nestedAll]
+    exact ⟨tree_nested hh hn x _ _, itemTrees_nested hh hn rest p h⟩
+
+theorem fieldTrees_nested (hh : ∀ p h c, ∀ l ∈ Tree.labelsAll (hang p h c), p <+: l.path)
+    (hn : ∀ p h c, Tree.nestedAll Label.over (hang p h c)) :
+    ∀ (fields : List (CellId × Value)) (p : Path) (h : Hint) (kind : Option CellId),
+      Tree.nestedAll Label.over (fieldTrees hang p h kind fields)
+  | [], _, _, _ => by simp [fieldTrees, Tree.nestedAll]
+  | (f, x) :: rest, p, h, kind => by
+    simp only [fieldTrees, Tree.nestedAll]
+    exact ⟨tree_nested hh hn x _ _, fieldTrees_nested hh hn rest p h kind⟩
+end
+
 end under
 
 /-- What hangs under a cell is under the cell. -/
@@ -568,6 +613,18 @@ theorem linked_same (ln ln' : Links) (quiet : Label → Prop)
           exact Or.inr (Or.inl hl)
         simp only
         rw [linked_same ln ln' quiet htarget n d _ _ inner]) v p h hq
+
+/-- What hangs under a cell is nested by path, as far in as it goes. -/
+theorem linked_nested (ln : Links) : ∀ (n : Nat) (p : Path) (h : Hint) (c : CellId),
+    Tree.nestedAll Label.over (linked ln n p h c)
+  | 0, _, _, _ => by simp [linked, Tree.nestedAll]
+  | n + 1, p, h, c => by
+    simp only [linked]
+    cases ht : target ln p h c with
+    | none => simp [Tree.nestedAll]
+    | some d =>
+      simp only [Tree.nestedAll, and_true]
+      exact tree_nested (linked ln n) (linked_under ln n) (linked_nested ln n) d _ _
 
 /-! ## The tree's edits -/
 

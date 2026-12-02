@@ -259,10 +259,24 @@ completion, defs' `projection` and `offers`, handlers written in Grap.
   edit them along the same path (`Edit.note_ok`), and a definition
   written has them taken again where it's read (`renote_ok`). A walk for
   a definition written goes only where a note has one of its bits, and
-  gives what the walk of every node gives (`refreshBy_eq`); a part whose
-  top note has none is told so by one test. Two cells may share a bit:
+  gives what the walk of every node gives (`refreshGuided_eq`); a part
+  whose top note has none is told so by one test. Two cells may share a bit:
   then a walk reaches a node it needn't have, which looks, and finds
   nothing to do.
+- **The selection is followed by its path.** A node sees the selection
+  only where it's at the node or a step in, and every node under a node
+  is at a path that goes on from its own (`tree_nested`). So a node whose
+  path the selection's doesn't start with has nothing under it that sees
+  it, and a walk for the selection enters only the nodes on the way to
+  where it was and to where it is, and none if it hasn't moved (`enters`,
+  `differs_off`). Nothing is kept for this: the tree's shape is the
+  index, known from how it's made. Which definitions a node reads isn't
+  in the tree's shape, and that's what the notes are for. One walk goes
+  by both: it passes a subtree that's off the selection's way and whose
+  note has none of the cells written (`Deui/Tree.lean`,
+  `refreshGuided_eq`), so a node that both sees the selection move and
+  reads a cell just written is drawn once. Where what evaluations gave
+  changed, or what errors are about, every node is still asked.
 - **Nothing is logged while drawing, and nothing compared but tokens.** A
   part keeps its value, its tree and the tree's notes. The notes are
   defined from the tree, not gathered from what a drawing happened to
@@ -354,14 +368,14 @@ drawn by derivative, as it is:
 | from nothing | 20 ms | 21 ms | 21 ms | 22 ms |
 | the wheel | 23 µs | 21 µs | 30 µs | 27 µs |
 | an arrow key | 51 µs | 52 µs | 48 µs | 47 µs |
-| a keystroke, typing | 0.34 ms | 0.24 ms | 0.5 to 0.67 ms | 1.2 to 1.6 ms |
-| a new entry, typed | 0.24 ms | 0.13 ms | 2.6 ms | 0.9 to 1.3 ms |
-| a function added | 0.52 ms | 0.4 ms | 20 ms | 1.8 to 2.3 ms |
-| typing in its definition | 0.24 ms | 0.08 ms | 0.5 ms | 0.8 to 1.1 ms |
-| undo, and redo | 0.46 ms | 0.4 to 0.5 ms | 32 to 49 ms | 1.1 to 1.4 ms |
+| a keystroke, typing | 0.34 ms | 0.24 ms | 0.5 to 0.67 ms | 0.45 ms |
+| a new entry, typed | 0.24 ms | 0.13 ms | 2.6 ms | 0.3 ms |
+| a function added | 0.52 ms | 0.4 ms | 20 ms | 0.6 to 1.4 ms |
+| typing in its definition | 0.24 ms | 0.08 ms | 0.5 ms | 0.27 ms |
+| undo, and redo | 0.46 ms | 0.4 to 0.5 ms | 32 to 49 ms | 1.0 to 1.7 ms |
 | a definition a tenth of the entries reach, written | 3.4 ms | 4.7 ms | 32 to 50 ms | 9 ms |
 | every definition written at once | 61 ms | 46 ms | | 94 to 114 ms |
-| a place for an element, the element, and gone | 0.2 to 0.6 ms | 0.1 to 0.4 ms | | 0.7 to 2.4 ms |
+| a place for an element, the element, and gone | 0.2 to 0.6 ms | 0.1 to 0.4 ms | | 0.5 to 1.8 ms |
 
 What that says, and what's owed:
 
@@ -385,13 +399,15 @@ What that says, and what's owed:
   it gave 2 of the whole window. The lines after the layout are a list,
   and each edit of it walks to its place; many small edits at once cost
   more there than a few large ones did.
-- A keystroke in one long part is dearer than it was. The frames the
-  selection was at were found by its path; now every node is asked
-  whether it sees the selection, and most say no by one number in their
-  label: 6,000 nodes, 0.4 ms, most of it reaching them in memory. What
-  would take it away is a walk that goes by the selection's path, as the
-  walk for a definition goes by the notes: a node whose path the
-  selection's doesn't start with has nothing under it that sees it.
+- A keystroke in one long part no longer asks every node whether it
+  sees the selection: 6,000 nodes at 0.4 ms, most of it reaching them in
+  memory, was most of the 1.2 to 1.6 ms it took. The walk goes by the
+  selection's path. What's left of a keystroke there, 0.3 to 0.45 ms, is
+  the lines: one list of 3,000, walked to the line that's edited, by
+  the view and by the handlers that read it.
+- A function added in one long part, or the undo of one, depends on the
+  new cell's bit as a notebook's does: where it's a bit a label every
+  record reads has, the walk reaches every record, 1.4 ms for 0.6.
 - 300 nodes renamed in one part cost what growing the part again did. A
   frame takes a run of edits for each of its kids in one walk, so the
   layout is no longer what that costs; the lines are, 300 splices each
@@ -443,7 +459,8 @@ the window was driven under Xvfb):
   added 0.4 ms, a definition written 5 ms, against 21 ms to lay it out
   from nothing. On the same entries as one part, a list of 300 records at
   the root (`progred_measure 300 one`): an arrow key 50 µs, a keystroke
-  1.2 to 1.6 ms, a function added 2 ms, a definition written 9 ms. What the
+  0.3 to 0.45 ms, a function added 0.6 to 1.4 ms, a definition written
+  9 ms. What the
   view costs, above, has the rest. `progred_measure 300 structure` times
   changes of structure one at a time.
 
@@ -464,24 +481,27 @@ Not here yet:
   - Its lists are linked lists, so an edit at a position costs the
     position: patching a list of lines, counting the rows above the window,
     finding a kid among a frame's kids. A frame on the way to a change is
-    drawn again to find its kids, and walked again to lay them out, so it
-    costs its width: a list of 300 at the root is most of the half
-    millisecond a keystroke takes in one large part. A sequence held as a
-    tree would make these the logarithm.
-  - A change that brings a cell into a part that it didn't reach grows the
-    whole part again: a field given a new label, a new function or named
-    cell. So does a fold, and what Lean gives. A frame doesn't say which
-    cells it looked up, so when the definitions a part is drawn from
-    change, none of its frames can be taken as they stand. In a notebook
-    that's an entry; in one large part it's everything (17 ms at 3,000
-    lines).
+    walked again to lay its kids out, the others taken as they stand, so
+    it costs its width. In one large part of 3,000 lines that's what a
+    keystroke's 0.3 to 0.45 ms is. A sequence held as a tree would make
+    these the logarithm.
+  - A part that reads a definition written, or has a fold changed in it,
+    has its whole tree walked for its cells to hang again (`relinkTree`):
+    the drawing and the notes go by the notes, and the hanging doesn't
+    yet. In a notebook that's an entry; in one large part it's every node
+    (a fold there, 4 to 7 ms at 3,000 lines).
+  - What Lean gave, or what its errors are about, changed: every part
+    asks every node whether it's stale, and a node that isn't drawn from
+    its whole value says no at once. Which node shows a result depends
+    on its value, as which definitions it reads does, and no note is
+    kept of it.
+  - A note is 62 bits, so two cells may share one: a walk for one of them
+    written reaches the nodes that read the other, which look and find
+    nothing. A new cell shares a bit with a label every entry reads about
+    one time in six.
   - A write within an evaluation, or within a record drawn by a
     projection, draws that frame again with the kids it had, since those
     read their whole value.
-  - A write still walks its part once to find what it reaches, and a
-    definition written grows again every part that asked for the cell,
-    whole, though it may show only the name. Frames that say what they read,
-    cell by cell, would let a definition's edit go to the frames that asked.
   - A frame that follows another on its line, when that one's width
     changes, is laid out again where it now starts, though only an
     alternative that no longer fits could change it.
@@ -494,16 +514,15 @@ Not here yet:
   wheel 25 µs where it took 12: frames, and a layer more.
 - Where a comparison remains. A change of the selection, the folds or what
   Lean gave is asked of each part by whether what the part takes of it
-  differs, and a frame on the way to a change is asked whether its own view
-  is as it was: of its value without what's inside it, and of the selection
-  at it. They're small values compared once each; none is a search for what
-  changed. After a write, a part's definitions and results are compared
-  with what they were before the frames are taken as they stand. A frame
-  drawn again finds which of its kids it had by their step and how they're
-  drawn, read along in order; and its tokens are compared with what was
-  kept from the front and from the end, to splice only what's between. A
-  change within the root is taken back by a change within it only where
-  that gives the root as it was, which is looked at.
+  differs (`sameFor`): small values compared once each, and what Lean
+  gave as one object before it's looked into. None is a search for what
+  changed. Within a part no node is compared with what it was: a node
+  says, from its label and the edit, whether it could be stale. A frame
+  drawn again is told which kids it keeps; its tokens are compared with
+  what was kept from the front and from the end, to splice only what's
+  between (`Fit.mend`). A change within the root is taken back by a
+  change within it only where that gives the root as it was, which is
+  looked at.
 - Entry numbers, which the Rust version shows in a margin.
 - Nothing checks that a handler changes what the view reads only through
   `change`; the state follows the edits, so a field set directly shows as a
