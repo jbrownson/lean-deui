@@ -627,6 +627,7 @@ static void ds_event(DsWords* b, SDL_Event* ev) {
       ds_float(b, ev->button.y);
       ds_put(b, ds_button(ev->button.button));
       ds_put(b, ev->button.down ? 1 : 0);
+      ds_put(b, ev->button.clicks);
       break;
     case SDL_EVENT_MOUSE_MOTION:
       ds_put(b, 2);

@@ -194,9 +194,21 @@ completion, defs' `projection` and `offers`, handlers written in Grap.
   42 labels into the window, their outlines take 0.15 ms (3.6 µs a
   label, shaping included), ThorVG's own work on the new shapes 0.6 ms,
   and drawing the frame 12 ms on Mesa's software Vulkan. A label's
-  outline is built once, when it comes into the window. A span's width is rounded to a pixel, and a span is shaped
-  by itself, so there's no kerning across two spans, or across the caret
-  in what's being typed.
+  outline is built once, when it comes into the window. A span's width
+  is rounded to a pixel, and a span is shaped by itself, so there's no
+  kerning across two spans.
+- **A line being typed is a field, and the hard parts are libraries'.**
+  What's typed in the document, and the path a prompt asks for, are a
+  `Deui.Field`: text, a caret, and where what's selected is anchored,
+  with one set of keys (`fieldKey`). Where a caret can stand and where
+  words are is ICU's to say, and where a caret is drawn HarfBuzz's, from
+  the text shaped whole, in one span (`Span.typing`). A press on the
+  line that's selected starts typing in it, the caret at the nearest
+  place to the press; a press held and moved selects (`dragging`), and
+  the second press of a double click, which the platform counts, selects
+  a word. Left out: text that runs right to left, composing a character
+  from several keys (an input method), a line break in a text, Shift
+  with a press, and the pointer in a prompt's path.
 - **The model's edits say what changed, and nothing is compared to find it.**
   What the view reads of the model is changed only by a `Change`, which the
   model notes: a cell's definition; an entry of the root notebook written,
@@ -529,8 +541,8 @@ back gives the document it began from; the window was driven under Xvfb):
   desktop's portal, or zenity. The dialog doesn't stop the app: the
   window waits, taking nothing but Escape, and the answer comes back as
   an edit from outside. Where the platform has no dialog the window
-  asks instead, with a card that the path is typed into (the caret
-  moves, Ctrl+V pastes into it). A path that can't be read, made sense
+  asks instead, with a card that the path is typed into (a line of text
+  with a line's keys, and Ctrl+V pastes into it). A path that can't be read, made sense
   of or written leaves the document as it is and the card says why.
   New, Open and Quit ask first when there are changes that aren't
   saved, in the platform's message box, or on a card where that can't
@@ -579,7 +591,8 @@ Not here yet:
   Skinny is expressions, lambdas, calls and types.
 - Delimiters that span their block. Of text: scripts that run right to
   left, fonts beyond the two built in (the system's, for a character
-  neither has), and places finer than a pixel.
+  neither has), places finer than a pixel, input methods, and a text of
+  more than one line.
 - More than one window, so New Window and Close; Open here replaces the
   document in the one window, as the Rust version does on the web.
 - The rest of the menus: Examples; View, Projections and Libraries, which

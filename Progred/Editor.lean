@@ -327,14 +327,18 @@ theorem rowsLayer_ok : rowsLayer.ok :=
         (layers_ok _ _ (keyed_ok _ _ _ washes_ok)
           (cached_ok _ (Inc.onSecond_ok _ (Drawing.inc_ok rowScene)))))
 
-/-- Where the caret is: its line and column. It's on the line the
-selection starts on. -/
-def caretAt (m : Model) (l : Model.Layout) : Option (Nat × Nat) :=
+/-- The span that shows the text being typed, with its line and where it
+starts along it. It's on the line the selection starts on. -/
+def typingSpan (m : Model) (l : Model.Layout) : Option (Nat × Nat × Span) :=
   (l.here m).bind fun (b, here) =>
     (l.parts[b]?).bind fun lines =>
       (lines[here.line]?).bind fun line =>
-        line.placed.findSome? fun (col, s) =>
-          s.typing.map fun (caret, _) => (l.lineOf b + here.line, col + caretsOf s caret)
+        (line.placed.find? (·.2.typing.isSome)).map fun (col, s) => (l.lineOf b + here.line, col, s)
+
+/-- Where the caret is: its line and column. It's on the line the
+selection starts on. -/
+def caretAt (m : Model) (l : Model.Layout) : Option (Nat × Nat) :=
+  (typingSpan m l).bind fun (line, col, s) => s.typing.map fun (caret, _) => (line, col + caretsOf s caret)
 
 /-- The card of offers, under the caret: up to 8, the chosen one marked. -/
 def offersCard (m : Model) (l : Model.Layout) : List Scene :=
@@ -578,7 +582,7 @@ theorem relaid_view (m m' : Model) : relaid (view.f m).2 m' = Model.Layout.of (r
 
 /-- What a click does: on an offer, takes it; on a span, selects the
 occurrence it shows, found by the line it's on and where it is in it. -/
-def clicked (l : Model.Layout) (m : Model) (h : Hit) : Model :=
+def clicked (l : Model.Layout) (m : Model) (h : Hit) (at_ : Nat) (clicks : UInt32) : Model :=
   if h.tag ≥ Model.offerTag then Model.clickedOffer m (h.tag - Model.offerTag).toNat
   else
     match h.path with
@@ -587,8 +591,15 @@ def clicked (l : Model.Layout) (m : Model) (h : Hit) : Model :=
       let first := (offset m).toNat / Model.lineHeight
       match l.lineAt (first + row) with
       | some (lines, i) =>
-        match ((lines[i]?).bind fun line => line.cells[h.tag.toNat - 1]?).bind (·.occ) with
-        | some o => if h.tag == 0 then m else m.select o
+        -- The span pressed, with where it starts along its line; a press on
+        -- text being typed, or on the line that's selected, is the text's.
+        match (lines[i]?).bind fun line => line.placed[h.tag.toNat - 1]? with
+        | some (col, s) =>
+          match s.occ with
+          | some o =>
+            if h.tag == 0 then m
+            else (Model.pressedText m s o (at_ - (Model.margin + col)) clicks).getD (m.select o)
+          | none => m
         | none => m
       | none => m
     | _ => m
@@ -599,7 +610,7 @@ the window can still be resized. -/
 def asked (m : Model) (p : Prompt) (scene : Scene) : App.Event → Option Model
   | .text t => some (Model.promptTyped m t)
   | .key code true mods => some (Model.promptKey m p code mods)
-  | .press px_ py 0 true =>
+  | .press px_ py 0 true _ =>
     (scene.hit (App.coordinate px_) (App.coordinate py)).bind fun h =>
       if h.tag ≥ Prompt.tag then some (Model.promptPressed m p (h.tag - Prompt.tag).toNat) else none
   | .resize w h => some (m.change (.size w.toNat h.toNat))
@@ -619,15 +630,21 @@ def unasked (here : Model.Layout) (laid : Model → Model.Layout) (m : Model) (s
     match Model.menuKey laid m code with
     | some made => some made
     | none => some { Model.key laid m code mods with reveal := true }
-  | .press px_ py 0 true =>
+  | .press px_ py 0 true clicks =>
     match scene.hit (App.coordinate px_) (App.coordinate py) with
     | some h =>
       if h.tag ≥ Menu.tag then some (Model.menuPressed laid m (h.tag - Menu.tag).toNat)
       else if m.menu.isSome then some (Model.menuClosed m)
-      else some (clicked here m h)
+      else some (clicked here m h (App.coordinate px_).toNatClampNeg clicks)
     | .none => some (if m.menu.isSome then Model.menuClosed m else m.change (.select .none))
+  | .press _ _ 0 false _ => if m.dragging then some { m with dragging := false } else none
   | .move px_ py =>
-    if m.menu.isNone then none
+    if m.dragging then
+      -- The pointer held down in the text being typed: what's selected
+      -- follows it.
+      (typingSpan m here).bind fun (_, col, s) =>
+        Model.draggedTo m s ((App.coordinate px_).toNatClampNeg - (Model.margin + col))
+    else if m.menu.isNone then none
     else
       let on := (scene.hit (App.coordinate px_) (App.coordinate py)).bind fun h =>
         if h.tag ≥ Menu.tag then some (h.tag - Menu.tag).toNat else none

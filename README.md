@@ -131,6 +131,17 @@ module does.
   each with a proof that the width it keeps is its text's. Not here: text
   that runs right to left, the system's fonts, and widths finer than a
   pixel.
+- `Field.lean`: a line of text being edited, as its text, a caret, and
+  the other end of what's selected. The caret moves, what's selected is
+  replaced or taken away, and its laws say the caret stays in the text
+  and that a replacement leaves the text before, what was put, and the
+  text after.
+- `Breaks.lean`: where a caret can stand in a text (a letter with its
+  accents is one place to a reader, and so is an emoji made of several
+  characters) and where its words are. [ICU](https://icu.unicode.org)
+  says, by Unicode's rules; what's built on its answers is clamped, so a
+  step back never goes forward whatever it says. `Font.carets` says where
+  each of those places is drawn.
 - `Axioms.lean`: the laws' axioms, checked by `lake build`, which fails on
   a `sorry` or a new axiom.
 
@@ -237,7 +248,13 @@ Keys: Tab and Shift+Tab go to the next and previous place a value can go;
 type to fill it, and Return takes the chosen offer (Up and Down choose).
 `[`, `{` and `(` in an empty place make a list, a record and a cell; a
 leading `"` makes text. The arrows move over what's drawn. Typing on text,
-a number or a name edits it in place. Return on a value adds a peer after
+a number or a name edits it in place, and so does a press on one that's
+selected, which puts the caret where the press was. In a line being typed,
+Left and Right step the caret, by a word with Ctrl, and Home and End take
+it to the ends; Shift with any of those selects, as dragging does, and a
+double click selects a word; Ctrl+A selects all of it. Typing replaces
+what's selected, Backspace and Delete take it away, or a word with Ctrl,
+and Ctrl+C and Ctrl+X copy and cut it. Return on a value adds a peer after
 it (Shift: before), Ctrl+Return adds within it. Backspace deletes a value,
 leaving a hole, and again removes the hole. Space folds or opens a cell.
 Ctrl+C, Ctrl+X and Ctrl+V copy, cut and paste a value, as GID text on the
@@ -292,7 +309,9 @@ libraries to run:
 
 Everything that measures text, the window or not, needs
 [HarfBuzz](https://harfbuzz.github.io) (`libharfbuzz.so.0`, and
-`harfbuzz/hb.h` to build), which most systems have.
+`harfbuzz/hb.h` to build) and [ICU](https://icu.unicode.org)
+(`libicuuc.so`, the version whose headers, `unicode/ubrk.h`, it was built
+with), which most systems have.
 
 The to-do list's view shows what fits the window's height at launch, and
 doesn't follow a resize yet; Progred's does.

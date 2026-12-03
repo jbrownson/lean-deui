@@ -556,6 +556,54 @@ def fieldKey (f : Deui.Field) (code mods : UInt32) : Option (Deui.Field × Optio
 
 def keyF10 : UInt32 := 63245
 
+/-! ## The pointer in text -/
+
+/-- The place a caret can stand in a span's text nearest to `x` pixels
+along the span: where the characters are drawn (`Font.carets`), among the
+places ICU gives. -/
+def placeIn (s : Span) (x : Nat) : Nat :=
+  Deui.Breaks.nearest s.text (s.font.carets textSize s.text) (x - s.pad)
+
+/-- A line of text with the caret put at a place by a press: the second
+press of a double click selects the word there instead. -/
+def pressedAt (f : Deui.Field) (i : Nat) (clicks : UInt32) : Deui.Field :=
+  if clicks ≥ 2 then
+    let word := Deui.Breaks.wordAt f.text i
+    (f.to word.1).to word.2 true
+  else f.to i
+
+/-- A press on a span that shows `o`, `x` pixels along it, if it's the
+text's to take. On the text being typed, the caret goes to the nearest
+place, and the pointer starts selecting. On a line of text that's selected
+and not being typed in, typing starts, the caret where the press was, or
+at the line's end for a press beside the text. -/
+def pressedText (m : Model) (s : Span) (o : Occ) (x : Nat) (clicks : UInt32) : Option Model :=
+  match m.selection with
+  | none => none
+  | some sel =>
+    match sel.editing with
+    | some e =>
+      if s.typing.isSome then
+        some { m.selecting (some { sel with editing := some { e with toField := pressedAt e.toField (placeIn s x) clicks } }) with
+          dragging := clicks < 2 }
+      else none
+    | none =>
+      if sel.stage == .edge && o.path == sel.path && o.kind == .value && m.doc.writable m.library sel.path then
+        ((m.at? sel.path).bind lineOf).map fun text =>
+          let field := pressedAt (.of text) (if s.text == text then placeIn s x else text.length) clicks
+          { m.selecting (some { sel with editing := some { toField := field, picker := false } }) with
+            dragging := clicks < 2, typingRun := false }
+      else none
+
+/-- The pointer moved to `x` pixels along the text being typed, shown by a
+span, while it's held down there: what's selected reaches to the nearest
+place. Nothing, if that's where the caret is. -/
+def draggedTo (m : Model) (s : Span) (x : Nat) : Option Model :=
+  m.selection.bind fun sel => sel.editing.bind fun e =>
+    let i := placeIn s x
+    if i == e.caret then none
+    else some (m.selecting (some { sel with editing := some { e with toField := e.toField.to i true } }))
+
 /-! ## Commands -/
 
 /-- What's selected of the text being typed, if any is. -/

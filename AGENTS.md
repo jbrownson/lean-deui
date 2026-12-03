@@ -37,6 +37,10 @@ Read `README.md` first for what the repository is.
   layout's laws treat it as one. A width that's kept is kept with a proof
   that it's the text's, as `Span.measured` is; no memo of widths in C.
   Don't measure text by counting characters.
+- A line of text is edited through `Deui.Field`, moved by the places
+  `Deui.Breaks` gives (ICU's) and placed by `Font.carets` (HarfBuzz's).
+  Don't step a caret by one character, or find a word by looking for
+  spaces: ask the library.
 
 ## Progred
 
