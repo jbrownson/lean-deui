@@ -48,7 +48,8 @@ def show_ (m : M) : IO Unit := do
   match model.prompt with
   | some (.path saving text caret problem) =>
     IO.println s!"  prompt: {if saving then "save as" else "open"} \"{(text.take caret).toString}|{(text.drop caret).toString}\"{(problem.map (" (" ++ · ++ ")")).getD ""}"
-  | some (.discard then_) => IO.println s!"  prompt: discard the changes, for {then_.label}?"
+  | some (.discard then_ _) => IO.println s!"  prompt: discard the changes, for {then_.label}?"
+  | some (.file saving from_ _) => IO.println s!"  prompt: the platform's dialog, to {if saving then "save" else "open"}, from \"{from_}\""
   | none => pure ()
   if let some file := model.file then
     IO.println s!"  file: {file}{if model.dirty then ", changed" else ""}"
@@ -149,7 +150,7 @@ unsafe def main (args : List String) : IO Unit := do
         for e in script word do
           stranded := stranded || strands f (Editor.app.respond f.state f.scene f.shown.2 e)
           f := App.step Editor.app f e
-          let outside ← Outside.edits rt memo functions files clipboard f.state
+          let outside ← Outside.edits rt memo functions files .none clipboard f.state
           stranded := stranded || strands f outside
           f := (App.applied Editor.app f outside).1
           -- A document opened has no steps to take back or make again.
@@ -167,7 +168,7 @@ unsafe def main (args : List String) : IO Unit := do
           -- Escape leaves a menu or a prompt, and again leaves what's being typed.
           for e in script (if steps < 2 then "<esc>" else "<c-z>") do
             f := App.step Editor.app f e
-            f := (App.applied Editor.app f (← Outside.edits rt memo functions files clipboard f.state)).1
+            f := (App.applied Editor.app f (← Outside.edits rt memo functions files .none clipboard f.state)).1
           steps := steps + 1
         let now := f.state.doc
         let cells := (now.cells.toList ++ base.cells.toList).map (·.1)
@@ -182,12 +183,12 @@ unsafe def main (args : List String) : IO Unit := do
     for word in words.drop 1 do
       for e in script word do
         f := App.step Editor.app f e
-        f := (App.applied Editor.app f (← Outside.edits rt memo functions files clipboard f.state)).1
+        f := (App.applied Editor.app f (← Outside.edits rt memo functions files .none clipboard f.state)).1
     let mut steps := 0
     while steps < 200 && (steps < 2 || !f.state.undo.isEmpty) do
       for e in script (if steps < 2 then "<esc>" else "<c-z>") do
         f := App.step Editor.app f e
-        f := (App.applied Editor.app f (← Outside.edits rt memo functions files clipboard f.state)).1
+        f := (App.applied Editor.app f (← Outside.edits rt memo functions files .none clipboard f.state)).1
       steps := steps + 1
     let now := f.state.doc
     let cells := (now.cells.toList ++ doc.cells.toList).map (·.1)
@@ -206,7 +207,7 @@ unsafe def main (args : List String) : IO Unit := do
       for e in script step do
         stranded := stranded || strands m (Editor.app.respond m.state m.scene m.shown.2 e)
         m := App.step Editor.app m e
-        let outside ← Outside.edits rt memo functions files clipboard m.state
+        let outside ← Outside.edits rt memo functions files .none clipboard m.state
         stranded := stranded || strands m outside
         m := (App.applied Editor.app m outside).1
       IO.println s!"-- {step}"
@@ -240,13 +241,13 @@ unsafe def main (args : List String) : IO Unit := do
   for (name, es) in steps do
     for e in es do
       m := App.step Editor.app m e
-      m := (App.applied Editor.app m (← Outside.edits rt memo functions files clipboard m.state)).1
+      m := (App.applied Editor.app m (← Outside.edits rt memo functions files .none clipboard m.state)).1
     IO.println s!"-- {name}"
     show_ m
   clipboard.set "from elsewhere"
   for e in enter ++ key 'v'.toNat.toUInt32 2 do
     m := App.step Editor.app m e
-    m := (App.applied Editor.app m (← Outside.edits rt memo functions files clipboard m.state)).1
+    m := (App.applied Editor.app m (← Outside.edits rt memo functions files .none clipboard m.state)).1
   IO.println "-- text from elsewhere pasted as a new entry"
   show_ m
   IO.println "-- as a file"

@@ -446,8 +446,9 @@ def button (x_ y : Nat) (label : String) (tag : Nat) (main : Bool) : List Scene 
    .label (px (x_ + Model.charWidth)) (px y + 4) textSize (color .ink) label,
    .target (px x_) (px y) w h (Prompt.tag + tag.toUInt32)]
 
-/-- A prompt's card, under the menu bar and across the window's middle: a
-path's has what it's for, the path typed so far with the caret in it,
+/-- A prompt's card, under the menu bar and across the window's middle.
+While the platform's dialog is asking, it says so. A path's has what it's
+for, the path typed so far with the caret in it,
 what went wrong with the last one given, and its two buttons; one that
 asks whether to lose changes has the question and its two. A path longer
 than the card shows the stretch the caret is in. -/
@@ -484,10 +485,16 @@ def promptScene (s : PromptShown) : Scene :=
                 (e.take (chars + 1)).toString]
             | none => []) ++
           buttons 98 (if saving then "Save" else "Open"))
-    | .discard _ =>
+    | .discard _ true =>
       frame 86
         ([Scene.label (px pad) 12 textSize (color .ink) "Discard the changes that aren't saved?"] ++
           buttons 46 "Discard")
+    -- Asked in the platform's box, which is up before this would be drawn.
+    | .discard _ false => .group 0 0 []
+    | .file saving _ _ =>
+      frame 44
+        [Scene.label (px pad) 12 textSize (color .dim)
+          ((if saving then "Choosing where to save" else "Choosing a file to open") ++ "… Escape stops waiting.")]
 
 /-- A prompt, drawn again when what's asked changes, and otherwise left as
 it is. -/

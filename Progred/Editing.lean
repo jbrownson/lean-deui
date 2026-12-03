@@ -542,10 +542,16 @@ def can (m : Model) : Command → Bool
     | none => false
   | .paste => m.selection.isSome
 
-/-- The model asking for a file's path, to save to or to open, with what
-to begin from typed in already. -/
-def askingPath (m : Model) (saving : Bool) (text : String) : Model :=
-  { m with prompt := some (.path saving text text.length none) }
+/-- The model asking the platform for a file, to save to or to open,
+starting from a folder or file. -/
+def askingFile (m : Model) (saving : Bool) (from_ : String) : Model :=
+  { m with prompt := some (.file saving from_ false) }
+
+/-- The model asking for a file's path in the window instead, with what to
+begin from typed in already, and why the platform wasn't asked, if that's
+worth saying. -/
+def askingPath (m : Model) (saving : Bool) (text : String) (problem : Option String := none) : Model :=
+  { m with prompt := some (.path saving text text.length problem) }
 
 /-- The folder a file is in, with the stroke after it; nothing, for a file
 that's named without one. -/
@@ -558,7 +564,7 @@ def folderOf (file : String) : String :=
 document; a file asked for, to open; the editor left. -/
 def discarding (m : Model) : Command → Model
   | .new => m.opened {} none
-  | .open_ => m.askingPath false ((m.file.map folderOf).getD "")
+  | .open_ => m.askingFile false ((m.file.map folderOf).getD "")
   | .quit => { m with quitAsked := true }
   | _ => m
 
@@ -566,14 +572,14 @@ def discarding (m : Model) : Command → Model
 lose changes not saved asks first. Saving a document that has no file asks
 where to, as saving it as another does. -/
 def perform (laid : Model → Layout) (m : Model) : Command → Model
-  | .new => if m.dirty then { m with prompt := some (.discard .new) } else m.discarding .new
-  | .open_ => if m.dirty then { m with prompt := some (.discard .open_) } else m.discarding .open_
-  | .quit => if m.dirty then { m with prompt := some (.discard .quit) } else m.discarding .quit
+  | .new => if m.dirty then { m with prompt := some (.discard .new false) } else m.discarding .new
+  | .open_ => if m.dirty then { m with prompt := some (.discard .open_ false) } else m.discarding .open_
+  | .quit => if m.dirty then { m with prompt := some (.discard .quit false) } else m.discarding .quit
   | .save =>
     match m.file with
     | some file => { m with saveAsked := some file }
-    | none => m.askingPath true "untitled.gid"
-  | .saveAs => m.askingPath true (m.file.getD "untitled.gid")
+    | none => m.askingFile true "untitled.gid"
+  | .saveAs => m.askingFile true (m.file.getD "untitled.gid")
   | .undo => restStepped laid m.undone
   | .redo => restStepped laid m.redone
   | .copy => { m with copied := clipping m }
@@ -668,19 +674,27 @@ def promptTyped (m : Model) (t : String) : Model :=
 
 /-- A prompt answered: the path it has is asked to be saved to or opened,
 and the prompt stays till that's done, or says what went wrong; or the
-command that loses changes is gone on with. -/
+command that loses changes is gone on with. The platform's dialog is
+answered in the dialog, not here. -/
 def promptAccepted (m : Model) : Prompt → Model
+  | .file _ _ _ => m
   | .path saving text _ _ =>
     if text.isEmpty then m
     else if saving then { m with saveAsked := some text }
     else { m with openAsked := some text }
-  | .discard then_ => ({ m with prompt := none } : Model).discarding then_
+  | .discard then_ _ => ({ m with prompt := none } : Model).discarding then_
+
+/-- A file the platform's dialog gave: it's saved to, or opened. -/
+def fileChosen (m : Model) (saving : Bool) (path : String) : Model :=
+  if saving then { m with prompt := none, saveAsked := some path }
+  else { m with prompt := none, openAsked := some path }
 
 def promptClosed (m : Model) : Model := { m with prompt := none }
 
 /-- A key, while a prompt is asking: Return answers it and Escape leaves
 it. In a path, Left and Right move the caret, Backspace and Delete take
-out the character before it and after, and Ctrl+V pastes. -/
+out the character before it and after, and Ctrl+V pastes. While the
+platform's dialog is asking, Escape stops waiting for it. -/
 def promptKey (m : Model) (p : Prompt) (code mods : UInt32) : Model :=
   let command := Deui.App.Mods.has mods Deui.App.Mods.control || Deui.App.Mods.has mods Deui.App.Mods.super
   if code == keyEscape then promptClosed m
@@ -696,7 +710,7 @@ def promptKey (m : Model) (p : Prompt) (code mods : UInt32) : Model :=
         if caret > 0 then at_ ((text.take (caret - 1)).toString ++ (text.drop caret).toString) (caret - 1) else m
       else if code == keyDelete then at_ ((text.take caret).toString ++ (text.drop (caret + 1)).toString) caret
       else m
-    | .discard _ => m
+    | .discard _ _ | .file _ _ _ => m
 
 /-- A press on one of a prompt's buttons. -/
 def promptPressed (m : Model) (p : Prompt) (on : Nat) : Model :=

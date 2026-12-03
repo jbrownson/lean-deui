@@ -107,11 +107,17 @@ end Menu
 /-- What the window asks, over the document, and is answered before
 anything else is done. -/
 inductive Prompt where
-  /-- A file's path, to open or to save to: what's typed of it, where the
-  caret is in that, and what went wrong with the last one given. -/
+  /-- A file, to open or to save to, that the platform's dialog is asked
+  for, starting from a folder or file; and whether it has been asked yet. -/
+  | file (saving : Bool) (from_ : String) (asked : Bool)
+  /-- A file's path, typed in the window, where the platform has no dialog:
+  what's typed of it, where the caret is in that, and what went wrong with
+  the last one given. -/
   | path (saving : Bool) (text : String) (caret : Nat) (problem : Option String)
-  /-- Whether to go on with a command that loses changes not saved. -/
-  | discard (then_ : Command)
+  /-- Whether to go on with a command that loses changes not saved: asked
+  in the platform's message box, or on a card in the window where there's
+  none. -/
+  | discard (then_ : Command) (card : Bool)
   deriving DecidableEq
 
 namespace Prompt

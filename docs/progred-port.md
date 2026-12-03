@@ -504,13 +504,22 @@ back gives the document it began from; the window was driven under Xvfb):
   what can be done, and drawn again only when one of those changes; it's
   under `view_ok` with the rest.
 - Files: New, Open, Save and Save As, with the file's path held in the
-  model. The Rust version asks the platform for a file; here the window
-  asks, with a card that the path is typed into (the caret moves, Ctrl+V
-  pastes into it), since there's no platform dialog to call. A path
-  that can't be read, made sense of or written leaves the document as it
-  is and the card says why. New, Open and Quit ask first when there are
-  changes that aren't saved; Save with no file asks where to. The file's
-  name is at the bar's right, with a dot while there are such changes.
+  model. A file is asked for in the platform's dialog, through SDL3,
+  as the Rust version asks through its own library: on Linux that's the
+  desktop's portal, or zenity. The dialog doesn't stop the app: the
+  window waits, taking nothing but Escape, and the answer comes back as
+  an edit from outside. Where the platform has no dialog the window
+  asks instead, with a card that the path is typed into (the caret
+  moves, Ctrl+V pastes into it). A path that can't be read, made sense
+  of or written leaves the document as it is and the card says why.
+  New, Open and Quit ask first when there are changes that aren't
+  saved, in the platform's message box, or on a card where that can't
+  be shown; Save with no file asks where to. The file's name is in the
+  window's title and at the bar's right, marked while there are such
+  changes. The dialog was tried here with a stand-in for zenity, there
+  being no desktop: a file opened, one saved to, a dialog left. The
+  message box was tried as X11 draws it. Neither has been seen on a
+  desktop, or on macOS.
   A document opened isn't a step: it has nothing selected and no steps
   to take back (`opened_doc`). Reading and writing are outside
   (`Outside.edits`), through files that `progred_play` keeps in memory,
@@ -549,9 +558,7 @@ Not here yet:
 - Definitions that refer to each other in a circle; `match`, `let`, structures:
   Skinny is expressions, lambdas, calls and types.
 - Proportional text and delimiters that span their block.
-- The platform's file dialog: a path is typed, with nothing listing the
-  folder or completing a name. The file's name in the window's title.
-  More than one window, so New Window and Close; Open here replaces the
+- More than one window, so New Window and Close; Open here replaces the
   document in the one window, as the Rust version does on the web.
 - The rest of the menus: Examples; View, Projections and Libraries, which
   are for what isn't here; Help. A tap of Alt to open the bar; the

@@ -143,13 +143,52 @@ def Files.inMemory (else_ : Option String := none) : IO Files := do
       held.modify fun files => (path, text) :: files.filter (·.1 != path)
       return .ok () }
 
+/-- The platform's dialogs, or none. `file` asks for a file, to save to or
+to open, starting from a folder or file, and says whether it could be
+asked; the answer comes later by `answer`: none till there is one, then the
+path chosen or none, or why the platform couldn't ask after all. `ask` asks
+whether to go on with something, by a button named for it, and waits for
+the answer; none if it couldn't be asked. -/
+structure Dialogs where
+  file : (saving : Bool) → (from_ : String) → IO Bool
+  answer : IO (Option (Except String (Option String)))
+  ask : (question accept : String) → IO (Option Bool)
+
+/-- No dialogs: the window asks, on a card. -/
+def Dialogs.none : Dialogs := ⟨fun _ _ => pure false, pure .none, fun _ _ => pure .none⟩
+
+/-- A prompt that's the platform's to ask, asked: a file in its dialog, and
+the answer taken when it comes; whether to lose changes, in its message
+box. Where the platform can't ask, the window does, on a card. -/
+def asked (dialogs : Dialogs) (m : Model) : IO (Option Model) := do
+  match m.prompt with
+  | some (.file saving from_ false) =>
+    if ← dialogs.file saving from_ then return some { m with prompt := some (.file saving from_ true) }
+    else return some (m.askingPath saving from_)
+  | some (.file saving from_ true) =>
+    match ← dialogs.answer with
+    | some (.ok (some path)) => return some (m.fileChosen saving path)
+    | some (.ok .none) => return some m.promptClosed
+    | some (.error why) =>
+      -- Why is the platform's business; the window says only that it's asking instead.
+      IO.eprintln s!"no file dialog: {why}"
+      return some (m.askingPath saving from_ (some "There's no file dialog here to ask with: type the path."))
+    | .none => return .none
+  | some (.discard then_ false) =>
+    match ← dialogs.ask "Discard the changes that aren't saved?" "Discard" with
+    | some true => return some (m.promptAccepted (.discard then_ false))
+    | some false => return some m.promptClosed
+    | .none => return some { m with prompt := some (.discard then_ true) }
+  | _ => return .none
+
 /-- The edits from outside, for a model: ids topped up, what was copied put
-on the clipboard, a paste asked for read from it, a file written if a save
-was asked, one read if it was asked to be opened, and evaluations run if
-the document changed. A file that can't be written, read or made sense of
-leaves the document as it is, and the prompt says why. -/
+on the clipboard, a paste asked for read from it, the platform asked what
+a prompt asks, a file written if a save was asked, one read if it was asked
+to be opened, and evaluations run if the document changed. A file that
+can't be written, read or made sense of leaves the document as it is, and
+the window says why. -/
 unsafe def edits (rt : Run.Runtime) (memo : Memo) (functions : Functions) (files : Files)
-    (clipboard : Clipboard) (m : Model) : IO (List Model.Edit) := do
+    (dialogs : Dialogs) (clipboard : Clipboard) (m : Model) : IO (List Model.Edit) := do
   let mut m' := m.taken
   let mut changed := false
   if m.ids.length < 32 then
@@ -174,13 +213,16 @@ unsafe def edits (rt : Run.Runtime) (memo : Memo) (functions : Functions) (files
       else pure none
     m' := { Model.pasted { m' with pasteAsked := false } text clip with reveal := true }
     changed := true
-  if let some path := m.saveAsked then
+  if let some answered ← asked dialogs m' then
+    m' := answered
+    changed := true
+  if let some path := m'.saveAsked then
     match ← files.write path (GidText.write m.doc m.library) with
     | .ok () => m' := { m' with dirty := false, file := some path, prompt := none }
     | .error e => m' := { m' with prompt := some (.path true path path.length (some e)) }
     m' := { m' with saveAsked := none }
     changed := true
-  if let some path := m.openAsked then
+  if let some path := m'.openAsked then
     let read ← match ← files.read path with
       | .ok text => GidText.parse text
       | .error e => pure (.error e)

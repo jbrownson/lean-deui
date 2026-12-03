@@ -23,6 +23,7 @@
 
 #include <lean/lean.h>
 #include <dlfcn.h>
+#include <pthread.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -56,6 +57,13 @@ static __typeof__(SDL_LoadFile)* ds_SDL_LoadFile;
 static __typeof__(SDL_free)* ds_SDL_free;
 static __typeof__(SDL_SetClipboardText)* ds_SDL_SetClipboardText;
 static __typeof__(SDL_GetClipboardText)* ds_SDL_GetClipboardText;
+// These five may be missing from an older SDL3: the dialogs then say they
+// can't be asked, and the title stays as it was.
+static __typeof__(SDL_ShowOpenFileDialog)* ds_SDL_ShowOpenFileDialog;
+static __typeof__(SDL_ShowSaveFileDialog)* ds_SDL_ShowSaveFileDialog;
+static __typeof__(SDL_ShowMessageBox)* ds_SDL_ShowMessageBox;
+static __typeof__(SDL_SetWindowTitle)* ds_SDL_SetWindowTitle;
+static __typeof__(SDL_PushEvent)* ds_SDL_PushEvent;
 static __typeof__(wgpuCreateInstance)* ds_wgpuCreateInstance;
 static __typeof__(wgpuInstanceCreateSurface)* ds_wgpuInstanceCreateSurface;
 static __typeof__(wgpuInstanceRequestAdapter)* ds_wgpuInstanceRequestAdapter;
@@ -106,6 +114,13 @@ static bool ds_load(void) {
   void* libwgpu = dlopen("libwgpu_native.so", RTLD_NOW | RTLD_GLOBAL);
   void* libtvg = dlopen("libthorvg-1.so.1", RTLD_NOW | RTLD_GLOBAL);
   bool ok = libsdl != NULL && libwgpu != NULL && libtvg != NULL;
+  if (libsdl != NULL) {
+    ds_SDL_ShowOpenFileDialog = (__typeof__(SDL_ShowOpenFileDialog)*)dlsym(libsdl, "SDL_ShowOpenFileDialog");
+    ds_SDL_ShowSaveFileDialog = (__typeof__(SDL_ShowSaveFileDialog)*)dlsym(libsdl, "SDL_ShowSaveFileDialog");
+    ds_SDL_ShowMessageBox = (__typeof__(SDL_ShowMessageBox)*)dlsym(libsdl, "SDL_ShowMessageBox");
+    ds_SDL_SetWindowTitle = (__typeof__(SDL_SetWindowTitle)*)dlsym(libsdl, "SDL_SetWindowTitle");
+    ds_SDL_PushEvent = (__typeof__(SDL_PushEvent)*)dlsym(libsdl, "SDL_PushEvent");
+  }
   ok = ok && (ds_SDL_Init = (__typeof__(SDL_Init)*)dlsym(libsdl, "SDL_Init"));
   ok = ok && (ds_SDL_Quit = (__typeof__(SDL_Quit)*)dlsym(libsdl, "SDL_Quit"));
   ok = ok && (ds_SDL_GetError = (__typeof__(SDL_GetError)*)dlsym(libsdl, "SDL_GetError"));
@@ -399,6 +414,145 @@ lean_obj_res deui_clipboard_get(lean_obj_arg world) {
     ds_SDL_free(text);
   }
   return lean_io_result_mk_ok(s);
+}
+
+// The platform's dialogs
+// ----------------------
+
+// The window's title.
+lean_obj_res deui_window_title(b_lean_obj_arg title, lean_obj_arg world) {
+  if (ds.open && ds_SDL_SetWindowTitle != NULL) {
+    if (!ds_SDL_SetWindowTitle(ds.window, lean_string_cstr(title))) {
+      fprintf(stderr, "screen: the title: %s\n", ds_SDL_GetError());
+    }
+  }
+  return ds_unit();
+}
+
+// What the last file dialog asked came to, till it's taken: nothing yet
+// (0), a file (1, its path), none chosen (2), or it couldn't be asked (3,
+// and why). SDL may answer from another thread, so it's kept under a lock;
+// and an answer to a dialog asked before the last one is dropped.
+static struct {
+  pthread_mutex_t lock;
+  int             state;
+  char*           text;
+  intptr_t        asked;       // how many dialogs have been asked
+  char*           kind;        // the last one's filter, which SDL reads
+  char*           pattern;     // till it answers
+  SDL_DialogFileFilter filter;
+} ds_dialog = { PTHREAD_MUTEX_INITIALIZER, 0, NULL, 0, NULL, NULL, { NULL, NULL } };
+
+static void SDLCALL ds_dialog_done(void* asked, const char* const* files, int filter) {
+  (void)filter;
+  pthread_mutex_lock(&ds_dialog.lock);
+  if ((intptr_t)asked == ds_dialog.asked) {
+    free(ds_dialog.text);
+    ds_dialog.text = NULL;
+    if (files == NULL) {
+      ds_dialog.state = 3;
+      ds_dialog.text = strdup(ds_SDL_GetError());
+    } else if (files[0] == NULL || files[0][0] == 0) {
+      // No file, or one with no name, which is how some SDLs say a dialog
+      // was left.
+      ds_dialog.state = 2;
+    } else {
+      ds_dialog.state = 1;
+      ds_dialog.text = strdup(files[0]);
+    }
+  }
+  pthread_mutex_unlock(&ds_dialog.lock);
+  // Wakes the wait for events, so the answer is taken now.
+  SDL_Event ev;
+  memset(&ev, 0, sizeof ev);
+  ev.type = SDL_EVENT_USER;
+  ds_SDL_PushEvent(&ev);
+}
+
+// Asks the platform for a file, to save to or to open, of one kind (its
+// name, and its extension), starting from a folder or file if one's given.
+// The answer comes later, by deui_dialog_answer. False if there's no
+// asking: no window, or an SDL without dialogs.
+lean_obj_res deui_dialog_file(uint8_t saving, b_lean_obj_arg kind, b_lean_obj_arg pattern,
+                              b_lean_obj_arg from, lean_obj_arg world) {
+  if (!ds.open || ds_SDL_ShowOpenFileDialog == NULL || ds_SDL_ShowSaveFileDialog == NULL ||
+      ds_SDL_PushEvent == NULL) {
+    return lean_io_result_mk_ok(lean_box(0));
+  }
+  pthread_mutex_lock(&ds_dialog.lock);
+  ds_dialog.asked += 1;
+  ds_dialog.state = 0;
+  intptr_t asked = ds_dialog.asked;
+  free(ds_dialog.kind);
+  free(ds_dialog.pattern);
+  ds_dialog.kind = strdup(lean_string_cstr(kind));
+  ds_dialog.pattern = strdup(lean_string_cstr(pattern));
+  ds_dialog.filter.name = ds_dialog.kind;
+  ds_dialog.filter.pattern = ds_dialog.pattern;
+  pthread_mutex_unlock(&ds_dialog.lock);
+  const char* start = lean_string_cstr(from);
+  if (start[0] == 0) {
+    start = NULL;
+  }
+  if (saving) {
+    ds_SDL_ShowSaveFileDialog(ds_dialog_done, (void*)asked, ds.window, &ds_dialog.filter, 1, start);
+  } else {
+    ds_SDL_ShowOpenFileDialog(ds_dialog_done, (void*)asked, ds.window, &ds_dialog.filter, 1, start, false);
+  }
+  return lean_io_result_mk_ok(lean_box(1));
+}
+
+// The last file dialog's answer, taken: empty if there's none yet; else a
+// letter and the rest: "p" and the path chosen, "c" if none was, "e" and
+// why it couldn't be asked.
+lean_obj_res deui_dialog_answer(lean_obj_arg world) {
+  char* out = NULL;
+  pthread_mutex_lock(&ds_dialog.lock);
+  if (ds_dialog.state != 0) {
+    const char* text = ds_dialog.text != NULL ? ds_dialog.text : "";
+    out = ds_mem(malloc(strlen(text) + 2));
+    out[0] = ds_dialog.state == 1 ? 'p' : ds_dialog.state == 2 ? 'c' : 'e';
+    strcpy(out + 1, text);
+    ds_dialog.state = 0;
+    free(ds_dialog.text);
+    ds_dialog.text = NULL;
+  }
+  pthread_mutex_unlock(&ds_dialog.lock);
+  lean_obj_res s = lean_mk_string(out != NULL ? out : "");
+  free(out);
+  return lean_io_result_mk_ok(s);
+}
+
+// Asks a question with two answers, in the platform's message box, and
+// waits for one: 1 for the one that goes on, which Return gives; 0 for the
+// other, which Escape gives; 2 if the box couldn't be shown.
+lean_obj_res deui_message_ask(b_lean_obj_arg title, b_lean_obj_arg message, b_lean_obj_arg accept,
+                              b_lean_obj_arg cancel, lean_obj_arg world) {
+  if (!ds.open || ds_SDL_ShowMessageBox == NULL) {
+    return lean_io_result_mk_ok(lean_box(2));
+  }
+  SDL_MessageBoxButtonData buttons[2];
+  memset(buttons, 0, sizeof buttons);
+  buttons[0].flags = SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT;
+  buttons[0].buttonID = 0;
+  buttons[0].text = lean_string_cstr(cancel);
+  buttons[1].flags = SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT;
+  buttons[1].buttonID = 1;
+  buttons[1].text = lean_string_cstr(accept);
+  SDL_MessageBoxData box;
+  memset(&box, 0, sizeof box);
+  box.flags = SDL_MESSAGEBOX_WARNING;
+  box.window = ds.window;
+  box.title = lean_string_cstr(title);
+  box.message = lean_string_cstr(message);
+  box.numbuttons = 2;
+  box.buttons = buttons;
+  int chosen = 0;
+  if (!ds_SDL_ShowMessageBox(&box, &chosen)) {
+    return lean_io_result_mk_ok(lean_box(2));
+  }
+  // A box that's closed without an answer gives -1: that's the other.
+  return lean_io_result_mk_ok(lean_box(chosen == 1 ? 1 : 0));
 }
 
 // Events

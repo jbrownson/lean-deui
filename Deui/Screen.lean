@@ -59,6 +59,44 @@ opaque clipboardSet (text : @& String) : IO Unit
 @[extern "deui_clipboard_get"]
 opaque clipboardGet : IO String
 
+/-- Sets the window's title. -/
+@[extern "deui_window_title"]
+opaque setTitle (title : @& String) : IO Unit
+
+@[extern "deui_dialog_file"]
+private opaque dialogFile (saving : Bool) (kind pattern from_ : @& String) : IO Bool
+
+@[extern "deui_dialog_answer"]
+private opaque dialogAnswer : IO String
+
+@[extern "deui_message_ask"]
+private opaque messageAsk (title message accept cancel : @& String) : IO UInt8
+
+/-- Asks the platform for a file, to save to or to open: files of one kind,
+by its name and its extension, starting from the folder or file `from_`,
+if it's not empty. The dialog is the platform's own, and the app goes on
+meanwhile: the answer comes later, by `fileAnswer`, and the wait for events
+ends when it does. False if the platform can't be asked at all. -/
+def askFile (saving : Bool) (kind extension from_ : String) : IO Bool := dialogFile saving kind extension from_
+
+/-- The answer to the last `askFile`, once: none, till there is one; then
+the path chosen, or none if the dialog was left without one; or why the
+platform couldn't ask. -/
+def fileAnswer : IO (Option (Except String (Option String))) := do
+  let raw ← dialogAnswer
+  return match raw.toList with
+    | 'p' :: path => some (.ok (some (String.ofList path)))
+    | 'c' :: _ => some (.ok none)
+    | 'e' :: why => some (.error (String.ofList why))
+    | _ => none
+
+/-- Asks a question in the platform's message box, with a button that goes
+on, which Return presses, and one that doesn't, which Escape does; and
+waits for the answer. None if the box couldn't be shown. -/
+def ask (title message accept cancel : String) : IO (Option Bool) := do
+  let answer ← messageAsk title message accept cancel
+  return if answer == 2 then none else some (answer == 1)
+
 /-! ## Events
 
 Each event's words, after its length: its kind, then its fields, a

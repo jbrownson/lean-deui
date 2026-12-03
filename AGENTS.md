@@ -102,7 +102,11 @@ Read `README.md` first for what the repository is.
   `selecting`, `folding`. Setting one of those fields directly leaves the
   change out of the state the app holds. A stage that needs to know what
   changed gets an edit that says so; it doesn't compare a value with what
-  it was.
+  it was. Comparing isn't ruled out: a stage that's tempted to compare
+  is a sign that what changed was known somewhere and lost on the way,
+  so say so, and find where, before settling for it. It can be cheaper
+  to compare something small than to keep what changed and route it,
+  as the layers over the document do with what they're drawn from.
 - `progred_measure` says what events cost; run it before and after a
   change to the view, on a notebook (`progred_measure 300`) and on the
   same entries as one part (`progred_measure 300 one`); with `structure`
@@ -121,6 +125,13 @@ Read `README.md` first for what the repository is.
   answer comes back as edits. `progred_play` gives it files in memory, so
   no replay or fuzz touches the disk. A document replaced is
   `Model.opened`, which is not a step and leaves none to take back.
+- What the platform asks, a file in its dialog, whether to lose changes
+  in its message box, is asked in `Outside.asked` through the `Dialogs`
+  it's given, of a prompt the handler left (`Prompt.file`,
+  `Prompt.discard`); where the platform can't ask, the prompt becomes a
+  card in the window. `progred_play` has no dialogs, so it plays the
+  cards. A dialog can be tried without a desktop by a stand-in for
+  `zenity` on the PATH that prints a path.
 - A handler changes the document only by `write` or `enact`, which make
   a step that undo takes back (`write_undone`). `change` is for the
   rest, the selection, the folds, the scroll, and won't take a change to

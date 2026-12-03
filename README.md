@@ -115,7 +115,7 @@ module does.
   gives, which `screen.c` applies as `SceneEdit.apply` does, reading them
   as Lean values; ThorVG keeps a paint for each part that's drawn, and a
   frame only asks it to draw them. [SDL3](https://libsdl.org) gives the
-  window, its events and the clipboard, [wgpu-native](https://github.com/gfx-rs/wgpu-native)
+  window, its events, the clipboard and the platform's dialogs, [wgpu-native](https://github.com/gfx-rs/wgpu-native)
   WebGPU, and [ThorVG](https://www.thorvg.org)'s WebGPU engine draws. Outside
   the proofs: what's proved stops at the scene edits sent to the screen.
 - `Axioms.lean`: the laws' axioms, checked by `lake build`, which fails on
@@ -230,9 +230,10 @@ leaving a hole, and again removes the hole. Space folds or opens a cell.
 Ctrl+C, Ctrl+X and Ctrl+V copy, cut and paste a value, as GID text on the
 system clipboard. Ctrl+Z undoes, Ctrl+Shift+Z redoes. Ctrl+N starts a new
 document, Ctrl+O opens a file, Ctrl+S saves and Ctrl+Shift+S saves as
-another, Ctrl+Q quits. A file is asked for by its path, typed in the
-window; the file's name is at the bar's right, with a dot before it while
-there are changes that aren't saved, and what would lose those asks first.
+another, Ctrl+Q quits. A file is asked for in the platform's dialog, or
+where there's none by its path, typed in the window; the file's name is in
+the window's title and at the bar's right, marked while there are changes
+that aren't saved, and what would lose those asks first.
 The menu bar has all of these, each with its key: click a heading, or
 press F10 and use the arrows, Return to take an entry, Escape to leave. A
 colon on a parameter gives it a type, and on a lambda what it returns.

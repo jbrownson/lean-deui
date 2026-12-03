@@ -29,9 +29,26 @@ unsafe def main (args : List String) : IO Unit := do
   let functions ← IO.mkRef []
   let found ← fonts.filterM fun f => (System.FilePath.mk f).pathExists
   let font := found.headD (fonts.headD "")
-  -- The file's name is in the menu bar, where it's kept true as files are opened and saved to.
+  -- The platform's dialogs, for files of the document's kind. A dialog starts from a whole path.
+  let dialogs : Outside.Dialogs := {
+    file := fun saving from_ => do
+      let here ← IO.currentDir
+      let start := if from_.isEmpty || from_.startsWith "/" then from_ else (here / from_).toString
+      Deui.Screen.askFile saving "GID" "gid" start
+    answer := Deui.Screen.fileAnswer
+    ask := fun question accept => Deui.Screen.ask "Progred" question accept "Cancel" }
+  let titled ← IO.mkRef "Progred"
   Deui.Screen.run Editor.app "Progred" font 1000 720 Editor.paper { doc, file, width := 1000, height := 720 }
     (outside := some fun m => do
       -- Quit, asked from the menu or by its key, ends the program.
       if m.quitAsked then IO.Process.exit 0
-      Outside.edits rt memo functions Outside.Files.onDisk ⟨Deui.Screen.clipboardSet, Deui.Screen.clipboardGet⟩ m)
+      let edits ← Outside.edits rt memo functions Outside.Files.onDisk dialogs
+        ⟨Deui.Screen.clipboardSet, Deui.Screen.clipboardGet⟩ m
+      -- The window's title is the file's name, marked while there are changes that aren't saved: of
+      -- the model as these edits leave it, which may be a file just opened or saved to.
+      let now := if edits.isEmpty then m else Deui.run Editor.edits edits m
+      let title := s!"{if now.dirty then "* " else ""}{(now.file.map Editor.nameOf).getD "untitled"} - Progred"
+      if title != (← titled.get) then
+        Deui.Screen.setTitle title
+        titled.set title
+      return edits)
