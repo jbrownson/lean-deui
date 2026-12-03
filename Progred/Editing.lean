@@ -28,7 +28,7 @@ def picker (text : String := "") : Editing := { text, caret := text.length, pick
 
 /-- What's typed, with its line of text changed: a query's choice starts
 again. -/
-def _root_.Progred.Editing.edited (e : Editing) (f : Deui.Field) : Editing := { e with toField := f, choice := 0 }
+def _root_.Progred.Editing.edited (e : Editing) (f : Deui.Field) : Editing := { e with toField := f, choice := 0, rested := false }
 
 /-- The model with a selection, and with folds: changes the view reads. -/
 def selecting (m : Model) (s : Option Selection) : Model := m.change (.select s)
@@ -289,6 +289,32 @@ def writeLine (m : Model) (path : Path) (text : String) : Model :=
 def retype (m : Model) (sel : Selection) (e : Editing) : Model :=
   let m := (m.selecting (some { sel with editing := some e }))
   if e.picker then m else writeLine m sel.path e.text
+
+/-- A line that's selected has the caret in it: there's no line selected
+with no caret, as there's a record or a list selected whole. So a model
+resting on a text, a number or a name that can be written is typing in it,
+the caret at its end, or at its start, with nothing done in it yet
+(`Editing.rested`). The Rust version's line is so too, by the editor it
+gives a selected line that has none. -/
+def caretIn (m : Model) (start : Bool := false) : Model :=
+  match m.selection with
+  | some sel =>
+    if sel.editing.isNone && sel.stage == .edge && m.doc.writable m.library sel.path then
+      match (m.at? sel.path).bind lineOf with
+      | some text =>
+        m.selecting (some { sel with
+          editing := some { toField := if start then (Deui.Field.of text).to 0 else .of text, picker := false,
+                            rested := true } })
+      | none => m
+    else m
+  | none => m
+
+/-- A model that an arrow moved, from a selection at `from_`: arrived at a
+line from its left, the caret is at the line's start; from its right, or
+from above or below, at its end. Where the arrow moved nothing, the caret
+stays where it is. -/
+def arrived (m : Model) (from_ : Option Path) (start : Bool) : Model :=
+  if m.selection.map (·.path) == from_ then m else m.caretIn start
 
 /-! ## Keys -/
 
@@ -617,7 +643,7 @@ def pressedText (m : Model) (placed : List (Nat × Span)) (o : Occ) (at_ : Nat) 
   match typed with
   | some (sel, e, (col, s)) =>
     let (field, drag) := fieldPressed e.toField (caretsIn s) (at_ - (col + s.pad)) clicks mods
-    some { m.selecting (some { sel with editing := some { e with toField := field } }) with
+    some { m.selecting (some { sel with editing := some { e with toField := field, rested := false } }) with
       drag := some drag, typingRun := false }
   | none =>
     if o.kind == .value && m.doc.writable m.library o.path then
@@ -642,7 +668,7 @@ def draggedTo (m : Model) (s : Span) (x : Nat) : Option Model :=
   m.drag.bind fun drag => m.selection.bind fun sel => sel.editing.bind fun e =>
     let field := fieldDragged e.toField (caretsIn s) (x - s.pad) drag
     if field == e.toField then none
-    else some (m.selecting (some { sel with editing := some { e with toField := field } }))
+    else some (m.selecting (some { sel with editing := some { e with toField := field, rested := false } }))
 
 /-- A press in the path a prompt is asking for, `x` pixels along it, and
 the pointer moved there while it's held down: as in a line of the
@@ -876,7 +902,8 @@ def key (laid : Model → Layout) (m : Model) (code mods : UInt32) : Model :=
   else
   match m.selection with
   | none =>
-    if code == keyDown || code == keyRight || code == keyTab then m.step laid true (if code == keyTab then isTabStop else isPlace)
+    if code == keyDown || code == keyRight || code == keyTab then
+      (m.step laid true (if code == keyTab then isTabStop else isPlace)).arrived none (code == keyRight)
     else m
   | some sel =>
     match sel.editing with
@@ -885,14 +912,15 @@ def key (laid : Model → Layout) (m : Model) (code mods : UInt32) : Model :=
       | some (f, _) =>
         -- A line's own keys: the caret moved, or the text changed, which
         -- is written through.
-        if f.text == e.text then (m.selecting (some { sel with editing := some { e with toField := f } }))
+        if f.text == e.text then (m.selecting (some { sel with editing := some { e with toField := f, rested := false } }))
         else retype m sel (e.edited f)
       | none =>
       -- Not the line's: an arrow that would go off its start or its end
       -- leaves it, and Backspace or Delete on a line with nothing in it
       -- takes away what's there.
-      if code == keyLeft then (if shift then m else (stopTyping m sel).step laid false)
-      else if code == keyRight then (if shift then m else (stopTyping m sel).step laid true)
+      if code == keyLeft then (if shift then m else ((stopTyping m sel).step laid false).arrived (some sel.path) false)
+      else if code == keyRight then
+        (if shift then m else ((stopTyping m sel).step laid true).arrived (some sel.path) true)
       else if (code == keyBackspace || code == keyDelete) && e.text.isEmpty then
         delete laid m { sel with editing := none }
       else if code == keyUp then
@@ -908,17 +936,25 @@ def key (laid : Model → Layout) (m : Model) (code mods : UInt32) : Model :=
           if command then m
           else if e.text.isEmpty && e.choice == 0 then stopTyping m sel
           else commit m
+        -- On a line with nothing done in it, as on any value: a peer after
+        -- it, or within it. After typing or moving in it, Return ends that:
+        -- the caret goes to the end, and a number reads as it was written.
+        else if (e.rested || command) && sel.stage == .edge && m.doc.writable m.library sel.path then
+          placed laid m (if command then within m sel.path shift else peer m sel.path shift)
         else stopTyping m sel
       else if code == keyTab then
         let m := if e.picker && !e.text.isEmpty then commit m else stopTyping m sel
         m.step laid (!shift) isTabStop
       else if code == keyEscape then
-        if sel.stage == .edge && (m.at? sel.path).isSome then stopTyping m sel
+        -- A query over a value gives the value back; a line is let go of,
+        -- with nothing selected, as any value is.
+        if sel.stage == .edge && (m.at? sel.path).isSome then
+          (if e.picker then stopTyping m sel else m.selecting none)
         else leave laid m sel
       else m
     | none =>
-      if code == keyLeft then m.step laid false
-      else if code == keyRight then m.step laid true
+      if code == keyLeft then (m.step laid false).arrived (some sel.path) false
+      else if code == keyRight then (m.step laid true).arrived (some sel.path) true
       else if code == keyUp then m.stepLine laid false
       else if code == keyDown then m.stepLine laid true
       else if code == keyTab then m.step laid (!shift) isTabStop

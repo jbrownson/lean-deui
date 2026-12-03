@@ -211,7 +211,7 @@ unsafe def edits (rt : Run.Runtime) (memo : Memo) (functions : Functions) (files
         | .ok d => pure (some d)
         | .error _ => pure none
       else pure none
-    m' := { Model.pasted { m' with pasteAsked := false } text clip with reveal := true }
+    m' := { (Model.pasted { m' with pasteAsked := false } text clip).caretIn with reveal := true }
     changed := true
   if let some answered ← asked dialogs m' then
     m' := answered

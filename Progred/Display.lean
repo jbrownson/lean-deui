@@ -33,6 +33,11 @@ number), or a query a picker answers. -/
 structure Editing extends Deui.Field where
   picker : Bool
   choice : Nat := 0
+  /-- Whether nothing's been done in a line since the selection came to
+  it: it has the caret a selected line has, and Return adds beside it.
+  Once something's typed, or the caret's put somewhere, Return ends that
+  first. -/
+  rested : Bool := false
   deriving DecidableEq, Inhabited
 
 structure Selection where

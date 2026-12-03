@@ -273,14 +273,16 @@ unsafe def main (args : List String) : IO Unit := do
     ("Enter ends typing; Enter again adds an entry after; a record", enter ++ enter ++ type "{"),
     ("a new label, size, and its value", type "size" ++ enter ++ type "12" ++ enter),
     ("Enter on the value adds a field: color, red", enter ++ type "color" ++ enter ++ type "\"red" ++ enter),
-    ("Backspace deletes the value, leaving the record", back),
+    ("all of the text selected and deleted; Backspace on the empty text deletes the value, leaving the record",
+      key 'a'.toNat.toUInt32 2 ++ back ++ back),
     ("Ctrl+Enter on the record adds a field within", key 13 2 ++ type "tags" ++ enter ++ type "["
       ++ type "1" ++ enter ++ enter ++ type "2" ++ enter),
     ("Shift+Enter adds before; Backspace on the hole removes it", key 13 1 ++ type "0" ++ enter ++ enter ++ back),
-    ("up to the first entry, and delete it: a hole, then gone", up ++ back ++ back),
+    ("up to the first entry; its text selected and deleted, then it: a hole, then gone",
+      up ++ key 'a'.toNat.toUInt32 2 ++ back ++ back ++ back),
     ("Enter adds an entry: an evaluation of a call", enter ++ type "eva" ++ enter ++ type "add" ++ enter
       ++ type "1" ++ enter ++ tab ++ type "2" ++ enter),
-    ("the second argument replaced by a text: the error, and what it's about", back ++ type "\"no" ++ enter),
+    ("the second argument replaced by a text: the error, and what it's about", back ++ back ++ type "\"no" ++ enter),
     ("undo", key 'z'.toNat.toUInt32 2),
     ("copy the first argument, and paste it as the second", key 63234 ++ key 63234 ++ key 'c'.toNat.toUInt32 2 ++ tab ++ key 'v'.toNat.toUInt32 2),
     ("up into the record; its 12 cut, and pasted as an entry after the record", up ++ key 'x'.toNat.toUInt32 2

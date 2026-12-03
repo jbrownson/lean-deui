@@ -29,7 +29,7 @@ def card : UInt32 := 0xF1F4F9
 def chosen : UInt32 := 0xD3E4FF
 def mistaken : UInt32 := 0xFFD9D6
 def same : UInt32 := 0xE4ECF7
-def picked : UInt32 := 0x8FC1FF
+def picked : UInt32 := 0xB3D7FF
 
 def color : Face → UInt32
   | .ink => 0x212B41
@@ -67,13 +67,15 @@ def caretsOf (s : Span) : Nat → Nat :=
   fun i => s.pad + carets.getD (min i (carets.size - 1)) 0
 
 /-- A line's spans that `which` picks, as one wash from the first to the
-last. -/
-def span (placed : List (Nat × Span)) (which : Span → Bool) (least : Nat) (color : UInt32) : List Scene :=
+last; or, with `ringed`, as their bounds' outline. -/
+def span (placed : List (Nat × Span)) (which : Span → Bool) (least : Nat) (color : UInt32) (ringed : Bool := false) :
+    List Scene :=
   match placed.filter fun p => which p.2 with
   | [] => []
   | first :: rest =>
     let stop := (first :: rest).foldl (fun acc p => max acc (p.1 + measure.width p.2)) first.1
-    [.fill (x first.1 - 2) 1 (px (max least (stop - first.1)) + 4) (px Model.lineHeight - 2) color]
+    if ringed then [.ring (x first.1 - 4) 0 (px (max least (stop - first.1)) + 8) (px Model.lineHeight) 4 2 color]
+    else [.fill (x first.1 - 2) 1 (px (max least (stop - first.1)) + 4) (px Model.lineHeight - 2) color]
 
 /-- One line, as a row's parts, from the row's top left: what an
 evaluation's error is about on red, the text, a caret, and a target on
@@ -102,17 +104,22 @@ def lineParts (line : Line) : List Scene :=
     else none
   errors ++ picks ++ texts ++ carets ++ targets
 
-/-- What's washed over the lines: where the selection is, and the cell
-it's on. -/
+/-- What's washed over the lines: where the selection is, whether it's
+typing there, and the cell it's on. -/
 structure Paint where
   selection : Option (Path × Stage)
+  typing : Bool
   marked : Option CellId
   deriving DecidableEq
 
-def paint (m : Model) : Paint := ⟨m.selection.map fun sel => (sel.path, sel.stage), m.selectedCell⟩
+def paint (m : Model) : Paint :=
+  ⟨m.selection.map fun sel => (sel.path, sel.stage), (m.selection.bind (·.editing)).isSome, m.selectedCell⟩
 
 /-- A line's washes: the selection's, and a mark on the other places the
-selected cell is. -/
+selected cell is. A value selected whole is washed. Where there's a caret,
+the caret is the selection, and what's selected is what's selected of the
+text: the text's bounds are outlined, to show where it ends, and not
+washed, as the Rust version's are. -/
 def washParts (p : Paint) (line : Line) : List Scene :=
   if p.selection.isNone && p.marked.isNone then []
   else
@@ -129,7 +136,7 @@ def washParts (p : Paint) (line : Line) : List Scene :=
           some (Scene.fill (x col - 2) 1 (px (measure.width s) + 4) (px Model.lineHeight - 2) same)
         else none
       | none => none
-    others ++ span placed selected 8 wash
+    others ++ span placed selected 8 (if p.typing then accent else wash) p.typing
 
 /-! ## The view -/
 
@@ -724,7 +731,7 @@ def app : App.App edits where
   view := view
   respond m scene kept e :=
     match event ⟨(laidOf kept).2⟩ (relaid kept) m.taken scene e with
-    | some made => made.emitted
+    | some made => (Model.caretIn made).emitted
     | none => []
   settle := settle
 

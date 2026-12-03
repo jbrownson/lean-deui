@@ -2,7 +2,7 @@ import Deui.Lists
 import Deui.Font
 
 /-!
-What's on the screen: a tree of fills, labels, targets and groups, each at
+What's on the screen: a tree of fills, labels, targets, groups and rings, each at
 an offset from the group it's in, so moving anything is one edit. A group's
 children are a list.
 -/
@@ -15,9 +15,12 @@ inductive Scene where
   | label (x y : Int32) (font : Font) (size color : UInt32) (text : String)
   | target (x y w h : Int32) (tag : UInt32)
   | group (x y : Int32) (children : List Scene)
+  /-- A rectangle's outline, drawn inside its bounds `thick` wide, its
+  corners rounded by `round`. -/
+  | ring (x y w h round thick : Int32) (color : UInt32)
   deriving BEq, Repr
 
-/-- A scene's edits. `translate` moves a fill, a label, a target or a group.
+/-- A scene's edits. `translate` moves a fill, a label, a target, a ring or a group.
 `insert`, `delete`, `update` and `shift` act on a group's children by
 position: `update` applies an edit to the child at a position, and `shift`
 translates every child from a position on. An edit that doesn't fit what it
@@ -34,6 +37,7 @@ def Scene.translate (dx dy : Int32) : Scene → Scene
   | .label x y f z c t => .label (x + dx) (y + dy) f z c t
   | .target x y w h t => .target (x + dx) (y + dy) w h t
   | .group x y cs => .group (x + dx) (y + dy) cs
+  | .ring x y w h r t c => .ring (x + dx) (y + dy) w h r t c
 
 /-- The children from position `i` on, translated. -/
 def shifted (dx dy : Int32) : List Scene → Nat → List Scene

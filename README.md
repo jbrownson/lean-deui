@@ -31,7 +31,7 @@ module does.
   maps an `Inc` over lists, with its derivative `dmap`. From
   [lean-puri](https://github.com/jbrownson/lean-puri)'s port.
 - `Scene.lean`: what's on the screen. A scene is a tree of fills, labels,
-  targets and groups, each at an offset from its group, so moving anything
+  targets, rings and groups, each at an offset from its group, so moving anything
   is one edit. A group's children are edited by position, and `shift`
   translates every child from a position on, so a column takes a change in
   one edit. `hit` finds the topmost target under a point, as its path
@@ -236,21 +236,25 @@ kind. `examples/projections.gid` has one of each: a fraction, and a bar as
 long as its amount.
 
 On a notebook of 3,300 lines in 300 entries (`progred_measure 300`): the
-wheel takes about 55 µs, an arrow key 60 µs, a keystroke of typing 0.1 to
+wheel takes about 55 µs, an arrow key 0.27 ms, a keystroke of typing 0.1 to
 0.3 ms, a function added 0.5 ms, and writing a definition that a tenth of
 the entries reach 6 ms, against 30 ms to lay the document out from
 nothing. On the same entries as one part, a list at the root
-(`progred_measure 300 one`): an arrow key 60 µs, a keystroke 0.3 to
+(`progred_measure 300 one`): an arrow key 0.6 ms, a keystroke 0.3 to
 0.5 ms, a function added 0.8 ms. `docs/progred-port.md`
 says what each of those is made of, and what's owed.
 
 Keys: Tab and Shift+Tab go to the next and previous place a value can go;
 type to fill it, and Return takes the chosen offer (Up and Down choose).
 `[`, `{` and `(` in an empty place make a list, a record and a cell; a
-leading `"` makes text. The arrows move over what's drawn. Typing on text,
-a number or a name edits it in place, and so does a press on one, which
-selects it and puts the caret where the press was. A line being typed, and
-the path a prompt asks for, behave as the Rust version's text box does.
+leading `"` makes text. The arrows move over what's drawn. A record, a
+list or a cell is selected whole, and washed. A text, a number or a name
+isn't: selected, it has the caret in it, and the caret is the selection,
+with the text's bounds outlined to show where it ends. An arrow that
+arrives at one from its left puts the caret at its start, and from
+anywhere else at its end; a press puts it where the press was. A line
+with the caret in it, and the path a prompt asks for, behave as the Rust
+version's text box does.
 Left and Right step the caret, by a word with Ctrl or Alt and to the
 line's ends with Cmd, and Home and End take it to the ends; an arrow that
 has nowhere left to go in the line moves on from it. Shift with any of
@@ -263,7 +267,9 @@ on an empty line the value itself. Ctrl+C and Ctrl+X copy and cut what's
 selected of the text, or with none selected the value; Ctrl+V puts text
 into the line, and a copied record, list or cell in the line's place.
 Return on a value adds a peer after
-it (Shift: before), Ctrl+Return adds within it. Backspace deletes a value,
+it (Shift: before), Ctrl+Return adds within it; in a line where
+something's been typed or the caret moved, Return first ends that. Escape
+lets go of the selection. Backspace deletes a record, a list or a cell,
 leaving a hole, and again removes the hole. Space folds or opens a cell.
 Ctrl+C, Ctrl+X and Ctrl+V copy, cut and paste a value, as GID text on the
 system clipboard. Ctrl+Z undoes, Ctrl+Shift+Z redoes. Ctrl+N starts a new

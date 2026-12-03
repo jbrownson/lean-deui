@@ -222,10 +222,21 @@ completion, defs' `projection` and `offers`, handlers written in Grap.
   format of its own, and here the clipboard is text, so text that
   spells a record is taken for one. The play harness presses and moves
   the pointer too (`@x,y`, `@2h:x,y`, `~x,y`, `^`), and the fuzz mixes
-  those in. Different from the Rust version: there a line that's
-  selected is always being typed in, and an arrow that arrives at one
-  puts the caret at the near end; here an arrow selects the line whole
-  and typing or a press starts the typing. Left out: text that runs
+  those in. As in the Rust version, a line that's selected is always
+  being typed in: there's no line selected whole with no caret, the
+  caret is the selection, and what's selected is what's selected of the
+  text. `caretIn` says so in one place, after every event's handler: a
+  model resting on a text, a number or a name that can be written has
+  the caret at its end, and an arrow that arrived from its left
+  (`arrived`) at its start. Return in a line where something's been
+  typed, or the caret put somewhere, ends that, the caret back at the
+  end and a number read as it was written; Return in one where nothing's
+  been done (`Editing.rested`) adds a peer, as on any value. Escape lets
+  go of a line with nothing selected, and a text is deleted by emptying
+  it, or cut. The text's bounds are outlined, not
+  washed (`Scene.ring`, a stroked rounded rectangle, which the scene
+  didn't have); a value selected whole is washed as before. The Rust
+  version's ring has a faint wash inside it too, left out here. Left out: text that runs
   right to left, composing a character from several keys (an input
   method), and a line break in a text.
 - **The model's edits say what changed, and nothing is compared to find it.**
@@ -384,8 +395,14 @@ completion, defs' `projection` and `offers`, handlers written in Grap.
   being typed in, or one with a hole or a label drawn for it, is part of
   what a part is drawn with. One that rests on a value is washed under the
   text of the lines that show, a layer of its own, with the mark on the
-  other places the selected cell is: an arrow key lays nothing out, and
-  draws the wash of the window's lines again.
+  other places the selected cell is: an arrow key that lands on a record,
+  a list or a cell lays nothing out, and draws the wash of the window's
+  lines again. One that lands on a line doesn't rest: the line has the
+  caret in it, its span says where (`Span.typing`), and so its part is
+  laid out again, as a keystroke's is. That's what an arrow key costs
+  now, 0.27 ms where it was 60 µs, and it's owed: the caret and what's
+  selected could be drawn in the wash's layer, over a span that doesn't
+  change.
 - **A part takes nothing from the parts beside it.** An entry being added is
   anchored to the entry it's before, or to the entries' end, and that part
   draws it. The place to add an entry is before each entry and at the end, and
@@ -588,11 +605,11 @@ back gives the document it began from; the window was driven under Xvfb):
   in place.
 - The view by derivative, down to a node's own doc. `progred_measure`, on a
   notebook of 3,300 lines in 300 entries, a tenth of which reach each of
-  ten definitions: the wheel about 55 µs, an arrow key 60 µs, a keystroke
+  ten definitions: the wheel about 55 µs, an arrow key 0.27 ms, a keystroke
   0.1 to 0.3 ms, a function added 0.5 ms, a definition written 6 ms,
   against 30 ms to lay it out from nothing. On the same entries as one
   part, a list of 300 records at the root (`progred_measure 300 one`): an
-  arrow key 60 µs, a keystroke 0.3 to 0.5 ms, a function added 0.8 ms, a
+  arrow key 0.6 ms, a keystroke 0.3 to 0.5 ms, a function added 0.8 ms, a
   definition written 9 ms. With a width shaped each time it's asked for,
   not kept with its span, each is about twice that. What the
   view costs, above, has the rest. `progred_measure 300 structure` times

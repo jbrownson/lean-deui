@@ -96,6 +96,8 @@ static __typeof__(tvg_shape_new)* ds_tvg_shape_new;
 static __typeof__(tvg_shape_append_rect)* ds_tvg_shape_append_rect;
 static __typeof__(tvg_shape_append_path)* ds_tvg_shape_append_path;
 static __typeof__(tvg_shape_set_fill_color)* ds_tvg_shape_set_fill_color;
+static __typeof__(tvg_shape_set_stroke_width)* ds_tvg_shape_set_stroke_width;
+static __typeof__(tvg_shape_set_stroke_color)* ds_tvg_shape_set_stroke_color;
 static __typeof__(tvg_paint_translate)* ds_tvg_paint_translate;
 
 // Opens the libraries and finds every function, once; false if any is
@@ -165,6 +167,8 @@ static bool ds_load(void) {
   ok = ok && (ds_tvg_shape_append_rect = (__typeof__(tvg_shape_append_rect)*)dlsym(libtvg, "tvg_shape_append_rect"));
   ok = ok && (ds_tvg_shape_append_path = (__typeof__(tvg_shape_append_path)*)dlsym(libtvg, "tvg_shape_append_path"));
   ok = ok && (ds_tvg_shape_set_fill_color = (__typeof__(tvg_shape_set_fill_color)*)dlsym(libtvg, "tvg_shape_set_fill_color"));
+  ok = ok && (ds_tvg_shape_set_stroke_width = (__typeof__(tvg_shape_set_stroke_width)*)dlsym(libtvg, "tvg_shape_set_stroke_width"));
+  ok = ok && (ds_tvg_shape_set_stroke_color = (__typeof__(tvg_shape_set_stroke_color)*)dlsym(libtvg, "tvg_shape_set_stroke_color"));
   ok = ok && (ds_tvg_paint_translate = (__typeof__(tvg_paint_translate)*)dlsym(libtvg, "tvg_paint_translate"));
   state = ok ? 1 : 2;
   return ok;
@@ -709,10 +713,10 @@ lean_obj_res deui_window_wait(b_lean_obj_arg w, uint32_t ms, lean_obj_arg world)
 // The kept scene
 // --------------
 
-// A part of the scene, at (x, y) in its group. A fill, a label or a group
-// has a paint, in its group's; a target has none. A group's paint is a
-// ThorVG scene holding its children's, in order.
-enum { DS_FILL = 0, DS_LABEL = 1, DS_TARGET = 2, DS_GROUP = 3 };
+// A part of the scene, at (x, y) in its group. A fill, a label, a ring or a
+// group has a paint, in its group's; a target has none. A group's paint is
+// a ThorVG scene holding its children's, in order.
+enum { DS_FILL = 0, DS_LABEL = 1, DS_TARGET = 2, DS_GROUP = 3, DS_RING = 4 };
 
 typedef struct DsNode {
   int             kind;
@@ -772,6 +776,7 @@ static void ds_kid_put(DsNode* g, u32 i, DsNode* kid);
 //   label (x y : Int32) (size color : UInt32) text     1 object; 4 scalars
 //   target (x y w h : Int32) (tag : UInt32)            no objects; 5 scalars
 //   group (x y : Int32) (children : List Scene)        1 object; 2 scalars
+//   ring (x y w h round thick : Int32) (color : UInt32) no objects; 7 scalars
 static DsNode* ds_read(b_lean_obj_arg s) {
   DsNode* n = ds_mem(calloc(1, sizeof(DsNode)));
   n->kind = lean_ptr_tag(s);
@@ -803,6 +808,19 @@ static DsNode* ds_read(b_lean_obj_arg s) {
   } else if (n->kind == DS_TARGET) {
     n->x = ds_i32(s, 0, 0);
     n->y = ds_i32(s, 0, 1);
+  } else if (n->kind == DS_RING) {
+    // A stroke runs along the middle of its path, so the path is the bounds
+    // drawn in by half the ring's width.
+    n->x = ds_i32(s, 0, 0);
+    n->y = ds_i32(s, 0, 1);
+    float thick = ds_i32(s, 0, 5);
+    float round = ds_i32(s, 0, 4) - thick / 2;
+    n->paint = ds_tvg_shape_new();
+    ds_tvg_shape_append_rect(n->paint, thick / 2, thick / 2, ds_i32(s, 0, 2) - thick, ds_i32(s, 0, 3) - thick,
+                             round > 0 ? round : 0, round > 0 ? round : 0, true);
+    ds_rgb(ds_u32(s, 0, 6), &r, &g, &b);
+    ds_tvg_shape_set_stroke_width(n->paint, thick);
+    ds_tvg_shape_set_stroke_color(n->paint, r, g, b, 255);
   } else {
     n->kind = DS_GROUP;
     n->x = ds_i32(s, 1, 0);
