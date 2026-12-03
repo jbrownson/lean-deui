@@ -52,6 +52,13 @@ structure Occ where
   cell : Option CellId := none
   deriving DecidableEq, Inhabited
 
+/-- The size text is set at, in pixels, and how far a block is indented. -/
+def textSize : UInt32 := 15
+def inset : Nat := 18
+
+/-- The font a span is set in: the monospace one, or the one for reading. -/
+def fontOf (mono : Bool) : Deui.Font := if mono then .mono else .sans
+
 structure Span where
   text : String
   face : Face
@@ -65,23 +72,31 @@ structure Span where
   /-- Room before its text, in pixels: a span with no text and some of
   this is so much of nothing. -/
   pad : Nat := 0
-  deriving DecidableEq, Inhabited
+  /-- How wide it is, in pixels: worked out once, when the span is made,
+  and kept with it. -/
+  width : Nat := pad + (fontOf mono).width textSize text
+  /-- That the width kept is the text's: a span can't be made, or its text
+  changed, with a width that isn't. -/
+  measured : width = pad + (fontOf mono).width textSize text := by rfl
+  deriving DecidableEq
 
 abbrev Doc := Deui.Fit.Doc Span
 
 /-- A line: its indent, and its spans one after another. -/
 abbrev Line := Deui.Text.Line Span
 
-/-- The size text is set at, in pixels, and how far a block is indented. -/
-def textSize : UInt32 := 15
-def inset : Nat := 18
+instance : Inhabited Span := ⟨{ text := "", face := .ink }⟩
 
-def Span.font (s : Span) : Deui.Font := if s.mono then .mono else .sans
+def Span.font (s : Span) : Deui.Font := fontOf s.mono
 
-/-- A span's width is its text's, as the font sets it, after its room;
-`n` pixels of nothing is a span that's only room. -/
+/-- A span's width is the one it keeps; `n` pixels of nothing is a span
+that's only room. -/
 def measure : Deui.Fit.Measure Span :=
-  ⟨fun s => s.pad + s.font.width textSize s.text, fun n => { text := "", face := .ink, pad := n }⟩
+  ⟨fun s => s.width, fun n => { text := "", face := .ink, pad := n }⟩
+
+/-- The width a span is laid out by is its text's, as its font sets it,
+after its room: the width kept with a span is never another. -/
+theorem measure_width (s : Span) : measure.width s = s.pad + s.font.width textSize s.text := s.measured
 
 def t (s : String) (face : Face := .ink) (mono : Bool := false) : Doc := .text { text := s, face, mono }
 def delim (s : String) : Doc := .text { text := s, face := .delimiter }

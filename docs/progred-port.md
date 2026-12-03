@@ -182,9 +182,14 @@ completion, defs' `projection` and `offers`, handlers written in Grap.
   two: Noto Sans for the document and the interface, and Noto Sans Mono
   for a blob's bytes, which read better in columns. A width is a function
   of its text, so the layout stays a function of the model and its laws
-  don't change. Widths are remembered, as the Rust version's shaped lines
-  are (`puri`'s `TextCache`): a memo found by all of what a width is a
-  function of, so what it keeps can't be wrong, only unused. A span's width is rounded to a pixel, and a span is shaped
+  don't change. Shaping costs more than anything else done with a text,
+  so a span keeps its width from when it's made, with a proof that it's
+  its text's (`Span.measured`, read as `measure_width`): a span can't be
+  made, or its text changed, with a width that isn't, and the layout, the
+  drawing and the keys read the one kept. Nothing else remembers a
+  width: the same text in two spans is shaped twice, which is what laying
+  a document out from nothing pays (30 ms, where a memo across spans, as
+  the Rust version's `TextCache` is, would make it 21). A span's width is rounded to a pixel, and a span is shaped
   by itself, so there's no kerning across two spans, or across the caret
   in what's being typed.
 - **The model's edits say what changed, and nothing is compared to find it.**
@@ -549,12 +554,11 @@ back gives the document it began from; the window was driven under Xvfb):
   notebook of 3,300 lines in 300 entries, a tenth of which reach each of
   ten definitions: the wheel about 55 µs, an arrow key 60 µs, a keystroke
   0.1 to 0.3 ms, a function added 0.5 ms, a definition written 6 ms,
-  against 23 ms to lay it out from nothing. On the same entries as one
+  against 30 ms to lay it out from nothing. On the same entries as one
   part, a list of 300 records at the root (`progred_measure 300 one`): an
   arrow key 60 µs, a keystroke 0.3 to 0.5 ms, a function added 0.8 ms, a
-  definition written 9 ms. Without the memo of widths in `native/text.c`,
-  each is about twice that: shaping a text costs more than anything else
-  done with it. What the
+  definition written 9 ms. With a width shaped each time it's asked for,
+  not kept with its span, each is about twice that. What the
   view costs, above, has the rest. `progred_measure 300 structure` times
   changes of structure one at a time.
 

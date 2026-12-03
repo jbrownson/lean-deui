@@ -126,9 +126,9 @@ module does.
   ThorVG fills as paths. The fonts are
   [Noto Sans and Noto Sans Mono](https://notofonts.github.io), built into
   the program from `assets/`, so a width is a function of the text alone;
-  a character one of them lacks is taken from the other. Widths asked for
-  lately are remembered, by all of what a width is a function of, so one
-  remembered can't be wrong. Not here: text
+  a character one of them lacks is taken from the other. Nothing here
+  remembers a width; what asks for one keeps it, as Progred's spans do,
+  each with a proof that the width it keeps is its text's. Not here: text
   that runs right to left, the system's fonts, and widths finer than a
   pixel.
 - `Axioms.lean`: the laws' axioms, checked by `lake build`, which fails on
@@ -227,7 +227,7 @@ long as its amount.
 On a notebook of 3,300 lines in 300 entries (`progred_measure 300`): the
 wheel takes about 55 µs, an arrow key 60 µs, a keystroke of typing 0.1 to
 0.3 ms, a function added 0.5 ms, and writing a definition that a tenth of
-the entries reach 6 ms, against 23 ms to lay the document out from
+the entries reach 6 ms, against 30 ms to lay the document out from
 nothing. On the same entries as one part, a list at the root
 (`progred_measure 300 one`): an arrow key 60 µs, a keystroke 0.3 to
 0.5 ms, a function added 0.8 ms. `docs/progred-port.md`

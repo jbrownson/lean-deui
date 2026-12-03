@@ -34,9 +34,9 @@ Read `README.md` first for what the repository is.
   layout with `set_option trace.compiler.ir.result true`.
 - Text is measured and drawn by `native/text.c` alone, with the fonts in
   `assets/`. `Font.width` must stay a function of its arguments: the
-  layout's laws treat it as one. Its memo of widths is found by every
-  argument, compared whole: anything a width comes to depend on goes in
-  what's compared. Don't measure text by counting characters.
+  layout's laws treat it as one. A width that's kept is kept with a proof
+  that it's the text's, as `Span.measured` is; no memo of widths in C.
+  Don't measure text by counting characters.
 
 ## Progred
 

@@ -75,3 +75,6 @@ or a new axiom. -/
 
 /-- info: 'Progred.Model.opened_doc' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Model.opened_doc
+
+/-- info: 'Progred.measure_width' does not depend on any axioms -/
+#guard_msgs in #print axioms Progred.measure_width
