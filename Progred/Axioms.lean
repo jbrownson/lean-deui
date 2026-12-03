@@ -63,3 +63,12 @@ or a new axiom. -/
 
 /-- info: 'Progred.Derived.part_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Derived.part_ok
+
+/-- info: 'Progred.Model.write_undone' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Model.write_undone
+
+/-- info: 'Progred.Model.undone_redone' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Model.undone_redone
+
+/-- info: 'Progred.Model.redone_undone' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Model.redone_undone

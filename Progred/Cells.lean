@@ -20,6 +20,11 @@ theorem defined_other (cells : Std.TreeMap CellId Value) (c : CellId) (v : Optio
   | some v => simp only [defined, Std.TreeMap.getElem?_insert, ne, ite_false]
   | none => simp only [defined, Std.TreeMap.getElem?_erase, ne, ite_false]
 
+/-- And the cell's own is what was written. -/
+theorem defined_self (cells : Std.TreeMap CellId Value) (c : CellId) (v : Option Value) :
+    (defined cells c v)[c]? = v := by
+  cases v <;> simp [defined]
+
 /-- A table of definitions' edits: one definition, or all. -/
 inductive CellsEdit where
   | set (c : CellId) (definition : Option Value)

@@ -218,7 +218,8 @@ def labelOffers (m : Model) (path : Path) (query : String) : List Offer :=
       if query.isEmpty then []
       else [⟨query, "label", true, fun m =>
         let (id, m) := m.fresh
-        let m := m.change (.cell id (some (Builtin.named query)))
+        -- The label is a cell made, which a step back unmakes.
+        let m := m.enact [.cell id (some (Builtin.named query))]
         m.openAt (path ++ [.key id])⟩]
     declared ++ labels ++ common ++ new
   | _ => []

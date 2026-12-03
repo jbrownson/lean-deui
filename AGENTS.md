@@ -48,7 +48,9 @@ Read `README.md` first for what the repository is.
   the first if there is one; with none, its own walk, whose output is what
   to compare before and after a change. It says so if the layout or the
   scene the view keeps isn't what working it out again gives, or the
-  selection is nowhere drawn (the laws say neither happens; this looks). `progred_play examples/tour.gid fuzz 300`
+  selection is nowhere drawn (the laws say neither happens; this looks).
+  `unwind` before the keys plays them, takes every step back, and says
+  whether that's the document it began from. `progred_play examples/tour.gid fuzz 300`
   plays keys picked at random and says only what went wrong, and after
   which keys: run it after a change to a handler or to the view.
 - The selection is always somewhere that's drawn: `applied_grounded`, for
@@ -105,6 +107,11 @@ Read `README.md` first for what the repository is.
   change to the view, on a notebook (`progred_measure 300`) and on the
   same entries as one part (`progred_measure 300 one`); with `structure`
   it times changes of structure one at a time.
+- A handler changes the document only by `write` or `enact`, which make
+  a step that undo takes back (`write_undone`); never by `change` with a
+  change to the document, which no step would know of. The fuzz takes
+  every step back after each run and says if that isn't the document it
+  began from.
 - A record is made with `Value.setField`, which keeps its fields in label
   order, never as a literal list of fields: a write within one that isn't
   in order can't be taken back by a write.

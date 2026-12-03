@@ -282,14 +282,17 @@ be no value there to rest on; anything else is the value at its path. -/
 def _root_.Progred.Selection.rested (sel : Selection) : Selection :=
   if sel.stage == .pending then { sel with editing := none } else { path := sel.path }
 
-/-- The model with a new document: an undo step, unless it joins a run of
-typing. `at_` is the path the document was written at, and `also` are cells
-written besides. The step is what takes the write back, then the selection
-and the folds as they were. A run of typing is one step: what takes back
-its first keystroke takes back the rest, written at the same place. -/
-def write (m : Model) (doc : Document) (typing : Bool := false) (at_ : Option Path := none)
-    (also : List CellId := []) : Model :=
-  let changes := (also.map fun c => Change.cell c doc.cells[c]?) ++ written m.doc doc at_
+/-- A change with the selection it makes at rest. -/
+def _root_.Progred.Change.rested : Change → Change
+  | .select sel => .select (sel.map (·.rested))
+  | c => c
+
+/-- The model with changes made, as a step that can be taken back, unless
+it joins a run of typing. The step is what takes the changes back, then
+the selection and the folds as they were. A run of typing is one step:
+what takes back its first keystroke takes back the rest, written at the
+same place. -/
+def enact (m : Model) (changes : List Change) (typing : Bool := false) : Model :=
   let made := m.changing changes
   let undo :=
     match typing && m.typingRun, m.undo with
@@ -299,14 +302,17 @@ def write (m : Model) (doc : Document) (typing : Bool := false) (at_ : Option Pa
       (made.2 ++ [.select (m.selection.map (·.rested)), .folds m.folds]) :: steps
   { made.1 with redo := [], stale := true, dirty := true, typingRun := typing, undo }
 
+/-- The model with a new document, as a step. `at_` is the path the
+document was written at, and `also` are cells written besides. -/
+def write (m : Model) (doc : Document) (typing : Bool := false) (at_ : Option Path := none)
+    (also : List CellId := []) : Model :=
+  m.enact ((also.map fun c => Change.cell c doc.cells[c]?) ++ written m.doc doc at_) typing
+
 /-- A step taken back, or made again: its changes made, and the step that
 does the opposite, which rests the selection where it was. -/
 def stepped (m : Model) (step : List Change) : Model × List Change :=
   let made := m.changing step
-  ({ made.1 with stale := true, dirty := true, typingRun := false },
-    made.2.map fun
-      | .select sel => .select (sel.map (·.rested))
-      | c => c)
+  ({ made.1 with stale := true, dirty := true, typingRun := false }, made.2.map Change.rested)
 
 /-- What a model's edit does to its definitions. -/
 def Edit.cells? : Edit → List CellsEdit
@@ -396,6 +402,224 @@ theorem back_cells (m : Model) (c : Change) (x : CellId) :
   | layouts ls => rfl
   | scroll n => rfl
   | size w h => rfl
+
+/-! ### Steps taken back, and made again -/
+
+/-- Two models with the same document and folds: the same root, and each
+cell defined the same. -/
+def sameDoc (a b : Model) : Prop :=
+  a.doc.root = b.doc.root ∧ (∀ x : CellId, a.doc.cells[x]? = b.doc.cells[x]?) ∧ a.folds = b.folds
+
+theorem sameDoc.refl (a : Model) : a.sameDoc a := ⟨rfl, fun _ => rfl, rfl⟩
+
+theorem sameDoc.symm {a b : Model} (h : a.sameDoc b) : b.sameDoc a :=
+  ⟨h.1.symm, fun x => (h.2.1 x).symm, h.2.2.symm⟩
+
+theorem sameDoc.trans {a b c : Model} (h : a.sameDoc b) (g : b.sameDoc c) : a.sameDoc c :=
+  ⟨h.1.trans g.1, fun x => (h.2.1 x).trans (g.2.1 x), h.2.2.trans g.2.2⟩
+
+/-- A change made to models with the same document gives the same
+document. -/
+theorem apply_sameDoc (c : Change) {a b : Model} (h : a.sameDoc b) : (c.apply a).sameDoc (c.apply b) := by
+  obtain ⟨root, cells, folds⟩ := h
+  cases c with
+  | cell k v =>
+    refine ⟨root, fun x => ?_, folds⟩
+    show (defined a.doc.cells k v)[x]? = (defined b.doc.cells k v)[x]?
+    by_cases e : x = k
+    · subst e
+      rw [defined_self, defined_self]
+    · rw [defined_other _ _ _ _ e, defined_other _ _ _ _ e, cells]
+  | entry i v =>
+    refine ⟨?_, cells, folds⟩
+    show entriesChanged a.doc.root _ = entriesChanged b.doc.root _
+    rw [root]
+  | entryAt i rel w =>
+    refine ⟨?_, cells, folds⟩
+    show entriesChanged a.doc.root _ = entriesChanged b.doc.root _
+    rw [root]
+  | entryIn i p v =>
+    refine ⟨?_, cells, folds⟩
+    show entriesChanged a.doc.root _ = entriesChanged b.doc.root _
+    rw [root]
+  | entryOut i =>
+    refine ⟨?_, cells, folds⟩
+    show entriesChanged a.doc.root _ = entriesChanged b.doc.root _
+    rw [root]
+  | root r => exact ⟨rfl, cells, folds⟩
+  | rootAt rel w =>
+    refine ⟨?_, cells, folds⟩
+    show a.doc.root.map _ = b.doc.root.map _
+    rw [root]
+  | document d => exact ⟨rfl, fun _ => rfl, folds⟩
+  | select sel => exact ⟨root, cells, folds⟩
+  | folds fs => exact ⟨root, cells, rfl⟩
+  | results rs => exact ⟨root, cells, folds⟩
+  | layouts ls => exact ⟨root, cells, folds⟩
+  | scroll n => exact ⟨root, cells, folds⟩
+  | size w h => exact ⟨root, cells, folds⟩
+
+/-- Whatever selection it makes. -/
+theorem rested_sameDoc (c : Change) {a b : Model} (h : a.sameDoc b) :
+    (c.apply a).sameDoc (c.rested.apply b) := by
+  cases c with
+  | select sel => exact h
+  | _ => exact apply_sameDoc _ h
+
+/-- A change taken back gives the document and the folds as they were. -/
+theorem back_sameDoc (m : Model) (c : Change) : ((m.back c).apply (c.apply m)).sameDoc m :=
+  ⟨(back_ok m c).1, back_cells m c, (back_ok m c).2.2⟩
+
+/-- Changes made are each made in turn. -/
+theorem changing_model (cs : List Change) (m : Model) :
+    (m.changing cs).1 = cs.foldl change m := by
+  have go : ∀ (cs : List Change) (made : Model × List Change),
+      (cs.foldl (fun (made : Model × List Change) c => (made.1.change c, made.1.back c :: made.2)) made).1 =
+        cs.foldl change made.1 := by
+    intro cs
+    induction cs with
+    | nil => exact fun _ => rfl
+    | cons c cs ih => exact fun made => ih _
+  exact go cs (m, [])
+
+/-- Two runs of changes made are the first made, then the second. -/
+theorem changing_append (xs ys : List Change) (m : Model) :
+    (m.changing (xs ++ ys)).1 = ((m.changing xs).1.changing ys).1 := by
+  rw [changing_model, changing_model, changing_model, List.foldl_append]
+
+/-- What takes changes back is what takes back the first, after what
+takes back the rest. -/
+theorem changing_cons (c : Change) (cs : List Change) (m : Model) :
+    m.changing (c :: cs) = (((m.change c).changing cs).1, ((m.change c).changing cs).2 ++ [m.back c]) := by
+  have go : ∀ (cs : List Change) (made : Model × List Change),
+      cs.foldl (fun (made : Model × List Change) c => (made.1.change c, made.1.back c :: made.2)) made =
+        ((made.1.changing cs).1, (made.1.changing cs).2 ++ made.2) := by
+    intro cs
+    induction cs with
+    | nil => exact fun _ => by simp [changing]
+    | cons c cs ih =>
+      intro made
+      show cs.foldl _ (made.1.change c, made.1.back c :: made.2) = _
+      rw [ih]
+      show _ = ((cs.foldl _ (made.1.change c, [made.1.back c])).1, (cs.foldl _ (made.1.change c, [made.1.back c])).2 ++ made.2)
+      rw [ih (made.1.change c, [made.1.back c])]
+      simp
+  exact go cs (m.change c, [m.back c])
+
+/-- Changes made to models with the same document give the same
+document, whatever selections they make. -/
+theorem changing_sameDoc (cs : List Change) : ∀ {a b : Model}, a.sameDoc b →
+    (a.changing cs).1.sameDoc (b.changing (cs.map Change.rested)).1 := by
+  induction cs with
+  | nil => exact fun h => h
+  | cons c cs ih =>
+    intro a b h
+    rw [changing_model, changing_model]
+    show (cs.foldl change (a.change c)).sameDoc ((cs.map Change.rested).foldl change (b.change c.rested))
+    rw [← changing_model, ← changing_model]
+    exact ih (rested_sameDoc c h)
+
+/-- And the same changes, the same document. -/
+theorem changing_sameDoc' (cs : List Change) : ∀ {a b : Model}, a.sameDoc b →
+    (a.changing cs).1.sameDoc (b.changing cs).1 := by
+  induction cs with
+  | nil => exact fun h => h
+  | cons c cs ih =>
+    intro a b h
+    rw [changing_model, changing_model]
+    show (cs.foldl change (a.change c)).sameDoc (cs.foldl change (b.change c))
+    rw [← changing_model, ← changing_model]
+    exact ih (apply_sameDoc c h)
+
+/-- Changes made, and then what takes them back, give the document and
+the folds as they were. -/
+theorem changing_back (cs : List Change) : ∀ m : Model,
+    ((m.changing cs).1.changing (m.changing cs).2).1.sameDoc m := by
+  induction cs with
+  | nil => exact fun m => sameDoc.refl m
+  | cons c cs ih =>
+    intro m
+    have e := changing_cons c cs m
+    have model : (m.changing (c :: cs)).1 = ((m.change c).changing cs).1 := by rw [e]
+    have backs : (m.changing (c :: cs)).2 = ((m.change c).changing cs).2 ++ [m.back c] := by rw [e]
+    rw [model, backs, changing_append]
+    show ((((m.change c).changing cs).1.changing ((m.change c).changing cs).2).1.change (m.back c)).sameDoc m
+    have made : (m.change c).sameDoc (c.apply m) := ⟨rfl, fun _ => rfl, rfl⟩
+    have last : ∀ x : Model, (x.change (m.back c)).sameDoc ((m.back c).apply x) := fun _ => ⟨rfl, fun _ => rfl, rfl⟩
+    exact (last _).trans ((apply_sameDoc (m.back c) ((ih (m.change c)).trans made)).trans (back_sameDoc m c))
+
+/-- A model taking a step back is the step's changes made. -/
+theorem undone_step (m : Model) (step : List Change) (rest : List (List Change)) (h : m.undo = step :: rest) :
+    m.undone = { (m.stepped step).1 with undo := rest, redo := (m.stepped step).2 :: m.redo } := by
+  unfold undone
+  rw [h]
+
+theorem redone_step (m : Model) (step : List Change) (rest : List (List Change)) (h : m.redo = step :: rest) :
+    m.redone = { (m.stepped step).1 with redo := rest, undo := (m.stepped step).2 :: m.undo } := by
+  unfold redone
+  rw [h]
+
+/-- A step made, and taken back, gives the document and the folds as they
+were, the selection at rest where it was, and the steps there were to take
+back. A step that joins a run of typing isn't one of its own: that's
+`typing` while the model's in such a run. -/
+theorem enact_undone (m : Model) (changes : List Change) (typing : Bool)
+    (own : (typing && m.typingRun) = false) :
+    (m.enact changes typing).undone.sameDoc m ∧
+      (m.enact changes typing).undone.selection = m.selection.map (·.rested) ∧
+      (m.enact changes typing).undone.undo = m.undo := by
+  have step : (m.enact changes typing).undo =
+      ((m.changing changes).2 ++ [.select (m.selection.map (·.rested)), .folds m.folds]) :: m.undo := by
+    simp only [enact, own]
+  rw [undone_step _ _ _ step]
+  have run := changing_append (m.changing changes).2 [.select (m.selection.map (·.rested)), .folds m.folds]
+    (m.enact changes typing)
+  refine ⟨?_, ?_, rfl⟩
+  · show ((m.enact changes typing).changing
+      ((m.changing changes).2 ++ [.select (m.selection.map (·.rested)), .folds m.folds])).1.sameDoc m
+    rw [run]
+    have made : (m.enact changes typing).sameDoc (m.changing changes).1 := ⟨rfl, fun _ => rfl, rfl⟩
+    have back := (changing_sameDoc' (m.changing changes).2 made).trans (changing_back changes m)
+    exact ⟨back.1, back.2.1, rfl⟩
+  · show ((m.enact changes typing).changing
+      ((m.changing changes).2 ++ [.select (m.selection.map (·.rested)), .folds m.folds])).1.selection = _
+    rw [run]
+    rfl
+
+/-- So a document written, and the write taken back, gives the document
+as it was. -/
+theorem write_undone (m : Model) (doc : Document) (typing : Bool) (at_ : Option Path) (also : List CellId)
+    (own : (typing && m.typingRun) = false) :
+    (m.write doc typing at_ also).undone.sameDoc m ∧
+      (m.write doc typing at_ also).undone.selection = m.selection.map (·.rested) ∧
+      (m.write doc typing at_ also).undone.undo = m.undo :=
+  enact_undone m _ typing own
+
+/-- A step taken back, and made again, gives the document and the folds
+as they were before it was taken back. -/
+theorem undone_redone (m : Model) (step : List Change) (rest : List (List Change)) (h : m.undo = step :: rest) :
+    m.undone.redone.sameDoc m := by
+  rw [undone_step m step rest h]
+  rw [redone_step _ ((m.stepped step).2) m.redo rfl]
+  show (({ (m.stepped step).1 with undo := rest, redo := (m.stepped step).2 :: m.redo } : Model).changing
+    ((m.changing step).2.map Change.rested)).1.sameDoc m
+  have taken : (m.changing step).1.sameDoc
+      ({ (m.stepped step).1 with undo := rest, redo := (m.stepped step).2 :: m.redo } : Model) :=
+    ⟨rfl, fun _ => rfl, rfl⟩
+  exact (changing_sameDoc (m.changing step).2 taken).symm.trans (changing_back step m)
+
+/-- And a step made again, and taken back, as they were before it was
+made again. -/
+theorem redone_undone (m : Model) (step : List Change) (rest : List (List Change)) (h : m.redo = step :: rest) :
+    m.redone.undone.sameDoc m := by
+  rw [redone_step m step rest h]
+  rw [undone_step _ ((m.stepped step).2) m.undo rfl]
+  show (({ (m.stepped step).1 with redo := rest, undo := (m.stepped step).2 :: m.undo } : Model).changing
+    ((m.changing step).2.map Change.rested)).1.sameDoc m
+  have made : (m.changing step).1.sameDoc
+      ({ (m.stepped step).1 with redo := rest, undo := (m.stepped step).2 :: m.undo } : Model) :=
+    ⟨rfl, fun _ => rfl, rfl⟩
+  exact (changing_sameDoc (m.changing step).2 made).symm.trans (changing_back step m)
 
 /-- A fresh cell id, and the model without it. -/
 def fresh (m : Model) : CellId × Model :=

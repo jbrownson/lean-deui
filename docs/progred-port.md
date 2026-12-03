@@ -312,9 +312,19 @@ completion, defs' `projection` and `offers`, handlers written in Grap.
   those back for redo. So undo goes through the view as any edit does, and
   costs what it undoes. `back_ok` and `back_cells` say a change taken back
   gives the root, the selection, the folds and every definition as they
-  were. A record's fields are kept in label order by everything that makes
-  one; where a record isn't, a write within it isn't taken back exactly by
-  a write, and the root as it was is put back.
+  were; from them, `write_undone`: a document written, and the write
+  taken back, is the document as it was, with the folds, the selection at
+  rest where it was, and the steps there were before. `undone_redone` and
+  `redone_undone` say a step taken back and made again, or made again and
+  taken back, leaves the document as it was. A record's fields are kept
+  in label order by everything that makes one; where a record isn't, a
+  write within it isn't taken back exactly by a write, and the root as it
+  was is put back. A step is made by `enact`, which is what `write` does
+  with the changes a document written comes to; the laws are about it,
+  so a change to the document made any other way isn't in them. One was:
+  a new field's label was a cell made outright, and no step back took it
+  away. `progred_play`'s `fuzz` found it, by taking every step back
+  after each run and comparing the document with the one it began from.
 - **A selection that rests is a wash, not a layout.** Only a selection
   being typed in, or one with a hole or a label drawn for it, is part of
   what a part is drawn with. One that rests on a value is washed under the
@@ -453,7 +463,8 @@ new cell's bits cost was the same on every run.
 
 Here, and tried (`progred_play` plays keys through the editor with no window,
 and with `fuzz`, keys picked at random, checking after each that what the
-view keeps is the model's view; the window was driven under Xvfb):
+view keeps is the model's view, and after each run that every step taken
+back gives the document it began from; the window was driven under Xvfb):
 
 - The data, and the text format: all twelve of the Rust version's example
   files read, and read back the same after being written.
@@ -538,7 +549,8 @@ Not here yet:
     alternative that no longer fits could change it.
   - A run of typing is one undo step, kept as what takes back its first
     keystroke: that the rest were written at the same place, and so are
-    taken back with it, isn't looked at.
+    taken back with it, isn't looked at, and `write_undone` leaves it
+    out. The fuzz types, and takes it back.
   - An arrow key reads the lines of its part from the top to where the
     selection starts, each time; the frames know where that is. Settling
     reads them so too, after any edits, to see the selection is drawn:
@@ -566,8 +578,11 @@ Not here yet:
   the view of the model, and `play_grounded` that the selection is
   somewhere drawn. That second one is a guard proved to be in the right
   place: it says where the selection can't be, not that a key leaves it
-  where it should. Nothing else says the editing is right: that a write
-  lands where the selection was, that undo gives back the document. What
+  where it should. `write_undone` says a step taken back gives the
+  document back; not that every change to the document is a step, which
+  is the handlers' to keep, nor that a write lands where the selection
+  was: `write` trusts the document it's given to differ from the model's
+  only where it's told. What
   runs outside the pure update (Lean, the files, the clipboard) isn't in
   any law, and Lean's results are remembered there by the code they came
   from.

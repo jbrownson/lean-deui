@@ -93,7 +93,9 @@ def fuzzKeys : List String :=
 /-- With arguments, plays each as a step, from an empty document, or from
 the file that's the first argument; with none, plays the walk below. With
 `fuzz`, a number of runs and a seed, plays forty keys at random each run,
-and says what went wrong. -/
+then takes every step back, and says what went wrong. With `unwind`, plays
+the keys after it, takes every step back, and says whether that's the
+document it began from. -/
 unsafe def main (args : List String) : IO Unit := do
   let rt ← Run.Runtime.load
   let memo ← IO.mkRef []
@@ -119,6 +121,7 @@ unsafe def main (args : List String) : IO Unit := do
       IO.setRandSeed (seed + r)
       let mut f : M := App.start Editor.app { doc }
       let mut played : List String := []
+      let mut failed := false
       for _ in [0:40] do
         let word := fuzzKeys[← IO.rand 0 (fuzzKeys.length - 1)]!
         played := played ++ [word]
@@ -132,9 +135,43 @@ unsafe def main (args : List String) : IO Unit := do
         let ws := wrong f ++ (if stranded then ["the selection was left where nothing's drawn, and landed"] else [])
         if !ws.isEmpty then
           bad := bad + 1
+          failed := true
           IO.println s!"seed {seed + r}: {", ".intercalate ws}, after: {" ".intercalate played}"
           break
+      -- Every step taken back gives the document the run began from.
+      if !failed then
+        let mut steps := 0
+        while steps < 200 && (steps == 0 || !f.state.undo.isEmpty) do
+          for e in script (if steps == 0 then "<esc>" else "<c-z>") do
+            f := App.step Editor.app f e
+            f := (App.applied Editor.app f (← Outside.edits rt memo functions none clipboard f.state)).1
+          steps := steps + 1
+        let now := f.state.doc
+        let cells := (now.cells.toList ++ doc.cells.toList).map (·.1)
+        if !equal now.root doc.root || cells.any (fun c => !equal now.cells[c]? doc.cells[c]?) then
+          bad := bad + 1
+          IO.println s!"seed {seed + r}: every step taken back doesn't give the document back, after: {" ".intercalate played}"
     IO.println s!"{runs} runs of forty keys, {bad} with something wrong"
+    return
+  if words.head? == some "unwind" then
+    -- Plays the keys given, takes every step back, and says whether that's the document it began from.
+    let mut f : M := m
+    for word in words.drop 1 do
+      for e in script word do
+        f := App.step Editor.app f e
+        f := (App.applied Editor.app f (← Outside.edits rt memo functions none clipboard f.state)).1
+    let mut steps := 0
+    while steps < 200 && (steps == 0 || !f.state.undo.isEmpty) do
+      for e in script (if steps == 0 then "<esc>" else "<c-z>") do
+        f := App.step Editor.app f e
+        f := (App.applied Editor.app f (← Outside.edits rt memo functions none clipboard f.state)).1
+      steps := steps + 1
+    let now := f.state.doc
+    let cells := (now.cells.toList ++ doc.cells.toList).map (·.1)
+    let same := equal now.root doc.root && cells.all (fun c => equal now.cells[c]? doc.cells[c]?)
+    IO.println (if same then "back" else "not back")
+    if !same && words.contains "say" then
+      IO.println (GidText.write now f.state.library)
     return
   if !args.isEmpty then
     for step in args do
