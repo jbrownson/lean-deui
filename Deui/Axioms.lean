@@ -121,6 +121,25 @@ new axiom. -/
 /-- info: 'Deui.Field.erase_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Deui.Field.erase_ok
 
+/-- info: 'Deui.Field.pressed_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Deui.Field.pressed_ok
+
+/-- info: 'Deui.Field.dragged_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Deui.Field.dragged_ok
+
+/-- info: 'Deui.Field.pressed_word' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Deui.Field.pressed_word
+
+/-- info: 'Deui.Field.pressed_all' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Deui.Field.pressed_all
+
+/-- info: 'Deui.Field.dragged_word' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Deui.Field.dragged_word
+
+/-- info: 'Deui.Field.dragged_reach' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Deui.Field.dragged_reach
+
+
 /-- info: 'Deui.Breaks.prev_lt' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Deui.Breaks.prev_lt
 

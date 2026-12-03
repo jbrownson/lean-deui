@@ -63,6 +63,7 @@ static __typeof__(SDL_ShowOpenFileDialog)* ds_SDL_ShowOpenFileDialog;
 static __typeof__(SDL_ShowSaveFileDialog)* ds_SDL_ShowSaveFileDialog;
 static __typeof__(SDL_ShowMessageBox)* ds_SDL_ShowMessageBox;
 static __typeof__(SDL_SetWindowTitle)* ds_SDL_SetWindowTitle;
+static __typeof__(SDL_GetModState)* ds_SDL_GetModState;
 static __typeof__(SDL_PushEvent)* ds_SDL_PushEvent;
 static __typeof__(wgpuCreateInstance)* ds_wgpuCreateInstance;
 static __typeof__(wgpuInstanceCreateSurface)* ds_wgpuInstanceCreateSurface;
@@ -113,6 +114,7 @@ static bool ds_load(void) {
     ds_SDL_ShowSaveFileDialog = (__typeof__(SDL_ShowSaveFileDialog)*)dlsym(libsdl, "SDL_ShowSaveFileDialog");
     ds_SDL_ShowMessageBox = (__typeof__(SDL_ShowMessageBox)*)dlsym(libsdl, "SDL_ShowMessageBox");
     ds_SDL_SetWindowTitle = (__typeof__(SDL_SetWindowTitle)*)dlsym(libsdl, "SDL_SetWindowTitle");
+    ds_SDL_GetModState = (__typeof__(SDL_GetModState)*)dlsym(libsdl, "SDL_GetModState");
     ds_SDL_PushEvent = (__typeof__(SDL_PushEvent)*)dlsym(libsdl, "SDL_PushEvent");
   }
   ok = ok && (ds_SDL_Init = (__typeof__(SDL_Init)*)dlsym(libsdl, "SDL_Init"));
@@ -553,6 +555,12 @@ static void ds_float(DsWords* b, double x) {
 // function keys from 63236, Insert, Delete, Home, End and the Page keys in
 // the private-use area, the modifiers as 65536 + their Mac key code; any
 // other key, 131072 + its SDL scancode.
+// The modifiers held, as App.Mods has them.
+static u32 ds_mods(SDL_Keymod mod) {
+  return ((mod & SDL_KMOD_SHIFT) ? 1 : 0) | ((mod & SDL_KMOD_CTRL) ? 2 : 0) | ((mod & SDL_KMOD_ALT) ? 4 : 0)
+    | ((mod & SDL_KMOD_GUI) ? 8 : 0);
+}
+
 static u32 ds_key(SDL_Keycode k, SDL_Scancode sc) {
   switch (k) {
     case SDLK_BACKSPACE: return 127;
@@ -628,6 +636,7 @@ static void ds_event(DsWords* b, SDL_Event* ev) {
       ds_put(b, ds_button(ev->button.button));
       ds_put(b, ev->button.down ? 1 : 0);
       ds_put(b, ev->button.clicks);
+      ds_put(b, ds_mods(ds_SDL_GetModState != NULL ? ds_SDL_GetModState() : 0));
       break;
     case SDL_EVENT_MOUSE_MOTION:
       ds_put(b, 2);
@@ -639,8 +648,7 @@ static void ds_event(DsWords* b, SDL_Event* ev) {
       ds_put(b, 3);
       ds_put(b, ds_key(ev->key.key, ev->key.scancode));
       ds_put(b, ev->key.down ? 1 : 0);
-      ds_put(b, ((ev->key.mod & SDL_KMOD_SHIFT) ? 1 : 0) | ((ev->key.mod & SDL_KMOD_CTRL) ? 2 : 0)
-        | ((ev->key.mod & SDL_KMOD_ALT) ? 4 : 0) | ((ev->key.mod & SDL_KMOD_GUI) ? 8 : 0));
+      ds_put(b, ds_mods(ev->key.mod));
       break;
     case SDL_EVENT_TEXT_INPUT:
       ds_put(b, 4);

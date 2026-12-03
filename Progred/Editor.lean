@@ -479,6 +479,30 @@ def button (x_ y : Nat) (label : String) (tag : Nat) (main : Bool) : List Scene 
    words (px (x_ + 12)) (px y + 4) (color .ink) label,
    .target (px x_) (px y) w h (Prompt.tag + tag.toUInt32)]
 
+/-- A prompt's card in a window: how wide it is, and where its left is. -/
+def cardSpan (width : Nat) : Nat × Nat :=
+  let w := min 620 (width - 2 * Model.margin)
+  (w, (width - w) / 2)
+
+/-- What's inside a prompt's card stands in from its sides by this. -/
+def cardPad : Nat := 14
+
+/-- The path a prompt is asking for, in a card `w` wide: where its carets
+stand, the character the stretch that's shown starts at, which is where
+what's before the caret first fits, and the room there is to show it in. -/
+def pathStretch (w : Nat) (typed : Deui.Field) : Array Nat × Nat × Nat :=
+  let room := w - 2 * cardPad - 12
+  let carets := Deui.Font.sans.carets textSize typed.text
+  let at_ (i : Nat) : Nat := carets.getD (min i (carets.size - 1)) 0
+  (carets, ((List.range (typed.caret + 1)).find? fun i => at_ typed.caret - at_ i ≤ room).getD typed.caret, room)
+
+/-- Where a point `x` across the window is along the whole of the path a
+prompt is asking for, with where its carets stand. -/
+def pathAlong (width : Nat) (typed : Deui.Field) (x : Nat) : Array Nat × Nat :=
+  let (w, left) := cardSpan width
+  let (carets, from_, _) := pathStretch w typed
+  (carets, x - (left + cardPad + 5) + carets.getD (min from_ (carets.size - 1)) 0)
+
 /-- A prompt's card, under the menu bar and across the window's middle;
 none, for what the platform is asking in a dialog of its own. A path's has
 what it's for, the path typed so far with the caret in it,
@@ -489,10 +513,9 @@ def promptScene (s : PromptShown) : Scene :=
   match s.prompt with
   | none => .group 0 0 []
   | some p =>
-    let w := min 620 (s.width - 2 * Model.margin)
-    let left := (s.width - w) / 2
+    let (w, left) := cardSpan s.width
     let top := Model.bar + 48
-    let pad := 14
+    let pad := cardPad
     let frame (h : Nat) (inside : List Scene) : Scene :=
       .group (px left) (px top)
         ([Scene.fill (-1) (-1) (px w + 2) (px h + 2) (color .delimiter), .fill 0 0 (px w) (px h) card] ++ inside)
@@ -503,11 +526,8 @@ def promptScene (s : PromptShown) : Scene :=
       button acceptAt y accept Prompt.acceptTag true ++ button cancelAt y "Cancel" Prompt.cancelTag false
     match p with
     | .path saving typed problem =>
-      -- The stretch shown starts where what's before the caret first fits.
-      let room := w - 2 * pad - 12
-      let carets := Deui.Font.sans.carets textSize typed.text
+      let (carets, from_, room) := pathStretch w typed
       let at_ (i : Nat) : Nat := carets.getD (min i (carets.size - 1)) 0
-      let from_ := ((List.range (typed.caret + 1)).find? fun i => at_ typed.caret - at_ i ≤ room).getD typed.caret
       let within (i : Nat) : Nat := min room (at_ i - at_ from_)
       let shown := fitting room (typed.text.drop from_).toString
       let field := 36
@@ -518,7 +538,9 @@ def promptScene (s : PromptShown) : Scene :=
           .fill (px (pad + 5 + within typed.lo)) (px field + 4) (px (within typed.hi - within typed.lo))
             (px Model.lineHeight - 2) picked,
           words (px (pad + 5)) (px field + 5) (color .ink) shown,
-          .fill (px (pad + 4 + within typed.caret)) (px field + 4) 2 (px Model.lineHeight - 2) accent] ++
+          .fill (px (pad + 4 + within typed.caret)) (px field + 4) 2 (px Model.lineHeight - 2) accent,
+          .target (px pad) (px field) (px (w - 2 * pad)) (px (Model.lineHeight + 6))
+            (Prompt.tag + Prompt.fieldTag.toUInt32)] ++
           (match problem with
             | some e => [words (px pad) (px (field + Model.lineHeight + 12)) (color .error) (fitting (w - 2 * pad) e)]
             | none => []) ++
@@ -582,7 +604,7 @@ theorem relaid_view (m m' : Model) : relaid (view.f m).2 m' = Model.Layout.of (r
 
 /-- What a click does: on an offer, takes it; on a span, selects the
 occurrence it shows, found by the line it's on and where it is in it. -/
-def clicked (l : Model.Layout) (m : Model) (h : Hit) (at_ : Nat) (clicks : UInt32) : Model :=
+def clicked (l : Model.Layout) (m : Model) (h : Hit) (at_ : Nat) (clicks mods : UInt32) : Model :=
   if h.tag ≥ Model.offerTag then Model.clickedOffer m (h.tag - Model.offerTag).toNat
   else
     match h.path with
@@ -591,15 +613,13 @@ def clicked (l : Model.Layout) (m : Model) (h : Hit) (at_ : Nat) (clicks : UInt3
       let first := (offset m).toNat / Model.lineHeight
       match l.lineAt (first + row) with
       | some (lines, i) =>
-        -- The span pressed, with where it starts along its line; a press on
-        -- text being typed, or on the line that's selected, is the text's.
-        match (lines[i]?).bind fun line => line.placed[h.tag.toNat - 1]? with
-        | some (col, s) =>
-          match s.occ with
-          | some o =>
-            if h.tag == 0 then m
-            else (Model.pressedText m s o (at_ - (Model.margin + col)) clicks).getD (m.select o)
-          | none => m
+        -- The span pressed, among its line's; a press on a line of text
+        -- is the text's.
+        let placed := ((lines[i]?).map (·.placed)).getD []
+        match (placed[h.tag.toNat - 1]?).bind (·.2.occ) with
+        | some o =>
+          if h.tag == 0 then m
+          else (Model.pressedText m placed o (at_ - Model.margin) clicks mods).getD (m.select o)
         | none => m
       | none => m
     | _ => m
@@ -610,9 +630,23 @@ the window can still be resized. -/
 def asked (m : Model) (p : Prompt) (scene : Scene) : App.Event → Option Model
   | .text t => some (Model.promptTyped m t)
   | .key code true mods => some (Model.promptKey m p code mods)
-  | .press px_ py 0 true _ =>
+  | .press px_ py 0 true clicks mods =>
     (scene.hit (App.coordinate px_) (App.coordinate py)).bind fun h =>
-      if h.tag ≥ Prompt.tag then some (Model.promptPressed m p (h.tag - Prompt.tag).toNat) else none
+      if h.tag == Prompt.tag + Prompt.fieldTag.toUInt32 then
+        match p with
+        | .path _ typed _ =>
+          let (carets, x) := pathAlong m.width typed (App.coordinate px_).toNatClampNeg
+          some (Model.promptFieldPressed m carets x clicks mods)
+        | _ => none
+      else if h.tag ≥ Prompt.tag then some (Model.promptPressed m p (h.tag - Prompt.tag).toNat)
+      else none
+  | .press _ _ 0 false _ _ => if m.drag.isSome then some { m with drag := none } else none
+  | .move px_ _ =>
+    match p with
+    | .path _ typed _ =>
+      let (carets, x) := pathAlong m.width typed (App.coordinate px_).toNatClampNeg
+      Model.promptFieldDragged m carets x
+    | _ => none
   | .resize w h => some (m.change (.size w.toNat h.toNat))
   | _ => none
 
@@ -630,16 +664,16 @@ def unasked (here : Model.Layout) (laid : Model → Model.Layout) (m : Model) (s
     match Model.menuKey laid m code with
     | some made => some made
     | none => some { Model.key laid m code mods with reveal := true }
-  | .press px_ py 0 true clicks =>
+  | .press px_ py 0 true clicks mods =>
     match scene.hit (App.coordinate px_) (App.coordinate py) with
     | some h =>
       if h.tag ≥ Menu.tag then some (Model.menuPressed laid m (h.tag - Menu.tag).toNat)
       else if m.menu.isSome then some (Model.menuClosed m)
-      else some (clicked here m h (App.coordinate px_).toNatClampNeg clicks)
+      else some (clicked here m h (App.coordinate px_).toNatClampNeg clicks mods)
     | .none => some (if m.menu.isSome then Model.menuClosed m else m.change (.select .none))
-  | .press _ _ 0 false _ => if m.dragging then some { m with dragging := false } else none
+  | .press _ _ 0 false _ _ => if m.drag.isSome then some { m with drag := none } else none
   | .move px_ py =>
-    if m.dragging then
+    if m.drag.isSome then
       -- The pointer held down in the text being typed: what's selected
       -- follows it.
       (typingSpan m here).bind fun (_, col, s) =>

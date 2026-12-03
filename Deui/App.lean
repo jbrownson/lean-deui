@@ -20,9 +20,10 @@ left and right from 63232, Home 63273, End 63275, Page Up 63276, Page Down
 keys typed, never a control character. A scroll's `dy` is toward the top.
 `resize` gives the window's new size. -/
 inductive Event where
-  /-- A mouse button, down or up, and which press in a row this is: 1, or
-  2 for the second of a double click. -/
-  | press (x y : Float) (button : UInt32) (down : Bool) (clicks : UInt32 := 1)
+  /-- A mouse button, down or up; which press in a row this is (1, or 2
+  for the second of a double click, and so on); and the modifiers held, as
+  a key's (`Mods`). -/
+  | press (x y : Float) (button : UInt32) (down : Bool) (clicks : UInt32 := 1) (mods : UInt32 := 0)
   | move (x y : Float)
   | key (code : UInt32) (down : Bool) (mods : UInt32)
   | text (t : String)
@@ -74,7 +75,7 @@ def handlers {cs : EditStructure} {Kept : Type} (press : cs.Value → Hit → Li
     (key : cs.Value → UInt32 → List cs.Edit) (text : cs.Value → String → List cs.Edit)
     (scroll : cs.Value → Float → List cs.Edit) (state : cs.Value) (scene : Scene) (_ : Kept) :
     Event → List cs.Edit
-  | .press x y _ true _ =>
+  | .press x y _ true _ _ =>
     match scene.hit (coordinate x) (coordinate y) with
     | some h => press state h
     | .none => []

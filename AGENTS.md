@@ -39,6 +39,10 @@ Read `README.md` first for what the repository is.
   Don't measure text by counting characters.
 - A line of text is edited through `Deui.Field`, moved by the places
   `Deui.Breaks` gives (ICU's) and placed by `Font.carets` (HarfBuzz's).
+  Its keys are `fieldKey`'s and its pointer `fieldPressed`'s and
+  `fieldDragged`'s, for the document and a prompt alike: a text box's
+  behaviour goes there, once, and follows the Rust version's
+  (`ui/puri/src/edit.rs` in progred).
   Don't step a caret by one character, or find a word by looking for
   spaces: ask the library.
 

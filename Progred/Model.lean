@@ -55,9 +55,10 @@ structure Model where
   /-- Whether the last write was typing in a line, which the next
   keystroke's write joins rather than adding an undo step. -/
   typingRun : Bool := false
-  /-- Whether the pointer, pressed in the text being typed, is still down:
-  moving it selects. -/
-  dragging : Bool := false
+  /-- While the pointer, pressed in a line of text, is still down: the
+  place in the text it was pressed at, and which press of a row that was.
+  Moving it selects, by words after a second press. -/
+  drag : Option (Nat × Nat) := none
   /-- Fresh cell ids, minted outside and used as new cells are made. -/
   ids : List CellId := []
   /-- The file the document is from, or was last saved to; none, for one

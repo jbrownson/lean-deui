@@ -97,8 +97,9 @@ def ask (title message accept cancel : String) : IO (Option Bool) := do
 
 Each event's words, after its length: its kind, then its fields, a
 coordinate as a Float's 64 bits in two words, high first.
-  1 x y button down clicks   a mouse button, W3C's numbering, down 1 or 0,
-                             and which press in a row (2: a double click)
+  1 x y button down clicks mods   a mouse button, W3C's numbering, down 1 or
+                             0, which press in a row (2: a double click),
+                             and the modifiers held (App.Mods)
   2 x y               the mouse moved
   3 code down mods    a key, and the modifiers held (App.Mods)
   4 c c ...           text typed, as code points
@@ -114,7 +115,7 @@ def float (ws : Array UInt32) (i : Nat) : Float :=
 def event (ws : Array UInt32) : Option Event :=
   let w := ws.getD
   match w 0 0 with
-  | 1 => some (.press (float ws 1) (float ws 3) (w 5 0) (w 6 0 != 0) (w 7 1))
+  | 1 => some (.press (float ws 1) (float ws 3) (w 5 0) (w 6 0 != 0) (w 7 1) (w 8 0))
   | 2 => some (.move (float ws 1) (float ws 3))
   | 3 => some (.key (w 1 0) (w 2 0 != 0) (w 3 0))
   | 4 => some (.text (String.ofList ((ws.extract 1 ws.size).toList.map fun c => Char.ofNat c.toNat)))

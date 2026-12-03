@@ -76,10 +76,35 @@ def enter := key 13
 def tab := key 9
 def back := key 127
 
+/-- The pointer, written out: `@x,y` is a press and its release at a point
+of the window, `@2:x,y` the second press of a row and `@3:x,y` the third,
+`@s:x,y` a press with Shift, and with `h` among those the press is held;
+`~x,y` moves the pointer, and `^` lets go. -/
+def pointer (word : String) : Option (List App.Event) :=
+  let point (s : String) : Option (Float × Float) :=
+    match (s.splitOn ",").map (·.toNat?) with
+    | [some x, some y] => some (x.toFloat, y.toFloat)
+    | _ => none
+  if word == "^" then some [.press 0 0 0 false]
+  else if word.startsWith "~" then (point (word.drop 1).toString).map fun (x, y) => [.move x y]
+  else if word.startsWith "@" then
+    let (flags, at_) := match ((word.drop 1).toString.splitOn ":") with
+      | [flags, at_] => (flags, at_)
+      | parts => ("", parts.headD "")
+    (point at_).map fun (x, y) =>
+      let clicks : UInt32 := if flags.contains '3' then 3 else if flags.contains '2' then 2 else 1
+      let mods : UInt32 := if flags.contains 's' then 1 else 0
+      [.press x y 0 true clicks mods] ++ (if flags.contains 'h' then [] else [.press x y 0 false clicks mods])
+  else none
+
 /-- A step written out: words apart by spaces, each typed as it is, or a
-key in angle brackets: `<enter>`, `<tab>`, `<c-z>`, `<s-enter>`. -/
+key in angle brackets: `<enter>`, `<tab>`, `<c-z>`, `<s-enter>`; or the
+pointer (`pointer`). -/
 def script (s : String) : List App.Event :=
   (s.splitOn " ").flatMap fun word =>
+    match pointer word with
+    | some events => events
+    | none =>
     if word.startsWith "<" && word.endsWith ">" && word.length > 2 then
       let inner := ((word.drop 1).dropEnd 1).toString
       let (mods, name) : UInt32 × String :=
@@ -114,6 +139,22 @@ def fuzzKeys : List String :=
    "<c-enter>", "<s-enter>", "<c-c>", "<c-v>", "<c-x>", "<f10>", "<c-n>", "<c-o>", "<c-s>",
    "<s-left>", "<s-left>", "<s-right>", "<home>", "<end>", "<s-home>", "<c-left>", "<c-s-right>", "<c-a>", "<del>",
    "<c-back>", "two words"]
+
+/-- A fuzz's next step: one of the keys, or now and then the pointer,
+pressed somewhere in the window, once or twice or three times, with Shift
+or held, or moved, or let go. -/
+def fuzzWord : IO String := do
+  let pick ← IO.rand 0 (fuzzKeys.length + 7)
+  if h : pick < fuzzKeys.length then return fuzzKeys[pick]
+  let x ← IO.rand 0 600
+  let y ← IO.rand 30 330
+  match pick - fuzzKeys.length with
+  | 0 | 1 => return s!"@{x},{y}"
+  | 2 => return s!"@2h:{x},{y}"
+  | 3 => return s!"@3:{x},{y}"
+  | 4 => return s!"@sh:{x},{y}"
+  | 5 | 6 => return s!"~{x},{y}"
+  | _ => return "^"
 
 /-- With arguments, plays each as a step, from an empty document, or from
 the file that's the first argument; with none, plays the walk below. With
@@ -154,7 +195,7 @@ unsafe def main (args : List String) : IO Unit := do
       -- The document the steps are of: the one begun from, or the last one opened.
       let mut base := doc
       for _ in [0:40] do
-        let word := fuzzKeys[← IO.rand 0 (fuzzKeys.length - 1)]!
+        let word ← fuzzWord
         played := played ++ [word]
         let mut stranded := false
         for e in script word do

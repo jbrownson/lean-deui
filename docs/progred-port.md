@@ -202,13 +202,32 @@ completion, defs' `projection` and `offers`, handlers written in Grap.
   `Deui.Field`: text, a caret, and where what's selected is anchored,
   with one set of keys (`fieldKey`). Where a caret can stand and where
   words are is ICU's to say, and where a caret is drawn HarfBuzz's, from
-  the text shaped whole, in one span (`Span.typing`). A press on the
-  line that's selected starts typing in it, the caret at the nearest
-  place to the press; a press held and moved selects (`dragging`), and
-  the second press of a double click, which the platform counts, selects
-  a word. Left out: text that runs right to left, composing a character
-  from several keys (an input method), a line break in a text, Shift
-  with a press, and the pointer in a prompt's path.
+  the text shaped whole, in one span (`Span.typing`). The behaviours
+  are the Rust version's text box's (`ui/puri/src/edit.rs` there), with
+  its keys: a press on a line selects it and starts typing in it, the
+  caret at the nearest place to the press, and with Shift what's
+  selected reaches there; the platform counts the presses of a row, and
+  the second selects a word, the third the line (`Field.pressed`); the
+  pointer held and moved selects, by words after a second press, the
+  word pressed kept (`Field.dragged`, and the model's `drag`, which is
+  the place pressed and which press it was). The laws say the second
+  press selects the word and only that, the third everything, and that
+  no move of the pointer loses the word pressed (`pressed_word`,
+  `pressed_all`, `dragged_word`). A key that would change nothing in
+  the line isn't the line's (`fieldKey` gives nothing), which is how an
+  arrow at the line's end moves on from it. Cut with nothing of the
+  text selected takes the value. What's pasted goes into the line,
+  unless it's a document that's more than a line, which goes in the
+  line's place: the Rust version tells the two apart by a clipboard
+  format of its own, and here the clipboard is text, so text that
+  spells a record is taken for one. The play harness presses and moves
+  the pointer too (`@x,y`, `@2h:x,y`, `~x,y`, `^`), and the fuzz mixes
+  those in. Different from the Rust version: there a line that's
+  selected is always being typed in, and an arrow that arrives at one
+  puts the caret at the near end; here an arrow selects the line whole
+  and typing or a press starts the typing. Left out: text that runs
+  right to left, composing a character from several keys (an input
+  method), and a line break in a text.
 - **The model's edits say what changed, and nothing is compared to find it.**
   What the view reads of the model is changed only by a `Change`, which the
   model notes: a cell's definition; an entry of the root notebook written,

@@ -248,13 +248,21 @@ Keys: Tab and Shift+Tab go to the next and previous place a value can go;
 type to fill it, and Return takes the chosen offer (Up and Down choose).
 `[`, `{` and `(` in an empty place make a list, a record and a cell; a
 leading `"` makes text. The arrows move over what's drawn. Typing on text,
-a number or a name edits it in place, and so does a press on one that's
-selected, which puts the caret where the press was. In a line being typed,
-Left and Right step the caret, by a word with Ctrl, and Home and End take
-it to the ends; Shift with any of those selects, as dragging does, and a
-double click selects a word; Ctrl+A selects all of it. Typing replaces
-what's selected, Backspace and Delete take it away, or a word with Ctrl,
-and Ctrl+C and Ctrl+X copy and cut it. Return on a value adds a peer after
+a number or a name edits it in place, and so does a press on one, which
+selects it and puts the caret where the press was. A line being typed, and
+the path a prompt asks for, behave as the Rust version's text box does.
+Left and Right step the caret, by a word with Ctrl or Alt and to the
+line's ends with Cmd, and Home and End take it to the ends; an arrow that
+has nowhere left to go in the line moves on from it. Shift with any of
+those selects, as does Shift with a press, and the pointer held and moved.
+A second press selects a word, and held and moved, by words; a third
+selects the line. Ctrl+A selects all of it, and with Shift none. Typing
+replaces what's selected; Backspace and Delete take it away, or a
+character, a word with Ctrl or Alt, or the rest of the line with Cmd, and
+on an empty line the value itself. Ctrl+C and Ctrl+X copy and cut what's
+selected of the text, or with none selected the value; Ctrl+V puts text
+into the line, and a copied record, list or cell in the line's place.
+Return on a value adds a peer after
 it (Shift: before), Ctrl+Return adds within it. Backspace deletes a value,
 leaving a hole, and again removes the hole. Space folds or opens a cell.
 Ctrl+C, Ctrl+X and Ctrl+V copy, cut and paste a value, as GID text on the

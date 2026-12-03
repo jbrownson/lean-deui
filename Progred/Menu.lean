@@ -129,6 +129,8 @@ the one that doesn't. -/
 def tag : UInt32 := 3000000
 def acceptTag : Nat := 0
 def cancelTag : Nat := 1
+/-- And the path it's asking for is tagged after them. -/
+def fieldTag : Nat := 2
 
 end Prompt
 
