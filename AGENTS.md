@@ -112,6 +112,15 @@ Read `README.md` first for what the repository is.
   it does is `Model.perform`, and whether it can be done now `Model.can`.
   A key isn't matched anywhere else, so the menu always shows the key
   that works.
+- What's drawn over the document, the card of offers, the menu bar, a
+  prompt, is a layer of the view: `keyed` on a small structure of what
+  it's drawn from, read from the whole model, and `still` otherwise.
+  Its state needs no `Change`.
+- The editor reads and writes files only in `Outside.edits`, through the
+  `Files` it's given: a handler asks (`saveAsked`, `openAsked`), and the
+  answer comes back as edits. `progred_play` gives it files in memory, so
+  no replay or fuzz touches the disk. A document replaced is
+  `Model.opened`, which is not a step and leaves none to take back.
 - A handler changes the document only by `write` or `enact`, which make
   a step that undo takes back (`write_undone`). `change` is for the
   rest, the selection, the folds, the scroll, and won't take a change to

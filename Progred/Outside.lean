@@ -117,10 +117,38 @@ def Clipboard.inMemory : IO Clipboard := do
   let held ← IO.mkRef ""
   return ⟨held.set, held.get⟩
 
+/-- Files, by their paths: the disk's, or ones that stand in for them. What
+goes wrong reading or writing one is said, in a line. -/
+structure Files where
+  read : String → IO (Except String String)
+  write : String → String → IO (Except String Unit)
+
+/-- An error, as the line a prompt shows. -/
+def problemOf (e : IO.Error) : String := ((toString e).splitOn "\n").headD ""
+
+def Files.onDisk : Files where
+  read path := try return .ok (← IO.FS.readFile path) catch e => return .error (problemOf e)
+  write path text := try return .ok (← IO.FS.writeFile path text) catch e => return .error (problemOf e)
+
+/-- Files that are only a place in memory, for running with no disk to
+write on. One that was never written reads as `else_`, if that's given. -/
+def Files.inMemory (else_ : Option String := none) : IO Files := do
+  let held : IO.Ref (List (String × String)) ← IO.mkRef []
+  return {
+    read := fun path => do
+      match ((← held.get).lookup path).orElse fun _ => else_ with
+      | some text => return .ok text
+      | none => return .error s!"no file {path}"
+    write := fun path text => do
+      held.modify fun files => (path, text) :: files.filter (·.1 != path)
+      return .ok () }
+
 /-- The edits from outside, for a model: ids topped up, what was copied put
-on the clipboard, a paste asked for read from it, evaluations run if the
-document changed, the file written if a save was asked. -/
-unsafe def edits (rt : Run.Runtime) (memo : Memo) (functions : Functions) (file : Option System.FilePath)
+on the clipboard, a paste asked for read from it, a file written if a save
+was asked, one read if it was asked to be opened, and evaluations run if
+the document changed. A file that can't be written, read or made sense of
+leaves the document as it is, and the prompt says why. -/
+unsafe def edits (rt : Run.Runtime) (memo : Memo) (functions : Functions) (files : Files)
     (clipboard : Clipboard) (m : Model) : IO (List Model.Edit) := do
   let mut m' := m.taken
   let mut changed := false
@@ -132,7 +160,11 @@ unsafe def edits (rt : Run.Runtime) (memo : Memo) (functions : Functions) (file 
     clipboard.set text
     m' := { m' with copied := none }
     changed := true
-  if m.pasteAsked then
+  if m.pasteAsked && m.prompt.isSome then
+    -- A paste asked while a path is being typed goes into the path.
+    m' := Model.promptTyped { m' with pasteAsked := false } (← clipboard.get)
+    changed := true
+  else if m.pasteAsked then
     let text ← clipboard.get
     let clip ←
       if text.trimAscii.startsWith "{" then
@@ -142,6 +174,21 @@ unsafe def edits (rt : Run.Runtime) (memo : Memo) (functions : Functions) (file 
       else pure none
     m' := { Model.pasted { m' with pasteAsked := false } text clip with reveal := true }
     changed := true
+  if let some path := m.saveAsked then
+    match ← files.write path (GidText.write m.doc m.library) with
+    | .ok () => m' := { m' with dirty := false, file := some path, prompt := none }
+    | .error e => m' := { m' with prompt := some (.path true path path.length (some e)) }
+    m' := { m' with saveAsked := none }
+    changed := true
+  if let some path := m.openAsked then
+    let read ← match ← files.read path with
+      | .ok text => GidText.parse text
+      | .error e => pure (.error e)
+    match read with
+    | .ok doc => m' := { m'.opened doc (some path) with prompt := none }
+    | .error e => m' := { m' with prompt := some (.path false path path.length (some e)) }
+    m' := { m' with openAsked := none }
+    changed := true
   if m'.stale then
     let layouts ← project rt functions m'
     let results ← evaluate rt memo m'
@@ -149,12 +196,6 @@ unsafe def edits (rt : Run.Runtime) (memo : Memo) (functions : Functions) (file 
     if results != m'.results then m' := m'.change (.results results)
     if layouts != m'.layouts.val then m' := m'.change (.layouts ⟨layouts⟩)
     m' := { m' with stale := false }
-    changed := true
-  if m.saveAsked then
-    if let some path := file then
-      IO.FS.writeFile path (GidText.write m.doc m.library)
-      m' := { m' with dirty := false }
-    m' := { m' with saveAsked := false }
     changed := true
   return if changed then m'.emitted else []
 

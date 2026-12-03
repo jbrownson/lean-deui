@@ -341,18 +341,25 @@ def cardLayer : Cached Laid (runs sceneEdits) :=
 def barColor : UInt32 := 0xF1F4F9
 
 /-- What the menu bar is drawn from: the window's width, the menu that's
-open with the entry the pointer or the keys are on, and which of its
-commands can be done. -/
+open with the entry the pointer or the keys are on, which of its commands
+can be done, and the document's file, by its name, with whether the
+document differs from it. -/
 structure MenuShown where
   width : Nat
   opened : Option (Nat × Option Nat)
   enabled : List Bool
+  name : String
+  dirty : Bool
   deriving DecidableEq
+
+/-- A file's name, without the folders it's in. -/
+def nameOf (file : String) : String := (file.splitOn "/").getLastD file
 
 def menuShown (m : Model) : MenuShown :=
   ⟨m.width, m.menu, match m.menu with
     | some (menu, _) => Model.menuEnabled m menu
-    | none => []⟩
+    | none => [],
+   (m.file.map nameOf).getD "untitled", m.dirty⟩
 
 /-- A heading's width, and where each heading starts. -/
 def headingWidth (menu : Menu) : Nat := (menu.label.length + 2) * Model.charWidth
@@ -389,8 +396,16 @@ def menuCard (menu : Menu) (cursor : Option Nat) (enabled : List Bool) : List Sc
           (if can then [Scene.target 0 y width (px Model.lineHeight) (Menu.tag + (Menu.entryTag + k).toUInt32)] else [])
 
 /-- The menu bar, across the window's top, over the document: a heading
-for each menu, and under the heading of the one that's open, its card. -/
+for each menu, and under the heading of the one that's open, its card. At
+the right, the file's name, with a dot before it when the document has
+changes that aren't saved. -/
 def menuScene (s : MenuShown) : Scene :=
+  let nameAt := s.width - min s.width ((s.name.length + 2) * Model.charWidth)
+  let name :=
+    if nameAt < headingAt Menu.all.length + 3 * Model.charWidth then []
+    else
+      (if s.dirty then [Scene.fill (px nameAt - 14) 10 7 7 (color .dim)] else []) ++
+        [Scene.label (px nameAt) 4 textSize (color .dim) s.name]
   let headings := (List.range Menu.all.length).zip Menu.all |>.flatMap fun (i, menu) =>
     let x := px (headingAt i)
     let w := px (headingWidth menu)
@@ -406,30 +421,97 @@ def menuScene (s : MenuShown) : Scene :=
   .group 0 0
     ([Scene.fill 0 0 (px s.width) (px Model.bar) barColor,
       .fill 0 (px Model.bar - 1) (px s.width) 1 (color .delimiter),
-      .target 0 0 (px s.width) (px Model.bar) (Menu.tag + Menu.barTag.toUInt32)] ++ headings ++ opened)
+      .target 0 0 (px s.width) (px Model.bar) (Menu.tag + Menu.barTag.toUInt32)] ++ name ++ headings ++ opened)
 
 /-- The menu bar, drawn again when what it's drawn from changes, and
 otherwise left as it is. -/
 def menuLayer : Cached Laid (runs sceneEdits) :=
   keyed (fun (a : Model × List (List Line)) => menuShown a.1) fun s => still (menuScene s)
 
+/-! ### A prompt -/
+
+/-- What a prompt is drawn from: the window's width, and what's asked. -/
+structure PromptShown where
+  width : Nat
+  prompt : Option Prompt
+  deriving DecidableEq
+
+/-- A button, by its top left: its name on a card, and a target. The one
+that Return takes is marked. -/
+def button (x_ y : Nat) (label : String) (tag : Nat) (main : Bool) : List Scene :=
+  let w := px ((label.length + 2) * Model.charWidth)
+  let h := px (Model.lineHeight + 4)
+  [Scene.fill (px x_ - 1) (px y - 1) (w + 2) (h + 2) (color .delimiter),
+   .fill (px x_) (px y) w h (if main then chosen else paper),
+   .label (px (x_ + Model.charWidth)) (px y + 4) textSize (color .ink) label,
+   .target (px x_) (px y) w h (Prompt.tag + tag.toUInt32)]
+
+/-- A prompt's card, under the menu bar and across the window's middle: a
+path's has what it's for, the path typed so far with the caret in it,
+what went wrong with the last one given, and its two buttons; one that
+asks whether to lose changes has the question and its two. A path longer
+than the card shows the stretch the caret is in. -/
+def promptScene (s : PromptShown) : Scene :=
+  match s.prompt with
+  | none => .group 0 0 []
+  | some p =>
+    let w := min 620 (s.width - 2 * Model.margin)
+    let left := (s.width - w) / 2
+    let top := Model.bar + 48
+    let pad := 14
+    let frame (h : Nat) (inside : List Scene) : Scene :=
+      .group (px left) (px top)
+        ([Scene.fill (-1) (-1) (px w + 2) (px h + 2) (color .delimiter), .fill 0 0 (px w) (px h) card] ++ inside)
+    -- The two buttons, at the card's right: the one that goes on, then Cancel.
+    let buttons (y : Nat) (accept : String) : List Scene :=
+      let cancelAt := w - pad - (6 + 2) * Model.charWidth
+      let acceptAt := cancelAt - 10 - (accept.length + 2) * Model.charWidth
+      button acceptAt y accept Prompt.acceptTag true ++ button cancelAt y "Cancel" Prompt.cancelTag false
+    match p with
+    | .path saving text caret problem =>
+      let chars := (w - 2 * pad - 8) / Model.charWidth
+      let from_ := if caret + 1 > chars then caret + 1 - chars else 0
+      let shown := ((text.drop from_).take chars).toString
+      let field := 36
+      frame 138
+        ([Scene.label (px pad) 10 textSize (color .ink) (if saving then "Save the document as" else "Open a file"),
+          .fill (px pad - 1) (px field - 1) (px (w - 2 * pad) + 2) (px (Model.lineHeight + 6) + 2) (color .delimiter),
+          .fill (px pad) (px field) (px (w - 2 * pad)) (px (Model.lineHeight + 6)) paper,
+          .label (px (pad + 4)) (px field + 5) textSize (color .ink) shown,
+          .fill (px (pad + 4 + (caret - from_) * Model.charWidth)) (px field + 4) 2 (px Model.lineHeight - 2) accent] ++
+          (match problem with
+            | some e => [Scene.label (px pad) (px (field + Model.lineHeight + 12)) textSize (color .error)
+                (e.take (chars + 1)).toString]
+            | none => []) ++
+          buttons 98 (if saving then "Save" else "Open"))
+    | .discard _ =>
+      frame 86
+        ([Scene.label (px pad) 12 textSize (color .ink) "Discard the changes that aren't saved?"] ++
+          buttons 46 "Discard")
+
+/-- A prompt, drawn again when what's asked changes, and otherwise left as
+it is. -/
+def promptLayer : Cached Laid (runs sceneEdits) :=
+  keyed (fun (a : Model × List (List Line)) => (⟨a.1.width, a.1.prompt⟩ : PromptShown)) fun s => still (promptScene s)
+
 /-- The view: the document laid out, its window's lines, the card over
-them, and the menu bar over all. -/
+them, the menu bar over those, and a prompt over all. -/
 def view : Cached (runs edits) (runs sceneEdits) :=
-  compose layout (layers rowsLayer (layers cardLayer menuLayer))
+  compose layout (layers rowsLayer (layers cardLayer (layers menuLayer promptLayer)))
 
 /-- The view's derivative is correct: its scene edits take the scene on
 screen to the view of the edited model. -/
 theorem view_ok : view.ok :=
   compose_ok _ _ layout_ok
     (layers_ok _ _ rowsLayer_ok
-      (layers_ok _ _ (Redraw.redraw_ok _) (keyed_ok _ _ _ fun _ => still_ok _)))
+      (layers_ok _ _ (Redraw.redraw_ok _)
+        (layers_ok _ _ (keyed_ok _ _ _ fun _ => still_ok _) (keyed_ok _ _ _ fun _ => still_ok _))))
 
 /-! ## What the view keeps -/
 
 /-- The model and its layout, as the view keeps them. -/
 def laidOf (c : view.Cache) : Model × List (List Line) :=
-  let kept : layout.Cache × (rowsLayer.Cache × (((Model × List (List Line)) × Nat) × menuLayer.Cache)) := c
+  let kept : layout.Cache × (rowsLayer.Cache × (((Model × List (List Line)) × Nat) × (menuLayer.Cache × promptLayer.Cache))) := c
   kept.2.2.1.1
 
 /-- The layout of the model an edit is passing through, from what the view
@@ -437,7 +519,7 @@ keeps for the one it began from: the edits the model has come to so far
 are run through the layout's derivative, and only what they touch is laid
 out. -/
 def relaid (c : view.Cache) (m : Model) : Model.Layout :=
-  let kept : layout.Cache × (rowsLayer.Cache × (((Model × List (List Line)) × Nat) × menuLayer.Cache)) := c
+  let kept : layout.Cache × (rowsLayer.Cache × (((Model × List (List Line)) × Nat) × (menuLayer.Cache × promptLayer.Cache))) := c
   let made : (Model × List (Lists.Edit.of PartLines)) × layout.Cache := layout.df kept.1 m.emitted
   ⟨Lists.patch PartLines made.1.2 kept.2.2.1.1.2⟩
 
@@ -474,11 +556,22 @@ def clicked (l : Model.Layout) (m : Model) (h : Hit) : Model :=
       | none => m
     | _ => m
 
-/-- What an event does to the model, given its layout, and the layout of
-any model; nothing, for an event the editor doesn't answer. While a menu
-is open the keys and the pointer are its own: a press off it closes it,
-and does nothing else. -/
-def event (here : Model.Layout) (laid : Model → Model.Layout) (m : Model) (scene : Scene) : App.Event → Option Model
+/-- What an event does while a prompt is asking: the keys and what's typed
+are the prompt's, a press is on one of its buttons or does nothing, and
+the window can still be resized. -/
+def asked (m : Model) (p : Prompt) (scene : Scene) : App.Event → Option Model
+  | .text t => some (Model.promptTyped m t)
+  | .key code true mods => some (Model.promptKey m p code mods)
+  | .press px_ py 0 true =>
+    (scene.hit (App.coordinate px_) (App.coordinate py)).bind fun h =>
+      if h.tag ≥ Prompt.tag then some (Model.promptPressed m p (h.tag - Prompt.tag).toNat) else none
+  | .resize w h => some (m.change (.size w.toNat h.toNat))
+  | _ => none
+
+/-- What an event does with no prompt asking. While a menu is open the keys
+and the pointer are its own: a press off it closes it, and does nothing
+else. -/
+def unasked (here : Model.Layout) (laid : Model → Model.Layout) (m : Model) (scene : Scene) : App.Event → Option Model
   | .text t =>
     match m.menu with
     | some (menu, cursor) =>
@@ -511,6 +604,14 @@ def event (here : Model.Layout) (laid : Model → Model.Layout) (m : Model) (sce
     some (m.change (.scroll (if dy > 0 then m.scroll - min m.scroll step else min most (m.scroll + step))))
   | .resize w h => some (m.change (.size w.toNat h.toNat))
   | _ => none
+
+/-- What an event does to the model, given its layout, and the layout of
+any model; nothing, for an event the editor doesn't answer. -/
+def event (here : Model.Layout) (laid : Model → Model.Layout) (m : Model) (scene : Scene) (e : App.Event) :
+    Option Model :=
+  match m.prompt with
+  | some p => asked m p scene e
+  | none => unasked here laid m scene e
 
 /-- A state whose selection isn't drawn, with the selection rested on the
 nearest thing above it that is, in the layout of the state that makes; or,

@@ -188,7 +188,8 @@ version does, what this one decides, and what isn't here yet.
   they're about, which is drawn on red.
 - `Editor.lean`, `Outside.lean`, `Main.lean`: the editor as a deui app; what
   reaches it from outside (fresh ids, evaluations' results, what
-  projections that are functions give, the clipboard, saving); and the
+  projections that are functions give, the clipboard, files read and
+  written); and the
   program. The view is deui's pieces composed, and `view_ok` follows from
   theirs: the scene on screen is the view of the model. The model's edits
   say what changed (`Model.lean`): a handler changes what the view reads
@@ -227,8 +228,12 @@ a number or a name edits it in place. Return on a value adds a peer after
 it (Shift: before), Ctrl+Return adds within it. Backspace deletes a value,
 leaving a hole, and again removes the hole. Space folds or opens a cell.
 Ctrl+C, Ctrl+X and Ctrl+V copy, cut and paste a value, as GID text on the
-system clipboard. Ctrl+Z undoes, Ctrl+Shift+Z redoes, Ctrl+S saves, Ctrl+Q
-quits. The menu bar has these too, each with its key: click a heading, or
+system clipboard. Ctrl+Z undoes, Ctrl+Shift+Z redoes. Ctrl+N starts a new
+document, Ctrl+O opens a file, Ctrl+S saves and Ctrl+Shift+S saves as
+another, Ctrl+Q quits. A file is asked for by its path, typed in the
+window; the file's name is at the bar's right, with a dot before it while
+there are changes that aren't saved, and what would lose those asks first.
+The menu bar has all of these, each with its key: click a heading, or
 press F10 and use the arrows, Return to take an entry, Escape to leave. A
 colon on a parameter gives it a type, and on a lambda what it returns.
 

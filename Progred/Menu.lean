@@ -1,14 +1,18 @@
 /-!
 What the editor can be asked to do, by a key or from the menu bar: the
 commands, each with its name and its key, and the menus they're in. The
-keys and the menus are both read from here.
+keys and the menus are both read from here. And what the window asks
+before it goes on with one: a file's path, or whether to lose changes.
 -/
 
 namespace Progred
 
 /-- What the menus and their keys ask for. -/
 inductive Command where
+  | new
+  | open_
   | save
+  | saveAs
   | quit
   | undo
   | redo
@@ -20,7 +24,10 @@ inductive Command where
 namespace Command
 
 def label : Command → String
+  | .new => "New"
+  | .open_ => "Open…"
   | .save => "Save"
+  | .saveAs => "Save As…"
   | .quit => "Quit"
   | .undo => "Undo"
   | .redo => "Redo"
@@ -31,7 +38,10 @@ def label : Command → String
 /-- The key that asks for a command, with Ctrl or Cmd held, and whether
 Shift is held too. -/
 def shortcut : Command → Char × Bool
+  | .new => ('n', false)
+  | .open_ => ('o', false)
   | .save => ('s', false)
+  | .saveAs => ('s', true)
   | .quit => ('q', false)
   | .undo => ('z', false)
   | .redo => ('z', true)
@@ -59,7 +69,8 @@ namespace Menu
 
 /-- The bar's menus, in order. -/
 def all : List Menu := [
-  ⟨"File", [.command .save, .separator, .command .quit]⟩,
+  ⟨"File", [.command .new, .command .open_, .separator, .command .save, .command .saveAs, .separator,
+    .command .quit]⟩,
   ⟨"Edit", [.command .undo, .command .redo, .separator, .command .cut, .command .copy, .command .paste]⟩]
 
 /-- A menu's commands, in order. An entry is counted among these: the
@@ -92,5 +103,25 @@ def popupTag : Nat := 501
 def entryTag : Nat := 1000
 
 end Menu
+
+/-- What the window asks, over the document, and is answered before
+anything else is done. -/
+inductive Prompt where
+  /-- A file's path, to open or to save to: what's typed of it, where the
+  caret is in that, and what went wrong with the last one given. -/
+  | path (saving : Bool) (text : String) (caret : Nat) (problem : Option String)
+  /-- Whether to go on with a command that loses changes not saved. -/
+  | discard (then_ : Command)
+  deriving DecidableEq
+
+namespace Prompt
+
+/-- A prompt's buttons are tagged from `tag`: the one that goes on, and
+the one that doesn't. -/
+def tag : UInt32 := 3000000
+def acceptTag : Nat := 0
+def cancelTag : Nat := 1
+
+end Prompt
 
 end Progred

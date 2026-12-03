@@ -1,5 +1,4 @@
 import Progred.Model
-import Progred.Menu
 import Progred.GidText
 import Deui.App
 
@@ -532,7 +531,7 @@ def keyF10 : UInt32 := 63245
 /-- Whether a command would do anything now: a menu shows the ones that
 wouldn't dimmed, and doesn't take them. -/
 def can (m : Model) : Command → Bool
-  | .save | .quit => true
+  | .new | .open_ | .save | .saveAs | .quit => true
   | .undo => !m.undo.isEmpty
   | .redo => !m.redo.isEmpty
   | .copy => (m.selection.bind fun sel => m.at? sel.path).isSome
@@ -543,10 +542,38 @@ def can (m : Model) : Command → Bool
     | none => false
   | .paste => m.selection.isSome
 
-/-- A command done, whether a key asked for it or a menu. -/
-def perform (laid : Model → Layout) (m : Model) : Command → Model
-  | .save => { m with saveAsked := true }
+/-- The model asking for a file's path, to save to or to open, with what
+to begin from typed in already. -/
+def askingPath (m : Model) (saving : Bool) (text : String) : Model :=
+  { m with prompt := some (.path saving text text.length none) }
+
+/-- The folder a file is in, with the stroke after it; nothing, for a file
+that's named without one. -/
+def folderOf (file : String) : String :=
+  match (file.splitOn "/").dropLast with
+  | [] => ""
+  | parts => "/".intercalate parts ++ "/"
+
+/-- A command that loses the changes not saved, gone on with: a new
+document; a file asked for, to open; the editor left. -/
+def discarding (m : Model) : Command → Model
+  | .new => m.opened {} none
+  | .open_ => m.askingPath false ((m.file.map folderOf).getD "")
   | .quit => { m with quitAsked := true }
+  | _ => m
+
+/-- A command done, whether a key asked for it or a menu. One that would
+lose changes not saved asks first. Saving a document that has no file asks
+where to, as saving it as another does. -/
+def perform (laid : Model → Layout) (m : Model) : Command → Model
+  | .new => if m.dirty then { m with prompt := some (.discard .new) } else m.discarding .new
+  | .open_ => if m.dirty then { m with prompt := some (.discard .open_) } else m.discarding .open_
+  | .quit => if m.dirty then { m with prompt := some (.discard .quit) } else m.discarding .quit
+  | .save =>
+    match m.file with
+    | some file => { m with saveAsked := some file }
+    | none => m.askingPath true "untitled.gid"
+  | .saveAs => m.askingPath true (m.file.getD "untitled.gid")
   | .undo => restStepped laid m.undone
   | .redo => restStepped laid m.redone
   | .copy => { m with copied := clipping m }
@@ -567,9 +594,9 @@ def menuEnabled (m : Model) (menu : Nat) : List Bool :=
 
 /-- The model with a menu open, on an entry or none. -/
 def menuOpened (m : Model) (menu : Nat) (cursor : Option Nat) : Model :=
-  if m.menu == some (menu, cursor) then m else m.change (.menu (some (menu, cursor)))
+  { m with menu := some (menu, cursor) }
 
-def menuClosed (m : Model) : Model := if m.menu.isSome then m.change (.menu none) else m
+def menuClosed (m : Model) : Model := { m with menu := none }
 
 /-- An entry of the open menu taken: the menu closes, and its command is
 done, if it can be. -/
@@ -626,6 +653,56 @@ def menuMoved (m : Model) (on : Option Nat) : Model :=
     else if on < Menu.all.length && on != menu then menuOpened m on none
     else m
   | _, _ => m
+
+/-! ## A prompt -/
+
+/-- Text put into the path a prompt is asking for, where its caret is: what
+was typed, or pasted, up to the end of its first line. -/
+def promptTyped (m : Model) (t : String) : Model :=
+  match m.prompt with
+  | some (.path saving text caret _) =>
+    let t := String.ofList (t.toList.takeWhile fun c => c != '\n' && c != '\r')
+    { m with prompt := some (.path saving ((text.take caret).toString ++ t ++ (text.drop caret).toString)
+        (caret + t.length) none) }
+  | _ => m
+
+/-- A prompt answered: the path it has is asked to be saved to or opened,
+and the prompt stays till that's done, or says what went wrong; or the
+command that loses changes is gone on with. -/
+def promptAccepted (m : Model) : Prompt → Model
+  | .path saving text _ _ =>
+    if text.isEmpty then m
+    else if saving then { m with saveAsked := some text }
+    else { m with openAsked := some text }
+  | .discard then_ => ({ m with prompt := none } : Model).discarding then_
+
+def promptClosed (m : Model) : Model := { m with prompt := none }
+
+/-- A key, while a prompt is asking: Return answers it and Escape leaves
+it. In a path, Left and Right move the caret, Backspace and Delete take
+out the character before it and after, and Ctrl+V pastes. -/
+def promptKey (m : Model) (p : Prompt) (code mods : UInt32) : Model :=
+  let command := Deui.App.Mods.has mods Deui.App.Mods.control || Deui.App.Mods.has mods Deui.App.Mods.super
+  if code == keyEscape then promptClosed m
+  else if code == keyReturn then promptAccepted m p
+  else
+    match p with
+    | .path saving text caret _ =>
+      let at_ (text : String) (caret : Nat) : Model := { m with prompt := some (.path saving text caret none) }
+      if command then (if code == 'v'.toNat.toUInt32 then { m with pasteAsked := true } else m)
+      else if code == keyLeft then at_ text (caret - 1)
+      else if code == keyRight then at_ text (min text.length (caret + 1))
+      else if code == keyBackspace then
+        if caret > 0 then at_ ((text.take (caret - 1)).toString ++ (text.drop caret).toString) (caret - 1) else m
+      else if code == keyDelete then at_ ((text.take caret).toString ++ (text.drop (caret + 1)).toString) caret
+      else m
+    | .discard _ => m
+
+/-- A press on one of a prompt's buttons. -/
+def promptPressed (m : Model) (p : Prompt) (on : Nat) : Model :=
+  if on == Prompt.acceptTag then promptAccepted m p
+  else if on == Prompt.cancelTag then promptClosed m
+  else m
 
 /-- A key pressed. -/
 def key (laid : Model → Layout) (m : Model) (code mods : UInt32) : Model :=

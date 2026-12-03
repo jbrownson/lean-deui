@@ -45,6 +45,13 @@ def show_ (m : M) : IO Unit := do
     let on := (cursor.bind fun k => (Menu.all[menu]?).bind fun x => x.commands[k]?).map (·.label)
     IO.println s!"  menu: {name}{(on.map (" > " ++ ·)).getD ""}"
   | none => pure ()
+  match model.prompt with
+  | some (.path saving text caret problem) =>
+    IO.println s!"  prompt: {if saving then "save as" else "open"} \"{(text.take caret).toString}|{(text.drop caret).toString}\"{(problem.map (" (" ++ · ++ ")")).getD ""}"
+  | some (.discard then_) => IO.println s!"  prompt: discard the changes, for {then_.label}?"
+  | none => pure ()
+  if let some file := model.file then
+    IO.println s!"  file: {file}{if model.dirty then ", changed" else ""}"
   match model.selection with
   | some sel =>
     let at_ := (l.here model).map fun (b, here) => s!"line {l.lineOf b + here.line} col {here.col}"
@@ -95,7 +102,7 @@ made and deleted, steps taken back and made again, the clipboard. -/
 def fuzzKeys : List String :=
   ["<down>", "<up>", "<left>", "<right>", "<right>", "<tab>", "<s-tab>", "<back>", "<back>", "<enter>", "<enter>",
    "<c-z>", "<c-z>", "<c-s-z>", "<space>", "x", "1", "<esc>", ":", "[", "{", "(", "lam", "eva", "\"hi", "rec",
-   "<c-enter>", "<s-enter>", "<c-c>", "<c-v>", "<c-x>", "<f10>"]
+   "<c-enter>", "<s-enter>", "<c-c>", "<c-v>", "<c-x>", "<f10>", "<c-n>", "<c-o>", "<c-s>"]
 
 /-- With arguments, plays each as a step, from an empty document, or from
 the file that's the first argument; with none, plays the walk below. With
@@ -119,6 +126,10 @@ unsafe def main (args : List String) : IO Unit := do
     | [] => pure (({} : Document), args)
   let mut m : M := App.start Editor.app { doc }
   let words := args.filter (· != "")
+  -- Files that are only in memory. In a fuzz, one that was never written reads as the document begun
+  -- from, so that what's opened is a document.
+  let files ← Outside.Files.inMemory
+    (if words.head? == some "fuzz" then some (GidText.write doc Builtin.library) else none)
   if words.head? == some "fuzz" then
     let numbers := words.filterMap (·.toNat?)
     let runs := numbers.headD 100
@@ -129,6 +140,8 @@ unsafe def main (args : List String) : IO Unit := do
       let mut f : M := App.start Editor.app { doc }
       let mut played : List String := []
       let mut failed := false
+      -- The document the steps are of: the one begun from, or the last one opened.
+      let mut base := doc
       for _ in [0:40] do
         let word := fuzzKeys[← IO.rand 0 (fuzzKeys.length - 1)]!
         played := played ++ [word]
@@ -136,9 +149,11 @@ unsafe def main (args : List String) : IO Unit := do
         for e in script word do
           stranded := stranded || strands f (Editor.app.respond f.state f.scene f.shown.2 e)
           f := App.step Editor.app f e
-          let outside ← Outside.edits rt memo functions none clipboard f.state
+          let outside ← Outside.edits rt memo functions files clipboard f.state
           stranded := stranded || strands f outside
           f := (App.applied Editor.app f outside).1
+          -- A document opened has no steps to take back or make again.
+          if f.state.undo.isEmpty && f.state.redo.isEmpty then base := f.state.doc
         let ws := wrong f ++ (if stranded then ["the selection was left where nothing's drawn, and landed"] else [])
         if !ws.isEmpty then
           bad := bad + 1
@@ -148,14 +163,15 @@ unsafe def main (args : List String) : IO Unit := do
       -- Every step taken back gives the document the run began from.
       if !failed then
         let mut steps := 0
-        while steps < 200 && (steps == 0 || !f.state.undo.isEmpty) do
-          for e in script (if steps == 0 then "<esc>" else "<c-z>") do
+        while steps < 200 && (steps < 2 || !f.state.undo.isEmpty) do
+          -- Escape leaves a menu or a prompt, and again leaves what's being typed.
+          for e in script (if steps < 2 then "<esc>" else "<c-z>") do
             f := App.step Editor.app f e
-            f := (App.applied Editor.app f (← Outside.edits rt memo functions none clipboard f.state)).1
+            f := (App.applied Editor.app f (← Outside.edits rt memo functions files clipboard f.state)).1
           steps := steps + 1
         let now := f.state.doc
-        let cells := (now.cells.toList ++ doc.cells.toList).map (·.1)
-        if !equal now.root doc.root || cells.any (fun c => !equal now.cells[c]? doc.cells[c]?) then
+        let cells := (now.cells.toList ++ base.cells.toList).map (·.1)
+        if !equal now.root base.root || cells.any (fun c => !equal now.cells[c]? base.cells[c]?) then
           bad := bad + 1
           IO.println s!"seed {seed + r}: every step taken back doesn't give the document back, after: {" ".intercalate played}"
     IO.println s!"{runs} runs of forty keys, {bad} with something wrong"
@@ -166,12 +182,12 @@ unsafe def main (args : List String) : IO Unit := do
     for word in words.drop 1 do
       for e in script word do
         f := App.step Editor.app f e
-        f := (App.applied Editor.app f (← Outside.edits rt memo functions none clipboard f.state)).1
+        f := (App.applied Editor.app f (← Outside.edits rt memo functions files clipboard f.state)).1
     let mut steps := 0
-    while steps < 200 && (steps == 0 || !f.state.undo.isEmpty) do
-      for e in script (if steps == 0 then "<esc>" else "<c-z>") do
+    while steps < 200 && (steps < 2 || !f.state.undo.isEmpty) do
+      for e in script (if steps < 2 then "<esc>" else "<c-z>") do
         f := App.step Editor.app f e
-        f := (App.applied Editor.app f (← Outside.edits rt memo functions none clipboard f.state)).1
+        f := (App.applied Editor.app f (← Outside.edits rt memo functions files clipboard f.state)).1
       steps := steps + 1
     let now := f.state.doc
     let cells := (now.cells.toList ++ doc.cells.toList).map (·.1)
@@ -190,7 +206,7 @@ unsafe def main (args : List String) : IO Unit := do
       for e in script step do
         stranded := stranded || strands m (Editor.app.respond m.state m.scene m.shown.2 e)
         m := App.step Editor.app m e
-        let outside ← Outside.edits rt memo functions none clipboard m.state
+        let outside ← Outside.edits rt memo functions files clipboard m.state
         stranded := stranded || strands m outside
         m := (App.applied Editor.app m outside).1
       IO.println s!"-- {step}"
@@ -224,13 +240,13 @@ unsafe def main (args : List String) : IO Unit := do
   for (name, es) in steps do
     for e in es do
       m := App.step Editor.app m e
-      m := (App.applied Editor.app m (← Outside.edits rt memo functions none clipboard m.state)).1
+      m := (App.applied Editor.app m (← Outside.edits rt memo functions files clipboard m.state)).1
     IO.println s!"-- {name}"
     show_ m
   clipboard.set "from elsewhere"
   for e in enter ++ key 'v'.toNat.toUInt32 2 do
     m := App.step Editor.app m e
-    m := (App.applied Editor.app m (← Outside.edits rt memo functions none clipboard m.state)).1
+    m := (App.applied Editor.app m (← Outside.edits rt memo functions files clipboard m.state)).1
   IO.println "-- text from elsewhere pasted as a new entry"
   show_ m
   IO.println "-- as a file"

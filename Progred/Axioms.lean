@@ -72,3 +72,6 @@ or a new axiom. -/
 
 /-- info: 'Progred.Model.redone_undone' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Model.redone_undone
+
+/-- info: 'Progred.Model.opened_doc' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Model.opened_doc

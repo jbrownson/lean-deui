@@ -486,14 +486,15 @@ back gives the document it began from; the window was driven under Xvfb):
   Backspace to a hole and then away; text, numbers and names typed in place and
   written through, a run of typing one undo step; undo and redo of the
   document, the selection and folds; Space folds a cell; clicks select, and
-  take an offer; the wheel scrolls; the window resizes; Ctrl+S saves.
+  take an offer; the wheel scrolls; the window resizes.
   Return on a call's argument or an evaluation's expression adds a peer of
   the entry they're in, not a field on the call. Up and Down go to what's
   nearest the column.
 - Copy, cut and paste (Ctrl+C, Ctrl+X, Ctrl+V), through the system
   clipboard.
 - The menu bar, drawn in the window as the Rust version draws its own:
-  File (Save, Quit) and Edit (Undo, Redo, Cut, Copy, Paste), each entry
+  File (New, Open, Save, Save As, Quit) and Edit (Undo, Redo, Cut, Copy,
+  Paste), each entry
   with its key, dimmed when it can't be done. A heading opens its menu
   and the pointer over another opens that one instead; F10 opens the
   first, the arrows move, Return or Space takes an entry, Escape or Tab
@@ -502,6 +503,19 @@ back gives the document it began from; the window was driven under Xvfb):
   a layer of the view, drawn from the window's width, what's open and
   what can be done, and drawn again only when one of those changes; it's
   under `view_ok` with the rest.
+- Files: New, Open, Save and Save As, with the file's path held in the
+  model. The Rust version asks the platform for a file; here the window
+  asks, with a card that the path is typed into (the caret moves, Ctrl+V
+  pastes into it), since there's no platform dialog to call. A path
+  that can't be read, made sense of or written leaves the document as it
+  is and the card says why. New, Open and Quit ask first when there are
+  changes that aren't saved; Save with no file asks where to. The file's
+  name is at the bar's right, with a dot while there are such changes.
+  A document opened isn't a step: it has nothing selected and no steps
+  to take back (`opened_doc`). Reading and writing are outside
+  (`Outside.edits`), through files that `progred_play` keeps in memory,
+  so the fuzz opens and saves too, and after a run takes back every
+  step since the last document opened.
 - With a cell selected, or its name, the other places it is are marked:
   where it's a value, and where it's a field's label.
 - The language: literals, lists, lambdas, calls, named values, references, the
@@ -535,11 +549,13 @@ Not here yet:
 - Definitions that refer to each other in a circle; `match`, `let`, structures:
   Skinny is expressions, lambdas, calls and types.
 - Proportional text and delimiters that span their block.
-- The rest of the menus: New, New Window, Open, Close and Save As, which
-  need a file dialog and the file's path held as state; Examples; View,
-  Projections and Libraries, which are for what isn't here; Help. A tap
-  of Alt to open the bar; the native menu on macOS. A mark that the
-  document has unsaved changes.
+- The platform's file dialog: a path is typed, with nothing listing the
+  folder or completing a name. The file's name in the window's title.
+  More than one window, so New Window and Close; Open here replaces the
+  document in the one window, as the Rust version does on the web.
+- The rest of the menus: Examples; View, Projections and Libraries, which
+  are for what isn't here; Help. A tap of Alt to open the bar; the
+  native menu on macOS.
 - CAM, Fidget, the web and macOS targets.
 - What the view still does in proportion to more than the change:
   - Its lists are linked lists, so an edit at a position costs the

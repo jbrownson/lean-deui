@@ -1,8 +1,8 @@
 import Progred.Outside
 import Deui.Screen
 
-/-! Progred, in a window: `progred [file.gid]`. Ctrl+S saves to the file,
-and Ctrl+Q quits; both are in the File menu. -/
+/-! Progred, in a window: `progred [file.gid]`. The File menu opens another
+file, saves to this one or another, and quits. -/
 
 open Progred
 
@@ -15,10 +15,10 @@ def fonts : List String := [
   "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf"]
 
 unsafe def main (args : List String) : IO Unit := do
-  let file := args.head?.map System.FilePath.mk
+  let file := args.head?
   let doc ← match file with
     | some path =>
-      if ← path.pathExists then
+      if ← (System.FilePath.mk path).pathExists then
         match ← GidText.parse (← IO.FS.readFile path) with
         | .ok d => pure d
         | .error e => throw (IO.userError s!"{path}: {e}")
@@ -29,11 +29,9 @@ unsafe def main (args : List String) : IO Unit := do
   let functions ← IO.mkRef []
   let found ← fonts.filterM fun f => (System.FilePath.mk f).pathExists
   let font := found.headD (fonts.headD "")
-  let title := match file with
-    | some path => s!"Progred: {path}"
-    | none => "Progred"
-  Deui.Screen.run Editor.app title font 1000 720 Editor.paper { doc, width := 1000, height := 720 }
+  -- The file's name is in the menu bar, where it's kept true as files are opened and saved to.
+  Deui.Screen.run Editor.app "Progred" font 1000 720 Editor.paper { doc, file, width := 1000, height := 720 }
     (outside := some fun m => do
       -- Quit, asked from the menu or by its key, ends the program.
       if m.quitAsked then IO.Process.exit 0
-      Outside.edits rt memo functions file ⟨Deui.Screen.clipboardSet, Deui.Screen.clipboardGet⟩ m)
+      Outside.edits rt memo functions Outside.Files.onDisk ⟨Deui.Screen.clipboardSet, Deui.Screen.clipboardGet⟩ m)

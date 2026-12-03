@@ -1,4 +1,5 @@
 import Progred.Derived.Part
+import Progred.Menu
 import Deui.Lists
 
 /-!
@@ -16,7 +17,7 @@ changed, so what's drawn can ask whether it matters to it: a cell's
 definition; an entry of the root notebook, written, added or taken away, by
 where it is among the entries; the whole root, or the whole document; the
 selection; the folds; what evaluations and projections gave; the scroll and
-the window's size; which menu is open. -/
+the window's size. -/
 inductive Change where
   | cell (c : CellId) (definition : Option Value)
   | entry (i : Nat) (value : Value)
@@ -34,9 +35,6 @@ inductive Change where
   | layouts (ls : Shared (List (Value × Value × Value)))
   | scroll (n : Nat)
   | size (width height : Nat)
-  /-- The menu that's open, and the entry of it the pointer or the keys
-  are on. -/
-  | menu (opened : Option (Nat × Option Nat))
 
 structure Model where
   doc : Document := {}
@@ -59,9 +57,15 @@ structure Model where
   typingRun : Bool := false
   /-- Fresh cell ids, minted outside and used as new cells are made. -/
   ids : List CellId := []
-  /-- Whether the document differs from the file, and a save was asked. -/
+  /-- The file the document is from, or was last saved to; none, for one
+  that's new. And whether the document differs from it. -/
+  file : Option String := none
   dirty : Bool := false
-  saveAsked : Bool := false
+  /-- A file asked to be written to, and one asked to be opened. -/
+  saveAsked : Option String := none
+  openAsked : Option String := none
+  /-- What the window is asking, if anything. -/
+  prompt : Option Prompt := none
   /-- Text waiting to go to the clipboard, and whether a paste was asked. -/
   copied : Option String := none
   pasteAsked : Bool := false
@@ -181,7 +185,6 @@ def _root_.Progred.Change.apply : Change → Model → Model
   | .layouts ls, m => { m with layouts := ls }
   | .scroll n, m => { m with scroll := n }
   | .size w h, m => { m with width := w, height := h }
-  | .menu o, m => { m with menu := o }
 
 /-- The model changed, the change noted. Not for other files: what they
 change is an aside (`change`) or a step (`enact`). -/
@@ -191,7 +194,7 @@ private def noting (m : Model) (c : Change) : Model := { c.apply m with log := c
 can be taken back; the rest, the selection, the folds, what Lean gave, the
 scroll and the window's size, are made outright. -/
 def _root_.Progred.Change.ofDocument : Change → Bool
-  | .select _ | .folds _ | .results _ | .layouts _ | .scroll _ | .size _ _ | .menu _ => false
+  | .select _ | .folds _ | .results _ | .layouts _ | .scroll _ | .size _ _ => false
   | _ => true
 
 /-- The model with a change that isn't to the document, the change noted.
@@ -199,8 +202,10 @@ A change to the document doesn't go here: it wouldn't be a step, and no
 step back would know of it. -/
 def change (m : Model) (c : Change) (_aside : c.ofDocument = false := by rfl) : Model := m.noting c
 
-/-- An edit of the model: a change to what the view reads, or the rest of
-it, which is all the view doesn't read. -/
+/-- An edit of the model: a change to what the layout and the window of
+lines read, or the rest of it. What's drawn over those, the card of offers,
+the menu bar and a prompt, is drawn from the model whole, and again when
+what it reads of it is different, so it reads the rest too. -/
 inductive Edit where
   | change (c : Change)
   | rest (m : Model)
@@ -210,7 +215,7 @@ def Edit.apply : Edit → Model → Model
   | .rest new, m =>
     { new with doc := m.doc, selection := m.selection, folds := m.folds, results := m.results,
                layouts := m.layouts, scroll := m.scroll, width := m.width, height := m.height,
-               menu := m.menu, log := [] }
+               log := [] }
 
 /-- The model taken up to be changed: nothing noted yet. -/
 def taken (m : Model) : Model := { m with log := [] }
@@ -285,7 +290,6 @@ def back (m : Model) (c : Change) : Change :=
   | .layouts _ => .layouts m.layouts
   | .scroll _ => .scroll m.scroll
   | .size _ _ => .size m.width m.height
-  | .menu _ => .menu m.menu
 
 /-- Changes made one after another, with what takes them back, the latest
 first. -/
@@ -360,6 +364,21 @@ def redone (m : Model) : Model :=
     { made.1 with redo := rest, undo := made.2 :: m.undo }
   | [] => m
 
+/-- The model with another document in place of its own: a new one, or one
+read from a file. Nothing is selected or folded, and it's scrolled to the
+top. This isn't a step, and there are none to take back after it: the
+steps there were are of the document that's gone. -/
+def opened (m : Model) (doc : Document) (file : Option String) : Model :=
+  let made := [Change.document doc, .select none, .folds [], .scroll 0].foldl noting m
+  { made with undo := [], redo := [], typingRun := false, stale := true, dirty := false, file }
+
+/-- A document opened is the model's document, with nothing selected and no
+steps to take back or make again. -/
+theorem opened_doc (m : Model) (doc : Document) (file : Option String) :
+    (m.opened doc file).doc = doc ∧ (m.opened doc file).selection = none ∧
+      (m.opened doc file).undo = [] ∧ (m.opened doc file).redo = [] :=
+  ⟨rfl, rfl, rfl, rfl⟩
+
 /-- Taking a change back gives the root, the selection and the folds as
 they were. -/
 theorem back_ok (m : Model) (c : Change) :
@@ -404,7 +423,6 @@ theorem back_ok (m : Model) (c : Change) :
   | layouts ls => exact ⟨rfl, rfl, rfl⟩
   | scroll n => exact ⟨rfl, rfl, rfl⟩
   | size w h => exact ⟨rfl, rfl, rfl⟩
-  | menu o => exact ⟨rfl, rfl, rfl⟩
 
 /-- And every cell's definition as it was. -/
 theorem back_cells (m : Model) (c : Change) (x : CellId) :
@@ -429,7 +447,6 @@ theorem back_cells (m : Model) (c : Change) (x : CellId) :
   | layouts ls => rfl
   | scroll n => rfl
   | size w h => rfl
-  | menu o => rfl
 
 /-! ### Steps taken back, and made again -/
 
@@ -486,7 +503,6 @@ theorem apply_sameDoc (c : Change) {a b : Model} (h : a.sameDoc b) : (c.apply a)
   | layouts ls => exact ⟨root, cells, folds⟩
   | scroll n => exact ⟨root, cells, folds⟩
   | size w h => exact ⟨root, cells, folds⟩
-  | menu o => exact ⟨root, cells, folds⟩
 
 /-- Whatever selection it makes. -/
 theorem rested_sameDoc (c : Change) {a b : Model} (h : a.sameDoc b) :
