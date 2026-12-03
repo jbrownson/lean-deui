@@ -56,6 +56,12 @@ new axiom. -/
 /-- info: 'Deui.App.applied_shows' depends on axioms: [propext] -/
 #guard_msgs in #print axioms Deui.App.applied_shows
 
+/-- info: 'Deui.App.applied_keeps' depends on axioms: [propext] -/
+#guard_msgs in #print axioms Deui.App.applied_keeps
+
+/-- info: 'Deui.App.play_keeps' depends on axioms: [propext] -/
+#guard_msgs in #print axioms Deui.App.play_keeps
+
 /-- info: 'Deui.Text.splice_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Deui.Text.splice_ok
 

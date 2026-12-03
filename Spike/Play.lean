@@ -21,6 +21,14 @@ def wrong (m : M) : List String :=
     (if !model.log.isEmpty then ["changes noted that no edit said"] else []) ++
     (if model.selection.isSome && (l.here model).isNone then ["the selection is nowhere drawn"] else [])
 
+/-- Whether edits, before they're settled, leave the selection where
+nothing's drawn. Settling lands it (`applied_grounded`), on the nearest
+thing above; a handler does better to leave it somewhere itself. -/
+def strands (m : M) (es : List Model.Edit) : Bool :=
+  let t := (App.edited Editor.app m es).1
+  let l : Model.Layout := ⟨(Editor.laidOf t.shown.2).2⟩
+  t.state.selection.isSome && (l.here t.state).isNone
+
 def show_ (m : M) : IO Unit := do
   let model := m.state
   -- The layout the view keeps, which is what the editor reads.
@@ -114,10 +122,14 @@ unsafe def main (args : List String) : IO Unit := do
       for _ in [0:40] do
         let word := fuzzKeys[← IO.rand 0 (fuzzKeys.length - 1)]!
         played := played ++ [word]
+        let mut stranded := false
         for e in script word do
+          stranded := stranded || strands f (Editor.app.respond f.state f.scene f.shown.2 e)
           f := App.step Editor.app f e
-          f := (App.applied Editor.app f (← Outside.edits rt memo functions none clipboard f.state)).1
-        let ws := wrong f
+          let outside ← Outside.edits rt memo functions none clipboard f.state
+          stranded := stranded || strands f outside
+          f := (App.applied Editor.app f outside).1
+        let ws := wrong f ++ (if stranded then ["the selection was left where nothing's drawn, and landed"] else [])
         if !ws.isEmpty then
           bad := bad + 1
           IO.println s!"seed {seed + r}: {", ".intercalate ws}, after: {" ".intercalate played}"

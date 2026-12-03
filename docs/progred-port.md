@@ -344,8 +344,21 @@ completion, defs' `projection` and `offers`, handlers written in Grap.
   leaves the selection on its cell, which is drawn shut. A step taken
   back or made again keeps a place open that was (`Selection.rested`),
   and rests on the nearest thing drawn where the value it was at is gone
-  (`restStepped`). `progred_play` says where the selection is nowhere
-  drawn, and its `fuzz` plays keys at random to find where.
+  (`restStepped`). That's what the handlers do, and nothing proves it of
+  them. What's proved is the net under them: after an event's edits, or
+  edits from outside, `settle` looks for the selection in the layout the
+  view keeps, and where it isn't drawn lands it on the nearest thing
+  above that is, in the layout of the state that makes, or selects
+  nothing. `applied_grounded` and `play_grounded` say that whatever the
+  edits were, the selection afterwards is somewhere the model's layout
+  draws it (`Model.grounded`). They rest on `view_ok`, which is what says
+  the layout kept is the model's, and on a law of deui's
+  (`applied_keeps`): what settling makes true of every state is true
+  after every edit. The handlers' code isn't read by the proof: the one
+  that walks up to what's drawn is taken as any function at all, and its
+  answer is checked. `progred_play`'s `fuzz` plays keys at random and
+  says where a handler left the selection for settling to land; in 900
+  runs none did.
 - **Outside the pure update:** fresh cell ids, evaluations, the clipboard and
   saving are done by the window's loop after each batch of events and come
   back as edits (`Progred/Outside.lean`); an evaluation is remembered by the
@@ -527,7 +540,11 @@ Not here yet:
     keystroke: that the rest were written at the same place, and so are
     taken back with it, isn't looked at.
   - An arrow key reads the lines of its part from the top to where the
-    selection starts, each time; the frames know where that is.
+    selection starts, each time; the frames know where that is. Settling
+    reads them so too, after any edits, to see the selection is drawn:
+    8 µs of a wheel tick's 80 with the last of 3,000 lines selected. A
+    wheel tick changes nothing the layout reads, and settling isn't told
+    what the edits were.
 - Laying a document out from nothing takes 20 ms where it took 16, and the
   wheel 25 µs where it took 12: frames, and a layer more.
 - Where a comparison remains. A change of the selection, the folds or what
@@ -546,6 +563,11 @@ Not here yet:
   `change`; the state follows the edits, so a field set directly shows as a
   change that didn't take.
 - Laws about Progred beyond its view: `view_ok` says the scene on screen is
-  the view of the model, and nothing says the editing is right. What runs
-  outside the pure update (Lean, the files, the clipboard) isn't in any law,
-  and Lean's results are remembered there by the code they came from.
+  the view of the model, and `play_grounded` that the selection is
+  somewhere drawn. That second one is a guard proved to be in the right
+  place: it says where the selection can't be, not that a key leaves it
+  where it should. Nothing else says the editing is right: that a write
+  lands where the selection was, that undo gives back the document. What
+  runs outside the pure update (Lean, the files, the clipboard) isn't in
+  any law, and Lean's results are remembered there by the code they came
+  from.

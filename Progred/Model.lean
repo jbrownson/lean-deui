@@ -614,16 +614,47 @@ def stepLine (laid : Model → Layout) (m : Model) (down : Bool) : Model :=
       | some o => m.select o
       | none => m
 
-/-- The scroll that keeps the selection's line in the window. -/
-def revealed (l : Layout) (m : Model) : Model :=
-  match l.here m with
+/-- The scroll that keeps a line of a part in the window. -/
+def scrolledTo (l : Layout) (m : Model) (b : Nat) (here : Spot) : Model :=
+  let top := (l.lineOf b + here.line) * lineHeight
+  let room := m.height - 2 * margin
+  if top < m.scroll then m.change (.scroll top)
+  else if top + lineHeight > m.scroll + room then m.change (.scroll (top + lineHeight - room))
+  else m
+
+/-- The scroll that keeps the selection's line in the window, given where
+a layout draws it. -/
+def revealedAt (l : Layout) (m : Model) : Option (Nat × Spot) → Model
   | none => m
-  | some (b, here) =>
-    let top := (l.lineOf b + here.line) * lineHeight
-    let room := m.height - 2 * margin
-    if top < m.scroll then m.change (.scroll top)
-    else if top + lineHeight > m.scroll + room then m.change (.scroll (top + lineHeight - room))
-    else m
+  | some (b, here) => scrolledTo l m b here
+
+/-- The scroll that keeps the selection's line in the window. -/
+def revealed (l : Layout) (m : Model) : Model := revealedAt l m (l.here m)
+
+/-! ## The selection is somewhere that's drawn -/
+
+/-- If something's selected, the model's layout draws it somewhere. -/
+def grounded (m : Model) : Prop := m.selection.isSome → ((Layout.of m).here m).isSome
+
+/-- What the layout, and where the selection is in it, read of a model. -/
+def laidFrom (m : Model) :=
+  (m.doc, m.selection, m.folds, m.results, m.layouts, m.width)
+
+/-- Models the layout reads the same of have the same layout, and the
+selection in the same place in it. -/
+theorem here_same {a b : Model} (h : a.laidFrom = b.laidFrom) :
+    (Layout.of a).here a = (Layout.of b).here b := by
+  obtain ⟨doc, library, selection, folds, results, layouts⟩ := a
+  obtain ⟨doc', library', selection', folds', results', layouts'⟩ := b
+  simp only [laidFrom, Prod.mk.injEq] at h
+  obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := h
+  rfl
+
+theorem grounded_same {a b : Model} (h : a.laidFrom = b.laidFrom) (g : a.grounded) : b.grounded := by
+  intro some
+  have sel : a.selection = b.selection := congrArg (fun r => r.2.1) h
+  rw [← here_same h]
+  exact g (sel ▸ some)
 
 end Model
 

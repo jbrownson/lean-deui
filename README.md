@@ -105,7 +105,9 @@ module does.
   new state. An event's edits go to the state, and
   through the view's derivative to the scene on screen. `play_shows` says
   that if the derivative is correct, the scene on screen is always the view
-  of the state, as if it had run again. `turns` gives the scene edits a
+  of the state, as if it had run again. `play_keeps` says that whatever
+  settling makes true of any state is true of the state after every
+  event: an app has one place to see to it, and its handlers needn't. `turns` gives the scene edits a
   batch of events made, and `turns_edits` says they take the scene on
   screen before the events to the one after.
 - `Screen.lean`, `native/screen.c`: a window. The screen keeps a copy of

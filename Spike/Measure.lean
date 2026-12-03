@@ -89,7 +89,10 @@ def main (args : List String) : IO Unit := do
       let key (code : UInt32) : App.Event := .key code true 0
       let m ← timed "the wheel" m (List.replicate 20 (.scroll 0 0 0 (-1)))
       if args.contains "wheel" then
-        let _ ← timed "the wheel, 3000 times" m ((List.replicate 1500 (.scroll 0 0 0 (-1))) ++ List.replicate 1500 (.scroll 0 0 0 1))
+        let m ← timed "the wheel, 3000 times" m ((List.replicate 1500 (.scroll 0 0 0 (-1))) ++ List.replicate 1500 (.scroll 0 0 0 1))
+        -- Shift+Tab from nothing selects the document's last place: the furthest for anything that reads down to the selection.
+        let m := (App.turn Editor.app m (.key 9 true 1)).1
+        let _ ← timed "the wheel, with the last thing selected" m ((List.replicate 500 (.scroll 0 0 0 1)) ++ List.replicate 500 (.scroll 0 0 0 (-1)))
         return
       if args.contains "structure" then
         -- What changes of structure cost, one at a time: an element of the first entry's list, and a cell's fold.

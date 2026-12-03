@@ -10,6 +10,15 @@ or a new axiom. -/
 /-- info: 'Progred.Editor.relaid_view' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Editor.relaid_view
 
+/-- info: 'Progred.Editor.settle_grounded' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Editor.settle_grounded
+
+/-- info: 'Progred.Editor.applied_grounded' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Editor.applied_grounded
+
+/-- info: 'Progred.Editor.play_grounded' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Editor.play_grounded
+
 /-- info: 'Progred.Editor.laidOf_view' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Editor.laidOf_view
 

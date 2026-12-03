@@ -94,11 +94,14 @@ def edited (m : Model app) : List cs.Edit → Model app × List SceneEdit
     (⟨run cs es m.state, (run sceneEdits r.1 m.shown.1, r.2)⟩, r.1)
 
 /-- Edits applied, then the edits that settle them: the model after both,
-and the scene edits they made. -/
-def applied (m : Model app) (es : List cs.Edit) : Model app × List SceneEdit :=
-  let t := edited app m es
-  let u := edited app t.1 (app.settle t.1.state t.1.shown.2)
-  (u.1, t.2 ++ u.2)
+and the scene edits they made. No edits leave the model as it is: there's
+nothing to settle. -/
+def applied (m : Model app) : List cs.Edit → Model app × List SceneEdit
+  | [] => (m, [])
+  | es =>
+    let t := edited app m es
+    let u := edited app t.1 (app.settle t.1.state t.1.shown.2)
+    (u.1, t.2 ++ u.2)
 
 /-- An event's turn: the model after the edits the app answers it with,
 settled, and the scene edits they made. -/
@@ -146,17 +149,41 @@ theorem edited_edits (m : Model app) (es : List cs.Edit) :
     (edited app m es).1.scene = run sceneEdits (edited app m es).2 m.scene := by
   cases es <;> rfl
 
+/-- The state after edits is the edits run on it. -/
+theorem edited_state (m : Model app) (es : List cs.Edit) : (edited app m es).1.state = run cs es m.state := by
+  cases es <;> rfl
+
 /-- So an event keeps the scene on screen the view of the state. -/
 theorem applied_shows (ok : app.view.ok) (m : Model app) (es : List cs.Edit) (h : shows app m) :
-    shows app (applied app m es).1 :=
-  edited_shows app ok _ _ (edited_shows app ok m _ h)
+    shows app (applied app m es).1 := by
+  cases es with
+  | nil => exact h
+  | cons e t => exact edited_shows app ok _ _ (edited_shows app ok m _ h)
 
 /-- Applied edits take the scene on screen before them to the one after. -/
 theorem applied_edits (m : Model app) (es : List cs.Edit) :
     (applied app m es).1.scene = run sceneEdits (applied app m es).2 m.scene := by
-  simp only [applied]
-  rw [run_append, ← edited_edits app m es]
-  exact edited_edits app _ _
+  cases es with
+  | nil => rfl
+  | cons e t =>
+    simp only [applied]
+    rw [run_append, ← edited_edits app m (e :: t)]
+    exact edited_edits app _ _
+
+/-- What settling makes true of any state it's given, with what the view
+keeps for it, is true of the state after any edits, if it was before them:
+settling is the one place it has to be seen to. -/
+theorem applied_keeps (ok : app.view.ok) (P : cs.Value → Prop)
+    (settles : ∀ s, P (run cs (app.settle s (app.view.f s).2) s))
+    (m : Model app) (es : List cs.Edit) (h : shows app m) (p : P m.state) : P (applied app m es).1.state := by
+  cases es with
+  | nil => exact p
+  | cons e t =>
+    have shown : (edited app m (e :: t)).1.shown = app.view.f (edited app m (e :: t)).1.state :=
+      edited_shows app ok m _ h
+    show P (edited app (edited app m (e :: t)).1 (app.settle _ _)).1.state
+    rw [edited_state, shown]
+    exact settles _
 
 theorem step_shows (ok : app.view.ok) (m : Model app) (e : Event) (h : shows app m) :
     shows app (step app m e) :=
@@ -168,6 +195,15 @@ theorem play_shows (ok : app.view.ok) (es : List Event) :
   induction es with
   | nil => exact fun _ h => h
   | cons e es ih => exact fun m h => ih _ (step_shows app ok m e h)
+
+/-- And of the state after any run of events. -/
+theorem play_keeps (ok : app.view.ok) (P : cs.Value → Prop)
+    (settles : ∀ s, P (run cs (app.settle s (app.view.f s).2) s)) (es : List Event) :
+    ∀ m : Model app, shows app m → P m.state → P (play app m es).state := by
+  induction es with
+  | nil => exact fun _ _ p => p
+  | cons e es ih =>
+    exact fun m h p => ih _ (step_shows app ok m e h) (applied_keeps app ok P settles m _ h p)
 
 /-- The turn of events holds the model play gives. -/
 theorem turns_model (es : List Event) : ∀ m : Model app, (turns app m es).1 = play app m es := by

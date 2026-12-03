@@ -395,26 +395,138 @@ def clicked (l : Model.Layout) (m : Model) (h : Hit) : Model :=
     | _ => m
 
 /-- What an event does to the model, given its layout, and the layout of
-any model. -/
-def event (here : Model.Layout) (laid : Model → Model.Layout) (m : Model) (scene : Scene) : App.Event → Model
-  | .text t => { t.foldl (fun m c => Model.placed laid m (m.typed c)) m with reveal := true }
-  | .key code true mods => { Model.key laid m code mods with reveal := true }
+any model; nothing, for an event the editor doesn't answer. -/
+def event (here : Model.Layout) (laid : Model → Model.Layout) (m : Model) (scene : Scene) : App.Event → Option Model
+  | .text t => some { t.foldl (fun m c => Model.placed laid m (m.typed c)) m with reveal := true }
+  | .key code true mods => some { Model.key laid m code mods with reveal := true }
   | .press px_ py 0 true =>
     match scene.hit (App.coordinate px_) (App.coordinate py) with
-    | some h => clicked here m h
-    | .none => m.change (.select .none)
+    | some h => some (clicked here m h)
+    | .none => some (m.change (.select .none))
   | .scroll _ _ _ dy =>
     let lines := here.lineCount
     let most := (lines * Model.lineHeight + 2 * Model.margin) - min m.height (lines * Model.lineHeight + 2 * Model.margin)
     let step := 3 * Model.lineHeight
-    m.change (.scroll (if dy > 0 then m.scroll - min m.scroll step else min most (m.scroll + step)))
-  | .resize w h => m.change (.size w.toNat h.toNat)
-  | _ => m
+    some (m.change (.scroll (if dy > 0 then m.scroll - min m.scroll step else min most (m.scroll + step))))
+  | .resize w h => some (m.change (.size w.toNat h.toNat))
+  | _ => none
+
+/-- A state whose selection isn't drawn, with the selection rested on the
+nearest thing above it that is, in the layout of the state that makes; or,
+if nothing above is drawn either, with nothing selected. -/
+def landed (kept : view.Cache) (m : Model) (sel : Selection) : Model :=
+  let rested := Model.restDrawn (relaid kept) m.taken sel.path.dropLast
+  if ((relaid kept rested).here (run edits rested.emitted m)).isSome then rested
+  else m.taken.selecting none
+
+/-- What follows a state's edits, from what the view keeps for it. A
+selection that the layout doesn't draw is landed where it's drawn, and
+scrolled to; and a selection an event asked to be revealed is scrolled to. -/
+def settle (m : Model) (kept : view.Cache) : List Model.Edit :=
+  let l : Model.Layout := ⟨(laidOf kept).2⟩
+  match m.selection, l.here m with
+  | some sel, none =>
+    let found := landed kept m sel
+    (Model.revealed (relaid kept found) { found with reveal := false }).emitted
+  | _, at_ => if m.reveal then (Model.revealedAt l { m.taken with reveal := false } at_).emitted else []
 
 def app : App.App edits where
   view := view
-  respond m scene kept e := (event ⟨(laidOf kept).2⟩ (relaid kept) m.taken scene e).emitted
-  settle m kept :=
-    if m.reveal then (Model.revealed ⟨(laidOf kept).2⟩ { m.taken with reveal := false }).emitted else []
+  respond m scene kept e :=
+    match event ⟨(laidOf kept).2⟩ (relaid kept) m.taken scene e with
+    | some made => made.emitted
+    | none => []
+  settle := settle
+
+/-! ## The selection is always somewhere that's drawn -/
+
+/-- What the layout reads of the state a model's edits make is what the
+changes it noted make of it: the rest doesn't touch it. -/
+theorem laidFrom_emitted (x s : Model) :
+    (run edits x.emitted s).laidFrom = (run edits (x.log.reverse.map .change) s).laidFrom := by
+  show (run edits (x.log.reverse.map Model.Edit.change ++ [.rest x.taken]) s).laidFrom = _
+  rw [run_append]
+  rfl
+
+/-- Scrolling to the selection changes nothing the layout reads. -/
+theorem laidFrom_revealedAt (l : Model.Layout) (x s : Model) (at_ : Option (Nat × Model.Spot)) :
+    (run edits (Model.revealedAt l x at_).emitted s).laidFrom = (run edits x.emitted s).laidFrom := by
+  have scrolled : ∀ n, (run edits (x.change (.scroll n)).emitted s).laidFrom = (run edits x.emitted s).laidFrom := by
+    intro n
+    rw [laidFrom_emitted, laidFrom_emitted]
+    show (run edits ((Change.scroll n :: x.log).reverse.map Model.Edit.change) s).laidFrom = _
+    rw [List.reverse_cons, List.map_append, run_append]
+    rfl
+  cases at_ with
+  | none => rfl
+  | some found =>
+    obtain ⟨b, here⟩ := found
+    show (run edits (Model.scrolledTo l x b here).emitted s).laidFrom = _
+    unfold Model.scrolledTo
+    dsimp only
+    split
+    · exact scrolled _
+    · split
+      · exact scrolled _
+      · rfl
+
+/-- A state landed has its selection somewhere drawn, or nothing selected. -/
+theorem landed_grounded (s : Model) (sel : Selection) :
+    (run edits (landed (view.f s).2 s sel).emitted s).grounded := by
+  unfold landed
+  dsimp only
+  split
+  · rename_i drawn
+    rw [relaid_view] at drawn
+    exact fun _ => drawn
+  · intro some
+    cases some
+
+/-- Settling leaves the selection somewhere that's drawn, whatever state
+it's given: where the layout the view keeps doesn't draw it, it's landed
+where the layout of the state that makes does, or nothing's selected. -/
+theorem settle_grounded (s : Model) : (run edits (settle s (view.f s).2) s).grounded := by
+  have kept : (⟨(laidOf (view.f s).2).2⟩ : Model.Layout) = Model.Layout.of s := by rw [laidOf_view]; rfl
+  unfold settle
+  simp only [kept]
+  split
+  · rename_i sel _ _
+    refine Model.grounded_same ?_ (landed_grounded s sel)
+    have quiet : ∀ x : Model, (run edits ({ x with reveal := false } : Model).emitted s).laidFrom =
+        (run edits x.emitted s).laidFrom :=
+      fun x => (laidFrom_emitted _ s).trans (laidFrom_emitted x s).symm
+    exact ((laidFrom_revealedAt _ _ s _).trans (quiet _)).symm
+  · rename_i undrawn
+    have was : s.grounded := by
+      intro some
+      cases hs : s.selection with
+      | none => rw [hs] at some; cases some
+      | some sel =>
+        cases hh : (Model.Layout.of s).here s with
+        | none => exact absurd hh (undrawn sel hs)
+        | some _ => rfl
+    split
+    · refine Model.grounded_same ?_ was
+      have quiet : (run edits ({ s.taken with reveal := false } : Model).emitted s).laidFrom = s.laidFrom :=
+        laidFrom_emitted _ s
+      exact ((laidFrom_revealedAt _ _ s _).trans quiet).symm
+    · exact was
+
+/-- So after any edits, an event's or from outside, the selection is
+somewhere that's drawn, if it was before them. -/
+theorem applied_grounded (m : App.Model app) (es : List Model.Edit) (h : App.shows app m)
+    (g : m.state.grounded) : (App.applied app m es).1.state.grounded :=
+  App.applied_keeps app view_ok Model.grounded settle_grounded m es h g
+
+/-- And after any run of events. -/
+theorem play_grounded (es : List App.Event) (m : App.Model app) (h : App.shows app m)
+    (g : m.state.grounded) : (App.play app m es).state.grounded :=
+  App.play_keeps app view_ok Model.grounded settle_grounded es m h g
+
+/-- At launch it is, with nothing selected. -/
+theorem start_grounded (s : Model) (none : s.selection = none) : (App.start app s).state.grounded := by
+  intro some
+  rw [show (App.start app s).state.selection = s.selection from rfl, none] at some
+  cases some
 
 end Progred.Editor

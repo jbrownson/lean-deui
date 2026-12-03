@@ -48,12 +48,19 @@ Read `README.md` first for what the repository is.
   the first if there is one; with none, its own walk, whose output is what
   to compare before and after a change. It says so if the layout or the
   scene the view keeps isn't what working it out again gives, or the
-  selection is nowhere drawn. `progred_play examples/tour.gid fuzz 300`
+  selection is nowhere drawn (the laws say neither happens; this looks). `progred_play examples/tour.gid fuzz 300`
   plays keys picked at random and says only what went wrong, and after
   which keys: run it after a change to a handler or to the view.
-- The selection is always somewhere that's drawn. A handler that opens a
-  place or rests the selection where the forms decide whether anything is
-  drawn asks the layout (`placed`, `restDrawn`, `restStepped`).
+- The selection is always somewhere that's drawn: `applied_grounded`, for
+  any edits, an event's or from outside. What makes it true is `settle`,
+  which lands a selection the layout doesn't draw on the nearest thing
+  above it that is. That's the net, not the behaviour to aim for: a
+  handler that opens a place or rests the selection where the forms
+  decide whether anything is drawn asks the layout itself (`placed`,
+  `restDrawn`, `restStepped`), and the fuzz says when one didn't and the
+  selection had to be landed.
+- An event the editor doesn't answer makes no edits (`event` gives none),
+  and no edits ask nothing of the view and settle nothing.
 - The view is incremental steps composed (`Progred/Editor.lean`), and
   `view_ok` is their laws composed. A part is drawn by
   `Progred/Derived/`: its value as a tree that mirrors it, each node's
