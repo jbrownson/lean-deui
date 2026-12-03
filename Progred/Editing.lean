@@ -1,4 +1,5 @@
 import Progred.Model
+import Progred.Menu
 import Progred.GidText
 import Deui.App
 
@@ -81,10 +82,14 @@ partial def settle (m : Model) (path : Path) : Model :=
     | none => if fields.isEmpty then m.openAt path .label else m.rest path
   | _ => m.rest path
 
-/-- The model with a value written at a path, the selection settled in it. -/
+/-- The model with a value written at a path, the selection settled in it.
+A record given its kind is drawn as that kind, which may not draw the kind
+as a field at all: there the selection settles in the record, in the first
+place its kind has for it. -/
 def put (m : Model) (path : Path) (v : Value) : Model :=
   match m.doc.set path v with
-  | some doc => (m.write doc (at_ := some path)).settle path
+  | some doc =>
+    (m.write doc (at_ := some path)).settle (if path.getLast? == some (.key Kinds.isa) then path.dropLast else path)
   | none => m
 
 /-- A new record of a kind at a path. A kind that's referred to by name, a
@@ -520,22 +525,117 @@ def keyDown : UInt32 := 63233
 def keyLeft : UInt32 := 63234
 def keyRight : UInt32 := 63235
 
-/-- A key pressed. -/
-def key (laid : Model → Layout) (m : Model) (code mods : UInt32) : Model :=
-  let shift := Deui.App.Mods.has mods Deui.App.Mods.shift
-  let command := Deui.App.Mods.has mods Deui.App.Mods.control || Deui.App.Mods.has mods Deui.App.Mods.super
-  if command && code == 'z'.toNat.toUInt32 then restStepped laid (if shift then m.redone else m.undone)
-  else if command && code == 'y'.toNat.toUInt32 then restStepped laid m.redone
-  else if command && code == 's'.toNat.toUInt32 then { m with saveAsked := true }
-  else if command && code == 'c'.toNat.toUInt32 then { m with copied := clipping m }
-  else if command && code == 'v'.toNat.toUInt32 then { m with pasteAsked := true }
-  else if command && code == 'x'.toNat.toUInt32 then
+def keyF10 : UInt32 := 63245
+
+/-! ## Commands -/
+
+/-- Whether a command would do anything now: a menu shows the ones that
+wouldn't dimmed, and doesn't take them. -/
+def can (m : Model) : Command → Bool
+  | .save | .quit => true
+  | .undo => !m.undo.isEmpty
+  | .redo => !m.redo.isEmpty
+  | .copy => (m.selection.bind fun sel => m.at? sel.path).isSome
+  | .cut =>
+    match m.selection with
+    | some sel =>
+      sel.editing.isNone && sel.stage == .edge && m.doc.writable m.library sel.path && (m.at? sel.path).isSome
+    | none => false
+  | .paste => m.selection.isSome
+
+/-- A command done, whether a key asked for it or a menu. -/
+def perform (laid : Model → Layout) (m : Model) : Command → Model
+  | .save => { m with saveAsked := true }
+  | .quit => { m with quitAsked := true }
+  | .undo => restStepped laid m.undone
+  | .redo => restStepped laid m.redone
+  | .copy => { m with copied := clipping m }
+  | .paste => { m with pasteAsked := true }
+  | .cut =>
     match m.selection with
     | some sel =>
       if sel.editing.isNone && sel.stage == .edge && m.doc.writable m.library sel.path then
         delete laid { m with copied := clipping m } sel
       else m
     | none => m
+
+/-! ## The menu bar -/
+
+/-- Which of a menu's commands can be done now. -/
+def menuEnabled (m : Model) (menu : Nat) : List Bool :=
+  ((Menu.all[menu]?).map fun x => x.commands.map m.can).getD []
+
+/-- The model with a menu open, on an entry or none. -/
+def menuOpened (m : Model) (menu : Nat) (cursor : Option Nat) : Model :=
+  if m.menu == some (menu, cursor) then m else m.change (.menu (some (menu, cursor)))
+
+def menuClosed (m : Model) : Model := if m.menu.isSome then m.change (.menu none) else m
+
+/-- An entry of the open menu taken: the menu closes, and its command is
+done, if it can be. -/
+def menuTaken (laid : Model → Layout) (m : Model) (menu entry : Nat) : Model :=
+  match (Menu.all[menu]?).bind fun x => x.commands[entry]? with
+  | some c => if m.can c then { perform laid (menuClosed m) c with reveal := true } else m
+  | none => m
+
+/-- A key, if the menu bar takes it. F10 opens the first menu, on its
+first entry, or closes the one that's open. While one is open the keys are
+its own: Up and Down go over the entries that can be done, going round;
+Left and Right to the menus beside; Return takes the entry; Escape and
+Tab close it. -/
+def menuKey (laid : Model → Layout) (m : Model) (code : UInt32) : Option Model :=
+  match m.menu with
+  | none => if code == keyF10 then some (menuOpened m 0 (Menu.step (menuEnabled m 0) none true)) else none
+  | some (menu, cursor) =>
+    let enabled := menuEnabled m menu
+    let count := Menu.all.length
+    some <|
+      if code == keyF10 || code == keyEscape || code == keyTab then menuClosed m
+      else if code == keyDown then menuOpened m menu (Menu.step enabled cursor true)
+      else if code == keyUp then menuOpened m menu (Menu.step enabled cursor false)
+      else if code == keyRight || code == keyLeft then
+        let next := (if code == keyRight then menu + 1 else menu + count - 1) % count
+        menuOpened m next (Menu.step (menuEnabled m next) none true)
+      else if code == keyReturn then
+        match cursor with
+        | some entry => menuTaken laid m menu entry
+        | none => m
+      else m
+
+/-- A press on the bar or the open menu, by what it's on: a heading opens
+its menu, or closes it if it's the one open; an entry is taken; the bar
+elsewhere closes what's open; the menu elsewhere does nothing. -/
+def menuPressed (laid : Model → Layout) (m : Model) (on : Nat) : Model :=
+  if on ≥ Menu.entryTag then
+    match m.menu with
+    | some (menu, _) => menuTaken laid m menu (on - Menu.entryTag)
+    | none => m
+  else if on < Menu.all.length then
+    if m.menu.map (·.1) == some on then menuClosed m else menuOpened m on none
+  else if on == Menu.popupTag then m
+  else menuClosed m
+
+/-- The pointer moved while a menu is open, to what it's on, if it's on
+the bar or the menu: over another heading, that menu opens instead; over
+an entry that can be done, it's the one the keys are on too. -/
+def menuMoved (m : Model) (on : Option Nat) : Model :=
+  match m.menu, on with
+  | some (menu, _), some on =>
+    if on ≥ Menu.entryTag then
+      if (menuEnabled m menu).getD (on - Menu.entryTag) false then menuOpened m menu (some (on - Menu.entryTag)) else m
+    else if on < Menu.all.length && on != menu then menuOpened m on none
+    else m
+  | _, _ => m
+
+/-- A key pressed. -/
+def key (laid : Model → Layout) (m : Model) (code mods : UInt32) : Model :=
+  let shift := Deui.App.Mods.has mods Deui.App.Mods.shift
+  let command := Deui.App.Mods.has mods Deui.App.Mods.control || Deui.App.Mods.has mods Deui.App.Mods.super
+  -- A command's key, as the menus show it; and Ctrl+Y, which is redo too.
+  match (if command then Menu.keyed? code shift else none) with
+  | some c => perform laid m c
+  | none =>
+  if command && code == 'y'.toNat.toUInt32 then perform laid m .redo
   else
   match m.selection with
   | none =>

@@ -289,5 +289,6 @@ theorem edits_ok (m : Model) (e : Model.Edit) :
     | layouts _ => rfl
     | scroll _ => rfl
     | size _ _ => rfl
+    | menu _ => rfl
 
 end Progred.Entries

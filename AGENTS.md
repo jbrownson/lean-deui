@@ -107,6 +107,11 @@ Read `README.md` first for what the repository is.
   change to the view, on a notebook (`progred_measure 300`) and on the
   same entries as one part (`progred_measure 300 one`); with `structure`
   it times changes of structure one at a time.
+- A command, something a key with Ctrl asks for, is a `Command` in
+  `Progred/Menu.lean`, with its name, its key and the menu it's in; what
+  it does is `Model.perform`, and whether it can be done now `Model.can`.
+  A key isn't matched anywhere else, so the menu always shows the key
+  that works.
 - A handler changes the document only by `write` or `enact`, which make
   a step that undo takes back (`write_undone`). `change` is for the
   rest, the selection, the folds, the scroll, and won't take a change to

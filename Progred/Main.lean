@@ -1,7 +1,8 @@
 import Progred.Outside
 import Deui.Screen
 
-/-! Progred, in a window: `progred [file.gid]`. Ctrl+S saves to the file. -/
+/-! Progred, in a window: `progred [file.gid]`. Ctrl+S saves to the file,
+and Ctrl+Q quits; both are in the File menu. -/
 
 open Progred
 
@@ -32,4 +33,7 @@ unsafe def main (args : List String) : IO Unit := do
     | some path => s!"Progred: {path}"
     | none => "Progred"
   Deui.Screen.run Editor.app title font 1000 720 Editor.paper { doc, width := 1000, height := 720 }
-    (outside := some (Outside.edits rt memo functions file ⟨Deui.Screen.clipboardSet, Deui.Screen.clipboardGet⟩))
+    (outside := some fun m => do
+      -- Quit, asked from the menu or by its key, ends the program.
+      if m.quitAsked then IO.Process.exit 0
+      Outside.edits rt memo functions file ⟨Deui.Screen.clipboardSet, Deui.Screen.clipboardGet⟩ m)

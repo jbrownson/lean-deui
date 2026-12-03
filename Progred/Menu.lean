@@ -1,0 +1,96 @@
+/-!
+What the editor can be asked to do, by a key or from the menu bar: the
+commands, each with its name and its key, and the menus they're in. The
+keys and the menus are both read from here.
+-/
+
+namespace Progred
+
+/-- What the menus and their keys ask for. -/
+inductive Command where
+  | save
+  | quit
+  | undo
+  | redo
+  | cut
+  | copy
+  | paste
+  deriving DecidableEq, Repr, Inhabited
+
+namespace Command
+
+def label : Command → String
+  | .save => "Save"
+  | .quit => "Quit"
+  | .undo => "Undo"
+  | .redo => "Redo"
+  | .cut => "Cut"
+  | .copy => "Copy"
+  | .paste => "Paste"
+
+/-- The key that asks for a command, with Ctrl or Cmd held, and whether
+Shift is held too. -/
+def shortcut : Command → Char × Bool
+  | .save => ('s', false)
+  | .quit => ('q', false)
+  | .undo => ('z', false)
+  | .redo => ('z', true)
+  | .cut => ('x', false)
+  | .copy => ('c', false)
+  | .paste => ('v', false)
+
+/-- The key, as a menu shows it. -/
+def shortcutLabel (c : Command) : String :=
+  "Ctrl+" ++ (if c.shortcut.2 then "Shift+" else "") ++ c.shortcut.1.toUpper.toString
+
+end Command
+
+/-- A menu's entry: a command, or a line between groups of them. -/
+inductive Menu.Entry where
+  | command (c : Command)
+  | separator
+
+/-- A menu of the bar. -/
+structure Menu where
+  label : String
+  entries : List Menu.Entry
+
+namespace Menu
+
+/-- The bar's menus, in order. -/
+def all : List Menu := [
+  ⟨"File", [.command .save, .separator, .command .quit]⟩,
+  ⟨"Edit", [.command .undo, .command .redo, .separator, .command .cut, .command .copy, .command .paste]⟩]
+
+/-- A menu's commands, in order. An entry is counted among these: the
+lines between aren't entries to be on. -/
+def commands (m : Menu) : List Command :=
+  m.entries.filterMap fun
+    | .command c => some c
+    | .separator => none
+
+/-- The command a key asks for, with Ctrl or Cmd held. -/
+def keyed? (code : UInt32) (shift : Bool) : Option Command :=
+  (all.flatMap commands).find? fun c => c.shortcut.1.toNat.toUInt32 == code && c.shortcut.2 == shift
+
+/-- The entry `by_` away from one, among those that can be done, going
+round; from none, the first, or the last. -/
+def step (enabled : List Bool) (from_ : Option Nat) (forward : Bool) : Option Nat :=
+  let n := enabled.length
+  let start := match from_ with
+    | some at_ => if forward then at_ + 1 else at_ + n - 1
+    | none => if forward then 0 else n - 1
+  ((List.range n).map fun o => (if forward then start + o else start + (n - o)) % n).find? fun i =>
+    enabled.getD i false
+
+/-! A target of the bar is tagged from `tag`: a menu's heading by its
+place, the bar itself, the open menu itself, and an entry by its place
+among the menu's commands. -/
+def tag : UInt32 := 2000000
+def barTag : Nat := 500
+def popupTag : Nat := 501
+def entryTag : Nat := 1000
+
+end Menu
+
+end Progred

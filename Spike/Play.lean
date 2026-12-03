@@ -39,6 +39,12 @@ def show_ (m : M) : IO Unit := do
       let failed := line.cells.filter fun s => (s.occ.map (·.failed)).getD false
       if !failed.isEmpty then IO.println ("  ! " ++ String.join (failed.map (·.text)))
   for w in wrong m do IO.println ("  !! " ++ w)
+  match model.menu with
+  | some (menu, cursor) =>
+    let name := ((Menu.all[menu]?).map (·.label)).getD "?"
+    let on := (cursor.bind fun k => (Menu.all[menu]?).bind fun x => x.commands[k]?).map (·.label)
+    IO.println s!"  menu: {name}{(on.map (" > " ++ ·)).getD ""}"
+  | none => pure ()
   match model.selection with
   | some sel =>
     let at_ := (l.here model).map fun (b, here) => s!"line {l.lineOf b + here.line} col {here.col}"
@@ -77,6 +83,7 @@ def script (s : String) : List App.Event :=
       | "down" => key 63233 mods
       | "left" => key 63234 mods
       | "right" => key 63235 mods
+      | "f10" => key 63245 mods
       | "space" => type " "
       | other => match other.toList with
         | [c] => key c.toNat.toUInt32 mods
@@ -88,7 +95,7 @@ made and deleted, steps taken back and made again, the clipboard. -/
 def fuzzKeys : List String :=
   ["<down>", "<up>", "<left>", "<right>", "<right>", "<tab>", "<s-tab>", "<back>", "<back>", "<enter>", "<enter>",
    "<c-z>", "<c-z>", "<c-s-z>", "<space>", "x", "1", "<esc>", ":", "[", "{", "(", "lam", "eva", "\"hi", "rec",
-   "<c-enter>", "<s-enter>", "<c-c>", "<c-v>", "<c-x>"]
+   "<c-enter>", "<s-enter>", "<c-c>", "<c-v>", "<c-x>", "<f10>"]
 
 /-- With arguments, plays each as a step, from an empty document, or from
 the file that's the first argument; with none, plays the walk below. With
@@ -179,11 +186,16 @@ unsafe def main (args : List String) : IO Unit := do
       if step.startsWith ">" then
         IO.FS.writeFile (step.drop 1).toString (GidText.write m.state.doc m.state.library)
         continue
+      let mut stranded := false
       for e in script step do
+        stranded := stranded || strands m (Editor.app.respond m.state m.scene m.shown.2 e)
         m := App.step Editor.app m e
-        m := (App.applied Editor.app m (← Outside.edits rt memo functions none clipboard m.state)).1
+        let outside ← Outside.edits rt memo functions none clipboard m.state
+        stranded := stranded || strands m outside
+        m := (App.applied Editor.app m outside).1
       IO.println s!"-- {step}"
       show_ m
+      if stranded then IO.println "  !! the selection was left where nothing's drawn, and landed"
     return
   let _right := key 63235
   let up := key 63232

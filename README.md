@@ -173,6 +173,8 @@ version does, what this one decides, and what isn't here yet.
   selection goes only to the nodes its path passes (`framed_ok`). `part_ok` is the law of a part's lines
   (`Derived/Part.lean`); a part is drawn with the selection, the folds
   and the errors that are in it (`tree_inside`).
+- `Menu.lean`: the commands, each with its name and its key, and the
+  menus they're in. The keys and the menu bar are both read from it.
 - `Model.lean`, `Editing.lean`: the editor: selection, navigation by what's
   drawn, holes answered by offers as you type, lines typed in place, and
   undo, which is the changes that take a step back: a write taken back
@@ -225,7 +227,9 @@ a number or a name edits it in place. Return on a value adds a peer after
 it (Shift: before), Ctrl+Return adds within it. Backspace deletes a value,
 leaving a hole, and again removes the hole. Space folds or opens a cell.
 Ctrl+C, Ctrl+X and Ctrl+V copy, cut and paste a value, as GID text on the
-system clipboard. Ctrl+Z undoes, Ctrl+Shift+Z redoes, Ctrl+S saves. A
+system clipboard. Ctrl+Z undoes, Ctrl+Shift+Z redoes, Ctrl+S saves, Ctrl+Q
+quits. The menu bar has these too, each with its key: click a heading, or
+press F10 and use the arrows, Return to take an entry, Escape to leave. A
 colon on a parameter gives it a type, and on a lambda what it returns.
 
 ## Building

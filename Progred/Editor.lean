@@ -222,8 +222,9 @@ theorem layout_ok : layout.ok :=
         show part.f ((seen', cells), x) = part.f ((seen, cells), x)
         rw [e])))
 
-/-- How far the lines' top is above the window's top. -/
-def offset (m : Model) : Int := (m.scroll : Int) - Model.margin
+/-- How far the lines' top is above the window's top: they start under
+the menu bar. -/
+def offset (m : Model) : Int := (m.scroll : Int) - (Model.bar + Model.margin)
 
 /-- The model, and the lines of the document's parts, joined. -/
 abbrev Lines : EditStructure := prod (latest Model) (runs (Lists.editStructure LineEdits))
@@ -317,7 +318,7 @@ def offersCard (m : Model) (l : Model.Layout) : List Scene :=
         let from_ := if e.choice ≥ 8 then e.choice - 7 else 0
         let shown := (offers.drop from_).take 8
         let width := (shown.foldl (fun acc o => max acc (o.text.length + o.detail.length + 8)) 24) * Model.charWidth
-        let top := px (Model.margin + (line + 1) * Model.lineHeight) - px m.scroll
+        let top := px (Model.bar + Model.margin + (line + 1) * Model.lineHeight) - px m.scroll
         let rows := (List.range shown.length).zip shown |>.flatMap fun (i, o) =>
           let y := px (i * Model.lineHeight)
           let index := from_ + i
@@ -335,31 +336,110 @@ def offersCard (m : Model) (l : Model.Layout) : List Scene :=
 def cardLayer : Cached Laid (runs sceneEdits) :=
   Redraw.redraw (ca := Laid) fun (a : Model × List (List Line)) => offersCard a.1 ⟨a.2⟩
 
-/-- The view: the document laid out, its window's lines, and the card over
-them. -/
+/-! ### The menu bar -/
+
+def barColor : UInt32 := 0xF1F4F9
+
+/-- What the menu bar is drawn from: the window's width, the menu that's
+open with the entry the pointer or the keys are on, and which of its
+commands can be done. -/
+structure MenuShown where
+  width : Nat
+  opened : Option (Nat × Option Nat)
+  enabled : List Bool
+  deriving DecidableEq
+
+def menuShown (m : Model) : MenuShown :=
+  ⟨m.width, m.menu, match m.menu with
+    | some (menu, _) => Model.menuEnabled m menu
+    | none => []⟩
+
+/-- A heading's width, and where each heading starts. -/
+def headingWidth (menu : Menu) : Nat := (menu.label.length + 2) * Model.charWidth
+
+def headingAt (i : Nat) : Nat := ((Menu.all.take i).map headingWidth).foldl (· + ·) 4
+
+/-- An open menu: a card under its heading, a row for each command with
+its key at the right, the one the pointer or the keys are on marked, those
+that can't be done dimmed and without a target, and a line between
+groups. -/
+def menuCard (menu : Menu) (cursor : Option Nat) (enabled : List Bool) : List Scene :=
+  let chars := (menu.commands.map fun c => c.label.length + c.shortcutLabel.length + 4).foldl max 12
+  let width := px (chars * Model.charWidth + 16)
+  let gap : Nat := 9
+  -- Each entry's top, and its place among the commands.
+  let rows := menu.entries.foldl (fun (acc : List (Menu.Entry × Nat × Nat) × Nat × Nat) e =>
+    match e with
+    | .command _ => (acc.1 ++ [(e, acc.2.1, acc.2.2)], acc.2.1 + Model.lineHeight, acc.2.2 + 1)
+    | .separator => (acc.1 ++ [(e, acc.2.1, acc.2.2)], acc.2.1 + gap, acc.2.2)) ([], 4, 0)
+  let height := px (rows.2.1 + 4)
+  [Scene.fill (-1) (-1) (width + 2) (height + 2) (color .delimiter),
+   .fill 0 0 width height card,
+   .target (-1) (-1) (width + 2) (height + 2) (Menu.tag + Menu.popupTag.toUInt32)] ++
+    rows.1.flatMap fun (e, top, k) =>
+      let y := px top
+      match e with
+      | .separator => [Scene.fill 6 (y + 4) (width - 12) 1 (color .delimiter)]
+      | .command c =>
+        let can := enabled.getD k false
+        (if cursor == some k && can then [Scene.fill 2 y (width - 4) (px Model.lineHeight) chosen] else []) ++
+          [.label 10 (y + 2) textSize (color (if can then .ink else .delimiter)) c.label,
+           .label (width - px ((c.shortcutLabel.length + 1) * Model.charWidth)) (y + 2) textSize
+             (color (if can then .dim else .delimiter)) c.shortcutLabel] ++
+          (if can then [Scene.target 0 y width (px Model.lineHeight) (Menu.tag + (Menu.entryTag + k).toUInt32)] else [])
+
+/-- The menu bar, across the window's top, over the document: a heading
+for each menu, and under the heading of the one that's open, its card. -/
+def menuScene (s : MenuShown) : Scene :=
+  let headings := (List.range Menu.all.length).zip Menu.all |>.flatMap fun (i, menu) =>
+    let x := px (headingAt i)
+    let w := px (headingWidth menu)
+    (if s.opened.map (·.1) == some i then [Scene.fill x 2 w (px Model.bar - 5) chosen] else []) ++
+      [.label (x + px Model.charWidth) 4 textSize (color .ink) menu.label,
+       .target x 0 w (px Model.bar) (Menu.tag + i.toUInt32)]
+  let opened := match s.opened with
+    | some (i, cursor) =>
+      match Menu.all[i]? with
+      | some menu => [Scene.group (px (headingAt i)) (px Model.bar) (menuCard menu cursor s.enabled)]
+      | none => []
+    | none => []
+  .group 0 0
+    ([Scene.fill 0 0 (px s.width) (px Model.bar) barColor,
+      .fill 0 (px Model.bar - 1) (px s.width) 1 (color .delimiter),
+      .target 0 0 (px s.width) (px Model.bar) (Menu.tag + Menu.barTag.toUInt32)] ++ headings ++ opened)
+
+/-- The menu bar, drawn again when what it's drawn from changes, and
+otherwise left as it is. -/
+def menuLayer : Cached Laid (runs sceneEdits) :=
+  keyed (fun (a : Model × List (List Line)) => menuShown a.1) fun s => still (menuScene s)
+
+/-- The view: the document laid out, its window's lines, the card over
+them, and the menu bar over all. -/
 def view : Cached (runs edits) (runs sceneEdits) :=
-  compose layout (layers rowsLayer cardLayer)
+  compose layout (layers rowsLayer (layers cardLayer menuLayer))
 
 /-- The view's derivative is correct: its scene edits take the scene on
 screen to the view of the edited model. -/
 theorem view_ok : view.ok :=
-  compose_ok _ _ layout_ok (layers_ok _ _ rowsLayer_ok (Redraw.redraw_ok _))
+  compose_ok _ _ layout_ok
+    (layers_ok _ _ rowsLayer_ok
+      (layers_ok _ _ (Redraw.redraw_ok _) (keyed_ok _ _ _ fun _ => still_ok _)))
 
 /-! ## What the view keeps -/
 
 /-- The model and its layout, as the view keeps them. -/
 def laidOf (c : view.Cache) : Model × List (List Line) :=
-  let kept : layout.Cache × (rowsLayer.Cache × ((Model × List (List Line)) × Nat)) := c
-  kept.2.2.1
+  let kept : layout.Cache × (rowsLayer.Cache × (((Model × List (List Line)) × Nat) × menuLayer.Cache)) := c
+  kept.2.2.1.1
 
 /-- The layout of the model an edit is passing through, from what the view
 keeps for the one it began from: the edits the model has come to so far
 are run through the layout's derivative, and only what they touch is laid
 out. -/
 def relaid (c : view.Cache) (m : Model) : Model.Layout :=
-  let kept : layout.Cache × (rowsLayer.Cache × ((Model × List (List Line)) × Nat)) := c
+  let kept : layout.Cache × (rowsLayer.Cache × (((Model × List (List Line)) × Nat) × menuLayer.Cache)) := c
   let made : (Model × List (Lists.Edit.of PartLines)) × layout.Cache := layout.df kept.1 m.emitted
-  ⟨Lists.patch PartLines made.1.2 kept.2.2.1.2⟩
+  ⟨Lists.patch PartLines made.1.2 kept.2.2.1.1.2⟩
 
 /-- What the view keeps for a model is the model and its layout. -/
 theorem laidOf_view (m : Model) : laidOf (view.f m).2 = (m, Derived.docLines m.doc m.seen) := by
@@ -395,17 +475,38 @@ def clicked (l : Model.Layout) (m : Model) (h : Hit) : Model :=
     | _ => m
 
 /-- What an event does to the model, given its layout, and the layout of
-any model; nothing, for an event the editor doesn't answer. -/
+any model; nothing, for an event the editor doesn't answer. While a menu
+is open the keys and the pointer are its own: a press off it closes it,
+and does nothing else. -/
 def event (here : Model.Layout) (laid : Model → Model.Layout) (m : Model) (scene : Scene) : App.Event → Option Model
-  | .text t => some { t.foldl (fun m c => Model.placed laid m (m.typed c)) m with reveal := true }
-  | .key code true mods => some { Model.key laid m code mods with reveal := true }
+  | .text t =>
+    match m.menu with
+    | some (menu, cursor) =>
+      -- Space takes the entry, as Return does.
+      if t == " " then cursor.map fun entry => Model.menuTaken laid m menu entry else none
+    | none => some { t.foldl (fun m c => Model.placed laid m (m.typed c)) m with reveal := true }
+  | .key code true mods =>
+    match Model.menuKey laid m code with
+    | some made => some made
+    | none => some { Model.key laid m code mods with reveal := true }
   | .press px_ py 0 true =>
     match scene.hit (App.coordinate px_) (App.coordinate py) with
-    | some h => some (clicked here m h)
-    | .none => some (m.change (.select .none))
+    | some h =>
+      if h.tag ≥ Menu.tag then some (Model.menuPressed laid m (h.tag - Menu.tag).toNat)
+      else if m.menu.isSome then some (Model.menuClosed m)
+      else some (clicked here m h)
+    | .none => some (if m.menu.isSome then Model.menuClosed m else m.change (.select .none))
+  | .move px_ py =>
+    if m.menu.isNone then none
+    else
+      let on := (scene.hit (App.coordinate px_) (App.coordinate py)).bind fun h =>
+        if h.tag ≥ Menu.tag then some (h.tag - Menu.tag).toNat else none
+      let moved := Model.menuMoved m on
+      if moved.menu == m.menu then none else some moved
   | .scroll _ _ _ dy =>
     let lines := here.lineCount
-    let most := (lines * Model.lineHeight + 2 * Model.margin) - min m.height (lines * Model.lineHeight + 2 * Model.margin)
+    let all := lines * Model.lineHeight + 2 * Model.margin + Model.bar
+    let most := all - min m.height all
     let step := 3 * Model.lineHeight
     some (m.change (.scroll (if dy > 0 then m.scroll - min m.scroll step else min most (m.scroll + step))))
   | .resize w h => some (m.change (.size w.toNat h.toNat))

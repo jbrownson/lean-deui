@@ -358,7 +358,9 @@ completion, defs' `projection` and `offers`, handlers written in Grap.
   leaves the selection on its cell, which is drawn shut. A step taken
   back or made again keeps a place open that was (`Selection.rested`),
   and rests on the nearest thing drawn where the value it was at is gone
-  (`restStepped`). That's what the handlers do, and nothing proves it of
+  (`restStepped`). A record given its kind is drawn as that kind, which
+  may not draw the kind as a field: the selection settles in the record
+  (`put`). That's what the handlers do, and nothing proves it of
   them. What's proved is the net under them: after an event's edits, or
   edits from outside, `settle` looks for the selection in the layout the
   view keeps, and where it isn't drawn lands it on the nearest thing
@@ -371,8 +373,8 @@ completion, defs' `projection` and `offers`, handlers written in Grap.
   after every edit. The handlers' code isn't read by the proof: the one
   that walks up to what's drawn is taken as any function at all, and its
   answer is checked. `progred_play`'s `fuzz` plays keys at random and
-  says where a handler left the selection for settling to land; in 900
-  runs none did.
+  says where a handler left the selection for settling to land. It
+  found the one about a record's kind.
 - **Outside the pure update:** fresh cell ids, evaluations, the clipboard and
   saving are done by the window's loop after each batch of events and come
   back as edits (`Progred/Outside.lean`); an evaluation is remembered by the
@@ -490,6 +492,16 @@ back gives the document it began from; the window was driven under Xvfb):
   nearest the column.
 - Copy, cut and paste (Ctrl+C, Ctrl+X, Ctrl+V), through the system
   clipboard.
+- The menu bar, drawn in the window as the Rust version draws its own:
+  File (Save, Quit) and Edit (Undo, Redo, Cut, Copy, Paste), each entry
+  with its key, dimmed when it can't be done. A heading opens its menu
+  and the pointer over another opens that one instead; F10 opens the
+  first, the arrows move, Return or Space takes an entry, Escape or Tab
+  leaves. The commands, their names and keys are one list
+  (`Progred/Menu.lean`) that the keys and the bar both read. The bar is
+  a layer of the view, drawn from the window's width, what's open and
+  what can be done, and drawn again only when one of those changes; it's
+  under `view_ok` with the rest.
 - With a cell selected, or its name, the other places it is are marked:
   where it's a value, and where it's a field's label.
 - The language: literals, lists, lambdas, calls, named values, references, the
@@ -523,7 +535,11 @@ Not here yet:
 - Definitions that refer to each other in a circle; `match`, `let`, structures:
   Skinny is expressions, lambdas, calls and types.
 - Proportional text and delimiters that span their block.
-- New and Open; a mark that the document has unsaved changes.
+- The rest of the menus: New, New Window, Open, Close and Save As, which
+  need a file dialog and the file's path held as state; Examples; View,
+  Projections and Libraries, which are for what isn't here; Help. A tap
+  of Alt to open the bar; the native menu on macOS. A mark that the
+  document has unsaved changes.
 - CAM, Fidget, the web and macOS targets.
 - What the view still does in proportion to more than the change:
   - Its lists are linked lists, so an edit at a position costs the

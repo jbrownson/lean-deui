@@ -16,7 +16,7 @@ changed, so what's drawn can ask whether it matters to it: a cell's
 definition; an entry of the root notebook, written, added or taken away, by
 where it is among the entries; the whole root, or the whole document; the
 selection; the folds; what evaluations and projections gave; the scroll and
-the window's size. -/
+the window's size; which menu is open. -/
 inductive Change where
   | cell (c : CellId) (definition : Option Value)
   | entry (i : Nat) (value : Value)
@@ -34,6 +34,9 @@ inductive Change where
   | layouts (ls : Shared (List (Value × Value × Value)))
   | scroll (n : Nat)
   | size (width height : Nat)
+  /-- The menu that's open, and the entry of it the pointer or the keys
+  are on. -/
+  | menu (opened : Option (Nat × Option Nat))
 
 structure Model where
   doc : Document := {}
@@ -73,6 +76,11 @@ structure Model where
   width : Nat := 900
   height : Nat := 700
   scroll : Nat := 0
+  /-- The menu that's open, by its place in the bar, and the entry of it
+  the pointer or the keys are on, counting its commands. -/
+  menu : Option (Nat × Option Nat) := none
+  /-- Whether quitting was asked. -/
+  quitAsked : Bool := false
 
 namespace Model
 
@@ -80,6 +88,8 @@ namespace Model
 def charWidth : Nat := 9
 def lineHeight : Nat := 22
 def margin : Nat := 16
+/-- The menu bar's height, at the window's top; the document is under it. -/
+def bar : Nat := 26
 
 def shown (m : Model) : Shown :=
   { doc := m.doc, library := m.library, selection := m.selection, folds := m.folds, results := m.results,
@@ -171,6 +181,7 @@ def _root_.Progred.Change.apply : Change → Model → Model
   | .layouts ls, m => { m with layouts := ls }
   | .scroll n, m => { m with scroll := n }
   | .size w h, m => { m with width := w, height := h }
+  | .menu o, m => { m with menu := o }
 
 /-- The model changed, the change noted. Not for other files: what they
 change is an aside (`change`) or a step (`enact`). -/
@@ -180,7 +191,7 @@ private def noting (m : Model) (c : Change) : Model := { c.apply m with log := c
 can be taken back; the rest, the selection, the folds, what Lean gave, the
 scroll and the window's size, are made outright. -/
 def _root_.Progred.Change.ofDocument : Change → Bool
-  | .select _ | .folds _ | .results _ | .layouts _ | .scroll _ | .size _ _ => false
+  | .select _ | .folds _ | .results _ | .layouts _ | .scroll _ | .size _ _ | .menu _ => false
   | _ => true
 
 /-- The model with a change that isn't to the document, the change noted.
@@ -198,7 +209,8 @@ def Edit.apply : Edit → Model → Model
   | .change c, m => c.apply m
   | .rest new, m =>
     { new with doc := m.doc, selection := m.selection, folds := m.folds, results := m.results,
-               layouts := m.layouts, scroll := m.scroll, width := m.width, height := m.height, log := [] }
+               layouts := m.layouts, scroll := m.scroll, width := m.width, height := m.height,
+               menu := m.menu, log := [] }
 
 /-- The model taken up to be changed: nothing noted yet. -/
 def taken (m : Model) : Model := { m with log := [] }
@@ -273,6 +285,7 @@ def back (m : Model) (c : Change) : Change :=
   | .layouts _ => .layouts m.layouts
   | .scroll _ => .scroll m.scroll
   | .size _ _ => .size m.width m.height
+  | .menu _ => .menu m.menu
 
 /-- Changes made one after another, with what takes them back, the latest
 first. -/
@@ -391,6 +404,7 @@ theorem back_ok (m : Model) (c : Change) :
   | layouts ls => exact ⟨rfl, rfl, rfl⟩
   | scroll n => exact ⟨rfl, rfl, rfl⟩
   | size w h => exact ⟨rfl, rfl, rfl⟩
+  | menu o => exact ⟨rfl, rfl, rfl⟩
 
 /-- And every cell's definition as it was. -/
 theorem back_cells (m : Model) (c : Change) (x : CellId) :
@@ -415,6 +429,7 @@ theorem back_cells (m : Model) (c : Change) (x : CellId) :
   | layouts ls => rfl
   | scroll n => rfl
   | size w h => rfl
+  | menu o => rfl
 
 /-! ### Steps taken back, and made again -/
 
@@ -471,6 +486,7 @@ theorem apply_sameDoc (c : Change) {a b : Model} (h : a.sameDoc b) : (c.apply a)
   | layouts ls => exact ⟨root, cells, folds⟩
   | scroll n => exact ⟨root, cells, folds⟩
   | size w h => exact ⟨root, cells, folds⟩
+  | menu o => exact ⟨root, cells, folds⟩
 
 /-- Whatever selection it makes. -/
 theorem rested_sameDoc (c : Change) {a b : Model} (h : a.sameDoc b) :
@@ -854,7 +870,7 @@ def stepLine (laid : Model → Layout) (m : Model) (down : Bool) : Model :=
 /-- The scroll that keeps a line of a part in the window. -/
 def scrolledTo (l : Layout) (m : Model) (b : Nat) (here : Spot) : Model :=
   let top := (l.lineOf b + here.line) * lineHeight
-  let room := m.height - 2 * margin
+  let room := m.height - bar - 2 * margin
   if top < m.scroll then m.change (.scroll top)
   else if top + lineHeight > m.scroll + room then m.change (.scroll (top + lineHeight - room))
   else m
