@@ -189,7 +189,12 @@ completion, defs' `projection` and `offers`, handlers written in Grap.
   drawing and the keys read the one kept. Nothing else remembers a
   width: the same text in two spans is shaped twice, which is what laying
   a document out from nothing pays (30 ms, where a memo across spans, as
-  the Rust version's `TextCache` is, would make it 21). A span's width is rounded to a pixel, and a span is shaped
+  the Rust version's `TextCache` is, would make it 21). Glyphs' outlines
+  aren't kept either, having been measured: on a wheel turn that brings
+  42 labels into the window, their outlines take 0.15 ms (3.6 µs a
+  label, shaping included), ThorVG's own work on the new shapes 0.6 ms,
+  and drawing the frame 12 ms on Mesa's software Vulkan. A label's
+  outline is built once, when it comes into the window. A span's width is rounded to a pixel, and a span is shaped
   by itself, so there's no kerning across two spans, or across the caret
   in what's being typed.
 - **The model's edits say what changed, and nothing is compared to find it.**
