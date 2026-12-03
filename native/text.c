@@ -341,16 +341,59 @@ void deui_outline_free(DeuiOutline* out) {
 // Widths
 // ------
 
+// A memo of widths, by font, size and text: a layout asks for the same ones
+// over and over, and shaping is most of what a width costs. What's kept is
+// found by all of what the width is a function of, and compared whole, so
+// one kept can't be wrong, only unused; a width that lands where another is
+// takes its place, so there are never more than these. If fonts are ever
+// loaded while the program runs, which font it is belongs in what's
+// compared.
+enum { DT_KEPT = 1 << 15 };
+
+typedef struct {
+  char*    text;
+  uint32_t len;
+  uint32_t size;
+  uint32_t width;
+  uint8_t  font;
+} DtWidth;
+
+static DtWidth dt_widths[DT_KEPT];
+
 // The width of text set in a font (0: the proportional one, 1: the
 // monospace one) at `size` pixels, to the nearest pixel. A function of what
 // it's given: the fonts are part of the program.
 uint32_t deui_text_width(uint8_t font, uint32_t size, b_lean_obj_arg text) {
-  if (lean_string_size(text) <= 1) {
+  const char* s = lean_string_cstr(text);
+  uint32_t len = (uint32_t)(lean_string_size(text) - 1);
+  if (len == 0) {
     return 0;
   }
+  font = font == 1 ? 1 : 0;
+  uint64_t h = 1469598103934665603ull ^ font;
+  h = (h * 1099511628211ull) ^ size;
+  for (uint32_t i = 0; i < len; i += 1) {
+    h = (h * 1099511628211ull) ^ (unsigned char)s[i];
+  }
+  h *= 1099511628211ull;
+  DtWidth* kept = &dt_widths[(h ^ (h >> 32)) & (DT_KEPT - 1)];
   pthread_mutex_lock(&dt.lock);
+  if (kept->text != NULL && kept->len == len && kept->size == size && kept->font == font &&
+      memcmp(kept->text, s, len) == 0) {
+    uint32_t width = kept->width;
+    pthread_mutex_unlock(&dt.lock);
+    return width;
+  }
   dt_ready();
-  float w = dt_shape(font == 1 ? 1 : 0, (float)size, lean_string_cstr(text), 0, 0, NULL);
+  float w = dt_shape(font, (float)size, s, 0, 0, NULL);
+  uint32_t width = w <= 0 ? 0 : (uint32_t)(w + 0.5f);
+  free(kept->text);
+  kept->text = dt_mem(malloc(len));
+  memcpy(kept->text, s, len);
+  kept->len = len;
+  kept->size = size;
+  kept->font = font;
+  kept->width = width;
   pthread_mutex_unlock(&dt.lock);
-  return w <= 0 ? 0 : (uint32_t)(w + 0.5f);
+  return width;
 }
