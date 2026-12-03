@@ -14,7 +14,12 @@
 // A character one font lacks is set in the other, if it has it: Noto Sans
 // has no arrows, and Noto Sans Mono does.
 //
-// One thread at a time: a lock is held while HarfBuzz works.
+// Where a caret can stand in a text, and where its words are, is ICU's to
+// say (its break iterators, which follow Unicode's rules for both), in the
+// root locale, so that too is a function of the text. ICU is opened with
+// dlopen on first use, the version whose headers this was built with.
+//
+// One thread at a time: a lock is held while HarfBuzz or ICU works.
 
 #include <lean/lean.h>
 #include <dlfcn.h>
@@ -25,6 +30,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <harfbuzz/hb.h>
+#include <unicode/ubrk.h>
+#include <unicode/utext.h>
 #include "text.h"
 
 // The fonts' files, assembled in
@@ -215,8 +222,11 @@ typedef struct {
 
 // Shapes text set in a font at a size, run by run of characters in the same
 // font, and gives its width in pixels. With `out`, adds each glyph's
-// outline to it, the text's left end at x and its baseline at y.
-static float dt_shape(int font, float size, const char* utf8, float x, float y, DeuiOutline* out) {
+// outline to it, the text's left end at x and its baseline at y. With
+// `carets`, which has a place for each byte of the text and one more, says
+// how far along the text each character starts, and at the last, where the
+// text ends: a caret before that character stands there.
+static float dt_shape(int font, float size, const char* utf8, float x, float y, DeuiOutline* out, float* carets) {
   size_t len = strlen(utf8);
   const unsigned char* s = (const unsigned char*)utf8;
   float pen = 0;
@@ -241,12 +251,63 @@ static float dt_shape(int font, float size, const char* utf8, float x, float y, 
     unsigned int count = 0;
     hb_glyph_info_t* infos = dt_hb_buffer_get_glyph_infos(dt.buffer, &count);
     hb_glyph_position_t* places = dt_hb_buffer_get_glyph_positions(dt.buffer, &count);
+    float from = pen;
     for (unsigned int i = 0; i < count; i += 1) {
       if (out != NULL) {
         DtPen p = { out, x + pen + (float)places[i].x_offset * scale, y - (float)places[i].y_offset * scale, scale };
         dt_hb_font_draw_glyph(dt.font[run], infos[i].codepoint, dt.draw, &p);
       }
       pen += (float)places[i].x_advance * scale;
+    }
+    if (carets != NULL) {
+      // HarfBuzz says which of the text each glyph is for, as where that
+      // starts (its cluster): several characters can be one glyph (fi), and
+      // one character several. Glyphs for the same stretch share its
+      // advance, and the characters of a stretch share it evenly. Text set
+      // right to left has its glyphs the other way about, and isn't handled:
+      // its characters share the run evenly.
+      bool forward = true;
+      for (unsigned int i = 1; i < count; i += 1) {
+        forward = forward && infos[i - 1].cluster <= infos[i].cluster;
+      }
+      if (!forward || count == 0) {
+        size_t chars = 0, k = 0;
+        for (size_t b = at; b < stop; b += took) {
+          dt_code(s + b, stop - b, &took);
+          chars += 1;
+        }
+        for (size_t b = at; b < stop; b += took) {
+          dt_code(s + b, stop - b, &took);
+          carets[b] = from + (pen - from) * (float)k / (float)chars;
+          k += 1;
+        }
+      } else {
+        float left = from;
+        unsigned int i = 0;
+        while (i < count) {
+          unsigned int j = i;
+          float advance = 0;
+          while (j < count && infos[j].cluster == infos[i].cluster) {
+            advance += (float)places[j].x_advance * scale;
+            j += 1;
+          }
+          size_t first = i == 0 ? at : infos[i].cluster;
+          size_t last = j < count ? infos[j].cluster : stop;
+          size_t chars = 0, k = 0;
+          for (size_t b = first; b < last; b += took) {
+            dt_code(s + b, last - b, &took);
+            chars += 1;
+          }
+          for (size_t b = first; b < last; b += took) {
+            dt_code(s + b, last - b, &took);
+            carets[b] = left + advance * (float)k / (float)chars;
+            k += 1;
+          }
+          left += advance;
+          i = j;
+        }
+      }
+      carets[stop] = pen;
     }
     at = stop;
   }
@@ -315,7 +376,7 @@ static void dt_close(hb_draw_funcs_t* f, void* pen, hb_draw_state_t* st, void* u
 void deui_text_outline(uint8_t font, float size, const char* utf8, float x, float y, DeuiOutline* out) {
   pthread_mutex_lock(&dt.lock);
   dt_ready();
-  dt_shape(font == 1 ? 1 : 0, size, utf8, x, y, out);
+  dt_shape(font == 1 ? 1 : 0, size, utf8, x, y, out, NULL);
   pthread_mutex_unlock(&dt.lock);
 }
 
@@ -351,7 +412,132 @@ uint32_t deui_text_width(uint8_t font, uint32_t size, b_lean_obj_arg text) {
   }
   pthread_mutex_lock(&dt.lock);
   dt_ready();
-  float w = dt_shape(font == 1 ? 1 : 0, (float)size, lean_string_cstr(text), 0, 0, NULL);
+  float w = dt_shape(font == 1 ? 1 : 0, (float)size, lean_string_cstr(text), 0, 0, NULL, NULL);
   pthread_mutex_unlock(&dt.lock);
   return w <= 0 ? 0 : (uint32_t)(w + 0.5f);
+}
+
+// The x of a caret before each character of a text, and after the last, in
+// pixels: an array of one more than the text has characters.
+lean_obj_res deui_text_carets(uint8_t font, uint32_t size, b_lean_obj_arg text) {
+  const char* utf8 = lean_string_cstr(text);
+  size_t len = lean_string_size(text) - 1;
+  float* carets = dt_mem(calloc(len + 1, sizeof(float)));
+  pthread_mutex_lock(&dt.lock);
+  dt_ready();
+  dt_shape(font == 1 ? 1 : 0, (float)size, utf8, 0, 0, NULL, carets);
+  pthread_mutex_unlock(&dt.lock);
+  lean_object* out = lean_mk_empty_array();
+  size_t took;
+  for (size_t b = 0; b < len; b += took) {
+    dt_code((const unsigned char*)utf8 + b, len - b, &took);
+    out = lean_array_push(out, lean_box((size_t)(carets[b] <= 0 ? 0 : carets[b] + 0.5f)));
+  }
+  out = lean_array_push(out, lean_box((size_t)(carets[len] <= 0 ? 0 : carets[len] + 0.5f)));
+  free(carets);
+  return out;
+}
+
+// Breaks
+// ------
+
+// ICU's names carry its version (ubrk_open_74), which its headers add: so
+// the names looked up are the headers', and the library opened is theirs.
+#define DT_STR_(x) #x
+#define DT_STR(x) DT_STR_(x)
+
+static __typeof__(utext_openUTF8)* dt_utext_openUTF8;
+static __typeof__(utext_close)* dt_utext_close;
+static __typeof__(ubrk_open)* dt_ubrk_open;
+static __typeof__(ubrk_setUText)* dt_ubrk_setUText;
+static __typeof__(ubrk_next)* dt_ubrk_next;
+static __typeof__(ubrk_getRuleStatus)* dt_ubrk_getRuleStatus;
+static __typeof__(ubrk_close)* dt_ubrk_close;
+static bool dt_icu;
+
+static void dt_icu_ready(void) {
+  if (dt_icu) {
+    return;
+  }
+#ifdef __APPLE__
+  void* lib = dlopen("libicucore.dylib", RTLD_NOW | RTLD_GLOBAL);
+#else
+  void* lib = dlopen("libicuuc.so." DT_STR(U_ICU_VERSION_MAJOR_NUM), RTLD_NOW | RTLD_GLOBAL);
+#endif
+  if (lib == NULL) {
+    dt_die("ICU (libicuuc.so." DT_STR(U_ICU_VERSION_MAJOR_NUM) ") not found");
+  }
+  bool ok = true;
+  ok = ok && (dt_utext_openUTF8 = (__typeof__(utext_openUTF8)*)dlsym(lib, DT_STR(utext_openUTF8)));
+  ok = ok && (dt_utext_close = (__typeof__(utext_close)*)dlsym(lib, DT_STR(utext_close)));
+  ok = ok && (dt_ubrk_open = (__typeof__(ubrk_open)*)dlsym(lib, DT_STR(ubrk_open)));
+  ok = ok && (dt_ubrk_setUText = (__typeof__(ubrk_setUText)*)dlsym(lib, DT_STR(ubrk_setUText)));
+  ok = ok && (dt_ubrk_next = (__typeof__(ubrk_next)*)dlsym(lib, DT_STR(ubrk_next)));
+  ok = ok && (dt_ubrk_getRuleStatus = (__typeof__(ubrk_getRuleStatus)*)dlsym(lib, DT_STR(ubrk_getRuleStatus)));
+  ok = ok && (dt_ubrk_close = (__typeof__(ubrk_close)*)dlsym(lib, DT_STR(ubrk_close)));
+  if (!ok) {
+    dt_die("ICU's break iterators aren't in the library found");
+  }
+  dt_icu = true;
+}
+
+// Where a text breaks, counted in characters from its start. Of kind 0,
+// between what a reader takes as one character (a letter with its accents,
+// an emoji made of several): every place a caret can stand, the start and
+// the end among them, in order. Of kind 1, its words: each word's start,
+// then its end, in order, with what's between words (spaces, punctuation)
+// left out. If ICU can't say, a text breaks between all its characters and
+// has no words.
+lean_obj_res deui_text_breaks(uint8_t kind, b_lean_obj_arg text) {
+  const char* utf8 = lean_string_cstr(text);
+  size_t len = lean_string_size(text) - 1;
+  lean_object* out = lean_mk_empty_array();
+  pthread_mutex_lock(&dt.lock);
+  dt_icu_ready();
+  UErrorCode err = U_ZERO_ERROR;
+  UText* ut = dt_utext_openUTF8(NULL, utf8, (int64_t)len, &err);
+  UBreakIterator* it = U_FAILURE(err) ? NULL : dt_ubrk_open(kind == 1 ? UBRK_WORD : UBRK_CHARACTER, "", NULL, 0, &err);
+  if (it != NULL && !U_FAILURE(err)) {
+    dt_ubrk_setUText(it, ut, &err);
+  }
+  if (it == NULL || U_FAILURE(err)) {
+    if (kind != 1) {
+      size_t took, chars = 0;
+      for (size_t b = 0; b < len; b += took) {
+        dt_code((const unsigned char*)utf8 + b, len - b, &took);
+        out = lean_array_push(out, lean_box(chars));
+        chars += 1;
+      }
+      out = lean_array_push(out, lean_box(chars));
+    }
+  } else {
+    // ICU counts in bytes; the characters before each break are counted as
+    // the breaks go by.
+    size_t byte = 0, chars = 0, took;
+    if (kind != 1) {
+      out = lean_array_push(out, lean_box(0));
+    }
+    for (int32_t next = dt_ubrk_next(it); next != UBRK_DONE; next = dt_ubrk_next(it)) {
+      size_t start = chars;
+      while (byte < (size_t)next && byte < len) {
+        dt_code((const unsigned char*)utf8 + byte, len - byte, &took);
+        byte += took;
+        chars += 1;
+      }
+      if (kind != 1) {
+        out = lean_array_push(out, lean_box(chars));
+      } else if (dt_ubrk_getRuleStatus(it) >= UBRK_WORD_NONE_LIMIT) {
+        out = lean_array_push(out, lean_box(start));
+        out = lean_array_push(out, lean_box(chars));
+      }
+    }
+  }
+  if (it != NULL) {
+    dt_ubrk_close(it);
+  }
+  if (ut != NULL) {
+    dt_utext_close(ut);
+  }
+  pthread_mutex_unlock(&dt.lock);
+  return out;
 }

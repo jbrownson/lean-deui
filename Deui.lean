@@ -16,4 +16,6 @@ import Deui.Under
 import Deui.Tree
 import Deui.App
 import Deui.Screen
+import Deui.Breaks
+import Deui.Field
 import Deui.Axioms

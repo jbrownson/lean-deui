@@ -24,4 +24,14 @@ lay text out hold whatever it says. -/
 def Font.width (f : Font) (size : UInt32) (text : String) : Nat :=
   (textWidth (match f with | .sans => 0 | .mono => 1) size text).toNat
 
+@[extern "deui_text_carets"]
+private opaque textCarets (font : UInt8) (size : UInt32) (text : @& String) : Array Nat
+
+/-- Where a caret stands before each character of a text set in a font,
+and after the last, in pixels from the text's left: one more than the text
+has characters. The text is shaped whole, so a caret is where the
+characters are drawn; characters drawn as one (fi) share its width. -/
+def Font.carets (f : Font) (size : UInt32) (text : String) : Array Nat :=
+  textCarets (match f with | .sans => 0 | .mono => 1) size text
+
 end Deui

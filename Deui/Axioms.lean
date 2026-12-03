@@ -7,6 +7,8 @@ import Deui.Fit
 import Deui.Join
 import Deui.Under
 import Deui.Tree
+import Deui.Field
+import Deui.Breaks
 
 /-! Every law's axioms, checked by `lake build`: it fails on a `sorry` or a
 new axiom. -/
@@ -103,3 +105,27 @@ new axiom. -/
 
 /-- info: 'Deui.Cached.keeping_ok' does not depend on any axioms -/
 #guard_msgs in #print axioms Deui.Cached.keeping_ok
+
+/-- info: 'Deui.Field.to_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Deui.Field.to_ok
+
+/-- info: 'Deui.Field.put_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Deui.Field.put_ok
+
+/-- info: 'Deui.Field.put_text' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Deui.Field.put_text
+
+/-- info: 'Deui.Field.put_selected' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Deui.Field.put_selected
+
+/-- info: 'Deui.Field.erase_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Deui.Field.erase_ok
+
+/-- info: 'Deui.Breaks.prev_lt' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Deui.Breaks.prev_lt
+
+/-- info: 'Deui.Breaks.lt_next' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Deui.Breaks.lt_next
+
+/-- info: 'Deui.Breaks.next_le' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Deui.Breaks.next_le
