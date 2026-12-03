@@ -379,12 +379,13 @@ partial def peer (m : Model) (path : Path) (before : Bool) : Model :=
   | none => within m path false
 
 /-- Whether a hole is drawn at a path with no value: a kind's field, or a
-list's element being added. -/
+list's element being added. A cell with no definition has none drawn for
+it: it's drawn shut. -/
 def holeDrawn (m : Model) (path : Path) : Bool :=
   match parent? path with
   | some (holder, .key l) => ((m.at? holder).map fun v => (places m v).contains l || l == Kinds.name).getD false
   | some (_, .element _) => true
-  | some (_, .follow) => true
+  | some (_, .follow) => false
   | none => true
 
 /-- The selection resting on a path, or on the nearest thing above it
@@ -393,9 +394,51 @@ partial def restDrawn (laid : Model → Layout) (m : Model) (path : Path) : Mode
   let rested := m.rest path
   if ((laid rested).here rested).isSome || path.isEmpty then rested else restDrawn laid m path.dropLast
 
+/-- A model whose selection a step taken back, or made again, may have
+left where nothing's drawn: at a value that's gone, or a place no hole is
+drawn for. It rests on the nearest thing above that's drawn; and a place
+that was open, where there's a value again, rests on the value. -/
+def restStepped (laid : Model → Layout) (m : Model) : Model :=
+  match m.selection with
+  | some sel =>
+    if (m.at? sel.path).isSome then (if sel.stage == .pending then m.rest sel.path else m)
+    else if sel.stage == .pending && holeDrawn m sel.path then m
+    else restDrawn laid m sel.path.dropLast
+  | none => m
+
+/-- A model with a place opened, if the place is drawn. A selection that
+stays where it was is; a list's element being added and a kind's field
+have a hole; which records draw a label being typed, and whether a cell's
+definition is drawn, is their forms' to say, so there the layout is
+asked. Where the place isn't drawn, the model is as it was. -/
+def placed (laid : Model → Layout) (m opened : Model) : Model :=
+  match opened.selection with
+  | some sel =>
+    if (m.selection.map fun s => (s.path, s.stage)) == some (sel.path, sel.stage) ||
+        (sel.stage == .pending && holeDrawn opened sel.path) || ((laid opened).here opened).isSome then opened
+    else m
+  | none => opened
+
+/-- The selection off a place with no value: the hole or the label that
+was open for it goes, and the selection rests on the element after it or
+before, or on what held it. -/
+def leave (laid : Model → Layout) (m : Model) (sel : Selection) : Model :=
+  match parent? sel.path with
+  | some (holder, step) =>
+    if sel.stage == .label then m.rest sel.path
+    else
+      match step with
+      | .element p =>
+        -- A list's hole: on to the element after it, or before.
+        let positions := positionsAt m holder
+        match (positions.filter (Position.lt p ·)).head? <|> (positions.filter (Position.lt · p)).getLast? with
+        | some q => m.rest (holder ++ [.element q])
+        | none => restDrawn laid m holder
+      | _ => restDrawn laid m holder
+  | none => (m.selecting (none))
+
 /-- The selected value deleted, its place left selected as a hole; on a
-hole, the hole removed, the selection going to the element after it or
-before, or to what held it. -/
+hole, the hole removed. -/
 def delete (laid : Model → Layout) (m : Model) (sel : Selection) : Model :=
   if (m.at? sel.path).isSome && sel.stage == .edge then
     match m.doc.delete sel.path with
@@ -405,20 +448,7 @@ def delete (laid : Model → Layout) (m : Model) (sel : Selection) : Model :=
         (m.selecting (some { path := sel.path, stage := .pending, anchor := m.anchorFor sel.path }))
       else restDrawn laid m sel.path.dropLast
     | none => m
-  else
-    match parent? sel.path with
-    | some (holder, step) =>
-      if sel.stage == .label then m.rest sel.path
-      else
-        match step with
-        | .element p =>
-          -- A list's hole: on to the element after it, or before.
-          let positions := positionsAt m holder
-          match (positions.filter (Position.lt p ·)).head? <|> (positions.filter (Position.lt · p)).getLast? with
-          | some q => m.rest (holder ++ [.element q])
-          | none => restDrawn laid m holder
-        | _ => restDrawn laid m holder
-    | none => (m.selecting (none))
+  else leave laid m sel
 
 /-! ## The clipboard -/
 
@@ -493,8 +523,8 @@ def keyRight : UInt32 := 63235
 def key (laid : Model → Layout) (m : Model) (code mods : UInt32) : Model :=
   let shift := Deui.App.Mods.has mods Deui.App.Mods.shift
   let command := Deui.App.Mods.has mods Deui.App.Mods.control || Deui.App.Mods.has mods Deui.App.Mods.super
-  if command && code == 'z'.toNat.toUInt32 then (if shift then m.redone else m.undone)
-  else if command && code == 'y'.toNat.toUInt32 then m.redone
+  if command && code == 'z'.toNat.toUInt32 then restStepped laid (if shift then m.redone else m.undone)
+  else if command && code == 'y'.toNat.toUInt32 then restStepped laid m.redone
   else if command && code == 's'.toNat.toUInt32 then { m with saveAsked := true }
   else if command && code == 'c'.toNat.toUInt32 then { m with copied := clipping m }
   else if command && code == 'v'.toNat.toUInt32 then { m with pasteAsked := true }
@@ -547,9 +577,7 @@ def key (laid : Model → Layout) (m : Model) (code mods : UInt32) : Model :=
         m.step laid (!shift) isTabStop
       else if code == keyEscape then
         if sel.stage == .edge && (m.at? sel.path).isSome then stopTyping m sel
-        else match parent? sel.path with
-          | some (holder, _) => m.rest (if sel.stage == .label then sel.path else holder)
-          | none => (m.selecting (none))
+        else leave laid m sel
       else m
     | none =>
       if code == keyLeft then m.step laid false
@@ -563,8 +591,7 @@ def key (laid : Model → Layout) (m : Model) (code mods : UInt32) : Model :=
       else if code == keyReturn then
         if !m.doc.writable m.library sel.path then m
         else if sel.stage == .pending then m.openAt sel.path
-        else if command then within m sel.path shift
-        else peer m sel.path shift
+        else placed laid m (if command then within m sel.path shift else peer m sel.path shift)
       else m
 
 /-- An offer's target is tagged `offerTag` and the offer's index. -/

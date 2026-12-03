@@ -236,6 +236,7 @@ lake build progred && .lake/build/bin/progred examples/tour.gid # Progred, on a 
 .lake/build/bin/progred notes.gid                       # or on a file it makes or opens
 lake build progred_play && .lake/build/bin/progred_play # plays keys through Progred, with no window
 .lake/build/bin/progred_play '<tab> note <enter> eva <enter> add <enter> 1 <enter> <tab> 2 <enter>' # or keys of your own
+.lake/build/bin/progred_play examples/tour.gid fuzz 300 # or keys picked at random, saying only what went wrong
 .lake/build/bin/progred examples/projections.gid        # kinds drawn by projections in the document
 lake build progred_measure && .lake/build/bin/progred_measure 300  # what events cost, on a notebook of 300 entries
 lake build progred_derived && .lake/build/bin/progred_derived where examples/tour.gid  # the forms the view is drawn by, against the ones it was first grown from

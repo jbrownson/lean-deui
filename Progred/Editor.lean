@@ -397,7 +397,7 @@ def clicked (l : Model.Layout) (m : Model) (h : Hit) : Model :=
 /-- What an event does to the model, given its layout, and the layout of
 any model. -/
 def event (here : Model.Layout) (laid : Model → Model.Layout) (m : Model) (scene : Scene) : App.Event → Model
-  | .text t => { t.foldl Model.typed m with reveal := true }
+  | .text t => { t.foldl (fun m c => Model.placed laid m (m.typed c)) m with reveal := true }
   | .key code true mods => { Model.key laid m code mods with reveal := true }
   | .press px_ py 0 true =>
     match scene.hit (App.coordinate px_) (App.coordinate py) with

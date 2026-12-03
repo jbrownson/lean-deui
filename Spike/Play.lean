@@ -1,11 +1,25 @@
 import Progred.Outside
 
 /-! Plays keys through the editor with no window, printing what it would
-show: the lines, the selection, and the offers. -/
+show: the lines, the selection, and the offers; and what's wrong with it,
+if anything is (`wrong`). With `fuzz`, plays keys picked at random, and
+says only what went wrong, and after which keys. -/
 
 open Progred Deui
 
 abbrev M := App.Model Editor.app
+
+/-- What's wrong with an editor as it stands, if anything. What's kept is
+what working it all out again gives: the laws say so, and this looks. The
+edits said every change that was noted: none is left. And the selection
+is always somewhere that's drawn. -/
+def wrong (m : M) : List String :=
+  let model := m.state
+  let l : Model.Layout := ⟨(Editor.laidOf m.shown.2).2⟩
+  (if l.plain != (Model.Layout.of model).plain then ["the layout kept isn't the model's layout"] else []) ++
+    (if !(m.shown.1 == (Editor.view.f model).1) then ["the scene kept isn't the model's view"] else []) ++
+    (if !model.log.isEmpty then ["changes noted that no edit said"] else []) ++
+    (if model.selection.isSome && (l.here model).isNone then ["the selection is nowhere drawn"] else [])
 
 def show_ (m : M) : IO Unit := do
   let model := m.state
@@ -16,12 +30,7 @@ def show_ (m : M) : IO Unit := do
       IO.println ("  | " ++ line.plain)
       let failed := line.cells.filter fun s => (s.occ.map (·.failed)).getD false
       if !failed.isEmpty then IO.println ("  ! " ++ String.join (failed.map (·.text)))
-  -- What's kept is what working it all out again gives: the laws say so,
-  -- and this looks.
-  if l.plain != (Model.Layout.of model).plain then IO.println "  !! the layout kept isn't the model's layout"
-  if !(m.shown.1 == (Editor.view.f model).1) then IO.println "  !! the scene kept isn't the model's view"
-  -- The edits said every change that was noted: none is left.
-  if !model.log.isEmpty then IO.println "  !! changes noted that no edit said"
+  for w in wrong m do IO.println ("  !! " ++ w)
   match model.selection with
   | some sel =>
     let at_ := (l.here model).map fun (b, here) => s!"line {l.lineOf b + here.line} col {here.col}"
@@ -66,8 +75,17 @@ def script (s : String) : List App.Event :=
         | _ => []
     else type word
 
+/-- The keys a fuzz picks from: moving, places opened and left, values
+made and deleted, steps taken back and made again, the clipboard. -/
+def fuzzKeys : List String :=
+  ["<down>", "<up>", "<left>", "<right>", "<right>", "<tab>", "<s-tab>", "<back>", "<back>", "<enter>", "<enter>",
+   "<c-z>", "<c-z>", "<c-s-z>", "<space>", "x", "1", "<esc>", ":", "[", "{", "(", "lam", "eva", "\"hi", "rec",
+   "<c-enter>", "<s-enter>", "<c-c>", "<c-v>", "<c-x>"]
+
 /-- With arguments, plays each as a step, from an empty document, or from
-the file that's the first argument; with none, plays the walk below. -/
+the file that's the first argument; with none, plays the walk below. With
+`fuzz`, a number of runs and a seed, plays forty keys at random each run,
+and says what went wrong. -/
 unsafe def main (args : List String) : IO Unit := do
   let rt ← Run.Runtime.load
   let memo ← IO.mkRef []
@@ -83,6 +101,29 @@ unsafe def main (args : List String) : IO Unit := do
       else pure (({} : Document), args)
     | [] => pure (({} : Document), args)
   let mut m : M := App.start Editor.app { doc }
+  let words := args.filter (· != "")
+  if words.head? == some "fuzz" then
+    let numbers := words.filterMap (·.toNat?)
+    let runs := numbers.headD 100
+    let seed := (numbers.drop 1).headD 1
+    let mut bad := 0
+    for r in [0:runs] do
+      IO.setRandSeed (seed + r)
+      let mut f : M := App.start Editor.app { doc }
+      let mut played : List String := []
+      for _ in [0:40] do
+        let word := fuzzKeys[← IO.rand 0 (fuzzKeys.length - 1)]!
+        played := played ++ [word]
+        for e in script word do
+          f := App.step Editor.app f e
+          f := (App.applied Editor.app f (← Outside.edits rt memo functions none clipboard f.state)).1
+        let ws := wrong f
+        if !ws.isEmpty then
+          bad := bad + 1
+          IO.println s!"seed {seed + r}: {", ".intercalate ws}, after: {" ".intercalate played}"
+          break
+    IO.println s!"{runs} runs of forty keys, {bad} with something wrong"
+    return
   if !args.isEmpty then
     for step in args do
       -- A step that starts with `>` writes the document to the file named after it.

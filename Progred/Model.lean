@@ -276,6 +276,12 @@ def _root_.Progred.Change.sameSpot : Change → Change → Bool
   | .root _, .root _ => true
   | _, _ => false
 
+/-- A selection at rest, as a step taken back or made again leaves it:
+nothing being typed. A place open for a value stays open, since there may
+be no value there to rest on; anything else is the value at its path. -/
+def _root_.Progred.Selection.rested (sel : Selection) : Selection :=
+  if sel.stage == .pending then { sel with editing := none } else { path := sel.path }
+
 /-- The model with a new document: an undo step, unless it joins a run of
 typing. `at_` is the path the document was written at, and `also` are cells
 written besides. The step is what takes the write back, then the selection
@@ -290,7 +296,7 @@ def write (m : Model) (doc : Document) (typing : Bool := false) (at_ : Option Pa
     | true, step :: rest =>
       (made.2.filter (fun b => !(step.head?.map b.sameSpot).getD false) ++ step) :: rest
     | _, steps =>
-      (made.2 ++ [.select (m.selection.map fun sel => { path := sel.path }), .folds m.folds]) :: steps
+      (made.2 ++ [.select (m.selection.map (·.rested)), .folds m.folds]) :: steps
   { made.1 with redo := [], stale := true, dirty := true, typingRun := typing, undo }
 
 /-- A step taken back, or made again: its changes made, and the step that
@@ -299,7 +305,7 @@ def stepped (m : Model) (step : List Change) : Model × List Change :=
   let made := m.changing step
   ({ made.1 with stale := true, dirty := true, typingRun := false },
     made.2.map fun
-      | .select sel => .select (sel.map fun s => { path := s.path })
+      | .select sel => .select (sel.map (·.rested))
       | c => c)
 
 /-- What a model's edit does to its definitions. -/

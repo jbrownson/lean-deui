@@ -47,7 +47,13 @@ Read `README.md` first for what the repository is.
   plays them as keys (`'<tab> note <enter>'`), from the `.gid` file that's
   the first if there is one; with none, its own walk, whose output is what
   to compare before and after a change. It says so if the layout or the
-  scene the view keeps isn't what working it out again gives.
+  scene the view keeps isn't what working it out again gives, or the
+  selection is nowhere drawn. `progred_play examples/tour.gid fuzz 300`
+  plays keys picked at random and says only what went wrong, and after
+  which keys: run it after a change to a handler or to the view.
+- The selection is always somewhere that's drawn. A handler that opens a
+  place or rests the selection where the forms decide whether anything is
+  drawn asks the layout (`placed`, `restDrawn`, `restStepped`).
 - The view is incremental steps composed (`Progred/Editor.lean`), and
   `view_ok` is their laws composed. A part is drawn by
   `Progred/Derived/`: its value as a tree that mirrors it, each node's

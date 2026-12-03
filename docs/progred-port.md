@@ -334,6 +334,18 @@ completion, defs' `projection` and `offers`, handlers written in Grap.
   it's passing through, the same derivative gives it, of the model its
   edits so far make (`relaid_view`). Scrolling to the selection follows an
   event's edits as `settle`, since it needs the layout of the new model.
+- **The selection is always somewhere that's drawn.** A place is opened
+  only where it's drawn: a list's element and a kind's field have a hole;
+  whether a record draws a label being typed, or a cell its definition,
+  is its form's to say, so there the layout of the model with the place
+  open is asked, and the key does nothing if it isn't (`placed`). Leaving
+  a place with Escape is leaving it with Backspace: on to the element
+  after or before, or to what held it (`leave`). A definition deleted
+  leaves the selection on its cell, which is drawn shut. A step taken
+  back or made again keeps a place open that was (`Selection.rested`),
+  and rests on the nearest thing drawn where the value it was at is gone
+  (`restStepped`). `progred_play` says where the selection is nowhere
+  drawn, and its `fuzz` plays keys at random to find where.
 - **Outside the pure update:** fresh cell ids, evaluations, the clipboard and
   saving are done by the window's loop after each batch of events and come
   back as edits (`Progred/Outside.lean`); an evaluation is remembered by the
@@ -394,8 +406,8 @@ What that says, and what's owed:
   in: 0.4 ms each. A new cell shares a bit with a label every entry reads
   about one time in six (an entry here reads ten cells, of 62 bits);
   then each part is walked as far as the nodes with that bit, which look
-  and find nothing, and that undo costs 1.6 ms. More bits a note would
-  make that rarer.
+  and find nothing, and that undo costs 1.4 to 3 ms. More bits a note
+  would make that rarer.
 - A part that reads a definition written, or has a fold changed in it,
   had its whole tree walked for its cells to hang again. That walk goes
   by the notes now, as the drawing does, and to the folds by their
@@ -426,8 +438,9 @@ new cell's bits cost was the same on every run.
 
 ## Where it stands against the Rust version
 
-Here, and tried (`progred_play` plays keys through the editor with no window;
-the window was driven under Xvfb):
+Here, and tried (`progred_play` plays keys through the editor with no window,
+and with `fuzz`, keys picked at random, checking after each that what the
+view keeps is the model's view; the window was driven under Xvfb):
 
 - The data, and the text format: all twelve of the Rust version's example
   files read, and read back the same after being written.
