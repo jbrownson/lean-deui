@@ -325,6 +325,10 @@ completion, defs' `projection` and `offers`, handlers written in Grap.
   a new field's label was a cell made outright, and no step back took it
   away. `progred_play`'s `fuzz` found it, by taking every step back
   after each run and comparing the document with the one it began from.
+  Now it wouldn't compile: `change`, which a handler makes a change
+  outright with, takes only the changes that aren't to the document
+  (`Change.ofDocument`), and what makes any change is private to
+  `Model.lean`.
 - **A selection that rests is a wash, not a layout.** Only a selection
   being typed in, or one with a hole or a label drawn for it, is part of
   what a part is drawn with. One that rests on a value is washed under the
@@ -572,15 +576,16 @@ Not here yet:
   looked at.
 - Entry numbers, which the Rust version shows in a margin.
 - Nothing checks that a handler changes what the view reads only through
-  `change`; the state follows the edits, so a field set directly shows as a
-  change that didn't take.
+  `change` and `enact`; the state follows the edits, so a field set
+  directly (`{ m with selection := … }`) shows as a change that didn't
+  take.
 - Laws about Progred beyond its view: `view_ok` says the scene on screen is
   the view of the model, and `play_grounded` that the selection is
   somewhere drawn. That second one is a guard proved to be in the right
   place: it says where the selection can't be, not that a key leaves it
   where it should. `write_undone` says a step taken back gives the
-  document back; not that every change to the document is a step, which
-  is the handlers' to keep, nor that a write lands where the selection
+  document back, and a change to the document that isn't a step doesn't
+  compile; nothing says that a write lands where the selection
   was: `write` trusts the document it's given to differ from the model's
   only where it's told. What
   runs outside the pure update (Lean, the files, the clipboard) isn't in

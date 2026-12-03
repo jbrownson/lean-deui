@@ -108,8 +108,9 @@ Read `README.md` first for what the repository is.
   same entries as one part (`progred_measure 300 one`); with `structure`
   it times changes of structure one at a time.
 - A handler changes the document only by `write` or `enact`, which make
-  a step that undo takes back (`write_undone`); never by `change` with a
-  change to the document, which no step would know of. The fuzz takes
+  a step that undo takes back (`write_undone`). `change` is for the
+  rest, the selection, the folds, the scroll, and won't take a change to
+  the document: no step would know of it. The fuzz takes
   every step back after each run and says if that isn't the document it
   began from.
 - A record is made with `Value.setField`, which keeps its fields in label

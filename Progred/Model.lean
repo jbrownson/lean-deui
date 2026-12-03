@@ -172,8 +172,21 @@ def _root_.Progred.Change.apply : Change → Model → Model
   | .scroll n, m => { m with scroll := n }
   | .size w h, m => { m with width := w, height := h }
 
-/-- The model changed, the change noted. -/
-def change (m : Model) (c : Change) : Model := { c.apply m with log := c :: m.log }
+/-- The model changed, the change noted. Not for other files: what they
+change is an aside (`change`) or a step (`enact`). -/
+private def noting (m : Model) (c : Change) : Model := { c.apply m with log := c :: m.log }
+
+/-- Whether a change is to the document. Those are made as steps, which
+can be taken back; the rest, the selection, the folds, what Lean gave, the
+scroll and the window's size, are made outright. -/
+def _root_.Progred.Change.ofDocument : Change → Bool
+  | .select _ | .folds _ | .results _ | .layouts _ | .scroll _ | .size _ _ => false
+  | _ => true
+
+/-- The model with a change that isn't to the document, the change noted.
+A change to the document doesn't go here: it wouldn't be a step, and no
+step back would know of it. -/
+def change (m : Model) (c : Change) (_aside : c.ofDocument = false := by rfl) : Model := m.noting c
 
 /-- An edit of the model: a change to what the view reads, or the rest of
 it, which is all the view doesn't read. -/
@@ -263,8 +276,8 @@ def back (m : Model) (c : Change) : Change :=
 
 /-- Changes made one after another, with what takes them back, the latest
 first. -/
-def changing (m : Model) (changes : List Change) : Model × List Change :=
-  changes.foldl (fun (made : Model × List Change) c => (made.1.change c, made.1.back c :: made.2)) (m, [])
+private def changing (m : Model) (changes : List Change) : Model × List Change :=
+  changes.foldl (fun (made : Model × List Change) c => (made.1.noting c, made.1.back c :: made.2)) (m, [])
 
 /-- Whether two changes are at the one place, so that the second made after
 the first leaves nothing of the first. -/
@@ -310,7 +323,7 @@ def write (m : Model) (doc : Document) (typing : Bool := false) (at_ : Option Pa
 
 /-- A step taken back, or made again: its changes made, and the step that
 does the opposite, which rests the selection where it was. -/
-def stepped (m : Model) (step : List Change) : Model × List Change :=
+private def stepped (m : Model) (step : List Change) : Model × List Change :=
   let made := m.changing step
   ({ made.1 with stale := true, dirty := true, typingRun := false }, made.2.map Change.rested)
 
@@ -472,10 +485,10 @@ theorem back_sameDoc (m : Model) (c : Change) : ((m.back c).apply (c.apply m)).s
 
 /-- Changes made are each made in turn. -/
 theorem changing_model (cs : List Change) (m : Model) :
-    (m.changing cs).1 = cs.foldl change m := by
+    (m.changing cs).1 = cs.foldl noting m := by
   have go : ∀ (cs : List Change) (made : Model × List Change),
-      (cs.foldl (fun (made : Model × List Change) c => (made.1.change c, made.1.back c :: made.2)) made).1 =
-        cs.foldl change made.1 := by
+      (cs.foldl (fun (made : Model × List Change) c => (made.1.noting c, made.1.back c :: made.2)) made).1 =
+        cs.foldl noting made.1 := by
     intro cs
     induction cs with
     | nil => exact fun _ => rfl
@@ -490,21 +503,21 @@ theorem changing_append (xs ys : List Change) (m : Model) :
 /-- What takes changes back is what takes back the first, after what
 takes back the rest. -/
 theorem changing_cons (c : Change) (cs : List Change) (m : Model) :
-    m.changing (c :: cs) = (((m.change c).changing cs).1, ((m.change c).changing cs).2 ++ [m.back c]) := by
+    m.changing (c :: cs) = (((m.noting c).changing cs).1, ((m.noting c).changing cs).2 ++ [m.back c]) := by
   have go : ∀ (cs : List Change) (made : Model × List Change),
-      cs.foldl (fun (made : Model × List Change) c => (made.1.change c, made.1.back c :: made.2)) made =
+      cs.foldl (fun (made : Model × List Change) c => (made.1.noting c, made.1.back c :: made.2)) made =
         ((made.1.changing cs).1, (made.1.changing cs).2 ++ made.2) := by
     intro cs
     induction cs with
     | nil => exact fun _ => by simp [changing]
     | cons c cs ih =>
       intro made
-      show cs.foldl _ (made.1.change c, made.1.back c :: made.2) = _
+      show cs.foldl _ (made.1.noting c, made.1.back c :: made.2) = _
       rw [ih]
-      show _ = ((cs.foldl _ (made.1.change c, [made.1.back c])).1, (cs.foldl _ (made.1.change c, [made.1.back c])).2 ++ made.2)
-      rw [ih (made.1.change c, [made.1.back c])]
+      show _ = ((cs.foldl _ (made.1.noting c, [made.1.back c])).1, (cs.foldl _ (made.1.noting c, [made.1.back c])).2 ++ made.2)
+      rw [ih (made.1.noting c, [made.1.back c])]
       simp
-  exact go cs (m.change c, [m.back c])
+  exact go cs (m.noting c, [m.back c])
 
 /-- Changes made to models with the same document give the same
 document, whatever selections they make. -/
@@ -515,7 +528,7 @@ theorem changing_sameDoc (cs : List Change) : ∀ {a b : Model}, a.sameDoc b →
   | cons c cs ih =>
     intro a b h
     rw [changing_model, changing_model]
-    show (cs.foldl change (a.change c)).sameDoc ((cs.map Change.rested).foldl change (b.change c.rested))
+    show (cs.foldl noting (a.noting c)).sameDoc ((cs.map Change.rested).foldl noting (b.noting c.rested))
     rw [← changing_model, ← changing_model]
     exact ih (rested_sameDoc c h)
 
@@ -527,7 +540,7 @@ theorem changing_sameDoc' (cs : List Change) : ∀ {a b : Model}, a.sameDoc b �
   | cons c cs ih =>
     intro a b h
     rw [changing_model, changing_model]
-    show (cs.foldl change (a.change c)).sameDoc (cs.foldl change (b.change c))
+    show (cs.foldl noting (a.noting c)).sameDoc (cs.foldl noting (b.noting c))
     rw [← changing_model, ← changing_model]
     exact ih (apply_sameDoc c h)
 
@@ -540,13 +553,13 @@ theorem changing_back (cs : List Change) : ∀ m : Model,
   | cons c cs ih =>
     intro m
     have e := changing_cons c cs m
-    have model : (m.changing (c :: cs)).1 = ((m.change c).changing cs).1 := by rw [e]
-    have backs : (m.changing (c :: cs)).2 = ((m.change c).changing cs).2 ++ [m.back c] := by rw [e]
+    have model : (m.changing (c :: cs)).1 = ((m.noting c).changing cs).1 := by rw [e]
+    have backs : (m.changing (c :: cs)).2 = ((m.noting c).changing cs).2 ++ [m.back c] := by rw [e]
     rw [model, backs, changing_append]
-    show ((((m.change c).changing cs).1.changing ((m.change c).changing cs).2).1.change (m.back c)).sameDoc m
-    have made : (m.change c).sameDoc (c.apply m) := ⟨rfl, fun _ => rfl, rfl⟩
-    have last : ∀ x : Model, (x.change (m.back c)).sameDoc ((m.back c).apply x) := fun _ => ⟨rfl, fun _ => rfl, rfl⟩
-    exact (last _).trans ((apply_sameDoc (m.back c) ((ih (m.change c)).trans made)).trans (back_sameDoc m c))
+    show ((((m.noting c).changing cs).1.changing ((m.noting c).changing cs).2).1.noting (m.back c)).sameDoc m
+    have made : (m.noting c).sameDoc (c.apply m) := ⟨rfl, fun _ => rfl, rfl⟩
+    have last : ∀ x : Model, (x.noting (m.back c)).sameDoc ((m.back c).apply x) := fun _ => ⟨rfl, fun _ => rfl, rfl⟩
+    exact (last _).trans ((apply_sameDoc (m.back c) ((ih (m.noting c)).trans made)).trans (back_sameDoc m c))
 
 /-- A model taking a step back is the step's changes made. -/
 theorem undone_step (m : Model) (step : List Change) (rest : List (List Change)) (h : m.undo = step :: rest) :
