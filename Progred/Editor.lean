@@ -42,12 +42,23 @@ def color : Face → UInt32
   | .error => 0xC62828
   | .caret => accent
 
-def textSize : UInt32 := 15
-
 def px (n : Nat) : Int32 := Int32.ofNat n
 
-/-- Where a column is, in pixels from the left. -/
-def x (col : Nat) : Int32 := px (Model.margin + col * Model.charWidth)
+/-- Where a place along a line is, in pixels from the window's left. -/
+def x (col : Nat) : Int32 := px (Model.margin + col)
+
+/-- How wide a piece of the interface's text is, in pixels. -/
+def wide (text : String) : Nat := Deui.Font.sans.width textSize text
+
+/-- A label in the interface's font. -/
+def words (x y : Int32) (color : UInt32) (text : String) : Scene := .label x y .sans textSize color text
+
+/-- As much of the start of a text as fits a width. -/
+def fitting (width : Nat) (text : String) : String :=
+  let rec go : Nat → String
+    | 0 => ""
+    | n + 1 => if wide (text.take (n + 1)).toString ≤ width then (text.take (n + 1)).toString else go n
+  if wide text ≤ width then text else go text.length
 
 /-- A line's spans that `which` picks, as one wash from the first to the
 last. -/
@@ -55,8 +66,8 @@ def span (placed : List (Nat × Span)) (which : Span → Bool) (least : Nat) (co
   match placed.filter fun p => which p.2 with
   | [] => []
   | first :: rest =>
-    let stop := (first :: rest).foldl (fun acc p => max acc (p.1 + p.2.text.length)) first.1
-    [.fill (x first.1 - 2) 1 (px ((max least (stop - first.1)) * Model.charWidth) + 4) (px Model.lineHeight - 2) color]
+    let stop := (first :: rest).foldl (fun acc p => max acc (p.1 + measure.width p.2)) first.1
+    [.fill (x first.1 - 2) 1 (px (max least (stop - first.1)) + 4) (px Model.lineHeight - 2) color]
 
 /-- One line, as a row's parts, from the row's top left: what an
 evaluation's error is about on red, the text, a caret, and a target on
@@ -65,12 +76,13 @@ def lineParts (line : Line) : List Scene :=
   let placed := line.placed
   let errors := span placed (fun s => (s.occ.map (·.failed)).getD false) 0 mistaken
   let texts := placed.filterMap fun (col, s) =>
-    if s.text.trimAscii.isEmpty then none else some (Scene.label (x col) 2 textSize (color s.face) s.text)
+    if s.text.trimAscii.isEmpty then none
+    else some (Scene.label (x (col + s.pad)) 2 s.font textSize (color s.face) s.text)
   let carets := placed.filterMap fun (col, s) =>
     if s.face == .caret then some (Scene.fill (x col - 1) 2 2 (px Model.lineHeight - 4) accent) else none
   let targets := placed.zipIdx.filterMap fun ((col, s), i) =>
     if s.occ.isSome && !s.text.isEmpty then
-      some (Scene.target (x col) 0 (px (s.text.length * Model.charWidth)) (px Model.lineHeight) (i + 1).toUInt32)
+      some (Scene.target (x col) 0 (px (measure.width s)) (px Model.lineHeight) (i + 1).toUInt32)
     else none
   errors ++ texts ++ carets ++ targets
 
@@ -98,10 +110,10 @@ def washParts (p : Paint) (line : Line) : List Scene :=
       | some o =>
         if !selected s && !s.text.isEmpty && (o.kind == .value || o.kind == .label) && o.cell.isSome &&
             o.cell == p.marked then
-          some (Scene.fill (x col - 2) 1 (px (s.text.length * Model.charWidth) + 4) (px Model.lineHeight - 2) same)
+          some (Scene.fill (x col - 2) 1 (px (measure.width s) + 4) (px Model.lineHeight - 2) same)
         else none
       | none => none
-    others ++ span placed selected 1 wash
+    others ++ span placed selected 8 wash
 
 /-! ## The view -/
 
@@ -317,14 +329,15 @@ def offersCard (m : Model) (l : Model.Layout) : List Scene :=
       | some (line, col) =>
         let from_ := if e.choice ≥ 8 then e.choice - 7 else 0
         let shown := (offers.drop from_).take 8
-        let width := (shown.foldl (fun acc o => max acc (o.text.length + o.detail.length + 8)) 24) * Model.charWidth
+        let name (o : Model.Offer) : String := if o.isNew then "new " ++ o.text else o.text
+        let width := shown.foldl (fun acc o => max acc (wide (name o) + wide o.detail + 40)) 220
         let top := px (Model.bar + Model.margin + (line + 1) * Model.lineHeight) - px m.scroll
         let rows := (List.range shown.length).zip shown |>.flatMap fun (i, o) =>
           let y := px (i * Model.lineHeight)
           let index := from_ + i
           (if index == e.choice then [Scene.fill 0 y (px width) (px Model.lineHeight) chosen] else []) ++
-            [.label 8 (y + 2) textSize (color (if o.isNew then .dim else .ink)) (if o.isNew then "new " ++ o.text else o.text),
-             .label (px width - px ((o.detail.length + 1) * Model.charWidth)) (y + 2) textSize (color .dim) o.detail,
+            [words 8 (y + 2) (color (if o.isNew then .dim else .ink)) (name o),
+             words (px width - px (wide o.detail + 8)) (y + 2) (color .dim) o.detail,
              .target 0 y (px width) (px Model.lineHeight) (Model.offerTag + index.toUInt32)]
         [.group (x col) top
           ([Scene.fill (-1) (-1) (px width + 2) (px (shown.length * Model.lineHeight) + 2) (color .delimiter),
@@ -362,7 +375,7 @@ def menuShown (m : Model) : MenuShown :=
    (m.file.map nameOf).getD "untitled", m.dirty⟩
 
 /-- A heading's width, and where each heading starts. -/
-def headingWidth (menu : Menu) : Nat := (menu.label.length + 2) * Model.charWidth
+def headingWidth (menu : Menu) : Nat := wide menu.label + 18
 
 def headingAt (i : Nat) : Nat := ((Menu.all.take i).map headingWidth).foldl (· + ·) 4
 
@@ -371,8 +384,7 @@ its key at the right, the one the pointer or the keys are on marked, those
 that can't be done dimmed and without a target, and a line between
 groups. -/
 def menuCard (menu : Menu) (cursor : Option Nat) (enabled : List Bool) : List Scene :=
-  let chars := (menu.commands.map fun c => c.label.length + c.shortcutLabel.length + 4).foldl max 12
-  let width := px (chars * Model.charWidth + 16)
+  let width := px ((menu.commands.map fun c => wide c.label + wide c.shortcutLabel + 52).foldl max 140)
   let gap : Nat := 9
   -- Each entry's top, and its place among the commands.
   let rows := menu.entries.foldl (fun (acc : List (Menu.Entry × Nat × Nat) × Nat × Nat) e =>
@@ -390,9 +402,9 @@ def menuCard (menu : Menu) (cursor : Option Nat) (enabled : List Bool) : List Sc
       | .command c =>
         let can := enabled.getD k false
         (if cursor == some k && can then [Scene.fill 2 y (width - 4) (px Model.lineHeight) chosen] else []) ++
-          [.label 10 (y + 2) textSize (color (if can then .ink else .delimiter)) c.label,
-           .label (width - px ((c.shortcutLabel.length + 1) * Model.charWidth)) (y + 2) textSize
-             (color (if can then .dim else .delimiter)) c.shortcutLabel] ++
+          [words 10 (y + 2) (color (if can then .ink else .delimiter)) c.label,
+           words (width - px (wide c.shortcutLabel + 10)) (y + 2) (color (if can then .dim else .delimiter))
+             c.shortcutLabel] ++
           (if can then [Scene.target 0 y width (px Model.lineHeight) (Menu.tag + (Menu.entryTag + k).toUInt32)] else [])
 
 /-- The menu bar, across the window's top, over the document: a heading
@@ -400,17 +412,17 @@ for each menu, and under the heading of the one that's open, its card. At
 the right, the file's name, with a dot before it when the document has
 changes that aren't saved. -/
 def menuScene (s : MenuShown) : Scene :=
-  let nameAt := s.width - min s.width ((s.name.length + 2) * Model.charWidth)
+  let nameAt := s.width - min s.width (wide s.name + 14)
   let name :=
-    if nameAt < headingAt Menu.all.length + 3 * Model.charWidth then []
+    if nameAt < headingAt Menu.all.length + 28 then []
     else
       (if s.dirty then [Scene.fill (px nameAt - 14) 10 7 7 (color .dim)] else []) ++
-        [Scene.label (px nameAt) 4 textSize (color .dim) s.name]
+        [words (px nameAt) 4 (color .dim) s.name]
   let headings := (List.range Menu.all.length).zip Menu.all |>.flatMap fun (i, menu) =>
     let x := px (headingAt i)
     let w := px (headingWidth menu)
     (if s.opened.map (·.1) == some i then [Scene.fill x 2 w (px Model.bar - 5) chosen] else []) ++
-      [.label (x + px Model.charWidth) 4 textSize (color .ink) menu.label,
+      [words (x + 9) 4 (color .ink) menu.label,
        .target x 0 w (px Model.bar) (Menu.tag + i.toUInt32)]
   let opened := match s.opened with
     | some (i, cursor) =>
@@ -439,11 +451,11 @@ structure PromptShown where
 /-- A button, by its top left: its name on a card, and a target. The one
 that Return takes is marked. -/
 def button (x_ y : Nat) (label : String) (tag : Nat) (main : Bool) : List Scene :=
-  let w := px ((label.length + 2) * Model.charWidth)
+  let w := px (wide label + 24)
   let h := px (Model.lineHeight + 4)
   [Scene.fill (px x_ - 1) (px y - 1) (w + 2) (h + 2) (color .delimiter),
    .fill (px x_) (px y) w h (if main then chosen else paper),
-   .label (px (x_ + Model.charWidth)) (px y + 4) textSize (color .ink) label,
+   words (px (x_ + 12)) (px y + 4) (color .ink) label,
    .target (px x_) (px y) w h (Prompt.tag + tag.toUInt32)]
 
 /-- A prompt's card, under the menu bar and across the window's middle;
@@ -465,29 +477,30 @@ def promptScene (s : PromptShown) : Scene :=
         ([Scene.fill (-1) (-1) (px w + 2) (px h + 2) (color .delimiter), .fill 0 0 (px w) (px h) card] ++ inside)
     -- The two buttons, at the card's right: the one that goes on, then Cancel.
     let buttons (y : Nat) (accept : String) : List Scene :=
-      let cancelAt := w - pad - (6 + 2) * Model.charWidth
-      let acceptAt := cancelAt - 10 - (accept.length + 2) * Model.charWidth
+      let cancelAt := w - pad - (wide "Cancel" + 24)
+      let acceptAt := cancelAt - 10 - (wide accept + 24)
       button acceptAt y accept Prompt.acceptTag true ++ button cancelAt y "Cancel" Prompt.cancelTag false
     match p with
     | .path saving text caret problem =>
-      let chars := (w - 2 * pad - 8) / Model.charWidth
-      let from_ := if caret + 1 > chars then caret + 1 - chars else 0
-      let shown := ((text.drop from_).take chars).toString
+      -- The stretch shown starts where what's before the caret first fits.
+      let room := w - 2 * pad - 12
+      let before (from_ : Nat) : Nat := wide ((text.take caret).drop from_).toString
+      let from_ := ((List.range (caret + 1)).find? fun i => before i ≤ room).getD caret
+      let shown := fitting room (text.drop from_).toString
       let field := 36
       frame 138
-        ([Scene.label (px pad) 10 textSize (color .ink) (if saving then "Save the document as" else "Open a file"),
+        ([words (px pad) 10 (color .ink) (if saving then "Save the document as" else "Open a file"),
           .fill (px pad - 1) (px field - 1) (px (w - 2 * pad) + 2) (px (Model.lineHeight + 6) + 2) (color .delimiter),
           .fill (px pad) (px field) (px (w - 2 * pad)) (px (Model.lineHeight + 6)) paper,
-          .label (px (pad + 4)) (px field + 5) textSize (color .ink) shown,
-          .fill (px (pad + 4 + (caret - from_) * Model.charWidth)) (px field + 4) 2 (px Model.lineHeight - 2) accent] ++
+          words (px (pad + 5)) (px field + 5) (color .ink) shown,
+          .fill (px (pad + 4 + before from_)) (px field + 4) 2 (px Model.lineHeight - 2) accent] ++
           (match problem with
-            | some e => [Scene.label (px pad) (px (field + Model.lineHeight + 12)) textSize (color .error)
-                (e.take (chars + 1)).toString]
+            | some e => [words (px pad) (px (field + Model.lineHeight + 12)) (color .error) (fitting (w - 2 * pad) e)]
             | none => []) ++
           buttons 98 (if saving then "Save" else "Open"))
     | .discard _ true =>
       frame 86
-        ([Scene.label (px pad) 12 textSize (color .ink) "Discard the changes that aren't saved?"] ++
+        ([words (px pad) 12 (color .ink) "Discard the changes that aren't saved?"] ++
           buttons 46 "Discard")
     -- Asked by the platform, in its own box or dialog: nothing's drawn here.
     | .discard _ false | .file _ _ _ => .group 0 0 []

@@ -175,8 +175,16 @@ completion, defs' `projection` and `offers`, handlers written in Grap.
   parameters as cells, since a call labels its arguments by them: add,
   subtract, multiply, divide, remainder, equals, less, and, or, not, if,
   append, length, map, filter, fold, range, show (`Progred/Builtin.lean`).
-- **Monospace text.** Layout is in characters: a doc chooses its inline or its
-  stacked form against a ribbon, as the Rust layout's alternatives do.
+- **Proportional text, measured as it's drawn.** Layout is in pixels: a doc
+  chooses its inline or its stacked form against a ribbon, the window's
+  width, as the Rust layout's alternatives do, by widths HarfBuzz gives for
+  the fonts built into the program (`Deui/Font.lean`), the Rust version's
+  two: Noto Sans for the document and the interface, and Noto Sans Mono
+  for a blob's bytes, which read better in columns. A width is a function
+  of its text, so the layout stays a function of the model and its laws
+  don't change. A span's width is rounded to a pixel, and a span is shaped
+  by itself, so there's no kerning across two spans, or across the caret
+  in what's being typed.
 - **The model's edits say what changed, and nothing is compared to find it.**
   What the view reads of the model is changed only by a `Change`, which the
   model notes: a cell's definition; an entry of the root notebook written,
@@ -537,13 +545,14 @@ back gives the document it began from; the window was driven under Xvfb):
   in place.
 - The view by derivative, down to a node's own doc. `progred_measure`, on a
   notebook of 3,300 lines in 300 entries, a tenth of which reach each of
-  ten definitions: the wheel about 25 µs, an arrow key 55 µs, a keystroke
-  0.1 to 0.3 ms, an element added or taken away 0.1 to 0.4 ms, a function
-  added 0.4 ms, a definition written 5 ms, against 21 ms to lay it out
-  from nothing. On the same entries as one part, a list of 300 records at
-  the root (`progred_measure 300 one`): an arrow key 50 µs, a keystroke
-  0.3 to 0.45 ms, a function added 0.6 to 1.4 ms, a definition written
-  9 ms. What the
+  ten definitions: the wheel about 55 µs, an arrow key 0.2 ms, a keystroke
+  0.2 to 0.4 ms, a function added 0.8 ms, a definition written 7 ms,
+  against 43 ms to lay it out from nothing. On the same entries as one
+  part, a list of 300 records at the root (`progred_measure 300 one`): an
+  arrow key 0.25 ms, a keystroke 0.6 to 0.8 ms, a function added 1.5 ms, a
+  definition written 11 ms. About half of each is text being shaped: a
+  width is worked out every time it's asked for, and nothing remembers
+  it. What the
   view costs, above, has the rest. `progred_measure 300 structure` times
   changes of structure one at a time.
 
@@ -557,7 +566,9 @@ Not here yet:
   the terminal; a projection's fields it doesn't draw, which aren't shown.
 - Definitions that refer to each other in a circle; `match`, `let`, structures:
   Skinny is expressions, lambdas, calls and types.
-- Proportional text and delimiters that span their block.
+- Delimiters that span their block. Of text: scripts that run right to
+  left, fonts beyond the two built in (the system's, for a character
+  neither has), and places finer than a pixel.
 - More than one window, so New Window and Close; Open here replaces the
   document in the one window, as the Rust version does on the web.
 - The rest of the menus: Examples; View, Projections and Libraries, which

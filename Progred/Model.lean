@@ -88,8 +88,7 @@ structure Model where
 
 namespace Model
 
-/-- A character's width and a line's height, in pixels, and the margin. -/
-def charWidth : Nat := 9
+/-- A line's height, in pixels, and the margin. -/
 def lineHeight : Nat := 22
 def margin : Nat := 16
 /-- The menu bar's height, at the window's top; the document is under it. -/
@@ -99,7 +98,10 @@ def shown (m : Model) : Shown :=
   { doc := m.doc, library := m.library, selection := m.selection, folds := m.folds, results := m.results,
     layouts := m.layouts.val }
 
-def ribbon (m : Model) : Nat := max 30 ((m.width - 2 * margin) / charWidth)
+/-- How wide a line can be, in pixels: the window's width within its
+margins, by eights, so that a window being dragged wider isn't laid out
+again at every pixel. -/
+def ribbon (m : Model) : Nat := max 240 ((m.width - 2 * margin) / 8 * 8)
 
 /-- The value at a path. -/
 def at? (m : Model) (path : Path) : Option Value := m.doc.find? m.library path
@@ -679,7 +681,7 @@ structure Layout where
   parts : List (List Line)
 
 /-- Where a span is, within its part: its line, its place among the line's
-spans, and its column. -/
+spans, and how far along the line it starts, in pixels. -/
 structure Spot where
   line : Nat
   index : Nat
@@ -692,8 +694,8 @@ def spansFrom (l : Line) (from_ : Nat) (p : Span → Bool) : List (Nat × Nat ×
   let rec go (index col : Nat) : List Span → List (Nat × Nat × Span)
     | [] => []
     | s :: rest =>
-      if index ≥ from_ && p s then (index, col, s) :: go (index + 1) (col + s.text.length) rest
-      else go (index + 1) (col + s.text.length) rest
+      if index ≥ from_ && p s then (index, col, s) :: go (index + 1) (col + measure.width s) rest
+      else go (index + 1) (col + measure.width s) rest
   go 0 l.indent l.cells
 
 /-- The first span that `p` accepts, in lines counted from `line`, from a

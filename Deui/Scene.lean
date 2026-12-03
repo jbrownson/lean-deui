@@ -1,4 +1,5 @@
 import Deui.Lists
+import Deui.Font
 
 /-!
 What's on the screen: a tree of fills, labels, targets and groups, each at
@@ -10,7 +11,8 @@ namespace Deui
 
 inductive Scene where
   | fill (x y w h : Int32) (color : UInt32)
-  | label (x y : Int32) (size color : UInt32) (text : String)
+  /-- Text, by the top left of its line, set in a font at `size` pixels. -/
+  | label (x y : Int32) (font : Font) (size color : UInt32) (text : String)
   | target (x y w h : Int32) (tag : UInt32)
   | group (x y : Int32) (children : List Scene)
   deriving BEq, Repr
@@ -29,7 +31,7 @@ inductive SceneEdit where
 
 def Scene.translate (dx dy : Int32) : Scene → Scene
   | .fill x y w h c => .fill (x + dx) (y + dy) w h c
-  | .label x y z c t => .label (x + dx) (y + dy) z c t
+  | .label x y f z c t => .label (x + dx) (y + dy) f z c t
   | .target x y w h t => .target (x + dx) (y + dy) w h t
   | .group x y cs => .group (x + dx) (y + dy) cs
 

@@ -278,7 +278,7 @@ def number (x : Float) : String :=
 indented between its delimiters. -/
 def container (open_ close : String) (flat stacked : List Doc) : Doc :=
   .alt (.row ([delim open_] ++ Doc.sep (dim ", ") flat ++ [delim close]))
-    (.col [delim open_, .indent 2 (.col stacked), delim close])
+    (.col [delim open_, .indent inset (.col stacked), delim close])
 
 /-- A message's first line and the indented lines that continue it, on one
 line, cut short if it's long. -/
@@ -397,7 +397,7 @@ def record (path : Path) (fields : List (CellId × Value)) : B Doc := do
   let lines : List Doc := match parts.reverse with
     | last :: before => before.reverse ++ [.row (last :: end_)]
     | [] => end_
-  let stacked : Doc := .col [delim "{", .indent 2 (.col lines), delim "}"]
+  let stacked : Doc := .col [delim "{", .indent inset (.col lines), delim "}"]
   return .alt flat stacked
 
 /-- A record's name, typed in place: a kid. -/
@@ -426,7 +426,7 @@ def kinded (path : Path) (k : CellId) (fields : List (CellId × Value)) : B Doc 
   let name ← if hasName then pure [t " ", ← nameOf errors "name"] else pure []
   let head := [t (s.doc.shown s.library k) .name] ++ name
   let flat : Doc := .row (head ++ [delim " {"] ++ Doc.sep (dim ", ") parts ++ [delim "}"])
-  let stacked : Doc := .col [.row (head ++ [delim " {"]), .indent 2 (.col parts), delim "}"]
+  let stacked : Doc := .col [.row (head ++ [delim " {"]), .indent inset (.col parts), delim "}"]
   if parts.isEmpty then return .row head else return .alt flat stacked
 
 /-- A notebook: its entries, a kid; one with no list of them, as a field. -/
@@ -439,8 +439,8 @@ def notebook (path : Path) (v : Value) : B Doc := do
 def section_ (v : Value) : B Doc := do
   let head : Doc := .row [dim "▾ ", ← nameOf errors "section"]
   match v.field? Kinds.sectionBody with
-  | some (.list _) => return .col [head, .indent 2 (← kid errors (.key Kinds.sectionBody) .body)]
-  | _ => return .col [head, .indent 2 (← kid errors (.key Kinds.sectionBody))]
+  | some (.list _) => return .col [head, .indent inset (← kid errors (.key Kinds.sectionBody) .body)]
+  | _ => return .col [head, .indent inset (← kid errors (.key Kinds.sectionBody))]
 
 /-- An evaluation: its expression, then what it gives. -/
 def evaluation (path : Path) (outcome : Option Outcome) : B Doc := do
@@ -457,7 +457,7 @@ def evaluation (path : Path) (outcome : Option Outcome) : B Doc := do
     | none => dim "…"
   let marked := occ errors (path ++ [.key Kinds.evaluation]) .computed result
   let flat : Doc := .row [expression, dim " → ", marked]
-  let stacked : Doc := .col [expression, .indent 2 (.row [dim "→ ", marked])]
+  let stacked : Doc := .col [expression, .indent inset (.row [dim "→ ", marked])]
   return .alt flat stacked
 
 /-- A lambda: `name [params] → body`, with what it returns after the
@@ -473,7 +473,7 @@ def lambda (path : Path) (v : Value) : B Doc := do
   let body ← kid errors (.key Kinds.body)
   let head := [name, t " ", params] ++ returns
   let flat : Doc := .row (head ++ [dim " → ", body])
-  let stacked : Doc := .col [.row (head ++ [dim " →"]), .indent 2 body]
+  let stacked : Doc := .col [.row (head ++ [dim " →"]), .indent inset body]
   return .alt flat stacked
 
 /-- A call: the function, then its arguments by parameter; a function
@@ -511,7 +511,7 @@ def call (path : Path) (v : Value) : B Doc := do
     let adding := pending ++ (← newLabel s errors path)
     let parts := args ++ others ++ adding
     let flat : Doc := .row ([head, delim " {"] ++ Doc.sep (dim ", ") parts ++ [delim "}"])
-    let stacked : Doc := .col [.row [head, delim " {"], .indent 2 (.col parts), delim "}"]
+    let stacked : Doc := .col [.row [head, delim " {"], .indent inset (.col parts), delim "}"]
     if parts.isEmpty then return .row [head, delim " {}"] else return .alt flat stacked
 
 /-- A record, drawn by a layout: its parts are the record's own, at their
@@ -519,7 +519,7 @@ fields, so they're edited where they're drawn. -/
 partial def layout : Node → B Doc
   | .row children => return .row (← children.mapM layout)
   | .column children => return .col (← children.mapM layout)
-  | .indent child => return .indent 2 (← layout child)
+  | .indent child => return .indent inset (← layout child)
   | .either children => do
     let drawn ← children.mapM layout
     return match drawn.reverse with
@@ -533,7 +533,7 @@ partial def layout : Node → B Doc
 def drawn (path : Path) (v : Value) (plain : Bool) (deep : Deep) : B Doc := do
   match v with
   | .cell c => cell s errors path c plain
-  | .blob b => return t (GidText.hex b) .number
+  | .blob b => return t (GidText.hex b) .number (mono := true)
   | .list items => list s errors path items
   | .record fields =>
     if (v.text?.isSome || v.u64?.isSome || v.f64?.isSome) && fields.length == 2 then return line v none
@@ -987,7 +987,7 @@ structure Seen where
   /-- The definition of the label of a field the selection is giving a
   value. -/
   named : List (CellId × Value) := []
-  ribbon : Nat := 80
+  ribbon : Nat := 720
   /-- The paths of the values evaluations' errors are about, for the view
   drawn by derivative, which a part is given them by. -/
   failing : List Path := []

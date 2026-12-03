@@ -1,0 +1,27 @@
+/-!
+Fonts, and how wide text set in one is. There are two, and they're part of
+the program: a proportional one, for reading, and a monospace one, for what
+reads better with its characters in columns. The native side
+(native/text.c) asks HarfBuzz, which shapes the text as the screen will
+draw it; so what's measured is what's drawn.
+-/
+
+namespace Deui
+
+/-- A font: Noto Sans, or Noto Sans Mono. A character one lacks is set in
+the other, if it has it. -/
+inductive Font where
+  | sans
+  | mono
+  deriving DecidableEq, Repr, Inhabited
+
+@[extern "deui_text_width"]
+private opaque textWidth (font : UInt8) (size : UInt32) (text : @& String) : UInt32
+
+/-- How wide text is, set in a font at `size` pixels: to the nearest pixel.
+A function of what it's given, since the fonts never change; the laws that
+lay text out hold whatever it says. -/
+def Font.width (f : Font) (size : UInt32) (text : String) : Nat :=
+  (textWidth (match f with | .sans => 0 | .mono => 1) size text).toNat
+
+end Deui

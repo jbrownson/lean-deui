@@ -1,8 +1,11 @@
 import Deui.Fit
+import Deui.Font
 import Progred.Gid
 
 /-!
-Layout, in characters: text is monospace, so a place is a line and a column.
+Layout, in pixels: a place is a line, and how far along it. Text is set in
+a proportional font, measured as it will be drawn (`Deui/Font.lean`); what
+reads better in columns, a blob's bytes, is set in a monospace one.
 What's laid out is spans, each with how it looks and the occurrence it
 shows, so a click or an arrow key finds its way back. A doc says how spans
 may go: side by side, one under another, indented, or the first of two
@@ -57,6 +60,11 @@ structure Span where
   /-- Whether it's where its occurrence starts: where an arrow key stops
   for it. -/
   start : Bool := false
+  /-- Whether it's set in the monospace font. -/
+  mono : Bool := false
+  /-- Room before its text, in pixels: a span with no text and some of
+  this is so much of nothing. -/
+  pad : Nat := 0
   deriving DecidableEq, Inhabited
 
 abbrev Doc := Deui.Fit.Doc Span
@@ -64,11 +72,18 @@ abbrev Doc := Deui.Fit.Doc Span
 /-- A line: its indent, and its spans one after another. -/
 abbrev Line := Deui.Text.Line Span
 
-/-- A span's width is its characters; `n` columns of nothing are `n` spaces. -/
-def measure : Deui.Fit.Measure Span :=
-  ⟨fun s => s.text.length, fun n => { text := "".pushn ' ' n, face := .ink }⟩
+/-- The size text is set at, in pixels, and how far a block is indented. -/
+def textSize : UInt32 := 15
+def inset : Nat := 18
 
-def t (s : String) (face : Face := .ink) : Doc := .text { text := s, face }
+def Span.font (s : Span) : Deui.Font := if s.mono then .mono else .sans
+
+/-- A span's width is its text's, as the font sets it, after its room;
+`n` pixels of nothing is a span that's only room. -/
+def measure : Deui.Fit.Measure Span :=
+  ⟨fun s => s.pad + s.font.width textSize s.text, fun n => { text := "", face := .ink, pad := n }⟩
+
+def t (s : String) (face : Face := .ink) (mono : Bool := false) : Doc := .text { text := s, face, mono }
 def delim (s : String) : Doc := .text { text := s, face := .delimiter }
 def dim (s : String) : Doc := .text { text := s, face := .dim }
 
@@ -123,15 +138,17 @@ def sep (separator : Deui.Fit.Doc Span) : List (Deui.Fit.Doc Span) → List (Deu
 
 end Doc
 
-/-- A line as plain text, its spans after its indent. -/
+/-- A line as plain text, its spans after its indent, a space for each 9
+pixels of that or of a span's room: how a line reads with no font to set
+it in. -/
 def Line.plain (l : Line) : String :=
-  l.cells.foldl (fun acc s => acc ++ s.text) ("".pushn ' ' l.indent)
+  l.cells.foldl (fun acc s => (acc.pushn ' ' (s.pad / 9)) ++ s.text) ("".pushn ' ' (l.indent / 9))
 
-/-- A line's spans, each with the column it starts at. -/
+/-- A line's spans, each with how far along the line it starts. -/
 def Line.placed (l : Line) : List (Nat × Span) :=
   let rec go (col : Nat) : List Span → List (Nat × Span)
     | [] => []
-    | s :: rest => (col, s) :: go (col + s.text.length) rest
+    | s :: rest => (col, s) :: go (col + measure.width s) rest
   go l.indent l.cells
 
 end Progred

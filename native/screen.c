@@ -3,9 +3,9 @@
 //
 // The effects in Deui/Screen.lean. SDL3 gives the window and its events,
 // wgpu-native gives WebGPU on Vulkan (or Metal, or DirectX), and ThorVG's
-// WebGPU engine draws onto the window's surface, its labels in a TrueType
-// font. The three are opened with dlopen on first use; their headers only
-// supply the types.
+// WebGPU engine draws onto the window's surface. The three are opened with
+// dlopen on first use; their headers only supply the types. A label is
+// drawn as the outlines of its text, shaped by HarfBuzz (text.c).
 //
 // One window at a time. Events cross into Lean as words; the scene and its
 // edits are read as Lean values, laid out as lean.h says: a constructor's
@@ -32,6 +32,7 @@
 #include <SDL3/SDL.h>
 #include <webgpu/webgpu.h>
 #include <thorvg-1/thorvg_capi.h>
+#include "text.h"
 
 typedef uint32_t u32;
 typedef uint64_t u64;
@@ -53,7 +54,6 @@ static __typeof__(SDL_GetWindowPixelDensity)* ds_SDL_GetWindowPixelDensity;
 static __typeof__(SDL_StartTextInput)* ds_SDL_StartTextInput;
 static __typeof__(SDL_WaitEventTimeout)* ds_SDL_WaitEventTimeout;
 static __typeof__(SDL_PollEvent)* ds_SDL_PollEvent;
-static __typeof__(SDL_LoadFile)* ds_SDL_LoadFile;
 static __typeof__(SDL_free)* ds_SDL_free;
 static __typeof__(SDL_SetClipboardText)* ds_SDL_SetClipboardText;
 static __typeof__(SDL_GetClipboardText)* ds_SDL_GetClipboardText;
@@ -93,15 +93,9 @@ static __typeof__(tvg_canvas_draw)* ds_tvg_canvas_draw;
 static __typeof__(tvg_canvas_sync)* ds_tvg_canvas_sync;
 static __typeof__(tvg_shape_new)* ds_tvg_shape_new;
 static __typeof__(tvg_shape_append_rect)* ds_tvg_shape_append_rect;
+static __typeof__(tvg_shape_append_path)* ds_tvg_shape_append_path;
 static __typeof__(tvg_shape_set_fill_color)* ds_tvg_shape_set_fill_color;
-static __typeof__(tvg_text_new)* ds_tvg_text_new;
-static __typeof__(tvg_text_set_font)* ds_tvg_text_set_font;
-static __typeof__(tvg_text_set_size)* ds_tvg_text_set_size;
-static __typeof__(tvg_text_set_text)* ds_tvg_text_set_text;
-static __typeof__(tvg_text_set_color)* ds_tvg_text_set_color;
 static __typeof__(tvg_paint_translate)* ds_tvg_paint_translate;
-static __typeof__(tvg_font_load_data)* ds_tvg_font_load_data;
-static __typeof__(tvg_font_unload)* ds_tvg_font_unload;
 
 // Opens the libraries and finds every function, once; false if any is
 // missing.
@@ -135,7 +129,6 @@ static bool ds_load(void) {
   ok = ok && (ds_SDL_StartTextInput = (__typeof__(SDL_StartTextInput)*)dlsym(libsdl, "SDL_StartTextInput"));
   ok = ok && (ds_SDL_WaitEventTimeout = (__typeof__(SDL_WaitEventTimeout)*)dlsym(libsdl, "SDL_WaitEventTimeout"));
   ok = ok && (ds_SDL_PollEvent = (__typeof__(SDL_PollEvent)*)dlsym(libsdl, "SDL_PollEvent"));
-  ok = ok && (ds_SDL_LoadFile = (__typeof__(SDL_LoadFile)*)dlsym(libsdl, "SDL_LoadFile"));
   ok = ok && (ds_SDL_free = (__typeof__(SDL_free)*)dlsym(libsdl, "SDL_free"));
   ok = ok && (ds_SDL_SetClipboardText = (__typeof__(SDL_SetClipboardText)*)dlsym(libsdl, "SDL_SetClipboardText"));
   ok = ok && (ds_SDL_GetClipboardText = (__typeof__(SDL_GetClipboardText)*)dlsym(libsdl, "SDL_GetClipboardText"));
@@ -168,15 +161,9 @@ static bool ds_load(void) {
   ok = ok && (ds_tvg_canvas_sync = (__typeof__(tvg_canvas_sync)*)dlsym(libtvg, "tvg_canvas_sync"));
   ok = ok && (ds_tvg_shape_new = (__typeof__(tvg_shape_new)*)dlsym(libtvg, "tvg_shape_new"));
   ok = ok && (ds_tvg_shape_append_rect = (__typeof__(tvg_shape_append_rect)*)dlsym(libtvg, "tvg_shape_append_rect"));
+  ok = ok && (ds_tvg_shape_append_path = (__typeof__(tvg_shape_append_path)*)dlsym(libtvg, "tvg_shape_append_path"));
   ok = ok && (ds_tvg_shape_set_fill_color = (__typeof__(tvg_shape_set_fill_color)*)dlsym(libtvg, "tvg_shape_set_fill_color"));
-  ok = ok && (ds_tvg_text_new = (__typeof__(tvg_text_new)*)dlsym(libtvg, "tvg_text_new"));
-  ok = ok && (ds_tvg_text_set_font = (__typeof__(tvg_text_set_font)*)dlsym(libtvg, "tvg_text_set_font"));
-  ok = ok && (ds_tvg_text_set_size = (__typeof__(tvg_text_set_size)*)dlsym(libtvg, "tvg_text_set_size"));
-  ok = ok && (ds_tvg_text_set_text = (__typeof__(tvg_text_set_text)*)dlsym(libtvg, "tvg_text_set_text"));
-  ok = ok && (ds_tvg_text_set_color = (__typeof__(tvg_text_set_color)*)dlsym(libtvg, "tvg_text_set_color"));
   ok = ok && (ds_tvg_paint_translate = (__typeof__(tvg_paint_translate)*)dlsym(libtvg, "tvg_paint_translate"));
-  ok = ok && (ds_tvg_font_load_data = (__typeof__(tvg_font_load_data)*)dlsym(libtvg, "tvg_font_load_data"));
-  ok = ok && (ds_tvg_font_unload = (__typeof__(tvg_font_unload)*)dlsym(libtvg, "tvg_font_unload"));
   state = ok ? 1 : 2;
   return ok;
 }
@@ -203,7 +190,6 @@ static struct {
   struct DsNode* root;        // the kept scene
   int            width;       // the canvas's target, in pixels
   int            height;
-  bool           font;        // whether a font is loaded, as "deui"
 } ds;
 
 static lean_obj_res ds_fail(const char* msg) {
@@ -369,24 +355,6 @@ lean_obj_res deui_window_open(b_lean_obj_arg title, uint32_t width, uint32_t hei
     ds_window_class = lean_register_external_class(ds_window_finalize, ds_no_foreach);
   }
   return lean_io_result_mk_ok(lean_alloc_external(ds_window_class, NULL));
-}
-
-// The TrueType font labels are drawn in, from its path.
-lean_obj_res deui_window_font(b_lean_obj_arg w, b_lean_obj_arg path, lean_obj_arg world) {
-  if (!ds.open) {
-    return ds_fail("screen: the window is closed");
-  }
-  size_t size = 0;
-  void* data = ds_SDL_LoadFile(lean_string_cstr(path), &size);
-  if (data == NULL) {
-    return ds_sdl_fail("the font");
-  }
-  if (ds.font) {
-    ds_tvg_font_unload("deui");
-  }
-  ds.font = ds_tvg_font_load_data("deui", data, (uint32_t)size, "ttf", true) == TVG_RESULT_SUCCESS;
-  ds_SDL_free(data);
-  return ds.font ? ds_unit() : ds_fail("screen: ThorVG couldn't read the font");
 }
 
 // The clipboard
@@ -809,13 +777,20 @@ static DsNode* ds_read(b_lean_obj_arg s) {
   } else if (n->kind == DS_LABEL) {
     n->x = ds_i32(s, 1, 0);
     n->y = ds_i32(s, 1, 1);
-    n->paint = ds_tvg_text_new();
-    // ThorVG takes sizes in points at 96 per inch, 4/3 of a pixel each.
-    ds_tvg_text_set_font(n->paint, "deui");
-    ds_tvg_text_set_size(n->paint, (float)ds_u32(s, 1, 2) * 0.75f);
-    ds_tvg_text_set_text(n->paint, ds.font ? lean_string_cstr(lean_ctor_get(s, 0)) : "");
+    // The text's outlines, as HarfBuzz shapes it (text.c), in one shape: the
+    // label's place is the top left of its line. The font is the one byte
+    // after the four words.
+    n->paint = ds_tvg_shape_new();
+    uint8_t font = lean_ctor_get_uint8(s, sizeof(void*) + 16);
+    float size = (float)ds_u32(s, 1, 2);
+    DeuiOutline o = { 0 };
+    deui_text_outline(font, size, lean_string_cstr(lean_ctor_get(s, 0)), 0, deui_text_ascent(font, size), &o);
+    if (o.ncmds > 0) {
+      ds_tvg_shape_append_path(n->paint, o.cmds, o.ncmds, (const Tvg_Point*)o.pts, o.npts);
+    }
+    deui_outline_free(&o);
     ds_rgb(ds_u32(s, 1, 3), &r, &g, &b);
-    ds_tvg_text_set_color(n->paint, r, g, b);
+    ds_tvg_shape_set_fill_color(n->paint, r, g, b, 255);
   } else if (n->kind == DS_TARGET) {
     n->x = ds_i32(s, 0, 0);
     n->y = ds_i32(s, 0, 1);
@@ -968,15 +943,11 @@ static void ds_close(void) {
   ds_free(ds.root);
   ds.root = NULL;
   ds_tvg_canvas_destroy(ds.canvas);
-  if (ds.font) {
-    ds_tvg_font_unload("deui");
-  }
   ds_tvg_engine_term();
   ds_gpu_release();
   ds_SDL_DestroyWindow(ds.window);
   ds_SDL_Quit();
   ds.open = false;
-  ds.font = false;
 }
 
 lean_obj_res deui_window_close(b_lean_obj_arg w, lean_obj_arg world) {

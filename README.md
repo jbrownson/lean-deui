@@ -118,6 +118,17 @@ module does.
   window, its events, the clipboard and the platform's dialogs, [wgpu-native](https://github.com/gfx-rs/wgpu-native)
   WebGPU, and [ThorVG](https://www.thorvg.org)'s WebGPU engine draws. Outside
   the proofs: what's proved stops at the scene edits sent to the screen.
+- `Font.lean`, `native/text.c`: text. A label names one of two fonts, a
+  proportional one and a monospace one, and `Font.width` says how wide a
+  text is set in one, in pixels: what a layout measures with, and the same
+  shaping the screen then draws. [HarfBuzz](https://harfbuzz.github.io)
+  shapes (kerning, ligatures, marks) and gives the glyphs' outlines, which
+  ThorVG fills as paths. The fonts are
+  [Noto Sans and Noto Sans Mono](https://notofonts.github.io), built into
+  the program from `assets/`, so a width is a function of the text alone;
+  a character one of them lacks is taken from the other. Not here: text
+  that runs right to left, the system's fonts, and widths finer than a
+  pixel.
 - `Axioms.lean`: the laws' axioms, checked by `lake build`, which fails on
   a `sorry` or a new axiom.
 
@@ -152,8 +163,8 @@ version does, what this one decides, and what isn't here yet.
 - `Layout.lean`, `Display.lean`, `Derived/Forms.lean`: the projection. A
   value is drawn by the form of its kind (text, numbers, notebook,
   section, evaluation, lambda, call, value wrapper), the generic
-  `kind name {fields}`, else raw, in characters, on one line where it fits
-  a ribbon, else stacked. Every drawn thing is an occurrence, which its
+  `kind name {fields}`, else raw, in proportional text, on one line where
+  it fits the window's width, else stacked; a blob's bytes are monospace. Every drawn thing is an occurrence, which its
   spans carry, so selections, keys and clicks find their place. The
   document is drawn in parts, an entry of the root notebook each.
   `Display.lean` has what the editor's state and a part are, and the
@@ -212,12 +223,12 @@ kind. `examples/projections.gid` has one of each: a fraction, and a bar as
 long as its amount.
 
 On a notebook of 3,300 lines in 300 entries (`progred_measure 300`): the
-wheel takes about 25 µs, an arrow key 55 µs, a keystroke of typing 0.1 to
-0.3 ms, an element added or taken away up to 0.4 ms, a function added
-0.4 ms, and writing a definition that a tenth of the entries reach 5 ms,
-against 21 ms to lay the document out from nothing. On the same entries
-as one part, a list at the root (`progred_measure 300 one`): an arrow key
-50 µs, a keystroke 0.3 to 0.45 ms, a function added 0.6 to 1.4 ms. `docs/progred-port.md`
+wheel takes about 55 µs, an arrow key 0.2 ms, a keystroke of typing 0.2 to
+0.4 ms, a function added 0.8 ms, and writing a definition that a tenth of
+the entries reach 7 ms, against 43 ms to lay the document out from
+nothing. On the same entries as one part, a list at the root
+(`progred_measure 300 one`): an arrow key 0.25 ms, a keystroke 0.6 to
+0.8 ms, a function added 1.5 ms. `docs/progred-port.md`
 says what each of those is made of, and what's owed.
 
 Keys: Tab and Shift+Tab go to the next and previous place a value can go;
@@ -273,17 +284,16 @@ libraries to run:
   (`libwgpu_native.so`, and `webgpu/webgpu.h`), the version ThorVG is
   built against: its C API still changes between releases.
 - [ThorVG](https://github.com/thorvg/thorvg) 1.1.4, built against that
-  wgpu-native with its WebGPU engine, its TrueType loader and its C API
+  wgpu-native with its WebGPU engine and its C API
   (`libthorvg-1.so.1`, and `thorvg-1/thorvg_capi.h`): meson's
-  `-Dengines=wg -Dloaders=ttf -Dbindings=capi`.
+  `-Dengines=wg -Dbindings=capi`.
+
+Everything that measures text, the window or not, needs
+[HarfBuzz](https://harfbuzz.github.io) (`libharfbuzz.so.0`, and
+`harfbuzz/hb.h` to build), which most systems have.
 
 The to-do list's view shows what fits the window's height at launch, and
 doesn't follow a resize yet; Progred's does.
-
-The to-do list looks for Liberation Sans at
-`/usr/share/fonts/liberation/LiberationSans-Regular.ttf`, and Progred for
-Liberation Mono or DejaVu Sans Mono; without a font, labels are left out,
-and the window says why.
 
 Tested with Lean 4.34.0, SDL 3.4.20, wgpu-native 29.0.1.1 and ThorVG 1.1.4,
 on Mesa's software Vulkan driver, under Xvfb (driven by xdotool) and

@@ -39,8 +39,8 @@ def rowOf (item : Item) : Column.Row :=
     .fill 0 0 360 38 3158326,
     .fill 10 9 20 20 (boxColor item.done),
     .target 10 9 20 20 1,
-    .label 42 9 18 15132390 item.text,
-    .label 334 9 18 14706771 "x",
+    .label 42 9 .sans 18 15132390 item.text,
+    .label 334 9 .sans 18 14706771 "x",
     .target 320 0 40 38 2]⟩
 
 /-- What shows of the items, then those rows on the screen, each keeping

@@ -12,5 +12,5 @@ def many : Nat → List Item
   | n + 1 => ⟨s!"item {10000 - n}", false⟩ :: many n
 
 def main : IO Unit :=
-  Deui.Screen.run app "deui" "/usr/share/fonts/liberation/LiberationSans-Regular.ttf" 360 400 1579292
+  Deui.Screen.run app "deui" 360 400 1579292
     ⟨[], many 10000, 0⟩

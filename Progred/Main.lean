@@ -6,14 +6,6 @@ file, saves to this one or another, and quits. -/
 
 open Progred
 
-/-- A monospace font, where Arch, Debian and Fedora put one. -/
-def fonts : List String := [
-  "/usr/share/fonts/liberation/LiberationMono-Regular.ttf",
-  "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf",
-  "/usr/share/fonts/liberation-mono/LiberationMono-Regular.ttf",
-  "/usr/share/fonts/TTF/DejaVuSansMono.ttf",
-  "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf"]
-
 unsafe def main (args : List String) : IO Unit := do
   let file := args.head?
   let doc ← match file with
@@ -27,8 +19,6 @@ unsafe def main (args : List String) : IO Unit := do
   let rt ← Run.Runtime.load
   let memo ← IO.mkRef []
   let functions ← IO.mkRef []
-  let found ← fonts.filterM fun f => (System.FilePath.mk f).pathExists
-  let font := found.headD (fonts.headD "")
   -- The platform's dialogs, for files of the document's kind. A dialog starts from a whole path.
   let dialogs : Outside.Dialogs := {
     file := fun saving from_ => do
@@ -38,7 +28,7 @@ unsafe def main (args : List String) : IO Unit := do
     answer := Deui.Screen.fileAnswer
     ask := fun question accept => Deui.Screen.ask "Progred" question accept "Cancel" }
   let titled ← IO.mkRef "Progred"
-  Deui.Screen.run Editor.app "Progred" font 1000 720 Editor.paper { doc, file, width := 1000, height := 720 }
+  Deui.Screen.run Editor.app "Progred" 1000 720 Editor.paper { doc, file, width := 1000, height := 720 }
     (outside := some fun m => do
       -- Quit, asked from the menu or by its key, ends the program.
       if m.quitAsked then IO.Process.exit 0

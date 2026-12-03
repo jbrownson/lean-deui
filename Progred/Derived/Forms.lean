@@ -185,7 +185,7 @@ def record (path : Path) (fields : List (CellId × Value)) : Doc :=
   let lines : List Doc := match parts.reverse with
     | last :: before => before.reverse ++ [.row (last :: end_)]
     | [] => end_
-  .alt flat (.col [delim "{", .indent 2 (.col lines), delim "}"])
+  .alt flat (.col [delim "{", .indent inset (.col lines), delim "}"])
 
 /-- The cells a list of cells holds. -/
 def cellsOf : Option Value → List CellId
@@ -208,7 +208,7 @@ def kinded (path : Path) (k : CellId) (fields : List (CellId × Value)) : Doc :=
   let name := if hasName then [t " ", nameAt w path fields "name"] else []
   let head := [t (shown look k) .name] ++ name
   let flat : Doc := .row (head ++ [delim " {"] ++ Doc.sep (dim ", ") parts ++ [delim "}"])
-  let stacked : Doc := .col [.row (head ++ [delim " {"]), .indent 2 (.col parts), delim "}"]
+  let stacked : Doc := .col [.row (head ++ [delim " {"]), .indent inset (.col parts), delim "}"]
   if parts.isEmpty then .row head else .alt flat stacked
 
 /-- A notebook: its entries; one with no list of them, as a field. -/
@@ -219,7 +219,7 @@ def notebook (path : Path) (fields : List (CellId × Value)) : Doc :=
 
 /-- A section: its name over its body, indented. -/
 def section_ (path : Path) (fields : List (CellId × Value)) : Doc :=
-  .col [.row [dim "▾ ", nameAt w path fields "section"], .indent 2 (at_ w path fields Kinds.sectionBody)]
+  .col [.row [dim "▾ ", nameAt w path fields "section"], .indent inset (at_ w path fields Kinds.sectionBody)]
 
 /-- An evaluation: its expression, then what it gives. -/
 def evaluation (path : Path) (fields : List (CellId × Value)) (outcome : Option Outcome) : Doc :=
@@ -231,7 +231,7 @@ def evaluation (path : Path) (fields : List (CellId × Value)) (outcome : Option
     | some (.failed message _) => t (Display.brief message) .error
     | none => dim "…"
   let marked := occ w (path ++ [.key Kinds.evaluation]) .computed result
-  .alt (.row [expression, dim " → ", marked]) (.col [expression, .indent 2 (.row [dim "→ ", marked])])
+  .alt (.row [expression, dim " → ", marked]) (.col [expression, .indent inset (.row [dim "→ ", marked])])
 
 /-- A lambda: `name [params] → body`, with what it returns after the
 parameters if it says, or is being told. -/
@@ -242,7 +242,7 @@ def lambda (path : Path) (fields : List (CellId × Value)) : Doc :=
     else []
   let body := at_ w path fields Kinds.body
   let head := [nameAt w path fields "λ", t " ", at_ w path fields Kinds.params] ++ returns
-  .alt (.row (head ++ [dim " → ", body])) (.col [.row (head ++ [dim " →"]), .indent 2 body])
+  .alt (.row (head ++ [dim " → ", body])) (.col [.row (head ++ [dim " →"]), .indent inset body])
 
 /-- A call: the function, then its arguments by parameter; a function
 written between two arguments goes between them. -/
@@ -267,7 +267,7 @@ def call (path : Path) (fields : List (CellId × Value)) : Doc :=
     let parts := params.map (field look w path fields) ++ (extra.map fun (l, _) => field look w path fields l) ++
       pending ++ newLabel w path
     let flat : Doc := .row ([head, delim " {"] ++ Doc.sep (dim ", ") parts ++ [delim "}"])
-    let stacked : Doc := .col [.row [head, delim " {"], .indent 2 (.col parts), delim "}"]
+    let stacked : Doc := .col [.row [head, delim " {"], .indent inset (.col parts), delim "}"]
     if parts.isEmpty then .row [head, delim " {}"] else .alt flat stacked
 
 /-- A record, drawn by a layout: its parts are the record's own, at their
@@ -275,7 +275,7 @@ fields. -/
 partial def layout (path : Path) (fields : List (CellId × Value)) : Node → Doc
   | .row children => .row (children.map (layout path fields))
   | .column children => .col (children.map (layout path fields))
-  | .indent child => .indent 2 (layout path fields child)
+  | .indent child => .indent inset (layout path fields child)
   | .either children =>
     match (children.map (layout path fields)).reverse with
     | [] => .row []
@@ -304,7 +304,7 @@ def projection (layouts : List (Value × Value × Value)) (k : CellId) : Option 
 def drawn (l : Label) : Doc :=
   match l.value with
   | .cell c => cell look l.opened c
-  | .blob b => t (GidText.hex b) .number
+  | .blob b => t (GidText.hex b) .number (mono := true)
   | .list items => list w l.path items
   | .record fields =>
     let v := l.value

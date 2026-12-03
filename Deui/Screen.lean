@@ -25,10 +25,6 @@ instance : Nonempty Window := WindowPointed.property
 @[extern "deui_window_open"]
 opaque Window.open (title : @& String) (width height : UInt32) : IO Window
 
-/-- The TrueType font labels are drawn in. -/
-@[extern "deui_window_font"]
-opaque Window.font (w : @& Window) (path : @& String) : IO Unit
-
 /-- The events that came, as words, waiting up to `ms` milliseconds for the
 first (4294967295: for as long as it takes). Each event is its length in
 words, then its kind and fields; `readEvents` reads them. -/
@@ -172,13 +168,11 @@ partial def loopWith (app : App cs) (outside : cs.Value → IO (List cs.Edit)) (
     loopWith app outside w background m
 
 /-- Runs an app in a window of the given size on a background of 0xRRGGBB,
-its labels in the TrueType font at `font`, from `state`, until the window
-closes. `outside`, if given, supplies edits from outside the app after each
+from `state`, until the window closes. `outside`, if given, supplies edits from outside the app after each
 batch of events. -/
-def run (app : App cs) (title font : String) (width height background : UInt32)
+def run (app : App cs) (title : String) (width height background : UInt32)
     (state : cs.Value) (outside : Option (cs.Value → IO (List cs.Edit)) := none) : IO Unit := do
   let w ← Window.open title width height
-  try w.font font catch e => IO.println s!"no font, so labels are left out: {e}"
   let m := start app state
   w.setScene m.scene
   match outside with

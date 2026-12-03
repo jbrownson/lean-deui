@@ -1,11 +1,28 @@
 import Lake
 open Lake DSL
 
-package «lean-deui»
+package «lean-deui» where
+  -- The text's native side opens HarfBuzz with `dlopen`.
+  moreLinkArgs := #["-ldl"]
 
 /-- The library: edits, incremental functions, scenes, the column. -/
 @[default_target]
 lean_lib Deui
+
+/-- The text's native side (native/text.c): how wide text is, and the
+outlines it's drawn by, through HarfBuzz, which is opened with `dlopen` when
+text is first measured; only its header is needed to build. The two fonts
+(assets/) are assembled into it, so they're part of every program. -/
+target text.o pkg : System.FilePath := do
+  let src ← inputTextFile (pkg.dir / "native" / "text.c")
+  let font (name : String) : String := "\"" ++ (pkg.dir / "assets" / name).toString ++ "\""
+  buildO (pkg.buildDir / "native" / "text.o") src
+    #["-I", (← getLeanIncludeDir).toString,
+      s!"-DDEUI_FONT_SANS={font "NotoSans-Regular.ttf"}", s!"-DDEUI_FONT_MONO={font "NotoSansMono-Regular.ttf"}"]
+    #["-fPIC", "-O2"] "cc"
+
+extern_lib libtext pkg := do
+  buildStaticLib (pkg.staticLibDir / nameToStaticLib "text") #[← text.o.fetch]
 
 /-- The examples: the to-do list. -/
 lean_lib Examples
@@ -73,3 +90,7 @@ lean_exe progred_measure where
 from: which parts of a file the two draw the same. -/
 lean_exe progred_derived where
   root := `Spike.Derived
+
+/-- Prints how wide some texts are in each font. -/
+lean_exe text_widths where
+  root := `Spike.Widths
