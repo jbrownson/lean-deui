@@ -1,6 +1,7 @@
 import Progred.Model
 import Progred.GidText
 import Deui.App
+import Deui.Breaks
 
 /-!
 Editing: what keys, typing and clicks do to the model. A place with no
@@ -24,6 +25,10 @@ structure Offer where
   take : Model → Model
 
 def picker (text : String := "") : Editing := { text, caret := text.length, picker := true }
+
+/-- What's typed, with its line of text changed: a query's choice starts
+again. -/
+def _root_.Progred.Editing.edited (e : Editing) (f : Deui.Field) : Editing := { e with toField := f, choice := 0 }
 
 /-- The model with a selection, and with folds: changes the view reads. -/
 def selecting (m : Model) (s : Option Selection) : Model := m.change (.select s)
@@ -305,8 +310,7 @@ def typed (m : Model) (c : Char) : Model :=
         | some o => o.take m
         | none => m
       else
-        let text := (e.text.take e.caret).toString ++ c.toString ++ (e.text.drop e.caret).toString
-        retype m sel { e with text, caret := e.caret + 1, choice := 0 }
+        retype m sel (e.edited (e.toField.put c.toString))
     | none =>
       match m.at? sel.path with
       | some v =>
@@ -523,10 +527,40 @@ def keyUp : UInt32 := 63232
 def keyDown : UInt32 := 63233
 def keyLeft : UInt32 := 63234
 def keyRight : UInt32 := 63235
+def keyHome : UInt32 := 63273
+def keyEnd : UInt32 := 63275
+
+/-- What a key does to a line of text being edited, and what it copies, if
+it's one of a line's own keys. Left and Right step the caret, by a word
+with Ctrl, and Home and End take it to the ends; with Shift, what's
+selected reaches from where the caret was. Backspace and Delete take away
+what's selected, or else what's before the caret and after, a word of it
+with Ctrl. Ctrl+A selects all, Ctrl+C copies what's selected, and Ctrl+X
+takes it away too. Where a caret can stand, and where words are, is ICU's
+to say (`Deui/Breaks.lean`). -/
+def fieldKey (f : Deui.Field) (code mods : UInt32) : Option (Deui.Field × Option String) :=
+  let shift := Deui.App.Mods.has mods Deui.App.Mods.shift
+  let command := Deui.App.Mods.has mods Deui.App.Mods.control || Deui.App.Mods.has mods Deui.App.Mods.super
+  let back := if command then Deui.Breaks.wordStart f.text f.caret else Deui.Breaks.prev f.text f.caret
+  let on := if command then Deui.Breaks.wordEnd f.text f.caret else Deui.Breaks.next f.text f.caret
+  if code == keyLeft then some (if f.selecting && !shift && !command then f.to f.lo else f.to back shift, none)
+  else if code == keyRight then some (if f.selecting && !shift && !command then f.to f.hi else f.to on shift, none)
+  else if code == keyHome then some (f.to 0 shift, none)
+  else if code == keyEnd then some (f.to f.text.length shift, none)
+  else if code == keyBackspace then some (f.erase back, none)
+  else if code == keyDelete then some (f.erase on, none)
+  else if command && code == 'a'.toNat.toUInt32 then some (f.all, none)
+  else if command && code == 'c'.toNat.toUInt32 && f.selecting then some (f, some f.selected)
+  else if command && code == 'x'.toNat.toUInt32 && f.selecting then some (f.put "", some f.selected)
+  else none
 
 def keyF10 : UInt32 := 63245
 
 /-! ## Commands -/
+
+/-- What's selected of the text being typed, if any is. -/
+def typedSelected (m : Model) : Option String :=
+  (m.selection.bind (·.editing)).bind fun e => if e.selecting then some e.selected else none
 
 /-- Whether a command would do anything now: a menu shows the ones that
 wouldn't dimmed, and doesn't take them. -/
@@ -534,11 +568,13 @@ def can (m : Model) : Command → Bool
   | .new | .open_ | .save | .saveAs | .quit => true
   | .undo => !m.undo.isEmpty
   | .redo => !m.redo.isEmpty
-  | .copy => (m.selection.bind fun sel => m.at? sel.path).isSome
+  | .copy => (m.selection.bind fun sel => m.at? sel.path).isSome || m.typedSelected.isSome
   | .cut =>
     match m.selection with
     | some sel =>
-      sel.editing.isNone && sel.stage == .edge && m.doc.writable m.library sel.path && (m.at? sel.path).isSome
+      match sel.editing with
+      | some e => e.selecting
+      | none => sel.stage == .edge && m.doc.writable m.library sel.path && (m.at? sel.path).isSome
     | none => false
   | .paste => m.selection.isSome
 
@@ -551,7 +587,7 @@ def askingFile (m : Model) (saving : Bool) (from_ : String) : Model :=
 begin from typed in already, and why the platform wasn't asked, if that's
 worth saying. -/
 def askingPath (m : Model) (saving : Bool) (text : String) (problem : Option String := none) : Model :=
-  { m with prompt := some (.path saving text text.length problem) }
+  { m with prompt := some (.path saving (.of text) problem) }
 
 /-- The folder a file is in, with the stroke after it; nothing, for a file
 that's named without one. -/
@@ -582,14 +618,20 @@ def perform (laid : Model → Layout) (m : Model) : Command → Model
   | .saveAs => m.askingFile true (m.file.getD "untitled.gid")
   | .undo => restStepped laid m.undone
   | .redo => restStepped laid m.redone
-  | .copy => { m with copied := clipping m }
+  -- With some of the text being typed selected, that's what's copied or
+  -- cut; else the value at the selection.
+  | .copy => { m with copied := m.typedSelected <|> clipping m }
   | .paste => { m with pasteAsked := true }
   | .cut =>
     match m.selection with
     | some sel =>
-      if sel.editing.isNone && sel.stage == .edge && m.doc.writable m.library sel.path then
-        delete laid { m with copied := clipping m } sel
-      else m
+      match sel.editing with
+      | some e =>
+        if e.selecting then retype { m with copied := some e.selected } sel (e.edited (e.toField.put "")) else m
+      | none =>
+        if sel.stage == .edge && m.doc.writable m.library sel.path then
+          delete laid { m with copied := clipping m } sel
+        else m
     | none => m
 
 /-! ## The menu bar -/
@@ -666,10 +708,9 @@ def menuMoved (m : Model) (on : Option Nat) : Model :=
 was typed, or pasted, up to the end of its first line. -/
 def promptTyped (m : Model) (t : String) : Model :=
   match m.prompt with
-  | some (.path saving text caret _) =>
+  | some (.path saving typed _) =>
     let t := String.ofList (t.toList.takeWhile fun c => c != '\n' && c != '\r')
-    { m with prompt := some (.path saving ((text.take caret).toString ++ t ++ (text.drop caret).toString)
-        (caret + t.length) none) }
+    { m with prompt := some (.path saving (typed.put t) none) }
   | _ => m
 
 /-- A prompt answered: the path it has is asked to be saved to or opened,
@@ -678,10 +719,10 @@ command that loses changes is gone on with. The platform's dialog is
 answered in the dialog, not here. -/
 def promptAccepted (m : Model) : Prompt → Model
   | .file _ _ _ => m
-  | .path saving text _ _ =>
-    if text.isEmpty then m
-    else if saving then { m with saveAsked := some text }
-    else { m with openAsked := some text }
+  | .path saving typed _ =>
+    if typed.text.isEmpty then m
+    else if saving then { m with saveAsked := some typed.text }
+    else { m with openAsked := some typed.text }
   | .discard then_ _ => ({ m with prompt := none } : Model).discarding then_
 
 /-- A file the platform's dialog gave: it's saved to, or opened. -/
@@ -692,24 +733,20 @@ def fileChosen (m : Model) (saving : Bool) (path : String) : Model :=
 def promptClosed (m : Model) : Model := { m with prompt := none }
 
 /-- A key, while a prompt is asking: Return answers it and Escape leaves
-it. In a path, Left and Right move the caret, Backspace and Delete take
-out the character before it and after, and Ctrl+V pastes. While the
-platform's dialog is asking, Escape stops waiting for it. -/
+it. A path is a line of text, with a line's keys (`fieldKey`), and Ctrl+V
+pastes. While the platform's dialog is asking, Escape stops waiting for
+it. -/
 def promptKey (m : Model) (p : Prompt) (code mods : UInt32) : Model :=
   let command := Deui.App.Mods.has mods Deui.App.Mods.control || Deui.App.Mods.has mods Deui.App.Mods.super
   if code == keyEscape then promptClosed m
   else if code == keyReturn then promptAccepted m p
   else
     match p with
-    | .path saving text caret _ =>
-      let at_ (text : String) (caret : Nat) : Model := { m with prompt := some (.path saving text caret none) }
-      if command then (if code == 'v'.toNat.toUInt32 then { m with pasteAsked := true } else m)
-      else if code == keyLeft then at_ text (caret - 1)
-      else if code == keyRight then at_ text (min text.length (caret + 1))
-      else if code == keyBackspace then
-        if caret > 0 then at_ ((text.take (caret - 1)).toString ++ (text.drop caret).toString) (caret - 1) else m
-      else if code == keyDelete then at_ ((text.take caret).toString ++ (text.drop (caret + 1)).toString) caret
-      else m
+    | .path saving typed _ =>
+      if command && code == 'v'.toNat.toUInt32 then { m with pasteAsked := true }
+      else match fieldKey typed code mods with
+        | some (typed, copy) => { m with prompt := some (.path saving typed none), copied := copy <|> m.copied }
+        | none => m
     | .discard _ _ | .file _ _ _ => m
 
 /-- A press on one of a prompt's buttons. -/
@@ -735,13 +772,20 @@ def key (laid : Model → Layout) (m : Model) (code mods : UInt32) : Model :=
   | some sel =>
     match sel.editing with
     | some e =>
-      if code == keyLeft then
-        if e.caret > 0 then (m.selecting (some { sel with editing := some { e with caret := e.caret - 1 } }))
-        else (stopTyping m sel).step laid false
-      else if code == keyRight then
-        if e.caret < e.text.length then (m.selecting (some { sel with editing := some { e with caret := e.caret + 1 } }))
-        else (stopTyping m sel).step laid true
-      else if code == keyUp then
+      -- Off the start or the end of the line, an arrow leaves it.
+      if code == keyLeft && !shift && !e.selecting && e.caret == 0 then (stopTyping m sel).step laid false
+      else if code == keyRight && !shift && !e.selecting && e.caret ≥ e.text.length then
+        (stopTyping m sel).step laid true
+      -- Backspace on a line with nothing in it takes away what's there.
+      else if code == keyBackspace && e.text.isEmpty then delete laid m { sel with editing := none }
+      else match fieldKey e.toField code mods with
+      | some (f, _) =>
+        -- A line's own keys: the caret moved, or the text changed, which
+        -- is written through.
+        if f.text == e.text then (m.selecting (some { sel with editing := some { e with toField := f } }))
+        else retype m sel (e.edited f)
+      | none =>
+      if code == keyUp then
         if e.picker && !(offers m).isEmpty then
           (m.selecting (some { sel with editing := some { e with choice := e.choice - 1 } }))
         else (stopTyping m sel).stepLine laid false
@@ -749,15 +793,6 @@ def key (laid : Model → Layout) (m : Model) (code mods : UInt32) : Model :=
         if e.picker && !(offers m).isEmpty then
           (m.selecting (some { sel with editing := some { e with choice := min (e.choice + 1) ((offers m).length - 1) } }))
         else (stopTyping m sel).stepLine laid true
-      else if code == keyBackspace then
-        if e.caret > 0 then
-          let text := (e.text.take (e.caret - 1)).toString ++ (e.text.drop e.caret).toString
-          retype m sel { e with text, caret := e.caret - 1, choice := 0 }
-        else if e.text.isEmpty then delete laid m { sel with editing := none }
-        else m
-      else if code == keyDelete then
-        let text := (e.text.take e.caret).toString ++ (e.text.drop (e.caret + 1)).toString
-        retype m sel { e with text, choice := 0 }
       else if code == keyReturn then
         if e.picker then
           if command then m

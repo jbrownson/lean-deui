@@ -219,7 +219,7 @@ unsafe def edits (rt : Run.Runtime) (memo : Memo) (functions : Functions) (files
   if let some path := m'.saveAsked then
     match ← files.write path (GidText.write m.doc m.library) with
     | .ok () => m' := { m' with dirty := false, file := some path, prompt := none }
-    | .error e => m' := { m' with prompt := some (.path true path path.length (some e)) }
+    | .error e => m' := { m' with prompt := some (.path true (.of path) (some e)) }
     m' := { m' with saveAsked := none }
     changed := true
   if let some path := m'.openAsked then
@@ -228,7 +228,7 @@ unsafe def edits (rt : Run.Runtime) (memo : Memo) (functions : Functions) (files
       | .error e => pure (.error e)
     match read with
     | .ok doc => m' := { m'.opened doc (some path) with prompt := none }
-    | .error e => m' := { m' with prompt := some (.path false path path.length (some e)) }
+    | .error e => m' := { m' with prompt := some (.path false (.of path) (some e)) }
     m' := { m' with openAsked := none }
     changed := true
   if m'.stale then

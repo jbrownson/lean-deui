@@ -46,8 +46,8 @@ def show_ (m : M) : IO Unit := do
     IO.println s!"  menu: {name}{(on.map (" > " ++ ·)).getD ""}"
   | none => pure ()
   match model.prompt with
-  | some (.path saving text caret problem) =>
-    IO.println s!"  prompt: {if saving then "save as" else "open"} \"{(text.take caret).toString}|{(text.drop caret).toString}\"{(problem.map (" (" ++ · ++ ")")).getD ""}"
+  | some (.path saving typed problem) =>
+    IO.println s!"  prompt: {if saving then "save as" else "open"} \"{(typed.text.take typed.caret).toString}|{(typed.text.drop typed.caret).toString}\"{(problem.map (" (" ++ · ++ ")")).getD ""}"
   | some (.discard then_ _) => IO.println s!"  prompt: discard the changes, for {then_.label}?"
   | some (.file saving from_ _) => IO.println s!"  prompt: the platform's dialog, to {if saving then "save" else "open"}, from \"{from_}\""
   | none => pure ()
@@ -56,7 +56,12 @@ def show_ (m : M) : IO Unit := do
   match model.selection with
   | some sel =>
     let at_ := (l.here model).map fun (b, here) => s!"line {l.lineOf b + here.line} col {here.col}"
-    let typing := sel.editing.map fun e => s!" typing \"{e.text}\"{if e.picker then " (query)" else ""}"
+    let typing := sel.editing.map fun e =>
+      let (lo, hi) := (e.lo, e.hi)
+      let shown := if e.selecting then
+          s!"{(e.text.take lo).toString}[{((e.text.drop lo).take (hi - lo)).toString}]{(e.text.drop hi).toString}"
+        else e.text
+      s!" typing \"{shown}\"{if e.picker then " (query)" else ""}"
     IO.println s!"  selection: {repr sel.stage} at {at_.getD "?"}{typing.getD ""}"
     let offers := Model.offers model
     if !offers.isEmpty then
@@ -92,6 +97,9 @@ def script (s : String) : List App.Event :=
       | "left" => key 63234 mods
       | "right" => key 63235 mods
       | "f10" => key 63245 mods
+      | "del" => key 63272 mods
+      | "home" => key 63273 mods
+      | "end" => key 63275 mods
       | "space" => type " "
       | other => match other.toList with
         | [c] => key c.toNat.toUInt32 mods
@@ -103,7 +111,9 @@ made and deleted, steps taken back and made again, the clipboard. -/
 def fuzzKeys : List String :=
   ["<down>", "<up>", "<left>", "<right>", "<right>", "<tab>", "<s-tab>", "<back>", "<back>", "<enter>", "<enter>",
    "<c-z>", "<c-z>", "<c-s-z>", "<space>", "x", "1", "<esc>", ":", "[", "{", "(", "lam", "eva", "\"hi", "rec",
-   "<c-enter>", "<s-enter>", "<c-c>", "<c-v>", "<c-x>", "<f10>", "<c-n>", "<c-o>", "<c-s>"]
+   "<c-enter>", "<s-enter>", "<c-c>", "<c-v>", "<c-x>", "<f10>", "<c-n>", "<c-o>", "<c-s>",
+   "<s-left>", "<s-left>", "<s-right>", "<home>", "<end>", "<s-home>", "<c-left>", "<c-s-right>", "<c-a>", "<del>",
+   "<c-back>", "two words"]
 
 /-- With arguments, plays each as a step, from an empty document, or from
 the file that's the first argument; with none, plays the walk below. With

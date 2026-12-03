@@ -3,6 +3,7 @@ import Progred.Writes
 import Progred.Builtin
 import Progred.GidText
 import Progred.Layout
+import Deui.Field
 
 /-!
 The projection: a document as a tree of frames, each a value drawn where it
@@ -29,9 +30,7 @@ inductive Stage where
 
 /-- Text being typed at the selection: a line of the value's own (text, a
 number), or a query a picker answers. -/
-structure Editing where
-  text : String
-  caret : Nat
+structure Editing extends Deui.Field where
   picker : Bool
   choice : Nat := 0
   deriving DecidableEq, Inhabited
@@ -199,9 +198,10 @@ def kidHere (hint : Hint) : B Doc :=
 def occ (path : Path) (kind : OccKind) (d : Doc) (cell : Option CellId := none) : Doc :=
   Doc.marked ⟨path, kind, kind == .value && errors.contains path, cell⟩ d
 
-/-- The text being typed, with its caret. -/
+/-- The text being typed, in one span, with where its caret and what's
+selected are. -/
 def typing (e : Editing) (face : Face) : Doc :=
-  .row [t (e.text.take e.caret).toString face, point .caret, t (e.text.drop e.caret).toString face]
+  .text { text := e.text, face, typing := some (e.caret, e.anchor) }
 
 /-- The editing at a path, if the selection is typing there in `stage`. -/
 def editingAt (path : Path) (stage : Stage) : Option Editing :=

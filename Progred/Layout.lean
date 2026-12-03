@@ -18,8 +18,6 @@ namespace Progred
 /-- How a span looks. -/
 inductive Face where
   | ink | name | label | string | number | dim | delimiter | result | error
-  /-- The caret of a line being typed in: no text, drawn as a bar. -/
-  | caret
   deriving DecidableEq, Inhabited, Repr
 
 inductive OccKind where
@@ -72,6 +70,9 @@ structure Span where
   /-- Room before its text, in pixels: a span with no text and some of
   this is so much of nothing. -/
   pad : Nat := 0
+  /-- For text being typed: where its caret is, and where what's selected
+  is anchored, in characters. -/
+  typing : Option (Nat × Nat) := none
   /-- How wide it is, in pixels: worked out once, when the span is made,
   and kept with it. -/
   width : Nat := pad + (fontOf mono).width textSize text

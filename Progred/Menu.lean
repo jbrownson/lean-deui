@@ -1,3 +1,5 @@
+import Deui.Field
+
 /-!
 What the editor can be asked to do, by a key or from the menu bar: the
 commands, each with its name and its key, and the menus they're in. The
@@ -111,9 +113,9 @@ inductive Prompt where
   for, starting from a folder or file; and whether it has been asked yet. -/
   | file (saving : Bool) (from_ : String) (asked : Bool)
   /-- A file's path, typed in the window, where the platform has no dialog:
-  what's typed of it, where the caret is in that, and what went wrong with
-  the last one given. -/
-  | path (saving : Bool) (text : String) (caret : Nat) (problem : Option String)
+  what's typed of it, with its caret and what's selected, and what went
+  wrong with the last one given. -/
+  | path (saving : Bool) (typed : Deui.Field) (problem : Option String)
   /-- Whether to go on with a command that loses changes not saved: asked
   in the platform's message box, or on a card in the window where there's
   none. -/

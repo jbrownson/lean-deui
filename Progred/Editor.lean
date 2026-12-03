@@ -29,6 +29,7 @@ def card : UInt32 := 0xF1F4F9
 def chosen : UInt32 := 0xD3E4FF
 def mistaken : UInt32 := 0xFFD9D6
 def same : UInt32 := 0xE4ECF7
+def picked : UInt32 := 0x8FC1FF
 
 def color : Face → UInt32
   | .ink => 0x212B41
@@ -40,7 +41,6 @@ def color : Face → UInt32
   | .delimiter => 0x8D9BB3
   | .result => 0x1A7F37
   | .error => 0xC62828
-  | .caret => accent
 
 def px (n : Nat) : Int32 := Int32.ofNat n
 
@@ -60,6 +60,12 @@ def fitting (width : Nat) (text : String) : String :=
     | n + 1 => if wide (text.take (n + 1)).toString ≤ width then (text.take (n + 1)).toString else go n
   if wide text ≤ width then text else go text.length
 
+/-- Where a caret stands in a span's text, by how many characters are
+before it: in pixels from the span's left. -/
+def caretsOf (s : Span) : Nat → Nat :=
+  let carets := s.font.carets textSize s.text
+  fun i => s.pad + carets.getD (min i (carets.size - 1)) 0
+
 /-- A line's spans that `which` picks, as one wash from the first to the
 last. -/
 def span (placed : List (Nat × Span)) (which : Span → Bool) (least : Nat) (color : UInt32) : List Scene :=
@@ -78,13 +84,23 @@ def lineParts (line : Line) : List Scene :=
   let texts := placed.filterMap fun (col, s) =>
     if s.text.trimAscii.isEmpty then none
     else some (Scene.label (x (col + s.pad)) 2 s.font textSize (color s.face) s.text)
-  let carets := placed.filterMap fun (col, s) =>
-    if s.face == .caret then some (Scene.fill (x col - 1) 2 2 (px Model.lineHeight - 4) accent) else none
+  -- Text being typed: what's selected of it on a wash, and its caret.
+  let typed := placed.flatMap fun (col, s) =>
+    match s.typing with
+    | some (caret, anchor) =>
+      let at_ := caretsOf s
+      let from_ := at_ (min caret anchor)
+      (if caret == anchor then []
+        else [Scene.fill (x (col + from_)) 2 (px (at_ (max caret anchor) - from_)) (px Model.lineHeight - 4) picked]) ++
+        [Scene.fill (x (col + at_ caret) - 1) 2 2 (px Model.lineHeight - 4) accent]
+    | none => []
+  let picks := typed.dropLast
+  let carets := typed.getLast?.toList
   let targets := placed.zipIdx.filterMap fun ((col, s), i) =>
     if s.occ.isSome && !s.text.isEmpty then
       some (Scene.target (x col) 0 (px (measure.width s)) (px Model.lineHeight) (i + 1).toUInt32)
     else none
-  errors ++ texts ++ carets ++ targets
+  errors ++ picks ++ texts ++ carets ++ targets
 
 /-- What's washed over the lines: where the selection is, and the cell
 it's on. -/
@@ -317,7 +333,8 @@ def caretAt (m : Model) (l : Model.Layout) : Option (Nat × Nat) :=
   (l.here m).bind fun (b, here) =>
     (l.parts[b]?).bind fun lines =>
       (lines[here.line]?).bind fun line =>
-        (line.placed.find? (·.2.face == .caret)).map fun p => (l.lineOf b + here.line, p.1)
+        line.placed.findSome? fun (col, s) =>
+          s.typing.map fun (caret, _) => (l.lineOf b + here.line, col + caretsOf s caret)
 
 /-- The card of offers, under the caret: up to 8, the chosen one marked. -/
 def offersCard (m : Model) (l : Model.Layout) : List Scene :=
@@ -481,19 +498,23 @@ def promptScene (s : PromptShown) : Scene :=
       let acceptAt := cancelAt - 10 - (wide accept + 24)
       button acceptAt y accept Prompt.acceptTag true ++ button cancelAt y "Cancel" Prompt.cancelTag false
     match p with
-    | .path saving text caret problem =>
+    | .path saving typed problem =>
       -- The stretch shown starts where what's before the caret first fits.
       let room := w - 2 * pad - 12
-      let before (from_ : Nat) : Nat := wide ((text.take caret).drop from_).toString
-      let from_ := ((List.range (caret + 1)).find? fun i => before i ≤ room).getD caret
-      let shown := fitting room (text.drop from_).toString
+      let carets := Deui.Font.sans.carets textSize typed.text
+      let at_ (i : Nat) : Nat := carets.getD (min i (carets.size - 1)) 0
+      let from_ := ((List.range (typed.caret + 1)).find? fun i => at_ typed.caret - at_ i ≤ room).getD typed.caret
+      let within (i : Nat) : Nat := min room (at_ i - at_ from_)
+      let shown := fitting room (typed.text.drop from_).toString
       let field := 36
       frame 138
         ([words (px pad) 10 (color .ink) (if saving then "Save the document as" else "Open a file"),
           .fill (px pad - 1) (px field - 1) (px (w - 2 * pad) + 2) (px (Model.lineHeight + 6) + 2) (color .delimiter),
           .fill (px pad) (px field) (px (w - 2 * pad)) (px (Model.lineHeight + 6)) paper,
+          .fill (px (pad + 5 + within typed.lo)) (px field + 4) (px (within typed.hi - within typed.lo))
+            (px Model.lineHeight - 2) picked,
           words (px (pad + 5)) (px field + 5) (color .ink) shown,
-          .fill (px (pad + 4 + before from_)) (px field + 4) 2 (px Model.lineHeight - 2) accent] ++
+          .fill (px (pad + 4 + within typed.caret)) (px field + 4) 2 (px Model.lineHeight - 2) accent] ++
           (match problem with
             | some e => [words (px pad) (px (field + Model.lineHeight + 12)) (color .error) (fitting (w - 2 * pad) e)]
             | none => []) ++
