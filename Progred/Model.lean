@@ -773,6 +773,34 @@ def selectionOf (o : Occ) : Option Selection :=
   | .fieldEnd => some { path := o.path, stage := .label, editing := some picker }
   | .computed | .entryPoint => none
 
+/-- Whether a value is drawn as a line that's typed in place, and its text. -/
+def lineOf (v : Value) : Option String :=
+  match v with
+  | .record fields =>
+    if fields.length != 2 then none
+    else match v.text?, v.u64?, v.f64? with
+      | some s, _, _ => some s
+      | _, some n, _ => some (toString n)
+      | _, _, some x => some (Display.number x)
+      | _, _, _ => none
+  | _ => none
+
+/-- A selection as it's made: a line that's selected has the caret in it.
+There's no line selected with no caret, as there's a record or a list
+selected whole: a selection resting on a text, a number or a name that can
+be written is typing in it, the caret at its end, or at its start, with
+nothing done in it yet (`Editing.rested`). The Rust version's line is so
+too, by the editor it gives a selected line that has none. -/
+def withCaret (m : Model) (sel : Selection) (start : Bool := false) : Selection :=
+  if sel.editing.isNone && sel.stage == .edge && m.doc.writable m.library sel.path then
+    match (m.at? sel.path).bind lineOf with
+    | some text =>
+      { sel with
+        editing := some { toField := if start then (Deui.Field.of text).to 0 else .of text, picker := false,
+                          rested := true } }
+    | none => sel
+  else sel
+
 /-- The positions of the root notebook's entries, in order. -/
 def entryPositions (m : Model) : List Position :=
   ((Display.notebookEntries? m.doc.root).getD []).map (·.1)
@@ -787,7 +815,7 @@ def anchorFor (m : Model) (path : Path) : Option Path :=
     | _ => none
   else none
 
-def select (m : Model) (o : Occ) : Model :=
+def select (m : Model) (o : Occ) (start : Bool := false) : Model :=
   match o.kind with
   | .entryPoint =>
     -- A place to add an entry: its position is between the entry before
@@ -802,7 +830,7 @@ def select (m : Model) (o : Occ) : Model :=
       typingRun := false }
   | _ =>
     match selectionOf o with
-    | some sel => { m.change (.select (some sel)) with typingRun := false }
+    | some sel => { m.change (.select (some (m.withCaret sel start))) with typingRun := false }
     | none => m
 
 /-- The part a selection is drawn in: the one its path is in, or the one
@@ -850,11 +878,13 @@ def Layout.next (l : Layout) (from_ : Option (Nat × Spot)) (forward : Bool) (wa
     | none => others (if forward then l.parts else l.parts.reverse)
   found.bind (·.2.occ)
 
-/-- The selection moved to the next or previous thing drawn. -/
-def step (laid : Model → Layout) (m : Model) (forward : Bool) (want : OccKind → Bool := isPlace) : Model :=
+/-- The selection moved to the next or previous thing drawn. Arrived at
+a line, the caret is at its end, or with `start` at its start. -/
+def step (laid : Model → Layout) (m : Model) (forward : Bool) (want : OccKind → Bool := isPlace)
+    (start : Bool := false) : Model :=
   let l := laid m
   match l.next (l.here m) forward want with
-  | some o => m.select o
+  | some o => m.select o start
   | none => if want .insertion then m.change (.select none) else m
 
 /-- The places on the first of some lines that has any. -/

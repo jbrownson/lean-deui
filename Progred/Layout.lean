@@ -70,9 +70,10 @@ structure Span where
   /-- Room before its text, in pixels: a span with no text and some of
   this is so much of nothing. -/
   pad : Nat := 0
-  /-- For text being typed: where its caret is, and where what's selected
-  is anchored, in characters. -/
-  typing : Option (Nat × Nat) := none
+  /-- Whether it's what's being typed, drawn in the document's place: a
+  query, or a line the document doesn't have as it's typed. Where the caret
+  is in it isn't the span's to say: a caret moved changes no span. -/
+  typing : Bool := false
   /-- How wide it is, in pixels: worked out once, when the span is made,
   and kept with it. -/
   width : Nat := pad + (fontOf mono).width textSize text
@@ -166,5 +167,29 @@ def Line.placed (l : Line) : List (Nat × Span) :=
     | [] => []
     | s :: rest => (col, s) :: go (col + measure.width s) rest
   go l.indent l.cells
+
+/-- Of a line's spans, the one that shows the text of the line being
+typed at a path, with how far along the line it starts: the span of what's
+typed, where that's drawn in the document's place; or else the value's
+span that reads as the text does, between its quotes the second of those,
+for a text that's a quote itself. A text with nothing in it has no span,
+or an empty one: it's where the first of its value's spans ends, or where
+that starts when there's only the one, which is what stands for a name
+that's missing. -/
+def Line.textSpan (l : Line) (path : Path) (text : String) : Option (Nat × Span) :=
+  let placed := l.placed
+  match placed.find? (·.2.typing) with
+  | some found => some found
+  | none =>
+    let own := placed.filter fun p => p.2.occ.any fun o => o.path == path && o.kind == .value
+    let shows := own.filter (·.2.text == text)
+    match shows[1]? <|> shows[0]? with
+    | some found => some found
+    | none =>
+      if !text.isEmpty then none
+      else match own with
+        | [(col, s)] => some (col + s.pad, { text := "", face := s.face })
+        | (col, s) :: _ => some (col + measure.width s, { text := "", face := s.face })
+        | [] => none
 
 end Progred

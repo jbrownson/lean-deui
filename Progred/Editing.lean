@@ -256,18 +256,6 @@ def commit (m : Model) : Model :=
 
 /-! ## Lines -/
 
-/-- Whether a value is drawn as a line that's typed in place, and its text. -/
-def lineOf (v : Value) : Option String :=
-  match v with
-  | .record fields =>
-    if fields.length != 2 then none
-    else match v.text?, v.u64?, v.f64? with
-      | some s, _, _ => some s
-      | _, some n, _ => some (toString n)
-      | _, _, some x => some (Display.number x)
-      | _, _, _ => none
-  | _ => none
-
 /-- The document with a line's text written through: text as it is, a
 number when it reads as one; otherwise the document stays and the line
 shows what's typed. -/
@@ -285,36 +273,31 @@ def writeLine (m : Model) (path : Path) (text : String) : Model :=
   | some doc => m.write doc (typing := true) (at_ := some (path ++ [.key Kinds.bytes]))
   | none => m
 
-/-- The model with what's being typed changed: a line is written through. -/
+/-- The model with what's being typed changed: a line is written through,
+and whether the document then has it as typed is kept with it
+(`Editing.unwritten`), which is said here, where it's known, and not found
+by the view comparing the two. -/
 def retype (m : Model) (sel : Selection) (e : Editing) : Model :=
-  let m := (m.selecting (some { sel with editing := some e }))
-  if e.picker then m else writeLine m sel.path e.text
+  if e.picker then m.selecting (some { sel with editing := some e })
+  else
+    let m := writeLine m sel.path e.text
+    let unwritten := ((m.at? sel.path).bind lineOf) != some e.text
+    m.selecting (some { sel with editing := some { e with unwritten } })
 
-/-- A line that's selected has the caret in it: there's no line selected
-with no caret, as there's a record or a list selected whole. So a model
-resting on a text, a number or a name that can be written is typing in it,
-the caret at its end, or at its start, with nothing done in it yet
-(`Editing.rested`). The Rust version's line is so too, by the editor it
-gives a selected line that has none. -/
-def caretIn (m : Model) (start : Bool := false) : Model :=
+/-- A model whose selection, if it rests on a line, has the caret in it
+(`withCaret`): what a handler leaves resting is made so after it. -/
+def caretIn (m : Model) : Model :=
   match m.selection with
   | some sel =>
-    if sel.editing.isNone && sel.stage == .edge && m.doc.writable m.library sel.path then
-      match (m.at? sel.path).bind lineOf with
-      | some text =>
-        m.selecting (some { sel with
-          editing := some { toField := if start then (Deui.Field.of text).to 0 else .of text, picker := false,
-                            rested := true } })
-      | none => m
-    else m
+    let made := m.withCaret sel
+    if made.editing.isSome && sel.editing.isNone then m.selecting (some made) else m
   | none => m
 
-/-- A model that an arrow moved, from a selection at `from_`: arrived at a
-line from its left, the caret is at the line's start; from its right, or
-from above or below, at its end. Where the arrow moved nothing, the caret
-stays where it is. -/
-def arrived (m : Model) (from_ : Option Path) (start : Bool) : Model :=
-  if m.selection.map (·.path) == from_ then m else m.caretIn start
+/-- A model about to move on from where it's typing. A line the document
+has as typed is left as it is, for the selection made next to take its
+place; a query, a label, or a line the document doesn't have ends first. -/
+def leaving (m : Model) (sel : Selection) (stop : Model → Selection → Model) : Model :=
+  if sel.stage == .edge && sel.editing.any (fun e => !e.picker && !e.unwritten) then m else stop m sel
 
 /-! ## Keys -/
 
@@ -589,17 +572,21 @@ def fieldKey (f : Deui.Field) (code mods : UInt32) : Option (Deui.Field × Optio
   let action := held Deui.App.Mods.control || held Deui.App.Mods.super
   let line := held Deui.App.Mods.super
   let word := held Deui.App.Mods.control || held Deui.App.Mods.alt
-  let back := if line then 0 else if word then Deui.Breaks.wordStart f.text f.caret else Deui.Breaks.prev f.text f.caret
-  let on := if line then f.text.length else if word then Deui.Breaks.wordEnd f.text f.caret
+  -- Where the caret would go back to, and on to: asked of ICU only by a
+  -- key that goes there.
+  let back (_ : Unit) : Nat :=
+    if line then 0 else if word then Deui.Breaks.wordStart f.text f.caret else Deui.Breaks.prev f.text f.caret
+  let on (_ : Unit) : Nat :=
+    if line then f.text.length else if word then Deui.Breaks.wordEnd f.text f.caret
     else Deui.Breaks.next f.text f.caret
   let plain := !shift && !line && !word
   let moved (g : Deui.Field) : Option (Deui.Field × Option String) := if g == f then none else some (g, none)
-  if code == keyLeft then moved (if f.selecting && plain then f.to f.lo else f.to back shift)
-  else if code == keyRight then moved (if f.selecting && plain then f.to f.hi else f.to on shift)
+  if code == keyLeft then moved (if f.selecting && plain then f.to f.lo else f.to (back ()) shift)
+  else if code == keyRight then moved (if f.selecting && plain then f.to f.hi else f.to (on ()) shift)
   else if code == keyHome then some (f.to 0 shift, none)
   else if code == keyEnd then some (f.to f.text.length shift, none)
-  else if code == keyBackspace then (if f.text.isEmpty then none else some (f.erase back, none))
-  else if code == keyDelete then (if f.text.isEmpty then none else some (f.erase on, none))
+  else if code == keyBackspace then (if f.text.isEmpty then none else some (f.erase (back ()), none))
+  else if code == keyDelete then (if f.text.isEmpty then none else some (f.erase (on ()), none))
   else if action && code == 'a'.toNat.toUInt32 then (if shift then moved f.collapse else moved f.all)
   else if action && code == 'c'.toNat.toUInt32 && f.selecting then some (f, some f.selected)
   else if action && code == 'x'.toNat.toUInt32 && f.selecting then some (f.put "", some f.selected)
@@ -630,29 +617,28 @@ def keyF10 : UInt32 := 63245
 /-- Where carets stand in a span's text. -/
 def caretsIn (s : Span) : Array Nat := s.font.carets textSize s.text
 
-/-- A press on a line's span that shows `o`, `at_` pixels along the line,
-whose spans are `placed`, if it's a line of text's to take. On the text
+/-- A press on a span of `line` that shows `o`, `at_` pixels along the
+line, if it's a line of text's to take. On the text
 being typed, it's the text's (`fieldPressed`). On a text, a number or a
 name that isn't being typed in, it selects that and starts typing in it
 with the same press, as a press on a line does in the Rust version: the
 caret goes where the press was. A press beside the text, on its quotes,
 goes to that end of it. -/
-def pressedText (m : Model) (placed : List (Nat × Span)) (o : Occ) (at_ : Nat) (clicks mods : UInt32) : Option Model :=
+def pressedText (m : Model) (line : Line) (o : Occ) (at_ : Nat) (clicks mods : UInt32) : Option Model :=
   let typed := m.selection.bind fun sel => sel.editing.bind fun e =>
-    if sel.path == o.path then (placed.find? (·.2.typing.isSome)).map fun found => (sel, e, found) else none
+    if sel.path == o.path then some (sel, e) else none
   match typed with
-  | some (sel, e, (col, s)) =>
-    let (field, drag) := fieldPressed e.toField (caretsIn s) (at_ - (col + s.pad)) clicks mods
-    some { m.selecting (some { sel with editing := some { e with toField := field, rested := false } }) with
-      drag := some drag, typingRun := false }
+  | some (sel, e) =>
+    -- With no span that shows the text, the caret stays where it is.
+    (line.textSpan sel.path e.text).map fun (col, s) =>
+      let (field, drag) := fieldPressed e.toField (caretsIn s) (at_ - (col + s.pad)) clicks mods
+      { m.selecting (some { sel with editing := some { e with toField := field, rested := false } }) with
+        drag := some drag, typingRun := false }
   | none =>
     if o.kind == .value && m.doc.writable m.library o.path then
       ((m.at? o.path).bind lineOf).bind fun text =>
-        -- The span that shows the text: the one of this value's that reads
-        -- as it does, and between the quotes, the second of those, for a
-        -- text that's a quote itself. With none, the caret goes to the end.
-        let shows := placed.filter fun p => p.2.occ == some o && p.2.text == text
-        let (field, drag) := match shows[1]? <|> shows[0]? with
+        -- With no span that shows the text, the caret goes to its end.
+        let (field, drag) := match line.textSpan o.path text with
           | some (col, s) => fieldPressed ((Deui.Field.of text).to 0) (caretsIn s) (at_ - (col + s.pad)) clicks mods
           | none => (.of text, (text.length, 1))
         let m := m.select o
@@ -903,7 +889,7 @@ def key (laid : Model → Layout) (m : Model) (code mods : UInt32) : Model :=
   match m.selection with
   | none =>
     if code == keyDown || code == keyRight || code == keyTab then
-      (m.step laid true (if code == keyTab then isTabStop else isPlace)).arrived none (code == keyRight)
+      m.step laid true (if code == keyTab then isTabStop else isPlace) (code == keyRight)
     else m
   | some sel =>
     match sel.editing with
@@ -918,19 +904,20 @@ def key (laid : Model → Layout) (m : Model) (code mods : UInt32) : Model :=
       -- Not the line's: an arrow that would go off its start or its end
       -- leaves it, and Backspace or Delete on a line with nothing in it
       -- takes away what's there.
-      if code == keyLeft then (if shift then m else ((stopTyping m sel).step laid false).arrived (some sel.path) false)
-      else if code == keyRight then
-        (if shift then m else ((stopTyping m sel).step laid true).arrived (some sel.path) true)
+      -- Arrived at a line from its left, the caret is at the line's start;
+      -- from anywhere else, at its end.
+      if code == keyLeft then (if shift then m else (leaving m sel stopTyping).step laid false)
+      else if code == keyRight then (if shift then m else (leaving m sel stopTyping).step laid true isPlace true)
       else if (code == keyBackspace || code == keyDelete) && e.text.isEmpty then
         delete laid m { sel with editing := none }
       else if code == keyUp then
         if e.picker && !(offers m).isEmpty then
           (m.selecting (some { sel with editing := some { e with choice := e.choice - 1 } }))
-        else (stopTyping m sel).stepLine laid false
+        else (leaving m sel stopTyping).stepLine laid false
       else if code == keyDown then
         if e.picker && !(offers m).isEmpty then
           (m.selecting (some { sel with editing := some { e with choice := min (e.choice + 1) ((offers m).length - 1) } }))
-        else (stopTyping m sel).stepLine laid true
+        else (leaving m sel stopTyping).stepLine laid true
       else if code == keyReturn then
         if e.picker then
           if command then m
@@ -953,8 +940,8 @@ def key (laid : Model → Layout) (m : Model) (code mods : UInt32) : Model :=
         else leave laid m sel
       else m
     | none =>
-      if code == keyLeft then (m.step laid false).arrived (some sel.path) false
-      else if code == keyRight then (m.step laid true).arrived (some sel.path) true
+      if code == keyLeft then m.step laid false
+      else if code == keyRight then m.step laid true isPlace true
       else if code == keyUp then m.stepLine laid false
       else if code == keyDown then m.stepLine laid true
       else if code == keyTab then m.step laid (!shift) isTabStop

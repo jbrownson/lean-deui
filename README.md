@@ -236,11 +236,11 @@ kind. `examples/projections.gid` has one of each: a fraction, and a bar as
 long as its amount.
 
 On a notebook of 3,300 lines in 300 entries (`progred_measure 300`): the
-wheel takes about 55 µs, an arrow key 0.27 ms, a keystroke of typing 0.1 to
-0.3 ms, a function added 0.5 ms, and writing a definition that a tenth of
+wheel takes about 55 µs, an arrow key 75 µs, a keystroke of typing 0.2 to
+0.35 ms, a function added 0.5 ms, and writing a definition that a tenth of
 the entries reach 6 ms, against 30 ms to lay the document out from
 nothing. On the same entries as one part, a list at the root
-(`progred_measure 300 one`): an arrow key 0.6 ms, a keystroke 0.3 to
+(`progred_measure 300 one`): an arrow key 75 µs, a keystroke 0.3 to
 0.5 ms, a function added 0.8 ms. `docs/progred-port.md`
 says what each of those is made of, and what's owed.
 

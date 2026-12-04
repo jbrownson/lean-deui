@@ -45,6 +45,12 @@ Read `README.md` first for what the repository is.
   (`ui/puri/src/edit.rs` in progred).
   Don't step a caret by one character, or find a word by looking for
   spaces: ask the library.
+- The caret, and what's selected of a text, are drawn by the selection's
+  layer over the span that shows the text (`Line.textSpan`), and aren't
+  in the span: don't put in a span, or anything else the layout reads,
+  what the layout doesn't depend on. A line's typed text is drawn in the
+  document's place only while it isn't the document's
+  (`Editing.unwritten`), which is said by whoever writes it (`retype`).
 
 ## Progred
 

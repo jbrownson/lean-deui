@@ -202,7 +202,7 @@ completion, defs' `projection` and `offers`, handlers written in Grap.
   `Deui.Field`: text, a caret, and where what's selected is anchored,
   with one set of keys (`fieldKey`). Where a caret can stand and where
   words are is ICU's to say, and where a caret is drawn HarfBuzz's, from
-  the text shaped whole, in one span (`Span.typing`). The behaviours
+  the text shaped whole, in one span. The behaviours
   are the Rust version's text box's (`ui/puri/src/edit.rs` there), with
   its keys: a press on a line selects it and starts typing in it, the
   caret at the nearest place to the press, and with Shift what's
@@ -225,10 +225,11 @@ completion, defs' `projection` and `offers`, handlers written in Grap.
   those in. As in the Rust version, a line that's selected is always
   being typed in: there's no line selected whole with no caret, the
   caret is the selection, and what's selected is what's selected of the
-  text. `caretIn` says so in one place, after every event's handler: a
-  model resting on a text, a number or a name that can be written has
-  the caret at its end, and an arrow that arrived from its left
-  (`arrived`) at its start. Return in a line where something's been
+  text. `withCaret` says so where a selection is made: one resting on
+  a text, a number or a name that can be written has the caret at its
+  end, and one an arrow arrived at from its left has it at its start;
+  `caretIn`, after every event's handler, does the same for what a
+  handler left resting. Return in a line where something's been
   typed, or the caret put somewhere, ends that, the caret back at the
   end and a number read as it was written; Return in one where nothing's
   been done (`Editing.rested`) adds a peer, as on any value. Escape lets
@@ -397,12 +398,28 @@ completion, defs' `projection` and `offers`, handlers written in Grap.
   text of the lines that show, a layer of its own, with the mark on the
   other places the selected cell is: an arrow key that lands on a record,
   a list or a cell lays nothing out, and draws the wash of the window's
-  lines again. One that lands on a line doesn't rest: the line has the
-  caret in it, its span says where (`Span.typing`), and so its part is
-  laid out again, as a keystroke's is. That's what an arrow key costs
-  now, 0.27 ms where it was 60 µs, and it's owed: the caret and what's
-  selected could be drawn in the wash's layer, over a span that doesn't
-  change.
+  lines again.
+- **The caret is drawn over the text, and isn't in it.** A line with the
+  caret in it is the document's own text, laid out as it is with nothing
+  selected: where the caret is, and what's selected of the text, is
+  nothing the layout reads, so neither is in a span. The selection's
+  layer draws them, over the span that shows the text
+  (`Line.textSpan`), with the outline of the text's bounds. An arrow key
+  that lands on a text, a caret moved, and the pointer dragged through a
+  text lay nothing out: 75 µs, a record or a text alike. When the caret
+  was kept in the span (`Span.typing` held its place), landing on a text
+  laid its part out again, as a keystroke does, and cost 0.27 ms; the
+  derivative was right, and was given something to depend on that the
+  layout didn't. What's typed is drawn in the document's place only
+  where it isn't the document's: a query, a label, and a number that
+  doesn't read as one yet (`Editing.unwritten`, which `retype` says when
+  it writes, where it's known; the view doesn't compare the two to find
+  out, and the fuzz checks that what's said is so). A selection is made
+  with its caret in one change (`withCaret`), not made and then given
+  one, which drew the selection's layer twice. And a key in a line asks
+  ICU where the caret could go only if it's a key that goes there: asked
+  on every key, that was 20 to 40 µs of each, and the 1.4 ms ICU takes
+  to load on the first.
 - **A part takes nothing from the parts beside it.** An entry being added is
   anchored to the entry it's before, or to the entries' end, and that part
   draws it. The place to add an entry is before each entry and at the end, and
@@ -605,11 +622,11 @@ back gives the document it began from; the window was driven under Xvfb):
   in place.
 - The view by derivative, down to a node's own doc. `progred_measure`, on a
   notebook of 3,300 lines in 300 entries, a tenth of which reach each of
-  ten definitions: the wheel about 55 µs, an arrow key 0.27 ms, a keystroke
+  ten definitions: the wheel about 55 µs, an arrow key 75 µs, a keystroke
   0.1 to 0.3 ms, a function added 0.5 ms, a definition written 6 ms,
   against 30 ms to lay it out from nothing. On the same entries as one
   part, a list of 300 records at the root (`progred_measure 300 one`): an
-  arrow key 0.6 ms, a keystroke 0.3 to 0.5 ms, a function added 0.8 ms, a
+  arrow key 75 µs, a keystroke 0.3 to 0.5 ms, a function added 0.8 ms, a
   definition written 9 ms. With a width shaped each time it's asked for,
   not kept with its span, each is about twice that. What the
   view costs, above, has the rest. `progred_measure 300 structure` times

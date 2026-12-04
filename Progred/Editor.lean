@@ -78,48 +78,51 @@ def span (placed : List (Nat × Span)) (which : Span → Bool) (least : Nat) (co
     else [.fill (x first.1 - 2) 1 (px (max least (stop - first.1)) + 4) (px Model.lineHeight - 2) color]
 
 /-- One line, as a row's parts, from the row's top left: what an
-evaluation's error is about on red, the text, a caret, and a target on
-each span that shows something, tagged with where the span is in the line. -/
+evaluation's error is about on red, the text, and a target on each span
+that shows something, tagged with where the span is in the line. -/
 def lineParts (line : Line) : List Scene :=
   let placed := line.placed
   let errors := span placed (fun s => (s.occ.map (·.failed)).getD false) 0 mistaken
   let texts := placed.filterMap fun (col, s) =>
     if s.text.trimAscii.isEmpty then none
     else some (Scene.label (x (col + s.pad)) 2 s.font textSize (color s.face) s.text)
-  -- Text being typed: what's selected of it on a wash, and its caret.
-  let typed := placed.flatMap fun (col, s) =>
-    match s.typing with
-    | some (caret, anchor) =>
-      let at_ := caretsOf s
-      let from_ := at_ (min caret anchor)
-      (if caret == anchor then []
-        else [Scene.fill (x (col + from_)) 2 (px (at_ (max caret anchor) - from_)) (px Model.lineHeight - 4) picked]) ++
-        [Scene.fill (x (col + at_ caret) - 1) 2 2 (px Model.lineHeight - 4) accent]
-    | none => []
-  let picks := typed.dropLast
-  let carets := typed.getLast?.toList
   let targets := placed.zipIdx.filterMap fun ((col, s), i) =>
     if s.occ.isSome && !s.text.isEmpty then
       some (Scene.target (x col) 0 (px (measure.width s)) (px Model.lineHeight) (i + 1).toUInt32)
     else none
-  errors ++ picks ++ texts ++ carets ++ targets
+  errors ++ texts ++ targets
 
-/-- What's washed over the lines: where the selection is, whether it's
-typing there, and the cell it's on. -/
+/-- What's washed over the lines: where the selection is, the text being
+typed there with its caret and where what's selected of it is anchored,
+and the cell it's on. -/
 structure Paint where
   selection : Option (Path × Stage)
-  typing : Bool
+  typing : Option Deui.Field
   marked : Option CellId
   deriving DecidableEq
 
 def paint (m : Model) : Paint :=
-  ⟨m.selection.map fun sel => (sel.path, sel.stage), (m.selection.bind (·.editing)).isSome, m.selectedCell⟩
+  ⟨m.selection.map fun sel => (sel.path, sel.stage), (m.selection.bind (·.editing)).map (·.toField), m.selectedCell⟩
+
+/-- The caret in a line's text, and what's selected of the text on a wash
+under it: drawn over the span that shows the text (`Line.textSpan`), by
+where HarfBuzz stands the carets in it. -/
+def caretParts (line : Line) (path : Path) (f : Deui.Field) : List Scene :=
+  match line.textSpan path f.text with
+  | some (col, s) =>
+    let at_ := caretsOf s
+    (if f.selecting then
+        [Scene.fill (x (col + at_ f.lo)) 2 (px (at_ f.hi - at_ f.lo)) (px Model.lineHeight - 4) picked]
+      else []) ++
+      [Scene.fill (x (col + at_ f.caret) - 1) 2 2 (px Model.lineHeight - 4) accent]
+  | none => []
 
 /-- A line's washes: the selection's, and a mark on the other places the
 selected cell is. A value selected whole is washed. Where there's a caret,
 the caret is the selection, and what's selected is what's selected of the
 text: the text's bounds are outlined, to show where it ends, and not
-washed, as the Rust version's are. -/
+washed, as the Rust version's are. The caret is drawn here, and not with
+the line's text: moved, it draws this again, and lays nothing out. -/
 def washParts (p : Paint) (line : Line) : List Scene :=
   if p.selection.isNone && p.marked.isNone then []
   else
@@ -136,7 +139,10 @@ def washParts (p : Paint) (line : Line) : List Scene :=
           some (Scene.fill (x col - 2) 1 (px (measure.width s) + 4) (px Model.lineHeight - 2) same)
         else none
       | none => none
-    others ++ span placed selected 8 (if p.typing then accent else wash) p.typing
+    let typed := match p.selection, p.typing with
+      | some (path, _), some f => caretParts line path f
+      | _, _ => []
+    others ++ span placed selected 8 (if p.typing.isSome then accent else wash) p.typing.isSome ++ typed
 
 /-! ## The view -/
 
@@ -337,15 +343,17 @@ theorem rowsLayer_ok : rowsLayer.ok :=
 /-- The span that shows the text being typed, with its line and where it
 starts along it. It's on the line the selection starts on. -/
 def typingSpan (m : Model) (l : Model.Layout) : Option (Nat × Nat × Span) :=
-  (l.here m).bind fun (b, here) =>
-    (l.parts[b]?).bind fun lines =>
-      (lines[here.line]?).bind fun line =>
-        (line.placed.find? (·.2.typing.isSome)).map fun (col, s) => (l.lineOf b + here.line, col, s)
+  m.selection.bind fun sel => sel.editing.bind fun e =>
+    (l.here m).bind fun (b, here) =>
+      (l.parts[b]?).bind fun lines =>
+        (lines[here.line]?).bind fun line =>
+          (line.textSpan sel.path e.text).map fun (col, s) => (l.lineOf b + here.line, col, s)
 
 /-- Where the caret is: its line and column. It's on the line the
 selection starts on. -/
 def caretAt (m : Model) (l : Model.Layout) : Option (Nat × Nat) :=
-  (typingSpan m l).bind fun (line, col, s) => s.typing.map fun (caret, _) => (line, col + caretsOf s caret)
+  (typingSpan m l).bind fun (line, col, s) =>
+    (m.selection.bind (·.editing)).map fun e => (line, col + caretsOf s e.caret)
 
 /-- The card of offers, under the caret: up to 8, the chosen one marked. -/
 def offersCard (m : Model) (l : Model.Layout) : List Scene :=
@@ -622,11 +630,13 @@ def clicked (l : Model.Layout) (m : Model) (h : Hit) (at_ : Nat) (clicks mods : 
       | some (lines, i) =>
         -- The span pressed, among its line's; a press on a line of text
         -- is the text's.
-        let placed := ((lines[i]?).map (·.placed)).getD []
-        match (placed[h.tag.toNat - 1]?).bind (·.2.occ) with
-        | some o =>
-          if h.tag == 0 then m
-          else (Model.pressedText m placed o (at_ - Model.margin) clicks mods).getD (m.select o)
+        match lines[i]? with
+        | some line =>
+          match (line.placed[h.tag.toNat - 1]?).bind (·.2.occ) with
+          | some o =>
+            if h.tag == 0 then m
+            else (Model.pressedText m line o (at_ - Model.margin) clicks mods).getD (m.select o)
+          | none => m
         | none => m
       | none => m
     | _ => m

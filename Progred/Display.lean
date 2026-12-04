@@ -38,6 +38,11 @@ structure Editing extends Deui.Field where
   Once something's typed, or the caret's put somewhere, Return ends that
   first. -/
   rested : Bool := false
+  /-- Whether what's typed in a line isn't what the document has there: a
+  number that doesn't read as one yet. Then it's drawn in the document's
+  place; otherwise the document's own text is what's shown, and the caret
+  is drawn over it. -/
+  unwritten : Bool := false
   deriving DecidableEq, Inhabited
 
 structure Selection where
@@ -203,10 +208,9 @@ def kidHere (hint : Hint) : B Doc :=
 def occ (path : Path) (kind : OccKind) (d : Doc) (cell : Option CellId := none) : Doc :=
   Doc.marked ⟨path, kind, kind == .value && errors.contains path, cell⟩ d
 
-/-- The text being typed, in one span, with where its caret and what's
-selected are. -/
+/-- The text being typed, in one span, marked as that. -/
 def typing (e : Editing) (face : Face) : Doc :=
-  .text { text := e.text, face, typing := some (e.caret, e.anchor) }
+  .text { text := e.text, face, typing := true }
 
 /-- The editing at a path, if the selection is typing there in `stage`. -/
 def editingAt (path : Path) (stage : Stage) : Option Editing :=
@@ -976,11 +980,15 @@ def covers (sel : Selection) (o : Occ) : Bool :=
   | .label => o.kind == .fieldEnd && o.path == sel.path
   | _ => sel.path.isPrefixOf o.path && !(o.kind == .label && o.path == sel.path) && o.kind != .fieldEnd
 
-/-- Whether a selection changes what's drawn: one being typed in, and one
-where there's no value yet, which has a hole or a label drawn for it. A
+/-- Whether a selection changes what's drawn: one where there's no value
+yet, which has a hole or a label drawn for it; a query being typed over a
+value; and a line being typed that the document doesn't have as typed. A
 selection that rests on a value is washed over what's drawn, and changes
-none of it. -/
-def drawnSelection (sel : Selection) : Bool := sel.stage != .edge || sel.editing.isSome
+none of it; nor does a caret in a line the document has, which is drawn
+over the line: where the caret is, and what's selected of the text, is
+nothing the layout reads. -/
+def drawnSelection (sel : Selection) : Bool :=
+  sel.stage != .edge || sel.editing.any fun e => e.picker || e.unwritten
 
 /-- What of the editor's state the parts are drawn with: of the selection,
 only one that changes what's drawn. -/
