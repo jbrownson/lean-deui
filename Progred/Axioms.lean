@@ -90,3 +90,6 @@ or a new axiom. -/
 
 /-- info: 'Progred.Editor.emitted_all' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Editor.emitted_all
+
+/-- info: 'Progred.Model.enact_joined' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Model.enact_joined

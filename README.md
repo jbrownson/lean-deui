@@ -202,7 +202,8 @@ version does, what this one decides, and what isn't here yet.
 - `Model.lean`, `Editing.lean`: the editor: selection, navigation by what's
   drawn, holes answered by offers as you type, lines typed in place, and
   undo, which is the changes that take a step back: a write taken back
-  gives the document as it was (`write_undone`). What the view reads
+  gives the document as it was (`write_undone`), a run of typing as one
+  step (`enact_joined`). What the view reads
   can't be set directly, only changed with the change noted, so a
   model's edits say all a handler did (`emitted_all`). A line's text is kept
   once, in the document: the caret in it is two places, and after typing

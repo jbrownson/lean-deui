@@ -379,7 +379,20 @@ completion, defs' `projection` and `offers`, handlers written in Grap.
   taken back, is the document as it was, with the folds, the selection at
   rest where it was, and the steps there were before. `undone_redone` and
   `redone_undone` say a step taken back and made again, or made again and
-  taken back, leaves the document as it was. A record's fields are kept
+  taken back, leaves the document as it was. A run of typing is one
+  step, the one its first keystroke made. A keystroke that joins it
+  leaves that step as it is where the step's first change leaves
+  nothing of the keystroke (`covers`): for a cell's definition written
+  again, that's so by which cell it is; within the root it's looked at,
+  the root the change gives after the keystroke compared with the root
+  it gave before, as `back` looks at what it gives. Where it doesn't,
+  what takes the keystroke back goes before the step. `enact_joined`
+  says that either way a step back after the keystroke gives the
+  document a step back gave before it; so, with `write_undone` for the
+  first keystroke, a run taken back is the document before the run.
+  The join used to drop what took a keystroke back when it was at the
+  same place as the step's first change, by the kind of change and its
+  path, and that this was enough wasn't looked at or proved. A record's fields are kept
   in label order by everything that makes one; where a record isn't, a
   write within it isn't taken back exactly by a write, and the root as it
   was is put back. A step is made by `enact`, which is what `write` does
@@ -714,10 +727,6 @@ Not here yet:
   - A frame that follows another on its line, when that one's width
     changes, is laid out again where it now starts, though only an
     alternative that no longer fits could change it.
-  - A run of typing is one undo step, kept as what takes back its first
-    keystroke: that the rest were written at the same place, and so are
-    taken back with it, isn't looked at, and `write_undone` leaves it
-    out. The fuzz types, and takes it back.
   - An arrow key reads the lines of its part from the top to where the
     selection starts, each time; the frames know where that is. Settling
     reads them so too, after any edits, to see the selection is drawn:

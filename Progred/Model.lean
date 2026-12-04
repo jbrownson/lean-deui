@@ -326,15 +326,21 @@ first. -/
 private def changing (m : Model) (changes : List Change) : Model × List Change :=
   changes.foldl (fun (made : Model × List Change) c => (made.1.noting c, made.1.back c :: made.2)) (m, [])
 
-/-- Whether two changes are at the one place, so that the second made after
-the first leaves nothing of the first. -/
-def _root_.Progred.Change.sameSpot : Change → Change → Bool
-  | .cell a _, .cell b _ => a == b
-  | .entry i _, .entry j _ => i == j
-  | .entryAt i r _, .entryAt j q _ => i == j && r == q
-  | .rootAt r _, .rootAt q _ => r == q
-  | .root _, .root _ => true
-  | _, _ => false
+/-- Whether a change is within the root: it leaves the definitions, the
+selection and the folds as they are. -/
+def _root_.Progred.Change.inRoot : Change → Bool
+  | .entry .. | .entryAt .. | .entryIn .. | .entryOut .. | .root _ | .rootAt .. => true
+  | _ => false
+
+/-- Whether a change `h`, made after `changes`, leaves nothing of them: `m`
+is the model before them and `m'` the one after. For a cell's definition
+written, and `h` writing that cell's, it's so. For changes within the
+root it's looked at: the root that `h` gives after them is compared with
+the root it gave before. Otherwise it isn't taken to be so. -/
+def covers (m m' : Model) (changes : List Change) (h : Change) : Bool :=
+  match changes, h with
+  | [.cell a _], .cell b _ => a == b
+  | _, _ => changes.all (·.inRoot) && h.inRoot && equal (h.read m'.toRead).doc.root (h.read m.toRead).doc.root
 
 /-- A selection at rest, as a step taken back or made again leaves it:
 nothing being typed. A place open for a value stays open, since there may
@@ -350,14 +356,16 @@ def _root_.Progred.Change.rested : Change → Change
 /-- The model with changes made, as a step that can be taken back, unless
 it joins a run of typing. The step is what takes the changes back, then
 the selection and the folds as they were. A run of typing is one step:
-what takes back its first keystroke takes back the rest, written at the
-same place. -/
+a keystroke that joins it leaves the run's step as it is where the step's
+first change leaves nothing of the keystroke (`covers`), as it does when
+both write the one place; and where it doesn't, what takes the keystroke
+back goes before the step. -/
 def enact (m : Model) (changes : List Change) (typing : Bool := false) : Model :=
   let made := m.changing changes
   let undo :=
     match typing && m.typingRun, m.undo with
     | true, step :: rest =>
-      (made.2.filter (fun b => !(step.head?.map b.sameSpot).getD false) ++ step) :: rest
+      (if step.head?.any (covers m made.1 changes) then step else made.2 ++ step) :: rest
     | _, steps =>
       (made.2 ++ [.select (m.selection.map (·.rested)), .folds m.folds]) :: steps
   { made.1 with redo := [], stale := true, dirty := true, typingRun := typing, undo }
@@ -660,6 +668,89 @@ theorem enact_undone (m : Model) (changes : List Change) (typing : Bool)
       ((m.changing changes).2 ++ [.select (m.selection.map (·.rested)), .folds m.folds])).1.selection = _
     rw [run]
     rfl
+
+/-- Changes within the root leave the definitions and the folds as they
+were. -/
+theorem inRoot_read (c : Change) (h : c.inRoot = true) (r : Read) :
+    (c.read r).doc.cells = r.doc.cells ∧ (c.read r).folds = r.folds := by
+  cases c <;> first | exact ⟨rfl, rfl⟩ | cases h
+
+theorem inRoot_changing (cs : List Change) : ∀ (m : Model), cs.all (·.inRoot) = true →
+    (m.changing cs).1.doc.cells = m.doc.cells ∧ (m.changing cs).1.folds = m.folds := by
+  induction cs with
+  | nil => exact fun _ _ => ⟨rfl, rfl⟩
+  | cons c cs ih =>
+    intro m h
+    rw [List.all_cons, Bool.and_eq_true] at h
+    rw [changing_model]
+    show (cs.foldl noting (m.noting c)).doc.cells = _ ∧ (cs.foldl noting (m.noting c)).folds = _
+    rw [← changing_model]
+    have rest := ih (m.noting c) h.2
+    have one := inRoot_read c h.1 m.toRead
+    exact ⟨rest.1.trans one.1, rest.2.trans one.2⟩
+
+/-- Where a change covers the changes made before it, making it gives the
+document it would have given without them. -/
+theorem covers_sameDoc (m : Model) (changes : List Change) (h : Change)
+    (c : covers m (m.changing changes).1 changes h = true) :
+    ((m.changing changes).1.noting h).sameDoc (m.noting h) := by
+  unfold covers at c
+  split at c
+  · next a v b w =>
+    have same : a = b := by simpa using c
+    subst same
+    refine ⟨rfl, fun x => ?_, rfl⟩
+    show (defined (defined m.doc.cells a v) a w)[x]? = (defined m.doc.cells a w)[x]?
+    by_cases e : x = a
+    · subst e
+      rw [defined_self, defined_self]
+    · rw [defined_other _ _ _ _ e, defined_other _ _ _ _ e, defined_other _ _ _ _ e]
+  · simp only [Bool.and_eq_true] at c
+    obtain ⟨⟨inRoot, hRoot⟩, root⟩ := c
+    have kept := inRoot_changing changes m inRoot
+    have after := inRoot_read h hRoot (m.changing changes).1.toRead
+    have before := inRoot_read h hRoot m.toRead
+    refine ⟨equal_sound _ _ root, fun x => ?_, ?_⟩
+    · show (h.read (m.changing changes).1.toRead).doc.cells[x]? = (h.read m.toRead).doc.cells[x]?
+      rw [after.1, before.1, kept.1]
+    · show (h.read (m.changing changes).1.toRead).folds = (h.read m.toRead).folds
+      rw [after.2, before.2, kept.2]
+
+/-- A keystroke that joins a run of typing leaves what taking the run back
+gives: the document and the folds that a step back gave before the
+keystroke, a step back gives after it, and the steps there are to take
+back after that are the same. With `write_undone` for the run's first
+keystroke: a run of typing taken back gives the document as it was before
+the run. -/
+theorem enact_joined (m : Model) (changes : List Change) (step : List Change) (rest : List (List Change))
+    (run : m.typingRun = true) (h : m.undo = step :: rest) :
+    (m.enact changes true).undone.sameDoc m.undone ∧ (m.enact changes true).undone.undo = m.undone.undo := by
+  have made : (m.enact changes true).sameDoc (m.changing changes).1 := ⟨rfl, fun _ => rfl, rfl⟩
+  rw [undone_step m step rest h]
+  by_cases c : step.head?.any (covers m (m.changing changes).1 changes) = true
+  · have joined : (m.enact changes true).undo = step :: rest := by
+      simp only [enact, run, h, Bool.and_self, c, if_true]
+    rw [undone_step _ _ _ joined]
+    refine ⟨?_, rfl⟩
+    show ((m.enact changes true).changing step).1.sameDoc (m.changing step).1
+    cases step with
+    | nil => simp at c
+    | cons first more =>
+      have covered : covers m (m.changing changes).1 changes first = true := by simpa using c
+      rw [changing_model, changing_model]
+      show (more.foldl noting ((m.enact changes true).noting first)).sameDoc (more.foldl noting (m.noting first))
+      rw [← changing_model, ← changing_model]
+      have one : ((m.enact changes true).noting first).sameDoc ((m.changing changes).1.noting first) :=
+        ⟨rfl, fun _ => rfl, rfl⟩
+      exact changing_sameDoc' more (one.trans (covers_sameDoc m changes first covered))
+  · have joined : (m.enact changes true).undo = ((m.changing changes).2 ++ step) :: rest := by
+      simp only [enact, run, h, Bool.and_self, c]
+      rfl
+    rw [undone_step _ _ _ joined]
+    refine ⟨?_, rfl⟩
+    show ((m.enact changes true).changing ((m.changing changes).2 ++ step)).1.sameDoc (m.changing step).1
+    rw [changing_append]
+    exact changing_sameDoc' step ((changing_sameDoc' (m.changing changes).2 made).trans (changing_back changes m))
 
 /-- So a document written, and the write taken back, gives the document
 as it was. -/
