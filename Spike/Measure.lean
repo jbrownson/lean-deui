@@ -137,6 +137,11 @@ def main (args : List String) : IO Unit := do
       if args.contains "arrow" then
         let _ ← timed "an arrow key, 1000 times" m ((List.replicate 500 (key 63233)) ++ List.replicate 500 (key 63232))
         return
+      -- The pointer moved along a line and down the window: onto another span each time, or onto none.
+      let m ← timed "the pointer moved" m ((List.range 40).map fun i =>
+        App.Event.move (20 + 13 * i).toFloat (60 + 15 * i).toFloat)
+      let m ← timed "the pointer moved, within a span" m ((List.range 40).map fun i =>
+        App.Event.move (60 + i % 2).toFloat 54)
       let m ← timed "the wheel, with something selected" m (List.replicate 20 (.scroll 0 0 0 (-1)))
       let m ← timed "a new entry, typed" m ([key 13] ++ ("\"some words".toList.map fun c => .text c.toString) ++ [key 13])
       let m ← timed "typing in it" m ("and more".toList.map fun c => App.Event.text c.toString)

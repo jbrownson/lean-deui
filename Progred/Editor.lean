@@ -30,6 +30,12 @@ def chosen : UInt32 := 0xD3E4FF
 def mistaken : UInt32 := 0xFFD9D6
 def same : UInt32 := 0xE4ECF7
 def picked : UInt32 := 0xB3D7FF
+/-- What the pointer is on: a faint wash of the accent, and a ring of it,
+lighter than the selection's; and fainter still, the other places the cell
+it's on is. As the Rust version's hover marks, on white. -/
+def hoverWash : UInt32 := 0xEBF4FF
+def hoverRing : UInt32 := 0x73B6FF
+def hoverSame : UInt32 := 0xF2F8FF
 
 def color : Face → UInt32
   | .ink => 0x212B41
@@ -66,16 +72,25 @@ def caretsOf (s : Span) : Nat → Nat :=
   let carets := s.font.carets textSize s.text
   fun i => s.pad + carets.getD (min i (carets.size - 1)) 0
 
+/-- Where a line's spans that `which` picks reach, from the first to the
+last: where that starts along the line, and how wide it is, `least` at
+least. -/
+def extent (placed : List (Nat × Span)) (which : Span → Bool) (least : Nat) : Option (Nat × Nat) :=
+  match placed.filter fun p => which p.2 with
+  | [] => none
+  | first :: rest =>
+    let stop := (first :: rest).foldl (fun acc p => max acc (p.1 + measure.width p.2)) first.1
+    some (first.1, max least (stop - first.1))
+
 /-- A line's spans that `which` picks, as one wash from the first to the
 last; or, with `ringed`, as their bounds' outline. -/
 def span (placed : List (Nat × Span)) (which : Span → Bool) (least : Nat) (color : UInt32) (ringed : Bool := false) :
     List Scene :=
-  match placed.filter fun p => which p.2 with
-  | [] => []
-  | first :: rest =>
-    let stop := (first :: rest).foldl (fun acc p => max acc (p.1 + measure.width p.2)) first.1
-    if ringed then [.ring (x first.1 - 4) 0 (px (max least (stop - first.1)) + 8) (px Model.lineHeight) 4 2 color]
-    else [.fill (x first.1 - 2) 1 (px (max least (stop - first.1)) + 4) (px Model.lineHeight - 2) color]
+  match extent placed which least with
+  | none => []
+  | some (col, width) =>
+    if ringed then [.ring (x col - 4) 0 (px width + 8) (px Model.lineHeight) 4 2 color]
+    else [.fill (x col - 2) 1 (px width + 4) (px Model.lineHeight - 2) color]
 
 /-- One line, as a row's parts, from the row's top left: what an
 evaluation's error is about on red, the text, and a target on each span
@@ -104,6 +119,91 @@ structure Paint where
 def paint (m : Model) : Paint :=
   ⟨m.selection.map fun sel => (sel.path, sel.stage),
     m.selection.bind fun sel => sel.editing.map (m.typedIn sel), m.selectedCell⟩
+
+/-- Whether a span shows what the pointer is on, given the occurrence
+there: a label is itself, apart from what it labels; anything else is what
+a press there would select. -/
+def hovered (h : Occ) (s : Span) : Bool :=
+  match s.occ with
+  | some o =>
+    if h.kind == .label then o.kind == .label && o.path == h.path
+    else (Model.selectionOf h).any fun sel => Display.covers sel o
+  | none => false
+
+/-- The occurrence the pointer is on, found among the lines the window
+shows by where the pointer is, and whether it shows on more than one of
+them. None while a menu or a prompt is up or the pointer is dragging
+through a text, none where a press would select nothing, and none on what's
+selected already. It's worked out from where the pointer is each time, and
+not kept: scrolled or edited under a pointer that hasn't moved, the lines
+say what it's on now. -/
+def hoverAt (m : Model) (rows : List (Placed Line)) : Option (Occ × Bool) :=
+  if m.menu.isSome || m.prompt.isSome || m.drag.isSome then none
+  else
+    m.pointer.bind fun (px_, py) =>
+      (rows.find? fun r => r.top ≤ (py : Int) && (py : Int) < r.top + Model.lineHeight).bind fun r =>
+        (r.row.placed.find? fun (col, s) =>
+            s.occ.isSome && !s.text.isEmpty && Model.margin + col ≤ px_ &&
+              px_ < Model.margin + col + measure.width s).bind fun (_, s) =>
+          s.occ.bind fun o =>
+            (Model.selectionOf o).bind fun sel =>
+              let selected := o.kind != .label &&
+                m.selection.any fun now => now.path == sel.path && now.stage == sel.stage
+              if selected then none
+              else some (o, (rows.filter fun r => r.row.cells.any (hovered o)).length > 1)
+
+/-- A mark the pointer makes on one of the window's lines: a wash of what
+it's on, a ring round that, or a fainter wash of another place the cell
+it's on is. -/
+inductive HoverKind where
+  | wash | ring | alike
+  deriving DecidableEq
+
+/-- A mark, where it is in the window: the line's top, and from where
+along the line, how wide. -/
+structure HoverMark where
+  top : Int
+  col : Nat
+  width : Nat
+  kind : HoverKind
+  deriving DecidableEq
+
+def HoverMark.scene (k : HoverMark) : Scene :=
+  let y := Int32.ofInt k.top
+  match k.kind with
+  | .wash => .fill (x k.col - 2) (y + 1) (px k.width + 4) (px Model.lineHeight - 2) hoverWash
+  | .ring => .ring (x k.col - 4) y (px k.width + 8) (px Model.lineHeight) 4 1 hoverRing
+  | .alike => .fill (x k.col - 2) (y + 1) (px k.width + 4) (px Model.lineHeight - 2) hoverSame
+
+/-- The marks of what the pointer is on, over the lines the window shows:
+on one line, washed and ringed; on several, washed only, as a selection of
+several is. And where it's on a cell, the other places that cell is, but
+for the selection's own and its marks. -/
+def hoverMarks (m : Model) (rows : List (Placed Line)) : List HoverMark :=
+  match hoverAt m rows with
+  | none => []
+  | some (h, block) =>
+    let marked := m.selectedCell
+    let selected (s : Span) : Bool :=
+      match m.selection, s.occ with
+      | some sel, some o => Display.covers sel o
+      | _, _ => false
+    rows.flatMap fun r =>
+      if !(r.row.cells.any fun s => hovered h s || (h.cell.isSome && (s.occ.bind (·.cell)) == h.cell)) then []
+      else
+        let placed := r.row.placed
+        let alike := placed.filterMap fun (col, s) =>
+          match s.occ with
+          | some o =>
+            if !hovered h s && !selected s && !s.text.isEmpty && (o.kind == .value || o.kind == .label) &&
+                h.cell.isSome && o.cell == h.cell && o.cell != marked then
+              some (⟨r.top, col, measure.width s, .alike⟩ : HoverMark)
+            else none
+          | none => none
+        let own : List HoverMark := match extent placed (hovered h) 8 with
+          | some (col, width) => ⟨r.top, col, width, .wash⟩ :: (if block then [] else [⟨r.top, col, width, .ring⟩])
+          | none => []
+        alike ++ own
 
 /-- The caret in a line's text, and what's selected of the text on a wash
 under it: drawn over the span that shows the text (`Line.textSpan`), by
@@ -346,6 +446,15 @@ moves, and else following the lines as the text does. -/
 def washLayer : Cached Visible (runs sceneEdits) :=
   keyed (fun (a : Model × List (Placed Line)) => paint a.1) washes
 
+/-- What the pointer is on, marked under the washes: a few rectangles,
+drawn again when they'd be different ones, by the pointer moving onto
+something else or the lines moving under it, and at no other time. The
+marks are worked out from where the pointer is and the lines the window
+shows; what the pointer is on is kept nowhere. -/
+def hoverLayer : Cached Visible (runs sceneEdits) :=
+  keyed (fun (a : Model × List (Placed Line)) => hoverMarks a.1 a.2)
+    fun marks => still (.group 0 0 (marks.map (·.scene)))
+
 /-- How many lines an edit changes before the window's lines are worked
 out afresh, not edit by edit: an edit that large costs more that way. -/
 def manyLines : Nat := 64
@@ -361,14 +470,14 @@ def changed : List (Lists.Edit.of PartLines) → Nat
 and so does an edit of many lines at once. -/
 def rowsLayer : Cached Laid (runs sceneEdits) :=
   keyed (fun (a : Model × List (List Line)) => a.1.height)
-    (fun height => compose lines (compose (visible height) (layers washLayer textLayer)))
+    (fun height => compose lines (compose (visible height) (layers (layers hoverLayer washLayer) textLayer)))
     (fun _ (d : Model × List (Lists.Edit.of PartLines)) => decide (changed d.2 > manyLines))
 
 theorem rowsLayer_ok : rowsLayer.ok :=
   keyed_ok _ _ _ fun height =>
     compose_ok _ _ lines_ok
       (compose_ok _ _ (visible_ok height)
-        (layers_ok _ _ (keyed_ok _ _ _ washes_ok)
+        (layers_ok _ _ (layers_ok _ _ (keyed_ok _ _ _ fun _ => still_ok _) (keyed_ok _ _ _ washes_ok))
           (cached_ok _ (Inc.onSecond_ok _ (Drawing.inc_ok rowScene)))))
 
 /-- The span that shows the text being typed, with its line and where it
@@ -666,7 +775,13 @@ def clicked (l : Model.Layout) (m : Model) (h : Hit) (at_ : Nat) (clicks mods : 
           match (line.placed[h.tag.toNat - 1]?).bind (·.2.occ) with
           | some o =>
             if h.tag == 0 then m
-            else (Model.pressedText m line o (at_ - Model.margin) clicks mods).getD (m.select o)
+            else
+              -- With the command key, the value pressed is picked into the
+              -- place that's open for one; with none open, it's a press.
+              let command := App.Mods.has mods App.Mods.super || App.Mods.has mods App.Mods.control
+              match (if command then (Model.pickAt m o).bind (Model.picked m) else none) with
+              | some made => made
+              | none => (Model.pressedText m line o (at_ - Model.margin) clicks mods).getD (m.select o)
           | none => m
         | none => m
       | none => m
@@ -721,17 +836,26 @@ def unasked (here : Model.Layout) (laid : Model → Model.Layout) (m : Model) (s
     | .none => some (if m.menu.isSome then Model.menuClosed m else m.change (.select .none))
   | .press _ _ 0 false _ _ => if m.drag.isSome then some { m with drag := none } else none
   | .move px_ py =>
+    -- Where the pointer is, while it's over the document: not on the bar,
+    -- a menu or an offer. What it's on there is the view's to find.
+    let hit := scene.hit (App.coordinate px_) (App.coordinate py)
+    let pointer : Option (Nat × Nat) :=
+      if hit.any fun h => h.tag ≥ Model.offerTag then none
+      else some ((App.coordinate px_).toNatClampNeg, (App.coordinate py).toNatClampNeg)
+    let still := pointer == m.pointer
+    let m : Model := if still then m else { m with pointer }
     if m.drag.isSome then
       -- The pointer held down in the text being typed: what's selected
       -- follows it.
-      (typingSpan m here).bind fun (_, col, s) =>
-        Model.draggedTo m s ((App.coordinate px_).toNatClampNeg - (Model.margin + col))
-    else if m.menu.isNone then none
+      ((typingSpan m here).bind fun (_, col, s) =>
+        Model.draggedTo m s ((App.coordinate px_).toNatClampNeg - (Model.margin + col))) <|>
+        (if still then none else some m)
+    else if m.menu.isNone then (if still then none else some m)
     else
-      let on := (scene.hit (App.coordinate px_) (App.coordinate py)).bind fun h =>
-        if h.tag ≥ Menu.tag then some (h.tag - Menu.tag).toNat else none
+      let on := hit.bind fun h => if h.tag ≥ Menu.tag then some (h.tag - Menu.tag).toNat else none
       let moved := Model.menuMoved m on
-      if moved.menu == m.menu then none else some moved
+      if moved.menu == m.menu && still then none else some moved
+  | .leave => if m.pointer.isSome then some { m with pointer := none } else none
   | .scroll _ _ _ dy =>
     let lines := here.lineCount
     let all := lines * Model.lineHeight + 2 * Model.margin + Model.bar

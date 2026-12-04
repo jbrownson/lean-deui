@@ -120,6 +120,10 @@ structure Model extends Read where
   place in the text it was pressed at, and which press of a row that was.
   Moving it selects, by words after a second press. -/
   drag : Option (Nat × Nat) := none
+  /-- Where the pointer is in the window, in pixels, while it's over the
+  document. What it's on isn't kept: the view finds that, from this and
+  the lines the window shows. -/
+  pointer : Option (Nat × Nat) := none
   /-- Fresh cell ids, minted outside and used as new cells are made. -/
   ids : List CellId := []
   /-- The file the document is from, or was last saved to; none, for one

@@ -45,6 +45,10 @@ Read `README.md` first for what the repository is.
   (`ui/puri/src/edit.rs` in progred).
   Don't step a caret by one character, or find a word by looking for
   spaces: ask the library.
+- What the pointer is on is worked out in the view (`hoverMarks`) from
+  where the pointer is and the window's lines; the model keeps only the
+  pointer. Don't keep the hovered occurrence in the model: it would be
+  out of step after a scroll or an edit.
 - The caret, and what's selected of a text, are drawn by the selection's
   layer over the span that shows the text (`Line.textSpan`), and aren't
   in the span: don't put in a span, or anything else the layout reads,

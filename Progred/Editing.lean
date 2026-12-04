@@ -976,6 +976,30 @@ def key (laid : Model → Layout) (m : Model) (code mods : UInt32) : Model :=
         else placed laid m (if command then within m sel.path shift else peer m sel.path shift)
       else m
 
+/-- The value a press with the command key picks at an occurrence: the
+value there, or for a label, the label's cell. -/
+def pickAt (m : Model) (o : Occ) : Option Value :=
+  match o.kind with
+  | .label => o.cell.map .cell
+  | .value => m.at? o.path
+  | _ => none
+
+/-- A value picked into the place that's open for one, as a press with the
+command key does (the Rust version's Cmd+click): it goes there as an
+offer's would. A new field's label takes only a cell: a field the record
+lacks is opened for its value, and one it has is selected. Nothing, with
+no place open, or a value that can't go there. -/
+def picked (m : Model) (v : Value) : Option Model :=
+  match m.selection with
+  | some sel =>
+    match sel.stage, v with
+    | .pending, _ => if (m.doc.set sel.path v).isSome then some (m.put sel.path v) else none
+    | .label, .cell l =>
+      let field := sel.path ++ [.key l]
+      some (if (m.at? field).isSome then m.rest field else m.openAt field)
+    | _, _ => none
+  | none => none
+
 /-- An offer's target is tagged `offerTag` and the offer's index. -/
 def offerTag : UInt32 := 1000000
 

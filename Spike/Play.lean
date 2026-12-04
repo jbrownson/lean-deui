@@ -79,7 +79,8 @@ def back := key 127
 
 /-- The pointer, written out: `@x,y` is a press and its release at a point
 of the window, `@2:x,y` the second press of a row and `@3:x,y` the third,
-`@s:x,y` a press with Shift, and with `h` among those the press is held;
+`@s:x,y` a press with Shift, `@c:x,y` one with the command key, and with
+`h` among those the press is held;
 `~x,y` moves the pointer, and `^` lets go. -/
 def pointer (word : String) : Option (List App.Event) :=
   let point (s : String) : Option (Float × Float) :=
@@ -94,7 +95,7 @@ def pointer (word : String) : Option (List App.Event) :=
       | parts => ("", parts.headD "")
     (point at_).map fun (x, y) =>
       let clicks : UInt32 := if flags.contains '3' then 3 else if flags.contains '2' then 2 else 1
-      let mods : UInt32 := if flags.contains 's' then 1 else 0
+      let mods : UInt32 := (if flags.contains 's' then 1 else 0) ||| (if flags.contains 'c' then 8 else 0)
       [.press x y 0 true clicks mods] ++ (if flags.contains 'h' then [] else [.press x y 0 false clicks mods])
   else none
 
@@ -145,7 +146,7 @@ def fuzzKeys : List String :=
 pressed somewhere in the window, once or twice or three times, with Shift
 or held, or moved, or let go. -/
 def fuzzWord : IO String := do
-  let pick ← IO.rand 0 (fuzzKeys.length + 7)
+  let pick ← IO.rand 0 (fuzzKeys.length + 9)
   if h : pick < fuzzKeys.length then return fuzzKeys[pick]
   let x ← IO.rand 0 600
   let y ← IO.rand 30 330
@@ -155,6 +156,7 @@ def fuzzWord : IO String := do
   | 3 => return s!"@3:{x},{y}"
   | 4 => return s!"@sh:{x},{y}"
   | 5 | 6 => return s!"~{x},{y}"
+  | 7 | 8 => return s!"@c:{x},{y}"
   | _ => return "^"
 
 /-- With arguments, plays each as a step, from an empty document, or from

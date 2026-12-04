@@ -469,6 +469,21 @@ completion, defs' `projection` and `offers`, handlers written in Grap.
   is the one it started with. As with a span's width (`Span.measured`),
   the proof is a field no code reads, and it's gone when the program
   runs.
+- **What the pointer is on isn't kept.** The model has where the pointer
+  is, two numbers, and nothing about what's there. The marks are a layer
+  of their own under the washes (`hoverLayer`), worked out from the
+  pointer and the lines the window shows (`hoverMarks`: the line by its
+  top, the span by where it reaches), and drawn again when they'd be
+  different rectangles: the pointer onto something else, or the lines
+  scrolled or edited under a pointer that hasn't moved. So there's no
+  hovered thing to be out of step with the pointer, and no handler that
+  has to remember to clear it. It's under `view_ok` with the rest. A
+  move onto something else costs 20 µs, and one within the same thing
+  10 µs, which is an edit of the model passing through every stage and
+  changing nothing. Hover was first put in the selection's layer, with
+  its key: then a wheel tick under the pointer drew every line's wash
+  again, 111 µs for 45, since what's hovered changes with each tick. As
+  a few rectangles of its own it's 60.
 - **A part takes nothing from the parts beside it.** An entry being added is
   anchored to the entry it's before, or to the entries' end, and that part
   draws it. The place to add an entry is before each entry and at the end, and
@@ -661,6 +676,15 @@ back gives the document it began from; the window was driven under Xvfb):
   step since the last document opened.
 - With a cell selected, or its name, the other places it is are marked:
   where it's a value, and where it's a field's label.
+- Hover: what a press would select is washed and ringed under the
+  pointer, fainter than the selection, a label apart from what it
+  labels; and where that's a cell, the other places the cell is, fainter
+  still. Nothing while a menu or a prompt is up, or on what's selected.
+- A press with the command key (Ctrl or Cmd) picks the value pressed
+  into the place that's open for one: a hole being filled takes any
+  value, a label's cell too; a new field's label takes a cell, opening
+  the field for its value, or selecting it if the record has it. With no
+  place open it's a press.
 - The language: literals, lists, lambdas, calls, named values, references, the
   supplied functions, evaluated by Lean, with the value and its type shown, or
   Lean's error, in the document's names, and the value it's about on red.
@@ -671,7 +695,9 @@ back gives the document it began from; the window was driven under Xvfb):
   in place.
 - The view by derivative, down to a node's own doc. `progred_measure`, on a
   notebook of 3,300 lines in 300 entries, a tenth of which reach each of
-  ten definitions: the wheel about 55 µs, an arrow key 75 µs, a keystroke
+  ten definitions: the wheel about 40 µs, 60 with the pointer over the
+  document, an arrow key 75 µs, the pointer moved onto something else
+  20 µs and within what it's on 10 µs, a keystroke
   0.1 to 0.3 ms, a function added 0.5 ms, a definition written 6 ms,
   against 30 ms to lay it out from nothing. On the same entries as one
   part, a list of 300 records at the root (`progred_measure 300 one`): an
@@ -683,8 +709,14 @@ back gives the document it began from; the window was driven under Xvfb):
 
 Not here yet:
 
-- Panes, and the Raw, Plain and All presets; hover; Cmd+click to pick a cell
-  into a hole; number scrubbing; names made of parts.
+- Panes, and the Raw, Plain and All presets; number scrubbing; names made
+  of parts.
+- Of hover: what the pointer is on, where that takes several lines, is
+  washed on each and not ringed round its bounds; the other places it is
+  are marked for a cell only, the Rust version's also for the same place
+  in a cell drawn twice, which one view doesn't do. An offers card that
+  comes up under a pointer left still doesn't hide what's hovered
+  beneath it until the pointer moves.
 - Offers defined in the document (a field's `offers`); libraries as documents;
   the Rust layout's other nodes (`center`, `rule`, `pad`, `border`, `drawing`,
   `at`, `jump`, handlers); a place to see a projection's error, which goes to

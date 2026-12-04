@@ -241,7 +241,8 @@ kind. `examples/projections.gid` has one of each: a fraction, and a bar as
 long as its amount.
 
 On a notebook of 3,300 lines in 300 entries (`progred_measure 300`): the
-wheel takes about 55 µs, an arrow key 75 µs, a keystroke of typing 0.2 to
+wheel takes about 40 µs, 60 with the pointer over the document, an arrow
+key 75 µs, the pointer moved onto something else 20 µs, a keystroke of typing 0.2 to
 0.35 ms, a function added 0.5 ms, and writing a definition that a tenth of
 the entries reach 6 ms, against 30 ms to lay the document out from
 nothing. On the same entries as one part, a list at the root
@@ -265,7 +266,8 @@ line's ends with Cmd, and Home and End take it to the ends; an arrow that
 has nowhere left to go in the line moves on from it. Shift with any of
 those selects, as does Shift with a press, and the pointer held and moved.
 A second press selects a word, and held and moved, by words; a third
-selects the line. Ctrl+A selects all of it, and with Shift none. Typing
+selects the line. What the pointer is on is outlined, faintly; and with a
+hole open, a press with Ctrl or Cmd on any value puts that value in it. Ctrl+A selects all of it, and with Shift none. Typing
 replaces what's selected; Backspace and Delete take it away, or a
 character, a word with Ctrl or Alt, or the rest of the line with Cmd, and
 on an empty line the value itself. Ctrl+C and Ctrl+X copy and cut what's
