@@ -74,6 +74,9 @@ structure Span where
   query, or a line the document doesn't have as it's typed. Where the caret
   is in it isn't the span's to say: a caret moved changes no span. -/
   typing : Bool := false
+  /-- Whether it's an empty frame: a box as tall as text and as wide as
+  its room, drawn where a value goes and none is. -/
+  frame : Bool := false
   /-- How wide it is, in pixels: worked out once, when the span is made,
   and kept with it. -/
   width : Nat := pad + (fontOf mono).width textSize text
@@ -103,6 +106,17 @@ theorem measure_width (s : Span) : measure.width s = s.pad + s.font.width textSi
 def t (s : String) (face : Face := .ink) (mono : Bool := false) : Doc := .text { text := s, face, mono }
 def delim (s : String) : Doc := .text { text := s, face := .delimiter }
 def dim (s : String) : Doc := .text { text := s, face := .dim }
+
+/-- How wide an empty frame is: one and a half of the text's size, and a
+pixel each side for its outline, as the Rust version's is
+(`text_frame::empty`). -/
+def frameWidth : Nat := 3 * textSize.toNat / 2 + 2
+
+/-- An empty frame: where a value goes, and none is. -/
+def frame : Doc := .text { text := "", face := .dim, pad := frameWidth, frame := true }
+
+/-- Whether a span shows something: text, or an empty frame. -/
+def Span.shown (s : Span) : Bool := !s.text.isEmpty || s.frame
 
 /-- Nothing, but a place: an insertion point, or a caret. -/
 def point (face : Face) : Doc := .text { text := "", face }
@@ -156,10 +170,11 @@ def sep (separator : Deui.Fit.Doc Span) : List (Deui.Fit.Doc Span) → List (Deu
 end Doc
 
 /-- A line as plain text, its spans after its indent, a space for each 9
-pixels of that or of a span's room: how a line reads with no font to set
-it in. -/
+pixels of that or of a span's room, and `_` for an empty frame: how a line
+reads with no font to set it in. -/
 def Line.plain (l : Line) : String :=
-  l.cells.foldl (fun acc s => (acc.pushn ' ' (s.pad / 9)) ++ s.text) ("".pushn ' ' (l.indent / 9))
+  l.cells.foldl (fun acc s => (if s.frame then acc ++ "_" else acc.pushn ' ' (s.pad / 9)) ++ s.text)
+    ("".pushn ' ' (l.indent / 9))
 
 /-- A line's spans, each with how far along the line it starts. -/
 def Line.placed (l : Line) : List (Nat × Span) :=

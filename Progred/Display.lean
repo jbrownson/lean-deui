@@ -261,6 +261,14 @@ def occ (path : Path) (kind : OccKind) (d : Doc) (cell : Option CellId := none) 
 def typing (text : String) (face : Face) : Doc :=
   .text { text, face, typing := true }
 
+/-- A query being typed where a value or a label goes: what's typed, and
+room after it that makes it an empty frame's width at least, as the Rust
+version's query is. A hole pressed to type in is no narrower than the
+frame it had, so its line doesn't move. -/
+def querying (text : String) (face : Face) : Doc :=
+  let typed : Span := { text, face, typing := true }
+  .row [.text typed, .text { text := "", face, pad := frameWidth - typed.width }]
+
 /-- What's typed at a path that the document hasn't, and whether it's a
 query, if the selection is typing there in `stage`. The caret in a line of
 the document's is nothing typed: the line is drawn as the document has
@@ -279,11 +287,11 @@ def pendingAt (path : Path) : Bool :=
 /-- A hole: a place with no value, or the query being typed into it. -/
 def hole (path : Path) : Doc :=
   match editingAt s path .pending with
-  | some (typed, _) => occ errors path .hole (.row [typing typed .ink])
+  | some (typed, _) => occ errors path .hole (querying typed .ink)
   | none =>
     match editingAt s path .edge with
-    | some (typed, _) => occ errors path .hole (.row [typing typed .ink])
-    | none => occ errors path .hole (dim "_")
+    | some (typed, _) => occ errors path .hole (querying typed .ink)
+    | none => occ errors path .hole frame
 
 /-- The layout a kind's records are drawn with, for a record: its def's
 projection, if that's a layout, or a function that has given this record
@@ -627,7 +635,7 @@ def value (path : Path) (v? : Option Value) (plain : Bool) (deep : Deep) : B Doc
     -- A picker over a value shows its query in the value's place.
     match editingAt s path .edge with
     | some (typed, query) =>
-      if query then return occ errors path .value (.row [typing typed .ink]) cell
+      if query then return occ errors path .value (querying typed .ink) cell
       else return occ errors path .value (line v (some typed)) cell
     | none => return occ errors path .value (← drawn s errors path v plain deep) cell
 
@@ -689,7 +697,7 @@ def bodyShape (path : Path) (v? : Option Value) (deep : Deep) : B Doc := do
 /-- The label being typed for a new field. -/
 def labelShape (path : Path) : Doc :=
   match editingAt s path .label with
-  | some (typed, _) => .row [occ errors path .fieldEnd (typing typed .label), dim ": ", dim "_"]
+  | some (typed, _) => .row [occ errors path .fieldEnd (querying typed .label), dim ": ", frame]
   | none => .row []
 
 /-- The path of the root notebook's entries, and of an entry at a position. -/

@@ -244,7 +244,12 @@ completion, defs' `projection` and `offers`, handlers written in Grap.
   middle of its row by the same height (`Editor.textTop`). The ring is a
   few pixels taller than the row, drawn under the lines next to it. Before,
   the marks were sized by the row and the text sat low in it, so a ring cut
-  through the tails. Left out: text that runs
+  through the tails. A place with no value is an empty frame, as the Rust
+  version's is (`text_frame::empty`), where it was `_`: a rounded outline
+  as tall as text and one and a half of its size wide (a span with
+  `frame`, which `Line.plain` still writes as `_`). A query typed there
+  is that wide at least (`Display.querying`), so pressing a frame to type
+  in it moves nothing on its line. Left out: text that runs
   right to left, composing a character from several keys (an input
   method), and a line break in a text.
 - **The model's edits say what changed, and nothing is compared to find it.**

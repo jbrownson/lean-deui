@@ -115,19 +115,23 @@ def span (placed : List (Nat × Span)) (which : Span → Bool) (least : Nat) (co
     if ringed then [Editor.ringed col width 2 color] else [washed col width color]
 
 /-- One line, as a row's parts, from the row's top left: what an
-evaluation's error is about on red, the text, and a target on each span
-that shows something, tagged with where the span is in the line. -/
+evaluation's error is about on red, the text, an outline for each empty
+frame, as tall as the text, and a target on each span that shows
+something, tagged with where the span is in the line. -/
 def lineParts (line : Line) : List Scene :=
   let placed := line.placed
   let errors := span placed (fun s => (s.occ.map (·.failed)).getD false) 0 mistaken
   let texts := placed.filterMap fun (col, s) =>
     if s.text.trimAscii.isEmpty then none
     else some (Scene.label (x (col + s.pad)) textTop s.font textSize (color s.face) s.text)
+  let frames := placed.filterMap fun (col, s) =>
+    if s.frame then some (Scene.ring (x col) textTop (px (measure.width s)) (px textHeight) 4 1 (color .dim))
+    else none
   let targets := placed.zipIdx.filterMap fun ((col, s), i) =>
-    if s.occ.isSome && !s.text.isEmpty then
+    if s.occ.isSome && s.shown then
       some (Scene.target (x col) 0 (px (measure.width s)) (px Model.lineHeight) (i + 1).toUInt32)
     else none
-  errors ++ texts ++ targets
+  errors ++ texts ++ frames ++ targets
 
 /-- What's washed over the lines: where the selection is, the text being
 typed there with its caret and where what's selected of it is anchored,
@@ -165,7 +169,7 @@ def hoverAt (m : Model) (rows : List (Placed Line)) : Option (Occ × Bool) :=
     m.pointer.bind fun (px_, py) =>
       (rows.find? fun r => r.top ≤ (py : Int) && (py : Int) < r.top + Model.lineHeight).bind fun r =>
         (r.row.placed.find? fun (col, s) =>
-            s.occ.isSome && !s.text.isEmpty && Model.margin + col ≤ px_ &&
+            s.occ.isSome && s.shown && Model.margin + col ≤ px_ &&
               px_ < Model.margin + col + measure.width s).bind fun (_, s) =>
           s.occ.bind fun o =>
             (Model.selectionOf o).bind fun sel =>

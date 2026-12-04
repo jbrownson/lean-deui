@@ -71,11 +71,11 @@ def pendingIn (path : Path) : Option Step :=
 /-- A hole: a place with no value, or the query being typed into it. -/
 def hole (path : Path) : Doc :=
   match editingAt w path .pending with
-  | some (typed, _) => occ w path .hole (.row [Display.typing typed .ink])
+  | some (typed, _) => occ w path .hole (Display.querying typed .ink)
   | none =>
     match editingAt w path .edge with
-    | some (typed, _) => occ w path .hole (.row [Display.typing typed .ink])
-    | none => occ w path .hole (dim "_")
+    | some (typed, _) => occ w path .hole (Display.querying typed .ink)
+    | none => occ w path .hole frame
 
 /-- A record's name where it has none: `missing`, or what's being typed. -/
 def nameHole (path : Path) (missing : String) : Doc :=
@@ -161,7 +161,7 @@ def list (path : Path) (items : List (Position × Value)) : Doc :=
 to the record at a path. -/
 def newLabel (path : Path) : List Doc :=
   match editingAt w path .label with
-  | some (typed, _) => [.row [occ w path .fieldEnd (Display.typing typed .label), dim ": ", dim "_"]]
+  | some (typed, _) => [.row [occ w path .fieldEnd (Display.querying typed .label), dim ": ", frame]]
   | none => []
 
 /-- The field whose value is being given, if the selection is pending at a
@@ -338,7 +338,7 @@ def value (l : Label) : Doc :=
     | _ => none
   match editingAt w l.path .edge with
   | some (typed, query) =>
-    if query then occ w l.path .value (.row [Display.typing typed .ink]) cell
+    if query then occ w l.path .value (Display.querying typed .ink) cell
     else occ w l.path .value (Display.line l.value (some typed)) cell
   | none => occ w l.path .value (drawn look w l) cell
 
