@@ -202,7 +202,9 @@ version does, what this one decides, and what isn't here yet.
 - `Model.lean`, `Editing.lean`: the editor: selection, navigation by what's
   drawn, holes answered by offers as you type, lines typed in place, and
   undo, which is the changes that take a step back: a write taken back
-  gives the document as it was (`write_undone`).
+  gives the document as it was (`write_undone`). A line's text is kept
+  once, in the document: the caret in it is two places, and after typing
+  the text the caret is in is the text typed (`retype_typed`).
 - `Skinny.lean`, `Prelude.lean`, `Run.lean`: the language, Skinny. An
   expression becomes Lean `Syntax`, built with quotations, never text, and
   is elaborated and run by Lean at run time, in an environment loaded

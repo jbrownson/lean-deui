@@ -24,11 +24,7 @@ structure Offer where
   /-- The model with the offer taken at the selection. -/
   take : Model → Model
 
-def picker (text : String := "") : Editing := { text, caret := text.length, picker := true }
-
-/-- What's typed, with its line of text changed: a query's choice starts
-again. -/
-def _root_.Progred.Editing.edited (e : Editing) (f : Deui.Field) : Editing := { e with toField := f, choice := 0, rested := false }
+def picker (text : String := "") : Editing := .query (.of text)
 
 /-- The model with a selection, and with folds: changes the view reads. -/
 def selecting (m : Model) (s : Option Selection) : Model := m.change (.select s)
@@ -238,11 +234,9 @@ def offers (m : Model) : List Offer :=
   match m.selection with
   | some sel =>
     match sel.editing with
-    | some e =>
-      if !e.picker then []
-      else if sel.stage == .label then labelOffers m sel.path e.text
-      else valueOffers m sel.path e.text
-    | none => []
+    | some (.query typed _) =>
+      if sel.stage == .label then labelOffers m sel.path typed.text else valueOffers m sel.path typed.text
+    | _ => []
   | none => []
 
 /-- The chosen offer taken. -/
@@ -273,16 +267,35 @@ def writeLine (m : Model) (path : Path) (text : String) : Model :=
   | some doc => m.write doc (typing := true) (at_ := some (path ++ [.key Kinds.bytes]))
   | none => m
 
-/-- The model with what's being typed changed: a line is written through,
-and whether the document then has it as typed is kept with it
-(`Editing.unwritten`), which is said here, where it's known, and not found
-by the view comparing the two. -/
-def retype (m : Model) (sel : Selection) (e : Editing) : Model :=
-  if e.picker then m.selecting (some { sel with editing := some e })
+/-- The model with the text being typed changed to a field's. A query's
+is kept, and its choice starts again. A line's is written through: if the
+document then has it as typed, only where the caret is in it is kept, the
+text being the document's; if it doesn't (a number that doesn't read as
+one), what's typed is kept as a draft, to draw in the document's place. -/
+def retype (m : Model) (sel : Selection) (f : Deui.Field) (query : Bool := false) : Model :=
+  if query then m.selecting (some { sel with editing := some (.query f) })
   else
-    let m := writeLine m sel.path e.text
-    let unwritten := ((m.at? sel.path).bind lineOf) != some e.text
-    m.selecting (some { sel with editing := some { e with unwritten } })
+    let m := writeLine m sel.path f.text
+    let written := ((m.at? sel.path).bind lineOf) == some f.text
+    m.selecting (some { sel with editing := some (if written then .line f.caret f.anchor else .draft f) })
+
+/-- Nothing typed is lost, and nothing's shown that wasn't typed: after the
+text being typed is changed, the text the caret is in, the document's, a
+draft's or a query's, is the text typed, with the caret where it was put. -/
+theorem retype_typed (m : Model) (sel : Selection) (f : Deui.Field) (query : Bool) (h : f.ok) :
+    ((retype m sel f query).selection.bind fun s => s.editing.map ((retype m sel f query).typedIn s)) =
+      some f := by
+  unfold retype
+  cases query with
+  | true => rfl
+  | false =>
+    by_cases w : (((writeLine m sel.path f.text).at? sel.path).bind lineOf) == some f.text
+    · have text : (((writeLine m sel.path f.text).at? sel.path).bind lineOf) = some f.text := by simpa using w
+      simp only [Bool.false_eq_true, if_false, w, if_true]
+      show some (Model.typedIn (writeLine m sel.path f.text) sel (.line f.caret f.anchor)) = some f
+      simp only [Model.typedIn, text, Option.getD_some, Nat.min_eq_left h.1, Nat.min_eq_left h.2]
+    · simp only [Bool.false_eq_true, if_false, w]
+      rfl
 
 /-- A model whose selection, if it rests on a line, has the caret in it
 (`withCaret`): what a handler leaves resting is made so after it. -/
@@ -297,7 +310,7 @@ def caretIn (m : Model) : Model :=
 has as typed is left as it is, for the selection made next to take its
 place; a query, a label, or a line the document doesn't have ends first. -/
 def leaving (m : Model) (sel : Selection) (stop : Model → Selection → Model) : Model :=
-  if sel.stage == .edge && sel.editing.any (fun e => !e.picker && !e.unwritten) then m else stop m sel
+  if sel.stage == .edge && sel.editing.any (·.inLine) then m else stop m sel
 
 /-! ## Keys -/
 
@@ -313,13 +326,14 @@ def typed (m : Model) (c : Char) : Model :=
   | some sel =>
     match sel.editing with
     | some e =>
-      if e.picker && e.text.isEmpty && sel.stage != .label && (c == '[' || c == '{' || c == '(') then
+      let f := m.typedIn sel e
+      if e.picker && f.text.isEmpty && sel.stage != .label && (c == '[' || c == '{' || c == '(') then
         let name := if c == '[' then "list" else if c == '{' then "record" else "cell"
         match (valueOffers m sel.path "").find? (·.text == name) with
         | some o => o.take m
         | none => m
       else
-        retype m sel (e.edited (e.toField.put c.toString))
+        retype m sel (f.put c.toString) e.picker
     | none =>
       match m.at? sel.path with
       | some v =>
@@ -343,15 +357,14 @@ def typed (m : Model) (c : Char) : Model :=
           if !m.doc.writable m.library sel.path then m
           else match lineOf v with
             | some text =>
-              let text := text ++ c.toString
-              retype m sel { text, caret := text.length, picker := false }
+              retype m sel (.of (text ++ c.toString))
             | none => (m.selecting (some { sel with editing := some (picker c.toString) }))
       | none =>
         if !m.doc.writable m.library sel.path then m
         else if sel.path.getLast? == some (.key Kinds.name) then
           -- A name is text: the first letter writes it, and the rest type in it.
           let m := m.put sel.path (Value.text c.toString)
-          { m.selecting (some { path := sel.path, editing := some { text := c.toString, caret := 1, picker := false } }) with typingRun := true }
+          { m.selecting (some { path := sel.path, editing := some (.line 1) }) with typingRun := true }
         else m.openAt sel.path sel.stage c.toString
 
 /-- The place of a path in what holds it: the holder's path and the step. -/
@@ -511,12 +524,14 @@ def pasted (m : Model) (text : String) (clip : Option Document) : Model :=
   | none => m
   | some sel =>
     let typing := match sel.editing with
-      | some e => !e.picker || !e.text.isEmpty || sel.stage == Stage.label
+      | some (.query typed _) => !typed.text.isEmpty || sel.stage == Stage.label
+      | some _ => true
       | none => false
     let built := (clip.bind (·.root)).any fun v => (lineOf v).isNone
     match (if typing && !built then sel.editing else none) with
     | some e =>
-      retype m sel (e.edited (e.toField.put (String.ofList (text.toList.takeWhile fun c => c != '\n' && c != '\r'))))
+      retype m sel ((m.typedIn sel e).put (String.ofList (text.toList.takeWhile fun c => c != '\n' && c != '\r')))
+        e.picker
     | none =>
     if sel.stage == Stage.label || !m.doc.writable m.library sel.path then m
     else
@@ -630,9 +645,10 @@ def pressedText (m : Model) (line : Line) (o : Occ) (at_ : Nat) (clicks mods : U
   match typed with
   | some (sel, e) =>
     -- With no span that shows the text, the caret stays where it is.
-    (line.textSpan sel.path e.text).map fun (col, s) =>
-      let (field, drag) := fieldPressed e.toField (caretsIn s) (at_ - (col + s.pad)) clicks mods
-      { m.selecting (some { sel with editing := some { e with toField := field, rested := false } }) with
+    let f := m.typedIn sel e
+    (line.textSpan sel.path f.text).map fun (col, s) =>
+      let (field, drag) := fieldPressed f (caretsIn s) (at_ - (col + s.pad)) clicks mods
+      { m.selecting (some { sel with editing := some (e.moved field.caret field.anchor) }) with
         drag := some drag, typingRun := false }
   | none =>
     if o.kind == .value && m.doc.writable m.library o.path then
@@ -643,7 +659,7 @@ def pressedText (m : Model) (line : Line) (o : Occ) (at_ : Nat) (clicks mods : U
           | none => (.of text, (text.length, 1))
         let m := m.select o
         m.selection.map fun sel =>
-          { m.selecting (some { sel with editing := some { toField := field, picker := false } }) with
+          { m.selecting (some { sel with editing := some (.line field.caret field.anchor) }) with
             drag := some drag }
     else none
 
@@ -652,9 +668,10 @@ span, while it's held down there (`fieldDragged`). Nothing, if that
 changes nothing. -/
 def draggedTo (m : Model) (s : Span) (x : Nat) : Option Model :=
   m.drag.bind fun drag => m.selection.bind fun sel => sel.editing.bind fun e =>
-    let field := fieldDragged e.toField (caretsIn s) (x - s.pad) drag
-    if field == e.toField then none
-    else some (m.selecting (some { sel with editing := some { e with toField := field, rested := false } }))
+    let f := m.typedIn sel e
+    let field := fieldDragged f (caretsIn s) (x - s.pad) drag
+    if field == f then none
+    else some (m.selecting (some { sel with editing := some (e.moved field.caret field.anchor) }))
 
 /-- A press in the path a prompt is asking for, `x` pixels along it, and
 the pointer moved there while it's held down: as in a line of the
@@ -677,7 +694,9 @@ def promptFieldDragged (m : Model) (carets : Array Nat) (x : Nat) : Option Model
 
 /-- What's selected of the text being typed, if any is. -/
 def typedSelected (m : Model) : Option String :=
-  (m.selection.bind (·.editing)).bind fun e => if e.selecting then some e.selected else none
+  m.selection.bind fun sel => sel.editing.bind fun e =>
+    let f := m.typedIn sel e
+    if f.selecting then some f.selected else none
 
 /-- Whether a command would do anything now: a menu shows the ones that
 wouldn't dimmed, and doesn't take them. -/
@@ -691,7 +710,8 @@ def can (m : Model) : Command → Bool
     | some sel =>
       match sel.editing with
       | some e =>
-        e.selecting || (!e.picker && sel.stage == .edge && m.doc.writable m.library sel.path && (m.at? sel.path).isSome)
+        (m.typedIn sel e).selecting ||
+          (!e.picker && sel.stage == .edge && m.doc.writable m.library sel.path && (m.at? sel.path).isSome)
       | none => sel.stage == .edge && m.doc.writable m.library sel.path && (m.at? sel.path).isSome
     | none => false
   | .paste => m.selection.isSome
@@ -745,7 +765,8 @@ def perform (laid : Model → Layout) (m : Model) : Command → Model
     | some sel =>
       match sel.editing with
       | some e =>
-        if e.selecting then retype { m with copied := some e.selected } sel (e.edited (e.toField.put ""))
+        let f := m.typedIn sel e
+        if f.selecting then retype { m with copied := some f.selected } sel (f.put "") e.picker
         else if !e.picker && sel.stage == .edge && m.doc.writable m.library sel.path then
           delete laid { m with copied := clipping m } { sel with editing := none }
         else m
@@ -894,12 +915,13 @@ def key (laid : Model → Layout) (m : Model) (code mods : UInt32) : Model :=
   | some sel =>
     match sel.editing with
     | some e =>
-      match fieldKey e.toField code mods with
+      let typed := m.typedIn sel e
+      match fieldKey typed code mods with
       | some (f, _) =>
         -- A line's own keys: the caret moved, or the text changed, which
         -- is written through.
-        if f.text == e.text then (m.selecting (some { sel with editing := some { e with toField := f, rested := false } }))
-        else retype m sel (e.edited f)
+        if f.text == typed.text then (m.selecting (some { sel with editing := some (e.moved f.caret f.anchor) }))
+        else retype m sel f e.picker
       | none =>
       -- Not the line's: an arrow that would go off its start or its end
       -- leaves it, and Backspace or Delete on a line with nothing in it
@@ -908,20 +930,20 @@ def key (laid : Model → Layout) (m : Model) (code mods : UInt32) : Model :=
       -- from anywhere else, at its end.
       if code == keyLeft then (if shift then m else (leaving m sel stopTyping).step laid false)
       else if code == keyRight then (if shift then m else (leaving m sel stopTyping).step laid true isPlace true)
-      else if (code == keyBackspace || code == keyDelete) && e.text.isEmpty then
+      else if (code == keyBackspace || code == keyDelete) && typed.text.isEmpty then
         delete laid m { sel with editing := none }
       else if code == keyUp then
         if e.picker && !(offers m).isEmpty then
-          (m.selecting (some { sel with editing := some { e with choice := e.choice - 1 } }))
+          (m.selecting (some { sel with editing := some (e.choosing (e.choice - 1)) }))
         else (leaving m sel stopTyping).stepLine laid false
       else if code == keyDown then
         if e.picker && !(offers m).isEmpty then
-          (m.selecting (some { sel with editing := some { e with choice := min (e.choice + 1) ((offers m).length - 1) } }))
+          (m.selecting (some { sel with editing := some (e.choosing (min (e.choice + 1) ((offers m).length - 1))) }))
         else (leaving m sel stopTyping).stepLine laid true
       else if code == keyReturn then
         if e.picker then
           if command then m
-          else if e.text.isEmpty && e.choice == 0 then stopTyping m sel
+          else if typed.text.isEmpty && e.choice == 0 then stopTyping m sel
           else commit m
         -- On a line with nothing done in it, as on any value: a peer after
         -- it, or within it. After typing or moving in it, Return ends that:
@@ -930,7 +952,7 @@ def key (laid : Model → Layout) (m : Model) (code mods : UInt32) : Model :=
           placed laid m (if command then within m sel.path shift else peer m sel.path shift)
         else stopTyping m sel
       else if code == keyTab then
-        let m := if e.picker && !e.text.isEmpty then commit m else stopTyping m sel
+        let m := if e.picker && !typed.text.isEmpty then commit m else stopTyping m sel
         m.step laid (!shift) isTabStop
       else if code == keyEscape then
         -- A query over a value gives the value back; a line is let go of,
@@ -962,7 +984,7 @@ def clickedOffer (m : Model) (index : Nat) : Model :=
   match m.selection with
   | some sel =>
     match sel.editing with
-    | some e => commit (m.selecting (some { sel with editing := some { e with choice := index } }))
+    | some e => commit (m.selecting (some { sel with editing := some (e.choosing index) }))
     | none => m
   | none => m
 

@@ -33,10 +33,13 @@ def agree (label : Bool) (old new : List Line) : Bool :=
 /-- The selections to try at an occurrence: typing over a value, a hole
 being filled, an element, a field or an entry being added, a label typed. -/
 def selectionsAt (o : Occ) : List Selection :=
-  let typed (picker : Bool) : Editing := { text := "ab", caret := 1, picker }
+  let typed (query : Bool) : Editing :=
+    if query then .query { text := "ab", caret := 1 } else .draft { text := "ab", caret := 1 }
   let fresh : CellId := cell! "5e1ec7ed00000000000000000000abcd"
   match o.kind with
-  | .value => [{ path := o.path, editing := some (typed false) }, { path := o.path, editing := some (typed true) }]
+  | .value =>
+    [{ path := o.path, editing := some (typed false) }, { path := o.path, editing := some (typed true) },
+     { path := o.path, editing := some (.line 1) }]
   | .hole =>
     [{ path := o.path, stage := .pending, editing := some (typed true) },
      { path := o.path, editing := some (typed true) }, { path := o.path, stage := .pending }]

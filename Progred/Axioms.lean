@@ -78,3 +78,12 @@ or a new axiom. -/
 
 /-- info: 'Progred.measure_width' does not depend on any axioms -/
 #guard_msgs in #print axioms Progred.measure_width
+
+/-- info: 'Progred.Model.typedIn_line' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Model.typedIn_line
+
+/-- info: 'Progred.Model.typedIn_line_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Model.typedIn_line_ok
+
+/-- info: 'Progred.Model.retype_typed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Model.retype_typed

@@ -28,22 +28,71 @@ inductive Stage where
   | edge | pending | label
   deriving DecidableEq, Inhabited, Repr
 
-/-- Text being typed at the selection: a line of the value's own (text, a
-number), or a query a picker answers. -/
-structure Editing extends Deui.Field where
-  picker : Bool
-  choice : Nat := 0
-  /-- Whether nothing's been done in a line since the selection came to
+/-- What's being typed at the selection. The text of a line the document
+has isn't kept here: there's the one text, the document's, and the caret
+is somewhere in it. Only what's typed that the document hasn't is kept as
+text: a query, or a line that can't be written as typed. -/
+inductive Editing where
+  /-- A query a picker answers, and which of its offers is chosen. -/
+  | query (typed : Deui.Field) (choice : Nat := 0)
+  /-- The caret in a line of the document's (text, a number, a name):
+  where it is, and where what's selected of the text is anchored. `rested`
+  is whether nothing's been done in the line since the selection came to
   it: it has the caret a selected line has, and Return adds beside it.
   Once something's typed, or the caret's put somewhere, Return ends that
   first. -/
-  rested : Bool := false
-  /-- Whether what's typed in a line isn't what the document has there: a
-  number that doesn't read as one yet. Then it's drawn in the document's
-  place; otherwise the document's own text is what's shown, and the caret
-  is drawn over it. -/
-  unwritten : Bool := false
+  | line (caret : Nat) (anchor : Nat := caret) (rested : Bool := false)
+  /-- A line typed that the document doesn't have as typed: a number that
+  doesn't read as one yet. It's drawn in the document's place. -/
+  | draft (typed : Deui.Field)
   deriving DecidableEq, Inhabited
+
+namespace Editing
+
+def picker : Editing → Bool
+  | .query .. => true
+  | _ => false
+
+def choice : Editing → Nat
+  | .query _ choice => choice
+  | _ => 0
+
+def rested : Editing → Bool
+  | .line _ _ rested => rested
+  | _ => false
+
+/-- Whether it's the caret in a line the document has. -/
+def inLine : Editing → Bool
+  | .line .. => true
+  | _ => false
+
+/-- The text typed that the document hasn't, and whether it's a query. A
+caret in a line of the document's has none. -/
+def typed? : Editing → Option (String × Bool)
+  | .query typed _ => some (typed.text, true)
+  | .draft typed => some (typed.text, false)
+  | .line .. => none
+
+/-- With the caret, and where what's selected is anchored, put somewhere:
+the text is as it was. -/
+def moved : Editing → (caret anchor : Nat) → Editing
+  | .query typed choice, caret, anchor => .query { typed with caret, anchor } choice
+  | .draft typed, caret, anchor => .draft { typed with caret, anchor }
+  | .line .., caret, anchor => .line caret anchor
+
+/-- A query with another of its offers chosen. -/
+def choosing : Editing → Nat → Editing
+  | .query typed _, choice => .query typed choice
+  | e, _ => e
+
+/-- With none of what's typed: that something is being typed, and what
+kind of thing. -/
+def blank : Editing → Editing
+  | .query .. => .query (.of "")
+  | .line .. => .line 0
+  | .draft _ => .draft (.of "")
+
+end Editing
 
 structure Selection where
   path : Path
@@ -188,7 +237,7 @@ def seen (sel : Selection) (path : Path) (hint : Hint) : Option Selection :=
   if sel.path == path || sel.path.dropLast == path then
     some { sel with editing :=
       if sel.path == path && hint.listens sel.stage then sel.editing
-      else sel.editing.map fun e => { text := "", caret := 0, picker := e.picker } }
+      else sel.editing.map (·.blank) }
   else none
 
 /-- A frame's doc is built with its kids gathered as they're placed. -/
@@ -208,14 +257,17 @@ def kidHere (hint : Hint) : B Doc :=
 def occ (path : Path) (kind : OccKind) (d : Doc) (cell : Option CellId := none) : Doc :=
   Doc.marked ⟨path, kind, kind == .value && errors.contains path, cell⟩ d
 
-/-- The text being typed, in one span, marked as that. -/
-def typing (e : Editing) (face : Face) : Doc :=
-  .text { text := e.text, face, typing := true }
+/-- A text being typed, in one span, marked as that. -/
+def typing (text : String) (face : Face) : Doc :=
+  .text { text, face, typing := true }
 
-/-- The editing at a path, if the selection is typing there in `stage`. -/
-def editingAt (path : Path) (stage : Stage) : Option Editing :=
+/-- What's typed at a path that the document hasn't, and whether it's a
+query, if the selection is typing there in `stage`. The caret in a line of
+the document's is nothing typed: the line is drawn as the document has
+it. -/
+def editingAt (path : Path) (stage : Stage) : Option (String × Bool) :=
   match s.selection with
-  | some sel => if sel.path == path && sel.stage == stage then sel.editing else none
+  | some sel => if sel.path == path && sel.stage == stage then sel.editing.bind (·.typed?) else none
   | none => none
 
 /-- Whether a pending selection sits at a path. -/
@@ -227,10 +279,10 @@ def pendingAt (path : Path) : Bool :=
 /-- A hole: a place with no value, or the query being typed into it. -/
 def hole (path : Path) : Doc :=
   match editingAt s path .pending with
-  | some e => occ errors path .hole (.row [typing e .ink])
+  | some (typed, _) => occ errors path .hole (.row [typing typed .ink])
   | none =>
     match editingAt s path .edge with
-    | some e => occ errors path .hole (.row [typing e .ink])
+    | some (typed, _) => occ errors path .hole (.row [typing typed .ink])
     | none => occ errors path .hole (dim "_")
 
 /-- The layout a kind's records are drawn with, for a record: its def's
@@ -299,12 +351,12 @@ def brief (message : String) : String :=
       " ".intercalate ((first :: more).map (·.trimAscii.toString))
   if line.length > 140 then (line.take 139).toString ++ "…" else line
 
-/-- A value drawn as a line, being typed in or not: text in quotes, a
-number as its digits. -/
-def line (v : Value) (e : Option Editing) : Doc :=
+/-- A value drawn as a line: text in quotes, a number as its digits; or,
+in its place, what's typed there that the document hasn't. -/
+def line (v : Value) (typed : Option String) : Doc :=
   let content (face : Face) (shown : String) : Doc :=
-    match e with
-    | some e => typing e face
+    match typed with
+    | some typed => typing typed face
     | none => t shown face
   match v.text? with
   | some str => .row [t "\"" .string, content .string str, t "\"" .string]
@@ -574,21 +626,21 @@ def value (path : Path) (v? : Option Value) (plain : Bool) (deep : Deep) : B Doc
       | _ => none
     -- A picker over a value shows its query in the value's place.
     match editingAt s path .edge with
-    | some e =>
-      if e.picker then return occ errors path .value (.row [typing e .ink]) cell
-      else return occ errors path .value (line v (some e)) cell
+    | some (typed, query) =>
+      if query then return occ errors path .value (.row [typing typed .ink]) cell
+      else return occ errors path .value (line v (some typed)) cell
     | none => return occ errors path .value (← drawn s errors path v plain deep) cell
 
 /-- A record's name, at its own path: typed in place; without one,
 `missing` in its place. -/
 def nameShape (path : Path) (v? : Option Value) (missing : String) : Doc :=
-  let bare (e : Option Editing) (shown : String) : Doc :=
-    match e with
-    | some e => typing e .name
+  let bare (typed : Option String) (shown : String) : Doc :=
+    match typed with
+    | some typed => typing typed .name
     | none => t shown .name
   match editingAt s path .edge, editingAt s path .pending with
-  | some e, _ => occ errors path .value (bare (some e) "")
-  | _, some e => occ errors path .hole (bare (some e) "")
+  | some (typed, _), _ => occ errors path .value (bare (some typed) "")
+  | _, some (typed, _) => occ errors path .hole (bare (some typed) "")
   | none, none =>
     match v?.bind Value.text? with
     | some n => if n.isEmpty then occ errors path .value (dim missing) else occ errors path .value (bare none n)
@@ -637,7 +689,7 @@ def bodyShape (path : Path) (v? : Option Value) (deep : Deep) : B Doc := do
 /-- The label being typed for a new field. -/
 def labelShape (path : Path) : Doc :=
   match editingAt s path .label with
-  | some e => .row [occ errors path .fieldEnd (typing e .label), dim ": ", dim "_"]
+  | some (typed, _) => .row [occ errors path .fieldEnd (typing typed .label), dim ": ", dim "_"]
   | none => .row []
 
 /-- The path of the root notebook's entries, and of an entry at a position. -/
@@ -988,7 +1040,7 @@ none of it; nor does a caret in a line the document has, which is drawn
 over the line: where the caret is, and what's selected of the text, is
 nothing the layout reads. -/
 def drawnSelection (sel : Selection) : Bool :=
-  sel.stage != .edge || sel.editing.any fun e => e.picker || e.unwritten
+  sel.stage != .edge || sel.editing.any (!·.inLine)
 
 /-- What of the editor's state the parts are drawn with: of the selection,
 only one that changes what's drawn. -/

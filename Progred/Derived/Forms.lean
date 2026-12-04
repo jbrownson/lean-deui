@@ -49,10 +49,11 @@ def shown (c : CellId) : String := (name? look c).getD c.short
 def occ (path : Path) (kind : OccKind) (d : Doc) (cell : Option CellId := none) : Doc :=
   Doc.marked ⟨path, kind, kind == .value && w.failing.contains path, cell⟩ d
 
-/-- The editing at a path, if the selection is typing there in `stage`. -/
-def editingAt (path : Path) (stage : Stage) : Option Editing :=
+/-- What's typed at a path that the document hasn't, and whether it's a
+query, if the selection is typing there in `stage`. -/
+def editingAt (path : Path) (stage : Stage) : Option (String × Bool) :=
   match w.selection with
-  | some s => if s.path == path && s.stage == stage then s.editing else none
+  | some s => if s.path == path && s.stage == stage then s.editing.bind (·.typed?) else none
   | none => none
 
 /-- Whether a pending selection sits at a path. -/
@@ -70,17 +71,17 @@ def pendingIn (path : Path) : Option Step :=
 /-- A hole: a place with no value, or the query being typed into it. -/
 def hole (path : Path) : Doc :=
   match editingAt w path .pending with
-  | some e => occ w path .hole (.row [Display.typing e .ink])
+  | some (typed, _) => occ w path .hole (.row [Display.typing typed .ink])
   | none =>
     match editingAt w path .edge with
-    | some e => occ w path .hole (.row [Display.typing e .ink])
+    | some (typed, _) => occ w path .hole (.row [Display.typing typed .ink])
     | none => occ w path .hole (dim "_")
 
 /-- A record's name where it has none: `missing`, or what's being typed. -/
 def nameHole (path : Path) (missing : String) : Doc :=
   match editingAt w path .edge, editingAt w path .pending with
-  | some e, _ => occ w path .value (Display.typing e .name)
-  | _, some e => occ w path .hole (Display.typing e .name)
+  | some (typed, _), _ => occ w path .value (Display.typing typed .name)
+  | _, some (typed, _) => occ w path .hole (Display.typing typed .name)
   | none, none => occ w path .hole (dim missing)
 
 /-- Where a field's value is among a record's kids. -/
@@ -160,7 +161,7 @@ def list (path : Path) (items : List (Position × Value)) : Doc :=
 to the record at a path. -/
 def newLabel (path : Path) : List Doc :=
   match editingAt w path .label with
-  | some e => [.row [occ w path .fieldEnd (Display.typing e .label), dim ": ", dim "_"]]
+  | some (typed, _) => [.row [occ w path .fieldEnd (Display.typing typed .label), dim ": ", dim "_"]]
   | none => []
 
 /-- The field whose value is being given, if the selection is pending at a
@@ -336,9 +337,9 @@ def value (l : Label) : Doc :=
     | .cell c => some c
     | _ => none
   match editingAt w l.path .edge with
-  | some e =>
-    if e.picker then occ w l.path .value (.row [Display.typing e .ink]) cell
-    else occ w l.path .value (Display.line l.value (some e)) cell
+  | some (typed, query) =>
+    if query then occ w l.path .value (.row [Display.typing typed .ink]) cell
+    else occ w l.path .value (Display.line l.value (some typed)) cell
   | none => occ w l.path .value (drawn look w l) cell
 
 /-- The hole of an entry being added before the entry at a path, or at the
@@ -353,13 +354,13 @@ def shape (l : Label) : Doc :=
   match l.hint with
   | .value _ => value look w l
   | .name missing =>
-    let bare (e : Option Editing) (shown : String) : Doc :=
-      match e with
-      | some e => Display.typing e .name
+    let bare (typed : Option String) (shown : String) : Doc :=
+      match typed with
+      | some typed => Display.typing typed .name
       | none => t shown .name
     match editingAt w l.path .edge, editingAt w l.path .pending with
-    | some e, _ => occ w l.path .value (bare (some e) "")
-    | _, some e => occ w l.path .hole (bare (some e) "")
+    | some (typed, _), _ => occ w l.path .value (bare (some typed) "")
+    | _, some (typed, _) => occ w l.path .hole (bare (some typed) "")
     | none, none =>
       match l.value.text? with
       | some n => if n.isEmpty then occ w l.path .value (dim missing) else occ w l.path .value (bare none n)
@@ -501,7 +502,7 @@ def seenBy (l : Label) (sel : Option Selection) : Option Selection :=
       match s.path.getLast? with
       | some step =>
         if (l.value.step? step).isSome then
-          some { s with editing := s.editing.map fun e => { text := "", caret := 0, picker := e.picker } }
+          some { s with editing := s.editing.map (·.blank) }
         else some s
       | none => none
     else none

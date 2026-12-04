@@ -412,14 +412,31 @@ completion, defs' `projection` and `offers`, handlers written in Grap.
   derivative was right, and was given something to depend on that the
   layout didn't. What's typed is drawn in the document's place only
   where it isn't the document's: a query, a label, and a number that
-  doesn't read as one yet (`Editing.unwritten`, which `retype` says when
-  it writes, where it's known; the view doesn't compare the two to find
-  out, and the fuzz checks that what's said is so). A selection is made
+  doesn't read as one yet. A selection is made
   with its caret in one change (`withCaret`), not made and then given
   one, which drew the selection's layer twice. And a key in a line asks
   ICU where the caret could go only if it's a key that goes there: asked
   on every key, that was 20 to 40 µs of each, and the 1.4 ms ICU takes
   to load on the first.
+- **A line's text is kept once, in the document.** What's being typed
+  (`Editing`) is one of three things: a query, with its text; the caret
+  in a line the document has, which is two places in the text and no
+  text; or a draft, a line typed that the document doesn't have as
+  typed (a number that doesn't read as one yet), with its text. The
+  text the caret is in is read from the document when it's wanted
+  (`typedIn`), so there's no copy of it to be out of step. It was a
+  copy before, with a flag for whether the document had it as typed,
+  and the fuzz checked that the flag was right; a line said to be
+  written whose text wasn't the document's could be made, and now
+  can't be written down. `retype`, which every change to typed text
+  goes through, writes a line and keeps a draft only if the document
+  then reads otherwise, and `retype_typed` says that either way the
+  text the caret is then in is the text typed, with the caret where it
+  was put: nothing typed is lost, and nothing's shown that wasn't
+  typed. That law fails to compile if a number that doesn't parse is
+  kept as a written line, which is the mistake the fuzz was there to
+  catch. A caret past the end of a text that's changed under it is
+  read as at its end (`typedIn_line_ok`).
 - **A part takes nothing from the parts beside it.** An entry being added is
   anchored to the entry it's before, or to the entries' end, and that part
   draws it. The place to add an entry is before each entry and at the end, and
@@ -626,7 +643,7 @@ back gives the document it began from; the window was driven under Xvfb):
   0.1 to 0.3 ms, a function added 0.5 ms, a definition written 6 ms,
   against 30 ms to lay it out from nothing. On the same entries as one
   part, a list of 300 records at the root (`progred_measure 300 one`): an
-  arrow key 75 µs, a keystroke 0.3 to 0.5 ms, a function added 0.8 ms, a
+  arrow key 75 µs, a keystroke 0.35 to 0.55 ms, a function added 0.8 ms, a
   definition written 9 ms. With a width shaped each time it's asked for,
   not kept with its span, each is about twice that. What the
   view costs, above, has the rest. `progred_measure 300 structure` times
@@ -714,7 +731,11 @@ Not here yet:
   document back, and a change to the document that isn't a step doesn't
   compile; nothing says that a write lands where the selection
   was: `write` trusts the document it's given to differ from the model's
-  only where it's told. What
+  only where it's told. `retype_typed` says that typing in a line leaves
+  the caret in the text typed, the document's or a draft's; that the
+  span the caret is drawn over is that text's is found by looking for
+  it (`Line.textSpan` matches a value's spans against the text), and no
+  law says it's found. What
   runs outside the pure update (Lean, the files, the clipboard) isn't in
   any law, and Lean's results are remembered there by the code they came
   from.

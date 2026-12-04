@@ -19,17 +19,7 @@ def wrong (m : M) : List String :=
   (if l.plain != (Model.Layout.of model).plain then ["the layout kept isn't the model's layout"] else []) ++
     (if !(m.shown.1 == (Editor.view.f model).1) then ["the scene kept isn't the model's view"] else []) ++
     (if !model.log.isEmpty then ["changes noted that no edit said"] else []) ++
-    (if model.selection.isSome && (l.here model).isNone then ["the selection is nowhere drawn"] else []) ++
-    -- A line being typed that's said to be written is what the document has there.
-    (match model.selection with
-      | some sel =>
-        match sel.editing with
-        | some e =>
-          if !e.picker && !e.unwritten && sel.stage == .edge && ((model.at? sel.path).bind Model.lineOf) != some e.text then
-            ["a line being typed isn't the document's, and isn't said so"]
-          else []
-        | none => []
-      | none => [])
+    (if model.selection.isSome && (l.here model).isNone then ["the selection is nowhere drawn"] else [])
 
 /-- Whether edits, before they're settled, leave the selection where
 nothing's drawn. Settling lands it (`applied_grounded`), on the nearest
@@ -67,10 +57,11 @@ def show_ (m : M) : IO Unit := do
   | some sel =>
     let at_ := (l.here model).map fun (b, here) => s!"line {l.lineOf b + here.line} col {here.col}"
     let typing := sel.editing.map fun e =>
-      let (lo, hi) := (e.lo, e.hi)
-      let shown := if e.selecting then
-          s!"{(e.text.take lo).toString}[{((e.text.drop lo).take (hi - lo)).toString}]{(e.text.drop hi).toString}"
-        else e.text
+      let f := model.typedIn sel e
+      let (lo, hi) := (f.lo, f.hi)
+      let shown := if f.selecting then
+          s!"{(f.text.take lo).toString}[{((f.text.drop lo).take (hi - lo)).toString}]{(f.text.drop hi).toString}"
+        else f.text
       s!" typing \"{shown}\"{if e.picker then " (query)" else ""}"
     IO.println s!"  selection: {repr sel.stage} at {at_.getD "?"}{typing.getD ""}"
     let offers := Model.offers model

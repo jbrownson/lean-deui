@@ -48,9 +48,13 @@ Read `README.md` first for what the repository is.
 - The caret, and what's selected of a text, are drawn by the selection's
   layer over the span that shows the text (`Line.textSpan`), and aren't
   in the span: don't put in a span, or anything else the layout reads,
-  what the layout doesn't depend on. A line's typed text is drawn in the
-  document's place only while it isn't the document's
-  (`Editing.unwritten`), which is said by whoever writes it (`retype`).
+  what the layout doesn't depend on. A line's text is kept once, in the
+  document: the caret in it (`Editing.line`) is two places and no text,
+  and readers get the text from `Model.typedIn`. Only a query and a
+  draft (a line the document can't have as typed) hold text of their
+  own. Change typed text through `retype`, and a caret through
+  `Editing.moved`; don't add a copy of the document's text to the
+  selection.
 
 ## Progred
 

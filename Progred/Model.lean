@@ -766,7 +766,7 @@ def isSelected (sel : Selection) (o : Occ) : Bool :=
 /-- The selection an occurrence gives when chosen: a value rests; a place
 with no value opens, to be typed into. -/
 def selectionOf (o : Occ) : Option Selection :=
-  let picker : Editing := { text := "", caret := 0, picker := true }
+  let picker : Editing := .query (.of "")
   match o.kind with
   | .value | .label => some { path := o.path }
   | .hole | .insertion => some { path := o.path, stage := .pending, editing := some picker }
@@ -785,6 +785,23 @@ def lineOf (v : Value) : Option String :=
       | _, _, _ => none
   | _ => none
 
+/-- The text being typed in at a selection, with the caret and what's
+selected of it. A query's and a draft's are their own. A line's is the
+document's, read here and kept nowhere else, with the caret within it. -/
+def typedIn (m : Model) (sel : Selection) : Editing → Deui.Field
+  | .query typed _ | .draft typed => typed
+  | .line caret anchor _ =>
+    let text := ((m.at? sel.path).bind lineOf).getD ""
+    { text, caret := min caret text.length, anchor := min anchor text.length }
+
+/-- The caret in a line of the document's is in the document's text. -/
+theorem typedIn_line (m : Model) (sel : Selection) (caret anchor : Nat) (rested : Bool) :
+    (m.typedIn sel (.line caret anchor rested)).text = ((m.at? sel.path).bind lineOf).getD "" := rfl
+
+/-- And within it, whatever the document has come to have there. -/
+theorem typedIn_line_ok (m : Model) (sel : Selection) (caret anchor : Nat) (rested : Bool) :
+    (m.typedIn sel (.line caret anchor rested)).ok := ⟨Nat.min_le_right _ _, Nat.min_le_right _ _⟩
+
 /-- A selection as it's made: a line that's selected has the caret in it.
 There's no line selected with no caret, as there's a record or a list
 selected whole: a selection resting on a text, a number or a name that can
@@ -794,10 +811,7 @@ too, by the editor it gives a selected line that has none. -/
 def withCaret (m : Model) (sel : Selection) (start : Bool := false) : Selection :=
   if sel.editing.isNone && sel.stage == .edge && m.doc.writable m.library sel.path then
     match (m.at? sel.path).bind lineOf with
-    | some text =>
-      { sel with
-        editing := some { toField := if start then (Deui.Field.of text).to 0 else .of text, picker := false,
-                          rested := true } }
+    | some text => { sel with editing := some (.line (if start then 0 else text.length) (rested := true)) }
     | none => sel
   else sel
 
@@ -826,7 +840,7 @@ def select (m : Model) (o : Occ) (start : Bool := false) : Model :=
       | some (.element q) => Position.between ((positions.takeWhile fun p => Position.lt p q).getLast?) (some q)
       | _ => Position.between positions.getLast? none
     { m.change (.select (some { path := Display.entriesPath ++ [.element new], stage := .pending,
-                                editing := some { text := "", caret := 0, picker := true }, anchor := some o.path })) with
+                                editing := some (.query (.of "")), anchor := some o.path })) with
       typingRun := false }
   | _ =>
     match selectionOf o with

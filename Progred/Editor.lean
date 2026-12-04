@@ -102,7 +102,8 @@ structure Paint where
   deriving DecidableEq
 
 def paint (m : Model) : Paint :=
-  ⟨m.selection.map fun sel => (sel.path, sel.stage), (m.selection.bind (·.editing)).map (·.toField), m.selectedCell⟩
+  ⟨m.selection.map fun sel => (sel.path, sel.stage),
+    m.selection.bind fun sel => sel.editing.map (m.typedIn sel), m.selectedCell⟩
 
 /-- The caret in a line's text, and what's selected of the text on a wash
 under it: drawn over the span that shows the text (`Line.textSpan`), by
@@ -347,13 +348,13 @@ def typingSpan (m : Model) (l : Model.Layout) : Option (Nat × Nat × Span) :=
     (l.here m).bind fun (b, here) =>
       (l.parts[b]?).bind fun lines =>
         (lines[here.line]?).bind fun line =>
-          (line.textSpan sel.path e.text).map fun (col, s) => (l.lineOf b + here.line, col, s)
+          (line.textSpan sel.path (m.typedIn sel e).text).map fun (col, s) => (l.lineOf b + here.line, col, s)
 
 /-- Where the caret is: its line and column. It's on the line the
 selection starts on. -/
 def caretAt (m : Model) (l : Model.Layout) : Option (Nat × Nat) :=
   (typingSpan m l).bind fun (line, col, s) =>
-    (m.selection.bind (·.editing)).map fun e => (line, col + caretsOf s e.caret)
+    m.selection.bind fun sel => sel.editing.map fun e => (line, col + caretsOf s (m.typedIn sel e).caret)
 
 /-- The card of offers, under the caret: up to 8, the chosen one marked. -/
 def offersCard (m : Model) (l : Model.Layout) : List Scene :=
