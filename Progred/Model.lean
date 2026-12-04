@@ -733,7 +733,7 @@ theorem enact_joined (m : Model) (changes : List Change) (step : List Change) (r
   rw [undone_step m step rest h]
   by_cases c : step.head?.any (covers m (m.changing changes).1 changes) = true
   · have joined : (m.enact changes true).undo = step :: rest := by
-      simp only [enact, run, h, Bool.and_self, c, if_true]
+      simp only [enact, run, h, Bool.and_self, c, ite_true]
     rw [undone_step _ _ _ joined]
     refine ⟨?_, rfl⟩
     show ((m.enact changes true).changing step).1.sameDoc (m.changing step).1

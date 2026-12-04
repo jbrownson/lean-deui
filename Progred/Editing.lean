@@ -291,10 +291,10 @@ theorem retype_typed (m : Model) (sel : Selection) (f : Deui.Field) (query : Boo
   | false =>
     by_cases w : (((writeLine m sel.path f.text).at? sel.path).bind lineOf) == some f.text
     · have text : (((writeLine m sel.path f.text).at? sel.path).bind lineOf) = some f.text := by simpa using w
-      simp only [Bool.false_eq_true, if_false, w, if_true]
+      simp only [Bool.false_eq_true, ite_false, w, ite_true]
       show some (Model.typedIn (writeLine m sel.path f.text) sel (.line f.caret f.anchor)) = some f
       simp only [Model.typedIn, text, Option.getD_some, Nat.min_eq_left h.1, Nat.min_eq_left h.2]
-    · simp only [Bool.false_eq_true, if_false, w]
+    · simp only [Bool.false_eq_true, ite_false, w]
       rfl
 
 /-- A model whose selection, if it rests on a line, has the caret in it
