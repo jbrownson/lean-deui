@@ -406,6 +406,22 @@ void deui_outline_free(DeuiOutline* out) {
 // monospace one) at `size` pixels, to the nearest pixel. A function of what
 // it's given: the fonts are part of the program. Nothing's remembered here:
 // what asks keeps what it's told (`Progred/Layout.lean`'s spans do).
+// How tall a font's text is at a size: its ascent and its descent, to the
+// pixel above. What a label is drawn within, from its top.
+uint32_t deui_text_height(uint8_t font, uint32_t size) {
+  pthread_mutex_lock(&dt.lock);
+  dt_ready();
+  int i = font == 1 ? 1 : 0;
+  hb_font_extents_t e;
+  float height = (float)size * 1.25f;
+  if (dt_hb_font_get_h_extents(dt.font[i], &e)) {
+    height = (float)(e.ascender - e.descender) * (float)size / dt.upem[i];
+  }
+  pthread_mutex_unlock(&dt.lock);
+  uint32_t whole = (uint32_t)height;
+  return (float)whole < height ? whole + 1 : whole;
+}
+
 uint32_t deui_text_width(uint8_t font, uint32_t size, b_lean_obj_arg text) {
   if (lean_string_size(text) <= 1) {
     return 0;

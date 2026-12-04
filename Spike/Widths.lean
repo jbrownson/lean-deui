@@ -9,6 +9,7 @@ open Deui
 
 def main (args : List String) : IO Unit := do
   let texts := if args.isEmpty then ["File", "Edit", "iiii", "mmmm", "AV", "A", "V", "→", "x → y", "0x1100", "", " "] else args
+  IO.println s!"height at 15: sans {Font.sans.height 15}, mono {Font.mono.height 15}"
   for t in texts do
     IO.println s!"{repr t}: sans {Font.sans.width 15 t}, mono {Font.mono.width 15 t}"
   let texts := if args.isEmpty then

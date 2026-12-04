@@ -237,7 +237,14 @@ completion, defs' `projection` and `offers`, handlers written in Grap.
   it, or cut. The text's bounds are outlined, not
   washed (`Scene.ring`, a stroked rounded rectangle, which the scene
   didn't have); a value selected whole is washed as before. The Rust
-  version's ring has a faint wash inside it too, left out here. Left out: text that runs
+  version's ring has a faint wash inside it too, left out here. The bounds
+  are the text's own, as the Rust version's are (`highlight_outline`): the
+  font's ascent to its descent (`Font.height`) and 2 pixels more each
+  way, so the tails of g and y are inside; a line's text sits in the
+  middle of its row by the same height (`Editor.textTop`). The ring is a
+  few pixels taller than the row, drawn under the lines next to it. Before,
+  the marks were sized by the row and the text sat low in it, so a ring cut
+  through the tails. Left out: text that runs
   right to left, composing a character from several keys (an input
   method), and a line break in a text.
 - **The model's edits say what changed, and nothing is compared to find it.**

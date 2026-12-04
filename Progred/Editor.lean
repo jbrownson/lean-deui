@@ -59,6 +59,29 @@ def wide (text : String) : Nat := Deui.Font.sans.width textSize text
 /-- A label in the interface's font. -/
 def words (x y : Int32) (color : UInt32) (text : String) : Scene := .label x y .sans textSize color text
 
+/-- How tall the interface's text is: its font's ascent and descent. -/
+def textHeight : Nat := Deui.Font.sans.height textSize
+
+/-- Where text starts below the top of room for it, to sit in the middle
+of the room. -/
+def centred (room : Nat) : Int32 := px ((room + 1 - textHeight) / 2)
+
+/-- Where a line's text starts below its row's top. -/
+def textTop : Int32 := centred Model.lineHeight
+
+/-- A wash under text along a line, from `col` and `width` wide, in a row
+whose top is at `y`: as tall as the text, the tails of its letters
+included. -/
+def washed (col width : Nat) (color : UInt32) (y : Int32 := 0) : Scene :=
+  .fill (x col - 2) (y + textTop) (px width + 4) (px textHeight) color
+
+/-- A ring round text along a line: round the text's whole height and 2
+pixels more each way, as the Rust version's highlights are (its
+`highlight_outline`). That's taller than the row by a few pixels, which
+are drawn under the lines next to it. -/
+def ringed (col width : Nat) (thick : Int32) (color : UInt32) (y : Int32 := 0) : Scene :=
+  .ring (x col - 4) (y + textTop - 2) (px width + 8) (px textHeight + 4) 4 thick color
+
 /-- As much of the start of a text as fits a width. -/
 def fitting (width : Nat) (text : String) : String :=
   let rec go : Nat → String
@@ -89,8 +112,7 @@ def span (placed : List (Nat × Span)) (which : Span → Bool) (least : Nat) (co
   match extent placed which least with
   | none => []
   | some (col, width) =>
-    if ringed then [.ring (x col - 4) 0 (px width + 8) (px Model.lineHeight) 4 2 color]
-    else [.fill (x col - 2) 1 (px width + 4) (px Model.lineHeight - 2) color]
+    if ringed then [Editor.ringed col width 2 color] else [washed col width color]
 
 /-- One line, as a row's parts, from the row's top left: what an
 evaluation's error is about on red, the text, and a target on each span
@@ -100,7 +122,7 @@ def lineParts (line : Line) : List Scene :=
   let errors := span placed (fun s => (s.occ.map (·.failed)).getD false) 0 mistaken
   let texts := placed.filterMap fun (col, s) =>
     if s.text.trimAscii.isEmpty then none
-    else some (Scene.label (x (col + s.pad)) 2 s.font textSize (color s.face) s.text)
+    else some (Scene.label (x (col + s.pad)) textTop s.font textSize (color s.face) s.text)
   let targets := placed.zipIdx.filterMap fun ((col, s), i) =>
     if s.occ.isSome && !s.text.isEmpty then
       some (Scene.target (x col) 0 (px (measure.width s)) (px Model.lineHeight) (i + 1).toUInt32)
@@ -171,9 +193,9 @@ structure HoverMark where
 def HoverMark.scene (k : HoverMark) : Scene :=
   let y := Int32.ofInt k.top
   match k.kind with
-  | .wash => .fill (x k.col - 2) (y + 1) (px k.width + 4) (px Model.lineHeight - 2) hoverWash
-  | .ring => .ring (x k.col - 4) y (px k.width + 8) (px Model.lineHeight) 4 1 hoverRing
-  | .alike => .fill (x k.col - 2) (y + 1) (px k.width + 4) (px Model.lineHeight - 2) hoverSame
+  | .wash => washed k.col k.width hoverWash y
+  | .ring => ringed k.col k.width 1 hoverRing y
+  | .alike => washed k.col k.width hoverSame y
 
 /-- The marks of what the pointer is on, over the lines the window shows:
 on one line, washed and ringed; on several, washed only, as a selection of
@@ -213,9 +235,9 @@ def caretParts (line : Line) (path : Path) (f : Deui.Field) : List Scene :=
   | some (col, s) =>
     let at_ := caretsOf s
     (if f.selecting then
-        [Scene.fill (x (col + at_ f.lo)) 2 (px (at_ f.hi - at_ f.lo)) (px Model.lineHeight - 4) picked]
+        [Scene.fill (x (col + at_ f.lo)) textTop (px (at_ f.hi - at_ f.lo)) (px textHeight) picked]
       else []) ++
-      [Scene.fill (x (col + at_ f.caret) - 1) 2 2 (px Model.lineHeight - 4) accent]
+      [Scene.fill (x (col + at_ f.caret) - 1) textTop 2 (px textHeight) accent]
   | none => []
 
 /-- A line's washes: the selection's, and a mark on the other places the
@@ -237,7 +259,7 @@ def washParts (p : Paint) (line : Line) : List Scene :=
       | some o =>
         if !selected s && !s.text.isEmpty && (o.kind == .value || o.kind == .label) && o.cell.isSome &&
             o.cell == p.marked then
-          some (Scene.fill (x col - 2) 1 (px (measure.width s) + 4) (px Model.lineHeight - 2) same)
+          some (washed col (measure.width s) same)
         else none
       | none => none
     let typed := match p.selection, p.typing with
@@ -512,8 +534,8 @@ def offersCard (m : Model) (l : Model.Layout) : List Scene :=
           let y := px (i * Model.lineHeight)
           let index := from_ + i
           (if index == e.choice then [Scene.fill 0 y (px width) (px Model.lineHeight) chosen] else []) ++
-            [words 8 (y + 2) (color (if o.isNew then .dim else .ink)) (name o),
-             words (px width - px (wide o.detail + 8)) (y + 2) (color .dim) o.detail,
+            [words 8 (y + textTop) (color (if o.isNew then .dim else .ink)) (name o),
+             words (px width - px (wide o.detail + 8)) (y + textTop) (color .dim) o.detail,
              .target 0 y (px width) (px Model.lineHeight) (Model.offerTag + index.toUInt32)]
         [.group (x col) top
           ([Scene.fill (-1) (-1) (px width + 2) (px (shown.length * Model.lineHeight) + 2) (color .delimiter),
@@ -578,8 +600,8 @@ def menuCard (menu : Menu) (cursor : Option Nat) (enabled : List Bool) : List Sc
       | .command c =>
         let can := enabled.getD k false
         (if cursor == some k && can then [Scene.fill 2 y (width - 4) (px Model.lineHeight) chosen] else []) ++
-          [words 10 (y + 2) (color (if can then .ink else .delimiter)) c.label,
-           words (width - px (wide c.shortcutLabel + 10)) (y + 2) (color (if can then .dim else .delimiter))
+          [words 10 (y + textTop) (color (if can then .ink else .delimiter)) c.label,
+           words (width - px (wide c.shortcutLabel + 10)) (y + textTop) (color (if can then .dim else .delimiter))
              c.shortcutLabel] ++
           (if can then [Scene.target 0 y width (px Model.lineHeight) (Menu.tag + (Menu.entryTag + k).toUInt32)] else [])
 
@@ -593,12 +615,12 @@ def menuScene (s : MenuShown) : Scene :=
     if nameAt < headingAt Menu.all.length + 28 then []
     else
       (if s.dirty then [Scene.fill (px nameAt - 14) 10 7 7 (color .dim)] else []) ++
-        [words (px nameAt) 4 (color .dim) s.name]
+        [words (px nameAt) (centred Model.bar) (color .dim) s.name]
   let headings := (List.range Menu.all.length).zip Menu.all |>.flatMap fun (i, menu) =>
     let x := px (headingAt i)
     let w := px (headingWidth menu)
     (if s.opened.map (·.1) == some i then [Scene.fill x 2 w (px Model.bar - 5) chosen] else []) ++
-      [words (x + 9) 4 (color .ink) menu.label,
+      [words (x + 9) (centred Model.bar) (color .ink) menu.label,
        .target x 0 w (px Model.bar) (Menu.tag + i.toUInt32)]
   let opened := match s.opened with
     | some (i, cursor) =>
@@ -631,7 +653,7 @@ def button (x_ y : Nat) (label : String) (tag : Nat) (main : Bool) : List Scene 
   let h := px (Model.lineHeight + 4)
   [Scene.fill (px x_ - 1) (px y - 1) (w + 2) (h + 2) (color .delimiter),
    .fill (px x_) (px y) w h (if main then chosen else paper),
-   words (px (x_ + 12)) (px y + 4) (color .ink) label,
+   words (px (x_ + 12)) (px y + centred (Model.lineHeight + 4)) (color .ink) label,
    .target (px x_) (px y) w h (Prompt.tag + tag.toUInt32)]
 
 /-- A prompt's card in a window: how wide it is, and where its left is. -/
@@ -686,14 +708,15 @@ def promptScene (s : PromptShown) : Scene :=
       let within (i : Nat) : Nat := min room (at_ i - at_ from_)
       let shown := fitting room (typed.text.drop from_).toString
       let field := 36
+      let inField := centred (Model.lineHeight + 6)
       frame 138
         ([words (px pad) 10 (color .ink) (if saving then "Save the document as" else "Open a file"),
           .fill (px pad - 1) (px field - 1) (px (w - 2 * pad) + 2) (px (Model.lineHeight + 6) + 2) (color .delimiter),
           .fill (px pad) (px field) (px (w - 2 * pad)) (px (Model.lineHeight + 6)) paper,
-          .fill (px (pad + 5 + within typed.lo)) (px field + 4) (px (within typed.hi - within typed.lo))
-            (px Model.lineHeight - 2) picked,
-          words (px (pad + 5)) (px field + 5) (color .ink) shown,
-          .fill (px (pad + 4 + within typed.caret)) (px field + 4) 2 (px Model.lineHeight - 2) accent,
+          .fill (px (pad + 5 + within typed.lo)) (px field + inField) (px (within typed.hi - within typed.lo))
+            (px textHeight) picked,
+          words (px (pad + 5)) (px field + inField) (color .ink) shown,
+          .fill (px (pad + 4 + within typed.caret)) (px field + inField) 2 (px textHeight) accent,
           .target (px pad) (px field) (px (w - 2 * pad)) (px (Model.lineHeight + 6))
             (Prompt.tag + Prompt.fieldTag.toUInt32)] ++
           (match problem with
