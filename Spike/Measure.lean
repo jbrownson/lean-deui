@@ -77,7 +77,7 @@ def main (args : List String) : IO Unit := do
       let t0 ← IO.monoNanosNow
       let mut lines := 0
       for i in [0:10] do
-        lines := lines + (Model.Layout.of { model with scroll := i }).lineCount
+        lines := lines + (Model.Layout.of (model.change (.scroll i))).lineCount
       let t1 ← IO.monoNanosNow
       let l := Model.Layout.of model
       IO.println s!"{path}: {l.lineCount} lines in {l.parts.length} parts"

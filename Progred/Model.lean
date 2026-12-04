@@ -36,7 +36,9 @@ inductive Change where
   | scroll (n : Nat)
   | size (width height : Nat)
 
-structure Model where
+/-- What the view reads of the editor's state. A `Change` changes it, and
+nothing else does. -/
+structure Read where
   doc : Document := {}
   library : Library := Builtin.library
   selection : Option Selection := none
@@ -47,6 +49,65 @@ structure Model where
   /-- What projections that are functions gave, held as one object so
   parts compare it at once. -/
   layouts : Shared (List (Value × Value × Value)) := ⟨[]⟩
+  /-- The window, in pixels, and how far the view is scrolled down. -/
+  width : Nat := 900
+  height : Nat := 700
+  scroll : Nat := 0
+
+namespace Model
+
+/-- Entries with the value of the one at `i` replaced. -/
+def replaceAt : List (Position × Value) → Nat → Value → List (Position × Value)
+  | [], _, _ => []
+  | (p, _) :: t, 0, v => (p, v) :: t
+  | h :: t, i + 1, v => h :: replaceAt t i v
+
+/-- Entries with the value of the one at `i` written at a path within it. -/
+def writtenAt : List (Position × Value) → Nat → List Step → Option Value → List (Position × Value)
+  | [], _, _, _ => []
+  | (p, v) :: t, 0, rel, w => (p, v.written rel w) :: t
+  | h :: t, i + 1, rel, w => h :: writtenAt t i rel w
+
+/-- A root notebook with its entries replaced. -/
+def withEntries (root : Option Value) (items : List (Position × Value)) : Option Value :=
+  match root with
+  | some (.record fields) =>
+    some (.record (fields.map fun f => if f.1 == Kinds.entries then (f.1, Value.list items) else f))
+  | other => other
+
+/-- The root after a change to its notebook's entries, if it's a notebook. -/
+def entriesChanged (root : Option Value) (f : List (Position × Value) → List (Position × Value)) : Option Value :=
+  match Display.notebookEntries? root with
+  | some items => withEntries root (f items)
+  | none => root
+
+end Model
+
+/-- What the view reads, with a change made to it. -/
+def Change.read : Change → Read → Read
+  | .cell c v, m => { m with doc := { m.doc with cells := Model.defined m.doc.cells c v } }
+  | .entry i v, m =>
+    { m with doc := { m.doc with root := Model.entriesChanged m.doc.root (fun items => Model.replaceAt items i v) } }
+  | .entryAt i rel w, m =>
+    { m with doc := { m.doc with root := Model.entriesChanged m.doc.root (fun items => Model.writtenAt items i rel w) } }
+  | .rootAt rel w, m => { m with doc := { m.doc with root := m.doc.root.map fun v => v.written rel w } }
+  | .entryIn i p v, m =>
+    { m with doc := { m.doc with
+        root := Model.entriesChanged m.doc.root (fun items => Deui.Lists.insert items (min i items.length) (p, v)) } }
+  | .entryOut i, m =>
+    { m with doc := { m.doc with root := Model.entriesChanged m.doc.root (fun items => Deui.Lists.remove items i) } }
+  | .root r, m => { m with doc := { m.doc with root := r } }
+  | .document d, m => { m with doc := d }
+  | .select s, m => { m with selection := s }
+  | .folds fs, m => { m with folds := fs }
+  | .results rs, m => { m with results := rs }
+  | .layouts ls, m => { m with layouts := ls }
+  | .scroll n, m => { m with scroll := n }
+  | .size w h, m => { m with width := w, height := h }
+
+/-- The editor's state: what the view reads of it (`Read`), and the rest,
+which is set freely. -/
+structure Model extends Read where
   stale : Bool := true
   /-- What takes back each step that was made, latest first: its changes,
   in the order to make them. And what makes again each step taken back. -/
@@ -76,19 +137,22 @@ structure Model where
   /-- Whether the selection is to be scrolled into the window, once it's
   laid out. -/
   reveal : Bool := false
-  /-- The changes made since the model was last taken up, latest first:
-  what its edits are. What the view reads is changed only by `change`,
-  which notes each here. -/
-  log : List Change := []
-  /-- The window, in pixels, and how far the view is scrolled down. -/
-  width : Nat := 900
-  height : Nat := 700
-  scroll : Nat := 0
   /-- The menu that's open, by its place in the bar, and the entry of it
   the pointer or the keys are on, counting its commands. -/
   menu : Option (Nat × Option Nat) := none
   /-- Whether quitting was asked. -/
   quitAsked : Bool := false
+  /-- The changes made since the model was last taken up, latest first:
+  what its edits are. -/
+  log : List Change := []
+  /-- What the view read of the model when it was taken up. -/
+  base : Read := toRead
+  /-- That what the view reads is what it read when the model was taken
+  up, with the changes noted since made to it. So what the view reads
+  can't be set, only changed by `change` or a step, which note the change:
+  `{ m with selection := … }` isn't a model, there being no proof of this
+  for it. -/
+  noted : toRead = log.foldr (fun c r => c.read r) base := by rfl
 
 namespace Model
 
@@ -141,60 +205,23 @@ def seen (m : Model) : Display.Seen :=
 
 /-! ## Changes
 
-What the view reads of a model is changed by a `Change`, which the model
-notes; the rest is set freely. A model's edits are the changes it noted,
-then the rest: so the state the app holds, which is those edits applied, is
-the model the handler made. -/
+What the view reads of a model (`Read`) is changed by a `Change`, which the
+model notes; the rest is set freely. A model's edits are the changes it
+noted, then the rest: so the state the app holds, which is those edits
+applied, is the model the handler made (`Editor.emitted_all`). A model holds
+the proof that what the view reads of it is what was read when it was taken
+up with the changes noted made to it (`noted`), so one of those fields set
+directly doesn't compile. -/
 
-/-- Entries with the value of the one at `i` replaced. -/
-def replaceAt : List (Position × Value) → Nat → Value → List (Position × Value)
-  | [], _, _ => []
-  | (p, _) :: t, 0, v => (p, v) :: t
-  | h :: t, i + 1, v => h :: replaceAt t i v
-
-/-- Entries with the value of the one at `i` written at a path within it. -/
-def writtenAt : List (Position × Value) → Nat → List Step → Option Value → List (Position × Value)
-  | [], _, _, _ => []
-  | (p, v) :: t, 0, rel, w => (p, v.written rel w) :: t
-  | h :: t, i + 1, rel, w => h :: writtenAt t i rel w
-
-/-- A root notebook with its entries replaced. -/
-def withEntries (root : Option Value) (items : List (Position × Value)) : Option Value :=
-  match root with
-  | some (.record fields) =>
-    some (.record (fields.map fun f => if f.1 == Kinds.entries then (f.1, Value.list items) else f))
-  | other => other
-
-/-- The root after a change to its notebook's entries, if it's a notebook. -/
-def entriesChanged (root : Option Value) (f : List (Position × Value) → List (Position × Value)) : Option Value :=
-  match Display.notebookEntries? root with
-  | some items => withEntries root (f items)
-  | none => root
-
-def _root_.Progred.Change.apply : Change → Model → Model
-  | .cell c v, m => { m with doc := { m.doc with cells := defined m.doc.cells c v } }
-  | .entry i v, m =>
-    { m with doc := { m.doc with root := entriesChanged m.doc.root (fun items => replaceAt items i v) } }
-  | .entryAt i rel w, m =>
-    { m with doc := { m.doc with root := entriesChanged m.doc.root (fun items => writtenAt items i rel w) } }
-  | .rootAt rel w, m => { m with doc := { m.doc with root := m.doc.root.map fun v => v.written rel w } }
-  | .entryIn i p v, m =>
-    { m with doc := { m.doc with
-        root := entriesChanged m.doc.root (fun items => Deui.Lists.insert items (min i items.length) (p, v)) } }
-  | .entryOut i, m =>
-    { m with doc := { m.doc with root := entriesChanged m.doc.root (fun items => Deui.Lists.remove items i) } }
-  | .root r, m => { m with doc := { m.doc with root := r } }
-  | .document d, m => { m with doc := d }
-  | .select s, m => { m with selection := s }
-  | .folds fs, m => { m with folds := fs }
-  | .results rs, m => { m with results := rs }
-  | .layouts ls, m => { m with layouts := ls }
-  | .scroll n, m => { m with scroll := n }
-  | .size w h, m => { m with width := w, height := h }
+/-- A model with a change made to what the view reads, taken up anew: the
+app's state, which an edit is made to. -/
+def _root_.Progred.Change.apply (c : Change) (m : Model) : Model :=
+  { m with toRead := c.read m.toRead, log := [], base := c.read m.toRead, noted := rfl }
 
 /-- The model changed, the change noted. Not for other files: what they
 change is an aside (`change`) or a step (`enact`). -/
-private def noting (m : Model) (c : Change) : Model := { c.apply m with log := c :: m.log }
+private def noting (m : Model) (c : Change) : Model :=
+  { m with toRead := c.read m.toRead, log := c :: m.log, noted := by rw [List.foldr_cons, ← m.noted] }
 
 /-- Whether a change is to the document. Those are made as steps, which
 can be taken back; the rest, the selection, the folds, what Lean gave, the
@@ -218,13 +245,10 @@ inductive Edit where
 
 def Edit.apply : Edit → Model → Model
   | .change c, m => c.apply m
-  | .rest new, m =>
-    { new with doc := m.doc, selection := m.selection, folds := m.folds, results := m.results,
-               layouts := m.layouts, scroll := m.scroll, width := m.width, height := m.height,
-               log := [] }
+  | .rest new, m => { new with toRead := m.toRead, log := [], base := m.toRead, noted := rfl }
 
 /-- The model taken up to be changed: nothing noted yet. -/
-def taken (m : Model) : Model := { m with log := [] }
+def taken (m : Model) : Model := { m with log := [], base := m.toRead, noted := rfl }
 
 /-- The edits that a model changed from one taken up comes to: the changes
 it noted, in order, then the rest. -/
@@ -963,8 +987,8 @@ def laidFrom (m : Model) :=
 selection in the same place in it. -/
 theorem here_same {a b : Model} (h : a.laidFrom = b.laidFrom) :
     (Layout.of a).here a = (Layout.of b).here b := by
-  obtain ⟨doc, library, selection, folds, results, layouts⟩ := a
-  obtain ⟨doc', library', selection', folds', results', layouts'⟩ := b
+  obtain ⟨⟨doc, library, selection, folds, results, layouts, width, height, scroll⟩⟩ := a
+  obtain ⟨⟨doc', library', selection', folds', results', layouts', width', height', scroll'⟩⟩ := b
   simp only [laidFrom, Prod.mk.injEq] at h
   obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := h
   rfl

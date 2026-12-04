@@ -157,6 +157,36 @@ def washScene (p : Paint) (line : Line) : Scene := .group 0 0 (washParts p line)
 view reads, or the rest. -/
 abbrev edits : EditStructure := ⟨Model, Model.Edit, Model.Edit.apply⟩
 
+/-- What the view reads of a state that changes were made to is those
+changes made to what it read. -/
+theorem read_changes (cs : List Change) (s : Model) :
+    (run edits (cs.map .change) s).toRead = cs.foldl (fun r c => c.read r) s.toRead := by
+  induction cs generalizing s with
+  | nil => rfl
+  | cons c cs ih => exact ih (c.apply s)
+
+/-- A model's edits say all that a handler did to it. Made to the state
+the model was taken up from, they give the model, whole: nothing the
+handler changed is left out of them, and nothing's in them it didn't do.
+What the view reads can't differ, since a model holds the proof that it's
+what was read at the start with the changes noted made to it
+(`Model.noted`); and the rest is sent as it is. -/
+theorem emitted_all (s m : Model) (h : m.base = s.toRead) : run edits m.emitted s = m.taken := by
+  show run edits (m.log.reverse.map Model.Edit.change ++ [.rest m.taken]) s = _
+  rw [run_append]
+  have read : (run edits (m.log.reverse.map .change) s).toRead = m.toRead := by
+    rw [read_changes, List.foldl_reverse, ← h]
+    exact m.noted.symm
+  show ({ m.taken with toRead := (run edits (m.log.reverse.map .change) s).toRead, log := [],
+                       base := (run edits (m.log.reverse.map .change) s).toRead, noted := rfl } : Model) = m.taken
+  simp only [read]
+  rfl
+
+/-- And a model taken up was taken up from itself: what a handler is
+given, changed by `change`, a step, or by setting the rest, keeps where it
+started, so its edits say all it did (`emitted_all`). -/
+theorem taken_base (s : Model) : s.taken.base = s.toRead := rfl
+
 /-- A table of definitions. -/
 abbrev Cells := Std.TreeMap CellId Value
 

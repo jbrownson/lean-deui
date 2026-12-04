@@ -87,3 +87,6 @@ or a new axiom. -/
 
 /-- info: 'Progred.Model.retype_typed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Model.retype_typed
+
+/-- info: 'Progred.Editor.emitted_all' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Editor.emitted_all

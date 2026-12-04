@@ -437,6 +437,25 @@ completion, defs' `projection` and `offers`, handlers written in Grap.
   kept as a written line, which is the mistake the fuzz was there to
   catch. A caret past the end of a text that's changed under it is
   read as at its end (`typedIn_line_ok`).
+- **What the view reads can't be set, only changed.** The state the app
+  holds is the handler's edits applied, and a model's edits are the
+  changes it noted, then the rest of it. So a handler that set the
+  selection directly (`{ m with selection := … }`) made a change no edit
+  said, and it was dropped without a word: only a rule said not to. Now
+  what the view reads is a structure of its own (`Read`: the document,
+  the library, the selection, the folds, what Lean gave, the window's
+  size and the scroll), and a model holds, with what it read when it was
+  taken up (`base`) and the changes noted since (`log`), the proof that
+  what it reads now is those changes made to that (`noted`). Setting one
+  of those fields leaves a proof about the old value where one about the
+  new is wanted, and doesn't compile; `change` and a step make the
+  change and note it together. One place did set one, the measuring
+  tool, for a layout at a scroll, and stopped compiling. From the proof,
+  `emitted_all`: a model's edits, made to the state it was taken up
+  from, give the model, whole. The library has no change, so a model's
+  is the one it started with. As with a span's width (`Span.measured`),
+  the proof is a field no code reads, and it's gone when the program
+  runs.
 - **A part takes nothing from the parts beside it.** An entry being added is
   anchored to the entry it's before, or to the entries' end, and that part
   draws it. The place to add an entry is before each entry and at the end, and
@@ -719,10 +738,12 @@ Not here yet:
   change within it only where that gives the root as it was, which is
   looked at.
 - Entry numbers, which the Rust version shows in a margin.
-- Nothing checks that a handler changes what the view reads only through
-  `change` and `enact`; the state follows the edits, so a field set
-  directly (`{ m with selection := … }`) shows as a change that didn't
-  take.
+- `emitted_all` says a model's edits give the model, for one that
+  still has the base it was taken up with. Nothing says a handler gives
+  such a one back: `taken`, `Change.apply` and `Edit.apply` start a
+  model anew, and a handler that used one midway, or gave back another
+  model altogether, would lose what was noted before. None does, and
+  setting a field can't do it.
 - Laws about Progred beyond its view: `view_ok` says the scene on screen is
   the view of the model, and `play_grounded` that the selection is
   somewhere drawn. That second one is a guard proved to be in the right

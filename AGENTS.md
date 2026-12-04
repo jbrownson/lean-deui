@@ -122,8 +122,13 @@ Read `README.md` first for what the repository is.
   the folds, what Lean gave, the scroll, the window's size) is changed only
   by `Model.change`, which notes the change: write the document through
   `Model.write` with the path written at, and the rest through `change`,
-  `selecting`, `folding`. Setting one of those fields directly leaves the
-  change out of the state the app holds. A stage that needs to know what
+  `selecting`, `folding`. Setting one of those fields directly doesn't
+  compile: the model holds a proof (`Model.noted`) that they're what
+  the noted changes make, and the error is a type mismatch at
+  `m.noted`. Don't get round it by restating the proof; make the change
+  through `change` or a step. And don't call `taken`, `Change.apply` or
+  `Edit.apply` in a handler: they start a model anew, and what was noted
+  before is lost (`emitted_all` is about a model that kept its base). A stage that needs to know what
   changed gets an edit that says so; it doesn't compare a value with what
   it was. Comparing isn't ruled out: a stage that's tempted to compare
   is a sign that what changed was known somewhere and lost on the way,
