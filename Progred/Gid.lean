@@ -234,6 +234,66 @@ end
 
 instance : DecidableEq Value := fun a b => withPtrEqDecEq a b (fun _ => Value.decEq a b)
 
+/-- Whether a value is stored data, a record, a list or a blob, and not a
+reference to a cell. -/
+def Value.stored : Value → Bool
+  | .cell _ => false
+  | _ => true
+
+/-- Stored data: a value that isn't a reference to a cell. It's what a
+cell's definition is, so following a cell always comes to data, never
+to another reference alone. It's the value itself, with the proof; the
+proof is checked when the program is built and isn't there when it
+runs. -/
+def TreeValue := { v : Value // v.stored = true }
+
+namespace TreeValue
+
+/-- Stored data, as the value it is. -/
+def value (t : TreeValue) : Value := t.val
+
+instance : Coe TreeValue Value := ⟨value⟩
+
+instance : DecidableEq TreeValue := inferInstanceAs (DecidableEq { v : Value // v.stored = true })
+
+@[match_pattern] abbrev blob (bytes : List UInt8) : TreeValue := ⟨.blob bytes, rfl⟩
+
+@[match_pattern] abbrev list (items : Ordered Position Value Any) : TreeValue := ⟨.list items, rfl⟩
+
+@[match_pattern] abbrev record (fields : Ordered CellId Value Any) : TreeValue := ⟨.record fields, rfl⟩
+
+instance : Inhabited TreeValue := ⟨.record .nil⟩
+
+theorem value_stored (t : TreeValue) : t.value.stored = true := t.property
+
+/-- Stored data isn't a reference. -/
+theorem value_ne_cell (t : TreeValue) (c : CellId) : t.value ≠ .cell c := by
+  intro h
+  have is := t.value_stored
+  rw [h] at is
+  cases is
+
+/-- Stored data that's the same value is the same stored data. -/
+theorem value_inj {a b : TreeValue} (h : a.value = b.value) : a = b := Subtype.ext h
+
+end TreeValue
+
+/-- A value as stored data; none for a reference. -/
+def Value.tree? (v : Value) : Option TreeValue := if h : v.stored = true then some ⟨v, h⟩ else none
+
+theorem Value.tree_of_stored (v : Value) (h : v.stored = true) : v.tree? = some ⟨v, h⟩ := by
+  simp only [Value.tree?, h, dite_true]
+
+theorem Value.tree_cell (c : CellId) : (Value.cell c).tree? = none := rfl
+
+theorem TreeValue.tree_value (t : TreeValue) : t.value.tree? = some t := Value.tree_of_stored t.val t.property
+
+theorem Value.tree_some (v : Value) (t : TreeValue) (h : v.tree? = some t) : t.value = v := by
+  simp only [Value.tree?] at h
+  split at h
+  · cases h; rfl
+  · cases h
+
 /-- Whether two values are equal: at once if they're the one object. -/
 def equal {α : Type} [DecidableEq α] (a b : α) : Bool :=
   withPtrEq a b (fun _ => decide (a = b)) (by intro h; simp [h])
@@ -716,26 +776,43 @@ however each was built, so two documents with the same root and the same
 definitions are the same document. -/
 structure Document where
   root : Option Value := none
-  cells : Std.ExtTreeMap CellId Value := {}
+  cells : Std.ExtTreeMap CellId TreeValue := {}
   deriving Inhabited
 
-/-- Where a location starts: the root, or a cell's definition. -/
+/-- Where a slot is: under the root, or under a cell's definition. -/
 inductive Start where
   | root
   | cell (id : CellId)
   deriving DecidableEq, Inhabited
 
-/-- A place a write lands: the root or a cell's definition, then steps
-within that value. -/
-structure Location where
-  start : Start
-  steps : TreePath
+/-- A slot: a place that holds a value, any value. The root is one; so is
+a record's field or a list's element, a step or more within the root or
+within a cell's definition. A cell's definition itself isn't one: it
+holds stored data only (`TreeValue`). -/
+inductive Slot where
+  | root
+  | within (start : Start) (first : TreeStep) (rest : TreePath)
+  deriving DecidableEq, Inhabited
+
+/-- Where a path leads: a slot, or, when it ends by following a cell, that
+cell's definition. -/
+inductive Place where
+  | slot (s : Slot)
+  | definition (c : CellId)
   deriving DecidableEq, Inhabited
 
 namespace Document
 
 /-- A cell's definition, if it has one. -/
-def definition? (d : Document) (c : CellId) : Option Value := d.cells.get? c
+def definition? (d : Document) (c : CellId) : Option Value := (d.cells.get? c).map (·.value)
+
+/-- **A cell's definition is stored data**: following a cell never comes
+to a reference alone. -/
+theorem definition_stored (d : Document) (c : CellId) (v : Value) (h : d.definition? c = some v) :
+    v.stored = true := by
+  simp only [definition?, Option.map_eq_some_iff] at h
+  obtain ⟨t, _, rfl⟩ := h
+  exact t.value_stored
 
 /-- The value along a path from the root, following cells to their
 definitions where the path says. -/
@@ -775,50 +852,66 @@ theorem split_path (path : Path) :
     · rw [h] at ih
       simp [ih]
 
-/-- Where a write along a path lands: in the definition of the last cell
-the path follows, or under the root. -/
-def location? (d : Document) (path : Path) : Option Location :=
+/-- Where a path leads: a slot under the root or under the definition of
+the last cell it follows, or that cell's definition, if following it is
+the path's last step. None where the path to that cell doesn't lead to
+one. -/
+def place? (d : Document) (path : Path) : Option Place :=
   match split path with
-  | (none, steps) => some ⟨.root, steps⟩
+  | (none, []) => some (.slot .root)
+  | (none, s :: rest) => some (.slot (.within .root s rest))
   | (some toCell, steps) =>
-    match d.at? toCell with
-    | some (.cell c) => some ⟨.cell c, steps⟩
-    | _ => none
+    match d.at? toCell, steps with
+    | some (.cell c), [] => some (.definition c)
+    | some (.cell c), s :: rest => some (.slot (.within (.cell c) s rest))
+    | _, _ => none
 
-/-- The value at a location's start. -/
+/-- The value slots are under. -/
 def startValue? (d : Document) : Start → Option Value
   | .root => d.root
   | .cell c => d.definition? c
 
-def setStart (d : Document) : Start → Option Value → Document
-  | .root, v => { d with root := v }
-  | .cell c, some v => { d with cells := d.cells.insert c v }
-  | .cell c, none => { d with cells := d.cells.erase c }
+/-- The value in a slot. -/
+def held (d : Document) : Slot → Option Value
+  | .root => d.root
+  | .within start s rest => (d.startValue? start).bind (·.at? (s :: rest))
 
-/-- The document with the value at a location set. -/
-def setAt (d : Document) (l : Location) (v : Value) : Option Document :=
-  match l.steps with
-  | [] => some (d.setStart l.start (some v))
-  | steps => do
-    let inner ← (← d.startValue? l.start).set steps v
-    return d.setStart l.start (some inner)
+/-- The value at a place. -/
+def valueAt (d : Document) : Place → Option Value
+  | .slot s => d.held s
+  | .definition c => d.definition? c
 
-/-- The document without the value at a location: an element or a field
-goes; at a cell, its definition goes; at the root, the document empties. -/
-def deleteAt (d : Document) (l : Location) : Option Document :=
-  match l.steps with
-  | [] => some (d.setStart l.start none)
-  | steps => do
-    let inner ← (← d.startValue? l.start).without steps
-    return d.setStart l.start (some inner)
+/-- The document with the value slots are under set. A cell's definition
+is stored data, so a reference there is refused. -/
+def setStart (d : Document) : Start → Value → Option Document
+  | .root, v => some { d with root := some v }
+  | .cell c, v => v.tree?.map fun t => { d with cells := d.cells.insert c t }
+
+/-- The document with the value at a place set, said plainly. -/
+def setAt (d : Document) : Place → Value → Option Document
+  | .slot .root, v => some { d with root := some v }
+  | .slot (.within start s rest), v => do
+    let inner ← (← d.startValue? start).set (s :: rest) v
+    d.setStart start inner
+  | .definition c, v => v.tree?.map fun t => { d with cells := d.cells.insert c t }
+
+/-- The document without the value at a place: an element or a field
+goes; at a cell's definition, the definition goes; at the root, the
+document empties. -/
+def deleteAt (d : Document) : Place → Option Document
+  | .slot .root => some { d with root := none }
+  | .slot (.within start s rest) => do
+    let inner ← (← d.startValue? start).without (s :: rest)
+    d.setStart start inner
+  | .definition c => some { d with cells := d.cells.erase c }
 
 /-- Sets the value along a path from the root. -/
 def set (d : Document) (path : Path) (v : Value) : Option Document :=
-  (d.location? path).bind (d.setAt · v)
+  (d.place? path).bind (d.setAt · v)
 
 /-- Deletes the value along a path from the root. -/
 def delete (d : Document) (path : Path) : Option Document :=
-  (d.location? path).bind d.deleteAt
+  (d.place? path).bind d.deleteAt
 
 end Document
 

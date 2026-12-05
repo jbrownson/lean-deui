@@ -314,7 +314,7 @@ started, so its edits say all it did (`emitted_all`). -/
 theorem taken_base (s : Model) : s.taken.base = s.toRead := rfl
 
 /-- A table of definitions. -/
-abbrev Cells := Std.ExtTreeMap CellId Value
+abbrev Cells := Std.ExtTreeMap CellId TreeValue
 
 abbrev cellsEdits : EditStructure := ⟨Cells, Model.CellsEdit, Model.CellsEdit.apply⟩
 
@@ -359,8 +359,9 @@ theorem source_ok : source.ok := by
         | change c =>
           cases c with
           | write l w =>
-            obtain ⟨start, steps⟩ := l
-            cases start <;> cases steps <;> rfl
+            cases l with
+            | root => rfl
+            | within start s more => cases start <;> rfl
           | _ => rfl
       rw [step]
       exact ih _

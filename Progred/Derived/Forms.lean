@@ -477,7 +477,7 @@ def touches (d : Under.Edit) (c : CellId) : Bool := d.2.any (writes c)
 /-- A cell no edit of a run writes has the definition it had. -/
 theorem get_untouched (u : Under.Value) (d : Under.Edit) (c : CellId) (h : touches d c = false) :
     get (Under.apply d u) c = get u c := by
-  show ((run cellsEdits d.2 u.2)[c]?).orElse _ = (u.2[c]?).orElse _
+  show (((run cellsEdits d.2 u.2)[c]?).orElse _).map _ = ((u.2[c]?).orElse _).map _
   rw [cells_untouched d.2 u.2 c h]
 
 /-- Whether a path is one step in from another. -/
@@ -853,14 +853,14 @@ def note (u : Under.Value) (l : Label) : Nat :=
 def writtenCells : List Model.CellsEdit → List CellId
   | [] => []
   | .set c _ :: rest => c :: writtenCells rest
-  | .within c _ _ :: rest => c :: writtenCells rest
+  | .within c _ _ _ :: rest => c :: writtenCells rest
   | .all _ :: rest => writtenCells rest
 
 /-- Whether a run of edits replaces every definition. -/
 def anyAll (ces : List Model.CellsEdit) : Bool := ces.any fun
   | .all _ => true
   | .set _ _ => false
-  | .within _ _ _ => false
+  | .within _ _ _ _ => false
 
 theorem touches_written (d : Under.Edit) (c : CellId) (hall : anyAll d.2 = false) (hc : c ∉ writtenCells d.2) :
     touches d c = false := by

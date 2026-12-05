@@ -23,7 +23,7 @@ open Display (Hint emptied shallow)
 
 /-! ## Definitions -/
 
-abbrev Cells := Std.ExtTreeMap CellId Value
+abbrev Cells := Std.ExtTreeMap CellId TreeValue
 
 abbrev cellsEdits : EditStructure := ⟨Cells, Model.CellsEdit, Model.CellsEdit.apply⟩
 
@@ -31,12 +31,13 @@ abbrev cellsEdits : EditStructure := ⟨Cells, Model.CellsEdit, Model.CellsEdit.
 def table : Cells := Builtin.library.foldr (fun (c, v) m => m.insert c v) {}
 
 /-- A cell's definition: the document's, else the library's. -/
-def lookup (cells : Cells) (c : CellId) : Option Value := (cells[c]?).orElse fun _ => table[c]?
+def lookup (cells : Cells) (c : CellId) : Option Value :=
+  ((cells[c]?).orElse fun _ => table[c]?).map (·.value)
 
 /-- Whether an edit of the definitions writes a cell. -/
 def writes (c : CellId) : Model.CellsEdit → Bool
   | .set x _ => x == c
-  | .within x _ _ => x == c
+  | .within x _ _ _ => x == c
   | .all _ => true
 
 /-- A cell no edit of a run writes has the definition it had. -/
@@ -53,9 +54,9 @@ theorem cells_untouched (ces : List Model.CellsEdit) (cells : Cells) (c : CellId
     | set x v =>
       have ne : c ≠ x := fun e => by simp [writes, e] at h
       simp only [Model.CellsEdit.apply, Model.defined_other cells x v c ne]
-    | within x steps w =>
+    | within x s rest w =>
       have ne : c ≠ x := fun e => by simp [writes, e] at h
-      simp only [Model.CellsEdit.apply, Model.definedWithin_other cells x steps w c ne]
+      simp only [Model.CellsEdit.apply, Model.definedWithin_other cells x s rest w c ne]
 
 /-! ## What hangs under a cell -/
 
@@ -73,7 +74,7 @@ def isOpen (ln : Links) (path : Path) (c : CellId) (plain : Bool) : Bool :=
   match ln.folds.find? (·.1 == path) with
   | some (_, closed) => !closed && (lookup ln.cells c).isSome
   | none =>
-    let more := match ln.cells[c]? with
+    let more := match (ln.cells[c]?).map (·.value) with
       | some (.record (.cons l _ _ .nil)) => l != Kinds.name
       | some _ => true
       | none => false
@@ -747,7 +748,7 @@ theorem treed_df_ok {M : Type} (enter : Label → Bool) (miss : M → Bool) (μ 
     relinkTree_ok _ enter miss μ join _ _
       (relinkCell_ok (links u) (links (Under.apply d u)) (touchedBy d.2) enter miss μ join
         (fun c hc => by
-          show ((run cellsEdits d.2 u.2)[c]?).orElse _ = (u.2[c]?).orElse _
+          show (((run cellsEdits d.2 u.2)[c]?).orElse _).map _ = ((u.2[c]?).orElse _).map _
           rw [cells_untouched d.2 u.2 c hc]) hskip follows) (hskip follows) seed.value seed.path seed.hint
   rw [first]
   exact r2

@@ -840,19 +840,19 @@ way, defined or not: what's asked is all the answer depends on. `look`
 gives a cell's definition; `todo` are the cells still to ask for, `seen`
 those asked, `found` the definitions. It stops when `fuel` runs out, which
 a document's cells don't reach. -/
-def reach (look : CellId → Option Value) :
-    Nat → List CellId → List CellId → List (CellId × Value) → List CellId × List (CellId × Value)
+def reach (look : CellId → Option TreeValue) :
+    Nat → List CellId → List CellId → List (CellId × TreeValue) → List CellId × List (CellId × TreeValue)
   | 0, _, seen, found => (seen, found)
   | _ + 1, [], seen, found => (seen, found)
   | fuel + 1, c :: rest, seen, found =>
     if seen.contains c then reach look fuel rest seen found
     else match look c with
-      | some v => reach look fuel ((mentionsInto #[] v).toList ++ rest) (c :: seen) ((c, v) :: found)
+      | some t => reach look fuel ((mentionsInto #[] t.value).toList ++ rest) (c :: seen) ((c, t) :: found)
       | none => reach look fuel rest (c :: seen) found
 
 /-- What was asked stays asked. -/
-theorem reach_seen (look : CellId → Option Value) (fuel : Nat) (todo seen : List CellId)
-    (found : List (CellId × Value)) (x : CellId) (h : x ∈ seen) : x ∈ (reach look fuel todo seen found).1 := by
+theorem reach_seen (look : CellId → Option TreeValue) (fuel : Nat) (todo seen : List CellId)
+    (found : List (CellId × TreeValue)) (x : CellId) (h : x ∈ seen) : x ∈ (reach look fuel todo seen found).1 := by
   induction fuel generalizing todo seen found with
   | zero => exact h
   | succ fuel ih =>
@@ -868,8 +868,8 @@ theorem reach_seen (look : CellId → Option Value) (fuel : Nat) (todo seen : Li
 
 /-- Two tables of definitions that agree on every cell asked for give the
 same: the cells asked for are all that's read. -/
-theorem reach_agree (look look' : CellId → Option Value) (fuel : Nat) (todo seen : List CellId)
-    (found : List (CellId × Value))
+theorem reach_agree (look look' : CellId → Option TreeValue) (fuel : Nat) (todo seen : List CellId)
+    (found : List (CellId × TreeValue))
     (h : ∀ x ∈ (reach look fuel todo seen found).1, x ∉ seen → look' x = look x) :
     reach look' fuel todo seen found = reach look fuel todo seen found := by
   induction fuel generalizing todo seen found with
@@ -948,7 +948,7 @@ evaluations' expressions in it, whether any kind in it is drawn by a
 function, and every cell that was asked for to find these out. -/
 structure Item where
   entry : Entry
-  reached : Shared (List (CellId × Value))
+  reached : Shared (List (CellId × TreeValue))
   expressions : List Value
   functions : Bool
   reads : List CellId
@@ -956,11 +956,11 @@ structure Item where
 
 /-- Whether any of the definitions is a def whose projection is a function:
 what's drawn then depends on what the functions gave. -/
-def anyFunctions (reached : List (CellId × Value)) : Bool :=
+def anyFunctions (reached : List (CellId × TreeValue)) : Bool :=
   reached.any fun (_, d) =>
-    d.kind? == some Kinds.def_ &&
-      match d.field? Kinds.projection with
-      | some (.cell c) => ((reached.find? (·.1 == c)).map fun (_, p) => (Node.read p).isNone).getD false
+    d.value.kind? == some Kinds.def_ &&
+      match d.value.field? Kinds.projection with
+      | some (.cell c) => ((reached.find? (·.1 == c)).map fun (_, p) => (Node.read p.value).isNone).getD false
       | some p => (Node.read p).isNone
       | none => false
 
@@ -974,24 +974,24 @@ def Entry.value? : Entry → Option Value
   | .end_ => Option.none
 
 /-- A part with what a value in it reaches, by a table of definitions. -/
-def itemOf (look : CellId → Option Value) (e : Entry) (v : Value) : Item :=
+def itemOf (look : CellId → Option TreeValue) (e : Entry) (v : Value) : Item :=
   ⟨e, ⟨(reach look reachFuel (mentionsInto #[] v).toList [] []).2⟩, expressionsIn v,
     anyFunctions (reach look reachFuel (mentionsInto #[] v).toList [] []).2,
     (reach look reachFuel (mentionsInto #[] v).toList [] []).1⟩
 
 /-- A part with what it reaches, by a table of definitions. -/
-def item (look : CellId → Option Value) (e : Entry) : Item :=
+def item (look : CellId → Option TreeValue) (e : Entry) : Item :=
   match e.value? with
   | some v => itemOf look e v
   | none => ⟨e, ⟨[]⟩, [], false, []⟩
 
 /-- An item is of the part it was made from. -/
-theorem item_entry (look : CellId → Option Value) (e : Entry) : (item look e).entry = e := by
+theorem item_entry (look : CellId → Option TreeValue) (e : Entry) : (item look e).entry = e := by
   unfold item
   cases e.value? <;> rfl
 
 /-- A part is the same by two tables that agree on the cells it asked for. -/
-theorem item_agree (look look' : CellId → Option Value) (e : Entry)
+theorem item_agree (look look' : CellId → Option TreeValue) (e : Entry)
     (h : ∀ x ∈ (item look e).reads, look' x = look x) : item look' e = item look e := by
   unfold item at h ⊢
   cases hv : e.value? with
@@ -1011,7 +1011,7 @@ structure Input where
   layouts : Shared (List (Value × Value × Value))
   /-- The definition of the label of a field the selection is giving a
   value, which the part may not reach yet. -/
-  named : List (CellId × Value)
+  named : List (CellId × TreeValue)
   ribbon : Nat
   deriving DecidableEq
 
@@ -1059,7 +1059,7 @@ structure Seen where
   layouts : Shared (List (Value × Value × Value)) := ⟨[]⟩
   /-- The definition of the label of a field the selection is giving a
   value. -/
-  named : List (CellId × Value) := []
+  named : List (CellId × TreeValue) := []
   ribbon : Nat := 720
   /-- The paths of the values evaluations' errors are about, for the view
   drawn by derivative, which a part is given them by. -/
@@ -1118,8 +1118,8 @@ def layouts (i : Item) (ls : Shared (List (Value × Value × Value))) : Shared (
 
 /-- The selection, with the definition it names, if the selection is in
 the part. -/
-def naming (i : Item) (sn : Option Selection × List (CellId × Value)) :
-    Option Selection × List (CellId × Value) :=
+def naming (i : Item) (sn : Option Selection × List (CellId × TreeValue)) :
+    Option Selection × List (CellId × TreeValue) :=
   match i.selection sn.1 with
   | some sel => (some sel, sn.2)
   | none => (none, [])

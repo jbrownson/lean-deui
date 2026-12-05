@@ -68,6 +68,9 @@ def kind? (v : Value) : Option CellId :=
 def ofKind (kind : CellId) (fields : List (CellId × Value)) : Value :=
   .record (fields.foldl (fun record (l, v) => record.set l trivial v) (.cons Kinds.isa trivial (.cell kind) .nil))
 
+/-- A record of a kind is stored data: it can be a cell's definition. -/
+def treeOfKind (kind : CellId) (fields : List (CellId × Value)) : TreeValue := ⟨ofKind kind fields, rfl⟩
+
 /-- A literal: a record of a kind with its bytes. -/
 def literal (kind : CellId) (bytes : List UInt8) : Value :=
   ofKind kind [(Kinds.bytes, .blob bytes)]
@@ -102,13 +105,13 @@ end Value
 
 /-- Definitions the program supplies, read-only: cells the document can
 refer to but doesn't hold. -/
-abbrev Library := List (CellId × Value)
+abbrev Library := List (CellId × TreeValue)
 
 namespace Document
 
 /-- A cell's definition: the document's, else the library's. -/
 def lookup? (d : Document) (lib : Library) (c : CellId) : Option Value :=
-  (d.definition? c).orElse fun _ => (lib.find? (·.1 == c)).map (·.2)
+  (d.definition? c).orElse fun _ => (lib.find? (·.1 == c)).map (·.2.value)
 
 /-- A cell's name, if its definition has one that isn't empty. -/
 def name? (d : Document) (lib : Library) (c : CellId) : Option String :=

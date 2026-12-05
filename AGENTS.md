@@ -135,8 +135,9 @@ Read `README.md` first for what the repository is.
   the folds, what Lean gave, the scroll, the window's size) is changed only
   by `Model.change`, which notes the change: write the document through
   `Model.write`, saying the writes (`.set path value`, `.delete path`,
-  `.define cell value`; it gives none, and writes nothing, if one of them
-  leads nowhere), and the rest through `change`,
+  `.define cell definition`; it gives none, and writes nothing, if one of them
+  leads nowhere, doesn't land, or sets a reference as a cell's
+  definition), and the rest through `change`,
   `selecting`, `folding`. Setting one of those fields directly doesn't
   compile: the model holds a proof (`Model.noted`) that they're what
   the noted changes make, and the error is a type mismatch at
@@ -183,6 +184,14 @@ Read `README.md` first for what the repository is.
   the document: no step would know of it. The fuzz takes
   every step back after each run and says if that isn't the document it
   began from.
+- A cell's definition is stored data (`TreeValue`, `Progred/Gid.lean`): a
+  value that isn't a reference, as the value itself with the proof
+  (`{ v : Value // v.stored = true }`). Make one with `TreeValue.record`,
+  `.list`, `.blob`, `Value.treeOfKind`, or `Value.tree?` for a value that
+  may be a reference; read it as a value with `.value`. A step within a
+  stored value is a `TreeStep` the same way. Don't add a case that
+  takes a value where stored data is meant and drops a reference at
+  run time: say it in the type.
 - A record's fields and a list's elements are both an `Ordered`
   (`Progred/Gid.lean`): values by key, the key a label or a position,
   which can only be in key order with no key twice

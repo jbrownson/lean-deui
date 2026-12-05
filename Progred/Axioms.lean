@@ -58,8 +58,14 @@ or a new axiom. -/
 /-- info: 'Progred.Document.split_path' depends on axioms: [propext] -/
 #guard_msgs in #print axioms Progred.Document.split_path
 
-/-- info: 'Progred.Document.location_value' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms Progred.Document.location_value
+/-- info: 'Progred.Document.place_value' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Document.place_value
+
+/-- info: 'Progred.Document.definition_stored' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Document.definition_stored
+
+/-- info: 'Progred.Value.written_stored' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Value.written_stored
 
 /-- info: 'Progred.Document.written_back' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Document.written_back
@@ -67,11 +73,17 @@ or a new axiom. -/
 /-- info: 'Progred.Document.written_written' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Document.written_written
 
-/-- info: 'Progred.Document.setAt_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms Progred.Document.setAt_eq
+/-- info: 'Progred.Document.defined_back' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Document.defined_back
 
-/-- info: 'Progred.Document.deleteAt_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms Progred.Document.deleteAt_eq
+/-- info: 'Progred.Document.defined_defined' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Document.defined_defined
+
+/-- info: 'Progred.Document.setAt_slot' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Document.setAt_slot
+
+/-- info: 'Progred.Document.deleteAt_slot' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Document.deleteAt_slot
 
 /-- info: 'Progred.Model.Write.place_made' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Model.Write.place_made

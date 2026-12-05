@@ -71,14 +71,18 @@ def Syn.fieldsValue (cell : Ref → Except String CellId) : List (Ref × Syn) �
     addField fs label v
 end
 
-/-- The cells' definitions as a table. A cell defined twice is an error. -/
-def definitions (cell : Ref → Except String CellId) : List (Ref × Syn) → Except String (Std.ExtTreeMap CellId Value)
+/-- The cells' definitions as a table. A cell defined twice is an error,
+and so is one defined as a reference to another cell: a definition is a
+record, a list or a blob. -/
+def definitions (cell : Ref → Except String CellId) : List (Ref × Syn) → Except String (Std.ExtTreeMap CellId TreeValue)
   | [] => .ok {}
   | (r, s) :: rest => do
     let c ← cell r
     let v ← s.value cell
     let table ← definitions cell rest
-    if table.contains c then .error s!"the cell {c.hex} is defined twice" else .ok (table.insert c v)
+    match v.tree? with
+    | none => .error s!"the cell {c.hex} is defined as a reference to another cell; a definition is a record, a list or a blob"
+    | some t => if table.contains c then .error s!"the cell {c.hex} is defined twice" else .ok (table.insert c t)
 
 /-- The cell a reference stands for: an id is itself; a name is the id the
 binders give it, the first if they bind it twice; and a name they don't
@@ -161,9 +165,9 @@ def Value.fieldsSyn (ref : CellId → Ref) {allows : CellId → Prop} : Fields a
 end
 
 /-- Cells' definitions as they're written, in the order given. -/
-def Value.defsSyn (ref : CellId → Ref) : List (CellId × Value) → List (Ref × Syn)
+def Value.defsSyn (ref : CellId → Ref) : List (CellId × TreeValue) → List (Ref × Syn)
   | [] => []
-  | (c, v) :: rest => (ref c, v.syn ref) :: Value.defsSyn ref rest
+  | (c, t) :: rest => (ref c, t.value.syn ref) :: Value.defsSyn ref rest
 
 end Progred
 
@@ -220,7 +224,7 @@ and nothing here is proved about how. What it chose is checked instead:
 names that aren't usable are dropped, all of them, and every cell is then
 written by its id. So the laws rest on the check, not on the choosing. -/
 def namesFor (d : Document) (lib : Library) : List (CellId × String) :=
-  let ids := ((d.root.map mentions).getD [] ++ d.cells.toList.flatMap fun (c, v) => c :: mentions v).eraseDups
+  let ids := ((d.root.map mentions).getD [] ++ d.cells.toList.flatMap fun (c, t) => c :: mentions t.value).eraseDups
   let table := bindersFor d lib ids
   if usable table then table else []
 
@@ -237,9 +241,9 @@ def bindersOf (table : List (CellId × String)) : List (String × CellId) :=
 
 /-- The order a document's cells are written in: the named ones first, by
 name, then the rest, by id. -/
-def cellOrder (d : Document) (lib : Library) : List (CellId × Value) :=
-  let named (x : CellId × Value) : Bool := (d.name? lib x.1).isSome
-  let key (x : CellId × Value) : String := d.shown lib x.1 ++ " " ++ x.1.hex
+def cellOrder (d : Document) (lib : Library) : List (CellId × TreeValue) :=
+  let named (x : CellId × TreeValue) : Bool := (d.name? lib x.1).isSome
+  let key (x : CellId × TreeValue) : String := d.shown lib x.1 ++ " " ++ x.1.hex
   (d.cells.toList.filter named).mergeSort (fun a b => key a ≤ key b) ++ d.cells.toList.filter fun x => !named x
 
 /-- A document as the file it's written as. -/
@@ -426,7 +430,7 @@ theorem cellOrder_perm (d : Document) (lib : Library) : (cellOrder d lib).Perm d
 holds, for each cell, just what was written for it. It asks that no cell
 was written twice. -/
 theorem definitions_written (ref : CellId → Ref) (cell : Ref → Except String CellId) (back : ∀ c, cell (ref c) = .ok c)
-    (defs : List (CellId × Value)) (distinct : defs.Pairwise fun a b => a.1 ≠ b.1) :
+    (defs : List (CellId × TreeValue)) (distinct : defs.Pairwise fun a b => a.1 ≠ b.1) :
     ∃ table, definitions cell (Value.defsSyn ref defs) = .ok table ∧ ∀ c v, table[c]? = some v ↔ (c, v) ∈ defs := by
   induction defs with
   | nil => exact ⟨{}, rfl, by simp⟩
@@ -434,7 +438,7 @@ theorem definitions_written (ref : CellId → Ref) (cell : Ref → Except String
     obtain ⟨c, v⟩ := x
     obtain ⟨fresh, others⟩ := List.pairwise_cons.1 distinct
     obtain ⟨table, read, holds⟩ := ih others
-    have value := Value.syn_value ref cell back v
+    have value := Value.syn_value ref cell back v.value
     -- The cell isn't among the rest, so the table of the rest doesn't have it.
     have absent : table[c]? = none := by
       cases at_c : table[c]? with
@@ -443,7 +447,8 @@ theorem definitions_written (ref : CellId → Ref) (cell : Ref → Except String
     have missing : table.contains c = false := by rw [Std.ExtTreeMap.contains_eq_isSome_getElem?, absent]; rfl
     refine ⟨table.insert c v, ?_, ?_⟩
     · simp only [Value.defsSyn, definitions, back, value, read]
-      show (if table.contains c = true then _ else _) = _
+      show (match v.value.tree? with | none => _ | some t => if table.contains c = true then _ else _) = _
+      rw [TreeValue.tree_value]
       simp [missing]
     · intro c' v'
       simp only [Std.ExtTreeMap.getElem?_insert, Std.LawfulEqCmp.compare_eq_iff_eq, List.mem_cons]
@@ -577,7 +582,7 @@ end
 
 /-- Every name in cells' definitions as they're written is some cell's. -/
 theorem Value.defsSyn_names (ref : CellId → Ref) (good : ∀ c n, ref c = .name n → nameOk n = true)
-    (defs : List (CellId × Value)) (indent : Nat) (n : String)
+    (defs : List (CellId × TreeValue)) (indent : Nat) (n : String)
     (here : Piece.tok (.name n) ∈ Syn.fieldsPieces indent (Value.defsSyn ref defs)) : nameOk n = true := by
   induction defs with
   | nil => simp [Value.defsSyn, Syn.fieldsPieces] at here
@@ -588,7 +593,7 @@ theorem Value.defsSyn_names (ref : CellId → Ref) (good : ∀ c n, ref c = .nam
     rcases here with (((label | colon) | inside) | comma) | later
     · exact good c n (Ref.tok_name label)
     · cases colon
-    · exact Value.syn_names ref good v indent n inside
+    · exact Value.syn_names ref good v.value indent n inside
     · cases comma
     · exact ih later
 
