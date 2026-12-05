@@ -254,31 +254,68 @@ instance {α : Type} [DecidableEq α] : DecidableEq (Shared α) := fun a b =>
     if h : a.val = b.val then isTrue (by cases a; cases b; simp at h; rw [h])
     else isFalse (by intro e; exact h (by rw [e]))
 
-/-- A step from a value to one inside it: a record's field, or a list's
-element. Steps of this kind stay within the one stored value, so they say
-where in a value a write lands. -/
-inductive TreeStep where
+/-- A step of a path: into a record's field, into a list's element, or
+from a cell to its definition, which is somewhere else in the document. -/
+inductive Step where
   | key (label : CellId)
   | element (position : Position)
-  deriving DecidableEq, Inhabited
-
-/-- Steps within one stored value. -/
-abbrev TreePath := List TreeStep
-
-/-- A step of a path: one within a value, or from a cell to its definition,
-which is somewhere else in the document. -/
-inductive Step where
-  | tree (s : TreeStep)
   | follow
   deriving DecidableEq, Inhabited
 
-/-- A path's step into a record's field. -/
-@[match_pattern] abbrev Step.key (label : CellId) : Step := .tree (.key label)
+/-- Whether a step stays within the value it's taken in: a `follow`
+doesn't. -/
+def Step.inTree : Step → Bool
+  | .follow => false
+  | _ => true
 
-/-- A path's step into a list's element. -/
-@[match_pattern] abbrev Step.element (position : Position) : Step := .tree (.element position)
+/-- A step that stays within one stored value: a path's step that isn't a
+`follow`. It's the step itself, with the proof; the proof is checked when
+the program is built and isn't there when it runs. -/
+def TreeStep := { s : Step // s.inTree = true }
 
-instance : Coe TreeStep Step := ⟨.tree⟩
+instance : DecidableEq TreeStep := inferInstanceAs (DecidableEq { s : Step // s.inTree = true })
+
+/-- Into a record's field. -/
+@[match_pattern] abbrev TreeStep.key (label : CellId) : TreeStep := ⟨.key label, rfl⟩
+
+/-- Into a list's element. -/
+@[match_pattern] abbrev TreeStep.element (position : Position) : TreeStep := ⟨.element position, rfl⟩
+
+instance : Inhabited TreeStep := ⟨.key default⟩
+
+/-- A tree step, as the path's step it is. -/
+def TreeStep.step (s : TreeStep) : Step := s.val
+
+instance : Coe TreeStep Step := ⟨TreeStep.step⟩
+
+@[simp] theorem TreeStep.step_key (label : CellId) : (TreeStep.key label).step = .key label := rfl
+
+@[simp] theorem TreeStep.step_element (position : Position) :
+    (TreeStep.element position).step = .element position := rfl
+
+/-- A tree step isn't a `follow`. -/
+theorem TreeStep.step_ne_follow (s : TreeStep) : s.step ≠ .follow := by
+  intro h
+  have stays := s.property
+  rw [show s.val = Step.follow from h] at stays
+  cases stays
+
+/-- A tree step is a field's or an element's: what a proof by cases on one
+goes by. -/
+@[elab_as_elim, cases_eliminator]
+def TreeStep.cases {motive : TreeStep → Sort u} (key : ∀ label, motive (.key label))
+    (element : ∀ position, motive (.element position)) : ∀ s, motive s
+  | ⟨.key label, _⟩ => key label
+  | ⟨.element position, _⟩ => element position
+
+/-- A path's step as a tree step; none for a `follow`. -/
+def Step.tree? : Step → Option TreeStep
+  | .key label => some (.key label)
+  | .element position => some (.element position)
+  | .follow => none
+
+/-- Steps within one stored value. -/
+abbrev TreePath := List TreeStep
 
 /-- A route from a document's root, through fields, elements and cells'
 definitions. -/
@@ -625,9 +662,7 @@ def step? : Value → TreeStep → Option Value
 
 /-- The value one step of a path in, within the one definition: a `follow`
 isn't taken here. -/
-def pathStep? (v : Value) : Step → Option Value
-  | .tree s => v.step? s
-  | .follow => none
+def pathStep? (v : Value) (s : Step) : Option Value := s.tree?.bind v.step?
 
 /-- The value along steps within it. -/
 def at? (v : Value) : TreePath → Option Value
@@ -720,15 +755,16 @@ def split : Path → Option Path × TreePath
   | s :: rest =>
     match split rest, s with
     | (some toCell, steps), s => (some (s :: toCell), steps)
-    | (none, steps), .tree s => (none, s :: steps)
+    | (none, steps), .key label => (none, .key label :: steps)
+    | (none, steps), .element p => (none, .element p :: steps)
     | (none, steps), .follow => (some [], steps)
 
 /-- **A path split loses nothing**: it's the path to the cell, a `follow`,
 and the steps after; or, with no `follow`, the steps alone. -/
 theorem split_path (path : Path) :
     path = match split path with
-      | (some toCell, steps) => toCell ++ .follow :: steps.map Step.tree
-      | (none, steps) => steps.map Step.tree := by
+      | (some toCell, steps) => toCell ++ .follow :: steps.map TreeStep.step
+      | (none, steps) => steps.map TreeStep.step := by
   induction path with
   | nil => rfl
   | cons s rest ih =>

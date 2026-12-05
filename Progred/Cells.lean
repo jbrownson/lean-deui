@@ -108,7 +108,7 @@ theorem at_append (d : Document) (a b : Path) : ∀ v, at?.go d v (a ++ b) = at?
 
 /-- Along steps within a value, a path leads where the steps do. -/
 theorem at_inner (d : Document) (steps : TreePath) :
-    ∀ v, at?.go d v (steps.map Step.tree) = v.bind (·.at? steps) := by
+    ∀ v, at?.go d v (steps.map TreeStep.step) = v.bind (·.at? steps) := by
   induction steps with
   | nil => intro v; cases v <;> rfl
   | cons s rest ih =>
@@ -117,7 +117,7 @@ theorem at_inner (d : Document) (steps : TreePath) :
     | none => simp [at_none]
     | some v =>
       cases v <;> cases s <;>
-        simp [at?.go, ih, Value.at?, Value.pathStep?]
+        simp [at?.go, ih, Value.at?, Value.pathStep?, Step.tree?]
 
 /-- **The value at the place a path leads to is the value the path leads
 to.** So a write made at that place is a write of what the path shows. -/
@@ -143,7 +143,7 @@ theorem location_value (d : Document) (path : Path) (l : Location) (h : d.locati
         simp only [Option.some.injEq] at h
         subst h
         rw [whole]
-        show _ = at?.go d d.root (toCell ++ .follow :: steps.map Step.tree)
+        show _ = at?.go d d.root (toCell ++ .follow :: steps.map TreeStep.step)
         have to : at?.go d d.root toCell = some (.cell c) := hc
         rw [at_append, to]
         exact (at_inner d steps (d.definition? c)).symm

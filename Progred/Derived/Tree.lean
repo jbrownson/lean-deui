@@ -161,10 +161,10 @@ def setEdits (path : Path) (hint : Hint) (v v' : Value) (s : TreeStep) (x : Valu
         es.map (.kid i) ++ (if reads (shallow v') then [.reshape (label path hint v') (keptFrom 0 n)] else [])
       | none =>
         [.reshape (label path hint v')
-          (keptFrom 0 i ++ .fresh (tree hang (path ++ [.tree s]) (stepHint hint v' s x) x) :: keptFrom (i + 1) (n - (i + 1)))]
+          (keptFrom 0 i ++ .fresh (tree hang (path ++ [s.step]) (stepHint hint v' s x) x) :: keptFrom (i + 1) (n - (i + 1)))]
     | some (n, i, false) =>
       [.reshape (label path hint v')
-        (keptFrom 0 i ++ .fresh (tree hang (path ++ [.tree s]) (stepHint hint v' s x) x) :: keptFrom i (n - i))]
+        (keptFrom 0 i ++ .fresh (tree hang (path ++ [s.step]) (stepHint hint v' s x) x) :: keptFrom i (n - i))]
     | none => [.replace (tree hang path hint v')]
 
 /-- The kids kept, of those a test keeps. -/
@@ -202,7 +202,7 @@ def rewrite (path : Path) (hint : Hint) (v : Value) :
     match v.step? s with
     | none => none
     | some c =>
-      match rewrite (path ++ [.tree s]) (stepHint hint v s c) c (r :: rest) w with
+      match rewrite (path ++ [s.step]) (stepHint hint v s c) c (r :: rest) w with
       | none => none
       | some (c', es) => (v.setStep s c').map fun v' => (v', setEdits hang path hint v v' s c' (some es))
 
@@ -368,8 +368,8 @@ of thing it was. -/
 theorem setEdits_ok (path : Path) (hint : Hint) (v v' : Value) (s : TreeStep) (x : Value)
     (hset : v.setStep s x = some v') (hkind : v'.kind? = v.kind?) (inner : Option (List (Tree.Edit Label)))
     (hinner : ∀ es, inner = some es → ∃ c, v.step? s = some c ∧ emptied x = emptied c ∧
-      run (Tree.edits Label) es (tree hang (path ++ [.tree s]) (stepHint hint v s c) c) =
-        tree hang (path ++ [.tree s]) (stepHint hint v s c) x) :
+      run (Tree.edits Label) es (tree hang (path ++ [s.step]) (stepHint hint v s c) c) =
+        tree hang (path ++ [s.step]) (stepHint hint v s c) x) :
     run (Tree.edits Label) (setEdits hang path hint v v' s x inner) (tree hang path hint v) = tree hang path hint v' := by
   unfold setEdits
   cases hw : whole (shallow v') with
@@ -377,6 +377,7 @@ theorem setEdits_ok (path : Path) (hint : Hint) (v v' : Value) (s : TreeStep) (x
   | false =>
     simp only [Bool.false_eq_true, ite_false]
     cases v <;> cases s <;> simp only [Value.setStep, Option.some.injEq, reduceCtorEq] at hset
+    all_goals simp only [TreeStep.step_key, TreeStep.step_element] at hinner ⊢
     · -- A list, an element set.
       rename_i items p
       subst hset
@@ -573,8 +574,8 @@ theorem rewrite_ok : ∀ (rel : TreePath) (path : Path) (hint : Hint) (v : Value
     cases hs : v.step? s with
     | none => rfl
     | some c =>
-      have ih := rewrite_ok (r :: rest) (path ++ [.tree s]) (stepHint hint v s c) c w
-      rcases hr : rewrite hang (path ++ [.tree s]) (stepHint hint v s c) c (r :: rest) w with _ | ⟨c', es⟩
+      have ih := rewrite_ok (r :: rest) (path ++ [s.step]) (stepHint hint v s c) c w
+      rcases hr : rewrite hang (path ++ [s.step]) (stepHint hint v s c) c (r :: rest) w with _ | ⟨c', es⟩
       · simp only [hr] at ih ⊢
         simp [ih]
       · simp only [hr] at ih ⊢
