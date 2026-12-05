@@ -577,10 +577,13 @@ completion, defs' `projection` and `offers`, handlers written in Grap.
     label is one allowed there, which for a field after another means
     later in the order of cells. `Ordered.ascending` says it of every
     record: each label is before every one after it, so none is there
-    twice. A list is the same type with positions for labels, so a
-    file's list may have its elements in any order too and is read
-    into position order; a position written twice is refused, as a
-    label written twice is. The proof is checked when the program is built and isn't
+    twice. A list is the same type with positions for labels. A
+    record's fields may be written in any order, labels having none
+    that means anything; a list's elements may not: a file says a
+    list's order twice, by the order written and by the positions,
+    and one whose positions don't increase is refused, as the Rust
+    reader refuses it, not sorted (`Syn.itemsValue_order`: a list read
+    has its elements in the order written). The proof is checked when the program is built and isn't
     there when it runs: a field is three words, the label, the value
     and the rest. It's our own type and not a standard one because the
     proof has to be about labels alone: Lean doesn't accept a type

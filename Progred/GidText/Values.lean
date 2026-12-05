@@ -28,11 +28,17 @@ def addField (fields : Record) (label : CellId) (v : Value) : Except String Reco
   if (fields.get? label).isSome then .error s!"a record has the label {label.hex} twice"
   else .ok (fields.set label trivial v)
 
-/-- A list with one more element. A position that's taken already is an
-error. -/
+/-- A list with one more element before the ones it has. A position that
+isn't before the next one's is an error: a file says a list's order
+twice, by the order its elements are written in and by their positions,
+and one that says two different things isn't read as either. -/
 def addItem (items : Elements) (p : Position) (v : Value) : Except String Elements :=
-  if (items.get? p).isSome then .error s!"a list has the position {String.ofList (Hex.bytesChars p)} twice"
-  else .ok (items.set p trivial v)
+  match items with
+  | .nil => .ok (.cons p trivial v .nil)
+  | .cons next _ w rest =>
+    if before : compare p next = .lt then .ok (.cons p trivial v (.cons next before w rest))
+    else
+      .error s!"a list's positions must increase, without repeats: {String.ofList (Hex.bytesChars p)} is followed by {String.ofList (Hex.bytesChars next)}"
 
 mutual
 /-- The value a written one stands for, given the cell each reference
@@ -44,8 +50,9 @@ def Syn.value (cell : Ref → Except String CellId) : Syn → Except String Valu
   | .list items => (Syn.itemsValue cell items).map .list
   | .record fields => (Syn.fieldsValue cell fields).map .record
 
-/-- A list's elements, whatever order they're written in: a list keeps
-them in position order. -/
+/-- A list's elements, which are to be written in position order: one
+that isn't before the next is refused (`addItem`), so a list read has its
+elements in the order written (`Syn.itemsValue_order`). -/
 def Syn.itemsValue (cell : Ref → Except String CellId) : List (Position × Syn) → Except String Elements
   | [] => .ok .nil
   | (p, s) :: rest => do
@@ -282,8 +289,42 @@ theorem Value.itemsSyn_value (ref : CellId → Ref) (cell : Ref → Except Strin
     have others := Value.itemsSyn_value ref cell back rest
     simp only [Value.itemsSyn, Syn.itemsValue, first, others]
     show addItem _ p v = _
-    rw [addItem, Ordered.get?_relax, Ordered.get?_after, Ordered.set_first]
+    cases rest with
+    | nil => rfl
+    | cons next after w more =>
+      have before : compare p next = .lt := after
+      simp only [Ordered.relax, addItem, before, dite_true]
+
+/-- **A list read has its elements in the order they're written in**, at
+the positions written: reading puts none in another place. -/
+theorem Syn.itemsValue_order (cell : Ref → Except String CellId) :
+    (items : List (Position × Syn)) → (read : Elements) → Syn.itemsValue cell items = .ok read →
+      read.toList.map (·.1) = items.map (·.1)
+  | [], read, h => by
+    simp only [Syn.itemsValue, Except.ok.injEq] at h
+    subst h
     rfl
+  | (p, s) :: rest, read, h => by
+    simp only [Syn.itemsValue, bind, Except.bind] at h
+    split at h
+    · cases h
+    · next v _ =>
+      split at h
+      · cases h
+      · next others readRest =>
+        have ih := Syn.itemsValue_order cell rest others readRest
+        cases others with
+        | nil =>
+          simp only [addItem, Except.ok.injEq] at h
+          subst h
+          simpa [Ordered.toList] using ih
+        | cons next _ w more =>
+          simp only [addItem] at h
+          split at h
+          · simp only [Except.ok.injEq] at h
+            subst h
+            simpa [Ordered.toList] using ih
+          · cases h
 
 /-- A record's fields, written, are read back as they were. They're
 written in label order, so reading from the last, each goes in front of

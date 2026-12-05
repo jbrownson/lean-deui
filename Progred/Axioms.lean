@@ -124,6 +124,9 @@ or a new axiom. -/
 /-- info: 'Progred.GidText.load_write' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.GidText.load_write
 
+/-- info: 'Progred.GidText.Syn.itemsValue_order' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.GidText.Syn.itemsValue_order
+
 /-- info: 'Progred.Ordered.ascending' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Ordered.ascending
 
