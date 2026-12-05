@@ -97,7 +97,7 @@ def supplied (name : String) (args : Array Term) : M Term := do
 variable (doc : Document) (lib : Library)
 
 def cellsOf : Option Value → List CellId
-  | some (.list items) => items.filterMap fun (_, v) => match v with | .cell c => some c | _ => none
+  | some (.list items) => items.toList.filterMap fun (_, v) => match v with | .cell c => some c | _ => none
   | _ => []
 
 mutual
@@ -138,7 +138,7 @@ partial def term (bound : List CellId) (at_ : Where) (v : Value) : M Term := do
         | _ => term bound (into at_ [.follow]) d
   | .blob _ => fail n "a blob isn't an expression"
   | .list items => do
-    let parts ← items.mapM fun (p, x) => term bound (into at_ [.element p]) x
+    let parts ← items.toList.mapM fun (p, x) => term bound (into at_ [.element p]) x
     return tagged (← `([$(parts.toArray),*]))
   | .record _ =>
     if let some s := v.text? then return tagged ⟨Syntax.mkStrLit s⟩

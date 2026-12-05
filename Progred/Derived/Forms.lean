@@ -193,7 +193,7 @@ def record (path : Path) (fields : List (CellId × Value)) : Doc :=
 
 /-- The cells a list of cells holds. -/
 def cellsOf : Option Value → List CellId
-  | some (.list items) => items.filterMap fun (_, v) => match v with | .cell c => some c | _ => none
+  | some (.list items) => items.toList.filterMap fun (_, v) => match v with | .cell c => some c | _ => none
   | _ => []
 
 /-- The fields a kind's records show: its definition's, in order. -/
@@ -309,7 +309,7 @@ def drawn (l : Label) : Doc :=
   match l.value with
   | .cell c => cell look l.opened c
   | .blob b => t (GidText.hex b) .number (mono := true)
-  | .list items => list w l.path items
+  | .list items => list w l.path items.toList
   | .record held =>
     let v := l.value
     let fields := held.toList
@@ -377,14 +377,14 @@ def shape (l : Label) : Doc :=
   | .entries =>
     match l.value with
     | .list items =>
-      let parts := elements w l.path items
+      let parts := elements w l.path items.toList
       let numbered := (List.range parts.length).zip parts |>.map fun (i, d) =>
         (.row [dim (toString (i + 1) ++ (if i < 9 then "  " else " ")), d] : Doc)
       .col (Doc.sep (t "") numbered)
     | _ => value look w l
   | .body =>
     match l.value with
-    | .list items => .col (elements w l.path items)
+    | .list items => .col (elements w l.path items.toList)
     | _ => value look w l
   | .entry p =>
     match adding w (Display.entryAt p) with
@@ -447,7 +447,7 @@ def keys1 (sel : Option Selection) (l : Label) : List CellId := pending sel l ++
 def mentions : Value → List CellId
   | .record fields => fields.toList.flatMap fun (_, x) => match x with
     | .cell c => [c]
-    | .list items => items.filterMap fun (_, y) => match y with | .cell c => some c | _ => none
+    | .list items => items.toList.filterMap fun (_, y) => match y with | .cell c => some c | _ => none
     | _ => []
   | _ => []
 
@@ -954,7 +954,7 @@ theorem cellOf_field (fields : Record) (x : CellId) :
     ∀ k ∈ cellOf ((Value.record fields).field? x),
       k ∈ fields.toList.filterMap fun (_, y) => match y with | .cell c => some c | _ => none := by
   intro k hk
-  simp only [Value.field?, Fields.get?_eq] at hk
+  simp only [Value.field?, Ordered.get?_eq] at hk
   cases hf : fields.toList.find? (·.1 == x) with
   | none => simp [hf, cellOf] at hk
   | some f =>

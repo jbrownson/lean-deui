@@ -18,8 +18,8 @@ open Display (Entry Hint)
 its node is the list's element, and the part's own node draws the place to
 add an entry before it. A root with no value is a hole. -/
 def seed : Entry → Seed
-  | .entry p v => ⟨Display.entriesPath, .entry p, .list [(p, v)]⟩
-  | .end_ => ⟨Display.entriesPath, .end_, .list []⟩
+  | .entry p v => ⟨Display.entriesPath, .entry p, .listOne p v⟩
+  | .end_ => ⟨Display.entriesPath, .end_, .list .nil⟩
   | .whole (some v) => ⟨[], .value false, v⟩
   | .whole none => ⟨[], .label, .blob []⟩
 
@@ -38,16 +38,18 @@ def seedEdits (e : Entry) : Entry.Edit → List Seed.Edit
 /-- A write within the one element of a list is the list of that element
 written. -/
 theorem written_within (p : Position) (v : Value) (r : Step) (rest : List Step) (w : Option Value) :
-    (Value.list [(p, v)]).written (.element p :: r :: rest) w = .list [(p, v.written (r :: rest) w)] := by
-  have hstep : (Value.list [(p, v)]).step? (.element p) = some v := by simp [Value.step?]
+    (Value.listOne p v).written (.element p :: r :: rest) w = .listOne p (v.written (r :: rest) w) := by
+  have hstep : (Value.listOne p v).step? (.element p) = some v := by simp [Value.listOne, Value.step?, Ordered.get?]
+  have hset : ∀ c, (Value.listOne p v).setStep (.element p) c = some (.listOne p c) := fun c => by
+    simp [Value.listOne, Value.setStep, Ordered.set_head]
   cases hp : v.put (r :: rest) w with
   | none =>
-    have : (Value.list [(p, v)]).put (.element p :: r :: rest) w = none := by
+    have : (Value.listOne p v).put (.element p :: r :: rest) w = none := by
       cases w <;> simp_all [Value.put, Value.set, Value.without, bind, Option.bind]
     simp [Value.written, hp, this]
   | some c' =>
-    have : (Value.list [(p, v)]).put (.element p :: r :: rest) w = some (.list [(p, c')]) := by
-      cases w <;> simp_all [Value.put, Value.set, Value.without, bind, Option.bind, Value.setStep, Value.setElement]
+    have : (Value.listOne p v).put (.element p :: r :: rest) w = some (.listOne p c') := by
+      cases w <;> simp_all [Value.put, Value.set, Value.without, bind, Option.bind]
     simp [Value.written, hp, this]
 
 theorem seedEdits_ok (e : Entry) (d : Entry.Edit) : run Seeds (seedEdits e d) (seed e) = seed (d.apply e) := by
@@ -61,7 +63,7 @@ theorem seedEdits_ok (e : Entry) (d : Entry.Edit) : run Seeds (seedEdits e d) (s
       | end_ => rfl
       | whole root => cases root <;> rfl
       | entry p v =>
-        show ({ seed (.entry p v) with value := (Value.list [(p, v)]).written (.element p :: r :: rest) w } : Seed) = _
+        show ({ seed (.entry p v) with value := (Value.listOne p v).written (.element p :: r :: rest) w } : Seed) = _
         rw [written_within]
         rfl
 
@@ -100,9 +102,10 @@ def failingFields (results : List (Value × Outcome)) (path : Path) {allows : Ce
   | .nil => []
   | .cons l _ x rest => failingIn results (path ++ [.key l]) x ++ failingFields results path rest
 
-def failingItems (results : List (Value × Outcome)) (path : Path) : List (Position × Value) → List Path
-  | [] => []
-  | (p, x) :: rest => failingIn results (path ++ [.element p]) x ++ failingItems results path rest
+def failingItems (results : List (Value × Outcome)) (path : Path) {allows : Position → Prop} :
+    Items allows → List Path
+  | .nil => []
+  | .cons p _ x rest => failingIn results (path ++ [.element p]) x ++ failingItems results path rest
 end
 
 /-- The values a part's evaluations' errors are about: none, without
@@ -158,7 +161,7 @@ theorem cells_inside (e : Entry) (hang : Path → Hint → CellId → List (Tree
     subst hl
     simp [label, labelOf, Display.shallow] at hv
   | entry p v =>
-    simp only [seed, Seed.tree] at hl
+    simp only [seed, Seed.tree, Value.listOne] at hl
     rw [tree, Tree.labels_node] at hl
     rcases List.mem_cons.mp hl with rfl | hl
     · simp [label, labelOf, Display.shallow] at hv

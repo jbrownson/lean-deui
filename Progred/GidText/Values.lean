@@ -28,6 +28,12 @@ def addField (fields : Record) (label : CellId) (v : Value) : Except String Reco
   if (fields.get? label).isSome then .error s!"a record has the label {label.hex} twice"
   else .ok (fields.set label trivial v)
 
+/-- A list with one more element. A position that's taken already is an
+error. -/
+def addItem (items : Elements) (p : Position) (v : Value) : Except String Elements :=
+  if (items.get? p).isSome then .error s!"a list has the position {String.ofList (Hex.bytesChars p)} twice"
+  else .ok (items.set p trivial v)
+
 mutual
 /-- The value a written one stands for, given the cell each reference
 stands for. -/
@@ -38,12 +44,14 @@ def Syn.value (cell : Ref → Except String CellId) : Syn → Except String Valu
   | .list items => (Syn.itemsValue cell items).map .list
   | .record fields => (Syn.fieldsValue cell fields).map .record
 
-def Syn.itemsValue (cell : Ref → Except String CellId) : List (Position × Syn) → Except String (List (Position × Value))
-  | [] => .ok []
+/-- A list's elements, whatever order they're written in: a list keeps
+them in position order. -/
+def Syn.itemsValue (cell : Ref → Except String CellId) : List (Position × Syn) → Except String Elements
+  | [] => .ok .nil
   | (p, s) :: rest => do
     let v ← s.value cell
     let vs ← Syn.itemsValue cell rest
-    return (p, v) :: vs
+    addItem vs p v
 
 /-- A record's fields, whatever order they're written in: a record keeps
 them in label order. -/
@@ -136,9 +144,9 @@ def Value.syn (ref : CellId → Ref) : Value → Syn
     | some s => .text s
     | none => .record (Value.fieldsSyn ref fields)
 
-def Value.itemsSyn (ref : CellId → Ref) : List (Position × Value) → List (Position × Syn)
-  | [] => []
-  | (p, v) :: rest => (p, v.syn ref) :: Value.itemsSyn ref rest
+def Value.itemsSyn (ref : CellId → Ref) {allows : Position → Prop} : Items allows → List (Position × Syn)
+  | .nil => []
+  | .cons p _ v rest => (p, v.syn ref) :: Value.itemsSyn ref rest
 
 def Value.fieldsSyn (ref : CellId → Ref) {allows : CellId → Prop} : Fields allows → List (Ref × Syn)
   | .nil => []
@@ -164,9 +172,9 @@ def mentions : Value → List CellId
   | .list items => itemsMentions items
   | .record fields => fieldsMentions fields
 
-def itemsMentions : List (Position × Value) → List CellId
-  | [] => []
-  | (_, v) :: rest => mentions v ++ itemsMentions rest
+def itemsMentions {allows : Position → Prop} : Items allows → List CellId
+  | .nil => []
+  | .cons _ _ v rest => mentions v ++ itemsMentions rest
 
 def fieldsMentions {allows : CellId → Prop} : Fields allows → List CellId
   | .nil => []
@@ -263,19 +271,24 @@ theorem Value.syn_value (ref : CellId → Ref) (cell : Ref → Except String Cel
     · have read := Value.fieldsSyn_value ref cell back fields
       simp [Syn.value, read, Except.map]
 
-theorem Value.itemsSyn_value (ref : CellId → Ref) (cell : Ref → Except String CellId) (back : ∀ c, cell (ref c) = .ok c) :
-    (items : List (Position × Value)) → Syn.itemsValue cell (Value.itemsSyn ref items) = .ok items
-  | [] => rfl
-  | (p, v) :: rest => by
+/-- A list's elements, written, are read back as they were, as a record's
+fields are. -/
+theorem Value.itemsSyn_value (ref : CellId → Ref) (cell : Ref → Except String CellId) (back : ∀ c, cell (ref c) = .ok c)
+    {allows : Position → Prop} :
+    (items : Items allows) → Syn.itemsValue cell (Value.itemsSyn ref items) = .ok (items.relax fun _ _ => trivial)
+  | .nil => rfl
+  | .cons p _ v rest => by
     have first := Value.syn_value ref cell back v
     have others := Value.itemsSyn_value ref cell back rest
     simp only [Value.itemsSyn, Syn.itemsValue, first, others]
+    show addItem _ p v = _
+    rw [addItem, Ordered.get?_relax, Ordered.get?_after, Ordered.set_first]
     rfl
 
 /-- A record's fields, written, are read back as they were. They're
 written in label order, so reading from the last, each goes in front of
-the ones after it (`Fields.set_first`), and none has a label that's there
-already (`Fields.get?_after`). -/
+the ones after it (`Ordered.set_first`), and none has a label that's there
+already (`Ordered.get?_after`). -/
 theorem Value.fieldsSyn_value (ref : CellId → Ref) (cell : Ref → Except String CellId) (back : ∀ c, cell (ref c) = .ok c)
     {allows : CellId → Prop} :
     (fields : Fields allows) → Syn.fieldsValue cell (Value.fieldsSyn ref fields) = .ok (fields.relax fun _ _ => trivial)
@@ -285,7 +298,7 @@ theorem Value.fieldsSyn_value (ref : CellId → Ref) (cell : Ref → Except Stri
     have others := Value.fieldsSyn_value ref cell back rest
     simp only [Value.fieldsSyn, Syn.fieldsValue, back, first, others]
     show addField _ l v = _
-    rw [addField, Fields.get?_relax, Fields.get?_after, Fields.set_first]
+    rw [addField, Ordered.get?_relax, Ordered.get?_after, Ordered.set_first]
     rfl
 end
 
@@ -491,12 +504,11 @@ theorem Value.syn_names (ref : CellId → Ref) (good : ∀ c n, ref c = .name n 
       · cases closing_names close
 
 theorem Value.itemsSyn_names (ref : CellId → Ref) (good : ∀ c n, ref c = .name n → nameOk n = true)
-    (items : List (Position × Value)) (indent : Nat) (n : String)
+    {allows : Position → Prop} (items : Items allows) (indent : Nat) (n : String)
     (here : Piece.tok (.name n) ∈ Syn.itemsPieces indent (Value.itemsSyn ref items)) : nameOk n = true := by
   cases items with
   | nil => simp [Value.itemsSyn, Syn.itemsPieces] at here
-  | cons x rest =>
-    obtain ⟨p, v⟩ := x
+  | cons p _ v rest =>
     simp only [Value.itemsSyn, Syn.itemsPieces, List.mem_cons, List.mem_append, List.not_mem_nil, or_false,
       reduceCtorEq, false_or] at here
     rcases here with (((position | colon) | inside) | comma) | later

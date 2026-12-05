@@ -29,14 +29,14 @@ def sharedValue (k n : Nat) : Value :=
 /-- A notebook of `n` entries, each a record of a few fields and a list, and
 a reference to one of ten shared cells, which it shows. -/
 def notebook (n : Nat) : Document :=
-  let record (fields : List (CellId × Value)) : Value := .record (Fields.ofList fields)
+  let record (fields : List (CellId × Value)) : Value := .record (Ordered.ofList fields)
   let entry (i : Nat) : Value :=
     record [(Kinds.name, Value.text s!"entry {i}"),
-      (Kinds.fields, .list ((Position.spread 12).zip ((List.range 12).map fun j => Value.u64 (i * j)))),
+      (Kinds.fields, Value.listOf ((List.range 12).map fun j => Value.u64 (i * j))),
       (Kinds.function, .cell (shared[i % 10]!)),
       (Kinds.body, record [(Kinds.name, Value.text "some words that make the line long enough to wrap around"),
         (Kinds.value, Value.u64 i), (Kinds.params, Value.text "and a second field of text, to be sure it does")])]
-  { root := some (Value.ofKind Kinds.notebook [(Kinds.entries, .list ((Position.spread n).zip ((List.range n).map entry)))]),
+  { root := some (Value.ofKind Kinds.notebook [(Kinds.entries, Value.listOf ((List.range n).map entry))]),
     cells := (List.range 10).foldl (fun cells k => cells.insert shared[k]! (sharedValue k 0)) {} }
 
 /-- The same entries as a list at the root, which is one part. -/

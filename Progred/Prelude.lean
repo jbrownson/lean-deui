@@ -17,7 +17,7 @@ def call (function : CellId) (args : List (CellId × Value)) : Value :=
   Value.ofKind Kinds.call ((Kinds.function, .cell function) :: args)
 
 /-- A list, as a value. -/
-def items (vs : List Value) : Value := .list ((Position.spread vs.length).zip vs)
+def items (vs : List Value) : Value := Value.listOf vs
 
 def row (children : List Value) : Value := call Layout.row [(Layout.rowChildren, items children)]
 def column (children : List Value) : Value := call Layout.column [(Layout.columnChildren, items children)]

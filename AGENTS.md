@@ -179,19 +179,29 @@ Read `README.md` first for what the repository is.
   the document: no step would know of it. The fuzz takes
   every step back after each run and says if that isn't the document it
   began from.
-- A record's fields are a `Fields` (`Progred/Gid.lean`), which can only
-  be in label order with no label twice (`Fields.ascending`): putting a
-  field first takes a proof that the next label is after it, so there's
-  nothing to remember and nothing to check. One is made with
-  `Fields.set`, `Fields.ofList` or `Value.ofKind`, which need no proof
-  from the caller, or with `.cons` and the proof. What reads a record's
-  fields without going into their values takes `toList`; `get?_eq`,
-  `toList_set`, `toList_erase` and `toList_mapValues` say what the
-  record's functions are of that list, and `toList_inj` that the list
-  is the record, so a law about the list is a law about the record. A
-  function that calls itself on the fields' values goes over `Fields`
-  itself, a case for `.nil` and one for `.cons`, as `tree` and
-  `Value.syn` do.
+- A record's fields and a list's elements are both an `Ordered`
+  (`Progred/Gid.lean`): values by key, the key a label or a position,
+  which can only be in key order with no key twice
+  (`Ordered.ascending`). Putting an entry first takes a proof that the
+  next key is after it, so there's nothing to remember and nothing to
+  check. `Fields` and `Items` are the two, and `Record` and `Elements`
+  a whole record's and a whole list's. One is made with `set`,
+  `Ordered.ofList`, `Value.ofKind`, `Value.listOf` or `Value.listOne`,
+  which need no proof from the caller, or with `.cons` and the proof.
+  The functions and their laws are written once, for any key. What
+  reads the entries without going into their values takes `toList`;
+  `get?_eq`, `toList_set`, `toList_erase` and `toList_mapValues` say
+  what the functions are of that list, and `toList_inj` that the list
+  is the entries, so a law about the list is a law about the record or
+  the list. `Sorted.set` and `Sorted.landing` are the plain-list
+  versions those laws are said in. A function that calls itself on the
+  values goes over the entries themselves, a case for `.nil` and one
+  for `.cons`, and needs one such function for fields and one for
+  elements, as `tree` has `fieldTrees` and `itemTrees`. Where a list
+  is long and read on every key, as the root notebook's entries are,
+  use `size`, `nth?`, `indexOf?`, `landing` and `foldl`, which don't
+  make a list first; each has a law saying it's the list's
+  (`size_eq`, `nth?_eq`, …).
 - Skinny is the language: the subset of Lean that `Progred/Skinny.lean`
   makes from a document. A function Lean supplies is a cell in
   `Progred/Builtin.lean` and a case in `Skinny.supplied`; what code is run

@@ -405,10 +405,11 @@ completion, defs' `projection` and `offers`, handlers written in Grap.
   The join used to drop what took a keystroke back when it was at the
   same place as the step's first change, by the kind of change and its
   path, and that this was enough wasn't looked at or proved. A record's fields
-  are in label order by what a record is (`Fields`), and a list's
-  elements are kept in position order by everything that makes one;
-  where a list isn't, a write within it isn't taken back exactly by a
-  write, and the root as it was is put back. A step is made by `enact`, which is what `write` does
+  are in label order and a list's elements in position order by what
+  they are (`Ordered`), so there's no list out of order for a write to
+  be taken back wrongly in. `back` still looks at whether the change it
+  gives puts the root back, and puts the root back whole where it
+  doesn't. A step is made by `enact`, which is what `write` does
   with the changes a document written comes to; the laws are about it,
   so a change to the document made any other way isn't in them. One was:
   a new field's label was a cell made outright, and no step back took it
@@ -559,12 +560,15 @@ completion, defs' `projection` and `offers`, handlers written in Grap.
     file's record is its fields in no order: they may be written in
     any, and are read into label order. A record in memory can only be
     in that order, so there's none that would come back rearranged.
-    That's the record's type (`Fields`, `Progred/Gid.lean`): a field is
+    That's the record's type (`Ordered`, `Progred/Gid.lean`): a field is
     its label, its value, the fields after it, and a proof that its
     label is one allowed there, which for a field after another means
-    later in the order of cells. `Fields.ascending` says it of every
+    later in the order of cells. `Ordered.ascending` says it of every
     record: each label is before every one after it, so none is there
-    twice. The proof is checked when the program is built and isn't
+    twice. A list is the same type with positions for labels, so a
+    file's list may have its elements in any order too and is read
+    into position order; a position written twice is refused, as a
+    label written twice is. The proof is checked when the program is built and isn't
     there when it runs: a field is three words, the label, the value
     and the rest. It's our own type and not a standard one because the
     proof has to be about labels alone: Lean doesn't accept a type

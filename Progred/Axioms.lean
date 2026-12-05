@@ -112,14 +112,20 @@ or a new axiom. -/
 /-- info: 'Progred.GidText.load_write' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.GidText.load_write
 
-/-- info: 'Progred.Fields.ascending' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms Progred.Fields.ascending
+/-- info: 'Progred.Ordered.ascending' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Ordered.ascending
 
-/-- info: 'Progred.Fields.toList_inj' depends on axioms: [propext] -/
-#guard_msgs in #print axioms Progred.Fields.toList_inj
+/-- info: 'Progred.Ordered.toList_inj' depends on axioms: [propext] -/
+#guard_msgs in #print axioms Progred.Ordered.toList_inj
 
-/-- info: 'Progred.Fields.toList_set' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms Progred.Fields.toList_set
+/-- info: 'Progred.Ordered.toList_set' depends on axioms: [propext] -/
+#guard_msgs in #print axioms Progred.Ordered.toList_set
 
-/-- info: 'Progred.Fields.toList_erase' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms Progred.Fields.toList_erase
+/-- info: 'Progred.Ordered.toList_erase' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Ordered.toList_erase
+
+/-- info: 'Progred.Ordered.get?_set_same' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Ordered.get?_set_same
+
+/-- info: 'Progred.Sorted.landing_ok' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Sorted.landing_ok

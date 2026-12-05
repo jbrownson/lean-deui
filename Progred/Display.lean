@@ -146,7 +146,7 @@ partial def Node.read (v : Value) : Option Node := do
     | _ => none
   let children (label : CellId) : Option (List Node) :=
     match v.field? label with
-    | some (.list items) => items.mapM fun (_, w) => Node.read w
+    | some (.list items) => items.toList.mapM fun (_, w) => Node.read w
     | _ => none
   let text (label : CellId) : Option String := (v.field? label).bind Value.text?
   if function == Builtin.Layout.row then .row <$> children Builtin.Layout.rowChildren
@@ -218,14 +218,14 @@ structure Deep where
 
 /-- A value with what's inside it left out. -/
 def emptied : Value → Value
-  | .list _ => .list []
+  | .list _ => .list .nil
   | .record _ => .record .nil
   | v => v
 
 /-- A value with what's inside its elements and fields left out: all of
 its value that a frame is drawn from. -/
 def shallow : Value → Value
-  | .list items => .list (items.map fun (p, v) => (p, emptied v))
+  | .list items => .list (items.mapValues fun _ v => emptied v)
   | .record fields => .record (fields.mapValues fun _ v => emptied v)
   | v => v
 
@@ -475,7 +475,7 @@ def nameOf (missing : String) : B Doc := kid errors (.key Kinds.name) (.name mis
 /-- The fields a kind's records show: its definition's, in order. -/
 def fieldsOf (k : CellId) : List CellId :=
   match (s.doc.lookup? s.library k).bind (·.field? Kinds.fields) with
-  | some (.list items) => items.filterMap fun (_, v) => match v with | .cell c => some c | _ => none
+  | some (.list items) => items.toList.filterMap fun (_, v) => match v with | .cell c => some c | _ => none
   | _ => []
 
 /-- A record of a kind: `kind name {fields}`, its kind's fields first, each
@@ -553,7 +553,7 @@ def call (path : Path) (v : Value) : B Doc := do
     match fn with
     | some (.cell c) =>
       match (s.doc.lookup? s.library c).bind (·.field? Kinds.params) with
-      | some (.list items) => items.filterMap fun (_, p) => match p with | .cell c => some c | _ => none
+      | some (.list items) => items.toList.filterMap fun (_, p) => match p with | .cell c => some c | _ => none
       | _ => []
     | _ => []
   let symbol := match fn with
@@ -603,7 +603,7 @@ def drawn (path : Path) (v : Value) (plain : Bool) (deep : Deep) : B Doc := do
   match v with
   | .cell c => cell s errors path c plain
   | .blob b => return t (GidText.hex b) .number (mono := true)
-  | .list items => list s errors path items
+  | .list items => list s errors path items.toList
   | .record fields =>
     if (v.text?.isSome || v.u64?.isSome || v.f64?.isSome) && fields.toList.length == 2 then return line v none
     else if v.literal? Kinds.bool == some [1] then return t "true" .name
@@ -674,7 +674,7 @@ being replaced. -/
 def paramsShape (path : Path) (v? : Option Value) (deep : Deep) : B Doc := do
   match v?, editingAt s path .edge with
   | some (.list items), none =>
-    let parts ← elements s errors path items .param
+    let parts ← elements s errors path items.toList .param
     return occ errors path .value (container "[" "]" parts parts)
   | _, _ => value s errors path v? false deep
 
@@ -682,7 +682,7 @@ def paramsShape (path : Path) (v? : Option Value) (deep : Deep) : B Doc := do
 def entriesShape (path : Path) (v? : Option Value) (deep : Deep) : B Doc := do
   match v? with
   | some (.list items) =>
-    let parts ← elements s errors path items
+    let parts ← elements s errors path items.toList
     let numbered := (List.range parts.length).zip parts |>.map fun (i, d) =>
       (.row [dim (toString (i + 1) ++ (if i < 9 then "  " else " ")), d] : Doc)
     return .col (Doc.sep (t "") numbered)
@@ -691,7 +691,7 @@ def entriesShape (path : Path) (v? : Option Value) (deep : Deep) : B Doc := do
 /-- A section's body, one under another. -/
 def bodyShape (path : Path) (v? : Option Value) (deep : Deep) : B Doc := do
   match v? with
-  | some (.list items) => return .col (← elements s errors path items)
+  | some (.list items) => return .col (← elements s errors path items.toList)
   | _ => value s errors path v? false deep
 
 /-- The label being typed for a new field. -/
@@ -816,14 +816,14 @@ def depth : Nat := 1000
 /-- Every evaluation's expression in a value, after those gathered. -/
 partial def expressionsInto (found : Array Value) : Value → Array Value
   | .cell _ | .blob _ => found
-  | .list items => items.foldl (fun found (_, v) => expressionsInto found v) found
+  | .list items => items.foldl (fun found _ v => expressionsInto found v) found
   | v@(.record fields) =>
     let found := if v.kind? == some Kinds.evaluation then
         match v.field? Kinds.expression with
         | some e => found.push e
         | none => found
       else found
-    fields.toList.foldl (fun found (_, w) => expressionsInto found w) found
+    fields.foldl (fun found _ w => expressionsInto found w) found
 
 /-- Every evaluation's expression in a value. -/
 def expressionsIn (v : Value) : List Value := (expressionsInto #[] v).toList
@@ -832,8 +832,8 @@ def expressionsIn (v : Value) : List Value := (expressionsInto #[] v).toList
 partial def mentionsInto (found : Array CellId) : Value → Array CellId
   | .cell c => found.push c
   | .blob _ => found
-  | .list items => items.foldl (fun found (_, v) => mentionsInto found v) found
-  | .record fields => fields.toList.foldl (fun found (l, v) => mentionsInto (found.push l) v) found
+  | .list items => items.foldl (fun found _ v => mentionsInto found v) found
+  | .record fields => fields.foldl (fun found l v => mentionsInto (found.push l) v) found
 
 /-- The definitions cells reach, each once, and every cell asked for on the
 way, defined or not: what's asked is all the answer depends on. `look`
@@ -913,7 +913,7 @@ inductive Entry where
   deriving DecidableEq, Inhabited
 
 /-- The root notebook's entries, if the root is one. -/
-def notebookEntries? (root : Option Value) : Option (List (Position × Value)) :=
+def notebookEntries? (root : Option Value) : Option Elements :=
   match root with
   | some v =>
     if v.kind? == some Kinds.notebook then
@@ -940,7 +940,7 @@ abbrev Entry.edits : Deui.EditStructure := ⟨Entry, Entry.Edit, Entry.Edit.appl
 whole root. -/
 def entries (root : Option Value) : List Entry :=
   match notebookEntries? root with
-  | some items => items.map (fun (p, w) => Entry.entry p w) ++ [.end_]
+  | some items => items.toList.map (fun (p, w) => Entry.entry p w) ++ [.end_]
   | none => [.whole root]
 
 /-- A part of the document, with what it reaches: the definitions, the
@@ -1018,8 +1018,8 @@ structure Input where
 /-- What a part's frames are grown from. -/
 def partSeed : Entry → Seed
   | .whole root => { path := [], value := root }
-  | .entry p v => { path := entriesPath, hint := .entry p, value := some (.list [(p, v)]) }
-  | .end_ => { path := entriesPath, hint := .end_, value := some (.list []) }
+  | .entry p v => { path := entriesPath, hint := .entry p, value := some (.listOne p v) }
+  | .end_ => { path := entriesPath, hint := .end_, value := some (.list .nil) }
 
 /-- What a part is drawn from, as what the projection is of. -/
 def Input.shown (i : Input) : Shown :=

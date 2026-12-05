@@ -119,7 +119,7 @@ def named (name : String) : Value := .record (.cons Kinds.name trivial (Value.te
 show them. -/
 def kind (name : String) (fields : List CellId) : Value :=
   Value.ofKind Kinds.def_
-    [(Kinds.name, Value.text name), (Kinds.fields, .list ((Position.spread fields.length).zip (fields.map .cell)))]
+    [(Kinds.name, Value.text name), (Kinds.fields, Value.listOf (fields.map .cell))]
 
 /-- The kinds, in the order a new value's offers list them. -/
 def kinds : List (CellId × Value) := [
@@ -149,7 +149,7 @@ def library : Library :=
   ++ functions.flatMap fun f =>
     (f.id, Value.ofKind Kinds.leanFunction
       [(Kinds.name, Value.text f.name),
-       (Kinds.params, .list ((Position.spread f.params.length).zip (f.params.map (.cell ·.1))))])
+       (Kinds.params, Value.listOf (f.params.map (.cell ·.1)))])
     :: f.params.map fun (c, n) => (c, named n)
 
 end Progred.Builtin

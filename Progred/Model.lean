@@ -14,8 +14,9 @@ namespace Progred
 
 /-- A change to what the view reads of the editor's state. Each says what
 changed, so what's drawn can ask whether it matters to it: a cell's
-definition; an entry of the root notebook, written, added or taken away, by
-where it is among the entries; the whole root, or the whole document; the
+definition; an entry of the root notebook, written or taken away, by
+where it is among the entries, or set at its position, which says where
+among them it goes; the whole root, or the whole document; the
 selection; the folds; what evaluations and projections gave; the scroll and
 the window's size. -/
 inductive Change where
@@ -23,7 +24,9 @@ inductive Change where
   | entry (i : Nat) (value : Value)
   /-- An entry written at a path within it: a value there, or none. -/
   | entryAt (i : Nat) (rel : List Step) (value : Option Value)
-  | entryIn (i : Nat) (position : Position) (value : Value)
+  /-- An entry set at a position: added there, or put in place of the one
+  there. -/
+  | entryIn (position : Position) (value : Value)
   | entryOut (i : Nat)
   | root (r : Option Value)
   /-- The root written at a path within it. -/
@@ -57,26 +60,21 @@ structure Read where
 namespace Model
 
 /-- Entries with the value of the one at `i` replaced. -/
-def replaceAt : List (Position × Value) → Nat → Value → List (Position × Value)
-  | [], _, _ => []
-  | (p, _) :: t, 0, v => (p, v) :: t
-  | h :: t, i + 1, v => h :: replaceAt t i v
+def replaceAt (items : Elements) (i : Nat) (v : Value) : Elements := items.modifyAt (fun _ => v) i
 
 /-- Entries with the value of the one at `i` written at a path within it. -/
-def writtenAt : List (Position × Value) → Nat → List Step → Option Value → List (Position × Value)
-  | [], _, _, _ => []
-  | (p, v) :: t, 0, rel, w => (p, v.written rel w) :: t
-  | h :: t, i + 1, rel, w => h :: writtenAt t i rel w
+def writtenAt (items : Elements) (i : Nat) (rel : List Step) (w : Option Value) : Elements :=
+  items.modifyAt (·.written rel w) i
 
 /-- A root notebook with its entries replaced. -/
-def withEntries (root : Option Value) (items : List (Position × Value)) : Option Value :=
+def withEntries (root : Option Value) (items : Elements) : Option Value :=
   match root with
   | some (.record fields) =>
     some (.record (fields.mapValues fun l v => if l == Kinds.entries then Value.list items else v))
   | other => other
 
 /-- The root after a change to its notebook's entries, if it's a notebook. -/
-def entriesChanged (root : Option Value) (f : List (Position × Value) → List (Position × Value)) : Option Value :=
+def entriesChanged (root : Option Value) (f : Elements → Elements) : Option Value :=
   match Display.notebookEntries? root with
   | some items => withEntries root (f items)
   | none => root
@@ -91,11 +89,11 @@ def Change.read : Change → Read → Read
   | .entryAt i rel w, m =>
     { m with doc := { m.doc with root := Model.entriesChanged m.doc.root (fun items => Model.writtenAt items i rel w) } }
   | .rootAt rel w, m => { m with doc := { m.doc with root := m.doc.root.map fun v => v.written rel w } }
-  | .entryIn i p v, m =>
-    { m with doc := { m.doc with
-        root := Model.entriesChanged m.doc.root (fun items => Deui.Lists.insert items (min i items.length) (p, v)) } }
+  | .entryIn p v, m =>
+    { m with doc := { m.doc with root := Model.entriesChanged m.doc.root (fun items => items.set p trivial v) } }
   | .entryOut i, m =>
-    { m with doc := { m.doc with root := Model.entriesChanged m.doc.root (fun items => Deui.Lists.remove items i) } }
+    { m with doc := { m.doc with
+        root := Model.entriesChanged m.doc.root (fun items => items.eraseAt (fun _ _ _ _ => trivial) i) } }
   | .root r, m => { m with doc := { m.doc with root := r } }
   | .document d, m => { m with doc := d }
   | .select s, m => { m with selection := s }
@@ -272,17 +270,17 @@ def written (old new : Document) (at_ : Option Path) : List Change :=
     match steps, Display.notebookEntries? old.root, Display.notebookEntries? new.root with
     | .key k :: .element p :: rel, some was, some now =>
       if k == Kinds.entries then
-        match was.findIdx? (·.1 == p), now.findIdx? (·.1 == p), (now.find? (·.1 == p)).map (·.2) with
-        | some i, some _, some v =>
+        match was.indexOf? p, now.get? p with
+        | some i, some v =>
           -- The write within the entry, if the entry is as that write leaves it.
-          match rel, (was[i]?).map (·.2) with
+          match rel, (was.nth? i).map (·.2) with
           | r :: rest, some before =>
             let w := v.at? (r :: rest)
             if equal (before.written (r :: rest) w) v then [.entryAt i (r :: rest) w] else [.entry i v]
           | _, _ => [.entry i v]
-        | none, some j, some v => [.entryIn j p v]
-        | some i, none, _ => [.entryOut i]
-        | _, _, _ => [.root new.root]
+        | none, some v => [.entryIn p v]
+        | some i, none => [.entryOut i]
+        | none, none => [.root new.root]
       else [.root new.root]
     | r :: rest, none, none =>
       -- A root that isn't a notebook, written within.
@@ -299,7 +297,7 @@ def back (m : Model) (c : Change) : Change :=
   -- A change within the root, if it gives the root back; else the root.
   let rooted (fine : Change) : Change :=
     if equal (fine.apply (c.apply m)).doc.root m.doc.root then fine else .root m.doc.root
-  let entry (i : Nat) : Option (Position × Value) := (Display.notebookEntries? m.doc.root).bind (·[i]?)
+  let entry (i : Nat) : Option (Position × Value) := (Display.notebookEntries? m.doc.root).bind (·.nth? i)
   match c with
   | .cell k _ => .cell k m.doc.cells[k]?
   | .entry i _ =>
@@ -310,10 +308,14 @@ def back (m : Model) (c : Change) : Change :=
     match entry i with
     | some (_, v) => rooted (.entryAt i rel (v.at? rel))
     | none => .root m.doc.root
-  | .entryIn i _ _ => rooted (.entryOut (min i ((Display.notebookEntries? m.doc.root).getD []).length))
+  | .entryIn p _ =>
+    -- Where the entry lands is where it's taken away from.
+    match Display.notebookEntries? m.doc.root with
+    | some items => rooted (.entryOut (items.landing p).1)
+    | none => .root m.doc.root
   | .entryOut i =>
     match entry i with
-    | some (p, v) => rooted (.entryIn i p v)
+    | some (p, v) => rooted (.entryIn p v)
     | none => .root m.doc.root
   | .root _ => .root m.doc.root
   | .rootAt rel _ => rooted (.rootAt rel (m.doc.root.bind (·.at? rel)))
@@ -446,9 +448,11 @@ theorem back_ok (m : Model) (c : Change) :
     split
     · exact ⟨rooted _, by split <;> rfl, by split <;> rfl⟩
     · exact ⟨rfl, rfl, rfl⟩
-  | entryIn i p v =>
+  | entryIn p v =>
     simp only [back]
-    exact ⟨rooted _, by split <;> rfl, by split <;> rfl⟩
+    split
+    · exact ⟨rooted _, by split <;> rfl, by split <;> rfl⟩
+    · exact ⟨rfl, rfl, rfl⟩
   | entryOut i =>
     simp only [back]
     split
@@ -478,7 +482,7 @@ theorem back_cells (m : Model) (c : Change) (x : CellId) :
     · rw [defined_other _ _ _ _ h, defined_other _ _ _ _ h]
   | entry i v => simp only [back]; repeat (first | rfl | split)
   | entryAt i rel w => simp only [back]; repeat (first | rfl | split)
-  | entryIn i p v => simp only [back]; repeat (first | rfl | split)
+  | entryIn p v => simp only [back]; repeat (first | rfl | split)
   | entryOut i => simp only [back]; repeat (first | rfl | split)
   | rootAt rel w => simp only [back]; repeat (first | rfl | split)
   | root r => rfl
@@ -525,7 +529,7 @@ theorem apply_sameDoc (c : Change) {a b : Model} (h : a.sameDoc b) : (c.apply a)
     refine ⟨?_, cells, folds⟩
     show entriesChanged a.doc.root _ = entriesChanged b.doc.root _
     rw [root]
-  | entryIn i p v =>
+  | entryIn p v =>
     refine ⟨?_, cells, folds⟩
     show entriesChanged a.doc.root _ = entriesChanged b.doc.root _
     rw [root]
@@ -896,7 +900,7 @@ def selectionOf (o : Occ) : Option Selection :=
 def lineOf (v : Value) : Option String :=
   match v with
   | .record fields =>
-    if fields.toList.length != 2 then none
+    if fields.size != 2 then none
     else match v.text?, v.u64?, v.f64? with
       | some s, _, _ => some s
       | _, some n, _ => some (toString n)
@@ -936,7 +940,7 @@ def withCaret (m : Model) (sel : Selection) (start : Bool := false) : Selection 
 
 /-- The positions of the root notebook's entries, in order. -/
 def entryPositions (m : Model) : List Position :=
-  ((Display.notebookEntries? m.doc.root).getD []).map (·.1)
+  ((Display.notebookEntries? m.doc.root).map (·.toList.map (·.1))).getD []
 
 /-- Where an entry being added at a path is anchored, if the path is among
 the root notebook's entries: the entry it's before, or the entries' end. -/
@@ -974,8 +978,8 @@ def partOf (m : Model) (sel : Selection) : Option Nat :=
   | some items =>
     let among (path : Path) : Option Nat :=
       match path with
-      | [.key k] => if k == Kinds.entries then some items.length else none
-      | .key k :: .element p :: _ => if k == Kinds.entries then items.findIdx? (·.1 == p) else none
+      | [.key k] => if k == Kinds.entries then some items.size else none
+      | .key k :: .element p :: _ => if k == Kinds.entries then items.indexOf? p else none
       | _ => none
     (if sel.path.length ≥ 2 then among sel.path else none).orElse fun _ => sel.anchor.bind among
 

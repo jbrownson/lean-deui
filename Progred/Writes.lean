@@ -17,98 +17,146 @@ def put (v : Value) (rel : List Step) : Option Value → Option Value
 /-- The value after a write, or as it was if the steps led nowhere. -/
 def written (v : Value) (rel : List Step) (w : Option Value) : Value := (v.put rel w).getD v
 
-theorem find_setField_same (fields : List (CellId × Value)) (label : CellId) (x : Value) :
-    (setField fields label x).find? (·.1 == label) = some (label, x) := by
-  induction fields with
-  | nil => simp [setField]
-  | cons f rest ih =>
-    obtain ⟨l, w⟩ := f
-    simp only [setField]
-    cases h : compare label l with
+end Progred.Value
+
+namespace Progred
+
+variable {κ : Type} [Ord κ] [Std.TransCmp (compare : κ → κ → Ordering)]
+  [Std.LawfulEqCmp (compare : κ → κ → Ordering)] [BEq κ] [LawfulBEq κ] {α : Type}
+
+theorem Sorted.find_set_same (entries : List (κ × α)) (key : κ) (x : α) :
+    (Sorted.set entries key x).find? (·.1 == key) = some (key, x) := by
+  induction entries with
+  | nil => simp [Sorted.set]
+  | cons e rest ih =>
+    obtain ⟨k, w⟩ := e
+    simp only [Sorted.set]
+    cases h : compare key k with
     | lt => simp
     | eq => simp
     | gt =>
-      have ne : l ≠ label := fun e => by
-        have := (Std.LawfulEqCmp.compare_eq_iff_eq (cmp := (compare : CellId → CellId → Ordering))
-          (a := label) (b := l)).mpr e.symm
+      have ne : k ≠ key := fun e => by
+        have := (Std.LawfulEqCmp.compare_eq_iff_eq (cmp := (compare : κ → κ → Ordering))
+          (a := key) (b := k)).mpr e.symm
         rw [this] at h
         cases h
       simp [ne, ih]
 
-theorem find_setField_other (fields : List (CellId × Value)) (label : CellId) (x : Value) (l : CellId)
-    (hne : l ≠ label) : (setField fields label x).find? (·.1 == l) = fields.find? (·.1 == l) := by
-  induction fields with
-  | nil => simp [setField, Ne.symm hne]
-  | cons f rest ih =>
-    obtain ⟨l0, w⟩ := f
-    simp only [setField]
-    cases h : compare label l0 with
+theorem Sorted.find_set_other (entries : List (κ × α)) (key : κ) (x : α) (k : κ)
+    (hne : k ≠ key) : (Sorted.set entries key x).find? (·.1 == k) = entries.find? (·.1 == k) := by
+  induction entries with
+  | nil => simp [Sorted.set, Ne.symm hne]
+  | cons e rest ih =>
+    obtain ⟨k0, w⟩ := e
+    simp only [Sorted.set]
+    cases h : compare key k0 with
     | lt => simp [Ne.symm hne]
     | eq =>
-      have e : label = l0 := Std.LawfulEqCmp.eq_of_compare h
+      have e : key = k0 := Std.LawfulEqCmp.eq_of_compare h
       subst e
       simp [Ne.symm hne]
     | gt =>
-      by_cases e : l0 = l
+      by_cases e : k0 = k
       · simp [e]
       · simp [e, ih]
 
-/-- A field set is the field read. -/
-theorem _root_.Progred.Fields.get?_set_same {allows : CellId → Prop} (fs : Fields allows) (label : CellId)
-    (allowed : allows label) (x : Value) : (fs.set label allowed x).get? label = some x := by
-  rw [Fields.get?_eq, Fields.toList_set, find_setField_same]
+/-- Where an entry set lands: the entries with it there, in place of the
+one of its key if it takes one's place, which is then the first of that
+key. -/
+theorem Sorted.landing_ok (key : κ) (x : α) : ∀ entries : List (κ × α),
+    (Sorted.landing key entries).1 ≤ entries.length ∧
+      Sorted.set entries key x = entries.take (Sorted.landing key entries).1 ++ (key, x) ::
+        entries.drop ((Sorted.landing key entries).1 + if (Sorted.landing key entries).2 then 1 else 0) ∧
+      ((Sorted.landing key entries).2 = true → ∃ c, entries[(Sorted.landing key entries).1]? = some (key, c) ∧
+        entries.find? (·.1 == key) = some (key, c))
+  | [] => by simp [Sorted.landing, Sorted.set]
+  | (k0, w) :: rest => by
+    have ih := Sorted.landing_ok key x rest
+    have hl : Sorted.landing key ((k0, w) :: rest) = (match compare key k0 with
+      | .lt => (0, false)
+      | .eq => (0, true)
+      | .gt => ((Sorted.landing key rest).1 + 1, (Sorted.landing key rest).2)) := rfl
+    have hs : Sorted.set ((k0, w) :: rest) key x = (match compare key k0 with
+      | .lt => (key, x) :: (k0, w) :: rest
+      | .eq => (key, x) :: rest
+      | .gt => (k0, w) :: Sorted.set rest key x) := rfl
+    cases h : compare key k0 with
+    | lt =>
+      rw [h] at hl hs
+      simp [hl, hs]
+    | eq =>
+      rw [h] at hl hs
+      have e : key = k0 := Std.LawfulEqCmp.eq_of_compare h
+      subst e
+      simp [hl, hs]
+    | gt =>
+      rw [h] at hl hs
+      rw [hl, hs]
+      have ne : k0 ≠ key := fun e => by
+        have := (Std.LawfulEqCmp.compare_eq_iff_eq (cmp := (compare : κ → κ → Ordering))
+          (a := key) (b := k0)).mpr e.symm
+        rw [this] at h
+        cases h
+      obtain ⟨h1, h2, h3⟩ := ih
+      refine ⟨by simpa using h1, ?_, ?_⟩
+      · simp only [List.take_succ_cons, List.cons_append, List.cons.injEq, true_and]
+        rw [h2]
+        simp
+        rw [Nat.add_right_comm, List.drop_succ_cons]
+      · intro hr
+        obtain ⟨c, hc, hf⟩ := h3 hr
+        exact ⟨c, by simpa using hc, by simp [ne, hf]⟩
+
+/-- **An entry set is the entry read**: a record's field, or a list's
+element. -/
+theorem Ordered.get?_set_same {allows : κ → Prop} (es : Ordered κ α allows) (key : κ)
+    (allowed : allows key) (x : α) : (es.set key allowed x).get? key = some x := by
+  rw [Ordered.get?_eq, Ordered.toList_set, Sorted.find_set_same]
   rfl
 
-/-- And every other field reads as it did. -/
-theorem _root_.Progred.Fields.get?_set_other {allows : CellId → Prop} (fs : Fields allows) (label : CellId)
-    (allowed : allows label) (x : Value) (l : CellId) (hne : l ≠ label) :
-    (fs.set label allowed x).get? l = fs.get? l := by
-  rw [Fields.get?_eq, Fields.toList_set, find_setField_other _ _ _ _ hne, Fields.get?_eq]
+/-- And every other entry reads as it did. -/
+theorem Ordered.get?_set_other {allows : κ → Prop} (es : Ordered κ α allows) (key : κ)
+    (allowed : allows key) (x : α) (k : κ) (hne : k ≠ key) :
+    (es.set key allowed x).get? k = es.get? k := by
+  rw [Ordered.get?_eq, Ordered.toList_set, Sorted.find_set_other _ _ _ _ hne, Ordered.get?_eq]
 
-theorem find_setElement_same (items : List (Position × Value)) (p : Position) (x : Value) :
-    (setElement items p x).find? (·.1 == p) = some (p, x) := by
-  induction items with
-  | nil => simp [setElement]
-  | cons f rest ih =>
-    obtain ⟨q, w⟩ := f
-    simp only [setElement]
-    by_cases h : (p == q) = true
-    · simp [h]
-    · have h' : (p == q) = false := by simpa using h
-      have hne : q ≠ p := fun e => h (by simp [e])
-      simp only [h']
-      by_cases hlt : Position.lt p q = true
-      · simp [hlt]
-      · simp [hlt, hne, ih]
+theorem find_filter_other {α β : Type} [BEq α] [LawfulBEq α] (xs : List (α × β)) (a b : α) (h : b ≠ a) :
+    (xs.filter (·.1 != a)).find? (·.1 == b) = xs.find? (·.1 == b) := by
+  induction xs with
+  | nil => rfl
+  | cons x rest ih =>
+    by_cases hx : x.1 = a
+    · have keep : (x.1 != a) = false := by simp [hx]
+      have nb : (x.1 == b) = false := by
+        rw [hx]
+        exact beq_false_of_ne (Ne.symm h)
+      rw [List.filter_cons, List.find?_cons]
+      simp only [keep, nb]
+      exact ih
+    · have keep : (x.1 != a) = true := by simp [hx]
+      rw [List.filter_cons, List.find?_cons]
+      simp only [keep, ite_true]
+      rw [List.find?_cons, ih]
 
-theorem find_setElement_other (items : List (Position × Value)) (p : Position) (x : Value) (r : Position)
-    (hne : r ≠ p) : (setElement items p x).find? (·.1 == r) = items.find? (·.1 == r) := by
-  induction items with
-  | nil => simp [setElement, Ne.symm hne]
-  | cons f rest ih =>
-    obtain ⟨q, w⟩ := f
-    simp only [setElement]
-    by_cases h : (p == q) = true
-    · have e : p = q := by simpa using h
-      subst e
-      simp [Ne.symm hne]
-    · have h' : (p == q) = false := by simpa using h
-      simp only [h']
-      by_cases hlt : Position.lt p q = true
-      · simp [hlt, Ne.symm hne]
-      · by_cases e : q = r
-        · subst e
-          simp [hlt]
-        · simp [hlt, e, ih]
+omit [Std.LawfulEqCmp (compare : κ → κ → Ordering)] in
+/-- With an entry erased, every other entry reads as it did. -/
+theorem Ordered.get?_erase_other {allows : κ → Prop} (es : Ordered κ α allows)
+    (onward : ∀ a b, allows a → After a b → allows b) (key k : κ) (hne : k ≠ key) :
+    (es.erase onward key).get? k = es.get? k := by
+  rw [Ordered.get?_eq, Ordered.toList_erase, find_filter_other _ _ _ hne, Ordered.get?_eq]
+
+end Progred
+
+namespace Progred.Value
 
 /-- After a step is set, the value that step in is the one set. -/
 theorem step_setStep_same (v : Value) (s : Step) (x v' : Value) (h : v.setStep s x = some v') :
     v'.step? s = some x := by
   cases v <;> cases s <;> simp only [setStep, Option.some.injEq, reduceCtorEq] at h
   · subst h
-    simp [step?, find_setElement_same]
+    simp [step?, Ordered.get?_set_same]
   · subst h
-    simp [step?, field?, Fields.get?_set_same]
+    simp [step?, field?, Ordered.get?_set_same]
 
 /-- And every other step leads where it did. -/
 theorem step_setStep_other (v : Value) (s : Step) (x v' : Value) (h : v.setStep s x = some v') (st : Step)
@@ -117,11 +165,11 @@ theorem step_setStep_other (v : Value) (s : Step) (x v' : Value) (h : v.setStep 
   · subst h
     cases st with
     | key l => rfl
-    | element q => simp [step?, find_setElement_other _ _ _ q (fun e => hne (by rw [e]))]
+    | element q => simp [step?, Ordered.get?_set_other _ _ _ _ q (fun e => hne (by rw [e]))]
     | follow => rfl
   · subst h
     cases st with
-    | key l => simp [step?, field?, Fields.get?_set_other _ _ _ _ l (fun e => hne (by rw [e]))]
+    | key l => simp [step?, field?, Ordered.get?_set_other _ _ _ _ l (fun e => hne (by rw [e]))]
     | element q => rfl
     | follow => rfl
 
@@ -165,30 +213,6 @@ theorem put_deep (v : Value) (s r : Step) (rest : List Step) (w : Option Value) 
         rw [hi] at h
         exact ⟨c, c', rfl, by simp [put, hi], h⟩
 
-theorem find_filter_other {α β : Type} [BEq α] [LawfulBEq α] (xs : List (α × β)) (a b : α) (h : b ≠ a) :
-    (xs.filter (·.1 != a)).find? (·.1 == b) = xs.find? (·.1 == b) := by
-  induction xs with
-  | nil => rfl
-  | cons x rest ih =>
-    by_cases hx : x.1 = a
-    · have keep : (x.1 != a) = false := by simp [hx]
-      have nb : (x.1 == b) = false := by
-        rw [hx]
-        exact beq_false_of_ne (Ne.symm h)
-      rw [List.filter_cons, List.find?_cons]
-      simp only [keep, nb]
-      exact ih
-    · have keep : (x.1 != a) = true := by simp [hx]
-      rw [List.filter_cons, List.find?_cons]
-      simp only [keep, ite_true]
-      rw [List.find?_cons, ih]
-
-/-- With a field erased, every other field reads as it did. -/
-theorem _root_.Progred.Fields.get?_erase_other {allows : CellId → Prop} (fs : Fields allows)
-    (onward : ∀ a b, allows a → After a b → allows b) (label l : CellId) (hne : l ≠ label) :
-    (fs.erase onward label).get? l = fs.get? l := by
-  rw [Fields.get?_eq, Fields.toList_erase, find_filter_other _ _ _ hne, Fields.get?_eq]
-
 /-- After a step is taken away, every other step leads where it did. -/
 theorem step_withoutStep_other (v : Value) (s : Step) (v' : Value) (h : v.withoutStep s = some v') (st : Step)
     (hne : st ≠ s) : v'.step? st = v.step? st := by
@@ -196,11 +220,11 @@ theorem step_withoutStep_other (v : Value) (s : Step) (v' : Value) (h : v.withou
   · subst h
     cases st with
     | key l => rfl
-    | element q => simp [step?, find_filter_other _ _ q (fun e => hne (by rw [e]))]
+    | element q => simp [step?, Ordered.get?_erase_other _ _ _ q (fun e => hne (by rw [e]))]
     | follow => rfl
   · subst h
     cases st with
-    | key l => simp [step?, field?, Fields.get?_erase_other _ _ _ l (fun e => hne (by rw [e]))]
+    | key l => simp [step?, field?, Ordered.get?_erase_other _ _ _ l (fun e => hne (by rw [e]))]
     | element q => rfl
     | follow => rfl
 

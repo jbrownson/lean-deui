@@ -42,7 +42,7 @@ def openAt (m : Model) (path : Path) (stage : Stage := .pending) (text : String 
 /-- The fields a kind's records show. -/
 def fieldsOf (m : Model) (k : CellId) : List CellId :=
   match (m.doc.lookup? m.library k).bind (·.field? Kinds.fields) with
-  | some (.list items) => items.filterMap fun (_, v) => match v with | .cell c => some c | _ => none
+  | some (.list items) => items.toList.filterMap fun (_, v) => match v with | .cell c => some c | _ => none
   | _ => []
 
 /-- A call's function's parameters. -/
@@ -50,7 +50,7 @@ def paramsOf (m : Model) (v : Value) : List CellId :=
   match v.field? Kinds.function with
   | some (.cell c) =>
     match (m.doc.lookup? m.library c).bind (·.field? Kinds.params) with
-    | some (.list items) => items.filterMap fun (_, p) => match p with | .cell c => some c | _ => none
+    | some (.list items) => items.toList.filterMap fun (_, p) => match p with | .cell c => some c | _ => none
     | _ => []
   | _ => []
 
@@ -68,7 +68,7 @@ partial def settle (m : Model) (path : Path) : Model :=
   | some (.cell c) =>
     if (m.doc.definition? c).isSome then settle (m.folding ((path, false) :: m.folds)) (path ++ [.follow])
     else m.rest path
-  | some (.list []) => m.openAt (path ++ [.element (Position.between none none)])
+  | some (.list .nil) => m.openAt (path ++ [.element (Position.between none none)])
   | some v@(.record fields) =>
     match v.kind? with
     | some _ =>
@@ -76,10 +76,10 @@ partial def settle (m : Model) (path : Path) : Model :=
       | some l => m.openAt (path ++ [.key l])
       | none =>
         -- A place that's there but empty: a list to fill, as a lambda's body isn't.
-        match (places m v).find? fun l => v.field? l == some (.list []) && l != Kinds.params with
+        match (places m v).find? fun l => v.field? l == some (.list .nil) && l != Kinds.params with
         | some l => settle m (path ++ [.key l])
         | none => m.rest path
-    | none => if fields.toList.isEmpty then m.openAt path .label else m.rest path
+    | none => if fields.size == 0 then m.openAt path .label else m.rest path
   | _ => m.rest path
 
 /-- The model with a value written at a path, the selection settled in it.
@@ -97,9 +97,9 @@ lambda, a value wrapper or a def, is a new cell with the record as its
 definition. -/
 def putNew (m : Model) (path : Path) (kind : CellId) : Model :=
   let extra : List (CellId × Value) :=
-    if kind == Kinds.notebook then [(Kinds.entries, .list [])]
-    else if kind == Kinds.section_ then [(Kinds.sectionBody, .list [])]
-    else if kind == Kinds.lambda then [(Kinds.params, .list [])]
+    if kind == Kinds.notebook then [(Kinds.entries, .list .nil)]
+    else if kind == Kinds.section_ then [(Kinds.sectionBody, .list .nil)]
+    else if kind == Kinds.lambda then [(Kinds.params, .list .nil)]
     else []
   let record := Value.ofKind kind extra
   if kind == Kinds.lambda || kind == Kinds.valueWrapper || kind == Kinds.def_ then
@@ -168,7 +168,7 @@ def valueOffers (m : Model) (path : Path) (query : String) : List Offer :=
         | some x => [⟨query, "f64", false, fun m => m.put path (Value.f64 x)⟩]
         | none => [])
     let makers : List Offer := [
-      ⟨"list", "[", true, fun m => m.put path (.list [])⟩,
+      ⟨"list", "[", true, fun m => m.put path (.list .nil)⟩,
       ⟨"record", "{", true, fun m => m.put path (.record .nil)⟩,
       ⟨"cell", "(", true, fun m => let (id, m) := m.fresh; m.put path (.cell id)⟩]
     let kinds : List Offer := (kindsOffered m).map fun (k, name) =>
@@ -374,7 +374,7 @@ def parent? (path : Path) : Option (Path × Step) :=
 /-- A list's positions, at a path. -/
 def positionsAt (m : Model) (path : Path) : List Position :=
   match m.at? path with
-  | some (.list items) => items.map (·.1)
+  | some (.list items) => items.toList.map (·.1)
   | _ => []
 
 /-- A place within the selected value: a field on a record, an element at
@@ -383,8 +383,8 @@ partial def within (m : Model) (path : Path) (first : Bool) : Model :=
   match m.at? path with
   | some (.record _) => m.openAt path .label
   | some (.list items) =>
-    let p := if first then Position.between none (items.head?.map (·.1))
-      else Position.between (items.getLast?.map (·.1)) none
+    let p := if first then Position.between none (items.toList.head?.map (·.1))
+      else Position.between (items.toList.getLast?.map (·.1)) none
     m.openAt (path ++ [.element p])
   | some (.cell c) =>
     if (m.doc.lookup? m.library c).isSome then within (m.folding ((path, false) :: m.folds)) (path ++ [.follow]) first

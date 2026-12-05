@@ -259,16 +259,16 @@ theorem relinkItems_ok
       tree hang' path hint (.cell c))
     (hskip : ∀ (v : Value) (path : Path) (hint : Hint) (l : Label) (ks : List (Tree Label)),
       tree hang path hint v = .node l ks → enter l = false →
-        miss (Tree.top (Tree.notes μ join (.node l ks))) = true → tree hang' path hint v = tree hang path hint v) :
-    ∀ (items : List (Position × Value)) (path : Path) (hint : Hint),
+        miss (Tree.top (Tree.notes μ join (.node l ks))) = true → tree hang' path hint v = tree hang path hint v) {allows : Position → Prop} :
+    ∀ (items : Items allows) (path : Path) (hint : Hint),
       Tree.Edit.applyEach
           (relinkKids inner enter miss (itemTrees hang path hint items) (Tree.notesAll μ join (itemTrees hang path hint items)))
           (itemTrees hang path hint items) =
         itemTrees hang' path hint items
-  | [], _, _ => by
+  | .nil, _, _ => by
     simp only [itemTrees]
     rfl
-  | (p, x) :: rest, path, hint => by
+  | .cons p _ x rest, path, hint => by
     simp only [itemTrees]
     exact relinkKids_cons inner enter miss μ join _ _ _ _ (relinkTree_ok hinner hskip x _ _)
       (relinkItems_ok hinner hskip rest path hint)
@@ -513,11 +513,11 @@ theorem tree_same
 
 theorem itemTrees_same
     (hcell : ∀ p h c, (∀ l ∈ Tree.labels (tree hang p h (.cell c)), quiet l) →
-      tree hang' p h (.cell c) = tree hang p h (.cell c)) :
-    ∀ (items : List (Position × Value)) (p : Path) (h : Hint),
+      tree hang' p h (.cell c) = tree hang p h (.cell c)) {allows : Position → Prop} :
+    ∀ (items : Items allows) (p : Path) (h : Hint),
       (∀ l ∈ Tree.labelsAll (itemTrees hang p h items), quiet l) → itemTrees hang' p h items = itemTrees hang p h items
-  | [], _, _, _ => by simp only [itemTrees]
-  | (q, x) :: rest, p, h, hq => by
+  | .nil, _, _, _ => by simp only [itemTrees]
+  | .cons q _ x rest, p, h, hq => by
     simp only [itemTrees] at hq ⊢
     rw [tree_same hcell x _ _ fun l hl => hq l (by simp [Tree.labelsAll_cons, hl]),
       itemTrees_same hcell rest p h fun l hl => hq l (by simp [Tree.labelsAll_cons, hl])]
@@ -569,11 +569,11 @@ theorem tree_under (hh : ∀ p h c, ∀ l ∈ Tree.labelsAll (hang p h c), p <+:
       · simp [Tree.labelsAll] at hl
       · exact fieldTrees_under hh fields p h _ l hl
 
-theorem itemTrees_under (hh : ∀ p h c, ∀ l ∈ Tree.labelsAll (hang p h c), p <+: l.path) :
-    ∀ (items : List (Position × Value)) (p : Path) (h : Hint),
+theorem itemTrees_under (hh : ∀ p h c, ∀ l ∈ Tree.labelsAll (hang p h c), p <+: l.path) {allows : Position → Prop} :
+    ∀ (items : Items allows) (p : Path) (h : Hint),
       ∀ l ∈ Tree.labelsAll (itemTrees hang p h items), p <+: l.path
-  | [], _, _, l, hl => by simp [itemTrees, Tree.labelsAll] at hl
-  | (q, x) :: rest, p, h, l, hl => by
+  | .nil, _, _, l, hl => by simp [itemTrees, Tree.labelsAll] at hl
+  | .cons q _ x rest, p, h, l, hl => by
     simp only [itemTrees, Tree.labelsAll_cons, List.mem_append] at hl
     rcases hl with hl | hl
     · exact (List.prefix_append p [.element q]).trans (tree_under hh x _ _ l hl)
@@ -618,10 +618,10 @@ theorem tree_nested (hh : ∀ p h c, ∀ l ∈ Tree.labelsAll (hang p h c), p <+
     · exact ⟨fun x hx => fieldTrees_under hang hh fields p h _ x hx, fieldTrees_nested hh hn fields p h _⟩
 
 theorem itemTrees_nested (hh : ∀ p h c, ∀ l ∈ Tree.labelsAll (hang p h c), p <+: l.path)
-    (hn : ∀ p h c, Tree.nestedAll Label.over (hang p h c)) :
-    ∀ (items : List (Position × Value)) (p : Path) (h : Hint), Tree.nestedAll Label.over (itemTrees hang p h items)
-  | [], _, _ => by simp [itemTrees, Tree.nestedAll]
-  | (q, x) :: rest, p, h => by
+    (hn : ∀ p h c, Tree.nestedAll Label.over (hang p h c)) {allows : Position → Prop} :
+    ∀ (items : Items allows) (p : Path) (h : Hint), Tree.nestedAll Label.over (itemTrees hang p h items)
+  | .nil, _, _ => by simp [itemTrees, Tree.nestedAll]
+  | .cons q _ x rest, p, h => by
     simp only [itemTrees, Tree.nestedAll]
     exact ⟨tree_nested hh hn x _ _, itemTrees_nested hh hn rest p h⟩
 
