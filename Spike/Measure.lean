@@ -23,8 +23,8 @@ def shared : List CellId :=
    "6a77bcd28ad9aaf9b7cfd6ab9cdf8e67", "7b88cde39beabbaac8dae7bcadea9f78", "8c99def4acfbccbbd9ebf8cdbefbaa89",
    "9daaefa5bdacddccEafca9decfacbb9a".toLower].map cell!
 
-def sharedValue (k n : Nat) : TreeValue :=
-  Value.treeOfKind Kinds.valueWrapper [(Kinds.name, Value.text s!"shared {k}"), (Kinds.value, Value.u64 n)]
+def sharedValue (k n : Nat) : Value :=
+  Value.ofKind Kinds.valueWrapper [(Kinds.name, Value.text s!"shared {k}"), (Kinds.value, Value.u64 n)]
 
 /-- A notebook of `n` entries, each a record of a few fields and a list, and
 a reference to one of ten shared cells, which it shows. -/
@@ -157,7 +157,7 @@ def main (args : List String) : IO Unit := do
       let m ← timed "undo, and redo" m ((List.range 10).flatMap fun _ => [.key 'z'.toNat.toUInt32 true 2, .key 'z'.toNat.toUInt32 true 3])
       let m ← if path.toNat?.isSome then do
           let m ← timedEdits "a definition a tenth of the entries reach, written" m
-            ((List.range 20).map fun j => [Model.Edit.change (.define shared[3]! (some (sharedValue 3 (j + 1))))])
+            ((List.range 20).map fun j => [Model.Edit.change (.write ⟨.cell shared[3]!, []⟩ (some (sharedValue 3 (j + 1))))])
           let m ← timedEdits "every definition written at once" m
             ((List.range 5).map fun j => [Model.Edit.change (.document
               { m.state.doc with cells :=

@@ -93,22 +93,20 @@ def put (m : Model) (path : Path) (v : Value) : Model :=
 
 /-- A new record of a kind at a path. A kind that's referred to by name, a
 lambda, a value wrapper or a def, is a new cell with the record as its
-definition; unless the path is to a cell's definition, where the record
-is that cell's. -/
+definition. -/
 def putNew (m : Model) (path : Path) (kind : CellId) : Model :=
   let extra : List (CellId × Value) :=
     if kind == Kinds.notebook then [(Kinds.entries, .list .nil)]
     else if kind == Kinds.section_ then [(Kinds.sectionBody, .list .nil)]
     else if kind == Kinds.lambda then [(Kinds.params, .list .nil)]
     else []
-  let record := Value.treeOfKind kind extra
-  if path.getLast? != some .follow &&
-      (kind == Kinds.lambda || kind == Kinds.valueWrapper || kind == Kinds.def_) then
+  let record := Value.ofKind kind extra
+  if kind == Kinds.lambda || kind == Kinds.valueWrapper || kind == Kinds.def_ then
     let (id, m) := m.fresh
     match m.write [.define id record, .set path (.cell id)] with
     | some made => made.settle path
     | none => m
-  else m.put path record.value
+  else m.put path record
 
 def parseNat? (s : String) : Option Nat := if s.isEmpty then none else s.toNat?
 
@@ -138,10 +136,10 @@ def matchRank (query text : String) : Option Nat :=
 /-- The cells a value can refer to by name: the document's named cells, and
 the library's values and functions. -/
 def namedCells (m : Model) : List (CellId × String × Value) :=
-  let doc := m.doc.cells.toList.filterMap fun (c, t) => (m.doc.name? m.library c).map (c, ·, t.value)
-  let lib := m.library.filterMap fun (c, t) =>
-    if t.value.kind? == some Kinds.valueWrapper || t.value.kind? == some Kinds.leanFunction then
-      (m.doc.name? m.library c).map (c, ·, t.value)
+  let doc := m.doc.cells.toList.filterMap fun (c, v) => (m.doc.name? m.library c).map (c, ·, v)
+  let lib := m.library.filterMap fun (c, v) =>
+    if v.kind? == some Kinds.valueWrapper || v.kind? == some Kinds.leanFunction then
+      (m.doc.name? m.library c).map (c, ·, v)
     else none
   doc ++ lib
 
@@ -149,14 +147,11 @@ def namedCells (m : Model) : List (CellId × String × Value) :=
 defs. -/
 def kindsOffered (m : Model) : List (CellId × String) :=
   (Builtin.kinds.map fun (k, _) => (k, m.doc.shown m.library k)) ++
-    m.doc.cells.toList.filterMap fun (c, t) =>
-      if t.value.kind? == some Kinds.def_ then some (c, m.doc.shown m.library c) else none
+    m.doc.cells.toList.filterMap fun (c, v) =>
+      if v.kind? == some Kinds.def_ then some (c, m.doc.shown m.library c) else none
 
-/-- The offers for a value at a path, answering a query. At a cell's
-definition, which is a record, a list or a blob, no reference is
-offered. -/
+/-- The offers for a value at a path, answering a query. -/
 def valueOffers (m : Model) (path : Path) (query : String) : List Offer :=
-  let definition := path.getLast? == some .follow
   let text (s : String) : Offer := ⟨"\"" ++ s ++ "\"", "text", false, fun m => m.put path (Value.text s)⟩
   if path.getLast? == some (.key Kinds.name) then [text query]
   else if query.startsWith "\"" then [text ((query.drop 1).toString.replace "\"" "")]
@@ -173,9 +168,8 @@ def valueOffers (m : Model) (path : Path) (query : String) : List Offer :=
         | none => [])
     let makers : List Offer := [
       ⟨"list", "[", true, fun m => m.put path (.list .nil)⟩,
-      ⟨"record", "{", true, fun m => m.put path (.record .nil)⟩] ++
-      if definition then []
-      else [⟨"cell", "(", true, fun m => let (id, m) := m.fresh; m.put path (.cell id)⟩]
+      ⟨"record", "{", true, fun m => m.put path (.record .nil)⟩,
+      ⟨"cell", "(", true, fun m => let (id, m) := m.fresh; m.put path (.cell id)⟩]
     let kinds : List Offer := (kindsOffered m).map fun (k, name) =>
       ⟨name, "kind", true, fun m => m.putNew path k⟩
     let cells : List Offer := (namedCells m).flatMap fun (c, name, v) =>
@@ -185,18 +179,17 @@ def valueOffers (m : Model) (path : Path) (query : String) : List Offer :=
           | none => m⟩
       -- A function with no parameters is a type: there's nothing to call.
       let isType := ((Builtin.function? c).map (·.params.isEmpty)).getD false
-      let references := if definition then [] else [reference]
-      if isType then references.map ({ · with detail := "type" })
+      if isType then [{ reference with detail := "type" }]
       else if v.kind? == some Kinds.lambda || v.kind? == some Kinds.leanFunction then
-        ⟨name, "call", false, fun m => m.put path (Value.ofKind Kinds.call [(Kinds.function, .cell c)])⟩ :: references
-      else references
+        [⟨name, "call", false, fun m => m.put path (Value.ofKind Kinds.call [(Kinds.function, .cell c)])⟩, reference]
+      else [reference]
     -- What's named exactly as typed comes first: a parameter `n` before `notebook`.
     let exact := if query.isEmpty then [] else (cells ++ kinds ++ makers).filter (·.text == query)
     let ranked (rank : Nat) := (makers ++ kinds ++ cells).filter fun o =>
       matchRank query o.text == some rank && (query.isEmpty || o.text != query)
     -- A new cell with the query as its name: how a parameter is made.
     let named : List Offer :=
-      if query.isEmpty || definition then []
+      if query.isEmpty then []
       else [⟨query, "cell", true, fun m =>
         let (id, m) := m.fresh
         match m.write [.define id (Builtin.named query), .set path (.cell id)] with
@@ -486,14 +479,14 @@ def delete (laid : Model → Layout) (m : Model) (sel : Selection) : Model :=
 /-! ## The clipboard -/
 
 /-- The definitions cells reach, from the document. -/
-partial def reach (d : Document) (todo : List CellId) (seen : Std.ExtTreeMap CellId TreeValue := {}) :
-    Std.ExtTreeMap CellId TreeValue :=
+partial def reach (d : Document) (todo : List CellId) (seen : Std.ExtTreeMap CellId Value := {}) :
+    Std.ExtTreeMap CellId Value :=
   match todo with
   | [] => seen
   | c :: rest =>
     if seen.contains c then reach d rest seen
     else match d.cells.get? c with
-      | some t => reach d (GidText.mentions t.value ++ rest) (seen.insert c t)
+      | some v => reach d (GidText.mentions v ++ rest) (seen.insert c v)
       | none => reach d rest seen
 
 /-- The selected value as a document of its own, as text: the value as the
@@ -537,7 +530,7 @@ def pasted (m : Model) (text : String) (clip : Option Document) : Model :=
     | none =>
     if sel.stage == Stage.label || !m.doc.writable m.library sel.path then m
     else
-      let (v, cells) : Value × Std.ExtTreeMap CellId TreeValue :=
+      let (v, cells) : Value × Std.ExtTreeMap CellId Value :=
         match clip.bind fun d => d.root.map (·, d.cells) with
         | some found => found
         | none => (plainValue text, {})

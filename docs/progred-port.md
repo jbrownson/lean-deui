@@ -254,41 +254,26 @@ completion, defs' `projection` and `offers`, handlers written in Grap.
   method), and a line break in a text.
 - **The model's edits say what changed, and nothing is compared to find it.**
   What the view reads of the model is changed only by a `Change`, which the
-  model notes: a value written in a slot, or none (`Change.write`); a
-  cell's definition written, or none (`Change.define`);
+  model notes: a write at a location, which is the root or a cell's
+  definition and steps within it, with a value or none (`Change.write`);
   the document whole; the selection, the folds, what Lean gave, the scroll,
   the window's size. A handler is still a function from model to model; its edits
   are the changes it noted, then the rest, which is all the view doesn't read
   (`Model.emitted`). So the state the app holds is the model the handler made.
   A handler says what it wants written (`Write`: a value set at a path, the
   value at a path taken away, a cell defined), and `Model.write` finds the
-  place each lands at and notes the change there. A value is a blob, a
-  list, a record, or a reference to a cell; stored data is a value that
-  isn't a reference (`TreeValue`: the value itself with the proof), and
-  a cell's definition is stored data, never a reference alone, so
-  following a cell always comes to data (`definition_stored`). A cell
-  that stands for another is a record that holds the reference. This
-  gives a document two kinds of place (`Place`). A slot holds any value:
-  the root, or steps within the root or within a cell's definition
-  (`Slot`). A definition holds stored data. A path that ends in a
-  `follow` leads to a definition, any other to a slot (`Document.place?`).
-  The two are written differently because they aren't the same thing: a
-  slot takes a reference and a definition doesn't, and with one kind of
-  write for both, "a write made twice is the second" would fail where
-  the second is a reference set as a definition. A path's step is a field, an
+  location each lands at and notes a write there. A path's step is a field, an
   element, or a `follow` from a cell to its definition (`Step`). A step
   within a stored value is a path's step that isn't a `follow`
   (`TreeStep`: the step itself with the proof, which isn't there when
-  the program runs; a run of them, `TreePath`). A slot's steps are a `TreePath`, since a
-  write lands within one value, so a slot can't be written down
+  the program runs; a run of them, `TreePath`). A location's steps are a `TreePath`, since a
+  write lands within one value, so a location can't be written down
   that leaves the value it starts at. A path is split
   at its last `follow` (`Document.split`, and `split_path`: the split
   loses nothing), and what's before is read against the document to
-  find the cell. `place_value` says the value at the place a path
+  find the cell. `location_value` says the value at the place a path
   leads to is the value the path leads to. Finding where a path lands is
-  the one place a write can be refused (`Write.place?`): a path that
-  leads nowhere, a write within that doesn't land, or a reference set as
-  a definition. A step of several
+  the one place a write can be refused (`Write.place?`); a step of several
   writes is all of them or none. `write_doc` says the document after is
   the writes made, one after another, and nothing else.
 - **The view is a derivative, and each step is sensitive to what it reads**
@@ -425,11 +410,10 @@ completion, defs' `projection` and `offers`, handlers written in Grap.
   step, the one its first keystroke made. A keystroke that joins it
   leaves that step as it is where the step's first change leaves
   nothing of the keystroke (`covers`), which is so where both are a
-  write in the one slot, or both define the one cell. Nothing is compared
-  but the two slots, or the two cells: a write made twice in a slot is the
-  second write (`Document.written_written`), and a cell defined twice is
-  the second definition (`Document.defined_defined`), so `covers_sameDoc`
-  is proved from the slots and the cells alone. Where they differ, what takes the keystroke back
+  write at the one location. Nothing is compared but the two locations:
+  a write made twice at a location is the second write
+  (`Document.written_written`), so `covers_sameDoc` is proved from the
+  locations alone. Where they differ, what takes the keystroke back
   goes before the step. `enact_joined`
   says that either way a step back after the keystroke gives the
   document a step back gave before it; so, with `write_undone` for the
@@ -440,11 +424,10 @@ completion, defs' `projection` and `offers`, handlers written in Grap.
   are in label order and a list's elements in position order by what
   they are (`Ordered`), so there's no list out of order for a write to
   be taken back wrongly in, and `back` looks at nothing after: a write
-  in a slot is taken back by a write there of what was there, a
-  value or none (`Document.written_back`: for every document, slot
+  at a location is taken back by a write there of what was there, a
+  value or none (`Document.written_back`: for every document, location
   and write, the document written and then written back is the
-  document), and a cell's definition by the definition it had, or none
-  (`Document.defined_back`). `back` used to make its change and compare the root with
+  document). `back` used to make its change and compare the root with
   what it was, putting the root back whole where they differed, and
   `covers` to compare two roots on every keystroke of a run; and a
   handler used to hand over a finished document with the path it was
@@ -620,14 +603,6 @@ completion, defs' `projection` and `offers`, handlers written in Grap.
     whose definition holds a proof about a container of that same
     type, which is what a standard sorted map of values in a value
     would be.
-  - A cell defined as a reference to another cell is refused, with the
-    cell named: a definition is a record, a list or a blob. The Rust
-    version reads one, and its editor can make one. Two of its example
-    files have them (`navigation.gid`, two; `sample.gid`, one) and
-    aren't read here; of 710 definitions in the example files of both
-    repositories, those three are the only ones. In the editor, no
-    reference is offered at a cell's definition, and a kind picked
-    there makes the record that cell's definition, not a new cell's.
   - The older way of writing a literal, `{f64: 0x…}`, isn't read as a
     literal: it's the record it says, of one field. The Rust version's
     reader still turns it into one. No file kept in either repository
@@ -749,8 +724,7 @@ driven under Xvfb):
 
 - The data, and the text format: the Rust version's example files read,
   and read back the same after being written, which `load_write` proves
-  of any document a file can hold; but for the two that define a cell
-  as a reference to another, which are refused.
+  of any document a file can hold.
 - The projection: raw cells, lists, records and blobs; text and numbers; the
   generic `kind name {fields}` with the kind's fields as places; notebook,
   section, evaluation, lambda, call (a function with a symbol goes between its
@@ -925,7 +899,7 @@ Not here yet:
   compile; `write_doc` says the document after a step is the
   writes asked for and nothing else; nothing says a handler asks for
   the write where the selection was. A change kept for a step back
-  holds a slot or a cell, and a value, as plain data, so nothing in its type
+  holds a location and a value as plain data, so nothing in its type
   ties it to the document it was made for: the laws are about a change
   made to that document, which is the only one `undone` and `redone`
   make it to. `retype_typed` says that typing in a line leaves

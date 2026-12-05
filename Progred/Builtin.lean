@@ -113,16 +113,16 @@ def Function.isType (f : Function) : Bool :=
 
 def function? (c : CellId) : Option Function := functions.find? (·.id == c)
 
-def named (name : String) : TreeValue := .record (.cons Kinds.name trivial (Value.text name) .nil)
+def named (name : String) : Value := .record (.cons Kinds.name trivial (Value.text name) .nil)
 
 /-- A kind's definition: its name and its fields, in the order its records
 show them. -/
-def kind (name : String) (fields : List CellId) : TreeValue :=
-  Value.treeOfKind Kinds.def_
+def kind (name : String) (fields : List CellId) : Value :=
+  Value.ofKind Kinds.def_
     [(Kinds.name, Value.text name), (Kinds.fields, Value.listOf (fields.map .cell))]
 
 /-- The kinds, in the order a new value's offers list them. -/
-def kinds : List (CellId × TreeValue) := [
+def kinds : List (CellId × Value) := [
   (Kinds.evaluation, kind "evaluation" [Kinds.expression]),
   (Kinds.valueWrapper, kind "value wrapper" [Kinds.name, Kinds.value]),
   (Kinds.lambda, kind "lambda" [Kinds.name, Kinds.params, Kinds.body]),
@@ -142,12 +142,12 @@ def library : Library :=
     (Kinds.value, named "value"), (Kinds.expression, named "expression"),
     (Kinds.leanFunction, named "lean function"), (Kinds.type_, named "type"), (Kinds.returns, named "returns"),
     (Kinds.projection, named "projection"),
-    (Kinds.true_, Value.treeOfKind Kinds.valueWrapper
+    (Kinds.true_, Value.ofKind Kinds.valueWrapper
       [(Kinds.name, Value.text "true"), (Kinds.value, Value.literal Kinds.bool [1])]),
-    (Kinds.false_, Value.treeOfKind Kinds.valueWrapper
+    (Kinds.false_, Value.ofKind Kinds.valueWrapper
       [(Kinds.name, Value.text "false"), (Kinds.value, Value.literal Kinds.bool [0])])]
   ++ functions.flatMap fun f =>
-    (f.id, Value.treeOfKind Kinds.leanFunction
+    (f.id, Value.ofKind Kinds.leanFunction
       [(Kinds.name, Value.text f.name),
        (Kinds.params, Value.listOf (f.params.map (.cell ·.1)))])
     :: f.params.map fun (c, n) => (c, named n)

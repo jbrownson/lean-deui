@@ -176,11 +176,10 @@ before it. A write under the root says which part it's of by where it is:
 at an entry's position, that entry put in, replaced or taken away; beneath
 one, that entry written within. -/
 def edits (m : Model) : Model.Edit → List (Lists.Edit.of Parts)
-  | .change (.write .root w) => whole m.doc.root w
-  | .change (.write (.within .root s more) w) =>
-    let after (_ : Unit) : Option Value := (m.doc.written (.within .root s more) w).root
-    match notebookEntries? m.doc.root, s, more with
-    | some items, .key k, .element p :: rel =>
+  | .change (.write ⟨.root, steps⟩ w) =>
+    let after (_ : Unit) : Option Value := (m.doc.written ⟨.root, steps⟩ w).root
+    match notebookEntries? m.doc.root, steps with
+    | some items, .key k :: .element p :: rel =>
       if k == Kinds.entries then
         -- Where the entry is among the entries, or lands among them.
         let land := items.landing p
@@ -189,12 +188,12 @@ def edits (m : Model) : Model.Edit → List (Lists.Edit.of Parts)
         | [], none => if land.2 then [.delete land.1] else []
         | r :: rest, _ => if land.2 then [.update land.1 [.write (r :: rest) w]] else []
       else whole m.doc.root (after ())
-    | none, _, _ =>
+    | none, _ :: _ =>
       -- A root that isn't a notebook, before or after, is the one part written.
       match notebookEntries? (after ()) with
-      | none => [.update 0 [.write (s :: more) w]]
+      | none => [.update 0 [.write steps w]]
       | some _ => whole m.doc.root (after ())
-    | _, _, _ => whole m.doc.root (after ())
+    | _, _ => whole m.doc.root (after ())
   | .change (.document d) => Lists.diff Parts (entries m.doc.root) (entries d.root)
   | _ => []
 
@@ -262,41 +261,43 @@ theorem edits_ok (m : Model) (e : Model.Edit) :
   | change c =>
     cases c with
     | write l w =>
-      cases l with
-      | root => exact Lists.diff_ok Parts _ _
-      | within start s more =>
-        cases start with
-        | cell c => rfl
-        | root =>
-          show Lists.patch Parts (edits m (.change (.write (.within .root s more) w))) (entries m.doc.root) =
-            entries (m.doc.written (.within .root s more) w).root
-          cases hn : notebookEntries? m.doc.root with
-          | none =>
-            cases hn' : notebookEntries? (m.doc.written (.within .root s more) w).root with
+      obtain ⟨start, steps⟩ := l
+      cases start with
+      | cell c =>
+        show entries m.doc.root = entries (m.doc.written ⟨.cell c, steps⟩ w).root
+        cases steps <;> rfl
+      | root =>
+        show Lists.patch Parts (edits m (.change (.write ⟨.root, steps⟩ w))) (entries m.doc.root) =
+          entries (m.doc.written ⟨.root, steps⟩ w).root
+        cases hn : notebookEntries? m.doc.root with
+        | none =>
+          cases steps with
+          | nil => simp only [edits, hn]; exact Lists.diff_ok Parts _ _
+          | cons s rest =>
+            cases hn' : notebookEntries? (m.doc.written ⟨.root, s :: rest⟩ w).root with
             | some items => simp only [edits, hn, hn']; exact Lists.diff_ok Parts _ _
             | none =>
               simp only [edits, hn, hn', entries_none _ hn, entries_none _ hn']
               rfl
-          | some items =>
-            have other : ∀ (s : TreeStep) (more : TreePath),
-                Lists.patch Parts (whole m.doc.root (m.doc.written (.within .root s more) w).root)
-                    (entries m.doc.root) =
-                  entries (m.doc.written (.within .root s more) w).root := fun _ _ => Lists.diff_ok Parts _ _
-            match s, more with
-            | _, [] => simp only [edits, hn]; exact other _ _
-            | .key k, .element p :: rel =>
-              by_cases entriesKey : (k == Kinds.entries) = true
-              · have same : k = Kinds.entries := eq_of_beq entriesKey
-                subst same
-                simp only [edits, hn, entriesKey, ite_true]
-                have after : (m.doc.written (.within .root (.key Kinds.entries) (.element p :: rel)) w).root =
-                    m.doc.root.map fun v => v.written (.key Kinds.entries :: .element p :: rel) w := rfl
-                rw [after, entries_some _ _ hn, entries_some _ _ (notebook_written _ items hn p rel w)]
-                exact entry_edits items p rel w
-              · simp only [edits, hn, entriesKey]; exact other _ _
-            | .key _, .key _ :: _ => simp only [edits, hn]; exact other _ _
-            | .element _, _ :: _ => simp only [edits, hn]; exact other _ _
-    | define c t => rfl
+        | some items =>
+          have other : ∀ steps : TreePath,
+              Lists.patch Parts (whole m.doc.root (m.doc.written ⟨.root, steps⟩ w).root) (entries m.doc.root) =
+                entries (m.doc.written ⟨.root, steps⟩ w).root := fun _ => Lists.diff_ok Parts _ _
+          match steps with
+          | [] => simp only [edits, hn]; exact other _
+          | [_] => simp only [edits, hn]; exact other _
+          | .key k :: .element p :: rel =>
+            by_cases entriesKey : (k == Kinds.entries) = true
+            · have same : k = Kinds.entries := eq_of_beq entriesKey
+              subst same
+              simp only [edits, hn, entriesKey, ite_true]
+              have after : (m.doc.written ⟨.root, .key Kinds.entries :: .element p :: rel⟩ w).root =
+                  m.doc.root.map fun v => v.written (.key Kinds.entries :: .element p :: rel) w := rfl
+              rw [after, entries_some _ _ hn, entries_some _ _ (notebook_written _ items hn p rel w)]
+              exact entry_edits items p rel w
+            · simp only [edits, hn, entriesKey]; exact other _
+          | .key _ :: .key _ :: _ => simp only [edits, hn]; exact other _
+          | .element _ :: _ :: _ => simp only [edits, hn]; exact other _
     | document d => exact Lists.diff_ok Parts _ _
     | select _ => rfl
     | folds _ => rfl

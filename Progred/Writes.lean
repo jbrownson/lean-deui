@@ -859,30 +859,4 @@ theorem written_step_none (v : Value) (s r : TreeStep) (rest : TreePath) (w : Op
     (h : v.step? s = none) : v.written (s :: r :: rest) w = v := by
   simp [written, put_deep_eq, h]
 
-theorem stored_of_ne_cell (v : Value) (h : ∀ c, v ≠ .cell c) : v.stored = true := by
-  cases v with
-  | cell c => exact absurd rfl (h c)
-  | _ => rfl
-
-/-- **Stored data written within is stored data**: a write a step or more
-in gives a record or a list, or leaves the value as it was. -/
-theorem written_stored (v : Value) (s : TreeStep) (rest : TreePath) (w : Option Value)
-    (h : v.stored = true) : (v.written (s :: rest) w).stored = true := by
-  simp only [written]
-  cases hp : v.put (s :: rest) w with
-  | none => exact h
-  | some v' => exact stored_of_ne_cell v' (put_other v s rest w v' hp).2.2
-
 end Progred.Value
-
-namespace Progred.TreeValue
-
-/-- Stored data with a write made along steps within it. It's stored
-data still: a write within doesn't replace the whole. -/
-def written (t : TreeValue) (s : TreeStep) (rest : TreePath) (w : Option Value) : TreeValue :=
-  ⟨t.value.written (s :: rest) w, Value.written_stored t.value s rest w t.value_stored⟩
-
-theorem written_value (t : TreeValue) (s : TreeStep) (rest : TreePath) (w : Option Value) :
-    (t.written s rest w).value = t.value.written (s :: rest) w := rfl
-
-end Progred.TreeValue

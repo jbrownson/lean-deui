@@ -80,8 +80,8 @@ unsafe def project (rt : Run.Runtime) (functions : Functions) (m : Model) : IO (
   let mut kept := []
   let mut out := #[]
   for (c, d) in m.doc.cells.toList do
-    if d.value.kind? == some Kinds.def_ then
-      if let some p := d.value.field? Kinds.projection then
+    if d.kind? == some Kinds.def_ then
+      if let some p := d.field? Kinds.projection then
         let source := match p with
           | .cell x => (m.doc.lookup? m.library x).getD p
           | _ => p
@@ -100,7 +100,7 @@ unsafe def project (rt : Run.Runtime) (functions : Functions) (m : Model) : IO (
                   pure none
             if let some f := f then
               kept := (key, f) :: kept
-              let records := m.doc.cells.toList.foldl (fun found (_, t) => recordsOf c found t.value)
+              let records := m.doc.cells.toList.foldl (fun found (_, v) => recordsOf c found v)
                 ((m.doc.root.map (recordsOf c #[])).getD #[])
               for v in records do
                 out := out.push (source, v, f v)

@@ -13,17 +13,15 @@ of the layout, part by part, in reading order.
 namespace Progred
 
 /-- A change to what the view reads of the editor's state. Each says what
-changed, so what's drawn can ask whether it matters to it: a slot of the
-document written, with a value or none; a cell's definition written,
-with stored data or none; the whole document; the selection;
+changed, so what's drawn can ask whether it matters to it: the document
+written at a location, which is the root or a cell's definition and steps
+within it, with a value there or none; the whole document; the selection;
 the folds; what evaluations and projections gave; the scroll and the
 window's size. -/
 inductive Change where
-  /-- A slot written: a value there, or none (`Document.written`). -/
-  | write (slot : Slot) (value : Option Value)
-  /-- A cell's definition written: stored data, or none
-  (`Document.defined`). -/
-  | define (c : CellId) (definition : Option TreeValue)
+  /-- The document written at a location: a value there, or none
+  (`Document.written`). -/
+  | write (place : Location) (value : Option Value)
   | document (d : Document)
   | select (s : Option Selection)
   | folds (fs : List (Path × Bool))
@@ -52,8 +50,7 @@ structure Read where
 
 /-- What the view reads, with a change made to it. -/
 def Change.read : Change → Read → Read
-  | .write s w, m => { m with doc := m.doc.written s w }
-  | .define c t, m => { m with doc := m.doc.defined c t }
+  | .write l w, m => { m with doc := m.doc.written l w }
   | .document d, m => { m with doc := d }
   | .select s, m => { m with selection := s }
   | .folds fs, m => { m with folds := fs }
@@ -158,7 +155,7 @@ def seen (m : Model) : Display.Seen :=
     | some sel =>
       if sel.stage == .pending then
         match sel.path.getLast? with
-        | some (.key l) => ((m.doc.cells[l]?).map fun d => (l, d)).toList
+        | some (.key l) => ((m.doc.definition? l).map fun d => (l, d)).toList
         | _ => []
       else []
     | none => []
@@ -216,62 +213,40 @@ it noted, in order, then the rest. -/
 def emitted (m : Model) : List Edit := m.log.reverse.map .change ++ [.rest m.taken]
 
 /-- What a handler asks to be written: a value set at a path from the
-root, the value at a path taken away, or a cell defined. It differs from
-a change in how it says where. A path is read against the document,
+root, the value at a path taken away, or a cell's definition. It differs
+from a change in how it says where. A path is read against the document,
 through the cells it follows, and may lead nowhere; a change says the
-place outright (a `Slot`, or the cell defined), so it means the same
-whatever has been written since, and is what's kept to take a step
-back. -/
+place outright (`Location`), so it means the same whatever has been
+written since, and is what's kept to take a step back. -/
 inductive Write where
   | set (path : Path) (value : Value)
   | delete (path : Path)
-  | define (c : CellId) (definition : TreeValue)
-
-/-- A write placed: a slot written, or a cell's definition. What a `Write`
-comes to once its path is read, and what a change to the document is. -/
-inductive Placed where
-  | write (slot : Slot) (value : Option Value)
-  | define (c : CellId) (definition : Option TreeValue)
-
-/-- A placed write, as the change it is. -/
-def Placed.change : Placed → Change
-  | .write s w => .write s w
-  | .define c t => .define c t
-
-/-- The document with a placed write made. -/
-def _root_.Progred.Document.placed (d : Document) : Placed → Document
-  | .write s w => d.written s w
-  | .define c t => d.defined c t
+  | define (c : CellId) (definition : Value)
 
 namespace Write
 
+/-- The place a path leads to in a document, with what's to be written
+there. None where the path leads nowhere, or a write there wouldn't
+land. -/
+def along (d : Document) (path : Path) (w : Option Value) : Option (Location × Option Value) :=
+  (d.location? path).bind fun l => if d.lands l then some (l, w) else none
+
 /-- **Where a write lands in a document, and what's written there.** None
 is the write refused, and this is the one place a write is: what it gives
-is made whatever the document. A path that leads to a slot is a write
-there, if it lands; one that leads to a cell's definition defines the
-cell, with stored data only: a reference set as a definition is
-refused. -/
-def place? (d : Document) : Write → Option Placed
-  | .set path v =>
-    match d.place? path with
-    | some (.slot s) => if d.lands s then some (.write s (some v)) else none
-    | some (.definition c) => v.tree?.map fun t => .define c (some t)
-    | none => none
-  | .delete path =>
-    match d.place? path with
-    | some (.slot s) => if d.lands s then some (.write s none) else none
-    | some (.definition c) => some (.define c none)
-    | none => none
-  | .define c t => some (.define c (some t))
+is a change, which is made whatever the document. -/
+def place? (d : Document) : Write → Option (Location × Option Value)
+  | .set path v => along d path (some v)
+  | .delete path => along d path none
+  | .define c v => some (⟨.cell c, []⟩, some v)
 
 /-- Where each of a run of writes lands, each in the document the ones
 before it leave. None if any is refused: a step is all its writes or
 none of them. -/
-def places? (d : Document) : List Write → Option (List Placed)
+def places? (d : Document) : List Write → Option (List (Location × Option Value))
   | [] => some []
   | w :: rest =>
     match w.place? d with
-    | some p => (places? (d.placed p) rest).map (p :: ·)
+    | some (l, v) => (places? (d.written l v) rest).map ((l, v) :: ·)
     | none => none
 
 /-- What a write asks of a document, said plainly: the value set along
@@ -279,7 +254,7 @@ the path, or taken away, or the cell defined. -/
 def made (d : Document) : Write → Option Document
   | .set path v => d.set path v
   | .delete path => d.delete path
-  | .define c t => some { d with cells := d.cells.insert c t }
+  | .define c v => some { d with cells := d.cells.insert c v }
 
 /-- And a run of them, one after another. -/
 def madeAll (d : Document) : List Write → Option Document
@@ -289,13 +264,12 @@ def madeAll (d : Document) : List Write → Option Document
 end Write
 
 /-- The change that takes a change back, from the model it's about to be
-made to. A slot written is taken back by a write there of what was
-there, and a definition by the definition there was. Nothing is looked at afterwards to see that it gives the document
+made to. A write at a location is taken back by a write there of what was
+there. Nothing is looked at afterwards to see that it gives the document
 back: `back_ok` says it does. -/
 def back (m : Model) (c : Change) : Change :=
   match c with
-  | .write s _ => .write s (m.doc.held s)
-  | .define c _ => .define c m.doc.cells[c]?
+  | .write l _ => .write l (m.doc.valueAt l)
   | .document _ => .document m.doc
   | .select _ => .select m.selection
   | .folds _ => .folds m.folds
@@ -316,7 +290,6 @@ so. -/
 def covers (changes : List Change) (h : Change) : Bool :=
   match changes, h with
   | [.write a _], .write b _ => a == b
-  | [.define a _], .define b _ => a == b
   | _, _ => false
 
 /-- A selection at rest, as a step taken back or made again leaves it:
@@ -351,7 +324,7 @@ def enact (m : Model) (changes : List Change) (typing : Bool := false) : Model :
 the ones before it leave (`Write.places?`). None, and nothing made, if
 any of them is refused. -/
 def write (m : Model) (writes : List Write) (typing : Bool := false) : Option Model :=
-  (Write.places? m.doc writes).map fun places => m.enact (places.map Placed.change) typing
+  (Write.places? m.doc writes).map fun places => m.enact (places.map fun (l, v) => .write l v) typing
 
 /-- A step taken back, or made again: its changes made, and the step that
 does the opposite, which rests the selection where it was. -/
@@ -361,8 +334,8 @@ private def stepped (m : Model) (step : List Change) : Model × List Change :=
 
 /-- What a model's edit does to its definitions. -/
 def Edit.cells? : Edit → List CellsEdit
-  | .change (.define c t) => [.set c t]
-  | .change (.write (.within (.cell c) s more) w) => [.within c s more w]
+  | .change (.write ⟨.cell c, []⟩ v) => [.set c v]
+  | .change (.write ⟨.cell c, s :: more⟩ w) => [.within c (s :: more) w]
   | .change (.document d) => [.all d.cells]
   | _ => []
 
@@ -404,11 +377,10 @@ theorem back_ok (m : Model) (c : Change) :
       ((m.back c).apply (c.apply m)).selection = m.selection ∧
       ((m.back c).apply (c.apply m)).folds = m.folds := by
   cases c with
-  | write s w =>
+  | write l w =>
     refine ⟨?_, rfl, rfl⟩
-    show ((m.doc.written s w).written s (m.doc.held s)).root = m.doc.root
+    show ((m.doc.written l w).written l (m.doc.valueAt l)).root = m.doc.root
     rw [Document.written_back]
-  | define c t => exact ⟨rfl, rfl, rfl⟩
   | document d => exact ⟨rfl, rfl, rfl⟩
   | select sel => exact ⟨rfl, rfl, rfl⟩
   | folds fs => exact ⟨rfl, rfl, rfl⟩
@@ -421,12 +393,9 @@ theorem back_ok (m : Model) (c : Change) :
 theorem back_cells (m : Model) (c : Change) (x : CellId) :
     ((m.back c).apply (c.apply m)).doc.cells[x]? = m.doc.cells[x]? := by
   cases c with
-  | write s w =>
-    show ((m.doc.written s w).written s (m.doc.held s)).cells[x]? = m.doc.cells[x]?
+  | write l w =>
+    show ((m.doc.written l w).written l (m.doc.valueAt l)).cells[x]? = m.doc.cells[x]?
     rw [Document.written_back]
-  | define c t =>
-    show ((m.doc.defined c t).defined c m.doc.cells[c]?).cells[x]? = m.doc.cells[x]?
-    rw [Document.defined_back]
   | document d => rfl
   | select sel => rfl
   | folds fs => rfl
@@ -468,12 +437,6 @@ theorem apply_sameDoc (c : Change) {a b : Model} (h : a.sameDoc b) : (c.apply a)
     have same : a.doc = b.doc := sameDoc.doc ⟨root, cells, folds⟩
     have made : (Change.apply (.write l w) a).doc = (Change.apply (.write l w) b).doc := by
       show a.doc.written l w = b.doc.written l w
-      rw [same]
-    exact ⟨congrArg (·.root) made, fun x => congrArg (·.cells[x]?) made, folds⟩
-  | define c t =>
-    have same : a.doc = b.doc := sameDoc.doc ⟨root, cells, folds⟩
-    have made : (Change.apply (.define c t) a).doc = (Change.apply (.define c t) b).doc := by
-      show a.doc.defined c t = b.doc.defined c t
       rw [same]
     exact ⟨congrArg (·.root) made, fun x => congrArg (·.cells[x]?) made, folds⟩
   | document d => exact ⟨rfl, fun _ => rfl, folds⟩
@@ -625,12 +588,6 @@ theorem covers_sameDoc (m : Model) (changes : List Change) (h : Change) (c : cov
     have made : (((m.changing [.write a x]).1.noting (.write a y)).doc : Document) = (m.noting (.write a y)).doc :=
       Document.written_written m.doc a x y
     exact ⟨congrArg (·.root) made, fun k => congrArg (·.cells[k]?) made, rfl⟩
-  · next a x b y =>
-    have same : a = b := by simpa using c
-    subst same
-    have made : (((m.changing [.define a x]).1.noting (.define a y)).doc : Document) = (m.noting (.define a y)).doc :=
-      Document.defined_defined m.doc a x y
-    exact ⟨congrArg (·.root) made, fun k => congrArg (·.cells[k]?) made, rfl⟩
   · cases c
 
 /-- A keystroke that joins a run of typing leaves what taking the run back
@@ -669,49 +626,40 @@ theorem enact_joined (m : Model) (changes : List Change) (step : List Change) (r
     rw [changing_append]
     exact changing_sameDoc' step ((changing_sameDoc' (m.changing changes).2 made).trans (changing_back changes m))
 
-/-- **Where a write lands is where it's asked**: the document with a
-write's placing made is the document with the value set along the path,
-or taken away, or the cell defined; and the write is refused exactly
-where that leads nowhere. -/
-theorem Write.place_made (d : Document) (w : Write) : (w.place? d).map d.placed = w.made d := by
+/-- **Where a write lands is where it's asked**: the document written at
+the place a write comes to is the document with the value set along the
+path, or taken away, or the cell defined; and the write is refused
+exactly where that leads nowhere. -/
+theorem Write.place_made (d : Document) (w : Write) :
+    (w.place? d).map (fun place => d.written place.1 place.2) = w.made d := by
   cases w with
   | set path v =>
-    simp only [Write.place?, Write.made, Document.set]
-    cases d.place? path with
+    simp only [Write.place?, Write.along, Write.made, Document.set]
+    cases d.location? path with
     | none => rfl
-    | some p =>
-      cases p with
-      | slot s =>
-        simp only [Option.bind_some, Document.setAt_slot]
-        split <;> rfl
-      | definition c =>
-        simp only [Option.bind_some, Document.setAt, Option.map_map]
-        rfl
+    | some l =>
+      simp only [Option.bind_some, Document.setAt_eq]
+      split <;> rfl
   | delete path =>
-    simp only [Write.place?, Write.made, Document.delete]
-    cases d.place? path with
+    simp only [Write.place?, Write.along, Write.made, Document.delete]
+    cases d.location? path with
     | none => rfl
-    | some p =>
-      cases p with
-      | slot s =>
-        simp only [Option.bind_some, Document.deleteAt_slot]
-        split <;> rfl
-      | definition c => rfl
-  | define c t => rfl
+    | some l =>
+      simp only [Option.bind_some, Document.deleteAt_eq]
+      split <;> rfl
+  | define c v => rfl
 
-/-- The document after changes that are placed writes is the document
-with each made in turn. -/
-theorem enact_doc (places : List Placed) (typing : Bool) : ∀ m : Model,
-    (m.enact (places.map Placed.change) typing).doc = places.foldl Document.placed m.doc := by
+/-- The document after changes that are writes at locations is the
+document written at each in turn. -/
+theorem enact_doc (places : List (Location × Option Value)) (typing : Bool) : ∀ m : Model,
+    (m.enact (places.map fun (l, v) => .write l v) typing).doc =
+      places.foldl (fun d place => d.written place.1 place.2) m.doc := by
   intro m
-  show ((m.changing (places.map Placed.change)).1).doc = _
+  show ((m.changing (places.map fun (l, v) => .write l v)).1).doc = _
   rw [changing_model]
   induction places generalizing m with
   | nil => rfl
-  | cons place rest ih =>
-    have step : (m.noting place.change).doc = m.doc.placed place := by cases place <;> rfl
-    rw [List.foldl_cons, ← step]
-    exact ih (m.noting place.change)
+  | cons place rest ih => exact ih (m.noting (.write place.1 place.2))
 
 /-- **The document after a step of writes is the writes made, one after
 another**; and the step is refused exactly where one of them leads
@@ -720,7 +668,8 @@ it and nothing else. -/
 theorem write_doc (m : Model) (writes : List Write) (typing : Bool) :
     (m.write writes typing).map (·.doc) = Write.madeAll m.doc writes := by
   have places : ∀ (writes : List Write) (d : Document),
-      (Write.places? d writes).map (·.foldl Document.placed d) = Write.madeAll d writes := by
+      (Write.places? d writes).map (·.foldl (fun d place => d.written place.1 place.2) d) =
+        Write.madeAll d writes := by
     intro writes
     induction writes with
     | nil => intro d; rfl
@@ -734,9 +683,10 @@ theorem write_doc (m : Model) (writes : List Write) (typing : Bool) :
         rw [← one]
         rfl
       | some place =>
+        obtain ⟨l, v⟩ := place
         rw [hp] at one
         rw [← one]
-        simp only [Option.map_some, Option.bind_some, ← ih (d.placed place), Option.map_map]
+        simp only [Option.map_some, Option.bind_some, ← ih (d.written l v), Option.map_map]
         rfl
   rw [← places writes m.doc]
   simp only [write, Option.map_map]
