@@ -148,3 +148,6 @@ new axiom. -/
 
 /-- info: 'Deui.Breaks.next_le' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Deui.Breaks.next_le
+
+/-- info: 'Deui.Text.lines_eq_folded' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Deui.Text.lines_eq_folded
