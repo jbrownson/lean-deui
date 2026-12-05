@@ -314,7 +314,7 @@ started, so its edits say all it did (`emitted_all`). -/
 theorem taken_base (s : Model) : s.taken.base = s.toRead := rfl
 
 /-- A table of definitions. -/
-abbrev Cells := Std.TreeMap CellId Value
+abbrev Cells := Std.ExtTreeMap CellId Value
 
 abbrev cellsEdits : EditStructure := ⟨Cells, Model.CellsEdit, Model.CellsEdit.apply⟩
 

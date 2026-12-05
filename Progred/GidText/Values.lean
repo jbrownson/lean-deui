@@ -57,7 +57,7 @@ def Syn.fieldsValue (cell : Ref → Except String CellId) : List (Ref × Syn) �
 end
 
 /-- The cells' definitions as a table. A cell defined twice is an error. -/
-def definitions (cell : Ref → Except String CellId) : List (Ref × Syn) → Except String (Std.TreeMap CellId Value)
+def definitions (cell : Ref → Except String CellId) : List (Ref × Syn) → Except String (Std.ExtTreeMap CellId Value)
   | [] => .ok {}
   | (r, s) :: rest => do
     let c ← cell r
@@ -386,13 +386,13 @@ theorem definitions_written (ref : CellId → Ref) (cell : Ref → Except String
       cases at_c : table[c]? with
       | none => rfl
       | some w => exact absurd rfl (fresh (c, w) ((holds c w).1 at_c))
-    have missing : table.contains c = false := by rw [Std.TreeMap.contains_eq_isSome_getElem?, absent]; rfl
+    have missing : table.contains c = false := by rw [Std.ExtTreeMap.contains_eq_isSome_getElem?, absent]; rfl
     refine ⟨table.insert c v, ?_, ?_⟩
     · simp only [Value.defsSyn, definitions, back, value, read]
       show (if table.contains c = true then _ else _) = _
       simp [missing]
     · intro c' v'
-      simp only [Std.TreeMap.getElem?_insert, Std.LawfulEqCmp.compare_eq_iff_eq, List.mem_cons]
+      simp only [Std.ExtTreeMap.getElem?_insert, Std.LawfulEqCmp.compare_eq_iff_eq, List.mem_cons]
       by_cases same : c = c'
       · subst same
         simp only [↓reduceIte, Option.some.injEq, Prod.mk.injEq, true_and]
@@ -408,30 +408,36 @@ theorem definitions_written (ref : CellId → Ref) (cell : Ref → Except String
           · exact absurd h.1.symm same
           · exact h
 
-/-- **A document, as a file's tree, is read back as the document**: the
-same root, and each cell defined the same. -/
+/-- **A document, as a file's tree, is read back as the document.** -/
 theorem File.document_of (d : Document) (lib : Library) (others : List (String × CellId)) :
-    ∃ back, (File.of d lib).document others = .ok back ∧ back.root = d.root ∧ ∀ c : CellId, back.cells[c]? = d.cells[c]? := by
+    (File.of d lib).document others = .ok d := by
   have perm := cellOrder_perm d lib
   -- Each cell's reference is read back as the cell.
   have back := cellOf_refFor (namesFor d lib) (namesFor_usable d lib) others
   -- No cell is written twice: a table holds each cell once.
   have distinct : (cellOrder d lib).Pairwise fun a b => a.1 ≠ b.1 := by
     rw [perm.pairwise_iff (fun h => Ne.symm h)]
-    have keys := Std.TreeMap.distinct_keys_toList (t := d.cells)
+    have keys := Std.ExtTreeMap.distinct_keys_toList (t := d.cells)
     simpa [Std.LawfulEqCmp.compare_eq_iff_eq] using keys
   obtain ⟨table, read, holds⟩ := definitions_written (refFor (namesFor d lib)) _ back (cellOrder d lib) distinct
-  -- The table read holds what the document's does.
-  have same : ∀ c : CellId, table[c]? = d.cells[c]? := by
-    intro c
+  -- The table read holds what the document's does, so it is the document's.
+  have same : table = d.cells := Std.ExtTreeMap.ext_getElem? fun c => by
     apply Option.ext
     intro v
-    rw [holds, perm.mem_iff, Std.TreeMap.mem_toList_iff_getElem?_eq_some]
+    rw [holds, perm.mem_iff, Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some]
+  rw [same] at read
   cases root : d.root with
-  | none => exact ⟨{ cells := table }, by simp [File.document, File.of, read, root]; rfl, rfl, same⟩
+  | none =>
+    have whole : d = { cells := d.cells } := by cases d; cases root; rfl
+    simp only [File.document, File.of, read, root, Option.map_none]
+    rw [whole]
+    rfl
   | some r =>
     have value := Value.syn_value (refFor (namesFor d lib)) _ back r
-    exact ⟨{ root := some r, cells := table }, by simp [File.document, File.of, read, root, value]; rfl, rfl, same⟩
+    have whole : d = { root := some r, cells := d.cells } := by cases d; cases root; rfl
+    simp only [File.document, File.of, read, root, Option.map_some, value]
+    rw [whole]
+    rfl
 
 /-! ## The names written are ones a file can hold
 

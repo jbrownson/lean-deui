@@ -543,7 +543,10 @@ completion, defs' `projection` and `offers`, handlers written in Grap.
   Lean it became, so an edit elsewhere doesn't run it again.
 - **A document saved and loaded is the document, and that's proved.**
   `GidText.load_write`: the text written for a document is read without
-  error, as a document with the same root and each cell defined the same.
+  error, as that document: `load others (write d lib) = .ok d`. The
+  table of cells is a standard one in which two that hold the same
+  definitions are the same table (`Std.ExtTreeMap`), which is what lets
+  the law be an equality and not a list of what's the same.
   Writing goes down three steps, document to tree to tokens to
   characters, and reading comes back up them; each step has a law that
   the way up undoes the way down (`File.document_of`, `File.read_pieces`,

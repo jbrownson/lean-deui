@@ -1,4 +1,4 @@
-import Std.Data.TreeMap
+import Std.Data.ExtTreeMap
 
 /-!
 GID: the data Progred edits. A document is one optional root value and a
@@ -498,9 +498,13 @@ def without (v : Value) : List Step → Option Value
 end Value
 
 
+/-- A document: one optional root value, and each cell's definition. The
+table is one where two that hold the same definitions are the same table,
+however each was built, so two documents with the same root and the same
+definitions are the same document. -/
 structure Document where
   root : Option Value := none
-  cells : Std.TreeMap CellId Value := {}
+  cells : Std.ExtTreeMap CellId Value := {}
   deriving Inhabited
 
 /-- A place a write lands: the root, or a cell's definition, then steps that

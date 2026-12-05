@@ -1023,7 +1023,7 @@ def partSeed : Entry → Seed
 
 /-- What a part is drawn from, as what the projection is of. -/
 def Input.shown (i : Input) : Shown :=
-  { doc := { root := none, cells := Std.TreeMap.ofList (i.named ++ i.item.reached.val) }, library := Builtin.library,
+  { doc := { root := none, cells := Std.ExtTreeMap.ofList (i.named ++ i.item.reached.val) }, library := Builtin.library,
     selection := i.selection, folds := i.folds, results := i.results, layouts := i.layouts.val }
 
 /-- A part's frames. -/

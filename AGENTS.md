@@ -88,8 +88,8 @@ Read `README.md` first for what the repository is.
   decide whether anything is drawn asks the layout itself (`placed`,
   `restDrawn`, `restStepped`), and the fuzz says when one didn't and the
   selection had to be landed.
-- A document saved and loaded is the document: `GidText.load_write`, for
-  every document there is. It's three laws end
+- A document saved and loaded is the document: `GidText.load_write`,
+  `load others (write d lib) = .ok d`, for every document there is. It's three laws end
   to end, and a change to how something is written or read is a change
   to the step it's in and that step's law: characters and tokens
   (`GidText/Token.lean`, `lex_spell`), tokens and the tree

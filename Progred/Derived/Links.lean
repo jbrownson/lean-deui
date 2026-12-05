@@ -23,7 +23,7 @@ open Display (Hint emptied shallow)
 
 /-! ## Definitions -/
 
-abbrev Cells := Std.TreeMap CellId Value
+abbrev Cells := Std.ExtTreeMap CellId Value
 
 abbrev cellsEdits : EditStructure := ⟨Cells, Model.CellsEdit, Model.CellsEdit.apply⟩
 

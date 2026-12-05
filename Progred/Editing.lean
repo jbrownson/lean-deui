@@ -484,8 +484,8 @@ def delete (laid : Model → Layout) (m : Model) (sel : Selection) : Model :=
 /-! ## The clipboard -/
 
 /-- The definitions cells reach, from the document. -/
-partial def reach (d : Document) (todo : List CellId) (seen : Std.TreeMap CellId Value := {}) :
-    Std.TreeMap CellId Value :=
+partial def reach (d : Document) (todo : List CellId) (seen : Std.ExtTreeMap CellId Value := {}) :
+    Std.ExtTreeMap CellId Value :=
   match todo with
   | [] => seen
   | c :: rest =>
@@ -535,11 +535,11 @@ def pasted (m : Model) (text : String) (clip : Option Document) : Model :=
     | none =>
     if sel.stage == Stage.label || !m.doc.writable m.library sel.path then m
     else
-      let (v, cells) : Value × Std.TreeMap CellId Value :=
+      let (v, cells) : Value × Std.ExtTreeMap CellId Value :=
         match clip.bind fun d => d.root.map (·, d.cells) with
         | some found => found
         | none => (plainValue text, {})
-      let merged := cells.foldl (init := m.doc.cells) fun (acc : Std.TreeMap CellId Value) c d =>
+      let merged := cells.foldl (init := m.doc.cells) fun (acc : Std.ExtTreeMap CellId Value) c d =>
         if acc.contains c then acc else acc.insert c d
       match ({ m.doc with cells := merged } : Document).set sel.path v with
       | some doc => (m.write doc).rest sel.path
