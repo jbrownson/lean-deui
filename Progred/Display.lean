@@ -926,7 +926,7 @@ def notebookEntries? (root : Option Value) : Option Elements :=
 /-- An edit of a part: a new one, or its value written at a path within it. -/
 inductive Entry.Edit where
   | replace (e : Entry)
-  | write (rel : List Inner) (value : Option Value)
+  | write (rel : TreePath) (value : Option Value)
 
 def Entry.Edit.apply : Entry.Edit → Entry → Entry
   | .replace e, _ => e

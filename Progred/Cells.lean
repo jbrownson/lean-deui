@@ -29,13 +29,13 @@ theorem defined_self (cells : Std.ExtTreeMap CellId Value) (c : CellId) (v : Opt
 
 /-- A table of definitions with one written at steps within it; as it was,
 for a cell with no definition. -/
-def definedWithin (cells : Std.ExtTreeMap CellId Value) (c : CellId) (steps : List Inner) (w : Option Value) :
+def definedWithin (cells : Std.ExtTreeMap CellId Value) (c : CellId) (steps : TreePath) (w : Option Value) :
     Std.ExtTreeMap CellId Value :=
   match cells[c]? with
   | some v => cells.insert c (v.written steps w)
   | none => cells
 
-theorem definedWithin_other (cells : Std.ExtTreeMap CellId Value) (c : CellId) (steps : List Inner)
+theorem definedWithin_other (cells : Std.ExtTreeMap CellId Value) (c : CellId) (steps : TreePath)
     (w : Option Value) (x : CellId) (h : x ≠ c) : (definedWithin cells c steps w)[x]? = cells[x]? := by
   have ne : compare c x ≠ .eq := fun e => h (Std.LawfulEqCmp.eq_of_compare e).symm
   simp only [definedWithin]
@@ -43,7 +43,7 @@ theorem definedWithin_other (cells : Std.ExtTreeMap CellId Value) (c : CellId) (
   · simp only [Std.ExtTreeMap.getElem?_insert, ne, ite_false]
   · rfl
 
-theorem definedWithin_self (cells : Std.ExtTreeMap CellId Value) (c : CellId) (steps : List Inner)
+theorem definedWithin_self (cells : Std.ExtTreeMap CellId Value) (c : CellId) (steps : TreePath)
     (w : Option Value) : (definedWithin cells c steps w)[c]? = Option.map (fun v : Value => v.written steps w) cells[c]? := by
   simp only [definedWithin]
   split
@@ -54,7 +54,7 @@ theorem definedWithin_self (cells : Std.ExtTreeMap CellId Value) (c : CellId) (s
 all. -/
 inductive CellsEdit where
   | set (c : CellId) (definition : Option Value)
-  | within (c : CellId) (steps : List Inner) (value : Option Value)
+  | within (c : CellId) (steps : TreePath) (value : Option Value)
   | all (cells : Std.ExtTreeMap CellId Value)
 
 def CellsEdit.apply : CellsEdit → Std.ExtTreeMap CellId Value → Std.ExtTreeMap CellId Value
@@ -107,8 +107,8 @@ theorem at_append (d : Document) (a b : Path) : ∀ v, at?.go d v (a ++ b) = at?
     | some v => cases v <;> cases s <;> simp [at?.go, ih]
 
 /-- Along steps within a value, a path leads where the steps do. -/
-theorem at_inner (d : Document) (steps : List Inner) :
-    ∀ v, at?.go d v (steps.map Inner.step) = v.bind (·.at? steps) := by
+theorem at_inner (d : Document) (steps : TreePath) :
+    ∀ v, at?.go d v (steps.map Step.tree) = v.bind (·.at? steps) := by
   induction steps with
   | nil => intro v; cases v <;> rfl
   | cons s rest ih =>
@@ -117,7 +117,7 @@ theorem at_inner (d : Document) (steps : List Inner) :
     | none => simp [at_none]
     | some v =>
       cases v <;> cases s <;>
-        simp [at?.go, ih, Value.at?, Value.pathStep?, Step.inner?, Inner.step]
+        simp [at?.go, ih, Value.at?, Value.pathStep?]
 
 /-- **The value at the place a path leads to is the value the path leads
 to.** So a write made at that place is a write of what the path shows. -/
@@ -143,7 +143,7 @@ theorem location_value (d : Document) (path : Path) (l : Location) (h : d.locati
         simp only [Option.some.injEq] at h
         subst h
         rw [whole]
-        show _ = at?.go d d.root (toCell ++ .follow :: steps.map Inner.step)
+        show _ = at?.go d d.root (toCell ++ .follow :: steps.map Step.tree)
         have to : at?.go d d.root toCell = some (.cell c) := hc
         rw [at_append, to]
         exact (at_inner d steps (d.definition? c)).symm

@@ -262,11 +262,12 @@ completion, defs' `projection` and `offers`, handlers written in Grap.
   (`Model.emitted`). So the state the app holds is the model the handler made.
   A handler says what it wants written (`Write`: a value set at a path, the
   value at a path taken away, a cell defined), and `Model.write` finds the
-  location each lands at and notes a write there. A path's steps are of
-  three kinds (`Step`: a field, an element, or a `follow` from a cell to
-  its definition); a location's are of two (`Inner`: a field or an
-  element), since a write lands within one value, so a location can't
-  be written down that leaves the value it starts at. A path is split
+  location each lands at and notes a write there. A step within a stored
+  value is a field or an element (`TreeStep`; a run of them, `TreePath`).
+  A path's step is one of those or a `follow` from a cell to its
+  definition (`Step`). A location's steps are a `TreePath`, since a
+  write lands within one value, so a location can't be written down
+  that leaves the value it starts at. A path is split
   at its last `follow` (`Document.split`, and `split_path`: the split
   loses nothing), and what's before is read against the document to
   find the cell. `location_value` says the value at the place a path
