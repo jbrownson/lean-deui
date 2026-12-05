@@ -199,11 +199,13 @@ before what's inside it. -/
 opaque tabStops : Chosen → List Occ
 ```
 
-For `[1, {a: 2, b: 3}, 4]` on one line, there's one line of stops: the
-list, 1, the record, 2, 3, 4. Stacked, with the record's fields under
-one another, the record is a block: the list, 1 and the record share the
-entry line above it, then 2, then 3, then 4. Right goes through them in
-that order either way; Down from the list goes to 2.
+A list `[1, 2, 3]` on one line is one line of stops: the list, 1, 2, 3.
+Right goes through them, and Down from any of them leaves for the line
+below the list. Stacked, an element to a line, the list is a block: its
+stop is on an entry line above the first element's, so the lines are the
+list, then 1, then 2, then 3. Right goes through them in the same order,
+and Down from the list goes into it, to 1. What's beside the block on
+the list's line stays on the line it's drawn on.
 
 `Row` is the Rust collector's shape without its saving of memory (it
 keeps only each line's ends and the selection's neighbours). Each box's
