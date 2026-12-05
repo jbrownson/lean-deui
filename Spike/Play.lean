@@ -215,6 +215,19 @@ unsafe def main (args : List String) : IO Unit := do
           failed := true
           IO.println s!"seed {seed + r}: {", ".intercalate ws}, after: {" ".intercalate played}"
           break
+      -- The document written is read back the same.
+      if !failed then
+        let d := f.state.doc
+        match ← GidText.parse (GidText.write d f.state.library) with
+        | .ok back =>
+          if !equal back.root d.root || back.cells.toList != d.cells.toList then
+            bad := bad + 1
+            failed := true
+            IO.println s!"seed {seed + r}: the document written isn't read back the same, after: {" ".intercalate played}"
+        | .error e =>
+          bad := bad + 1
+          failed := true
+          IO.println s!"seed {seed + r}: the document written can't be read ({e}), after: {" ".intercalate played}"
       -- Every step taken back gives the document the run began from.
       if !failed then
         let mut steps := 0
