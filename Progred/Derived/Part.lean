@@ -37,7 +37,7 @@ def seedEdits (e : Entry) : Entry.Edit → List Seed.Edit
 
 /-- A write within the one element of a list is the list of that element
 written. -/
-theorem written_within (p : Position) (v : Value) (r : Step) (rest : List Step) (w : Option Value) :
+theorem written_within (p : Position) (v : Value) (r : Inner) (rest : List Inner) (w : Option Value) :
     (Value.listOne p v).written (.element p :: r :: rest) w = .listOne p (v.written (r :: rest) w) := by
   have hstep : (Value.listOne p v).step? (.element p) = some v := by simp [Value.listOne, Value.step?, Ordered.get?]
   have hset : ∀ c, (Value.listOne p v).setStep (.element p) c = some (.listOne p c) := fun c => by

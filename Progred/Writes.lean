@@ -10,12 +10,12 @@ namespace Progred.Value
 
 /-- A value with what's along steps written, or taken away with none to
 write; none if the steps lead nowhere. -/
-def put (v : Value) (rel : List Step) : Option Value → Option Value
+def put (v : Value) (rel : List Inner) : Option Value → Option Value
   | some new => v.set rel new
   | none => v.without rel
 
 /-- The value after a write, or as it was if the steps led nowhere. -/
-def written (v : Value) (rel : List Step) (w : Option Value) : Value := (v.put rel w).getD v
+def written (v : Value) (rel : List Inner) (w : Option Value) : Value := (v.put rel w).getD v
 
 end Progred.Value
 
@@ -150,7 +150,7 @@ end Progred
 namespace Progred.Value
 
 /-- After a step is set, the value that step in is the one set. -/
-theorem step_setStep_same (v : Value) (s : Step) (x v' : Value) (h : v.setStep s x = some v') :
+theorem step_setStep_same (v : Value) (s : Inner) (x v' : Value) (h : v.setStep s x = some v') :
     v'.step? s = some x := by
   cases v <;> cases s <;> simp only [setStep, Option.some.injEq, reduceCtorEq] at h
   · subst h
@@ -159,22 +159,20 @@ theorem step_setStep_same (v : Value) (s : Step) (x v' : Value) (h : v.setStep s
     simp [step?, field?, Ordered.get?_set_same]
 
 /-- And every other step leads where it did. -/
-theorem step_setStep_other (v : Value) (s : Step) (x v' : Value) (h : v.setStep s x = some v') (st : Step)
+theorem step_setStep_other (v : Value) (s : Inner) (x v' : Value) (h : v.setStep s x = some v') (st : Inner)
     (hne : st ≠ s) : v'.step? st = v.step? st := by
   cases v <;> cases s <;> simp only [setStep, Option.some.injEq, reduceCtorEq] at h
   · subst h
     cases st with
     | key l => rfl
     | element q => simp [step?, Ordered.get?_set_other _ _ _ _ q (fun e => hne (by rw [e]))]
-    | follow => rfl
   · subst h
     cases st with
     | key l => simp [step?, field?, Ordered.get?_set_other _ _ _ _ l (fun e => hne (by rw [e]))]
     | element q => rfl
-    | follow => rfl
 
 /-- A value a step can be set in isn't a cell, before or after. -/
-theorem setStep_not_cell (v : Value) (s : Step) (x v' : Value) (h : v.setStep s x = some v') :
+theorem setStep_not_cell (v : Value) (s : Inner) (x v' : Value) (h : v.setStep s x = some v') :
     (∀ c, v ≠ .cell c) ∧ ∀ c, v' ≠ .cell c := by
   cases v <;> cases s <;> simp only [setStep, Option.some.injEq, reduceCtorEq] at h
   · subst h
@@ -184,7 +182,7 @@ theorem setStep_not_cell (v : Value) (s : Step) (x v' : Value) (h : v.setStep s 
 
 /-- A write more than a step in is a write in the value a step in, set
 back where it was. -/
-theorem put_deep (v : Value) (s r : Step) (rest : List Step) (w : Option Value) (v' : Value)
+theorem put_deep (v : Value) (s r : Inner) (rest : List Inner) (w : Option Value) (v' : Value)
     (h : v.put (s :: r :: rest) w = some v') :
     ∃ c c', v.step? s = some c ∧ c.put (r :: rest) w = some c' ∧ v.setStep s c' = some v' := by
   cases w with
@@ -214,21 +212,19 @@ theorem put_deep (v : Value) (s r : Step) (rest : List Step) (w : Option Value) 
         exact ⟨c, c', rfl, by simp [put, hi], h⟩
 
 /-- After a step is taken away, every other step leads where it did. -/
-theorem step_withoutStep_other (v : Value) (s : Step) (v' : Value) (h : v.withoutStep s = some v') (st : Step)
+theorem step_withoutStep_other (v : Value) (s : Inner) (v' : Value) (h : v.withoutStep s = some v') (st : Inner)
     (hne : st ≠ s) : v'.step? st = v.step? st := by
   cases v <;> cases s <;> simp only [withoutStep, Option.some.injEq, reduceCtorEq] at h
   · subst h
     cases st with
     | key l => rfl
     | element q => simp [step?, Ordered.get?_erase_other _ _ _ q (fun e => hne (by rw [e]))]
-    | follow => rfl
   · subst h
     cases st with
     | key l => simp [step?, field?, Ordered.get?_erase_other _ _ _ l (fun e => hne (by rw [e]))]
     | element q => rfl
-    | follow => rfl
 
-theorem withoutStep_not_cell (v : Value) (s : Step) (v' : Value) (h : v.withoutStep s = some v') :
+theorem withoutStep_not_cell (v : Value) (s : Inner) (v' : Value) (h : v.withoutStep s = some v') :
     (∀ c, v ≠ .cell c) ∧ ∀ c, v' ≠ .cell c := by
   cases v <;> cases s <;> simp only [withoutStep, Option.some.injEq, reduceCtorEq] at h
   · subst h
@@ -238,7 +234,7 @@ theorem withoutStep_not_cell (v : Value) (s : Step) (v' : Value) (h : v.withoutS
 
 /-- A write at a step or under it leaves where every other step leads, and
 is of a value that isn't a cell, before or after. -/
-theorem put_other (v : Value) (s : Step) (rest : List Step) (w : Option Value) (v' : Value)
+theorem put_other (v : Value) (s : Inner) (rest : List Inner) (w : Option Value) (v' : Value)
     (h : v.put (s :: rest) w = some v') :
     (∀ st, st ≠ s → v'.step? st = v.step? st) ∧ (∀ c, v ≠ .cell c) ∧ ∀ c, v' ≠ .cell c := by
   cases rest with
@@ -613,7 +609,7 @@ end Progred
 namespace Progred.Value
 
 /-- A step set to the value it leads to leaves the value as it was. -/
-theorem setStep_step (v : Value) (s : Step) (c : Value) (h : v.step? s = some c) : v.setStep s c = some v := by
+theorem setStep_step (v : Value) (s : Inner) (c : Value) (h : v.step? s = some c) : v.setStep s c = some v := by
   cases v <;> cases s <;> simp only [step?, field?, reduceCtorEq] at h
   · rename_i items p
     simp only [setStep, Ordered.set_get items p trivial c h]
@@ -621,19 +617,19 @@ theorem setStep_step (v : Value) (s : Step) (c : Value) (h : v.step? s = some c)
     simp only [setStep, Ordered.set_get fields l trivial c h]
 
 /-- A step set twice is set to the second value. -/
-theorem setStep_setStep (v : Value) (s : Step) (x v' : Value) (h : v.setStep s x = some v') (y : Value) :
+theorem setStep_setStep (v : Value) (s : Inner) (x v' : Value) (h : v.setStep s x = some v') (y : Value) :
     v'.setStep s y = v.setStep s y := by
   cases v <;> cases s <;> simp only [setStep, Option.some.injEq, reduceCtorEq] at h <;> subst h <;>
     simp only [setStep, Ordered.set_set]
 
 /-- A step that can't be set can't be set to anything. -/
-theorem setStep_none (v : Value) (s : Step) (x : Value) (h : v.setStep s x = none) (y : Value) :
+theorem setStep_none (v : Value) (s : Inner) (x : Value) (h : v.setStep s x = none) (y : Value) :
     v.setStep s y = none := by
   cases v <;> cases s <;> simp only [setStep, reduceCtorEq] at h ⊢
 
 /-- A step set where it led nowhere, then taken away, leaves the value as
 it was. -/
-theorem withoutStep_setStep (v : Value) (s : Step) (x v' : Value) (h : v.setStep s x = some v')
+theorem withoutStep_setStep (v : Value) (s : Inner) (x v' : Value) (h : v.setStep s x = some v')
     (hc : v.step? s = none) : v'.withoutStep s = some v := by
   cases v <;> cases s <;> simp only [setStep, Option.some.injEq, reduceCtorEq] at h <;> subst h
   · rename_i items p
@@ -643,7 +639,7 @@ theorem withoutStep_setStep (v : Value) (s : Step) (x v' : Value) (h : v.setStep
 
 /-- A step taken away, then set to what it led to, leaves the value as it
 was. -/
-theorem setStep_withoutStep (v : Value) (s : Step) (v' c : Value) (h : v.withoutStep s = some v')
+theorem setStep_withoutStep (v : Value) (s : Inner) (v' c : Value) (h : v.withoutStep s = some v')
     (hc : v.step? s = some c) : v'.setStep s c = some v := by
   cases v <;> cases s <;> simp only [withoutStep, Option.some.injEq, reduceCtorEq] at h <;> subst h
   · rename_i items p
@@ -652,7 +648,7 @@ theorem setStep_withoutStep (v : Value) (s : Step) (v' c : Value) (h : v.without
     simp only [setStep, Ordered.set_erase fields l trivial c _ hc]
 
 /-- A step that leads nowhere, taken away, leaves the value as it was. -/
-theorem withoutStep_absent (v : Value) (s : Step) (v' : Value) (h : v.withoutStep s = some v')
+theorem withoutStep_absent (v : Value) (s : Inner) (v' : Value) (h : v.withoutStep s = some v')
     (hc : v.step? s = none) : v' = v := by
   cases v <;> cases s <;> simp only [withoutStep, Option.some.injEq, reduceCtorEq] at h <;> subst h
   · rename_i items p
@@ -661,7 +657,7 @@ theorem withoutStep_absent (v : Value) (s : Step) (v' : Value) (h : v.withoutSte
     rw [Ordered.erase_absent fields l _ hc]
 
 /-- A write more than a step in, as the write a step in, set back. -/
-theorem put_deep_eq (v : Value) (s r : Step) (rest : List Step) (w : Option Value) :
+theorem put_deep_eq (v : Value) (s r : Inner) (rest : List Inner) (w : Option Value) :
     v.put (s :: r :: rest) w =
       (v.step? s).bind fun c => (c.put (r :: rest) w).bind fun c' => v.setStep s c' := by
   cases w <;> simp only [put, set, without, bind, Option.bind] <;>
@@ -671,7 +667,7 @@ theorem put_deep_eq (v : Value) (s r : Step) (rest : List Step) (w : Option Valu
 then written as it was, or taken away if nothing was there, is the value
 as it was. It's so of every value and every write, one that declines
 too. -/
-theorem written_back : (rel : List Step) → (v : Value) → (w : Option Value) →
+theorem written_back : (rel : List Inner) → (v : Value) → (w : Option Value) →
     (v.written rel w).written rel (v.at? rel) = v
   | [], v, w => by cases w <;> rfl
   | [s], v, w => by
@@ -757,7 +753,7 @@ theorem written_back : (rel : List Step) → (v : Value) → (w : Option Value) 
 
 /-- A write a step or more in, made after another at the same steps that
 landed, gives what it would have given without the other; and it lands. -/
-theorem put_put : (rel : List Step) → rel ≠ [] → (v : Value) → (a b : Option Value) → (v' : Value) →
+theorem put_put : (rel : List Inner) → rel ≠ [] → (v : Value) → (a b : Option Value) → (v' : Value) →
     v.put rel a = some v' → v'.put rel b = v.put rel b ∧ (v.put rel b).isSome
   | [], ne, _, _, _, _, _ => absurd rfl ne
   | [s], _, v, a, b, v', h => by
@@ -792,7 +788,7 @@ theorem put_put : (rel : List Step) → rel ≠ [] → (v : Value) → (a b : Op
 /-- **A write made twice is the second write**, a step or more in: what
 was written first leaves nothing. (At the value itself it isn't so:
 taking away declines there, and leaves what was written.) -/
-theorem written_written (rel : List Step) (ne : rel ≠ []) (v : Value) (a b : Option Value) :
+theorem written_written (rel : List Inner) (ne : rel ≠ []) (v : Value) (a b : Option Value) :
     (v.written rel a).written rel b = v.written rel b := by
   cases h : v.put rel a with
   | none => simp [written, h]
@@ -807,7 +803,7 @@ theorem written_written (rel : List Step) (ne : rel ≠ []) (v : Value) (a b : O
 
 /-- Whether a step is one a value has steps of: a record a field's, a list
 an element's. -/
-def fits : Value → Step → Bool
+def fits : Value → Inner → Bool
   | .record _, .key _ => true
   | .list _, .element _ => true
   | _, _ => false
@@ -815,12 +811,12 @@ def fits : Value → Step → Bool
 /-- Whether a write along steps lands: the steps but the last lead to a
 value, and the last is one that value has steps of. It doesn't depend on
 what's written, and it's a walk down the steps: nothing is made. -/
-def lands (v : Value) : List Step → Bool
+def lands (v : Value) : List Inner → Bool
   | [] => true
   | [s] => v.fits s
   | s :: rest => (v.step? s).any (·.lands rest)
 
-theorem setStep_some (v : Value) (s : Step) (c : Value) (h : v.step? s = some c) (x : Value) :
+theorem setStep_some (v : Value) (s : Inner) (c : Value) (h : v.step? s = some c) (x : Value) :
     (v.setStep s x).isSome := by
   cases hn : v.setStep s x with
   | some _ => rfl
@@ -830,7 +826,7 @@ theorem setStep_some (v : Value) (s : Step) (c : Value) (h : v.step? s = some c)
     cases no
 
 /-- **A write a step or more in lands exactly where `lands` says.** -/
-theorem put_lands : (rel : List Step) → rel ≠ [] → (v : Value) → (w : Option Value) →
+theorem put_lands : (rel : List Inner) → rel ≠ [] → (v : Value) → (w : Option Value) →
     (v.put rel w).isSome = v.lands rel
   | [], ne, _, _ => absurd rfl ne
   | [s], _, v, w => by
@@ -850,7 +846,7 @@ theorem put_lands : (rel : List Step) → rel ≠ [] → (v : Value) → (w : Op
 
 /-- A write two steps or more in is the write beneath the first step, set
 there. -/
-theorem written_step (v : Value) (s r : Step) (rest : List Step) (w : Option Value) (c : Value)
+theorem written_step (v : Value) (s r : Inner) (rest : List Inner) (w : Option Value) (c : Value)
     (h : v.step? s = some c) :
     v.written (s :: r :: rest) w = (v.setStep s (c.written (r :: rest) w)).getD v := by
   simp only [written, put_deep_eq, h, Option.bind_some]
@@ -859,7 +855,7 @@ theorem written_step (v : Value) (s r : Step) (rest : List Step) (w : Option Val
   | some c' => simp
 
 /-- And where the first step leads nowhere, the value as it was. -/
-theorem written_step_none (v : Value) (s r : Step) (rest : List Step) (w : Option Value)
+theorem written_step_none (v : Value) (s r : Inner) (rest : List Inner) (w : Option Value)
     (h : v.step? s = none) : v.written (s :: r :: rest) w = v := by
   simp [written, put_deep_eq, h]
 

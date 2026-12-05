@@ -254,14 +254,42 @@ instance {α : Type} [DecidableEq α] : DecidableEq (Shared α) := fun a b =>
     if h : a.val = b.val then isTrue (by cases a; cases b; simp at h; rw [h])
     else isFalse (by intro e; exact h (by rw [e]))
 
-/-- A step from a value to one inside it: a record's field, a list's
-element, or from a cell to its definition. -/
+/-- A step from a value to one inside it: a record's field, or a list's
+element. Steps of this kind stay within the one value, so they say where
+in a value a write lands. -/
+inductive Inner where
+  | key (label : CellId)
+  | element (position : Position)
+  deriving DecidableEq, Inhabited
+
+/-- A step of a path: one from a value to one inside it, or from a cell to
+its definition, which is somewhere else in the document. -/
 inductive Step where
   | key (label : CellId)
   | element (position : Position)
   | follow
   deriving DecidableEq, Inhabited
 
+/-- A step within a value, as a path's step. -/
+def Inner.step : Inner → Step
+  | .key label => .key label
+  | .element p => .element p
+
+instance : Coe Inner Step := ⟨Inner.step⟩
+
+/-- A path's step, as a step within a value; none for a `follow`. -/
+def Step.inner? : Step → Option Inner
+  | .key label => some (.key label)
+  | .element p => some (.element p)
+  | .follow => none
+
+theorem Inner.step_inner (s : Inner) : s.step.inner? = some s := by cases s <;> rfl
+
+theorem Step.inner_step (s : Step) (i : Inner) (h : s.inner? = some i) : i.step = s := by
+  cases s <;> simp only [Step.inner?, Option.some.injEq, reduceCtorEq] at h <;> subst h <;> rfl
+
+/-- A route from a document's root, through fields, elements and cells'
+definitions. -/
 abbrev Path := List Step
 
 /-! Plain lists of entries, each a key and its value, kept in key order:
@@ -597,34 +625,37 @@ def field? : Value → CellId → Option Value
   | .record fields, label => fields.get? label
   | _, _ => none
 
-/-- The value one step in, within one definition: a `follow` isn't taken
-here. -/
-def step? : Value → Step → Option Value
+/-- The value one step in. -/
+def step? : Value → Inner → Option Value
   | v, .key label => v.field? label
   | .list items, .element p => items.get? p
   | _, _ => none
 
-/-- The value along steps that stay in one definition. -/
-def at? (v : Value) : List Step → Option Value
+/-- The value one step of a path in, within the one definition: a `follow`
+isn't taken here. -/
+def pathStep? (v : Value) (s : Step) : Option Value := s.inner?.bind v.step?
+
+/-- The value along steps within it. -/
+def at? (v : Value) : List Inner → Option Value
   | [] => some v
   | s :: rest => (v.step? s).bind (·.at? rest)
 
 /-- The value with the one a step in set: a field or an element is added
 or replaced; a step that doesn't fit declines. -/
-def setStep : Value → Step → Value → Option Value
+def setStep : Value → Inner → Value → Option Value
   | .record fields, .key label, new => some (.record (fields.set label trivial new))
   | .list items, .element p, new => some (.list (items.set p trivial new))
   | _, _, _ => none
 
 /-- The value without the one a step in. -/
-def withoutStep : Value → Step → Option Value
+def withoutStep : Value → Inner → Option Value
   | .record fields, .key label => some (.record (fields.erase (fun _ _ _ _ => trivial) label))
   | .list items, .element p => some (.list (items.erase (fun _ _ _ _ => trivial) p))
   | _, _ => none
 
 /-- The value with the one along the steps set: the last step adds or
 replaces; a container missing on the way declines. -/
-def set (v : Value) : List Step → Value → Option Value
+def set (v : Value) : List Inner → Value → Option Value
   | [], new => some new
   | [s], new => v.setStep s new
   | s :: rest, new => do
@@ -632,7 +663,7 @@ def set (v : Value) : List Step → Value → Option Value
     v.setStep s inner
 
 /-- The value without the one along the steps; nothing there declines. -/
-def without (v : Value) : List Step → Option Value
+def without (v : Value) : List Inner → Option Value
   | [] => none
   | [s] => v.withoutStep s
   | s :: rest => do
@@ -659,16 +690,17 @@ structure Document where
   cells : Std.ExtTreeMap CellId Value := {}
   deriving Inhabited
 
-/-- A place a write lands: the root, or a cell's definition, then steps that
-stay within it. -/
+/-- Where a location starts: the root, or a cell's definition. -/
 inductive Start where
   | root
   | cell (id : CellId)
   deriving DecidableEq, Inhabited
 
+/-- A place a write lands: the root or a cell's definition, then steps
+within that value. -/
 structure Location where
   start : Start
-  steps : List Step
+  steps : List Inner
   deriving DecidableEq, Inhabited
 
 namespace Document
@@ -684,24 +716,42 @@ where
   go : Option Value → Path → Option Value
     | v, [] => v
     | some (.cell c), .follow :: rest => go (d.definition? c) rest
-    | some v, s :: rest => go (v.step? s) rest
+    | some v, s :: rest => go (v.pathStep? s) rest
     | none, _ :: _ => none
 
-/-- Splits a path at its last `follow`: the steps to the cell it follows,
-and the steps after, within that cell's definition. -/
-def splitLast (path : Path) : Option (Path × List Step) :=
-  let rec go (before : Path) : Path → Option (Path × List Step) → Option (Path × List Step)
-    | [], found => found
-    | .follow :: rest, _ => go (before ++ [.follow]) rest (some (before, rest))
-    | s :: rest, found => go (before ++ [s]) rest found
-  go [] path none
+/-- A path split at its last `follow`: the path to the cell it follows, if
+it follows one, and the steps after, which stay within one value. -/
+def split : Path → Option Path × List Inner
+  | [] => (none, [])
+  | s :: rest =>
+    match split rest, s with
+    | (some toCell, steps), s => (some (s :: toCell), steps)
+    | (none, steps), .key label => (none, .key label :: steps)
+    | (none, steps), .element p => (none, .element p :: steps)
+    | (none, steps), .follow => (some [], steps)
+
+/-- **A path split loses nothing**: it's the path to the cell, a `follow`,
+and the steps after; or, with no `follow`, the steps alone. -/
+theorem split_path (path : Path) :
+    path = match split path with
+      | (some toCell, steps) => toCell ++ .follow :: steps.map Inner.step
+      | (none, steps) => steps.map Inner.step := by
+  induction path with
+  | nil => rfl
+  | cons s rest ih =>
+    simp only [split]
+    rcases h : split rest with ⟨_ | toCell, steps⟩
+    · rw [h] at ih
+      cases s <;> simp [ih, Inner.step]
+    · rw [h] at ih
+      simp [ih]
 
 /-- Where a write along a path lands: in the definition of the last cell
 the path follows, or under the root. -/
 def location? (d : Document) (path : Path) : Option Location :=
-  match splitLast path with
-  | none => some ⟨.root, path⟩
-  | some (toCell, steps) =>
+  match split path with
+  | (none, steps) => some ⟨.root, steps⟩
+  | (some toCell, steps) =>
     match d.at? toCell with
     | some (.cell c) => some ⟨.cell c, steps⟩
     | _ => none

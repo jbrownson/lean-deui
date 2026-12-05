@@ -55,6 +55,12 @@ or a new axiom. -/
 /-- info: 'Progred.Value.put_lands' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Value.put_lands
 
+/-- info: 'Progred.Document.split_path' depends on axioms: [propext] -/
+#guard_msgs in #print axioms Progred.Document.split_path
+
+/-- info: 'Progred.Document.location_value' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Document.location_value
+
 /-- info: 'Progred.Document.written_back' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Document.written_back
 

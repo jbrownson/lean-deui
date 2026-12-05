@@ -128,15 +128,15 @@ where
   go : Option Value → Path → Option Value
     | v, [] => v
     | some (.cell c), .follow :: rest => go (d.lookup? lib c) rest
-    | some v, s :: rest => go (v.step? s) rest
+    | some v, s :: rest => go (v.pathStep? s) rest
     | none, _ :: _ => none
 
 /-- Whether a write along a path lands in the document: not in a cell the
 library defines. -/
 def writable (d : Document) (lib : Library) (path : Path) : Bool :=
-  match splitLast path with
-  | none => true
-  | some (toCell, _) =>
+  match split path with
+  | (none, _) => true
+  | (some toCell, _) =>
     match d.find? lib toCell with
     | some (.cell c) => !(lib.any (·.1 == c))
     | _ => false

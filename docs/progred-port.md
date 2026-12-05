@@ -262,8 +262,15 @@ completion, defs' `projection` and `offers`, handlers written in Grap.
   (`Model.emitted`). So the state the app holds is the model the handler made.
   A handler says what it wants written (`Write`: a value set at a path, the
   value at a path taken away, a cell defined), and `Model.write` finds the
-  location each lands at and notes a write there. A path is read against
-  the document, through the cells it follows, so finding where it lands is
+  location each lands at and notes a write there. A path's steps are of
+  three kinds (`Step`: a field, an element, or a `follow` from a cell to
+  its definition); a location's are of two (`Inner`: a field or an
+  element), since a write lands within one value, so a location can't
+  be written down that leaves the value it starts at. A path is split
+  at its last `follow` (`Document.split`, and `split_path`: the split
+  loses nothing), and what's before is read against the document to
+  find the cell. `location_value` says the value at the place a path
+  leads to is the value the path leads to. Finding where a path lands is
   the one place a write can be refused (`Write.place?`); a step of several
   writes is all of them or none. `write_doc` says the document after is
   the writes made, one after another, and nothing else.
@@ -893,8 +900,7 @@ Not here yet:
   holds a location and a value as plain data, so nothing in its type
   ties it to the document it was made for: the laws are about a change
   made to that document, which is the only one `undone` and `redone`
-  make it to. And a location's steps can hold `follow`, which leads
-  nowhere within a value; such a write changes nothing. `retype_typed` says that typing in a line leaves
+  make it to. `retype_typed` says that typing in a line leaves
   the caret in the text typed, the document's or a draft's; that the
   span the caret is drawn over is that text's is found by looking for
   it (`Line.textSpan` matches a value's spans against the text), and no

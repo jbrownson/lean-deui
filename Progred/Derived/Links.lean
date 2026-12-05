@@ -426,7 +426,7 @@ structure Seed where
 value. -/
 inductive Seed.Edit where
   | replace (seed : Seed)
-  | write (rel : List Step) (w : Option Value)
+  | write (rel : List Inner) (w : Option Value)
 
 def Seed.Edit.apply : Seed.Edit → Seed → Seed
   | .replace seed, _ => seed

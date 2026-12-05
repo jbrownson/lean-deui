@@ -506,7 +506,7 @@ def seenBy (l : Label) (sel : Option Selection) : Option Selection :=
     else if s.path.length == l.depth + 1 && stepIn s.path l.path then
       match s.path.getLast? with
       | some step =>
-        if (l.value.step? step).isSome then
+        if (l.value.pathStep? step).isSome then
           some { s with editing := s.editing.map (·.blank) }
         else some s
       | none => none

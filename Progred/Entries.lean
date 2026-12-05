@@ -75,7 +75,7 @@ theorem notebook_record (root : Option Value) (items : Elements) (h : notebookEn
 
 /-- A notebook's entries with a write at one's position, or beneath it:
 the entry set, taken away, or written within. -/
-def itemsWritten (items : Elements) (p : Position) (rel : List Step) (w : Option Value) : Elements :=
+def itemsWritten (items : Elements) (p : Position) (rel : List Inner) (w : Option Value) : Elements :=
   match rel, w with
   | [], some v => items.set p trivial v
   | [], none => items.erase (fun _ _ _ _ => trivial) p
@@ -85,7 +85,7 @@ def itemsWritten (items : Elements) (p : Position) (rel : List Step) (w : Option
     | none => items
 
 /-- A list written at an element's position, or beneath it. -/
-theorem list_written (items : Elements) (p : Position) (rel : List Step) (w : Option Value) :
+theorem list_written (items : Elements) (p : Position) (rel : List Inner) (w : Option Value) :
     (Value.list items).written (.element p :: rel) w = .list (itemsWritten items p rel w) := by
   cases rel with
   | nil => cases w <;> rfl
@@ -101,7 +101,7 @@ theorem list_written (items : Elements) (p : Position) (rel : List Step) (w : Op
 /-- **A root notebook written at an entry's position, or beneath it, is a
 notebook with its entries so written.** -/
 theorem notebook_written (root : Option Value) (items : Elements) (h : notebookEntries? root = some items)
-    (p : Position) (rel : List Step) (w : Option Value) :
+    (p : Position) (rel : List Inner) (w : Option Value) :
     notebookEntries? (root.map fun v => v.written (.key Kinds.entries :: .element p :: rel) w) =
       some (itemsWritten items p rel w) := by
   obtain ⟨fields, rfl, field, others⟩ := notebook_record root items h
@@ -151,7 +151,7 @@ theorem remove_eraseIdx {A : Type} (xs : List A) (i : Nat) : Lists.remove xs i =
 
 /-- A part written within where its entry is. -/
 theorem write_take (xs : List (Position × Value)) (i : Nat) (x : Position × Value) (h : xs[i]? = some x)
-    (rel : List Step) (w : Option Value) (tail : List Entry) :
+    (rel : List Inner) (w : Option Value) (tail : List Entry) :
     Lists.update Parts (xs.map part ++ tail) i [.write rel w] =
       (xs.take i ++ (x.1, x.2.written rel w) :: xs.drop (i + 1)).map part ++ tail := by
   induction xs generalizing i with
@@ -198,7 +198,7 @@ def edits (m : Model) : Model.Edit → List (Lists.Edit.of Parts)
   | _ => []
 
 /-- A write at an entry's position, or beneath it, is its part's edit. -/
-theorem entry_edits (items : Elements) (p : Position) (rel : List Step) (w : Option Value) :
+theorem entry_edits (items : Elements) (p : Position) (rel : List Inner) (w : Option Value) :
     Lists.patch Parts
         (let land := items.landing p
          match rel, w with
@@ -280,7 +280,7 @@ theorem edits_ok (m : Model) (e : Model.Edit) :
               simp only [edits, hn, hn', entries_none _ hn, entries_none _ hn']
               rfl
         | some items =>
-          have other : ∀ steps : List Step,
+          have other : ∀ steps : List Inner,
               Lists.patch Parts (whole m.doc.root (m.doc.written ⟨.root, steps⟩ w).root) (entries m.doc.root) =
                 entries (m.doc.written ⟨.root, steps⟩ w).root := fun _ => Lists.diff_ok Parts _ _
           match steps with
@@ -297,9 +297,7 @@ theorem edits_ok (m : Model) (e : Model.Edit) :
               exact entry_edits items p rel w
             · simp only [edits, hn, entriesKey]; exact other _
           | .key _ :: .key _ :: _ => simp only [edits, hn]; exact other _
-          | .key _ :: .follow :: _ => simp only [edits, hn]; exact other _
           | .element _ :: _ :: _ => simp only [edits, hn]; exact other _
-          | .follow :: _ :: _ => simp only [edits, hn]; exact other _
     | document d => exact Lists.diff_ok Parts _ _
     | select _ => rfl
     | folds _ => rfl

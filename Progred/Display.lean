@@ -791,7 +791,7 @@ def Seed.kid (s : Shown) (seed : Seed) (k : Kid) : Seed :=
         match seed.value with
         | some (.cell c) => s.doc.lookup? s.library c
         | _ => none
-      | some step => seed.value.bind (·.step? step) }
+      | some step => seed.value.bind (·.pathStep? step) }
 
 /-- What a frame sees of the selection. -/
 def sees (s : Shown) (seed : Seed) : Option Selection :=
@@ -926,7 +926,7 @@ def notebookEntries? (root : Option Value) : Option Elements :=
 /-- An edit of a part: a new one, or its value written at a path within it. -/
 inductive Entry.Edit where
   | replace (e : Entry)
-  | write (rel : List Step) (value : Option Value)
+  | write (rel : List Inner) (value : Option Value)
 
 def Entry.Edit.apply : Entry.Edit → Entry → Entry
   | .replace e, _ => e

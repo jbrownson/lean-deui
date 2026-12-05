@@ -124,18 +124,18 @@ end
 /-! ## Writes, as edits of the tree -/
 
 /-- A write: what's along steps set, or taken away. -/
-abbrev Writes : EditStructure := ⟨Value, List Step × Option Value, fun d v => v.written d.1 d.2⟩
+abbrev Writes : EditStructure := ⟨Value, List Inner × Option Value, fun d v => v.written d.1 d.2⟩
 
 /-- A node's kids, if its value is drawn kid by kid: how many, and where a
 step set lands among them. -/
-def landing : Value → Step → Option (Nat × Nat × Bool)
+def landing : Value → Inner → Option (Nat × Nat × Bool)
   | .record fields, .key l =>
     if whole (shallow (.record fields)) then none else some (fields.size, fields.landing l)
   | .list items, .element p => some (items.size, items.landing p)
   | _, _ => none
 
 /-- How the value a step in is drawn. -/
-def stepHint (hint : Hint) (v : Value) (s : Step) (x : Value) : Hint :=
+def stepHint (hint : Hint) (v : Value) (s : Inner) (x : Value) : Hint :=
   match v, s with
   | .record _, .key l => fieldHint hint v.kind? l (emptied x)
   | .list _, _ => itemHint hint
@@ -150,7 +150,7 @@ the kid there to `x`'s tree, if it was edited and not put in. A kid edited
 is that kid's edits, and the node's label again if it's drawn from its
 whole value. A kid put in, over one or between two, is the node's label
 and kids again, the others kept. -/
-def setEdits (path : Path) (hint : Hint) (v v' : Value) (s : Step) (x : Value)
+def setEdits (path : Path) (hint : Hint) (v v' : Value) (s : Inner) (x : Value)
     (inner : Option (List (Tree.Edit Label))) : List (Tree.Edit Label) :=
   if whole (shallow v') then [.replace (tree hang path hint v')]
   else
@@ -161,10 +161,10 @@ def setEdits (path : Path) (hint : Hint) (v v' : Value) (s : Step) (x : Value)
         es.map (.kid i) ++ (if reads (shallow v') then [.reshape (label path hint v') (keptFrom 0 n)] else [])
       | none =>
         [.reshape (label path hint v')
-          (keptFrom 0 i ++ .fresh (tree hang (path ++ [s]) (stepHint hint v' s x) x) :: keptFrom (i + 1) (n - (i + 1)))]
+          (keptFrom 0 i ++ .fresh (tree hang (path ++ [s.step]) (stepHint hint v' s x) x) :: keptFrom (i + 1) (n - (i + 1)))]
     | some (n, i, false) =>
       [.reshape (label path hint v')
-        (keptFrom 0 i ++ .fresh (tree hang (path ++ [s]) (stepHint hint v' s x) x) :: keptFrom i (n - i))]
+        (keptFrom 0 i ++ .fresh (tree hang (path ++ [s.step]) (stepHint hint v' s x) x) :: keptFrom i (n - i))]
     | none => [.replace (tree hang path hint v')]
 
 /-- The kids kept, of those a test keeps. -/
@@ -174,7 +174,7 @@ def keptWhere {α : Type} (keep : α → Bool) : List α → Nat → List (Tree.
 
 /-- The edits of a node's tree for a step taken away: the node's label and
 kids again, without the kid. -/
-def removeEdits (path : Path) (hint : Hint) (v v' : Value) (s : Step) : List (Tree.Edit Label) :=
+def removeEdits (path : Path) (hint : Hint) (v v' : Value) (s : Inner) : List (Tree.Edit Label) :=
   if whole (shallow v) || whole (shallow v') then [.replace (tree hang path hint v')]
   else
     match v, s with
@@ -187,7 +187,7 @@ where the write declines. It goes down the steps as the write does. A
 record's kind set or taken away is the record's tree again: its fields are
 drawn by its kind. -/
 def rewrite (path : Path) (hint : Hint) (v : Value) :
-    List Step → Option Value → Option (Value × List (Tree.Edit Label))
+    List Inner → Option Value → Option (Value × List (Tree.Edit Label))
   | [], some new => some (new, [.replace (tree hang path hint new)])
   | [], none => none
   | [s], some new =>
@@ -202,7 +202,7 @@ def rewrite (path : Path) (hint : Hint) (v : Value) :
     match v.step? s with
     | none => none
     | some c =>
-      match rewrite (path ++ [s]) (stepHint hint v s c) c (r :: rest) w with
+      match rewrite (path ++ [s.step]) (stepHint hint v s c) c (r :: rest) w with
       | none => none
       | some (c', es) => (v.setStep s c').map fun v' => (v', setEdits hang path hint v v' s c' (some es))
 
@@ -305,16 +305,16 @@ theorem map_replace {κ β : Type} (f : κ × Value → β) (xs : List (κ × Va
   simp [h]
 
 /-- A step set leaves a value the kind of thing it was. -/
-theorem emptied_setStep (v : Value) (s : Step) (x v' : Value) (h : v.setStep s x = some v') :
+theorem emptied_setStep (v : Value) (s : Inner) (x v' : Value) (h : v.setStep s x = some v') :
     emptied v' = emptied v := by
   cases v <;> cases s <;> simp only [Value.setStep, Option.some.injEq, reduceCtorEq] at h <;> subst h <;> rfl
 
-theorem emptied_withoutStep (v : Value) (s : Step) (v' : Value) (h : v.withoutStep s = some v') :
+theorem emptied_withoutStep (v : Value) (s : Inner) (v' : Value) (h : v.withoutStep s = some v') :
     emptied v' = emptied v := by
   cases v <;> cases s <;> simp only [Value.withoutStep, Option.some.injEq, reduceCtorEq] at h <;> subst h <;> rfl
 
 /-- And so does a write a step or more in. -/
-theorem emptied_put (v : Value) (s : Step) (rest : List Step) (w : Option Value) (v' : Value)
+theorem emptied_put (v : Value) (s : Inner) (rest : List Inner) (w : Option Value) (v' : Value)
     (h : v.put (s :: rest) w = some v') : emptied v' = emptied v := by
   cases rest with
   | nil =>
@@ -332,17 +332,17 @@ theorem kind_of_step (v v' : Value) (h : v'.step? (.key Kinds.isa) = v.step? (.k
   rw [this]
 
 /-- A step set other than the kind's leaves the kind. -/
-theorem kind_setStep (v : Value) (s : Step) (x v' : Value) (h : v.setStep s x = some v')
+theorem kind_setStep (v : Value) (s : Inner) (x v' : Value) (h : v.setStep s x = some v')
     (hs : s ≠ .key Kinds.isa) : v'.kind? = v.kind? :=
   kind_of_step v v' (Value.step_setStep_other v s x v' h _ (Ne.symm hs))
 
-theorem kind_withoutStep (v : Value) (s : Step) (v' : Value) (h : v.withoutStep s = some v')
+theorem kind_withoutStep (v : Value) (s : Inner) (v' : Value) (h : v.withoutStep s = some v')
     (hs : s ≠ .key Kinds.isa) : v'.kind? = v.kind? :=
   kind_of_step v v' (Value.step_withoutStep_other v s v' h _ (Ne.symm hs))
 
 /-- A value that isn't a cell set where one that isn't a cell was leaves
 the kind: neither is a kind. -/
-theorem kind_setStep_deep (v : Value) (s : Step) (c c' v' : Value) (hc : v.step? s = some c)
+theorem kind_setStep_deep (v : Value) (s : Inner) (c c' v' : Value) (hc : v.step? s = some c)
     (h : v.setStep s c' = some v') (nc : ∀ k, c ≠ .cell k) (nc' : ∀ k, c' ≠ .cell k) : v'.kind? = v.kind? := by
   by_cases hs : s = .key Kinds.isa
   · subst hs
@@ -365,11 +365,11 @@ theorem run_append_single (es : List (Tree.Edit Label)) (e : Tree.Edit Label) (t
 if the set leaves the value's kind: `inner`, if there is one, takes the
 kid the step led to to the tree of what it leads to now, which is the kind
 of thing it was. -/
-theorem setEdits_ok (path : Path) (hint : Hint) (v v' : Value) (s : Step) (x : Value)
+theorem setEdits_ok (path : Path) (hint : Hint) (v v' : Value) (s : Inner) (x : Value)
     (hset : v.setStep s x = some v') (hkind : v'.kind? = v.kind?) (inner : Option (List (Tree.Edit Label)))
     (hinner : ∀ es, inner = some es → ∃ c, v.step? s = some c ∧ emptied x = emptied c ∧
-      run (Tree.edits Label) es (tree hang (path ++ [s]) (stepHint hint v s c) c) =
-        tree hang (path ++ [s]) (stepHint hint v s c) x) :
+      run (Tree.edits Label) es (tree hang (path ++ [s.step]) (stepHint hint v s c) c) =
+        tree hang (path ++ [s.step]) (stepHint hint v s c) x) :
     run (Tree.edits Label) (setEdits hang path hint v v' s x inner) (tree hang path hint v) = tree hang path hint v' := by
   unfold setEdits
   cases hw : whole (shallow v') with
@@ -377,6 +377,7 @@ theorem setEdits_ok (path : Path) (hint : Hint) (v v' : Value) (s : Step) (x : V
   | false =>
     simp only [Bool.false_eq_true, ite_false]
     cases v <;> cases s <;> simp only [Value.setStep, Option.some.injEq, reduceCtorEq] at hset
+    all_goals simp only [Inner.step] at hinner ⊢
     · -- A list, an element set.
       rename_i items p
       subst hset
@@ -499,7 +500,7 @@ theorem setEdits_ok (path : Path) (hint : Hint) (v v' : Value) (s : Step) (x : V
 
 /-- The edits for a step taken away take the tree to the tree of the value
 after, if taking it away leaves the value's kind. -/
-theorem removeEdits_ok (path : Path) (hint : Hint) (v v' : Value) (s : Step) (hw : v.withoutStep s = some v')
+theorem removeEdits_ok (path : Path) (hint : Hint) (v v' : Value) (s : Inner) (hw : v.withoutStep s = some v')
     (hkind : v'.kind? = v.kind?) :
     run (Tree.edits Label) (removeEdits hang path hint v v' s) (tree hang path hint v) = tree hang path hint v' := by
   unfold removeEdits
@@ -530,14 +531,14 @@ theorem removeEdits_ok (path : Path) (hint : Hint) (v v' : Value) (s : Step) (hw
       rw [this]
 
 /-- A write more than a step in, as the write a step in, set back. -/
-theorem put_deep_eq (v : Value) (s r : Step) (rest : List Step) (w : Option Value) :
+theorem put_deep_eq (v : Value) (s r : Inner) (rest : List Inner) (w : Option Value) :
     v.put (s :: r :: rest) w =
       (v.step? s).bind fun c => (c.put (r :: rest) w).bind fun c' => v.setStep s c' :=
   Value.put_deep_eq v s r rest w
 
 /-- Rewriting is right: it gives the value the write does, with edits that
 take the tree to that value's; and it declines where the write does. -/
-theorem rewrite_ok : ∀ (rel : List Step) (path : Path) (hint : Hint) (v : Value) (w : Option Value),
+theorem rewrite_ok : ∀ (rel : List Inner) (path : Path) (hint : Hint) (v : Value) (w : Option Value),
     match rewrite hang path hint v rel w with
     | some (v', es) => v.put rel w = some v' ∧ run (Tree.edits Label) es (tree hang path hint v) = tree hang path hint v'
     | none => v.put rel w = none
@@ -552,7 +553,7 @@ theorem rewrite_ok : ∀ (rel : List Step) (path : Path) (hint : Hint) (v : Valu
       by_cases hs : s = .key Kinds.isa
       · simp only [hs, beq_self_eq_true, ite_true]
         rfl
-      · have hb : (s == Step.key Kinds.isa) = false := by simpa using hs
+      · have hb : (s == Inner.key Kinds.isa) = false := by simpa using hs
         simp only [hb, Bool.false_eq_true, ite_false]
         exact setEdits_ok hang path hint v v' s new h (kind_setStep v s new v' h hs) none (fun _ e => by cases e)
   | [s], path, hint, v, none => by
@@ -564,7 +565,7 @@ theorem rewrite_ok : ∀ (rel : List Step) (path : Path) (hint : Hint) (v : Valu
       by_cases hs : s = .key Kinds.isa
       · simp only [hs, beq_self_eq_true, ite_true]
         rfl
-      · have hb : (s == Step.key Kinds.isa) = false := by simpa using hs
+      · have hb : (s == Inner.key Kinds.isa) = false := by simpa using hs
         simp only [hb, Bool.false_eq_true, ite_false]
         exact removeEdits_ok hang path hint v v' s h (kind_withoutStep v s v' h hs)
   | s :: r :: rest, path, hint, v, w => by
@@ -573,8 +574,8 @@ theorem rewrite_ok : ∀ (rel : List Step) (path : Path) (hint : Hint) (v : Valu
     cases hs : v.step? s with
     | none => rfl
     | some c =>
-      have ih := rewrite_ok (r :: rest) (path ++ [s]) (stepHint hint v s c) c w
-      rcases hr : rewrite hang (path ++ [s]) (stepHint hint v s c) c (r :: rest) w with _ | ⟨c', es⟩
+      have ih := rewrite_ok (r :: rest) (path ++ [s.step]) (stepHint hint v s c) c w
+      rcases hr : rewrite hang (path ++ [s.step]) (stepHint hint v s c) c (r :: rest) w with _ | ⟨c', es⟩
       · simp only [hr] at ih ⊢
         simp [ih]
       · simp only [hr] at ih ⊢
