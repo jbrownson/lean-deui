@@ -219,14 +219,14 @@ structure Deep where
 /-- A value with what's inside it left out. -/
 def emptied : Value → Value
   | .list _ => .list []
-  | .record _ => .record []
+  | .record _ => .record .nil
   | v => v
 
 /-- A value with what's inside its elements and fields left out: all of
 its value that a frame is drawn from. -/
 def shallow : Value → Value
   | .list items => .list (items.map fun (p, v) => (p, emptied v))
-  | .record fields => .record (fields.map fun (l, v) => (l, emptied v))
+  | .record fields => .record (fields.mapValues fun _ v => emptied v)
   | v => v
 
 /-- The selection, as a frame sees it: only if it's at the frame or one
@@ -319,7 +319,7 @@ def isOpen (path : Path) (c : CellId) (plain : Bool) : Bool :=
   | some (_, closed) => !closed && (s.doc.lookup? s.library c).isSome
   | none =>
     let more := match s.doc.definition? c with
-      | some (.record [(l, _)]) => l != Kinds.name
+      | some (.record (.cons l _ _ .nil)) => l != Kinds.name
       | some _ => true
       | none => false
     more && !(path.contains .follow) &&
@@ -444,20 +444,20 @@ def newLabel (path : Path) : B (List Doc) := do
 
 /-- The field whose value is being given, if the selection is pending at a
 field the record at a path doesn't have yet: its label, and the hole. -/
-def pendingField (path : Path) (fields : List (CellId × Value)) : B (List Doc) := do
+def pendingField (path : Path) (fields : Record) : B (List Doc) := do
   match s.selection with
   | some sel =>
     if sel.stage == .pending && sel.path.dropLast == path then
       match sel.path.getLast? with
-      | some (.key l) => if fields.any (·.1 == l) then return [] else return [← field s errors path l]
+      | some (.key l) => if fields.toList.any (·.1 == l) then return [] else return [← field s errors path l]
       | _ => return []
     else return []
   | none => return []
 
 /-- A raw record: `{label: value, …}`, with a place at its end to add a
 field. -/
-def record (path : Path) (fields : List (CellId × Value)) : B Doc := do
-  let shown ← (ordered s fields).mapM fun (l, _) => field s errors path l (plain := true)
+def record (path : Path) (fields : Record) : B Doc := do
+  let shown ← (ordered s fields.toList).mapM fun (l, _) => field s errors path l (plain := true)
   let adding := (← pendingField s errors path fields) ++ (← newLabel s errors path)
   let end_ := if adding.isEmpty then [occ errors path .fieldEnd (point .ink)] else []
   let parts := shown ++ adding
@@ -480,11 +480,11 @@ def fieldsOf (k : CellId) : List CellId :=
 
 /-- A record of a kind: `kind name {fields}`, its kind's fields first, each
 a hole where missing, then the rest. -/
-def kinded (path : Path) (k : CellId) (fields : List (CellId × Value)) : B Doc := do
+def kinded (path : Path) (k : CellId) (fields : Record) : B Doc := do
   let v := Value.record fields
   let declared := (fieldsOf s k).filter (· != Kinds.name)
   let hasName := (fieldsOf s k).contains Kinds.name || (v.field? Kinds.name).isSome
-  let rest := (ordered s fields).filter fun (l, _) =>
+  let rest := (ordered s fields.toList).filter fun (l, _) =>
     l != Kinds.isa && l != Kinds.name && !declared.contains l
   let slots ← declared.mapM fun l => field s errors path l
   let others ← rest.mapM fun (l, _) => field s errors path l
@@ -569,7 +569,7 @@ def call (path : Path) (v : Value) : B Doc := do
     let head ← kid errors (.key Kinds.function)
     let args ← params.mapM fun p => field s errors path p
     let extra : List (CellId × Value) := match v with
-      | .record fields => (ordered s fields).filter fun (l, _) =>
+      | .record fields => (ordered s fields.toList).filter fun (l, _) =>
           l != Kinds.isa && l != Kinds.function && !params.contains l
       | _ => []
     let others ← extra.mapM fun (l, _) => field s errors path l
@@ -605,7 +605,7 @@ def drawn (path : Path) (v : Value) (plain : Bool) (deep : Deep) : B Doc := do
   | .blob b => return t (GidText.hex b) .number (mono := true)
   | .list items => list s errors path items
   | .record fields =>
-    if (v.text?.isSome || v.u64?.isSome || v.f64?.isSome) && fields.length == 2 then return line v none
+    if (v.text?.isSome || v.u64?.isSome || v.f64?.isSome) && fields.toList.length == 2 then return line v none
     else if v.literal? Kinds.bool == some [1] then return t "true" .name
     else if v.literal? Kinds.bool == some [0] then return t "false" .name
     else
@@ -823,7 +823,7 @@ partial def expressionsInto (found : Array Value) : Value → Array Value
         | some e => found.push e
         | none => found
       else found
-    fields.foldl (fun found (_, w) => expressionsInto found w) found
+    fields.toList.foldl (fun found (_, w) => expressionsInto found w) found
 
 /-- Every evaluation's expression in a value. -/
 def expressionsIn (v : Value) : List Value := (expressionsInto #[] v).toList
@@ -833,7 +833,7 @@ partial def mentionsInto (found : Array CellId) : Value → Array CellId
   | .cell c => found.push c
   | .blob _ => found
   | .list items => items.foldl (fun found (_, v) => mentionsInto found v) found
-  | .record fields => fields.foldl (fun found (l, v) => mentionsInto (found.push l) v) found
+  | .record fields => fields.toList.foldl (fun found (l, v) => mentionsInto (found.push l) v) found
 
 /-- The definitions cells reach, each once, and every cell asked for on the
 way, defined or not: what's asked is all the answer depends on. `look`

@@ -28,17 +28,6 @@ theorem entries_some (root : Option Value) (items : List (Position × Value))
 theorem entries_none (root : Option Value) (h : notebookEntries? root = none) : entries root = [.whole root] := by
   simp only [entries, h]
 
-/-- Fields with one rewritten keep their labels, so a field found by its
-label is the rewritten one found. -/
-theorem find_map (fields : List (CellId × Value)) (f : CellId × Value → CellId × Value)
-    (hf : ∀ x, (f x).1 = x.1) (k : CellId) :
-    (fields.map f).find? (·.1 == k) = (fields.find? (·.1 == k)).map f := by
-  induction fields with
-  | nil => rfl
-  | cons x t ih =>
-    simp only [List.map, List.find?, hf]
-    cases x.1 == k <;> simp [ih]
-
 theorem entries_ne_isa : (Kinds.entries == Kinds.isa) = false := by decide
 
 /-- A value is a notebook with entries: its kind is notebook, and its
@@ -75,31 +64,23 @@ theorem notebookEntries_withEntries (root : Option Value) (old items : List (Pos
     obtain ⟨hk0, hf0⟩ := (notebook_iff v old).mp h
     cases v with
     | record fields =>
-      let f : CellId × Value → CellId × Value := fun x => if x.1 == Kinds.entries then (x.1, Value.list items) else x
-      have hf : ∀ x, (f x).1 = x.1 := by intro x; simp only [f]; split <;> rfl
-      -- The kind is found as it was, and the entries are the new ones.
-      have hk : ((fields.map f).find? (·.1 == Kinds.isa)).map (·.2) = (fields.find? (·.1 == Kinds.isa)).map (·.2) := by
-        rw [find_map fields f hf]
-        cases hfound : fields.find? (·.1 == Kinds.isa) with
+      let g : CellId → Value → Value := fun l v => if l == Kinds.entries then Value.list items else v
+      -- The kind is read as it was, and the entries are the new ones.
+      have hk : (fields.mapValues g).get? Kinds.isa = fields.get? Kinds.isa := by
+        rw [Fields.get?_mapValues]
+        cases fields.get? Kinds.isa with
         | none => rfl
         | some x =>
-          have hx : (x.1 == Kinds.isa) = true :=
-            List.find?_some (p := fun y : CellId × Value => y.1 == Kinds.isa) hfound
-          have : x.1 = Kinds.isa := by simpa using hx
-          simp only [Option.map, f, this, show (Kinds.isa == Kinds.entries) = false by decide]
+          simp only [Option.map, g, show (Kinds.isa == Kinds.entries) = false by decide]
           rfl
-      have he : ((fields.map f).find? (·.1 == Kinds.entries)).map (·.2) = some (Value.list items) := by
-        rw [find_map fields f hf]
-        cases hfound : fields.find? (·.1 == Kinds.entries) with
-        | none => simp [Value.field?, hfound] at hf0
-        | some x =>
-          have hx : (x.1 == Kinds.entries) = true :=
-            List.find?_some (p := fun y : CellId × Value => y.1 == Kinds.entries) hfound
-          simp only [Option.map, f, hx, ite_true]
-      have hkind : (Value.record (fields.map f)).kind? = some Kinds.notebook := by
+      have he : (fields.mapValues g).get? Kinds.entries = some (Value.list items) := by
+        have was : fields.get? Kinds.entries = some (.list old) := hf0
+        rw [Fields.get?_mapValues, was]
+        simp [g]
+      have hkind : (Value.record (fields.mapValues g)).kind? = some Kinds.notebook := by
         rw [← hk0]
         simp only [Value.kind?, Value.field?, hk]
-      show notebookEntries? (some (Value.record (fields.map f))) = some items
+      show notebookEntries? (some (Value.record (fields.mapValues g))) = some items
       exact (notebook_iff _ items).mpr ⟨hkind, by simp only [Value.field?, he]⟩
     | cell _ => simp [Value.field?] at hf0
     | blob _ => simp [Value.field?] at hf0

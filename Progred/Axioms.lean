@@ -111,3 +111,15 @@ or a new axiom. -/
 
 /-- info: 'Progred.GidText.load_write' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.GidText.load_write
+
+/-- info: 'Progred.Fields.ascending' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Fields.ascending
+
+/-- info: 'Progred.Fields.toList_inj' depends on axioms: [propext] -/
+#guard_msgs in #print axioms Progred.Fields.toList_inj
+
+/-- info: 'Progred.Fields.toList_set' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Fields.toList_set
+
+/-- info: 'Progred.Fields.toList_erase' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Fields.toList_erase

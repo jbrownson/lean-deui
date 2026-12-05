@@ -135,12 +135,39 @@ def spread (n : Nat) : List Position :=
 
 end Position
 
+/-- The rule a record's first label must pass: any label does. -/
+abbrev Any : CellId → Prop := fun _ => True
+
+/-- The rule a label must pass to come after `label`: it's later in the
+order of cells. -/
+abbrev After (label : CellId) : CellId → Prop := fun next => compare label next = .lt
+
+mutual
 inductive Value where
   | cell (id : CellId)
   | blob (bytes : List UInt8)
   | list (items : List (Position × Value))
-  | record (fields : List (CellId × Value))
-  deriving Inhabited
+  | record (fields : Fields Any)
+
+/-- A record's fields, from some field on. `allows` is the rule the first
+label must pass; the fields after a field must have labels `After` its
+own. So fields are in label order with no label twice, and there is no
+way to build them otherwise: a field can't be put first without the proof
+its label is allowed there (`Fields.ascending`).
+
+The proof is checked when the program is built and isn't there when it
+runs: a field is its label, its value and the fields after it. -/
+inductive Fields : (CellId → Prop) → Type where
+  | nil {allows : CellId → Prop} : Fields allows
+  | cons {allows : CellId → Prop} (label : CellId) (allowed : allows label) (value : Value)
+      (rest : Fields (After label)) : Fields allows
+end
+
+/-- A whole record's fields: the first label can be any. -/
+abbrev Record := Fields Any
+
+instance : Inhabited Value := ⟨.cell default⟩
+instance {allows : CellId → Prop} : Inhabited (Fields allows) := ⟨.nil⟩
 
 mutual
 /-- Whether two values are equal, decided through their structure. A value
@@ -177,19 +204,21 @@ def Value.decItems : (a b : List (Position × Value)) → Decidable (a = b)
       | isFalse hv => isFalse (by intro e; injection e with e1 _; injection e1 with _ e3; exact hv e3)
     else isFalse (by intro e; injection e with e1 _; injection e1 with e3 _; exact hp e3)
 
-def Value.decFields : (a b : List (CellId × Value)) → Decidable (a = b)
-  | [], [] => isTrue rfl
-  | [], _ :: _ => isFalse nofun
-  | _ :: _, [] => isFalse nofun
-  | (p, v) :: xs, (q, w) :: ys =>
+def Value.decFields {allows : CellId → Prop} : (a b : Fields allows) → Decidable (a = b)
+  | .nil, .nil => isTrue rfl
+  | .nil, .cons .. => isFalse nofun
+  | .cons .., .nil => isFalse nofun
+  | .cons p _ v xs, .cons q _ w ys =>
     if hp : p = q then
-      match withPtrEqDecEq v w (fun _ => Value.decEq v w) with
-      | isTrue hv =>
-        match Value.decFields xs ys with
-        | isTrue ht => isTrue (by rw [hp, hv, ht])
-        | isFalse ht => isFalse (by intro e; injection e with _ e2; exact ht e2)
-      | isFalse hv => isFalse (by intro e; injection e with e1 _; injection e1 with _ e3; exact hv e3)
-    else isFalse (by intro e; injection e with e1 _; injection e1 with e3 _; exact hp e3)
+      match q, hp, ys with
+      | _, rfl, ys =>
+        match withPtrEqDecEq v w (fun _ => Value.decEq v w) with
+        | isTrue hv =>
+          match Value.decFields xs ys with
+          | isTrue ht => isTrue (by rw [hv, ht])
+          | isFalse ht => isFalse (by intro e; injection e with _ _ _ e4; exact ht e4)
+        | isFalse hv => isFalse (by intro e; injection e with _ _ e3 _; exact hv e3)
+    else isFalse (by intro e; injection e with _ e2 _ _; exact hp e2)
 end
 
 instance : DecidableEq Value := fun a b => withPtrEqDecEq a b (fun _ => Value.decEq a b)
@@ -224,15 +253,9 @@ inductive Step where
 
 abbrev Path := List Step
 
-namespace Value
-
-/-- A record's field. -/
-def field? : Value → CellId → Option Value
-  | .record fields, label => (fields.find? (·.1 == label)).map (·.2)
-  | _, _ => none
-
-/-- A record with a field set, its fields kept in label order. -/
-def setField (fields : List (CellId × Value)) (label : CellId) (v : Value) : List (CellId × Value) :=
+/-- Fields set as a plain list in label order: what `Fields.set` does, said
+of the list of fields (`Fields.toList_set`). -/
+def Value.setField (fields : List (CellId × Value)) (label : CellId) (v : Value) : List (CellId × Value) :=
   match fields with
   | [] => [(label, v)]
   | (l, w) :: rest =>
@@ -240,6 +263,186 @@ def setField (fields : List (CellId × Value)) (label : CellId) (v : Value) : Li
     | .lt => (label, v) :: (l, w) :: rest
     | .eq => (label, v) :: rest
     | .gt => (l, w) :: setField rest label v
+
+namespace Fields
+
+/-- The fields as a list, each a label and its value, in label order. -/
+def toList {allows : CellId → Prop} : Fields allows → List (CellId × Value)
+  | .nil => []
+  | .cons label _ value rest => (label, value) :: rest.toList
+
+/-- A label's value, if there's a field with the label. -/
+def get? {allows : CellId → Prop} : Fields allows → CellId → Option Value
+  | .nil, _ => none
+  | .cons l _ value rest, label => if l == label then some value else rest.get? label
+
+/-- The same fields under a rule their first label also passes. -/
+def relax {allows wider : CellId → Prop} (passes : ∀ l, allows l → wider l) : Fields allows → Fields wider
+  | .nil => .nil
+  | .cons label allowed value rest => .cons label (passes label allowed) value rest
+
+/-- The fields with a label's value set: replaced where the label is,
+else put in at its place in the order. -/
+def set {allows : CellId → Prop} : Fields allows → (label : CellId) → allows label → Value → Fields allows
+  | .nil, label, allowed, v => .cons label allowed v .nil
+  | .cons l lAllowed w rest, label, allowed, v =>
+    match order : compare label l with
+    | .lt => .cons label allowed v (.cons l order w rest)
+    | .eq => .cons l lAllowed v rest
+    | .gt => .cons l lAllowed w (rest.set label (Std.OrientedCmp.lt_of_gt order) v)
+
+/-- The fields without a label's. `onward`: a label after an allowed one is
+allowed, which is so of both rules there are. -/
+def erase {allows : CellId → Prop} (onward : ∀ a b, allows a → After a b → allows b) :
+    Fields allows → CellId → Fields allows
+  | .nil, _ => .nil
+  | .cons l lAllowed w rest, label =>
+    if l == label then rest.relax (onward l · lAllowed)
+    else .cons l lAllowed w (rest.erase (fun _ _ before after => Std.TransCmp.lt_trans before after) label)
+
+/-- The fields with each value changed, the labels as they were. -/
+def mapValues {allows : CellId → Prop} (f : CellId → Value → Value) : Fields allows → Fields allows
+  | .nil => .nil
+  | .cons label allowed value rest => .cons label allowed (f label value) (rest.mapValues f)
+
+/-- A record of the fields given, in whatever order they're given: a label
+given twice keeps its last value. -/
+def ofList (fields : List (CellId × Value)) : Record :=
+  fields.foldl (fun record (label, v) => record.set label trivial v) .nil
+
+/-- Fields after `low` have labels after `low`. -/
+theorem above {low : CellId} : (fs : Fields (After low)) → ∀ x ∈ fs.toList, compare low x.1 = .lt
+  | .nil => by simp [toList]
+  | .cons label allowed _ rest => by
+    have later := above rest
+    simp only [toList, List.mem_cons, forall_eq_or_imp]
+    exact ⟨allowed, fun x here => Std.TransCmp.lt_trans allowed (later x here)⟩
+
+/-- **A record's fields are in label order**, each label before every one
+after it, so no label is there twice. It is so of every record there is. -/
+theorem ascending {allows : CellId → Prop} :
+    (fs : Fields allows) → fs.toList.Pairwise fun a b => compare a.1 b.1 = .lt
+  | .nil => by simp [toList]
+  | .cons _ _ _ rest => by
+    simp only [toList, List.pairwise_cons]
+    exact ⟨above rest, ascending rest⟩
+
+/-- **A record is what its list of fields is**: two with the same list are
+the same record. -/
+theorem toList_inj {allows : CellId → Prop} : (a b : Fields allows) → a.toList = b.toList → a = b
+  | .nil, .nil, _ => rfl
+  | .nil, .cons .., same => by simp [toList] at same
+  | .cons .., .nil, same => by simp [toList] at same
+  | .cons l _ v rest, .cons l' _ v' rest', same => by
+    simp only [toList, List.cons.injEq, Prod.mk.injEq] at same
+    obtain ⟨⟨rfl, rfl⟩, later⟩ := same
+    rw [toList_inj rest rest' later]
+
+@[simp] theorem toList_nil {allows : CellId → Prop} : (nil : Fields allows).toList = [] := rfl
+
+@[simp] theorem toList_cons {allows : CellId → Prop} (l : CellId) (allowed : allows l) (v : Value)
+    (rest : Fields (After l)) : (cons l allowed v rest).toList = (l, v) :: rest.toList := rfl
+
+@[simp] theorem toList_relax {allows wider : CellId → Prop} (passes : ∀ l, allows l → wider l) :
+    (fs : Fields allows) → (fs.relax passes).toList = fs.toList
+  | .nil => rfl
+  | .cons .. => rfl
+
+/-- A label's value is the value beside the label in the list. -/
+theorem get?_eq {allows : CellId → Prop} (label : CellId) :
+    (fs : Fields allows) → fs.get? label = (fs.toList.find? (·.1 == label)).map (·.2)
+  | .nil => rfl
+  | .cons l _ v rest => by
+    simp only [get?, toList, List.find?_cons]
+    cases l == label
+    · simpa using get?_eq label rest
+    · simp
+
+@[simp] theorem get?_relax {allows wider : CellId → Prop} (passes : ∀ l, allows l → wider l) (label : CellId) :
+    (fs : Fields allows) → (fs.relax passes).get? label = fs.get? label
+  | .nil => rfl
+  | .cons .. => rfl
+
+/-- Fields under the rule they already pass are the same fields. -/
+@[simp] theorem relax_self {allows : CellId → Prop} (passes : ∀ l, allows l → allows l) (fs : Fields allows) :
+    fs.relax passes = fs := toList_inj _ _ (toList_relax passes fs)
+
+/-- Fields after a label have no field with that label. -/
+theorem get?_after {label : CellId} (fs : Fields (After label)) : fs.get? label = none := by
+  rw [get?_eq, Option.map_eq_none_iff, List.find?_eq_none]
+  intro x here same
+  have after := above fs x here
+  rw [eq_of_beq same, Std.ReflCmp.compare_self (cmp := (compare : CellId → CellId → Ordering))] at after
+  cases after
+
+/-- A field set before all the fields there are is put first. -/
+theorem set_first {allows : CellId → Prop} {label : CellId} (passes : ∀ l, After label l → allows l)
+    (allowed : allows label) (v : Value) :
+    (rest : Fields (After label)) → (rest.relax passes).set label allowed v = .cons label allowed v rest
+  | .nil => rfl
+  | .cons l before w rest => by
+    simp only [relax, set]
+    split <;> rename_i order
+    · rfl
+    · rw [before] at order; cases order
+    · rw [before] at order; cases order
+
+/-- Setting a field is `Value.setField` of the list. -/
+theorem toList_set {allows : CellId → Prop} (label : CellId) (v : Value) :
+    (fs : Fields allows) → (allowed : allows label) →
+      (fs.set label allowed v).toList = Value.setField fs.toList label v
+  | .nil, _ => rfl
+  | .cons l _ w rest, allowed => by
+    simp only [set, toList, Value.setField]
+    split <;> rename_i order <;> simp only [order, toList]
+    · rw [Std.LawfulEqCmp.eq_of_compare order]
+    · rw [toList_set label v rest]
+
+/-- Erasing a field leaves the list without the label's. -/
+theorem toList_erase {allows : CellId → Prop} (label : CellId) :
+    (fs : Fields allows) → (onward : ∀ a b, allows a → After a b → allows b) →
+      (fs.erase onward label).toList = fs.toList.filter (·.1 != label)
+  | .nil, _ => rfl
+  | .cons l _ w rest, onward => by
+    simp only [erase, toList]
+    by_cases same : l == label
+    · have isLabel : l = label := by simpa using same
+      simp only [same, ↓reduceIte, toList_relax]
+      rw [List.filter_cons_of_neg (by simp [isLabel])]
+      refine (List.filter_eq_self.mpr fun x here => ?_).symm
+      have after := above rest x here
+      rw [isLabel] at after
+      simp only [bne_iff_ne, ne_eq]
+      intro back
+      rw [back, Std.ReflCmp.compare_self (cmp := (compare : CellId → CellId → Ordering))] at after
+      cases after
+    · simp only [same, Bool.false_eq_true, ↓reduceIte]
+      rw [List.filter_cons_of_pos (by simpa using same), toList, toList_erase label rest]
+
+/-- Changing each value changes each in the list. -/
+theorem toList_mapValues {allows : CellId → Prop} (f : CellId → Value → Value) :
+    (fs : Fields allows) → (fs.mapValues f).toList = fs.toList.map fun x => (x.1, f x.1 x.2)
+  | .nil => rfl
+  | .cons _ _ _ rest => by simp [mapValues, toList, toList_mapValues f rest]
+
+/-- A label's value among changed values is its value, changed. -/
+theorem get?_mapValues {allows : CellId → Prop} (f : CellId → Value → Value) (label : CellId) :
+    (fs : Fields allows) → (fs.mapValues f).get? label = (fs.get? label).map (f label)
+  | .nil => rfl
+  | .cons l _ v rest => by
+    simp only [mapValues, get?]
+    by_cases same : l == label
+    · simp [eq_of_beq same]
+    · simp [same, get?_mapValues f label rest]
+
+end Fields
+
+namespace Value
+
+/-- A record's field. -/
+def field? : Value → CellId → Option Value
+  | .record fields, label => fields.get? label
+  | _, _ => none
 
 /-- A list with an element set at a position, its elements kept in order. -/
 def setElement (items : List (Position × Value)) (p : Position) (v : Value) : List (Position × Value) :=
@@ -265,13 +468,13 @@ def at? (v : Value) : List Step → Option Value
 /-- The value with the one a step in set: a field or an element is added
 or replaced; a step that doesn't fit declines. -/
 def setStep : Value → Step → Value → Option Value
-  | .record fields, .key label, new => some (.record (setField fields label new))
+  | .record fields, .key label, new => some (.record (fields.set label trivial new))
   | .list items, .element p, new => some (.list (setElement items p new))
   | _, _, _ => none
 
 /-- The value without the one a step in. -/
 def withoutStep : Value → Step → Option Value
-  | .record fields, .key label => some (.record (fields.filter (·.1 != label)))
+  | .record fields, .key label => some (.record (fields.erase (fun _ _ _ _ => trivial) label))
   | .list items, .element p => some (.list (items.filter (·.1 != p)))
   | _, _ => none
 

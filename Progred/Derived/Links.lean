@@ -70,7 +70,7 @@ def isOpen (ln : Links) (path : Path) (c : CellId) (plain : Bool) : Bool :=
   | some (_, closed) => !closed && (lookup ln.cells c).isSome
   | none =>
     let more := match ln.cells[c]? with
-      | some (.record [(l, _)]) => l != Kinds.name
+      | some (.record (.cons l _ _ .nil)) => l != Kinds.name
       | some _ => true
       | none => false
     more && !(path.contains .follow) &&
@@ -280,17 +280,17 @@ theorem relinkFields_ok
       tree hang' path hint (.cell c))
     (hskip : ∀ (v : Value) (path : Path) (hint : Hint) (l : Label) (ks : List (Tree Label)),
       tree hang path hint v = .node l ks → enter l = false →
-        miss (Tree.top (Tree.notes μ join (.node l ks))) = true → tree hang' path hint v = tree hang path hint v) :
-    ∀ (fields : List (CellId × Value)) (path : Path) (hint : Hint) (kind : Option CellId),
+        miss (Tree.top (Tree.notes μ join (.node l ks))) = true → tree hang' path hint v = tree hang path hint v) {allows : CellId → Prop} :
+    ∀ (fields : Fields allows) (path : Path) (hint : Hint) (kind : Option CellId),
       Tree.Edit.applyEach
           (relinkKids inner enter miss (fieldTrees hang path hint kind fields)
             (Tree.notesAll μ join (fieldTrees hang path hint kind fields)))
           (fieldTrees hang path hint kind fields) =
         fieldTrees hang' path hint kind fields
-  | [], _, _, _ => by
+  | .nil, _, _, _ => by
     simp only [fieldTrees]
     rfl
-  | (l, x) :: rest, path, hint, kind => by
+  | .cons l _ x rest, path, hint, kind => by
     simp only [fieldTrees]
     exact relinkKids_cons inner enter miss μ join _ _ _ _ (relinkTree_ok hinner hskip x _ _)
       (relinkFields_ok hinner hskip rest path hint kind)
@@ -524,12 +524,12 @@ theorem itemTrees_same
 
 theorem fieldTrees_same
     (hcell : ∀ p h c, (∀ l ∈ Tree.labels (tree hang p h (.cell c)), quiet l) →
-      tree hang' p h (.cell c) = tree hang p h (.cell c)) :
-    ∀ (fields : List (CellId × Value)) (p : Path) (h : Hint) (kind : Option CellId),
+      tree hang' p h (.cell c) = tree hang p h (.cell c)) {allows : CellId → Prop} :
+    ∀ (fields : Fields allows) (p : Path) (h : Hint) (kind : Option CellId),
       (∀ l ∈ Tree.labelsAll (fieldTrees hang p h kind fields), quiet l) →
         fieldTrees hang' p h kind fields = fieldTrees hang p h kind fields
-  | [], _, _, _, _ => by simp only [fieldTrees]
-  | (f, x) :: rest, p, h, kind, hq => by
+  | .nil, _, _, _, _ => by simp only [fieldTrees]
+  | .cons f _ x rest, p, h, kind, hq => by
     simp only [fieldTrees] at hq ⊢
     rw [tree_same hcell x _ _ fun l hl => hq l (by simp [Tree.labelsAll_cons, hl]),
       fieldTrees_same hcell rest p h kind fun l hl => hq l (by simp [Tree.labelsAll_cons, hl])]
@@ -579,11 +579,11 @@ theorem itemTrees_under (hh : ∀ p h c, ∀ l ∈ Tree.labelsAll (hang p h c), 
     · exact (List.prefix_append p [.element q]).trans (tree_under hh x _ _ l hl)
     · exact itemTrees_under hh rest p h l hl
 
-theorem fieldTrees_under (hh : ∀ p h c, ∀ l ∈ Tree.labelsAll (hang p h c), p <+: l.path) :
-    ∀ (fields : List (CellId × Value)) (p : Path) (h : Hint) (kind : Option CellId),
+theorem fieldTrees_under (hh : ∀ p h c, ∀ l ∈ Tree.labelsAll (hang p h c), p <+: l.path) {allows : CellId → Prop} :
+    ∀ (fields : Fields allows) (p : Path) (h : Hint) (kind : Option CellId),
       ∀ l ∈ Tree.labelsAll (fieldTrees hang p h kind fields), p <+: l.path
-  | [], _, _, _, l, hl => by simp [fieldTrees, Tree.labelsAll] at hl
-  | (f, x) :: rest, p, h, kind, l, hl => by
+  | .nil, _, _, _, l, hl => by simp [fieldTrees, Tree.labelsAll] at hl
+  | .cons f _ x rest, p, h, kind, l, hl => by
     simp only [fieldTrees, Tree.labelsAll_cons, List.mem_append] at hl
     rcases hl with hl | hl
     · exact (List.prefix_append p [.key f]).trans (tree_under hh x _ _ l hl)
@@ -626,11 +626,11 @@ theorem itemTrees_nested (hh : ∀ p h c, ∀ l ∈ Tree.labelsAll (hang p h c),
     exact ⟨tree_nested hh hn x _ _, itemTrees_nested hh hn rest p h⟩
 
 theorem fieldTrees_nested (hh : ∀ p h c, ∀ l ∈ Tree.labelsAll (hang p h c), p <+: l.path)
-    (hn : ∀ p h c, Tree.nestedAll Label.over (hang p h c)) :
-    ∀ (fields : List (CellId × Value)) (p : Path) (h : Hint) (kind : Option CellId),
+    (hn : ∀ p h c, Tree.nestedAll Label.over (hang p h c)) {allows : CellId → Prop} :
+    ∀ (fields : Fields allows) (p : Path) (h : Hint) (kind : Option CellId),
       Tree.nestedAll Label.over (fieldTrees hang p h kind fields)
-  | [], _, _, _ => by simp [fieldTrees, Tree.nestedAll]
-  | (f, x) :: rest, p, h, kind => by
+  | .nil, _, _, _ => by simp [fieldTrees, Tree.nestedAll]
+  | .cons f _ x rest, p, h, kind => by
     simp only [fieldTrees, Tree.nestedAll]
     exact ⟨tree_nested hh hn x _ _, fieldTrees_nested hh hn rest p h kind⟩
 end

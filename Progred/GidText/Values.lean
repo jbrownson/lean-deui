@@ -7,8 +7,7 @@ values become the tree a file is written from, its cells written by names,
 and a file's tree becomes a document, its names turned back into cells.
 
 `File.document_of` is the law: a document, as a file's tree, is read back
-as the document. It asks one thing of the document, `Document.storable`:
-that it's one a file can hold.
+as the document. It holds of every document there is.
 
 Twice here the writer checks rather than trusts. A record is written as a
 quoted text only if it is, exactly, the record that text is read as; and
@@ -23,16 +22,11 @@ open Progred
 
 /-! ## Reading: from what's written to values -/
 
-/-- A record's fields with one more, kept in label order. A label that's
-there already is an error. -/
-def addField (fields : List (CellId × Value)) (label : CellId) (v : Value) : Except String (List (CellId × Value)) :=
-  match fields with
-  | [] => .ok [(label, v)]
-  | (l, w) :: rest =>
-    match compare label l with
-    | .lt => .ok ((label, v) :: (l, w) :: rest)
-    | .eq => .error s!"a record has the label {label.hex} twice"
-    | .gt => (addField rest label v).map ((l, w) :: ·)
+/-- A record with one more field. A label that's there already is an
+error. -/
+def addField (fields : Record) (label : CellId) (v : Value) : Except String Record :=
+  if (fields.get? label).isSome then .error s!"a record has the label {label.hex} twice"
+  else .ok (fields.set label trivial v)
 
 mutual
 /-- The value a written one stands for, given the cell each reference
@@ -51,10 +45,10 @@ def Syn.itemsValue (cell : Ref → Except String CellId) : List (Position × Syn
     let vs ← Syn.itemsValue cell rest
     return (p, v) :: vs
 
-/-- A record's fields, put in label order whatever order they're written
-in. -/
-def Syn.fieldsValue (cell : Ref → Except String CellId) : List (Ref × Syn) → Except String (List (CellId × Value))
-  | [] => .ok []
+/-- A record's fields, whatever order they're written in: a record keeps
+them in label order. -/
+def Syn.fieldsValue (cell : Ref → Except String CellId) : List (Ref × Syn) → Except String Record
+  | [] => .ok .nil
   | (l, s) :: rest => do
     let label ← cell l
     let v ← s.value cell
@@ -146,47 +140,15 @@ def Value.itemsSyn (ref : CellId → Ref) : List (Position × Value) → List (P
   | [] => []
   | (p, v) :: rest => (p, v.syn ref) :: Value.itemsSyn ref rest
 
-def Value.fieldsSyn (ref : CellId → Ref) : List (CellId × Value) → List (Ref × Syn)
+def Value.fieldsSyn (ref : CellId → Ref) {allows : CellId → Prop} : Fields allows → List (Ref × Syn)
+  | .nil => []
+  | .cons l _ v rest => (ref l, v.syn ref) :: Value.fieldsSyn ref rest
+end
+
+/-- Cells' definitions as they're written, in the order given. -/
+def Value.defsSyn (ref : CellId → Ref) : List (CellId × Value) → List (Ref × Syn)
   | [] => []
-  | (l, v) :: rest => (ref l, v.syn ref) :: Value.fieldsSyn ref rest
-end
-
-/-! ## What a file can hold
-
-One thing a value in memory can be that no file says. A file's record is
-its fields, in no order: they're read into label order, whatever order
-they're written in. A record in memory is a list, and one with its fields
-in another order would come back rearranged. The editor keeps every record
-in label order (`Value.setField`); `storable` says so of a value. -/
-
-/-- Labels each less than the next: the order a record keeps its fields
-in. -/
-def GidText.ascending : List (CellId × Value) → Bool
-  | (a, _) :: (b, w) :: rest => compare a b == .lt && ascending ((b, w) :: rest)
-  | _ => true
-
-mutual
-/-- Whether a value is one a file can hold: every record in it has its
-fields in label order. -/
-def Value.storable : Value → Bool
-  | .cell _ => true
-  | .blob _ => true
-  | .list items => Value.itemsStorable items
-  | .record fields => ascending fields && Value.fieldsStorable fields
-
-def Value.itemsStorable : List (Position × Value) → Bool
-  | [] => true
-  | (_, v) :: rest => v.storable && Value.itemsStorable rest
-
-def Value.fieldsStorable : List (CellId × Value) → Bool
-  | [] => true
-  | (_, v) :: rest => v.storable && Value.fieldsStorable rest
-end
-
-/-- Whether a document is one a file can hold: its root and each cell's
-definition are. -/
-def Document.storable (d : Document) : Bool :=
-  d.root.all Value.storable && d.cells.toList.all fun x => x.2.storable
+  | (c, v) :: rest => (ref c, v.syn ref) :: Value.defsSyn ref rest
 
 end Progred
 
@@ -206,9 +168,9 @@ def itemsMentions : List (Position × Value) → List CellId
   | [] => []
   | (_, v) :: rest => mentions v ++ itemsMentions rest
 
-def fieldsMentions : List (CellId × Value) → List CellId
-  | [] => []
-  | (l, v) :: rest => l :: mentions v ++ fieldsMentions rest
+def fieldsMentions {allows : CellId → Prop} : Fields allows → List CellId
+  | .nil => []
+  | .cons l _ v rest => l :: mentions v ++ fieldsMentions rest
 end
 
 /-- A name as a binder can be written: its letters, digits and underscores,
@@ -269,14 +231,14 @@ def cellOrder (d : Document) (lib : Library) : List (CellId × Value) :=
 def File.of (d : Document) (lib : Library) : File :=
   let table := namesFor d lib
   { binders := bindersOf table
-    cells := Value.fieldsSyn (refFor table) (cellOrder d lib)
+    cells := Value.defsSyn (refFor table) (cellOrder d lib)
     root := d.root.map (·.syn (refFor table)) }
 
 /-! ## A value, written, is read back
 
-First the two small facts the record case needs, then the law for values,
-proved for a value, a list's elements and a record's fields together, as
-the readers and writers are defined together. -/
+First the fact the record case needs, then the law for values, proved for
+a value, a list's elements and a record's fields together, as the readers
+and writers are defined together. -/
 
 /-- A record written as a quoted text is the record that text is read as:
 the writer checked. -/
@@ -284,70 +246,47 @@ theorem quoted?_text {v : Value} {s : String} (h : quoted? v = some s) : Value.t
   have ⟨_, same⟩ := Option.filter_eq_some_iff.1 h
   exact eq_of_beq same
 
-theorem ascending_rest {x : CellId × Value} {rest : List (CellId × Value)} (h : ascending (x :: rest) = true) :
-    ascending rest = true := by
-  cases rest with
-  | nil => rfl
-  | cons y rest => obtain ⟨a, _⟩ := x; obtain ⟨b, w⟩ := y; simp only [ascending, Bool.and_eq_true] at h; exact h.2
-
-/-- A field whose label is less than the first of the rest goes in
-front. -/
-theorem addField_first {l : CellId} {v : Value} {rest : List (CellId × Value)} (h : ascending ((l, v) :: rest) = true) :
-    addField rest l v = .ok ((l, v) :: rest) := by
-  cases rest with
-  | nil => rfl
-  | cons y rest =>
-    obtain ⟨b, w⟩ := y
-    simp only [ascending, Bool.and_eq_true, beq_iff_eq] at h
-    simp [addField, h.1]
-
 mutual
-/-- **A value a file can hold, written, is read back as the value**, when
-each cell's reference is read back as the cell. -/
-theorem Value.syn_value (ref : CellId → Ref) (cell : Ref → Except String CellId) (back : ∀ c, cell (ref c) = .ok c)
-    (v : Value) (ok : v.storable = true) : (v.syn ref).value cell = .ok v := by
-  cases v with
-  | cell c => simp [Value.syn, Syn.value, back, Except.map]
-  | blob bytes => simp [Value.syn, Syn.value]
-  | list items =>
-    have inside := Value.itemsSyn_value ref cell back items (by simpa [Value.storable] using ok)
+/-- **A value, written, is read back as the value**, when each cell's
+reference is read back as the cell. -/
+theorem Value.syn_value (ref : CellId → Ref) (cell : Ref → Except String CellId) (back : ∀ c, cell (ref c) = .ok c) :
+    (v : Value) → (v.syn ref).value cell = .ok v
+  | .cell c => by simp [Value.syn, Syn.value, back, Except.map]
+  | .blob bytes => by simp [Value.syn, Syn.value]
+  | .list items => by
+    have inside := Value.itemsSyn_value ref cell back items
     simp [Value.syn, Syn.value, inside, Except.map]
-  | record fields =>
-    simp only [Value.storable, Bool.and_eq_true] at ok
-    obtain ⟨order, inside⟩ := ok
+  | .record fields => by
     rw [Value.syn]
     split
     · next s isText => simp [Syn.value, quoted?_text isText]
-    · have read := Value.fieldsSyn_value ref cell back fields order inside
+    · have read := Value.fieldsSyn_value ref cell back fields
       simp [Syn.value, read, Except.map]
 
-theorem Value.itemsSyn_value (ref : CellId → Ref) (cell : Ref → Except String CellId) (back : ∀ c, cell (ref c) = .ok c)
-    (items : List (Position × Value)) (ok : Value.itemsStorable items = true) :
-    Syn.itemsValue cell (Value.itemsSyn ref items) = .ok items := by
-  cases items with
-  | nil => rfl
-  | cons x rest =>
-    obtain ⟨p, v⟩ := x
-    simp only [Value.itemsStorable, Bool.and_eq_true] at ok
-    have first := Value.syn_value ref cell back v ok.1
-    have others := Value.itemsSyn_value ref cell back rest ok.2
+theorem Value.itemsSyn_value (ref : CellId → Ref) (cell : Ref → Except String CellId) (back : ∀ c, cell (ref c) = .ok c) :
+    (items : List (Position × Value)) → Syn.itemsValue cell (Value.itemsSyn ref items) = .ok items
+  | [] => rfl
+  | (p, v) :: rest => by
+    have first := Value.syn_value ref cell back v
+    have others := Value.itemsSyn_value ref cell back rest
     simp only [Value.itemsSyn, Syn.itemsValue, first, others]
     rfl
 
-/-- A record's fields, written in label order, are read back as they
-were: each goes in front of the ones after it. -/
+/-- A record's fields, written, are read back as they were. They're
+written in label order, so reading from the last, each goes in front of
+the ones after it (`Fields.set_first`), and none has a label that's there
+already (`Fields.get?_after`). -/
 theorem Value.fieldsSyn_value (ref : CellId → Ref) (cell : Ref → Except String CellId) (back : ∀ c, cell (ref c) = .ok c)
-    (fields : List (CellId × Value)) (order : ascending fields = true) (ok : Value.fieldsStorable fields = true) :
-    Syn.fieldsValue cell (Value.fieldsSyn ref fields) = .ok fields := by
-  cases fields with
-  | nil => rfl
-  | cons x rest =>
-    obtain ⟨l, v⟩ := x
-    simp only [Value.fieldsStorable, Bool.and_eq_true] at ok
-    have first := Value.syn_value ref cell back v ok.1
-    have others := Value.fieldsSyn_value ref cell back rest (ascending_rest order) ok.2
+    {allows : CellId → Prop} :
+    (fields : Fields allows) → Syn.fieldsValue cell (Value.fieldsSyn ref fields) = .ok (fields.relax fun _ _ => trivial)
+  | .nil => rfl
+  | .cons l _ v rest => by
+    have first := Value.syn_value ref cell back v
+    have others := Value.fieldsSyn_value ref cell back rest
     simp only [Value.fieldsSyn, Syn.fieldsValue, back, first, others]
-    exact addField_first order
+    show addField _ l v = _
+    rw [addField, Fields.get?_relax, Fields.get?_after, Fields.set_first]
+    rfl
 end
 
 /-! ## Names stand for their cells -/
@@ -433,16 +372,15 @@ theorem cellOrder_perm (d : Document) (lib : Library) : (cellOrder d lib).Perm d
 holds, for each cell, just what was written for it. It asks that no cell
 was written twice. -/
 theorem definitions_written (ref : CellId → Ref) (cell : Ref → Except String CellId) (back : ∀ c, cell (ref c) = .ok c)
-    (defs : List (CellId × Value)) (ok : ∀ x ∈ defs, x.2.storable = true)
-    (distinct : defs.Pairwise fun a b => a.1 ≠ b.1) :
-    ∃ table, definitions cell (Value.fieldsSyn ref defs) = .ok table ∧ ∀ c v, table[c]? = some v ↔ (c, v) ∈ defs := by
+    (defs : List (CellId × Value)) (distinct : defs.Pairwise fun a b => a.1 ≠ b.1) :
+    ∃ table, definitions cell (Value.defsSyn ref defs) = .ok table ∧ ∀ c v, table[c]? = some v ↔ (c, v) ∈ defs := by
   induction defs with
   | nil => exact ⟨{}, rfl, by simp⟩
   | cons x rest ih =>
     obtain ⟨c, v⟩ := x
     obtain ⟨fresh, others⟩ := List.pairwise_cons.1 distinct
-    obtain ⟨table, read, holds⟩ := ih (fun x h => ok x (List.mem_cons_of_mem _ h)) others
-    have value := Value.syn_value ref cell back v (ok (c, v) (List.mem_cons_self ..))
+    obtain ⟨table, read, holds⟩ := ih others
+    have value := Value.syn_value ref cell back v
     -- The cell isn't among the rest, so the table of the rest doesn't have it.
     have absent : table[c]? = none := by
       cases at_c : table[c]? with
@@ -450,7 +388,7 @@ theorem definitions_written (ref : CellId → Ref) (cell : Ref → Except String
       | some w => exact absurd rfl (fresh (c, w) ((holds c w).1 at_c))
     have missing : table.contains c = false := by rw [Std.TreeMap.contains_eq_isSome_getElem?, absent]; rfl
     refine ⟨table.insert c v, ?_, ?_⟩
-    · simp only [Value.fieldsSyn, definitions, back, value, read]
+    · simp only [Value.defsSyn, definitions, back, value, read]
       show (if table.contains c = true then _ else _) = _
       simp [missing]
     · intro c' v'
@@ -470,12 +408,10 @@ theorem definitions_written (ref : CellId → Ref) (cell : Ref → Except String
           · exact absurd h.1.symm same
           · exact h
 
-/-- **A document a file can hold, as a file's tree, is read back as the
-document**: the same root, and each cell defined the same. -/
-theorem File.document_of (d : Document) (lib : Library) (ok : d.storable = true) (others : List (String × CellId)) :
+/-- **A document, as a file's tree, is read back as the document**: the
+same root, and each cell defined the same. -/
+theorem File.document_of (d : Document) (lib : Library) (others : List (String × CellId)) :
     ∃ back, (File.of d lib).document others = .ok back ∧ back.root = d.root ∧ ∀ c : CellId, back.cells[c]? = d.cells[c]? := by
-  simp only [Document.storable, Bool.and_eq_true, List.all_eq_true] at ok
-  obtain ⟨rootOk, cellsOk⟩ := ok
   have perm := cellOrder_perm d lib
   -- Each cell's reference is read back as the cell.
   have back := cellOf_refFor (namesFor d lib) (namesFor_usable d lib) others
@@ -484,8 +420,7 @@ theorem File.document_of (d : Document) (lib : Library) (ok : d.storable = true)
     rw [perm.pairwise_iff (fun h => Ne.symm h)]
     have keys := Std.TreeMap.distinct_keys_toList (t := d.cells)
     simpa [Std.LawfulEqCmp.compare_eq_iff_eq] using keys
-  obtain ⟨table, read, holds⟩ := definitions_written (refFor (namesFor d lib)) _ back (cellOrder d lib)
-    (fun x h => cellsOk x (perm.mem_iff.1 h)) distinct
+  obtain ⟨table, read, holds⟩ := definitions_written (refFor (namesFor d lib)) _ back (cellOrder d lib) distinct
   -- The table read holds what the document's does.
   have same : ∀ c : CellId, table[c]? = d.cells[c]? := by
     intro c
@@ -495,7 +430,7 @@ theorem File.document_of (d : Document) (lib : Library) (ok : d.storable = true)
   cases root : d.root with
   | none => exact ⟨{ cells := table }, by simp [File.document, File.of, read, root]; rfl, rfl, same⟩
   | some r =>
-    have value := Value.syn_value (refFor (namesFor d lib)) _ back r (by simpa [root] using rootOk)
+    have value := Value.syn_value (refFor (namesFor d lib)) _ back r
     exact ⟨{ root := some r, cells := table }, by simp [File.document, File.of, read, root, value]; rfl, rfl, same⟩
 
 /-! ## The names written are ones a file can hold
@@ -566,12 +501,11 @@ theorem Value.itemsSyn_names (ref : CellId → Ref) (good : ∀ c n, ref c = .na
     · exact Value.itemsSyn_names ref good rest indent n later
 
 theorem Value.fieldsSyn_names (ref : CellId → Ref) (good : ∀ c n, ref c = .name n → nameOk n = true)
-    (fields : List (CellId × Value)) (indent : Nat) (n : String)
+    {allows : CellId → Prop} (fields : Fields allows) (indent : Nat) (n : String)
     (here : Piece.tok (.name n) ∈ Syn.fieldsPieces indent (Value.fieldsSyn ref fields)) : nameOk n = true := by
   cases fields with
   | nil => simp [Value.fieldsSyn, Syn.fieldsPieces] at here
-  | cons x rest =>
-    obtain ⟨l, v⟩ := x
+  | cons l _ v rest =>
     simp only [Value.fieldsSyn, Syn.fieldsPieces, List.mem_cons, List.mem_append, List.not_mem_nil, or_false,
       reduceCtorEq, false_or] at here
     rcases here with (((label | colon) | inside) | comma) | later
@@ -581,6 +515,23 @@ theorem Value.fieldsSyn_names (ref : CellId → Ref) (good : ∀ c n, ref c = .n
     · cases comma
     · exact Value.fieldsSyn_names ref good rest indent n later
 end
+
+/-- Every name in cells' definitions as they're written is some cell's. -/
+theorem Value.defsSyn_names (ref : CellId → Ref) (good : ∀ c n, ref c = .name n → nameOk n = true)
+    (defs : List (CellId × Value)) (indent : Nat) (n : String)
+    (here : Piece.tok (.name n) ∈ Syn.fieldsPieces indent (Value.defsSyn ref defs)) : nameOk n = true := by
+  induction defs with
+  | nil => simp [Value.defsSyn, Syn.fieldsPieces] at here
+  | cons x rest ih =>
+    obtain ⟨c, v⟩ := x
+    simp only [Value.defsSyn, Syn.fieldsPieces, List.mem_cons, List.mem_append, List.not_mem_nil, or_false,
+      reduceCtorEq, false_or] at here
+    rcases here with (((label | colon) | inside) | comma) | later
+    · exact good c n (Ref.tok_name label)
+    · cases colon
+    · exact Value.syn_names ref good v indent n inside
+    · cases comma
+    · exact ih later
 
 /-- The binders are written with their names in quotes: none as a bare
 name. -/
@@ -597,7 +548,7 @@ theorem File.of_names (d : Document) (lib : Library) (n : String) (here : Piece.
   simp only [File.pieces, File.of, List.mem_cons, List.mem_append, List.not_mem_nil, or_false, reduceCtorEq,
     Piece.tok.injEq, false_or, bindersPieces_names] at here
   rcases here with cells | root
-  · exact Value.fieldsSyn_names _ good _ 4 n cells
+  · exact Value.defsSyn_names _ good _ 4 n cells
   · cases at_root : d.root with
     | none => simp [at_root] at root
     | some r =>

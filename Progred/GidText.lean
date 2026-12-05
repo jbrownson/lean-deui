@@ -69,13 +69,13 @@ def parse (text : String) : IO (Except String Document) := do
 it is read without error, as a document with the same root and each cell
 defined the same.
 
-It holds for a document a file can hold (`Document.storable`), whatever
-the library its names come from, and whatever cells stand by for unbound
-names: its text binds every name it uses. -/
-theorem load_write (d : Document) (lib : Library) (ok : d.storable = true) (others : List (String × CellId)) :
+It holds for every document there is, whatever the library its names come
+from, and whatever cells stand by for unbound names: its text binds every
+name it uses. -/
+theorem load_write (d : Document) (lib : Library) (others : List (String × CellId)) :
     ∃ back, load others (write d lib) = .ok back ∧ back.root = d.root ∧ ∀ c : CellId, back.cells[c]? = d.cells[c]? := by
   -- Step 3: the document's tree is read back as the document.
-  obtain ⟨back, asDocument, same⟩ := File.document_of d lib ok others
+  obtain ⟨back, asDocument, same⟩ := File.document_of d lib others
   -- Step 1: the characters written are read back as the tree's tokens.
   have asTokens : lex (write d lib).toList = .ok (toks (File.of d lib).pieces) := by
     rw [write, String.toList_ofList]

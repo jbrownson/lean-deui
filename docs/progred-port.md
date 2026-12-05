@@ -404,10 +404,11 @@ completion, defs' `projection` and `offers`, handlers written in Grap.
   first keystroke, a run taken back is the document before the run.
   The join used to drop what took a keystroke back when it was at the
   same place as the step's first change, by the kind of change and its
-  path, and that this was enough wasn't looked at or proved. A record's fields are kept
-  in label order by everything that makes one; where a record isn't, a
-  write within it isn't taken back exactly by a write, and the root as it
-  was is put back. A step is made by `enact`, which is what `write` does
+  path, and that this was enough wasn't looked at or proved. A record's fields
+  are in label order by what a record is (`Fields`), and a list's
+  elements are kept in position order by everything that makes one;
+  where a list isn't, a write within it isn't taken back exactly by a
+  write, and the root as it was is put back. A step is made by `enact`, which is what `write` does
   with the changes a document written comes to; the laws are about it,
   so a change to the document made any other way isn't in them. One was:
   a new field's label was a cell made outright, and no step back took it
@@ -551,15 +552,22 @@ completion, defs' `projection` and `offers`, handlers written in Grap.
   it's given gets smaller (the characters left, the tokens left, the
   tree), and only the new ids for unbound names are made outside
   (`parse` is `load` with those).
-  - It's for a document a file can hold (`Document.storable`): every
-    record has its fields in label order. A file's record is its fields
-    in no order: they may be written in any, and are read into label
-    order, which is the order a record is kept in (`Value.setField`).
-    But a record in memory is a list that could be in another order,
-    and that one would come back rearranged. The editor makes none and
-    the reader gives none, by how they're written and not by a proof;
-    the fuzz checks it of every document it reaches. Save doesn't check
-    it.
+  - It's for every document there is; nothing is asked of one. A
+    file's record is its fields in no order: they may be written in
+    any, and are read into label order. A record in memory can only be
+    in that order, so there's none that would come back rearranged.
+    That's the record's type (`Fields`, `Progred/Gid.lean`): a field is
+    its label, its value, the fields after it, and a proof that its
+    label is one allowed there, which for a field after another means
+    later in the order of cells. `Fields.ascending` says it of every
+    record: each label is before every one after it, so none is there
+    twice. The proof is checked when the program is built and isn't
+    there when it runs: a field is three words, the label, the value
+    and the rest. It's our own type and not a standard one because the
+    proof has to be about labels alone: Lean doesn't accept a type
+    whose definition holds a proof about a container of that same
+    type, which is what a standard sorted map of values in a value
+    would be.
   - The older way of writing a literal, `{f64: 0x…}`, isn't read as a
     literal: it's the record it says, of one field. The Rust version's
     reader still turns it into one. No file kept in either repository

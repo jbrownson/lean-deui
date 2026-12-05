@@ -43,7 +43,7 @@ further than the value's fields. -/
 def whole : Value → Bool
   | .record fields =>
     ((Value.record fields).text?.isSome || (Value.record fields).u64?.isSome ||
-        (Value.record fields).f64?.isSome) && fields.length == 2 ||
+        (Value.record fields).f64?.isSome) && fields.toList.length == 2 ||
       (Value.record fields).literal? Kinds.bool == some [1] || (Value.record fields).literal? Kinds.bool == some [0]
   | _ => false
 
@@ -114,9 +114,10 @@ def itemTrees (path : Path) (hint : Hint) : List (Position × Value) → List (T
   | [] => []
   | (p, x) :: rest => tree (path ++ [.element p]) hint x :: itemTrees path hint rest
 
-def fieldTrees (path : Path) (hint : Hint) (kind : Option CellId) : List (CellId × Value) → List (Tree Label)
-  | [] => []
-  | (l, x) :: rest =>
+def fieldTrees (path : Path) (hint : Hint) (kind : Option CellId) {allows : CellId → Prop} :
+    Fields allows → List (Tree Label)
+  | .nil => []
+  | .cons l _ x rest =>
     tree (path ++ [.key l]) (fieldHint hint kind l (emptied x)) x :: fieldTrees path hint kind rest
 end
 
@@ -152,7 +153,7 @@ def itemLanding (p : Position) : List (Position × Value) → Nat × Bool
 step set lands among them. -/
 def landing : Value → Step → Option (Nat × Nat × Bool)
   | .record fields, .key l =>
-    if whole (shallow (.record fields)) then none else some (fields.length, fieldLanding l fields)
+    if whole (shallow (.record fields)) then none else some (fields.toList.length, fieldLanding l fields.toList)
   | .list items, .element p => some (items.length, itemLanding p items)
   | _, _ => none
 
@@ -200,7 +201,7 @@ def removeEdits (path : Path) (hint : Hint) (v v' : Value) (s : Step) : List (Tr
   if whole (shallow v) || whole (shallow v') then [.replace (tree hang path hint v')]
   else
     match v, s with
-    | .record fields, .key l => [.reshape (label path hint v') (keptWhere (·.1 != l) fields 0)]
+    | .record fields, .key l => [.reshape (label path hint v') (keptWhere (·.1 != l) fields.toList 0)]
     | .list items, .element p => [.reshape (label path hint v') (keptWhere (·.1 != p) items 0)]
     | _, _ => [.replace (tree hang path hint v')]
 
@@ -230,14 +231,11 @@ def rewrite (path : Path) (hint : Hint) (v : Value) :
 
 /-! ### The edits are right -/
 
-theorem fieldTrees_eq (path : Path) (hint : Hint) (kind : Option CellId) (fields : List (CellId × Value)) :
-    fieldTrees hang path hint kind fields =
-      fields.map fun f => tree hang (path ++ [.key f.1]) (fieldHint hint kind f.1 (emptied f.2)) f.2 := by
-  induction fields with
-  | nil => rfl
-  | cons f rest ih =>
-    obtain ⟨l, x⟩ := f
-    simp [fieldTrees, ih]
+theorem fieldTrees_eq (path : Path) (hint : Hint) (kind : Option CellId) {allows : CellId → Prop} :
+    (fields : Fields allows) → fieldTrees hang path hint kind fields =
+      fields.toList.map fun f => tree hang (path ++ [.key f.1]) (fieldHint hint kind f.1 (emptied f.2)) f.2
+  | .nil => rfl
+  | .cons _ _ _ rest => by simp [fieldTrees, fieldTrees_eq path hint kind rest]
 
 theorem itemTrees_eq (path : Path) (hint : Hint) (items : List (Position × Value)) :
     itemTrees hang path hint items = items.map fun f => tree hang (path ++ [.element f.1]) hint f.2 := by
@@ -247,10 +245,10 @@ theorem itemTrees_eq (path : Path) (hint : Hint) (items : List (Position × Valu
     obtain ⟨p, x⟩ := f
     simp [itemTrees, ih]
 
-theorem tree_record (path : Path) (hint : Hint) (fields : List (CellId × Value))
+theorem tree_record (path : Path) (hint : Hint) (fields : Record)
     (h : whole (shallow (.record fields)) = false) :
     tree hang path hint (.record fields) = .node (label path hint (.record fields))
-      (fields.map fun f =>
+      (fields.toList.map fun f =>
         tree hang (path ++ [.key f.1]) (fieldHint hint (Value.record fields).kind? f.1 (emptied f.2)) f.2) := by
   have leaf : (label path hint (.record fields)).leaf = false := h
   rw [tree]
@@ -532,67 +530,69 @@ theorem setEdits_ok (path : Path) (hint : Hint) (v v' : Value) (s : Step) (x : V
     · -- A record, a field set.
       rename_i fields l
       subst hset
-      obtain ⟨h1, h2, h3⟩ := fieldLanding_ok l x fields
+      obtain ⟨h1, h2, h3⟩ := fieldLanding_ok l x fields.toList
       simp only [landing]
       cases hwv : whole (shallow (.record fields)) with
       | true => rfl
       | false =>
         simp only [Bool.false_eq_true, ite_false]
-        rw [tree_record hang _ _ _ hwv, tree_record hang _ _ _ hw, hkind]
+        rw [tree_record hang _ _ _ hwv, tree_record hang _ _ _ hw, hkind, Fields.toList_set]
         generalize hT : (fun f : CellId × Value =>
           tree hang (path ++ [.key f.1]) (fieldHint hint (Value.record fields).kind? f.1 (emptied f.2)) f.2) = T
-        have hfresh : tree hang (path ++ [.key l]) (stepHint hint (.record (Value.setField fields l x)) (.key l) x) x =
+        have hfresh : tree hang (path ++ [.key l]) (stepHint hint (.record (fields.set l trivial x)) (.key l) x) x =
             T (l, x) := by
           rw [← hT]
           simp only [stepHint, hkind]
         rw [hfresh]
-        generalize fieldLanding l fields = land at h1 h2 h3
+        generalize fieldLanding l fields.toList = land at h1 h2 h3
         obtain ⟨i, rep⟩ := land
         cases rep with
         | false =>
           simp only [Bool.false_eq_true, ite_false, Nat.add_zero] at h2 ⊢
           have := set_between T (label path hint (.record fields))
-            (label path hint (.record (Value.setField fields l x))) fields i i h1 h1 (T (l, x))
-          rw [h2] at this ⊢
+            (label path hint (.record (fields.set l trivial x))) fields.toList i i h1 h1 (T (l, x))
+          rw [h2]
           show Tree.Edit.apply _ _ = _
           simpa using this
         | true =>
           obtain ⟨c, hc, hf⟩ := h3 rfl
-          have hlt : i < fields.length := (List.getElem?_eq_some_iff.mp hc).1
+          have hlt : i < fields.toList.length := (List.getElem?_eq_some_iff.mp hc).1
           simp only [ite_true] at h2 ⊢
           cases inner with
           | none =>
             have := set_between T (label path hint (.record fields))
-              (label path hint (.record (Value.setField fields l x))) fields i (i + 1) h1 hlt (T (l, x))
-            rw [h2] at this ⊢
+              (label path hint (.record (fields.set l trivial x))) fields.toList i (i + 1) h1 hlt (T (l, x))
+            rw [h2]
             show Tree.Edit.apply _ _ = _
             simpa using this
           | some es =>
             obtain ⟨c0, hstep, hemp, hrun⟩ := hinner es rfl
             have same : c0 = c := by
-              simp only [Value.step?, Value.field?, hf, Option.map_some, Option.some.injEq] at hstep
+              simp only [Value.step?, Value.field?, Fields.get?_eq, hf, Option.map_some, Option.some.injEq] at hstep
               exact hstep.symm
             subst same
-            have hsh : shallow (.record (Value.setField fields l x)) = shallow (.record fields) := by
+            have hsh : shallow (.record (fields.set l trivial x)) = shallow (.record fields) := by
               simp only [shallow]
-              rw [h2, map_replace (fun f : CellId × Value => (f.1, emptied f.2)) fields i (l, c0) (l, x) hc
+              refine congrArg Value.record (Fields.toList_inj _ _ ?_)
+              simp only [Fields.toList_mapValues, Fields.toList_set]
+              rw [h2, map_replace (fun f : CellId × Value => (f.1, emptied f.2)) fields.toList i (l, c0) (l, x) hc
                 (by simp [hemp])]
             have hrun' : run (Tree.edits Label) es (T (l, c0)) = T (l, x) := by
               rw [← hT]
               simp only [stepHint] at hrun
               simp only [hemp]
               exact hrun
-            have inner_ := set_inner T (label path hint (.record fields)) fields i l c0 x hc es hrun'
-            have len : ((fields.take i ++ (l, x) :: fields.drop (i + 1)).map T).length = fields.length := by
+            have inner_ := set_inner T (label path hint (.record fields)) fields.toList i l c0 x hc es hrun'
+            have len : ((fields.toList.take i ++ (l, x) :: fields.toList.drop (i + 1)).map T).length = fields.toList.length := by
               simp
               omega
-            cases hr : reads (shallow (.record (Value.setField fields l x))) with
+            cases hr : reads (shallow (.record (fields.set l trivial x))) with
             | true =>
               simp only [ite_true]
               rw [run_append_single, inner_, h2, ← len]
               exact relabel _ _ _
             | false =>
-              have hlab : label path hint (.record (Value.setField fields l x)) =
+              have hlab : label path hint (.record (fields.set l trivial x)) =
                   label path hint (.record fields) := by
                 simp only [label, labelOf, hsh] at hr ⊢
                 simp [hr]
@@ -623,11 +623,11 @@ theorem removeEdits_ok (path : Path) (hint : Hint) (v v' : Value) (s : Step) (hw
     · rename_i fields l
       subst hw
       show Tree.Edit.apply _ _ = _
-      rw [tree_record hang _ _ _ hv, tree_record hang _ _ _ hv', hkind]
+      rw [tree_record hang _ _ _ hv, tree_record hang _ _ _ hv', hkind, Fields.toList_erase]
       simp only [Tree.Edit.apply]
       have := keptWhere_ok
         (fun f => tree hang (path ++ [.key f.1]) (fieldHint hint (Value.record fields).kind? f.1 (emptied f.2)) f.2)
-        (fun f : CellId × Value => f.1 != l) fields []
+        (fun f : CellId × Value => f.1 != l) fields.toList []
       simp only [List.length_nil, List.nil_append] at this
       rw [this]
 

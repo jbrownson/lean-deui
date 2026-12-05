@@ -95,9 +95,10 @@ def failingIn (results : List (Value × Outcome)) (path : Path) : Value → List
   | .list items => failingItems results path items
   | _ => []
 
-def failingFields (results : List (Value × Outcome)) (path : Path) : List (CellId × Value) → List Path
-  | [] => []
-  | (l, x) :: rest => failingIn results (path ++ [.key l]) x ++ failingFields results path rest
+def failingFields (results : List (Value × Outcome)) (path : Path) {allows : CellId → Prop} :
+    Fields allows → List Path
+  | .nil => []
+  | .cons l _ x rest => failingIn results (path ++ [.key l]) x ++ failingFields results path rest
 
 def failingItems (results : List (Value × Outcome)) (path : Path) : List (Position × Value) → List Path
   | [] => []

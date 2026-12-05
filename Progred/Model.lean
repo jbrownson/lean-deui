@@ -72,7 +72,7 @@ def writtenAt : List (Position × Value) → Nat → List Step → Option Value 
 def withEntries (root : Option Value) (items : List (Position × Value)) : Option Value :=
   match root with
   | some (.record fields) =>
-    some (.record (fields.map fun f => if f.1 == Kinds.entries then (f.1, Value.list items) else f))
+    some (.record (fields.mapValues fun l v => if l == Kinds.entries then Value.list items else v))
   | other => other
 
 /-- The root after a change to its notebook's entries, if it's a notebook. -/
@@ -896,7 +896,7 @@ def selectionOf (o : Occ) : Option Selection :=
 def lineOf (v : Value) : Option String :=
   match v with
   | .record fields =>
-    if fields.length != 2 then none
+    if fields.toList.length != 2 then none
     else match v.text?, v.u64?, v.f64? with
       | some s, _, _ => some s
       | _, some n, _ => some (toString n)

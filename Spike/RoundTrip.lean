@@ -11,4 +11,4 @@ def main (args : List String) : IO Unit := do
       | .error e => IO.println s!"{path}: reread failed: {e}"
       | .ok d2 =>
         let same := d.root == d2.root && d.cells.toList == d2.cells.toList
-        IO.println s!"{path}: {d.cells.size} cells, {out.length} characters, {if d.storable then "one a file can hold" else "NOT ONE A FILE CAN HOLD"}, round trip {if same then "same" else "DIFFERENT"}"
+        IO.println s!"{path}: {d.cells.size} cells, {out.length} characters, round trip {if same then "same" else "DIFFERENT"}"

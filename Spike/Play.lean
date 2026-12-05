@@ -215,12 +215,7 @@ unsafe def main (args : List String) : IO Unit := do
           failed := true
           IO.println s!"seed {seed + r}: {", ".intercalate ws}, after: {" ".intercalate played}"
           break
-      -- The document is one a file can hold: what `GidText.load_write` asks.
-      if !failed && !f.state.doc.storable then
-        bad := bad + 1
-        failed := true
-        IO.println s!"seed {seed + r}: the document isn't one a file can hold, after: {" ".intercalate played}"
-      -- And so what's written is read back the same: the law, seen in the built program.
+      -- What's written is read back the same: `GidText.load_write`, seen in the built program.
       if !failed then
         let d := f.state.doc
         match ← GidText.parse (GidText.write d f.state.library) with

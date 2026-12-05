@@ -169,7 +169,8 @@ version does, what this one decides, and what isn't here yet.
 
 - `Gid.lean`, `Kinds.lean`, `Builtin.lean`: the data. A document is a root
   value and a table of cells; a value is a cell, a blob, a list or a record
-  whose labels are cells. Kinds, literals and names are conventions on top,
+  whose labels are cells. A record's fields can only be in label order,
+  with no label twice: that's its type (`Fields`), not something kept up. Kinds, literals and names are conventions on top,
   with the Rust version's cell ids, and the built-in library names them and
   holds the functions Lean supplies.
 - `GidText.lean`: documents as text files; the Rust version's files read.

@@ -53,6 +53,18 @@ theorem find_setField_other (fields : List (CellId × Value)) (label : CellId) (
       · simp [e]
       · simp [e, ih]
 
+/-- A field set is the field read. -/
+theorem _root_.Progred.Fields.get?_set_same {allows : CellId → Prop} (fs : Fields allows) (label : CellId)
+    (allowed : allows label) (x : Value) : (fs.set label allowed x).get? label = some x := by
+  rw [Fields.get?_eq, Fields.toList_set, find_setField_same]
+  rfl
+
+/-- And every other field reads as it did. -/
+theorem _root_.Progred.Fields.get?_set_other {allows : CellId → Prop} (fs : Fields allows) (label : CellId)
+    (allowed : allows label) (x : Value) (l : CellId) (hne : l ≠ label) :
+    (fs.set label allowed x).get? l = fs.get? l := by
+  rw [Fields.get?_eq, Fields.toList_set, find_setField_other _ _ _ _ hne, Fields.get?_eq]
+
 theorem find_setElement_same (items : List (Position × Value)) (p : Position) (x : Value) :
     (setElement items p x).find? (·.1 == p) = some (p, x) := by
   induction items with
@@ -96,7 +108,7 @@ theorem step_setStep_same (v : Value) (s : Step) (x v' : Value) (h : v.setStep s
   · subst h
     simp [step?, find_setElement_same]
   · subst h
-    simp [step?, field?, find_setField_same]
+    simp [step?, field?, Fields.get?_set_same]
 
 /-- And every other step leads where it did. -/
 theorem step_setStep_other (v : Value) (s : Step) (x v' : Value) (h : v.setStep s x = some v') (st : Step)
@@ -109,7 +121,7 @@ theorem step_setStep_other (v : Value) (s : Step) (x v' : Value) (h : v.setStep 
     | follow => rfl
   · subst h
     cases st with
-    | key l => simp [step?, field?, find_setField_other _ _ _ l (fun e => hne (by rw [e]))]
+    | key l => simp [step?, field?, Fields.get?_set_other _ _ _ _ l (fun e => hne (by rw [e]))]
     | element q => rfl
     | follow => rfl
 
@@ -171,6 +183,12 @@ theorem find_filter_other {α β : Type} [BEq α] [LawfulBEq α] (xs : List (α 
       simp only [keep, ite_true]
       rw [List.find?_cons, ih]
 
+/-- With a field erased, every other field reads as it did. -/
+theorem _root_.Progred.Fields.get?_erase_other {allows : CellId → Prop} (fs : Fields allows)
+    (onward : ∀ a b, allows a → After a b → allows b) (label l : CellId) (hne : l ≠ label) :
+    (fs.erase onward label).get? l = fs.get? l := by
+  rw [Fields.get?_eq, Fields.toList_erase, find_filter_other _ _ _ hne, Fields.get?_eq]
+
 /-- After a step is taken away, every other step leads where it did. -/
 theorem step_withoutStep_other (v : Value) (s : Step) (v' : Value) (h : v.withoutStep s = some v') (st : Step)
     (hne : st ≠ s) : v'.step? st = v.step? st := by
@@ -182,7 +200,7 @@ theorem step_withoutStep_other (v : Value) (s : Step) (v' : Value) (h : v.withou
     | follow => rfl
   · subst h
     cases st with
-    | key l => simp [step?, field?, find_filter_other _ _ l (fun e => hne (by rw [e]))]
+    | key l => simp [step?, field?, Fields.get?_erase_other _ _ _ l (fun e => hne (by rw [e]))]
     | element q => rfl
     | follow => rfl
 

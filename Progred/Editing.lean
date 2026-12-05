@@ -79,7 +79,7 @@ partial def settle (m : Model) (path : Path) : Model :=
         match (places m v).find? fun l => v.field? l == some (.list []) && l != Kinds.params with
         | some l => settle m (path ++ [.key l])
         | none => m.rest path
-    | none => if fields.isEmpty then m.openAt path .label else m.rest path
+    | none => if fields.toList.isEmpty then m.openAt path .label else m.rest path
   | _ => m.rest path
 
 /-- The model with a value written at a path, the selection settled in it.
@@ -169,7 +169,7 @@ def valueOffers (m : Model) (path : Path) (query : String) : List Offer :=
         | none => [])
     let makers : List Offer := [
       ⟨"list", "[", true, fun m => m.put path (.list [])⟩,
-      ⟨"record", "{", true, fun m => m.put path (.record [])⟩,
+      ⟨"record", "{", true, fun m => m.put path (.record .nil)⟩,
       ⟨"cell", "(", true, fun m => let (id, m) := m.fresh; m.put path (.cell id)⟩]
     let kinds : List Offer := (kindsOffered m).map fun (k, name) =>
       ⟨name, "kind", true, fun m => m.putNew path k⟩
@@ -209,14 +209,14 @@ named as typed. -/
 def labelOffers (m : Model) (path : Path) (query : String) : List Offer :=
   match m.at? path with
   | some v@(.record fields) =>
-    let lacks (l : CellId) := !fields.any (·.1 == l)
+    let lacks (l : CellId) := (fields.get? l).isNone
     let offer (l : CellId) (detail : String) : Option Offer :=
       (matchRank query (m.doc.shown m.library l)).map fun _ =>
         ⟨m.doc.shown m.library l, detail, false, fun m => m.openAt (path ++ [.key l])⟩
     let declared := (places m v).filter lacks |>.filterMap (offer · "field")
     let labels := m.doc.cells.toList.filterMap fun (c, d) =>
       match d with
-      | .record [(l, _)] => if l == Kinds.name && lacks c && !(places m v).contains c then offer c "label" else none
+      | .record (.cons l _ _ .nil) => if l == Kinds.name && lacks c && !(places m v).contains c then offer c "label" else none
       | _ => none
     let common := ([Kinds.name, Kinds.isa].filter fun l => lacks l && !(places m v).contains l).filterMap (offer · "field")
     let new : List Offer :=

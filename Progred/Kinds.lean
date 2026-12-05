@@ -66,7 +66,7 @@ def kind? (v : Value) : Option CellId :=
 
 /-- A record of a kind, from its other fields. -/
 def ofKind (kind : CellId) (fields : List (CellId × Value)) : Value :=
-  .record (fields.foldl (fun acc (l, v) => setField acc l v) [(Kinds.isa, .cell kind)])
+  .record (fields.foldl (fun record (l, v) => record.set l trivial v) (.cons Kinds.isa trivial (.cell kind) .nil))
 
 /-- A literal: a record of a kind with its bytes. -/
 def literal (kind : CellId) (bytes : List UInt8) : Value :=

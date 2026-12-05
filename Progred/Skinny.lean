@@ -132,7 +132,7 @@ partial def term (bound : List CellId) (at_ : Where) (v : Value) : M Term := do
         | none => fail n s!"{doc.shown lib c} isn't a function Lean supplies"
       else
         match d with
-        | .record [(l, _)] =>
+        | .record (.cons l _ _ .nil) =>
           if l == Kinds.name then fail n s!"{doc.shown lib c} is only a name: it has no value"
           else term bound (into at_ [.follow]) d
         | _ => term bound (into at_ [.follow]) d

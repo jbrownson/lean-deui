@@ -30,7 +30,7 @@ def faint (content : String) : Value := call Layout.faint [(Layout.faintContent,
 def part (label : String) : Value := call Layout.part [(Layout.partField, .cell (cell! label))]
 
 /-- A record's field, given the field's id: an empty record if it has none. -/
-def field (v : Value) (label : String) : Value := (v.field? (cell! label)).getD (.record [])
+def field (v : Value) (label : String) : Value := (v.field? (cell! label)).getD (.record .nil)
 
 /-- A value as a number: 0 if it isn't one. -/
 def number (v : Value) : Float :=

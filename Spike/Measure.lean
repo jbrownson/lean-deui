@@ -29,9 +29,7 @@ def sharedValue (k n : Nat) : Value :=
 /-- A notebook of `n` entries, each a record of a few fields and a list, and
 a reference to one of ten shared cells, which it shows. -/
 def notebook (n : Nat) : Document :=
-  -- A record as the editor and the files make them: its fields in label order.
-  let record (fields : List (CellId × Value)) : Value :=
-    .record (fields.foldl (fun acc (l, v) => Value.setField acc l v) [])
+  let record (fields : List (CellId × Value)) : Value := .record (Fields.ofList fields)
   let entry (i : Nat) : Value :=
     record [(Kinds.name, Value.text s!"entry {i}"),
       (Kinds.fields, .list ((Position.spread 12).zip ((List.range 12).map fun j => Value.u64 (i * j)))),

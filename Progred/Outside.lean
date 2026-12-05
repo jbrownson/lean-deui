@@ -69,7 +69,7 @@ partial def recordsOf (k : CellId) (found : Array Value) : Value → Array Value
   | .list items => items.foldl (fun found (_, v) => recordsOf k found v) found
   | v@(.record fields) =>
     let found := if v.kind? == some k && !found.contains v then found.push v else found
-    fields.foldl (fun found (_, w) => recordsOf k found w) found
+    fields.toList.foldl (fun found (_, w) => recordsOf k found w) found
 
 /-- What the projections that are functions give: for each def whose
 projection isn't a layout as it stands, its function run on every record of

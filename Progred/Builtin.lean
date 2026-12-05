@@ -113,7 +113,7 @@ def Function.isType (f : Function) : Bool :=
 
 def function? (c : CellId) : Option Function := functions.find? (·.id == c)
 
-def named (name : String) : Value := .record [(Kinds.name, Value.text name)]
+def named (name : String) : Value := .record (.cons Kinds.name trivial (Value.text name) .nil)
 
 /-- A kind's definition: its name and its fields, in the order its records
 show them. -/

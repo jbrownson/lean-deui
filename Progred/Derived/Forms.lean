@@ -84,6 +84,9 @@ def nameHole (path : Path) (missing : String) : Doc :=
   | _, some (typed, _) => occ w path .hole (Display.typing typed .name)
   | none, none => occ w path .hole (dim missing)
 
+/-- A field's value, among a record's fields as a list. -/
+def valueOf (fields : List (CellId × Value)) (l : CellId) : Option Value := (fields.find? (·.1 == l)).map (·.2)
+
 /-- Where a field's value is among a record's kids. -/
 def slotOf (fields : List (CellId × Value)) (l : CellId) : Option Nat := fields.findIdx? (·.1 == l)
 
@@ -214,7 +217,7 @@ def kinded (path : Path) (k : CellId) (fields : List (CellId × Value)) : Doc :=
 
 /-- A notebook: its entries; one with no list of them, as a field. -/
 def notebook (path : Path) (fields : List (CellId × Value)) : Doc :=
-  match (Value.record fields).field? Kinds.entries with
+  match valueOf fields Kinds.entries with
   | some (.list _) => at_ w path fields Kinds.entries
   | _ => .row [t "notebook " .name, field look w path fields Kinds.entries]
 
@@ -248,7 +251,7 @@ def lambda (path : Path) (fields : List (CellId × Value)) : Doc :=
 /-- A call: the function, then its arguments by parameter; a function
 written between two arguments goes between them. -/
 def call (path : Path) (fields : List (CellId × Value)) : Doc :=
-  let fn := (Value.record fields).field? Kinds.function
+  let fn := valueOf fields Kinds.function
   let params : List CellId :=
     match fn with
     | some (.cell c) => cellsOf ((look c).bind (·.field? Kinds.params))
@@ -307,8 +310,9 @@ def drawn (l : Label) : Doc :=
   | .cell c => cell look l.opened c
   | .blob b => t (GidText.hex b) .number (mono := true)
   | .list items => list w l.path items
-  | .record fields =>
+  | .record held =>
     let v := l.value
+    let fields := held.toList
     if (v.text?.isSome || v.u64?.isSome || v.f64?.isSome) && fields.length == 2 then Display.line v none
     else if v.literal? Kinds.bool == some [1] then t "true" .name
     else if v.literal? Kinds.bool == some [0] then t "false" .name
@@ -397,7 +401,8 @@ def shape (l : Label) : Doc :=
   | .paramType =>
     -- A parameter's definition, as its type: drawn if it has one, or one is being given.
     match l.value with
-    | .record fields =>
+    | .record record =>
+      let fields := record.toList
       if (slotOf fields Kinds.type_).isSome || pendingAt w (l.path ++ [.key Kinds.type_]) then
         .row [dim ": ", at_ w l.path fields Kinds.type_]
       else .row []
@@ -420,7 +425,7 @@ def stored (l : Label) : List CellId :=
   | .cell c => [c]
   | .record fields =>
     if l.leaf then []
-    else fields.map (·.1) ++ fields.filterMap fun (_, x) => match x with | .cell c => some c | _ => none
+    else fields.toList.map (·.1) ++ fields.toList.filterMap fun (_, x) => match x with | .cell c => some c | _ => none
   | _ => []
 
 /-- The label of a field the selection is adding to a record, which the
@@ -440,7 +445,7 @@ def keys1 (sel : Option Selection) (l : Label) : List CellId := pending sel l ++
 
 /-- The cells a definition names, in its fields and the lists they hold. -/
 def mentions : Value → List CellId
-  | .record fields => fields.flatMap fun (_, x) => match x with
+  | .record fields => fields.toList.flatMap fun (_, x) => match x with
     | .cell c => [c]
     | .list items => items.filterMap fun (_, y) => match y with | .cell c => some c | _ => none
     | _ => []
@@ -945,16 +950,16 @@ theorem selKey_seenBy (sel : Option Selection) (l : Label) : ∀ k ∈ selKey (s
         · simp [selKey] at hk
       · simp [selKey] at hk
 
-theorem cellOf_field (fields : List (CellId × Value)) (x : CellId) :
+theorem cellOf_field (fields : Record) (x : CellId) :
     ∀ k ∈ cellOf ((Value.record fields).field? x),
-      k ∈ fields.filterMap fun (_, y) => match y with | .cell c => some c | _ => none := by
+      k ∈ fields.toList.filterMap fun (_, y) => match y with | .cell c => some c | _ => none := by
   intro k hk
-  simp only [Value.field?] at hk
-  cases hf : fields.find? (·.1 == x) with
+  simp only [Value.field?, Fields.get?_eq] at hk
+  cases hf : fields.toList.find? (·.1 == x) with
   | none => simp [hf, cellOf] at hk
   | some f =>
     obtain ⟨l, y⟩ := f
-    have hm : (l, y) ∈ fields := List.mem_of_find?_eq_some hf
+    have hm : (l, y) ∈ fields.toList := List.mem_of_find?_eq_some hf
     rw [hf] at hk
     cases y with
     | cell c =>

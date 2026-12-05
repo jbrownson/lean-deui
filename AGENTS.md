@@ -89,16 +89,14 @@ Read `README.md` first for what the repository is.
   `restDrawn`, `restStepped`), and the fuzz says when one didn't and the
   selection had to be landed.
 - A document saved and loaded is the document: `GidText.load_write`, for
-  a document a file can hold (`Document.storable`). It's three laws end
+  every document there is. It's three laws end
   to end, and a change to how something is written or read is a change
   to the step it's in and that step's law: characters and tokens
   (`GidText/Token.lean`, `lex_spell`), tokens and the tree
   (`GidText/Syntax.lean`, `File.read_pieces`), the tree and the document
   (`GidText/Values.lean`, `File.document_of`). The readers aren't
   `partial` and take no fuel: one that calls itself does so on less than
-  it was given, and says so in its type (`Left`). Something that makes a
-  record another way than `setField` has to keep its labels in order,
-  or the document isn't one the law is about; the fuzz says so.
+  it was given, and says so in its type (`Left`).
 - An event the editor doesn't answer makes no edits (`event` gives none),
   and no edits ask nothing of the view and settle nothing.
 - The view is incremental steps composed (`Progred/Editor.lean`), and
@@ -181,9 +179,19 @@ Read `README.md` first for what the repository is.
   the document: no step would know of it. The fuzz takes
   every step back after each run and says if that isn't the document it
   began from.
-- A record is made with `Value.setField`, which keeps its fields in label
-  order, never as a literal list of fields: a write within one that isn't
-  in order can't be taken back by a write.
+- A record's fields are a `Fields` (`Progred/Gid.lean`), which can only
+  be in label order with no label twice (`Fields.ascending`): putting a
+  field first takes a proof that the next label is after it, so there's
+  nothing to remember and nothing to check. One is made with
+  `Fields.set`, `Fields.ofList` or `Value.ofKind`, which need no proof
+  from the caller, or with `.cons` and the proof. What reads a record's
+  fields without going into their values takes `toList`; `get?_eq`,
+  `toList_set`, `toList_erase` and `toList_mapValues` say what the
+  record's functions are of that list, and `toList_inj` that the list
+  is the record, so a law about the list is a law about the record. A
+  function that calls itself on the fields' values goes over `Fields`
+  itself, a case for `.nil` and one for `.cons`, as `tree` and
+  `Value.syn` do.
 - Skinny is the language: the subset of Lean that `Progred/Skinny.lean`
   makes from a document. A function Lean supplies is a cell in
   `Progred/Builtin.lean` and a case in `Skinny.supplied`; what code is run
