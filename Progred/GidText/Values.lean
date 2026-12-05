@@ -23,14 +23,6 @@ open Progred
 
 /-! ## Reading: from what's written to values -/
 
-/-- A record of one field, a literal kind holding a blob, is the older way
-of writing a literal. -/
-def legacy : Value → Value
-  | .record [(k, .blob b)] =>
-    if k == Kinds.f64 || k == Kinds.u64 || k == Kinds.text || k == Kinds.bool then Value.literal k b
-    else .record [(k, .blob b)]
-  | v => v
-
 /-- A record's fields with one more, kept in label order. A label that's
 there already is an error. -/
 def addField (fields : List (CellId × Value)) (label : CellId) (v : Value) : Except String (List (CellId × Value)) :=
@@ -50,7 +42,7 @@ def Syn.value (cell : Ref → Except String CellId) : Syn → Except String Valu
   | .blob bytes => .ok (.blob bytes)
   | .text s => .ok (Value.text s)
   | .list items => (Syn.itemsValue cell items).map .list
-  | .record fields => (Syn.fieldsValue cell fields).map fun fs => legacy (.record fs)
+  | .record fields => (Syn.fieldsValue cell fields).map .record
 
 def Syn.itemsValue (cell : Ref → Except String CellId) : List (Position × Syn) → Except String (List (Position × Value))
   | [] => .ok []
@@ -161,11 +153,11 @@ end
 
 /-! ## What a file can hold
 
-Two things a value in memory can be that no file says. A record's fields
-are kept in label order, and read into that order, so a record with its
-fields in another order would come back rearranged. And a record of one
-field, a literal kind holding a blob, would come back as a literal
-(`legacy`). The editor makes neither; `storable` says so of a value. -/
+One thing a value in memory can be that no file says. A file's record is
+its fields, in no order: they're read into label order, whatever order
+they're written in. A record in memory is a list, and one with its fields
+in another order would come back rearranged. The editor keeps every record
+in label order (`Value.setField`); `storable` says so of a value. -/
 
 /-- Labels each less than the next: the order a record keeps its fields
 in. -/
@@ -175,12 +167,12 @@ def GidText.ascending : List (CellId × Value) → Bool
 
 mutual
 /-- Whether a value is one a file can hold: every record in it has its
-fields in label order and isn't the older way of writing a literal. -/
+fields in label order. -/
 def Value.storable : Value → Bool
   | .cell _ => true
   | .blob _ => true
   | .list items => Value.itemsStorable items
-  | .record fields => ascending fields && legacy (.record fields) == .record fields && Value.fieldsStorable fields
+  | .record fields => ascending fields && Value.fieldsStorable fields
 
 def Value.itemsStorable : List (Position × Value) → Bool
   | [] => true
@@ -322,12 +314,12 @@ theorem Value.syn_value (ref : CellId → Ref) (cell : Ref → Except String Cel
     simp [Value.syn, Syn.value, inside, Except.map]
   | record fields =>
     simp only [Value.storable, Bool.and_eq_true] at ok
-    obtain ⟨⟨order, notLegacy⟩, inside⟩ := ok
+    obtain ⟨order, inside⟩ := ok
     rw [Value.syn]
     split
     · next s isText => simp [Syn.value, quoted?_text isText]
     · have read := Value.fieldsSyn_value ref cell back fields order inside
-      simp [Syn.value, read, Except.map, eq_of_beq notLegacy]
+      simp [Syn.value, read, Except.map]
 
 theorem Value.itemsSyn_value (ref : CellId → Ref) (cell : Ref → Except String CellId) (back : ∀ c, cell (ref c) = .ok c)
     (items : List (Position × Value)) (ok : Value.itemsStorable items = true) :

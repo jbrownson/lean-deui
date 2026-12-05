@@ -552,12 +552,18 @@ completion, defs' `projection` and `offers`, handlers written in Grap.
   tree), and only the new ids for unbound names are made outside
   (`parse` is `load` with those).
   - It's for a document a file can hold (`Document.storable`): every
-    record has its fields in label order, which is the order they're
-    kept in and read into, and none is a record of one field, a literal
-    kind holding a blob, which is read as the older way of writing a
-    literal. The editor makes neither and the reader gives neither, by
-    how they're written and not by a proof; the fuzz checks it of every
-    document it reaches. Save doesn't check it.
+    record has its fields in label order. A file's record is its fields
+    in no order: they may be written in any, and are read into label
+    order, which is the order a record is kept in (`Value.setField`).
+    But a record in memory is a list that could be in another order,
+    and that one would come back rearranged. The editor makes none and
+    the reader gives none, by how they're written and not by a proof;
+    the fuzz checks it of every document it reaches. Save doesn't check
+    it.
+  - The older way of writing a literal, `{f64: 0x…}`, isn't read as a
+    literal: it's the record it says, of one field. The Rust version's
+    reader still turns it into one. No file kept in either repository
+    is written that way.
   - Two things are checked when writing where a proof would have been
     long. A record is written as a quoted text only if it is exactly
     the record that text is read as (`quoted?`), so nothing is proved
