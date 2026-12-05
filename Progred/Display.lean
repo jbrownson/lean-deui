@@ -377,9 +377,10 @@ def line (v : Value) (typed : Option String) : Doc :=
       | none => content .ink ""
 
 /-- A cell: open, its definition in parentheses; closed, its name, or its
-kind and short id. -/
+kind and short id. One with no definition, the document's or the
+library's, is drawn open on a hole, where a definition is given. -/
 def cell (path : Path) (c : CellId) (plain : Bool) : B Doc := do
-  if isOpen s path c plain then
+  if (s.doc.lookup? s.library c).isNone || isOpen s path c plain then
     return .row [delim "(", ← kid errors .follow, delim ")"]
   else
     match s.doc.name? s.library c with

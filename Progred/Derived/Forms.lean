@@ -115,9 +115,12 @@ def ordered (fields : List (CellId × Value)) : List (CellId × Value) :=
   ((named.toArray.qsort (fun a b => a.1.getD "" < b.1.getD "")).toList ++ unnamed).map (·.2)
 
 /-- A cell: open, its definition, hung under it, in parentheses; closed,
-its name, or its kind and short id. -/
-def cell (opened : Bool) (c : CellId) : Doc :=
+its name, or its kind and short id. One with no definition has nothing
+hung under it, and is drawn open on a hole, where a definition is
+given. -/
+def cell (path : Path) (opened : Bool) (c : CellId) : Doc :=
   if opened then .row [delim "(", .slot 0, delim ")"]
+  else if (look c).isNone then .row [delim "(", hole w (path ++ [.follow]), delim ")"]
   else
   match name? look c with
   | some n => t n .name
@@ -307,7 +310,7 @@ def projection (layouts : List (Value × Value × Value)) (k : CellId) : Option 
 /-- A value, by the first form that takes it. -/
 def drawn (l : Label) : Doc :=
   match l.value with
-  | .cell c => cell look l.opened c
+  | .cell c => cell look w l.path l.opened c
   | .blob b => t (GidText.hex b) .number (mono := true)
   | .list items => list w l.path items.toList
   | .record held =>

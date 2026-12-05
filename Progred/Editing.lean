@@ -82,13 +82,22 @@ partial def settle (m : Model) (path : Path) : Model :=
     | none => if fields.size == 0 then m.openAt path .label else m.rest path
   | _ => m.rest path
 
+/-- The model with the cell drawn open whose definition a path is to: a
+definition just given is shown, wherever its cell is drawn. For any
+other path, the model as it is. -/
+def unfolded (m : Model) (path : Path) : Model :=
+  if path.getLast? == some .follow then
+    m.folding ((path.dropLast, false) :: m.folds.filter (·.1 != path.dropLast))
+  else m
+
 /-- The model with a value written at a path, the selection settled in it.
 A record given its kind is drawn as that kind, which may not draw the kind
 as a field at all: there the selection settles in the record, in the first
 place its kind has for it. -/
 def put (m : Model) (path : Path) (v : Value) : Model :=
   match m.write [.set path v] with
-  | some made => made.settle (if path.getLast? == some (.key Kinds.isa) then path.dropLast else path)
+  | some made =>
+    (made.unfolded path).settle (if path.getLast? == some (.key Kinds.isa) then path.dropLast else path)
   | none => m
 
 /-- A new record of a kind at a path. A kind that's referred to by name, a
@@ -104,7 +113,7 @@ def putNew (m : Model) (path : Path) (kind : CellId) : Model :=
   if kind == Kinds.lambda || kind == Kinds.valueWrapper || kind == Kinds.def_ then
     let (id, m) := m.fresh
     match m.write [.define id record, .set path (.cell id)] with
-    | some made => made.settle path
+    | some made => (made.unfolded path).settle path
     | none => m
   else m.put path record
 
@@ -175,7 +184,7 @@ def valueOffers (m : Model) (path : Path) (query : String) : List Offer :=
     let cells : List Offer := (namedCells m).flatMap fun (c, name, v) =>
       let reference : Offer := ⟨name, (v.kind?.map (m.doc.shown m.library)).getD "cell", false,
         fun m => match m.write [.set path (.cell c)] with
-          | some made => made.rest path
+          | some made => (made.unfolded path).rest path
           | none => m⟩
       -- A function with no parameters is a type: there's nothing to call.
       let isType := ((Builtin.function? c).map (·.params.isEmpty)).getD false
@@ -193,7 +202,7 @@ def valueOffers (m : Model) (path : Path) (query : String) : List Offer :=
       else [⟨query, "cell", true, fun m =>
         let (id, m) := m.fresh
         match m.write [.define id (Builtin.named query), .set path (.cell id)] with
-        | some made => made.rest path
+        | some made => (made.unfolded path).rest path
         | none => m⟩]
     -- Among a lambda's parameters, what's typed is first a new parameter's name.
     let inParams := path.dropLast.getLast? == some (.key Kinds.params)
@@ -405,14 +414,16 @@ partial def peer (m : Model) (path : Path) (before : Bool) : Model :=
   | some (holder, .follow) => peer m holder before
   | none => within m path false
 
-/-- Whether a hole is drawn at a path with no value: a kind's field, or a
-list's element being added. A cell with no definition has none drawn for
-it: it's drawn shut. -/
+/-- Whether a hole is drawn at a path with no value: a kind's field, a
+list's element being added, or the definition of a cell that has none. -/
 def holeDrawn (m : Model) (path : Path) : Bool :=
   match parent? path with
   | some (holder, .key l) => ((m.at? holder).map fun v => (places m v).contains l || l == Kinds.name).getD false
   | some (_, .element _) => true
-  | some (_, .follow) => false
+  | some (holder, .follow) =>
+    match m.at? holder with
+    | some (.cell c) => (m.doc.lookup? m.library c).isNone
+    | _ => false
   | none => true
 
 /-- The selection resting on a path, or on the nearest thing above it
@@ -538,7 +549,7 @@ def pasted (m : Model) (text : String) (clip : Option Document) : Model :=
       let brought : List Write := cells.foldr (init := []) fun c d (acc : List Write) =>
         if m.doc.cells.contains c then acc else .define c d :: acc
       match m.write (brought ++ [Write.set sel.path v]) with
-      | some made => made.rest sel.path
+      | some made => (made.unfolded sel.path).rest sel.path
       | none => m
 
 /-- Typing ended: the line keeps what was written; a query goes, leaving

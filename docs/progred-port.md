@@ -537,13 +537,15 @@ completion, defs' `projection` and `offers`, handlers written in Grap.
   edits so far make (`relaid_view`). Scrolling to the selection follows an
   event's edits as `settle`, since it needs the layout of the new model.
 - **The selection is always somewhere that's drawn.** A place is opened
-  only where it's drawn: a list's element and a kind's field have a hole;
+  only where it's drawn: a list's element, a kind's field and the
+  definition of a cell that has none have a hole;
   whether a record draws a label being typed, or a cell its definition,
   is its form's to say, so there the layout of the model with the place
   open is asked, and the key does nothing if it isn't (`placed`). Leaving
   a place with Escape is leaving it with Backspace: on to the element
   after or before, or to what held it (`leave`). A definition deleted
-  leaves the selection on its cell, which is drawn shut. A step taken
+  leaves the selection in its cell's hole, as a value deleted leaves it
+  in the value's. A step taken
   back or made again keeps a place open that was (`Selection.rested`),
   and rests on the nearest thing drawn where the value it was at is gone
   (`restStepped`). A record given its kind is drawn as that kind, which
@@ -637,6 +639,14 @@ completion, defs' `projection` and `offers`, handlers written in Grap.
   with no kind, and not inside another cell's definition; elsewhere, as a
   call's function or argument or a kind, it's its name. Space folds either
   way. The Rust version follows cells until a cycle.
+- **A cell with no definition is drawn open on a hole**, `(_)`, as the
+  Rust version draws it: one that was just made, or one whose
+  definition is somewhere that isn't loaded. The hole is the place of
+  its definition, a Tab stop like any other, and what's picked there is
+  written as the cell's definition. A definition given there opens the
+  cell where it's drawn (`unfolded`), since a cell that's a kind's field
+  or inside another's definition would otherwise close on what was just
+  made. The cell's id isn't shown, as it isn't there.
 
 ## What the view costs
 
