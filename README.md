@@ -173,6 +173,12 @@ version does, what this one decides, and what isn't here yet.
   with the Rust version's cell ids, and the built-in library names them and
   holds the functions Lean supplies.
 - `GidText.lean`: documents as text files; the Rust version's files read.
+  `load_write` is its law: a document saved and loaded is the document.
+  It's three laws end to end, one for each step between a document and
+  its characters: `GidText/Token.lean` (characters and tokens),
+  `GidText/Syntax.lean` (tokens and the tree of what's written) and
+  `GidText/Values.lean` (the tree and the document, cells by their
+  names).
 - `Layout.lean`, `Display.lean`, `Derived/Forms.lean`: the projection. A
   value is drawn by the form of its kind (text, numbers, notebook,
   section, evaluation, lambda, call, value wrapper), the generic
@@ -313,8 +319,9 @@ Its binary is large (about 235 MB), since Lean itself is linked in. Skinny's
 prelude is loaded from the build's library, beside the program
 (`.lake/build/lib/lean`); moved away from it, the program runs, without
 the projections that are functions.
-`gid_show` prints files as Progred shows them, and `gid_round_trip` checks
-that files read and write back the same.
+`gid_show` prints files as Progred shows them, and `gid_round_trip` reads
+files, writes them and reads them again, and says whether that's the same
+document: what `load_write` proves, seen in the built program.
 
 The window needs, installed on the system, their headers to build and their
 libraries to run:

@@ -540,6 +540,44 @@ completion, defs' `projection` and `offers`, handlers written in Grap.
   saving are done by the window's loop after each batch of events and come
   back as edits (`Progred/Outside.lean`); an evaluation is remembered by the
   Lean it became, so an edit elsewhere doesn't run it again.
+- **A document saved and loaded is the document, and that's proved.**
+  `GidText.load_write`: the text written for a document is read without
+  error, as a document with the same root and each cell defined the same.
+  Writing goes down three steps, document to tree to tokens to
+  characters, and reading comes back up them; each step has a law that
+  the way up undoes the way down (`File.document_of`, `File.read_pieces`,
+  `lex_spell`), and the law is the three end to end. The reader is plain
+  functions: none is `partial` or takes fuel, each ends because what
+  it's given gets smaller (the characters left, the tokens left, the
+  tree), and only the new ids for unbound names are made outside
+  (`parse` is `load` with those).
+  - It's for a document a file can hold (`Document.storable`): every
+    record has its fields in label order, which is the order they're
+    kept in and read into, and none is a record of one field, a literal
+    kind holding a blob, which is read as the older way of writing a
+    literal. The editor makes neither and the reader gives neither, by
+    how they're written and not by a proof; the fuzz checks it of every
+    document it reaches. Save doesn't check it.
+  - Two things are checked when writing where a proof would have been
+    long. A record is written as a quoted text only if it is exactly
+    the record that text is read as (`quoted?`), so nothing is proved
+    about UTF-8. And the names chosen for cells (`bindersFor`, whose
+    rule nothing is proved about) are used only if each is a name the
+    reader takes for one and no two are the same (`usable`); if not,
+    cells are written by their ids. Neither check has failed: what's
+    written is, character for character, what was written before the
+    proof, on the examples, the Rust version's files and 1,500 runs of
+    the fuzz.
+  - Read differently from before: binders bind their names through the
+    whole file, the first binding of a name winning, where they bound
+    from where they were written, the last winning. A mistake is said
+    with the tokens it's at, or for a character or a text with none,
+    where it was said with a character's number.
+  - It costs memory: a file is read and written through lists of
+    characters, at a hundred to two hundred times its size at the most
+    (180 MB for a text of a million characters). A list of 200,000 elements is
+    read and written in a second and a half; the reader before took six
+    seconds for 20,000, being quadratic in a list's length.
 - **The clipboard holds GID text.** A copy is a document of its own: the
   selected value as the root, with the definitions it reaches. A paste puts
   the root at the selection and adds the definitions the document doesn't
@@ -630,11 +668,14 @@ new cell's bits cost was the same on every run.
 
 Here, and tried (`progred_play` plays keys through the editor with no window,
 and with `fuzz`, keys picked at random, checking after each that what the
-view keeps is the model's view, and after each run that every step taken
-back gives the document it began from; the window was driven under Xvfb):
+view keeps is the model's view, and after each run that the document is
+one a file can hold and is read back the same when written, and that
+every step taken back gives the document it began from; the window was
+driven under Xvfb):
 
-- The data, and the text format: all twelve of the Rust version's example
-  files read, and read back the same after being written.
+- The data, and the text format: the Rust version's example files read,
+  and read back the same after being written, which `load_write` proves
+  of any document a file can hold.
 - The projection: raw cells, lists, records and blobs; text and numbers; the
   generic `kind name {fields}` with the kind's fields as places; notebook,
   section, evaluation, lambda, call (a function with a symbol goes between its

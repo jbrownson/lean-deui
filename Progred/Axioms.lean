@@ -93,3 +93,21 @@ or a new axiom. -/
 
 /-- info: 'Progred.Model.enact_joined' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Model.enact_joined
+
+/-- info: 'Progred.Hex.ofHex?_hex' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Hex.ofHex?_hex
+
+/-- info: 'Progred.Hex.bytes?_bytesChars' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Hex.bytes?_bytesChars
+
+/-- info: 'Progred.GidText.lex_spell' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.GidText.lex_spell
+
+/-- info: 'Progred.GidText.File.read_pieces' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.GidText.File.read_pieces
+
+/-- info: 'Progred.GidText.File.document_of' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.GidText.File.document_of
+
+/-- info: 'Progred.GidText.load_write' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.GidText.load_write
