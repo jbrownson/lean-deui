@@ -356,7 +356,12 @@ theorem source_ok : source.ok := by
       have step : run cellsEdits e.cells? m.doc.cells = (Model.Edit.apply e m).doc.cells := by
         cases e with
         | rest _ => rfl
-        | change c => cases c <;> rfl
+        | change c =>
+          cases c with
+          | write l w =>
+            obtain ⟨start, steps⟩ := l
+            cases start <;> cases steps <;> rfl
+          | _ => rfl
       rw [step]
       exact ih _
   have parts : ∀ (es : List Model.Edit) (m : Model),

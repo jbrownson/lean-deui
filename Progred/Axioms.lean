@@ -52,8 +52,26 @@ or a new axiom. -/
 /-- info: 'Progred.Value.written_written' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Value.written_written
 
-/-- info: 'Progred.Model.entriesChanged_back' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms Progred.Model.entriesChanged_back
+/-- info: 'Progred.Value.put_lands' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Value.put_lands
+
+/-- info: 'Progred.Document.written_back' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Document.written_back
+
+/-- info: 'Progred.Document.written_written' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Document.written_written
+
+/-- info: 'Progred.Document.setAt_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Document.setAt_eq
+
+/-- info: 'Progred.Document.deleteAt_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Document.deleteAt_eq
+
+/-- info: 'Progred.Model.Write.place_made' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Model.Write.place_made
+
+/-- info: 'Progred.Model.write_doc' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Model.write_doc
 
 /-- info: 'Progred.Model.covers_sameDoc' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Model.covers_sameDoc

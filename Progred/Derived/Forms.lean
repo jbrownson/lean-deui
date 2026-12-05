@@ -853,12 +853,14 @@ def note (u : Under.Value) (l : Label) : Nat :=
 def writtenCells : List Model.CellsEdit → List CellId
   | [] => []
   | .set c _ :: rest => c :: writtenCells rest
+  | .within c _ _ :: rest => c :: writtenCells rest
   | .all _ :: rest => writtenCells rest
 
 /-- Whether a run of edits replaces every definition. -/
 def anyAll (ces : List Model.CellsEdit) : Bool := ces.any fun
   | .all _ => true
   | .set _ _ => false
+  | .within _ _ _ => false
 
 theorem touches_written (d : Under.Edit) (c : CellId) (hall : anyAll d.2 = false) (hc : c ∉ writtenCells d.2) :
     touches d c = false := by
@@ -871,6 +873,10 @@ theorem touches_written (d : Under.Edit) (c : CellId) (hall : anyAll d.2 = false
     cases ce with
     | all _ => simp at hall
     | set x v =>
+      simp only [writtenCells, List.mem_cons, not_or] at hc
+      simp only [List.any_cons, writes, Bool.or_eq_false_iff, beq_eq_false_iff_ne]
+      exact ⟨fun e => hc.1 e.symm, ih hall.2 hc.2⟩
+    | within x steps w =>
       simp only [writtenCells, List.mem_cons, not_or] at hc
       simp only [List.any_cons, writes, Bool.or_eq_false_iff, beq_eq_false_iff_ne]
       exact ⟨fun e => hc.1 e.symm, ih hall.2 hc.2⟩

@@ -36,6 +36,7 @@ def lookup (cells : Cells) (c : CellId) : Option Value := (cells[c]?).orElse fun
 /-- Whether an edit of the definitions writes a cell. -/
 def writes (c : CellId) : Model.CellsEdit → Bool
   | .set x _ => x == c
+  | .within x _ _ => x == c
   | .all _ => true
 
 /-- A cell no edit of a run writes has the definition it had. -/
@@ -52,6 +53,9 @@ theorem cells_untouched (ces : List Model.CellsEdit) (cells : Cells) (c : CellId
     | set x v =>
       have ne : c ≠ x := fun e => by simp [writes, e] at h
       simp only [Model.CellsEdit.apply, Model.defined_other cells x v c ne]
+    | within x steps w =>
+      have ne : c ≠ x := fun e => by simp [writes, e] at h
+      simp only [Model.CellsEdit.apply, Model.definedWithin_other cells x steps w c ne]
 
 /-! ## What hangs under a cell -/
 

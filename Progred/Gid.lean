@@ -664,12 +664,12 @@ stay within it. -/
 inductive Start where
   | root
   | cell (id : CellId)
-  deriving BEq, Inhabited
+  deriving DecidableEq, Inhabited
 
 structure Location where
   start : Start
   steps : List Step
-  deriving BEq, Inhabited
+  deriving DecidableEq, Inhabited
 
 namespace Document
 

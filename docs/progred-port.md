@@ -254,19 +254,25 @@ completion, defs' `projection` and `offers`, handlers written in Grap.
   method), and a line break in a text.
 - **The model's edits say what changed, and nothing is compared to find it.**
   What the view reads of the model is changed only by a `Change`, which the
-  model notes: a cell's definition; an entry of the root notebook written,
-  added or taken away, by where it is among the entries; the root or the
-  document whole; the selection, the folds, what Lean gave, the scroll, the
-  window's size. A handler is still a function from model to model; its edits
+  model notes: a write at a location, which is the root or a cell's
+  definition and steps within it, with a value or none (`Change.write`);
+  the document whole; the selection, the folds, what Lean gave, the scroll,
+  the window's size. A handler is still a function from model to model; its edits
   are the changes it noted, then the rest, which is all the view doesn't read
   (`Model.emitted`). So the state the app holds is the model the handler made.
-  `Model.write` takes the path a document was written at and works out which
-  change that is.
+  A handler says what it wants written (`Write`: a value set at a path, the
+  value at a path taken away, a cell defined), and `Model.write` finds the
+  location each lands at and notes a write there. A path is read against
+  the document, through the cells it follows, so finding where it lands is
+  the one place a write can be refused (`Write.place?`); a step of several
+  writes is all of them or none. `write_doc` says the document after is
+  the writes made, one after another, and nothing else.
 - **The view is a derivative, and each step is sensitive to what it reads**
   (`Progred/Editor.lean`). The model's edits are sorted by what they're
   asked of: the definitions written, what of the editor's state is drawn,
-  and the document's parts, where an entry written within is its part
-  written at that path, and one added or taken away is a part inserted or
+  and the document's parts, where a write is its part's by where it is: at
+  steps beneath an entry of the root notebook it's that part written at
+  the steps left, and an entry added or taken away is a part inserted or
   deleted (`Progred/Entries.lean`, `edits_ok`). Each part keeps its own, and
   is given every edit of what it's drawn under, of which it makes what it's
   sensitive to (`Deui/Under.lean`). A part's lines are edited line by
@@ -394,13 +400,12 @@ completion, defs' `projection` and `offers`, handlers written in Grap.
   taken back, leaves the document as it was. A run of typing is one
   step, the one its first keystroke made. A keystroke that joins it
   leaves that step as it is where the step's first change leaves
-  nothing of the keystroke (`covers`), which is so by which place each
-  writes: the same cell's definition, the same steps within the same
-  entry or within the root, the same entry whole, or the root whole
-  after changes within it. Nothing is compared: a write made twice at a
-  path is the second write (`Value.written_written`), so
-  `covers_sameDoc` is proved from the places alone. Where it isn't so
-  by place, what takes the keystroke back goes before the step. `enact_joined`
+  nothing of the keystroke (`covers`), which is so where both are a
+  write at the one location. Nothing is compared but the two locations:
+  a write made twice at a location is the second write
+  (`Document.written_written`), so `covers_sameDoc` is proved from the
+  locations alone. Where they differ, what takes the keystroke back
+  goes before the step. `enact_joined`
   says that either way a step back after the keystroke gives the
   document a step back gave before it; so, with `write_undone` for the
   first keystroke, a run taken back is the document before the run.
@@ -410,20 +415,19 @@ completion, defs' `projection` and `offers`, handlers written in Grap.
   are in label order and a list's elements in position order by what
   they are (`Ordered`), so there's no list out of order for a write to
   be taken back wrongly in, and `back` looks at nothing after: a write
-  within a value is taken back by writing there what was
-  (`Value.written_back`: for every value, path and write, the value
-  written and then written back is the value), an entry added by taking
-  it away where it landed, one taken away by putting it back. `back`
-  used to make its change and compare the root with what it was,
-  putting the root back whole where they differed, and `covers` to
-  compare two roots on every keystroke of a run; both are gone, and
-  `back_ok` and `covers_sameDoc` are proved from what the changes are.
-  What's still compared is in `Model.written`, which is given the
-  document before and after a write and the path written at: it looks
-  at whether the write at that path is all that changed of the entry,
-  and says the entry whole where it isn't. A step is made by `enact`, which is what `write` does
-  with the changes a document written comes to; the laws are about it,
-  so a change to the document made any other way isn't in them. One was:
+  at a location is taken back by a write there of what was there, a
+  value or none (`Document.written_back`: for every document, location
+  and write, the document written and then written back is the
+  document). `back` used to make its change and compare the root with
+  what it was, putting the root back whole where they differed, and
+  `covers` to compare two roots on every keystroke of a run; and a
+  handler used to hand over a finished document with the path it was
+  written at, which was checked by writing there again and comparing.
+  All three are gone: a handler says its writes, and `back_ok`,
+  `covers_sameDoc` and `write_doc` are proved from what the changes
+  are. A step is made by `enact`, which is what `write` does with the
+  writes it placed; the laws are about it, so a change to the document
+  made any other way isn't in them. One was:
   a new field's label was a cell made outright, and no step back took it
   away. `progred_play`'s `fuzz` found it, by taking every step back
   after each run and comparing the document with the one it began from.
@@ -864,11 +868,12 @@ Not here yet:
   says, from its label and the edit, whether it could be stale. A frame
   drawn again is told which kids it keeps; its tokens are compared with
   what was kept from the front and from the end, to splice only what's
-  between (`Fit.mend`). A document written is given as the document
-  before and after and the path written at, and what changed of an
-  entry is said to be that write only where writing it gives the entry,
-  which is looked at (`Model.written`); the write itself, made by path,
-  would say so without looking.
+  between (`Fit.mend`). A document written isn't compared with what it
+  was: a write says where it is. A write in a root that isn't a
+  notebook has the root it leaves looked at, for whether it has become
+  one (`Entries.edits`), which is a question of the new root alone. A
+  whole document, or a root written whole, has its parts cleared and
+  filled again, with nothing matched against what was there.
 - Entry numbers, which the Rust version shows in a margin.
 - `emitted_all` says a model's edits give the model, for one that
   still has the base it was taken up with. Nothing says a handler gives
@@ -882,9 +887,14 @@ Not here yet:
   place: it says where the selection can't be, not that a key leaves it
   where it should. `write_undone` says a step taken back gives the
   document back, and a change to the document that isn't a step doesn't
-  compile; nothing says that a write lands where the selection
-  was: `write` trusts the document it's given to differ from the model's
-  only where it's told. `retype_typed` says that typing in a line leaves
+  compile; `write_doc` says the document after a step is the
+  writes asked for and nothing else; nothing says a handler asks for
+  the write where the selection was. A change kept for a step back
+  holds a location and a value as plain data, so nothing in its type
+  ties it to the document it was made for: the laws are about a change
+  made to that document, which is the only one `undone` and `redone`
+  make it to. And a location's steps can hold `follow`, which leads
+  nowhere within a value; such a write changes nothing. `retype_typed` says that typing in a line leaves
   the caret in the text typed, the document's or a draft's; that the
   span the caret is drawn over is that text's is found by looking for
   it (`Line.textSpan` matches a value's spans against the text), and no

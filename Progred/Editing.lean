@@ -87,9 +87,8 @@ A record given its kind is drawn as that kind, which may not draw the kind
 as a field at all: there the selection settles in the record, in the first
 place its kind has for it. -/
 def put (m : Model) (path : Path) (v : Value) : Model :=
-  match m.doc.set path v with
-  | some doc =>
-    (m.write doc (at_ := some path)).settle (if path.getLast? == some (.key Kinds.isa) then path.dropLast else path)
+  match m.write [.set path v] with
+  | some made => made.settle (if path.getLast? == some (.key Kinds.isa) then path.dropLast else path)
   | none => m
 
 /-- A new record of a kind at a path. A kind that's referred to by name, a
@@ -104,8 +103,8 @@ def putNew (m : Model) (path : Path) (kind : CellId) : Model :=
   let record := Value.ofKind kind extra
   if kind == Kinds.lambda || kind == Kinds.valueWrapper || kind == Kinds.def_ then
     let (id, m) := m.fresh
-    match m.doc.set path (.cell id) with
-    | some doc => (m.write { doc with cells := doc.cells.insert id record } (at_ := some path) (also := [id])).settle path
+    match m.write [.define id record, .set path (.cell id)] with
+    | some made => made.settle path
     | none => m
   else m.put path record
 
@@ -175,8 +174,8 @@ def valueOffers (m : Model) (path : Path) (query : String) : List Offer :=
       ⟨name, "kind", true, fun m => m.putNew path k⟩
     let cells : List Offer := (namedCells m).flatMap fun (c, name, v) =>
       let reference : Offer := ⟨name, (v.kind?.map (m.doc.shown m.library)).getD "cell", false,
-        fun m => match m.doc.set path (.cell c) with
-          | some doc => (m.write doc (at_ := some path)).rest path
+        fun m => match m.write [.set path (.cell c)] with
+          | some made => made.rest path
           | none => m⟩
       -- A function with no parameters is a type: there's nothing to call.
       let isType := ((Builtin.function? c).map (·.params.isEmpty)).getD false
@@ -193,9 +192,8 @@ def valueOffers (m : Model) (path : Path) (query : String) : List Offer :=
       if query.isEmpty then []
       else [⟨query, "cell", true, fun m =>
         let (id, m) := m.fresh
-        match m.doc.set path (.cell id) with
-        | some doc =>
-          (m.write { doc with cells := doc.cells.insert id (Builtin.named query) } (at_ := some path) (also := [id])).rest path
+        match m.write [.define id (Builtin.named query), .set path (.cell id)] with
+        | some made => made.rest path
         | none => m⟩]
     -- Among a lambda's parameters, what's typed is first a new parameter's name.
     let inParams := path.dropLast.getLast? == some (.key Kinds.params)
@@ -224,7 +222,7 @@ def labelOffers (m : Model) (path : Path) (query : String) : List Offer :=
       else [⟨query, "label", true, fun m =>
         let (id, m) := m.fresh
         -- The label is a cell made, which a step back unmakes.
-        let m := m.enact [.cell id (some (Builtin.named query))]
+        let m := (m.write [.define id (Builtin.named query)]).getD m
         m.openAt (path ++ [.key id])⟩]
     declared ++ labels ++ common ++ new
   | _ => []
@@ -263,9 +261,7 @@ def writeLine (m : Model) (path : Path) (text : String) : Model :=
         ((parseFloat? text).orElse fun _ => (parseNat? text).map (·.toFloat)).map fun x => Value.bytes8 x.toBits
       else none
     | none => none
-  match bytes.bind fun b => m.doc.set (path ++ [.key Kinds.bytes]) (.blob b) with
-  | some doc => m.write doc (typing := true) (at_ := some (path ++ [.key Kinds.bytes]))
-  | none => m
+  (bytes.bind fun b => m.write [.set (path ++ [.key Kinds.bytes]) (.blob b)] (typing := true)).getD m
 
 /-- The model with the text being typed changed to a field's. A query's
 is kept, and its choice starts again. A line's is written through: if the
@@ -472,9 +468,8 @@ def leave (laid : Model → Layout) (m : Model) (sel : Selection) : Model :=
 hole, the hole removed. -/
 def delete (laid : Model → Layout) (m : Model) (sel : Selection) : Model :=
   if (m.at? sel.path).isSome && sel.stage == .edge then
-    match m.doc.delete sel.path with
-    | some doc =>
-      let m := m.write doc (at_ := some sel.path)
+    match m.write [.delete sel.path] with
+    | some m =>
       if holeDrawn m sel.path then
         (m.selecting (some { path := sel.path, stage := .pending, anchor := m.anchorFor sel.path }))
       else restDrawn laid m sel.path.dropLast
@@ -539,10 +534,11 @@ def pasted (m : Model) (text : String) (clip : Option Document) : Model :=
         match clip.bind fun d => d.root.map (·, d.cells) with
         | some found => found
         | none => (plainValue text, {})
-      let merged := cells.foldl (init := m.doc.cells) fun (acc : Std.ExtTreeMap CellId Value) c d =>
-        if acc.contains c then acc else acc.insert c d
-      match ({ m.doc with cells := merged } : Document).set sel.path v with
-      | some doc => (m.write doc).rest sel.path
+      -- The definitions it brings that the document hasn't, then the value.
+      let brought : List Write := cells.foldr (init := []) fun c d (acc : List Write) =>
+        if m.doc.cells.contains c then acc else .define c d :: acc
+      match m.write (brought ++ [Write.set sel.path v]) with
+      | some made => made.rest sel.path
       | none => m
 
 /-- Typing ended: the line keeps what was written; a query goes, leaving

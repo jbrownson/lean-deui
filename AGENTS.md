@@ -134,7 +134,9 @@ Read `README.md` first for what the repository is.
   find out. What the view reads of the model (the document, the selection,
   the folds, what Lean gave, the scroll, the window's size) is changed only
   by `Model.change`, which notes the change: write the document through
-  `Model.write` with the path written at, and the rest through `change`,
+  `Model.write`, saying the writes (`.set path value`, `.delete path`,
+  `.define cell value`; it gives none, and writes nothing, if one of them
+  leads nowhere), and the rest through `change`,
   `selecting`, `folding`. Setting one of those fields directly doesn't
   compile: the model holds a proof (`Model.noted`) that they're what
   the noted changes make, and the error is a type mismatch at
@@ -173,8 +175,10 @@ Read `README.md` first for what the repository is.
   card in the window. `progred_play` has no dialogs, so it plays the
   cards. A dialog can be tried without a desktop by a stand-in for
   `zenity` on the PATH that prints a path.
-- A handler changes the document only by `write` or `enact`, which make
-  a step that undo takes back (`write_undone`). `change` is for the
+- A handler changes the document only by `write`, which makes a step
+  that undo takes back (`write_undone`) and whose document is the writes
+  asked for, one after another (`write_doc`). Don't build a document and
+  hand it over: nothing takes one but opening a file. `change` is for the
   rest, the selection, the folds, the scroll, and won't take a change to
   the document: no step would know of it. The fuzz takes
   every step back after each run and says if that isn't the document it

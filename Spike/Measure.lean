@@ -157,7 +157,7 @@ def main (args : List String) : IO Unit := do
       let m ← timed "undo, and redo" m ((List.range 10).flatMap fun _ => [.key 'z'.toNat.toUInt32 true 2, .key 'z'.toNat.toUInt32 true 3])
       let m ← if path.toNat?.isSome then do
           let m ← timedEdits "a definition a tenth of the entries reach, written" m
-            ((List.range 20).map fun j => [Model.Edit.change (.cell shared[3]! (some (sharedValue 3 (j + 1))))])
+            ((List.range 20).map fun j => [Model.Edit.change (.write ⟨.cell shared[3]!, []⟩ (some (sharedValue 3 (j + 1))))])
           let m ← timedEdits "every definition written at once" m
             ((List.range 5).map fun j => [Model.Edit.change (.document
               { m.state.doc with cells :=
