@@ -28,69 +28,11 @@ theorem entries_some (root : Option Value) (items : Elements)
 theorem entries_none (root : Option Value) (h : notebookEntries? root = none) : entries root = [.whole root] := by
   simp only [entries, h]
 
-theorem entries_ne_isa : (Kinds.entries == Kinds.isa) = false := by decide
-
-/-- A value is a notebook with entries: its kind is notebook, and its
-entries field is that list. -/
-theorem notebook_iff (v : Value) (items : Elements) :
-    notebookEntries? (some v) = some items ↔
-      v.kind? = some Kinds.notebook ∧ v.field? Kinds.entries = some (.list items) := by
-  simp only [notebookEntries?]
-  constructor
-  · intro h
-    by_cases hk : (v.kind? == some Kinds.notebook) = true
-    · simp only [hk, ite_true] at h
-      cases hf : v.field? Kinds.entries with
-      | none => simp [hf] at h
-      | some w =>
-        cases w with
-        | list its =>
-          simp only [hf, Option.some.injEq] at h
-          exact ⟨by simpa using hk, by rw [h]⟩
-        | cell _ => simp [hf] at h
-        | blob _ => simp [hf] at h
-        | record _ => simp [hf] at h
-    · simp [hk] at h
-  · intro ⟨hk, hf⟩
-    simp [hk, hf]
-
-/-- A root notebook with its entries replaced is a notebook with those
-entries. -/
-theorem notebookEntries_withEntries (root : Option Value) (old items : Elements)
-    (h : notebookEntries? root = some old) : notebookEntries? (Model.withEntries root items) = some items := by
-  cases root with
-  | none => simp [notebookEntries?] at h
-  | some v =>
-    obtain ⟨hk0, hf0⟩ := (notebook_iff v old).mp h
-    cases v with
-    | record fields =>
-      let g : CellId → Value → Value := fun l v => if l == Kinds.entries then Value.list items else v
-      -- The kind is read as it was, and the entries are the new ones.
-      have hk : (fields.mapValues g).get? Kinds.isa = fields.get? Kinds.isa := by
-        rw [Ordered.get?_mapValues]
-        cases fields.get? Kinds.isa with
-        | none => rfl
-        | some x =>
-          simp only [Option.map, g, show (Kinds.isa == Kinds.entries) = false by decide]
-          rfl
-      have he : (fields.mapValues g).get? Kinds.entries = some (Value.list items) := by
-        have was : fields.get? Kinds.entries = some (.list old) := hf0
-        rw [Ordered.get?_mapValues, was]
-        simp [g]
-      have hkind : (Value.record (fields.mapValues g)).kind? = some Kinds.notebook := by
-        rw [← hk0]
-        simp only [Value.kind?, Value.field?, hk]
-      show notebookEntries? (some (Value.record (fields.mapValues g))) = some items
-      exact (notebook_iff _ items).mpr ⟨hkind, by simp only [Value.field?, he]⟩
-    | cell _ => simp [Value.field?] at hf0
-    | blob _ => simp [Value.field?] at hf0
-    | list _ => simp [Value.field?] at hf0
-
 theorem entries_changed (root : Option Value) (items : Elements)
     (f : Elements → Elements) (h : notebookEntries? root = some items) :
     entries (Model.entriesChanged root f) = (f items).toList.map part ++ [.end_] := by
   simp only [Model.entriesChanged, h]
-  exact entries_some _ _ (notebookEntries_withEntries root items (f items) h)
+  exact entries_some _ _ (Model.notebookEntries_withEntries root items (f items) h)
 
 theorem entries_unchanged (root : Option Value) (f : Elements → Elements)
     (h : notebookEntries? root = none) : Model.entriesChanged root f = root := by
@@ -122,15 +64,6 @@ theorem writtenAt_map {allows : Position → Prop} (rel : List Step) (w : Option
     simp only [Ordered.toList, List.getElem?_cons_succ] at h
     simp only [Ordered.modifyAt, Ordered.toList, List.map, List.cons_append, Lists.update]
     exact congrArg (_ :: ·) (writtenAt_map rel w rest i x h tail)
-
-/-- With no entry at `i`, nothing is changed. -/
-theorem modifyAt_none {allows : Position → Prop} (f : Value → Value) :
-    (items : Items allows) → (i : Nat) → items.toList[i]? = none → items.modifyAt f i = items
-  | .nil, _, _ => rfl
-  | .cons _ _ _ _, 0, h => by simp [Ordered.toList] at h
-  | .cons _ _ _ rest, i + 1, h => by
-    simp only [Ordered.toList, List.getElem?_cons_succ] at h
-    simp only [Ordered.modifyAt, modifyAt_none f rest i h]
 
 /-- A part put in where an entry lands. -/
 theorem insert_take (xs : List (Position × Value)) (i : Nat) (y : Position × Value) (h : i ≤ xs.length)
@@ -223,7 +156,7 @@ theorem edits_ok (m : Model) (e : Model.Edit) :
       | some items =>
         rw [entries_changed _ items _ hn, entries_some _ _ hn]
         cases hi : items.toList[i]? with
-        | none => simp only [edits, hn, Ordered.nth?_eq, hi, Model.replaceAt, modifyAt_none _ items i hi]; rfl
+        | none => simp only [edits, hn, Ordered.nth?_eq, hi, Model.replaceAt, Ordered.modifyAt_none _ items i (by rw [Ordered.nth?_eq]; exact hi)]; rfl
         | some x =>
           simp only [edits, hn, Ordered.nth?_eq, hi]
           exact (modifyAt_map (fun _ => v) items i x hi [.end_]).symm
@@ -235,7 +168,7 @@ theorem edits_ok (m : Model) (e : Model.Edit) :
       | some items =>
         rw [entries_changed _ items _ hn, entries_some _ _ hn]
         cases hi : items.toList[i]? with
-        | none => simp only [edits, hn, Ordered.nth?_eq, hi, Model.writtenAt, modifyAt_none _ items i hi]; rfl
+        | none => simp only [edits, hn, Ordered.nth?_eq, hi, Model.writtenAt, Ordered.modifyAt_none _ items i (by rw [Ordered.nth?_eq]; exact hi)]; rfl
         | some x =>
           simp only [edits, hn, Ordered.nth?_eq, hi]
           exact (writtenAt_map rel w items i x hi [.end_]).symm

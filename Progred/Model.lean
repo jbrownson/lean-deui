@@ -290,35 +290,38 @@ def written (old new : Document) (at_ : Option Path) : List Change :=
     | _, _, _ => [.root new.root]
 
 /-- The change that takes a change back, from the model it's about to be
-made to. A change within the root is taken back by a change within it,
-where that gives the root as it was, which is looked at; and where it
-doesn't, by the root as it was. -/
+made to. A change within the root is taken back by a change within it:
+an entry replaced or written within by what it was, an entry added by its
+taking away where it lands, one taken away by its adding, and a root
+written within by what was at the path. Nothing is looked at afterwards
+to see that it gives the root back: `back_ok` says it does. -/
 def back (m : Model) (c : Change) : Change :=
-  -- A change within the root, if it gives the root back; else the root.
-  let rooted (fine : Change) : Change :=
-    if equal (fine.apply (c.apply m)).doc.root m.doc.root then fine else .root m.doc.root
   let entry (i : Nat) : Option (Position × Value) := (Display.notebookEntries? m.doc.root).bind (·.nth? i)
   match c with
   | .cell k _ => .cell k m.doc.cells[k]?
   | .entry i _ =>
     match entry i with
-    | some (_, v) => rooted (.entry i v)
+    | some (_, v) => .entry i v
     | none => .root m.doc.root
   | .entryAt i rel _ =>
     match entry i with
-    | some (_, v) => rooted (.entryAt i rel (v.at? rel))
+    | some (_, v) => .entryAt i rel (v.at? rel)
     | none => .root m.doc.root
   | .entryIn p _ =>
-    -- Where the entry lands is where it's taken away from.
     match Display.notebookEntries? m.doc.root with
-    | some items => rooted (.entryOut (items.landing p).1)
+    | some items =>
+      match items.get? p with
+      -- An entry put where there was one is that one put back.
+      | some old => .entryIn p old
+      -- Where the entry lands is where it's taken away from.
+      | none => .entryOut (items.landing p).1
     | none => .root m.doc.root
   | .entryOut i =>
     match entry i with
-    | some (p, v) => rooted (.entryIn p v)
+    | some (p, v) => .entryIn p v
     | none => .root m.doc.root
   | .root _ => .root m.doc.root
-  | .rootAt rel _ => rooted (.rootAt rel (m.doc.root.bind (·.at? rel)))
+  | .rootAt rel _ => .rootAt rel (m.doc.root.bind (·.at? rel))
   | .document _ => .document m.doc
   | .select _ => .select m.selection
   | .folds _ => .folds m.folds
@@ -338,15 +341,21 @@ def _root_.Progred.Change.inRoot : Change → Bool
   | .entry .. | .entryAt .. | .entryIn .. | .entryOut .. | .root _ | .rootAt .. => true
   | _ => false
 
-/-- Whether a change `h`, made after `changes`, leaves nothing of them: `m`
-is the model before them and `m'` the one after. For a cell's definition
-written, and `h` writing that cell's, it's so. For changes within the
-root it's looked at: the root that `h` gives after them is compared with
-the root it gave before. Otherwise it isn't taken to be so. -/
-def covers (m m' : Model) (changes : List Change) (h : Change) : Bool :=
+/-- Whether a change `h`, made after `changes`, leaves nothing of them, by
+which place each is of. It's so where `h` writes the one place they
+wrote: the same cell's definition, the same steps within the same entry
+or within the root, the same entry whole; and where `h` is the root
+whole and they were within it. Nothing is looked at: `covers_sameDoc`
+says it's so of these, and for the rest it isn't taken to be so. -/
+def covers (changes : List Change) (h : Change) : Bool :=
   match changes, h with
   | [.cell a _], .cell b _ => a == b
-  | _, _ => changes.all (·.inRoot) && h.inRoot && equal (h.read m'.toRead).doc.root (h.read m.toRead).doc.root
+  | [.entryAt i rel _], .entryAt j rel' _ => i == j && rel == rel' && !rel.isEmpty
+  | [.entry i _], .entry j _ => i == j
+  | [.entryAt i _ _], .entry j _ => i == j
+  | [.rootAt rel _], .rootAt rel' _ => rel == rel' && !rel.isEmpty
+  | changes, .root _ => changes.all (·.inRoot)
+  | _, _ => false
 
 /-- A selection at rest, as a step taken back or made again leaves it:
 nothing being typed. A place open for a value stays open, since there may
@@ -371,7 +380,7 @@ def enact (m : Model) (changes : List Change) (typing : Bool := false) : Model :
   let undo :=
     match typing && m.typingRun, m.undo with
     | true, step :: rest =>
-      (if step.head?.any (covers m made.1 changes) then step else made.2 ++ step) :: rest
+      (if step.head?.any (covers changes) then step else made.2 ++ step) :: rest
     | _, steps =>
       (made.2 ++ [.select (m.selection.map (·.rested)), .folds m.folds]) :: steps
   { made.1 with redo := [], stale := true, dirty := true, typingRun := typing, undo }
@@ -423,45 +432,210 @@ theorem opened_doc (m : Model) (doc : Document) (file : Option String) :
       (m.opened doc file).undo = [] ∧ (m.opened doc file).redo = [] :=
   ⟨rfl, rfl, rfl, rfl⟩
 
-/-- Taking a change back gives the root, the selection and the folds as
-they were. -/
+/-! ### A change taken back
+
+The root notebook's entries changed, and changed back. -/
+
+theorem entries_ne_isa : (Kinds.entries == Kinds.isa) = false := by decide
+
+/-- A value is a notebook with entries: its kind is notebook, and its
+entries field is that list. -/
+theorem notebook_iff (v : Value) (items : Elements) :
+    Display.notebookEntries? (some v) = some items ↔
+      v.kind? = some Kinds.notebook ∧ v.field? Kinds.entries = some (.list items) := by
+  simp only [Display.notebookEntries?]
+  constructor
+  · intro h
+    by_cases hk : (v.kind? == some Kinds.notebook) = true
+    · simp only [hk, ite_true] at h
+      cases hf : v.field? Kinds.entries with
+      | none => simp [hf] at h
+      | some w =>
+        cases w with
+        | list its =>
+          simp only [hf, Option.some.injEq] at h
+          exact ⟨by simpa using hk, by rw [h]⟩
+        | cell _ => simp [hf] at h
+        | blob _ => simp [hf] at h
+        | record _ => simp [hf] at h
+    · simp [hk] at h
+  · intro ⟨hk, hf⟩
+    simp [hk, hf]
+
+/-- A root notebook with its entries replaced is a notebook with those
+entries. -/
+theorem notebookEntries_withEntries (root : Option Value) (old items : Elements)
+    (h : Display.notebookEntries? root = some old) :
+    Display.notebookEntries? (withEntries root items) = some items := by
+  cases root with
+  | none => simp [Display.notebookEntries?] at h
+  | some v =>
+    obtain ⟨hk0, hf0⟩ := (notebook_iff v old).mp h
+    cases v with
+    | record fields =>
+      let g : CellId → Value → Value := fun l v => if l == Kinds.entries then Value.list items else v
+      -- The kind is read as it was, and the entries are the new ones.
+      have hk : (fields.mapValues g).get? Kinds.isa = fields.get? Kinds.isa := by
+        rw [Ordered.get?_mapValues]
+        cases fields.get? Kinds.isa with
+        | none => rfl
+        | some x =>
+          simp only [Option.map, g, show (Kinds.isa == Kinds.entries) = false by decide]
+          rfl
+      have he : (fields.mapValues g).get? Kinds.entries = some (Value.list items) := by
+        have was : fields.get? Kinds.entries = some (.list old) := hf0
+        rw [Ordered.get?_mapValues, was]
+        simp [g]
+      have hkind : (Value.record (fields.mapValues g)).kind? = some Kinds.notebook := by
+        rw [← hk0]
+        simp only [Value.kind?, Value.field?, hk]
+      show Display.notebookEntries? (some (Value.record (fields.mapValues g))) = some items
+      exact (notebook_iff _ items).mpr ⟨hkind, by simp only [Value.field?, he]⟩
+    | cell _ => simp [Value.field?] at hf0
+    | blob _ => simp [Value.field?] at hf0
+    | list _ => simp [Value.field?] at hf0
+
+/-- Entries replaced, and replaced again, are the second ones. -/
+theorem withEntries_withEntries (root : Option Value) (a b : Elements) :
+    withEntries (withEntries root a) b = withEntries root b := by
+  cases root with
+  | none => rfl
+  | some v =>
+    cases v with
+    | record fields =>
+      simp only [withEntries, Ordered.mapValues_mapValues]
+      congr
+      funext l v
+      by_cases h : (l == Kinds.entries) = true <;> simp [h]
+    | cell _ => rfl
+    | blob _ => rfl
+    | list _ => rfl
+
+/-- A root notebook with its entries replaced by the ones it has is the
+root. -/
+theorem withEntries_self (root : Option Value) (items : Elements)
+    (h : Display.notebookEntries? root = some items) : withEntries root items = root := by
+  cases root with
+  | none => rfl
+  | some v =>
+    obtain ⟨_, hf⟩ := (notebook_iff v items).mp h
+    cases v with
+    | record fields =>
+      have was : fields.get? Kinds.entries = some (.list items) := hf
+      simp only [withEntries]
+      rw [Ordered.mapValues_same]
+      intro l v here
+      by_cases e : (l == Kinds.entries) = true
+      · rw [eq_of_beq e, was] at here
+        cases here
+        simp [e]
+      · simp [e]
+    | cell _ => rfl
+    | blob _ => rfl
+    | list _ => rfl
+
+/-- **The entries changed, then changed back, are the root as it was.**
+Whatever the two changes are, if the second gives the entries the first
+was made to. -/
+theorem entriesChanged_back (root : Option Value) (items : Elements) (f g : Elements → Elements)
+    (h : Display.notebookEntries? root = some items) (hfg : g (f items) = items) :
+    entriesChanged (entriesChanged root f) g = root := by
+  have first : entriesChanged root f = withEntries root (f items) := by simp only [entriesChanged, h]
+  rw [first]
+  simp only [entriesChanged, notebookEntries_withEntries root items (f items) h, withEntries_withEntries, hfg]
+  exact withEntries_self root items h
+
+/-- The entries changed twice are changed the second way, where the second
+change leaves nothing of the first. -/
+theorem entriesChanged_twice (root : Option Value) (f g : Elements → Elements)
+    (hfg : ∀ items, g (f items) = g items) :
+    entriesChanged (entriesChanged root f) g = entriesChanged root g := by
+  cases h : Display.notebookEntries? root with
+  | none => simp only [entriesChanged, h]
+  | some items =>
+    have first : entriesChanged root f = withEntries root (f items) := by simp only [entriesChanged, h]
+    rw [first]
+    simp only [entriesChanged, notebookEntries_withEntries root items (f items) h, withEntries_withEntries, hfg, h]
+
+/-- **Taking a change back gives the root, the selection and the folds as
+they were.** By what the change and the one that takes it back are, with
+nothing compared: a write within a value is taken back by writing what
+was there (`Value.written_back`), and an entry added by taking it away
+where it landed. -/
 theorem back_ok (m : Model) (c : Change) :
     ((m.back c).apply (c.apply m)).doc.root = m.doc.root ∧
       ((m.back c).apply (c.apply m)).selection = m.selection ∧
       ((m.back c).apply (c.apply m)).folds = m.folds := by
-  have rooted : ∀ fine : Change,
-      ((if equal (fine.apply (c.apply m)).doc.root m.doc.root then fine else Change.root m.doc.root).apply
-        (c.apply m)).doc.root = m.doc.root := by
-    intro fine
-    split
-    · next h => exact equal_sound _ _ h
-    · rfl
   cases c with
   | cell k v => exact ⟨rfl, rfl, rfl⟩
   | entry i v =>
     simp only [back]
     split
-    · exact ⟨rooted _, by split <;> rfl, by split <;> rfl⟩
+    · next p old found =>
+      refine ⟨?_, rfl, rfl⟩
+      cases hn : Display.notebookEntries? m.doc.root with
+      | none => simp [hn] at found
+      | some items =>
+        simp only [hn, Option.bind_some] at found
+        show entriesChanged (entriesChanged m.doc.root fun items => replaceAt items i v)
+          (fun items => replaceAt items i old) = m.doc.root
+        refine entriesChanged_back _ items _ _ hn ?_
+        simp only [replaceAt, Ordered.modifyAt_modifyAt]
+        exact Ordered.modifyAt_same _ items i (p, old) found rfl
     · exact ⟨rfl, rfl, rfl⟩
   | entryAt i rel w =>
     simp only [back]
     split
-    · exact ⟨rooted _, by split <;> rfl, by split <;> rfl⟩
+    · next p old found =>
+      refine ⟨?_, rfl, rfl⟩
+      cases hn : Display.notebookEntries? m.doc.root with
+      | none => simp [hn] at found
+      | some items =>
+        simp only [hn, Option.bind_some] at found
+        show entriesChanged (entriesChanged m.doc.root fun items => writtenAt items i rel w)
+          (fun items => writtenAt items i rel (old.at? rel)) = m.doc.root
+        refine entriesChanged_back _ items _ _ hn ?_
+        simp only [writtenAt, Ordered.modifyAt_modifyAt]
+        exact Ordered.modifyAt_same _ items i (p, old) found (Value.written_back rel old w)
     · exact ⟨rfl, rfl, rfl⟩
   | entryIn p v =>
     simp only [back]
     split
-    · exact ⟨rooted _, by split <;> rfl, by split <;> rfl⟩
+    · next items hn =>
+      split
+      · next old had =>
+        refine ⟨?_, rfl, rfl⟩
+        show entriesChanged (entriesChanged m.doc.root fun items => items.set p trivial v)
+          (fun items => items.set p trivial old) = m.doc.root
+        refine entriesChanged_back _ items _ _ hn ?_
+        rw [Ordered.set_set, Ordered.set_get items p trivial old had]
+      · next had =>
+        refine ⟨?_, rfl, rfl⟩
+        show entriesChanged (entriesChanged m.doc.root fun items => items.set p trivial v)
+          (fun its => its.eraseAt (fun _ _ _ _ => trivial) (items.landing p).1) = m.doc.root
+        exact entriesChanged_back _ items _ _ hn (Ordered.eraseAt_set items p trivial v _ had)
     · exact ⟨rfl, rfl, rfl⟩
   | entryOut i =>
     simp only [back]
     split
-    · exact ⟨rooted _, by split <;> rfl, by split <;> rfl⟩
+    · next p old found =>
+      refine ⟨?_, rfl, rfl⟩
+      cases hn : Display.notebookEntries? m.doc.root with
+      | none => simp [hn] at found
+      | some items =>
+        simp only [hn, Option.bind_some] at found
+        show entriesChanged (entriesChanged m.doc.root fun items => items.eraseAt (fun _ _ _ _ => trivial) i)
+          (fun items => items.set p trivial old) = m.doc.root
+        exact entriesChanged_back _ items _ _ hn (Ordered.set_eraseAt items i p trivial old _ found)
     · exact ⟨rfl, rfl, rfl⟩
   | root r => exact ⟨rfl, rfl, rfl⟩
   | rootAt rel w =>
-    simp only [back]
-    exact ⟨rooted _, by split <;> rfl, by split <;> rfl⟩
+    refine ⟨?_, rfl, rfl⟩
+    show (m.doc.root.map fun v => v.written rel w).map (fun v => v.written rel (m.doc.root.bind (·.at? rel))) =
+      m.doc.root
+    cases m.doc.root with
+    | none => rfl
+    | some v => exact congrArg some (Value.written_back rel v w)
   | document d => exact ⟨rfl, rfl, rfl⟩
   | select sel => exact ⟨rfl, rfl, rfl⟩
   | folds fs => exact ⟨rfl, rfl, rfl⟩
@@ -484,7 +658,7 @@ theorem back_cells (m : Model) (c : Change) (x : CellId) :
   | entryAt i rel w => simp only [back]; repeat (first | rfl | split)
   | entryIn p v => simp only [back]; repeat (first | rfl | split)
   | entryOut i => simp only [back]; repeat (first | rfl | split)
-  | rootAt rel w => simp only [back]; repeat (first | rfl | split)
+  | rootAt rel w => rfl
   | root r => rfl
   | document d => rfl
   | select sel => rfl
@@ -697,10 +871,11 @@ theorem inRoot_changing (cs : List Change) : ∀ (m : Model), cs.all (·.inRoot)
     have one := inRoot_read c h.1 m.toRead
     exact ⟨rest.1.trans one.1, rest.2.trans one.2⟩
 
-/-- Where a change covers the changes made before it, making it gives the
-document it would have given without them. -/
-theorem covers_sameDoc (m : Model) (changes : List Change) (h : Change)
-    (c : covers m (m.changing changes).1 changes h = true) :
+/-- **Where a change covers the changes made before it, making it gives
+the document it would have given without them.** By which place each is
+of, with nothing compared: a write made twice is the second write
+(`Value.written_written`). -/
+theorem covers_sameDoc (m : Model) (changes : List Change) (h : Change) (c : covers changes h = true) :
     ((m.changing changes).1.noting h).sameDoc (m.noting h) := by
   unfold covers at c
   split at c
@@ -713,16 +888,45 @@ theorem covers_sameDoc (m : Model) (changes : List Change) (h : Change)
     · subst e
       rw [defined_self, defined_self]
     · rw [defined_other _ _ _ _ e, defined_other _ _ _ _ e, defined_other _ _ _ _ e]
-  · simp only [Bool.and_eq_true] at c
-    obtain ⟨⟨inRoot, hRoot⟩, root⟩ := c
-    have kept := inRoot_changing changes m inRoot
-    have after := inRoot_read h hRoot (m.changing changes).1.toRead
-    have before := inRoot_read h hRoot m.toRead
-    refine ⟨equal_sound _ _ root, fun x => ?_, ?_⟩
-    · show (h.read (m.changing changes).1.toRead).doc.cells[x]? = (h.read m.toRead).doc.cells[x]?
-      rw [after.1, before.1, kept.1]
-    · show (h.read (m.changing changes).1.toRead).folds = (h.read m.toRead).folds
-      rw [after.2, before.2, kept.2]
+  · next i rel a j rel' b =>
+    simp only [Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true', List.isEmpty_eq_false_iff] at c
+    obtain ⟨⟨rfl, rfl⟩, some⟩ := c
+    refine ⟨?_, fun _ => rfl, rfl⟩
+    show entriesChanged (entriesChanged m.doc.root fun items => writtenAt items i rel a)
+      (fun items => writtenAt items i rel b) = entriesChanged m.doc.root fun items => writtenAt items i rel b
+    refine entriesChanged_twice _ _ _ fun items => ?_
+    simp only [writtenAt, Ordered.modifyAt_modifyAt, Value.written_written rel some]
+  · next i v j w =>
+    have same : i = j := by simpa using c
+    subst same
+    refine ⟨?_, fun _ => rfl, rfl⟩
+    show entriesChanged (entriesChanged m.doc.root fun items => replaceAt items i v)
+      (fun items => replaceAt items i w) = entriesChanged m.doc.root fun items => replaceAt items i w
+    refine entriesChanged_twice _ _ _ fun items => ?_
+    simp only [replaceAt, Ordered.modifyAt_modifyAt]
+  · next i rel a j w =>
+    have same : i = j := by simpa using c
+    subst same
+    refine ⟨?_, fun _ => rfl, rfl⟩
+    show entriesChanged (entriesChanged m.doc.root fun items => writtenAt items i rel a)
+      (fun items => replaceAt items i w) = entriesChanged m.doc.root fun items => replaceAt items i w
+    refine entriesChanged_twice _ _ _ fun items => ?_
+    simp only [replaceAt, writtenAt, Ordered.modifyAt_modifyAt]
+  · next rel a rel' b =>
+    simp only [Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true', List.isEmpty_eq_false_iff] at c
+    obtain ⟨rfl, some⟩ := c
+    refine ⟨?_, fun _ => rfl, rfl⟩
+    show (m.doc.root.map fun v => v.written rel a).map (fun v => v.written rel b) =
+      m.doc.root.map fun v => v.written rel b
+    cases m.doc.root with
+    | none => rfl
+    | some v => exact congrArg Option.some (Value.written_written rel some v a b)
+  · have kept := inRoot_changing changes m c
+    refine ⟨rfl, fun x => ?_, ?_⟩
+    · show (m.changing changes).1.doc.cells[x]? = m.doc.cells[x]?
+      rw [kept.1]
+    · exact kept.2
+  · cases c
 
 /-- A keystroke that joins a run of typing leaves what taking the run back
 gives: the document and the folds that a step back gave before the
@@ -735,7 +939,7 @@ theorem enact_joined (m : Model) (changes : List Change) (step : List Change) (r
     (m.enact changes true).undone.sameDoc m.undone ∧ (m.enact changes true).undone.undo = m.undone.undo := by
   have made : (m.enact changes true).sameDoc (m.changing changes).1 := ⟨rfl, fun _ => rfl, rfl⟩
   rw [undone_step m step rest h]
-  by_cases c : step.head?.any (covers m (m.changing changes).1 changes) = true
+  by_cases c : step.head?.any (covers changes) = true
   · have joined : (m.enact changes true).undo = step :: rest := by
       simp only [enact, run, h, Bool.and_self, c, ite_true]
     rw [undone_step _ _ _ joined]
@@ -744,7 +948,7 @@ theorem enact_joined (m : Model) (changes : List Change) (step : List Change) (r
     cases step with
     | nil => simp at c
     | cons first more =>
-      have covered : covers m (m.changing changes).1 changes first = true := by simpa using c
+      have covered : covers changes first = true := by simpa using c
       rw [changing_model, changing_model]
       show (more.foldl noting ((m.enact changes true).noting first)).sameDoc (more.foldl noting (m.noting first))
       rw [← changing_model, ← changing_model]

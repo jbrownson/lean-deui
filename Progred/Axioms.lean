@@ -46,6 +46,18 @@ or a new axiom. -/
 /-- info: 'Progred.Model.back_cells' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Model.back_cells
 
+/-- info: 'Progred.Value.written_back' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Value.written_back
+
+/-- info: 'Progred.Value.written_written' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Value.written_written
+
+/-- info: 'Progred.Model.entriesChanged_back' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Model.entriesChanged_back
+
+/-- info: 'Progred.Model.covers_sameDoc' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Model.covers_sameDoc
+
 /-- info: 'Progred.Derived.rewrite_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Derived.rewrite_ok
 

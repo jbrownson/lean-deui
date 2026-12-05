@@ -255,3 +255,532 @@ theorem put_other (v : Value) (s : Step) (rest : List Step) (w : Option Value) (
     exact ⟨fun st hne => step_setStep_other v s c' v' hset st hne, setStep_not_cell v s c' v' hset⟩
 
 end Progred.Value
+
+/-! ## Writes taken back -/
+
+namespace Progred
+
+variable {κ : Type} [Ord κ] [Std.TransCmp (compare : κ → κ → Ordering)]
+  [Std.LawfulEqCmp (compare : κ → κ → Ordering)] [BEq κ] [LawfulBEq κ] {α : Type}
+
+namespace Sorted
+
+/-- Entries in key order, each key before every one after it. -/
+abbrev Ascending (l : List (κ × α)) : Prop := l.Pairwise fun a b => compare a.1 b.1 = .lt
+
+omit [Std.TransCmp (compare : κ → κ → Ordering)] [BEq κ] [LawfulBEq κ] in
+theorem compare_self (k : κ) : compare k k = .eq :=
+  Std.ReflCmp.compare_self (cmp := (compare : κ → κ → Ordering))
+
+omit [Std.TransCmp (compare : κ → κ → Ordering)] [BEq κ] [LawfulBEq κ] in
+theorem ne_of_lt {a b : κ} (h : compare a b = .lt) : a ≠ b := fun e => by
+  rw [e, compare_self] at h; cases h
+
+omit [Std.TransCmp (compare : κ → κ → Ordering)] [BEq κ] [LawfulBEq κ] in
+/-- A key set twice has its second value. -/
+theorem set_set (l : List (κ × α)) (k : κ) (x y : α) : set (set l k x) k y = set l k y := by
+  induction l with
+  | nil => simp [set]
+  | cons e rest ih =>
+    obtain ⟨k0, w⟩ := e
+    simp only [set]
+    cases h : compare k k0 with
+    | lt => simp [set]
+    | eq => simp [set]
+    | gt => simp [set, h, ih]
+
+omit [Std.TransCmp (compare : κ → κ → Ordering)] [Std.LawfulEqCmp (compare : κ → κ → Ordering)] [BEq κ] [LawfulBEq κ] in
+/-- A key set before every entry there is goes first. -/
+theorem set_before (l : List (κ × α)) (k : κ) (x : α) (h : ∀ e ∈ l, compare k e.1 = .lt) :
+    set l k x = (k, x) :: l := by
+  cases l with
+  | nil => rfl
+  | cons e rest =>
+    obtain ⟨k0, w⟩ := e
+    simp only [set, h (k0, w) (by simp)]
+
+/-- A key set to the value it has leaves the entries as they were. -/
+theorem set_same (l : List (κ × α)) (k : κ) (old : α) (asc : Ascending l)
+    (h : l.find? (·.1 == k) = some (k, old)) : set l k old = l := by
+  induction l with
+  | nil => simp at h
+  | cons e rest ih =>
+    obtain ⟨k0, w⟩ := e
+    obtain ⟨first, later⟩ := List.pairwise_cons.mp asc
+    simp only [set]
+    by_cases same : k0 = k
+    · subst same
+      simp only [List.find?_cons, beq_self_eq_true, Option.some.injEq, Prod.mk.injEq, true_and] at h
+      simp [h]
+    · have inRest : rest.find? (·.1 == k) = some (k, old) := by simpa [List.find?_cons, same] using h
+      have before : compare k0 k = .lt := first (k, old) (List.mem_of_find?_eq_some inRest)
+      have after : compare k k0 = .gt := Std.OrientedCmp.gt_of_lt before
+      simp only [after, ih later inRest]
+
+omit [Ord κ] [Std.TransCmp (compare : κ → κ → Ordering)] [Std.LawfulEqCmp (compare : κ → κ → Ordering)] in
+/-- With no entry of a key, taking the key's away leaves them as they were. -/
+theorem filter_absent (l : List (κ × α)) (k : κ) (h : l.find? (·.1 == k) = none) :
+    l.filter (·.1 != k) = l := by
+  refine List.filter_eq_self.mpr fun e here => ?_
+  have := List.find?_eq_none.mp h e here
+  simpa using this
+
+/-- A key set where there was none, then taken away, leaves the entries as
+they were. -/
+theorem filter_set (l : List (κ × α)) (k : κ) (x : α) (h : l.find? (·.1 == k) = none) :
+    (set l k x).filter (·.1 != k) = l := by
+  induction l with
+  | nil => simp [set]
+  | cons e rest ih =>
+    obtain ⟨k0, w⟩ := e
+    have ne : k0 ≠ k := fun e => by simp [e] at h
+    have inRest : rest.find? (·.1 == k) = none := by simpa [List.find?_cons, ne] using h
+    simp only [set]
+    cases c : compare k k0 with
+    | lt =>
+      rw [List.filter_cons_of_neg (by simp)]
+      exact filter_absent _ k h
+    | eq => exact absurd (Std.LawfulEqCmp.eq_of_compare c).symm ne
+    | gt => simp [ne, ih inRest]
+
+/-- A key's entry taken away, then set to the value it had, leaves the
+entries as they were. -/
+theorem set_filter (l : List (κ × α)) (k : κ) (old : α) (asc : Ascending l)
+    (h : l.find? (·.1 == k) = some (k, old)) : set (l.filter (·.1 != k)) k old = l := by
+  induction l with
+  | nil => simp at h
+  | cons e rest ih =>
+    obtain ⟨k0, w⟩ := e
+    obtain ⟨first, later⟩ := List.pairwise_cons.mp asc
+    by_cases same : k0 = k
+    · subst same
+      simp only [List.find?_cons, beq_self_eq_true, Option.some.injEq, Prod.mk.injEq, true_and] at h
+      subst h
+      have none : rest.find? (·.1 == k0) = none :=
+        List.find?_eq_none.mpr fun e here => by simpa using (ne_of_lt (first e here)).symm
+      simp only [List.filter_cons, bne_self_eq_false, Bool.false_eq_true, ite_false, filter_absent rest k0 none]
+      exact set_before rest k0 w first
+    · have inRest : rest.find? (·.1 == k) = some (k, old) := by simpa [List.find?_cons, same] using h
+      have before : compare k0 k = .lt := first (k, old) (List.mem_of_find?_eq_some inRest)
+      have after : compare k k0 = .gt := Std.OrientedCmp.gt_of_lt before
+      simp only [List.filter_cons, bne_iff_ne, ne_eq, same, not_false_eq_true, ite_true, set, after,
+        ih later inRest]
+
+omit [Std.LawfulEqCmp (compare : κ → κ → Ordering)] [BEq κ] [LawfulBEq κ] in
+/-- The entry at `i` taken away, then set as it was, leaves the entries as
+they were. -/
+theorem set_eraseIdx (l : List (κ × α)) (i : Nat) (k : κ) (old : α) (asc : Ascending l)
+    (h : l[i]? = some (k, old)) : set (l.eraseIdx i) k old = l := by
+  induction l generalizing i with
+  | nil => simp at h
+  | cons e rest ih =>
+    obtain ⟨k0, w⟩ := e
+    obtain ⟨first, later⟩ := List.pairwise_cons.mp asc
+    cases i with
+    | zero =>
+      simp only [List.getElem?_cons_zero, Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      exact set_before rest k0 w first
+    | succ i =>
+      simp only [List.getElem?_cons_succ] at h
+      have before : compare k0 k = .lt := first (k, old) (List.mem_of_getElem? h)
+      have after : compare k k0 = .gt := Std.OrientedCmp.gt_of_lt before
+      simp only [List.eraseIdx_cons_succ, set, after, ih i later h]
+
+omit [Std.TransCmp (compare : κ → κ → Ordering)] in
+/-- A key set, then taken away, is the key taken away. -/
+theorem filter_of_set (l : List (κ × α)) (k : κ) (x : α) :
+    (set l k x).filter (·.1 != k) = l.filter (·.1 != k) := by
+  induction l with
+  | nil => simp [set]
+  | cons e rest ih =>
+    obtain ⟨k0, w⟩ := e
+    simp only [set]
+    cases c : compare k k0 with
+    | lt => rw [List.filter_cons_of_neg (by simp)]
+    | eq =>
+      have e : k = k0 := Std.LawfulEqCmp.eq_of_compare c
+      subst e
+      simp
+    | gt => simp only [List.filter_cons, ih]
+
+/-- A key taken away, then set, is the key set. -/
+theorem set_of_filter (l : List (κ × α)) (k : κ) (y : α) (asc : Ascending l) :
+    set (l.filter (·.1 != k)) k y = set l k y := by
+  induction l with
+  | nil => rfl
+  | cons e rest ih =>
+    obtain ⟨k0, w⟩ := e
+    obtain ⟨first, later⟩ := List.pairwise_cons.mp asc
+    by_cases same : k0 = k
+    · subst same
+      have none : rest.find? (·.1 == k0) = none :=
+        List.find?_eq_none.mpr fun e here => by simpa using (ne_of_lt (first e here)).symm
+      simp only [List.filter_cons, bne_self_eq_false, Bool.false_eq_true, ite_false, filter_absent rest k0 none]
+      rw [set_before rest k0 y first]
+      simp [set]
+    · cases c : compare k k0 with
+      | lt =>
+        have none : rest.find? (·.1 == k) = none :=
+          List.find?_eq_none.mpr fun e here => by
+            simpa using (ne_of_lt (Std.TransCmp.lt_trans c (first e here))).symm
+        simp only [List.filter_cons, bne_iff_ne, ne_eq, same, not_false_eq_true, ite_true, set, c,
+          filter_absent rest k none]
+      | eq => exact absurd (Std.LawfulEqCmp.eq_of_compare c).symm same
+      | gt => simp only [List.filter_cons, bne_iff_ne, ne_eq, same, not_false_eq_true, ite_true, set, c, ih later]
+
+end Sorted
+
+namespace Ordered
+
+omit [Std.TransCmp (compare : κ → κ → Ordering)] [Std.LawfulEqCmp (compare : κ → κ → Ordering)] in
+/-- The entry a key reads is the one found in the list. -/
+theorem find_of_get {allows : κ → Prop} (es : Ordered κ α allows) (k : κ) (old : α) (h : es.get? k = some old) :
+    es.toList.find? (·.1 == k) = some (k, old) := by
+  rw [get?_eq] at h
+  cases f : es.toList.find? (·.1 == k) with
+  | none => simp [f] at h
+  | some e =>
+    obtain ⟨a, b⟩ := e
+    have key : a = k := by simpa using List.find?_some f
+    simp only [f, Option.map_some, Option.some.injEq] at h
+    rw [key, h]
+
+omit [Std.TransCmp (compare : κ → κ → Ordering)] [Std.LawfulEqCmp (compare : κ → κ → Ordering)] in
+theorem find_of_get_none {allows : κ → Prop} (es : Ordered κ α allows) (k : κ) (h : es.get? k = none) :
+    es.toList.find? (·.1 == k) = none := by
+  rw [get?_eq] at h
+  simpa using h
+
+omit [BEq κ] [LawfulBEq κ] in
+/-- A key set twice has its second value. -/
+theorem set_set {allows : κ → Prop} (es : Ordered κ α allows) (k : κ) (a1 a2 : allows k) (x y : α) :
+    (es.set k a1 x).set k a2 y = es.set k a2 y :=
+  toList_inj _ _ (by rw [toList_set, toList_set, toList_set, Sorted.set_set])
+
+/-- A key set to the value it has leaves the entries as they were. -/
+theorem set_get {allows : κ → Prop} (es : Ordered κ α allows) (k : κ) (a : allows k) (old : α)
+    (h : es.get? k = some old) : es.set k a old = es :=
+  toList_inj _ _ (by rw [toList_set, Sorted.set_same _ _ _ (ascending es) (find_of_get es k old h)])
+
+/-- A key set where there was none, then taken away, leaves the entries as
+they were. -/
+theorem erase_set {allows : κ → Prop} (es : Ordered κ α allows) (k : κ) (a : allows k) (x : α)
+    (onward : ∀ a b, allows a → After a b → allows b) (h : es.get? k = none) :
+    (es.set k a x).erase onward k = es :=
+  toList_inj _ _ (by rw [toList_erase, toList_set, Sorted.filter_set _ _ _ (find_of_get_none es k h)])
+
+/-- A key's entry taken away, then set to the value it had, leaves the
+entries as they were. -/
+theorem set_erase {allows : κ → Prop} (es : Ordered κ α allows) (k : κ) (a : allows k) (old : α)
+    (onward : ∀ a b, allows a → After a b → allows b) (h : es.get? k = some old) :
+    (es.erase onward k).set k a old = es :=
+  toList_inj _ _ (by
+    rw [toList_set, toList_erase, Sorted.set_filter _ _ _ (ascending es) (find_of_get es k old h)])
+
+omit [Std.LawfulEqCmp (compare : κ → κ → Ordering)] in
+/-- With no entry of a key, taking the key's away leaves the entries as
+they were. -/
+theorem erase_absent {allows : κ → Prop} (es : Ordered κ α allows) (k : κ)
+    (onward : ∀ a b, allows a → After a b → allows b) (h : es.get? k = none) : es.erase onward k = es :=
+  toList_inj _ _ (by rw [toList_erase, Sorted.filter_absent _ _ (find_of_get_none es k h)])
+
+omit [Std.LawfulEqCmp (compare : κ → κ → Ordering)] in
+/-- Values changed to what they are leaves the entries as they were. -/
+theorem mapValues_same {allows : κ → Prop} (f : κ → α → α) :
+    (es : Ordered κ α allows) → (∀ k v, es.get? k = some v → f k v = v) → es.mapValues f = es
+  | .nil, _ => rfl
+  | .cons k _ v rest, h => by
+    have first : f k v = v := h k v (by simp [get?])
+    have others : ∀ k' v', rest.get? k' = some v' → f k' v' = v' := fun k' v' here => by
+      refine h k' v' ?_
+      have ne : (k == k') = false := by
+        cases same : k == k' with
+        | false => rfl
+        | true => rw [← eq_of_beq same, get?_after] at here; cases here
+      simp [get?, ne, here]
+    simp only [mapValues, first, mapValues_same f rest others]
+
+omit [Std.TransCmp (compare : κ → κ → Ordering)] [Std.LawfulEqCmp (compare : κ → κ → Ordering)] [BEq κ]
+  [LawfulBEq κ] in
+/-- Values changed, and changed again, are changed by both. -/
+theorem mapValues_mapValues {allows : κ → Prop} (f g : κ → α → α) :
+    (es : Ordered κ α allows) → (es.mapValues f).mapValues g = es.mapValues fun k v => g k (f k v)
+  | .nil => rfl
+  | .cons _ _ _ rest => by simp only [mapValues, mapValues_mapValues f g rest]
+
+omit [Std.TransCmp (compare : κ → κ → Ordering)] [Std.LawfulEqCmp (compare : κ → κ → Ordering)] [BEq κ]
+  [LawfulBEq κ] in
+/-- The value at `i` changed, and changed again, is changed by both. -/
+theorem modifyAt_modifyAt {allows : κ → Prop} (f g : α → α) :
+    (es : Ordered κ α allows) → (i : Nat) → (es.modifyAt f i).modifyAt g i = es.modifyAt (fun v => g (f v)) i
+  | .nil, _ => rfl
+  | .cons _ _ _ _, 0 => rfl
+  | .cons _ _ _ rest, i + 1 => by simp only [modifyAt, modifyAt_modifyAt f g rest i]
+
+omit [Std.TransCmp (compare : κ → κ → Ordering)] [Std.LawfulEqCmp (compare : κ → κ → Ordering)] [BEq κ]
+  [LawfulBEq κ] in
+/-- The value at `i` changed to what it is leaves the entries as they
+were. -/
+theorem modifyAt_same {allows : κ → Prop} (f : α → α) :
+    (es : Ordered κ α allows) → (i : Nat) → (x : κ × α) → es.nth? i = some x → f x.2 = x.2 → es.modifyAt f i = es
+  | .nil, _, _, h, _ => by simp [nth?] at h
+  | .cons _ _ _ _, 0, x, h, same => by
+    simp only [nth?, Option.some.injEq] at h
+    subst h
+    simp only [modifyAt, same]
+  | .cons _ _ _ rest, i + 1, x, h, same => by
+    simp only [modifyAt, modifyAt_same f rest i x h same]
+
+omit [Std.TransCmp (compare : κ → κ → Ordering)] [Std.LawfulEqCmp (compare : κ → κ → Ordering)] [BEq κ]
+  [LawfulBEq κ] in
+/-- With no entry at `i`, nothing is changed. -/
+theorem modifyAt_none {allows : κ → Prop} (f : α → α) :
+    (es : Ordered κ α allows) → (i : Nat) → es.nth? i = none → es.modifyAt f i = es
+  | .nil, _, _ => rfl
+  | .cons _ _ _ _, 0, h => by simp [nth?] at h
+  | .cons _ _ _ rest, i + 1, h => by simp only [modifyAt, modifyAt_none f rest i h]
+
+/-- An entry set where there was none of its key, then taken away where it
+landed, leaves the entries as they were. -/
+theorem eraseAt_set {allows : κ → Prop} (es : Ordered κ α allows) (k : κ) (a : allows k) (x : α)
+    (onward : ∀ a b, allows a → After a b → allows b) (h : es.get? k = none) :
+    (es.set k a x).eraseAt onward (es.landing k).1 = es := by
+  refine toList_inj _ _ ?_
+  rw [toList_eraseAt, toList_set, landing_eq]
+  obtain ⟨h1, h2, h3⟩ := Sorted.landing_ok k x es.toList
+  generalize Sorted.landing k es.toList = land at h1 h2 h3
+  obtain ⟨i, taken⟩ := land
+  cases taken with
+  | true =>
+    obtain ⟨c, _, found⟩ := h3 rfl
+    rw [find_of_get_none es k h] at found
+    cases found
+  | false =>
+    simp only [Bool.false_eq_true, ite_false, Nat.add_zero] at h2 ⊢
+    rw [h2, List.eraseIdx_append_of_length_le (by simp; omega)]
+    simp [List.length_take, Nat.min_eq_left h1]
+
+omit [BEq κ] [LawfulBEq κ] in
+/-- The entry at `i` taken away, then set as it was, leaves the entries as
+they were. -/
+theorem set_eraseAt {allows : κ → Prop} (es : Ordered κ α allows) (i : Nat) (k : κ) (a : allows k) (old : α)
+    (onward : ∀ a b, allows a → After a b → allows b) (h : es.nth? i = some (k, old)) :
+    (es.eraseAt onward i).set k a old = es := by
+  refine toList_inj _ _ ?_
+  rw [toList_set, toList_eraseAt, Sorted.set_eraseIdx _ _ _ _ (ascending es) (by rw [← nth?_eq]; exact h)]
+
+/-- A key set, then taken away, is the key taken away. -/
+theorem erase_of_set {allows : κ → Prop} (es : Ordered κ α allows) (k : κ) (a : allows k) (x : α)
+    (onward : ∀ a b, allows a → After a b → allows b) : (es.set k a x).erase onward k = es.erase onward k :=
+  toList_inj _ _ (by rw [toList_erase, toList_set, toList_erase, Sorted.filter_of_set])
+
+/-- A key taken away, then set, is the key set. -/
+theorem set_of_erase {allows : κ → Prop} (es : Ordered κ α allows) (k : κ) (a : allows k) (y : α)
+    (onward : ∀ a b, allows a → After a b → allows b) : (es.erase onward k).set k a y = es.set k a y :=
+  toList_inj _ _ (by rw [toList_set, toList_erase, toList_set, Sorted.set_of_filter _ _ _ (ascending es)])
+
+omit [Std.LawfulEqCmp (compare : κ → κ → Ordering)] in
+/-- A key taken away twice is taken away. -/
+theorem erase_erase {allows : κ → Prop} (es : Ordered κ α allows) (k : κ)
+    (onward : ∀ a b, allows a → After a b → allows b) : (es.erase onward k).erase onward k = es.erase onward k :=
+  toList_inj _ _ (by rw [toList_erase, toList_erase, List.filter_filter]; simp)
+
+end Ordered
+
+end Progred
+
+namespace Progred.Value
+
+/-- A step set to the value it leads to leaves the value as it was. -/
+theorem setStep_step (v : Value) (s : Step) (c : Value) (h : v.step? s = some c) : v.setStep s c = some v := by
+  cases v <;> cases s <;> simp only [step?, field?, reduceCtorEq] at h
+  · rename_i items p
+    simp only [setStep, Ordered.set_get items p trivial c h]
+  · rename_i fields l
+    simp only [setStep, Ordered.set_get fields l trivial c h]
+
+/-- A step set twice is set to the second value. -/
+theorem setStep_setStep (v : Value) (s : Step) (x v' : Value) (h : v.setStep s x = some v') (y : Value) :
+    v'.setStep s y = v.setStep s y := by
+  cases v <;> cases s <;> simp only [setStep, Option.some.injEq, reduceCtorEq] at h <;> subst h <;>
+    simp only [setStep, Ordered.set_set]
+
+/-- A step that can't be set can't be set to anything. -/
+theorem setStep_none (v : Value) (s : Step) (x : Value) (h : v.setStep s x = none) (y : Value) :
+    v.setStep s y = none := by
+  cases v <;> cases s <;> simp only [setStep, reduceCtorEq] at h ⊢
+
+/-- A step set where it led nowhere, then taken away, leaves the value as
+it was. -/
+theorem withoutStep_setStep (v : Value) (s : Step) (x v' : Value) (h : v.setStep s x = some v')
+    (hc : v.step? s = none) : v'.withoutStep s = some v := by
+  cases v <;> cases s <;> simp only [setStep, Option.some.injEq, reduceCtorEq] at h <;> subst h
+  · rename_i items p
+    simp only [withoutStep, Ordered.erase_set items p trivial x _ hc]
+  · rename_i fields l
+    simp only [withoutStep, Ordered.erase_set fields l trivial x _ hc]
+
+/-- A step taken away, then set to what it led to, leaves the value as it
+was. -/
+theorem setStep_withoutStep (v : Value) (s : Step) (v' c : Value) (h : v.withoutStep s = some v')
+    (hc : v.step? s = some c) : v'.setStep s c = some v := by
+  cases v <;> cases s <;> simp only [withoutStep, Option.some.injEq, reduceCtorEq] at h <;> subst h
+  · rename_i items p
+    simp only [setStep, Ordered.set_erase items p trivial c _ hc]
+  · rename_i fields l
+    simp only [setStep, Ordered.set_erase fields l trivial c _ hc]
+
+/-- A step that leads nowhere, taken away, leaves the value as it was. -/
+theorem withoutStep_absent (v : Value) (s : Step) (v' : Value) (h : v.withoutStep s = some v')
+    (hc : v.step? s = none) : v' = v := by
+  cases v <;> cases s <;> simp only [withoutStep, Option.some.injEq, reduceCtorEq] at h <;> subst h
+  · rename_i items p
+    rw [Ordered.erase_absent items p _ hc]
+  · rename_i fields l
+    rw [Ordered.erase_absent fields l _ hc]
+
+/-- A write more than a step in, as the write a step in, set back. -/
+theorem put_deep_eq (v : Value) (s r : Step) (rest : List Step) (w : Option Value) :
+    v.put (s :: r :: rest) w =
+      (v.step? s).bind fun c => (c.put (r :: rest) w).bind fun c' => v.setStep s c' := by
+  cases w <;> simp only [put, set, without, bind, Option.bind] <;>
+    cases v.step? s <;> rfl
+
+/-- **A write is taken back by a write**: what's along the steps written,
+then written as it was, or taken away if nothing was there, is the value
+as it was. It's so of every value and every write, one that declines
+too. -/
+theorem written_back : (rel : List Step) → (v : Value) → (w : Option Value) →
+    (v.written rel w).written rel (v.at? rel) = v
+  | [], v, w => by cases w <;> rfl
+  | [s], v, w => by
+    have at1 : v.at? [s] = v.step? s := by simp [at?]
+    have put1 : ∀ (u : Value) (o : Option Value),
+        u.put [s] o = match o with | some x => u.setStep s x | none => u.withoutStep s := by
+      intro u o; cases o <;> rfl
+    rw [at1]
+    cases hp : v.put [s] w with
+    | none =>
+      have hw : v.written [s] w = v := by simp [written, hp]
+      rw [hw]
+      cases hc : v.step? s with
+      | some c => simp [written, put1, setStep_step v s c hc]
+      | none =>
+        cases hd : v.withoutStep s with
+        | none => simp [written, put1, hd]
+        | some v2 => simp [written, put1, hd, withoutStep_absent v s v2 hd hc]
+    | some v' =>
+      have hw : v.written [s] w = v' := by simp [written, hp]
+      rw [hw]
+      cases w with
+      | some x =>
+        have hs : v.setStep s x = some v' := hp
+        cases hc : v.step? s with
+        | some c => simp [written, put1, setStep_setStep v s x v' hs, setStep_step v s c hc]
+        | none => simp [written, put1, withoutStep_setStep v s x v' hs hc]
+      | none =>
+        have hs : v.withoutStep s = some v' := hp
+        cases hc : v.step? s with
+        | some c => simp [written, put1, setStep_withoutStep v s v' c hs hc]
+        | none =>
+          have e := withoutStep_absent v s v' hs hc
+          subst e
+          simp [written, put1, hs]
+  | s :: r :: rest, v, w => by
+    have ih := written_back (r :: rest)
+    have atd : v.at? (s :: r :: rest) = (v.step? s).bind (·.at? (r :: rest)) := rfl
+    rw [atd]
+    cases hc : v.step? s with
+    | none =>
+      have hp : ∀ o, v.put (s :: r :: rest) o = none := fun o => by rw [put_deep_eq, hc]; rfl
+      simp [written, hp]
+    | some c =>
+      simp only [Option.bind_some]
+      have ihc := ih c w
+      have same : v.setStep s c = some v := setStep_step v s c hc
+      cases hi : c.put (r :: rest) w with
+      | none =>
+        have hw : v.written (s :: r :: rest) w = v := by simp [written, put_deep_eq, hc, hi]
+        have cw : c.written (r :: rest) w = c := by simp [written, hi]
+        rw [hw]
+        rw [cw] at ihc
+        cases hj : c.put (r :: rest) (c.at? (r :: rest)) with
+        | none => simp [written, put_deep_eq, hc, hj]
+        | some c2 =>
+          have e : c2 = c := by simpa [written, hj] using ihc
+          subst e
+          simp [written, put_deep_eq, hc, hj, same]
+      | some c' =>
+        have cw : c.written (r :: rest) w = c' := by simp [written, hi]
+        rw [cw] at ihc
+        cases hs : v.setStep s c' with
+        | none =>
+          have no := setStep_none v s c' hs c
+          rw [same] at no
+          cases no
+        | some v' =>
+          have hw : v.written (s :: r :: rest) w = v' := by simp [written, put_deep_eq, hc, hi, hs]
+          rw [hw]
+          have hc' : v'.step? s = some c' := step_setStep_same v s c' v' hs
+          cases hj : c'.put (r :: rest) (c.at? (r :: rest)) with
+          | none =>
+            have e : c' = c := by simpa [written, hj] using ihc
+            subst e
+            have e2 : v' = v := by rw [same] at hs; exact (Option.some.inj hs).symm
+            subst e2
+            simp [written, put_deep_eq, hc', hj]
+          | some c2 =>
+            have e : c2 = c := by simpa [written, hj] using ihc
+            subst e
+            simp [written, put_deep_eq, hc', hj, setStep_setStep v s c' v' hs, same]
+
+/-- A write a step or more in, made after another at the same steps that
+landed, gives what it would have given without the other; and it lands. -/
+theorem put_put : (rel : List Step) → rel ≠ [] → (v : Value) → (a b : Option Value) → (v' : Value) →
+    v.put rel a = some v' → v'.put rel b = v.put rel b ∧ (v.put rel b).isSome
+  | [], ne, _, _, _, _, _ => absurd rfl ne
+  | [s], _, v, a, b, v', h => by
+    cases v <;> cases s <;> cases a <;> cases b <;>
+      simp only [put, set, without, setStep, withoutStep, Option.some.injEq, reduceCtorEq] at h <;> subst h <;>
+      simp only [put, set, without, setStep, withoutStep, Ordered.set_set, Ordered.erase_of_set,
+        Ordered.set_of_erase, Ordered.erase_erase, Option.isSome_some, and_self]
+  | s :: r :: rest, _, v, a, b, v', h => by
+    rw [put_deep_eq] at h
+    cases hc : v.step? s with
+    | none => simp [hc] at h
+    | some c =>
+      cases hi : c.put (r :: rest) a with
+      | none => simp [hc, hi] at h
+      | some c' =>
+        have hs : v.setStep s c' = some v' := by simpa [hc, hi] using h
+        obtain ⟨same, lands⟩ := put_put (r :: rest) (by simp) c a b c' hi
+        have hc' : v'.step? s = some c' := step_setStep_same v s c' v' hs
+        cases hb : c.put (r :: rest) b with
+        | none => simp [hb] at lands
+        | some c2 =>
+          rw [put_deep_eq, put_deep_eq, hc', hc]
+          simp only [Option.bind_some, same, hb]
+          refine ⟨setStep_setStep v s c' v' hs c2, ?_⟩
+          cases hn : v.setStep s c2 with
+          | none =>
+            have no := setStep_none v s c2 hn c'
+            rw [hs] at no
+            cases no
+          | some _ => rfl
+
+/-- **A write made twice is the second write**, a step or more in: what
+was written first leaves nothing. (At the value itself it isn't so:
+taking away declines there, and leaves what was written.) -/
+theorem written_written (rel : List Step) (ne : rel ≠ []) (v : Value) (a b : Option Value) :
+    (v.written rel a).written rel b = v.written rel b := by
+  cases h : v.put rel a with
+  | none => simp [written, h]
+  | some v' =>
+    obtain ⟨same, lands⟩ := put_put rel ne v a b v' h
+    simp only [written, h, Option.getD_some, same]
+    cases hb : v.put rel b with
+    | none => simp [hb] at lands
+    | some _ => rfl
+
+end Progred.Value

@@ -394,11 +394,13 @@ completion, defs' `projection` and `offers`, handlers written in Grap.
   taken back, leaves the document as it was. A run of typing is one
   step, the one its first keystroke made. A keystroke that joins it
   leaves that step as it is where the step's first change leaves
-  nothing of the keystroke (`covers`): for a cell's definition written
-  again, that's so by which cell it is; within the root it's looked at,
-  the root the change gives after the keystroke compared with the root
-  it gave before, as `back` looks at what it gives. Where it doesn't,
-  what takes the keystroke back goes before the step. `enact_joined`
+  nothing of the keystroke (`covers`), which is so by which place each
+  writes: the same cell's definition, the same steps within the same
+  entry or within the root, the same entry whole, or the root whole
+  after changes within it. Nothing is compared: a write made twice at a
+  path is the second write (`Value.written_written`), so
+  `covers_sameDoc` is proved from the places alone. Where it isn't so
+  by place, what takes the keystroke back goes before the step. `enact_joined`
   says that either way a step back after the keystroke gives the
   document a step back gave before it; so, with `write_undone` for the
   first keystroke, a run taken back is the document before the run.
@@ -407,9 +409,19 @@ completion, defs' `projection` and `offers`, handlers written in Grap.
   path, and that this was enough wasn't looked at or proved. A record's fields
   are in label order and a list's elements in position order by what
   they are (`Ordered`), so there's no list out of order for a write to
-  be taken back wrongly in. `back` still looks at whether the change it
-  gives puts the root back, and puts the root back whole where it
-  doesn't. A step is made by `enact`, which is what `write` does
+  be taken back wrongly in, and `back` looks at nothing after: a write
+  within a value is taken back by writing there what was
+  (`Value.written_back`: for every value, path and write, the value
+  written and then written back is the value), an entry added by taking
+  it away where it landed, one taken away by putting it back. `back`
+  used to make its change and compare the root with what it was,
+  putting the root back whole where they differed, and `covers` to
+  compare two roots on every keystroke of a run; both are gone, and
+  `back_ok` and `covers_sameDoc` are proved from what the changes are.
+  What's still compared is in `Model.written`, which is given the
+  document before and after a write and the path written at: it looks
+  at whether the write at that path is all that changed of the entry,
+  and says the entry whole where it isn't. A step is made by `enact`, which is what `write` does
   with the changes a document written comes to; the laws are about it,
   so a change to the document made any other way isn't in them. One was:
   a new field's label was a cell made outright, and no step back took it
@@ -849,9 +861,11 @@ Not here yet:
   says, from its label and the edit, whether it could be stale. A frame
   drawn again is told which kids it keeps; its tokens are compared with
   what was kept from the front and from the end, to splice only what's
-  between (`Fit.mend`). A change within the root is taken back by a
-  change within it only where that gives the root as it was, which is
-  looked at.
+  between (`Fit.mend`). A document written is given as the document
+  before and after and the path written at, and what changed of an
+  entry is said to be that write only where writing it gives the entry,
+  which is looked at (`Model.written`); the write itself, made by path,
+  would say so without looking.
 - Entry numbers, which the Rust version shows in a margin.
 - `emitted_all` says a model's edits give the model, for one that
   still has the base it was taken up with. Nothing says a handler gives

@@ -532,9 +532,8 @@ theorem removeEdits_ok (path : Path) (hint : Hint) (v v' : Value) (s : Step) (hw
 /-- A write more than a step in, as the write a step in, set back. -/
 theorem put_deep_eq (v : Value) (s r : Step) (rest : List Step) (w : Option Value) :
     v.put (s :: r :: rest) w =
-      (v.step? s).bind fun c => (c.put (r :: rest) w).bind fun c' => v.setStep s c' := by
-  cases w <;> simp only [Value.put, Value.set, Value.without, bind, Option.bind] <;>
-    cases v.step? s <;> rfl
+      (v.step? s).bind fun c => (c.put (r :: rest) w).bind fun c' => v.setStep s c' :=
+  Value.put_deep_eq v s r rest w
 
 /-- Rewriting is right: it gives the value the write does, with edits that
 take the tree to that value's; and it declines where the write does. -/
