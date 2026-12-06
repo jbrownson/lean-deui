@@ -18,4 +18,6 @@ import Deui.App
 import Deui.Screen
 import Deui.Breaks
 import Deui.Field
+import Deui.Pixels
+import Deui.Box
 import Deui.Axioms

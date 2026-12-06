@@ -9,6 +9,7 @@ import Deui.Under
 import Deui.Tree
 import Deui.Field
 import Deui.Breaks
+import Deui.Box
 
 /-! Every law's axioms, checked by `lake build`: it fails on a `sorry` or a
 new axiom. -/
@@ -151,3 +152,34 @@ new axiom. -/
 
 /-- info: 'Deui.Text.lines_eq_folded' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Deui.Text.lines_eq_folded
+
+
+/-- info: 'Deui.Boxes.Box.choose_first' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Deui.Boxes.Box.choose_first
+
+/-- info: 'Deui.Boxes.Box.choose_fits' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Deui.Boxes.Box.choose_fits
+
+/-- info: 'Deui.Boxes.Box.choose_same' depends on axioms: [propext] -/
+#guard_msgs in #print axioms Deui.Boxes.Box.choose_same
+
+/-- info: 'Deui.Boxes.Box.choose_settled' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Deui.Boxes.Box.choose_settled
+
+/-- info: 'Deui.Boxes.Box.place_guarded' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Deui.Boxes.Box.place_guarded
+
+/-- info: 'Deui.Boxes.Chosen.place_guarded' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Deui.Boxes.Chosen.place_guarded
+
+/-- info: 'Deui.Boxes.Box.least_le_natural' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Deui.Boxes.Box.least_le_natural
+
+/-- info: 'Deui.Boxes.Box.first_natural' depends on axioms: [propext] -/
+#guard_msgs in #print axioms Deui.Boxes.Box.first_natural
+
+/-- info: 'Deui.Font.ascent_descent' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Deui.Font.ascent_descent
+
+/-- info: 'Deui.Density.px_one' depends on axioms: [propext] -/
+#guard_msgs in #print axioms Deui.Density.px_one

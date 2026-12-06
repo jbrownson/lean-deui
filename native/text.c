@@ -422,6 +422,16 @@ uint32_t deui_text_height(uint8_t font, uint32_t size) {
   return (float)whole < height ? whole + 1 : whole;
 }
 
+// How far a font's baseline is under the top of its line at a size, to the
+// pixel above: never more than the line is tall.
+uint32_t deui_text_rise(uint8_t font, uint32_t size) {
+  float ascent = deui_text_ascent(font, (float)size);
+  uint32_t whole = ascent <= 0 ? 0 : (uint32_t)ascent;
+  uint32_t rise = (float)whole < ascent ? whole + 1 : whole;
+  uint32_t height = deui_text_height(font, size);
+  return rise < height ? rise : height;
+}
+
 uint32_t deui_text_width(uint8_t font, uint32_t size, b_lean_obj_arg text) {
   if (lean_string_size(text) <= 1) {
     return 0;
