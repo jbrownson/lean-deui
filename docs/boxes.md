@@ -7,7 +7,8 @@ layers; forms in order of preference; a leaf that asks for room and draws
 once it knows the room it got; and the arrow keys' stops folded from the
 layout that was chosen, never from where things landed.
 
-The first part is built and nothing uses it yet. The editor still draws
+Sizes, choosing, placing and navigation are built, and nothing uses
+them yet. The editor still draws
 from text in lines.
 
 ## What's built
@@ -77,78 +78,53 @@ proved is that nothing is given less than it asked.
   numerator needs it. A leaf here is given room and can't hand it to a
   box. It wants a box that places its kid in what it's given.
 
-## Navigation: a draft, not built
+## Navigation
 
-The stops are worked out from what was chosen. `stops` takes a `Chosen`,
-which has no rectangles in it and whose leaves haven't drawn, so it
-can't read where anything is: that
+`Deui/Stops.lean`. The stops are worked out from what was chosen:
+`Chosen.stops` takes a `Chosen`, which has no places in it and whose
+leaves haven't drawn, so it can't read where anything is. That
 navigation is the layout's structure and not its result is what the type
 says, not something to keep to.
 
-```lean
-/-- The stops on one drawn line. `lead` are those before its first block,
-a value whose contents take several lines. -/
-structure Row where
-  lead : List Path
-  /-- The block's entry lines, counted up from the drawn line: where the
-  values around it stop, without moving anything beside them down. -/
-  entries : List (List Path) := []
-  /-- The stops on the drawn line from the block on. -/
-  drawn : List Path := []
-  deriving DecidableEq, Inhabited
-
-/-- A box's stops, by line, and which line its baseline is on. -/
-structure Lines where
-  baseline : Nat
-  rows : List Row
-  deriving DecidableEq, Inhabited
-
-/-- A column's lines: each box's, one after another. Its baseline's line
-is `on`'s. -/
-opaque Lines.under (above : List Lines) (on : Lines) (below : List Lines) : Lines
-
-/-- A row's lines: its boxes' lines joined line by line, their baselines
-level. -/
-opaque Lines.beside (align : Align) : List Lines → Lines
-
-/-- A top-level row's lines: its boxes' lines joined line by line from
-the first. Its baseline's line is `on`'s. -/
-opaque Lines.besideTops (before : List Lines) (on : Lines) (after : List Lines) : Lines
-
-/-- A value's stop put before its contents: on their line if they take
-one, else on an entry line above the block they are. -/
-opaque Lines.enclosed (stop : Path) : Lines → Lines
-
-/-- A chosen box's stops. It's given no rectangles: there are none yet. -/
-opaque stops : Chosen → Lines
-
-inductive Direction where
-  | left | right | up | down
-  deriving DecidableEq, Inhabited
-
-/-- Where an arrow goes from a stop: left and right to the stop beside
-it in reading order, on to the next line at a line's end; up and down to
-the first stop of the line above or below. -/
-opaque Lines.arrow (lines : Lines) (from_ : Path) : Direction → Option Path
-
-/-- The places Tab goes through, in the order the boxes are in, a box
-before what's inside it. -/
-opaque tabStops : Chosen → List Occ
-```
+It's the Rust version's fold (`navigation/logical.rs`) as a function.
+Marked boxes are the stops, and the view says which marks are
+(`stopOf`). A column's lines are its boxes' one after another; a row's
+are its boxes' joined line by line, their baselines' lines to each
+other. A value comes before what's inside it: on the same line where
+what's inside takes one, and on an entry line above where it takes
+several, which moves nothing beside it.
 
 A list `[1, 2, 3]` on one line is one line of stops: the list, 1, 2, 3.
-Right goes through them, and Down from any of them leaves for the line
-below the list. Stacked, an element to a line, the list is a block: its
-stop is on an entry line above the first element's, so the lines are the
-list, then 1, then 2, then 3. Right goes through them in the same order,
-and Down from the list goes into it, to 1. What's beside the block on
-the list's line stays on the line it's drawn on.
+Stacked, the lines are the list, then 1, then 2, then 3. With a label to
+the right of the stacked list they're the list, then 1 and the label,
+then 2, then 3: Right goes list, 1, label, 2.
 
-`Row` is the Rust collector's shape without its saving of memory (it
-keeps only each line's ends and the selection's neighbours). Each box's
-`Lines` are made from its kids' alone, which is what makes this a
-function with a derivative: a box that changes makes the lines again on
-the way up to the root, and no further than they change.
+Tab goes through the marks the view says are places (`tabOf`), in the
+order the boxes are in, a box before what's inside it.
+
+**The laws.**
+
+- `stops_all`: every stop is in the lines once. In reading order are
+  the stops the box marks, each as often as it's marked, and no others.
+- `arrows_reading`: Left and Right go through every stop in reading
+  order. From a stop, Left is the stop before it and Right the stop
+  after.
+- `arrows_lines`: Up and Down go to the first stop of the line above or
+  below.
+
+Where it isn't the Rust version's:
+
+- **It keeps every stop.** The Rust collector keeps each line's ends
+  and the selection's neighbours and drops the rest as it passes, to
+  save memory in a frame it builds sixty times a second. Here the lines
+  are a value, and what's kept of them will be kept with a proof.
+- **A value that draws its own stop** inside it (a number's digits after
+  its name) has no second one in the Rust version, which notices the
+  stop inside. Here the view says which of the two marks is the stop.
+
+A column's baseline line is counted in lines of stops, so a box with no
+stops in it, a fraction's bar, counts for none, and what's beside the
+fraction is on the denominator's line. The Rust version does the same.
 
 ## What isn't decided
 
@@ -157,8 +133,8 @@ the way up to the root, and no further than they change.
    in layout adds a shape's points up, so they could be finer than a
    pixel without touching a law.
 2. **Up and Down.** The Rust version goes to the first stop of the line
-   above or below. This port goes to what's nearest the column. The
-   draft takes the Rust version's.
+   above or below, and so do the boxes. The editor today goes to what's
+   nearest the column.
 3. **Text being typed.** A text leaf with the caret drawn over it, as
    now, or a leaf of its own.
 4. **Where it's cut for derivatives.** Today each value is a frame with

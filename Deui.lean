@@ -20,4 +20,5 @@ import Deui.Breaks
 import Deui.Field
 import Deui.Pixels
 import Deui.Box
+import Deui.Stops
 import Deui.Axioms
