@@ -281,37 +281,43 @@ called, once, with the room the boxes around it give. -/
 opaque place (x y : Int) : Chosen → List Placed
 ```
 
+What each box gives the boxes in it:
+
+- A column gives each the column's width, so a bar goes across.
+- A row gives each the row's ascent and descent, so a bracket is as tall
+  as what it's beside.
+- Layers give each the whole.
+- Padding gives what it's given, less itself.
+- A mark gives what it's given. Its own rectangle, where a click chooses
+  it and where it's outlined, is the room its box asked for, so it
+  doesn't stretch.
+
+The law this is for: no leaf draws for less room than it asked, in
+width, ascent or descent.
+
 From these: the scene, each leaf's shapes at its rectangle; where the
 pointer is, the innermost `occ` whose rectangle has it; the selection's
 outline, the `occ` with its path; scrolling to it.
 
 ## What isn't decided
 
-1. **What each box gives.** That a leaf asks and then draws for what
-   it's given is in the types. What the boxes around it give isn't. The
-   proposal: a column gives each of its boxes the column's width, so a
-   bar goes across; a row gives each of its boxes the row's ascent and
-   descent, so a bracket is as tall as what it's beside; layers give
-   each the whole; padding gives what it's given less itself. Nothing is
-   given less than it asked. A mark's rectangle is the room its box
-   asked for, not the room it was given.
-2. **Units.** Whole pixels, as now, or something finer for curves.
-3. **Up and Down.** The Rust version goes to the first stop of the line
+1. **Units.** Whole pixels, as now, or something finer for curves.
+2. **Up and Down.** The Rust version goes to the first stop of the line
    above or below. This port goes to what's nearest the column. The
    draft takes the Rust version's.
-4. **Text being typed.** A text leaf with the caret drawn over it, as
+3. **Text being typed.** A text leaf with the caret drawn over it, as
    now, or a leaf of its own.
-5. **Where it's cut for derivatives.** Today each value is a frame with
+4. **Where it's cut for derivatives.** Today each value is a frame with
    its own `Doc`, and `slot` stands for a kid's. Boxes need the same
    cut; what's kept for each piece would be its extent and its `Lines`.
-6. **What's over the document.** The picker's card and the menus float
+5. **What's over the document.** The picker's card and the menus float
    over what's under them. The Rust version attaches one box to another
    with a function of where the first landed. Not in the draft.
-7. **Drawing shapes.** The scene has fills, rings and labels. It needs
+6. **Drawing shapes.** The scene has fills, rings and labels. It needs
    an outline to fill. The native side fills glyphs' outlines already.
-8. **Colours.** A shape takes a colour. Today's spans take a face, which
+7. **Colours.** A shape takes a colour. Today's spans take a face, which
    the theme turns into one. One or the other, for text and shapes
    alike.
-9. **A function in a leaf.** Two boxes can't be compared or printed,
+8. **A function in a leaf.** Two boxes can't be compared or printed,
    only what they draw once placed. If that's in the way, the other
    course is a few named ways to stretch in place of a function.
