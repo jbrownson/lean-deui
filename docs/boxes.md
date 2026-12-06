@@ -186,12 +186,26 @@ and shapes, and its numbers are pixels by their type.
 4. **Where it's cut for derivatives.** Today each value is a frame with
    its own `Doc`, and `slot` stands for a kid's. Boxes need the same
    cut; what's kept for each piece would be its extent and its `Lines`.
-5. **What's over the document.** The picker's card and the menus float
+   What it costs from nothing, tried by putting the editor's frames
+   through boxes span by span (a trial, not in the repository): the
+   tour's 1,137 boxes are chosen, placed and made a scene in 0.2 ms; a
+   list of 20,000 items is 480,014 boxes that way, and takes 17 ms to ask, 37 to
+   choose, 97 to place and make a scene, and 19 for the stops. So an
+   ordinary document could be laid out whole at every key, and a long
+   one can't.
+5. **The forms, as boxes.** The same trial drew the tour as the editor
+   draws it wherever a form is on one line. Stacked forms came out
+   wrong, as they must: a row of text goes on from where the part before
+   ended, and its later lines start back at the row's left, and a row of
+   boxes is boxes side by side. The forms in `Progred/Display.lean` have
+   to say their stacked ways as columns and rows of boxes, as the Rust
+   version's do; they can't be carried over.
+6. **What's over the document.** The picker's card and the menus float
    over what's under them. The Rust version attaches one box to another
    with a function of where the first landed. Not in the draft.
-6. **Colours.** A shape takes a colour. Today's spans take a face, which
+7. **Colours.** A shape takes a colour. Today's spans take a face, which
    the theme turns into one. One or the other, for text and shapes
    alike.
-7. **A function in a leaf.** Two boxes can't be compared or printed,
+8. **A function in a leaf.** Two boxes can't be compared or printed,
    only what they draw once placed. If that's in the way, the other
    course is a few named ways to stretch in place of a function.
