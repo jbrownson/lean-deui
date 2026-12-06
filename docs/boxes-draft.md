@@ -258,6 +258,26 @@ the way up to the root, and no further than they change.
 ## 4. Placing
 
 ```lean
+/-- Boxes with their places. It's a tree, as the boxes are, and each
+thing in it is placed from the group it's in: when something grows, what
+comes after it in each group up to the root moves by one offset, and
+nothing inside what moved changes. -/
+inductive Placed where
+  /-- A leaf's shapes, drawn for the room it was given. No function is
+  left: these can be compared. -/
+  | shapes (room : Extent) (shapes : List Shape)
+  /-- Something that can be chosen, and the room its box asked for: for
+  the pointer, and for the outline of what's selected. -/
+  | occ (occ : Occ) (room : Extent) (kid : Placed)
+  /-- Each with where the left end of its baseline is from the left end
+  of the group's. -/
+  | group (kids : List (Point × Placed))
+  deriving Inhabited
+
+/-- A chosen box, placed. This is where a leaf's `draw` is called, once,
+with the room the boxes around it give. -/
+opaque place : Chosen → Placed
+
 /-- A rectangle, with the baseline of what's in it. -/
 structure Rect where
   x : Int
@@ -265,20 +285,11 @@ structure Rect where
   extent : Extent
   deriving DecidableEq, Inhabited
 
-/-- What has a rectangle once boxes are placed. -/
-inductive Placed where
-  /-- A leaf's shapes, drawn for the room it was given, which is the
-  rectangle. No function is left: these can be compared. -/
-  | shapes (rect : Rect) (shapes : List Shape)
-  /-- Something that can be chosen, there: for the pointer, and for the
-  outline of what's selected. -/
-  | occ (rect : Rect) (occ : Occ)
-  deriving DecidableEq, Inhabited
-
-/-- A chosen box with its top left at a point: what's drawn, and what
-can be chosen, each with its rectangle. This is where a leaf's `draw` is
-called, once, with the room the boxes around it give. -/
-opaque place (x y : Int) : Chosen → List Placed
+/-- Each thing that can be chosen, with its rectangle from the root's
+corner: the offsets added up on the way down. For scrolling to the
+selection, and for looking at when something isn't where it's expected;
+nothing keeps it. -/
+opaque Placed.rects : Placed → List (Occ × Rect)
 ```
 
 What each box gives the boxes in it:
@@ -295,9 +306,10 @@ What each box gives the boxes in it:
 The law this is for: no leaf draws for less room than it asked, in
 width, ascent or descent.
 
-From these: the scene, each leaf's shapes at its rectangle; where the
-pointer is, the innermost `occ` whose rectangle has it; the selection's
-outline, the `occ` with its path; scrolling to it.
+From these: the scene, each leaf's shapes in a group at its offset;
+where the pointer is, found on the way down by taking each offset off
+it, the innermost `occ` whose room has it; the selection's outline, the
+`occ` with its path; scrolling to it.
 
 ## What isn't decided
 
