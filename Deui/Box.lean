@@ -1,4 +1,4 @@
-import Deui.Pixels
+import Deui.Shape
 
 /-!
 Boxes: what a view is made of before it has a place. A box has a size,
@@ -42,29 +42,6 @@ theorem le_def (a b : Extent) :
   Iff.rfl
 
 end Extent
-
-/-- A point in a box, from the left end of its baseline: right, and down. -/
-structure Point where
-  x : Offset
-  y : Offset
-  deriving DecidableEq, Repr, Inhabited
-
-/-- A piece of an outline. -/
-inductive Segment where
-  | move (to : Point)
-  | line (to : Point)
-  | curve (bend1 bend2 to : Point)
-  | close
-  deriving DecidableEq, Repr, Inhabited
-
-/-- Something drawn in a box. Text is one of them: a leaf can hold several
-runs of it beside other shapes. -/
-inductive Shape where
-  | fill (outline : List Segment) (color : UInt32)
-  | stroke (outline : List Segment) (thick : Pixels) (color : UInt32)
-  /-- Text, the left end of its baseline at `start`. -/
-  | text (start : Point) (font : Font) (size : Pixels) (color : UInt32) (text : String)
-  deriving DecidableEq, Repr, Inhabited
 
 /-- How a row lines its boxes up. -/
 inductive Align where
@@ -334,6 +311,12 @@ def Box.chooseAlong (ribbon : Pixels) : Pixels → List (Box M) → List (Box M)
     let more := Box.chooseAlong ribbon (b.least + spare - made.natural.width) rest
     (made :: more.1, more.2)
 end
+
+/-- Text on one line: it asks for how far it goes and its font's reach
+above and below the baseline, and draws from the left end of that
+baseline, whatever room it's given. -/
+def Box.text (font : Font) (size : Pixels) (color : UInt32) (t : String) : Box M :=
+  .leaf ⟨font.advance size t, font.ascent size, font.descent size⟩ fun _ => [.text ⟨0, 0⟩ font size color t]
 
 /-! ## Placing -/
 

@@ -12,13 +12,15 @@ namespace Deui.App
 
 open Deui
 
-/-- An event, as the screen reports it. Coordinates are in the window's
-pixels from its top left. A key is its character in lower case, or Return
+/-- An event, as the screen reports it. Coordinates are from the window's
+top left, in what the window measures in: its system's units, or pixels
+(`Screen.Window.open`). A key is its character in lower case, or Return
 13, Tab 9, Escape 27, Backspace 127, Delete 63272, the arrows up, down,
 left and right from 63232, Home 63273, End 63275, Page Up 63276, Page Down
 63277; `mods` says which modifiers were held (`Mods`). Text is what the
 keys typed, never a control character. A scroll's `dy` is toward the top.
-`resize` gives the window's new size. -/
+`resize` gives the window's new size, and `density` how many pixels the
+system's unit now is, as when the window goes to another display. -/
 inductive Event where
   /-- A mouse button, down or up; which press in a row this is (1, or 2
   for the second of a double click, and so on); and the modifiers held, as
@@ -32,6 +34,7 @@ inductive Event where
   | leave
   | focus (on : Bool)
   | resize (width height : UInt32)
+  | density (d : Density)
 
 /-! A key event's modifiers, as bits of its `mods`. -/
 namespace Mods

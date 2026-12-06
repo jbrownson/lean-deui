@@ -72,6 +72,11 @@ instance : Neg Offset := ⟨fun a => ⟨-a.count⟩⟩
 @[ext] theorem ext {a b : Offset} (h : a.count = b.count) : a = b := by
   cases a; cases b; simp_all
 
+/-- A place the display's own measure gives, in its pixels: where the
+pointer is. -/
+def ofDevice (count : Int) : Offset := ⟨count⟩
+
+@[simp] theorem count_ofDevice (n : Int) : (ofDevice n).count = n := rfl
 @[simp] theorem count_coe (a : Pixels) : ((a : Offset)).count = a.count := rfl
 @[simp] theorem count_zero : (0 : Offset).count = 0 := rfl
 @[simp] theorem count_add (a b : Offset) : (a + b).count = a.count + b.count := rfl
@@ -93,6 +98,9 @@ instance : Inhabited Density := ⟨⟨1, 1⟩⟩
 
 /-- Whole-number division to the nearest, a half going up. -/
 def nearest (n d : Nat) : Nat := (n + d / 2) / d
+
+/-- So many `of`ths of a length, to the nearest pixel. -/
+def Pixels.part (a : Pixels) (parts of : Nat) : Pixels := ⟨nearest (a.count * parts) of⟩
 
 /-- A length a program states, in pixels, to the nearest. Every stated
 length goes through here, a font's size too. -/

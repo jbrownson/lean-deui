@@ -1,10 +1,14 @@
 import Deui.Lists
-import Deui.Font
+import Deui.Shape
 
 /-!
-What's on the screen: a tree of fills, labels, targets, groups and rings, each at
-an offset from the group it's in, so moving anything is one edit. A group's
-children are a list.
+What's on the screen: a tree of fills, labels, targets, groups, rings and
+shapes, each at an offset from the group it's in, so moving anything is one
+edit. A group's children are a list.
+
+A window measures in its system's units or in the display's pixels
+(`Screen.Window.open`). Shapes are for a window in pixels: their points
+are whole pixels, and nothing scales them.
 -/
 
 namespace Deui
@@ -18,9 +22,11 @@ inductive Scene where
   /-- A rectangle's outline, drawn inside its bounds `thick` wide, its
   corners rounded by `round`. -/
   | ring (x y w h round thick : Int32) (color : UInt32)
+  /-- A shape, its points from the group it's in. -/
+  | shape (s : Shape)
   deriving BEq, Repr
 
-/-- A scene's edits. `translate` moves a fill, a label, a target, a ring or a group.
+/-- A scene's edits. `translate` moves a fill, a label, a target, a ring, a shape or a group.
 `insert`, `delete`, `update` and `shift` act on a group's children by
 position: `update` applies an edit to the child at a position, and `shift`
 translates every child from a position on. An edit that doesn't fit what it
@@ -38,6 +44,7 @@ def Scene.translate (dx dy : Int32) : Scene → Scene
   | .target x y w h t => .target (x + dx) (y + dy) w h t
   | .group x y cs => .group (x + dx) (y + dy) cs
   | .ring x y w h r t c => .ring (x + dx) (y + dy) w h r t c
+  | .shape s => .shape (s.moved ⟨.ofDevice dx.toInt, .ofDevice dy.toInt⟩)
 
 /-- The children from position `i` on, translated. -/
 def shifted (dx dy : Int32) : List Scene → Nat → List Scene

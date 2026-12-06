@@ -7,9 +7,9 @@ layers; forms in order of preference; a leaf that asks for room and draws
 once it knows the room it got; and the arrow keys' stops folded from the
 layout that was chosen, never from where things landed.
 
-Sizes, choosing, placing and navigation are built, and nothing uses
-them yet. The editor still draws
-from text in lines.
+Sizes, choosing, placing, navigation and drawing are built, and an
+example window uses them (`boxes_window`). The editor still draws from
+text in lines.
 
 ## What's built
 
@@ -126,12 +126,58 @@ A column's baseline line is counted in lines of stops, so a box with no
 stops in it, a fraction's bar, counts for none, and what's beside the
 fraction is on the denominator's line. The Rust version does the same.
 
+## Drawing
+
+`Deui/Shape.lean`, `Deui/Placed.lean`, and the native side
+(`native/screen.c`).
+
+A shape is an outline filled, an outline stroked, or text on its
+baseline, by points in whole pixels. The scene holds shapes
+(`Scene.shape`), and `Placed.scene` is what's placed as a scene: a group
+for each group and each leaf, at its place in the group it's in.
+`Placed.marksAt` is the marks whose room the pointer is in, innermost
+first.
+
+A stroke is centred on its outline, so a border one pixel wide drawn as
+a stroke along whole pixels would lie half in each of two. A border is a
+fill between two outlines (`frame`): all of it on whole pixels.
+
+**A window in pixels.** `Window.open … (pixels := true)` gives a window
+that measures in the display's pixels: the scene is drawn as it is, the
+pointer and the window's size come in pixels, and the window says its
+density (`Window.density`, and the `density` event when it changes, as
+when the window goes to another display). The density is the system's
+scale for what's shown, which on some systems comes as more pixels to a
+unit and on others as a factor with a pixel to a unit; either way it's
+pixels to a stated unit. The size a window is opened at is in units.
+
+`boxes_window` (`Examples/Boxes.lean`) is a page in such a window: a
+heading in two sizes on one baseline, a paragraph in a `flow`, and a list
+of lists, each an `either` of one line or stacked. The arrows and Tab
+move what's chosen through `Chosen.stops` and `Chosen.tabStops`, a click
+chooses through `marksAt`, and the width settles the forms. It was run
+under Xvfb at a density of 1 and of 1.5. It draws from nothing after each
+event; nothing of the boxes has a derivative yet.
+
+The one law here is `Shape.moved_moved`: moving a shape twice is moving
+it once by both, which is why the screen may move what it keeps by
+adding.
+
+**What's there only until the editor moves.** A window measures one of
+two ways, because the editor's lengths are still bare numbers in the
+system's units and the screen scales them. A group's place in the scene
+and what a `translate` moves by are 32-bit numbers, as the fills, labels
+and rings from before are, and a shape's points are `Offset`s. When the
+editor draws from boxes there's one way to measure, the scene is groups
+and shapes, and its numbers are pixels by their type.
+
 ## What isn't decided
 
-1. **A shape's points.** Layout is in whole pixels. A small curve's
-   bends in whole pixels are coarse where a unit is one pixel. Nothing
-   in layout adds a shape's points up, so they could be finer than a
-   pixel without touching a law.
+1. **A shape's points.** Layout is in whole pixels, and so are a
+   shape's points. A corner rounded by 4 pixels is one curve with bends
+   on whole pixels, and looks right at 1 and at 1.5. Nothing in layout
+   adds a shape's points up, so they could be finer than a pixel without
+   touching a law, if something drawn needs it.
 2. **Up and Down.** The Rust version goes to the first stop of the line
    above or below, and so do the boxes. The editor today goes to what's
    nearest the column.
@@ -143,11 +189,9 @@ fraction is on the denominator's line. The Rust version does the same.
 5. **What's over the document.** The picker's card and the menus float
    over what's under them. The Rust version attaches one box to another
    with a function of where the first landed. Not in the draft.
-6. **Drawing shapes.** The scene has fills, rings and labels. It needs
-   an outline to fill. The native side fills glyphs' outlines already.
-7. **Colours.** A shape takes a colour. Today's spans take a face, which
+6. **Colours.** A shape takes a colour. Today's spans take a face, which
    the theme turns into one. One or the other, for text and shapes
    alike.
-8. **A function in a leaf.** Two boxes can't be compared or printed,
+7. **A function in a leaf.** Two boxes can't be compared or printed,
    only what they draw once placed. If that's in the way, the other
    course is a few named ways to stretch in place of a function.

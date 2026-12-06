@@ -19,6 +19,8 @@ import Deui.Screen
 import Deui.Breaks
 import Deui.Field
 import Deui.Pixels
+import Deui.Shape
 import Deui.Box
 import Deui.Stops
+import Deui.Placed
 import Deui.Axioms

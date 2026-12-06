@@ -31,7 +31,7 @@ module does.
   maps an `Inc` over lists, with its derivative `dmap`. From
   [lean-puri](https://github.com/jbrownson/lean-puri)'s port.
 - `Scene.lean`: what's on the screen. A scene is a tree of fills, labels,
-  targets, rings and groups, each at an offset from its group, so moving anything
+  targets, rings, shapes and groups, each at an offset from its group, so moving anything
   is one edit. A group's children are edited by position, and `shift`
   translates every child from a position on, so a column takes a change in
   one edit. `hit` finds the topmost target under a point, as its path
@@ -142,6 +142,15 @@ module does.
   says, by Unicode's rules; what's built on its answers is clamped, so a
   step back never goes forward whatever it says. `Font.carets` says where
   each of those places is drawn.
+- `Pixels.lean`, `Shape.lean`, `Box.lean`, `Stops.lean`, `Placed.lean`:
+  boxes, the layout the editor is moving to (`docs/boxes.md`). Sizes are
+  whole pixels of the display, a type that can't be made from a bare
+  number: a stated length is scaled by the window's density. A box asks
+  for room from its leaves up, the width there is settles its forms, and
+  placing gives each leaf its room and has it draw shapes: outlines
+  filled or stroked, and text on its baseline. The arrow keys' stops come
+  from the layout chosen, not from where things landed. A window opened
+  with `pixels` measures in pixels and draws shapes as they are.
 - `Axioms.lean`: the laws' axioms, checked by `lake build`, which fails on
   a `sorry` or a new axiom.
 
@@ -158,6 +167,8 @@ module does.
   the items left and whether the scene on screen is their view.
 - `TodoWindow.lean` (`todo_window`): the to-do list in a window.
 - `TodoLong.lean` (`todo_long`): the to-do list with 10,000 items.
+- `Boxes.lean` (`boxes_window`): boxes in a window that measures in
+  pixels (`docs/boxes.md`).
 
 ## Progred
 
@@ -305,6 +316,7 @@ lake build                                   # checks every law
 lake build todo && .lake/build/bin/todo      # plays events through the to-do list
 lake build todo_window && .lake/build/bin/todo_window   # the to-do list in a window
 lake build todo_long && .lake/build/bin/todo_long       # with 10,000 items
+lake build boxes_window && .lake/build/bin/boxes_window # boxes, in pixels
 lake build progred && .lake/build/bin/progred examples/tour.gid # Progred, on a notebook that says what to try
 .lake/build/bin/progred notes.gid                       # or on a file it makes or opens
 lake build progred_play && .lake/build/bin/progred_play # plays keys through Progred, with no window

@@ -21,9 +21,30 @@ def Window : Type := WindowPointed.type
 
 instance : Nonempty Window := WindowPointed.property
 
-/-- A window of the given size, with its title. -/
+/-- A window of the given size in its system's units, with its title.
+It measures in those units: a scene's coordinates and the pointer's are in
+them, and the screen scales what's drawn to the display's pixels. Or, with
+`pixels`, it measures in the display's pixels: a scene's coordinates, the
+pointer's and the window's size are pixels, nothing is scaled, and the
+program scales the lengths it states by the window's density
+(`Density.px`). -/
 @[extern "deui_window_open"]
-opaque Window.open (title : @& String) (width height : UInt32) : IO Window
+opaque Window.open (title : @& String) (width height : UInt32) (pixels : Bool := false) : IO Window
+
+@[extern "deui_window_density"]
+private opaque Window.density480 (w : @& Window) : IO UInt32
+
+@[extern "deui_window_size"]
+private opaque Window.sizeWords (w : @& Window) : IO UInt64
+
+/-- How many pixels the system's unit is in the window now. -/
+def Window.density (w : Window) : IO Density := do
+  return ⟨(← w.density480).toNat, 480⟩
+
+/-- The window's width and height now, in pixels. -/
+def Window.size (w : Window) : IO (Pixels × Pixels) := do
+  let words ← w.sizeWords
+  return (.ofDevice (words >>> 32).toNat, .ofDevice (words &&& 0xFFFFFFFF).toNat)
 
 /-- The events that came, as words, waiting up to `ms` milliseconds for the
 first (4294967295: for as long as it takes). Each event is its length in
@@ -107,7 +128,8 @@ coordinate as a Float's 64 bits in two words, high first.
   6                   the window asked to close
   7                   the mouse left the window
   8 on                the window gained (1) or lost (0) the focus
-  9 width height      the window's new size -/
+  9 width height      the window's new size
+  10 pixels           how many pixels the system's unit is now, in 480ths -/
 
 def float (ws : Array UInt32) (i : Nat) : Float :=
   Float.ofBits ((ws.getD i 0).toUInt64 <<< 32 ||| (ws.getD (i + 1) 0).toUInt64)
@@ -124,6 +146,7 @@ def event (ws : Array UInt32) : Option Event :=
   | 7 => some .leave
   | 8 => some (.focus (w 1 0 != 0))
   | 9 => some (.resize (w 1 0) (w 2 0))
+  | 10 => some (.density ⟨(w 1 480).toNat, 480⟩)
   | _ => .none
 
 /-- The events, from their words. -/
