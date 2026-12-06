@@ -3,20 +3,22 @@
 Nothing here is built. These are types to read and argue with, for
 replacing the editor's layout, which today is text in lines
 (`Deui.Fit.Doc`: spans in rows and columns, laid into `Line`s). They
-type-check against the code as it is, with every function left without a
-body.
+type-check against the code as it is, with the functions that do the
+work left without bodies.
 
 The model is the Rust version's: boxes measured by width, ascent and
-descent; rows, columns and layers; forms in order of preference; drawing
-and choosing done by a box once it has its rectangle; and the arrow
+descent; rows, columns and layers; forms in order of preference; a leaf
+that asks for room and draws once it knows the room it got; and the arrow
 keys' stops folded from the layout that was chosen, never from where
 things landed.
 
 ## 1. Boxes
 
-A projection gives a `Box`. A leaf is text, a drawing, or room. What can
-be chosen is a box with a mark on it (`Occ`, as now: the path, and
-whether it's a value, a hole, a place to add).
+A projection gives a `Box`. There is one kind of leaf: the room it asks
+for, and a function from the room it's given to the shapes it draws
+there. Text is a shape. What can be chosen is a box with a mark on it
+(`Occ`, as now: the path, and whether it's a value, a hole, a place to
+add).
 
 ```lean
 /-- A box's size: how wide it is, how far it reaches above its baseline,
@@ -43,38 +45,36 @@ inductive Segment where
   | close
   deriving DecidableEq, Inhabited
 
-/-- Something drawn in a box. -/
+/-- Something drawn in a box. Text is one of them: a leaf can hold several
+runs of it beside other shapes. -/
 inductive Shape where
   | fill (outline : List Segment) (color : UInt32)
   | stroke (outline : List Segment) (thick : Nat) (color : UInt32)
-  deriving DecidableEq, Inhabited
-
-/-- What a box with nothing inside it is. -/
-inductive Leaf where
-  /-- Text on the baseline. Its size is the font's to say. -/
-  | text (font : Deui.Font) (size : UInt32) (face : Face) (text : String)
-  /-- Shapes, in a size the drawing says. -/
-  | drawing (extent : Extent) (shapes : List Shape)
-  /-- Room, with nothing drawn. -/
-  | space (extent : Extent)
+  /-- Text, the left end of its baseline at `start`. -/
+  | text (start : Point) (font : Deui.Font) (size color : UInt32) (text : String)
   deriving DecidableEq, Inhabited
 
 /-- How a row lines its boxes up. -/
 inductive Align where
   /-- Baselines level. -/
   | baseline
-  /-- Tops level; the row's baseline is its `of`th box's. -/
-  | top (of : Nat)
   | center
   deriving DecidableEq, Inhabited
 
 /-- What a projection gives: boxes, and how they're put together. -/
 inductive Box where
-  | leaf (content : Leaf)
-  /-- Side by side, `gap` apart. -/
+  /-- Something drawn. `asks` is the room it wants, which layout reads
+  before anything has a place. `draw` gives its shapes for the room it
+  was given, which is never less than it asked: a bar asks for no width
+  and draws across what its column gives it. -/
+  | leaf (asks : Extent) (draw : Extent → List Shape)
+  /-- Side by side, `gap` of empty room apart. -/
   | row (align : Align) (gap : Nat) (kids : List Box)
-  /-- One under another, `gap` apart; its baseline is its `of`th box's. -/
-  | column (of : Nat) (gap : Nat) (kids : List Box)
+  /-- Side by side, their tops level. Its baseline is `on`'s. -/
+  | rowTop (gap : Nat) (before : List Box) (on : Box) (after : List Box)
+  /-- One under another, `gap` of empty room apart. Its baseline is
+  `on`'s. -/
+  | column (gap : Nat) (above : List Box) (on : Box) (below : List Box)
   /-- One over another, in the same place. -/
   | layers (kids : List Box)
   | pad (left top right bottom : Nat) (kid : Box)
@@ -89,36 +89,72 @@ inductive Box where
   outlined when it is. -/
   | marked (occ : Occ) (kid : Box)
   deriving Inhabited
+
+/-- How far a font reaches above the baseline. The native side knows it;
+the library doesn't give it yet. -/
+opaque ascent (font : Deui.Font) (size : UInt32) : Nat
+
+/-- Text on the baseline. Its size is the font's to say, and this is the
+one place that asks. -/
+def Box.text (font : Deui.Font) (size color : UInt32) (s : String) : Box :=
+  .leaf ⟨font.width size s, ascent font size, font.height size - ascent font size⟩
+    fun _ => [.text ⟨0, 0⟩ font size color s]
+
+/-- Shapes, in a size the drawing says, the same whatever room it gets. -/
+def Box.drawing (extent : Extent) (shapes : List Shape) : Box :=
+  .leaf extent fun _ => shapes
+
+/-- Room, with nothing drawn. -/
+def Box.space (extent : Extent) : Box :=
+  .leaf extent fun _ => []
+
+/-- A bar on the baseline, `thick` tall, as wide as the room it's given. -/
+def Box.bar (thick : Nat) (color : UInt32) : Box :=
+  .leaf ⟨0, thick, 0⟩ fun given =>
+    [.fill [.move ⟨0, 0⟩, .line ⟨given.width, 0⟩, .line ⟨given.width, -thick⟩,
+      .line ⟨0, -thick⟩, .close] color]
+
+/-- A fraction: the bar is the box whose baseline the column takes. -/
+def fraction (over under : Box) (color : UInt32) : Box :=
+  .column 2 [over] (.bar 1 color) [under]
 ```
 
-A fraction is a column of two boxes with a drawing of one filled
-rectangle between them, where today it's the characters `────`.
+Asking goes up and giving goes down. What a box asks for never depends
+on what it's given, so sizes are settled in one pass up and one down,
+with nothing to solve. `flow` is the one box whose height depends on the
+width it's offered, and it turns into rows in a column on the way down,
+before anything above it reads its height.
+
+A column is the boxes above, the one whose baseline it takes, and the
+boxes below, so there's no number saying which. `gap` is empty room
+between neighbours and nothing more: a separator that's drawn or can be
+chosen is a box among the others.
 
 Of today's `Doc`: `row` is a row on the baseline, `col` a column,
 `indent` padding on the left, `alt` an `either`. `hang`, and a row whose
 part runs on under itself, are text's way of flowing and have no box:
-a value is on one line or it's stacked.
+a value is on one line, stacked, or in a `flow`.
 
 ## 2. Choosing
 
-The width is read in one place. A box has a natural size, worked out
-from its leaves up; choosing takes a width and makes every choice, and
-what's left has none to make.
+The width is read in one place. A box asks for a size, worked out from
+its leaves up; choosing takes a width and makes every choice, and what's
+left has none to make.
 
 ```lean
-/-- A leaf's size. -/
-opaque Leaf.extent : Leaf → Extent
-
-/-- A box's size with every `either` in its first form and every `flow`
+/-- The room a box asks for, worked out from its leaves up, with every `either` in its first form and every `flow`
 on one line. -/
 opaque Box.natural : Box → Extent
 
 mutual
 /-- Whether nothing in a box is left to choose: no `either`, no `flow`. -/
 def Box.settled : Box → Bool
-  | .leaf _ => true
+  | .leaf _ _ => true
   | .row _ _ kids => Box.allSettled kids
-  | .column _ _ kids => Box.allSettled kids
+  | .rowTop _ before on after =>
+    Box.allSettled before && on.settled && Box.allSettled after
+  | .column _ above on below =>
+    Box.allSettled above && on.settled && Box.allSettled below
   | .layers kids => Box.allSettled kids
   | .pad _ _ _ _ kid => kid.settled
   | .flow _ _ _ => false
@@ -133,13 +169,13 @@ end
 /-- Boxes with every choice made: rows, columns and layers of leaves. -/
 def Chosen := { b : Box // b.settled = true }
 
-instance : Inhabited Chosen := ⟨⟨.leaf default, rfl⟩⟩
+instance : Inhabited Chosen := ⟨⟨.leaf default default, rfl⟩⟩
 
 /-- The choices made for a width: each `either` its first form that
 fits, each `flow` the lines it takes. -/
 opaque choose (width : Nat) : Box → Chosen
 
-/-- A chosen box's size. -/
+/-- The room a chosen box asks for. -/
 opaque Chosen.extent : Chosen → Extent
 ```
 
@@ -149,7 +185,8 @@ way `TreeStep` is a `Step`.
 ## 3. Navigation
 
 The stops are worked out from what was chosen. `stops` takes a `Chosen`,
-which has no rectangles in it, so it can't read where anything is: that
+which has no rectangles in it and whose leaves haven't drawn, so it
+can't read where anything is: that
 navigation is the layout's structure and not its result is what the type
 says, not something to keep to.
 
@@ -171,12 +208,17 @@ structure Lines where
   rows : List Row
   deriving DecidableEq, Inhabited
 
-/-- A column's lines: each box's, one after another. -/
-opaque Lines.under (of : Nat) : List Lines → Lines
+/-- A column's lines: each box's, one after another. Its baseline's line
+is `on`'s. -/
+opaque Lines.under (above : List Lines) (on : Lines) (below : List Lines) : Lines
 
 /-- A row's lines: its boxes' lines joined line by line, their baselines
 level. -/
 opaque Lines.beside (align : Align) : List Lines → Lines
+
+/-- A top-level row's lines: its boxes' lines joined line by line from
+the first. Its baseline's line is `on`'s. -/
+opaque Lines.besideTops (before : List Lines) (on : Lines) (after : List Lines) : Lines
 
 /-- A value's stop put before its contents: on their line if they take
 one, else on an entry line above the block they are. -/
@@ -225,30 +267,34 @@ structure Rect where
 
 /-- What has a rectangle once boxes are placed. -/
 inductive Placed where
-  /-- A leaf, to draw there. -/
-  | leaf (rect : Rect) (content : Leaf)
+  /-- A leaf's shapes, drawn for the room it was given, which is the
+  rectangle. No function is left: these can be compared. -/
+  | shapes (rect : Rect) (shapes : List Shape)
   /-- Something that can be chosen, there: for the pointer, and for the
   outline of what's selected. -/
   | occ (rect : Rect) (occ : Occ)
   deriving DecidableEq, Inhabited
 
 /-- A chosen box with its top left at a point: what's drawn, and what
-can be chosen, each with its rectangle. -/
+can be chosen, each with its rectangle. This is where a leaf's `draw` is
+called, once, with the room the boxes around it give. -/
 opaque place (x y : Int) : Chosen → List Placed
 ```
 
-From these: the scene, each leaf drawn at its rectangle; where the
+From these: the scene, each leaf's shapes at its rectangle; where the
 pointer is, the innermost `occ` whose rectangle has it; the selection's
 outline, the `occ` with its path; scrolling to it.
 
 ## What isn't decided
 
-1. **Stretching.** A fraction's bar is as wide as its column, and a
-   bracket as tall as what it's around. The Rust version offers a box
-   more room when it's placed (`available_rect`) and a drawing with no
-   width goes across what it's offered. Nothing above does that: a
-   drawing says its own size. Whether a drawing may also be worked out
-   from its rectangle (as many ticks as fit) is the same question.
+1. **What each box gives.** That a leaf asks and then draws for what
+   it's given is in the types. What the boxes around it give isn't. The
+   proposal: a column gives each of its boxes the column's width, so a
+   bar goes across; a row gives each of its boxes the row's ascent and
+   descent, so a bracket is as tall as what it's beside; layers give
+   each the whole; padding gives what it's given less itself. Nothing is
+   given less than it asked. A mark's rectangle is the room its box
+   asked for, not the room it was given.
 2. **Units.** Whole pixels, as now, or something finer for curves.
 3. **Up and Down.** The Rust version goes to the first stop of the line
    above or below. This port goes to what's nearest the column. The
@@ -263,3 +309,9 @@ outline, the `occ` with its path; scrolling to it.
    with a function of where the first landed. Not in the draft.
 7. **Drawing shapes.** The scene has fills, rings and labels. It needs
    an outline to fill. The native side fills glyphs' outlines already.
+8. **Colours.** A shape takes a colour. Today's spans take a face, which
+   the theme turns into one. One or the other, for text and shapes
+   alike.
+9. **A function in a leaf.** Two boxes can't be compared or printed,
+   only what they draw once placed. If that's in the way, the other
+   course is a few named ways to stretch in place of a function.
