@@ -21,8 +21,8 @@ there. Text is a shape. What can be chosen is a box with a mark on it
 add).
 
 ```lean
-/-- A box's size: how wide it is, how far it reaches above its baseline,
-and how far below. -/
+/-- A box's size, in the display's pixels: how wide it is, how far it
+reaches above its baseline, and how far below. -/
 structure Extent where
   width : Nat
   ascent : Nat
@@ -31,7 +31,21 @@ structure Extent where
 
 def Extent.height (e : Extent) : Nat := e.ascent + e.descent
 
-/-- A point in a box, from the left end of its baseline: right, and down. -/
+/-- How many of the display's pixels a unit is: `pixels` to every `per`
+units, which is how a system says it (Windows in 96ths, Wayland in
+120ths). -/
+structure Density where
+  pixels : Nat
+  per : Nat
+  deriving DecidableEq, Inhabited
+
+/-- A length a projection states, in pixels, to the nearest. Every length
+goes through here before it's in a box, a font's size too. -/
+def Density.px (d : Density) (units : Nat) : Nat :=
+  (units * d.pixels + d.per / 2) / d.per
+
+/-- A point in a box, in pixels from the left end of its baseline: right,
+and down. -/
 structure Point where
   x : Int
   y : Int
@@ -118,6 +132,12 @@ def Box.bar (thick : Nat) (color : UInt32) : Box :=
 def fraction (over under : Box) (color : UInt32) : Box :=
   .column 2 [over] (.bar 1 color) [under]
 ```
+
+Every size is a whole number of the display's pixels, so nothing lands
+between two and adding up is exact. A projection states lengths in
+units, and the display's density, an input like the width, turns each
+into pixels in one place. A window moved to a display of another density
+is laid out again.
 
 Asking goes up and giving goes down. What a box asks for never depends
 on what it's given, so sizes are settled in one pass up and one down,
@@ -313,7 +333,10 @@ it, the innermost `occ` whose room has it; the selection's outline, the
 
 ## What isn't decided
 
-1. **Units.** Whole pixels, as now, or something finer for curves.
+1. **A shape's points.** Layout is in whole pixels. A small curve's
+   bends in whole pixels are coarse where a unit is one pixel. Nothing
+   in layout adds a shape's points up, so they could be finer than a
+   pixel without touching a law.
 2. **Up and Down.** The Rust version goes to the first stop of the line
    above or below. This port goes to what's nearest the column. The
    draft takes the Rust version's.
