@@ -203,7 +203,7 @@ and shapes, and its numbers are pixels by their type.
 6. **What's over the document.** The picker's card and the menus float
    over what's under them. The Rust version attaches one box to another
    with a function of where the first landed. Not in the draft.
-7. **Colours.** A shape takes a colour. Today's spans take a face, which
+7. **Colors.** A shape takes a color. Today's spans take a face, which
    the theme turns into one. One or the other, for text and shapes
    alike.
 8. **A function in a leaf.** Two boxes can't be compared or printed,

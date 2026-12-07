@@ -888,7 +888,7 @@ static void ds_outline(Tvg_Paint paint, b_lean_obj_arg segments) {
 //   stroke (outline) (thick : Pixels) (color)   tag 1; 2 objects; 1 scalar
 //   text (start : Point) (font) (size : Pixels) (color) (text)
 //                                               tag 2; 3 objects: start,
-//                                               size, text; the colour, then
+//                                               size, text; the color, then
 //                                               the font's byte
 // A Pixels is its count, a Nat.
 static Tvg_Paint ds_shape(b_lean_obj_arg s) {
