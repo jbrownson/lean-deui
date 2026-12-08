@@ -39,8 +39,13 @@ target screen.o pkg : System.FilePath := do
   buildO (pkg.buildDir / "native" / "screen.o") src
     #["-I", (← getLeanIncludeDir).toString] #["-fPIC", "-O2"] "cc"
 
+/-- The delimiters the screen draws (native/delim.c). -/
+target delim.o pkg : System.FilePath := do
+  let src ← inputTextFile (pkg.dir / "native" / "delim.c")
+  buildO (pkg.buildDir / "native" / "delim.o") src #[] #["-fPIC", "-O2"] "cc"
+
 target libscreen pkg : System.FilePath := do
-  buildStaticLib (pkg.staticLibDir / nameToStaticLib "screen") #[← screen.o.fetch]
+  buildStaticLib (pkg.staticLibDir / nameToStaticLib "screen") #[← screen.o.fetch, ← delim.o.fetch]
 
 /-- The to-do list in a window. -/
 lean_exe todo_window where
@@ -96,6 +101,17 @@ lean_exe progred_measure where
 from: which parts of a file the two draw the same. -/
 lean_exe progred_derived where
   root := `Spike.Derived
+
+/-- What the checks of one way of drawing against another share. -/
+lean_lib Spike where
+  roots := #[`Spike.Selections]
+
+/-- The projection as boxes, tried: in a window, against the text in
+lines, and timed. -/
+lean_exe progred_boxes where
+  root := `Spike.Boxes
+  moreLinkObjs := #[libscreen]
+  moreLinkArgs := #["-ldl"]
 
 /-- Prints how wide some texts are in each font. -/
 lean_exe text_widths where

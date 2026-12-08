@@ -36,6 +36,7 @@
 #include <webgpu/webgpu.h>
 #include <thorvg-1/thorvg_capi.h>
 #include "text.h"
+#include "delim.h"
 
 typedef uint32_t u32;
 typedef uint64_t u64;
@@ -890,6 +891,11 @@ static void ds_outline(Tvg_Paint paint, b_lean_obj_arg segments) {
 //                                               tag 2; 3 objects: start,
 //                                               size, text; the color, then
 //                                               the font's byte
+//   delimiter (start : Point) (delim) (closing) (size ascent descent : Pixels) (color)
+//                                               tag 3; 4 objects: start,
+//                                               size, ascent, descent; the
+//                                               color, then a byte each for
+//                                               the delimiter and closing
 // A Pixels is its count, a Nat.
 static Tvg_Paint ds_shape(b_lean_obj_arg s) {
   Tvg_Paint paint = ds_tvg_shape_new();
@@ -904,6 +910,21 @@ static Tvg_Paint ds_shape(b_lean_obj_arg s) {
     ds_rgb(ds_u32(s, 2, 0), &r, &g, &b);
     ds_tvg_shape_set_stroke_width(paint, (float)ds_nat(lean_ctor_get(s, 1)));
     ds_tvg_shape_set_stroke_color(paint, r, g, b, 255);
+  } else if (tag == 3) {
+    // The delimiter's outline (delim.c), the left end of its baseline at
+    // its start.
+    b_lean_obj_arg start = lean_ctor_get(s, 0);
+    DeuiOutline o = { 0 };
+    deui_delim_outline(lean_ctor_get_uint8(s, 4 * sizeof(void*) + 4), lean_ctor_get_uint8(s, 4 * sizeof(void*) + 5),
+                       (float)ds_nat(lean_ctor_get(s, 1)), (float)ds_nat(lean_ctor_get(s, 2)),
+                       (float)ds_nat(lean_ctor_get(s, 3)), ds_int(lean_ctor_get(start, 0)),
+                       ds_int(lean_ctor_get(start, 1)), &o);
+    if (o.ncmds > 0) {
+      ds_tvg_shape_append_path(paint, o.cmds, o.ncmds, (const Tvg_Point*)o.pts, o.npts);
+    }
+    deui_outline_free(&o);
+    ds_rgb(ds_u32(s, 4, 0), &r, &g, &b);
+    ds_tvg_shape_set_fill_color(paint, r, g, b, 255);
   } else {
     // The text's outlines, as HarfBuzz shapes it (text.c): the left end of
     // its baseline at its start.

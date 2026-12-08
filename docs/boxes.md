@@ -8,8 +8,9 @@ once it knows the room it got; and the arrow keys' stops folded from the
 layout that was chosen, never from where things landed.
 
 Sizes, choosing, placing, navigation and drawing are built, and an
-example window uses them (`boxes_window`). The editor still draws from
-text in lines.
+example window uses them (`boxes_window`). The editor's forms are
+written as boxes too, and a window shows a document through them to look
+at (`progred_boxes`). The editor itself still draws from text in lines.
 
 ## What's built
 
@@ -131,8 +132,12 @@ fraction is on the denominator's line. The Rust version does the same.
 `Deui/Shape.lean`, `Deui/Placed.lean`, and the native side
 (`native/screen.c`).
 
-A shape is an outline filled, an outline stroked, or text on its
-baseline, by points in whole pixels. The scene holds shapes
+A shape is an outline filled, an outline stroked, text on its baseline,
+or one side of a delimiter, by points in whole pixels. A delimiter (a
+parenthesis, a bracket or a brace) is given the height to be drawn at,
+as text is given its size, and its curve is made where glyphs' are, on
+the native side (`native/delim.c`, after the Rust version's
+`delim.rs`): a parenthesis's bow is finer than a pixel. The scene holds shapes
 (`Scene.shape`), and `Placed.scene` is what's placed as a scene: a group
 for each group and each leaf, at its place in the group it's in.
 `Placed.marksAt` is the marks whose room the pointer is in, innermost
@@ -171,41 +176,94 @@ and rings from before are, and a shape's points are `Offset`s. When the
 editor draws from boxes there's one way to measure, the scene is groups
 and shapes, and its numbers are pixels by their type.
 
+## The editor's forms
+
+`Progred/Form.lean` and `Progred/Boxed.lean`. Nothing draws the editor
+with them yet: `progred_boxes file.gid` shows a document through them in
+a window, to look at beside the editor and the Rust version.
+
+**A form** (`Form`) is a value's own drawing with places for its kids:
+
+```lean
+inductive Form where
+  | text (text : String) (face : Face) (mono : Bool := false)
+  | typing (text : String) (face : Face) (query : Bool)
+  | frame | point | space (width : Nat)
+  | row (parts : List Form)
+  | col (parts : List Form) (gap : Nat := 0)
+  | indent (form : Form)
+  | alt (flat stacked : Form)
+  | around (delim : Delim) (form : Form)
+  | marked (occ : Occ) (form : Form)
+  | slot (i : Nat)
+```
+
+It's plain data, where a box holds a function, and `Form.box` makes its
+boxes given its kids'. Text takes a face; a `Look` (the window's density
+and the theme's color for each face) turns it into pixels and a color.
+What's being typed is a form of its own (`typing`), drawn as text for
+now.
+
+**The forms** are the ones in `Progred/Display.lean`, each written
+again: what was a line running on is a row, and what was lines is a
+column. After the Rust version's:
+
+- What's between delimiters is a row of the opening side, the content,
+  and the closing side, and each side is drawn as tall as the row. A
+  list stacked is one bracket down its left and one down its right.
+- A list is its items on a line with commas, or one under another, 4
+  apart.
+- A record's fields are on a line with commas, or one under another, 2
+  apart; stacked, a field is its label and then its value beside it, or
+  under it and set in by 20 where that doesn't fit (`hug`). So a
+  document of records in records goes down the page and not off its
+  right.
+
+**The arrow keys' stops.** A mark is an occurrence and whether the
+arrow keys stop there: they do where the form draws something of its own
+(`Form.own`), which is the rule the text in lines has. `progred_boxes
+check` compares the two for each part of a document, at two widths and
+with each of the selections its occurrences give: the same occurrences
+are stops, as often. It holds for the two examples here and the Rust
+version's example files.
+
+**What it costs from nothing** (`progred_boxes time`): the tour is 351
+boxes once chosen, and takes 0.4 ms to make its boxes, 0.1 to choose,
+0.2 to place and make a scene. A list of 20,000 numbers takes 0.46 s to
+make its boxes and 0.06 to choose. The Rust version's `toolpaths.gid`,
+records nested deep, 19,301 boxes once chosen: 0.02 s to make them and
+0.35 to choose. Choosing is what grows: a box doesn't keep what it asks
+for, so each choice on the way down asks all that's under it again.
+
+**What isn't the Rust version's, or isn't there.** A stacked list in the
+Rust version has a gap half as high before its first item and after its
+last, and its gaps are where a click adds an item: that comes with
+reading clicks. The forms that aren't raw (an evaluation, a lambda, a
+call, a section) stack as this editor's did, as columns. The caret and
+what's selected in text being typed aren't drawn. The picker's card, the
+menus and the file cards aren't here.
+
 ## What isn't decided
 
 1. **A shape's points.** Layout is in whole pixels, and so are a
    shape's points. A corner rounded by 4 pixels is one curve with bends
    on whole pixels, and looks right at 1 and at 1.5. Nothing in layout
    adds a shape's points up, so they could be finer than a pixel without
-   touching a law, if something drawn needs it.
-2. **Up and Down.** The Rust version goes to the first stop of the line
-   above or below, and so do the boxes. The editor today goes to what's
-   nearest the column.
-3. **Text being typed.** A text leaf with the caret drawn over it, as
-   now, or a leaf of its own.
-4. **Where it's cut for derivatives.** Today each value is a frame with
-   its own `Doc`, and `slot` stands for a kid's. Boxes need the same
-   cut; what's kept for each piece would be its extent and its `Lines`.
-   What it costs from nothing, tried by putting the editor's frames
-   through boxes span by span (a trial, not in the repository): the
-   tour's 1,137 boxes are chosen, placed and made a scene in 0.2 ms; a
-   list of 20,000 items is 480,014 boxes that way, and takes 17 ms to ask, 37 to
-   choose, 97 to place and make a scene, and 19 for the stops. So an
-   ordinary document could be laid out whole at every key, and a long
-   one can't.
-5. **The forms, as boxes.** The same trial drew the tour as the editor
-   draws it wherever a form is on one line. Stacked forms came out
-   wrong, as they must: a row of text goes on from where the part before
-   ended, and its later lines start back at the row's left, and a row of
-   boxes is boxes side by side. The forms in `Progred/Display.lean` have
-   to say their stacked ways as columns and rows of boxes, as the Rust
-   version's do; they can't be carried over.
-6. **What's over the document.** The picker's card and the menus float
+   touching a law, if something drawn needs it. A delimiter's curve did,
+   and it's a shape of its own whose points are made on the native side,
+   as a glyph's are.
+2. **Where it's cut for derivatives.** Today each value is a frame with
+   its own `Doc`, and `slot` stands for a kid's. A `Form` is cut the
+   same way. What's kept for each piece would be its extent and its
+   `Lines`, and a kept extent is also what stops choosing from asking
+   again (above).
+3. **What a box asks for, kept.** Apart from derivatives, a box could
+   hold what it asks for with the proof that it's that, so choosing asks
+   once. Not done: it's the same thing the cut for derivatives keeps.
+4. **What's over the document.** The picker's card and the menus float
    over what's under them. The Rust version attaches one box to another
    with a function of where the first landed. Not in the draft.
-7. **Colors.** A shape takes a color. Today's spans take a face, which
-   the theme turns into one. One or the other, for text and shapes
-   alike.
-8. **A function in a leaf.** Two boxes can't be compared or printed,
-   only what they draw once placed. If that's in the way, the other
-   course is a few named ways to stretch in place of a function.
+5. **A function in a leaf.** Two boxes can't be compared or printed,
+   only what they draw once placed. The editor's forms are compared as
+   `Form`s, before they're boxes. If that isn't enough, the other course
+   is a few named ways to stretch in place of a function.

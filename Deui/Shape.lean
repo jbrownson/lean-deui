@@ -36,6 +36,25 @@ def Segment.moved (by_ : Point) : Segment → Segment
   | .curve bend1 bend2 to => .curve (bend1 + by_) (bend2 + by_) (to + by_)
   | .close => .close
 
+/-- A delimiter that's drawn as tall as what it's around. -/
+inductive Delim where
+  | paren
+  | bracket
+  | brace
+  deriving DecidableEq, Repr, Inhabited
+
+/-- How wide a delimiter is at a text size, its bearings included: 4
+tenths of the size, a brace half as much again of its bow. -/
+def Delim.advance (d : Delim) (size : Pixels) : Pixels :=
+  match d with
+  | .paren | .bracket => size.part 40 100
+  | .brace => size.part 55 100
+
+/-- How far a delimiter reaches above and below the baseline at the
+least: what one beside a line of text takes. -/
+def Delim.ascent (size : Pixels) : Pixels := size.part 704 1000
+def Delim.descent (size : Pixels) : Pixels := size.part 171 1000
+
 /-- Something drawn. Text is one of them: a leaf can hold several runs of
 it beside other shapes.
 
@@ -49,6 +68,12 @@ inductive Shape where
   | stroke (outline : List Segment) (thick : Pixels) (color : UInt32)
   /-- Text, the left end of its baseline at `start`. -/
   | text (start : Point) (font : Font) (size : Pixels) (color : UInt32) (text : String)
+  /-- A delimiter, opening or closing, the left end of its baseline at
+  `start`: drawn for text of `size`, and reaching `ascent` above the
+  baseline and `descent` below, or as far as one beside a line of text
+  where those are less. Its curves are the screen's to draw, as a
+  letter's are. -/
+  | delimiter (start : Point) (delim : Delim) (closing : Bool) (size ascent descent : Pixels) (color : UInt32)
   deriving DecidableEq, Repr, Inhabited
 
 /-- A shape, every point of it moved by as much. -/
@@ -56,6 +81,8 @@ def Shape.moved (by_ : Point) : Shape → Shape
   | .fill outline color => .fill (outline.map (·.moved by_)) color
   | .stroke outline thick color => .stroke (outline.map (·.moved by_)) thick color
   | .text start font size color t => .text (start + by_) font size color t
+  | .delimiter start delim closing size ascent descent color =>
+    .delimiter (start + by_) delim closing size ascent descent color
 
 theorem Point.add_assoc (a b c : Point) : a + b + c = a + (b + c) := by
   cases a; cases b; cases c

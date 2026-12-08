@@ -5,6 +5,8 @@ import Progred.GidText
 import Progred.Builtin
 import Progred.Layout
 import Progred.Display
+import Progred.Form
+import Progred.Boxed
 import Progred.Writes
 import Progred.Model
 import Progred.Editing

@@ -148,7 +148,8 @@ module does.
   number: a stated length is scaled by the window's density. A box asks
   for room from its leaves up, the width there is settles its forms, and
   placing gives each leaf its room and has it draw shapes: outlines
-  filled or stroked, and text on its baseline. The arrow keys' stops come
+  filled or stroked, text on its baseline, and delimiters drawn as tall
+  as what's between them. The arrow keys' stops come
   from the layout chosen, not from where things landed. A window opened
   with `pixels` measures in pixels and draws shapes as they are.
 - `Axioms.lean`: the laws' axioms, checked by `lake build`, which fails on
@@ -203,6 +204,10 @@ version does, what this one decides, and what isn't here yet.
   `Display.lean` has what the editor's state and a part are, and the
   forms the view was first grown from, which `progred_derived` checks the
   forms it's drawn by now against.
+- `Form.lean`, `Boxed.lean`: the same forms as boxes (`docs/boxes.md`),
+  which nothing draws the editor with yet. `progred_boxes` shows a
+  document through them in a window, and checks that they mark the
+  occurrences the text in lines does.
 - `Writes.lean`, `Derived/`: a part of the document, drawn by derivative.
   A part's value is a tree that mirrors it (`Derived/Tree.lean`), each
   node labelled with its path, how its place asks it to be drawn, and its
@@ -325,6 +330,8 @@ lake build progred_play && .lake/build/bin/progred_play # plays keys through Pro
 .lake/build/bin/progred examples/projections.gid        # kinds drawn by projections in the document
 lake build progred_measure && .lake/build/bin/progred_measure 300  # what events cost, on a notebook of 300 entries
 lake build progred_derived && .lake/build/bin/progred_derived where examples/tour.gid  # the forms the view is drawn by, against the ones it was first grown from
+lake build progred_boxes && .lake/build/bin/progred_boxes examples/tour.gid   # the tour through boxes, to look at; nothing is edited
+.lake/build/bin/progred_boxes check examples/tour.gid   # whether the boxes mark the occurrences the text in lines does
 ```
 
 Lean comes from [elan](https://github.com/leanprover/elan), at the version
