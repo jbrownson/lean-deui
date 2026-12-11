@@ -659,30 +659,32 @@ def keyF10 : UInt32 := 63245
 /-- Where carets stand in a span's text. -/
 def caretsIn (s : Span) : Array Nat := s.font.carets textSize s.text
 
-/-- A press on a span of `line` that shows `o`, `at_` pixels along the
-line, if it's a line of text's to take. On the text
+/-- A press on something that shows `o`, if it's a line of text's to
+take. `along` says of the text at a path, where that's drawn, where its
+carets stand and how far along it the press was. On the text
 being typed, it's the text's (`fieldPressed`). On a text, a number or a
 name that isn't being typed in, it selects that and starts typing in it
 with the same press, as a press on a line does in the Rust version: the
 caret goes where the press was. A press beside the text, on its quotes,
 goes to that end of it. -/
-def pressedText (m : Model) (line : Line) (o : Occ) (at_ : Nat) (clicks mods : UInt32) : Option Model :=
+def pressedText (m : Model) (along : Path → String → Option (Array Nat × Nat)) (o : Occ) (clicks mods : UInt32) :
+    Option Model :=
   let typed := m.selection.bind fun sel => sel.editing.bind fun e =>
     if sel.path == o.path then some (sel, e) else none
   match typed with
   | some (sel, e) =>
-    -- With no span that shows the text, the caret stays where it is.
+    -- Where the text isn't drawn, the caret stays where it is.
     let f := m.typedIn sel e
-    (line.textSpan sel.path f.text).map fun (col, s) =>
-      let (field, drag) := fieldPressed f (caretsIn s) (at_ - (col + s.pad)) clicks mods
+    (along sel.path f.text).map fun (carets, x) =>
+      let (field, drag) := fieldPressed f carets x clicks mods
       { m.selecting (some { sel with editing := some (e.moved field.caret field.anchor) }) with
         drag := some drag, typingRun := false }
   | none =>
     if o.kind == .value && m.doc.writable m.library o.path then
       ((m.at? o.path).bind lineOf).bind fun text =>
-        -- With no span that shows the text, the caret goes to its end.
-        let (field, drag) := match line.textSpan o.path text with
-          | some (col, s) => fieldPressed ((Deui.Field.of text).to 0) (caretsIn s) (at_ - (col + s.pad)) clicks mods
+        -- Where the text isn't drawn, the caret goes to its end.
+        let (field, drag) := match along o.path text with
+          | some (carets, x) => fieldPressed ((Deui.Field.of text).to 0) carets x clicks mods
           | none => (.of text, (text.length, 1))
         let m := m.select o
         m.selection.map fun sel =>
@@ -690,13 +692,13 @@ def pressedText (m : Model) (line : Line) (o : Occ) (at_ : Nat) (clicks mods : U
             drag := some drag }
     else none
 
-/-- The pointer moved to `x` pixels along the text being typed, shown by a
-span, while it's held down there (`fieldDragged`). Nothing, if that
-changes nothing. -/
-def draggedTo (m : Model) (s : Span) (x : Nat) : Option Model :=
+/-- The pointer moved to `x` pixels along the text being typed, where
+`carets` says its carets stand, while it's held down there
+(`fieldDragged`). Nothing, if that changes nothing. -/
+def draggedTo (m : Model) (carets : Array Nat) (x : Nat) : Option Model :=
   m.drag.bind fun drag => m.selection.bind fun sel => sel.editing.bind fun e =>
     let f := m.typedIn sel e
-    let field := fieldDragged f (caretsIn s) (x - s.pad) drag
+    let field := fieldDragged f carets x drag
     if field == f then none
     else some (m.selecting (some { sel with editing := some (e.moved field.caret field.anchor) }))
 
@@ -753,6 +755,9 @@ begin from typed in already, and why the platform wasn't asked, if that's
 worth saying. -/
 def askingPath (m : Model) (saving : Bool) (text : String) (problem : Option String := none) : Model :=
   { m with prompt := some (.path saving (.of text) problem) }
+
+/-- A file's name, without the folders it's in. -/
+def nameOf (file : String) : String := (file.splitOn "/").getLastD file
 
 /-- The folder a file is in, with the stroke after it; nothing, for a file
 that's named without one. -/

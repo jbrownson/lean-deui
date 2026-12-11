@@ -1,5 +1,5 @@
 import Progred.Boxed
-import Progred.Model
+import Progred.Editing
 import Deui.Stops
 import Deui.Placed
 
@@ -7,12 +7,14 @@ import Deui.Placed
 The selection moved by what's drawn as boxes: the arrow keys and Tab go
 through the stops of the layout that was chosen, a press goes to what's
 placed under the pointer, and the selection's outline goes round its
-room. The arrows and Tab measure nothing; only a press and an outline
-read where things were placed.
+room, with the caret in the text being typed. The arrows and Tab measure
+nothing; only a press, an outline and the caret read where things were
+placed.
 
-What an occurrence selects, and which occurrence a selection is, are the
-editor's as they were (`Model.select`, `Model.isSelected`): only where
-the stops come from is new.
+What an occurrence selects, which occurrence a selection is, and what a
+key or a press in text does are the editor's as they were
+(`Progred/Editing.lean`): `reading` is what its handlers ask of what's
+drawn, answered from the boxes.
 -/
 
 namespace Progred.Boxed
@@ -26,8 +28,7 @@ def isSelected (m : Model) (o : Occ) : Bool := m.selection.any fun sel => Model.
 something of its own, and what's selected whatever it is, so the arrows
 go on from it. -/
 def arrowStops (m : Model) (c : Chosen Mark) : Lines Occ :=
-  c.stops fun mark =>
-    if mark.stop && (Model.isPlace mark.occ.kind || isSelected m mark.occ) then some mark.occ else none
+  c.stops fun mark => mark.stop?.filter fun o => Model.isPlace o.kind || isSelected m o
 
 inductive Arrow where
   | left | right | up | down
@@ -44,56 +45,101 @@ before or after it as they're read, Up and Down to the first stop of the
 line above or below. With nothing selected that's drawn, the first stop,
 or with Left the last. Arrived at from the left, a line has its caret at
 its start. -/
-def arrowed (m : Model) (c : Chosen Mark) (arrow : Arrow) : Model :=
+def arrowed (m : Model) (c : Chosen Mark) (arrow : Arrow) (start : Bool := arrow == .right) : Model :=
   let lines := arrowStops m c
   match lines.order.find? (isSelected m) with
   | some here =>
     match (lines.arrows here).bind (Arrow.of · arrow) with
-    | some to => m.select to (arrow == .right)
+    | some to => m.select to start
     | none => m
   | none =>
     match (if arrow == .left then lines.order.getLast? else lines.order.head?) with
-    | some to => m.select to (arrow == .right)
+    | some to => m.select to start
     | none => m
 
 /-- The selection moved by Tab: to the next place a value can go after
 what's selected, in the order the boxes are in, or with `forward` false
 the one before. Past the last, nothing is selected. -/
 def tabbed (m : Model) (c : Chosen Mark) (forward : Bool) : Model :=
-  let marks := c.val.marks.filter (·.stop)
-  let marks := if forward then marks else marks.reverse
+  let stops := c.val.marks.filterMap (·.stop?)
+  let stops := if forward then stops else stops.reverse
   let after :=
-    match marks.dropWhile fun mark => !isSelected m mark.occ with
+    match stops.dropWhile fun o => !isSelected m o with
     | _ :: rest => rest
-    | [] => marks
-  match after.find? fun mark => Model.isTabStop mark.occ.kind with
-  | some mark => m.select mark.occ
+    | [] => stops
+  match after.find? fun o => Model.isTabStop o.kind with
+  | some o => m.select o
   | none => m.change (.select none)
 
-/-- The mark the pointer is on: the innermost whose room it's in that
-draws something of its own. Room between the things in a column is
+/-- Reading the boxes a model is laid out as, for the editor's handlers
+(`Model.Reading`): the selection is drawn where a stop is its, and the
+keys go as `arrowed` and `tabbed` take them. -/
+def reading (laid : Model → Chosen Mark) : Model.Reading where
+  drawn m := (laid m).val.marks.any fun mark => mark.stop?.any (isSelected m)
+  step m forward tab start :=
+    if tab then tabbed m (laid m) forward else arrowed m (laid m) (if forward then .right else .left) start
+  line m down := arrowed m (laid m) (if down then .down else .up)
+
+/-! ## The pointer -/
+
+/-- The occurrence the pointer is on: the innermost whose room it's in
+that draws something of its own. Room between the things in a column is
 nobody's but the column's, and a column that draws nothing isn't pointed
 at. -/
-def markAt (placed : Boxes.Placed Mark) (p : Point) : Option Mark := (placed.marksAt p).find? (·.stop)
+def occAt (placed : Boxes.Placed Mark) (p : Point) : Option Occ := (placed.marksAt p).findSome? (·.stop?)
 
 /-- What the pointer is on, with where its room is. -/
-def under (placed : Boxes.Placed Mark) (p : Point) : Option (Mark × Point × Extent) :=
-  (markAt placed p).bind fun mark =>
-    placed.rooms.find? fun (other, origin, room) => other == mark && room.holds (p - origin)
+def under (placed : Boxes.Placed Mark) (p : Point) : Option (Occ × Point × Extent) :=
+  (occAt placed p).bind fun o =>
+    placed.rooms.findSome? fun (mark, origin, room) =>
+      if mark.stop? == some o && room.holds (p - origin) then some (o, origin, room) else none
 
-/-- The selection after a press at a point: what's under it, selected. A
-press on nothing changes nothing. -/
-def pressed (m : Model) (placed : Boxes.Placed Mark) (p : Point) : Model :=
-  match markAt placed p with
-  | some mark => m.select mark.occ
-  | none => m
+/-- Where the text of the line at a path is drawn: the left end of its
+baseline, and its room. -/
+def textRoom (placed : Boxes.Placed Mark) (path : Path) : Option (Point × Extent) :=
+  (placed.rooms.find? fun (mark, _, _) => mark.isText path).map (·.2)
 
-/-- How something's outlined: a wash under it, and a ring round that, so
-many halves of a unit wide. -/
+/-- Where the carets stand in a line's text as it's drawn, in pixels of
+the screen's from its start. -/
+def carets (l : Look) (text : String) : Array Nat := (Font.sans.caretsAt l.size text).map (·.count)
+
+/-- How far along a text's room a point is, in pixels of the screen's;
+nothing, before it. -/
+def alongRoom (origin p : Point) : Nat := (p.x - origin.x).count.toNat
+
+/-- The selection after a press at a point. On a line of text it's the
+text's: the caret goes where the press was, and a second press selects
+the word (`Model.pressedText`). With the command key, the value pressed
+is picked into the place that's open for one. Else what's under the
+point is selected, and a press on nothing selects nothing. -/
+def pressed (l : Look) (m : Model) (placed : Boxes.Placed Mark) (p : Point) (clicks mods : UInt32) : Model :=
+  match occAt placed p with
+  | some o =>
+    let command := App.Mods.has mods App.Mods.super || App.Mods.has mods App.Mods.control
+    match (if command then (Model.pickAt m o).bind (Model.picked m) else none) with
+    | some made => made
+    | none =>
+      let along (path : Path) (text : String) : Option (Array Nat × Nat) :=
+        (textRoom placed path).map fun (origin, _) => (carets l text, alongRoom origin p)
+      (Model.pressedText m along o clicks mods).getD (m.select o)
+  | none => m.change (.select none)
+
+/-- The pointer moved to a point while it's held down in the text being
+typed: what's selected of the text follows it (`Model.draggedTo`).
+Nothing, if that changes nothing. -/
+def dragged (l : Look) (m : Model) (placed : Boxes.Placed Mark) (p : Point) : Option Model :=
+  m.selection.bind fun sel => sel.editing.bind fun e =>
+    (textRoom placed sel.path).bind fun (origin, _) =>
+      Model.draggedTo m (carets l (m.typedIn sel e).text) (alongRoom origin p)
+
+/-! ## What's drawn of the selection -/
+
+/-- How something's outlined: a wash under it, a ring round that, so many
+halves of a unit wide, or both. -/
 structure Outline where
-  wash : UInt32
-  ring : UInt32
-  halves : Nat
+  wash : Option UInt32 := none
+  ring : Option UInt32 := none
+  halves : Nat := 0
 
 /-- A room's outline: 2 out from it all round, its corners rounded by 4,
 washed, and ringed from just outside that inward. It takes no room: it's
@@ -105,15 +151,43 @@ def Outline.shapes (o : Outline) (d : Density) (origin : Point) (room : Extent) 
   let top : Offset := origin.y - room.ascent - out
   let width := room.width + out + out
   let height := room.height + out + out
-  [.fill (rounded left top width height (d.px 5)) o.wash, Deui.frame left top width height (d.px 5) thick o.ring]
+  (o.wash.map fun wash => Shape.fill (rounded left top width height (d.px 5)) wash).toList ++
+    (o.ring.map fun ring => Deui.frame left top width height (d.px 5) thick ring).toList
 
-/-- The outlines of the rooms of the marks that `which` accepts. -/
-def outlines (o : Outline) (d : Density) (placed : Boxes.Placed Mark) (which : Mark → Bool) : List Shape :=
-  placed.rooms.flatMap fun (mark, origin, room) => if which mark then o.shapes d origin room else []
+/-- The outlines of the rooms of the occurrences that `which` accepts. -/
+def outlines (o : Outline) (d : Density) (placed : Boxes.Placed Mark) (which : Occ → Bool) : List Shape :=
+  placed.rooms.flatMap fun (mark, origin, room) => if mark.stop?.any which then o.shapes d origin room else []
 
-/-- Where the selection is drawn, if it is: the first room of a mark
-that's the selection's. -/
+/-- The cell an occurrence shows, where it's one whose other places are
+marked when it's selected or pointed at: a value's, or a label's. -/
+def cellOf (o : Occ) : Option CellId := if o.kind == .value || o.kind == .label then o.cell else none
+
+/-- Where the selection is drawn, if it is: the first room of an
+occurrence that's the selection's. -/
 def selectedRoom (m : Model) (placed : Boxes.Placed Mark) : Option (Point × Extent) :=
-  (placed.rooms.find? fun (mark, _, _) => isSelected m mark.occ).map (·.2)
+  placed.rooms.findSome? fun (mark, origin, room) =>
+    if mark.stop?.any (isSelected m) then some (origin, room) else none
+
+/-- The text being typed, and where it's drawn. -/
+def typing (m : Model) (placed : Boxes.Placed Mark) : Option (Deui.Field × Point × Extent) :=
+  m.selection.bind fun sel => sel.editing.bind fun e =>
+    (textRoom placed sel.path).map fun at_ => (m.typedIn sel e, at_)
+
+/-- Where a caret stands along a text as it's drawn, by how many
+characters are before it. -/
+def caretAlong (l : Look) (text : String) (i : Nat) : Pixels :=
+  let carets := Font.sans.caretsAt l.size text
+  carets.getD (min i (carets.size - 1)) 0
+
+/-- The caret in the text being typed, and under it a wash on what's
+selected of the text: drawn over the text's room, by where HarfBuzz
+stands the carets in it. They take no room, and moving the caret lays
+nothing out. -/
+def caretShapes (l : Look) (wash caret : UInt32) (f : Deui.Field) (origin : Point) (room : Extent) : List Shape :=
+  let at_ (i : Nat) : Pixels := caretAlong l f.text i
+  let top : Offset := origin.y - room.ascent
+  (if f.selecting then [Shape.fill (rectangle (origin.x + at_ f.lo) top (at_ f.hi - at_ f.lo) room.height) wash]
+    else []) ++
+    [.fill (rectangle (origin.x + at_ f.caret - l.density.px 1) top (l.density.px 2) room.height) caret]
 
 end Progred.Boxed

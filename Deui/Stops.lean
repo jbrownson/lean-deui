@@ -157,7 +157,7 @@ def Box.stops (stopOf : M → Option P) : Box M → Lines P
   | .flow _ _ kids => .besides (Box.stopsEach stopOf kids)
   | .either [] last => last.stops stopOf
   | .either (first :: _) _ => first.stops stopOf
-  | .marked mark kid =>
+  | .marked mark kid _ =>
     match stopOf mark with
     | some p => (kid.stops stopOf).enclosed p
     | none => kid.stops stopOf
@@ -180,7 +180,7 @@ def Box.marks : Box M → List M
   | .flow _ _ kids => Box.marksEach kids
   | .either [] last => last.marks
   | .either (first :: _) _ => first.marks
-  | .marked mark kid => mark :: kid.marks
+  | .marked mark kid _ => mark :: kid.marks
 
 def Box.marksEach : List (Box M) → List M
   | [] => []
@@ -395,7 +395,7 @@ theorem Box.count_stops (stopOf : M → Option P) (a : P) (b : Box M) :
     cases preferred with
     | nil => simpa [Box.stops, Box.marks] using ihl
     | cons first rest => simpa [Box.stops, Box.marks] using ihp first (by simp)
-  | marked mark kid ih =>
+  | marked mark kid whole ih =>
     simp only [Box.stops, Box.marks, List.filterMap_cons]
     cases stopOf mark with
     | none => simpa using ih

@@ -37,7 +37,7 @@ unsafe def main (args : List String) : IO Unit := do
       -- The window's title is the file's name, marked while there are changes that aren't saved: of
       -- the model as these edits leave it, which may be a file just opened or saved to.
       let now := if edits.isEmpty then m else Deui.run Editor.edits edits m
-      let title := s!"{if now.dirty then "* " else ""}{(now.file.map Editor.nameOf).getD "untitled"} - Progred"
+      let title := s!"{if now.dirty then "* " else ""}{(now.file.map Model.nameOf).getD "untitled"} - Progred"
       if title != (← titled.get) then
         Deui.Screen.setTitle title
         titled.set title

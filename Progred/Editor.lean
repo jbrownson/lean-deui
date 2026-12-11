@@ -1,4 +1,5 @@
 import Progred.Editing
+import Progred.Colors
 import Progred.Entries
 import Deui.Redraw
 import Deui.Anchored
@@ -21,32 +22,6 @@ them, the card of offers for what's being typed.
 namespace Progred.Editor
 
 open Progred Deui
-
-def paper : UInt32 := 0xFFFFFF
-def wash : UInt32 := 0xC7E2FF
-def accent : UInt32 := 0x007AFF
-def card : UInt32 := 0xF1F4F9
-def chosen : UInt32 := 0xD3E4FF
-def mistaken : UInt32 := 0xFFD9D6
-def same : UInt32 := 0xE4ECF7
-def picked : UInt32 := 0xB3D7FF
-/-- What the pointer is on: a faint wash of the accent, and a ring of it,
-lighter than the selection's; and fainter still, the other places the cell
-it's on is. As the Rust version's hover marks, on white. -/
-def hoverWash : UInt32 := 0xEBF4FF
-def hoverRing : UInt32 := 0x73B6FF
-def hoverSame : UInt32 := 0xF2F8FF
-
-def color : Face → UInt32
-  | .ink => 0x212B41
-  | .name => 0x145BDB
-  | .label => 0x7B3FC7
-  | .string => 0xC34100
-  | .number => 0x0B6E5A
-  | .dim => 0x66738B
-  | .delimiter => 0x8D9BB3
-  | .result => 0x1A7F37
-  | .error => 0xC62828
 
 def px (n : Nat) : Int32 := Int32.ofNat n
 
@@ -558,8 +533,6 @@ def cardLayer : Cached Laid (runs sceneEdits) :=
 
 /-! ### The menu bar -/
 
-def barColor : UInt32 := 0xF1F4F9
-
 /-- What the menu bar is drawn from: the window's width, the menu that's
 open with the entry the pointer or the keys are on, which of its commands
 can be done, and the document's file, by its name, with whether the
@@ -572,14 +545,11 @@ structure MenuShown where
   dirty : Bool
   deriving DecidableEq
 
-/-- A file's name, without the folders it's in. -/
-def nameOf (file : String) : String := (file.splitOn "/").getLastD file
-
 def menuShown (m : Model) : MenuShown :=
   ⟨m.width, m.menu, match m.menu with
     | some (menu, _) => Model.menuEnabled m menu
     | none => [],
-   (m.file.map nameOf).getD "untitled", m.dirty⟩
+   (m.file.map Model.nameOf).getD "untitled", m.dirty⟩
 
 /-- A heading's width, and where each heading starts. -/
 def headingWidth (menu : Menu) : Nat := wide menu.label + 18
@@ -813,7 +783,11 @@ def clicked (l : Model.Layout) (m : Model) (h : Hit) (at_ : Nat) (clicks mods : 
               let command := App.Mods.has mods App.Mods.super || App.Mods.has mods App.Mods.control
               match (if command then (Model.pickAt m o).bind (Model.picked m) else none) with
               | some made => made
-              | none => (Model.pressedText m line o (at_ - Model.margin) clicks mods).getD (m.select o)
+              | none =>
+                -- Where a text is along the line: by the span that shows it.
+                let along (path : Path) (text : String) : Option (Array Nat × Nat) :=
+                  (line.textSpan path text).map fun (col, s) => (Model.caretsIn s, at_ - Model.margin - (col + s.pad))
+                (Model.pressedText m along o clicks mods).getD (m.select o)
           | none => m
         | none => m
       | none => m
@@ -880,7 +854,7 @@ def unasked (here : Model.Layout) (laid : Model → Model.Layout) (m : Model) (s
       -- The pointer held down in the text being typed: what's selected
       -- follows it.
       ((typingSpan m here).bind fun (_, col, s) =>
-        Model.draggedTo m s ((App.coordinate px_).toNatClampNeg - (Model.margin + col))) <|>
+        Model.draggedTo m (Model.caretsIn s) ((App.coordinate px_).toNatClampNeg - (Model.margin + col) - s.pad)) <|>
         (if still then none else some m)
     else if m.menu.isNone then (if still then none else some m)
     else

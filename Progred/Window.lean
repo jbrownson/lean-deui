@@ -1,0 +1,311 @@
+import Progred.Moves
+import Progred.Cards
+import Deui.Placed
+
+/-!
+The editor in a window that's drawn as boxes: the document's page under
+the menu bar, and over it the card of offers, the open menu and a prompt,
+each placed from the room of what it's for. An event is answered by the
+editor's own handlers (`Progred/Editing.lean`), which read what's drawn
+through the boxes (`Boxed.reading`): what a key or a press does to the
+document is theirs, and only where things are is read here.
+
+Everything is laid out again from the state at each event and each
+drawing: nothing's kept between them.
+-/
+
+namespace Progred.Boxed
+
+open Deui Deui.Boxes
+
+/-- The window: the editor's state, and what of the window isn't the
+editor's, in pixels of the screen's. -/
+structure Window where
+  m : Model
+  d : Density
+  width : Pixels
+  height : Pixels
+  /-- How far down the page, with its margins, the top of the room under
+  the menu bar is. -/
+  scroll : Offset := 0
+  pointer : Option Point := none
+
+namespace Window
+
+def look (w : Window) : Look := { density := w.d, color := Editor.color }
+
+def margin (w : Window) : Pixels := w.d.px 20
+
+/-- The menu bar's height. -/
+def bar (w : Window) : Pixels := w.d.px Model.bar
+
+/-- The page chosen for a model in this window. -/
+def chosenFor (w : Window) (m : Model) : Chosen Mark :=
+  (Boxed.page w.look m.doc m.seen).chosen (w.width - w.margin - w.margin) (w.d.px 720)
+
+/-- What the editor's handlers read of what's drawn, in this window. -/
+def reading (w : Window) : Model.Reading := Boxed.reading w.chosenFor
+
+/-- Something over the document, placed: where its baseline starts from
+the window's top left. -/
+structure Over where
+  at_ : Point
+  placed : Boxes.Placed Target
+
+/-- A box over the document placed with its top left at a point. -/
+def over (left top : Offset) (box : Box Target) : Over :=
+  let chosen := box.chosen box.natural.width box.natural.width
+  ⟨⟨left, top + chosen.extent.ascent⟩, chosen.place⟩
+
+/-- Everything the window draws, with its place. -/
+structure Laid where
+  page : Chosen Mark
+  placed : Boxes.Placed Mark
+  /-- Where the page's baseline starts, from the window's top left. -/
+  origin : Point
+  /-- The menu bar, then what's over the document, the topmost last. -/
+  overs : List Over
+
+/-- How far `box`, with its left at `left`, is to move left to be all in
+the window, if it can be. -/
+def kept (w : Window) (left : Offset) (box : Box Target) : Offset :=
+  let most : Offset := (w.width : Offset) - box.natural.width
+  if most.count < left.count then (if most.count < 0 then 0 else most) else left
+
+def laid (w : Window) : Laid :=
+  let l := w.look
+  let page := w.chosenFor w.m
+  let placed := page.place
+  let origin : Point := ⟨w.margin, (w.bar + w.margin : Pixels) + (page.extent.ascent : Offset) - w.scroll⟩
+  let bar := over 0 0 (menuBar l w.width w.m)
+  -- The offers, under the caret of what's being typed.
+  let offers : List Over :=
+    match offersCard l w.m, typing w.m placed with
+    | some card, some (f, at_, room) =>
+      let left : Offset := origin.x + at_.x + caretAlong l f.text f.caret
+      [over (kept w left card) (origin.y + at_.y + room.descent + w.d.px 4) card]
+    | _, _ => []
+  -- The open menu, under its heading.
+  let menu : List Over :=
+    match w.m.menu with
+    | some (i, cursor) =>
+      match Menu.all[i]?, bar.placed.rooms.find? fun (mark, _, _) => mark == .menu i with
+      | some menu, some (_, at_, _) =>
+        [over (bar.at_.x + at_.x) w.bar (menuCard l menu cursor (Model.menuEnabled w.m i))]
+      | _, _ => []
+    | none => []
+  -- A prompt, under the bar and across the window's middle.
+  let prompt : List Over :=
+    match w.m.prompt.bind (promptCard l w.width) with
+    | some card => [over ((w.width - card.natural.width).half) (w.bar + w.d.px 48 : Pixels) card]
+    | none => []
+  ⟨page, placed, origin, bar :: offers ++ menu ++ prompt⟩
+
+/-- What of what's over the document a point is on: the topmost's,
+innermost. -/
+def Laid.targetAt (laid : Laid) (p : Point) : Option Target :=
+  laid.overs.reverse.findSome? fun o => (o.placed.marksAt (p - o.at_)).head?
+
+/-- Where a target is: the left end of its baseline from the window's top
+left, and its room. -/
+def Laid.roomOf (laid : Laid) (t : Target) : Option (Point × Extent) :=
+  laid.overs.findSome? fun o =>
+    (o.placed.rooms.find? fun (mark, _, _) => mark == t).map fun (_, at_, room) => (o.at_ + at_, room)
+
+/-- A scroll kept within the page. -/
+def within (w : Window) (page : Chosen Mark) (scroll : Offset) : Offset :=
+  let most : Int := (page.extent.height + w.margin + w.margin).count - (w.height - w.bar).count
+  .ofDevice (max 0 (min scroll.count most))
+
+/-- The window scrolled so the selection shows, with a little room round
+it. -/
+def revealing (w : Window) : Window :=
+  let page := w.chosenFor w.m
+  match selectedRoom w.m page.place with
+  | none => w
+  | some (at_, room) =>
+    let spare : Offset := w.d.px 8
+    let baseline : Offset := (w.margin : Offset) + page.extent.ascent + at_.y
+    let shown := revealed w.scroll (w.height - w.bar) (baseline - room.ascent - spare) (baseline + room.descent + spare)
+    { w with scroll := within w page shown }
+
+/-- A window whose model an event or the world outside has changed, with
+what follows: a selection that isn't drawn rests on the nearest thing
+above it that is, or else nothing's selected; a selection resting on a
+line has the caret in it; and where the selection was asked to be shown,
+or had to be moved, the window is scrolled to it. -/
+def settled (w : Window) : Window :=
+  let r := w.reading
+  let m := Model.caretIn w.m
+  let (m, reveal) : Model × Bool :=
+    match m.selection with
+    | some sel =>
+      if r.drawn m then (m, m.reveal)
+      else
+        let rested := Model.restDrawn r m sel.path.dropLast
+        (if r.drawn rested then rested else m.selecting none, true)
+    | none => (m, false)
+  let w := { w with m := ({ m with reveal := false } : Model).taken }
+  let w := if reveal then w.revealing else w
+  { w with scroll := within w (w.chosenFor w.m) w.scroll }
+
+def pointAt (x y : Float) : Point := ⟨.ofDevice x.floor.toInt64.toInt, .ofDevice y.floor.toInt64.toInt⟩
+
+/-- A path's field as a press or the pointer finds it: its carets, and
+how far along the whole path a point is. -/
+def pathAt (w : Window) (laid : Laid) (typed : Deui.Field) (p : Point) : Option (Array Nat × Nat) :=
+  (laid.roomOf (.prompt Prompt.fieldTag)).map fun (at_, room) =>
+    pathAlong w.look room.width typed (p.x - at_.x).count.toNat
+
+/-- What an event does while a prompt is asking: the keys and what's typed
+are the prompt's, and a press is on one of its buttons, in its path, or
+does nothing. -/
+def asked (w : Window) (laid : Laid) (p : Prompt) : App.Event → Option Model
+  | .text t => some (Model.promptTyped w.m t)
+  | .key code true mods => some (Model.promptKey w.m p code mods)
+  | .press x y 0 true clicks mods =>
+    match laid.targetAt (pointAt x y), p with
+    | some (.prompt on), .path _ typed _ =>
+      if on == Prompt.fieldTag then
+        (pathAt w laid typed (pointAt x y)).map fun (carets, along) =>
+          Model.promptFieldPressed w.m carets along clicks mods
+      else some (Model.promptPressed w.m p on)
+    | some (.prompt on), _ => some (Model.promptPressed w.m p on)
+    | _, _ => none
+  | .press _ _ 0 false _ _ => if w.m.drag.isSome then some { w.m with drag := none } else none
+  | .move x y =>
+    match p with
+    | .path _ typed _ =>
+      (pathAt w laid typed (pointAt x y)).bind fun (carets, along) => Model.promptFieldDragged w.m carets along
+    | _ => none
+  | _ => none
+
+/-- What an event does with no prompt asking. While a menu is open the keys
+and the pointer are its own: a press off it closes it, and does nothing
+else. -/
+def unasked (w : Window) (laid : Laid) : App.Event → Option Model
+  | .text t =>
+    match w.m.menu with
+    | some (menu, cursor) =>
+      -- Space takes the entry, as Return does.
+      if t == " " then cursor.map fun entry => Model.menuTaken w.reading w.m menu entry else none
+    | none => some { t.foldl (fun m c => Model.placed w.reading m (m.typed c)) w.m with reveal := true }
+  | .key code true mods =>
+    match Model.menuKey w.reading w.m code with
+    | some made => some made
+    | none => some { Model.key w.reading w.m code mods with reveal := true }
+  | .press x y 0 true clicks mods =>
+    match laid.targetAt (pointAt x y) with
+    | some (.menu on) => some (Model.menuPressed w.reading w.m on)
+    | some (.offer index) => some (if w.m.menu.isSome then Model.menuClosed w.m else Model.clickedOffer w.m index)
+    | some (.prompt _) => none
+    | none =>
+      some (if w.m.menu.isSome then Model.menuClosed w.m
+        else pressed w.look w.m laid.placed (pointAt x y - laid.origin) clicks mods)
+  | .press _ _ 0 false _ _ => if w.m.drag.isSome then some { w.m with drag := none } else none
+  | .move x y =>
+    -- The pointer held down in the text being typed: what's selected
+    -- follows it.
+    if w.m.drag.isSome then dragged w.look w.m laid.placed (pointAt x y - laid.origin)
+    else if w.m.menu.isNone then none
+    else
+      let on := match laid.targetAt (pointAt x y) with
+        | some (.menu on) => some on
+        | _ => none
+      let moved := Model.menuMoved w.m on
+      if moved.menu == w.m.menu then none else some moved
+  | _ => none
+
+/-- An event answered: the window with what's its own done, which is its
+size and density, where the pointer is, and the wheel, which scrolls the
+page while no prompt is asking; and the model the editor's handlers make
+of the rest, if they make one, before it's settled. -/
+def respond (w : Window) : App.Event → Window × Option Model
+  | .resize width height =>
+    let w := { w with width := .ofDevice width.toNat, height := .ofDevice height.toNat }
+    ({ w with scroll := within w (w.chosenFor w.m) w.scroll }, none)
+  | .density d => ({ w with d }, none)
+  | .leave => ({ w with pointer := none }, none)
+  | .scroll _ _ _ dy =>
+    if w.m.prompt.isSome then (w, none)
+    else
+      let by_ : Offset := .ofDevice (dy * (w.d.px 40).count.toFloat).toInt64.toInt
+      ({ w with scroll := within w (w.chosenFor w.m) (w.scroll - by_) }, none)
+  | e =>
+    let w := match e with
+      | .move x y => { w with pointer := some (pointAt x y) }
+      | _ => w
+    let laid := w.laid
+    (w, match w.m.prompt with
+      | some p => asked w laid p e
+      | none => unasked w laid e)
+
+/-- Whether a model is left with its selection where this window doesn't
+draw it, for settling to land. A handler does better to leave it
+somewhere itself. -/
+def strands (w : Window) (m : Model) : Bool :=
+  let m := Model.caretIn m
+  m.selection.isSome && !w.reading.drawn m
+
+/-- The window after an event: answered, and settled. -/
+def step (w : Window) (e : App.Event) : Window :=
+  match w.respond e with
+  | (w, some m) => settled { w with m }
+  | (w, none) => w
+
+/-- The window with its model as edits from outside leave it, settled. -/
+def given (w : Window) (m : Model) : Window := settled { w with m }
+
+/-! ## What's drawn -/
+
+/-- What's selected, outlined: washed and ringed; or where it's being
+typed in, ringed, to show where the text ends. -/
+def selectedOutline (typing : Bool) : Outline :=
+  { wash := if typing then none else some Editor.wash, ring := some Editor.accent, halves := 5 }
+
+def hoverOutline : Outline := { wash := some Editor.hoverWash, ring := some Editor.hoverRing, halves := 3 }
+
+/-- What the pointer is on, in the document, with where its room is:
+nothing while a menu or a prompt is up, or the pointer is over one of
+the cards or held down in a text, and nothing on what's selected
+already. -/
+def hovered (w : Window) (laid : Laid) : Option (Occ × Point × Extent) :=
+  if w.m.menu.isSome || w.m.prompt.isSome || w.m.drag.isSome then none
+  else
+    w.pointer.bind fun p =>
+      if (laid.targetAt p).isSome then none
+      else (under laid.placed (p - laid.origin)).filter fun (o, _, _) => !isSelected w.m o
+
+/-- The window's scene. Under the page: a fainter wash on the other places
+the cell that's selected is, and the cell the pointer is on; what the
+pointer is on, outlined; the selection's outline; and the caret. Then the
+page, the menu bar, and what's over the document. -/
+def scene (w : Window) : Scene :=
+  let l := w.look
+  let laid := w.laid
+  let hover := hovered w laid
+  let chosen := w.m.selectedCell
+  let same := outlines { wash := some Editor.same } w.d laid.placed fun o =>
+    chosen.isSome && cellOf o == chosen && !isSelected w.m o
+  let alike := match hover with
+    | some (h, _, _) =>
+      outlines { wash := some Editor.hoverSame } w.d laid.placed fun o =>
+        h.cell.isSome && cellOf o == h.cell && h.cell != chosen && o != h && !isSelected w.m o
+    | none => []
+  let pointed := match hover with
+    | some (_, at_, room) => hoverOutline.shapes w.d at_ room
+    | none => []
+  let caret := typing w.m laid.placed
+  let selected := outlines (selectedOutline caret.isSome) w.d laid.placed (isSelected w.m)
+  let carets := match caret with
+    | some (f, at_, room) => caretShapes l Editor.picked Editor.accent f at_ room
+    | none => []
+  let moved (at_ : Point) (s : Scene) : Scene := s.translate at_.x.count.toInt32 at_.y.count.toInt32
+  .group 0 0 (
+    moved laid.origin
+        (.group 0 0 ((same ++ alike ++ pointed ++ selected ++ carets).map .shape ++ [laid.placed.scene])) ::
+      laid.overs.map fun o => moved o.at_ o.placed.scene)
+
+end Window
+
+end Progred.Boxed

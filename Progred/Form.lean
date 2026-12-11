@@ -18,19 +18,26 @@ open Deui Deui.Boxes
 
 inductive Form where
   | text (text : String) (face : Face) (mono : Bool := false)
-  /-- What's being typed, drawn in the document's place. A `query` is no
+  /-- The text of the line at a path: what the document has there, or
+  what's being typed in its place. Its room is the text's, where the
+  caret is drawn and a press finds a place in it. A `query` is no
   narrower than an empty frame, so a hole pressed to type in keeps its
   line where it was. -/
-  | typing (text : String) (face : Face) (query : Bool)
+  | line (path : Path) (text : String) (face : Face) (query : Bool := false)
   /-- An empty frame: where a value goes, and none is. -/
   | frame
   /-- Nothing, but a place: an insertion point. -/
   | point
   /-- Nothing, `width` wide. -/
   | space (width : Nat)
+  /-- Nothing, `height` high and as wide as it's given; with an
+  occurrence, the place for it, found across all that width: where
+  something goes between two things one under the other. -/
+  | strip (height : Nat) (place : Option Occ := none)
   | row (parts : List Form)
-  /-- One under another, `gap` between; its baseline is its first's. -/
-  | col (parts : List Form) (gap : Nat := 0)
+  /-- One under another, `gap` between; its baseline is that of its part
+  at `on`, its first unless said. -/
+  | col (parts : List Form) (gap : Nat := 0) (on : Nat := 0)
   | indent (form : Form)
   /-- `flat` where it fits, else `stacked`. -/
   | alt (flat stacked : Form)
@@ -55,9 +62,9 @@ mutual
 kid's, or a deeper occurrence's. An occurrence that does is where the
 arrow keys stop for it. -/
 def own : Form → Bool
-  | .text .. | .typing .. | .frame | .point | .around .. => true
-  | .space _ => false
-  | .row parts | .col parts _ => owns parts
+  | .text .. | .line .. | .frame | .point | .around .. => true
+  | .space _ | .strip .. => false
+  | .row parts | .col parts _ _ => owns parts
   | .indent form => form.own
   | .alt flat stacked => flat.own || stacked.own
   | .marked .. | .slot _ => false
@@ -69,12 +76,27 @@ end
 
 end Form
 
-/-- What a box of the editor's is marked with: the occurrence it draws,
-and whether the arrow keys stop at it. -/
-structure Mark where
-  occ : Occ
-  stop : Bool
+/-- What a box of the editor's is marked with. -/
+inductive Mark where
+  /-- The occurrence it draws, and whether the keys stop at it. -/
+  | occ (occ : Occ) (stop : Bool)
+  /-- The text of the line at a path. -/
+  | text (path : Path)
   deriving DecidableEq, Inhabited
+
+namespace Mark
+
+/-- The occurrence a mark is of, if it's one the keys stop at. -/
+def stop? : Mark → Option Occ
+  | .occ o true => some o
+  | _ => none
+
+/-- Whether it's the mark of the text at a path. -/
+def isText (path : Path) : Mark → Bool
+  | .text p => p == path
+  | _ => false
+
+end Mark
 
 /-- What the editor's forms are drawn with: the window's density, which
 every length here is scaled by, and each face's color. -/
@@ -90,7 +112,7 @@ def inset (l : Look) : Pixels := l.density.px 20
 def frameWidth (l : Look) : Pixels := l.density.px Progred.frameWidth
 
 /-- A leaf as tall as a line of text, `width` wide. -/
-def line (l : Look) (width : Pixels) (draw : Extent → List Shape) : Box Mark :=
+def line {M : Type} (l : Look) (width : Pixels) (draw : Extent → List Shape) : Box M :=
   .leaf ⟨width, Font.sans.ascent l.size, Font.sans.descent l.size⟩ draw
 
 /-- One side of a delimiter: it asks for what one beside a line of text
@@ -109,9 +131,10 @@ mutual
 /-- A form's boxes, its kids' in their places. -/
 def Form.box (l : Look) (kids : Array (Box Mark)) : Form → Box Mark
   | .text s face mono => .text (fontOf mono) l.size (l.color face) s
-  | .typing s face query =>
+  | .line path s face query =>
     let wide := Font.sans.advance l.size s
-    l.line (if query then max wide l.frameWidth else wide) fun _ => [.text ⟨0, 0⟩ .sans l.size (l.color face) s]
+    .marked (.text path)
+      (l.line (if query then max wide l.frameWidth else wide) fun _ => [.text ⟨0, 0⟩ .sans l.size (l.color face) s])
   | .frame =>
     l.line l.frameWidth fun given =>
       [Deui.frame 0 (-(given.ascent : Offset)) given.width given.height (l.density.px 3) (l.density.px 1)
@@ -119,12 +142,20 @@ def Form.box (l : Look) (kids : Array (Box Mark)) : Form → Box Mark
   | .point => l.line 0 fun _ => []
   | .row parts => .row .baseline 0 (Form.boxes l kids parts)
   | .space width => l.line (l.density.px width) fun _ => []
-  | .col [] _ => l.line 0 fun _ => []
-  | .col (first :: rest) gap => .column (l.density.px gap) [] (first.box l kids) (Form.boxes l kids rest)
+  | .strip height place =>
+    let blank : Box Mark := .leaf ⟨0, 0, l.density.px height⟩ fun _ => []
+    match place with
+    | some occ => .marked (.occ occ true) blank (given := true)
+    | none => blank
+  | .col parts gap on =>
+    let made := Form.boxes l kids parts
+    match made.drop on with
+    | [] => l.line 0 fun _ => []
+    | first :: rest => .column (l.density.px gap) (made.take on) first rest
   | .indent form => .pad l.inset 0 0 0 (form.box l kids)
   | .alt flat stacked => .either [flat.box l kids] (stacked.box l kids)
   | .around delim form => .row .baseline 0 [l.side delim false, form.box l kids, l.side delim true]
-  | .marked occ form => .marked ⟨occ, form.own⟩ (form.box l kids)
+  | .marked occ form => .marked (.occ occ form.own) (form.box l kids)
   | .slot i => kids[i]?.getD (l.line 0 fun _ => [])
 
 def Form.boxes (l : Look) (kids : Array (Box Mark)) : List Form → List (Box Mark)

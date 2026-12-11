@@ -204,13 +204,17 @@ version does, what this one decides, and what isn't here yet.
   `Display.lean` has what the editor's state and a part are, and the
   forms the view was first grown from, which `progred_derived` checks the
   forms it's drawn by now against.
-- `Form.lean`, `Boxed.lean`, `Moves.lean`: the same forms as boxes
-  (`docs/boxes.md`), and the selection moved by reading them: the arrow
-  keys and Tab through the stops of the layout chosen, a press to what's
-  placed under the pointer. Nothing draws the editor with them yet.
-  `progred_boxes` shows a document through them in a window where the
-  arrows, Tab and the pointer select, and checks them against the text
-  in lines.
+- `Form.lean`, `Boxed.lean`, `Moves.lean`, `Cards.lean`, `Window.lean`:
+  the editor drawn as boxes (`docs/boxes.md`). The same forms as boxes;
+  the selection moved by reading them, the arrow keys and Tab through
+  the stops of the layout chosen and a press to what's placed under the
+  pointer; the caret in the text being typed; the picker's card, the
+  menu bar and a prompt's card, each a box of its own placed from the
+  room of what it's for; and the window, whose events go to the editor's
+  own handlers (`Editing.lean`), which read what's drawn through a
+  `Reading`. `progred` doesn't draw with them yet: `progred_boxes` is
+  the editor drawn this way, played with no window, and checked against
+  the text in lines.
 - `Writes.lean`, `Derived/`: a part of the document, drawn by derivative.
   A part's value is a tree that mirrors it (`Derived/Tree.lean`), each
   node labelled with its path, how its place asks it to be drawn, and its
@@ -235,7 +239,11 @@ version does, what this one decides, and what isn't here yet.
   can't be set directly, only changed with the change noted, so a
   model's edits say all a handler did (`emitted_all`). A line's text is kept
   once, in the document: the caret in it is two places, and after typing
-  the text the caret is in is the text typed (`retype_typed`).
+  the text the caret is in is the text typed (`retype_typed`). The
+  handlers ask three things of what's drawn (`Reading`: whether the
+  selection is drawn, where a step lands, where a line's move does), so
+  they're the same handlers whether it's drawn as text in lines or as
+  boxes.
 - `Skinny.lean`, `Prelude.lean`, `Run.lean`: the language, Skinny. An
   expression becomes Lean `Syntax`, built with quotations, never text, and
   is elaborated and run by Lean at run time, in an environment loaded
@@ -333,7 +341,9 @@ lake build progred_play && .lake/build/bin/progred_play # plays keys through Pro
 .lake/build/bin/progred examples/projections.gid        # kinds drawn by projections in the document
 lake build progred_measure && .lake/build/bin/progred_measure 300  # what events cost, on a notebook of 300 entries
 lake build progred_derived && .lake/build/bin/progred_derived where examples/tour.gid  # the forms the view is drawn by, against the ones it was first grown from
-lake build progred_boxes && .lake/build/bin/progred_boxes examples/tour.gid   # the tour through boxes: arrows, Tab and the pointer select; nothing is edited
+lake build progred_boxes && .lake/build/bin/progred_boxes examples/tour.gid   # the editor drawn as boxes, on the tour
+.lake/build/bin/progred_boxes play examples/tour.gid '<tab>' 7 '<enter>' '<down>'   # keys played through it with no window
+.lake/build/bin/progred_boxes fuzz examples/tour.gid 300 7   # or steps picked at random, saying where the selection was left nowhere drawn
 .lake/build/bin/progred_boxes check examples/tour.gid   # whether the boxes mark the occurrences the text in lines does
 .lake/build/bin/progred_boxes walk examples/tour.gid 960 # whether the keys go through the selections they do by lines
 ```

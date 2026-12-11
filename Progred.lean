@@ -12,7 +12,10 @@ import Progred.Model
 import Progred.Editing
 import Progred.Entries
 import Progred.Editor
+import Progred.Colors
 import Progred.Moves
+import Progred.Cards
+import Progred.Window
 import Progred.Derived.Tree
 import Progred.Derived.Links
 import Progred.Derived.Part

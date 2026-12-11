@@ -11,7 +11,8 @@ lines; how it's put together is the Rust version's: a list, a record or
 an open cell is between delimiters drawn as tall as it is, and stacked,
 its parts are a column between them.
 
-It's worked out from nothing, and nothing draws the editor with it yet.
+It's worked out from nothing each time. `progred_boxes` is the editor
+drawn with it (`Progred/Window.lean`); `progred` isn't yet.
 -/
 
 namespace Progred
@@ -43,24 +44,16 @@ def occ (path : Path) (kind : OccKind) (d : Form) (cell : Option CellId := none)
 /-- A hole: a place with no value, or the query being typed into it. -/
 def hole (path : Path) : Form :=
   match Display.editingAt s path .pending with
-  | some (typed, _) => occ errors path .hole (.typing typed .ink true)
+  | some (typed, _) => occ errors path .hole (.line path typed .ink true)
   | none =>
     match Display.editingAt s path .edge with
-    | some (typed, _) => occ errors path .hole (.typing typed .ink true)
+    | some (typed, _) => occ errors path .hole (.line path typed .ink true)
     | none => occ errors path .hole .frame
 
-/-- A container: between its delimiters, on one line if it fits, else
-its parts one under another. -/
-def container (delim : Delim) (flat stacked : List Form) : Form :=
-  .around delim (.alt (.row (sep (dim ", ") flat)) (.col stacked 4))
-
-/-- A value drawn as a line: text in quotes, a number as its digits; or,
-in its place, what's typed there that the document hasn't. -/
-def line (v : Value) (typed : Option String) : Form :=
-  let content (face : Face) (shown : String) : Form :=
-    match typed with
-    | some typed => .typing typed face false
-    | none => t shown face
+/-- The value at a path drawn as a line: text in quotes, a number as its
+digits; or, in its place, what's typed there that the document hasn't. -/
+def line (path : Path) (v : Value) (typed : Option String) : Form :=
+  let content (face : Face) (shown : String) : Form := .line path (typed.getD shown) face
   match v.text? with
   | some str => .row [t "\"" .string, content .string str, t "\"" .string]
   | none =>
@@ -85,10 +78,56 @@ def cell (path : Path) (c : CellId) (plain : Bool) : B Form := do
       | some k => return .around .paren (.row [t (s.doc.shown s.library k) .name, dim (" " ++ c.short)])
       | none => return dim c.short
 
+/-- A list's elements as they're drawn: each with the place to insert
+before it, where there's one, and the place after the last. -/
+structure Elements where
+  items : List (Option Occ × Form)
+  last : Option Occ
+
+namespace Elements
+
+def place (o : Option Occ) : List Form := (o.map fun o => Form.marked o .point).toList
+
+/-- Each with its place at its start, and the last's at its end: places
+that take no room. -/
+def beside (e : Elements) : List Form :=
+  match e.items.reverse with
+  | [] => place e.last
+  | (before, item) :: rest =>
+    (rest.reverse.map fun (before, item) => (.row (place before ++ [item]) : Form)) ++
+      [.row (place before ++ [item] ++ place e.last)]
+
+/-- On one line: the commas between them are the places to insert. -/
+def flat (e : Elements) : Form :=
+  let comma (o : Option Occ) : Form :=
+    match o with
+    | some o => .marked o (dim ", ")
+    | none => dim ", "
+  match e.items with
+  | [] => .row (place e.last)
+  | (before, item) :: rest =>
+    .row (place before ++ item :: (rest.flatMap fun (before, item) => [comma before, item]) ++ place e.last)
+
+/-- One under another: the gaps between them are the places to insert,
+across the list's width, with half a gap before the first and after the
+last. -/
+def stacked (e : Elements) : Form :=
+  match e.items with
+  | [] => .row (place e.last)
+  | (before, item) :: rest =>
+    .col (.strip 2 before :: item :: (rest.flatMap fun (before, item) => [.strip 4 before, item]) ++ [.strip 2 e.last])
+      0 1
+
+end Elements
+
+/-- A list between its delimiters, on one line if it fits, else its
+elements one under another. -/
+def container (delim : Delim) (e : Elements) : Form := .around delim (.alt e.flat e.stacked)
+
 /-- A list's elements, each a kid drawn as `hint` asks, with a place to
 insert before each and after the last, and the hole of an element being
 added. -/
-def elements (path : Path) (items : List (Position × Value)) (hint : Hint := .value) : B (List Form) := do
+def elements (path : Path) (items : List (Position × Value)) (hint : Hint := .value) : B Elements := do
   -- The element being added, if the selection is pending in this list.
   let pending : Option Position :=
     match s.selection with
@@ -107,25 +146,24 @@ def elements (path : Path) (items : List (Position × Value)) (hint : Hint := .v
       let after := items.filter fun (q, _) => !Position.lt q p
       before.map (fun (q, _) => (q, true)) ++ [(p, false)] ++ after.map fun (q, _) => (q, true)
     | none => items.map fun (q, _) => (q, true)
-  let insertion (before after : Option Position) : Form :=
-    occ errors (path ++ [.element (Position.between before after)]) .insertion .point
-  -- The hole of an element being added is its own place: no insertion
-  -- point is drawn beside it.
-  let rec go (prev : Option (Position × Bool)) : List (Position × Bool) → B (List Form)
+  let insertion (before after : Option Position) : Occ :=
+    ⟨path ++ [.element (Position.between before after)], .insertion, false, none⟩
+  -- The hole of an element being added is its own place: there's no
+  -- place to insert beside it.
+  let rec go (prev : Option (Position × Bool)) : List (Position × Bool) → B (List (Option Occ × Form))
     | [] => return []
     | (p, there) :: rest => do
-      let none_ : Form := .row []
       let beside := !there || (prev.map (·.2)).getD false
-      let place := if beside then none_ else insertion (prev.map (·.1)) (some p)
+      let place := if beside then none else some (insertion (prev.map (·.1)) (some p))
       let item ← kid errors (.element p) hint
-      let last := if rest.isEmpty && there then insertion (some p) none else none_
-      return .row [place, item, last] :: (← go (some (p, !there)) rest)
-  if all.isEmpty then return [insertion none none]
-  else go none all
+      return (place, item) :: (← go (some (p, !there)) rest)
+  let last := match all.getLast? with
+    | some (p, there) => if there then some (insertion (some p) none) else none
+    | none => some (insertion none none)
+  return ⟨← go none all, last⟩
 
 def list (path : Path) (items : List (Position × Value)) : B Form := do
-  let parts ← elements s errors path items
-  return container .bracket parts parts
+  return container .bracket (← elements s errors path items)
 
 /-- A head and what it's the head of: beside it where that fits, else
 under it, set in. -/
@@ -309,7 +347,7 @@ def drawn (path : Path) (v : Value) (plain : Bool) (deep : Deep) : B Form := do
   | .blob b => return t (GidText.hex b) .number (mono := true)
   | .list items => list s errors path items.toList
   | .record fields =>
-    if (v.text?.isSome || v.u64?.isSome || v.f64?.isSome) && fields.toList.length == 2 then return line v none
+    if (v.text?.isSome || v.u64?.isSome || v.f64?.isSome) && fields.toList.length == 2 then return line path v none
     else if v.literal? Kinds.bool == some [1] then return t "true" .name
     else if v.literal? Kinds.bool == some [0] then return t "false" .name
     else
@@ -339,23 +377,22 @@ def value (path : Path) (v? : Option Value) (plain : Bool) (deep : Deep) : B For
     -- A picker over a value shows its query in the value's place.
     match Display.editingAt s path .edge with
     | some (typed, query) =>
-      if query then return occ errors path .value (.typing typed .ink true) cell
-      else return occ errors path .value (line v (some typed)) cell
+      if query then return occ errors path .value (.line path typed .ink true) cell
+      else return occ errors path .value (line path v (some typed)) cell
     | none => return occ errors path .value (← drawn s errors path v plain deep) cell
 
 /-- A record's name, at its own path: typed in place; without one,
 `missing` in its place. -/
 def nameShape (path : Path) (v? : Option Value) (missing : String) : Form :=
-  let bare (typed : Option String) (shown : String) : Form :=
-    match typed with
-    | some typed => .typing typed .name false
-    | none => t shown .name
+  let bare (text : String) : Form := .line path text .name
   match Display.editingAt s path .edge, Display.editingAt s path .pending with
-  | some (typed, _), _ => occ errors path .value (bare (some typed) "")
-  | _, some (typed, _) => occ errors path .hole (bare (some typed) "")
+  | some (typed, _), _ => occ errors path .value (bare typed)
+  | _, some (typed, _) => occ errors path .hole (bare typed)
   | none, none =>
     match v?.bind Value.text? with
-    | some n => if n.isEmpty then occ errors path .value (dim missing) else occ errors path .value (bare none n)
+    -- A name with nothing in it: its text, where the caret is, is before
+    -- what stands for it.
+    | some n => occ errors path .value (if n.isEmpty then .row [bare "", dim missing] else bare n)
     | none => occ errors path .hole (dim missing)
 
 /-- A parameter: its name, and its definition, a kid, of which its type
@@ -378,15 +415,14 @@ being replaced. -/
 def paramsShape (path : Path) (v? : Option Value) (deep : Deep) : B Form := do
   match v?, Display.editingAt s path .edge with
   | some (.list items), none =>
-    let parts ← elements s errors path items.toList .param
-    return occ errors path .value (container .bracket parts parts)
+    return occ errors path .value (container .bracket (← elements s errors path items.toList .param))
   | _, _ => value s errors path v? false deep
 
 /-- A notebook's entries, one under another, numbered. -/
 def entriesShape (path : Path) (v? : Option Value) (deep : Deep) : B Form := do
   match v? with
   | some (.list items) =>
-    let parts ← elements s errors path items.toList
+    let parts := (← elements s errors path items.toList).beside
     let numbered := (List.range parts.length).zip parts |>.map fun (i, d) =>
       (.row [dim (toString (i + 1) ++ (if i < 9 then "  " else " ")), d] : Form)
     return .col (sep (t "") numbered)
@@ -395,13 +431,13 @@ def entriesShape (path : Path) (v? : Option Value) (deep : Deep) : B Form := do
 /-- A section's body, one under another. -/
 def bodyShape (path : Path) (v? : Option Value) (deep : Deep) : B Form := do
   match v? with
-  | some (.list items) => return .col (← elements s errors path items.toList)
+  | some (.list items) => return .col (← elements s errors path items.toList).beside
   | _ => value s errors path v? false deep
 
 /-- The label being typed for a new field. -/
 def labelShape (path : Path) : Form :=
   match Display.editingAt s path .label with
-  | some (typed, _) => .row [occ errors path .fieldEnd (.typing typed .label true), dim ": ", .frame]
+  | some (typed, _) => .row [occ errors path .fieldEnd (.line path typed .label true), dim ": ", .frame]
   | none => .row []
 
 /-- The hole of an entry being added, as a kid: the step to it is its

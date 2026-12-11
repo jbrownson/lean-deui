@@ -104,12 +104,13 @@ lean_exe progred_derived where
 
 /-- What the checks of one way of drawing against another share. -/
 lean_lib Spike where
-  roots := #[`Spike.Selections]
+  roots := #[`Spike.Selections, `Spike.Script]
 
-/-- The projection as boxes, tried: in a window, against the text in
-lines, and timed. -/
+/-- The editor drawn as boxes, tried: in a window, played with none,
+against the text in lines, and timed. -/
 lean_exe progred_boxes where
   root := `Spike.Boxes
+  supportInterpreter := true
   moreLinkObjs := #[libscreen]
   moreLinkArgs := #["-ldl"]
 
