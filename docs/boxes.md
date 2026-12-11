@@ -266,7 +266,8 @@ selections by boxes as by lines, and Left takes each Right back. Tab's
 order is the same. Right's isn't, and isn't meant to be: by boxes a
 value comes before what's in it, where by lines it came where its own
 text starts, so an evaluation `(1 + 2) → …` is now before its expression
-and was after it. Up and Down go by the Rust version's rule, to the
+and was after it. That's so on the two examples here and 29 of the
+Rust version's example files; its two longest weren't walked to the end. Up and Down go by the Rust version's rule, to the
 first stop of the line above or below, and a value on several lines has
 a line of its own above them: Up from inside a stacked lambda's first
 line goes to the lambda, and Up again leaves it.
