@@ -39,7 +39,7 @@ def micros (a b : Nat) : String := s!"{(b - a) / 1000} µs"
 
 /-- A window that isn't on a screen: a unit is a pixel. -/
 def unseen (m : Model) (width : Nat := 1000) : Boxed.Window :=
-  { m, d := ⟨1, 1⟩, width := .ofDevice width, height := .ofDevice 720 }
+  { m := m.taken, d := ⟨1, 1⟩, width := .ofDevice width, height := .ofDevice 720 }
 
 /-- A line said at once, so what's been timed shows while the rest runs. -/
 def say (line : String) : IO Unit := do

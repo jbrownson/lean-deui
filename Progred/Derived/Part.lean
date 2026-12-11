@@ -1,4 +1,4 @@
-import Progred.Derived.Forms
+import Progred.Derived.Own
 
 /-!
 A part of the document, drawn by derivative: an entry of the root
@@ -83,7 +83,7 @@ theorem seedRun_ok : ∀ (ds : List Entry.Edit) (e : Entry),
 
 /-- Whether a selection is in a part, or the part in it, or it's of an
 entry being added that the part draws. -/
-def within (e : Entry) (sel : Selection) : Bool := (⟨e, ⟨[]⟩, [], false, []⟩ : Display.Item).touches sel
+def within (e : Entry) (sel : Selection) : Bool := e.touches sel
 
 mutual
 /-- The values the errors of a value's evaluations are about, by path. -/
@@ -189,13 +189,6 @@ theorem owned_inside {D : Type} (shape : (CellId → Option Value) → View → 
   rw [tree_inside]
   rfl
 
-/-- A part is drawn the same with the folds in it as with all the folds. -/
-theorem lines_inside (e : Entry) (seen : Display.Seen) (cells : Cells) :
-    (lines.f ((narrow e seen, cells), seed e)).1 =
-      (lines.f (({ narrow e seen with folds := seen.folds }, cells), seed e)).1 := by
-  have same := owned_inside Derived.shape e seen cells
-  simp only [lines, framed, Cached.carrying, compose, same]
-
 /-- A part, as its seed under what it's drawn with. It keeps the part. -/
 def seeded : Cached (prod Under (runs Entry.edits)) (prod Under (runs Seeds)) where
   Cache := Entry
@@ -213,20 +206,19 @@ theorem seeded_ok : seeded.ok := by
 are in another part, and this is all that part does about them. The folds
 are looked through only when they're not the very same. -/
 def sameFor (e : Entry) (seen seen' : Display.Seen) : Bool :=
-  seen'.ribbon == seen.ribbon &&
-    (equal seen'.folds seen.folds || decide (foldsIn e seen'.folds = foldsIn e seen.folds)) &&
+  (equal seen'.folds seen.folds || decide (foldsIn e seen'.folds = foldsIn e seen.folds)) &&
     equal seen'.results seen.results && equal seen'.layouts seen.layouts &&
     decide (seen'.selection.filter (within e) = seen.selection.filter (within e))
 
 theorem narrow_same (e : Entry) (seen seen' : Display.Seen) (h : sameFor e seen seen' = true) :
     narrow e seen' = narrow e seen := by
-  simp only [sameFor, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq, decide_eq_true_eq] at h
-  obtain ⟨⟨⟨⟨hr, hf⟩, hres⟩, hl⟩, hs⟩ := h
+  simp only [sameFor, Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq] at h
+  obtain ⟨⟨⟨hf, hres⟩, hl⟩, hs⟩ := h
   have hf' : foldsIn e seen'.folds = foldsIn e seen.folds := by
     rcases hf with hf | hf
     · rw [equal_sound _ _ hf]
     · exact hf
-  simp only [narrow, hr, hf', equal_sound _ _ hres, equal_sound _ _ hl, hs]
+  simp only [narrow, hf', equal_sound _ _ hres, equal_sound _ _ hl, hs]
 
 section
 variable {cb : EditStructure}
@@ -281,21 +273,5 @@ theorem partOf_ok (g : Cached (prod Under (runs Seeds)) (runs cb)) (hg : g.ok) :
     exact Prod.ext l1 (Prod.ext rfl l2)
 
 end
-
-/-- A part's lines. -/
-def part : Cached (prod Under (runs Entry.edits)) Lines := partOf lines
-
-theorem part_ok : part.ok := partOf_ok lines lines_ok
-
-/-- A part's lines, from nothing. -/
-def partLines (seen : Display.Seen) (cells : Cells) (e : Entry) : List Line :=
-  (lines.f ((narrow e seen, cells), seed e)).1
-
-theorem part_lines (seen : Display.Seen) (cells : Cells) (e : Entry) :
-    (part.f ((seen, cells), e)).1 = partLines seen cells e := rfl
-
-/-- The document's lines, part by part, from nothing. -/
-def docLines (d : Document) (seen : Display.Seen) : List (List Line) :=
-  (Display.entries d.root).map (partLines seen d.cells)
 
 end Progred.Derived

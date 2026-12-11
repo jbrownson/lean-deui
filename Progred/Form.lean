@@ -1,4 +1,4 @@
-import Progred.Layout
+import Progred.Occ
 import Deui.Slots
 
 /-!

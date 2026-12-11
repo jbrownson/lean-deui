@@ -61,29 +61,10 @@ module does.
   draw one afresh when its key changes, or when an edit is large enough
   that drawing afresh costs less. Nothing here compares a list with what
   it was to find a change: a change arrives as an edit.
-- `Text.lean`: text as lines of cells, made from tokens in reading order.
-  Its edit is a splice: so much taken out at a place, lines down and cells
-  along, and tokens put in. `splice_ok` is what makes it right: at the
-  end of `A`, taking out the size of `M`, a splice turns the lines of
-  `A ++ M ++ B` into the lines of `A ++ M' ++ B`. `rows` gives the lines
-  as a list, edited line by line.
-- `Fit.lean`: layout, by derivative. A tree of frames, each with a doc
-  that says how its own pieces and its kids may go (side by side, one
-  under another, indented, or the first of two ways that fits the ribbon),
-  is laid out as text, and kept as it's laid: each frame with where it
-  started and each kid as it was laid there. When a frame is replaced,
-  only the frames above it are walked again, each taking its other kids as
-  they stand. A frame can also be reshaped: given a new doc, and kids that
-  are each one it had or a new one; or given a run of edits for each of
-  its kids, and walked once for all of them. What comes out is a splice
-  of the text between what a frame's walk has in common with what was
-  kept, at the front and at the end.
-  `fit_ok` says the splices take the text to the edited tree's, and that
-  what's kept is what laying that out from nothing keeps.
 - `Tree.lean`: a tree taken node by node: each node's own part of what's
   drawn, from its label and a context, with places in it for its kids'.
-  What a node's own is isn't said there: a doc for `Fit.lean`, whose
-  frames such a tree becomes, or a form for boxes. An edit of the tree
+  What a node's own is isn't said there: for Progred it's a form, which
+  boxes are made of. An edit of the tree
   is the same edit of the result (`map_run`). An edit of the context
   takes again the nodes it makes stale, their kids kept: a node says
   whether an edit could change its own, and `drawn_ok` holds it to
@@ -208,47 +189,47 @@ version does, what this one decides, and what isn't here yet.
   `GidText/Syntax.lean` (tokens and the tree of what's written) and
   `GidText/Values.lean` (the tree and the document, cells by their
   names).
-- `Layout.lean`, `Display.lean`, `Derived/Forms.lean`: the projection. A
-  value is drawn by the form of its kind (text, numbers, notebook,
-  section, evaluation, lambda, call, value wrapper), the generic
-  `kind name {fields}`, else raw, in proportional text, on one line where
-  it fits the window's width, else stacked; a blob's bytes are monospace. Every drawn thing is an occurrence, which its
-  spans carry, so selections, keys and clicks find their place. The
-  document is drawn in parts, an entry of the root notebook each.
-  `Display.lean` has what the editor's state and a part are, and the
-  forms the view was first grown from, which `progred_derived` checks the
-  forms it's drawn by now against.
+- `Occ.lean`, `Display.lean`: what's drawn of the document, before how.
+  Every drawn thing is an occurrence (`Occ`): a path, what kind of place
+  it is, and the face its text is in; selections, keys and clicks find
+  their place by it. `Display.lean` has the selection and what's being
+  typed at it, what Lean gave an evaluation, a projection's layout, how
+  a value's place asks it to be drawn, and the document's parts, an
+  entry of the root notebook each. A value is drawn by the form of its
+  kind (text, numbers, notebook, section, evaluation, lambda, call,
+  value wrapper), the generic `kind name {fields}`, else raw.
 - `Form.lean`, `Boxed.lean`, `Page.lean`, `Laid.lean`, `Moves.lean`,
   `Cards.lean`, `Window.lean`: the editor drawn as boxes
-  (`docs/boxes.md`). The same forms as boxes; the page, which is the
-  document's parts each laid out on its own, and kept between events
-  with the law that what's kept is what laying it out from nothing gives
-  (`paged_ok`), part by part and inside a part value by value: an edit
-  chooses and places again the values on the way to what it changed;
-  the selection moved by reading the
-  pieces, the arrow keys and Tab through their stops and a press to
-  what's placed under the pointer; the caret in the text being typed;
-  the picker's card, the menu bar and a prompt's card, each a box of its
-  own placed from the room of what it's for; and the window, whose
-  events go to the editor's own handlers (`Editing.lean`), which read
-  what's drawn through a `Reading`. `progred` doesn't draw with them
-  yet: `progred_boxes` is the editor drawn this way, played with no
-  window, checked against the text in lines, and timed.
-- `Writes.lean`, `Derived/`: a part of the document, drawn by derivative.
-  A part's value is a tree that mirrors it (`Derived/Tree.lean`), each
-  node labelled with its path, how its place asks it to be drawn, and its
-  value without what's inside. A write is an edit of the tree where it
-  lands (`rewrite_ok`). A cell drawn open has its definition's tree hung
-  under it (`Derived/Links.lean`, `treed_df_ok`). A form draws a node's
-  own doc from its label, the definitions its keys look up, and the
-  selection where it's at the node or a step in (`Derived/Forms.lean`); so
-  an edit draws again the nodes that could show it, and no others. A part
-  keeps notes of which cells its nodes read, a few bits a node, so a
-  definition written goes only to the nodes whose notes have it, and the
-  selection goes only to the nodes its path passes (`owned_ok`, which is
-  for any forms: the ones for text in lines are what it's used with). `part_ok` is the law of a part's lines
-  (`Derived/Part.lean`); a part is drawn with the selection, the folds
-  and the errors that are in it (`tree_inside`).
+  (`docs/boxes.md`). A value is drawn by its form, in proportional text,
+  on one line where it fits the window's width, else stacked; a blob's
+  bytes are monospace. The page is the document's parts each laid out
+  on its own, and kept between events with the law that what's kept is
+  what laying it out from nothing gives (`paged_ok`), part by part and
+  inside a part value by value: an edit chooses and places again the
+  values on the way to what it changed. The selection is moved by
+  reading the pieces, the arrow keys and Tab through their stops and a
+  press to what's placed under the pointer; the caret is in the text
+  being typed; the picker's card, the menu bar and a prompt's card are
+  each a box of its own placed from the room of what it's for. The
+  window's events go to the editor's handlers (`Editing.lean`), which
+  read what's drawn through a `Reading`, and after any of them the
+  selection is somewhere that's drawn, or nothing's selected
+  (`Window.play_grounded`).
+- `Writes.lean`, `Derived/`: a part of the document as a tree, kept by
+  derivative. A part's value is a tree that mirrors it
+  (`Derived/Tree.lean`), each node labelled with its path, how its place
+  asks it to be drawn, and its value without what's inside. A write is
+  an edit of the tree where it lands (`rewrite_ok`). A cell drawn open
+  has its definition's tree hung under it (`Derived/Links.lean`,
+  `treed_df_ok`). A node's own form is made from its label, the
+  definitions its keys look up, and the selection where it's at the node
+  or a step in (`Derived/Own.lean`); so an edit makes again the nodes
+  that could show it, and no others. A part keeps notes of which cells
+  its nodes read, a few bits a node, so a definition written goes only
+  to the nodes whose notes have it, and the selection goes only to the
+  nodes its path passes (`owned_ok`, which is for any forms cut this
+  way). A part is drawn with the selection, the folds and the errors
+  that are in it (`Derived/Part.lean`, `tree_inside`).
 - `Menu.lean`: the commands, each with its name and its key, and the
   menus they're in. The keys and the menu bar are both read from it.
 - `Model.lean`, `Editing.lean`: the editor: selection, navigation by what's
@@ -261,9 +242,8 @@ version does, what this one decides, and what isn't here yet.
   once, in the document: the caret in it is two places, and after typing
   the text the caret is in is the text typed (`retype_typed`). The
   handlers ask three things of what's drawn (`Reading`: whether the
-  selection is drawn, where a step lands, where a line's move does), so
-  they're the same handlers whether it's drawn as text in lines or as
-  boxes.
+  selection is drawn, where a step lands, where a line's move does), and
+  know nothing else of the layout.
 - `Skinny.lean`, `Prelude.lean`, `Run.lean`: the language, Skinny. An
   expression becomes Lean `Syntax`, built with quotations, never text, and
   is elaborated and run by Lean at run time, in an environment loaded
@@ -271,22 +251,19 @@ version does, what this one decides, and what isn't here yet.
   values. A parameter can have a type and a lambda what it returns; a
   lambda that calls itself needs both. Errors come back at the node
   they're about, which is drawn on red.
-- `Editor.lean`, `Outside.lean`, `Main.lean`: the editor as a deui app; what
-  reaches it from outside (fresh ids, evaluations' results, what
-  projections that are functions give, the clipboard, files read and
-  written); and the
-  program. The view is deui's pieces composed, and `view_ok` follows from
-  theirs: the scene on screen is the view of the model. The model's edits
-  say what changed (`Model.lean`): a handler changes what the view reads
-  only by a `Change`, which the model notes, so the state the app holds is
-  the model the handler made. `Entries.lean` turns those edits into edits
-  of the document's parts: an entry written within is its part written at
-  that path. Each part keeps its own: the cells it asked for, its frames,
-  and how they're laid out (`Deui/Fit.lean`). A definition written grows
-  again only the parts that asked for it (`item_untouched`); typing grows
-  again the one frame it's in, and what's laid out again is the frames
-  above it, each walked once; a selection that only moves is a wash under
-  the text, and lays nothing out.
+- `Editor.lean`, `Entries.lean`, `Outside.lean`, `Main.lean`: the
+  model's edits; what reaches the editor from outside (fresh ids,
+  evaluations' results, what projections that are functions give, the
+  clipboard, files read and written); and the program. The model's edits
+  say what changed (`Model.lean`): a handler changes what's drawn only
+  by a `Change`, which the model notes, so the state the window holds is
+  the model the handler made (`emitted_all`). `Entries.lean` turns those
+  edits into edits of the document's parts: an entry written within is
+  its part written at that path. Each part keeps its own tree, forms and
+  boxes; typing makes again the forms on the way to what's typed, and
+  chooses and places again the values those are in; a selection that
+  only moves is an outline under the page, and lays out only the values
+  whose forms show it.
 
 A kind's records are drawn by its def's `projection`, written in the
 document: a layout (`row`, `column`, `indent`, `either`, `words`, `faint`,
@@ -296,15 +273,13 @@ is read with no code run; a function is run by Lean on each record of the
 kind. `examples/projections.gid` has one of each: a fraction, and a bar as
 long as its amount.
 
-On a notebook of 3,300 lines in 300 entries (`progred_measure 300`): the
-wheel takes about 40 µs, 60 with the pointer over the document, an arrow
-key 75 µs, the pointer moved onto something else 20 µs, a keystroke of typing 0.2 to
-0.35 ms, a function added 0.5 ms, and writing a definition that a tenth of
-the entries reach 6 ms, against 30 ms to lay the document out from
-nothing. On the same entries as one part, a list at the root
-(`progred_measure 300 one`): an arrow key 75 µs, a keystroke 0.3 to
-0.5 ms, a function added 0.8 ms. `docs/progred-port.md`
-says what each of those is made of, and what's owed.
+On a notebook of 1,000 entries (`progred_measure 1000 1000`): the first
+page takes 0.55 s, an arrow key 0.6 ms, a keystroke of typing 1 ms, a
+function added 1.6 ms, the window's scene up to 1 ms, and a definition
+that a tenth of the entries reach, written, 22 ms. On the Rust version's
+`toolpaths.gid`, one part of 18,963 boxes: the first page 0.08 s, an
+arrow key 0.2 to 0.5 ms, a keystroke 0.26 ms. `docs/boxes.md` has the
+table and says what each is made of.
 
 Keys: Tab and Shift+Tab go to the next and previous place a value can go;
 type to fill it, and Return takes the chosen offer (Up and Down choose).
@@ -359,14 +334,8 @@ lake build progred_play && .lake/build/bin/progred_play # plays keys through Pro
 .lake/build/bin/progred_play '<tab> note <enter> eva <enter> add <enter> 1 <enter> <tab> 2 <enter>' # or keys of your own
 .lake/build/bin/progred_play examples/tour.gid fuzz 300 # or keys picked at random, saying only what went wrong
 .lake/build/bin/progred examples/projections.gid        # kinds drawn by projections in the document
-lake build progred_measure && .lake/build/bin/progred_measure 300  # what events cost, on a notebook of 300 entries
-lake build progred_derived && .lake/build/bin/progred_derived where examples/tour.gid  # the forms the view is drawn by, against the ones it was first grown from
-lake build progred_boxes && .lake/build/bin/progred_boxes examples/tour.gid   # the editor drawn as boxes, on the tour
-.lake/build/bin/progred_boxes play examples/tour.gid '<tab>' 7 '<enter>' '<down>'   # keys played through it with no window
-.lake/build/bin/progred_boxes fuzz examples/tour.gid 300 7   # or steps picked at random, saying where the selection was left nowhere drawn
-.lake/build/bin/progred_boxes check examples/tour.gid   # whether the boxes mark the occurrences the text in lines does
-.lake/build/bin/progred_boxes walk examples/tour.gid 960 # whether the keys go through the selections they do by lines
-.lake/build/bin/progred_boxes time 1000 examples/tour.gid 1000 # what laying out and each kind of event take, on the tour and a notebook of 1000 entries
+lake build gid_show && .lake/build/bin/gid_show 400 examples/tour.gid  # a file's page as text, at a width
+lake build progred_measure && .lake/build/bin/progred_measure 1000 examples/tour.gid 1000  # what laying out and each kind of event take, on the tour and a notebook of 1000 entries
 ```
 
 Lean comes from [elan](https://github.com/leanprover/elan), at the version

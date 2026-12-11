@@ -11,7 +11,7 @@ open Progred Deui
 
 /-- A window that isn't on a screen: a unit is a pixel. -/
 def unseen (m : Model) (width : Nat := 1000) : Boxed.Window :=
-  { m, d := ⟨1, 1⟩, width := .ofDevice width, height := .ofDevice 720 }
+  { m := m.taken, d := ⟨1, 1⟩, width := .ofDevice width, height := .ofDevice 720 }
 
 /-- Whether the page a window keeps reads as the one laid out from
 nothing for its model: the laws say it's that one (`Boxed.paged_pieces`),

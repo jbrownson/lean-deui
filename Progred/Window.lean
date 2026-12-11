@@ -29,9 +29,12 @@ def settingOf (d : Density) (width : Pixels) : Setting := ⟨d, width - marginAt
 
 /-- The window: the editor's state, and what of the window isn't the
 editor's, in pixels of the screen's; and the page, laid out, which by
-its type is this model's for this window. -/
+its type is this model's for this window. The model is one taken up,
+with nothing noted (`takenUp`), so the edits a handler's model comes to
+say all the handler did to it (`Editor.emitted_all`). -/
 structure Window where
   m : Model
+  takenUp : m.base = m.toRead := by rfl
   d : Density
   width : Pixels
   height : Pixels
@@ -58,7 +61,7 @@ def page (w : Window) : Page := ⟨w.layout.pieces⟩
 /-- The window with its model edited: the page is moved by the layout's
 derivative. -/
 def edited (w : Window) (es : List Model.Edit) : Window :=
-  { w with m := run Editor.edits es w.m, layout := w.layout.moved _ es }
+  { w with m := run Editor.edits es w.m, takenUp := Editor.run_base es w.m w.takenUp, layout := w.layout.moved _ es }
 
 /-- The window at another size or density: the page is laid out for it. -/
 def sized (w : Window) (d : Density) (width height : Pixels) : Window :=
@@ -153,25 +156,38 @@ def revealing (w : Window) : Window :=
     let shown := revealed w.scroll (w.height - w.bar) (baseline - room.ascent - spare) (baseline + room.descent + spare)
     { w with scroll := within w page shown }
 
-/-- A window whose model an event or the world outside has edited, with
-what follows: a selection that isn't drawn rests on the nearest thing
-above it that is, or else nothing's selected; a selection resting on a
-line has the caret in it; and where the selection was asked to be shown,
-or had to be moved, the window is scrolled to it. -/
-def settled (w : Window) : Window :=
+/-- The model a window settles on, and whether the window is to be
+scrolled to its selection: a selection resting on a line has the caret
+in it; a selection that isn't drawn rests on the nearest thing above it
+that is, or else nothing's selected; and the selection is to be shown
+where that was asked, or where it had to be moved. -/
+def grounding (w : Window) : Model × Bool :=
   let r := w.reading
   let m := Model.caretIn w.m
-  let (m, reveal) : Model × Bool :=
-    match m.selection with
-    | some sel =>
-      if r.drawn m then (m, m.reveal)
-      else
-        let rested := Model.restDrawn r m sel.path.dropLast
-        (if r.drawn rested then rested else m.selecting none, true)
-    | none => (m, false)
-  let w := w.edited ({ m with reveal := false } : Model).emitted
+  match m.selection with
+  | some sel =>
+    if r.drawn m then (m, m.reveal)
+    else
+      let rested := Model.restDrawn r m sel.path.dropLast
+      (if r.drawn rested then rested else m.selecting none, true)
+  | none => (m, false)
+
+/-- A window scrolled as settling asks: to the top, for a document just
+opened; to its selection, where that's to be shown; and no further than
+its page goes. -/
+def scrolledTo (w : Window) (top reveal : Bool) : Window :=
+  let w := if top then { w with scroll := 0 } else w
   let w := if reveal then w.revealing else w
   { w with scroll := within w w.page w.scroll }
+
+/-- A window whose model an event or the world outside has edited, or
+whose size has changed, with what follows: the selection is somewhere
+that's drawn, or nothing's selected (`grounding`, `settled_grounded`); a
+document just opened is shown from its top; and where the selection was
+asked to be shown, or had to be moved, the window is scrolled to it. -/
+def settled (w : Window) : Window :=
+  let made := w.grounding
+  (w.edited ({ made.1 with reveal := false, toTop := false } : Model).emitted).scrolledTo made.1.toTop made.2
 
 def pointAt (x y : Float) : Point := ⟨.ofDevice x.floor.toInt64.toInt, .ofDevice y.floor.toInt64.toInt⟩
 
@@ -241,14 +257,13 @@ def unasked (w : Window) (laid : Laid) : App.Event → Option Model
   | _ => none
 
 /-- An event answered: the window with what's its own done, which is its
-size and density, where the pointer is, and the wheel, which scrolls the
-page while no prompt is asking; and the model the editor's handlers make
-of the rest, if they make one, before it's settled. -/
+size and density, settled, since the page is laid out again for them;
+where the pointer is; and the wheel, which scrolls the page while no
+prompt is asking. And the model the editor's handlers make of the rest,
+if they make one, before it's settled. -/
 def respond (w : Window) : App.Event → Window × Option Model
-  | .resize width height =>
-    let w := w.sized w.d (.ofDevice width.toNat) (.ofDevice height.toNat)
-    ({ w with scroll := within w w.page w.scroll }, none)
-  | .density d => (w.sized d w.width w.height, none)
+  | .resize width height => ((w.sized w.d (.ofDevice width.toNat) (.ofDevice height.toNat)).settled, none)
+  | .density d => ((w.sized d w.width w.height).settled, none)
   | .leave => ({ w with pointer := none }, none)
   | .scroll _ _ _ dy =>
     if w.m.prompt.isSome then (w, none)
@@ -278,6 +293,133 @@ def step (w : Window) (e : App.Event) : Window :=
   | (w, some m) => (w.edited m.emitted).settled
   | (w, none) => w
 
+/-! ## The selection is somewhere drawn -/
+
+/-- A window whose selection is drawn in its page, or with nothing
+selected. -/
+def Grounded (w : Window) : Prop := w.m.selection.isSome → w.page.drawn = true
+
+/-- The page a handler reads for a model it has made of the window's is
+that model's, laid out from nothing: the edits the model comes to say
+all that was done to it, and the kept page moved by them is the page of
+the model they make. -/
+theorem pageFor_eq (w : Window) (m : Model) (h : m.base = w.m.toRead) :
+    w.pageFor m = ⟨Boxed.pieces w.setting m.doc m.seen m.selection⟩ := by
+  show (⟨(w.layout.moved w.setting m.emitted).pieces⟩ : Page) = _
+  rw [Kept.pieces_eq, Editor.emitted_all w.m m h]
+  rfl
+
+/-- The model a window settles on is the window's, changed. -/
+theorem grounding_base (w : Window) : w.grounding.1.base = w.m.toRead := by
+  have caret : (Model.caretIn w.m).base = w.m.toRead := (Model.caretIn_base w.m).trans w.takenUp
+  unfold grounding
+  dsimp only
+  split
+  · split
+    · exact caret
+    · dsimp only
+      split
+      · exact (Model.restDrawn_base _ _ _).trans caret
+      · exact caret
+  · exact caret
+
+/-- And its selection is drawn in the page read for it, or it has none. -/
+theorem grounding_drawn (w : Window) : w.grounding.1.selection.isSome → (w.pageFor w.grounding.1).drawn = true := by
+  unfold grounding
+  dsimp only
+  split
+  · split
+    · rename_i drawn
+      exact fun _ => drawn
+    · dsimp only
+      split
+      · rename_i drawn
+        exact fun _ => drawn
+      · intro some
+        cases some
+  · rename_i none
+    intro some
+    rw [none] at some
+    cases some
+
+/-- Scrolling to the selection leaves the window's model and its page. -/
+theorem revealing_m (w : Window) : w.revealing.m = w.m := by
+  unfold revealing
+  dsimp only
+  split <;> rfl
+
+theorem revealing_page (w : Window) : w.revealing.page = w.page := by
+  unfold revealing
+  dsimp only
+  split <;> rfl
+
+/-- Scrolling a window leaves its model and its page. -/
+theorem scrolledTo_m (w : Window) (top reveal : Bool) : (w.scrolledTo top reveal).m = w.m := by
+  cases top <;> cases reveal
+  · rfl
+  · exact revealing_m w
+  · rfl
+  · exact revealing_m { w with scroll := 0 }
+
+theorem scrolledTo_page (w : Window) (top reveal : Bool) : (w.scrolledTo top reveal).page = w.page := by
+  cases top <;> cases reveal
+  · rfl
+  · exact revealing_page w
+  · rfl
+  · exact revealing_page { w with scroll := 0 }
+
+/-- **A settled window's selection is somewhere that's drawn**, or
+nothing's selected, whatever window is settled: the page it draws is the
+page of its model laid out from nothing (`Kept.pieces_eq`), and the
+selection is one that page draws. -/
+theorem settled_grounded (w : Window) : w.settled.Grounded := by
+  let made := w.grounding.1
+  let quiet : Model := { made with reveal := false, toTop := false }
+  have base : quiet.base = w.m.toRead := grounding_base w
+  have page : w.pageFor quiet = w.pageFor made := by
+    rw [pageFor_eq w quiet base, pageFor_eq w made (grounding_base w)]
+    rfl
+  have model : (w.edited quiet.emitted).m = quiet.taken := Editor.emitted_all w.m quiet base
+  show ((w.edited quiet.emitted).scrolledTo made.toTop w.grounding.2).m.selection.isSome →
+    ((w.edited quiet.emitted).scrolledTo made.toTop w.grounding.2).page.drawn = true
+  rw [scrolledTo_m, scrolledTo_page, model]
+  show made.selection.isSome → (w.pageFor quiet).drawn = true
+  rw [page]
+  exact grounding_drawn w
+
+/-- What a window does itself for an event leaves its selection drawn, if
+it was: a new size or density is settled, and the rest doesn't touch the
+page or the model. -/
+theorem respond_grounded (w : Window) (e : App.Event) (g : w.Grounded) : (w.respond e).1.Grounded := by
+  cases e
+  all_goals first
+    | exact g
+    | exact settled_grounded _
+    | (unfold respond; dsimp only; split <;> exact g)
+
+/-- **After any event the selection is somewhere that's drawn**, if it
+was before it. -/
+theorem step_grounded (w : Window) (e : App.Event) (g : w.Grounded) : (w.step e).Grounded := by
+  have responded := respond_grounded w e g
+  unfold step
+  split
+  · exact settled_grounded _
+  · rename_i eq
+    rw [eq] at responded
+    exact responded
+
+/-- And after any run of events. -/
+theorem play_grounded (es : List App.Event) (w : Window) (g : w.Grounded) : (es.foldl step w).Grounded := by
+  induction es generalizing w with
+  | nil => exact g
+  | cons e es ih => exact ih _ (step_grounded w e g)
+
+/-- At launch it is, with nothing selected. -/
+theorem start_grounded (w : Window) (none : w.m.selection = none) : w.Grounded := by
+  intro some
+  rw [none] at some
+  cases some
+
 /-! ## What's drawn -/
 
 /-- What's selected, outlined: washed and ringed; or where it's being
@@ -301,10 +443,11 @@ def hovered (w : Window) (laid : Laid) : Option (Occ × Point × Extent) :=
           if piece.isSelected o then none else some (o, at_, room)
 
 /-- The window's scene. Of the page, the pieces that show in the window
-are drawn and no others, and of each what shows (`Placed.cut`). Under them: a fainter wash on the other places
-the cell that's selected is, and the cell the pointer is on; what the
-pointer is on, outlined; the selection's outline; and the caret. Over
-them, the menu bar, and what's over the document. -/
+are drawn and no others, and of each what shows (`Placed.cut`). Under
+them: what an evaluation's error is about, washed red; a fainter wash on
+the other places the cell that's selected is, and the cell the pointer is
+on; what the pointer is on, outlined; the selection's outline; and the
+caret. Over them, the menu bar, and what's over the document. -/
 def scene (w : Window) : Scene :=
   let l := w.look
   let laid := w.laid
@@ -320,6 +463,8 @@ def scene (w : Window) : Scene :=
       let cut := piece.fitted.placed.cut (top - at_.y) (bottom - at_.y)
       (at_, piece, cut, cut.rooms)
   let caret := typing w.m laid.page
+  let mistaken := shown.flatMap fun (at_, _, _, rooms) =>
+    outlines { wash := some Editor.mistaken } w.d at_ rooms (·.failed)
   let same := shown.flatMap fun (at_, piece, _, rooms) =>
     if chosen.isSome then
       outlines { wash := some Editor.same } w.d at_ rooms fun o => cellOf o == chosen && !piece.isSelected o
@@ -341,7 +486,7 @@ def scene (w : Window) : Scene :=
   let moved (at_ : Point) (s : Scene) : Scene := s.translate at_.x.count.toInt32 at_.y.count.toInt32
   .group 0 0 (
     moved laid.origin
-        (.group 0 0 ((same ++ alike ++ pointed ++ selected ++ carets).map .shape ++
+        (.group 0 0 ((mistaken ++ same ++ alike ++ pointed ++ selected ++ carets).map .shape ++
           shown.map fun (at_, _, cut, _) => moved at_ cut.scene)) ::
       laid.overs.map fun o => moved o.at_ o.placed.scene)
 

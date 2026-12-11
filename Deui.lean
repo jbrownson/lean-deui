@@ -9,8 +9,6 @@ import Deui.Redraw
 import Deui.Spans
 import Deui.Combine
 import Deui.Anchored
-import Deui.Text
-import Deui.Fit
 import Deui.Join
 import Deui.Under
 import Deui.Tree

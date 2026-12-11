@@ -428,8 +428,7 @@ def holeDrawn (m : Model) (path : Path) : Bool :=
 
 /-- What the keys read of what's drawn: whether the selection is drawn
 somewhere, and where the arrows and Tab take it. The handlers here ask
-nothing else of a layout, so they're the same whether what's drawn is
-text in lines or boxes. -/
+nothing else of what's drawn: `Boxed.reading` answers, from the page. -/
 structure Reading where
   /-- Whether a model's selection is drawn. -/
   drawn : Model → Bool
@@ -440,17 +439,44 @@ structure Reading where
   /-- The selection moved a line down, or up. -/
   line : Model → (down : Bool) → Model
 
-/-- Reading the text in lines a model is laid out as. -/
-def Reading.ofLines (laid : Model → Layout) : Reading where
-  drawn m := ((laid m).here m).isSome
-  step m forward tab start := m.step laid forward (if tab then isTabStop else isPlace) start
-  line m down := m.stepLine laid down
-
 /-- The selection resting on a path, or on the nearest thing above it
 that's drawn. -/
-partial def restDrawn (r : Reading) (m : Model) (path : Path) : Model :=
+def restDrawn (r : Reading) (m : Model) (path : Path) : Model :=
   let rested := m.rest path
   if r.drawn rested || path.isEmpty then rested else restDrawn r m path.dropLast
+termination_by path.length
+decreasing_by
+  rename_i h
+  cases path with
+  | nil => simp at h
+  | cons _ _ => simp
+
+/-- Selecting, resting, and putting the caret in a line are changes
+noted: the model is still the one taken up, changed. -/
+theorem selecting_base (m : Model) (s : Option Selection) : (m.selecting s).base = m.base := rfl
+
+theorem rest_base (m : Model) (path : Path) : (m.rest path).base = m.base := rfl
+
+theorem caretIn_base (m : Model) : (caretIn m).base = m.base := by
+  unfold caretIn
+  split
+  · dsimp only
+    split <;> rfl
+  · rfl
+
+/-- Resting on what's drawn is a change of the selection, noted: the
+model is still the one taken up, changed. -/
+theorem restDrawn_base (r : Reading) (m : Model) (path : Path) : (restDrawn r m path).base = m.base := by
+  induction h : path.length using Nat.strongRecOn generalizing path with
+  | _ n ih =>
+    unfold restDrawn
+    dsimp only
+    split
+    · rfl
+    · rename_i more
+      cases path with
+      | nil => simp at more
+      | cons step rest => exact ih _ (by subst h; simp) _ rfl
 
 /-- A model whose selection a step taken back, or made again, may have
 left where nothing's drawn: at a value that's gone, or a place no hole is
@@ -655,9 +681,6 @@ def fieldDragged (f : Deui.Field) (carets : Array Nat) (x : Nat) (drag : Nat × 
 def keyF10 : UInt32 := 63245
 
 /-! ## The pointer in text -/
-
-/-- Where carets stand in a span's text. -/
-def caretsIn (s : Span) : Array Nat := s.font.carets textSize s.text
 
 /-- A press on something that shows `o`, if it's a line of text's to
 take. `along` says of the text at a path, where that's drawn, where its
@@ -1031,9 +1054,6 @@ def picked (m : Model) (v : Value) : Option Model :=
       some (if (m.at? field).isSome then m.rest field else m.openAt field)
     | _, _ => none
   | none => none
-
-/-- An offer's target is tagged `offerTag` and the offer's index. -/
-def offerTag : UInt32 := 1000000
 
 /-- A click on an offer takes it. -/
 def clickedOffer (m : Model) (index : Nat) : Model :=

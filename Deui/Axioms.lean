@@ -3,7 +3,6 @@ import Deui.Drawn
 import Deui.Scroll
 import Deui.App
 import Deui.Anchored
-import Deui.Fit
 import Deui.Join
 import Deui.Under
 import Deui.Tree
@@ -68,15 +67,6 @@ new axiom. -/
 
 /-- info: 'Deui.App.play_keeps' depends on axioms: [propext] -/
 #guard_msgs in #print axioms Deui.App.play_keeps
-
-/-- info: 'Deui.Text.splice_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms Deui.Text.splice_ok
-
-/-- info: 'Deui.Text.rows_ok' depends on axioms: [propext] -/
-#guard_msgs in #print axioms Deui.Text.rows_ok
-
-/-- info: 'Deui.Fit.fit_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms Deui.Fit.fit_ok
 
 /-- info: 'Deui.Lists.join_ok' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Deui.Lists.join_ok
@@ -153,9 +143,6 @@ new axiom. -/
 
 /-- info: 'Deui.Breaks.next_le' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Deui.Breaks.next_le
-
-/-- info: 'Deui.Text.lines_eq_folded' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms Deui.Text.lines_eq_folded
 
 
 /-- info: 'Deui.Boxes.Box.choose_first' depends on axioms: [propext, Quot.sound] -/

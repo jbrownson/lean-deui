@@ -225,7 +225,8 @@ changes has the question and its two. -/
 def promptCard (l : Look) (width : Pixels) (p : Prompt) : Option (Box Target) :=
   let d := l.density
   let pad := d.px cardPad
-  let inside := min (d.px 620) (width - d.px (2 * Model.margin)) - pad - pad
+  -- At most 620 wide, and 16 in from each side of the window.
+  let inside := min (d.px 620) (width - d.px 32) - pad - pad
   -- The two buttons, at the card's right: the one that goes on, then Cancel.
   let buttons (accept : String) : Box Target :=
     let made := [button l accept Prompt.acceptTag true, button l "Cancel" Prompt.cancelTag false]

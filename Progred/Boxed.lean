@@ -7,12 +7,11 @@ The projection, as boxes, cut per value: each value's own form
 (`Progred/Form.lean`), by the first way of drawing that takes it, with a
 slot for each thing inside it. A slot is the kid's place among the
 value's own elements or fields (`Progred/Derived/Tree.lean`); where a
-value has none, the node draws the hole itself. What's drawn of what,
-which occurrence it is, and what a selection changes are as
-`Progred/Derived/Forms.lean` has them for text in lines; how it's put
-together is the Rust version's: a list, a record or an open cell is
-between delimiters drawn as tall as it is, and stacked, its parts are a
-column between them.
+value has none, the node draws the hole itself. Which occurrence a
+thing drawn is, and what of the selection a node reads, are
+`Progred/Derived/Own.lean`'s; how it's put together is the Rust
+version's: a list, a record or an open cell is between delimiters drawn
+as tall as it is, and stacked, its parts are a column between them.
 
 A node's form is from its label, the definitions its keys look up, and
 the selection where it's at the node or a step in, so the laws about

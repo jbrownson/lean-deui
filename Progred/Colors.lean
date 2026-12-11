@@ -1,4 +1,4 @@
-import Progred.Layout
+import Progred.Occ
 
 /-!
 The editor's colors, each an opaque 0xRRGGBB: what's washed is the wash's

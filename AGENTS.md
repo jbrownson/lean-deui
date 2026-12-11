@@ -35,7 +35,7 @@ Read `README.md` first for what the repository is.
 - Text is measured and drawn by `native/text.c` alone, with the fonts in
   `assets/`. `Font.width` must stay a function of its arguments: the
   layout's laws treat it as one. A width that's kept is kept with a proof
-  that it's the text's, as `Span.measured` is; no memo of widths in C.
+  that it's the text's; no memo of widths in C.
   Don't measure text by counting characters.
 - A line of text is edited through `Deui.Field`, moved by the places
   `Deui.Breaks` gives (ICU's) and placed by `Font.carets` (HarfBuzz's).
@@ -45,14 +45,14 @@ Read `README.md` first for what the repository is.
   (`ui/puri/src/edit.rs` in progred).
   Don't step a caret by one character, or find a word by looking for
   spaces: ask the library.
-- What the pointer is on is worked out in the view (`hoverMarks`) from
-  where the pointer is and the window's lines; the model keeps only the
-  pointer. Don't keep the hovered occurrence in the model: it would be
-  out of step after a scroll or an edit.
-- The caret, and what's selected of a text, are drawn by the selection's
-  layer over the span that shows the text (`Line.textSpan`), and aren't
-  in the span: don't put in a span, or anything else the layout reads,
-  what the layout doesn't depend on. A line's text is kept once, in the
+- What the pointer is on is worked out when the window is drawn
+  (`Window.hovered`) from where the pointer is and what's laid out; the
+  window keeps only the pointer. Don't keep the hovered occurrence: it
+  would be out of step after a scroll or an edit.
+- The caret, and what's selected of a text, are shapes drawn under the
+  page over the room of the text's mark (`caretShapes`, `Page.textIn`),
+  and aren't in the form: don't put in a form, or anything else the
+  layout reads, what the layout doesn't depend on. A line's text is kept once, in the
   document: the caret in it (`Editing.line`) is two places and no text,
   and readers get the text from `Model.typedIn`. Only a query and a
   draft (a line the document can't have as typed) hold text of their
@@ -73,17 +73,19 @@ Read `README.md` first for what the repository is.
   what it would show; try an editing change there first. With arguments it
   plays them as keys (`'<tab> note <enter>'`), from the `.gid` file that's
   the first if there is one; with none, its own walk, whose output is what
-  to compare before and after a change. It says so if the layout or the
-  scene the view keeps isn't what working it out again gives, or the
-  selection is nowhere drawn (the laws say neither happens; this looks).
+  to compare before and after a change. It says so if the page the
+  window keeps isn't what laying the model out again gives, if a change
+  is left noted that no edit said, or if the selection is nowhere drawn
+  (the laws say none happens; this looks).
   `unwind` before the keys plays them, takes every step back, and says
   whether that's the document it began from. `progred_play examples/tour.gid fuzz 300`
   plays keys picked at random and says only what went wrong, and after
-  which keys: run it after a change to a handler or to the view.
-- The selection is always somewhere that's drawn: `applied_grounded`, for
-  any edits, an event's or from outside. What makes it true is `settle`,
-  which lands a selection the layout doesn't draw on the nearest thing
-  above it that is. That's the net, not the behaviour to aim for: a
+  which keys: run it after a change to a handler or to the forms.
+- The selection is always somewhere that's drawn: `Window.settled_grounded`,
+  whatever window is settled, after an event's edits, edits from outside
+  or a new size. What makes it true is `Window.settled`, which lands a
+  selection the page doesn't draw on the nearest thing above it that
+  is. That's the net, not the behaviour to aim for: a
   handler that opens a place or rests the selection where the forms
   decide whether anything is drawn asks the layout itself (`placed`,
   `restDrawn`, `restStepped`), and the fuzz says when one didn't and the
@@ -97,20 +99,23 @@ Read `README.md` first for what the repository is.
   (`GidText/Values.lean`, `File.document_of`). The readers aren't
   `partial` and take no fuel: one that calls itself does so on less than
   it was given, and says so in its type (`Left`).
-- An event the editor doesn't answer makes no edits (`event` gives none),
-  and no edits ask nothing of the view and settle nothing.
-- The view is incremental steps composed (`Progred/Editor.lean`), and
-  `view_ok` is their laws composed. A part is drawn by
-  `Progred/Derived/`: its value as a tree that mirrors it, each node's
-  own doc, the layout, the rows.
-- A form (`Derived/Forms.lean`) draws a node from its label and what it's
-  given, and nothing else. It reads definitions only through `look`; a
+- An event the editor doesn't answer makes no model (`Window.respond`
+  gives none), and the window isn't edited or settled.
+- The page is incremental steps composed (`paged`, in
+  `Progred/Laid.lean`), and `paged_ok` is their laws composed. A part is
+  laid out by `Progred/Derived/` and `Progred/Boxed.lean`: its value as
+  a tree that mirrors it, each node's own form, and its boxes chosen and
+  placed value by value. The window holds the page as a `Kept` of its
+  own model and setting: move it with `Window.edited` or `Window.sized`,
+  never lay one out beside it.
+- A form (`Boxed.shape`, cut by `Derived/Own.lean`) draws a node from
+  its label and what it's given, and nothing else. It reads definitions only through `look`; a
   cell it reads is one of the node's keys (`stored`, `through`), or its
   name won't be drawn. A part's notes are of those keys (`note`), and a
   definition written reaches a node only by them; the one key no note
   has is the label the selection is adding (`pending`, `selKey`). It
   reads the selection, results and errors only
-  through the node's `View`; something new a doc depends on goes into
+  through the node's `View`; something new a form depends on goes into
   `View`, `view` and `differs`. A node sees the selection only at itself
   or a step in: the walk for a selection moved goes by its path
   (`enters`, `differs_off`), so a form that showed a selection further off would
@@ -132,7 +137,7 @@ Read `README.md` first for what the repository is.
   recursive one repeated is exponential.
 - The model's edits say what changed, and the view compares nothing to
   find out. What the view reads of the model (the document, the selection,
-  the folds, what Lean gave, the scroll, the window's size) is changed only
+  the folds, what Lean gave) is changed only
   by `Model.change`, which notes the change: write the document through
   `Model.write`, saying the writes (`.set path value`, `.delete path`,
   `.define cell value`; it gives none, and writes nothing, if one of them
@@ -149,20 +154,23 @@ Read `README.md` first for what the repository is.
   is a sign that what changed was known somewhere and lost on the way,
   so say so, and find where, before settling for it. It can be cheaper
   to compare something small than to keep what changed and route it,
-  as the layers over the document do with what they're drawn from.
-- `progred_measure` says what events cost; run it before and after a
-  change to the view, on a notebook (`progred_measure 300`) and on the
-  same entries as one part (`progred_measure 300 one`); with `structure`
-  it times changes of structure one at a time.
+  as a form taken again is compared with the one kept (`Form.same`).
+- `progred_measure` says what laying out and each kind of event cost;
+  run it before and after a change to the forms or the layout, at a
+  width, on a file or a notebook of so many entries
+  (`progred_measure 1000 examples/tour.gid 1000`), and with `one` on the
+  same as one part. `gid_show 400 file.gid` prints a file's page as
+  text at a width.
 - A command, something a key with Ctrl asks for, is a `Command` in
   `Progred/Menu.lean`, with its name, its key and the menu it's in; what
   it does is `Model.perform`, and whether it can be done now `Model.can`.
   A key isn't matched anywhere else, so the menu always shows the key
   that works.
 - What's drawn over the document, the card of offers, the menu bar, a
-  prompt, is a layer of the view: `keyed` on a small structure of what
-  it's drawn from, read from the whole model, and `still` otherwise.
-  Its state needs no `Change`.
+  prompt, is a box of its own (`Progred/Cards.lean`), made from the
+  whole model at each event and each drawing and placed by the window
+  from the room of what it's for (`Window.laid`). Its state needs no
+  `Change`.
 - The editor reads and writes files only in `Outside.edits`, through the
   `Files` it's given: a handler asks (`saveAsked`, `openAsked`), and the
   answer comes back as edits. `progred_play` gives it files in memory, so
@@ -179,7 +187,7 @@ Read `README.md` first for what the repository is.
   that undo takes back (`write_undone`) and whose document is the writes
   asked for, one after another (`write_doc`). Don't build a document and
   hand it over: nothing takes one but opening a file. `change` is for the
-  rest, the selection, the folds, the scroll, and won't take a change to
+  rest, the selection and the folds, and won't take a change to
   the document: no step would know of it. The fuzz takes
   every step back after each run and says if that isn't the document it
   began from.

@@ -3,7 +3,7 @@ import Progred.Kinds
 import Progred.Cells
 import Progred.GidText
 import Progred.Builtin
-import Progred.Layout
+import Progred.Occ
 import Progred.Display
 import Progred.Form
 import Progred.Boxed

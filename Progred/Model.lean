@@ -6,8 +6,8 @@ import Deui.Lists
 The editor's state: the document, the selection, folds, what evaluations
 gave, and undo. Every change has one that takes it back, worked out from
 the model before it's made; a write keeps those, and undo makes them, so
-it costs what it undoes. Navigation goes by what's drawn: the occurrences
-of the layout, part by part, in reading order.
+it costs what it undoes. What an occurrence selects, and which occurrence
+a selection is, are here; where things are drawn isn't the model's.
 -/
 
 namespace Progred
@@ -16,8 +16,7 @@ namespace Progred
 changed, so what's drawn can ask whether it matters to it: the document
 written at a location, which is the root or a cell's definition and steps
 within it, with a value there or none; the whole document; the selection;
-the folds; what evaluations and projections gave; the scroll and the
-window's size. -/
+the folds; what evaluations and projections gave. -/
 inductive Change where
   /-- The document written at a location: a value there, or none
   (`Document.written`). -/
@@ -27,8 +26,6 @@ inductive Change where
   | folds (fs : List (Path × Bool))
   | results (rs : List (Value × Outcome))
   | layouts (ls : Shared (List (Value × Value × Value)))
-  | scroll (n : Nat)
-  | size (width height : Nat)
 
 /-- What the view reads of the editor's state. A `Change` changes it, and
 nothing else does. -/
@@ -43,10 +40,6 @@ structure Read where
   /-- What projections that are functions gave, held as one object so
   parts compare it at once. -/
   layouts : Shared (List (Value × Value × Value)) := ⟨[]⟩
-  /-- The window, in pixels, and how far the view is scrolled down. -/
-  width : Nat := 900
-  height : Nat := 700
-  scroll : Nat := 0
 
 /-- What the view reads, with a change made to it. -/
 def Change.read : Change → Read → Read
@@ -56,8 +49,6 @@ def Change.read : Change → Read → Read
   | .folds fs, m => { m with folds := fs }
   | .results rs, m => { m with results := rs }
   | .layouts ls, m => { m with layouts := ls }
-  | .scroll n, m => { m with scroll := n }
-  | .size w h, m => { m with width := w, height := h }
 
 /-- The editor's state: what the view reads of it (`Read`), and the rest,
 which is set freely. -/
@@ -74,10 +65,6 @@ structure Model extends Read where
   place in the text it was pressed at, and which press of a row that was.
   Moving it selects, by words after a second press. -/
   drag : Option (Nat × Nat) := none
-  /-- Where the pointer is in the window, in pixels, while it's over the
-  document. What it's on isn't kept: the view finds that, from this and
-  the lines the window shows. -/
-  pointer : Option (Nat × Nat) := none
   /-- Fresh cell ids, minted outside and used as new cells are made. -/
   ids : List CellId := []
   /-- The file the document is from, or was last saved to; none, for one
@@ -95,6 +82,9 @@ structure Model extends Read where
   /-- Whether the selection is to be scrolled into the window, once it's
   laid out. -/
   reveal : Bool := false
+  /-- Whether the window is to show the document's top: it was just
+  opened. -/
+  toTop : Bool := false
   /-- The menu that's open, by its place in the bar, and the entry of it
   the pointer or the keys are on, counting its commands. -/
   menu : Option (Nat × Option Nat) := none
@@ -114,20 +104,14 @@ structure Model extends Read where
 
 namespace Model
 
-/-- A line's height, in pixels, and the margin. -/
+/-- How high a row of a card is, in pixels. -/
 def lineHeight : Nat := 22
-def margin : Nat := 16
 /-- The menu bar's height, at the window's top; the document is under it. -/
 def bar : Nat := 26
 
 def shown (m : Model) : Shown :=
   { doc := m.doc, library := m.library, selection := m.selection, folds := m.folds, results := m.results,
     layouts := m.layouts.val }
-
-/-- How wide a line can be, in pixels: the window's width within its
-margins, by eights, so that a window being dragged wider isn't laid out
-again at every pixel. -/
-def ribbon (m : Model) : Nat := max 240 ((m.width - 2 * margin) / 8 * 8)
 
 /-- The value at a path. -/
 def at? (m : Model) (path : Path) : Option Value := m.doc.find? m.library path
@@ -159,20 +143,20 @@ def seen (m : Model) : Display.Seen :=
         | _ => []
       else []
     | none => []
-  { selection, folds := m.folds, results := m.results, layouts := m.layouts, named, ribbon := m.ribbon }
+  { selection, folds := m.folds, results := m.results, layouts := m.layouts, named }
 
 /-! ## Changes
 
 What the view reads of a model (`Read`) is changed by a `Change`, which the
 model notes; the rest is set freely. A model's edits are the changes it
-noted, then the rest: so the state the app holds, which is those edits
+noted, then the rest: so the state the window holds, which is those edits
 applied, is the model the handler made (`Editor.emitted_all`). A model holds
 the proof that what the view reads of it is what was read when it was taken
 up with the changes noted made to it (`noted`), so one of those fields set
 directly doesn't compile. -/
 
 /-- A model with a change made to what the view reads, taken up anew: the
-app's state, which an edit is made to. -/
+window's state, which an edit is made to. -/
 def _root_.Progred.Change.apply (c : Change) (m : Model) : Model :=
   { m with toRead := c.read m.toRead, log := [], base := c.read m.toRead, noted := rfl }
 
@@ -182,10 +166,10 @@ private def noting (m : Model) (c : Change) : Model :=
   { m with toRead := c.read m.toRead, log := c :: m.log, noted := by rw [List.foldr_cons, ← m.noted] }
 
 /-- Whether a change is to the document. Those are made as steps, which
-can be taken back; the rest, the selection, the folds, what Lean gave, the
-scroll and the window's size, are made outright. -/
+can be taken back; the rest, the selection, the folds and what Lean gave,
+are made outright. -/
 def _root_.Progred.Change.ofDocument : Change → Bool
-  | .select _ | .folds _ | .results _ | .layouts _ | .scroll _ | .size _ _ => false
+  | .select _ | .folds _ | .results _ | .layouts _ => false
   | _ => true
 
 /-- The model with a change that isn't to the document, the change noted.
@@ -193,10 +177,13 @@ A change to the document doesn't go here: it wouldn't be a step, and no
 step back would know of it. -/
 def change (m : Model) (c : Change) (_aside : c.ofDocument = false := by rfl) : Model := m.noting c
 
-/-- An edit of the model: a change to what the layout and the window of
-lines read, or the rest of it. What's drawn over those, the card of offers,
-the menu bar and a prompt, is drawn from the model whole, and again when
-what it reads of it is different, so it reads the rest too. -/
+/-- A change noted leaves where the model was taken up from. -/
+theorem change_base (m : Model) (c : Change) (aside : c.ofDocument = false) : (m.change c aside).base = m.base := rfl
+
+/-- An edit of the model: a change to what the page's layout reads, or
+the rest of it. What's drawn over the page, the card of offers, the menu
+bar and a prompt, is drawn from the model whole at each event, so it
+reads the rest too. -/
 inductive Edit where
   | change (c : Change)
   | rest (m : Model)
@@ -275,8 +262,6 @@ def back (m : Model) (c : Change) : Change :=
   | .folds _ => .folds m.folds
   | .results _ => .results m.results
   | .layouts _ => .layouts m.layouts
-  | .scroll _ => .scroll m.scroll
-  | .size _ _ => .size m.width m.height
 
 /-- Changes made one after another, with what takes them back, the latest
 first. -/
@@ -354,12 +339,12 @@ def redone (m : Model) : Model :=
   | [] => m
 
 /-- The model with another document in place of its own: a new one, or one
-read from a file. Nothing is selected or folded, and it's scrolled to the
-top. This isn't a step, and there are none to take back after it: the
-steps there were are of the document that's gone. -/
+read from a file. Nothing is selected or folded, and the window is asked
+to show its top. This isn't a step, and there are none to take back after
+it: the steps there were are of the document that's gone. -/
 def opened (m : Model) (doc : Document) (file : Option String) : Model :=
-  let made := [Change.document doc, .select none, .folds [], .scroll 0].foldl noting m
-  { made with undo := [], redo := [], typingRun := false, stale := true, dirty := false, file }
+  let made := [Change.document doc, .select none, .folds []].foldl noting m
+  { made with undo := [], redo := [], typingRun := false, stale := true, dirty := false, file, toTop := true }
 
 /-- A document opened is the model's document, with nothing selected and no
 steps to take back or make again. -/
@@ -386,8 +371,6 @@ theorem back_ok (m : Model) (c : Change) :
   | folds fs => exact ⟨rfl, rfl, rfl⟩
   | results rs => exact ⟨rfl, rfl, rfl⟩
   | layouts ls => exact ⟨rfl, rfl, rfl⟩
-  | scroll n => exact ⟨rfl, rfl, rfl⟩
-  | size w h => exact ⟨rfl, rfl, rfl⟩
 
 /-- And every cell's definition as it was. -/
 theorem back_cells (m : Model) (c : Change) (x : CellId) :
@@ -401,8 +384,6 @@ theorem back_cells (m : Model) (c : Change) (x : CellId) :
   | folds fs => rfl
   | results rs => rfl
   | layouts ls => rfl
-  | scroll n => rfl
-  | size w h => rfl
 
 /-! ### Steps taken back, and made again -/
 
@@ -444,8 +425,6 @@ theorem apply_sameDoc (c : Change) {a b : Model} (h : a.sameDoc b) : (c.apply a)
   | folds fs => exact ⟨root, cells, rfl⟩
   | results rs => exact ⟨root, cells, folds⟩
   | layouts ls => exact ⟨root, cells, folds⟩
-  | scroll n => exact ⟨root, cells, folds⟩
-  | size w h => exact ⟨root, cells, folds⟩
 
 /-- Whatever selection it makes. -/
 theorem rested_sameDoc (c : Change) {a b : Model} (h : a.sameDoc b) :
@@ -735,83 +714,7 @@ def fresh (m : Model) : CellId × Model :=
   | id :: rest => (id, { m with ids := rest })
   | [] => (default, m)
 
-/-! ## What's drawn, in reading order -/
-
-/-- The document laid out: its parts' lines, one part under another. -/
-structure Layout where
-  parts : List (List Line)
-
-/-- Where a span is, within its part: its line, its place among the line's
-spans, and how far along the line it starts, in pixels. -/
-structure Spot where
-  line : Nat
-  index : Nat
-  col : Nat
-  deriving Inhabited, Repr
-
-/-- A line's spans from a place on, each with its place and column, that
-`p` accepts. -/
-def spansFrom (l : Line) (from_ : Nat) (p : Span → Bool) : List (Nat × Nat × Span) :=
-  let rec go (index col : Nat) : List Span → List (Nat × Nat × Span)
-    | [] => []
-    | s :: rest =>
-      if index ≥ from_ && p s then (index, col, s) :: go (index + 1) (col + measure.width s) rest
-      else go (index + 1) (col + measure.width s) rest
-  go 0 l.indent l.cells
-
-/-- The first span that `p` accepts, in lines counted from `line`, from a
-place in the first of them on: found without reading past it. -/
-def firstSpan (p : Span → Bool) : Nat → Nat → List Line → Option (Spot × Span)
-  | _, _, [] => none
-  | line, from_, l :: rest =>
-    match (spansFrom l from_ p).head? with
-    | some (index, col, s) => some (⟨line, index, col⟩, s)
-    | none => firstSpan p (line + 1) 0 rest
-
-/-- The last span that `p` accepts, in lines given last first, the first of
-them counted `line` and read only before a place in it. -/
-def lastSpan (p : Span → Bool) : Nat → Option Nat → List Line → Option (Spot × Span)
-  | _, _, [] => none
-  | line, before, l :: rest =>
-    let found := (spansFrom l 0 p).filter fun x => before.all (x.1 < ·)
-    match found.getLast? with
-    | some (index, col, s) => some (⟨line, index, col⟩, s)
-    | none => lastSpan p (line - 1) none rest
-
-/-- Whether a span is where an occurrence that `want` accepts starts. -/
-def startOf (want : OccKind → Bool) (s : Span) : Bool :=
-  s.start && (s.occ.map fun o => want o.kind).getD false
-
-/-- Each occurrence that's drawn in a part, where it starts, in reading
-order. -/
-def stops (lines : List Line) : List (Spot × Occ) :=
-  lines.zipIdx.flatMap fun (l, i) =>
-    (spansFrom l 0 (startOf fun _ => true)).filterMap fun (index, col, s) => s.occ.map fun o => (⟨i, index, col⟩, o)
-
-namespace Layout
-
-/-- The document's layout, worked out from nothing. -/
-def of (m : Model) : Layout := ⟨Derived.docLines m.doc m.seen⟩
-
-def lineCount (l : Layout) : Nat := l.parts.foldl (fun n p => n + p.length) 0
-
-/-- The line a part starts at. -/
-def lineOf (l : Layout) (part : Nat) : Nat :=
-  (l.parts.take part).foldl (fun n p => n + p.length) 0
-
-/-- The part a line is in, and the line within it. -/
-def lineAt (l : Layout) (line : Nat) : Option (List Line × Nat) := Id.run do
-  let mut rest := line
-  for p in l.parts do
-    if rest < p.length then return some (p, rest)
-    rest := rest - p.length
-  return none
-
-/-- The lines, as plain text. -/
-def plain (l : Layout) : List String :=
-  l.parts.flatMap fun p => p.map (·.plain)
-
-end Layout
+/-! ## The selection -/
 
 /-- Whether an occurrence is the selection's. -/
 def isSelected (sel : Selection) (o : Occ) : Bool :=
@@ -904,133 +807,8 @@ def select (m : Model) (o : Occ) (start : Bool := false) : Model :=
     | some sel => { m.change (.select (some (m.withCaret sel start))) with typingRun := false }
     | none => m
 
-/-- The part a selection is drawn in: the one its path is in, or the one
-that draws the entry being added. -/
-def partOf (m : Model) (sel : Selection) : Option Nat :=
-  match Display.notebookEntries? m.doc.root with
-  | none => some 0
-  | some items =>
-    let among (path : Path) : Option Nat :=
-      match path with
-      | [.key k] => if k == Kinds.entries then some items.size else none
-      | .key k :: .element p :: _ => if k == Kinds.entries then items.indexOf? p else none
-      | _ => none
-    (if sel.path.length ≥ 2 then among sel.path else none).orElse fun _ => sel.anchor.bind among
-
-/-- Where the selection is drawn: its part, and where it starts there. -/
-def Layout.here (l : Layout) (m : Model) : Option (Nat × Spot) :=
-  m.selection.bind fun sel =>
-    (m.partOf sel).bind fun b =>
-      (l.parts[b]?).bind fun lines =>
-        (firstSpan (fun s => s.start && (s.occ.map (isSelected sel)).getD false) 0 0 lines).map fun found =>
-          (b, found.1)
-
 def isPlace (k : OccKind) : Bool := k == .value || k == .hole
 def isTabStop (k : OccKind) : Bool := k == .hole || k == .insertion || k == .fieldEnd || k == .entryPoint
-
-/-- The nearest occurrence after or before a place that `want` accepts: in
-the same part, else in the parts that follow, or come before. From no
-place, the first of the document, or the last. It reads on from the place
-until it finds one. -/
-def Layout.next (l : Layout) (from_ : Option (Nat × Spot)) (forward : Bool) (want : OccKind → Bool) :
-    Option Occ :=
-  let p := startOf want
-  -- The first of the parts that has one, in the order they're given.
-  let others (parts : List (List Line)) : Option (Spot × Span) :=
-    parts.findSome? fun lines =>
-      if forward then firstSpan p 0 0 lines else lastSpan p (lines.length - 1) none lines.reverse
-  let found :=
-    match from_ with
-    | some (b, at_) =>
-      ((l.parts[b]?).bind fun lines =>
-        if forward then firstSpan p at_.line (at_.index + 1) (lines.drop at_.line)
-        else lastSpan p at_.line (some at_.index) (lines.take (at_.line + 1)).reverse).orElse
-        fun _ => others (if forward then l.parts.drop (b + 1) else (l.parts.take b).reverse)
-    | none => others (if forward then l.parts else l.parts.reverse)
-  found.bind (·.2.occ)
-
-/-- The selection moved to the next or previous thing drawn. Arrived at
-a line, the caret is at its end, or with `start` at its start. -/
-def step (laid : Model → Layout) (m : Model) (forward : Bool) (want : OccKind → Bool := isPlace)
-    (start : Bool := false) : Model :=
-  let l := laid m
-  match l.next (l.here m) forward want with
-  | some o => m.select o start
-  | none => if want .insertion then m.change (.select none) else m
-
-/-- The places on the first of some lines that has any. -/
-def placesOn : List Line → List (Nat × Nat × Span)
-  | [] => []
-  | l :: rest =>
-    match spansFrom l 0 (startOf isPlace) with
-    | [] => placesOn rest
-    | found => found
-
-/-- The selection moved to the nearest line above or below with something
-on it, to what starts nearest the column it's at. -/
-def stepLine (laid : Model → Layout) (m : Model) (down : Bool) : Model :=
-  let l := laid m
-  match l.here m with
-  | none => m.step laid true
-  | some (b, here) =>
-    match l.parts[b]? with
-    | none => m
-    | some lines =>
-      let away (col : Nat) : Nat := if col < here.col then here.col - col else col - here.col
-      let nearest (found : List (Nat × Nat × Span)) : Option Occ :=
-        match found with
-        | [] => none
-        | first :: rest =>
-          (rest.foldl (fun best x => if away x.2.1 < away best.2.1 then x else best) first).2.2.occ
-      let within := placesOn (if down then lines.drop (here.line + 1) else (lines.take here.line).reverse)
-      let target := (nearest within).orElse fun _ =>
-        (if down then l.parts.drop (b + 1) else (l.parts.take b).reverse).findSome? fun other =>
-          nearest (placesOn (if down then other else other.reverse))
-      match target with
-      | some o => m.select o
-      | none => m
-
-/-- The scroll that keeps a line of a part in the window. -/
-def scrolledTo (l : Layout) (m : Model) (b : Nat) (here : Spot) : Model :=
-  let top := (l.lineOf b + here.line) * lineHeight
-  let room := m.height - bar - 2 * margin
-  if top < m.scroll then m.change (.scroll top)
-  else if top + lineHeight > m.scroll + room then m.change (.scroll (top + lineHeight - room))
-  else m
-
-/-- The scroll that keeps the selection's line in the window, given where
-a layout draws it. -/
-def revealedAt (l : Layout) (m : Model) : Option (Nat × Spot) → Model
-  | none => m
-  | some (b, here) => scrolledTo l m b here
-
-/-- The scroll that keeps the selection's line in the window. -/
-def revealed (l : Layout) (m : Model) : Model := revealedAt l m (l.here m)
-
-/-! ## The selection is somewhere that's drawn -/
-
-/-- If something's selected, the model's layout draws it somewhere. -/
-def grounded (m : Model) : Prop := m.selection.isSome → ((Layout.of m).here m).isSome
-
-/-- What the layout, and where the selection is in it, read of a model. -/
-def laidFrom (m : Model) :=
-  (m.doc, m.selection, m.folds, m.results, m.layouts, m.width)
-
-/-- Models the layout reads the same of have the same layout, and the
-selection in the same place in it. -/
-theorem here_same {a b : Model} (h : a.laidFrom = b.laidFrom) :
-    (Layout.of a).here a = (Layout.of b).here b := by
-  obtain ⟨⟨doc, library, selection, folds, results, layouts, width, height, scroll⟩⟩ := a
-  obtain ⟨⟨doc', library', selection', folds', results', layouts', width', height', scroll'⟩⟩ := b
-  simp only [laidFrom, Prod.mk.injEq] at h
-  obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := h
-  rfl
-
-theorem grounded_same {a b : Model} (h : a.laidFrom = b.laidFrom) (g : a.grounded) : b.grounded := by
-  intro some
-  have sel : a.selection = b.selection := congrArg (fun r => r.2.1) h
-  rw [← here_same h]
-  exact g (sel ▸ some)
 
 end Model
 

@@ -175,28 +175,19 @@ completion, defs' `projection` and `offers`, handlers written in Grap.
   parameters as cells, since a call labels its arguments by them: add,
   subtract, multiply, divide, remainder, equals, less, and, or, not, if,
   append, length, map, filter, fold, range, show (`Progred/Builtin.lean`).
-- **Proportional text, measured as it's drawn.** Layout is in pixels: a doc
-  chooses its inline or its stacked form against a ribbon, the window's
-  width, as the Rust layout's alternatives do, by widths HarfBuzz gives for
-  the fonts built into the program (`Deui/Font.lean`), the Rust version's
-  two: Noto Sans for the document and the interface, and Noto Sans Mono
-  for a blob's bytes, which read better in columns. A width is a function
-  of its text, so the layout stays a function of the model and its laws
-  don't change. Shaping costs more than anything else done with a text,
-  so a span keeps its width from when it's made, with a proof that it's
-  its text's (`Span.measured`, read as `measure_width`): a span can't be
-  made, or its text changed, with a width that isn't, and the layout, the
-  drawing and the keys read the one kept. Nothing else remembers a
-  width: the same text in two spans is shaped twice, which is what laying
-  a document out from nothing pays (30 ms, where a memo across spans, as
-  the Rust version's `TextCache` is, would make it 21). Glyphs' outlines
-  aren't kept either, having been measured: on a wheel turn that brings
-  42 labels into the window, their outlines take 0.15 ms (3.6 µs a
-  label, shaping included), ThorVG's own work on the new shapes 0.6 ms,
-  and drawing the frame 12 ms on Mesa's software Vulkan. A label's
-  outline is built once, when it comes into the window. A span's width
-  is rounded to a pixel, and a span is shaped by itself, so there's no
-  kerning across two spans.
+- **Proportional text, measured as it's drawn.** Layout is in pixels: a
+  form chooses its inline or its stacked alternative against the room it's
+  given and a ribbon, as the Rust layout's alternatives do, by widths
+  HarfBuzz gives for the fonts built into the program (`Deui/Font.lean`),
+  the Rust version's two: Noto Sans for the document and the interface,
+  and Noto Sans Mono for a blob's bytes, which read better in columns. A
+  width is a function of its text, so the layout stays a function of the
+  model and its laws don't change. A text is shaped when its box is made,
+  and the box holds its size; a value keeps what it chose, so a text is
+  shaped again only when the form it's in is made again
+  (`docs/boxes.md`). Nothing else remembers a width: the same text in two
+  places is shaped twice. A text's width is rounded to a pixel, and a text
+  is shaped by itself, so there's no kerning across two of them.
 - **A line being typed is a field, and the hard parts are libraries'.**
   What's typed in the document, and the path a prompt asks for, are a
   `Deui.Field`: text, a caret, and where what's selected is anchored,
@@ -234,32 +225,27 @@ completion, defs' `projection` and `offers`, handlers written in Grap.
   end and a number read as it was written; Return in one where nothing's
   been done (`Editing.rested`) adds a peer, as on any value. Escape lets
   go of a line with nothing selected, and a text is deleted by emptying
-  it, or cut. The text's bounds are outlined, not
-  washed (`Scene.ring`, a stroked rounded rectangle, which the scene
-  didn't have); a value selected whole is washed as before. The Rust
-  version's ring has a faint wash inside it too, left out here. The bounds
-  are the text's own, as the Rust version's are (`highlight_outline`): the
-  font's ascent to its descent (`Font.height`) and 2 pixels more each
-  way, so the tails of g and y are inside; a line's text sits in the
-  middle of its row by the same height (`Editor.textTop`). The ring is a
-  few pixels taller than the row, drawn under the lines next to it. Before,
-  the marks were sized by the row and the text sat low in it, so a ring cut
-  through the tails. A place with no value is an empty frame, as the Rust
-  version's is (`text_frame::empty`), where it was `_`: a rounded outline
-  as tall as text and one and a half of its size wide (a span with
-  `frame`, which `Line.plain` still writes as `_`). A query typed there
-  is that wide at least (`Display.querying`), so pressing a frame to type
-  in it moves nothing on its line. Left out: text that runs
+  it, or cut. The text's bounds are outlined, not washed; a value
+  selected whole is washed and outlined (`outlines`, `selectedOutline`).
+  The outline is 2 pixels out from the text's room, which is the font's
+  ascent to its descent, so the tails of g and y are inside. A place with
+  no value is an empty frame, as the Rust version's is
+  (`text_frame::empty`), where it was `_`: a rounded outline as tall as
+  text and one and a half of its size wide (`Form.frame`; the tools that
+  print the page as text write it `_`). A query typed there is that wide
+  at least, so pressing a frame to type in it moves nothing on its line.
+  Left out: text that runs
   right to left, composing a character from several keys (an input
   method), and a line break in a text.
 - **The model's edits say what changed, and nothing is compared to find it.**
   What the view reads of the model is changed only by a `Change`, which the
   model notes: a write at a location, which is the root or a cell's
   definition and steps within it, with a value or none (`Change.write`);
-  the document whole; the selection, the folds, what Lean gave, the scroll,
-  the window's size. A handler is still a function from model to model; its edits
-  are the changes it noted, then the rest, which is all the view doesn't read
-  (`Model.emitted`). So the state the app holds is the model the handler made.
+  the document whole; the selection, the folds, what Lean gave. A handler
+  is still a function from model to model; its edits are the changes it
+  noted, then the rest, which is all the layout doesn't read
+  (`Model.emitted`). So the state the window holds is the model the handler
+  made.
   A handler says what it wants written (`Write`: a value set at a path, the
   value at a path taken away, a cell defined), and `Model.write` finds the
   location each lands at and notes a write there. A path's step is a field, an
@@ -276,33 +262,34 @@ completion, defs' `projection` and `offers`, handlers written in Grap.
   the one place a write can be refused (`Write.place?`); a step of several
   writes is all of them or none. `write_doc` says the document after is
   the writes made, one after another, and nothing else.
-- **The view is a derivative, and each step is sensitive to what it reads**
-  (`Progred/Editor.lean`). The model's edits are sorted by what they're
-  asked of: the definitions written, what of the editor's state is drawn,
-  and the document's parts, where a write is its part's by where it is: at
-  steps beneath an entry of the root notebook it's that part written at
-  the steps left, and an entry added or taken away is a part inserted or
-  deleted (`Progred/Entries.lean`, `edits_ok`). Each part keeps its own, and
-  is given every edit of what it's drawn under, of which it makes what it's
-  sensitive to (`Deui/Under.lean`). A part's lines are edited line by
-  line, joined with the other parts', the window shows the lines that
-  fit, and each is a row of the scene. Every step is one of deui's,
-  proved, and `view_ok` is their laws composed.
+- **The page is a derivative, and each step is sensitive to what it reads**
+  (`Progred/Editor.lean`, `Progred/Laid.lean`). The model's edits are
+  sorted by what they're asked of: the definitions written, what of the
+  editor's state is drawn, and the document's parts, where a write is its
+  part's by where it is: at steps beneath an entry of the root notebook
+  it's that part written at the steps left, and an entry added or taken
+  away is a part inserted or deleted (`Progred/Entries.lean`, `edits_ok`).
+  Each part keeps its own, and is given every edit of what it's drawn
+  under, of which it makes what it's sensitive to (`Deui/Under.lean`). A
+  part's piece of the page is its tree, its forms, and its boxes chosen
+  and placed, each kept and each moved by the edits of the one before
+  (`paged`). Every step is one of deui's, proved, and `paged_ok` is their
+  laws composed: the page kept is the page laid out from nothing.
 - **A part's value is a tree that mirrors it** (`Progred/Derived/Tree.lean`):
   a node for each list, record, cell, blob and literal, its kids its
   elements' and fields' nodes in the order the value holds them. A node's
-  label is all its own doc is drawn from: its path, how its place asks it
+  label is all its own form is made from: its path, how its place asks it
   to be drawn (which its parent's kind and its own label say), and its
   value without what's inside its elements and fields. A node drawn from
   more than that has its whole value too: an evaluation, for what its
   expression gave, and a record of a kind a function may draw.
-- **A form draws a node's own doc, its kids in slots**
-  (`Progred/Derived/Forms.lean`). A slot is the kid's place among the
-  value's own fields, so a record drawn in another order, or with only
-  some fields, is another doc over the same kids. Where a value has none,
-  the node draws the hole itself: a hole, a field or an element being
-  added and a label being typed are the docs of the node they're in. The
-  selection changes docs, and never the tree.
+- **A node's own form has its kids in slots**
+  (`Progred/Derived/Own.lean`, `Boxed.shape`). A slot is the kid's place
+  among the value's own fields, so a record drawn in another order, or
+  with only some fields, is another form over the same kids. Where a
+  value has none, the node draws the hole itself: a hole, a field or an
+  element being added and a label being typed are in the form of the node
+  they're in. The selection changes forms, and never the tree.
 - **A form reads the definitions through `look`, which answers for the
   node's keys and no others** (`Tree.reading2`): the cells its own value
   names, and the cells the definitions of its kind, its function or
@@ -338,16 +325,16 @@ completion, defs' `projection` and `offers`, handlers written in Grap.
   the selection if it's in the part, the folds in it, and the values its
   evaluations' errors are about. An edit that writes no definition, isn't
   of the part and leaves that as it was is told so by the part, and goes
-  no further (`part_ok`). A fold elsewhere isn't one of the part's cells',
-  so the part hangs the same by its own folds as by all of them
-  (`tree_inside`, `lines_inside`).
+  no further (`partOf_ok`, `narrow_same`). A fold elsewhere isn't one of
+  the part's cells', so the part hangs the same by its own folds as by all
+  of them (`tree_inside`).
 - **Which cells a part reads is kept, as a function of its tree.** Which
   definitions a node reads depends on its value: the cell it is, its
   record's labels, the kind it reads through. So a definition written
   can't be sent to the nodes that read it by anything known beforehand,
   and asking every node costs every node. A part keeps a note for each
   node beside the tree: a few bits, one for each cell the node reads or
-  anything under it does (`Forms.lean`, `note`; `Deui/Tree.lean`,
+  anything under it does (`Own.lean`, `note`; `Deui/Tree.lean`,
   `notes`). The notes are what they'd be from nothing: the tree's edits
   edit them along the same path (`Edit.note_ok`), and a definition
   written has them taken again where it's read (`renote_ok`). A walk for
@@ -370,30 +357,21 @@ completion, defs' `projection` and `offers`, handlers written in Grap.
   `refreshGuided_eq`), so a node that both sees the selection move and
   reads a cell just written is drawn once. Where what evaluations gave
   changed, or what errors are about, every node is still asked.
-- **Nothing is logged while drawing, and nothing compared but tokens.** A
-  part keeps its value, its tree and the tree's notes. The notes are
-  defined from the tree, not gathered from what a drawing happened to
-  ask; a part compares no node with what it saw before, and matches no
-  kids by key. The one comparison left is the layout's, of tokens at the
-  front and the end of a frame walked again (`Fit.mend`).
-- **Layout is a derivative** (`Deui/Fit.lean`). A part's frames are laid
-  out as text within the ribbon, and kept as they're laid: each frame with
-  where it started, and each kid as it was laid there. A frame grown again
-  is laid out where it stood; the frames above it are each walked once,
-  taking their other kids as they stand, and if a frame comes out as it
-  was but for the kid that changed, the kid's splice of the text is all
-  there is. Where a frame now fits differently (it was on one line and
-  isn't), that frame's text is replaced. A splice becomes edits of the
-  lines it reaches.
-- **A node drawn again keeps its kids.** Where a node's label is new
-  (an element added or taken away, a field given a value), or its doc is
-  (a hole opened or closed, a name it shows changed), its frame is
-  reshaped: its doc is new, and each kid is one it had or a new one, as
-  the edit says. The layout walks the frame again with the kids it had as
-  they're kept, and splices the text between what came out the same at
-  the front and at the end (`Deui/Fit.lean`, `mend`). An element added to
-  a list of 300 lays out that element. A frame takes a run of edits for
-  each of its kids in one walk (`Fit.Edit.each`).
+- **Nothing is logged while drawing.** A part keeps its value, its tree
+  and the tree's notes. The notes are defined from the tree, not gathered
+  from what a drawing happened to ask, and no kids are matched by key.
+  The one comparison is of a node's form, taken again, with the one kept
+  (`Form.same`): the laws say which nodes an edit can touch, not which
+  come out different, and one that's the same is laid out no further.
+- **Layout is boxes, kept value by value** (`docs/boxes.md`). A value's
+  own boxes have a slot where each kid goes; a value keeps the last room
+  it was asked to fit and what it chose, and where it was placed. An edit
+  makes again the forms on the way to what changed, and chooses and
+  places again the values those are in, the others taken as they stand
+  (`Deui/Nested.lean`, `fitted_ok`; for the editor, `fit_of` and
+  `piece_of`). An element added to a list lays out that element and the
+  lists it's in. Before this the layout was text in lines, spliced
+  (`Deui/Fit.lean`), which is deleted.
 - **Undo is the changes that take a step back.** Every change has one that
   takes it back, worked out from the model before it's made
   (`Model.back`): a write at a path by a write there of what was, an entry
@@ -444,32 +422,27 @@ completion, defs' `projection` and `offers`, handlers written in Grap.
   outright with, takes only the changes that aren't to the document
   (`Change.ofDocument`), and what makes any change is private to
   `Model.lean`.
-- **A selection that rests is a wash, not a layout.** Only a selection
-  being typed in, or one with a hole or a label drawn for it, is part of
-  what a part is drawn with. One that rests on a value is washed under the
-  text of the lines that show, a layer of its own, with the mark on the
+- **A selection that rests is an outline, not a layout.** Only a
+  selection being typed in, or one with a hole or a label drawn for it,
+  changes a form. One that rests on a value is outlined under the page,
+  round the room of its mark (`outlines`), with a fainter wash on the
   other places the selected cell is: an arrow key that lands on a record,
-  a list or a cell lays nothing out, and draws the wash of the window's
-  lines again.
-- **The caret is drawn over the text, and isn't in it.** A line with the
-  caret in it is the document's own text, laid out as it is with nothing
-  selected: where the caret is, and what's selected of the text, is
-  nothing the layout reads, so neither is in a span. The selection's
-  layer draws them, over the span that shows the text
-  (`Line.textSpan`), with the outline of the text's bounds. An arrow key
-  that lands on a text, a caret moved, and the pointer dragged through a
-  text lay nothing out: 75 µs, a record or a text alike. When the caret
-  was kept in the span (`Span.typing` held its place), landing on a text
-  laid its part out again, as a keystroke does, and cost 0.27 ms; the
-  derivative was right, and was given something to depend on that the
-  layout didn't. What's typed is drawn in the document's place only
-  where it isn't the document's: a query, a label, and a number that
-  doesn't read as one yet. A selection is made
-  with its caret in one change (`withCaret`), not made and then given
-  one, which drew the selection's layer twice. And a key in a line asks
-  ICU where the caret could go only if it's a key that goes there: asked
-  on every key, that was 20 to 40 µs of each, and the 1.4 ms ICU takes
-  to load on the first.
+  a list or a cell makes again the forms on the selection's way, finds
+  them the same (`Form.same`), and lays nothing out.
+- **The caret is drawn under the text, and isn't in it.** A line with
+  the caret in it is the document's own text, laid out as it is with
+  nothing selected: where the caret is, and what's selected of the text,
+  is nothing the layout reads, so neither is in a form. They're shapes
+  drawn over the room of the text's mark (`caretShapes`, `Page.textIn`),
+  with the outline of the text's bounds. An arrow key that lands on a
+  text, a caret moved, and the pointer dragged through a text lay nothing
+  out. What's typed is drawn in the document's place only where it isn't
+  the document's: a query, a label, and a number that doesn't read as one
+  yet. A selection is made with its caret in one change (`withCaret`),
+  not made and then given one. And a key in a line asks ICU where the
+  caret could go only if it's a key that goes there: asked on every key,
+  that was 20 to 40 µs of each, and the 1.4 ms ICU takes to load on the
+  first.
 - **A line's text is kept once, in the document.** What's being typed
   (`Editing`) is one of three things: a query, with its text; the caret
   in a line the document has, which is two places in the text and no
@@ -489,53 +462,48 @@ completion, defs' `projection` and `offers`, handlers written in Grap.
   kept as a written line, which is the mistake the fuzz was there to
   catch. A caret past the end of a text that's changed under it is
   read as at its end (`typedIn_line_ok`).
-- **What the view reads can't be set, only changed.** The state the app
-  holds is the handler's edits applied, and a model's edits are the
+- **What the view reads can't be set, only changed.** The state the
+  window holds is the handler's edits applied, and a model's edits are the
   changes it noted, then the rest of it. So a handler that set the
   selection directly (`{ m with selection := … }`) made a change no edit
   said, and it was dropped without a word: only a rule said not to. Now
   what the view reads is a structure of its own (`Read`: the document,
-  the library, the selection, the folds, what Lean gave, the window's
-  size and the scroll), and a model holds, with what it read when it was
+  the library, the selection, the folds, what Lean gave), and a model
+  holds, with what it read when it was
   taken up (`base`) and the changes noted since (`log`), the proof that
   what it reads now is those changes made to that (`noted`). Setting one
   of those fields leaves a proof about the old value where one about the
   new is wanted, and doesn't compile; `change` and a step make the
-  change and note it together. One place did set one, the measuring
-  tool, for a layout at a scroll, and stopped compiling. From the proof,
-  `emitted_all`: a model's edits, made to the state it was taken up
-  from, give the model, whole. The library has no change, so a model's
-  is the one it started with. As with a span's width (`Span.measured`),
-  the proof is a field no code reads, and it's gone when the program
-  runs.
-- **What the pointer is on isn't kept.** The model has where the pointer
-  is, two numbers, and nothing about what's there. The marks are a layer
-  of their own under the washes (`hoverLayer`), worked out from the
-  pointer and the lines the window shows (`hoverMarks`: the line by its
-  top, the span by where it reaches), and drawn again when they'd be
-  different rectangles: the pointer onto something else, or the lines
-  scrolled or edited under a pointer that hasn't moved. So there's no
-  hovered thing to be out of step with the pointer, and no handler that
-  has to remember to clear it. It's under `view_ok` with the rest. A
-  move onto something else costs 20 µs, and one within the same thing
-  10 µs, which is an edit of the model passing through every stage and
-  changing nothing. Hover was first put in the selection's layer, with
-  its key: then a wheel tick under the pointer drew every line's wash
-  again, 111 µs for 45, since what's hovered changes with each tick. As
-  a few rectangles of its own it's 60.
+  change and note it together. One place did set one, a measuring tool,
+  and stopped compiling. From the proof, `emitted_all`: a model's edits,
+  made to the state it was taken up from, give the model, whole. The
+  window's model is one taken up, by its type (`Window.takenUp`), so a
+  handler given it makes its model from that. The library has no change,
+  so a model's is the one it started with. The proof is a field no code
+  reads, and it's gone when the program runs.
+- **What the pointer is on isn't kept.** The window has where the
+  pointer is, two numbers, and nothing about what's there. What it's on
+  is worked out when the window is drawn (`Window.hovered`, `under`),
+  from the pointer and the rooms of what's placed, and outlined under the
+  page. So there's no hovered thing to be out of step with the pointer,
+  and no handler that has to remember to clear it. A move of the pointer
+  lays nothing out.
 - **A part takes nothing from the parts beside it.** An entry being added is
   anchored to the entry it's before, or to the entries' end, and that part
   draws it. The place to add an entry is before each entry and at the end, and
   its position is worked out when it's chosen, from the document. Entries have
   no numbers: a number is the one thing every later entry would take from an
   entry added before it.
-- **Handlers read what the view keeps.** Navigation and clicks use the lines
-  the view kept for the model (`laidOf_view`), whose spans carry the
-  occurrences they show: an arrow key reads on from where the selection
-  starts until it finds the next. Where an edit needs the layout of a model
-  it's passing through, the same derivative gives it, of the model its
-  edits so far make (`relaid_view`). Scrolling to the selection follows an
-  event's edits as `settle`, since it needs the layout of the new model.
+- **Handlers read what the window keeps.** Navigation and presses read
+  the page the window kept for its model, whose marks are the occurrences
+  drawn: the arrow keys and Tab go through the stops folded from the
+  boxes chosen, and a press finds what's placed under it
+  (`Progred/Moves.lean`). They ask through three questions (`Reading`),
+  and know nothing else of the layout. Where a handler needs the layout
+  of a model it's passing through, the same derivative gives it, of the
+  model its edits so far make (`Window.pageFor`, `pageFor_eq`). Scrolling
+  to the selection follows an event's edits (`Window.settled`), since it
+  needs the layout of the new model.
 - **The selection is always somewhere that's drawn.** A place is opened
   only where it's drawn: a list's element, a kind's field and the
   definition of a cell that has none have a hole;
@@ -551,18 +519,17 @@ completion, defs' `projection` and `offers`, handlers written in Grap.
   (`restStepped`). A record given its kind is drawn as that kind, which
   may not draw the kind as a field: the selection settles in the record
   (`put`). That's what the handlers do, and nothing proves it of
-  them. What's proved is the net under them: after an event's edits, or
-  edits from outside, `settle` looks for the selection in the layout the
-  view keeps, and where it isn't drawn lands it on the nearest thing
-  above that is, in the layout of the state that makes, or selects
-  nothing. `applied_grounded` and `play_grounded` say that whatever the
-  edits were, the selection afterwards is somewhere the model's layout
-  draws it (`Model.grounded`). They rest on `view_ok`, which is what says
-  the layout kept is the model's, and on a law of deui's
-  (`applied_keeps`): what settling makes true of every state is true
-  after every edit. The handlers' code isn't read by the proof: the one
-  that walks up to what's drawn is taken as any function at all, and its
-  answer is checked. `progred_play`'s `fuzz` plays keys at random and
+  them. What's proved is the net under them: after an event's edits,
+  edits from outside, or a new size, `Window.settled` looks for the
+  selection in the page of the model, and where it isn't drawn lands it
+  on the nearest thing above that is, or selects nothing.
+  `settled_grounded` says that whatever window is settled, its selection
+  is somewhere its page draws it (`Window.Grounded`); `step_grounded` and
+  `play_grounded`, that it's so after any event and any run of them. They
+  rest on `Kept.pieces_eq`, which says the page kept is the model's, and
+  on `emitted_all`. The handlers' code isn't read by the proof: of the one
+  that walks up to what's drawn, only that it changes the selection by a
+  change noted (`restDrawn_base`), and its answer is checked. `progred_play`'s `fuzz` plays keys at random and
   says where a handler left the selection for settling to land. It
   found the one about a record's kind.
 - **Outside the pure update:** fresh cell ids, evaluations, the clipboard and
@@ -648,76 +615,37 @@ completion, defs' `projection` and `offers`, handlers written in Grap.
   or inside another's definition would otherwise close on what was just
   made. The cell's id isn't shown, as it isn't there.
 
-## What the view costs
+## What the page costs
 
 The view was first made by growing a part's frames and asking afterwards
-what each one saw: a part kept the cells it had asked for, and a
-definition written grew again every part that had asked for it. It's now
-made the other way (the decisions above): the drawing is written so that
-each edit has somewhere to go. `Progred/Display.lean` still has the forms
-it was grown from, and `progred_derived` draws the example files both
-ways: every part the same, with nothing selected, with each of 1,848
-selections, and with what evaluations might have given. Two things are
-drawn otherwise on purpose: a record's name is bare wherever it's drawn,
-a layout's part too, which was in quotes; and the `: _` after a label
-being typed is the record's own, where it was no occurrence.
+what each one saw; then by derivative, as text in lines, each edit with
+somewhere to go; and now as boxes, by the same derivative down to a
+node's own form, and from there value by value (`docs/boxes.md`, which
+has the table of what each event takes and what it's made of). The two
+earlier ways are deleted. Before the last was, the editor drawn each way
+was played through the same steps and gave the same selections, and the
+text-lines numbers are beside the boxes' in that table.
 
-`progred_measure`, on 300 entries: grown, as the view was first made, and
-drawn by derivative, as it is:
+`progred_measure 1000 1000`, a notebook of 1,000 entries, a tenth of
+which reach each of ten definitions: the first page 0.55 s, an arrow key
+0.6 ms, a keystroke 1 ms, a function added 1.6 ms, undo and redo 2 ms, a
+definition a tenth of the entries reach, written, 22 ms, and every
+definition written at once 0.77 s.
 
-| | a notebook: grown | by derivative | one list at the root: grown | by derivative |
-|---|---|---|---|---|
-| from nothing | 20 ms | 21 ms | 21 ms | 22 ms |
-| the wheel | 23 µs | 21 µs | 30 µs | 27 µs |
-| an arrow key | 51 µs | 52 µs | 48 µs | 47 µs |
-| a keystroke, typing | 0.34 ms | 0.24 ms | 0.5 to 0.67 ms | 0.45 ms |
-| a new entry, typed | 0.24 ms | 0.13 ms | 2.6 ms | 0.3 ms |
-| a function added | 0.52 ms | 0.4 ms | 20 ms | 0.6 to 1.4 ms |
-| typing in its definition | 0.24 ms | 0.08 ms | 0.5 ms | 0.27 ms |
-| undo, and redo | 0.46 ms | 0.4 to 0.5 ms | 32 to 49 ms | 0.6 to 0.9 ms |
-| a definition a tenth of the entries reach, written | 3.4 ms | 4.7 ms | 32 to 50 ms | 9 ms |
-| every definition written at once | 61 ms | 46 ms | | 94 to 114 ms |
-| a place for an element, the element, and gone | 0.2 to 0.6 ms | 0.1 to 0.3 ms | | 0.3 to 0.85 ms |
-| a cell shut, or opened | | 0.13 ms | | 0.23 ms |
+What's still so of the tree under the boxes, which is the one it was:
 
-What that says, and what's owed:
-
-- One long part no longer pays its whole length for a definition written
-  or a function added, an undo of either, or a fold: a tenth to a
-  twentieth of what it did.
 - A definition written is followed by each part's notes of which cells
-  its nodes read. Before the notes it cost every part two walks of its
-  nodes, 4 µs a part: a function added 1.2 ms, the undo of it 2.1 ms.
-  With a part an entry, a part that reads none of what's written now
-  says so in one test, and a fold changed is told only to the part it's
-  in: 0.4 ms each. A new cell shares a bit with a label every entry reads
-  about one time in six (an entry here reads ten cells, of 62 bits);
-  then each part is walked as far as the nodes with that bit, which look
-  and find nothing, and that undo costs 1.4 to 3 ms. More bits a note
-  would make that rarer.
+  its nodes read. A part that reads none of what's written says so in
+  one test, and a fold changed is told only to the part it's in. A new
+  cell shares a bit with a label every entry reads about one time in six
+  (an entry here reads ten cells, of 62 bits); then each part is walked
+  as far as the nodes with that bit, which look and find nothing. More
+  bits a note would make that rarer.
 - A part that reads a definition written, or has a fold changed in it,
-  had its whole tree walked for its cells to hang again. That walk goes
-  by the notes now, as the drawing does, and to the folds by their
-  paths: a cell shut or opened in one long part, 0.6 ms to 0.23; an undo
-  there, 1.0 to 1.7 ms to 0.6 to 0.9.
-- A definition a tenth of the entries show gives 66 edits of lines where
-  it gave 2 of the whole window. The lines after the layout are a list,
-  and each edit of it walks to its place; many small edits at once cost
-  more there than a few large ones did.
-- A keystroke in one long part no longer asks every node whether it
-  sees the selection: 6,000 nodes at 0.4 ms, most of it reaching them in
-  memory, was most of the 1.2 to 1.6 ms it took. The walk goes by the
-  selection's path. What's left of a keystroke there, 0.3 to 0.45 ms, is
-  the lines: one list of 3,000, walked to the line that's edited, by
-  the view and by the handlers that read it.
-- A function added in one long part, or the undo of one, depends on the
-  new cell's bit as a notebook's does: where it's a bit a label every
-  record reads has, the walks reach every record, 1.4 ms for 0.6, and an
-  undo 1.3 to 2.3.
-- 300 nodes renamed in one part cost what growing the part again did. A
-  frame takes a run of edits for each of its kids in one walk, so the
-  layout is no longer what that costs; the lines are, 300 splices each
-  made in a list of 3,300 lines by walking to its place.
+  has its tree walked for its cells to hang again by the notes, as the
+  forms are, and to the folds by their paths.
+- A keystroke in one long part doesn't ask every node whether it sees
+  the selection: the walk goes by the selection's path.
 
 `progred_measure` gives its model fresh cell ids, as the editor is given
 them from outside. Without them every new cell had the one id, and what a
@@ -726,8 +654,8 @@ new cell's bits cost was the same on every run.
 ## Where it stands against the Rust version
 
 Here, and tried (`progred_play` plays keys through the editor with no window,
-and with `fuzz`, keys picked at random, checking after each that what the
-view keeps is the model's view, and after each run that the document is
+and with `fuzz`, keys picked at random, checking after each that the
+page the window keeps is the model's page, and after each run that the document is
 one a file can hold and is read back the same when written, and that
 every step taken back gives the document it began from; the window was
 driven under Xvfb):
@@ -749,8 +677,8 @@ driven under Xvfb):
   document, the selection and folds; Space folds a cell; clicks select, and
   take an offer; the wheel scrolls; the window resizes.
   Return on a call's argument or an evaluation's expression adds a peer of
-  the entry they're in, not a field on the call. Up and Down go to what's
-  nearest the column.
+  the entry they're in, not a field on the call. Up and Down go to the
+  first stop of the line above or below, as the Rust version's do.
 - Copy, cut and paste (Ctrl+C, Ctrl+X, Ctrl+V), through the system
   clipboard.
 - The menu bar, drawn in the window as the Rust version draws its own:
@@ -761,9 +689,8 @@ driven under Xvfb):
   first, the arrows move, Return or Space takes an entry, Escape or Tab
   leaves. The commands, their names and keys are one list
   (`Progred/Menu.lean`) that the keys and the bar both read. The bar is
-  a layer of the view, drawn from the window's width, what's open and
-  what can be done, and drawn again only when one of those changes; it's
-  under `view_ok` with the rest.
+  a box of its own (`Progred/Cards.lean`), made from the window's width,
+  what's open and what can be done.
 - Files: New, Open, Save and Save As, with the file's path held in the
   model. A file is asked for in the platform's dialog, through SDL3,
   as the Rust version asks through its own library: on Linux that's the
@@ -805,28 +732,18 @@ driven under Xvfb):
 - Projections defined in the document: a def's `projection` as a layout, and
   as a function of the record (`examples/projections.gid`), their parts edited
   in place.
-- The view by derivative, down to a node's own doc. `progred_measure`, on a
-  notebook of 3,300 lines in 300 entries, a tenth of which reach each of
-  ten definitions: the wheel about 40 µs, 60 with the pointer over the
-  document, an arrow key 75 µs, the pointer moved onto something else
-  20 µs and within what it's on 10 µs, a keystroke
-  0.1 to 0.3 ms, a function added 0.5 ms, a definition written 6 ms,
-  against 30 ms to lay it out from nothing. On the same entries as one
-  part, a list of 300 records at the root (`progred_measure 300 one`): an
-  arrow key 75 µs, a keystroke 0.35 to 0.55 ms, a function added 0.8 ms, a
-  definition written 9 ms. With a width shaped each time it's asked for,
-  not kept with its span, each is about twice that. What the
-  view costs, above, has the rest. `progred_measure 300 structure` times
-  changes of structure one at a time.
+- The page by derivative, down to a value's own boxes
+  (`docs/boxes.md`): delimiters as tall as what they're round, a stacked
+  list between one bracket down each side, a record's fields hugging
+  their labels. What the page costs, above, has what it takes.
 
 Not here yet:
 
 - Panes, and the Raw, Plain and All presets; number scrubbing; names made
   of parts.
-- Of hover: what the pointer is on, where that takes several lines, is
-  washed on each and not ringed round its bounds; the other places it is
-  are marked for a cell only, the Rust version's also for the same place
-  in a cell drawn twice, which one view doesn't do. An offers card that
+- Of hover: the other places what the pointer is on is are marked for a
+  cell only, the Rust version's also for the same place in a cell drawn
+  twice, which one view doesn't do. An offers card that
   comes up under a pointer left still doesn't hide what's hovered
   beneath it until the pointer moves.
 - Offers defined in the document (a field's `offers`); libraries as documents;
@@ -835,7 +752,7 @@ Not here yet:
   the terminal; a projection's fields it doesn't draw, which aren't shown.
 - Definitions that refer to each other in a circle; `match`, `let`, structures:
   Skinny is expressions, lambdas, calls and types.
-- Delimiters that span their block. Of text: scripts that run right to
+- Of text: scripts that run right to
   left, fonts beyond the two built in (the system's, for a character
   neither has), places finer than a pixel, input methods, and a text of
   more than one line.
@@ -845,14 +762,16 @@ Not here yet:
   are for what isn't here; Help. A tap of Alt to open the bar; the
   native menu on macOS.
 - CAM, Fidget, the web and macOS targets.
-- What the view still does in proportion to more than the change:
+- What the page still does in proportion to more than the change
+  (`docs/boxes.md` has the layout's own):
   - Its lists are linked lists, so an edit at a position costs the
-    position: patching a list of lines, counting the rows above the window,
-    finding a kid among a frame's kids. A frame on the way to a change is
-    walked again to lay its kids out, the others taken as they stand, so
-    it costs its width. In one large part of 3,000 lines that's what a
-    keystroke's 0.3 to 0.45 ms is. A sequence held as a tree would make
-    these the logarithm.
+    position: finding a part among the parts, a kid among a value's
+    kids. A value on the way to a change is chosen and placed again with
+    its kids as they stand, so it costs its width. A sequence held as a
+    tree would make these the logarithm.
+  - Every part is asked about every edit, and says it's untouched: an
+    arrow key in a notebook of 1,000 entries is 0.6 ms, most of it that.
+  - An arrow key reads the lines of stops of its whole part.
   - A fold changed sends the walk that hangs cells again to every place
     in the part a fold is set, before or after: the folds arrive whole,
     not as the one that changed.
@@ -866,45 +785,38 @@ Not here yet:
     nothing. A new cell shares a bit with a label every entry reads about
     one time in six.
   - A write within an evaluation, or within a record drawn by a
-    projection, draws that frame again with the kids it had, since those
-    read their whole value.
-  - A frame that follows another on its line, when that one's width
-    changes, is laid out again where it now starts, though only an
-    alternative that no longer fits could change it.
-  - An arrow key reads the lines of its part from the top to where the
-    selection starts, each time; the frames know where that is. Settling
-    reads them so too, after any edits, to see the selection is drawn:
-    8 µs of a wheel tick's 80 with the last of 3,000 lines selected. A
-    wheel tick changes nothing the layout reads, and settling isn't told
-    what the edits were.
-- Laying a document out from nothing takes 20 ms where it took 16, and the
-  wheel 25 µs where it took 12: frames, and a layer more.
+    projection, makes that node's form again with the kids it had, since
+    those read their whole value.
+  - What's over the document, and the window's scene, are made from
+    nothing at each event and each drawing: the scene is the pieces that
+    show, cut to the window, 0.1 to 1 ms.
 - Where a comparison remains. A change of the selection, the folds or what
   Lean gave is asked of each part by whether what the part takes of it
   differs (`sameFor`): small values compared once each, and what Lean
   gave as one object before it's looked into. None is a search for what
-  changed. Within a part no node is compared with what it was: a node
-  says, from its label and the edit, whether it could be stale. (The
-  forms for boxes, which `progred` doesn't draw with yet, are compared
-  with what was kept: `docs/boxes.md`, "What was decided".) A frame
-  drawn again is told which kids it keeps; its tokens are compared with
-  what was kept from the front and from the end, to splice only what's
-  between (`Fit.mend`). A document written isn't compared with what it
-  was: a write says where it is. A write in a root that isn't a
-  notebook has the root it leaves looked at, for whether it has become
-  one (`Entries.edits`), which is a question of the new root alone. A
-  whole document, or a root written whole, has its parts cleared and
-  filled again, with nothing matched against what was there.
+  changed. Within a part a node says, from its label and the edit,
+  whether it could be stale; the form then made for it is compared with
+  the one kept (`Form.same`), and one that's the same is laid out no
+  further (`docs/boxes.md`, "What was decided"). A document written isn't
+  compared with what it was: a write says where it is. A write in a root
+  that isn't a notebook has the root it leaves looked at, for whether it
+  has become one (`Entries.edits`), which is a question of the new root
+  alone. A whole document, or a root written whole, has its parts cleared
+  and filled again, with nothing matched against what was there.
 - Entry numbers, which the Rust version shows in a margin.
 - `emitted_all` says a model's edits give the model, for one that
-  still has the base it was taken up with. Nothing says a handler gives
-  such a one back: `taken`, `Change.apply` and `Edit.apply` start a
+  still has the base it was taken up with. The window's own model is one
+  taken up, by its type, and what settling does to it keeps the base
+  (`grounding_base`). Nothing says a handler gives such a one back: `taken`, `Change.apply` and `Edit.apply` start a
   model anew, and a handler that used one midway, or gave back another
   model altogether, would lose what was noted before. None does, and
   setting a field can't do it.
-- Laws about Progred beyond its view: `view_ok` says the scene on screen is
-  the view of the model, and `play_grounded` that the selection is
-  somewhere drawn. That second one is a guard proved to be in the right
+- Laws about Progred beyond its page: `paged_ok` and `Kept.pieces_eq` say
+  the page the window keeps is the model's page laid out from nothing, and
+  `Window.play_grounded` that the selection is somewhere it draws. The
+  scene is made from the page at each drawing, with no law of its own
+  but that what's cut to the window is what shows of it
+  (`Placed.cut_leaves`). That second one is a guard proved to be in the right
   place: it says where the selection can't be, not that a key leaves it
   where it should. `write_undone` says a step taken back gives the
   document back, and a change to the document that isn't a step doesn't
@@ -915,10 +827,9 @@ Not here yet:
   ties it to the document it was made for: the laws are about a change
   made to that document, which is the only one `undone` and `redone`
   make it to. `retype_typed` says that typing in a line leaves
-  the caret in the text typed, the document's or a draft's; that the
-  span the caret is drawn over is that text's is found by looking for
-  it (`Line.textSpan` matches a value's spans against the text), and no
-  law says it's found. What
+  the caret in the text typed, the document's or a draft's; the room
+  the caret is drawn over is found by the text's mark (`Page.textIn`),
+  and no law says it's found. What
   runs outside the pure update (Lean, the files, the clipboard) isn't in
   any law, and Lean's results are remembered there by the code they came
   from.

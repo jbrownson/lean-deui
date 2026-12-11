@@ -1,45 +1,19 @@
 import Progred.Editor
 import Progred.Derived.Part
 import Progred.Laid
+import Progred.Window
 
 /-! Progred's laws' axioms, checked by `lake build`: it fails on a `sorry`
 or a new axiom. -/
 
-/-- info: 'Progred.Editor.view_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms Progred.Editor.view_ok
-
-/-- info: 'Progred.Editor.relaid_view' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms Progred.Editor.relaid_view
-
-/-- info: 'Progred.Editor.settle_grounded' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms Progred.Editor.settle_grounded
-
-/-- info: 'Progred.Editor.applied_grounded' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms Progred.Editor.applied_grounded
-
-/-- info: 'Progred.Editor.play_grounded' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms Progred.Editor.play_grounded
-
-/-- info: 'Progred.Editor.laidOf_view' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms Progred.Editor.laidOf_view
-
-/-- info: 'Progred.Display.reach_agree' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms Progred.Display.reach_agree
-
 /-- info: 'Progred.Model.defined_other' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Model.defined_other
-
-/-- info: 'Progred.Display.input_of_not_touched' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms Progred.Display.input_of_not_touched
 
 /-- info: 'Progred.Entries.edits_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Entries.edits_ok
 
 /-- info: 'Progred.Editor.source_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Editor.source_ok
-
-/-- info: 'Progred.Editor.part_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms Progred.Editor.part_ok
 
 /-- info: 'Progred.Model.back_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Model.back_ok
@@ -86,20 +60,11 @@ or a new axiom. -/
 /-- info: 'Progred.Derived.rewrite_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Derived.rewrite_ok
 
-/-- info: 'Progred.Derived.lines_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms Progred.Derived.lines_ok
-
 /-- info: 'Progred.Derived.treed_df_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Derived.treed_df_ok
 
 /-- info: 'Progred.Derived.missed_node' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Derived.missed_node
-
-/-- info: 'Progred.Derived.lines_inside' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms Progred.Derived.lines_inside
-
-/-- info: 'Progred.Derived.part_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms Progred.Derived.part_ok
 
 /-- info: 'Progred.Model.write_undone' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Model.write_undone
@@ -112,9 +77,6 @@ or a new axiom. -/
 
 /-- info: 'Progred.Model.opened_doc' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Model.opened_doc
-
-/-- info: 'Progred.measure_width' does not depend on any axioms -/
-#guard_msgs in #print axioms Progred.measure_width
 
 /-- info: 'Progred.Model.typedIn_line' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Model.typedIn_line
@@ -238,3 +200,21 @@ or a new axiom. -/
 
 /-- info: 'Progred.Boxed.Fitted.tab_of' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Boxed.Fitted.tab_of
+
+/-- info: 'Progred.Editor.run_base' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Editor.run_base
+
+/-- info: 'Progred.Boxed.Window.pageFor_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Boxed.Window.pageFor_eq
+
+/-- info: 'Progred.Boxed.Window.settled_grounded' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Boxed.Window.settled_grounded
+
+/-- info: 'Progred.Boxed.Window.step_grounded' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Boxed.Window.step_grounded
+
+/-- info: 'Progred.Boxed.Window.play_grounded' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Boxed.Window.play_grounded
+
+/-- info: 'Progred.Boxed.Window.start_grounded' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Boxed.Window.start_grounded

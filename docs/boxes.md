@@ -1,20 +1,21 @@
 # Boxes
 
-The editor's layout today is text in lines (`Deui.Fit.Doc`: spans in rows
-and columns, laid into `Line`s). This is its replacement, after the Rust
-version's: boxes measured by width, ascent and descent; rows, columns and
-layers; forms in order of preference; a leaf that asks for room and draws
-once it knows the room it got; and the arrow keys' stops folded from the
-layout that was chosen, never from where things landed.
+The editor's layout was text in lines (spans in rows and columns, laid
+into lines). This is what replaced it, after the Rust version's: boxes
+measured by width, ascent and descent; rows, columns and layers; forms
+in order of preference; a leaf that asks for room and draws once it
+knows the room it got; and the arrow keys' stops folded from the layout
+that was chosen, never from where things landed.
 
-Sizes, choosing, placing, navigation and drawing are built, and an
-example window uses them (`boxes_window`). The editor's forms are
-written as boxes too, and `progred_boxes` is the editor drawn with them:
-the same handlers, reading the boxes, with the caret, the picker's card,
-the menus and the file cards. Its page is kept between events, part by
-part and, inside a part, value by value, with the law that what's kept
-is what laying it all out from nothing gives (below, "Value by value"
-and "The page, kept"). `progred` itself still draws from text in lines.
+`progred` draws from boxes, and the text in lines is deleted: its
+layout (`Deui/Fit.lean`, `Deui/Text.lean`), the projection onto it, the
+lines view and its laws. The handlers are the ones they were, reading
+the boxes. The page is kept between events, part by part and, inside a
+part, value by value, with the law that what's kept is what laying it
+all out from nothing gives (below, "Value by value" and "The page,
+kept"); and the law that the selection is always somewhere that's drawn
+is stated and proved of the window that draws the boxes ("The editor,
+drawn as boxes").
 
 ## What's built
 
@@ -223,19 +224,19 @@ The one law here is `Shape.moved_moved`: moving a shape twice is moving
 it once by both, which is why the screen may move what it keeps by
 adding.
 
-**What's there only until the editor moves.** A window measures one of
-two ways, because the editor's lengths are still bare numbers in the
-system's units and the screen scales them. A group's place in the scene
-and what a `translate` moves by are 32-bit numbers, as the fills, labels
-and rings from before are, and a shape's points are `Offset`s. When the
-editor draws from boxes there's one way to measure, the scene is groups
-and shapes, and its numbers are pixels by their type.
+**What's still two ways.** A window measures one of two ways: the to-do
+examples (`todo_window`, `todo_long`) still give lengths as bare numbers
+in the system's units, which the screen scales, and draw with the fills,
+labels and rings from before, whose places are 32-bit numbers, as a
+group's place and what a `translate` moves by are. `progred` and
+`boxes_window` measure in pixels, and what they draw is groups and
+shapes, whose points are `Offset`s. With the examples moved over there'd
+be one way to measure, and the scene's numbers would be pixels by their
+type.
 
 ## The editor's forms
 
-`Progred/Form.lean` and `Progred/Boxed.lean`. `progred` doesn't draw
-with them yet: `progred_boxes file.gid` is the editor drawn with them
-(below), to use beside it and the Rust version.
+`Progred/Form.lean` and `Progred/Boxed.lean`: what `progred` draws.
 
 **A form** (`Form`) is a value's own drawing with places for its kids:
 
@@ -266,16 +267,13 @@ the caret is drawn and where a press finds a place among its characters.
 (`Progred/Derived/Tree.lean`) has its own form, from its label, the
 definitions its keys look up, and the selection where it's at the node
 or a step in. A `slot` is the kid's place among the value's own elements
-or fields; where a value has none, the node draws the hole itself. That
-is the cut `Progred/Derived/Forms.lean` makes for text in lines, and the
-laws about which nodes an edit can change are the same ones, proved for
-any forms (`Derived.owned_ok`): `Boxed.forms` is a part's tree of forms,
-kept, and `forms_ok` its law. There's one definition of these forms; a
+or fields; where a value has none, the node draws the hole itself. The
+laws about which nodes an edit can change are `Progred/Derived/Own.lean`'s,
+proved for any forms cut this way (`Derived.owned_ok`): `Boxed.forms` is
+a part's tree of forms, kept, and `forms_ok` its law. There's one definition of these forms; a
 part's boxes from nothing (`Boxed.part`) are made from that tree.
 
-What they draw is what `Progred/Display.lean` does for text in lines,
-each written again: what was a line running on is a row, and what was
-lines is a column. After the Rust version's:
+What they draw is after the Rust version's:
 
 - What's between delimiters is a row of the opening side, the content,
   and the closing side, and each side is drawn as tall as the row. A
@@ -303,11 +301,11 @@ inductive Mark where
 ```
 
 They stop where the form draws something of its own (`Form.own`), which
-is the rule the text in lines has. `progred_boxes
-check` compares the two for each part of a document, at two widths and
-with each of the selections its occurrences give: the same occurrences
-are stops, as often. It holds for the two examples here and the Rust
-version's example files.
+is the rule the text in lines had. Before that was deleted the two were
+compared for each part of a document, at two widths and with each of
+the selections its occurrences give: the same occurrences were stops,
+as often, on the two examples here and the Rust version's example
+files.
 
 **The selection, moved by what's drawn** (`Progred/Moves.lean`). What an
 occurrence selects and which occurrence a selection is are the editor's
@@ -332,19 +330,20 @@ from is the boxes chosen, part by part ("The page, kept", below):
 The arrows and Tab read no places. A press, an outline and the caret
 do, and nothing else.
 
-**Against the text in lines** (`progred_boxes walk`): pressed from
-nothing selected until they stop, Right and Tab go through the same
-selections by boxes as by lines, and Left takes each Right back. Tab's
-order is the same. Right's isn't, and isn't meant to be: by boxes a
+**Against the text in lines**, before it was deleted: pressed from
+nothing selected until they stopped, Right and Tab went through the same
+selections by boxes as by lines, and Left took each Right back. Tab's
+order was the same. Right's wasn't, and isn't meant to be: by boxes a
 value comes before what's in it, where by lines it came where its own
-text starts, so an evaluation `(1 + 2) → …` is now before its expression
-and was after it. That's so on the two examples here and 29 of the
-Rust version's example files; its two longest weren't walked to the end. Up and Down go by the Rust version's rule, to the
-first stop of the line above or below, and a value on several lines has
-a line of its own above them: Up from inside a stacked lambda's first
-line goes to the lambda, and Up again leaves it.
+text starts, so an evaluation `(1 + 2) → …` is before its expression and
+was after it. That was so on the two examples here and 29 of the Rust
+version's example files; its two longest weren't walked to the end. Up
+and Down go by the Rust version's rule, to the first stop of the line
+above or below, and a value on several lines has a line of its own
+above them: Up from inside a stacked lambda's first line goes to the
+lambda, and Up again leaves it.
 
-**What it costs from nothing** (`progred_boxes time`): the tour is 366
+**What it costs from nothing** (`progred_measure`): the tour is 366
 boxes once chosen, and takes 0.5 ms to make its boxes, 0.09 to choose,
 0.15 to place and make a scene. A list of 20,000 numbers, 160,007 boxes:
 0.05 s to make them, 0.04 to choose, 0.09 to place. The Rust version's
@@ -542,8 +541,8 @@ the values that don't fit in it.
 ## The editor, drawn as boxes
 
 `Progred/Window.lean`, `Progred/Cards.lean`, and the rest of
-`Progred/Moves.lean`. `progred_boxes file.gid` is the editor in a window
-drawn this way: everything `progred` does, by the same handlers.
+`Progred/Moves.lean`. `progred file.gid` is the editor in a window drawn
+this way (`Progred/Main.lean`).
 
 **The handlers read what's drawn through one value.** What a key does to
 the document and the selection is `Progred/Editing.lean`'s, as it was.
@@ -557,12 +556,11 @@ structure Reading where
 ```
 
 whether a model's selection is drawn somewhere, where an arrow or Tab
-takes it, and where Up or Down does. `Reading.ofLines` answers from the
-text in lines, for `progred`; `Boxed.reading` answers from the boxes
-chosen, by `arrowed` and `tabbed`. A press in text is told the same way:
-`Model.pressedText` and `Model.draggedTo` take where the text's carets
-stand and how far along it the pointer is, and each editor says that
-from what it drew.
+takes it, and where Up or Down does. `Boxed.reading` answers from the
+boxes chosen, by `arrowed` and `tabbed`. A press in text is told the
+same way: `Model.pressedText` and `Model.draggedTo` take where the
+text's carets stand and how far along it the pointer is, and the window
+says that from what it drew.
 
 **Text being typed.** The caret is the selection: a selected line has
 one. Its text's room is found by its mark (`Page.textIn`), HarfBuzz says
@@ -601,6 +599,7 @@ the window isn't the editor's:
 ```lean
 structure Window where
   m : Model
+  takenUp : m.base = m.toRead := by rfl
   d : Density
   width : Pixels
   height : Pixels
@@ -609,35 +608,82 @@ structure Window where
   layout : Kept (settingOf d width) m := Kept.of _ _
 ```
 
-and its page, laid out, which by its type is this model's at this
-density and width (below).
+Its model is one taken up, with no change noted (`takenUp`): a handler
+makes its model from that one, so the edits the handler's model comes to
+say all it did (`Editor.emitted_all`). And its page, laid out, is by its
+type this model's at this density and width (below).
 
 `Window.respond` answers an event: the window's size, density, pointer
-and wheel are its own, and the rest goes to the handlers, as
-`Editor.event` sends it. `Window.settled` is what follows: a selection
-that isn't drawn rests on the nearest thing above it that is, or nothing
-is selected, and the window scrolls to a selection that was asked to be
-shown (`revealed`). `Window.scene` is the pieces of the page that show
-in the window, with the outlines and the caret under them, then the bar
-and the cards. Files, the clipboard and
-what Lean gives come in as edits from outside, as they do for `progred`
-(`Outside.edits`).
+and wheel are its own, and the rest goes to the handlers. `Window.step`
+is an event answered, the model edited as the handler's says, and the
+window settled. Files, the clipboard and what Lean gives come in as
+edits from outside (`Outside.edits`), and are settled the same
+(`Outside.given`). `Window.scene` is the pieces of the page that show in
+the window, with the outlines and the caret under them, then the bar and
+the cards; what an evaluation's error is about is washed red.
 
-**Checked by running it.** `progred_boxes play file.gid steps` plays
-keys and the pointer with no window and says what's selected after each:
-on the tour, the steps `progred_play` is checked with leave the same
-selections. `progred_boxes fuzz file.gid runs seed` plays forty steps at
-random a run and says where a handler left the selection somewhere that
-isn't drawn: none in 300 runs on the tour and 100 on the projections
-example. With holes made to draw nothing, every run is caught.
+**The selection is somewhere drawn.** `Window.settled` is what follows
+an edit of the model, or a new size or density:
 
-**What's not proved here.** The editor's law that the selection is
-always somewhere drawn (`play_grounded`) is about the text in lines.
-For the boxes it holds by `settled`, which lands a selection that isn't
-drawn, and the fuzz looks for handlers that leave one to be landed; the
-law itself is to be stated when the editor draws from boxes. Nothing
-ties what `Form.own` marks as a stop to what the text in lines does but
-`progred_boxes check`.
+```lean
+def grounding (w : Window) : Model × Bool     -- the model settled on, and whether to scroll to its selection
+def settled (w : Window) : Window :=
+  let made := w.grounding
+  (w.edited ({ made.1 with reveal := false, toTop := false } : Model).emitted).scrolledTo made.1.toTop made.2
+
+def Grounded (w : Window) : Prop := w.m.selection.isSome → w.page.drawn = true
+```
+
+`grounding` puts the caret in a line that's selected, and where the
+selection isn't drawn in the page of that model, rests it on the
+nearest thing above it that is, or selects nothing. The laws:
+
+```lean
+theorem pageFor_eq (w : Window) (m : Model) (h : m.base = w.m.toRead) :
+    w.pageFor m = ⟨Boxed.pieces w.setting m.doc m.seen m.selection⟩
+theorem settled_grounded (w : Window) : w.settled.Grounded
+theorem step_grounded (w : Window) (e : App.Event) (g : w.Grounded) : (w.step e).Grounded
+theorem play_grounded (es : List App.Event) (w : Window) (g : w.Grounded) : (es.foldl step w).Grounded
+theorem start_grounded (w : Window) (none : w.m.selection = none) : w.Grounded
+```
+
+`pageFor_eq`: the page a handler reads, for a model it made of the
+window's, is that model's page laid out from nothing. `settled_grounded`:
+whatever window is settled, its selection is drawn in the page it draws,
+or nothing's selected. It needs nothing of the handlers, which is the
+point: a handler that leaves the selection somewhere odd is landed, not
+trusted. `step_grounded` and `play_grounded`: so it is after any event
+and any run of them, if it was before, and `start_grounded`: at launch it
+is. The events that aren't settled (the wheel, the pointer leaving, one
+no handler answers) touch neither the page nor the model.
+
+"Drawn" is `Page.drawn`: in some part, one of the occurrences the keys
+stop at is what the selection selects (`Piece.of_drawn`), and the
+outline goes round that mark's room (`Piece.of_room`). That the outline
+is then in view is `revealing`'s, and isn't a law.
+
+**Checked by running it.** `progred_play file.gid steps` plays keys and
+the pointer with no window and prints the page as text after each, with
+what's selected and what's offered. After every step it looks at three
+things the laws say (`wrong`): the page kept reads as the one laid out
+from nothing, no change is left noted that no edit said, and the
+selection is somewhere drawn. `progred_play file.gid fuzz runs seed`
+plays forty steps at random a run, checks those, says where a handler
+left the selection for settling to land, writes the document and reads
+it back, and takes every step back to the document it began from:
+nothing wrong in 300 runs on the tour, 300 on the projections example
+and 200 from an empty document. `gid_show` prints a file's page as text
+at a width, and `progred_measure` times laying out and each kind of
+event.
+
+**What's not proved here.** That the two alternatives of a form mark
+the same stops, so a selection drawn at one width is drawn at another:
+a new size is settled, so the law doesn't need it, but a resize that
+moved the selection would be a form's mistake and nothing says there's
+none. That a handler leaves the selection drawn itself: the fuzz looks
+for ones that don't. And nothing ties the text the tools print to the
+pixels but the eye: the page as text is read off the shapes placed
+(`Spike/Shown.lean`).
 
 **What isn't the Rust version's, or isn't there.** The forms that
 aren't raw (an evaluation, a lambda, a call, a section) stack as this
@@ -787,9 +833,10 @@ new size or density moves it with no edits (`Window.sized`), and a
 handler that asks about a model it's passing through is answered by
 moving it by the edits that model has come to (`Window.pageFor`).
 
-**What an event takes** (`progred_boxes time 1000 …`, each event
-answered, settled and the page moved; beside it `progred_measure`, the
-editor that draws text in lines, which also makes its scene's edits):
+**What an event takes** (`progred_measure 1000 …`, each event answered,
+settled and the page moved; in parentheses, the editor that drew text in
+lines, measured before it was deleted, which also made its scene's
+edits):
 
 | | the tour, 14 parts | a notebook of 1,000 entries | `toolpaths.gid`, one part |
 |---|---|---|---|
@@ -799,7 +846,7 @@ editor that draws text in lines, which also makes its scene's edits):
 | typing a character | 39 µs (109) | 1.0 ms (0.8) | 0.26 ms (0.18) |
 | a function added | 35 µs (99) | 1.6 ms (1.8) | 0.18 ms (0.11) |
 | undo, and redo | 46 µs (108) | 2.0 ms (3.3) | 0.27 ms (0.19) |
-| the window made narrower | 26 µs | 0.12 s | 17 µs |
+| the window made narrower | 26 µs | 0.11 s | 20 µs |
 | the window's scene | 0.1 ms | 0.4 to 1.0 ms | 0.5 to 1.2 ms |
 
 In a document of many parts an event costs what its part costs, and a
@@ -841,8 +888,11 @@ fit before and after aren't chosen again.
   of a selection that isn't in it.
 - The window's model after an event is the handler's edits run on the
   model before (`Window.edited`), which is the handler's model if the
-  handler made it from the one it was given (`Editor.emitted_all`), as
-  for `progred`.
+  handler made it from the one it was given (`Editor.emitted_all`). The
+  window's own is one taken up, by its type; that each handler's model
+  is made from it is proved of the ones settling uses
+  (`Window.grounding_base`), and for the rest the tools look after every
+  step that no change is left noted.
 
 ## What isn't decided
 
@@ -866,6 +916,25 @@ fit before and after aren't chosen again.
    is a few named ways to stretch in place of a function.
 
 ## What was decided
+
+- **The text in lines is deleted**, with everything only it used:
+  `Deui/Fit.lean` and `Deui/Text.lean`, the projection onto them in
+  `Progred/Display.lean`, the lines view and its app in
+  `Progred/Editor.lean`, and their laws (`view_ok`, `part_ok`,
+  `lines_ok` and the rest). `Editor.lean` keeps what the boxes use: the
+  model's edits and `emitted_all`, and the document's parts as edits
+  (`source`). `Progred/Layout.lean` is `Progred/Occ.lean`, what an
+  occurrence is; `Progred/Derived/Forms.lean` is `Derived/Own.lean`.
+- **A window's model is one taken up, by its type**, where it could have
+  been a hypothesis of each law. A window that held a model with
+  changes noted would run them twice.
+- **A new size or density is settled**, as an edit is: nothing proves a
+  selection drawn at one width is drawn at another, and settled it
+  needn't be proved.
+- **A document opened is shown from its top** by a mark on the model
+  (`toTop`) that settling reads, where the lines view was sent a scroll.
+  And **what an error is about is washed red**, by its room, as the
+  selection is outlined.
 
 - **A value's own boxes have a slot where each kid goes**, a kind of
   box that says the kid's size, and the whole is what filling them

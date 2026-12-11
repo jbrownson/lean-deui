@@ -96,10 +96,10 @@ def step (enabled : List Bool) (from_ : Option Nat) (forward : Bool) : Option Na
   ((List.range n).map fun o => (if forward then start + o else start + (n - o)) % n).find? fun i =>
     enabled.getD i false
 
-/-! A target of the bar is tagged from `tag`: a menu's heading by its
-place, the bar itself, the open menu itself, and an entry by its place
-among the menu's commands. -/
-def tag : UInt32 := 2000000
+/-! What a press on the bar or the open menu is on, as a number: a
+menu's heading is its place, the bar itself and the open menu itself are
+these, and an entry is its place among the menu's commands after
+`entryTag`. -/
 def barTag : Nat := 500
 def popupTag : Nat := 501
 def entryTag : Nat := 1000
@@ -124,9 +124,8 @@ inductive Prompt where
 
 namespace Prompt
 
-/-- A prompt's buttons are tagged from `tag`: the one that goes on, and
-the one that doesn't. -/
-def tag : UInt32 := 3000000
+/-- What a press on a prompt is on, as a number: the button that goes
+on, and the one that doesn't. -/
 def acceptTag : Nat := 0
 def cancelTag : Nat := 1
 /-- And the path it's asking for is tagged after them. -/

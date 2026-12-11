@@ -1,23 +1,23 @@
 import Progred.Derived.Links
 
 /-!
-A node's own doc, for the view drawn by derivative: every form, drawn from
-the node's label and what its keys look up, its kids in the doc's slots.
-A slot is the kid's place among the value's own elements or fields; where
-a value has none, the node draws the hole itself.
+A node's own, kept: what each node of a value's tree is drawn as, from
+its label, what its keys look up, and what it sees of the editor's state
+(`View`), as an incremental function of what a part is drawn under and
+the part's seed (`owned`). How a node is drawn is whoever asks's to say
+(`shape`): `Progred/Boxed.lean` gives each its form.
 
 A node reads the definitions only through `look`, which answers for its
 keys and no others (`Tree.reading2`): the cells its own value names, and
 the cells their definitions name. So a definition written draws again the
 nodes with that key, and that needs no proof form by form.
-
 -/
 
 open Deui
 
 namespace Progred.Derived
 
-open Display (Hint emptied shallow container)
+open Display (Hint emptied shallow)
 
 /-- What a node sees besides its label and the definitions: the selection,
 where it's at the node or a step in; for an evaluation, what its
@@ -45,10 +45,6 @@ def name? (c : CellId) : Option String :=
 
 def shown (c : CellId) : String := (name? look c).getD c.short
 
-/-- A doc, as an occurrence: a value an error is about is marked so. -/
-def occ (path : Path) (kind : OccKind) (d : Doc) (cell : Option CellId := none) : Doc :=
-  Doc.marked ⟨path, kind, kind == .value && w.failing.contains path, cell⟩ d
-
 /-- What's typed at a path that the document hasn't, and whether it's a
 query, if the selection is typing there in `stage`. -/
 def editingAt (path : Path) (stage : Stage) : Option (String × Bool) :=
@@ -68,43 +64,11 @@ def pendingIn (path : Path) : Option Step :=
   | some s => if s.stage == .pending && s.path.dropLast == path then s.path.getLast? else none
   | none => none
 
-/-- A hole: a place with no value, or the query being typed into it. -/
-def hole (path : Path) : Doc :=
-  match editingAt w path .pending with
-  | some (typed, _) => occ w path .hole (Display.querying typed .ink)
-  | none =>
-    match editingAt w path .edge with
-    | some (typed, _) => occ w path .hole (Display.querying typed .ink)
-    | none => occ w path .hole frame
-
-/-- A record's name where it has none: `missing`, or what's being typed. -/
-def nameHole (path : Path) (missing : String) : Doc :=
-  match editingAt w path .edge, editingAt w path .pending with
-  | some (typed, _), _ => occ w path .value (Display.typing typed .name)
-  | _, some (typed, _) => occ w path .hole (Display.typing typed .name)
-  | none, none => occ w path .hole (dim missing)
-
 /-- A field's value, among a record's fields as a list. -/
 def valueOf (fields : List (CellId × Value)) (l : CellId) : Option Value := (fields.find? (·.1 == l)).map (·.2)
 
 /-- Where a field's value is among a record's kids. -/
 def slotOf (fields : List (CellId × Value)) (l : CellId) : Option Nat := fields.findIdx? (·.1 == l)
-
-/-- A field's value: its kid's slot, or the hole where it has none. -/
-def at_ (path : Path) (fields : List (CellId × Value)) (l : CellId) : Doc :=
-  match slotOf fields l with
-  | some i => .slot i
-  | none => hole w (path ++ [.key l])
-
-/-- A record's name: its kid's slot, or `missing` where it has none. -/
-def nameAt (path : Path) (fields : List (CellId × Value)) (missing : String) : Doc :=
-  match slotOf fields Kinds.name with
-  | some i => .slot i
-  | none => nameHole w (path ++ [.key Kinds.name]) missing
-
-/-- A field: its label, then its value beside it. -/
-def field (path : Path) (fields : List (CellId × Value)) (l : CellId) : Doc :=
-  .row [occ w (path ++ [.key l]) .label (t (shown look l) .label) (some l), dim ": ", at_ w path fields l]
 
 /-- A record's fields in the order raw shows them: named labels by name,
 then the rest. Each label's name is looked up once. -/
@@ -114,85 +78,9 @@ def ordered (fields : List (CellId × Value)) : List (CellId × Value) :=
   let unnamed := withNames.filter (·.1.isNone)
   ((named.toArray.qsort (fun a b => a.1.getD "" < b.1.getD "")).toList ++ unnamed).map (·.2)
 
-/-- A cell: open, its definition, hung under it, in parentheses; closed,
-its name, or its kind and short id. One with no definition has nothing
-hung under it, and is drawn open on a hole, where a definition is
-given. -/
-def cell (path : Path) (opened : Bool) (c : CellId) : Doc :=
-  if opened then .row [delim "(", .slot 0, delim ")"]
-  else if (look c).isNone then .row [delim "(", hole w (path ++ [.follow]), delim ")"]
-  else
-  match name? look c with
-  | some n => t n .name
-  | none =>
-    match (look c).bind (·.kind?) with
-    | some k => .row [delim "(", t (shown look k) .name, dim (" " ++ c.short), delim ")"]
-    | none => dim c.short
-
-def insertion (path : Path) (before after : Option Position) : Doc :=
-  occ w (path ++ [.element (Position.between before after)]) .insertion (point .ink)
-
-/-- A list's elements, each in its slot, with a place to insert before each
-and after the last. `places` are the positions in order, each with whether
-an element is there: one that isn't is the hole of an element being added,
-which is its own place, with no insertion point beside it. -/
-def elementsFrom (path : Path) : Option (Position × Bool) → List (Position × Bool) → Nat → List Doc
-  | _, [], _ => []
-  | prev, (p, there) :: rest, i =>
-    let beside := !there || (prev.map (·.2)).getD false
-    let point : Doc := if beside then .row [] else insertion w path (prev.map (·.1)) (some p)
-    let item : Doc := if there then .slot i else hole w (path ++ [.element p])
-    let last : Doc := if rest.isEmpty && there then insertion w path (some p) none else .row []
-    .row [point, item, last] :: elementsFrom path (some (p, !there)) rest (if there then i + 1 else i)
-
-def elements (path : Path) (items : List (Position × Value)) : List Doc :=
-  -- The element being added, if the selection is pending in this list.
-  let pending : Option Position :=
-    match pendingIn w path with
-    | some (.element p) => if items.any (·.1 == p) then none else some p
-    | _ => none
-  let places : List (Position × Bool) :=
-    match pending with
-    | some p =>
-      (items.filter fun (q, _) => Position.lt q p).map (fun (q, _) => (q, true)) ++ [(p, false)] ++
-        (items.filter fun (q, _) => !Position.lt q p).map fun (q, _) => (q, true)
-    | none => items.map fun (q, _) => (q, true)
-  if places.isEmpty then [insertion w path none none] else elementsFrom w path none places 0
-
-def list (path : Path) (items : List (Position × Value)) : Doc :=
-  let parts := elements w path items
-  container "[" "]" parts parts
-
-/-- The label being typed for a new field, if the selection is adding one
-to the record at a path. -/
-def newLabel (path : Path) : List Doc :=
-  match editingAt w path .label with
-  | some (typed, _) => [.row [occ w path .fieldEnd (Display.querying typed .label), dim ": ", frame]]
-  | none => []
-
-/-- The field whose value is being given, if the selection is pending at a
-field the record at a path doesn't have yet: its label, and the hole. -/
-def pendingField (path : Path) (fields : List (CellId × Value)) : List Doc :=
-  match pendingIn w path with
-  | some (.key l) => if fields.any (·.1 == l) then [] else [field look w path fields l]
-  | _ => []
-
 /-- Whether the selection is at one of some fields of the record at a path. -/
 def selectedAmong (path : Path) (labels : List CellId) : Bool :=
   labels.any fun l => w.selection.any fun s => s.path == path ++ [.key l]
-
-/-- A raw record: `{label: value, …}`, with a place at its end to add a
-field. -/
-def record (path : Path) (fields : List (CellId × Value)) : Doc :=
-  let adding := pendingField look w path fields ++ newLabel w path
-  let parts := ((ordered look fields).map fun (l, _) => field look w path fields l) ++ adding
-  let end_ := if adding.isEmpty then [occ w path .fieldEnd (point .ink)] else []
-  let flat : Doc := .row ([delim "{"] ++ Doc.sep (dim ", ") parts ++ end_ ++ [delim "}"])
-  -- Stacked, the place to add a field rides at the end of the last field's line.
-  let lines : List Doc := match parts.reverse with
-    | last :: before => before.reverse ++ [.row (last :: end_)]
-    | [] => end_
-  .alt flat (.col [delim "{", .indent inset (.col lines), delim "}"])
 
 /-- The cells a list of cells holds. -/
 def cellsOf : Option Value → List CellId
@@ -201,95 +89,6 @@ def cellsOf : Option Value → List CellId
 
 /-- The fields a kind's records show: its definition's, in order. -/
 def fieldsOf (k : CellId) : List CellId := cellsOf ((look k).bind (·.field? Kinds.fields))
-
-/-- A record of a kind: `kind name {fields}`, its kind's fields first, each
-a hole where missing, then the rest. -/
-def kinded (path : Path) (k : CellId) (fields : List (CellId × Value)) : Doc :=
-  let declared := (fieldsOf look k).filter (· != Kinds.name)
-  let hasName := (fieldsOf look k).contains Kinds.name || (slotOf fields Kinds.name).isSome
-  let rest := (ordered look fields).filter fun (l, _) =>
-    l != Kinds.isa && l != Kinds.name && !declared.contains l
-  let pending := if selectedAmong w path declared then [] else pendingField look w path fields
-  let parts := declared.map (field look w path fields) ++ (rest.map fun (l, _) => field look w path fields l) ++
-    pending ++ newLabel w path
-  let name := if hasName then [t " ", nameAt w path fields "name"] else []
-  let head := [t (shown look k) .name] ++ name
-  let flat : Doc := .row (head ++ [delim " {"] ++ Doc.sep (dim ", ") parts ++ [delim "}"])
-  let stacked : Doc := .col [.row (head ++ [delim " {"]), .indent inset (.col parts), delim "}"]
-  if parts.isEmpty then .row head else .alt flat stacked
-
-/-- A notebook: its entries; one with no list of them, as a field. -/
-def notebook (path : Path) (fields : List (CellId × Value)) : Doc :=
-  match valueOf fields Kinds.entries with
-  | some (.list _) => at_ w path fields Kinds.entries
-  | _ => .row [t "notebook " .name, field look w path fields Kinds.entries]
-
-/-- A section: its name over its body, indented. -/
-def section_ (path : Path) (fields : List (CellId × Value)) : Doc :=
-  .col [.row [dim "▾ ", nameAt w path fields "section"], .indent inset (at_ w path fields Kinds.sectionBody)]
-
-/-- An evaluation: its expression, then what it gives. -/
-def evaluation (path : Path) (fields : List (CellId × Value)) (outcome : Option Outcome) : Doc :=
-  let expression := at_ w path fields Kinds.expression
-  let result : Doc :=
-    match outcome with
-    | some (.value shown type) =>
-      if shown.isEmpty then .row [t type .dim] else .row [t shown .result, t (" : " ++ type) .dim]
-    | some (.failed message _) => t (Display.brief message) .error
-    | none => dim "…"
-  let marked := occ w (path ++ [.key Kinds.evaluation]) .computed result
-  .alt (.row [expression, dim " → ", marked]) (.col [expression, .indent inset (.row [dim "→ ", marked])])
-
-/-- A lambda: `name [params] → body`, with what it returns after the
-parameters if it says, or is being told. -/
-def lambda (path : Path) (fields : List (CellId × Value)) : Doc :=
-  let returns :=
-    if (slotOf fields Kinds.returns).isSome || pendingAt w (path ++ [.key Kinds.returns]) then
-      [dim " : ", at_ w path fields Kinds.returns]
-    else []
-  let body := at_ w path fields Kinds.body
-  let head := [nameAt w path fields "λ", t " ", at_ w path fields Kinds.params] ++ returns
-  .alt (.row (head ++ [dim " → ", body])) (.col [.row (head ++ [dim " →"]), .indent inset body])
-
-/-- A call: the function, then its arguments by parameter; a function
-written between two arguments goes between them. -/
-def call (path : Path) (fields : List (CellId × Value)) : Doc :=
-  let fn := valueOf fields Kinds.function
-  let params : List CellId :=
-    match fn with
-    | some (.cell c) => cellsOf ((look c).bind (·.field? Kinds.params))
-    | _ => []
-  let symbol := match fn with
-    | some (.cell c) => (Builtin.function? c).bind (·.symbol)
-    | _ => none
-  match symbol, params with
-  | some sym, [a, b] =>
-    let op := occ w (path ++ [.key Kinds.function]) .value (dim (" " ++ sym ++ " "))
-    .row [delim "(", at_ w path fields a, op, at_ w path fields b, delim ")"]
-  | _, _ =>
-    let head := at_ w path fields Kinds.function
-    let extra := (ordered look fields).filter fun (l, _) =>
-      l != Kinds.isa && l != Kinds.function && !params.contains l
-    let pending := if selectedAmong w path params then [] else pendingField look w path fields
-    let parts := params.map (field look w path fields) ++ (extra.map fun (l, _) => field look w path fields l) ++
-      pending ++ newLabel w path
-    let flat : Doc := .row ([head, delim " {"] ++ Doc.sep (dim ", ") parts ++ [delim "}"])
-    let stacked : Doc := .col [.row [head, delim " {"], .indent inset (.col parts), delim "}"]
-    if parts.isEmpty then .row [head, delim " {}"] else .alt flat stacked
-
-/-- A record, drawn by a layout: its parts are the record's own, at their
-fields. -/
-partial def layout (path : Path) (fields : List (CellId × Value)) : Node → Doc
-  | .row children => .row (children.map (layout path fields))
-  | .column children => .col (children.map (layout path fields))
-  | .indent child => .indent inset (layout path fields child)
-  | .either children =>
-    match (children.map (layout path fields)).reverse with
-    | [] => .row []
-    | last :: before => before.foldl (fun rest d => .alt d rest) last
-  | .words content => t content
-  | .faint content => dim content
-  | .part field => at_ w path fields field
 
 /-- The layout a kind's records are drawn with, for a record: its def's
 projection, if that's a layout, or a function that has given this record
@@ -307,109 +106,12 @@ def projection (layouts : List (Value × Value × Value)) (k : CellId) : Option 
           (layouts.find? fun l => l.1 == source).bind fun l => Node.read l.2.2
   | none => none
 
-/-- A value, by the first form that takes it. -/
-def drawn (l : Label) : Doc :=
-  match l.value with
-  | .cell c => cell look w l.path l.opened c
-  | .blob b => t (GidText.hex b) .number (mono := true)
-  | .list items => list w l.path items.toList
-  | .record held =>
-    let v := l.value
-    let fields := held.toList
-    if (v.text?.isSome || v.u64?.isSome || v.f64?.isSome) && fields.length == 2 then Display.line v none
-    else if v.literal? Kinds.bool == some [1] then t "true" .name
-    else if v.literal? Kinds.bool == some [0] then t "false" .name
-    else
-      match v.kind? with
-      | some k =>
-        if k == Kinds.notebook then notebook look w l.path fields
-        else if k == Kinds.section_ then section_ w l.path fields
-        else if k == Kinds.evaluation then
-          evaluation w l.path fields
-            w.outcome
-        else if k == Kinds.lambda then lambda w l.path fields
-        else if k == Kinds.call then call look w l.path fields
-        else if k == Kinds.valueWrapper then
-          .row [nameAt w l.path fields "name", t " = ", at_ w l.path fields Kinds.value]
-        else
-          match projection look w.layouts k with
-          | some node => layout w l.path fields node
-          | none => kinded look w l.path k fields
-      | none => record look w l.path fields
-
-/-- A value at its path, as an occurrence; one being typed over shows
-what's typed in its place: a picker's query, or its own line. -/
-def value (l : Label) : Doc :=
-  let cell := match l.value with
-    | .cell c => some c
-    | _ => none
-  match editingAt w l.path .edge with
-  | some (typed, query) =>
-    if query then occ w l.path .value (Display.querying typed .ink) cell
-    else occ w l.path .value (Display.line l.value (some typed)) cell
-  | none => occ w l.path .value (drawn look w l) cell
-
 /-- The hole of an entry being added before the entry at a path, or at the
 entries' end for their path: the selection is pending and anchored there. -/
 def adding (at_ : Path) : Option Path :=
   match w.selection with
   | some s => if s.stage == .pending && s.anchor == some at_ then some s.path else none
   | none => none
-
-/-- A node's own doc, as its place asks. -/
-def shape (l : Label) : Doc :=
-  match l.hint with
-  | .value _ => value look w l
-  | .name missing =>
-    let bare (typed : Option String) (shown : String) : Doc :=
-      match typed with
-      | some typed => Display.typing typed .name
-      | none => t shown .name
-    match editingAt w l.path .edge, editingAt w l.path .pending with
-    | some (typed, _), _ => occ w l.path .value (bare (some typed) "")
-    | _, some (typed, _) => occ w l.path .hole (bare (some typed) "")
-    | none, none =>
-      match l.value.text? with
-      | some n => if n.isEmpty then occ w l.path .value (dim missing) else occ w l.path .value (bare none n)
-      | none => occ w l.path .hole (dim missing)
-  | .param =>
-    match l.value, editingAt w l.path .edge with
-    | .cell c, none =>
-      occ w l.path .value (.row [t (shown look c) .name, if l.opened then .slot 0 else .row []]) (some c)
-    | _, _ => value look w l
-  | .entries =>
-    match l.value with
-    | .list items =>
-      let parts := elements w l.path items.toList
-      let numbered := (List.range parts.length).zip parts |>.map fun (i, d) =>
-        (.row [dim (toString (i + 1) ++ (if i < 9 then "  " else " ")), d] : Doc)
-      .col (Doc.sep (t "") numbered)
-    | _ => value look w l
-  | .body =>
-    match l.value with
-    | .list items => .col (elements w l.path items.toList)
-    | _ => value look w l
-  | .entry p =>
-    match adding w (Display.entryAt p) with
-    | some at_ => .col [hole w at_, t "", .slot 0, t ""]
-    | none => .col [.row [occ w (Display.entryAt p) .entryPoint (point .ink), .slot 0], t ""]
-  | .end_ =>
-    match adding w Display.entriesPath with
-    | some at_ => hole w at_
-    | none => occ w Display.entriesPath .entryPoint (point .ink)
-  | .label =>
-    -- Where there's no value at all: the root of a document with none.
-    hole w l.path
-  | .params => value look w l
-  | .paramType =>
-    -- A parameter's definition, as its type: drawn if it has one, or one is being given.
-    match l.value with
-    | .record record =>
-      let fields := record.toList
-      if (slotOf fields Kinds.type_).isSome || pendingAt w (l.path ++ [.key Kinds.type_]) then
-        .row [dim ": ", at_ w l.path fields Kinds.type_]
-      else .row []
-    | _ => .row []
 
 end forms
 
@@ -1165,30 +867,5 @@ theorem owned_ok : (owned shape).ok := by
   simp only [owned, owned.df, ht, t1, t2, made, notes0, notes]
   rfl
 
-/-! ## A part's lines -/
-
-/-- Frames within their ribbon. -/
-abbrev Framed : EditStructure := prod (latest Nat) (runs (Fit.edits Span))
-
-/-- A part's lines, edited line by line. -/
-abbrev Lines : EditStructure := runs (Lists.editStructure (Deui.whole (plain Line)))
-
-/-- A seed's frames within the ribbon: each node's own doc, by the forms
-for text in lines, as the frames the layout takes. -/
-def framed : Cached (prod Under (runs Seeds)) Framed :=
-  Cached.carrying (fun u : Under.Value => u.1.ribbon)
-    (compose (owned Derived.shape) (cached (lift (Tree.framed id))))
-
-theorem framed_ok : framed.ok :=
-  Cached.carrying_ok _ _ (compose_ok _ _ (owned_ok _) (cached_ok _ (lift_ok _ (Tree.framed_ok id))))
-
-/-- Its lines. -/
-def lines : Cached (prod Under (runs Seeds)) Lines :=
-  compose framed (compose (Fit.fit measure) (Cached.lift (cached Text.rows)))
-
-/-- The lines' derivative is right: its edits take the lines to those of
-the seed after its edits, under what it's drawn under after its edit. -/
-theorem lines_ok : lines.ok :=
-  compose_ok _ _ framed_ok (compose_ok _ _ (Fit.fit_ok measure) (Cached.lift_ok _ (cached_ok _ Text.rows_ok)))
 
 end Progred.Derived
