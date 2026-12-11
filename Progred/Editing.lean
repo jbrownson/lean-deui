@@ -426,22 +426,42 @@ def holeDrawn (m : Model) (path : Path) : Bool :=
     | _ => false
   | none => true
 
+/-- What the keys read of what's drawn: whether the selection is drawn
+somewhere, and where the arrows and Tab take it. The handlers here ask
+nothing else of a layout, so they're the same whether what's drawn is
+text in lines or boxes. -/
+structure Reading where
+  /-- Whether a model's selection is drawn. -/
+  drawn : Model → Bool
+  /-- The selection moved to the next stop, or the one before: a place
+  the arrows stop at, or with `tab` one Tab does. Arrived at with
+  `start`, a line has its caret at its start. -/
+  step : Model → (forward tab start : Bool) → Model
+  /-- The selection moved a line down, or up. -/
+  line : Model → (down : Bool) → Model
+
+/-- Reading the text in lines a model is laid out as. -/
+def Reading.ofLines (laid : Model → Layout) : Reading where
+  drawn m := ((laid m).here m).isSome
+  step m forward tab start := m.step laid forward (if tab then isTabStop else isPlace) start
+  line m down := m.stepLine laid down
+
 /-- The selection resting on a path, or on the nearest thing above it
 that's drawn. -/
-partial def restDrawn (laid : Model → Layout) (m : Model) (path : Path) : Model :=
+partial def restDrawn (r : Reading) (m : Model) (path : Path) : Model :=
   let rested := m.rest path
-  if ((laid rested).here rested).isSome || path.isEmpty then rested else restDrawn laid m path.dropLast
+  if r.drawn rested || path.isEmpty then rested else restDrawn r m path.dropLast
 
 /-- A model whose selection a step taken back, or made again, may have
 left where nothing's drawn: at a value that's gone, or a place no hole is
 drawn for. It rests on the nearest thing above that's drawn; and a place
 that was open, where there's a value again, rests on the value. -/
-def restStepped (laid : Model → Layout) (m : Model) : Model :=
+def restStepped (r : Reading) (m : Model) : Model :=
   match m.selection with
   | some sel =>
     if (m.at? sel.path).isSome then (if sel.stage == .pending then m.rest sel.path else m)
     else if sel.stage == .pending && holeDrawn m sel.path then m
-    else restDrawn laid m sel.path.dropLast
+    else restDrawn r m sel.path.dropLast
   | none => m
 
 /-- A model with a place opened, if the place is drawn. A selection that
@@ -449,18 +469,18 @@ stays where it was is; a list's element being added and a kind's field
 have a hole; which records draw a label being typed, and whether a cell's
 definition is drawn, is their forms' to say, so there the layout is
 asked. Where the place isn't drawn, the model is as it was. -/
-def placed (laid : Model → Layout) (m opened : Model) : Model :=
+def placed (r : Reading) (m opened : Model) : Model :=
   match opened.selection with
   | some sel =>
     if (m.selection.map fun s => (s.path, s.stage)) == some (sel.path, sel.stage) ||
-        (sel.stage == .pending && holeDrawn opened sel.path) || ((laid opened).here opened).isSome then opened
+        (sel.stage == .pending && holeDrawn opened sel.path) || r.drawn opened then opened
     else m
   | none => opened
 
 /-- The selection off a place with no value: the hole or the label that
 was open for it goes, and the selection rests on the element after it or
 before, or on what held it. -/
-def leave (laid : Model → Layout) (m : Model) (sel : Selection) : Model :=
+def leave (r : Reading) (m : Model) (sel : Selection) : Model :=
   match parent? sel.path with
   | some (holder, step) =>
     if sel.stage == .label then m.rest sel.path
@@ -471,21 +491,21 @@ def leave (laid : Model → Layout) (m : Model) (sel : Selection) : Model :=
         let positions := positionsAt m holder
         match (positions.filter (Position.lt p ·)).head? <|> (positions.filter (Position.lt · p)).getLast? with
         | some q => m.rest (holder ++ [.element q])
-        | none => restDrawn laid m holder
-      | _ => restDrawn laid m holder
+        | none => restDrawn r m holder
+      | _ => restDrawn r m holder
   | none => (m.selecting (none))
 
 /-- The selected value deleted, its place left selected as a hole; on a
 hole, the hole removed. -/
-def delete (laid : Model → Layout) (m : Model) (sel : Selection) : Model :=
+def delete (r : Reading) (m : Model) (sel : Selection) : Model :=
   if (m.at? sel.path).isSome && sel.stage == .edge then
     match m.write [.delete sel.path] with
     | some m =>
       if holeDrawn m sel.path then
         (m.selecting (some { path := sel.path, stage := .pending, anchor := m.anchorFor sel.path }))
-      else restDrawn laid m sel.path.dropLast
+      else restDrawn r m sel.path.dropLast
     | none => m
-  else leave laid m sel
+  else leave r m sel
 
 /-! ## The clipboard -/
 
@@ -752,7 +772,7 @@ def discarding (m : Model) : Command → Model
 /-- A command done, whether a key asked for it or a menu. One that would
 lose changes not saved asks first. Saving a document that has no file asks
 where to, as saving it as another does. -/
-def perform (laid : Model → Layout) (m : Model) : Command → Model
+def perform (r : Reading) (m : Model) : Command → Model
   | .new => if m.dirty then { m with prompt := some (.discard .new false) } else m.discarding .new
   | .open_ => if m.dirty then { m with prompt := some (.discard .open_ false) } else m.discarding .open_
   | .quit => if m.dirty then { m with prompt := some (.discard .quit false) } else m.discarding .quit
@@ -761,8 +781,8 @@ def perform (laid : Model → Layout) (m : Model) : Command → Model
     | some file => { m with saveAsked := some file }
     | none => m.askingFile true "untitled.gid"
   | .saveAs => m.askingFile true (m.file.getD "untitled.gid")
-  | .undo => restStepped laid m.undone
-  | .redo => restStepped laid m.redone
+  | .undo => restStepped r m.undone
+  | .redo => restStepped r m.redone
   -- With some of the text being typed selected, that's what's copied or
   -- cut; else the value at the selection, a line being typed in too.
   | .copy => { m with copied := m.typedSelected <|> clipping m }
@@ -775,11 +795,11 @@ def perform (laid : Model → Layout) (m : Model) : Command → Model
         let f := m.typedIn sel e
         if f.selecting then retype { m with copied := some f.selected } sel (f.put "") e.picker
         else if !e.picker && sel.stage == .edge && m.doc.writable m.library sel.path then
-          delete laid { m with copied := clipping m } { sel with editing := none }
+          delete r { m with copied := clipping m } { sel with editing := none }
         else m
       | none =>
         if sel.stage == .edge && m.doc.writable m.library sel.path then
-          delete laid { m with copied := clipping m } sel
+          delete r { m with copied := clipping m } sel
         else m
     | none => m
 
@@ -797,9 +817,9 @@ def menuClosed (m : Model) : Model := { m with menu := none }
 
 /-- An entry of the open menu taken: the menu closes, and its command is
 done, if it can be. -/
-def menuTaken (laid : Model → Layout) (m : Model) (menu entry : Nat) : Model :=
+def menuTaken (r : Reading) (m : Model) (menu entry : Nat) : Model :=
   match (Menu.all[menu]?).bind fun x => x.commands[entry]? with
-  | some c => if m.can c then { perform laid (menuClosed m) c with reveal := true } else m
+  | some c => if m.can c then { perform r (menuClosed m) c with reveal := true } else m
   | none => m
 
 /-- A key, if the menu bar takes it. F10 opens the first menu, on its
@@ -807,7 +827,7 @@ first entry, or closes the one that's open. While one is open the keys are
 its own: Up and Down go over the entries that can be done, going round;
 Left and Right to the menus beside; Return takes the entry; Escape and
 Tab close it. -/
-def menuKey (laid : Model → Layout) (m : Model) (code : UInt32) : Option Model :=
+def menuKey (r : Reading) (m : Model) (code : UInt32) : Option Model :=
   match m.menu with
   | none => if code == keyF10 then some (menuOpened m 0 (Menu.step (menuEnabled m 0) none true)) else none
   | some (menu, cursor) =>
@@ -822,17 +842,17 @@ def menuKey (laid : Model → Layout) (m : Model) (code : UInt32) : Option Model
         menuOpened m next (Menu.step (menuEnabled m next) none true)
       else if code == keyReturn then
         match cursor with
-        | some entry => menuTaken laid m menu entry
+        | some entry => menuTaken r m menu entry
         | none => m
       else m
 
 /-- A press on the bar or the open menu, by what it's on: a heading opens
 its menu, or closes it if it's the one open; an entry is taken; the bar
 elsewhere closes what's open; the menu elsewhere does nothing. -/
-def menuPressed (laid : Model → Layout) (m : Model) (on : Nat) : Model :=
+def menuPressed (r : Reading) (m : Model) (on : Nat) : Model :=
   if on ≥ Menu.entryTag then
     match m.menu with
-    | some (menu, _) => menuTaken laid m menu (on - Menu.entryTag)
+    | some (menu, _) => menuTaken r m menu (on - Menu.entryTag)
     | none => m
   else if on < Menu.all.length then
     if m.menu.map (·.1) == some on then menuClosed m else menuOpened m on none
@@ -905,19 +925,19 @@ def promptPressed (m : Model) (p : Prompt) (on : Nat) : Model :=
   else m
 
 /-- A key pressed. -/
-def key (laid : Model → Layout) (m : Model) (code mods : UInt32) : Model :=
+def key (r : Reading) (m : Model) (code mods : UInt32) : Model :=
   let shift := Deui.App.Mods.has mods Deui.App.Mods.shift
   let command := Deui.App.Mods.has mods Deui.App.Mods.control || Deui.App.Mods.has mods Deui.App.Mods.super
   -- A command's key, as the menus show it; and Ctrl+Y, which is redo too.
   match (if command then Menu.keyed? code shift else none) with
-  | some c => perform laid m c
+  | some c => perform r m c
   | none =>
-  if command && code == 'y'.toNat.toUInt32 then perform laid m .redo
+  if command && code == 'y'.toNat.toUInt32 then perform r m .redo
   else
   match m.selection with
   | none =>
     if code == keyDown || code == keyRight || code == keyTab then
-      m.step laid true (if code == keyTab then isTabStop else isPlace) (code == keyRight)
+      r.step m true (code == keyTab) (code == keyRight)
     else m
   | some sel =>
     match sel.editing with
@@ -935,18 +955,18 @@ def key (laid : Model → Layout) (m : Model) (code mods : UInt32) : Model :=
       -- takes away what's there.
       -- Arrived at a line from its left, the caret is at the line's start;
       -- from anywhere else, at its end.
-      if code == keyLeft then (if shift then m else (leaving m sel stopTyping).step laid false)
-      else if code == keyRight then (if shift then m else (leaving m sel stopTyping).step laid true isPlace true)
+      if code == keyLeft then (if shift then m else r.step (leaving m sel stopTyping) false false false)
+      else if code == keyRight then (if shift then m else r.step (leaving m sel stopTyping) true false true)
       else if (code == keyBackspace || code == keyDelete) && typed.text.isEmpty then
-        delete laid m { sel with editing := none }
+        delete r m { sel with editing := none }
       else if code == keyUp then
         if e.picker && !(offers m).isEmpty then
           (m.selecting (some { sel with editing := some (e.choosing (e.choice - 1)) }))
-        else (leaving m sel stopTyping).stepLine laid false
+        else r.line (leaving m sel stopTyping) false
       else if code == keyDown then
         if e.picker && !(offers m).isEmpty then
           (m.selecting (some { sel with editing := some (e.choosing (min (e.choice + 1) ((offers m).length - 1))) }))
-        else (leaving m sel stopTyping).stepLine laid true
+        else r.line (leaving m sel stopTyping) true
       else if code == keyReturn then
         if e.picker then
           if command then m
@@ -956,31 +976,31 @@ def key (laid : Model → Layout) (m : Model) (code mods : UInt32) : Model :=
         -- it, or within it. After typing or moving in it, Return ends that:
         -- the caret goes to the end, and a number reads as it was written.
         else if (e.rested || command) && sel.stage == .edge && m.doc.writable m.library sel.path then
-          placed laid m (if command then within m sel.path shift else peer m sel.path shift)
+          placed r m (if command then within m sel.path shift else peer m sel.path shift)
         else stopTyping m sel
       else if code == keyTab then
         let m := if e.picker && !typed.text.isEmpty then commit m else stopTyping m sel
-        m.step laid (!shift) isTabStop
+        r.step m (!shift) true false
       else if code == keyEscape then
         -- A query over a value gives the value back; a line is let go of,
         -- with nothing selected, as any value is.
         if sel.stage == .edge && (m.at? sel.path).isSome then
           (if e.picker then stopTyping m sel else m.selecting none)
-        else leave laid m sel
+        else leave r m sel
       else m
     | none =>
-      if code == keyLeft then m.step laid false
-      else if code == keyRight then m.step laid true isPlace true
-      else if code == keyUp then m.stepLine laid false
-      else if code == keyDown then m.stepLine laid true
-      else if code == keyTab then m.step laid (!shift) isTabStop
+      if code == keyLeft then r.step m false false false
+      else if code == keyRight then r.step m true false true
+      else if code == keyUp then r.line m false
+      else if code == keyDown then r.line m true
+      else if code == keyTab then r.step m (!shift) true false
       else if code == keyEscape then (m.selecting (none))
       else if code == keyBackspace || code == keyDelete then
-        if m.doc.writable m.library sel.path then delete laid m sel else m
+        if m.doc.writable m.library sel.path then delete r m sel else m
       else if code == keyReturn then
         if !m.doc.writable m.library sel.path then m
         else if sel.stage == .pending then m.openAt sel.path
-        else placed laid m (if command then within m sel.path shift else peer m sel.path shift)
+        else placed r m (if command then within m sel.path shift else peer m sel.path shift)
       else m
 
 /-- The value a press with the command key picks at an occurrence: the

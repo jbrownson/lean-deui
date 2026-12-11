@@ -853,16 +853,16 @@ def unasked (here : Model.Layout) (laid : Model → Model.Layout) (m : Model) (s
     match m.menu with
     | some (menu, cursor) =>
       -- Space takes the entry, as Return does.
-      if t == " " then cursor.map fun entry => Model.menuTaken laid m menu entry else none
-    | none => some { t.foldl (fun m c => Model.placed laid m (m.typed c)) m with reveal := true }
+      if t == " " then cursor.map fun entry => Model.menuTaken (.ofLines laid) m menu entry else none
+    | none => some { t.foldl (fun m c => Model.placed (.ofLines laid) m (m.typed c)) m with reveal := true }
   | .key code true mods =>
-    match Model.menuKey laid m code with
+    match Model.menuKey (.ofLines laid) m code with
     | some made => some made
-    | none => some { Model.key laid m code mods with reveal := true }
+    | none => some { Model.key (.ofLines laid) m code mods with reveal := true }
   | .press px_ py 0 true clicks mods =>
     match scene.hit (App.coordinate px_) (App.coordinate py) with
     | some h =>
-      if h.tag ≥ Menu.tag then some (Model.menuPressed laid m (h.tag - Menu.tag).toNat)
+      if h.tag ≥ Menu.tag then some (Model.menuPressed (.ofLines laid) m (h.tag - Menu.tag).toNat)
       else if m.menu.isSome then some (Model.menuClosed m)
       else some (clicked here m h (App.coordinate px_).toNatClampNeg clicks mods)
     | .none => some (if m.menu.isSome then Model.menuClosed m else m.change (.select .none))
@@ -909,7 +909,7 @@ def event (here : Model.Layout) (laid : Model → Model.Layout) (m : Model) (sce
 nearest thing above it that is, in the layout of the state that makes; or,
 if nothing above is drawn either, with nothing selected. -/
 def landed (kept : view.Cache) (m : Model) (sel : Selection) : Model :=
-  let rested := Model.restDrawn (relaid kept) m.taken sel.path.dropLast
+  let rested := Model.restDrawn (.ofLines (relaid kept)) m.taken sel.path.dropLast
   if ((relaid kept rested).here (run edits rested.emitted m)).isSome then rested
   else m.taken.selecting none
 
