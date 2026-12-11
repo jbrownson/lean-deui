@@ -534,6 +534,300 @@ theorem notesAll_all (μ : L → M) (join : M → M → M) (holds : M → Bool)
     · exact notesAll_all μ join holds h ks (fun n hn => hk n (by simp [notesAll, hn])) x hx
 end
 
+/-! ## A fold, kept
+
+Each node's result is `alg` of its label and its kids' results: what's
+worked out from the leaves up, as a box is from a form and the boxes of
+what's inside it. Kept at every node, beside the tree, an edit of the
+tree works out again the nodes it changes and the nodes above them, and
+no others. -/
+
+variable {B : Type}
+
+mutual
+/-- A tree's fold at every node: each node's result, from its label and
+its kids' results. -/
+def folds (alg : L → List B → B) : Tree L → Tree B
+  | .node l kids =>
+    let bs := foldsAll alg kids
+    .node (alg l (bs.map top)) bs
+
+def foldsAll (alg : L → List B → B) : List (Tree L) → List (Tree B)
+  | [] => []
+  | k :: ks => folds alg k :: foldsAll alg ks
+end
+
+theorem foldsAll_eq (alg : L → List B → B) (ks : List (Tree L)) : foldsAll alg ks = ks.map (folds alg) := by
+  induction ks with
+  | nil => rfl
+  | cons k ks ih => simp [foldsAll, ih]
+
+theorem folds_node (alg : L → List B → B) (l : L) (kids : List (Tree L)) :
+    folds alg (.node l kids) = .node (alg l ((kids.map (folds alg)).map top)) (kids.map (folds alg)) := by
+  rw [folds, foldsAll_eq]
+
+/-- The fold of a kid a source gives; none for a kid the node never had. -/
+def Source.fold (alg : L → List B → B) (bs : List (Tree B)) : Source L → Option (Tree B)
+  | .kept j => bs[j]?
+  | .fresh t => some (folds alg t)
+
+mutual
+/-- A tree's fold after an edit, from the tree and its fold before: the
+fold of what's new, and each node above it worked out again from its
+kids' results, kept and new. -/
+def Edit.fold (alg : L → List B → B) : Edit L → Tree L → Tree B → Tree B
+  | .replace t, _, _ => Tree.folds alg t
+  | .kid i e, .node l kids, .node b bs =>
+    match kids[i]? with
+    | some k =>
+      let bs' := bs.modify i (Edit.fold alg e k)
+      .node (alg l (bs'.map top)) bs'
+    | none => .node b bs
+  | .reshape l sources, .node _ _, .node _ bs =>
+    let bs' := sources.filterMap (Source.fold alg bs)
+    .node (alg l (bs'.map top)) bs'
+  | .each runs, .node l kids, .node _ bs =>
+    let bs' := Edit.foldEach alg runs kids bs
+    .node (alg l (bs'.map top)) bs'
+
+def Edit.foldRun (alg : L → List B → B) : List (Edit L) → Tree L → Tree B → Tree B
+  | [], _, b => b
+  | e :: es, t, b => Edit.foldRun alg es (Edit.apply e t) (Edit.fold alg e t b)
+
+def Edit.foldEach (alg : L → List B → B) : List (List (Edit L)) → List (Tree L) → List (Tree B) → List (Tree B)
+  | es :: runs, k :: ks, b :: bs => Edit.foldRun alg es k b :: Edit.foldEach alg runs ks bs
+  | _, _, bs => bs
+end
+
+mutual
+/-- The fold after an edit is the fold of the tree after it. -/
+theorem Edit.fold_ok (alg : L → List B → B) : ∀ (e : Edit L) (t : Tree L),
+    Edit.fold alg e t (folds alg t) = folds alg (e.apply t)
+  | .replace _, .node _ _ => by
+    rw [folds_node]
+    rfl
+  | .kid i e, .node l kids => by
+    rw [folds_node]
+    simp only [Edit.apply, Edit.fold]
+    cases hk : kids[i]? with
+    | none =>
+      have out : kids.length ≤ i := by
+        rcases Nat.lt_or_ge i kids.length with h | h
+        · simp [List.getElem?_eq_getElem h] at hk
+        · exact h
+      simp only [List.modify_eq_self out]
+      rw [folds_node]
+    | some k =>
+      simp only
+      rw [folds_node, modify_map (folds alg) _ (Edit.apply e) kids i fun x hx => by
+        rw [hk] at hx
+        cases hx
+        exact Edit.fold_ok alg e k]
+  | .reshape l' sources, .node l kids => by
+    rw [folds_node]
+    simp only [Edit.apply, Edit.fold]
+    rw [folds_node]
+    have same : sources.filterMap (Source.fold alg (kids.map (folds alg))) =
+        (sources.filterMap (Source.tree? kids)).map (folds alg) := by
+      induction sources with
+      | nil => rfl
+      | cons s rest ih =>
+        cases s with
+        | fresh t => simp [Source.fold, Source.tree?, ih]
+        | kept j => cases hj : kids[j]? <;> simp [Source.fold, Source.tree?, hj, ih]
+    rw [same]
+  | .each runs, .node l kids => by
+    simp only [Edit.apply]
+    rw [folds, folds]
+    simp only [Edit.fold, Edit.foldEach_ok alg runs kids]
+
+theorem Edit.foldRun_ok (alg : L → List B → B) : ∀ (es : List (Edit L)) (t : Tree L),
+    Edit.foldRun alg es t (folds alg t) = folds alg (Edit.applyRun es t)
+  | [], _ => rfl
+  | e :: es, t => by
+    simp only [Edit.foldRun, Edit.applyRun]
+    rw [Edit.fold_ok alg e t]
+    exact Edit.foldRun_ok alg es (Edit.apply e t)
+
+theorem Edit.foldEach_ok (alg : L → List B → B) : ∀ (runs : List (List (Edit L))) (ks : List (Tree L)),
+    Edit.foldEach alg runs ks (foldsAll alg ks) = foldsAll alg (Edit.applyEach runs ks)
+  | [], ks => by
+    cases ks <;> simp [Edit.foldEach, Edit.applyEach, foldsAll]
+  | es :: runs, [] => by simp [Edit.foldEach, Edit.applyEach, foldsAll]
+  | es :: runs, k :: ks => by
+    simp only [Edit.foldEach, Edit.applyEach, foldsAll]
+    rw [Edit.foldRun_ok alg es k, Edit.foldEach_ok alg runs ks]
+end
+
+/-- A run of edits' fold is the fold of the tree after the run. -/
+theorem Edit.foldRun_run (alg : L → List B → B) (es : List (Edit L)) (t : Tree L) :
+    Edit.foldRun alg es t (folds alg t) = folds alg (run (edits L) es t) := by
+  rw [Edit.foldRun_ok, Edit.applyRun_eq]
+
+/-! ## Edits that change nothing
+
+A node taken again can come out as it was. Told so before anything is
+made of its edit, what's kept from the tree does nothing for it. -/
+
+/-- Whether sources are the kids a node has, each kept, in order from
+`i`. -/
+def Source.inOrder : List (Source L) → Nat → Bool
+  | [], _ => true
+  | .kept j :: rest, i => j == i && Source.inOrder rest (i + 1)
+  | .fresh _ :: _, _ => false
+
+theorem Source.inOrder_eq : ∀ (sources : List (Source L)) (i : Nat), Source.inOrder sources i = true →
+    sources = (List.range' i sources.length).map .kept
+  | [], _, _ => rfl
+  | .kept j :: rest, i, h => by
+    simp only [Source.inOrder, Bool.and_eq_true, beq_iff_eq] at h
+    rw [List.length_cons, List.range'_succ, List.map_cons, h.1, ← Source.inOrder_eq rest (i + 1) h.2]
+  | .fresh _ :: _, _, h => by simp [Source.inOrder] at h
+
+mutual
+/-- An edit, without what of it changes nothing: none where that's all of
+it. `same` says two labels are the same; a node given the label it has,
+with the kids it has in the order they're in, isn't changed. -/
+def Edit.trim (same : L → L → Bool) : Edit L → Tree L → Option (Edit L)
+  | .replace t, _ => some (.replace t)
+  | .kid i e, .node _ kids =>
+    match kids[i]? with
+    | some k => (Edit.trim same e k).map (.kid i)
+    | none => none
+  | .reshape l sources, .node l0 kids =>
+    if same l l0 && sources.length == kids.length && Source.inOrder sources 0 then none
+    else some (.reshape l sources)
+  | .each runs, .node _ kids =>
+    let made := Edit.trimEach same runs kids
+    if made.all (·.isEmpty) then none else some (.each made)
+
+/-- A run of edits, each without what changes nothing. -/
+def Edit.trimRun (same : L → L → Bool) : List (Edit L) → Tree L → List (Edit L)
+  | [], _ => []
+  | e :: es, t =>
+    match Edit.trim same e t with
+    | some e' => e' :: Edit.trimRun same es (Edit.apply e t)
+    | none => Edit.trimRun same es (Edit.apply e t)
+
+def Edit.trimEach (same : L → L → Bool) : List (List (Edit L)) → List (Tree L) → List (List (Edit L))
+  | es :: runs, k :: ks => Edit.trimRun same es k :: Edit.trimEach same runs ks
+  | _, _ => []
+end
+
+/-- Runs with no edit in them change no kid. -/
+theorem Edit.applyEach_empty : ∀ (runs : List (List (Edit L))) (ks : List (Tree L)),
+    runs.all (·.isEmpty) = true → Edit.applyEach runs ks = ks
+  | [], ks, _ => Edit.applyEach_nil ks
+  | es :: runs, [], _ => rfl
+  | es :: runs, k :: ks, h => by
+    simp only [List.all_cons, Bool.and_eq_true, List.isEmpty_iff] at h
+    simp only [Edit.applyEach, h.1, Edit.applyRun, Edit.applyEach_empty runs ks h.2]
+
+mutual
+/-- What's left of an edit does what the edit does, and an edit with
+nothing left changes nothing: if `same` holds only of labels that are the
+same. -/
+theorem Edit.trim_ok (same : L → L → Bool) (sound : ∀ a b, same a b = true → a = b) :
+    ∀ (e : Edit L) (t : Tree L),
+      (match Edit.trim same e t with
+        | some e' => Edit.apply e' t
+        | none => t) = Edit.apply e t
+  | .replace _, _ => by simp only [Edit.trim]
+  | .kid i e, .node l kids => by
+    simp only [Edit.trim]
+    cases hk : kids[i]? with
+    | none =>
+      have out : kids.length ≤ i := by
+        rcases Nat.lt_or_ge i kids.length with h | h
+        · simp [List.getElem?_eq_getElem h] at hk
+        · exact h
+      simp only [Edit.apply, List.modify_eq_self out]
+    | some k =>
+      have ih := Edit.trim_ok same sound e k
+      have hi : i < kids.length := by
+        rcases Nat.lt_or_ge i kids.length with h | h
+        · exact h
+        · simp [List.getElem?_eq_none h] at hk
+      have hk' : kids[i] = k := by
+        rw [List.getElem?_eq_getElem hi] at hk
+        exact Option.some.inj hk
+      cases ht : Edit.trim same e k with
+      | none =>
+        rw [ht] at ih
+        have ih' : k = Edit.apply e k := ih
+        simp only [ht, Option.map_none, Edit.apply]
+        congr 1
+        apply List.ext_getElem
+        · simp
+        · intro j h1 h2
+          simp only [List.getElem_modify]
+          split
+          · next hij => subst hij; rw [hk', ← ih']
+          · rfl
+      | some e' =>
+        rw [ht] at ih
+        have ih' : Edit.apply e' k = Edit.apply e k := ih
+        simp only [ht, Option.map_some, Edit.apply]
+        congr 1
+        apply List.ext_getElem
+        · simp
+        · intro j h1 h2
+          simp only [List.getElem_modify]
+          split
+          · next hij => subst hij; rw [hk', ih']
+          · rfl
+  | .reshape l sources, .node l0 kids => by
+    simp only [Edit.trim]
+    cases hc : (same l l0 && sources.length == kids.length && Source.inOrder sources 0) with
+    | true =>
+      simp only [Bool.and_eq_true, beq_iff_eq] at hc
+      obtain ⟨⟨h1, h2⟩, h3⟩ := hc
+      have e := Source.inOrder_eq sources 0 h3
+      simp only [ite_true, Edit.apply]
+      rw [sound l l0 h1, e, h2]
+      have := kept_range kids kids.length 0 (by omega)
+      simpa using this.symm
+    | false => simp only [Bool.false_eq_true, ite_false]
+  | .each runs, .node l kids => by
+    have ih := Edit.trimEach_ok same sound runs kids
+    simp only [Edit.trim]
+    cases hc : (Edit.trimEach same runs kids).all (·.isEmpty) with
+    | true => simp only [ite_true, Edit.apply, ← ih, Edit.applyEach_empty _ kids hc]
+    | false => simp only [Bool.false_eq_true, ite_false, Edit.apply, ih]
+
+theorem Edit.trimRun_ok (same : L → L → Bool) (sound : ∀ a b, same a b = true → a = b) :
+    ∀ (es : List (Edit L)) (t : Tree L), Edit.applyRun (Edit.trimRun same es t) t = Edit.applyRun es t
+  | [], _ => rfl
+  | e :: es, t => by
+    have one := Edit.trim_ok same sound e t
+    have rest := Edit.trimRun_ok same sound es (Edit.apply e t)
+    simp only [Edit.trimRun]
+    cases ht : Edit.trim same e t with
+    | none =>
+      rw [ht] at one
+      simp only [Edit.applyRun]
+      rw [← rest, ← one]
+    | some e' =>
+      rw [ht] at one
+      simp only [Edit.applyRun, one, rest]
+
+theorem Edit.trimEach_ok (same : L → L → Bool) (sound : ∀ a b, same a b = true → a = b) :
+    ∀ (runs : List (List (Edit L))) (ks : List (Tree L)),
+      Edit.applyEach (Edit.trimEach same runs ks) ks = Edit.applyEach runs ks
+  | [], ks => by cases ks <;> rfl
+  | es :: runs, [] => rfl
+  | es :: runs, k :: ks => by
+    simp only [Edit.trimEach, Edit.applyEach]
+    rw [Edit.trimRun_ok same sound es k, Edit.trimEach_ok same sound runs ks]
+end
+
+/-- A run without what changes nothing takes the tree where the run
+does. -/
+theorem Edit.trimRun_run (same : L → L → Bool) (sound : ∀ a b, same a b = true → a = b) (es : List (Edit L))
+    (t : Tree L) : run (edits L) (Edit.trimRun same es t) t = run (edits L) es t := by
+  rw [← Edit.applyRun_eq, ← Edit.applyRun_eq]
+  exact Edit.trimRun_ok same sound es t
+
 /-! ## Walks that are guided
 
 A walk that asks each node whether it's stale needn't enter a subtree

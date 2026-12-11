@@ -1,18 +1,23 @@
-import Progred.Display
+import Progred.Derived.Part
 import Progred.Form
 
 /-!
-The projection, as boxes: each value's own form (`Progred/Form.lean`),
-by the first way of drawing that takes it, with a place for each thing
-inside it; and a part of the document grown from them, value by value,
-into boxes. What's drawn of what, which occurrence it is, and what a
-selection changes are as `Progred/Display.lean` has them for text in
-lines; how it's put together is the Rust version's: a list, a record or
-an open cell is between delimiters drawn as tall as it is, and stacked,
-its parts are a column between them.
+The projection, as boxes, cut per value: each value's own form
+(`Progred/Form.lean`), by the first way of drawing that takes it, with a
+slot for each thing inside it. A slot is the kid's place among the
+value's own elements or fields (`Progred/Derived/Tree.lean`); where a
+value has none, the node draws the hole itself. What's drawn of what,
+which occurrence it is, and what a selection changes are as
+`Progred/Derived/Forms.lean` has them for text in lines; how it's put
+together is the Rust version's: a list, a record or an open cell is
+between delimiters drawn as tall as it is, and stacked, its parts are a
+column between them.
 
-It's worked out from nothing each time. `progred_boxes` is the editor
-drawn with it (`Progred/Window.lean`); `progred` isn't yet.
+A node's form is from its label, the definitions its keys look up, and
+the selection where it's at the node or a step in, so the laws about
+which nodes an edit can change (`Derived.owned_ok`) hold of these forms
+as they do of any. `forms` is a part's tree of them, kept; `part` and
+`page` are its boxes from nothing.
 -/
 
 namespace Progred
@@ -21,34 +26,13 @@ open Deui Deui.Boxes
 
 namespace Boxed
 
-open Display (Hint Kid Seed Deep B)
+open Display (Hint)
+open Derived (View Label editingAt pendingAt pendingIn name? shown slotOf valueOf ordered cellsOf fieldsOf
+  selectedAmong projection adding)
 open Form (sep)
 
 def t (s : String) (face : Face := .ink) (mono : Bool := false) : Form := .text s face mono
 def dim (s : String) : Form := .text s .dim
-
-variable (s : Shown) (errors : List Path)
-
-/-- A kid a step in: a slot in the form, for what's drawn there. -/
-def kid (step : Step) (hint : Hint := .value) (about : List Path := errors) : B Form :=
-  modifyGet fun kids => (.slot kids.size, kids.push { step := some step, hint, errors := about })
-
-/-- A kid at the form's own path. -/
-def kidHere (hint : Hint) : B Form :=
-  modifyGet fun kids => (.slot kids.size, kids.push { step := none, hint, errors })
-
-/-- A doc, as an occurrence. -/
-def occ (path : Path) (kind : OccKind) (d : Form) (cell : Option CellId := none) : Form :=
-  .marked ⟨path, kind, kind == .value && errors.contains path, cell⟩ d
-
-/-- A hole: a place with no value, or the query being typed into it. -/
-def hole (path : Path) : Form :=
-  match Display.editingAt s path .pending with
-  | some (typed, _) => occ errors path .hole (.line path typed .ink true)
-  | none =>
-    match Display.editingAt s path .edge with
-    | some (typed, _) => occ errors path .hole (.line path typed .ink true)
-    | none => occ errors path .hole .frame
 
 /-- The value at a path drawn as a line: text in quotes, a number as its
 digits; or, in its place, what's typed there that the document hasn't. -/
@@ -63,20 +47,6 @@ def line (path : Path) (v : Value) (typed : Option String) : Form :=
       match v.f64? with
       | some x => .row [content .number (Display.number x), dim "f64"]
       | none => content .ink ""
-
-/-- A cell: open, its definition in parentheses; closed, its name, or its
-kind and short id. One with no definition, the document's or the
-library's, is drawn open on a hole, where a definition is given. -/
-def cell (path : Path) (c : CellId) (plain : Bool) : B Form := do
-  if (s.doc.lookup? s.library c).isNone || Display.isOpen s path c plain then
-    return .around .paren (← kid errors .follow)
-  else
-    match s.doc.name? s.library c with
-    | some n => return t n .name
-    | none =>
-      match (s.doc.lookup? s.library c).bind (·.kind?) with
-      | some k => return .around .paren (.row [t (s.doc.shown s.library k) .name, dim (" " ++ c.short)])
-      | none => return dim c.short
 
 /-- A list's elements as they're drawn: each with the place to insert
 before it, where there's one, and the place after the last. -/
@@ -124,47 +94,6 @@ end Elements
 elements one under another. -/
 def container (delim : Delim) (e : Elements) : Form := .around delim (.alt e.flat e.stacked)
 
-/-- A list's elements, each a kid drawn as `hint` asks, with a place to
-insert before each and after the last, and the hole of an element being
-added. -/
-def elements (path : Path) (items : List (Position × Value)) (hint : Hint := .value) : B Elements := do
-  -- The element being added, if the selection is pending in this list.
-  let pending : Option Position :=
-    match s.selection with
-    | some sel =>
-      if sel.stage == .pending && sel.path.dropLast == path then
-        match sel.path.getLast? with
-        | some (.element p) => if items.any (·.1 == p) then none else some p
-        | _ => none
-      else none
-    | none => none
-  -- Each position, and whether an element is there.
-  let all : List (Position × Bool) :=
-    match pending with
-    | some p =>
-      let before := items.filter fun (q, _) => Position.lt q p
-      let after := items.filter fun (q, _) => !Position.lt q p
-      before.map (fun (q, _) => (q, true)) ++ [(p, false)] ++ after.map fun (q, _) => (q, true)
-    | none => items.map fun (q, _) => (q, true)
-  let insertion (before after : Option Position) : Occ :=
-    ⟨path ++ [.element (Position.between before after)], .insertion, false, none⟩
-  -- The hole of an element being added is its own place: there's no
-  -- place to insert beside it.
-  let rec go (prev : Option (Position × Bool)) : List (Position × Bool) → B (List (Option Occ × Form))
-    | [] => return []
-    | (p, there) :: rest => do
-      let beside := !there || (prev.map (·.2)).getD false
-      let place := if beside then none else some (insertion (prev.map (·.1)) (some p))
-      let item ← kid errors (.element p) hint
-      return (place, item) :: (← go (some (p, !there)) rest)
-  let last := match all.getLast? with
-    | some (p, there) => if there then some (insertion (some p) none) else none
-    | none => some (insertion none none)
-  return ⟨← go none all, last⟩
-
-def list (path : Path) (items : List (Position × Value)) : B Form := do
-  return container .bracket (← elements s errors path items)
-
 /-- A head and what it's the head of: beside it where that fits, else
 under it, set in. -/
 def hug (head body : Form) : Form :=
@@ -190,330 +119,347 @@ def braced (shown : List Field) (end_ : List Form := []) : Form :=
     | [] => end_
   .around .brace (.alt flat (.col lines 2))
 
-def field (path : Path) (label : CellId) (plain : Bool := false) : B Field := do
-  let at_ := path ++ [.key label]
-  let name := occ errors at_ .label (t (s.doc.shown s.library label) .label) (some label)
-  return ⟨.row [name, dim ":"], ← kid errors (.key label) (.value plain)⟩
+section forms
+
+variable (look : CellId → Option Value) (w : View)
+
+/-- A form, as an occurrence: a value an error is about is marked so. -/
+def occ (path : Path) (kind : OccKind) (d : Form) (cell : Option CellId := none) : Form :=
+  .marked ⟨path, kind, kind == .value && w.failing.contains path, cell⟩ d
+
+/-- A hole: a place with no value, or the query being typed into it. -/
+def hole (path : Path) : Form :=
+  match editingAt w path .pending with
+  | some (typed, _) => occ w path .hole (.line path typed .ink true)
+  | none =>
+    match editingAt w path .edge with
+    | some (typed, _) => occ w path .hole (.line path typed .ink true)
+    | none => occ w path .hole .frame
+
+/-- A record's name where it has none: `missing`, or what's being typed. -/
+def nameHole (path : Path) (missing : String) : Form :=
+  match editingAt w path .edge, editingAt w path .pending with
+  | some (typed, _), _ => occ w path .value (.line path typed .name)
+  | _, some (typed, _) => occ w path .hole (.line path typed .name)
+  | none, none => occ w path .hole (dim missing)
+
+/-- A field's value: its kid's slot, or the hole where it has none. -/
+def at_ (path : Path) (fields : List (CellId × Value)) (l : CellId) : Form :=
+  match slotOf fields l with
+  | some i => .slot i
+  | none => hole w (path ++ [.key l])
+
+/-- A record's name: its kid's slot, or `missing` where it has none. -/
+def nameAt (path : Path) (fields : List (CellId × Value)) (missing : String) : Form :=
+  match slotOf fields Kinds.name with
+  | some i => .slot i
+  | none => nameHole w (path ++ [.key Kinds.name]) missing
+
+/-- A cell: open, its definition, hung under it, in parentheses; closed,
+its name, or its kind and short id. One with no definition, the
+document's or the library's, has nothing hung under it, and is drawn
+open on a hole, where a definition is given. -/
+def cell (path : Path) (opened : Bool) (c : CellId) : Form :=
+  if opened then .around .paren (.slot 0)
+  else if (look c).isNone then .around .paren (hole w (path ++ [.follow]))
+  else
+    match name? look c with
+    | some n => t n .name
+    | none =>
+      match (look c).bind (·.kind?) with
+      | some k => .around .paren (.row [t (shown look k) .name, dim (" " ++ c.short)])
+      | none => dim c.short
+
+/-- The place to insert between two of a list's positions. -/
+def insertion (path : Path) (before after : Option Position) : Occ :=
+  ⟨path ++ [.element (Position.between before after)], .insertion, false, none⟩
+
+/-- A list's elements, each in its slot, with the place to insert before
+it. `places` are the positions in order, each with whether an element is
+there: one that isn't is the hole of an element being added, which is its
+own place, with no place to insert beside it. -/
+def elementsFrom (path : Path) : Option (Position × Bool) → List (Position × Bool) → Nat → List (Option Occ × Form)
+  | _, [], _ => []
+  | prev, (p, there) :: rest, i =>
+    let beside := !there || (prev.map (·.2)).getD false
+    let place := if beside then none else some (insertion path (prev.map (·.1)) (some p))
+    let item : Form := if there then .slot i else hole w (path ++ [.element p])
+    (place, item) :: elementsFrom path (some (p, !there)) rest (if there then i + 1 else i)
+
+/-- A list's elements, with a place to insert before each and after the
+last, and the hole of an element being added. -/
+def elements (path : Path) (items : List (Position × Value)) : Elements :=
+  -- The element being added, if the selection is pending in this list.
+  let pending : Option Position :=
+    match pendingIn w path with
+    | some (.element p) => if items.any (·.1 == p) then none else some p
+    | _ => none
+  -- Each position, and whether an element is there.
+  let places : List (Position × Bool) :=
+    match pending with
+    | some p =>
+      (items.filter fun (q, _) => Position.lt q p).map (fun (q, _) => (q, true)) ++ [(p, false)] ++
+        (items.filter fun (q, _) => !Position.lt q p).map fun (q, _) => (q, true)
+    | none => items.map fun (q, _) => (q, true)
+  let last := match places.getLast? with
+    | some (p, there) => if there then some (insertion path (some p) none) else none
+    | none => some (insertion path none none)
+  ⟨elementsFrom w path none places 0, last⟩
+
+def list (path : Path) (items : List (Position × Value)) : Form :=
+  container .bracket (elements w path items)
+
+/-- A field: its label, and its value. -/
+def field (path : Path) (fields : List (CellId × Value)) (l : CellId) : Field :=
+  ⟨.row [occ w (path ++ [.key l]) .label (t (shown look l) .label) (some l), dim ":"], at_ w path fields l⟩
 
 /-- The label being typed for a new field, if the selection is adding one
-to the record at a path: a kid at the record's own path. -/
-def newLabel (path : Path) : B (List Field) := do
-  if (Display.editingAt s path .label).isSome then return [⟨← kidHere errors .label, .row []⟩] else return []
+to the record at a path. -/
+def newLabel (path : Path) : List Field :=
+  match editingAt w path .label with
+  | some (typed, _) => [⟨.row [occ w path .fieldEnd (.line path typed .label true), dim ": ", .frame], .row []⟩]
+  | none => []
 
 /-- The field whose value is being given, if the selection is pending at a
 field the record at a path doesn't have yet: its label, and the hole. -/
-def pendingField (path : Path) (fields : Record) : B (List Field) := do
-  match s.selection with
-  | some sel =>
-    if sel.stage == .pending && sel.path.dropLast == path then
-      match sel.path.getLast? with
-      | some (.key l) => if fields.toList.any (·.1 == l) then return [] else return [← field s errors path l]
-      | _ => return []
-    else return []
-  | none => return []
+def pendingField (path : Path) (fields : List (CellId × Value)) : List Field :=
+  match pendingIn w path with
+  | some (.key l) => if fields.any (·.1 == l) then [] else [field look w path fields l]
+  | _ => []
 
 /-- A raw record: `{label: value, …}`, with a place at its end to add a
 field. -/
-def record (path : Path) (fields : Record) : B Form := do
-  let shown ← (Display.ordered s fields.toList).mapM fun (l, _) => field s errors path l (plain := true)
-  let adding := (← pendingField s errors path fields) ++ (← newLabel s errors path)
-  let end_ := if adding.isEmpty then [occ errors path .fieldEnd .point] else []
-  return braced (shown ++ adding) end_
-
-/-- A record's name, typed in place: a kid. -/
-def nameOf (missing : String) : B Form := kid errors (.key Kinds.name) (.name missing)
+def record (path : Path) (fields : List (CellId × Value)) : Form :=
+  let adding := pendingField look w path fields ++ newLabel w path
+  let shown := (ordered look fields).map fun (l, _) => field look w path fields l
+  let end_ := if adding.isEmpty then [occ w path .fieldEnd .point] else []
+  braced (shown ++ adding) end_
 
 /-- A record of a kind: `kind name {fields}`, its kind's fields first, each
 a hole where missing, then the rest. -/
-def kinded (path : Path) (k : CellId) (fields : Record) : B Form := do
-  let v := Value.record fields
-  let declared := (Display.fieldsOf s k).filter (· != Kinds.name)
-  let hasName := (Display.fieldsOf s k).contains Kinds.name || (v.field? Kinds.name).isSome
-  let rest := (Display.ordered s fields.toList).filter fun (l, _) =>
+def kinded (path : Path) (k : CellId) (fields : List (CellId × Value)) : Form :=
+  let declared := (fieldsOf look k).filter (· != Kinds.name)
+  let hasName := (fieldsOf look k).contains Kinds.name || (slotOf fields Kinds.name).isSome
+  let rest := (ordered look fields).filter fun (l, _) =>
     l != Kinds.isa && l != Kinds.name && !declared.contains l
-  let slots ← declared.mapM fun l => field s errors path l
-  let others ← rest.mapM fun (l, _) => field s errors path l
-  let pending ← if declared.any (fun l => s.selection.any fun sel => sel.path == path ++ [.key l]) then pure []
-    else pendingField s errors path fields
-  let adding := pending ++ (← newLabel s errors path)
-  let parts := slots ++ others ++ adding
-  let name ← if hasName then pure [t " ", ← nameOf errors "name"] else pure []
-  let head := [t (s.doc.shown s.library k) .name] ++ name
-  if parts.isEmpty then return .row head
-  else return .row (head ++ [t " ", braced parts])
+  let pending := if selectedAmong w path declared then [] else pendingField look w path fields
+  let parts := declared.map (field look w path fields) ++ (rest.map fun (l, _) => field look w path fields l) ++
+    pending ++ newLabel w path
+  let name := if hasName then [t " ", nameAt w path fields "name"] else []
+  let head := [t (shown look k) .name] ++ name
+  if parts.isEmpty then .row head else .row (head ++ [t " ", braced parts])
 
-/-- A notebook: its entries, a kid; one with no list of them, as a field. -/
-def notebook (path : Path) (v : Value) : B Form := do
-  match v.field? Kinds.entries with
-  | some (.list _) => kid errors (.key Kinds.entries) .entries
-  | _ => return .row [t "notebook " .name, (← field s errors path Kinds.entries).stacked]
+/-- A notebook: its entries; one with no list of them, as a field. -/
+def notebook (path : Path) (fields : List (CellId × Value)) : Form :=
+  match valueOf fields Kinds.entries with
+  | some (.list _) => at_ w path fields Kinds.entries
+  | _ => .row [t "notebook " .name, (field look w path fields Kinds.entries).stacked]
 
 /-- A section: its name over its body, indented. -/
-def section_ (v : Value) : B Form := do
-  let head : Form := .row [dim "▾ ", ← nameOf errors "section"]
-  match v.field? Kinds.sectionBody with
-  | some (.list _) => return .col [head, .indent (← kid errors (.key Kinds.sectionBody) .body)]
-  | _ => return .col [head, .indent (← kid errors (.key Kinds.sectionBody))]
+def section_ (path : Path) (fields : List (CellId × Value)) : Form :=
+  .col [.row [dim "▾ ", nameAt w path fields "section"], .indent (at_ w path fields Kinds.sectionBody)]
 
 /-- An evaluation: its expression, then what it gives. -/
-def evaluation (path : Path) (outcome : Option Outcome) : B Form := do
-  let at_ := path ++ [.key Kinds.expression]
-  let about := match outcome with
-    | some (Outcome.failed _ (some rel)) => (at_ ++ rel) :: errors
-    | _ => errors
-  let expression ← kid errors (.key Kinds.expression) .value about
+def evaluation (path : Path) (fields : List (CellId × Value)) (outcome : Option Outcome) : Form :=
+  let expression := at_ w path fields Kinds.expression
   let result : Form :=
     match outcome with
     | some (.value shown type) =>
       if shown.isEmpty then .row [t type .dim] else .row [t shown .result, t (" : " ++ type) .dim]
     | some (.failed message _) => t (Display.brief message) .error
     | none => dim "…"
-  let marked := occ errors (path ++ [.key Kinds.evaluation]) .computed result
-  let flat : Form := .row [expression, dim " → ", marked]
-  let stacked : Form := .col [expression, .indent (.row [dim "→ ", marked])]
-  return .alt flat stacked
+  let marked := occ w (path ++ [.key Kinds.evaluation]) .computed result
+  .alt (.row [expression, dim " → ", marked]) (.col [expression, .indent (.row [dim "→ ", marked])])
 
 /-- A lambda: `name [params] → body`, with what it returns after the
 parameters if it says, or is being told. -/
-def lambda (path : Path) (v : Value) : B Form := do
-  let name ← nameOf errors "λ"
-  let params ← kid errors (.key Kinds.params) .params
-  let returnsPath := path ++ [.key Kinds.returns]
-  let returns ←
-    if (v.field? Kinds.returns).isSome || Display.pendingAt s returnsPath then
-      pure [dim " : ", ← kid errors (.key Kinds.returns)]
-    else pure []
-  let body ← kid errors (.key Kinds.body)
-  let head := [name, t " ", params] ++ returns
-  let flat : Form := .row (head ++ [dim " → ", body])
-  let stacked : Form := .col [.row (head ++ [dim " →"]), .indent body]
-  return .alt flat stacked
+def lambda (path : Path) (fields : List (CellId × Value)) : Form :=
+  let returns :=
+    if (slotOf fields Kinds.returns).isSome || pendingAt w (path ++ [.key Kinds.returns]) then
+      [dim " : ", at_ w path fields Kinds.returns]
+    else []
+  let body := at_ w path fields Kinds.body
+  let head := [nameAt w path fields "λ", t " ", at_ w path fields Kinds.params] ++ returns
+  .alt (.row (head ++ [dim " → ", body])) (.col [.row (head ++ [dim " →"]), .indent body])
 
 /-- A call: the function, then its arguments by parameter; a function
 written between two arguments goes between them. -/
-def call (path : Path) (v : Value) : B Form := do
-  let fn := v.field? Kinds.function
+def call (path : Path) (fields : List (CellId × Value)) : Form :=
+  let fn := valueOf fields Kinds.function
   let params : List CellId :=
     match fn with
-    | some (.cell c) =>
-      match (s.doc.lookup? s.library c).bind (·.field? Kinds.params) with
-      | some (.list items) => items.toList.filterMap fun (_, p) => match p with | .cell c => some c | _ => none
-      | _ => []
+    | some (.cell c) => cellsOf ((look c).bind (·.field? Kinds.params))
     | _ => []
   let symbol := match fn with
     | some (.cell c) => (Builtin.function? c).bind (·.symbol)
     | _ => none
   match symbol, params with
   | some sym, [a, b] =>
-    let left ← kid errors (.key a)
-    let right ← kid errors (.key b)
-    let op := occ errors (path ++ [.key Kinds.function]) .value (dim (" " ++ sym ++ " "))
-    return .around .paren (.row [left, op, right])
+    let op := occ w (path ++ [.key Kinds.function]) .value (dim (" " ++ sym ++ " "))
+    .around .paren (.row [at_ w path fields a, op, at_ w path fields b])
   | _, _ =>
-    let head ← kid errors (.key Kinds.function)
-    let args ← params.mapM fun p => field s errors path p
-    let extra : List (CellId × Value) := match v with
-      | .record fields => (Display.ordered s fields.toList).filter fun (l, _) =>
-          l != Kinds.isa && l != Kinds.function && !params.contains l
-      | _ => []
-    let others ← extra.mapM fun (l, _) => field s errors path l
-    let pending ← if params.any (fun l => s.selection.any fun sel => sel.path == path ++ [.key l]) then pure []
-      else match v with
-        | .record fields => pendingField s errors path fields
-        | _ => pure []
-    let adding := pending ++ (← newLabel s errors path)
-    let parts := args ++ others ++ adding
-    return .row [head, t " ", braced parts]
+    let head := at_ w path fields Kinds.function
+    let extra := (ordered look fields).filter fun (l, _) =>
+      l != Kinds.isa && l != Kinds.function && !params.contains l
+    let pending := if selectedAmong w path params then [] else pendingField look w path fields
+    let parts := params.map (field look w path fields) ++ (extra.map fun (l, _) => field look w path fields l) ++
+      pending ++ newLabel w path
+    .row [head, t " ", braced parts]
 
 /-- A record, drawn by a layout: its parts are the record's own, at their
 fields, so they're edited where they're drawn. -/
-partial def layout : Node → B Form
-  | .row children => return .row (← children.mapM layout)
-  | .column children => return .col (← children.mapM layout)
-  | .indent child => return .indent (← layout child)
-  | .either children => do
-    let drawn ← children.mapM layout
-    return match drawn.reverse with
-      | [] => .row []
-      | last :: before => before.foldl (fun rest d => .alt d rest) last
-  | .words content => return t content
-  | .faint content => return dim content
-  | .part field => kid errors (.key field)
+partial def layout (path : Path) (fields : List (CellId × Value)) : Node → Form
+  | .row children => .row (children.map (layout path fields))
+  | .column children => .col (children.map (layout path fields))
+  | .indent child => .indent (layout path fields child)
+  | .either children =>
+    match (children.map (layout path fields)).reverse with
+    | [] => .row []
+    | last :: before => before.foldl (fun rest d => .alt d rest) last
+  | .words content => t content
+  | .faint content => dim content
+  | .part field => at_ w path fields field
 
 /-- A value, by the first form that takes it. -/
-def drawn (path : Path) (v : Value) (plain : Bool) (deep : Deep) : B Form := do
-  match v with
-  | .cell c => cell s errors path c plain
-  | .blob b => return t (GidText.hex b) .number (mono := true)
-  | .list items => list s errors path items.toList
-  | .record fields =>
-    if (v.text?.isSome || v.u64?.isSome || v.f64?.isSome) && fields.toList.length == 2 then return line path v none
-    else if v.literal? Kinds.bool == some [1] then return t "true" .name
-    else if v.literal? Kinds.bool == some [0] then return t "false" .name
+def drawn (l : Label) : Form :=
+  match l.value with
+  | .cell c => cell look w l.path l.opened c
+  | .blob b => t (GidText.hex b) .number (mono := true)
+  | .list items => list w l.path items.toList
+  | .record held =>
+    let v := l.value
+    let fields := held.toList
+    if (v.text?.isSome || v.u64?.isSome || v.f64?.isSome) && fields.length == 2 then line l.path v none
+    else if v.literal? Kinds.bool == some [1] then t "true" .name
+    else if v.literal? Kinds.bool == some [0] then t "false" .name
     else
       match v.kind? with
       | some k =>
-        if k == Kinds.notebook then notebook s errors path v
-        else if k == Kinds.section_ then section_ errors v
-        else if k == Kinds.evaluation then evaluation errors path deep.outcome
-        else if k == Kinds.lambda then lambda s errors path v
-        else if k == Kinds.call then call s errors path v
+        if k == Kinds.notebook then notebook look w l.path fields
+        else if k == Kinds.section_ then section_ w l.path fields
+        else if k == Kinds.evaluation then evaluation w l.path fields w.outcome
+        else if k == Kinds.lambda then lambda w l.path fields
+        else if k == Kinds.call then call look w l.path fields
         else if k == Kinds.valueWrapper then
-          return .row [← nameOf errors "name", t " = ", ← kid errors (.key Kinds.value)]
+          .row [nameAt w l.path fields "name", t " = ", at_ w l.path fields Kinds.value]
         else
-          match deep.node with
-          | some node => layout errors node
-          | none => kinded s errors path k fields
-      | none => record s errors path fields
+          match projection look w.layouts k with
+          | some node => layout w l.path fields node
+          | none => kinded look w l.path k fields
+      | none => record look w l.path fields
 
-/-- A value at a path, or the hole where there is none. -/
-def value (path : Path) (v? : Option Value) (plain : Bool) (deep : Deep) : B Form := do
-  match v? with
-  | none => return hole s errors path
-  | some v =>
-    let cell := match v with
-      | .cell c => some c
-      | _ => none
-    -- A picker over a value shows its query in the value's place.
-    match Display.editingAt s path .edge with
-    | some (typed, query) =>
-      if query then return occ errors path .value (.line path typed .ink true) cell
-      else return occ errors path .value (line path v (some typed)) cell
-    | none => return occ errors path .value (← drawn s errors path v plain deep) cell
+/-- A value at its path, as an occurrence; one being typed over shows
+what's typed in its place: a picker's query, or its own line. -/
+def value (l : Label) : Form :=
+  let cell := match l.value with
+    | .cell c => some c
+    | _ => none
+  match editingAt w l.path .edge with
+  | some (typed, query) =>
+    if query then occ w l.path .value (.line l.path typed .ink true) cell
+    else occ w l.path .value (line l.path l.value (some typed)) cell
+  | none => occ w l.path .value (drawn look w l) cell
 
-/-- A record's name, at its own path: typed in place; without one,
-`missing` in its place. -/
-def nameShape (path : Path) (v? : Option Value) (missing : String) : Form :=
-  let bare (text : String) : Form := .line path text .name
-  match Display.editingAt s path .edge, Display.editingAt s path .pending with
-  | some (typed, _), _ => occ errors path .value (bare typed)
-  | _, some (typed, _) => occ errors path .hole (bare typed)
-  | none, none =>
-    match v?.bind Value.text? with
-    -- A name with nothing in it: its text, where the caret is, is before
-    -- what stands for it.
-    | some n => occ errors path .value (if n.isEmpty then .row [bare "", dim missing] else bare n)
-    | none => occ errors path .hole (dim missing)
+/-- A node's own form, as its place asks. -/
+def shape (l : Label) : Form :=
+  match l.hint with
+  | .value _ => value look w l
+  | .name missing =>
+    -- A record's name, typed in place; without one, `missing` in its place.
+    let bare (text : String) : Form := .line l.path text .name
+    match editingAt w l.path .edge, editingAt w l.path .pending with
+    | some (typed, _), _ => occ w l.path .value (bare typed)
+    | _, some (typed, _) => occ w l.path .hole (bare typed)
+    | none, none =>
+      match l.value.text? with
+      -- A name with nothing in it: its text, where the caret is, is before
+      -- what stands for it.
+      | some n => occ w l.path .value (if n.isEmpty then .row [bare "", dim missing] else bare n)
+      | none => occ w l.path .hole (dim missing)
+  | .param =>
+    -- A parameter: its name, and its definition, hung under it, of which
+    -- its type is drawn.
+    match l.value, editingAt w l.path .edge with
+    | .cell c, none =>
+      occ w l.path .value (.row [t (shown look c) .name, if l.opened then .slot 0 else .row []]) (some c)
+    | _, _ => value look w l
+  | .entries =>
+    -- A notebook's entries, one under another, numbered.
+    match l.value with
+    | .list items =>
+      let parts := (elements w l.path items.toList).beside
+      let numbered := (List.range parts.length).zip parts |>.map fun (i, d) =>
+        (.row [dim (toString (i + 1) ++ (if i < 9 then "  " else " ")), d] : Form)
+      .col (sep (t "") numbered)
+    | _ => value look w l
+  | .body =>
+    -- A section's body, one under another.
+    match l.value with
+    | .list items => .col (elements w l.path items.toList).beside
+    | _ => value look w l
+  | .entry p =>
+    -- A part that's an entry of the root notebook: the place to add an
+    -- entry before it, and the entry. An entry being added before it is a
+    -- line of its own, and takes that place.
+    match adding w (Display.entryAt p) with
+    | some at_ => .col [hole w at_, t "", .slot 0, t ""]
+    | none => .col [.row [occ w (Display.entryAt p) .entryPoint .point, .slot 0], t ""]
+  | .end_ =>
+    -- The end of the root notebook's entries: the place to add one after
+    -- the last, or the one being added there.
+    match adding w Display.entriesPath with
+    | some at_ => hole w at_
+    | none => occ w Display.entriesPath .entryPoint .point
+  | .label =>
+    -- Where there's no value at all: the root of a document with none.
+    hole w l.path
+  | .params => value look w l
+  | .paramType =>
+    -- A parameter's definition, as its type: drawn if it has one, or one is being given.
+    match l.value with
+    | .record record =>
+      let fields := record.toList
+      if (slotOf fields Kinds.type_).isSome || pendingAt w (l.path ++ [.key Kinds.type_]) then
+        .row [dim ": ", at_ w l.path fields Kinds.type_]
+      else .row []
+    | _ => .row []
 
-/-- A parameter: its name, and its definition, a kid, of which its type
-is drawn. -/
-def paramShape (path : Path) (v? : Option Value) (deep : Deep) : B Form := do
-  match v?, Display.editingAt s path .edge with
-  | some (.cell c), none =>
-    return occ errors path .value (.row [t (s.doc.shown s.library c) .name, ← kid errors .follow .paramType]) (some c)
-  | _, _ => value s errors path v? false deep
+end forms
 
-/-- A parameter's definition, as its type: drawn if it has one, or one is
-being given. -/
-def paramTypeShape (path : Path) (v? : Option Value) : B Form := do
-  if ((v?.bind (·.field? Kinds.type_)).isSome || Display.pendingAt s (path ++ [.key Kinds.type_])) then
-    return .row [dim ": ", ← kid errors (.key Kinds.type_)]
-  else return .row []
+/-! ## A part's forms, kept -/
 
-/-- A lambda's parameters: each drawn as a parameter, unless the list is
-being replaced. -/
-def paramsShape (path : Path) (v? : Option Value) (deep : Deep) : B Form := do
-  match v?, Display.editingAt s path .edge with
-  | some (.list items), none =>
-    return occ errors path .value (container .bracket (← elements s errors path items.toList .param))
-  | _, _ => value s errors path v? false deep
+/-- A part's tree of forms: each node's own, as an incremental function
+of what a part is drawn under and its seed. An edit takes again the forms
+of the nodes it could change, and no others. -/
+def forms : Cached (prod Derived.Under (runs Derived.Seeds)) (runs (Tree.edits Form)) := Derived.owned shape
 
-/-- A notebook's entries, one under another, numbered. -/
-def entriesShape (path : Path) (v? : Option Value) (deep : Deep) : B Form := do
-  match v? with
-  | some (.list items) =>
-    let parts := (← elements s errors path items.toList).beside
-    let numbered := (List.range parts.length).zip parts |>.map fun (i, d) =>
-      (.row [dim (toString (i + 1) ++ (if i < 9 then "  " else " ")), d] : Form)
-    return .col (sep (t "") numbered)
-  | _ => value s errors path v? false deep
+theorem forms_ok : forms.ok := Derived.owned_ok shape
 
-/-- A section's body, one under another. -/
-def bodyShape (path : Path) (v? : Option Value) (deep : Deep) : B Form := do
-  match v? with
-  | some (.list items) => return .col (← elements s errors path items.toList).beside
-  | _ => value s errors path v? false deep
+/-! ## Boxes, from nothing -/
 
-/-- The label being typed for a new field. -/
-def labelShape (path : Path) : Form :=
-  match Display.editingAt s path .label with
-  | some (typed, _) => .row [occ errors path .fieldEnd (.line path typed .label true), dim ": ", .frame]
-  | none => .row []
+mutual
+/-- A tree of forms' boxes: each node's own form's, with its kids' in
+their slots. -/
+def boxOf (l : Look) : Tree Form → Box Mark
+  | .node form kids => form.box l (boxesOf l kids).toArray
 
-/-- The hole of an entry being added, as a kid: the step to it is its
-path's last. -/
-def addingKid (hole : Path) : B Form :=
-  match hole.getLast? with
-  | some step => kid errors step
-  | none => return .row []
+def boxesOf (l : Look) : List (Tree Form) → List (Box Mark)
+  | [] => []
+  | k :: ks => boxOf l k :: boxesOf l ks
+end
 
-/-- A part of the document that's an entry of the root notebook: the place
-to add an entry before it, and the entry. An entry being added before it
-is a line of its own, and takes that place. -/
-def entryShape (p : Position) : B Form := do
-  let path := Display.entryAt p
-  match Display.adding s path with
-  | some hole =>
-    let h ← addingKid errors hole
-    let item ← kid errors (.element p)
-    return .col [h, t "", item, t ""]
-  | none =>
-    let place := occ errors path .entryPoint .point
-    let item ← kid errors (.element p)
-    return .col [.row [place, item], t ""]
-
-/-- The end of the root notebook's entries: the place to add one after the
-last, or the one being added there. -/
-def endShape : B Form :=
-  match Display.adding s Display.entriesPath with
-  | some hole => addingKid errors hole
-  | none => return occ errors Display.entriesPath .entryPoint .point
-
-end Boxed
-
-open Boxed in
-/-- A value's own form and its kids: what's drawn at a path for a value,
-as its hint asks. -/
-def Boxed.shape (s : Shown) (path : Path) (hint : Display.Hint) (errors : List Path) (deep : Display.Deep)
-    (v : Option Value) : Form × List Display.Kid :=
-  let built : Display.B Form :=
-    match hint with
-    | .value plain => value s errors path v plain deep
-    | .name missing => pure (nameShape s errors path v missing)
-    | .param => paramShape s errors path v deep
-    | .paramType => paramTypeShape s errors path v
-    | .params => paramsShape s errors path v deep
-    | .entries => entriesShape s errors path v deep
-    | .body => bodyShape s errors path v deep
-    | .label => pure (labelShape s errors path)
-    | .entry p => entryShape s errors p
-    | .end_ => endShape s errors
-  let (form, kids) := built.run #[]
-  (form, kids.toList)
-
-namespace Boxed
-
-/-- A seed's own form and its kids: drawn from the selection as it's seen
-there, and the value without what's inside it. -/
-def framed (s : Shown) (seed : Display.Seed) : Form × List Display.Kid :=
-  shape { s with selection := Display.sees s seed } seed.path seed.hint seed.errors (Display.deepOf s seed.value)
-    (seed.value.map Display.shallow)
-
-/-- The boxes of a seed: its own form's, with its kids' in their places,
-as deep as `fuel`. -/
-def grow (s : Shown) (l : Look) : Nat → Display.Seed → Box Mark
-  | 0, _ => (dim "…").box l #[]
-  | fuel + 1, seed =>
-    let made := framed s seed
-    made.1.box l (made.2.map fun k => grow s l fuel (seed.kid s k)).toArray
+/-- A part's forms, from nothing. -/
+def partForms (seen : Display.Seen) (cells : Derived.Cells) (e : Display.Entry) : Tree Form :=
+  (forms.f ((Derived.narrow e seen, cells), Derived.seed e)).1
 
 /-- A part's boxes. -/
-def part (l : Look) (i : Display.Input) : Box Mark := grow i.shown l Display.depth (Display.partSeed i.item.entry)
+def part (l : Look) (seen : Display.Seen) (cells : Derived.Cells) (e : Display.Entry) : Box Mark :=
+  boxOf l (partForms seen cells e)
 
 /-- A document's parts, one under another: all of it, worked out from
 nothing. -/
 def page (l : Look) (d : Document) (c : Display.Seen) : Box Mark :=
-  match (((Display.entries d.root).map (Display.item fun x => d.cells[x]?)).map (Display.input c)).map (part l) with
+  match (Display.entries d.root).map (part l c d.cells) with
   | [] => (t "").box l #[]
   | first :: rest => .column 0 [] first rest
 

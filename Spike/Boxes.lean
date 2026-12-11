@@ -44,7 +44,7 @@ def oldStops (doc : Document) (entry : Display.Entry) (seen : Display.Seen) : Li
 /-- And as the boxes chosen for a width mark them. -/
 def newStops (doc : Document) (entry : Display.Entry) (seen : Display.Seen) (width : Nat) : List Occ :=
   let d : Density := ⟨1, 1⟩
-  let box := Boxed.part (look d) (Display.input seen (Display.item (fun c => doc.cells[c]?) entry))
+  let box := Boxed.part (look d) seen doc.cells entry
   (box.chosen (d.px width) (d.px 720)).val.marks.filterMap (·.stop?)
 
 /-- Whether two lists hold the same things as often. -/

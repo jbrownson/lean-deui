@@ -224,9 +224,20 @@ a query in its place) is a form of its own (`line`), with the path of
 what it's the text of: its box is marked as that text, which is where
 the caret is drawn and where a press finds a place among its characters.
 
-**The forms** are the ones in `Progred/Display.lean`, each written
-again: what was a line running on is a row, and what was lines is a
-column. After the Rust version's:
+**The forms are cut per value** (`Boxed.shape`): a node of a part's tree
+(`Progred/Derived/Tree.lean`) has its own form, from its label, the
+definitions its keys look up, and the selection where it's at the node
+or a step in. A `slot` is the kid's place among the value's own elements
+or fields; where a value has none, the node draws the hole itself. That
+is the cut `Progred/Derived/Forms.lean` makes for text in lines, and the
+laws about which nodes an edit can change are the same ones, proved for
+any forms (`Derived.owned_ok`): `Boxed.forms` is a part's tree of forms,
+kept, and `forms_ok` its law. There's one definition of these forms; a
+part's boxes from nothing (`Boxed.part`) are made from that tree.
+
+What they draw is what `Progred/Display.lean` does for text in lines,
+each written again: what was a line running on is a row, and what was
+lines is a column. After the Rust version's:
 
 - What's between delimiters is a row of the opening side, the content,
   and the closing side, and each side is drawn as tall as the row. A
