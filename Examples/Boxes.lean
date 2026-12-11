@@ -89,7 +89,7 @@ def laid (s : State) : Chosen (List Nat) :=
 def origin (s : State) : Point := ⟨margin s, margin s + (laid s).extent.ascent⟩
 
 def scene (s : State) : Scene :=
-  (laid s).place.scene.translate (origin s).x.count.toInt32 (origin s).y.count.toInt32
+  (laid s).place.scene.translate (origin s)
 
 /-- The stop after `p` among `stops`, or before it; the first if `p`
 isn't one. -/
@@ -131,7 +131,7 @@ end Examples.Boxes
 
 open Examples.Boxes in
 def main : IO Unit := do
-  let w ← Deui.Screen.Window.open "boxes" 560 420 (pixels := true)
+  let w ← Deui.Screen.Window.open "boxes" 560 420
   let (width, _) ← w.size
   loop w { chosen := [0], width, d := ← w.density }
   w.close

@@ -189,7 +189,6 @@ def settled (w : Window) : Window :=
   let made := w.grounding
   (w.edited ({ made.1 with reveal := false, toTop := false } : Model).emitted).scrolledTo made.1.toTop made.2
 
-def pointAt (x y : Float) : Point := ⟨.ofDevice x.floor.toInt64.toInt, .ofDevice y.floor.toInt64.toInt⟩
 
 /-- A path's field as a press or the pointer finds it: its carets, and
 how far along the whole path a point is. -/
@@ -204,10 +203,10 @@ def asked (w : Window) (laid : Laid) (p : Prompt) : App.Event → Option Model
   | .text t => some (Model.promptTyped w.m t)
   | .key code true mods => some (Model.promptKey w.m p code mods)
   | .press x y 0 true clicks mods =>
-    match laid.targetAt (pointAt x y), p with
+    match laid.targetAt (App.pointAt x y), p with
     | some (.prompt on), .path _ typed _ =>
       if on == Prompt.fieldTag then
-        (pathAt w laid typed (pointAt x y)).map fun (carets, along) =>
+        (pathAt w laid typed (App.pointAt x y)).map fun (carets, along) =>
           Model.promptFieldPressed w.m carets along clicks mods
       else some (Model.promptPressed w.m p on)
     | some (.prompt on), _ => some (Model.promptPressed w.m p on)
@@ -216,7 +215,7 @@ def asked (w : Window) (laid : Laid) (p : Prompt) : App.Event → Option Model
   | .move x y =>
     match p with
     | .path _ typed _ =>
-      (pathAt w laid typed (pointAt x y)).bind fun (carets, along) => Model.promptFieldDragged w.m carets along
+      (pathAt w laid typed (App.pointAt x y)).bind fun (carets, along) => Model.promptFieldDragged w.m carets along
     | _ => none
   | _ => none
 
@@ -235,21 +234,21 @@ def unasked (w : Window) (laid : Laid) : App.Event → Option Model
     | some made => some made
     | none => some { Model.key w.reading w.m code mods with reveal := true }
   | .press x y 0 true clicks mods =>
-    match laid.targetAt (pointAt x y) with
+    match laid.targetAt (App.pointAt x y) with
     | some (.menu on) => some (Model.menuPressed w.reading w.m on)
     | some (.offer index) => some (if w.m.menu.isSome then Model.menuClosed w.m else Model.clickedOffer w.m index)
     | some (.prompt _) => none
     | none =>
       some (if w.m.menu.isSome then Model.menuClosed w.m
-        else pressed w.look w.m laid.page (pointAt x y - laid.origin) clicks mods)
+        else pressed w.look w.m laid.page (App.pointAt x y - laid.origin) clicks mods)
   | .press _ _ 0 false _ _ => if w.m.drag.isSome then some { w.m with drag := none } else none
   | .move x y =>
     -- The pointer held down in the text being typed: what's selected
     -- follows it.
-    if w.m.drag.isSome then dragged w.look w.m laid.page (pointAt x y - laid.origin)
+    if w.m.drag.isSome then dragged w.look w.m laid.page (App.pointAt x y - laid.origin)
     else if w.m.menu.isNone then none
     else
-      let on := match laid.targetAt (pointAt x y) with
+      let on := match laid.targetAt (App.pointAt x y) with
         | some (.menu on) => some on
         | _ => none
       let moved := Model.menuMoved w.m on
@@ -272,7 +271,7 @@ def respond (w : Window) : App.Event → Window × Option Model
       ({ w with scroll := within w w.page (w.scroll - by_) }, none)
   | e =>
     let w := match e with
-      | .move x y => { w with pointer := some (pointAt x y) }
+      | .move x y => { w with pointer := some (App.pointAt x y) }
       | _ => w
     let laid := w.laid
     (w, match w.m.prompt with
@@ -483,12 +482,10 @@ def scene (w : Window) : Scene :=
   let carets := match caret with
     | some (f, at_, room) => caretShapes l Editor.picked Editor.accent f at_ room
     | none => []
-  let moved (at_ : Point) (s : Scene) : Scene := s.translate at_.x.count.toInt32 at_.y.count.toInt32
-  .group 0 0 (
-    moved laid.origin
-        (.group 0 0 ((mistaken ++ same ++ alike ++ pointed ++ selected ++ carets).map .shape ++
-          shown.map fun (at_, _, cut, _) => moved at_ cut.scene)) ::
-      laid.overs.map fun o => moved o.at_ o.placed.scene)
+  .group ⟨0, 0⟩ (
+    (Scene.group ⟨0, 0⟩ ((mistaken ++ same ++ alike ++ pointed ++ selected ++ carets).map .shape ++
+        shown.map fun (at_, _, cut, _) => cut.scene.translate at_)).translate laid.origin ::
+      laid.overs.map fun o => o.placed.scene.translate o.at_)
 
 end Window
 

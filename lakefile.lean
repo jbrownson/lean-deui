@@ -59,7 +59,7 @@ lean_exe todo_long where
   moreLinkObjs := #[libscreen]
   moreLinkArgs := #["-ldl"]
 
-/-- Boxes in a window: forms chosen for its width, in pixels. -/
+/-- Boxes in a window: forms chosen for its width. -/
 lean_exe boxes_window where
   root := `Examples.Boxes
   moreLinkObjs := #[libscreen]

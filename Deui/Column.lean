@@ -12,33 +12,36 @@ open Deui
 
 /-- A row: how tall it is, and what's in it, drawn from the row's top. -/
 structure Row where
-  h : Int32
+  h : Pixels
   s : Scene
 
 /-- Rows are replaced whole; the rows change as a list does. -/
 abbrev rowEdits : EditStructure := whole (plain Row)
 abbrev rowsEdits : EditStructure := Lists.editStructure rowEdits
 
+/-- So far down, and no way across. -/
+def down (y : Offset) : Point := ⟨0, y⟩
+
 /-- A row at `y`: its scene, in a group placed at the row's top. -/
-def placed (y : Int32) (s : Scene) : Scene := .group 0 y [s]
+def placed (y : Offset) (s : Scene) : Scene := .group (down y) [s]
 
 /-- The rows placed from `y` down, each below the one before. -/
-def place : List Row → Int32 → List Scene
+def place : List Row → Offset → List Scene
   | [], _ => []
   | r :: t, y => placed y r.s :: place t (y + r.h)
 
 /-- The column's scene. -/
-def view (rows : List Row) : Scene := .group 0 0 (place rows 0)
+def view (rows : List Row) : Scene := .group (down 0) (place rows 0)
 
 /-- Where the row at position `i` starts, the rows placed from `y`; past the
 end, where the column ends. -/
-def top : List Row → Nat → Int32 → Int32
+def top : List Row → Nat → Offset → Offset
   | [], _, y => y
   | _ :: _, 0, y => y
   | r :: t, i + 1, y => top t i (y + r.h)
 
 /-- How tall the row at position `i` is; past the end, nothing. -/
-def height : List Row → Nat → Int32
+def height : List Row → Nat → Pixels
   | [], _ => 0
   | r :: _, 0 => r.h
   | _ :: t, i + 1 => height t i
@@ -46,12 +49,12 @@ def height : List Row → Nat → Int32
 /-- The edits inserting a row at `i` makes: the row, placed where it goes,
 and the rows after it moved down by its height. -/
 def insertEdits (rows : List Row) (i : Nat) (r : Row) : List SceneEdit :=
-  [.insert i (placed (top rows i 0) r.s), .shift (i + 1) 0 r.h]
+  [.insert i (placed (top rows i 0) r.s), .shift (i + 1) (down r.h)]
 
 /-- The edits deleting the row at `i` makes: the row goes, and the rows
 after it move up by its height. -/
 def deleteEdits (rows : List Row) (i : Nat) : List SceneEdit :=
-  [.delete i, .shift i 0 (0 - height rows i)]
+  [.delete i, .shift i (down (-(height rows i : Offset)))]
 
 /-- The edits replacing the row at `i` makes, if there's a row there: with
 one as tall, the row goes and the new one goes where it was, the rows after
@@ -78,36 +81,40 @@ def inc : Inc (runs rowsEdits) (runs sceneEdits) := lift one
 
 /-! ## Proofs -/
 
-theorem add_right_comm (a b c : Int32) : a + b + c = a + c + b := by
-  rw [Int32.add_assoc, Int32.add_comm b, ← Int32.add_assoc]
+/-- Moving down twice is moving down by both. -/
+theorem down_add (a b : Offset) : down a + down b = down (a + b) := by
+  show (⟨0 + 0, a + b⟩ : Point) = ⟨0, a + b⟩
+  congr 1
 
-theorem add_sub_cancel' (a b : Int32) : a + b + (0 - b) = a := by
-  rw [Int32.add_assoc, Int32.sub_eq_add_neg 0, Int32.zero_add, ← Int32.sub_eq_add_neg,
-    Int32.sub_self, Int32.add_zero]
+theorem add_right_comm (a b c : Offset) : a + b + c = a + c + b :=
+  Offset.ext (by simp only [Offset.count_add]; omega)
+
+theorem add_sub_cancel' (a b : Offset) : a + b + (-b) = a :=
+  Offset.ext (by simp only [Offset.count_add, Offset.count_neg]; omega)
 
 /-- Placing rows from `y`, then moving them all down by `h`, is placing them
 from `y + h`. -/
-theorem shift_place (rows : List Row) (y h : Int32) :
-    shifted 0 h (place rows y) 0 = place rows (y + h) := by
+theorem shift_place (rows : List Row) (y h : Offset) :
+    shifted (down h) (place rows y) 0 = place rows (y + h) := by
   induction rows generalizing y with
   | nil => rfl
   | cons r t ih =>
-    simp only [place, shifted, ih, placed, Scene.translate, Int32.add_zero, add_right_comm]
+    simp only [place, shifted, ih, placed, Scene.translate, down_add, add_right_comm]
 
-theorem insert_core (rows : List Row) (i : Nat) (y h : Int32) (s : Scene) :
-    shifted 0 h (Lists.insert (place rows y) i (placed (top rows i y) s)) (i + 1) =
+theorem insert_core (rows : List Row) (i : Nat) (y : Offset) (h : Pixels) (s : Scene) :
+    shifted (down h) (Lists.insert (place rows y) i (placed (top rows i y) s)) (i + 1) =
       place (Lists.insert rows i ⟨h, s⟩) y := by
   induction rows generalizing i y with
   | nil => rfl
   | cons r t ih =>
     cases i with
     | zero =>
-      show placed y s :: shifted 0 h (place (r :: t) y) 0 = place (⟨h, s⟩ :: r :: t) y
+      show placed y s :: shifted (down h) (place (r :: t) y) 0 = place (⟨h, s⟩ :: r :: t) y
       rw [shift_place]; rfl
     | succ i => simp only [place, top, Lists.insert, shifted, ih]
 
-theorem delete_core (rows : List Row) (i : Nat) (y : Int32) :
-    shifted 0 (0 - height rows i) (Lists.remove (place rows y) i) i = place (Lists.remove rows i) y := by
+theorem delete_core (rows : List Row) (i : Nat) (y : Offset) :
+    shifted (down (-(height rows i : Offset))) (Lists.remove (place rows y) i) i = place (Lists.remove rows i) y := by
   induction rows generalizing i y with
   | nil => rfl
   | cons r t ih =>
@@ -115,7 +122,7 @@ theorem delete_core (rows : List Row) (i : Nat) (y : Int32) :
     | zero => simp only [place, height, Lists.remove, shift_place, add_sub_cancel']
     | succ i => simp only [place, height, Lists.remove, shifted, ih]
 
-theorem swap_core (rows : List Row) (i : Nat) (y : Int32) (r : Row)
+theorem swap_core (rows : List Row) (i : Nat) (y : Offset) (r : Row)
     (hi : i < rows.length) (hh : height rows i = r.h) :
     Lists.insert (Lists.remove (place rows y) i) i (placed (top rows i y) r.s) =
       place (Lists.update rowEdits rows i (.replace r)) y := by

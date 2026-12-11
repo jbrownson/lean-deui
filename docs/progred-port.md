@@ -212,7 +212,8 @@ completion, defs' `projection` and `offers`, handlers written in Grap.
   line's place: the Rust version tells the two apart by a clipboard
   format of its own, and here the clipboard is text, so text that
   spells a record is taken for one. The play harness presses and moves
-  the pointer too (`@x,y`, `@2h:x,y`, `~x,y`, `^`), and the fuzz mixes
+  the pointer too (`@x,y`, `@2h:x,y`, `~x,y`, `^`), and resizes the
+  window (`%w,h`) or changes its density (`%n`), and the fuzz mixes
   those in. As in the Rust version, a line that's selected is always
   being typed in: there's no line selected whole with no caret, the
   caret is the selection, and what's selected is what's selected of the

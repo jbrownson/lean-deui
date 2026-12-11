@@ -30,9 +30,9 @@ module does.
   place), `patch`, `diff` from any list to any other, and `map.inc`, which
   maps an `Inc` over lists, with its derivative `dmap`. From
   [lean-puri](https://github.com/jbrownson/lean-puri)'s port.
-- `Scene.lean`: what's on the screen. A scene is a tree of fills, labels,
-  targets, rings, shapes and groups, each at an offset from its group, so moving anything
-  is one edit. A group's children are edited by position, and `shift`
+- `Scene.lean`: what's on the screen. A scene is a tree of shapes,
+  targets and groups, a group at an offset from the group it's in, so moving anything
+  is one edit. Every place and length in it is pixels, by its type. A group's children are edited by position, and `shift`
   translates every child from a position on, so a column takes a change in
   one edit. `hit` finds the topmost target under a point, as its path
   through each group's children and its tag.
@@ -98,11 +98,12 @@ module does.
   the scene, set at launch and then changed only by the edits `turns`
   gives, which `screen.c` applies as `SceneEdit.apply` does, reading them
   as Lean values; ThorVG keeps a paint for each part that's drawn, and a
-  frame only asks it to draw them. [SDL3](https://libsdl.org) gives the
+  frame only asks it to draw them. A window measures in the display's
+  pixels and says its density, how many pixels a stated unit is. [SDL3](https://libsdl.org) gives the
   window, its events, the clipboard and the platform's dialogs, [wgpu-native](https://github.com/gfx-rs/wgpu-native)
   WebGPU, and [ThorVG](https://www.thorvg.org)'s WebGPU engine draws. Outside
   the proofs: what's proved stops at the scene edits sent to the screen.
-- `Font.lean`, `native/text.c`: text. A label names one of two fonts, a
+- `Font.lean`, `native/text.c`: text. A text shape names one of two fonts, a
   proportional one and a monospace one, and `Font.width` says how wide a
   text is set in one, in pixels: what a layout measures with, and the same
   shaping the screen then draws. [HarfBuzz](https://harfbuzz.github.io)
@@ -135,8 +136,8 @@ module does.
   placing gives each leaf its room and has it draw shapes: outlines
   filled or stroked, text on its baseline, and delimiters drawn as tall
   as what's between them. The arrow keys' stops come
-  from the layout chosen, not from where things landed. A window opened
-  with `pixels` measures in pixels and draws shapes as they are. A
+  from the layout chosen, not from where things landed. A window
+  measures in pixels and draws shapes as they are. A
   tree of values' boxes are chosen and placed value by value, each
   value keeping what it chose and where it was put, with the law that
   what's kept is the whole chosen and placed (`fitted_ok`,
@@ -155,13 +156,14 @@ module does.
   wheel scrolls. Its view is what shows of the scrolled list, then those
   rows on the screen, each `cached` and joined by `compose`, so its law
   (`viewOk`) follows from theirs. Only the rows that show are in the
-  scene.
+  scene. Its lengths are stated in units and scaled by the window's
+  density; it's made for the density and size its window opened with.
 - `TodoPlay.lean` (`todo`): plays events through the to-do list, and prints
   the items left and whether the scene on screen is their view.
 - `TodoWindow.lean` (`todo_window`): the to-do list in a window.
 - `TodoLong.lean` (`todo_long`): the to-do list with 10,000 items.
-- `Boxes.lean` (`boxes_window`): boxes in a window that measures in
-  pixels (`docs/boxes.md`).
+- `Boxes.lean` (`boxes_window`): boxes in a window, their forms chosen
+  for its width (`docs/boxes.md`).
 
 ## Progred
 
@@ -329,7 +331,7 @@ lake build progred && .lake/build/bin/progred examples/tour.gid # Progred, on a 
 .lake/build/bin/progred notes.gid                       # or on a file it makes or opens
 lake build progred_play && .lake/build/bin/progred_play # plays keys through Progred, with no window
 .lake/build/bin/progred_play '<tab> note <enter> eva <enter> add <enter> 1 <enter> <tab> 2 <enter>' # or keys of your own
-.lake/build/bin/progred_play examples/tour.gid fuzz 300 # or keys picked at random, saying only what went wrong
+.lake/build/bin/progred_play examples/tour.gid fuzz 300 # or keys, the pointer and the window's size picked at random, saying only what went wrong
 .lake/build/bin/progred examples/projections.gid        # kinds drawn by projections in the document
 lake build gid_show && .lake/build/bin/gid_show 400 examples/tour.gid  # a file's page as text, at a width
 lake build progred_measure && .lake/build/bin/progred_measure 1000 examples/tour.gid 1000  # what laying out and each kind of event take, on the tour and a notebook of 1000 entries

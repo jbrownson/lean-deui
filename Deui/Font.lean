@@ -28,7 +28,7 @@ def Font.width (f : Font) (size : UInt32) (text : String) : Nat :=
 private opaque textHeight (font : UInt8) (size : UInt32) : UInt32
 
 /-- How tall text set in a font is: the font's ascent and its descent at
-`size` pixels, to the pixel above. A label is drawn within this from its
+`size` pixels, to the pixel above. Text is drawn within this from its
 top, the tails of its letters (g, y) included. -/
 def Font.height (f : Font) (size : UInt32) : Nat :=
   (textHeight (match f with | .sans => 0 | .mono => 1) size).toNat

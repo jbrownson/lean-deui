@@ -203,8 +203,8 @@ A stroke is centred on its outline, so a border one pixel wide drawn as
 a stroke along whole pixels would lie half in each of two. A border is a
 fill between two outlines (`frame`): all of it on whole pixels.
 
-**A window in pixels.** `Window.open … (pixels := true)` gives a window
-that measures in the display's pixels: the scene is drawn as it is, the
+**A window is in pixels.** A window (`Window.open`) measures in the
+display's pixels: the scene is drawn as it is, the
 pointer and the window's size come in pixels, and the window says its
 density (`Window.density`, and the `density` event when it changes, as
 when the window goes to another display). The density is the system's
@@ -224,15 +224,28 @@ The one law here is `Shape.moved_moved`: moving a shape twice is moving
 it once by both, which is why the screen may move what it keeps by
 adding.
 
-**What's still two ways.** A window measures one of two ways: the to-do
-examples (`todo_window`, `todo_long`) still give lengths as bare numbers
-in the system's units, which the screen scales, and draw with the fills,
-labels and rings from before, whose places are 32-bit numbers, as a
-group's place and what a `translate` moves by are. `progred` and
-`boxes_window` measure in pixels, and what they draw is groups and
-shapes, whose points are `Offset`s. With the examples moved over there'd
-be one way to measure, and the scene's numbers would be pixels by their
-type.
+**One way to measure.** A scene (`Deui/Scene.lean`) is shapes, targets
+and groups:
+
+```lean
+inductive Scene where
+  | target (at_ : Point) (width height : Pixels) (tag : UInt32)
+  | group (at_ : Point) (children : List Scene)
+  | shape (s : Shape)
+```
+
+A group's place, a target's place and size, and what an edit moves by
+(`SceneEdit.translate`, `shift`) are `Point`s and `Pixels`, as a shape's
+points are: nothing in a scene is a bare number but a color and a tag.
+The to-do examples state their lengths in units and scale them by their
+window's density, as `progred` and `boxes_window` do. They're made for
+the density and the size their window opened with, and don't follow a
+change of either.
+
+What still counts in bare whole numbers is the scrolled list under the
+to-do examples (`Deui/Scroll.lean`, `Deui/Drawing.lean`): a row's height
+is a `Nat` and how far it's scrolled an `Int`, and `Deui/Drawn.lean`
+turns those into `Offset`s where it makes the scene.
 
 ## The editor's forms
 
@@ -672,7 +685,8 @@ plays forty steps at random a run, checks those, says where a handler
 left the selection for settling to land, writes the document and reads
 it back, and takes every step back to the document it began from:
 nothing wrong in 300 runs on the tour, 300 on the projections example
-and 200 from an empty document. `gid_show` prints a file's page as text
+and 200 from an empty document. A step in ten or so is the window
+resized, from 120 pixels wide to 1,400, or its density changed. `gid_show` prints a file's page as text
 at a width, and `progred_measure` times laying out and each kind of
 event.
 
@@ -917,6 +931,15 @@ fit before and after aren't chosen again.
 
 ## What was decided
 
+- **A window measures in pixels, and there's no other kind.** The window
+  that measured in the system's units and had the screen scale what it
+  drew is gone, with the scene's fills, labels and rings, whose places
+  were 32-bit numbers: the to-do examples draw shapes, and state their
+  lengths through the density.
+- **What only the text in lines used is deleted from `Deui`**:
+  `Anchored.lean`, `Join.lean`, `Redraw.lean`, `Spans.lean` and
+  `Cached.lift`. What `Spans.lean` proved of a list about one position
+  is at the end of `Lists.lean`.
 - **The text in lines is deleted**, with everything only it used:
   `Deui/Fit.lean` and `Deui/Text.lean`, the projection onto them in
   `Progred/Display.lean`, the lines view and its app in

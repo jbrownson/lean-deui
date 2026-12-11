@@ -11,6 +11,7 @@ def many : Nat → List Item
   | 0 => []
   | n + 1 => ⟨s!"item {10000 - n}", false⟩ :: many n
 
-def main : IO Unit :=
-  Deui.Screen.run app "deui" 360 400 1579292
-    ⟨[], many 10000, 0⟩
+def main : IO Unit := do
+  let w ← Deui.Screen.Window.open "deui" 360 400
+  let (width, height) ← w.size
+  Deui.Screen.run (app (← w.density) width height) w 0x18191C ⟨[], many 10000, 0⟩

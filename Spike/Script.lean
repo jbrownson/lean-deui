@@ -1,7 +1,8 @@
 import Deui.App
 
 /-! Events written out as words, for playing through an editor with no
-window: keys, what's typed, the pointer; and words picked at random. -/
+window: keys, what's typed, the pointer, the window resized or moved to a
+display of another density; and words picked at random. -/
 
 open Deui
 
@@ -30,12 +31,23 @@ def pointer (word : String) : Option (List App.Event) :=
       [.press x y 0 true clicks mods] ++ (if flags.contains 'h' then [] else [.press x y 0 false clicks mods])
   else none
 
+/-- The window, written out: `%w,h` is the window resized to so many
+pixels, and `%n` its display now showing a unit as `n` 480ths of a
+pixel. -/
+def window (word : String) : Option (List App.Event) :=
+  if word.startsWith "%" then
+    match ((word.drop 1).toString.splitOn ",").map (·.toNat?) with
+    | [some width, some height] => some [.resize width.toUInt32 height.toUInt32]
+    | [some pixels] => some [.density ⟨pixels, 480⟩]
+    | _ => none
+  else none
+
 /-- A step written out: words apart by spaces, each typed as it is, or a
 key in angle brackets: `<enter>`, `<tab>`, `<c-z>`, `<s-enter>`; or the
-pointer (`pointer`). -/
+pointer (`pointer`); or the window (`window`). -/
 def script (s : String) : List App.Event :=
   (s.splitOn " ").flatMap fun word =>
-    match pointer word with
+    match (pointer word).orElse fun _ => window word with
     | some events => events
     | none =>
     if word.startsWith "<" && word.endsWith ">" && word.length > 2 then
@@ -75,9 +87,10 @@ def fuzzKeys : List String :=
 
 /-- A fuzz's next step: one of the keys, or now and then the pointer,
 pressed somewhere in the window, once or twice or three times, with Shift
-or held, or moved, or let go. -/
+or held, or moved, or let go; or the window resized, from too narrow for
+most lines to wider than any, or its display's density changed. -/
 def fuzzWord : IO String := do
-  let pick ← IO.rand 0 (fuzzKeys.length + 9)
+  let pick ← IO.rand 0 (fuzzKeys.length + 13)
   if h : pick < fuzzKeys.length then return fuzzKeys[pick]
   let x ← IO.rand 0 600
   let y ← IO.rand 30 330
@@ -88,4 +101,6 @@ def fuzzWord : IO String := do
   | 4 => return s!"@sh:{x},{y}"
   | 5 | 6 => return s!"~{x},{y}"
   | 7 | 8 => return s!"@c:{x},{y}"
-  | _ => return "^"
+  | 9 => return "^"
+  | 10 | 11 | 12 => return s!"%{← IO.rand 120 1400},{← IO.rand 80 900}"
+  | _ => return s!"%{[480, 600, 720, 960].getD (← IO.rand 0 3) 480}"

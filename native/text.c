@@ -2,7 +2,7 @@
 // ==============================
 //
 // How wide text is, and the outlines to draw it by: the effects under
-// Deui/Font.lean, and what the screen draws labels from. HarfBuzz shapes
+// Deui/Font.lean, and what the screen draws text from. HarfBuzz shapes
 // the text, which is to say picks the glyphs and places them, and gives
 // each glyph's outline. It's opened with dlopen on first use; only its
 // header is needed to build.
@@ -407,7 +407,7 @@ void deui_outline_free(DeuiOutline* out) {
 // it's given: the fonts are part of the program. Nothing's remembered here:
 // what asks keeps what it's told (`Progred/Layout.lean`'s spans do).
 // How tall a font's text is at a size: its ascent and its descent, to the
-// pixel above. What a label is drawn within, from its top.
+// pixel above. What text is drawn within, from its top.
 uint32_t deui_text_height(uint8_t font, uint32_t size) {
   pthread_mutex_lock(&dt.lock);
   dt_ready();

@@ -13,14 +13,14 @@ namespace Deui.App
 open Deui
 
 /-- An event, as the screen reports it. Coordinates are from the window's
-top left, in what the window measures in: its system's units, or pixels
-(`Screen.Window.open`). A key is its character in lower case, or Return
+top left, in the display's pixels. A key is its character in lower case, or Return
 13, Tab 9, Escape 27, Backspace 127, Delete 63272, the arrows up, down,
 left and right from 63232, Home 63273, End 63275, Page Up 63276, Page Down
 63277; `mods` says which modifiers were held (`Mods`). Text is what the
 keys typed, never a control character. A scroll's `dy` is toward the top.
-`resize` gives the window's new size, and `density` how many pixels the
-system's unit now is, as when the window goes to another display. -/
+`resize` gives the window's new size, in pixels, and `density` how many
+pixels the system's unit now is, as when the window goes to another
+display. -/
 inductive Event where
   /-- A mouse button, down or up; which press in a row this is (1, or 2
   for the second of a double click, and so on); and the modifiers held, as
@@ -67,8 +67,8 @@ variable {cs : EditStructure} (app : App cs)
 
 def Model.scene {app : App cs} (m : Model app) : Scene := m.shown.1
 
-/-- A pointer's coordinate, in whole pixels. -/
-def coordinate (v : Float) : Int32 := (max v 0).toUInt32.toInt32
+/-- Where the pointer is, to the pixel it's in. -/
+def pointAt (x y : Float) : Point := ⟨.ofDevice x.floor.toInt64.toInt, .ofDevice y.floor.toInt64.toInt⟩
 
 /-- A handler made of four: from the state and what a press hit, which key
 went down, what was typed, or how far the wheel turned. A button pressed
@@ -79,7 +79,7 @@ def handlers {cs : EditStructure} {Kept : Type} (press : cs.Value → Hit → Li
     (scroll : cs.Value → Float → List cs.Edit) (state : cs.Value) (scene : Scene) (_ : Kept) :
     Event → List cs.Edit
   | .press x y _ true _ _ =>
-    match scene.hit (coordinate x) (coordinate y) with
+    match scene.hit (pointAt x y) with
     | some h => press state h
     | .none => []
   | .key code true _ => key state code

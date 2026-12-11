@@ -28,7 +28,7 @@ end
 
 mutual
 def sceneSize : Scene → Nat
-  | .group _ _ cs => 1 + sceneSizes cs
+  | .group _ cs => 1 + sceneSizes cs
   | _ => 1
 def sceneSizes : List Scene → Nat
   | [] => 0

@@ -5,5 +5,7 @@ import Deui.Screen
 
 open Examples.Todo
 
-def main : IO Unit :=
-  Deui.Screen.run app "deui" 360 400 1579292 items
+def main : IO Unit := do
+  let w ← Deui.Screen.Window.open "deui" 360 400
+  let (width, height) ← w.size
+  Deui.Screen.run (app (← w.density) width height) w 0x18191C items

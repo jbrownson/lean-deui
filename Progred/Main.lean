@@ -46,7 +46,7 @@ unsafe def main (args : List String) : IO Unit := do
     answer := Screen.fileAnswer
     ask := fun question accept => Screen.ask "Progred" question accept "Cancel" }
   let give := Outside.edits rt memo functions Outside.Files.onDisk dialogs ⟨Screen.clipboardSet, Screen.clipboardGet⟩
-  let screen ← Screen.Window.open "Progred" 1000 720 (pixels := true)
+  let screen ← Screen.Window.open "Progred" 1000 720
   let (width, height) ← screen.size
   loop screen give (← IO.mkRef "Progred") { m := { doc, file }, d := ← screen.density, width, height }
   screen.close

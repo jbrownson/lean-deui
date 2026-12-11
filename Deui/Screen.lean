@@ -21,15 +21,13 @@ def Window : Type := WindowPointed.type
 
 instance : Nonempty Window := WindowPointed.property
 
-/-- A window of the given size in its system's units, with its title.
-It measures in those units: a scene's coordinates and the pointer's are in
-them, and the screen scales what's drawn to the display's pixels. Or, with
-`pixels`, it measures in the display's pixels: a scene's coordinates, the
-pointer's and the window's size are pixels, nothing is scaled, and the
-program scales the lengths it states by the window's density
-(`Density.px`). -/
+/-- A window of the given size in its system's units, with its title. It
+measures in the display's pixels: a scene's places and lengths, the
+pointer's place and the window's size are pixels (`Pixels`, `Offset`),
+nothing is scaled, and a program scales the lengths it states by the
+window's density (`Density.px`). -/
 @[extern "deui_window_open"]
-opaque Window.open (title : @& String) (width height : UInt32) (pixels : Bool := false) : IO Window
+opaque Window.open (title : @& String) (width height : UInt32) : IO Window
 
 @[extern "deui_window_density"]
 private opaque Window.density480 (w : @& Window) : IO UInt32
@@ -128,8 +126,9 @@ coordinate as a Float's 64 bits in two words, high first.
   6                   the window asked to close
   7                   the mouse left the window
   8 on                the window gained (1) or lost (0) the focus
-  9 width height      the window's new size
-  10 pixels           how many pixels the system's unit is now, in 480ths -/
+  9 width height      the window's new size, in pixels
+  10 pixels           how many pixels the system's unit is now, in 480ths
+A coordinate is in pixels. -/
 
 def float (ws : Array UInt32) (i : Nat) : Float :=
   Float.ofBits ((ws.getD i 0).toUInt64 <<< 32 ||| (ws.getD (i + 1) 0).toUInt64)
@@ -192,12 +191,12 @@ partial def loopWith (app : App cs) (outside : cs.Value → IO (List cs.Edit)) (
   unless es.any (· matches .close) do
     loopWith app outside w background m
 
-/-- Runs an app in a window of the given size on a background of 0xRRGGBB,
-from `state`, until the window closes. `outside`, if given, supplies edits from outside the app after each
-batch of events. -/
-def run (app : App cs) (title : String) (width height background : UInt32)
+/-- Runs an app in a window on a background of 0xRRGGBB, from `state`,
+until the window closes, and closes it. The window comes open, so the app
+can be made for its density and its size. `outside`, if given, supplies
+edits from outside the app after each batch of events. -/
+def run (app : App cs) (w : Window) (background : UInt32)
     (state : cs.Value) (outside : Option (cs.Value → IO (List cs.Edit)) := none) : IO Unit := do
-  let w ← Window.open title width height
   let m := start app state
   w.setScene m.scene
   match outside with

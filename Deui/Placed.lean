@@ -20,13 +20,13 @@ mutual
 leaf, at its place in the group it's in. A mark draws nothing of its
 own. -/
 def Placed.scene : Placed M → Scene
-  | .shapes _ drawn => .group 0 0 (drawn.map .shape)
+  | .shapes _ drawn => .group ⟨0, 0⟩ (drawn.map .shape)
   | .mark _ _ kid => kid.scene
-  | .group _ kids => .group 0 0 (Placed.scenes kids)
+  | .group _ kids => .group ⟨0, 0⟩ (Placed.scenes kids)
 
 def Placed.scenes : List (Point × Placed M) → List Scene
   | [] => []
-  | (at_, kid) :: rest => kid.scene.translate at_.x.count.toInt32 at_.y.count.toInt32 :: Placed.scenes rest
+  | (at_, kid) :: rest => kid.scene.translate at_ :: Placed.scenes rest
 end
 
 mutual

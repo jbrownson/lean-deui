@@ -29,8 +29,9 @@ Read `README.md` first for what the repository is.
   must run.
 - For a new law, run a sabotage check: break the code or the law and
   confirm the checker rejects it.
-- `native/screen.c` reads Lean values by their layout: a constructor's
-  object fields, then its scalars. When a type it reads changes, check the
+- `native/screen.c` reads Lean values (`Scene`, `SceneEdit`, `Shape`,
+  `Point`) by their layout: a constructor's object fields, then its
+  scalars. When a type it reads changes, check the
   layout with `set_option trace.compiler.ir.result true`.
 - Text is measured and drawn by `native/text.c` alone, with the fonts in
   `assets/`. `Font.width` must stay a function of its arguments: the
@@ -79,8 +80,10 @@ Read `README.md` first for what the repository is.
   (the laws say none happens; this looks).
   `unwind` before the keys plays them, takes every step back, and says
   whether that's the document it began from. `progred_play examples/tour.gid fuzz 300`
-  plays keys picked at random and says only what went wrong, and after
-  which keys: run it after a change to a handler or to the forms.
+  plays keys, the pointer and the window resized (`%w,h`) or at another
+  density (`%n`, in 480ths), picked at random, and says only what went
+  wrong, and after which steps: run it after a change to a handler, to the
+  forms or to the window.
 - The selection is always somewhere that's drawn: `Window.settled_grounded`,
   whatever window is settled, after an event's edits, edits from outside
   or a new size. What makes it true is `Window.settled`, which lands a

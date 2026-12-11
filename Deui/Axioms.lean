@@ -36,7 +36,7 @@ new axiom. -/
 /-- info: 'Deui.Lists.Scrolled.view_inc_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Deui.Lists.Scrolled.view_inc_ok
 
-/-- info: 'Deui.Drawing.inc_ok' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Deui.Drawing.inc_ok' depends on axioms: [propext] -/
 #guard_msgs in #print axioms Deui.Drawing.inc_ok
 
 /-- info: 'Deui.Cached.second_ok' does not depend on any axioms -/

@@ -4,20 +4,16 @@
 // The effects in Deui/Screen.lean. SDL3 gives the window and its events,
 // wgpu-native gives WebGPU on Vulkan (or Metal, or DirectX), and ThorVG's
 // WebGPU engine draws onto the window's surface. The three are opened with
-// dlopen on first use; their headers only supply the types. A label is
-// drawn as the outlines of its text, shaped by HarfBuzz (text.c).
+// dlopen on first use; their headers only supply the types. Text is drawn
+// as its outlines, shaped by HarfBuzz (text.c).
 //
 // One window at a time. Events cross into Lean as words; the scene and its
 // edits are read as Lean values, laid out as lean.h says: a constructor's
-// object fields first, then its scalars, Int32 and UInt32 as 4 bytes each.
+// object fields first, then its scalars, a UInt32 as 4 bytes.
 //
-// A window measures one of two ways, said when it's opened. In the
-// system's units, Lean's coordinates are the window's, as SDL reports the
-// mouse in; the window has the display's full resolution, and the kept
-// scene is drawn scaled by its pixel density. In pixels, Lean's coordinates
-// are the display's pixels: the scene is drawn as it is, the pointer and
-// the window's size are reported in pixels, and Lean is told how many
-// pixels a unit is, to scale the lengths it states.
+// Lean's coordinates are the display's pixels: the scene is drawn as it
+// is, the pointer and the window's size are reported in pixels, and Lean is
+// told how many pixels the system's unit is, to scale the lengths it states.
 //
 // The screen keeps a copy of the scene, set once and then changed only by
 // the scene's edits, as SceneEdit.apply makes them, and ThorVG keeps a paint
@@ -92,7 +88,6 @@ static __typeof__(tvg_canvas_remove)* ds_tvg_canvas_remove;
 static __typeof__(tvg_paint_rel)* ds_tvg_paint_rel;
 static __typeof__(tvg_shape_reset)* ds_tvg_shape_reset;
 static __typeof__(tvg_canvas_update)* ds_tvg_canvas_update;
-static __typeof__(tvg_paint_scale)* ds_tvg_paint_scale;
 static __typeof__(tvg_scene_remove)* ds_tvg_scene_remove;
 static __typeof__(tvg_scene_insert)* ds_tvg_scene_insert;
 static __typeof__(tvg_scene_add)* ds_tvg_scene_add;
@@ -166,7 +161,6 @@ static bool ds_load(void) {
   ok = ok && (ds_tvg_paint_rel = (__typeof__(tvg_paint_rel)*)dlsym(libtvg, "tvg_paint_rel"));
   ok = ok && (ds_tvg_shape_reset = (__typeof__(tvg_shape_reset)*)dlsym(libtvg, "tvg_shape_reset"));
   ok = ok && (ds_tvg_canvas_update = (__typeof__(tvg_canvas_update)*)dlsym(libtvg, "tvg_canvas_update"));
-  ok = ok && (ds_tvg_paint_scale = (__typeof__(tvg_paint_scale)*)dlsym(libtvg, "tvg_paint_scale"));
   ok = ok && (ds_tvg_scene_remove = (__typeof__(tvg_scene_remove)*)dlsym(libtvg, "tvg_scene_remove"));
   ok = ok && (ds_tvg_scene_insert = (__typeof__(tvg_scene_insert)*)dlsym(libtvg, "tvg_scene_insert"));
   ok = ok && (ds_tvg_scene_add = (__typeof__(tvg_scene_add)*)dlsym(libtvg, "tvg_scene_add"));
@@ -193,7 +187,6 @@ struct DsNode;
 
 static struct {
   bool           open;
-  bool           pixels;      // whether Lean's coordinates are pixels
   SDL_Window*    window;
   WGPUInstance   instance;
   WGPUSurface    surface;
@@ -201,10 +194,7 @@ static struct {
   WGPUDevice     device;
   Tvg_Canvas     canvas;
   Tvg_Paint      background;  // a shape filling the window, below the scene
-  Tvg_Paint      base;        // a scene holding the kept scene's paint,
-                              // scaled by the pixel density unless Lean's
-                              // coordinates are pixels
-  float          density;     // what the base is scaled by
+  Tvg_Paint      base;        // a scene holding the kept scene's paint
   struct DsNode* root;        // the kept scene
   int            width;       // the canvas's target, in pixels
   int            height;
@@ -344,9 +334,8 @@ static u32 ds_density(void) {
 
 // A window of the given size in the system's units, taking text input,
 // with a WebGPU device for its surface and a ThorVG canvas drawing onto
-// it. `pixels` says Lean's coordinates are to be pixels.
-lean_obj_res deui_window_open(b_lean_obj_arg title, uint32_t width, uint32_t height, uint8_t pixels,
-                              lean_obj_arg world) {
+// it.
+lean_obj_res deui_window_open(b_lean_obj_arg title, uint32_t width, uint32_t height, lean_obj_arg world) {
   if (!ds_load()) {
     return ds_fail("screen: SDL3, wgpu-native and ThorVG (libSDL3.so.0, libwgpu_native.so, libthorvg-1.so.1) not all found");
   }
@@ -358,9 +347,9 @@ lean_obj_res deui_window_open(b_lean_obj_arg title, uint32_t width, uint32_t hei
   }
   // SDL's unit is the system's where a window has more pixels than units,
   // and a pixel where it hasn't: there the display says how much larger
-  // things are to be, and a window that measures in pixels scales the size
-  // asked for by that, as it will what it draws.
-  float content = pixels ? ds_SDL_GetDisplayContentScale(ds_SDL_GetPrimaryDisplay()) : 1.0f;
+  // things are to be, and the size asked for is scaled by that, as what's
+  // drawn will be.
+  float content = ds_SDL_GetDisplayContentScale(ds_SDL_GetPrimaryDisplay());
   content = content > 0.0f ? content : 1.0f;
   ds.window = ds_SDL_CreateWindow(lean_string_cstr(title), (int)((float)width * content + 0.5f),
     (int)((float)height * content + 0.5f), SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
@@ -385,8 +374,6 @@ lean_obj_res deui_window_open(b_lean_obj_arg title, uint32_t width, uint32_t hei
   ds.base = ds_tvg_scene_new();
   ds_tvg_canvas_add(ds.canvas, ds.background);
   ds_tvg_canvas_add(ds.canvas, ds.base);
-  ds.density = 0;
-  ds.pixels = pixels != 0;
   ds.root = NULL;
   ds_SDL_StartTextInput(ds.window);
   ds.width = 0;
@@ -665,9 +652,9 @@ static void ds_text(DsWords* b, const char* s) {
 // them; nothing for the rest.
 static void ds_event(DsWords* b, SDL_Event* ev) {
   u32 at = b->n;
-  // The pointer is where SDL says, in its units; in pixels, that many
+  // The pointer is where SDL says, in its units: in pixels, that many
   // times the pixels to a unit.
-  double k = ds.pixels ? (double)ds_pixel_density() : 1.0;
+  double k = (double)ds_pixel_density();
   ds_put(b, 0);
   switch (ev->type) {
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
@@ -715,14 +702,8 @@ static void ds_event(DsWords* b, SDL_Event* ev) {
       ds_put(b, 8);
       ds_put(b, ev->type == SDL_EVENT_WINDOW_FOCUS_GAINED ? 1 : 0);
       break;
-    case SDL_EVENT_WINDOW_RESIZED:
     case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
-      // The window's size, in what Lean's coordinates are: SDL says both,
-      // and the other is nothing.
-      if ((ev->type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED) != ds.pixels) {
-        b->n = at;
-        return;
-      }
+      // The window's size in pixels.
       ds_put(b, 9);
       ds_put(b, (u32)ev->window.data1);
       ds_put(b, (u32)ev->window.data2);
@@ -762,11 +743,11 @@ lean_obj_res deui_window_wait(b_lean_obj_arg w, uint32_t ms, lean_obj_arg world)
 // The kept scene
 // --------------
 
-// A part of the scene, at (x, y) in its group. A fill, a label, a ring, a
-// shape or a group has a paint, in its group's; a target has none. A
-// group's paint is a ThorVG scene holding its children's, in order. A
-// shape's points are its own, and its (x, y) is how far it's been moved.
-enum { DS_FILL = 0, DS_LABEL = 1, DS_TARGET = 2, DS_GROUP = 3, DS_RING = 4, DS_SHAPE = 5 };
+// A part of the scene, at (x, y) in its group. A shape or a group has a
+// paint, in its group's; a target has none. A group's paint is a ThorVG
+// scene holding its children's, in order. A shape's points are its own,
+// and its (x, y) is how far it's been moved.
+enum { DS_TARGET = 0, DS_GROUP = 1, DS_SHAPE = 2 };
 
 typedef struct DsNode {
   int             kind;
@@ -794,14 +775,10 @@ static void ds_place(DsNode* n) {
   }
 }
 
-// A constructor's scalar field: a UInt32's or an Int32's bits, the k-th
-// 4-byte scalar after its `objs` object fields.
+// A constructor's scalar field: a UInt32, the k-th 4-byte scalar after its
+// `objs` object fields.
 static u32 ds_u32(b_lean_obj_arg o, unsigned objs, unsigned k) {
   return lean_ctor_get_uint32(o, objs * sizeof(void*) + 4 * k);
-}
-
-static float ds_i32(b_lean_obj_arg o, unsigned objs, unsigned k) {
-  return (float)(int32_t)ds_u32(o, objs, k);
 }
 
 // A Nat, as a position: past what a u32 holds, past every end.
@@ -946,65 +923,26 @@ static Tvg_Paint ds_shape(b_lean_obj_arg s) {
 static void ds_kid_put(DsNode* g, u32 i, DsNode* kid);
 
 // A scene, read from its Lean value:
-//   fill (x y w h : Int32) (color : UInt32)            no objects; 5 scalars
-//   label (x y : Int32) (size color : UInt32) text     1 object; 4 scalars
-//   target (x y w h : Int32) (tag : UInt32)            no objects; 5 scalars
-//   group (x y : Int32) (children : List Scene)        1 object; 2 scalars
-//   ring (x y w h round thick : Int32) (color : UInt32) no objects; 7 scalars
-//   shape (s : Shape)                                  1 object
+//   target (at : Point) (width height : Pixels) (tag : UInt32)
+//                                          tag 0; 3 objects; 1 scalar
+//   group (at : Point) (children : List Scene)
+//                                          tag 1; 2 objects
+//   shape (s : Shape)                      tag 2; 1 object
+// A Point is two objects, each an Int.
 static DsNode* ds_read(b_lean_obj_arg s) {
   DsNode* n = ds_mem(calloc(1, sizeof(DsNode)));
   n->kind = lean_ptr_tag(s);
-  uint8_t r, g, b;
-  if (n->kind == DS_FILL) {
-    n->x = ds_i32(s, 0, 0);
-    n->y = ds_i32(s, 0, 1);
-    n->paint = ds_tvg_shape_new();
-    ds_tvg_shape_append_rect(n->paint, 0, 0, ds_i32(s, 0, 2), ds_i32(s, 0, 3), 0, 0, true);
-    ds_rgb(ds_u32(s, 0, 4), &r, &g, &b);
-    ds_tvg_shape_set_fill_color(n->paint, r, g, b, 255);
-  } else if (n->kind == DS_LABEL) {
-    n->x = ds_i32(s, 1, 0);
-    n->y = ds_i32(s, 1, 1);
-    // The text's outlines, as HarfBuzz shapes it (text.c), in one shape: the
-    // label's place is the top left of its line. The font is the one byte
-    // after the four words.
-    n->paint = ds_tvg_shape_new();
-    uint8_t font = lean_ctor_get_uint8(s, sizeof(void*) + 16);
-    float size = (float)ds_u32(s, 1, 2);
-    DeuiOutline o = { 0 };
-    deui_text_outline(font, size, lean_string_cstr(lean_ctor_get(s, 0)), 0, deui_text_ascent(font, size), &o);
-    if (o.ncmds > 0) {
-      ds_tvg_shape_append_path(n->paint, o.cmds, o.ncmds, (const Tvg_Point*)o.pts, o.npts);
-    }
-    deui_outline_free(&o);
-    ds_rgb(ds_u32(s, 1, 3), &r, &g, &b);
-    ds_tvg_shape_set_fill_color(n->paint, r, g, b, 255);
-  } else if (n->kind == DS_TARGET) {
-    n->x = ds_i32(s, 0, 0);
-    n->y = ds_i32(s, 0, 1);
-  } else if (n->kind == DS_RING) {
-    // A stroke runs along the middle of its path, so the path is the bounds
-    // drawn in by half the ring's width.
-    n->x = ds_i32(s, 0, 0);
-    n->y = ds_i32(s, 0, 1);
-    float thick = ds_i32(s, 0, 5);
-    float round = ds_i32(s, 0, 4) - thick / 2;
-    n->paint = ds_tvg_shape_new();
-    ds_tvg_shape_append_rect(n->paint, thick / 2, thick / 2, ds_i32(s, 0, 2) - thick, ds_i32(s, 0, 3) - thick,
-                             round > 0 ? round : 0, round > 0 ? round : 0, true);
-    ds_rgb(ds_u32(s, 0, 6), &r, &g, &b);
-    ds_tvg_shape_set_stroke_width(n->paint, thick);
-    ds_tvg_shape_set_stroke_color(n->paint, r, g, b, 255);
-  } else if (n->kind == DS_SHAPE) {
+  if (n->kind == DS_SHAPE) {
     n->paint = ds_shape(lean_ctor_get(s, 0));
   } else {
-    n->kind = DS_GROUP;
-    n->x = ds_i32(s, 1, 0);
-    n->y = ds_i32(s, 1, 1);
-    n->paint = ds_tvg_scene_new();
-    for (b_lean_obj_arg cs = lean_ctor_get(s, 0); !lean_is_scalar(cs); cs = lean_ctor_get(cs, 1)) {
-      ds_kid_put(n, n->len, ds_read(lean_ctor_get(cs, 0)));
+    b_lean_obj_arg at = lean_ctor_get(s, 0);
+    n->x = ds_int(lean_ctor_get(at, 0));
+    n->y = ds_int(lean_ctor_get(at, 1));
+    if (n->kind == DS_GROUP) {
+      n->paint = ds_tvg_scene_new();
+      for (b_lean_obj_arg cs = lean_ctor_get(s, 1); !lean_is_scalar(cs); cs = lean_ctor_get(cs, 1)) {
+        ds_kid_put(n, n->len, ds_read(lean_ctor_get(cs, 0)));
+      }
     }
   }
   ds_place(n);
@@ -1042,15 +980,16 @@ static void ds_translate(DsNode* n, float dx, float dy) {
 
 // An edit, read from its Lean value, applied to n as SceneEdit.apply does,
 // which leaves a part an edit doesn't fit as it is:
-//   translate (dx dy : Int32)              no objects; 2 scalars
-//   insert (i : Nat) (child : Scene)       2 objects
-//   delete (i : Nat)                       1 object
-//   update (i : Nat) (e : SceneEdit)       2 objects
-//   shift (i : Nat) (dx dy : Int32)        1 object; 2 scalars
+//   translate (by : Point)                 tag 0; 1 object
+//   insert (i : Nat) (child : Scene)       tag 1; 2 objects
+//   delete (i : Nat)                       tag 2; 1 object
+//   update (i : Nat) (e : SceneEdit)       tag 3; 2 objects
+//   shift (i : Nat) (by : Point)           tag 4; 2 objects
 static void ds_apply(DsNode* n, b_lean_obj_arg e) {
   unsigned tag = lean_ptr_tag(e);
   if (tag == 0) {
-    ds_translate(n, ds_i32(e, 0, 0), ds_i32(e, 0, 1));
+    b_lean_obj_arg by = lean_ctor_get(e, 0);
+    ds_translate(n, ds_int(lean_ctor_get(by, 0)), ds_int(lean_ctor_get(by, 1)));
     return;
   }
   if (n->kind != DS_GROUP) {
@@ -1074,7 +1013,8 @@ static void ds_apply(DsNode* n, b_lean_obj_arg e) {
       ds_apply(n->kids[i], lean_ctor_get(e, 1));
     }
   } else if (tag == 4) {
-    float dx = ds_i32(e, 1, 0), dy = ds_i32(e, 1, 1);
+    b_lean_obj_arg by = lean_ctor_get(e, 1);
+    float dx = ds_int(lean_ctor_get(by, 0)), dy = ds_int(lean_ctor_get(by, 1));
     for (u32 j = i; j < n->len; j += 1) {
       ds_translate(n->kids[j], dx, dy);
     }
@@ -1110,9 +1050,8 @@ lean_obj_res deui_window_edit(b_lean_obj_arg w, b_lean_obj_arg es, lean_obj_arg 
   return ds_unit();
 }
 
-// Draws the kept scene on a background of 0xRRGGBB, at the window's size,
-// and presents it: scaled by the pixel density, or as it is where Lean's
-// coordinates are pixels.
+// Draws the kept scene on a background of 0xRRGGBB, at the window's size
+// in pixels, and presents it.
 lean_obj_res deui_window_draw(b_lean_obj_arg w, uint32_t rgb, lean_obj_arg world) {
   if (!ds.open) {
     return ds_fail("screen: the window is closed");
@@ -1131,11 +1070,6 @@ lean_obj_res deui_window_draw(b_lean_obj_arg w, uint32_t rgb, lean_obj_arg world
   ds_tvg_shape_reset(ds.background);
   ds_tvg_shape_append_rect(ds.background, 0, 0, (float)pw, (float)ph, 0, 0, true);
   ds_tvg_shape_set_fill_color(ds.background, r, g, b, 255);
-  float d = ds.pixels ? 1.0f : ds_pixel_density();
-  if (d != ds.density) {
-    ds_tvg_paint_scale(ds.base, d);
-    ds.density = d;
-  }
   ds_tvg_canvas_update(ds.canvas);
   ds_tvg_canvas_draw(ds.canvas, true);
   ds_tvg_canvas_sync(ds.canvas);

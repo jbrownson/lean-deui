@@ -116,15 +116,15 @@ end Inc
 
 /-! ## Scenes -/
 
-theorem run_update_head (es : List SceneEdit) (x y : Int32) (s : Scene) (rest : List Scene) :
-    run sceneEdits (es.map (.update 0)) (.group x y (s :: rest)) = .group x y (run sceneEdits es s :: rest) := by
+theorem run_update_head (es : List SceneEdit) (at_ : Point) (s : Scene) (rest : List Scene) :
+    run sceneEdits (es.map (.update 0)) (.group at_ (s :: rest)) = .group at_ (run sceneEdits es s :: rest) := by
   induction es generalizing s with
   | nil => rfl
   | cons e t ih => exact ih (e.apply s)
 
-theorem run_update_second (es : List SceneEdit) (x y : Int32) (a s : Scene) (rest : List Scene) :
-    run sceneEdits (es.map (.update 1)) (.group x y (a :: s :: rest)) =
-      .group x y (a :: run sceneEdits es s :: rest) := by
+theorem run_update_second (es : List SceneEdit) (at_ : Point) (a s : Scene) (rest : List Scene) :
+    run sceneEdits (es.map (.update 1)) (.group at_ (a :: s :: rest)) =
+      .group at_ (a :: run sceneEdits es s :: rest) := by
   induction es generalizing s with
   | nil => rfl
   | cons e t ih => exact ih (e.apply s)
@@ -136,7 +136,7 @@ variable {ca : EditStructure}
 drawn on top. -/
 def layers (g h : Cached ca (runs sceneEdits)) : Cached ca (runs sceneEdits) where
   Cache := g.Cache × h.Cache
-  f a := (.group 0 0 [(g.f a).1, (h.f a).1], (g.f a).2, (h.f a).2)
+  f a := (.group ⟨0, 0⟩ [(g.f a).1, (h.f a).1], (g.f a).2, (h.f a).2)
   df c d := ((g.df c.1 d).1.map (.update 0) ++ (h.df c.2 d).1.map (.update 1), (g.df c.1 d).2, (h.df c.2 d).2)
 
 theorem layers_ok (g h : Cached ca (runs sceneEdits)) (hg : g.ok) (hh : h.ok) : (layers g h).ok := by
@@ -148,7 +148,7 @@ theorem layers_ok (g h : Cached ca (runs sceneEdits)) (hg : g.ok) (hh : h.ok) : 
   have h1 : run sceneEdits (h.df (h.f a).2 d).1 (h.f a).1 = (h.f (ca.apply d a)).1 := congrArg Prod.fst eh
   have h2 : (h.df (h.f a).2 d).2 = (h.f (ca.apply d a)).2 := congrArg Prod.snd eh
   show (run sceneEdits ((g.df (g.f a).2 d).1.map (.update 0) ++ (h.df (h.f a).2 d).1.map (.update 1))
-      (.group 0 0 [(g.f a).1, (h.f a).1]), (g.df (g.f a).2 d).2, (h.df (h.f a).2 d).2) = _
+      (.group ⟨0, 0⟩ [(g.f a).1, (h.f a).1]), (g.df (g.f a).2 d).2, (h.df (h.f a).2 d).2) = _
   rw [run_append, run_update_head, run_update_second, g1, g2, h1, h2]
   rfl
 
@@ -169,7 +169,7 @@ view is drawn again in the same way. -/
 def keyed (key : ca.Value → K) (g : K → Cached ca (runs sceneEdits))
     (big : ca.Value → ca.Edit → Bool := fun _ _ => false) : Cached ca (runs sceneEdits) where
   Cache := ca.Value × ((k : K) × (g k).Cache)
-  f a := (.group 0 0 [((g (key a)).f a).1], a, ⟨key a, ((g (key a)).f a).2⟩)
+  f a := (.group ⟨0, 0⟩ [((g (key a)).f a).1], a, ⟨key a, ((g (key a)).f a).2⟩)
   df c d :=
     let a := ca.apply d c.1
     if key a = c.2.1 ∧ big c.1 d = false then
@@ -188,7 +188,7 @@ theorem keyed_ok (key : ca.Value → K) (g : K → Cached ca (runs sceneEdits))
       congrArg Prod.snd e
     simp only [keyed, hk, and_self, ite_true]
     show (run sceneEdits (((g (key a)).df ((g (key a)).f a).2 d).1.map (.update 0))
-      (.group 0 0 [((g (key a)).f a).1]), _, _) = _
+      (.group ⟨0, 0⟩ [((g (key a)).f a).1]), _, _) = _
     rw [run_update_head, e1, e2, hk.1]
   · simp only [keyed, hk, ite_false]
     rfl
