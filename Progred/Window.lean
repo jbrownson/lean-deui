@@ -301,7 +301,7 @@ def hovered (w : Window) (laid : Laid) : Option (Occ × Point × Extent) :=
           if piece.isSelected o then none else some (o, at_, room)
 
 /-- The window's scene. Of the page, the pieces that show in the window
-are drawn and no others. Under them: a fainter wash on the other places
+are drawn and no others, and of each what shows (`Placed.cut`). Under them: a fainter wash on the other places
 the cell that's selected is, and the cell the pointer is on; what the
 pointer is on, outlined; the selection's outline; and the caret. Over
 them, the menu bar, and what's over the document. -/
@@ -312,22 +312,29 @@ def scene (w : Window) : Scene :=
   let chosen := w.m.selectedCell
   -- A little past the window's edges, for an outline of something just out of it.
   let spare : Offset := w.d.px 8
-  let shown := laid.page.between (0 - laid.origin.y - spare) ((w.height : Offset) - laid.origin.y + spare)
+  let top : Offset := 0 - laid.origin.y - spare
+  let bottom : Offset := (w.height : Offset) - laid.origin.y + spare
+  -- Each piece that shows, where it is, and what of it shows with its marks' rooms.
+  let shown : List (Point × Piece × Boxes.Placed Mark × List (Mark × Point × Extent)) :=
+    (laid.page.between top bottom).map fun (at_, piece) =>
+      let cut := piece.fitted.placed.cut (top - at_.y) (bottom - at_.y)
+      (at_, piece, cut, cut.rooms)
   let caret := typing w.m laid.page
-  let same := shown.flatMap fun (at_, piece) =>
-    outlines { wash := some Editor.same } w.d at_ piece fun o =>
-      chosen.isSome && cellOf o == chosen && !piece.isSelected o
+  let same := shown.flatMap fun (at_, piece, _, rooms) =>
+    if chosen.isSome then
+      outlines { wash := some Editor.same } w.d at_ rooms fun o => cellOf o == chosen && !piece.isSelected o
+    else []
   let alike := match hover with
     | some (h, _, _) =>
-      shown.flatMap fun (at_, piece) =>
-        outlines { wash := some Editor.hoverSame } w.d at_ piece fun o =>
+      shown.flatMap fun (at_, piece, _, rooms) =>
+        outlines { wash := some Editor.hoverSame } w.d at_ rooms fun o =>
           h.cell.isSome && cellOf o == h.cell && h.cell != chosen && o != h && !piece.isSelected o
     | none => []
   let pointed := match hover with
     | some (_, at_, room) => hoverOutline.shapes w.d at_ room
     | none => []
-  let selected := shown.flatMap fun (at_, piece) =>
-    if piece.drawn then outlines (selectedOutline caret.isSome) w.d at_ piece piece.isSelected else []
+  let selected := shown.flatMap fun (at_, piece, _, rooms) =>
+    if piece.drawn then outlines (selectedOutline caret.isSome) w.d at_ rooms piece.isSelected else []
   let carets := match caret with
     | some (f, at_, room) => caretShapes l Editor.picked Editor.accent f at_ room
     | none => []
@@ -335,7 +342,7 @@ def scene (w : Window) : Scene :=
   .group 0 0 (
     moved laid.origin
         (.group 0 0 ((same ++ alike ++ pointed ++ selected ++ carets).map .shape ++
-          shown.map fun (at_, piece) => moved at_ piece.fitted.placed.scene)) ::
+          shown.map fun (at_, _, cut, _) => moved at_ cut.scene)) ::
       laid.overs.map fun o => moved o.at_ o.placed.scene)
 
 end Window

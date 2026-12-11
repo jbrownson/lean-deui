@@ -3,7 +3,7 @@ import Progred.Colors
 import Progred.Model
 import Deui.Stops
 import Deui.Placed
-import Deui.Nested
+import Deui.Read
 
 /-!
 The page: the document's parts, each laid out on its own for the room
@@ -12,10 +12,11 @@ of what the page is laid out for, and of what of the selection is the
 part's own, and of no other part: an edit in one part lays that part out
 again, and moves the ones under it.
 
-What's read of the page is read of its pieces: each has the stops the
-arrows go through in it and where the selection is drawn in it, worked
-out when it's laid out, and the keys, the pointer and what's drawn look
-at the pieces they concern and no others.
+What's read of the page is read of its pieces, and of a piece value by
+value: where the selection's mark is among a piece's marks is found by
+going only into the values it may be in (`Scope`), and its room by that
+position. The keys, the pointer and what's drawn look at the pieces they
+concern and no others.
 
 What's here is the page from nothing. `Progred/Laid.lean` keeps it
 between events.
@@ -35,35 +36,131 @@ structure Setting where
 
 def Setting.look (s : Setting) : Look := { density := s.density, color := Editor.color }
 
-/-- A part's boxes fitted to the room there is. -/
-structure Fitted where
-  /-- The boxes, with their choices made. -/
-  chosen : Box Mark
-  /-- The room they ask for. -/
-  extent : Extent
-  /-- They placed, in the room they're given. -/
-  placed : Boxes.Placed Mark
-  /-- The occurrences the keys stop at, in the order the boxes are in. -/
-  occs : List Occ
+/-! ## What's noted of marks -/
+
+/-- What's noted of some marks, to know without looking whether one
+looked for may be among them. -/
+structure Scope where
+  /-- What every one's path starts with: none where there are no marks. -/
+  under : Option Path
+  /-- Whether any is a place Tab stops at. -/
+  tab : Bool
+  deriving DecidableEq, Inhabited
+
+/-- What two paths both start with. -/
+def shared : Path → Path → Path
+  | a :: as, b :: bs => if a = b then a :: shared as bs else []
+  | _, _ => []
+
+theorem shared_left : ∀ a b : Path, shared a b <+: a
+  | [], _ => by simp [shared]
+  | _ :: _, [] => by simp [shared]
+  | a :: as, b :: bs => by
+    simp only [shared]
+    split
+    · exact (List.prefix_cons_inj a).mpr (shared_left as bs)
+    · exact List.nil_prefix
+
+theorem shared_right : ∀ a b : Path, shared a b <+: b
+  | [], _ => by simp [shared]
+  | _ :: _, [] => by simp [shared]
+  | a :: as, b :: bs => by
+    simp only [shared]
+    split
+    · next same => rw [same]; exact (List.prefix_cons_inj b).mpr (shared_right as bs)
+    · exact List.nil_prefix
+
+/-- Whether a mark is a place Tab stops at. -/
+def tabStop (m : Mark) : Bool := m.stop?.any fun o => Model.isTabStop o.kind
+
+/-- A mark's path: its occurrence's, or its text's. -/
+def _root_.Progred.Mark.path : Mark → Path
+  | .occ o _ => o.path
+  | .text path => path
+
+instance : Notes Mark Scope where
+  note m := ⟨some m.path, tabStop m⟩
+  join a b :=
+    ⟨match a.under, b.under with
+      | some x, some y => some (shared x y)
+      | some x, none => some x
+      | none, y => y,
+     a.tab || b.tab⟩
+  none := ⟨none, false⟩
+
+/-- Whether a mark at a path may be among what a scope is of. -/
+def Scope.holds (path : Path) (s : Scope) : Bool := s.under.any (·.isPrefixOf path)
+
+/-- A mark at a path isn't among marks whose scope doesn't hold it. -/
+theorem holds_skips (path : Path) (pred : Mark → Bool) (at_ : ∀ m, pred m = true → m.path = path) :
+    Skips pred (Scope.holds path) where
+  note m none := by
+    cases h : pred m with
+    | false => rfl
+    | true =>
+      have : (Notes.note m : Scope) = ⟨some path, tabStop m⟩ := by rw [← at_ m h]; rfl
+      rw [this] at none
+      simp only [Scope.holds, Option.any_some] at none
+      rw [List.isPrefixOf_iff_prefix.mpr (List.prefix_refl path)] at none
+      cases none
+  join a b none := by
+    have left : ∀ x y : Path, (shared x y).isPrefixOf path = false → x.isPrefixOf path = false := by
+      intro x y h
+      cases hx : x.isPrefixOf path with
+      | false => rfl
+      | true =>
+        have := (shared_left x y).trans (List.isPrefixOf_iff_prefix.mp hx)
+        rw [List.isPrefixOf_iff_prefix.mpr this] at h
+        cases h
+    have right : ∀ x y : Path, (shared x y).isPrefixOf path = false → y.isPrefixOf path = false := by
+      intro x y h
+      cases hy : y.isPrefixOf path with
+      | false => rfl
+      | true =>
+        have := (shared_right x y).trans (List.isPrefixOf_iff_prefix.mp hy)
+        rw [List.isPrefixOf_iff_prefix.mpr this] at h
+        cases h
+    obtain ⟨_ | x, ta⟩ := a <;> obtain ⟨_ | y, tb⟩ := b <;>
+      simp only [Scope.holds, Notes.join, Option.any_some, Option.any_none] at none ⊢
+    · exact ⟨trivial, trivial⟩
+    · exact ⟨trivial, none⟩
+    · exact ⟨none, trivial⟩
+    · exact ⟨left x y none, right x y none⟩
+
+/-- No place Tab stops at is among marks whose scope says there's none. -/
+theorem tab_skips : Skips tabStop Scope.tab where
+  note m none := none
+  join a b none := by simpa [Notes.join] using none
+
+/-! ## A part, fitted -/
+
+/-- A part's boxes fitted to the room there is: with their choices made,
+the room they ask for, they placed, and what each value chose, which is
+what's read of the part goes through. -/
+abbrev Fitted : Type := Laid Mark Scope
 
 /-- The room a part is placed in: the room it asks for, or all the room
 across where it asks for less: a place between two parts is found right
 across the page. -/
 def give (room : Pixels) (extent : Extent) : Extent := { extent with width := max extent.width room }
 
-/-- Boxes fitted, with the occurrences the keys stop at read of them. -/
-def Fitted.laid (made : Laid Mark) : Fitted :=
-  ⟨made.chosen, made.extent, made.placed, made.chosen.marks.filterMap (·.stop?)⟩
+/-- A part's boxes, made of its forms, chosen whole for the room across
+and the ribbon, and placed in the room they're given (`give`). -/
+def Fitted.of (s : Setting) (t : Tree Form) : Fitted := Laid.of give (boxed s.look) t s.room s.ribbon
 
-/-- A part's boxes chosen for the room across and the ribbon, and placed
-in the room they're given (`give`). -/
-def Fitted.of (s : Setting) (box : Box Mark) : Fitted :=
-  let chosen := box.choose s.room s.ribbon
-  let extent := chosen.natural
-  ⟨chosen, extent, chosen.place (give s.room extent), chosen.marks.filterMap (·.stop?)⟩
+/-- The occurrences the keys stop at, in the order the boxes are in. -/
+def Fitted.occs (f : Fitted) : List Occ := f.chosen.marks.filterMap (·.stop?)
 
-theorem Fitted.of_laid (s : Setting) (box : Box Mark) : Fitted.of s box = .laid (Laid.of give box s.room s.ribbon) :=
-  rfl
+/-- A mark's position among a part's marks, the first that `pred`
+accepts, all of which are at `path`: found by going only into the values
+whose marks' paths `path` may be among. -/
+def Fitted.find (f : Fitted) (path : Path) (pred : Mark → Bool) : Option Nat :=
+  (f.chose.first pred (Scope.holds path) 0).map (·.1)
+
+/-- Where the mark at a position among a part's marks is drawn: the left
+end of its room's baseline from the left end of the part's, and the
+room. -/
+def Fitted.roomAt (f : Fitted) (i : Nat) : Option (Point × Extent) := (f.placed.roomAt i).map (·.2)
 
 /-- A part of the document, laid out, with what's read of it for the
 selection. -/
@@ -72,13 +169,10 @@ structure Piece where
   /-- What of the selection is this part's own: the selection, if it's
   in the part (`Derived.within`). -/
   selection : Option Selection
-  /-- Whether the selection is drawn in it. -/
-  drawn : Bool
-  /-- The stops the arrow keys go through in it, by line from the top,
-  each line in reading order and none empty: each place that draws
-  something of its own, and what's selected whatever it is, so the arrows
-  go on from it. -/
-  lines : List (List Occ)
+  /-- Where among the part's marks the selection's is, if it's drawn in
+  the part: the first of the occurrences the keys stop at that it
+  selects. -/
+  at_ : Option Nat
   /-- Where the selection is drawn in it: the left end of its room's
   baseline from the left end of the part's, and the room. -/
   room : Option (Point × Extent)
@@ -87,18 +181,91 @@ structure Piece where
 one. -/
 def selects (selection : Option Selection) (o : Occ) : Bool := selection.any fun sel => Model.isSelected sel o
 
+/-- Whether a mark is a stop that a selection selects. -/
+def selected (sel : Selection) (m : Mark) : Bool := m.stop?.any (Model.isSelected sel)
+
 /-- A part fitted, read for what of the selection is its own. With none,
 nothing's looked for. -/
-def Piece.of (fitted : Fitted) (selection : Option Selection) : Piece where
-  fitted
-  selection
-  drawn := selection.isSome && fitted.occs.any (selects selection)
-  lines := (fitted.chosen.stops fun mark => mark.stop?.filter fun o => Model.isPlace o.kind || selects selection o).flat
-  room :=
-    if selection.isSome then
-      fitted.placed.rooms.findSome? fun (mark, origin, room) =>
-        if mark.stop?.any (selects selection) then some (origin, room) else none
-    else none
+def Piece.of (fitted : Fitted) (selection : Option Selection) : Piece :=
+  let at_ := selection.bind fun sel => fitted.find sel.path (selected sel)
+  ⟨fitted, selection, at_, at_.bind fitted.roomAt⟩
+
+/-! ### Laws: what's found value by value is what the whole part has -/
+
+/-- What a part is fitted as keeps its marks truly: what's read of it
+value by value is read of its boxes chosen whole, and of them placed. -/
+theorem Fitted.of_true (s : Setting) (t : Tree Form) :
+    (Fitted.of s t).chose.Reads ∧ (Tree.top (Fitted.of s t).chose).full = (Fitted.of s t).chosen ∧
+      (Fitted.of s t).placed.sound = true ∧ (Fitted.of s t).placed.rooms.map (·.1) = (Fitted.of s t).chosen.marks :=
+  Laid.of_reads (boxed_plain s.look) give t s.room s.ribbon
+
+/-- A mark found value by value is the first of the part's marks, whole,
+that `pred` accepts. -/
+theorem Fitted.find_of (s : Setting) (t : Tree Form) (path : Path) (pred : Mark → Bool)
+    (at_ : ∀ m, pred m = true → m.path = path) :
+    (Fitted.of s t).find path pred = (Fitted.of s t).chosen.marks.findIdx? pred := by
+  obtain ⟨reads, full, _, _⟩ := Fitted.of_true s t
+  simp only [Fitted.find]
+  rw [Chose.first_marks (holds_skips path pred at_) _ reads 0, full, firstFrom_findIdx]
+  simp
+
+/-- The room found by a mark's position is the one the part's marks,
+placed, have there. -/
+theorem Fitted.roomAt_of (s : Setting) (t : Tree Form) (i : Nat) :
+    (Fitted.of s t).roomAt i = ((Fitted.of s t).placed.rooms[i]?).map (·.2) := by
+  simp only [Fitted.roomAt]
+  rw [Placed.roomAt_rooms i _ (Fitted.of_true s t).2.2.1]
+
+theorem selected_at (sel : Selection) (m : Mark) (h : selected sel m = true) : m.path = sel.path := by
+  cases m with
+  | occ o stop =>
+    cases stop with
+    | false => simp [selected, Mark.stop?] at h
+    | true =>
+      simp only [selected, Mark.stop?, Option.any_some, Model.isSelected, Bool.and_eq_true] at h
+      exact eq_of_beq h.1
+  | text path => simp [selected, Mark.stop?] at h
+
+theorem isText_at (path : Path) (m : Mark) (h : Mark.isText path m = true) : m.path = path := by
+  cases m with
+  | occ o stop => simp [Mark.isText] at h
+  | text p => exact eq_of_beq h
+
+/-- The selection is drawn in a part when one of the occurrences the
+keys stop at in it, whole, is what it selects. -/
+theorem Piece.of_drawn (s : Setting) (t : Tree Form) (selection : Option Selection) :
+    (Piece.of (Fitted.of s t) selection).at_.isSome =
+      selection.any fun sel => (Fitted.of s t).occs.any (Model.isSelected sel) := by
+  cases selection with
+  | none => rfl
+  | some sel =>
+    simp only [Piece.of, Option.bind_some, Option.any_some, Fitted.find_of s t sel.path (selected sel) (selected_at sel),
+      Fitted.occs, List.findIdx?_isSome, List.any_filterMap]
+    rfl
+
+/-- Where the selection is drawn in a part is the room of the first of
+the part's marks, placed whole, that's a stop it selects. -/
+theorem Piece.of_room (s : Setting) (t : Tree Form) (selection : Option Selection) :
+    (Piece.of (Fitted.of s t) selection).room =
+      selection.bind fun sel =>
+        (Fitted.of s t).placed.rooms.findSome? fun x => if selected sel x.1 then some x.2 else none := by
+  cases selection with
+  | none => rfl
+  | some sel =>
+    simp only [Piece.of, Option.bind_some, Fitted.find_of s t sel.path (selected sel) (selected_at sel)]
+    rw [← findIdx_with, (Fitted.of_true s t).2.2.2]
+    congr 1
+    funext i
+    exact Fitted.roomAt_of s t i
+
+/-- The first place Tab stops at from a position on, found value by
+value, is the first the part's marks have, whole; and the last before a
+position, the last. -/
+theorem Fitted.tab_of (s : Setting) (t : Tree Form) (i : Nat) :
+    (Fitted.of s t).chose.first tabStop Scope.tab i = firstFrom tabStop (Fitted.of s t).chosen.marks 0 i ∧
+      (Fitted.of s t).chose.last tabStop Scope.tab i = lastBefore tabStop (Fitted.of s t).chosen.marks 0 i := by
+  obtain ⟨reads, full, _, _⟩ := Fitted.of_true s t
+  exact ⟨by rw [Chose.first_marks tab_skips _ reads i, full], by rw [Chose.last_marks tab_skips _ reads i, full]⟩
 
 namespace Piece
 
@@ -107,6 +274,34 @@ def isSelected (p : Piece) (o : Occ) : Bool := selects p.selection o
 
 def height (p : Piece) : Pixels := p.fitted.extent.height
 
+/-- Whether the selection is drawn in it. -/
+def drawn (p : Piece) : Bool := p.at_.isSome
+
+/-- The stops the arrow keys go through in it, by line from the top,
+each line in reading order and none empty: each place that draws
+something of its own, and what's selected whatever it is, so the arrows
+go on from it. It's read of the whole part, when an arrow key asks. -/
+def lines (p : Piece) : List (List Occ) :=
+  (p.fitted.chosen.stops fun mark => mark.stop?.filter fun o => Model.isPlace o.kind || selects p.selection o).flat
+
+/-- Where among the part's marks the last the selection selects is. -/
+def lastAt (p : Piece) : Option Nat :=
+  p.selection.bind fun sel =>
+    (p.fitted.chose.last (selected sel) (Scope.holds sel.path) (Tree.top p.fitted.chose).marks).map (·.1)
+
+/-- The first place Tab stops at, among the part's marks from a position
+on. -/
+def tabFrom (p : Piece) (from_ : Nat) : Option Occ :=
+  (p.fitted.chose.first tabStop Scope.tab from_).bind (·.2.stop?)
+
+/-- The last place Tab stops at, among the part's marks before a
+position. -/
+def tabBefore (p : Piece) (before : Nat) : Option Occ :=
+  (p.fitted.chose.last tabStop Scope.tab before).bind (·.2.stop?)
+
+/-- How many marks the part has. -/
+def marks (p : Piece) : Nat := (Tree.top p.fitted.chose).marks
+
 end Piece
 
 /-- A document's parts laid out, from nothing: each drawn with what of
@@ -114,7 +309,7 @@ the editor's state is drawn, and read for the selection if it's in the
 part. -/
 def pieces (s : Setting) (d : Document) (seen : Display.Seen) (selection : Option Selection) : List Piece :=
   (Display.entries d.root).map fun e =>
-    Piece.of (Fitted.of s (part s.look seen d.cells e)) (selection.filter (Derived.within e))
+    Piece.of (Fitted.of s (partForms seen d.cells e)) (selection.filter (Derived.within e))
 
 /-- A page: its parts laid out, one under another from its top. -/
 structure Page where
@@ -159,7 +354,7 @@ def selectedRoom (p : Page) : Option (Point × Extent) :=
 /-- Where the text of the line at a path is drawn, in a piece: the left
 end of its baseline, and its room. -/
 def textIn (piece : Piece) (path : Path) : Option (Point × Extent) :=
-  (piece.fitted.placed.rooms.find? fun (mark, _, _) => mark.isText path).map (·.2)
+  (piece.fitted.find path (Mark.isText path)).bind piece.fitted.roomAt
 
 /-- Where the text of the line that's selected is drawn, from the page's
 top left: it's looked for in the pieces the selection is in. -/

@@ -827,10 +827,10 @@ def Box.placeBy (given : Extent) : Box M → List (Nat × P) → Placed M × Lis
   | .leaf _ draw, acc => (.shapes given (draw given), acc)
   | .row .baseline gap kids, acc =>
     let made := Box.placeEachBy (.row gap (.beside .baseline gap (Box.naturals kids))) 0 kids acc
-    (.group made.1, made.2)
+    (.grouped made.1, made.2)
   | .row .center gap kids, acc =>
     let made := Box.placeEachBy (.centred gap (.beside .center gap (Box.naturals kids))) 0 kids acc
-    (.group made.1, made.2)
+    (.grouped made.1, made.2)
   | .rowTop gap before on after, acc =>
     let size := Extent.besideTops gap (Box.naturals before) on.natural (Box.naturals after)
     let places := Places.tops gap size
@@ -838,23 +838,23 @@ def Box.placeBy (given : Extent) : Box M → List (Nat × P) → Placed M × Lis
     let a := Box.placeEachBy places 0 before acc
     let b := on.placeBy (places.give on.natural) a.2
     let c := Box.placeEachBy places (here + places.step on.natural) after b.2
-    (.group (a.1 ++ (places.point on.natural here, b.1) :: c.1), c.2)
+    (.grouped (a.1 ++ (places.point on.natural here, b.1) :: c.1), c.2)
   | .column gap above on below, acc =>
     let places := Places.column gap (.under gap (Box.naturals above) on.natural (Box.naturals below))
     let here := places.along 0 (Box.naturals above)
     let a := Box.placeEachBy places 0 above acc
     let b := on.placeBy (places.give on.natural) a.2
     let c := Box.placeEachBy places (here + places.step on.natural) below b.2
-    (.group (a.1 ++ (places.point on.natural here, b.1) :: c.1), c.2)
+    (.grouped (a.1 ++ (places.point on.natural here, b.1) :: c.1), c.2)
   | .layers kids, acc =>
     let made := Box.placeEachBy (.over (.over (Box.naturals kids))) 0 kids acc
-    (.group made.1, made.2)
+    (.grouped made.1, made.2)
   | .pad left top right bottom inner, acc =>
     let made := inner.placeBy ⟨given.width - left - right, given.ascent - top, given.descent - bottom⟩ acc
-    (.group [(⟨left, 0⟩, made.1)], made.2)
+    (.grouped [(⟨left, 0⟩, made.1)], made.2)
   | .flow gap _ kids, acc =>
     let made := Box.placeEachBy (.row gap (.beside .baseline gap (Box.naturals kids))) 0 kids acc
-    (.group made.1, made.2)
+    (.grouped made.1, made.2)
   | .either [] last, acc => last.placeBy given acc
   | .either (first :: _) _, acc => first.placeBy given acc
   | .marked mark inner whole, acc =>

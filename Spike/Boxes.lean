@@ -215,7 +215,7 @@ def time (path : String) (width : Nat) : IO Unit := do
     let same := w.page.pieces.length == fresh.length &&
       (w.page.pieces.zip fresh).all fun (a, b) =>
         a.fitted.extent == b.fitted.extent && a.fitted.occs == b.fitted.occs && a.lines == b.lines &&
-          a.selection == b.selection && a.drawn == b.drawn
+          a.selection == b.selection && a.at_ == b.at_ && a.room == b.room
     say s!"  {if same then "the pieces kept have the sizes and stops of the ones laid out from nothing" else "!! the pieces kept aren't the ones laid out from nothing"}"
 
 /-! ## The window -/

@@ -214,3 +214,27 @@ or a new axiom. -/
 
 /-- info: 'Progred.Boxed.piece_of' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Boxed.piece_of
+
+/-- info: 'Progred.Boxed.holds_skips' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Boxed.holds_skips
+
+/-- info: 'Progred.Boxed.tab_skips' depends on axioms: [propext] -/
+#guard_msgs in #print axioms Progred.Boxed.tab_skips
+
+/-- info: 'Progred.Boxed.Fitted.of_true' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Boxed.Fitted.of_true
+
+/-- info: 'Progred.Boxed.Fitted.find_of' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Boxed.Fitted.find_of
+
+/-- info: 'Progred.Boxed.Fitted.roomAt_of' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Boxed.Fitted.roomAt_of
+
+/-- info: 'Progred.Boxed.Piece.of_drawn' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Boxed.Piece.of_drawn
+
+/-- info: 'Progred.Boxed.Piece.of_room' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Boxed.Piece.of_room
+
+/-- info: 'Progred.Boxed.Fitted.tab_of' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Boxed.Fitted.tab_of

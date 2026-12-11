@@ -33,7 +33,7 @@ open Deui Deui.Boxes
 /-- A part's boxes fitted to a room and a ribbon, value by value, kept:
 each value's own boxes, what it chose and where it was put
 (`Deui/Nested.lean`). A form that comes out as it was changes nothing. -/
-def fit (l : Look) : Cached (prod (latest (Pixels × Pixels)) (runs (Tree.edits Form))) (runs (latest (Laid Mark))) :=
+def fit (l : Look) : Cached (prod (latest (Pixels × Pixels)) (runs (Tree.edits Form))) (runs (latest (Fitted))) :=
   fitted (boxed l) Form.same give
 
 theorem fit_ok (l : Look) : (fit l).ok := fitted_ok _ _ _ Form.same_sound
@@ -41,7 +41,7 @@ theorem fit_ok (l : Look) : (fit l).ok := fitted_ok _ _ _ Form.same_sound
 /-- What `fit` gives from nothing is the forms' boxes, whole, chosen and
 placed. -/
 theorem fit_of (l : Look) (room ribbon : Pixels) (t : Tree Form) :
-    ((fit l).f ((room, ribbon), t)).1 = Laid.of give (boxOf l t) room ribbon :=
+    ((fit l).f ((room, ribbon), t)).1 = Laid.of give (boxed l) t room ribbon :=
   fitted_of (boxed_plain l) Form.same give room ribbon t
 
 /-- A part's forms, with what of the selection is the part's own. -/
@@ -49,7 +49,7 @@ abbrev Drawn : EditStructure := prod (latest (Option Selection)) (runs (Tree.edi
 
 /-- What `fit` keeps: the room and the ribbon, the forms, each value's
 own boxes, what each chose and where each was put. -/
-abbrev KeptFit : Type := (Pixels × Pixels) × Tree Form × Tree (Sized Mark) × Chose Mark × Put Mark
+abbrev KeptFit : Type := (Pixels × Pixels) × Tree Form × Tree (Sized Mark) × Chose Mark Scope × Put Mark
 
 /-- What `laid` keeps: the setting, the selection, the part fitted, and
 what `fit` keeps. -/
@@ -58,13 +58,13 @@ abbrev KeptPart : Type := Setting × Option Selection × Fitted × KeptFit
 /-- A part laid out from nothing. -/
 def laidOf (s : Setting) (selection : Option Selection) (t : Tree Form) : Piece × KeptPart :=
   let made := (fit s.look).f ((s.room, s.ribbon), t)
-  (Piece.of (.laid made.1) selection, (s, selection, .laid made.1, made.2))
+  (Piece.of (made.1) selection, (s, selection, made.1, made.2))
 
 /-- A part laid out is laid out by its setting's look. -/
 theorem laidOf_look (l : Look) (s : Setting) (h : s.look = l) (selection : Option Selection) (t : Tree Form) :
     laidOf s selection t =
-      (Piece.of (.laid ((fit l).f ((s.room, s.ribbon), t)).1) selection,
-        (s, selection, .laid ((fit l).f ((s.room, s.ribbon), t)).1, ((fit l).f ((s.room, s.ribbon), t)).2)) := by
+      (Piece.of ((fit l).f ((s.room, s.ribbon), t)).1 selection,
+        (s, selection, ((fit l).f ((s.room, s.ribbon), t)).1, ((fit l).f ((s.room, s.ribbon), t)).2)) := by
   subst h
   rfl
 
@@ -72,19 +72,19 @@ theorem laidOf_look (l : Look) (s : Setting) (h : s.look = l) (selection : Optio
 nothing, and read again if the selection changed; else as it gave,
 read. -/
 def laidNext (now : Setting) (selected selection : Option Selection) (fitted : Fitted)
-    (made : List (Laid Mark) × KeptFit) : List Piece × KeptPart :=
+    (made : List (Fitted) × KeptFit) : List Piece × KeptPart :=
   match made.1.getLast? with
   | none => (if selection = selected then [] else [Piece.of fitted selection], (now, selection, fitted, made.2))
-  | some x => ([Piece.of (.laid x) selection], (now, selection, .laid x, made.2))
+  | some x => ([Piece.of (x) selection], (now, selection, x, made.2))
 
 /-- What `laidNext` gives takes the part as it was to the part fitted as
 `fit`'s derivative says, read for the selection. -/
-theorem laidNext_run (now : Setting) (selected selection : Option Selection) (before : Laid Mark)
-    (made : List (Laid Mark) × KeptFit) :
-    ((laidNext now selected selection (.laid before) made).1.getLast?.getD (Piece.of (.laid before) selected),
-        (laidNext now selected selection (.laid before) made).2) =
-      (Piece.of (.laid (made.1.getLast?.getD before)) selection,
-        (now, selection, .laid (made.1.getLast?.getD before), made.2)) := by
+theorem laidNext_run (now : Setting) (selected selection : Option Selection) (before : Fitted)
+    (made : List (Fitted) × KeptFit) :
+    ((laidNext now selected selection before made).1.getLast?.getD (Piece.of before selected),
+        (laidNext now selected selection before made).2) =
+      (Piece.of (made.1.getLast?.getD before) selection,
+        (now, selection, made.1.getLast?.getD before, made.2)) := by
   simp only [laidNext]
   cases made.1.getLast? with
   | none =>
@@ -129,7 +129,7 @@ theorem laid_ok : laid.ok := by
     have kept : ((fit s.look).df ((fit s.look).f ((s.room, s.ribbon), t)).2 ((s'.room, s'.ribbon), es)).2 =
         ((fit s.look).f ((s'.room, s'.ribbon), run (Tree.edits Form) es t)).2 := congrArg Prod.snd law
     have unfolded : laid.df (laidOf s sel t).2 (s', sel', es) =
-        laidNext s' sel sel' (.laid ((fit s.look).f ((s.room, s.ribbon), t)).1)
+        laidNext s' sel sel' ((fit s.look).f ((s.room, s.ribbon), t)).1
           ((fit s.look).df ((fit s.look).f ((s.room, s.ribbon), t)).2 ((s'.room, s'.ribbon), es)) := by
       exact ite_eq_left hd
     rw [unfolded, run_latest, laidOf_look s.look s' look, ← kept, ← top]
@@ -187,9 +187,9 @@ the selection if it's in the part. -/
 theorem piece_of (s : Setting) (selection : Option Selection) (seen : Display.Seen) (cells : Derived.Cells)
     (e : Display.Entry) :
     (piece.f ((s, selection, (seen, cells)), e)).1 =
-      Piece.of (Fitted.of s (part s.look seen cells e)) (selection.filter (Derived.within e)) := by
-  show Piece.of (.laid ((fit s.look).f ((s.room, s.ribbon), partForms seen cells e)).1) _ = _
-  rw [fit_of, ← Fitted.of_laid]
+      Piece.of (Fitted.of s (partForms seen cells e)) (selection.filter (Derived.within e)) := by
+  show Piece.of ((fit s.look).f ((s.room, s.ribbon), partForms seen cells e)).1 _ = _
+  rw [fit_of]
   rfl
 
 /-! ## The page -/

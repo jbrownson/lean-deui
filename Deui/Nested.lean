@@ -1,4 +1,4 @@
-import Deui.Slots
+import Deui.Items
 import Deui.Tree
 
 /-!
@@ -31,7 +31,7 @@ fits before and after is asked the same whatever happens around it
 
 namespace Deui.Boxes
 
-variable {L M : Type}
+variable {L M N : Type} [Notes M N]
 
 /-! ## Each value's own boxes -/
 
@@ -121,7 +121,7 @@ theorem sizes_box {own : L → List (Box M) → Box M} (plain : Plain own) (l : 
 /-! ## What a value chose, and where it was put -/
 
 /-- What a value chose, asked for a room and a ribbon. -/
-structure Choice (M : Type) where
+structure Choice (M N : Type) where
   room : Pixels
   ribbon : Pixels
   /-- Its own boxes with their choices made. Each slot says where among
@@ -133,10 +133,16 @@ structure Choice (M : Type) where
   extent : Extent
   /-- Which of the value's kids each kid asked is. -/
   asked : List Nat
+  /-- Its own marks and slots, in the order the boxes are in. -/
+  items : List (M ⊕ Nat)
+  /-- How many marks are in its boxes, whole. -/
+  marks : Nat
+  /-- What's noted of them all. -/
+  note : N
 
 /-- What a value chose, and under it what each kid asked chose, in the
 order they were asked. -/
-abbrev Chose (M : Type) : Type := Tree (Choice M)
+abbrev Chose (M N : Type) : Type := Tree (Choice M N)
 
 /-- Where a value was put, given a room. -/
 structure Place (M : Type) where
@@ -168,61 +174,68 @@ def Put.hook (kids : Array (Extent → Put M)) (k : Nat) (given : Extent) : Put 
 mutual
 /-- Where a value that chose is put, given a room: its chosen boxes
 placed, each kid put in the room its slot is given. -/
-def Put.of : Chose M → Extent → Put M
+def Put.of : Chose M N → Extent → Put M
   | .node c kids, given => Put.build c.made (Put.hook (Put.ofs kids).toArray) given
 
-def Put.ofs : List (Chose M) → List (Extent → Put M)
+def Put.ofs : List (Chose M N) → List (Extent → Put M)
   | [] => []
   | k :: ks => (fun given => Put.of k given) :: Put.ofs ks
 end
 
-theorem Put.ofs_eq (kids : List (Chose M)) : Put.ofs kids = kids.map fun k given => Put.of k given := by
+omit [Notes M N] in
+theorem Put.ofs_eq (kids : List (Chose M N)) : Put.ofs kids = kids.map fun k given => Put.of k given := by
   induction kids with
   | nil => rfl
   | cons k ks ih => simp [Put.ofs, ih]
 
-theorem Put.of_node (c : Choice M) (kids : List (Chose M)) (given : Extent) :
+omit [Notes M N] in
+theorem Put.of_node (c : Choice M N) (kids : List (Chose M N)) (given : Extent) :
     Put.of (.node c kids) given =
       Put.build c.made (Put.hook (kids.map fun k given => Put.of k given).toArray) given := by
   rw [Put.of, Put.ofs_eq]
 
 /-- What a value chose, with how it's put in a room. -/
-abbrev Fit (M : Type) : Type := Chose M × (Extent → Put M)
+abbrev Fit (M N : Type) : Type := Chose M N × (Extent → Put M)
 
 /-- What what isn't there chose. -/
-def Chose.blank : Chose M := .node ⟨0, 0, .leaf ⟨0, 0, 0⟩ fun _ => [], .leaf ⟨0, 0, 0⟩ fun _ => [], ⟨0, 0, 0⟩, []⟩ []
+def Chose.blank : Chose M N :=
+  .node ⟨0, 0, .leaf ⟨0, 0, 0⟩ fun _ => [], .leaf ⟨0, 0, 0⟩ fun _ => [], ⟨0, 0, 0⟩, [], [], 0, Notes.none M⟩ []
 
-def Fit.blank : Fit M := (Chose.blank, fun given => Put.of Chose.blank given)
+def Fit.blank : Fit M N := (Chose.blank, fun given => Put.of Chose.blank given)
 
 /-- The room what it chose asks for. -/
-def Fit.extent (c : Fit M) : Extent := (Tree.top c.1).extent
+def Fit.extent (c : Fit M N) : Extent := (Tree.top c.1).extent
 
 /-- Its boxes with their choices made, whole. -/
-def Fit.full (c : Fit M) : Box M := (Tree.top c.1).full
+def Fit.full (c : Fit M N) : Box M := (Tree.top c.1).full
 
 /-- The kid at a place, asked; what isn't there otherwise. -/
-def Fit.hook (kids : Array (Pixels → Pixels → Fit M)) (i : Nat) (room ribbon : Pixels) : Fit M :=
+def Fit.hook (kids : Array (Pixels → Pixels → Fit M N)) (i : Nat) (room ribbon : Pixels) : Fit M N :=
   match kids[i]? with
   | some f => f room ribbon
   | none => Fit.blank
 
 /-- A value's own boxes chosen for a room and a ribbon, each slot's kid
 asked by `kid`; and how it's put, each kid put as it says. -/
-def Fit.build (box : Box M) (kid : Nat → Pixels → Pixels → Fit M) (room ribbon : Pixels) : Fit M :=
+def Fit.build (box : Box M) (kid : Nat → Pixels → Pixels → Fit M N) (room ribbon : Pixels) : Fit M N :=
   let r := box.chooseBy Fit.extent kid room ribbon .none
   let entries := r.2.kids.reverse
   let fulls := (entries.map fun x => Fit.full x.2).toArray
   let puts := (entries.map fun x => x.2.2).toArray
-  (.node ⟨room, ribbon, r.1, r.1.fill (fun k => fulls[k]?), r.1.natural, entries.map (·.1)⟩ (entries.map (·.2.1)),
+  let tops := (entries.map fun x => Tree.top x.2.1).toArray
+  let items := r.1.items
+  (.node ⟨room, ribbon, r.1, r.1.fill (fun k => fulls[k]?), r.1.natural, entries.map (·.1), items,
+      countItems (fun k => (tops[k]?.map (·.marks)).getD 0) items,
+      Notes.ofItems (fun k => (tops[k]?.map (·.note)).getD (Notes.none M)) items⟩ (entries.map (·.2.1)),
     fun given => Put.build r.1 (Put.hook puts) given)
 
 mutual
 /-- What a value chooses, asked for a room and a ribbon: its own boxes
 chosen, each kid asked for the room its slot is left. -/
-def Fit.of : Tree (Sized M) → Pixels → Pixels → Fit M
+def Fit.of : Tree (Sized M) → Pixels → Pixels → Fit M N
   | .node s kids, room, ribbon => Fit.build s.box (Fit.hook (Fit.ofs kids).toArray) room ribbon
 
-def Fit.ofs : List (Tree (Sized M)) → List (Pixels → Pixels → Fit M)
+def Fit.ofs : List (Tree (Sized M)) → List (Pixels → Pixels → Fit M N)
   | [] => []
   | k :: ks => (fun room ribbon => Fit.of k room ribbon) :: Fit.ofs ks
 end
@@ -239,15 +252,15 @@ theorem Fit.of_node (s : Sized M) (kids : List (Tree (Sized M))) (room ribbon : 
   rw [Fit.of, Fit.ofs_eq]
 
 /-- What a value chooses, asked for a room and a ribbon. -/
-def Chose.of (t : Tree (Sized M)) (room ribbon : Pixels) : Chose M := (Fit.of t room ribbon).1
+def Chose.of (t : Tree (Sized M)) (room ribbon : Pixels) : Chose M N := (Fit.of t room ribbon).1
 
 /-- How a fit says it's put is how what it chose is put, where that
 holds of each kid it asks. -/
-theorem Fit.build_put (box : Box M) (kid : Nat → Pixels → Pixels → Fit M) (room ribbon : Pixels)
+theorem Fit.build_put (box : Box M) (kid : Nat → Pixels → Pixels → Fit M N) (room ribbon : Pixels)
     (h : ∀ i room ribbon, (kid i room ribbon).2 = fun given => Put.of (kid i room ribbon).1 given) :
     (Fit.build box kid room ribbon).2 = fun given => Put.of (Fit.build box kid room ribbon).1 given := by
   have each := Box.chooseBy_kids Fit.extent kid
-    (fun x : Nat × Fit M => x.2.2 = fun given => Put.of x.2.1 given) (fun i room ribbon => h i room ribbon) box
+    (fun x : Nat × Fit M N => x.2.2 = fun given => Put.of x.2.1 given) (fun i room ribbon => h i room ribbon) box
     room ribbon .none (by simp [Asked.none])
   funext given
   simp only [Fit.build, Put.of_node]
@@ -258,7 +271,7 @@ theorem Fit.build_put (box : Box M) (kid : Nat → Pixels → Pixels → Fit M) 
   intro x hx
   exact each x (by simpa using hx)
 
-theorem Fit.blank_put : (Fit.blank : Fit M).2 = fun given => Put.of (Fit.blank : Fit M).1 given := rfl
+theorem Fit.blank_put : (Fit.blank : Fit M N).2 = fun given => Put.of (Fit.blank : Fit M N).1 given := rfl
 
 /-- How a value's fit says it's put is how what it chose is put. -/
 theorem Fit.of_put : ∀ (t : Tree (Sized M)) (room ribbon : Pixels),
@@ -273,7 +286,7 @@ theorem Fit.of_put : ∀ (t : Tree (Sized M)) (room ribbon : Pixels),
   | some k => exact ih k (List.mem_of_getElem? hk) room ribbon
 
 theorem Put.blank_placed (given : Extent) :
-    (Tree.top (Put.of (Chose.blank : Chose M) given)).placed = (Tree.top (Chose.blank : Chose M)).full.place given := by
+    (Tree.top (Put.of (Chose.blank : Chose M N) given)).placed = (Tree.top (Chose.blank : Chose M N)).full.place given := by
   simp [Chose.blank, Put.of_node, Put.build, Box.placeBy, Box.place, Tree.top]
 
 /-- What a tree's values choose and where they're put, each asking its
@@ -290,7 +303,7 @@ theorem Fit.of_whole {own : L → List (Box M) → Box M} (plain : Plain own) : 
   have node : sizes own (.node l kids) = .node (Tree.top (sizes own (.node l kids))) (kids.map (sizes own)) := by
     rw [sizes_node]
     rfl
-  let kid : Nat → Pixels → Pixels → Fit M :=
+  let kid : Nat → Pixels → Pixels → Fit M N :=
     Fit.hook ((kids.map (sizes own)).map fun k room ribbon => Fit.of k room ribbon).toArray
   have at_ : ∀ i room ribbon, kid i room ribbon =
       match kids[i]? with
@@ -312,7 +325,7 @@ theorem Fit.of_whole {own : L → List (Box M) → Box M} (plain : Plain own) : 
     b stands room ribbon .none
   rw [fill] at made
   have puts := Box.chooseBy_kids Fit.extent kid
-    (fun x : Nat × Fit M => ∀ given, (Tree.top (Put.of x.2.1 given)).placed = (Tree.top x.2.1).full.place given)
+    (fun x : Nat × Fit M N => ∀ given, (Tree.top (Put.of x.2.1 given)).placed = (Tree.top x.2.1).full.place given)
     (fun i room ribbon given => by
       rw [at_]
       cases hi : kids[i]? with
@@ -383,12 +396,12 @@ def Put.kept? (slots : Array Nat) (puts : Array (Put M)) (k : Nat) : Option (Put
 mutual
 /-- Where a value that chose is put, given a room, from where it was put
 before: there, if the room is the same. -/
-def Put.again : Put M → Chose M → Extent → Put M
+def Put.again : Put M → Chose M N → Extent → Put M
   | .node p puts, .node c kids, given =>
     if p.given = given then .node p puts
     else Put.build c.made (Put.hook (Put.agains (Put.kept? p.slots.toArray puts.toArray) 0 kids).toArray) given
 
-def Put.agains (old : Nat → Option (Put M)) : Nat → List (Chose M) → List (Extent → Put M)
+def Put.agains (old : Nat → Option (Put M)) : Nat → List (Chose M N) → List (Extent → Put M)
   | _, [] => []
   | k, c :: cs =>
     (match old k with
@@ -413,7 +426,8 @@ theorem Put.build_kids (made : Box M) (kid : Nat → Extent → Put M) (given : 
     subst hp
     exact each e (by simpa using List.mem_of_getElem? he)
 
-theorem Put.agains_eq (old : Nat → Option (Put M)) : ∀ (kids : List (Chose M)) (k0 : Nat),
+omit [Notes M N] in
+theorem Put.agains_eq (old : Nat → Option (Put M)) : ∀ (kids : List (Chose M N)) (k0 : Nat),
     (∀ k c p, kids[k]? = some c → old (k0 + k) = some p → ∀ given, Put.again p c given = Put.of c given) →
     Put.agains old k0 kids = Put.ofs kids
   | [], _, _ => rfl
@@ -428,8 +442,9 @@ theorem Put.agains_eq (old : Nat → Option (Put M)) : ∀ (kids : List (Chose M
       funext given
       exact h 0 c p (by simp) (by simpa using ho) given
 
+omit [Notes M N] in
 /-- A value put again is put where it's put from nothing. -/
-theorem Put.again_of : ∀ (c : Chose M) (p : Put M) (g given : Extent),
+theorem Put.again_of : ∀ (c : Chose M N) (p : Put M) (g given : Extent),
     p = Put.of c g → Put.again p c given = Put.of c given := by
   refine Tree.induct fun c kids ih => ?_
   intro p g given hp
@@ -618,11 +633,11 @@ it answered. Else its own boxes are chosen again, each kid asked with
 what's known of it: the kid it comes from, by the edits. -/
 
 /-- What's known of a value from before. -/
-structure Hint (L M : Type) where
+structure Hint (L M N : Type) where
   /-- The value as it was, with its own boxes. -/
   tree : Tree (Sized M)
   /-- What it chose. -/
-  chose : Chose M
+  chose : Chose M N
   /-- Where that was put, where it's kept. -/
   put : Option (Put M)
   /-- The edits of the value since. -/
@@ -663,8 +678,8 @@ theorem askedAt_at (asked : List Nat) (j m : Nat) (h : askedAt asked asked.toArr
 
 /-- What's known of a kid, from where it comes from: nothing of a new
 one, or of one that wasn't asked. -/
-def Hint.kid (olds : Array (Tree (Sized M))) (asked : List Nat) (askedArray : Array Nat) (choses : Array (Chose M))
-    (puts : Nat → Option (Put M)) : Origin L → Option (Hint L M)
+def Hint.kid (olds : Array (Tree (Sized M))) (asked : List Nat) (askedArray : Array Nat) (choses : Array (Chose M N))
+    (puts : Nat → Option (Put M)) : Origin L → Option (Hint L M N)
   | none => none
   | some (j, run) =>
     match olds[j]?, askedAt asked askedArray j with
@@ -672,7 +687,7 @@ def Hint.kid (olds : Array (Tree (Sized M))) (asked : List Nat) (askedArray : Ar
     | _, _ => none
 
 /-- What's known of each kid a value has now. -/
-def Hint.kids (h : Hint L M) : List (Option (Hint L M)) :=
+def Hint.kids (h : Hint L M N) : List (Option (Hint L M N)) :=
   let puts : Nat → Option (Put M) :=
     match h.put with
     | some p => Put.kept? (Tree.top p).slots.toArray (Tree.kids p).toArray
@@ -682,21 +697,21 @@ def Hint.kids (h : Hint L M) : List (Option (Hint L M)) :=
       (Tree.kids h.chose).toArray puts)
 
 /-- How what a value chose is put, with where it was put before. -/
-def Fit.kept (c : Chose M) : Option (Put M) → Extent → Put M
+def Fit.kept (c : Chose M N) : Option (Put M) → Extent → Put M
   | some p => fun given => Put.again p c given
   | none => fun given => Put.of c given
 
 mutual
 /-- What a value chooses, asked for a room and a ribbon, with what's
 known of it from before. -/
-def Fit.again : Option (Hint L M) → Tree (Sized M) → Pixels → Pixels → Fit M
+def Fit.again : Option (Hint L M N) → Tree (Sized M) → Pixels → Pixels → Fit M N
   | none, t, room, ribbon => Fit.of t room ribbon
   | some h, .node s kids, room, ribbon =>
     if h.run.isEmpty = true ∧ (Tree.top h.chose).room = room ∧ (Tree.top h.chose).ribbon = ribbon then
       (h.chose, Fit.kept h.chose h.put)
     else Fit.build s.box (Fit.hook (Fit.agains h.kids kids).toArray) room ribbon
 
-def Fit.agains : List (Option (Hint L M)) → List (Tree (Sized M)) → List (Pixels → Pixels → Fit M)
+def Fit.agains : List (Option (Hint L M N)) → List (Tree (Sized M)) → List (Pixels → Pixels → Fit M N)
   | _, [] => []
   | [], k :: ks => (fun room ribbon => Fit.of k room ribbon) :: Fit.agains [] ks
   | h :: hs, k :: ks => (fun room ribbon => Fit.again h k room ribbon) :: Fit.agains hs ks
@@ -704,7 +719,7 @@ end
 
 /-- What's known of a value is true of it: it's what a value chose, and
 where that was put, and the edits take that value to this one. -/
-def Hint.Sound (own : L → List (Box M) → Box M) (h : Hint L M) (t : Tree (Sized M)) : Prop :=
+def Hint.Sound (own : L → List (Box M) → Box M) (h : Hint L M N) (t : Tree (Sized M)) : Prop :=
   ∃ (t0 : Tree L) (room ribbon : Pixels), h.tree = sizes own t0 ∧ h.chose = Chose.of (sizes own t0) room ribbon ∧
     (∀ p, h.put = some p → ∃ g, p = Put.of h.chose g) ∧ t = sizes own (Tree.Edit.applyRun h.run t0)
 
@@ -722,10 +737,10 @@ theorem Chose.of_asked : ∀ (t : Tree (Sized M)) (room ribbon : Pixels),
 
 /-- Every kid kept in what's built chose what `kid` answered for the kid
 it's kept as. -/
-theorem Fit.build_kids (box : Box M) (kid : Nat → Pixels → Pixels → Fit M) (room ribbon : Pixels) (m j : Nat)
-    (c : Chose M) (ha : (Tree.top (Fit.build box kid room ribbon).1).asked[m]? = some j)
+theorem Fit.build_kids (box : Box M) (kid : Nat → Pixels → Pixels → Fit M N) (room ribbon : Pixels) (m j : Nat)
+    (c : Chose M N) (ha : (Tree.top (Fit.build box kid room ribbon).1).asked[m]? = some j)
     (hc : (Tree.kids (Fit.build box kid room ribbon).1)[m]? = some c) : ∃ r rb, c = (kid j r rb).1 := by
-  have each := Box.chooseBy_kids Fit.extent kid (fun x : Nat × Fit M => ∃ r rb, x.2 = kid x.1 r rb)
+  have each := Box.chooseBy_kids Fit.extent kid (fun x : Nat × Fit M N => ∃ r rb, x.2 = kid x.1 r rb)
     (fun i r rb => ⟨r, rb, rfl⟩) box room ribbon .none (by simp [Asked.none])
   simp only [Fit.build, Tree.top_node, Tree.kids_node, List.getElem?_map] at ha hc
   cases he : (box.chooseBy Fit.extent kid room ribbon .none).2.kids.reverse[m]? with
@@ -740,8 +755,8 @@ theorem Fit.build_kids (box : Box M) (kid : Nat → Pixels → Pixels → Fit M)
 
 /-- What's known of a value's kids is true of them, where what's known
 of the value is true of it. -/
-theorem Hint.kids_sound {own : L → List (Box M) → Box M} {h : Hint L M} {t : Tree (Sized M)} (sound : h.Sound own t)
-    (i : Nat) (hk : Hint L M) (k : Tree (Sized M)) (hi : h.kids[i]? = some (some hk))
+theorem Hint.kids_sound {own : L → List (Box M) → Box M} {h : Hint L M N} {t : Tree (Sized M)} (sound : h.Sound own t)
+    (i : Nat) (hk : Hint L M N) (k : Tree (Sized M)) (hi : h.kids[i]? = some (some hk))
     (ki : (Tree.kids t)[i]? = some k) : hk.Sound own k := by
   obtain ⟨t0, room, ribbon, htree, hchose, hput, ht⟩ := sound
   cases t0 with
@@ -820,11 +835,11 @@ theorem Hint.kids_sound {own : L → List (Box M) → Box M} {h : Hint L M} {t :
             · rw [← hi, ← ki, ← hrun]
         · simp at hi
 
-theorem Fit.agains_eq : ∀ (kids : List (Tree (Sized M))) (hints : List (Option (Hint L M))),
+theorem Fit.agains_eq : ∀ (kids : List (Tree (Sized M))) (hints : List (Option (Hint L M N))),
     (∀ (i : Nat) h k, hints[i]? = some (some h) → kids[i]? = some k →
       ∀ room ribbon, Fit.again (some h) k room ribbon = Fit.of k room ribbon) →
     Fit.agains hints kids = Fit.ofs kids
-  | [], _, _ => by cases ‹List (Option (Hint L M))› <;> rfl
+  | [], _, _ => by cases ‹List (Option (Hint L M N))› <;> rfl
   | k :: ks, [], _ => by
     simp only [Fit.agains, Fit.ofs]
     rw [Fit.agains_eq ks [] fun i h k hi _ => by simp at hi]
@@ -838,7 +853,7 @@ theorem Fit.agains_eq : ∀ (kids : List (Tree (Sized M))) (hints : List (Option
 
 /-- A value asked again, with what's truly known of it from before,
 answers what it answers from nothing. -/
-theorem Fit.again_of (own : L → List (Box M) → Box M) : ∀ (t : Tree (Sized M)) (hint : Option (Hint L M)),
+theorem Fit.again_of (own : L → List (Box M) → Box M) : ∀ (t : Tree (Sized M)) (hint : Option (Hint L M N)),
     (∀ h, hint = some h → h.Sound own t) → ∀ room ribbon, Fit.again hint t room ribbon = Fit.of t room ribbon := by
   refine Tree.induct fun s kids ih => ?_
   intro hint sound room ribbon
@@ -873,35 +888,31 @@ theorem Fit.again_of (own : L → List (Box M) → Box M) : ∀ (t : Tree (Sized
 /-! ## A tree's boxes, kept -/
 
 /-- Boxes fitted: with their choices made, the room they ask for, and
-they placed. -/
-structure Laid (M : Type) where
+they placed; and what each value chose, which what's read of them goes
+through (`Deui/Read.lean`). -/
+structure Laid (M N : Type) where
   chosen : Box M
   extent : Extent
   placed : Placed M
-
-/-- Boxes chosen for a room and a ribbon, and placed in the room `give`
-says they're given, for the room there is and the room they ask for. -/
-def Laid.of (give : Pixels → Extent → Extent) (box : Box M) (room ribbon : Pixels) : Laid M :=
-  let chosen := box.choose room ribbon
-  ⟨chosen, chosen.natural, chosen.place (give room chosen.natural)⟩
+  chose : Chose M N
 
 /-- What a tree's top chooses, asked as a kid is: for its own width where
 it fits, so one that fits before and after a change of the room is asked
 the same. -/
-def Fit.top (hint : Option (Hint L M)) (t : Tree (Sized M)) (room ribbon : Pixels) : Fit M :=
+def Fit.top (hint : Option (Hint L M N)) (t : Tree (Sized M)) (room ribbon : Pixels) : Fit M N :=
   let width := (Tree.top t).asks.width
   if width ≤ min room ribbon then Fit.again hint t width width else Fit.again hint t room ribbon
 
-theorem Fit.top_of (own : L → List (Box M) → Box M) (t : Tree (Sized M)) (h : Hint L M) (sound : h.Sound own t)
-    (room ribbon : Pixels) : Fit.top (some h) t room ribbon = Fit.top (none : Option (Hint L M)) t room ribbon := by
+theorem Fit.top_of (own : L → List (Box M) → Box M) (t : Tree (Sized M)) (h : Hint L M N) (sound : h.Sound own t)
+    (room ribbon : Pixels) : Fit.top (some h) t room ribbon = Fit.top (none : Option (Hint L M N)) t room ribbon := by
   simp only [Fit.top]
   split
   · rw [Fit.again_of own t (some h) (fun h' eq => by cases eq; exact sound), Fit.again]
   · rw [Fit.again_of own t (some h) (fun h' eq => by cases eq; exact sound), Fit.again]
 
 theorem Fit.top_put (t : Tree (Sized M)) (room ribbon : Pixels) :
-    (Fit.top (none : Option (Hint L M)) t room ribbon).2 =
-      fun given => Put.of (Fit.top (none : Option (Hint L M)) t room ribbon).1 given := by
+    (Fit.top (none : Option (Hint L M N)) t room ribbon).2 =
+      fun given => Put.of (Fit.top (none : Option (Hint L M N)) t room ribbon).1 given := by
   simp only [Fit.top]
   split
   · rw [Fit.again]; exact Fit.of_put t _ _
@@ -910,7 +921,7 @@ theorem Fit.top_put (t : Tree (Sized M)) (room ribbon : Pixels) :
 /-- What a tree's top is asked for chooses what the room and the ribbon
 choose. -/
 theorem Fit.top_whole {own : L → List (Box M) → Box M} (plain : Plain own) (t : Tree L) (room ribbon : Pixels) :
-    ∃ r rb, (Fit.top (none : Option (Hint L M)) (sizes own t) room ribbon).1 = Chose.of (sizes own t) r rb ∧
+    ∃ r rb, (Fit.top (none : Option (Hint L M N)) (sizes own t) room ribbon).1 = Chose.of (sizes own t) r rb ∧
       (whole own t).choose r rb = (whole own t).choose room ribbon := by
   simp only [Fit.top]
   split
@@ -920,14 +931,23 @@ theorem Fit.top_whole {own : L → List (Box M) → Box M} (plain : Plain own) (
     rw [(sizes_whole plain t).1, Box.choose_first _ _ _ fits, Box.choose_first _ _ _ (by px_omega)]
   · exact ⟨room, ribbon, by rw [Fit.again]; rfl, rfl⟩
 
+/-- A tree's boxes chosen for a room and a ribbon, whole, and placed in
+the room `give` says they're given, for the room there is and the room
+they ask for; with what each value chose. -/
+def Laid.of (give : Pixels → Extent → Extent) (own : L → List (Box M) → Box M) (t : Tree L) (room ribbon : Pixels) :
+    Laid M N :=
+  let chosen := (whole own t).choose room ribbon
+  ⟨chosen, chosen.natural, chosen.place (give room chosen.natural),
+    (Fit.top (none : Option (Hint L M N)) (sizes own t) room ribbon).1⟩
+
 /-- A tree's boxes fitted, value by value, with what each value chose and
 where it was put. -/
 def fittedOf (own : L → List (Box M) → Box M) (give : Pixels → Extent → Extent) (across : Pixels × Pixels)
-    (t : Tree L) : Laid M × ((Pixels × Pixels) × Tree L × Tree (Sized M) × Chose M × Put M) :=
+    (t : Tree L) : Laid M N × ((Pixels × Pixels) × Tree L × Tree (Sized M) × Chose M N × Put M) :=
   let sized := sizes own t
-  let chose := (Fit.top (none : Option (Hint L M)) sized across.1 across.2).1
+  let chose := (Fit.top (none : Option (Hint L M N)) sized across.1 across.2).1
   let put := Put.of chose (give across.1 (Tree.top chose).extent)
-  (⟨(Tree.top chose).full, (Tree.top chose).extent, (Tree.top put).placed⟩, (across, t, sized, chose, put))
+  (⟨(Tree.top chose).full, (Tree.top chose).extent, (Tree.top put).placed, chose⟩, (across, t, sized, chose, put))
 
 /-- A tree's boxes fitted to a room and a ribbon, as an incremental
 function of them and the tree. It keeps the tree, each value's own
@@ -938,8 +958,8 @@ what it changed; every other value answers what it answered. Another
 room asks again the values that don't fit in it. A run that changes no
 value, for the room as it was, gives no edit. -/
 def fitted (own : L → List (Box M) → Box M) (same : L → L → Bool) (give : Pixels → Extent → Extent) :
-    Cached (prod (latest (Pixels × Pixels)) (runs (Tree.edits L))) (runs (latest (Laid M))) where
-  Cache := (Pixels × Pixels) × Tree L × Tree (Sized M) × Chose M × Put M
+    Cached (prod (latest (Pixels × Pixels)) (runs (Tree.edits L))) (runs (latest (Laid M N))) where
+  Cache := (Pixels × Pixels) × Tree L × Tree (Sized M) × Chose M N × Put M
   f a := fittedOf own give a.1 a.2
   df k d :=
     let across : Pixels × Pixels := d.1
@@ -949,7 +969,7 @@ def fitted (own : L → List (Box M) → Box M) (same : L → L → Bool) (give 
       let sized := Tree.Edit.foldRun (Sized.of own) left k.2.1 k.2.2.1
       let fit := Fit.top (some ⟨k.2.2.1, k.2.2.2.1, some k.2.2.2.2, left⟩) sized across.1 across.2
       let put := fit.2 (give across.1 (Tree.top fit.1).extent)
-      ([⟨(Tree.top fit.1).full, (Tree.top fit.1).extent, (Tree.top put).placed⟩],
+      ([⟨(Tree.top fit.1).full, (Tree.top fit.1).extent, (Tree.top put).placed, fit.1⟩],
         (across, Deui.run (Tree.edits L) left k.2.1, sized, fit.1, put))
 
 theorem fitted_ok (own : L → List (Box M) → Box M) (same : L → L → Bool) (give : Pixels → Extent → Extent)
@@ -958,7 +978,7 @@ theorem fitted_ok (own : L → List (Box M) → Box M) (same : L → L → Bool)
   have took := Tree.Edit.trimRun_run same sound es t
   have made := Tree.Edit.foldRun_run (Sized.of own) (Tree.Edit.trimRun same es t) t
   rw [took] at made
-  show ((runs (latest (Laid M))).apply ((fitted own same give).df (fittedOf own give across t).2 (across', es)).1
+  show ((runs (latest (Laid M N))).apply ((fitted own same give).df (fittedOf own give across t).2 (across', es)).1
       (fittedOf own give across t).1, ((fitted own same give).df (fittedOf own give across t).2 (across', es)).2) =
     fittedOf own give across' (Deui.run (Tree.edits L) es t)
   simp only [fitted, fittedOf]
@@ -969,17 +989,17 @@ theorem fitted_ok (own : L → List (Box M) → Box M) (same : L → L → Bool)
     have stays : t = Deui.run (Tree.edits L) es t := took
     rw [← stays, quiet.2]
     rfl
-  · obtain ⟨r, rb, chose⟩ : ∃ r rb, (Fit.top (none : Option (Hint L M)) (sizes own t) across.1 across.2).1 =
+  · obtain ⟨r, rb, chose⟩ : ∃ r rb, (Fit.top (none : Option (Hint L M N)) (sizes own t) across.1 across.2).1 =
         Chose.of (sizes own t) r rb := by
       simp only [Fit.top]
       split
       · exact ⟨_, _, by rw [Fit.again]; rfl⟩
       · exact ⟨_, _, by rw [Fit.again]; rfl⟩
     have known : Hint.Sound own
-        (⟨sizes own t, (Fit.top (none : Option (Hint L M)) (sizes own t) across.1 across.2).1,
-          some (Put.of (Fit.top (none : Option (Hint L M)) (sizes own t) across.1 across.2).1
-            (give across.1 (Tree.top (Fit.top (none : Option (Hint L M)) (sizes own t) across.1 across.2).1).extent)),
-          Tree.Edit.trimRun same es t⟩ : Hint L M)
+        (⟨sizes own t, (Fit.top (none : Option (Hint L M N)) (sizes own t) across.1 across.2).1,
+          some (Put.of (Fit.top (none : Option (Hint L M N)) (sizes own t) across.1 across.2).1
+            (give across.1 (Tree.top (Fit.top (none : Option (Hint L M N)) (sizes own t) across.1 across.2).1).extent)),
+          Tree.Edit.trimRun same es t⟩ : Hint L M N)
         (sizes own (Deui.run (Tree.edits L) es t)) :=
       ⟨t, r, rb, rfl, chose, fun p hp => ⟨_, (Option.some.inj hp).symm⟩, by
         show _ = sizes own (Tree.Edit.applyRun (Tree.Edit.trimRun same es t) t)
@@ -993,10 +1013,13 @@ theorem fitted_ok (own : L → List (Box M) → Box M) (same : L → L → Bool)
 and placed. -/
 theorem fitted_of {own : L → List (Box M) → Box M} (plain : Plain own) (same : L → L → Bool)
     (give : Pixels → Extent → Extent) (room ribbon : Pixels) (t : Tree L) :
-    ((fitted own same give).f ((room, ribbon), t)).1 = Laid.of give (whole own t) room ribbon := by
+    ((fitted own same give).f ((room, ribbon), t)).1 = Laid.of give own t room ribbon := by
   obtain ⟨r, rb, chose, choice⟩ := Fit.top_whole plain t room ribbon
   show (fittedOf own give (room, ribbon) t).1 = _
   simp only [fittedOf, Laid.of]
-  rw [chose, Chose.of_full plain, Chose.of_extent plain, Put.of_placed plain, choice]
+  congr 1
+  · rw [chose, Chose.of_full plain, choice]
+  · rw [chose, Chose.of_extent plain, choice]
+  · rw [chose, Chose.of_extent plain, Put.of_placed plain, choice]
 
 end Deui.Boxes

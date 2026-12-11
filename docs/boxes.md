@@ -162,6 +162,42 @@ What a room holds (`Extent.holds`) is a definition: its left and top
 edges and not its right and bottom. No law ties it to the shapes an
 outline is drawn with.
 
+**Found without looking everywhere.** A group of what's placed says how
+many marks are in it and the room everything in it was given:
+
+```lean
+structure Reach where      -- from the left end of a baseline: how far left and right, above and below
+  left : Offset
+  right : Offset
+  top : Offset
+  bottom : Offset
+structure Measure where
+  marks : Nat
+  reach : Option Reach     -- none: there's nothing
+
+| group (measure : Measure) (kids : List (Point × Placed M))   -- in `Placed`
+
+def Placed.roomAt (n : Nat) : Placed M → Option (M × Point × Extent)        -- the mark at a position, by the counts
+def Placed.roomsAt (p : Point) : Placed M → List (M × Point × Extent)       -- the marks at a point, by the reaches
+def Placed.cut (top bottom : Offset) : Placed M → Placed M                  -- what shows between two heights
+```
+
+Each goes only into the groups what it's after is in. `Placed.sound`
+says every group's measure is what the things in it come to, and what
+`Box.place` gives is (`Box.place_sound`). For such:
+
+- `roomAt_rooms`: the mark found at a position is the one
+  `Placed.rooms` has there.
+- `roomsAt_rooms`: the marks found at a point are the marks whose rooms
+  hold it, the innermost first.
+- `cut_rooms`, `cut_leaves`: what's cut to two heights has every mark
+  and every leaf whose room shows between them, where it was, and none
+  that wasn't there.
+
+"Shows" is by the room a leaf was given, not by its shapes: a leaf that
+draws outside its room, with the room out of sight, isn't drawn. The
+window asks for a little more than it shows.
+
 A stroke is centred on its outline, so a border one pixel wide drawn as
 a stroke along whole pixels would lie half in each of two. A border is a
 fill between two outlines (`frame`): all of it on whole pixels.
@@ -439,16 +475,17 @@ same. `Hint.Sound` says the hint is true of the value; `again_of` says
 that then the answer is the one from nothing.
 
 ```lean
-structure Laid (M : Type) where   -- boxes fitted
+structure Laid (M N : Type) where   -- boxes fitted
   chosen : Box M
   extent : Extent
   placed : Placed M
+  chose : Chose M N                 -- what each value chose: what's read goes through it
 
 def fitted (own) (same : L → L → Bool) (give : Pixels → Extent → Extent) :
-    Cached (prod (latest (Pixels × Pixels)) (runs (Tree.edits L))) (runs (latest (Laid M)))
+    Cached (prod (latest (Pixels × Pixels)) (runs (Tree.edits L))) (runs (latest (Laid M N)))
 theorem fitted_ok (own) (same) (give) (sound : ∀ a b, same a b = true → a = b) : (fitted own same give).ok
 theorem fitted_of (plain : Plain own) (same) (give) (room ribbon : Pixels) (t : Tree L) :
-    ((fitted own same give).f ((room, ribbon), t)).1 = Laid.of give (whole own t) room ribbon
+    ((fitted own same give).f ((room, ribbon), t)).1 = Laid.of give own t room ribbon
 ```
 
 `fitted` is a tree's boxes fitted to a room and a ribbon, as an
@@ -458,6 +495,42 @@ says its derivative gives, from what was kept, what it gives from
 nothing for the edited tree and the new room, result and what's kept
 alike; `fitted_of` says that's the whole tree's boxes chosen and
 placed.
+
+**What a value keeps of its marks.** `Deui/Items.lean` and
+`Deui/Read.lean`. A value that chose keeps its own marks and slots in
+order, how many marks its boxes have, whole, and what's noted of them:
+
+```lean
+class Notes (M : Type) (N : outParam Type) where   -- what's noted of marks
+  note : M → N
+  join : N → N → N
+  none : N
+
+-- in `Choice`:
+  items : List (M ⊕ Nat)   -- its own marks and slots, in the order the boxes are in
+  marks : Nat              -- how many marks are in its boxes, whole
+  note : N                 -- what's noted of them all
+
+def Chose.first (pred : M → Bool) (may : N → Bool) : Chose M N → Nat → Option (Nat × M)
+def Chose.last (pred : M → Bool) (may : N → Bool) : Chose M N → Nat → Option (Nat × M)
+
+structure Skips (pred : M → Bool) (may : N → Bool) : Prop   -- `may` says truly of a note whether any mark may be one `pred` accepts
+theorem Chose.first_marks (sk : Skips pred may) (c : Chose M N) : c.Reads →
+    ∀ from_, c.first pred may from_ = firstFrom pred (Tree.top c).full.marks 0 from_
+theorem Chose.last_marks (sk : Skips pred may) (c : Chose M N) : c.Reads →
+    ∀ before, c.last pred may before = lastBefore pred (Tree.top c).full.marks 0 before
+```
+
+`Chose.first` is the first mark, at a position or after, that `pred`
+accepts, with its position among the whole's marks; `Chose.last` the
+last before a position. A value all before the position is passed by
+its count, and one whose note says it has none (`may`), without being
+looked in. `first_marks` and `last_marks` say that's what looking
+through every mark of the whole finds (`firstFrom`, `lastBefore`: plain
+functions of a list). `Chose.Reads` says what a value keeps of its
+marks is true, and what `fitted` gives does (`Laid.of_reads`). A mark's
+position among the whole's marks is its position among what's placed
+(`Box.place_marks`), so its room is `Placed.roomAt` of it.
 
 What an edit costs: the own boxes of the values it changes and of
 those above them whose kids' sizes it changes are made again; the
@@ -587,29 +660,52 @@ structure Setting where          -- what a page is laid out for
   room : Pixels
   ribbon : Pixels
 
-structure Fitted where           -- a part's boxes fitted to the room
-  chosen : Box Mark
-  extent : Extent
-  placed : Boxes.Placed Mark
-  occs : List Occ                -- the occurrences the keys stop at, in order
+structure Scope where            -- what's noted of some marks
+  under : Option Path            -- what every one's path starts with
+  tab : Bool                     -- whether any is a place Tab stops at
+
+abbrev Fitted : Type := Laid Mark Scope   -- a part's boxes fitted to the room
 
 structure Piece where            -- a part laid out, read for the selection
   fitted : Fitted
   selection : Option Selection   -- the selection, if it's in the part
-  drawn : Bool                   -- whether it's drawn in it
-  lines : List (List Occ)        -- the arrows' stops in it, by line
+  at_ : Option Nat               -- where among the part's marks the selection's is, if it's drawn
   room : Option (Point × Extent) -- where the selection is drawn in it
 
 structure Page where
   pieces : List Piece
 ```
 
-`Fitted.of s box` chooses a part's boxes for the room and places them,
-in the room they ask for or all the room across where they ask for less,
-so a place between two parts is found right across the page. `Piece.of
-fitted selection` reads that for a selection. `pieces s doc seen
-selection` is every part's piece from nothing, and it's what the page is
-defined to be.
+`Fitted.of s forms` is a part's boxes chosen whole for the room and
+placed, in the room they ask for or all the room across where they ask
+for less, so a place between two parts is found right across the page;
+with what each value chose. `Piece.of fitted selection` reads that for
+a selection: the selection's mark is looked for only in the values
+whose marks' paths it may be among (`Fitted.find`, by `Scope`), and its
+room is found by its position (`Fitted.roomAt`). `pieces s doc seen
+selection` is every part's piece from nothing, and it's what the page
+is defined to be.
+
+```lean
+theorem Fitted.find_of (s) (t) (path) (pred) (at_ : ∀ m, pred m = true → m.path = path) :
+    (Fitted.of s t).find path pred = (Fitted.of s t).chosen.marks.findIdx? pred
+theorem Piece.of_drawn (s) (t) (selection) :
+    (Piece.of (Fitted.of s t) selection).at_.isSome =
+      selection.any fun sel => (Fitted.of s t).occs.any (Model.isSelected sel)
+theorem Piece.of_room (s) (t) (selection) :
+    (Piece.of (Fitted.of s t) selection).room =
+      selection.bind fun sel =>
+        (Fitted.of s t).placed.rooms.findSome? fun x => if selected sel x.1 then some x.2 else none
+theorem Fitted.tab_of (s) (t) (i) :
+    (Fitted.of s t).chose.first tabStop Scope.tab i = firstFrom tabStop (Fitted.of s t).chosen.marks 0 i ∧
+      (Fitted.of s t).chose.last tabStop Scope.tab i = lastBefore tabStop (Fitted.of s t).chosen.marks 0 i
+```
+
+What's found value by value is what the part's boxes have, whole: the
+selection is drawn where one of the occurrences the keys stop at is
+what it selects; its room is the room of the first mark placed that's
+such a stop; and the places Tab stops at are the ones the marks have,
+in order.
 
 **What's read of the page is read of its pieces.** The arrows start
 from the first piece the selection is drawn in, and go on to the last
@@ -618,7 +714,13 @@ the nearest below (`arrowed`). Tab goes on through the pieces after it
 (`tabbed`). The pointer is on the piece whose height it's at, and what
 it's on is found in that piece (`Page.pieceAt`, `under`). The scene is
 the pieces that show in the window (`Page.between`). So none of these
-looks through a part it doesn't concern. A part is asked whether an
+looks through a part it doesn't concern. In a piece, Tab asks for the
+first place it stops at after the selection's position or the last
+before it (`Piece.tabFrom`, `Piece.tabBefore`), the pointer for the
+marks whose reach it's in (`Placed.roomsAt`), and the scene for what
+shows (`Placed.cut`): none looks through the piece. The arrows do: a
+piece's lines of stops are read of all of it, when an arrow key asks
+(`Piece.lines`). A part is asked whether an
 occurrence is selected by the selection it was given, which is the
 model's where `Derived.within` says the selection is in the part.
 
@@ -635,6 +737,7 @@ model's where `Derived.within` says the selection is in the part.
 - For each part, its `Fitted` and its `Piece` (`laid`): the part is
   fitted again, by `fit`, when a form in it changes or the room does,
   and only read again when what of the selection is its own changes.
+  Reading is finding the selection's mark and its room, value by value.
   At another density every box is made again.
 - For the page, the list of pieces (`Lists.mapUnder`): a part an edit
   doesn't touch is asked whether what it's drawn with, the selection in
@@ -647,18 +750,18 @@ theorem Form.same_sound : ∀ a b : Form, a.same b = true → a = b
 theorem boxed_plain (l : Look) : Plain (boxed l)
 theorem fit_ok (l : Look) : (fit l).ok
 theorem fit_of (l : Look) (room ribbon : Pixels) (t : Tree Form) :
-    ((fit l).f ((room, ribbon), t)).1 = Laid.of give (boxOf l t) room ribbon
+    ((fit l).f ((room, ribbon), t)).1 = Laid.of give (boxed l) t room ribbon
 theorem laid_ok : laid.ok
 theorem piece_of (s) (selection) (seen) (cells) (e) :
     (piece.f ((s, selection, (seen, cells)), e)).1 =
-      Piece.of (Fitted.of s (part s.look seen cells e)) (selection.filter (Derived.within e))
+      Piece.of (Fitted.of s (partForms seen cells e)) (selection.filter (Derived.within e))
 theorem paged_ok : paged.ok
 theorem paged_pieces (s : Setting) (m : Model) : (paged.f (s, m)).1 = pieces s m.doc m.seen m.selection
 ```
 
-`Fitted.of s box` is still the definition: the part's boxes as one box,
-chosen and placed whole. `piece_of` and `paged_pieces` used to hold by
-unfolding; now they're theorems, by `fit_of`: what's worked out value
+`Fitted.of s forms` is still the definition: the part's boxes as one
+box, chosen and placed whole. `piece_of` and `paged_pieces` used to hold
+by unfolding; now they're theorems, by `fit_of`: what's worked out value
 by value is that.
 
 `paged : Cached (prod (latest Setting) (runs Editor.edits)) Pieces` is
@@ -690,35 +793,37 @@ editor that draws text in lines, which also makes its scene's edits):
 
 | | the tour, 14 parts | a notebook of 1,000 entries | `toolpaths.gid`, one part |
 |---|---|---|---|
-| the first page | 1.5 ms | 0.51 s | 0.08 s |
-| an arrow key | 20 µs (40) | 0.6 ms (0.08) | 4.4 ms (0.05) |
-| typing a character | 39 µs (109) | 1.2 ms (0.8) | 17 ms (0.18) |
-| a function added | 41 µs (99) | 1.9 ms (1.8) | 19 ms (0.11) |
-| undo, and redo | 45 µs (108) | 2.2 ms (3.3) | 31 ms (0.19) |
-| the window made narrower | 42 µs | 0.12 s | 9 ms |
-| the window's scene | 0.1 ms | 0.7 ms | 8 to 35 ms |
+| the first page | 1.5 ms | 0.55 s | 0.10 s |
+| an arrow key | 20 µs (40) | 0.6 ms (0.08) | 0.3 to 0.7 ms (0.05) |
+| the pointer moved | 6 µs | 6 µs | 14 µs |
+| typing a character | 39 µs (109) | 1.0 ms (0.8) | 0.26 ms (0.18) |
+| a function added | 35 µs (99) | 1.6 ms (1.8) | 0.18 ms (0.11) |
+| undo, and redo | 46 µs (108) | 2.0 ms (3.3) | 0.27 ms (0.19) |
+| the window made narrower | 26 µs | 0.12 s | 17 µs |
+| the window's scene | 0.1 ms | 0.4 to 1.0 ms | 0.5 to 1.2 ms |
 
 In a document of many parts an event costs what its part costs, and a
 little for each other part to say it's untouched: an arrow key in the
 notebook is half a millisecond, most of it a thousand parts asked two or
-three times over. In a document that's one part, an event no longer
-chooses and places everything: before values kept what they chose,
-typing a character in `toolpaths.gid` took 0.37 s and a new width 0.38
-s. **What's left there is reading**: each time the part is fitted or
-the selection moves, the occurrences the keys stop at, the arrows'
-stops by line and the selection's room are read of the whole part
-again, 18,963 boxes, a few milliseconds each, and the text in lines
-still does the same keystroke a hundred times faster. A new width in
-the notebook is a thousand parts each read again; the parts that fit
-before and after aren't chosen again.
+three times over. In a document that's one part, an event costs what it
+touches: before values kept what they chose, typing a character in
+`toolpaths.gid` (18,963 boxes) took 0.37 s; before what's read was found
+value by value, 17 ms, and the window's scene 8 to 35 ms. **An arrow
+key is what still reads a whole part**: the lines of stops are read of
+all of it when one is pressed, 0.3 to 0.7 ms there. A new width in the
+notebook is a thousand parts each given another room; the parts that
+fit before and after aren't chosen again.
 
 **What's not proved, or not there.**
 
-- What's read of a part isn't kept inside it: the stops, the
-  occurrences in order and the selection's room are read of the whole
-  part (`Fitted.laid`, `Piece.of`), and so are the scene and what's
-  under the pointer. That's what an event in `toolpaths.gid` still
-  costs (above).
+- The arrows' lines of stops are read of the whole part
+  (`Piece.lines`), when an arrow key asks; so is the text's room looked
+  for where the selection isn't a part's own. Everything else that's
+  read of a part goes only where what it's after may be.
+- That the editor's forms keep a value's marks' paths under one path
+  isn't needed for any law and isn't proved: a scope is worked out from
+  the marks there are (`Notes`), so a form that marked a path somewhere
+  odd would only be looked in more often.
 - Whether a value kept from before is found where it's looked for
   isn't proved, only that what's used of it is right: a kid's choice is
   looked for where it is when each kid was asked once in order, then by
@@ -748,12 +853,13 @@ before and after aren't chosen again.
    touching a law, if something drawn needs it. A delimiter's curve did,
    and it's a shape of its own whose points are made on the native side,
    as a glyph's are.
-2. **What's read of a part, kept value by value.** What each value
-   chose and where it was put are kept; the stops, the occurrences in
-   order, the selection's room, the scene and what's under the pointer
-   are read of the whole part. To keep them, each value would hold its
-   own stops by line and its own marks' rooms, and a part's would be
-   joined from its values' as its boxes are. Not built.
+2. **The arrows' lines, value by value.** Up and Down go by lines of
+   stops, which are folded from the whole part's boxes
+   (`Box.stops`) when an arrow key is pressed. To find them value by
+   value each value would keep its own lines, joined where its slots
+   are, and the line above a stop would be looked for without
+   flattening them. Not built: an arrow key in 18,963 boxes is half a
+   millisecond.
 3. **A function in a leaf.** Two boxes can't be compared or printed,
    only what they draw once placed. The editor's forms are compared as
    `Form`s, before they're boxes. If that isn't enough, the other course
@@ -776,6 +882,18 @@ before and after aren't chosen again.
   comparing: an edit of a tree says which kid each kid was and what
   changed in it (`Origin.run`, and the law that it says so truly,
   `Origin.Tracks.run`).
+- **What's read of a part is found, not kept.** A value keeps its
+  marks' count and what's noted of them, a group of what's placed its
+  count and its reach, and a search goes by those. The other course
+  was each value keeping its own lists of stops and rooms, joined into
+  its parent's: every list above a change would be made again. Nothing
+  here is a list of a whole part but the arrows' lines.
+- **A mark is known by its position among the part's marks.** It's
+  found among what was chosen, and its room among what was placed, by
+  the same number (`Box.place_marks`): what's placed needs no notes of
+  its own, only counts.
+- **What's noted of marks is the editor's to say** (`Notes`): Deui asks
+  only that a search's `may` be true of it (`Skips`).
 - **A part fitted holds its chosen boxes as a `Box`**, not a `Chosen`:
   what's worked out value by value is equal to what `Box.choose` gives,
   by `fit_of`, and isn't made by it, so it doesn't come with the proof

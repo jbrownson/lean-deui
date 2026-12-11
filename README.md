@@ -149,7 +149,7 @@ module does.
   step back never goes forward whatever it says. `Font.carets` says where
   each of those places is drawn.
 - `Pixels.lean`, `Shape.lean`, `Box.lean`, `Stops.lean`, `Placed.lean`,
-  `Slots.lean`, `Nested.lean`:
+  `Slots.lean`, `Items.lean`, `Nested.lean`, `Read.lean`:
   boxes, the layout the editor is moving to (`docs/boxes.md`). Sizes are
   whole pixels of the display, a type that can't be made from a bare
   number: a stated length is scaled by the window's density. A box asks
@@ -162,7 +162,10 @@ module does.
   tree of values' boxes are chosen and placed value by value, each
   value keeping what it chose and where it was put, with the law that
   what's kept is the whole chosen and placed (`fitted_ok`,
-  `fitted_of`).
+  `fitted_of`). What's read of them is found without looking
+  everywhere: a mark by its position, the marks at a point, what shows
+  between two heights, and the first mark of a kind after a position,
+  each with the law that it's what looking through the whole finds.
 - `Axioms.lean`: the laws' axioms, checked by `lake build`, which fails on
   a `sorry` or a new axiom.
 

@@ -13,6 +13,7 @@ import Deui.Box
 import Deui.Placed
 import Deui.Stops
 import Deui.Nested
+import Deui.Read
 
 /-! Every law's axioms, checked by `lake build`: it fails on a `sorry` or a
 new axiom. -/
@@ -282,3 +283,39 @@ new axiom. -/
 
 /-- info: 'Deui.run_latest' depends on axioms: [propext] -/
 #guard_msgs in #print axioms Deui.run_latest
+
+/-- info: 'Deui.Boxes.Box.place_sound' depends on axioms: [propext] -/
+#guard_msgs in #print axioms Deui.Boxes.Box.place_sound
+
+/-- info: 'Deui.Boxes.Placed.roomAt_rooms' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Deui.Boxes.Placed.roomAt_rooms
+
+/-- info: 'Deui.Boxes.Placed.roomsAt_rooms' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Deui.Boxes.Placed.roomsAt_rooms
+
+/-- info: 'Deui.Boxes.Placed.cut_rooms' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Deui.Boxes.Placed.cut_rooms
+
+/-- info: 'Deui.Boxes.Placed.cut_leaves' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Deui.Boxes.Placed.cut_leaves
+
+/-- info: 'Deui.Boxes.Box.marks_fill' depends on axioms: [propext] -/
+#guard_msgs in #print axioms Deui.Boxes.Box.marks_fill
+
+/-- info: 'Deui.Boxes.Box.place_marks' depends on axioms: [propext] -/
+#guard_msgs in #print axioms Deui.Boxes.Box.place_marks
+
+/-- info: 'Deui.Boxes.Chose.first_marks' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Deui.Boxes.Chose.first_marks
+
+/-- info: 'Deui.Boxes.Chose.last_marks' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Deui.Boxes.Chose.last_marks
+
+/-- info: 'Deui.Boxes.Laid.of_reads' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Deui.Boxes.Laid.of_reads
+
+/-- info: 'Deui.Boxes.firstFrom_findIdx' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Deui.Boxes.firstFrom_findIdx
+
+/-- info: 'Deui.Boxes.findIdx_with' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Deui.Boxes.findIdx_with

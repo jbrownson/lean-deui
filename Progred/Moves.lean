@@ -9,7 +9,10 @@ the caret in the text being typed. The arrows and Tab measure nothing;
 only a press, an outline and the caret read where things were placed.
 
 Each reads the pieces it concerns: the keys the piece the selection is
-drawn in and the ones beside it, the pointer the piece it's over.
+drawn in and the ones beside it, the pointer the piece it's over. In a
+piece, Tab and the pointer go only into the values and the groups what
+they're after may be in; the arrows read the piece's lines of stops
+whole.
 
 What an occurrence selects, which occurrence a selection is, and what a
 key or a press in text does are the editor's as they were
@@ -31,12 +34,11 @@ def Arrow.of (to : Arrows Occ) : Arrow → Option Occ
   | .up => to.up
   | .down => to.down
 
-/-- The first piece the selection is drawn in, with the nearest piece
-before it that has a stop, `last` if there's none among these, and the
-pieces after it. -/
-def around (last : Option Piece) : List Piece → Option (Option Piece × Piece × List Piece)
+/-- The first piece the selection is drawn in, with the pieces before
+it, the nearest first, and the pieces after it. -/
+def around (before : List Piece) : List Piece → Option (List Piece × Piece × List Piece)
   | [] => none
-  | p :: ps => if p.drawn then some (last, p, ps) else around (if p.lines.isEmpty then last else some p) ps
+  | p :: ps => if p.drawn then some (before, p, ps) else around (p :: before) ps
 
 /-- The selection moved by an arrow key: Left and Right to the stop
 before or after it as they're read, Up and Down to the first stop of the
@@ -46,13 +48,14 @@ nearest piece above that has one, and the first of the nearest below.
 With nothing selected that's drawn, the first stop, or with Left the
 last. Arrived at from the left, a line has its caret at its start. -/
 def arrowed (m : Model) (page : Page) (arrow : Arrow) (start : Bool := arrow == .right) : Model :=
-  match around none page.pieces with
+  match around [] page.pieces with
   | some (before, here, after) =>
-    let above := (before.bind (·.lines.getLast?)).toList
-    let below := ((after.find? (!·.lines.isEmpty)).bind (·.lines.head?)).toList
-    match here.lines.findSome? (·.find? here.isSelected) with
+    let lines := here.lines
+    match lines.findSome? (·.find? here.isSelected) with
     | some at_ =>
-      match (arrowsIn at_ none (above ++ here.lines ++ below)).bind (Arrow.of · arrow) with
+      let above := (before.findSome? (·.lines.getLast?)).toList
+      let below := (after.findSome? (·.lines.head?)).toList
+      match (arrowsIn at_ none (above ++ lines ++ below)).bind (Arrow.of · arrow) with
       | some to => m.select to start
       | none => m
     | none => m
@@ -66,22 +69,25 @@ def arrowed (m : Model) (page : Page) (arrow : Arrow) (start : Bool := arrow == 
 
 /-- The selection moved by Tab: to the next place a value can go after
 what's selected, in the order the boxes are in, or with `forward` false
-the one before. Past the last, nothing is selected. -/
+the one before. Past the last, nothing is selected. Each piece is asked
+for its first such place from a position on, or its last before one
+(`Piece.tabFrom`, `Piece.tabBefore`). -/
 def tabbed (m : Model) (page : Page) (forward : Bool) : Model :=
-  let pieces := if forward then page.pieces else page.pieces.reverse
-  let occs (p : Piece) : List Occ := if forward then p.fitted.occs else p.fitted.occs.reverse
-  let place (os : List Occ) : Option Occ := os.find? fun o => Model.isTabStop o.kind
   let found :=
-    match pieces.dropWhile (!·.drawn) with
-    | [] => pieces.findSome? fun p => place (occs p)
-    | here :: rest =>
-      let after :=
-        match (occs here).dropWhile (!here.isSelected ·) with
-        | _ :: rest => rest
-        | [] => occs here
-      match place after with
-      | some o => some o
-      | none => rest.findSome? fun p => place (occs p)
+    if forward then
+      match page.pieces.dropWhile (!·.drawn) with
+      | [] => page.pieces.findSome? (·.tabFrom 0)
+      | here :: rest =>
+        match here.tabFrom (here.at_.getD 0 + 1) with
+        | some o => some o
+        | none => rest.findSome? (·.tabFrom 0)
+    else
+      match page.pieces.reverse.dropWhile (!·.drawn) with
+      | [] => page.pieces.reverse.findSome? fun p => p.tabBefore p.marks
+      | here :: rest =>
+        match here.tabBefore (here.lastAt.getD 0) with
+        | some o => some o
+        | none => rest.findSome? fun p => p.tabBefore p.marks
   match found with
   | some o => m.select o
   | none => m.change (.select none)
@@ -102,15 +108,17 @@ def reading (laid : Model → Page) : Model.Reading where
 it's in that draws something of its own. Room between the things in a
 column is nobody's but the column's, and a column that draws nothing
 isn't pointed at. -/
-def occAt (piece : Piece) (p : Point) : Option Occ := (piece.fitted.placed.marksAt p).findSome? (·.stop?)
+def occAt (piece : Piece) (p : Point) : Option Occ := (piece.fitted.placed.roomsAt p).findSome? (·.1.stop?)
 
 /-- What the pointer is on, with the piece it's in and where its room is
 from the page's top left. -/
 def under (page : Page) (p : Point) : Option (Piece × Occ × Point × Extent) :=
   (page.pieceAt p).bind fun (at_, piece) =>
-    (occAt piece (p - at_)).bind fun o =>
-      piece.fitted.placed.rooms.findSome? fun (mark, origin, room) =>
-        if mark.stop? == some o && room.holds (p - at_ - origin) then some (piece, o, origin + at_, room) else none
+    -- The marks whose rooms the point is in, the innermost first.
+    let found := piece.fitted.placed.roomsAt (p - at_)
+    (found.findSome? (·.1.stop?)).bind fun o =>
+      -- Of the rooms marked as that occurrence's, the outermost.
+      (found.filter (·.1.stop? == some o)).getLast?.map fun (_, origin, room) => (piece, o, origin + at_, room)
 
 /-- Where the carets stand in a line's text as it's drawn, in pixels of
 the screen's from its start. -/
@@ -167,10 +175,11 @@ def Outline.shapes (o : Outline) (d : Density) (origin : Point) (room : Extent) 
   (o.wash.map fun wash => Shape.fill (rounded left top width height (d.px 5)) wash).toList ++
     (o.ring.map fun ring => Deui.frame left top width height (d.px 5) thick ring).toList
 
-/-- The outlines of the rooms, in a piece at a place, of the occurrences
-that `which` accepts. -/
-def outlines (o : Outline) (d : Density) (at_ : Point) (piece : Piece) (which : Occ → Bool) : List Shape :=
-  piece.fitted.placed.rooms.flatMap fun (mark, origin, room) =>
+/-- The outlines of those of some marks' rooms, in a piece at a place,
+that are of the occurrences `which` accepts. -/
+def outlines (o : Outline) (d : Density) (at_ : Point) (rooms : List (Mark × Point × Extent)) (which : Occ → Bool) :
+    List Shape :=
+  rooms.flatMap fun (mark, origin, room) =>
     if mark.stop?.any which then o.shapes d (origin + at_) room else []
 
 /-- The cell an occurrence shows, where it's one whose other places are

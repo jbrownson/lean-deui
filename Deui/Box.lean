@@ -335,6 +335,63 @@ def Box.text (font : Font) (size : Pixels) (color : UInt32) (t : String) : Box M
 
 /-! ## Placing -/
 
+/-- The room something placed reaches over, from the left end of its
+baseline: how far left and right of it, and how far above and below. -/
+structure Reach where
+  left : Offset
+  right : Offset
+  top : Offset
+  bottom : Offset
+  deriving DecidableEq, Repr, Inhabited
+
+namespace Reach
+
+/-- What a room reaches over, its baseline's left end at a point. -/
+def of (at_ : Point) (room : Extent) : Reach :=
+  ⟨at_.x, at_.x + room.width, at_.y - room.ascent, at_.y + room.descent⟩
+
+/-- A reach from further off: what it's measured from is at a point. -/
+def from_ (at_ : Point) (r : Reach) : Reach := ⟨r.left + at_.x, r.right + at_.x, r.top + at_.y, r.bottom + at_.y⟩
+
+/-- The least reach that's over two. -/
+def join (a b : Reach) : Reach :=
+  ⟨if a.left.count ≤ b.left.count then a.left else b.left, if a.right.count ≤ b.right.count then b.right else a.right,
+    if a.top.count ≤ b.top.count then a.top else b.top, if a.bottom.count ≤ b.bottom.count then b.bottom else a.bottom⟩
+
+/-- Whether a point is in it. -/
+def holds (r : Reach) (p : Point) : Bool :=
+  r.left.count ≤ p.x.count && p.x.count < r.right.count && r.top.count ≤ p.y.count && p.y.count < r.bottom.count
+
+/-- Whether any of it is between two heights, or at one of them. -/
+def shows (r : Reach) (top bottom : Offset) : Bool := r.top.count ≤ bottom.count && top.count ≤ r.bottom.count
+
+end Reach
+
+/-- What's known of something placed without looking in it: how many
+marks are in it, and the room everything in it reaches over, if there's
+anything. -/
+structure Measure where
+  marks : Nat
+  reach : Option Reach
+  deriving DecidableEq, Repr, Inhabited
+
+namespace Measure
+
+def none : Measure := ⟨0, .none⟩
+
+/-- Two things' measure, one after the other. -/
+def join (a b : Measure) : Measure :=
+  ⟨a.marks + b.marks,
+    match a.reach, b.reach with
+    | some x, some y => some (x.join y)
+    | some x, .none => some x
+    | .none, y => y⟩
+
+/-- A measure from further off. -/
+def from_ (at_ : Point) (m : Measure) : Measure := ⟨m.marks, m.reach.map (·.from_ at_)⟩
+
+end Measure
+
 /-- Boxes with their places. It's a tree, as the boxes are, and each
 thing in it is placed from the group it's in: when something grows, what
 comes after it in each group up to the root moves, and nothing inside
@@ -348,9 +405,26 @@ inductive Placed (M : Type) where
   the box says so (`Box.marked`'s `given`) what it was given. -/
   | mark (mark : M) (room : Extent) (kid : Placed M)
   /-- Each with where the left end of its baseline is from the left end
-  of the group's. -/
-  | group (kids : List (Point × Placed M))
+  of the group's; and the group's measure, so what's in it needn't be
+  looked at to know there's nothing to find (`Placed.grouped` makes it,
+  and `Placed.sound` says it's true). -/
+  | group (measure : Measure) (kids : List (Point × Placed M))
   deriving Inhabited
+
+/-- How many marks are in something placed, and the room it reaches
+over: read of its top, not worked out. -/
+def Placed.measure : Placed M → Measure
+  | .shapes room _ => ⟨0, some (.of ⟨0, 0⟩ room)⟩
+  | .mark _ room kid => Measure.join ⟨1, some (.of ⟨0, 0⟩ room)⟩ kid.measure
+  | .group measure _ => measure
+
+/-- The measure of things placed in a group. -/
+def Placed.measureAmong : List (Point × Placed M) → Measure
+  | [] => .none
+  | (at_, kid) :: rest => Measure.join (kid.measure.from_ at_) (Placed.measureAmong rest)
+
+/-- A group, with its measure. -/
+def Placed.grouped (kids : List (Point × Placed M)) : Placed M := .group (Placed.measureAmong kids) kids
 
 /-- How a group places its boxes: what room each is given, where each
 goes, and how far each moves the next along. -/
@@ -407,27 +481,27 @@ choices left is placed as it asks to be. -/
 def Box.place (given : Extent) : Box M → Placed M
   | .leaf _ draw => .shapes given (draw given)
   | .row .baseline gap kids =>
-    .group (Box.placeEach (.row gap (.beside .baseline gap (Box.naturals kids))) 0 kids)
+    .grouped (Box.placeEach (.row gap (.beside .baseline gap (Box.naturals kids))) 0 kids)
   | .row .center gap kids =>
-    .group (Box.placeEach (.centred gap (.beside .center gap (Box.naturals kids))) 0 kids)
+    .grouped (Box.placeEach (.centred gap (.beside .center gap (Box.naturals kids))) 0 kids)
   | .rowTop gap before on after =>
     let size := Extent.besideTops gap (Box.naturals before) on.natural (Box.naturals after)
     let places := Places.tops gap size
     let here := places.along 0 (Box.naturals before)
-    .group (Box.placeEach places 0 before ++
+    .grouped (Box.placeEach places 0 before ++
       (places.point on.natural here, on.place (places.give on.natural)) ::
       Box.placeEach places (here + places.step on.natural) after)
   | .column gap above on below =>
     let places := Places.column gap (.under gap (Box.naturals above) on.natural (Box.naturals below))
     let here := places.along 0 (Box.naturals above)
-    .group (Box.placeEach places 0 above ++
+    .grouped (Box.placeEach places 0 above ++
       (places.point on.natural here, on.place (places.give on.natural)) ::
       Box.placeEach places (here + places.step on.natural) below)
-  | .layers kids => .group (Box.placeEach (.over (.over (Box.naturals kids))) 0 kids)
+  | .layers kids => .grouped (Box.placeEach (.over (.over (Box.naturals kids))) 0 kids)
   | .pad left top right bottom kid =>
-    .group [(⟨left, 0⟩, kid.place ⟨given.width - left - right, given.ascent - top, given.descent - bottom⟩)]
+    .grouped [(⟨left, 0⟩, kid.place ⟨given.width - left - right, given.ascent - top, given.descent - bottom⟩)]
   | .flow gap _ kids =>
-    .group (Box.placeEach (.row gap (.beside .baseline gap (Box.naturals kids))) 0 kids)
+    .grouped (Box.placeEach (.row gap (.beside .baseline gap (Box.naturals kids))) 0 kids)
   | .either [] last => last.place given
   | .either (first :: _) _ => first.place given
   | .marked mark kid whole => .mark mark (if whole then given else kid.natural) (kid.place given)
