@@ -49,18 +49,15 @@ module does.
 - `Drawn.lean`: a drawing on the screen, as a column's children. Its
   derivative turns each drawing edit into scene edits, without needing the
   drawing (`inc_ok`).
-- `Combine.lean`, `Spans.lean`, `Under.lean`, `Join.lean`,
-  `Anchored.lean`: what a view is put together from, each correct if its
-  parts are. `mapUnder` is a list mapped under a context by a function
-  that keeps what it needs for each element: a context edit is given to
-  each element, which makes of it what it's sensitive to, and nothing
-  where it isn't; an element's own edit goes to it alone. `join` joins
-  lists that are each edited as a list, so one line of one part changed is
-  one line of the whole changed. `anchored` puts rows at an offset into
-  the scrolled list; `layers` and `keyed` put scenes one over another, and
-  draw one afresh when its key changes, or when an edit is large enough
-  that drawing afresh costs less. Nothing here compares a list with what
-  it was to find a change: a change arrives as an edit.
+- `Combine.lean`, `Under.lean`: what a view is put together from, each
+  correct if its parts are. `mapUnder` is a list mapped under a context by
+  a function that keeps what it needs for each element: a context edit is
+  given to each element, which makes of it what it's sensitive to, and
+  nothing where it isn't; an element's own edit goes to it alone. `layers`
+  and `keyed` put scenes one over another, and draw one afresh when its
+  key changes, or when an edit is large enough that drawing afresh costs
+  less. Nothing here compares a list with what it was to find a change: a
+  change arrives as an edit.
 - `Tree.lean`: a tree taken node by node: each node's own part of what's
   drawn, from its label and a context, with places in it for its kids'.
   What a node's own is isn't said there: for Progred it's a form, which

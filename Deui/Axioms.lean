@@ -2,8 +2,6 @@ import Deui.Column
 import Deui.Drawn
 import Deui.Scroll
 import Deui.App
-import Deui.Anchored
-import Deui.Join
 import Deui.Under
 import Deui.Tree
 import Deui.Field
@@ -44,20 +42,11 @@ new axiom. -/
 /-- info: 'Deui.Cached.second_ok' does not depend on any axioms -/
 #guard_msgs in #print axioms Deui.Cached.second_ok
 
-/-- info: 'Deui.Cached.lift_ok' does not depend on any axioms -/
-#guard_msgs in #print axioms Deui.Cached.lift_ok
-
 /-- info: 'Deui.layers_ok' depends on axioms: [propext] -/
 #guard_msgs in #print axioms Deui.layers_ok
 
 /-- info: 'Deui.keyed_ok' depends on axioms: [propext] -/
 #guard_msgs in #print axioms Deui.keyed_ok
-
-/-- info: 'Deui.Lists.Scrolled.anchored_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms Deui.Lists.Scrolled.anchored_ok
-
-/-- info: 'Deui.Lists.Scrolled.At.inc_ok' depends on axioms: [propext] -/
-#guard_msgs in #print axioms Deui.Lists.Scrolled.At.inc_ok
 
 /-- info: 'Deui.App.applied_shows' depends on axioms: [propext] -/
 #guard_msgs in #print axioms Deui.App.applied_shows
@@ -68,14 +57,8 @@ new axiom. -/
 /-- info: 'Deui.App.play_keeps' depends on axioms: [propext] -/
 #guard_msgs in #print axioms Deui.App.play_keeps
 
-/-- info: 'Deui.Lists.join_ok' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms Deui.Lists.join_ok
-
 /-- info: 'Deui.Lists.mapUnder_ok' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Deui.Lists.mapUnder_ok
-
-/-- info: 'Deui.Lists.swaps_ok' depends on axioms: [propext] -/
-#guard_msgs in #print axioms Deui.Lists.swaps_ok
 
 /-- info: 'Deui.Tree.drawn_ok' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Deui.Tree.drawn_ok

@@ -274,4 +274,63 @@ theorem dmap_valid {ca cb : EditStructure} (g : Inc ca cb) (h : g.ok) (es : List
       rw [map_update g h xs i xs[i] hx d]
       exact ih _ vt
 
+/-! ## A list about one position -/
+
+section
+variable {A : Type}
+
+theorem insert_take_drop (xs : List A) (i : Nat) (x : A) : insert xs i x = xs.take i ++ x :: xs.drop i := by
+  induction xs generalizing i with
+  | nil => simp [insert]
+  | cons h t ih =>
+    cases i with
+    | zero => rfl
+    | succ i => simp [insert, ih]
+
+theorem remove_take_drop (xs : List A) (i : Nat) (b : A) (h : xs[i]? = some b) :
+    xs = xs.take i ++ b :: xs.drop (i + 1) ∧ remove xs i = xs.take i ++ xs.drop (i + 1) := by
+  induction xs generalizing i with
+  | nil => simp at h
+  | cons x t ih =>
+    cases i with
+    | zero =>
+      simp only [List.getElem?_cons_zero, Option.some.injEq] at h
+      subst h
+      exact ⟨rfl, rfl⟩
+    | succ i =>
+      simp only [List.getElem?_cons_succ] at h
+      obtain ⟨h1, h2⟩ := ih i h
+      refine ⟨?_, ?_⟩
+      · simp only [List.take_succ_cons, List.drop_succ_cons, List.cons_append]
+        exact congrArg (x :: ·) h1
+      · simp only [remove, List.take_succ_cons, List.drop_succ_cons, List.cons_append]
+        exact congrArg (x :: ·) h2
+
+end
+
+section
+variable {cb : EditStructure}
+
+theorem update_take_drop (xss : List cb.Value) (i : Nat) (b : cb.Value) (d : cb.Edit) (h : xss[i]? = some b) :
+    update cb xss i d = xss.take i ++ cb.apply d b :: xss.drop (i + 1) := by
+  induction xss generalizing i with
+  | nil => simp at h
+  | cons x t ih =>
+    cases i with
+    | zero =>
+      simp only [List.getElem?_cons_zero, Option.some.injEq] at h
+      subst h
+      rfl
+    | succ i =>
+      simp only [List.getElem?_cons_succ] at h
+      simp only [update, List.take_succ_cons, List.drop_succ_cons, List.cons_append]
+      exact congrArg (x :: ·) (ih i h)
+
+theorem length_le_of_getElem?_none (xss : List cb.Value) (i : Nat) (h : xss[i]? = none) : xss.length ≤ i := by
+  rcases Nat.lt_or_ge i xss.length with hlt | hge
+  · simp [List.getElem?_eq_getElem hlt] at h
+  · exact hge
+
+end
+
 end Deui.Lists

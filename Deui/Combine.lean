@@ -94,30 +94,6 @@ def mapFirst {A B : Type} (h : A → B) : Cached (prod (latest A) cb) (prod (lat
 
 theorem mapFirst_ok {A B : Type} (h : A → B) : (mapFirst (cb := cb) h).ok := fun _ _ => rfl
 
-/-- `g`'s derivative for a run of edits: each edit's run, joined, the cache
-passed from one to the next. -/
-def runsDf (g : Cached ca (runs cb)) : g.Cache → List ca.Edit → List cb.Edit × g.Cache
-  | c, [] => ([], c)
-  | c, e :: t => ((g.df c e).1 ++ (runsDf g (g.df c e).2 t).1, (runsDf g (g.df c e).2 t).2)
-
-/-- Lifts `g`, whose derivative gives a run for one edit, to runs of edits. -/
-def lift (g : Cached ca (runs cb)) : Cached (runs ca) (runs cb) :=
-  ⟨g.Cache, g.f, g.runsDf⟩
-
-theorem lift_ok (g : Cached ca (runs cb)) (h : g.ok) : (lift g).ok := by
-  intro a es
-  induction es generalizing a with
-  | nil => rfl
-  | cons e t ih =>
-    have he := h a e
-    have h1 : run cb (g.df (g.f a).2 e).1 (g.f a).1 = (g.f (ca.apply e a)).1 := congrArg Prod.fst he
-    have h2 : (g.df (g.f a).2 e).2 = (g.f (ca.apply e a)).2 := congrArg Prod.snd he
-    have ht := ih (ca.apply e a)
-    show (run cb ((g.df (g.f a).2 e).1 ++ (runsDf g (g.df (g.f a).2 e).2 t).1) (g.f a).1,
-      (runsDf g (g.df (g.f a).2 e).2 t).2) = g.f (run ca t (ca.apply e a))
-    rw [run_append, h1, h2]
-    exact ht
-
 end Cached
 
 namespace Inc

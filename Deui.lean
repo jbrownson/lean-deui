@@ -5,11 +5,7 @@ import Deui.Column
 import Deui.Drawing
 import Deui.Scroll
 import Deui.Drawn
-import Deui.Redraw
-import Deui.Spans
 import Deui.Combine
-import Deui.Anchored
-import Deui.Join
 import Deui.Under
 import Deui.Tree
 import Deui.App
