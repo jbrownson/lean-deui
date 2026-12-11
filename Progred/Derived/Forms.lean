@@ -624,14 +624,17 @@ theorem view_of_not_differs (c : Under.Value) (d : Under.Edit) (l : Label) (h : 
         exact ⟨same_of_decide _ _ this.1, same_of_decide _ _ this.2⟩
   simp only [view, e0, e1, e23.1, e23.2]
 
-/-- A node's own doc, from what nodes see by `seen`, under the
-definitions of `u`: it reads those through its keys. -/
-def ownBy (seen : Display.Seen) (u : Under.Value) (l : Label) : Doc :=
+variable {D : Type} (shape : (CellId → Option Value) → View → Label → D)
+
+/-- A node's own, by `shape`, from what nodes see by `seen`, under the
+definitions of `u`: it reads those through its keys. `shape` is the
+forms: a node's own from a lookup, what the node sees, and its label. -/
+def ownBy (seen : Display.Seen) (u : Under.Value) (l : Label) : D :=
   Tree.reading2 get (fun l' => keys1 (seenBy l' seen.selection) l') keys2
     (fun l' look => shape look (view seen l') l') u l
 
-/-- A node's own doc, under what a part is drawn under. -/
-def own (u : Under.Value) (l : Label) : Doc := ownBy u.1 u l
+/-- A node's own, under what a part is drawn under. -/
+def own (u : Under.Value) (l : Label) : D := ownBy shape u.1 u l
 
 /-! ## Where the selection is
 
@@ -748,13 +751,13 @@ def stale (p : Edited) (l : Label) : Bool :=
 /-- A node that sees the same by two states is drawn the same by them,
 under the same definitions. -/
 theorem ownBy_view (seen seen' : Display.Seen) (u : Under.Value) (l : Label) (h : view seen' l = view seen l) :
-    ownBy seen' u l = ownBy seen u l := by
+    ownBy shape seen' u l = ownBy shape seen u l := by
   have hs : seenBy l seen'.selection = seenBy l seen.selection := congrArg View.selection h
   simp only [ownBy, Tree.reading2, h, hs]
 
 /-- A node's doc depends on what it's under only by the definitions. -/
 theorem ownBy_cells (seen : Display.Seen) (u u' : Under.Value) (l : Label) (h : u'.2 = u.2) :
-    ownBy seen u' l = ownBy seen u l := by
+    ownBy shape seen u' l = ownBy shape seen u l := by
   have same : ∀ ks, Tree.only get ks u' = Tree.only get ks u := fun ks => by
     funext k
     simp only [Tree.only, get, h]
@@ -764,15 +767,15 @@ theorem ownBy_cells (seen : Display.Seen) (u u' : Under.Value) (l : Label) (h : 
 it was. -/
 theorem own_untouched (c : Under.Value) (d : Under.Edit) (l : Label)
     (h : Tree.touched2 get touches (fun l' => keys1 (seenBy l' c.1.selection) l') keys2 c d l = false) :
-    ownBy c.1 (Under.apply d c) l = ownBy c.1 c l :=
+    ownBy shape c.1 (Under.apply d c) l = ownBy shape c.1 c l :=
   Tree.reading2_touched get _ keys2 _ touches get_untouched c d l h
 
 /-- A node that isn't stale is drawn as it was. -/
 theorem own_stale (c : Under.Value) (d : Under.Edit) (l : Label) (hs : stale (edited c d) l = false) :
-    own (Under.apply d c) l = own c l := by
+    own shape (Under.apply d c) l = own shape c l := by
   simp only [stale, Bool.or_eq_false_iff] at hs
-  show ownBy d.1 (Under.apply d c) l = ownBy c.1 c l
-  rw [ownBy_view c.1 d.1 _ l (view_of_not_differs c d l hs.1)]
+  show ownBy shape d.1 (Under.apply d c) l = ownBy shape c.1 c l
+  rw [ownBy_view shape c.1 d.1 _ l (view_of_not_differs c d l hs.1)]
   -- With no definition written, no key is touched.
   have untouched : Tree.touched2 get touches (fun l' => keys1 (seenBy l' c.1.selection) l') keys2 c d l = false := by
     cases he : d.2.isEmpty with
@@ -780,7 +783,7 @@ theorem own_stale (c : Under.Value) (d : Under.Edit) (l : Label) (hs : stale (ed
     | true =>
       have none_ : d.2 = [] := by simpa using he
       simp [Tree.touched2, touches, none_]
-  exact own_untouched c d l untouched
+  exact own_untouched shape c d l untouched
 
 /-! ## Which cells a tree reads
 
@@ -1056,49 +1059,46 @@ theorem missed_node (u : Under.Value) (d : Under.Edit) (l : Label) (h : (wrote u
     (fun k hk => touches_written d k hall (miss_mem _ _ h1 k hk))
     (fun k hk => touches_written d k hall (miss_mem _ _ h2 k hk))
 
-/-! ## A part's lines -/
+/-! ## A part's tree of nodes' own -/
 
-/-- Frames within their ribbon. -/
-abbrev Framed : EditStructure := prod (latest Nat) (runs (Fit.edits Span))
-
-/-- A part's lines, edited line by line. -/
-abbrev Lines : EditStructure := runs (Lists.editStructure (Deui.whole (plain Line)))
-
-/-- The frames' edit and what's kept after, for an edit of what a part is
+/-- The tree's edit and what's kept after, for an edit of what a part is
 drawn under and a run of edits of its seed. The nodes the edit makes
-stale are drawn again by one walk, which goes two ways at once: along the
+stale are taken again by one walk, which goes two ways at once: along the
 selection's path, where it was and where it is, and wherever a note has
 a definition that's written. Where what evaluations or functions gave
 changed, or what errors are about, every node is asked. The tree's cells
 are hung again by a walk beside the notes too: to the folds, where they
 changed, and wherever a note has a definition that's written; and the
 notes are taken again where a note has one. Then the seed's edits, as
-the tree's, the frames' and the notes'. -/
-def framed.df (u : Under.Value) (seed : Seed) (t : Tree Label) (n : Tree Nat) (d : Under.Edit)
-    (es : List Seed.Edit) : Framed.Edit × (Under.Value × Seed × Tree Label × Tree Nat) :=
+the tree's and the notes'. -/
+def owned.df (u : Under.Value) (seed : Seed) (t : Tree Label) (n : Tree Nat) (d : Under.Edit)
+    (es : List Seed.Edit) : List (Tree.Edit D) × (Under.Value × Seed × Tree Label × Tree Nat) :=
   let u' := Under.apply d u
   let p := edited u d
   let w := wrote u d
   let made := treed.df (folded p) w.miss u' u seed t n d es
   let first :=
-    if p.same && p.sameFailing then Tree.refreshGuided (own u') (stale p) (enters p) w.miss t n
-    else Tree.refresh (own u') (stale p) t
-  ((d.1.ribbon, first ++ lift.run (Tree.framed (own u')) made.1 t),
+    if p.same && p.sameFailing then Tree.refreshGuided (own shape u') (stale p) (enters p) w.miss t n
+    else Tree.refresh (own shape u') (stale p) t
+  (first ++ Tree.Edit.mapRun (own shape u') made.1,
     (u', made.2, run (Tree.edits Label) made.1 t,
       Tree.Edit.noteRun (note u') join made.1 t (Tree.renote (note u') join w.miss t n)))
 
-/-- A seed's frames within the ribbon, as an incremental function of what
-a part is drawn under and the seed: its tree hung with definitions, and
-each node's own doc. It keeps what it's under, the seed, the tree, and the
-tree's notes of which cells its nodes read. -/
-def framed : Cached (prod Under (runs Seeds)) Framed where
+/-- A seed's tree of what's each node's own by `shape`, as an incremental
+function of what a part is drawn under and the seed: its tree hung with
+definitions, and each node's own. It keeps what it's under, the seed,
+the tree, and the tree's notes of which cells its nodes read. -/
+def owned : Cached (prod Under (runs Seeds)) (runs (Tree.edits D)) where
   Cache := Under.Value × Seed × Tree Label × Tree Nat
   f a :=
     let t := a.2.tree (linked (links a.1) follows)
-    ((a.1.1.ribbon, Tree.frame (own a.1) t), (a.1, a.2, t, Tree.notes (note a.1) join t))
-  df k d := framed.df k.1 k.2.1 k.2.2.1 k.2.2.2 d.1 d.2
+    (Tree.map (own shape a.1) t, (a.1, a.2, t, Tree.notes (note a.1) join t))
+  df k d := owned.df shape k.1 k.2.1 k.2.2.1 k.2.2.2 d.1 d.2
 
-theorem framed_ok : framed.ok := by
+/-- The tree's derivative is right: its edits take each node's own to
+what it is of the seed after its edits, under what it's drawn under
+after its edit, and what's kept is what that would keep. -/
+theorem owned_ok : (owned shape).ok := by
   intro a d
   obtain ⟨u, seed⟩ := a
   obtain ⟨du, es⟩ := d
@@ -1125,15 +1125,15 @@ theorem framed_ok : framed.ok := by
         · exact List.prefix_refl _
         · exact nest.1 x hx)
   rw [ht] at t1 t2
-  -- The frames' edits: the guided walk gives what the walk of every node does.
-  have first : run (Fit.edits Span)
+  -- The nodes' own: the guided walk gives what the walk of every node does.
+  have first : run (Tree.edits D)
       (if (edited u du).same && (edited u du).sameFailing then
-        Tree.refreshGuided (own (Under.apply du u)) (stale (edited u du)) (enters (edited u du)) (wrote u du).miss t
-          (Tree.notes (note u) join t)
-      else Tree.refresh (own (Under.apply du u)) (stale (edited u du)) t)
-      (Tree.frame (own u) t) = Tree.frame (own (Under.apply du u)) t := by
-    have whole := Tree.refresh_ok (own u) (own (Under.apply du u)) (stale (edited u du)) t
-      fun l _ h => own_stale u du l h
+        Tree.refreshGuided (own shape (Under.apply du u)) (stale (edited u du)) (enters (edited u du))
+          (wrote u du).miss t (Tree.notes (note u) join t)
+      else Tree.refresh (own shape (Under.apply du u)) (stale (edited u du)) t)
+      (Tree.map (own shape u) t) = Tree.map (own shape (Under.apply du u)) t := by
+    have whole := Tree.refresh_ok (own shape u) (own shape (Under.apply du u)) (stale (edited u du)) t
+      fun l _ h => own_stale shape u du l h
     cases hp : ((edited u du).same && (edited u du).sameFailing) with
     | false => exact whole
     | true =>
@@ -1150,10 +1150,10 @@ theorem framed_ok : framed.ok := by
           simp only [stale, differs_off u du hp.1 hp.2 x off, Bool.false_or, Bool.and_eq_false_iff]
           exact Or.inr quiet) t nested]
       exact whole
-  have frames := Tree.redrawn_ok (own u) (own (Under.apply du u)) _ t
+  have made := Tree.redrawn_ok (own shape u) (own shape (Under.apply du u)) _ t
     (treed.df (folded (edited u du)) (wrote u du).miss (Under.apply du u) u seed t (Tree.notes (note u) join t)
       du es).1 first
-  rw [t2] at frames
+  rw [t2] at made
   -- The notes' edits.
   have notes0 := Tree.renote_ok (note u) (note (Under.apply du u)) join (wrote u du).miss (wrote u du).miss_join
     (fun l h => (missed_node u du l h).2.1) t
@@ -1161,9 +1161,26 @@ theorem framed_ok : framed.ok := by
     (treed.df (folded (edited u du)) (wrote u du).miss (Under.apply du u) u seed t (Tree.notes (note u) join t)
       du es).1 t
   rw [t2] at notes
-  show ((du.1.ribbon, run (Fit.edits Span) _ _), (Under.apply du u, _, _, _)) = _
-  simp only [framed, framed.df, ht, t1, t2, frames, notes0, notes]
+  show (run (Tree.edits D) _ _, (Under.apply du u, _, _, _)) = _
+  simp only [owned, owned.df, ht, t1, t2, made, notes0, notes]
   rfl
+
+/-! ## A part's lines -/
+
+/-- Frames within their ribbon. -/
+abbrev Framed : EditStructure := prod (latest Nat) (runs (Fit.edits Span))
+
+/-- A part's lines, edited line by line. -/
+abbrev Lines : EditStructure := runs (Lists.editStructure (Deui.whole (plain Line)))
+
+/-- A seed's frames within the ribbon: each node's own doc, by the forms
+for text in lines, as the frames the layout takes. -/
+def framed : Cached (prod Under (runs Seeds)) Framed :=
+  Cached.carrying (fun u : Under.Value => u.1.ribbon)
+    (compose (owned Derived.shape) (cached (lift (Tree.framed id))))
+
+theorem framed_ok : framed.ok :=
+  Cached.carrying_ok _ _ (compose_ok _ _ (owned_ok _) (cached_ok _ (lift_ok _ (Tree.framed_ok id))))
 
 /-- Its lines. -/
 def lines : Cached (prod Under (runs Seeds)) Lines :=

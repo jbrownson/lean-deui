@@ -2,14 +2,18 @@ import Deui.Fit
 import Deui.Combine
 
 /-!
-A tree drawn node by node: each node's own doc from its label and a
-context, its kids in the doc's slots. The frames are an incremental
-function of the context and the tree. An edit of the tree is the same edit
-of the frames. An edit of the context draws again the nodes it makes
-stale, and no others: a node says whether an edit of the context could
-change its doc, and what it says is held to a law. Nothing is recorded
-while drawing; a node drawn from what it looks up by key is stale when one
-of its keys is touched.
+A tree taken node by node: each node's own part of what's drawn, from its
+label and a context, with places in it for its kids'. The result is a
+tree of the same shape, and an incremental function of the context and
+the tree. An edit of the tree is the same edit of the result. An edit of
+the context takes again the nodes it makes stale, and no others: a node
+says whether an edit of the context could change its own, and what it
+says is held to a law. Nothing is recorded on the way; a node taken from
+what it looks up by key is stale when one of its keys is touched.
+
+What a node's own is isn't said here: a doc for text in lines
+(`Deui/Fit.lean`, whose frames are the last section), or a form for
+boxes.
 -/
 
 namespace Deui
@@ -20,7 +24,7 @@ inductive Tree (L : Type) where
 
 namespace Tree
 
-variable {L S : Type}
+variable {L D S : Type}
 
 /-- Where a kid comes from, when a node is given a new label and kids: one
 it had, or a new one. -/
@@ -93,54 +97,49 @@ theorem kept_range (kids : List (Tree L)) : ∀ (n i : Nat), i + n ≤ kids.leng
     simp only [Source.tree?, List.getElem?_eq_getElem hi]
     rw [kept_range kids n (i + 1) (by omega), List.drop_eq_getElem_cons hi, List.take_succ_cons]
 
-/-! ## Frames -/
+/-! ## Node by node -/
 
 mutual
-/-- A tree's frames: each node's doc from its label, its kids' frames in
-the doc's slots. -/
-def frame (own : L → Fit.Doc S) : Tree L → Fit.Frame S
-  | .node l kids => .node (own l) (frames own kids)
+/-- A tree, each label taken by `own`. -/
+def map (own : L → D) : Tree L → Tree D
+  | .node l kids => .node (own l) (maps own kids)
 
-def frames (own : L → Fit.Doc S) : List (Tree L) → List (Fit.Frame S)
+def maps (own : L → D) : List (Tree L) → List (Tree D)
   | [] => []
-  | k :: ks => frame own k :: frames own ks
+  | k :: ks => map own k :: maps own ks
 end
 
-theorem frames_eq (own : L → Fit.Doc S) (ks : List (Tree L)) : frames own ks = ks.map (frame own) := by
+theorem maps_eq (own : L → D) (ks : List (Tree L)) : maps own ks = ks.map (map own) := by
   induction ks with
   | nil => rfl
-  | cons k ks ih => simp [frames, ih]
+  | cons k ks ih => simp [maps, ih]
 
-theorem frame_node (own : L → Fit.Doc S) (l : L) (kids : List (Tree L)) :
-    frame own (.node l kids) = .node (own l) (kids.map (frame own)) := by
-  rw [frame, frames_eq]
+theorem map_node (own : L → D) (l : L) (kids : List (Tree L)) :
+    map own (.node l kids) = .node (own l) (kids.map (map own)) := by
+  rw [map, maps_eq]
 
-/-- A source of a kid, as a source of its frame; none for a kid the node
-never had. -/
-def Source.frame (own : L → Fit.Doc S) (n : Nat) : Source L → Option (Fit.Source S)
-  | .kept j => if j < n then some (.kept j) else none
-  | .fresh t => some (.fresh (Tree.frame own t))
+/-- A source of a kid, as a source of the kid taken by `own`. -/
+def Source.map (own : L → D) : Source L → Source D
+  | .kept j => .kept j
+  | .fresh t => .fresh (Tree.map own t)
 
 mutual
-/-- An edit of a tree, as the edit of its frames: the same, node for node.
-It takes the tree as it was for how many kids each node had. -/
-def Edit.frame (own : L → Fit.Doc S) : Edit L → Tree L → Fit.Edit S
-  | .replace t, _ => .replace (Tree.frame own t)
-  | .kid i e, .node _ kids =>
-    match kids[i]? with
-    | some k => .kid i (Edit.frame own e k)
-    | none => .kid i (.replace (.node (.row []) []))
-  | .reshape l sources, .node _ kids => .reshape (own l) (sources.filterMap (Source.frame own kids.length))
-  | .each runs, .node _ kids => .each (Edit.frameEach own runs kids)
+/-- An edit of a tree, as the edit of the tree taken by `own`: the same,
+node for node. -/
+def Edit.map (own : L → D) : Edit L → Edit D
+  | .replace t => .replace (Tree.map own t)
+  | .kid i e => .kid i (Edit.map own e)
+  | .reshape l sources => .reshape (own l) (sources.map (Source.map own))
+  | .each runs => .each (Edit.mapEach own runs)
 
-/-- A run of edits, each as the edit of the frames of the tree it finds. -/
-def Edit.frameRun (own : L → Fit.Doc S) : List (Edit L) → Tree L → List (Fit.Edit S)
-  | [], _ => []
-  | e :: es, t => Edit.frame own e t :: Edit.frameRun own es (Edit.apply e t)
+/-- A run of edits, each taken. -/
+def Edit.mapRun (own : L → D) : List (Edit L) → List (Edit D)
+  | [] => []
+  | e :: es => Edit.map own e :: Edit.mapRun own es
 
-def Edit.frameEach (own : L → Fit.Doc S) : List (List (Edit L)) → List (Tree L) → List (List (Fit.Edit S))
-  | es :: runs, k :: ks => Edit.frameRun own es k :: Edit.frameEach own runs ks
-  | _, _ => []
+def Edit.mapEach (own : L → D) : List (List (Edit L)) → List (List (Edit D))
+  | [] => []
+  | es :: runs => Edit.mapRun own es :: Edit.mapEach own runs
 end
 
 theorem modify_map {α β : Type} (f : α → β) (g : β → β) (h : α → α) :
@@ -153,82 +152,74 @@ theorem modify_map {α β : Type} (f : α → β) (g : β → β) (h : α → α
     rw [modify_map f g h xs i fun y hy => hx y (by simpa using hy)]
 
 mutual
-/-- An edit of the tree is the same edit of its frames. -/
-theorem Edit.frame_ok (own : L → Fit.Doc S) : ∀ (e : Edit L) (t : Tree L),
-    Fit.Edit.apply (e.frame own t) (Tree.frame own t) = Tree.frame own (e.apply t)
-  | .replace _, _ => rfl
+/-- An edit of the tree is the same edit of the tree taken by `own`. -/
+theorem Edit.map_ok (own : L → D) : ∀ (e : Edit L) (t : Tree L),
+    Edit.apply (e.map own) (Tree.map own t) = Tree.map own (e.apply t)
+  | .replace _, _ => by simp only [Edit.map, Edit.apply]
   | .kid i e, .node l kids => by
-    simp only [Edit.apply, frame_node]
-    cases hk : kids[i]? with
-    | none =>
-      simp only [Edit.frame, hk, Fit.Edit.apply]
-      have out : kids.length ≤ i := by
-        rcases Nat.lt_or_ge i kids.length with h | h
-        · simp [List.getElem?_eq_getElem h] at hk
-        · exact h
-      rw [List.modify_eq_self (by simpa using out), List.modify_eq_self out]
-    | some k =>
-      simp only [Edit.frame, hk, Fit.Edit.apply]
-      rw [modify_map (Tree.frame own) _ (Edit.apply e) kids i fun x hx => by
-        rw [hk] at hx
-        cases hx
-        exact Edit.frame_ok own e k]
+    simp only [Edit.map, Edit.apply, map_node]
+    rw [modify_map (Tree.map own) _ (Edit.apply e) kids i fun x _ => Edit.map_ok own e x]
   | .reshape l sources, .node l0 kids => by
-    simp only [Edit.apply, Edit.frame, frame_node, Fit.Edit.apply]
+    simp only [Edit.map, Edit.apply, map_node]
     congr 1
     induction sources with
     | nil => rfl
     | cons s rest ih =>
       cases s with
-      | fresh t => simp [Source.frame, Source.tree?, Fit.Source.frame, ih]
+      | fresh t => simp [Source.map, Source.tree?, ih]
       | kept j =>
-        by_cases hj : j < kids.length
-        · simp [Source.frame, Source.tree?, Fit.Source.frame, hj, ih]
-        · simp [Source.frame, Source.tree?, hj, ih]
+        cases hj : kids[j]? <;> simp [Source.map, Source.tree?, hj, ih]
   | .each runs, .node l kids => by
-    simp only [Edit.apply, Edit.frame, frame_node, Fit.Edit.apply]
-    rw [Edit.frameEach_ok own runs kids]
+    simp only [Edit.map, Edit.apply, map_node]
+    rw [Edit.mapEach_ok own runs kids]
 
-theorem Edit.frameRun_ok (own : L → Fit.Doc S) : ∀ (es : List (Edit L)) (t : Tree L),
-    Fit.Edit.applyRun (Edit.frameRun own es t) (Tree.frame own t) = Tree.frame own (Edit.applyRun es t)
+theorem Edit.mapRun_ok (own : L → D) : ∀ (es : List (Edit L)) (t : Tree L),
+    Edit.applyRun (Edit.mapRun own es) (Tree.map own t) = Tree.map own (Edit.applyRun es t)
   | [], _ => rfl
   | e :: es, t => by
-    simp only [Edit.frameRun, Fit.Edit.applyRun, Edit.applyRun]
-    rw [Edit.frame_ok own e t]
-    exact Edit.frameRun_ok own es (Edit.apply e t)
+    simp only [Edit.mapRun, Edit.applyRun]
+    rw [Edit.map_ok own e t]
+    exact Edit.mapRun_ok own es (Edit.apply e t)
 
-theorem Edit.frameEach_ok (own : L → Fit.Doc S) : ∀ (runs : List (List (Edit L))) (ks : List (Tree L)),
-    Fit.Edit.applyEach (Edit.frameEach own runs ks) (ks.map (Tree.frame own)) =
-      (Edit.applyEach runs ks).map (Tree.frame own)
+theorem Edit.mapEach_ok (own : L → D) : ∀ (runs : List (List (Edit L))) (ks : List (Tree L)),
+    Edit.applyEach (Edit.mapEach own runs) (ks.map (Tree.map own)) =
+      (Edit.applyEach runs ks).map (Tree.map own)
   | [], ks => by
-    cases ks <;> simp [Edit.frameEach, Edit.applyEach, Fit.Edit.applyEach]
-  | es :: runs, [] => by simp [Edit.frameEach, Edit.applyEach, Fit.Edit.applyEach]
+    cases ks <;> simp [Edit.mapEach, Edit.applyEach]
+  | es :: runs, [] => by simp [Edit.mapEach, Edit.applyEach]
   | es :: runs, k :: ks => by
-    simp only [Edit.frameEach, Edit.applyEach, List.map_cons, Fit.Edit.applyEach]
-    rw [Edit.frameRun_ok own es k, Edit.frameEach_ok own runs ks]
+    simp only [Edit.mapEach, Edit.applyEach, List.map_cons]
+    rw [Edit.mapRun_ok own es k, Edit.mapEach_ok own runs ks]
 end
 
-/-- A tree's frames, as an incremental function of the tree. -/
-def framed (own : L → Fit.Doc S) : Inc (edits L) (runs (Fit.edits S)) :=
-  ⟨frame own, fun t e => [e.frame own t]⟩
+/-- A run of edits of the tree is the same run of the tree taken by
+`own`. -/
+theorem map_run (own : L → D) (es : List (Edit L)) (t : Tree L) :
+    run (edits D) (Edit.mapRun own es) (map own t) = map own (run (edits L) es t) := by
+  rw [← Edit.applyRun_eq, ← Edit.applyRun_eq]
+  exact Edit.mapRun_ok own es t
 
-theorem framed_ok (own : L → Fit.Doc S) : (framed own).ok := fun t e => Edit.frame_ok own e t
+/-- A tree taken by `own`, as an incremental function of the tree. -/
+def mapped (own : L → D) : Inc (runs (edits L)) (runs (edits D)) :=
+  ⟨map own, fun _ es => Edit.mapRun own es⟩
+
+theorem mapped_ok (own : L → D) : (mapped own).ok := fun t es => map_run own es t
 
 /-! ## A new context -/
 
 mutual
-/-- The edits that draw again each node that's stale, its kids kept: the
-node's own, then its kids' runs as one edit, so the layout walks each
-frame once however many of its kids changed. A subtree with nothing stale
+/-- The edits that take again each node that's stale, its kids kept: the
+node's own, then its kids' runs as one edit, so what follows walks each
+node once however many of its kids changed. A subtree with nothing stale
 gives none. -/
-def refresh (own : L → Fit.Doc S) (stale : L → Bool) : Tree L → List (Fit.Edit S)
+def refresh (own : L → D) (stale : L → Bool) : Tree L → List (Edit D)
   | .node l kids =>
     let runs := refreshKids own stale kids
-    let below := if runs.isEmpty then [] else [Fit.Edit.each runs]
+    let below := if runs.isEmpty then [] else [Edit.each runs]
     if stale l then .reshape (own l) ((List.range kids.length).map .kept) :: below else below
 
 /-- Each kid's run, as far as the last kid that has one. -/
-def refreshKids (own : L → Fit.Doc S) (stale : L → Bool) : List (Tree L) → List (List (Fit.Edit S))
+def refreshKids (own : L → D) (stale : L → Bool) : List (Tree L) → List (List (Edit D))
   | [] => []
   | k :: ks =>
     let run := refresh own stale k
@@ -260,94 +251,92 @@ theorem kept_all {α : Type} (d : α) (xs : List α) :
     simp at h1
     simp [h1]
 
-theorem applyEach_nil (ks : List (Fit.Frame S)) : Fit.Edit.applyEach [] ks = ks := by
-  cases ks <;> rfl
+/-- Every kid kept is the kids there. -/
+theorem kept_every (kids : List (Tree L)) (n : Nat) (h : n = kids.length) :
+    ((List.range n).map Source.kept).filterMap (Source.tree? kids) = kids := by
+  subst h
+  have := kept_range kids kids.length 0 (by omega)
+  rw [List.range_eq_range']
+  simpa using this
 
 mutual
-/-- Drawing the stale nodes again takes the frames to the ones the new way
-of drawing gives, if every node of the tree that isn't stale is drawn the
-same by it. -/
-theorem refresh_ok (own own' : L → Fit.Doc S) (stale : L → Bool) :
+/-- Taking the stale nodes again takes the tree to what the new way
+gives, if every node of the tree that isn't stale is taken the same by
+it. -/
+theorem refresh_ok (own own' : L → D) (stale : L → Bool) :
     ∀ t : Tree L, (∀ l ∈ labels t, stale l = false → own' l = own l) →
-      run (Fit.edits S) (refresh own' stale t) (frame own t) = frame own' t
+      run (edits D) (refresh own' stale t) (map own t) = map own' t
   | .node l kids, h => by
     have below := refreshKids_ok own own' stale kids fun x hx => h x (by simp [labels_node, hx])
-    -- The kids' runs, on a node with any doc.
-    have deep : ∀ doc : Fit.Doc S,
-        run (Fit.edits S) (if (refreshKids own' stale kids).isEmpty then []
-          else [Fit.Edit.each (refreshKids own' stale kids)]) (.node doc (frames own kids)) =
-          .node doc (frames own' kids) := by
-      intro doc
+    -- The kids' runs, on a node with any label.
+    have deep : ∀ x : D,
+        run (edits D) (if (refreshKids own' stale kids).isEmpty then []
+          else [Edit.each (refreshKids own' stale kids)]) (.node x (maps own kids)) =
+          .node x (maps own' kids) := by
+      intro x
       cases hr : (refreshKids own' stale kids).isEmpty with
       | true =>
         have none_ : refreshKids own' stale kids = [] := by simpa using hr
-        rw [none_, applyEach_nil] at below
+        rw [none_, Edit.applyEach_nil] at below
         simp only [ite_true]
-        show Fit.Frame.node doc (frames own kids) = _
+        show Tree.node x (maps own kids) = _
         rw [below]
       | false =>
         simp only [Bool.false_eq_true, ite_false]
-        show Fit.Edit.apply (.each (refreshKids own' stale kids)) (.node doc (frames own kids)) = _
-        simp only [Fit.Edit.apply, below]
-    simp only [refresh, frame]
+        show Edit.apply (.each (refreshKids own' stale kids)) (.node x (maps own kids)) = _
+        simp only [Edit.apply, below]
+    simp only [refresh, map]
     cases hs : stale l with
     | true =>
       simp only [ite_true]
-      show run (Fit.edits S) _
-        (Fit.Edit.apply (.reshape (own' l) ((List.range kids.length).map .kept)) (.node (own l) (frames own kids))) = _
-      have all : ((List.range kids.length).map Fit.Source.kept).map (Fit.Source.frame (frames own kids)) =
-          frames own kids := by
-        have := kept_all (Fit.Frame.node (.row []) []) (frames own kids)
-        rw [frames_eq, List.length_map] at this
-        rw [frames_eq, List.map_map]
-        exact this
-      simp only [Fit.Edit.apply, all]
+      show run (edits D) _
+        (Edit.apply (.reshape (own' l) ((List.range kids.length).map .kept)) (.node (own l) (maps own kids))) = _
+      simp only [Edit.apply, kept_every (maps own kids) kids.length (by simp [maps_eq])]
       exact deep (own' l)
     | false =>
       simp only [Bool.false_eq_true, ite_false]
       rw [← h l (by simp [labels_node]) hs]
       exact deep (own' l)
 
-theorem refreshKids_ok (own own' : L → Fit.Doc S) (stale : L → Bool) :
+theorem refreshKids_ok (own own' : L → D) (stale : L → Bool) :
     ∀ ks : List (Tree L), (∀ l ∈ labelsAll ks, stale l = false → own' l = own l) →
-      Fit.Edit.applyEach (refreshKids own' stale ks) (frames own ks) = frames own' ks
+      Edit.applyEach (refreshKids own' stale ks) (maps own ks) = maps own' ks
   | [], _ => rfl
   | k :: ks, h => by
     have first := refresh_ok own own' stale k fun x hx => h x (by simp [labelsAll_cons, hx])
     have rest := refreshKids_ok own own' stale ks fun x hx => h x (by simp [labelsAll_cons, hx])
-    simp only [refreshKids, frames]
+    simp only [refreshKids, maps]
     cases hn : ((refresh own' stale k).isEmpty && (refreshKids own' stale ks).isEmpty) with
     | true =>
       obtain ⟨h1, h2⟩ : refresh own' stale k = [] ∧ refreshKids own' stale ks = [] := by simpa using hn
       rw [h1] at first
-      rw [h2, applyEach_nil] at rest
-      simp only [ite_true, applyEach_nil]
+      rw [h2, Edit.applyEach_nil] at rest
+      simp only [ite_true, Edit.applyEach_nil]
       rw [← rest]
-      exact congrArg (· :: frames own ks) first
+      exact congrArg (· :: maps own ks) first
     | false =>
-      simp only [Bool.false_eq_true, ite_false, Fit.Edit.applyEach, Fit.Edit.applyRun_eq]
+      simp only [Bool.false_eq_true, ite_false, Edit.applyEach, Edit.applyRun_eq]
       rw [first, rest]
 end
 
 /-! ## What agrees on a tree's labels -/
 
 mutual
-/-- Two ways of drawing that agree on a tree's labels give it the same
-frames. -/
-theorem frame_congr (own own' : L → Fit.Doc S) : ∀ t : Tree L,
-    (∀ l ∈ labels t, own' l = own l) → frame own' t = frame own t
+/-- Two ways that agree on a tree's labels take it to the same. -/
+theorem map_congr (own own' : L → D) : ∀ t : Tree L,
+    (∀ l ∈ labels t, own' l = own l) → map own' t = map own t
   | .node l kids, h => by
-    simp only [frame]
+    simp only [map]
     rw [h l (by simp [labels_node]),
-      frames_congr own own' kids fun x hx => h x (by simp [labels_node, hx])]
+      maps_congr own own' kids fun x hx => h x (by simp [labels_node, hx])]
 
-theorem frames_congr (own own' : L → Fit.Doc S) : ∀ ks : List (Tree L),
-    (∀ l ∈ labelsAll ks, own' l = own l) → frames own' ks = frames own ks
+theorem maps_congr (own own' : L → D) : ∀ ks : List (Tree L),
+    (∀ l ∈ labelsAll ks, own' l = own l) → maps own' ks = maps own ks
   | [], _ => rfl
   | k :: ks, h => by
-    simp only [frames]
-    rw [frame_congr own own' k fun x hx => h x (by simp [labelsAll_cons, hx]),
-      frames_congr own own' ks fun x hx => h x (by simp [labelsAll_cons, hx])]
+    simp only [maps]
+    rw [map_congr own own' k fun x hx => h x (by simp [labelsAll_cons, hx]),
+      maps_congr own own' ks fun x hx => h x (by simp [labelsAll_cons, hx])]
 end
 
 /-! ## A kept summary
@@ -557,14 +546,14 @@ walk gives is what the walk of every node gives. -/
 
 mutual
 /-- A tree with nothing stale in it has no node to draw again. -/
-theorem refresh_none (own : L → Fit.Doc S) (stale : L → Bool) : ∀ t : Tree L,
+theorem refresh_none (own : L → D) (stale : L → Bool) : ∀ t : Tree L,
     (∀ l ∈ labels t, stale l = false) → refresh own stale t = []
   | .node l kids, h => by
     simp only [refresh, h l (by simp [labels_node]),
       refreshKids_none own stale kids fun x hx => h x (by simp [labels_node, hx])]
     rfl
 
-theorem refreshKids_none (own : L → Fit.Doc S) (stale : L → Bool) : ∀ ks : List (Tree L),
+theorem refreshKids_none (own : L → D) (stale : L → Bool) : ∀ ks : List (Tree L),
     (∀ l ∈ labelsAll ks, stale l = false) → refreshKids own stale ks = []
   | [], _ => rfl
   | k :: ks, h => by
@@ -588,17 +577,17 @@ mutual
 /-- The edits that draw again each stale node, by the tree's labels and
 its notes: a subtree is entered only if `enter` holds of its node's label
 or `miss` doesn't of its note. -/
-def refreshGuided (own : L → Fit.Doc S) (stale : L → Bool) (enter : L → Bool) (miss : M → Bool) :
-    Tree L → Tree M → List (Fit.Edit S)
+def refreshGuided (own : L → D) (stale : L → Bool) (enter : L → Bool) (miss : M → Bool) :
+    Tree L → Tree M → List (Edit D)
   | .node l kids, .node m ns =>
     if !enter l && miss m then []
     else
       let runs := refreshKidsGuided own stale enter miss kids ns
-      let below := if runs.isEmpty then [] else [Fit.Edit.each runs]
+      let below := if runs.isEmpty then [] else [Edit.each runs]
       if stale l then .reshape (own l) ((List.range kids.length).map .kept) :: below else below
 
-def refreshKidsGuided (own : L → Fit.Doc S) (stale : L → Bool) (enter : L → Bool) (miss : M → Bool) :
-    List (Tree L) → List (Tree M) → List (List (Fit.Edit S))
+def refreshKidsGuided (own : L → D) (stale : L → Bool) (enter : L → Bool) (miss : M → Bool) :
+    List (Tree L) → List (Tree M) → List (List (Edit D))
   | k :: ks, n :: ns =>
     let run := refreshGuided own stale enter miss k n
     let rest := refreshKidsGuided own stale enter miss ks ns
@@ -611,7 +600,7 @@ mutual
 holds of a sum it holds of what was summed; and if, at a node `enter`
 doesn't hold of or under one, a node whose own note `miss` holds of isn't
 stale. -/
-theorem refreshGuided_eq (own : L → Fit.Doc S) (stale : L → Bool) (enter : L → Bool) (below : L → L → Prop)
+theorem refreshGuided_eq (own : L → D) (stale : L → Bool) (enter : L → Bool) (below : L → L → Prop)
     (μ : L → M) (join : M → M → M) (miss : M → Bool)
     (hjoin : ∀ a b, miss (join a b) = true → miss a = true ∧ miss b = true)
     (hskip : ∀ l x, enter l = false → (x = l ∨ below l x) → miss (μ x) = true → stale x = false) :
@@ -636,7 +625,7 @@ theorem refreshGuided_eq (own : L → Fit.Doc S) (stale : L → Bool) (enter : L
       simp only [Bool.false_eq_true, ite_false, refresh,
         refreshKidsGuided_eq own stale enter below μ join miss hjoin hskip kids h.2]
 
-theorem refreshKidsGuided_eq (own : L → Fit.Doc S) (stale : L → Bool) (enter : L → Bool) (below : L → L → Prop)
+theorem refreshKidsGuided_eq (own : L → D) (stale : L → Bool) (enter : L → Bool) (below : L → L → Prop)
     (μ : L → M) (join : M → M → M) (miss : M → Bool)
     (hjoin : ∀ a b, miss (join a b) = true → miss a = true ∧ miss b = true)
     (hskip : ∀ l x, enter l = false → (x = l ∨ below l x) → miss (μ x) = true → stale x = false) :
@@ -700,21 +689,21 @@ end
 
 variable {cc : EditStructure}
 
-/-- The frames' edits for a new way of drawing and a run of edits of the
-tree: the stale nodes drawn again, unless the new way is the old, then the
-tree's edits as the frames'. -/
-def redraw (own' : L → Fit.Doc S) (stale : L → Bool) (calm : Bool) (t : Tree L) (es : List (Edit L)) :
-    List (Fit.Edit S) :=
-  let after := lift.run (framed own') es t
+/-- The edits for a new way of taking each node and a run of edits of the
+tree: the stale nodes taken again, unless the new way is the old, then
+the tree's edits. -/
+def redraw (own' : L → D) (stale : L → Bool) (calm : Bool) (t : Tree L) (es : List (Edit L)) :
+    List (Edit D) :=
+  let after := Edit.mapRun own' es
   if calm then after else refresh own' stale t ++ after
 
-/-- Drawing again is right, if a calm change leaves the tree's frames as
-they were, and one that isn't has the stale nodes' edits take them there. -/
-theorem redraw_ok (own own' : L → Fit.Doc S) (stale : L → Bool) (calm : Bool) (t : Tree L) (es : List (Edit L))
-    (hcalm : calm = true → frame own' t = frame own t)
-    (hstale : calm = false → run (Fit.edits S) (refresh own' stale t) (frame own t) = frame own' t) :
-    run (Fit.edits S) (redraw own' stale calm t es) (frame own t) = frame own' (run (edits L) es t) := by
-  have after := lift_ok (framed (S := S) own') (framed_ok _) t es
+/-- Taking again is right, if a calm change leaves the tree as it was
+taken, and one that isn't has the stale nodes' edits take it there. -/
+theorem redraw_ok (own own' : L → D) (stale : L → Bool) (calm : Bool) (t : Tree L) (es : List (Edit L))
+    (hcalm : calm = true → map own' t = map own t)
+    (hstale : calm = false → run (edits D) (refresh own' stale t) (map own t) = map own' t) :
+    run (edits D) (redraw own' stale calm t es) (map own t) = map own' (run (edits L) es t) := by
+  have after := map_run own' es t
   simp only [redraw]
   cases hc : calm with
   | true =>
@@ -726,35 +715,35 @@ theorem redraw_ok (own own' : L → Fit.Doc S) (stale : L → Bool) (calm : Bool
     rw [run_append, hstale hc]
     exact after
 
-/-- A tree's edits follow whatever edits take its frames to the new way
-of drawing. -/
-theorem redrawn_ok (own own' : L → Fit.Doc S) (first : List (Fit.Edit S)) (t : Tree L) (es : List (Edit L))
-    (h : run (Fit.edits S) first (frame own t) = frame own' t) :
-    run (Fit.edits S) (first ++ lift.run (framed own') es t) (frame own t) = frame own' (run (edits L) es t) := by
+/-- A tree's edits follow whatever edits take it to the new way of taking
+each node. -/
+theorem redrawn_ok (own own' : L → D) (first : List (Edit D)) (t : Tree L) (es : List (Edit L))
+    (h : run (edits D) first (map own t) = map own' t) :
+    run (edits D) (first ++ Edit.mapRun own' es) (map own t) = map own' (run (edits L) es t) := by
   rw [run_append, h]
-  exact lift_ok (framed (S := S) own') (framed_ok _) t es
+  exact map_run own' es t
 
-/-- A tree's frames, as an incremental function of a context and the tree.
-`prepare` works out once what an edit of the context is; `stale` says
-from that whether the edit could change a node's own doc, and `calm`
-whether an edit of a context changes none. An edit of the tree is the same
-edit of the frames; an edit of the context that isn't calm draws the stale
-nodes again, and walks the rest. -/
-def drawn {P : Type} (own : cc.Value → L → Fit.Doc S) (prepare : cc.Value → cc.Edit → P) (stale : P → L → Bool)
-    (calm : cc.Value → cc.Edit → Bool) : Inc (prod cc (runs (edits L))) (runs (Fit.edits S)) where
-  f a := frame (own a.1) a.2
+/-- A tree taken node by node, as an incremental function of a context
+and the tree. `prepare` works out once what an edit of the context is;
+`stale` says from that whether the edit could change what a node's label
+is taken to, and `calm` whether an edit of a context changes none. An
+edit of the tree is the same edit of the result; an edit of the context
+that isn't calm takes the stale nodes again, and walks the rest. -/
+def drawn {P : Type} (own : cc.Value → L → D) (prepare : cc.Value → cc.Edit → P) (stale : P → L → Bool)
+    (calm : cc.Value → cc.Edit → Bool) : Inc (prod cc (runs (edits L))) (runs (edits D)) where
+  f a := map (own a.1) a.2
   df a d := redraw (own (cc.apply d.1 a.1)) (stale (prepare a.1 d.1)) (calm a.1 d.1) a.2 d.2
 
-/-- Drawing under a context is right, if a calm edit changes no node's
-doc, and an edit changes only the docs of nodes it makes stale. -/
-theorem drawn_ok {P : Type} (own : cc.Value → L → Fit.Doc S) (prepare : cc.Value → cc.Edit → P)
+/-- Taking a tree under a context is right, if a calm edit changes no
+node's, and an edit changes only those of nodes it makes stale. -/
+theorem drawn_ok {P : Type} (own : cc.Value → L → D) (prepare : cc.Value → cc.Edit → P)
     (stale : P → L → Bool) (calm : cc.Value → cc.Edit → Bool)
     (hcalm : ∀ c d l, calm c d = true → own (cc.apply d c) l = own c l)
     (hstale : ∀ c d l, stale (prepare c d) l = false → own (cc.apply d c) l = own c l) :
-    (drawn (S := S) own prepare stale calm).ok := by
+    (drawn own prepare stale calm).ok := by
   intro a d
-  have after := lift_ok (framed (S := S) (own (cc.apply d.1 a.1))) (framed_ok _) a.2 d.2
-  show run (Fit.edits S) _ (frame (own a.1) a.2) = frame (own (cc.apply d.1 a.1)) (run (edits L) d.2 a.2)
+  have after := map_run (own (cc.apply d.1 a.1)) d.2 a.2
+  show run (edits D) _ (map (own a.1) a.2) = map (own (cc.apply d.1 a.1)) (run (edits L) d.2 a.2)
   simp only [drawn, redraw]
   cases hc : calm a.1 d.1 with
   | true =>
@@ -774,8 +763,8 @@ variable {K A : Type}
 
 /-- A node drawn from its label and what its keys look up in the context:
 the context reaches the doc only through the answers. -/
-def reading (get : cc.Value → K → A) (keys : L → List K) (draw : L → List A → Fit.Doc S) :
-    cc.Value → L → Fit.Doc S :=
+def reading (get : cc.Value → K → A) (keys : L → List K) (draw : L → List A → D) :
+    cc.Value → L → D :=
   fun c l => draw l ((keys l).map (get c))
 
 /-- Whether an edit touches one of a node's keys. -/
@@ -784,7 +773,7 @@ def touched (touches : cc.Edit → K → Bool) (keys : L → List K) : cc.Value 
 
 /-- A node none of whose keys an edit touches is drawn as it was, if a key
 an edit doesn't touch looks up what it did. -/
-theorem reading_touched (get : cc.Value → K → A) (keys : L → List K) (draw : L → List A → Fit.Doc S)
+theorem reading_touched (get : cc.Value → K → A) (keys : L → List K) (draw : L → List A → D)
     (touches : cc.Edit → K → Bool) (h : ∀ c d k, touches d k = false → get (cc.apply d c) k = get c k)
     (c : cc.Value) (d : cc.Edit) (l : L) (hl : touched touches keys c d l = false) :
     reading get keys draw (cc.apply d c) l = reading get keys draw c l := by
@@ -808,7 +797,7 @@ keys: the keys its label gives, and the keys those answers give. A node
 that reads through a first answer to a second lists both; a key left out
 looks up nothing, whatever the context holds. -/
 def reading2 [BEq K] (get : cc.Value → K → Option A) (keys1 : L → List K)
-    (keys2 : L → (K → Option A) → List K) (draw : L → (K → Option A) → Fit.Doc S) : cc.Value → L → Fit.Doc S :=
+    (keys2 : L → (K → Option A) → List K) (draw : L → (K → Option A) → D) : cc.Value → L → D :=
   fun c l => draw l (only get (keys1 l ++ keys2 l (only get (keys1 l) c)) c)
 
 /-- Whether an edit touches one of a node's keys, first or second. -/
@@ -830,7 +819,7 @@ theorem only_untouched [BEq K] [LawfulBEq K] (get : cc.Value → K → Option A)
 
 /-- A node none of whose keys an edit touches is drawn as it was. -/
 theorem reading2_touched [BEq K] [LawfulBEq K] (get : cc.Value → K → Option A) (keys1 : L → List K)
-    (keys2 : L → (K → Option A) → List K) (draw : L → (K → Option A) → Fit.Doc S)
+    (keys2 : L → (K → Option A) → List K) (draw : L → (K → Option A) → D)
     (touches : cc.Edit → K → Bool) (h : ∀ c d k, touches d k = false → get (cc.apply d c) k = get c k)
     (c : cc.Value) (d : cc.Edit) (l : L) (hl : touched2 get touches keys1 keys2 c d l = false) :
     reading2 get keys1 keys2 draw (cc.apply d c) l = reading2 get keys1 keys2 draw c l := by
@@ -838,6 +827,123 @@ theorem reading2_touched [BEq K] [LawfulBEq K] (get : cc.Value → K → Option 
   have first := only_untouched get touches h (keys1 l) c d hl.1
   simp only [reading2, first]
   rw [only_untouched get touches h _ c d (by simpa [List.any_append] using hl)]
+
+/-! ## Frames
+
+A tree of docs, as the frames the text layout takes (`Deui/Fit.lean`). -/
+
+mutual
+/-- A tree's frames: each node's doc from its label, its kids' frames in
+the doc's slots. -/
+def frame (own : L → Fit.Doc S) : Tree L → Fit.Frame S
+  | .node l kids => .node (own l) (frames own kids)
+
+def frames (own : L → Fit.Doc S) : List (Tree L) → List (Fit.Frame S)
+  | [] => []
+  | k :: ks => frame own k :: frames own ks
+end
+
+theorem frames_eq (own : L → Fit.Doc S) (ks : List (Tree L)) : frames own ks = ks.map (frame own) := by
+  induction ks with
+  | nil => rfl
+  | cons k ks ih => simp [frames, ih]
+
+theorem frame_node (own : L → Fit.Doc S) (l : L) (kids : List (Tree L)) :
+    frame own (.node l kids) = .node (own l) (kids.map (frame own)) := by
+  rw [frame, frames_eq]
+
+/-- A source of a kid, as a source of its frame; none for a kid the node
+never had. -/
+def Source.frame (own : L → Fit.Doc S) (n : Nat) : Source L → Option (Fit.Source S)
+  | .kept j => if j < n then some (.kept j) else none
+  | .fresh t => some (.fresh (Tree.frame own t))
+
+mutual
+/-- An edit of a tree, as the edit of its frames: the same, node for node.
+It takes the tree as it was for how many kids each node had. -/
+def Edit.frame (own : L → Fit.Doc S) : Edit L → Tree L → Fit.Edit S
+  | .replace t, _ => .replace (Tree.frame own t)
+  | .kid i e, .node _ kids =>
+    match kids[i]? with
+    | some k => .kid i (Edit.frame own e k)
+    | none => .kid i (.replace (.node (.row []) []))
+  | .reshape l sources, .node _ kids => .reshape (own l) (sources.filterMap (Source.frame own kids.length))
+  | .each runs, .node _ kids => .each (Edit.frameEach own runs kids)
+
+/-- A run of edits, each as the edit of the frames of the tree it finds. -/
+def Edit.frameRun (own : L → Fit.Doc S) : List (Edit L) → Tree L → List (Fit.Edit S)
+  | [], _ => []
+  | e :: es, t => Edit.frame own e t :: Edit.frameRun own es (Edit.apply e t)
+
+def Edit.frameEach (own : L → Fit.Doc S) : List (List (Edit L)) → List (Tree L) → List (List (Fit.Edit S))
+  | es :: runs, k :: ks => Edit.frameRun own es k :: Edit.frameEach own runs ks
+  | _, _ => []
+end
+
+mutual
+/-- An edit of the tree is the same edit of its frames. -/
+theorem Edit.frame_ok (own : L → Fit.Doc S) : ∀ (e : Edit L) (t : Tree L),
+    Fit.Edit.apply (e.frame own t) (Tree.frame own t) = Tree.frame own (e.apply t)
+  | .replace _, _ => rfl
+  | .kid i e, .node l kids => by
+    simp only [Edit.apply, frame_node]
+    cases hk : kids[i]? with
+    | none =>
+      simp only [Edit.frame, hk, Fit.Edit.apply]
+      have out : kids.length ≤ i := by
+        rcases Nat.lt_or_ge i kids.length with h | h
+        · simp [List.getElem?_eq_getElem h] at hk
+        · exact h
+      rw [List.modify_eq_self (by simpa using out), List.modify_eq_self out]
+    | some k =>
+      simp only [Edit.frame, hk, Fit.Edit.apply]
+      rw [modify_map (Tree.frame own) _ (Edit.apply e) kids i fun x hx => by
+        rw [hk] at hx
+        cases hx
+        exact Edit.frame_ok own e k]
+  | .reshape l sources, .node l0 kids => by
+    simp only [Edit.apply, Edit.frame, frame_node, Fit.Edit.apply]
+    congr 1
+    induction sources with
+    | nil => rfl
+    | cons s rest ih =>
+      cases s with
+      | fresh t => simp [Source.frame, Source.tree?, Fit.Source.frame, ih]
+      | kept j =>
+        by_cases hj : j < kids.length
+        · simp [Source.frame, Source.tree?, Fit.Source.frame, hj, ih]
+        · simp [Source.frame, Source.tree?, hj, ih]
+  | .each runs, .node l kids => by
+    simp only [Edit.apply, Edit.frame, frame_node, Fit.Edit.apply]
+    rw [Edit.frameEach_ok own runs kids]
+
+theorem Edit.frameRun_ok (own : L → Fit.Doc S) : ∀ (es : List (Edit L)) (t : Tree L),
+    Fit.Edit.applyRun (Edit.frameRun own es t) (Tree.frame own t) = Tree.frame own (Edit.applyRun es t)
+  | [], _ => rfl
+  | e :: es, t => by
+    simp only [Edit.frameRun, Fit.Edit.applyRun, Edit.applyRun]
+    rw [Edit.frame_ok own e t]
+    exact Edit.frameRun_ok own es (Edit.apply e t)
+
+theorem Edit.frameEach_ok (own : L → Fit.Doc S) : ∀ (runs : List (List (Edit L))) (ks : List (Tree L)),
+    Fit.Edit.applyEach (Edit.frameEach own runs ks) (ks.map (Tree.frame own)) =
+      (Edit.applyEach runs ks).map (Tree.frame own)
+  | [], ks => by
+    cases ks <;> simp [Edit.frameEach, Edit.applyEach, Fit.Edit.applyEach]
+  | es :: runs, [] => by simp [Edit.frameEach, Edit.applyEach, Fit.Edit.applyEach]
+  | es :: runs, k :: ks => by
+    simp only [Edit.frameEach, Edit.applyEach, List.map_cons, Fit.Edit.applyEach]
+    rw [Edit.frameRun_ok own es k, Edit.frameEach_ok own runs ks]
+end
+
+/-- A tree's frames, as an incremental function of the tree. -/
+def framed (own : L → Fit.Doc S) : Inc (edits L) (runs (Fit.edits S)) :=
+  ⟨frame own, fun t e => [e.frame own t]⟩
+
+theorem framed_ok (own : L → Fit.Doc S) : (framed own).ok := fun t e => Edit.frame_ok own e t
+
+theorem applyEach_nil (ks : List (Fit.Frame S)) : Fit.Edit.applyEach [] ks = ks := by
+  cases ks <;> rfl
 
 end Tree
 

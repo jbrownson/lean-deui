@@ -178,17 +178,23 @@ theorem tree_inside (e : Entry) (cells : Cells) (folds : List (Path × Bool)) :
     exact target_same _ _ _ _ c (find_inside e l.path (hl c hv) folds) rfl
   · exact cells_inside e _ (linked_under ⟨cells, folds⟩ follows)
 
+/-- A part's nodes' own are the same with the folds in it as with all the
+folds. -/
+theorem owned_inside {D : Type} (shape : (CellId → Option Value) → View → Label → D) (e : Entry)
+    (seen : Display.Seen) (cells : Cells) :
+    ((owned shape).f ((narrow e seen, cells), seed e)).1 =
+      ((owned shape).f (({ narrow e seen with folds := seen.folds }, cells), seed e)).1 := by
+  show Tree.map _ ((seed e).tree (linked ⟨cells, foldsIn e seen.folds⟩ follows)) =
+    Tree.map _ ((seed e).tree (linked ⟨cells, seen.folds⟩ follows))
+  rw [tree_inside]
+  rfl
+
 /-- A part is drawn the same with the folds in it as with all the folds. -/
 theorem lines_inside (e : Entry) (seen : Display.Seen) (cells : Cells) :
     (lines.f ((narrow e seen, cells), seed e)).1 =
       (lines.f (({ narrow e seen with folds := seen.folds }, cells), seed e)).1 := by
-  have same : (framed.f ((narrow e seen, cells), seed e)).1 =
-      (framed.f (({ narrow e seen with folds := seen.folds }, cells), seed e)).1 := by
-    show (_, Tree.frame _ ((seed e).tree (linked ⟨cells, foldsIn e seen.folds⟩ follows))) =
-      (_, Tree.frame _ ((seed e).tree (linked ⟨cells, seen.folds⟩ follows)))
-    rw [tree_inside]
-    rfl
-  simp only [lines, compose, same]
+  have same := owned_inside Derived.shape e seen cells
+  simp only [lines, framed, Cached.carrying, compose, same]
 
 /-- A part, as its seed under what it's drawn with. It keeps the part. -/
 def seeded : Cached (prod Under (runs Entry.edits)) (prod Under (runs Seeds)) where

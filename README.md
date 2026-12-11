@@ -80,12 +80,14 @@ module does.
   kept, at the front and at the end.
   `fit_ok` says the splices take the text to the edited tree's, and that
   what's kept is what laying that out from nothing keeps.
-- `Tree.lean`: a tree drawn node by node, as frames for `Fit.lean`: each
-  node's own doc from its label and a context, its kids in the doc's
-  slots. An edit of the tree is the same edit of the frames. An edit of
-  the context draws again the nodes it makes stale, their kids kept: a
-  node says whether an edit could change its doc, and `drawn_ok` holds it
-  to that. A node drawn from what its keys look up is stale when an edit
+- `Tree.lean`: a tree taken node by node: each node's own part of what's
+  drawn, from its label and a context, with places in it for its kids'.
+  What a node's own is isn't said there: a doc for `Fit.lean`, whose
+  frames such a tree becomes, or a form for boxes. An edit of the tree
+  is the same edit of the result (`map_run`). An edit of the context
+  takes again the nodes it makes stale, their kids kept: a node says
+  whether an edit could change its own, and `drawn_ok` holds it to
+  that. A node drawn from what its keys look up is stale when an edit
   touches one of its keys (`reading_touched`); nothing is recorded while
   drawing; `reading2` is the same for a node that reads through a first
   answer to a second. Which keys a node reads is a function of the tree,
@@ -226,7 +228,8 @@ version does, what this one decides, and what isn't here yet.
   an edit draws again the nodes that could show it, and no others. A part
   keeps notes of which cells its nodes read, a few bits a node, so a
   definition written goes only to the nodes whose notes have it, and the
-  selection goes only to the nodes its path passes (`framed_ok`). `part_ok` is the law of a part's lines
+  selection goes only to the nodes its path passes (`owned_ok`, which is
+  for any forms: the ones for text in lines are what it's used with). `part_ok` is the law of a part's lines
   (`Derived/Part.lean`); a part is drawn with the selection, the folds
   and the errors that are in it (`tree_inside`).
 - `Menu.lean`: the commands, each with its name and its key, and the

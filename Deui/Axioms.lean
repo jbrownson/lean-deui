@@ -85,7 +85,7 @@ new axiom. -/
 /-- info: 'Deui.Lists.swaps_ok' depends on axioms: [propext] -/
 #guard_msgs in #print axioms Deui.Lists.swaps_ok
 
-/-- info: 'Deui.Tree.drawn_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Deui.Tree.drawn_ok' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Deui.Tree.drawn_ok
 
 /-- info: 'Deui.Tree.reading_touched' depends on axioms: [propext, Quot.sound] -/
@@ -100,7 +100,7 @@ new axiom. -/
 /-- info: 'Deui.Tree.renote_ok' depends on axioms: [propext] -/
 #guard_msgs in #print axioms Deui.Tree.renote_ok
 
-/-- info: 'Deui.Tree.redrawn_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Deui.Tree.redrawn_ok' depends on axioms: [propext] -/
 #guard_msgs in #print axioms Deui.Tree.redrawn_ok
 
 /-- info: 'Deui.Tree.refreshGuided_eq' depends on axioms: [propext] -/
