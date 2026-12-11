@@ -1,138 +1,148 @@
-import Progred.Editor
+import Progred.Window
 import Spike.Notebook
-open Progred Deui
+import Deui.Stops
 
-abbrev M := App.Model Editor.app
+/-! Times the editor with no window: `progred_measure width files`, where
+a number in place of a file is a notebook of that many entries, and after
+`one` the same entries as one part. For each, what laying it out from
+nothing takes, and what each kind of event takes with the page kept. -/
 
-/-- The time events take, each: in microseconds. -/
-def timed (name : String) (m : M) (events : List App.Event) : IO M := do
+open Deui Deui.Boxes Progred
+
+mutual
+def count : Box Mark → Nat
+  | .leaf .. => 1
+  | .row _ _ kids => 1 + counts kids
+  | .rowTop _ before on after => 1 + counts before + count on + counts after
+  | .column _ above on below => 1 + counts above + count on + counts below
+  | .layers kids => 1 + counts kids
+  | .pad _ _ _ _ kid => 1 + count kid
+  | .flow _ _ kids => 1 + counts kids
+  | .either preferred last => 1 + counts preferred + count last
+  | .marked _ kid _ => 1 + count kid
+  | .slot .. => 1
+def counts : List (Box Mark) → Nat
+  | [] => 0
+  | b :: bs => count b + counts bs
+end
+
+mutual
+def sceneSize : Scene → Nat
+  | .group _ _ cs => 1 + sceneSizes cs
+  | _ => 1
+def sceneSizes : List Scene → Nat
+  | [] => 0
+  | c :: cs => sceneSize c + sceneSizes cs
+end
+
+def micros (a b : Nat) : String := s!"{(b - a) / 1000} µs"
+
+/-- A window that isn't on a screen: a unit is a pixel. -/
+def unseen (m : Model) (width : Nat := 1000) : Boxed.Window :=
+  { m, d := ⟨1, 1⟩, width := .ofDevice width, height := .ofDevice 720 }
+
+/-- A line said at once, so what's been timed shows while the rest runs. -/
+def say (line : String) : IO Unit := do
+  IO.println line
+  (← IO.getStdout).flush
+
+/-- The time events take, each. -/
+def timed (name : String) (w : Boxed.Window) (events : List App.Event) : IO Boxed.Window := do
   let t0 ← IO.monoNanosNow
-  let mut m := m
-  let mut edits := 0
+  let mut w := w
   for e in events do
-    let t := App.turn Editor.app m e
-    m := t.1
-    edits := edits + t.2.length
+    w := w.step e
   let t1 ← IO.monoNanosNow
-  IO.println s!"  {name}: {(t1 - t0) / events.length / 1000} µs an event, {edits / events.length} scene edits"
-  return m
+  say s!"  {name}: {(t1 - t0) / events.length / 1000} µs an event"
+  return w
 
-/-- The time edits take, each run of them: in microseconds. -/
-def timedEdits (name : String) (m : M) (runs : List (List Model.Edit)) : IO M := do
+/-- The time edits from outside take, each run of them. -/
+def timedEdits (name : String) (w : Boxed.Window) (runs : List (List Model.Edit)) : IO Boxed.Window := do
   let t0 ← IO.monoNanosNow
-  let mut m := m
-  let mut edits := 0
+  let mut w := w
   for es in runs do
-    let t := App.applied Editor.app m es
-    m := t.1
-    edits := edits + t.2.length
+    w := (w.edited es).settled
   let t1 ← IO.monoNanosNow
-  IO.println s!"  {name}: {(t1 - t0) / runs.length / 1000} µs each, {edits / runs.length} scene edits"
-  return m
+  say s!"  {name}: {(t1 - t0) / runs.length / 1000} µs each"
+  return w
 
-/-- How long a document takes: laid out from nothing, and for each kind of
-event, with what the view keeps. Files, or with a number, a notebook of
-that many entries. -/
-def main (args : List String) : IO Unit := do
-  for path in args.filter fun a => a.toNat?.isSome || a.endsWith ".gid" do
-    let parsed ← match path.toNat? with
-      | some n => pure (.ok (if args.contains "one" then single n else notebook n))
-      | none => do GidText.parse (← IO.FS.readFile path)
-    match parsed with
-    | .error e => IO.println s!"{path}: {e}"
-    | .ok d =>
-      -- Fresh ids, as the editor is given from outside: without them every new cell would have the same one.
-      let model : Model := { doc := d, ids := ← (List.range 64).mapM fun _ => CellId.new }
+/-- How long a document takes: laid out from nothing, and for each kind
+of event, with the page kept. -/
+def time (path : String) (width : Nat) (one : Bool := false) : IO Unit := do
+  let parsed ← match path.toNat? with
+    | some n => pure (.ok (if one then single n else notebook n))
+    | none => do GidText.parse (← IO.FS.readFile path)
+  match parsed with
+  | .error e => say s!"{path}: {e}"
+  | .ok doc =>
+    let d : Density := ⟨1, 1⟩
+    let s : Boxed.Setting := Boxed.settingOf d (.ofDevice width)
+    let model : Model := { doc, ids := ← (List.range 64).mapM fun _ => CellId.new }
+    let parts := Display.entries doc.root
+    for _ in [0, 1] do
       let t0 ← IO.monoNanosNow
-      let mut lines := 0
-      for i in [0:10] do
-        lines := lines + (Model.Layout.of (model.change (.scroll i))).lineCount
+      let boxes := parts.map (Boxed.part s.look {} doc.cells)
+      say s!"{path}: {parts.length} parts, that ask {(boxes.map (·.natural.height.count)).foldl (· + ·) 0} high"
       let t1 ← IO.monoNanosNow
-      let l := Model.Layout.of model
-      IO.println s!"{path}: {l.lineCount} lines in {l.parts.length} parts"
-      IO.println s!"  laid out from nothing: {(t1 - t0) / 10 / 1000} µs"
+      let chosen := boxes.map (·.chosen s.room s.ribbon)
+      say s!"  chosen: {(chosen.map fun c => count c.val).foldl (· + ·) 0} boxes"
       let t2 ← IO.monoNanosNow
-      let m : M := App.start Editor.app model
+      let extents := chosen.map (·.extent)
+      say s!"  {(extents.map (·.height.count)).foldl (· + ·) 0} high"
       let t3 ← IO.monoNanosNow
-      IO.println s!"  the first view: {(t3 - t2) / 1000} µs"
-      let key (code : UInt32) : App.Event := .key code true 0
-      let m ← timed "the wheel" m (List.replicate 20 (.scroll 0 0 0 (-1)))
-      if args.contains "wheel" then
-        let m ← timed "the wheel, 3000 times" m ((List.replicate 1500 (.scroll 0 0 0 (-1))) ++ List.replicate 1500 (.scroll 0 0 0 1))
-        -- Shift+Tab from nothing selects the document's last place: the furthest for anything that reads down to the selection.
-        let m := (App.turn Editor.app m (.key 9 true 1)).1
-        let _ ← timed "the wheel, with the last thing selected" m ((List.replicate 500 (.scroll 0 0 0 1)) ++ List.replicate 500 (.scroll 0 0 0 (-1)))
-        return
-      if args.contains "structure" then
-        -- What changes of structure cost, one at a time: an element of the first entry's list, and a cell's fold.
-        let onto (m : M) (there : Model → Selection → Bool) : M := Id.run do
-          let mut m := m
-          let mut steps := 0
-          while steps < 80 && !((m.state.selection.map (there m.state)).getD false) do
-            m := (App.turn Editor.app m (key 63235)).1
-            steps := steps + 1
-          return m
-        let number (s : Model) (sel : Selection) : Bool :=
-          sel.editing.isNone && sel.path.contains (.key Kinds.fields) &&
-            (match sel.path.getLast?, s.at? sel.path with
-              | some (.element _), some (.blob _) => true
-              | _, _ => false)
-        let cell (s : Model) (sel : Selection) : Bool :=
-          sel.editing.isNone && (match s.at? sel.path with
-            | some (.cell _) => true
-            | _ => false)
-        let mut m := onto m number
-        if args.contains "element" then
-          let _ ← timed "an element added and taken away, 100 times" m
-            ((List.range 100).flatMap fun _ => [key 13, .text "5", key 13, key 127, key 127])
-          return
-        if args.contains "fold" then
-          let _ ← timed "a cell shut and opened, 200 times" (onto m cell) (List.replicate 400 (.text " "))
-          return
-        if args.contains "hole" then
-          let _ ← timed "an element to a hole and back by undo, 200 times" m
-            ((List.range 200).flatMap fun _ => [key 127, .key 'z'.toNat.toUInt32 true 2])
-          return
-        for (name, e) in [("Return: a place for an element", key 13), ("typing a digit", .text "5"),
-            ("Return: the element", key 13), ("Backspace: the element to a hole", key 127),
-            ("Backspace: the hole gone", key 127), ("undo", .key 'z'.toNat.toUInt32 true 2),
-            ("undo", .key 'z'.toNat.toUInt32 true 2), ("redo", .key 'z'.toNat.toUInt32 true 3)] do
-          m ← timed name m [e]
-        m := onto m cell
-        for name in ["Space: a cell shut", "Space: and opened"] do
-          m ← timed name m [.text " "]
-        return
-      let m ← timed "an arrow key" m (List.replicate 20 (key 63233))
-      if args.contains "arrow" then
-        let _ ← timed "an arrow key, 1000 times" m ((List.replicate 500 (key 63233)) ++ List.replicate 500 (key 63232))
-        return
-      -- The pointer moved along a line and down the window: onto another span each time, or onto none.
-      let m ← timed "the pointer moved" m ((List.range 40).map fun i =>
-        App.Event.move (20 + 13 * i).toFloat (60 + 15 * i).toFloat)
-      let m ← timed "the pointer moved, within a span" m ((List.range 40).map fun i =>
-        App.Event.move (60 + i % 2).toFloat 54)
-      let m ← timed "the wheel, with something selected" m (List.replicate 20 (.scroll 0 0 0 (-1)))
-      let m ← timed "a new entry, typed" m ([key 13] ++ ("\"some words".toList.map fun c => .text c.toString) ++ [key 13])
-      let m ← timed "typing in it" m ("and more".toList.map fun c => App.Event.text c.toString)
-      if args.contains "typing" then
-        let _ ← timed "typing, 600 times" m ((List.replicate 300 (App.Event.text "x")) ++ List.replicate 300 (key 127))
-        return
-      let m ← timed "a function added" m [key 13, .text "l", .text "a", .text "m", key 13]
-      let m ← timed "typing in its definition" m ("named".toList.map fun c => App.Event.text c.toString)
-      if args.contains "line" then
-        let _ ← timed "typing in a line, 600 times" m ((List.replicate 300 (App.Event.text "x")) ++ List.replicate 300 (key 127))
-        return
-      if args.contains "undo" then
-        let _ ← timed "undo, and redo, 400 times" m ((List.range 200).flatMap fun _ => [.key 'z'.toNat.toUInt32 true 2, .key 'z'.toNat.toUInt32 true 3])
-        return
-      let m ← timed "undo, and redo" m ((List.range 10).flatMap fun _ => [.key 'z'.toNat.toUInt32 true 2, .key 'z'.toNat.toUInt32 true 3])
-      let m ← if path.toNat?.isSome then do
-          let m ← timedEdits "a definition a tenth of the entries reach, written" m
-            ((List.range 20).map fun j => [Model.Edit.change (.write ⟨.cell shared[3]!, []⟩ (some (sharedValue 3 (j + 1))))])
-          let m ← timedEdits "every definition written at once" m
-            ((List.range 5).map fun j => [Model.Edit.change (.document
-              { m.state.doc with cells :=
-                  (List.range 10).foldl (fun cells k => cells.insert shared[k]! (sharedValue k (100 + j))) {} })])
-          pure m
-        else pure m
-      if !(m.shown.1 == (Editor.view.f m.state).1) then IO.println "  !! the scene kept isn't the model's view"
+      let placed := chosen.map (·.place)
+      say s!"  scene: {(placed.map fun p => sceneSize p.scene).foldl (· + ·) 0} parts"
+      let t4 ← IO.monoNanosNow
+      say s!"  stops: {(chosen.map fun c => (c.stops fun (m : Mark) => m.stop?).order.length).foldl (· + ·) 0}"
+      let t5 ← IO.monoNanosNow
+      say s!"  from nothing: boxes {micros t0 t1}, choosing {micros t1 t2}, asking what was chosen {micros t2 t3}, placing and the scene {micros t3 t4}, stops {micros t4 t5}"
+    let t0 ← IO.monoNanosNow
+    let w := unseen model width
+    say s!"  the page is {w.page.height.count} high"
+    let t1 ← IO.monoNanosNow
+    say s!"  the first page: {micros t0 t1}"
+    let t2 ← IO.monoNanosNow
+    say s!"  the scene has {sceneSize w.scene} parts"
+    let t3 ← IO.monoNanosNow
+    say s!"  the window's scene: {micros t2 t3}"
+    let key (code : UInt32) : App.Event := .key code true 0
+    let w ← timed "the wheel" w (List.replicate 20 (.scroll 0 0 0 (-1)))
+    let w ← timed "an arrow key" w (List.replicate 20 (key 63233))
+    let w ← timed "the pointer moved" w ((List.range 40).map fun i =>
+      App.Event.move (20 + 13 * i).toFloat (60 + 15 * i).toFloat)
+    let w ← timed "a press" w ((List.range 20).flatMap fun i =>
+      [App.Event.press (40 + 13 * i).toFloat (60 + 25 * i).toFloat 0 true 1 0,
+       App.Event.press (40 + 13 * i).toFloat (60 + 25 * i).toFloat 0 false 1 0])
+    let w ← timed "an arrow key, again" w (List.replicate 20 (key 63233))
+    let w ← timed "a new entry, typed" w ([key 13] ++ ("\"some words".toList.map fun c => .text c.toString) ++ [key 13])
+    let w ← timed "typing in it" w ("and more".toList.map fun c => App.Event.text c.toString)
+    let w ← timed "a function added" w [key 13, .text "l", .text "a", .text "m", key 13]
+    let w ← timed "typing in its definition" w ("named".toList.map fun c => App.Event.text c.toString)
+    let w ← timed "undo, and redo" w ((List.range 10).flatMap fun _ =>
+      [.key 'z'.toNat.toUInt32 true 2, .key 'z'.toNat.toUInt32 true 3])
+    let w ← timed "the window made narrower, and wider" w ((List.range 10).flatMap fun _ =>
+      [App.Event.resize (width.toUInt32 - 100) 720, App.Event.resize width.toUInt32 720])
+    let w ← if path.toNat?.isSome then do
+        let w ← timedEdits "a definition a tenth of the entries reach, written" w
+          ((List.range 20).map fun j => [Model.Edit.change (.write ⟨.cell shared[3]!, []⟩ (some (sharedValue 3 (j + 1))))])
+        timedEdits "every definition written at once" w
+          ((List.range 5).map fun j => [Model.Edit.change (.document
+            { w.m.doc with cells :=
+                (List.range 10).foldl (fun cells k => cells.insert shared[k]! (sharedValue k (100 + j))) {} })])
+      else pure w
+    let t4 ← IO.monoNanosNow
+    say s!"  the scene has {sceneSize w.scene} parts"
+    let t5 ← IO.monoNanosNow
+    say s!"  the window's scene: {micros t4 t5}"
+    -- What's kept is what laying the model out from nothing gives.
+    let fresh := Boxed.pieces w.setting w.m.doc w.m.seen w.m.selection
+    let same := w.page.pieces.length == fresh.length &&
+      (w.page.pieces.zip fresh).all fun (a, b) =>
+        a.fitted.extent == b.fitted.extent && a.fitted.occs == b.fitted.occs && a.lines == b.lines &&
+          a.selection == b.selection && a.at_ == b.at_ && a.room == b.room
+    say s!"  {if same then "the pieces kept have the sizes and stops of the ones laid out from nothing" else "!! the pieces kept aren't the ones laid out from nothing"}"
+
+def main (args : List String) : IO Unit := do
+  match args.filter (· != "one") with
+  | width :: paths => for path in paths do time path width.toNat! (args.contains "one")
+  | [] => IO.println "progred_measure width [one] files, or numbers for notebooks of that many entries"

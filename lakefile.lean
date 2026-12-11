@@ -77,7 +77,7 @@ lean_exe spike where
 lean_exe gid_round_trip where
   root := `Spike.RoundTrip
 
-/-- Prints GID text files as the editor would show them. -/
+/-- Prints GID text files as the editor draws them, as plain text. -/
 lean_exe gid_show where
   root := `Spike.ShowGid
 
@@ -93,26 +93,13 @@ lean_exe progred where
   moreLinkObjs := #[libscreen]
   moreLinkArgs := #["-ldl"]
 
-/-- Times Progred's projection on files. -/
+/-- Times the editor on files, with no window. -/
 lean_exe progred_measure where
   root := `Spike.Measure
 
-/-- The forms the view is drawn by, against the ones it was first grown
-from: which parts of a file the two draw the same. -/
-lean_exe progred_derived where
-  root := `Spike.Derived
-
-/-- What the checks of one way of drawing against another share. -/
+/-- What the tools that run the editor with no window share. -/
 lean_lib Spike where
-  roots := #[`Spike.Selections, `Spike.Script, `Spike.Notebook]
-
-/-- The editor drawn as boxes, tried: in a window, played with none,
-against the text in lines, and timed. -/
-lean_exe progred_boxes where
-  root := `Spike.Boxes
-  supportInterpreter := true
-  moreLinkObjs := #[libscreen]
-  moreLinkArgs := #["-ldl"]
+  roots := #[`Spike.Script, `Spike.Notebook, `Spike.Shown]
 
 /-- Prints how wide some texts are in each font. -/
 lean_exe text_widths where

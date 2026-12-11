@@ -1,4 +1,4 @@
-import Progred.Editor
+import Progred.Window
 import Progred.Skinny
 
 /-!
@@ -240,5 +240,14 @@ unsafe def edits (rt : Run.Runtime) (memo : Memo) (functions : Functions) (files
     m' := { m' with stale := false }
     changed := true
   return if changed then m'.emitted else []
+
+/-- What the world outside gives a window's model: the edits it makes
+(`edits`), applied and settled; and whether they left the selection where
+nothing's drawn, for settling to land. -/
+unsafe def given (give : Model → IO (List Model.Edit)) (w : Boxed.Window) : IO (Boxed.Window × Bool) := do
+  let edits ← give w.m
+  if edits.isEmpty then return (w, false)
+  let edited := w.edited edits
+  return (edited.settled, edited.strands)
 
 end Progred.Outside
