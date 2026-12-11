@@ -1,5 +1,6 @@
 import Progred.Derived.Part
 import Progred.Form
+import Deui.Nested
 
 /-!
 The projection, as boxes, cut per value: each value's own form
@@ -444,6 +445,23 @@ def boxed (l : Look) (form : Form) (kids : List (Box Mark)) : Box Mark := form.b
 /-- A tree of forms' boxes: each node's own form's, with its kids' in
 their slots. -/
 def boxOf (l : Look) (t : Tree Form) : Box Mark := Tree.top (Tree.folds (boxed l) t)
+
+/-- A form's boxes only put its kids' boxes in places: with a slot for
+each kid they have those slots and no others, and filled they're the
+form's boxes of the kids'. -/
+theorem boxed_plain (l : Look) : Plain (boxed l) where
+  fills form kids := by
+    refine Form.box_fill l _ _ _ (fun i => ?_) form
+    simp only [List.getElem?_toArray, List.getElem?_mapIdx]
+    cases hk : kids[i]? with
+    | none => simp [Look.line, Box.fill]
+    | some k => simp [Box.fill, hk]
+  stands form kids := by
+    refine Form.box_every l _ _ (fun i => ?_) form
+    simp only [List.getElem?_toArray, List.getElem?_mapIdx]
+    cases hk : kids[i]? with
+    | none => exact Box.every_leaf _ _
+    | some k => exact Box.every_slot.mpr ⟨k, hk, rfl, rfl⟩
 
 /-- A part's forms, from nothing. -/
 def partForms (seen : Display.Seen) (cells : Derived.Cells) (e : Display.Entry) : Tree Form :=

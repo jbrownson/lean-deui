@@ -8,15 +8,17 @@ else, and is proved to give the page that laying everything out from
 nothing gives (`paged_ok`, `paged_pieces`).
 
 What's kept is in pieces the size of what can change alone. For each
-value drawn, its form and its boxes (`Boxed.forms`, `boxes`): an edit
-works out again the forms of the values it touches, and the boxes of
-those whose form came out different and of the values they're in. For
-each part of the document, what was chosen and where everything was
-placed, and what's read of that for the selection (`laid`): a part is
-laid out again when its boxes change, or what the page is laid out for
-does, and read again when what of the selection is its own changes. A
-part an edit doesn't touch is asked nothing but whether what it's drawn
-with is as it was.
+value drawn, its form (`Boxed.forms`), its own boxes with a place where
+each value in it goes, what it chose for the room it was asked to fit
+and where it was put (`fit`, from `Deui/Nested.lean`): an edit works out
+again the forms of the values it touches, and the boxes, choices and
+places of those whose form came out different and of the values they're
+in. A value in them that's asked what it was asked before answers with
+what it kept. For each part of the document, what's read of its layout
+for the selection (`laid`): a part is fitted again when its forms
+change, or what the page is laid out for does, and read again when that
+or what of the selection is its own changes. A part an edit doesn't
+touch is asked nothing but whether what it's drawn with is as it was.
 
 `Kept` is the page with what its layout keeps, of a type that says which
 model and setting it's of: there's no making one that's of another.
@@ -28,101 +30,114 @@ open Deui Deui.Boxes
 
 /-! ## A part -/
 
-/-- A tree of forms' boxes, kept at every node. A form that comes out as
-it was changes nothing. -/
-def boxes (l : Look) : Cached (runs (Tree.edits Form)) (runs (latest (Box Mark))) :=
-  Tree.folded (boxed l) Form.same
+/-- A part's boxes fitted to a room and a ribbon, value by value, kept:
+each value's own boxes, what it chose and where it was put
+(`Deui/Nested.lean`). A form that comes out as it was changes nothing. -/
+def fit (l : Look) : Cached (prod (latest (Pixels × Pixels)) (runs (Tree.edits Form))) (runs (latest (Laid Mark))) :=
+  fitted (boxed l) Form.same give
 
-theorem boxes_ok (l : Look) : (boxes l).ok := Tree.folded_ok _ _ Form.same_sound
+theorem fit_ok (l : Look) : (fit l).ok := fitted_ok _ _ _ Form.same_sound
 
-/-- What `boxes` gives from nothing is the forms' boxes. -/
-theorem boxes_of (l : Look) (t : Tree Form) : ((boxes l).f t).1 = boxOf l t := rfl
+/-- What `fit` gives from nothing is the forms' boxes, whole, chosen and
+placed. -/
+theorem fit_of (l : Look) (room ribbon : Pixels) (t : Tree Form) :
+    ((fit l).f ((room, ribbon), t)).1 = Laid.of give (boxOf l t) room ribbon :=
+  fitted_of (boxed_plain l) Form.same give room ribbon t
 
 /-- A part's forms, with what of the selection is the part's own. -/
 abbrev Drawn : EditStructure := prod (latest (Option Selection)) (runs (Tree.edits Form))
 
+/-- What `fit` keeps: the room and the ribbon, the forms, each value's
+own boxes, what each chose and where each was put. -/
+abbrev KeptFit : Type := (Pixels × Pixels) × Tree Form × Tree (Sized Mark) × Chose Mark × Put Mark
+
+/-- What `laid` keeps: the setting, the selection, the part fitted, and
+what `fit` keeps. -/
+abbrev KeptPart : Type := Setting × Option Selection × Fitted × KeptFit
+
+/-- A part laid out from nothing. -/
+def laidOf (s : Setting) (selection : Option Selection) (t : Tree Form) : Piece × KeptPart :=
+  let made := (fit s.look).f ((s.room, s.ribbon), t)
+  (Piece.of (.laid made.1) selection, (s, selection, .laid made.1, made.2))
+
+/-- A part laid out is laid out by its setting's look. -/
+theorem laidOf_look (l : Look) (s : Setting) (h : s.look = l) (selection : Option Selection) (t : Tree Form) :
+    laidOf s selection t =
+      (Piece.of (.laid ((fit l).f ((s.room, s.ribbon), t)).1) selection,
+        (s, selection, .laid ((fit l).f ((s.room, s.ribbon), t)).1, ((fit l).f ((s.room, s.ribbon), t)).2)) := by
+  subst h
+  rfl
+
+/-- A part after `fit`'s derivative: fitted as it was where that gave
+nothing, and read again if the selection changed; else as it gave,
+read. -/
+def laidNext (now : Setting) (selected selection : Option Selection) (fitted : Fitted)
+    (made : List (Laid Mark) × KeptFit) : List Piece × KeptPart :=
+  match made.1.getLast? with
+  | none => (if selection = selected then [] else [Piece.of fitted selection], (now, selection, fitted, made.2))
+  | some x => ([Piece.of (.laid x) selection], (now, selection, .laid x, made.2))
+
+/-- What `laidNext` gives takes the part as it was to the part fitted as
+`fit`'s derivative says, read for the selection. -/
+theorem laidNext_run (now : Setting) (selected selection : Option Selection) (before : Laid Mark)
+    (made : List (Laid Mark) × KeptFit) :
+    ((laidNext now selected selection (.laid before) made).1.getLast?.getD (Piece.of (.laid before) selected),
+        (laidNext now selected selection (.laid before) made).2) =
+      (Piece.of (.laid (made.1.getLast?.getD before)) selection,
+        (now, selection, .laid (made.1.getLast?.getD before), made.2)) := by
+  simp only [laidNext]
+  cases made.1.getLast? with
+  | none =>
+    by_cases hs : selection = selected
+    · rw [ite_eq_left hs, hs]
+      rfl
+    · rw [ite_eq_right hs]
+      rfl
+  | some x => rfl
+
 /-- A part laid out, as an incremental function of what the page is laid
 out for, what of the selection is the part's, and its forms. Its edit is
-the part laid out again, or none. Where no form changed and the setting
-is as it was, nothing's chosen or placed: the part is read again for the
+the part laid out again, or none. Each value of the part is asked again
+only if it changed or is asked for other room (`fit`); where no form
+changed and the room is as it was, the part is read again for the
 selection if that changed, and else nothing's done. At another density
-every box is made again. It keeps the setting, the selection, the part
-fitted, and what `boxes` keeps. -/
+every box is made again. -/
 def laid : Cached (prod (latest Setting) Drawn) (runs (latest Piece)) where
-  Cache := Setting × Option Selection × Fitted × Tree Form × Tree (Box Mark)
-  f a :=
-    let made := (boxes a.1.look).f a.2.2
-    let fitted := Fitted.of a.1 made.1
-    (Piece.of fitted a.2.1, (a.1, a.2.1, fitted, made.2))
+  Cache := KeptPart
+  f a := laidOf a.1 a.2.1 a.2.2
   df k d :=
     let was : Setting := k.1
     let now : Setting := d.1
-    let selected : Option Selection := k.2.1
     let selection : Option Selection := d.2.1
     if now.density = was.density then
-      let made := (boxes was.look).df k.2.2.2 d.2.2
-      if made.1.isEmpty && decide (now = was) then
-        (if selection = selected then [] else [Piece.of k.2.2.1 selection], (now, selection, k.2.2.1, made.2))
-      else
-        let fitted := Fitted.of now (Tree.top made.2.2)
-        ([Piece.of fitted selection], (now, selection, fitted, made.2))
+      laidNext now k.2.1 selection k.2.2.1 ((fit was.look).df k.2.2.2 ((now.room, now.ribbon), d.2.2))
     else
-      let made := (boxes now.look).f (run (Tree.edits Form) d.2.2 k.2.2.2.1)
-      let fitted := Fitted.of now made.1
-      ([Piece.of fitted selection], (now, selection, fitted, made.2))
+      let made := laidOf now selection (run (Tree.edits Form) d.2.2 k.2.2.2.2.1)
+      ([made.1], made.2)
 
 theorem laid_ok : laid.ok := by
   rintro ⟨(s : Setting), (sel : Option Selection), t⟩ ⟨(s' : Setting), (sel' : Option Selection), es⟩
-  have unfolded : laid.df (s, sel, Fitted.of s (Tree.top (Tree.folds (boxed s.look) t)), t, Tree.folds (boxed s.look) t)
-        (s', sel', es) =
-      if s'.density = s.density then
-        if ((boxes s.look).df (t, Tree.folds (boxed s.look) t) es).1.isEmpty && decide (s' = s) then
-          ((if sel' = sel then [] else [Piece.of (Fitted.of s (Tree.top (Tree.folds (boxed s.look) t))) sel']),
-            (s', sel', Fitted.of s (Tree.top (Tree.folds (boxed s.look) t)),
-              ((boxes s.look).df (t, Tree.folds (boxed s.look) t) es).2))
-        else
-          ([Piece.of (Fitted.of s' (Tree.top ((boxes s.look).df (t, Tree.folds (boxed s.look) t) es).2.2)) sel'],
-            (s', sel', Fitted.of s' (Tree.top ((boxes s.look).df (t, Tree.folds (boxed s.look) t) es).2.2),
-              ((boxes s.look).df (t, Tree.folds (boxed s.look) t) es).2))
-      else
-        ([Piece.of (Fitted.of s' ((boxes s'.look).f (run (Tree.edits Form) es t)).1) sel'],
-          (s', sel', Fitted.of s' ((boxes s'.look).f (run (Tree.edits Form) es t)).1,
-            ((boxes s'.look).f (run (Tree.edits Form) es t)).2)) := rfl
-  show (run (latest Piece)
-      (laid.df (s, sel, Fitted.of s (Tree.top (Tree.folds (boxed s.look) t)), t, Tree.folds (boxed s.look) t)
-        (s', sel', es)).1
-      (Piece.of (Fitted.of s (Tree.top (Tree.folds (boxed s.look) t))) sel),
-    (laid.df (s, sel, Fitted.of s (Tree.top (Tree.folds (boxed s.look) t)), t, Tree.folds (boxed s.look) t)
-      (s', sel', es)).2) =
-    (Piece.of (Fitted.of s' (Tree.top (Tree.folds (boxed s'.look) (run (Tree.edits Form) es t)))) sel',
-      (s', sel', Fitted.of s' (Tree.top (Tree.folds (boxed s'.look) (run (Tree.edits Form) es t))),
-        run (Tree.edits Form) es t, Tree.folds (boxed s'.look) (run (Tree.edits Form) es t)))
-  rw [unfolded]
+  show (run (latest Piece) (laid.df (laidOf s sel t).2 (s', sel', es)).1 (laidOf s sel t).1,
+      (laid.df (laidOf s sel t).2 (s', sel', es)).2) = laidOf s' sel' (run (Tree.edits Form) es t)
   by_cases hd : s'.density = s.density
   · have look : s'.look = s.look := by simp only [Setting.look, hd]
-    have law := boxes_ok s.look t es
-    have top : run (latest (Box Mark)) ((boxes s.look).df (t, Tree.folds (boxed s.look) t) es).1
-        (Tree.top (Tree.folds (boxed s.look) t)) =
-          Tree.top (Tree.folds (boxed s.look) (run (Tree.edits Form) es t)) := congrArg Prod.fst law
-    have kept : ((boxes s.look).df (t, Tree.folds (boxed s.look) t) es).2 =
-        (run (Tree.edits Form) es t, Tree.folds (boxed s.look) (run (Tree.edits Form) es t)) :=
-      congrArg Prod.snd law
-    rw [ite_eq_left hd, kept, look]
-    by_cases quiet : (((boxes s.look).df (t, Tree.folds (boxed s.look) t) es).1.isEmpty && decide (s' = s)) = true
-    · rw [ite_eq_left quiet]
-      simp only [Bool.and_eq_true, List.isEmpty_iff, decide_eq_true_eq] at quiet
-      rw [quiet.1] at top
-      have same : Tree.top (Tree.folds (boxed s.look) t) =
-          Tree.top (Tree.folds (boxed s.look) (run (Tree.edits Form) es t)) := top
-      rw [quiet.2, ← same]
-      by_cases hs : sel' = sel
-      · rw [ite_eq_left hs, hs]
-        rfl
-      · rw [ite_eq_right hs]
-        rfl
-    · rw [ite_eq_right quiet]
-      rfl
-  · rw [ite_eq_right hd]
+    have law := fit_ok s.look ((s.room, s.ribbon), t) ((s'.room, s'.ribbon), es)
+    have top : ((fit s.look).df ((fit s.look).f ((s.room, s.ribbon), t)).2
+        ((s'.room, s'.ribbon), es)).1.getLast?.getD ((fit s.look).f ((s.room, s.ribbon), t)).1 =
+          ((fit s.look).f ((s'.room, s'.ribbon), run (Tree.edits Form) es t)).1 :=
+      (run_latest _ _).symm.trans (congrArg Prod.fst law)
+    have kept : ((fit s.look).df ((fit s.look).f ((s.room, s.ribbon), t)).2 ((s'.room, s'.ribbon), es)).2 =
+        ((fit s.look).f ((s'.room, s'.ribbon), run (Tree.edits Form) es t)).2 := congrArg Prod.snd law
+    have unfolded : laid.df (laidOf s sel t).2 (s', sel', es) =
+        laidNext s' sel sel' (.laid ((fit s.look).f ((s.room, s.ribbon), t)).1)
+          ((fit s.look).df ((fit s.look).f ((s.room, s.ribbon), t)).2 ((s'.room, s'.ribbon), es)) := by
+      exact ite_eq_left hd
+    rw [unfolded, run_latest, laidOf_look s.look s' look, ← kept, ← top]
+    exact laidNext_run s' sel sel' _ _
+  · have unfolded : laid.df (laidOf s sel t).2 (s', sel', es) =
+        ([(laidOf s' sel' (run (Tree.edits Form) es t)).1], (laidOf s' sel' (run (Tree.edits Form) es t)).2) := by
+      exact ite_eq_right hd
+    rw [unfolded]
     rfl
 
 /-- What a part is read under and drawn under: the selection, and what
@@ -173,6 +188,8 @@ theorem piece_of (s : Setting) (selection : Option Selection) (seen : Display.Se
     (e : Display.Entry) :
     (piece.f ((s, selection, (seen, cells)), e)).1 =
       Piece.of (Fitted.of s (part s.look seen cells e)) (selection.filter (Derived.within e)) := by
+  show Piece.of (.laid ((fit s.look).f ((s.room, s.ribbon), partForms seen cells e)).1) _ = _
+  rw [fit_of, ← Fitted.of_laid]
   rfl
 
 /-! ## The page -/
@@ -236,7 +253,9 @@ theorem paged_ok : paged.ok :=
 
 /-- What the layout gives from nothing is the document's parts, each laid
 out from nothing. -/
-theorem paged_pieces (s : Setting) (m : Model) : (paged.f (s, m)).1 = pieces s m.doc m.seen m.selection := rfl
+theorem paged_pieces (s : Setting) (m : Model) : (paged.f (s, m)).1 = pieces s m.doc m.seen m.selection := by
+  show (Display.entries m.doc.root).map (fun e => (piece.f ((s, m.selection, (m.seen, m.doc.cells)), e)).1) = _
+  exact List.map_congr_left fun e _ => piece_of s m.selection m.seen m.doc.cells e
 
 /-! ## The page, kept -/
 
@@ -260,7 +279,7 @@ def pieces (k : Kept s m) : List Piece := k.made.1
 nothing. -/
 theorem pieces_eq (k : Kept s m) : k.pieces = Boxed.pieces s m.doc m.seen m.selection := by
   rw [pieces, k.fresh]
-  rfl
+  exact paged_pieces s m
 
 /-- The page after edits of the model, laid out for a setting that may be
 another: what the layout's derivative makes of what was kept, which is

@@ -1,5 +1,5 @@
 import Progred.Layout
-import Deui.Box
+import Deui.Slots
 
 /-!
 A value's own drawing, with places for what's inside it: what a form of
@@ -268,6 +268,121 @@ def Form.box (l : Look) (kids : Array (Box Mark)) : Form → Box Mark
 def Form.boxes (l : Look) (kids : Array (Box Mark)) : List Form → List (Box Mark)
   | [] => []
   | f :: fs => f.box l kids :: Form.boxes l kids fs
+end
+
+/-! ## A form only puts its kids' boxes in places
+
+A form's boxes are made of its kids' boxes without looking in them, so
+made with something else where each kid goes they're the same boxes but
+for that: which is what lets a value's own boxes be made with a slot for
+each kid, and stand for its boxes whole (`Deui/Nested.lean`). -/
+
+mutual
+/-- A form's boxes, filled, are its boxes of what's in its kids' places
+filled. -/
+theorem Form.box_fill (l : Look) (slots fulls : Array (Box Mark)) (kid : Nat → Option (Box Mark))
+    (h : ∀ i : Nat, (slots[i]?.getD (l.line 0 fun _ => [])).fill kid = fulls[i]?.getD (l.line 0 fun _ => [])) :
+    ∀ f : Form, (f.box l slots).fill kid = f.box l fulls
+  | .text .. => by simp only [Form.box, Box.text, Box.fill]
+  | .line .. => by simp only [Form.box, Look.line, Box.fill]
+  | .frame => by simp only [Form.box, Look.line, Box.fill]
+  | .point => by simp only [Form.box, Look.line, Box.fill]
+  | .space _ => by simp only [Form.box, Look.line, Box.fill]
+  | .strip _ place => by cases place <;> simp only [Form.box, Box.fill]
+  | .row parts => by
+    simp only [Form.box, Box.fill]
+    rw [Form.boxes_fill l slots fulls kid h parts]
+  | .col parts gap on => by
+    simp only [Form.box]
+    rw [← Form.boxes_fill l slots fulls kid h parts, Box.fillEach_eq, ← List.map_drop, ← List.map_take]
+    cases (Form.boxes l slots parts).drop on with
+    | nil => simp only [List.map_nil, Look.line, Box.fill]
+    | cons first rest => simp only [List.map_cons, Box.fill, Box.fillEach_eq]
+  | .indent form => by
+    simp only [Form.box, Box.fill]
+    rw [Form.box_fill l slots fulls kid h form]
+  | .alt flat stacked => by
+    simp only [Form.box, Box.fill, Box.fillEach]
+    rw [Form.box_fill l slots fulls kid h flat, Form.box_fill l slots fulls kid h stacked]
+  | .around _ form => by
+    simp only [Form.box, Box.fill, Box.fillEach, Look.side]
+    rw [Form.box_fill l slots fulls kid h form]
+  | .marked _ form => by
+    simp only [Form.box, Box.fill]
+    rw [Form.box_fill l slots fulls kid h form]
+  | .slot i => by
+    simp only [Form.box]
+    exact h i
+
+theorem Form.boxes_fill (l : Look) (slots fulls : Array (Box Mark)) (kid : Nat → Option (Box Mark))
+    (h : ∀ i : Nat, (slots[i]?.getD (l.line 0 fun _ => [])).fill kid = fulls[i]?.getD (l.line 0 fun _ => [])) :
+    ∀ fs : List Form, Box.fillEach kid (Form.boxes l slots fs) = Form.boxes l fulls fs
+  | [] => rfl
+  | f :: fs => by
+    simp only [Form.boxes, Box.fillEach]
+    rw [Form.box_fill l slots fulls kid h f, Form.boxes_fill l slots fulls kid h fs]
+end
+
+mutual
+/-- What holds of every slot in what's in a form's kids' places holds of
+every slot in its boxes: it has no other. -/
+theorem Form.box_every (l : Look) (slots : Array (Box Mark)) (R : Slot → Prop)
+    (h : ∀ i : Nat, (slots[i]?.getD (l.line 0 fun _ => [])).Every R) : ∀ f : Form, (f.box l slots).Every R
+  | .text .. => by simp only [Form.box, Box.text]; exact Box.every_leaf _ _
+  | .line .. => by simp only [Form.box, Look.line]; exact Box.every_marked.mpr (Box.every_leaf _ _)
+  | .frame => by simp only [Form.box, Look.line]; exact Box.every_leaf _ _
+  | .point => by simp only [Form.box, Look.line]; exact Box.every_leaf _ _
+  | .space _ => by simp only [Form.box, Look.line]; exact Box.every_leaf _ _
+  | .strip _ place => by
+    cases place with
+    | none => simp only [Form.box]; exact Box.every_leaf _ _
+    | some _ => simp only [Form.box]; exact Box.every_marked.mpr (Box.every_leaf _ _)
+  | .row parts => by
+    simp only [Form.box]
+    exact Box.every_row.mpr (Form.boxes_every l slots R h parts)
+  | .col parts gap on => by
+    have all := Form.boxes_every l slots R h parts
+    simp only [Form.box]
+    cases hd : (Form.boxes l slots parts).drop on with
+    | nil => simp only [Look.line]; exact Box.every_leaf _ _
+    | cons first rest =>
+      have dropped : ∀ b ∈ first :: rest, b.Every R := fun b hb =>
+        all b (List.mem_of_mem_drop (by rw [hd]; exact hb))
+      exact Box.every_column.mpr ⟨fun b hb => all b (List.mem_of_mem_take hb), dropped first (by simp),
+        fun b hb => dropped b (by simp [hb])⟩
+  | .indent form => by
+    simp only [Form.box]
+    exact Box.every_pad.mpr (Form.box_every l slots R h form)
+  | .alt flat stacked => by
+    simp only [Form.box]
+    exact Box.every_either.mpr ⟨fun b hb => by
+      rw [List.mem_singleton.mp hb]
+      exact Form.box_every l slots R h flat, Form.box_every l slots R h stacked⟩
+  | .around _ form => by
+    simp only [Form.box, Look.side]
+    refine Box.every_row.mpr fun b hb => ?_
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hb
+    rcases hb with rfl | rfl | rfl
+    · exact Box.every_leaf _ _
+    · exact Form.box_every l slots R h form
+    · exact Box.every_leaf _ _
+  | .marked _ form => by
+    simp only [Form.box]
+    exact Box.every_marked.mpr (Form.box_every l slots R h form)
+  | .slot i => by
+    simp only [Form.box]
+    exact h i
+
+theorem Form.boxes_every (l : Look) (slots : Array (Box Mark)) (R : Slot → Prop)
+    (h : ∀ i : Nat, (slots[i]?.getD (l.line 0 fun _ => [])).Every R) :
+    ∀ fs : List Form, ∀ b ∈ Form.boxes l slots fs, b.Every R
+  | [] => fun _ hb => by simp [Form.boxes] at hb
+  | f :: fs => fun b hb => by
+    simp only [Form.boxes, List.mem_cons] at hb
+    rcases hb with eq | hb
+    · rw [eq]
+      exact Form.box_every l slots R h f
+    · exact Form.boxes_every l slots R h fs b hb
 end
 
 end Progred

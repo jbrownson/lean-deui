@@ -3,6 +3,7 @@ import Progred.Colors
 import Progred.Model
 import Deui.Stops
 import Deui.Placed
+import Deui.Nested
 
 /-!
 The page: the document's parts, each laid out on its own for the room
@@ -37,7 +38,7 @@ def Setting.look (s : Setting) : Look := { density := s.density, color := Editor
 /-- A part's boxes fitted to the room there is. -/
 structure Fitted where
   /-- The boxes, with their choices made. -/
-  chosen : Chosen Mark
+  chosen : Box Mark
   /-- The room they ask for. -/
   extent : Extent
   /-- They placed, in the room they're given. -/
@@ -45,14 +46,24 @@ structure Fitted where
   /-- The occurrences the keys stop at, in the order the boxes are in. -/
   occs : List Occ
 
+/-- The room a part is placed in: the room it asks for, or all the room
+across where it asks for less: a place between two parts is found right
+across the page. -/
+def give (room : Pixels) (extent : Extent) : Extent := { extent with width := max extent.width room }
+
+/-- Boxes fitted, with the occurrences the keys stop at read of them. -/
+def Fitted.laid (made : Laid Mark) : Fitted :=
+  ⟨made.chosen, made.extent, made.placed, made.chosen.marks.filterMap (·.stop?)⟩
+
 /-- A part's boxes chosen for the room across and the ribbon, and placed
-in the room they ask for, or all the room across where they ask for less:
-a place between two parts is found right across the page. -/
+in the room they're given (`give`). -/
 def Fitted.of (s : Setting) (box : Box Mark) : Fitted :=
-  let chosen := box.chosen s.room s.ribbon
-  let extent := chosen.extent
-  ⟨chosen, extent, chosen.val.place { extent with width := max extent.width s.room },
-    chosen.val.marks.filterMap (·.stop?)⟩
+  let chosen := box.choose s.room s.ribbon
+  let extent := chosen.natural
+  ⟨chosen, extent, chosen.place (give s.room extent), chosen.marks.filterMap (·.stop?)⟩
+
+theorem Fitted.of_laid (s : Setting) (box : Box Mark) : Fitted.of s box = .laid (Laid.of give box s.room s.ribbon) :=
+  rfl
 
 /-- A part of the document, laid out, with what's read of it for the
 selection. -/

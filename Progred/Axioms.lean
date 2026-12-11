@@ -196,3 +196,21 @@ or a new axiom. -/
 
 /-- info: 'Progred.Boxed.Kept.pieces_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Boxed.Kept.pieces_eq
+
+/-- info: 'Progred.Form.box_fill' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Form.box_fill
+
+/-- info: 'Progred.Form.box_every' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Form.box_every
+
+/-- info: 'Progred.Boxed.boxed_plain' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Boxed.boxed_plain
+
+/-- info: 'Progred.Boxed.fit_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Boxed.fit_ok
+
+/-- info: 'Progred.Boxed.fit_of' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Boxed.fit_of
+
+/-- info: 'Progred.Boxed.piece_of' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Boxed.piece_of

@@ -14,6 +14,15 @@ namespace Deui
 def latest (A : Type) : EditStructure :=
   ⟨A, A, fun new _ => new⟩
 
+/-- A run of latest values leaves the last of them, or with none the
+value as it was. -/
+theorem run_latest {A : Type} : ∀ (es : List A) (a : A), run (latest A) es a = es.getLast?.getD a
+  | [], _ => rfl
+  | e :: es, a => by
+    show run (latest A) es e = _
+    rw [run_latest es e, List.getLast?_cons]
+    rfl
+
 /-- Two values, each edited its own way: an edit is an edit of each. -/
 def prod (ca cb : EditStructure) : EditStructure :=
   ⟨ca.Value × cb.Value, ca.Edit × cb.Edit, fun d a => (ca.apply d.1 a.1, cb.apply d.2 a.2)⟩

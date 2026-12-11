@@ -81,6 +81,12 @@ inductive Box (M : Type) where
   with `given` the room it's given, so a gap between a column's boxes
   that's something to press is as wide as the column. -/
   | marked (mark : M) (kid : Box M) (given : Bool := false)
+  /-- A place for another's boxes: the kid at a position, with the room
+  that asks for and the least width it can come to. A value's own boxes
+  have one where each value inside it goes, and `Box.fill` puts the
+  kid's boxes there. Left as it is, it stands for the kid as two sizes:
+  the room it asks for where that fits, else its least width. -/
+  | slot (i : Nat) (asks : Extent) (least : Pixels)
   deriving Inhabited
 
 variable {M : Type}
@@ -160,6 +166,7 @@ def Box.natural : Box M → Extent
   | .either [] last => last.natural
   | .either (first :: _) _ => first.natural
   | .marked _ kid _ => kid.natural
+  | .slot _ asks _ => asks
 
 def Box.naturals : List (Box M) → List Extent
   | [] => []
@@ -179,6 +186,7 @@ def Box.least : Box M → Pixels
   | .flow _ _ kids => Box.leastOf kids
   | .either preferred last => Box.narrowest preferred last.least
   | .marked _ kid _ => kid.least
+  | .slot _ asks least => min least asks.width
 
 def Box.leasts : List (Box M) → List Pixels
   | [] => []
@@ -210,6 +218,7 @@ def Box.settled : Box M → Bool
   | .flow _ _ _ => false
   | .either _ _ => false
   | .marked _ kid _ => kid.settled
+  | .slot _ asks least => decide (least = asks.width)
 
 def Box.allSettled : List (Box M) → Bool
   | [] => true
@@ -230,6 +239,7 @@ def Box.first : Box M → Box M
   | .either [] last => last.first
   | .either (first :: _) _ => first.first
   | .marked mark kid given => .marked mark kid.first given
+  | .slot i asks _ => .slot i asks asks.width
 
 def Box.firsts : List (Box M) → List (Box M)
   | [] => []
@@ -297,6 +307,9 @@ def Box.choose (room ribbon : Pixels) : Box M → Box M
       | some form => form.first
       | none => made
   | .marked mark kid given => .marked mark (kid.choose room ribbon) given
+  | .slot i asks least =>
+    if asks.width ≤ min room ribbon then .slot i asks asks.width
+    else .slot i ⟨min least asks.width, asks.ascent, asks.descent⟩ (min least asks.width)
 
 /-- Each of some boxes chosen for the same room. -/
 def Box.chooseEach (room ribbon : Pixels) : List (Box M) → List (Box M)
@@ -418,6 +431,7 @@ def Box.place (given : Extent) : Box M → Placed M
   | .either [] last => last.place given
   | .either (first :: _) _ => first.place given
   | .marked mark kid whole => .mark mark (if whole then given else kid.natural) (kid.place given)
+  | .slot _ _ _ => .shapes given []
 
 /-- Some boxes placed one after another. -/
 def Box.placeEach (places : Places) : Pixels → List (Box M) → List (Point × Placed M)
@@ -452,6 +466,7 @@ theorem Box.first_settled : ∀ b : Box M, b.first.settled = true
   | .either [] last => by simp [Box.first, Box.first_settled last]
   | .either (first :: _) _ => by simp [Box.first, Box.first_settled first]
   | .marked _ kid _ => by simp [Box.first, Box.settled, Box.first_settled kid]
+  | .slot _ _ _ => by simp [Box.first, Box.settled]
 
 theorem Box.firsts_settled : ∀ bs : List (Box M), Box.allSettled (Box.firsts bs) = true
   | [] => by simp [Box.firsts, Box.allSettled]
@@ -473,6 +488,7 @@ theorem Box.first_natural : ∀ b : Box M, b.first.natural = b.natural
   | .either [] last => by simp [Box.first, Box.natural, Box.first_natural last]
   | .either (first :: _) _ => by simp [Box.first, Box.natural, Box.first_natural first]
   | .marked _ kid _ => by simp [Box.first, Box.natural, Box.first_natural kid]
+  | .slot _ _ _ => by simp [Box.first, Box.natural]
 
 theorem Box.firsts_naturals : ∀ bs : List (Box M), Box.naturals (Box.firsts bs) = Box.naturals bs
   | [] => by simp [Box.firsts, Box.naturals]
@@ -499,6 +515,8 @@ theorem Box.first_of_settled : ∀ b : Box M, b.settled = true → b.first = b
   | .either _ _, h => by simp [Box.settled] at h
   | .marked _ kid _, h => by
     simp only [Box.settled] at h; simp [Box.first, Box.first_of_settled kid h]
+  | .slot _ _ _, h => by
+    simp only [Box.settled, decide_eq_true_eq] at h; simp [Box.first, h]
 
 theorem Box.firsts_of_settled : ∀ bs : List (Box M), Box.allSettled bs = true → Box.firsts bs = bs
   | [], _ => by simp [Box.firsts]
@@ -521,7 +539,8 @@ variable {P : Box M → Prop}
   (flow : ∀ gap lineGap kids, (∀ k ∈ kids, P k) → P (.flow gap lineGap kids))
   (either : ∀ preferred last, (∀ k ∈ preferred, P k) → P last → P (.either preferred last))
   (marked : ∀ mark kid given, P kid → P (.marked mark kid given))
-include leaf row rowTop column layers pad flow either marked
+  (slot : ∀ i asks least, P (.slot i asks least))
+include leaf row rowTop column layers pad flow either marked slot
 
 mutual
 /-- What holds of every box, shown of each kind from its boxes. -/
@@ -537,6 +556,7 @@ theorem Box.induct : ∀ b : Box M, P b
   | .flow gap lineGap kids => flow gap lineGap kids (Box.inductAll kids)
   | .either preferred last => either preferred last (Box.inductAll preferred) (Box.induct last)
   | .marked mark kid given => marked mark kid given (Box.induct kid)
+  | .slot i asks least => slot i asks least
 
 theorem Box.inductAll : ∀ bs : List (Box M), ∀ b ∈ bs, P b
   | [], _, h => by simp at h
@@ -740,6 +760,7 @@ theorem Box.least_le_natural (b : Box M) : b.least ≤ b.natural.width := by
     | nil => simpa [Box.least, Box.narrowest, Box.natural] using ihl
     | cons first rest => simpa [Box.least, Box.natural] using Box.narrowest_le_first first rest last.least
   | marked mark kid whole ih => simpa [Box.least, Box.natural] using ih
+  | slot i asks least => simp only [Box.least, Box.natural]; px_omega
 
 /-! ## Laws: choosing leaves nothing to choose -/
 
@@ -827,6 +848,7 @@ theorem Box.choose_settled : ∀ (b : Box M) (room ribbon : Pixels), (b.choose r
       · exact Box.first_settled _
       · exact Box.choose_settled last room ribbon
   | .marked _ kid _, _, _ => by simp [Box.choose, Box.settled, Box.choose_settled kid]
+  | .slot _ _ _, _, _ => by simp only [Box.choose]; split <;> simp [Box.settled]
 
 theorem Box.chooseEach_settled : ∀ (bs : List (Box M)) (room ribbon : Pixels),
     Box.allSettled (Box.chooseEach room ribbon bs) = true
@@ -1075,6 +1097,10 @@ theorem Box.choose_first (b : Box M) : ∀ room ribbon : Pixels,
     intro room ribbon h
     simp only [Box.natural] at h
     simp [Box.choose, Box.first, ih _ _ h]
+  | slot i asks least =>
+    intro room ribbon h
+    simp only [Box.natural] at h
+    simp [Box.choose, Box.first, h]
 
 theorem Box.fitting_found (width : Pixels) (forms : List (Box M)) (form : Box M) (hf : form ∈ forms)
     (hw : form.natural.width ≤ width) : Box.fitting width forms ≠ none := by
@@ -1172,6 +1198,11 @@ theorem Box.choose_fits (b : Box M) : ∀ room ribbon : Pixels,
     intro room ribbon h
     simp only [Box.least] at h
     simpa [Box.choose, Box.natural] using ih room ribbon h
+  | slot i asks least =>
+    intro room ribbon h
+    simp only [Box.least] at h
+    simp only [Box.choose]
+    split <;> simp only [Box.natural] <;> px_omega
 
 /-- Choosing again changes nothing: a box with nothing left to choose is
 itself, whatever the room. -/
@@ -1206,6 +1237,15 @@ theorem Box.choose_same (b : Box M) : b.settled = true → ∀ room ribbon : Pix
     intro h room ribbon
     simp only [Box.settled] at h
     simp [Box.choose, ih h]
+  | slot i asks least =>
+    intro h room ribbon
+    simp only [Box.settled, decide_eq_true_eq] at h
+    subst h
+    cases asks
+    simp only [Box.choose]
+    split
+    · rfl
+    · congr 2 <;> px_omega
 
 /-- Boxes with every choice made: rows, columns and layers of leaves. -/
 def Chosen (M : Type) := { b : Box M // b.settled = true }
@@ -1235,6 +1275,7 @@ def Box.guarded : Box M → Box M
   | .flow gap lineGap kids => .flow gap lineGap (Box.guardedAll kids)
   | .either preferred last => .either (Box.guardedAll preferred) last.guarded
   | .marked mark kid given => .marked mark kid.guarded given
+  | .slot i asks least => .slot i asks least
 
 def Box.guardedAll : List (Box M) → List (Box M)
   | [] => []
@@ -1264,6 +1305,7 @@ theorem Box.guarded_natural (b : Box M) : b.guarded.natural = b.natural := by
     | nil => simp [Box.guarded, Box.guardedAll, Box.natural, ihl]
     | cons first rest => simp [Box.guarded, Box.guardedAll, Box.natural, ihp first (by simp)]
   | marked mark kid whole ih => simp [Box.guarded, Box.natural, ih]
+  | slot i asks least => simp [Box.guarded]
 
 theorem le_highest : ∀ (es : List Extent) (e : Extent), e ∈ es → e.ascent ≤ highest es
   | [], _, h => by simp at h
@@ -1377,6 +1419,7 @@ theorem Box.place_guarded (b : Box M) : ∀ given : Extent, b.natural ≤ given 
     intro given h
     simp only [Box.natural] at h
     simp [Box.guarded, Box.place, Box.guarded_natural, ih _ h]
+  | slot i asks least => intro given _; simp [Box.guarded]
 
 /-- Of a chosen box placed: no leaf draws for less room than it asked. -/
 theorem Chosen.place_guarded (c : Chosen M) : c.val.guarded.place c.extent = c.place :=

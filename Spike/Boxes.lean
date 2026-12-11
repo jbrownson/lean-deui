@@ -96,6 +96,7 @@ def count : Box Mark → Nat
   | .flow _ _ kids => 1 + counts kids
   | .either preferred last => 1 + counts preferred + count last
   | .marked _ kid _ => 1 + count kid
+  | .slot .. => 1
 def counts : List (Box Mark) → Nat
   | [] => 0
   | b :: bs => count b + counts bs

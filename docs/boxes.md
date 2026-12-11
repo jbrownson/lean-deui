@@ -12,10 +12,9 @@ example window uses them (`boxes_window`). The editor's forms are
 written as boxes too, and `progred_boxes` is the editor drawn with them:
 the same handlers, reading the boxes, with the caret, the picker's card,
 the menus and the file cards. Its page is kept between events, part by
-part, with the law that what's kept is what laying it all out from
-nothing gives (below, "The page, kept"). Inside a part the layout is
-still worked out from nothing when the part changes. `progred` itself
-still draws from text in lines.
+part and, inside a part, value by value, with the law that what's kept
+is what laying it all out from nothing gives (below, "Value by value"
+and "The page, kept"). `progred` itself still draws from text in lines.
 
 ## What's built
 
@@ -314,9 +313,158 @@ boxes once chosen, and takes 0.5 ms to make its boxes, 0.09 to choose,
 0.15 to place and make a scene. A list of 20,000 numbers, 160,007 boxes:
 0.05 s to make them, 0.04 to choose, 0.09 to place. The Rust version's
 `toolpaths.gid`, records nested deep, 18,963 boxes once chosen: 0.02 s
-to make them, 0.29 to choose, 0.05 to place. Choosing is what grows with
-depth: a box doesn't keep what it asks for, so each choice on the way
-down asks all that's under it again.
+to make them, 0.29 to choose, 0.05 to place. Choosing a box whole is
+what grows with depth: a box doesn't keep what it asks for, so each
+choice on the way down asks all that's under it again. Chosen value by
+value (next), each value's size is kept and the same document takes
+0.08 s for all of it.
+
+## Value by value
+
+`Deui/Slots.lean` and `Deui/Nested.lean`. A tree of values has boxes:
+each node's own, with its kids' boxes in places in them. Chosen and
+placed whole, any change chooses and places all of it again. Here each
+value keeps what it did, and is asked again only if it changed or is
+asked something else.
+
+**A slot** is one more kind of box:
+
+```lean
+| slot (i : Nat) (asks : Extent) (least : Pixels)   -- in `Box`
+def Box.fill (kid : Nat → Option (Box M)) : Box M → Box M
+```
+
+It's the place for another value's boxes, and says the room that value
+asks for and the least width it comes to. `Box.fill` puts boxes in the
+slots. Left as it is, a slot stands for its kid as two sizes: the room
+it asks for where that fits, else its least width. So every law above
+holds of a box with slots in it, and a box filled asks for what it
+asked and comes to the least it came to, where its slots said truly
+(`fill_natural`, `fill_least`).
+
+**Each value's own boxes** are made with a slot for each kid:
+
+```lean
+structure Sized (M : Type) where
+  box : Box M        -- its own boxes, a slot where each kid goes
+  asks : Extent      -- the room they ask for
+  least : Pixels     -- the least width they come to
+
+def sizes (own : L → List (Box M) → Box M) (t : Tree L) : Tree (Sized M)
+def whole (own : L → List (Box M) → Box M) (t : Tree L) : Box M
+
+structure Plain (own : L → List (Box M) → Box M) : Prop   -- `own` only puts its kids' boxes in places
+theorem sizes_whole (plain : Plain own) (t : Tree L) :
+    (Tree.top (sizes own t)).asks = (whole own t).natural ∧ (Tree.top (sizes own t)).least = (whole own t).least
+```
+
+`own` is the function that made a node's boxes from its kids' before;
+nothing about it changes. Given a slot for each kid in place of the
+kid's boxes, it makes the value's own boxes, and those are made again
+only when a kid's size changes, not when anything else in the kid does
+(`sizes` is a fold kept at every node). `whole` is the tree's boxes as
+one box, as before. `Plain own` says `own` looks at nothing in the
+boxes it's given: with slots it makes boxes that have those slots and
+no others, and filled they're what it makes of the kids' boxes. The
+editor's forms are (`boxed_plain`).
+
+**What a value chose, and where it was put**:
+
+```lean
+structure Choice (M : Type) where     -- what a value chose, asked for a room and a ribbon
+  room : Pixels
+  ribbon : Pixels
+  made : Box M        -- its own boxes chosen; each slot says which kid asked it holds, and that kid's room
+  full : Box M        -- its boxes chosen, whole
+  extent : Extent
+  asked : List Nat    -- which of the value's kids each kid asked is
+abbrev Chose (M : Type) := Tree (Choice M)   -- and under it what each kid asked chose
+
+structure Place (M : Type) where      -- where a value was put, given a room
+  given : Extent
+  placed : Placed M   -- its chosen boxes placed, whole
+  slots : List Nat
+abbrev Put (M : Type) := Tree (Place M)
+
+def Chose.of (t : Tree (Sized M)) (room ribbon : Pixels) : Chose M
+def Put.of : Chose M → Extent → Put M
+```
+
+Choosing a value's own boxes goes as `Box.choose` does, and at a slot
+asks the kid there to choose for the room it's left (`Box.chooseBy`);
+placing asks each kid to place itself in the room its slot is given
+(`Box.placeBy`). A kid that fits is always asked for its own width,
+which by `choose_first` chooses what any room it fits in would: so a
+value that fits before and after a change around it is asked the same
+thing, and answers what it answered.
+
+```lean
+theorem Chose.of_full (plain : Plain own) (t : Tree L) (room ribbon : Pixels) :
+    (Tree.top (Chose.of (sizes own t) room ribbon)).full = (whole own t).choose room ribbon
+theorem Put.of_placed (plain : Plain own) (t : Tree L) (room ribbon : Pixels) (given : Extent) :
+    (Tree.top (Put.of (Chose.of (sizes own t) room ribbon) given)).placed =
+      ((whole own t).choose room ribbon).place given
+```
+
+What comes of it value by value is the whole chosen and placed.
+
+**Kept between edits.** A value asked again is asked with what's known
+of it from before: the value as it was, what it chose, where that was
+put, and the edits of it since.
+
+```lean
+structure Hint (L M : Type) where
+  tree : Tree (Sized M)
+  chose : Chose M
+  put : Option (Put M)
+  run : List (Tree.Edit L)
+
+def Fit.again : Option (Hint L M) → Tree (Sized M) → Pixels → Pixels → Fit M   -- a `Fit` is what was chosen, and how it's put
+def Put.again : Put M → Chose M → Extent → Put M
+
+theorem Fit.again_of (own) (t : Tree (Sized M)) (hint : Option (Hint L M)) :
+    (∀ h, hint = some h → h.Sound own t) → ∀ room ribbon, Fit.again hint t room ribbon = Fit.of t room ribbon
+theorem Put.again_of (c : Chose M) (p : Put M) (g given : Extent) :
+    p = Put.of c g → Put.again p c given = Put.of c given
+```
+
+With no edit since, asked for the room it was asked for, a value
+answers what it answered and nothing in it is looked at. Else its own
+boxes are chosen again and each kid is asked with what's known of it:
+the edits say which kid it was and what happened to it since
+(`Origin`), so nothing is compared to find that out. A value that chose
+as before and is given the room it was given is where it was put; given
+other room, its own boxes are placed again and each kid is asked the
+same. `Hint.Sound` says the hint is true of the value; `again_of` says
+that then the answer is the one from nothing.
+
+```lean
+structure Laid (M : Type) where   -- boxes fitted
+  chosen : Box M
+  extent : Extent
+  placed : Placed M
+
+def fitted (own) (same : L → L → Bool) (give : Pixels → Extent → Extent) :
+    Cached (prod (latest (Pixels × Pixels)) (runs (Tree.edits L))) (runs (latest (Laid M)))
+theorem fitted_ok (own) (same) (give) (sound : ∀ a b, same a b = true → a = b) : (fitted own same give).ok
+theorem fitted_of (plain : Plain own) (same) (give) (room ribbon : Pixels) (t : Tree L) :
+    ((fitted own same give).f ((room, ribbon), t)).1 = Laid.of give (whole own t) room ribbon
+```
+
+`fitted` is a tree's boxes fitted to a room and a ribbon, as an
+incremental function of them and the tree. It keeps the tree, each
+value's own boxes, what each chose and where each was put. `fitted_ok`
+says its derivative gives, from what was kept, what it gives from
+nothing for the edited tree and the new room, result and what's kept
+alike; `fitted_of` says that's the whole tree's boxes chosen and
+placed.
+
+What an edit costs: the own boxes of the values it changes and of
+those above them whose kids' sizes it changes are made again; the
+values on the way from the root to what changed choose their own boxes
+again and place them; every other value answers what it answered,
+unless the room it's left or given changed. Another width asks again
+the values that don't fit in it.
 
 ## The editor, drawn as boxes
 
@@ -440,7 +588,7 @@ structure Setting where          -- what a page is laid out for
   ribbon : Pixels
 
 structure Fitted where           -- a part's boxes fitted to the room
-  chosen : Chosen Mark
+  chosen : Box Mark
   extent : Extent
   placed : Boxes.Placed Mark
   occs : List Occ                -- the occurrences the keys stop at, in order
@@ -478,15 +626,16 @@ model's where `Derived.within` says the selection is in the part.
 
 - For each value drawn, its form (`Boxed.forms`, by `Derived.owned`):
   an edit works out again the forms of the values it touches.
-- For each value drawn, its boxes, with its kids' in their slots
-  (`boxes`, a fold kept at every node: `Tree.folded`): the nodes whose
-  form came out different are worked out again, and the nodes above
-  them. A form that comes out as it was changes nothing
-  (`Tree.Edit.trim`, by `Form.same`): most forms don't depend on where
-  the selection is, and are taken again when it moves.
+- For each value drawn, its own boxes with a slot for each kid, what
+  it chose and where it was put (`fit`, which is `Deui.Boxes.fitted` of
+  the editor's forms: "Value by value", above). A form that comes out
+  as it was changes nothing (`Tree.Edit.trim`, by `Form.same`): most
+  forms don't depend on where the selection is, and are taken again
+  when it moves.
 - For each part, its `Fitted` and its `Piece` (`laid`): the part is
-  fitted again when its boxes change or the setting does, and only read
-  again when what of the selection is its own changes.
+  fitted again, by `fit`, when a form in it changes or the room does,
+  and only read again when what of the selection is its own changes.
+  At another density every box is made again.
 - For the page, the list of pieces (`Lists.mapUnder`): a part an edit
   doesn't touch is asked whether what it's drawn with, the selection in
   it and the setting are as they were, and nothing else.
@@ -494,12 +643,23 @@ model's where `Derived.within` says the selection is in the part.
 **The laws.**
 
 ```lean
-theorem Tree.folded_ok (alg) (same) (sound : ∀ a b, same a b = true → a = b) : (folded alg same).ok
 theorem Form.same_sound : ∀ a b : Form, a.same b = true → a = b
+theorem boxed_plain (l : Look) : Plain (boxed l)
+theorem fit_ok (l : Look) : (fit l).ok
+theorem fit_of (l : Look) (room ribbon : Pixels) (t : Tree Form) :
+    ((fit l).f ((room, ribbon), t)).1 = Laid.of give (boxOf l t) room ribbon
 theorem laid_ok : laid.ok
+theorem piece_of (s) (selection) (seen) (cells) (e) :
+    (piece.f ((s, selection, (seen, cells)), e)).1 =
+      Piece.of (Fitted.of s (part s.look seen cells e)) (selection.filter (Derived.within e))
 theorem paged_ok : paged.ok
 theorem paged_pieces (s : Setting) (m : Model) : (paged.f (s, m)).1 = pieces s m.doc m.seen m.selection
 ```
+
+`Fitted.of s box` is still the definition: the part's boxes as one box,
+chosen and placed whole. `piece_of` and `paged_pieces` used to hold by
+unfolding; now they're theorems, by `fit_of`: what's worked out value
+by value is that.
 
 `paged : Cached (prod (latest Setting) (runs Editor.edits)) Pieces` is
 the page as an incremental function of the setting and the model.
@@ -530,29 +690,41 @@ editor that draws text in lines, which also makes its scene's edits):
 
 | | the tour, 14 parts | a notebook of 1,000 entries | `toolpaths.gid`, one part |
 |---|---|---|---|
-| the first page | 1.9 ms | 0.59 s | 0.75 s |
-| an arrow key | 25 µs (40) | 0.5 ms (0.08) | 21 ms (0.05) |
-| typing a character | 40 µs (109) | 1.1 ms (0.8) | 0.37 s (0.18 ms) |
-| a function added | 39 µs (99) | 1.6 ms (1.8) | 0.23 s (0.11 ms) |
-| undo, and redo | 42 µs (108) | 2.2 ms (3.3) | 0.40 s (0.19 ms) |
-| the window made narrower | 0.25 ms | 0.19 s | 0.38 s |
-| the window's scene | 0.1 ms | 0.7 ms | 7 to 40 ms |
+| the first page | 1.5 ms | 0.51 s | 0.08 s |
+| an arrow key | 20 µs (40) | 0.6 ms (0.08) | 4.4 ms (0.05) |
+| typing a character | 39 µs (109) | 1.2 ms (0.8) | 17 ms (0.18) |
+| a function added | 41 µs (99) | 1.9 ms (1.8) | 19 ms (0.11) |
+| undo, and redo | 45 µs (108) | 2.2 ms (3.3) | 31 ms (0.19) |
+| the window made narrower | 42 µs | 0.12 s | 9 ms |
+| the window's scene | 0.1 ms | 0.7 ms | 8 to 35 ms |
 
 In a document of many parts an event costs what its part costs, and a
 little for each other part to say it's untouched: an arrow key in the
 notebook is half a millisecond, most of it a thousand parts asked two or
-three times over. **In a document that's one part, nothing's gained
-yet**: `toolpaths.gid` is one value at the root, so every keystroke
-chooses and places all 18,963 boxes again, more than once an event, and
-the text in lines does the same keystroke two thousand times faster,
-because its layout is kept value by value (`Deui/Fit.lean`). A new
-width lays every part out again.
+three times over. In a document that's one part, an event no longer
+chooses and places everything: before values kept what they chose,
+typing a character in `toolpaths.gid` took 0.37 s and a new width 0.38
+s. **What's left there is reading**: each time the part is fitted or
+the selection moves, the occurrences the keys stop at, the arrows'
+stops by line and the selection's room are read of the whole part
+again, 18,963 boxes, a few milliseconds each, and the text in lines
+still does the same keystroke a hundred times faster. A new width in
+the notebook is a thousand parts each read again; the parts that fit
+before and after aren't chosen again.
 
 **What's not proved, or not there.**
 
-- Choosing and placing aren't kept inside a part. That's the piece
-  that's missing for a document like `toolpaths.gid`, and for asking
-  what a box wants once (below).
+- What's read of a part isn't kept inside it: the stops, the
+  occurrences in order and the selection's room are read of the whole
+  part (`Fitted.laid`, `Piece.of`), and so are the scene and what's
+  under the pointer. That's what an event in `toolpaths.gid` still
+  costs (above).
+- Whether a value kept from before is found where it's looked for
+  isn't proved, only that what's used of it is right: a kid's choice is
+  looked for where it is when each kid was asked once in order, then by
+  going through them; where it was put, only where it is when the kids
+  were put in the order they were asked, and a kid not found there is
+  put from nothing. The timings say they're found.
 - There's no page as one box any more, so there's no law that reading
   piece by piece is reading the whole: the pieces are the definition.
   That the keys and the pointer do what they did when the page was one
@@ -576,24 +748,38 @@ width lays every part out again.
    touching a law, if something drawn needs it. A delimiter's curve did,
    and it's a shape of its own whose points are made on the native side,
    as a glyph's are.
-2. **Choosing and placing, kept value by value.** Forms and boxes are
-   kept for each value; what's chosen and placed is kept for each part.
-   Inside a part, choosing goes down from the top, each box given room
-   by what's round it, and a value's boxes are inside its parent's, in
-   both forms of an `either`. To keep a value's choice, its parent has
-   to be chosen without going into it: by what the value asks for, its
-   least width, how it is as it asks to be, and how it was last chosen
-   and for what room. Not built.
-3. **What a box asks for, kept.** A box doesn't hold what it asks for,
-   so choosing asks again at every level: 0.29 s of `toolpaths.gid`'s
-   0.36. It's the same thing 2 keeps.
-4. **A function in a leaf.** Two boxes can't be compared or printed,
+2. **What's read of a part, kept value by value.** What each value
+   chose and where it was put are kept; the stops, the occurrences in
+   order, the selection's room, the scene and what's under the pointer
+   are read of the whole part. To keep them, each value would hold its
+   own stops by line and its own marks' rooms, and a part's would be
+   joined from its values' as its boxes are. Not built.
+3. **A function in a leaf.** Two boxes can't be compared or printed,
    only what they draw once placed. The editor's forms are compared as
    `Form`s, before they're boxes. If that isn't enough, the other course
    is a few named ways to stretch in place of a function.
 
 ## What was decided
 
+- **A value's own boxes have a slot where each kid goes**, a kind of
+  box that says the kid's size, and the whole is what filling them
+  gives. The other course was a second kind of tree beside `Box`. With
+  a slot in `Box`, the function that makes a value's boxes is the one
+  it was, the laws about choosing hold of a value's own boxes as of any
+  box, and "value by value gives the whole" is a law about `Box.fill`.
+- **What's kept of a value is the last thing it was asked and what it
+  answered**: the room and ribbon with what it chose, the room it was
+  given with where it was put. Not a table of answers by room. One that
+  fits is asked for its own width, so most values are asked the same
+  thing every time.
+- **Which kept value is whose comes from the edits**, not from
+  comparing: an edit of a tree says which kid each kid was and what
+  changed in it (`Origin.run`, and the law that it says so truly,
+  `Origin.Tracks.run`).
+- **A part fitted holds its chosen boxes as a `Box`**, not a `Chosen`:
+  what's worked out value by value is equal to what `Box.choose` gives,
+  by `fit_of`, and isn't made by it, so it doesn't come with the proof
+  that nothing's left to choose.
 - **The page is its parts, not a column of them.** A part is chosen for
   the window's room and placed on its own, so an edit in one part
   doesn't lay out another. A part narrower than the room is placed in

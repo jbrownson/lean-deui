@@ -12,6 +12,7 @@ import Deui.Breaks
 import Deui.Box
 import Deui.Placed
 import Deui.Stops
+import Deui.Nested
 
 /-! Every law's axioms, checked by `lake build`: it fails on a `sorry` or a
 new axiom. -/
@@ -162,7 +163,7 @@ new axiom. -/
 /-- info: 'Deui.Boxes.Box.choose_fits' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Deui.Boxes.Box.choose_fits
 
-/-- info: 'Deui.Boxes.Box.choose_same' depends on axioms: [propext] -/
+/-- info: 'Deui.Boxes.Box.choose_same' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Deui.Boxes.Box.choose_same
 
 /-- info: 'Deui.Boxes.Box.choose_settled' depends on axioms: [propext, Quot.sound] -/
@@ -224,3 +225,60 @@ new axiom. -/
 
 /-- info: 'Deui.Cached.aside_ok' does not depend on any axioms -/
 #guard_msgs in #print axioms Deui.Cached.aside_ok
+
+/-- info: 'Deui.Tree.induct' depends on axioms: [propext] -/
+#guard_msgs in #print axioms Deui.Tree.induct
+
+/-- info: 'Deui.Boxes.Box.fill_natural' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Deui.Boxes.Box.fill_natural
+
+/-- info: 'Deui.Boxes.Box.fill_least' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Deui.Boxes.Box.fill_least
+
+/-- info: 'Deui.Boxes.Box.chooseBy_fill' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Deui.Boxes.Box.chooseBy_fill
+
+/-- info: 'Deui.Boxes.Box.chooseBy_kids' depends on axioms: [propext] -/
+#guard_msgs in #print axioms Deui.Boxes.Box.chooseBy_kids
+
+/-- info: 'Deui.Boxes.Box.placeBy_fill' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Deui.Boxes.Box.placeBy_fill
+
+/-- info: 'Deui.Boxes.Box.placeBy_kids' depends on axioms: [propext] -/
+#guard_msgs in #print axioms Deui.Boxes.Box.placeBy_kids
+
+/-- info: 'Deui.Boxes.sizes_whole' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Deui.Boxes.sizes_whole
+
+/-- info: 'Deui.Boxes.Fit.of_whole' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Deui.Boxes.Fit.of_whole
+
+/-- info: 'Deui.Boxes.Chose.of_full' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Deui.Boxes.Chose.of_full
+
+/-- info: 'Deui.Boxes.Chose.of_extent' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Deui.Boxes.Chose.of_extent
+
+/-- info: 'Deui.Boxes.Put.of_placed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Deui.Boxes.Put.of_placed
+
+/-- info: 'Deui.Boxes.Put.again_of' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Deui.Boxes.Put.again_of
+
+/-- info: 'Deui.Boxes.Origin.Tracks.run' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Deui.Boxes.Origin.Tracks.run
+
+/-- info: 'Deui.Boxes.Hint.kids_sound' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Deui.Boxes.Hint.kids_sound
+
+/-- info: 'Deui.Boxes.Fit.again_of' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Deui.Boxes.Fit.again_of
+
+/-- info: 'Deui.Boxes.fitted_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Deui.Boxes.fitted_ok
+
+/-- info: 'Deui.Boxes.fitted_of' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Deui.Boxes.fitted_of
+
+/-- info: 'Deui.run_latest' depends on axioms: [propext] -/
+#guard_msgs in #print axioms Deui.run_latest

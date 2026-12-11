@@ -148,7 +148,8 @@ module does.
   says, by Unicode's rules; what's built on its answers is clamped, so a
   step back never goes forward whatever it says. `Font.carets` says where
   each of those places is drawn.
-- `Pixels.lean`, `Shape.lean`, `Box.lean`, `Stops.lean`, `Placed.lean`:
+- `Pixels.lean`, `Shape.lean`, `Box.lean`, `Stops.lean`, `Placed.lean`,
+  `Slots.lean`, `Nested.lean`:
   boxes, the layout the editor is moving to (`docs/boxes.md`). Sizes are
   whole pixels of the display, a type that can't be made from a bare
   number: a stated length is scaled by the window's density. A box asks
@@ -157,7 +158,11 @@ module does.
   filled or stroked, text on its baseline, and delimiters drawn as tall
   as what's between them. The arrow keys' stops come
   from the layout chosen, not from where things landed. A window opened
-  with `pixels` measures in pixels and draws shapes as they are.
+  with `pixels` measures in pixels and draws shapes as they are. A
+  tree of values' boxes are chosen and placed value by value, each
+  value keeping what it chose and where it was put, with the law that
+  what's kept is the whole chosen and placed (`fitted_ok`,
+  `fitted_of`).
 - `Axioms.lean`: the laws' axioms, checked by `lake build`, which fails on
   a `sorry` or a new axiom.
 
@@ -215,8 +220,9 @@ version does, what this one decides, and what isn't here yet.
   (`docs/boxes.md`). The same forms as boxes; the page, which is the
   document's parts each laid out on its own, and kept between events
   with the law that what's kept is what laying it out from nothing gives
-  (`paged_ok`), part by part: inside a part the layout is worked out
-  again when the part changes; the selection moved by reading the
+  (`paged_ok`), part by part and inside a part value by value: an edit
+  chooses and places again the values on the way to what it changed;
+  the selection moved by reading the
   pieces, the arrow keys and Tab through their stops and a press to
   what's placed under the pointer; the caret in the text being typed;
   the picker's card, the menu bar and a prompt's card, each a box of its

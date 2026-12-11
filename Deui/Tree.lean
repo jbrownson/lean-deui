@@ -97,6 +97,31 @@ theorem kept_range (kids : List (Tree L)) : ∀ (n i : Nat), i + n ≤ kids.leng
     simp only [Source.tree?, List.getElem?_eq_getElem hi]
     rw [kept_range kids n (i + 1) (by omega), List.drop_eq_getElem_cons hi, List.take_succ_cons]
 
+mutual
+/-- What holds of a node whenever it holds of its kids holds of every
+tree. -/
+theorem induct {P : Tree L → Prop} (node : ∀ l kids, (∀ k ∈ kids, P k) → P (.node l kids)) : ∀ t, P t
+  | .node l kids => node l kids (inductAll node kids)
+
+theorem inductAll {P : Tree L → Prop} (node : ∀ l kids, (∀ k ∈ kids, P k) → P (.node l kids)) :
+    ∀ ks : List (Tree L), ∀ k ∈ ks, P k
+  | [] => fun _ h => absurd h List.not_mem_nil
+  | k :: ks => fun x h => (List.mem_cons.mp h).elim (fun e => e ▸ induct node k) (inductAll node ks x)
+end
+
+/-- A tree's kids. -/
+def kids : Tree L → List (Tree L)
+  | .node _ ks => ks
+
+theorem kids_node (l : L) (ks : List (Tree L)) : kids (.node l ks) = ks := rfl
+
+theorem Edit.applyRun_append : ∀ (es es' : List (Edit L)) (t : Tree L),
+    Edit.applyRun (es ++ es') t = Edit.applyRun es' (Edit.applyRun es t)
+  | [], _, _ => by simp only [List.nil_append, Edit.applyRun]
+  | e :: es, es', t => by
+    simp only [List.cons_append, Edit.applyRun]
+    exact Edit.applyRun_append es es' (Edit.apply e t)
+
 /-! ## Node by node -/
 
 mutual
@@ -352,6 +377,8 @@ variable {M : Type}
 /-- The note at a tree of notes' top. -/
 def top : Tree M → M
   | .node m _ => m
+
+theorem top_node (m : M) (ns : List (Tree M)) : top (.node m ns) = m := rfl
 
 /-- A node's note: its own, joined with its kids'. -/
 def sum (join : M → M → M) (own : M) (ns : List (Tree M)) : M := ns.foldl (fun m n => join m (top n)) own
