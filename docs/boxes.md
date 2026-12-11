@@ -9,8 +9,9 @@ layout that was chosen, never from where things landed.
 
 Sizes, choosing, placing, navigation and drawing are built, and an
 example window uses them (`boxes_window`). The editor's forms are
-written as boxes too, and a window shows a document through them to look
-at (`progred_boxes`). The editor itself still draws from text in lines.
+written as boxes too, and a window shows a document through them
+(`progred_boxes`): the arrows, Tab and the pointer select in it, and
+nothing is edited. The editor itself still draws from text in lines.
 
 ## What's built
 
@@ -141,7 +142,19 @@ the native side (`native/delim.c`, after the Rust version's
 (`Scene.shape`), and `Placed.scene` is what's placed as a scene: a group
 for each group and each leaf, at its place in the group it's in.
 `Placed.marksAt` is the marks whose room the pointer is in, innermost
-first.
+first, and `Placed.rooms` is every mark with where its room is, which is
+what an outline is drawn round.
+
+- `marksAt_rooms`: the marks at a point are the marks whose rooms hold
+  it. A press inside something's outline finds it, and finds nothing
+  whose outline it isn't inside.
+- `revealed` is how far a page is scrolled for something to show.
+  `revealed_same`: what shows already isn't scrolled. `revealed_shows`:
+  what fits the window is all in it once revealed.
+
+What a room holds (`Extent.holds`) is a definition: its left and top
+edges and not its right and bottom. No law ties it to the shapes an
+outline is drawn with.
 
 A stroke is centred on its outline, so a border one pixel wide drawn as
 a stroke along whole pixels would lie half in each of two. A border is a
@@ -227,6 +240,37 @@ with each of the selections its occurrences give: the same occurrences
 are stops, as often. It holds for the two examples here and the Rust
 version's example files.
 
+**The selection, moved by what's drawn** (`Progred/Moves.lean`). What an
+occurrence selects and which occurrence a selection is are the editor's
+as they were (`Model.select`, `Model.isSelected`). Where the stops come
+from is the boxes chosen:
+
+- `arrowed`: the arrow keys, through `Chosen.stops`. The stops are the
+  values and holes that draw something of their own, and what's selected
+  whatever it is, so the arrows go on from it.
+- `tabbed`: Tab, through the marks in the order the boxes are in, to the
+  next hole, place in a list, record's end or place for an entry.
+- `pressed`: a press selects the innermost mark under the pointer that
+  draws something of its own (`marksAt`). `under` is that mark and its
+  room, for showing what the pointer is on.
+- `outlines`: the selection's outline, round its room: 2 out from it,
+  corners rounded by 4, washed and ringed, after the Rust version's. It
+  takes no room and is drawn under the page.
+
+The arrows and Tab read no places. A press and an outline do, and
+nothing else.
+
+**Against the text in lines** (`progred_boxes walk`): pressed from
+nothing selected until they stop, Right and Tab go through the same
+selections by boxes as by lines, and Left takes each Right back. Tab's
+order is the same. Right's isn't, and isn't meant to be: by boxes a
+value comes before what's in it, where by lines it came where its own
+text starts, so an evaluation `(1 + 2) → …` is now before its expression
+and was after it. Up and Down go by the Rust version's rule, to the
+first stop of the line above or below, and a value on several lines has
+a line of its own above them: Up from inside a stacked lambda's first
+line goes to the lambda, and Up again leaves it.
+
 **What it costs from nothing** (`progred_boxes time`): the tour is 351
 boxes once chosen, and takes 0.4 ms to make its boxes, 0.1 to choose,
 0.2 to place and make a scene. A list of 20,000 numbers takes 0.46 s to
@@ -238,10 +282,13 @@ for, so each choice on the way down asks all that's under it again.
 **What isn't the Rust version's, or isn't there.** A stacked list in the
 Rust version has a gap half as high before its first item and after its
 last, and its gaps are where a click adds an item: that comes with
-reading clicks. The forms that aren't raw (an evaluation, a lambda, a
+editing. The forms that aren't raw (an evaluation, a lambda, a
 call, a section) stack as this editor's did, as columns. The caret and
-what's selected in text being typed aren't drawn. The picker's card, the
-menus and the file cards aren't here.
+what's selected in text being typed aren't drawn, and a hole that's
+selected is drawn as its outline alone. The other places a selected
+cell is drawn aren't washed. The picker's card, the menus and the file
+cards aren't here. The window lays the whole page out again at every
+event.
 
 ## What isn't decided
 
@@ -263,7 +310,15 @@ menus and the file cards aren't here.
 4. **What's over the document.** The picker's card and the menus float
    over what's under them. The Rust version attaches one box to another
    with a function of where the first landed. Not in the draft.
-5. **A function in a leaf.** Two boxes can't be compared or printed,
+5. **A mark's room.** A mark's room is what its box asked for, so an
+   outline hugs a value that a column gave more width than it asked. A
+   gap between a stacked list's items, to be pressed to add one there,
+   asks for no width and wants the width it was given. So a mark would
+   say which of the two its room is. The same goes for a comma on one
+   line, which the Rust version presses to add an item: today a place in
+   a list is a point with no width, reached by Tab alone, as in the
+   editor.
+6. **A function in a leaf.** Two boxes can't be compared or printed,
    only what they draw once placed. The editor's forms are compared as
    `Form`s, before they're boxes. If that isn't enough, the other course
    is a few named ways to stretch in place of a function.

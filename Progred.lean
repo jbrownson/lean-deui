@@ -12,6 +12,7 @@ import Progred.Model
 import Progred.Editing
 import Progred.Entries
 import Progred.Editor
+import Progred.Moves
 import Progred.Derived.Tree
 import Progred.Derived.Links
 import Progred.Derived.Part

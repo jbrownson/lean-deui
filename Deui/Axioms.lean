@@ -10,6 +10,7 @@ import Deui.Tree
 import Deui.Field
 import Deui.Breaks
 import Deui.Box
+import Deui.Placed
 import Deui.Stops
 
 /-! Every law's axioms, checked by `lake build`: it fails on a `sorry` or a
@@ -187,6 +188,15 @@ new axiom. -/
 
 /-- info: 'Deui.Shape.moved_moved' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Deui.Shape.moved_moved
+
+/-- info: 'Deui.Boxes.Placed.marksAt_rooms' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Deui.Boxes.Placed.marksAt_rooms
+
+/-- info: 'Deui.Boxes.revealed_same' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Deui.Boxes.revealed_same
+
+/-- info: 'Deui.Boxes.revealed_shows' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Deui.Boxes.revealed_shows
 
 /-- info: 'Deui.Boxes.Chosen.stops_all' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Deui.Boxes.Chosen.stops_all
