@@ -74,6 +74,113 @@ def owns : List Form → Bool
   | f :: fs => f.own || owns fs
 end
 
+mutual
+/-- Whether two forms are the same. -/
+def same : Form → Form → Bool
+  | .text s face mono, b =>
+    match b with
+    | .text s' face' mono' => decide (s = s' ∧ face = face' ∧ mono = mono')
+    | _ => false
+  | .line path s face query, b =>
+    match b with
+    | .line path' s' face' query' => decide (path = path' ∧ s = s' ∧ face = face' ∧ query = query')
+    | _ => false
+  | .frame, b =>
+    match b with
+    | .frame => true
+    | _ => false
+  | .point, b =>
+    match b with
+    | .point => true
+    | _ => false
+  | .space width, b =>
+    match b with
+    | .space width' => decide (width = width')
+    | _ => false
+  | .strip height place, b =>
+    match b with
+    | .strip height' place' => decide (height = height' ∧ place = place')
+    | _ => false
+  | .row parts, b =>
+    match b with
+    | .row parts' => sameAll parts parts'
+    | _ => false
+  | .col parts gap on, b =>
+    match b with
+    | .col parts' gap' on' => sameAll parts parts' && decide (gap = gap' ∧ on = on')
+    | _ => false
+  | .indent form, b =>
+    match b with
+    | .indent form' => form.same form'
+    | _ => false
+  | .alt flat stacked, b =>
+    match b with
+    | .alt flat' stacked' => flat.same flat' && stacked.same stacked'
+    | _ => false
+  | .around delim form, b =>
+    match b with
+    | .around delim' form' => decide (delim = delim') && form.same form'
+    | _ => false
+  | .marked occ form, b =>
+    match b with
+    | .marked occ' form' => decide (occ = occ') && form.same form'
+    | _ => false
+  | .slot i, b =>
+    match b with
+    | .slot i' => decide (i = i')
+    | _ => false
+
+def sameAll : List Form → List Form → Bool
+  | [], [] => true
+  | a :: as, b :: bs => a.same b && sameAll as bs
+  | _, _ => false
+end
+
+mutual
+/-- Forms that `same` says are the same are. -/
+theorem same_sound : ∀ a b : Form, a.same b = true → a = b
+  | .text .., b, h => by
+    cases b <;> simp_all [same]
+  | .line .., b, h => by
+    cases b <;> simp_all [same]
+  | .frame, b, h => by
+    cases b <;> simp_all [same]
+  | .point, b, h => by
+    cases b <;> simp_all [same]
+  | .space _, b, h => by
+    cases b <;> simp_all [same]
+  | .strip .., b, h => by
+    cases b <;> simp_all [same]
+  | .row parts, b, h => by
+    cases b <;> simp only [same, Bool.false_eq_true] at h
+    rw [sameAll_sound parts _ h]
+  | .col parts _ _, b, h => by
+    cases b <;> simp only [same, Bool.false_eq_true, Bool.and_eq_true, decide_eq_true_eq] at h
+    rw [sameAll_sound parts _ h.1, h.2.1, h.2.2]
+  | .indent form, b, h => by
+    cases b <;> simp only [same, Bool.false_eq_true] at h
+    rw [same_sound form _ h]
+  | .alt flat stacked, b, h => by
+    cases b <;> simp only [same, Bool.false_eq_true, Bool.and_eq_true] at h
+    rw [same_sound flat _ h.1, same_sound stacked _ h.2]
+  | .around _ form, b, h => by
+    cases b <;> simp only [same, Bool.false_eq_true, Bool.and_eq_true, decide_eq_true_eq] at h
+    rw [h.1, same_sound form _ h.2]
+  | .marked _ form, b, h => by
+    cases b <;> simp only [same, Bool.false_eq_true, Bool.and_eq_true, decide_eq_true_eq] at h
+    rw [h.1, same_sound form _ h.2]
+  | .slot _, b, h => by
+    cases b <;> simp_all [same]
+
+theorem sameAll_sound : ∀ as bs : List Form, sameAll as bs = true → as = bs
+  | [], [], _ => rfl
+  | a :: as, b :: bs, h => by
+    simp only [sameAll, Bool.and_eq_true] at h
+    rw [same_sound a b h.1, sameAll_sound as bs h.2]
+  | [], _ :: _, h => by simp [sameAll] at h
+  | _ :: _, [], h => by simp [sameAll] at h
+end
+
 end Form
 
 /-- What a box of the editor's is marked with. -/

@@ -206,3 +206,21 @@ new axiom. -/
 
 /-- info: 'Deui.Boxes.Lines.arrows_lines' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Deui.Boxes.Lines.arrows_lines
+
+/-- info: 'Deui.Tree.map_run' depends on axioms: [propext] -/
+#guard_msgs in #print axioms Deui.Tree.map_run
+
+/-- info: 'Deui.Tree.mapped_ok' depends on axioms: [propext] -/
+#guard_msgs in #print axioms Deui.Tree.mapped_ok
+
+/-- info: 'Deui.Tree.Edit.fold_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Deui.Tree.Edit.fold_ok
+
+/-- info: 'Deui.Tree.Edit.trim_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Deui.Tree.Edit.trim_ok
+
+/-- info: 'Deui.Tree.folded_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Deui.Tree.folded_ok
+
+/-- info: 'Deui.Cached.aside_ok' does not depend on any axioms -/
+#guard_msgs in #print axioms Deui.Cached.aside_ok

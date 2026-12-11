@@ -1,5 +1,6 @@
 import Progred.Editor
 import Progred.Derived.Part
+import Progred.Laid
 
 /-! Progred's laws' axioms, checked by `lake build`: it fails on a `sorry`
 or a new axiom. -/
@@ -168,3 +169,30 @@ or a new axiom. -/
 
 /-- info: 'Progred.Sorted.landing_ok' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Sorted.landing_ok
+
+/-- info: 'Progred.Derived.owned_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Derived.owned_ok
+
+/-- info: 'Progred.Derived.partOf_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Derived.partOf_ok
+
+/-- info: 'Progred.Form.same_sound' depends on axioms: [propext] -/
+#guard_msgs in #print axioms Progred.Form.same_sound
+
+/-- info: 'Progred.Boxed.forms_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Boxed.forms_ok
+
+/-- info: 'Progred.Boxed.laid_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Boxed.laid_ok
+
+/-- info: 'Progred.Boxed.formed_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Boxed.formed_ok
+
+/-- info: 'Progred.Boxed.paged_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Boxed.paged_ok
+
+/-- info: 'Progred.Boxed.paged_pieces' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Boxed.paged_pieces
+
+/-- info: 'Progred.Boxed.Kept.pieces_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Boxed.Kept.pieces_eq

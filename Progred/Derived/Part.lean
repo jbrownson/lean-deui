@@ -209,11 +209,6 @@ theorem seeded_ok : seeded.ok := by
   rw [seedRun_ok]
   rfl
 
-/-- A part's lines, seededLines its seed. -/
-def seededLines : Cached (prod Under (runs Entry.edits)) Lines := compose seeded lines
-
-theorem seededLines_ok : seededLines.ok := compose_ok _ _ seeded_ok lines_ok
-
 /-- Whether a part is drawn with the same by two states: most keystrokes
 are in another part, and this is all that part does about them. The folds
 are looked through only when they're not the very same. -/
@@ -233,41 +228,50 @@ theorem narrow_same (e : Entry) (seen seen' : Display.Seen) (h : sameFor e seen 
     · exact hf
   simp only [narrow, hr, hf', equal_sound _ _ hres, equal_sound _ _ hl, hs]
 
-/-- A part's lines, as an incremental function of what parts are drawn
-under and the part. It keeps what it was last drawn with: an edit that
-writes no definition, doesn't edit the part and leaves what the part is
-drawn with as it was, gives no edit and asks nothing further. -/
-def part : Cached (prod Under (runs Entry.edits)) Lines where
-  Cache := Display.Seen × seededLines.Cache
-  f a := ((seededLines.f a).1, (a.1.1, (seededLines.f a).2))
+section
+variable {cb : EditStructure}
+
+/-- A part by `g`, which is given the part's seed under what the part is
+drawn with: an incremental function of what parts are drawn under and the
+part. It keeps what it was last drawn with: an edit that writes no
+definition, doesn't edit the part and leaves what the part is drawn with
+as it was, gives no edit and asks nothing of `g`. Most keystrokes are in
+another part, and this is all this part does about them. -/
+def partOf (g : Cached (prod Under (runs Seeds)) (runs cb)) : Cached (prod Under (runs Entry.edits)) (runs cb) where
+  Cache := Display.Seen × (compose seeded g).Cache
+  f a := (((compose seeded g).f a).1, (a.1.1, ((compose seeded g).f a).2))
   df k d :=
     if d.1.2.isEmpty && d.2.isEmpty && sameFor k.2.1 k.1 d.1.1 then ([], (d.1.1, k.2))
-    else ((seededLines.df k.2 d).1, (d.1.1, (seededLines.df k.2 d).2))
+    else
+      let made := (compose seeded g).df k.2 d
+      (made.1, (d.1.1, made.2))
 
-/-- A part's lines seededLines its seed depend on the state only by what the
-part is drawn with. -/
-theorem seededLines_narrow (seen seen' : Display.Seen) (cells : Cells) (e : Entry) (h : narrow e seen' = narrow e seen) :
-    seededLines.f ((seen', cells), e) = seededLines.f ((seen, cells), e) := by
-  simp only [seededLines, compose, seeded, h]
+/-- A part by `g` depends on the state only by what the part is drawn
+with. -/
+theorem seeded_narrow (g : Cached (prod Under (runs Seeds)) (runs cb)) (seen seen' : Display.Seen) (cells : Cells)
+    (e : Entry) (h : narrow e seen' = narrow e seen) :
+    (compose seeded g).f ((seen', cells), e) = (compose seeded g).f ((seen, cells), e) := by
+  simp only [compose, seeded, h]
 
-theorem part_ok : part.ok := by
+theorem partOf_ok (g : Cached (prod Under (runs Seeds)) (runs cb)) (hg : g.ok) : (partOf g).ok := by
   intro a d
   obtain ⟨⟨seen, cells⟩, e⟩ := a
   obtain ⟨⟨seen', ces⟩, ds⟩ := d
-  have law := seededLines_ok ((seen, cells), e) ((seen', ces), ds)
-  show (Lines.apply _ (seededLines.f ((seen, cells), e)).1, _) = ((seededLines.f _).1, (seen', (seededLines.f _).2))
-  simp only [part]
-  cases hq : (ces.isEmpty && ds.isEmpty && sameFor (seededLines.f ((seen, cells), e)).2.1 seen seen') with
+  have law := compose_ok _ _ seeded_ok hg ((seen, cells), e) ((seen', ces), ds)
+  show (run cb _ ((compose seeded g).f ((seen, cells), e)).1, _) =
+    (((compose seeded g).f _).1, (seen', ((compose seeded g).f _).2))
+  simp only [partOf]
+  cases hq : (ces.isEmpty && ds.isEmpty && sameFor ((compose seeded g).f ((seen, cells), e)).2.1 seen seen') with
   | true =>
     simp only [Bool.and_eq_true, List.isEmpty_iff] at hq
     obtain ⟨⟨h1, h2⟩, h3⟩ := hq
     subst h1
     subst h2
-    have same : seededLines.f ((seen', cells), e) = seededLines.f ((seen, cells), e) :=
-      seededLines_narrow seen seen' cells e (narrow_same e seen seen' h3)
+    have same : (compose seeded g).f ((seen', cells), e) = (compose seeded g).f ((seen, cells), e) :=
+      seeded_narrow g seen seen' cells e (narrow_same e seen seen' h3)
     simp only [ite_true]
-    show ((seededLines.f ((seen, cells), e)).1, (seen', (seededLines.f ((seen, cells), e)).2)) =
-      ((seededLines.f ((seen', cells), e)).1, (seen', (seededLines.f ((seen', cells), e)).2))
+    show (((compose seeded g).f ((seen, cells), e)).1, (seen', ((compose seeded g).f ((seen, cells), e)).2)) =
+      (((compose seeded g).f ((seen', cells), e)).1, (seen', ((compose seeded g).f ((seen', cells), e)).2))
     rw [same]
   | false =>
     simp only [Bool.false_eq_true, ite_false]
@@ -275,6 +279,13 @@ theorem part_ok : part.ok := by
     have l2 := congrArg Prod.snd law
     simp only at l1 l2
     exact Prod.ext l1 (Prod.ext rfl l2)
+
+end
+
+/-- A part's lines. -/
+def part : Cached (prod Under (runs Entry.edits)) Lines := partOf lines
+
+theorem part_ok : part.ok := partOf_ok lines lines_ok
 
 /-- A part's lines, from nothing. -/
 def partLines (seen : Display.Seen) (cells : Cells) (e : Entry) : List Line :=

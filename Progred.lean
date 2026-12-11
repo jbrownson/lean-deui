@@ -13,7 +13,9 @@ import Progred.Editing
 import Progred.Entries
 import Progred.Editor
 import Progred.Colors
+import Progred.Page
 import Progred.Moves
+import Progred.Laid
 import Progred.Cards
 import Progred.Window
 import Progred.Derived.Tree

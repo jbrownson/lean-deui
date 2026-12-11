@@ -11,8 +11,11 @@ Sizes, choosing, placing, navigation and drawing are built, and an
 example window uses them (`boxes_window`). The editor's forms are
 written as boxes too, and `progred_boxes` is the editor drawn with them:
 the same handlers, reading the boxes, with the caret, the picker's card,
-the menus and the file cards. `progred` itself still draws from text in
-lines, and nothing drawn as boxes has a derivative yet.
+the menus and the file cards. Its page is kept between events, part by
+part, with the law that what's kept is what laying it all out from
+nothing gives (below, "The page, kept"). Inside a part the layout is
+still worked out from nothing when the part changes. `progred` itself
+still draws from text in lines.
 
 ## What's built
 
@@ -179,7 +182,7 @@ of lists, each an `either` of one line or stacked. The arrows and Tab
 move what's chosen through `Chosen.stops` and `Chosen.tabStops`, a click
 chooses through `marksAt`, and the width settles the forms. It was run
 under Xvfb at a density of 1 and of 1.5. It draws from nothing after each
-event; nothing of the boxes has a derivative yet.
+event.
 
 The one law here is `Shape.moved_moved`: moving a shape twice is moving
 it once by both, which is why the screen may move what it keeps by
@@ -274,11 +277,12 @@ version's example files.
 **The selection, moved by what's drawn** (`Progred/Moves.lean`). What an
 occurrence selects and which occurrence a selection is are the editor's
 as they were (`Model.select`, `Model.isSelected`). Where the stops come
-from is the boxes chosen:
+from is the boxes chosen, part by part ("The page, kept", below):
 
-- `arrowed`: the arrow keys, through `Chosen.stops`. The stops are the
-  values and holes that draw something of their own, and what's selected
-  whatever it is, so the arrows go on from it.
+- `arrowed`: the arrow keys, through each part's `Chosen.stops`, one
+  part's lines after another's. The stops are the values and holes that
+  draw something of their own, and what's selected whatever it is, so
+  the arrows go on from it.
 - `tabbed`: Tab, through the marks in the order the boxes are in, to the
   next hole, place in a list, record's end or place for an entry.
 - `pressed`: a press selects the innermost occurrence under the pointer
@@ -305,14 +309,14 @@ first stop of the line above or below, and a value on several lines has
 a line of its own above them: Up from inside a stacked lambda's first
 line goes to the lambda, and Up again leaves it.
 
-**What it costs from nothing** (`progred_boxes time`): the tour is 367
-boxes once chosen, and takes 0.35 ms to make its boxes, 0.08 to choose,
-0.15 to place and make a scene. A list of 20,000 numbers takes 1.1 s to
-make its boxes and 0.07 to choose. The Rust version's `toolpaths.gid`,
-records nested deep, 18,964 boxes once chosen: 0.02 s to make them and
-0.30 to choose. Choosing is what grows with depth: a box doesn't keep
-what it asks for, so each choice on the way down asks all that's under
-it again.
+**What it costs from nothing** (`progred_boxes time`): the tour is 366
+boxes once chosen, and takes 0.5 ms to make its boxes, 0.09 to choose,
+0.15 to place and make a scene. A list of 20,000 numbers, 160,007 boxes:
+0.05 s to make them, 0.04 to choose, 0.09 to place. The Rust version's
+`toolpaths.gid`, records nested deep, 18,963 boxes once chosen: 0.02 s
+to make them, 0.29 to choose, 0.05 to place. Choosing is what grows with
+depth: a box doesn't keep what it asks for, so each choice on the way
+down asks all that's under it again.
 
 ## The editor, drawn as boxes
 
@@ -340,7 +344,7 @@ stand and how far along it the pointer is, and each editor says that
 from what it drew.
 
 **Text being typed.** The caret is the selection: a selected line has
-one. Its text's room is found by its mark (`textRoom`), HarfBuzz says
+one. Its text's room is found by its mark (`Page.textIn`), HarfBuzz says
 where the carets stand in it (`Font.caretsAt`), and the caret and the
 wash on what's selected of the text are shapes drawn under the page over
 that room (`caretShapes`), as the outline is. Moving the caret lays
@@ -381,15 +385,20 @@ structure Window where
   height : Pixels
   scroll : Offset := 0
   pointer : Option Point := none
+  layout : Kept (settingOf d width) m := Kept.of _ _
 ```
+
+and its page, laid out, which by its type is this model's at this
+density and width (below).
 
 `Window.respond` answers an event: the window's size, density, pointer
 and wheel are its own, and the rest goes to the handlers, as
 `Editor.event` sends it. `Window.settled` is what follows: a selection
 that isn't drawn rests on the nearest thing above it that is, or nothing
 is selected, and the window scrolls to a selection that was asked to be
-shown (`revealed`). `Window.scene` is the page, with the outlines and
-the caret under it, then the bar and the cards. Files, the clipboard and
+shown (`revealed`). `Window.scene` is the pieces of the page that show
+in the window, with the outlines and the caret under them, then the bar
+and the cards. Files, the clipboard and
 what Lean gives come in as edits from outside, as they do for `progred`
 (`Outside.edits`).
 
@@ -411,9 +420,152 @@ ties what `Form.own` marks as a stop to what the text in lines does but
 
 **What isn't the Rust version's, or isn't there.** The forms that
 aren't raw (an evaluation, a lambda, a call, a section) stack as this
-editor's did, as columns. The window lays everything out again at every
-event and every drawing: nothing here has a derivative, and nothing's
-kept.
+editor's did, as columns. What's over the document is laid out again at
+every event and every drawing.
+
+## The page, kept
+
+`Progred/Page.lean` is the page from nothing and what's read of it;
+`Progred/Laid.lean` keeps it between events.
+
+**The page is its parts**, each laid out on its own, one under another.
+It isn't one box: a part's layout is a function of that part, of what
+the page is laid out for, and of the selection if it's in the part, and
+of no other part.
+
+```lean
+structure Setting where          -- what a page is laid out for
+  density : Density
+  room : Pixels
+  ribbon : Pixels
+
+structure Fitted where           -- a part's boxes fitted to the room
+  chosen : Chosen Mark
+  extent : Extent
+  placed : Boxes.Placed Mark
+  occs : List Occ                -- the occurrences the keys stop at, in order
+
+structure Piece where            -- a part laid out, read for the selection
+  fitted : Fitted
+  selection : Option Selection   -- the selection, if it's in the part
+  drawn : Bool                   -- whether it's drawn in it
+  lines : List (List Occ)        -- the arrows' stops in it, by line
+  room : Option (Point × Extent) -- where the selection is drawn in it
+
+structure Page where
+  pieces : List Piece
+```
+
+`Fitted.of s box` chooses a part's boxes for the room and places them,
+in the room they ask for or all the room across where they ask for less,
+so a place between two parts is found right across the page. `Piece.of
+fitted selection` reads that for a selection. `pieces s doc seen
+selection` is every part's piece from nothing, and it's what the page is
+defined to be.
+
+**What's read of the page is read of its pieces.** The arrows start
+from the first piece the selection is drawn in, and go on to the last
+line of the nearest piece above that has a stop and the first line of
+the nearest below (`arrowed`). Tab goes on through the pieces after it
+(`tabbed`). The pointer is on the piece whose height it's at, and what
+it's on is found in that piece (`Page.pieceAt`, `under`). The scene is
+the pieces that show in the window (`Page.between`). So none of these
+looks through a part it doesn't concern. A part is asked whether an
+occurrence is selected by the selection it was given, which is the
+model's where `Derived.within` says the selection is in the part.
+
+**What's kept, and at what size.**
+
+- For each value drawn, its form (`Boxed.forms`, by `Derived.owned`):
+  an edit works out again the forms of the values it touches.
+- For each value drawn, its boxes, with its kids' in their slots
+  (`boxes`, a fold kept at every node: `Tree.folded`): the nodes whose
+  form came out different are worked out again, and the nodes above
+  them. A form that comes out as it was changes nothing
+  (`Tree.Edit.trim`, by `Form.same`): most forms don't depend on where
+  the selection is, and are taken again when it moves.
+- For each part, its `Fitted` and its `Piece` (`laid`): the part is
+  fitted again when its boxes change or the setting does, and only read
+  again when what of the selection is its own changes.
+- For the page, the list of pieces (`Lists.mapUnder`): a part an edit
+  doesn't touch is asked whether what it's drawn with, the selection in
+  it and the setting are as they were, and nothing else.
+
+**The laws.**
+
+```lean
+theorem Tree.folded_ok (alg) (same) (sound : ∀ a b, same a b = true → a = b) : (folded alg same).ok
+theorem Form.same_sound : ∀ a b : Form, a.same b = true → a = b
+theorem laid_ok : laid.ok
+theorem paged_ok : paged.ok
+theorem paged_pieces (s : Setting) (m : Model) : (paged.f (s, m)).1 = pieces s m.doc m.seen m.selection
+```
+
+`paged : Cached (prod (latest Setting) (runs Editor.edits)) Pieces` is
+the page as an incremental function of the setting and the model.
+`paged_ok` says its derivative, from what was kept for one model and
+setting, gives what `paged.f` gives for the next from nothing, pieces
+and what's kept alike; `paged_pieces` says that's the page as defined.
+
+```lean
+structure Kept (s : Setting) (m : Model) where
+  made : List Piece × paged.Cache
+  fresh : made = paged.f (s, m)
+
+def Kept.moved (k : Kept s m) (s' : Setting) (es : List Model.Edit) : Kept s' (run Editor.edits es m)
+theorem Kept.pieces_eq (k : Kept s m) : k.pieces = pieces s m.doc m.seen m.selection
+```
+
+A `Kept s m` is the page of `m` laid out for `s`, with what the layout
+keeps, and the proof that it's that. The window holds a `Kept` of its
+own model, density and width, so a window whose page is another
+model's can't be made. An event's edits move it (`Window.edited`), a
+new size or density moves it with no edits (`Window.sized`), and a
+handler that asks about a model it's passing through is answered by
+moving it by the edits that model has come to (`Window.pageFor`).
+
+**What an event takes** (`progred_boxes time 1000 …`, each event
+answered, settled and the page moved; beside it `progred_measure`, the
+editor that draws text in lines, which also makes its scene's edits):
+
+| | the tour, 14 parts | a notebook of 1,000 entries | `toolpaths.gid`, one part |
+|---|---|---|---|
+| the first page | 1.9 ms | 0.59 s | 0.75 s |
+| an arrow key | 25 µs (40) | 0.5 ms (0.08) | 21 ms (0.05) |
+| typing a character | 40 µs (109) | 1.1 ms (0.8) | 0.37 s (0.18 ms) |
+| a function added | 39 µs (99) | 1.6 ms (1.8) | 0.23 s (0.11 ms) |
+| undo, and redo | 42 µs (108) | 2.2 ms (3.3) | 0.40 s (0.19 ms) |
+| the window made narrower | 0.25 ms | 0.19 s | 0.38 s |
+| the window's scene | 0.1 ms | 0.7 ms | 7 to 40 ms |
+
+In a document of many parts an event costs what its part costs, and a
+little for each other part to say it's untouched: an arrow key in the
+notebook is half a millisecond, most of it a thousand parts asked two or
+three times over. **In a document that's one part, nothing's gained
+yet**: `toolpaths.gid` is one value at the root, so every keystroke
+chooses and places all 18,963 boxes again, more than once an event, and
+the text in lines does the same keystroke two thousand times faster,
+because its layout is kept value by value (`Deui/Fit.lean`). A new
+width lays every part out again.
+
+**What's not proved, or not there.**
+
+- Choosing and placing aren't kept inside a part. That's the piece
+  that's missing for a document like `toolpaths.gid`, and for asking
+  what a box wants once (below).
+- There's no page as one box any more, so there's no law that reading
+  piece by piece is reading the whole: the pieces are the definition.
+  That the keys and the pointer do what they did when the page was one
+  column was checked by playing 2,880 steps at random through both and
+  comparing what was selected after each, and by comparing the windows'
+  pixels.
+- A part reads the selection only where `Derived.within` says the
+  selection is in the part. No law says a part never marks an occurrence
+  of a selection that isn't in it.
+- The window's model after an event is the handler's edits run on the
+  model before (`Window.edited`), which is the handler's model if the
+  handler made it from the one it was given (`Editor.emitted_all`), as
+  for `progred`.
 
 ## What isn't decided
 
@@ -424,14 +576,17 @@ kept.
    touching a law, if something drawn needs it. A delimiter's curve did,
    and it's a shape of its own whose points are made on the native side,
    as a glyph's are.
-2. **Where it's cut for derivatives.** Today each value is a frame with
-   its own `Doc`, and `slot` stands for a kid's. A `Form` is cut the
-   same way. What's kept for each piece would be its extent and its
-   `Lines`, and a kept extent is also what stops choosing from asking
-   again (above).
-3. **What a box asks for, kept.** Apart from derivatives, a box could
-   hold what it asks for with the proof that it's that, so choosing asks
-   once. Not done: it's the same thing the cut for derivatives keeps.
+2. **Choosing and placing, kept value by value.** Forms and boxes are
+   kept for each value; what's chosen and placed is kept for each part.
+   Inside a part, choosing goes down from the top, each box given room
+   by what's round it, and a value's boxes are inside its parent's, in
+   both forms of an `either`. To keep a value's choice, its parent has
+   to be chosen without going into it: by what the value asks for, its
+   least width, how it is as it asks to be, and how it was last chosen
+   and for what room. Not built.
+3. **What a box asks for, kept.** A box doesn't hold what it asks for,
+   so choosing asks again at every level: 0.29 s of `toolpaths.gid`'s
+   0.36. It's the same thing 2 keeps.
 4. **A function in a leaf.** Two boxes can't be compared or printed,
    only what they draw once placed. The editor's forms are compared as
    `Form`s, before they're boxes. If that isn't enough, the other course
@@ -439,6 +594,17 @@ kept.
 
 ## What was decided
 
+- **The page is its parts, not a column of them.** A part is chosen for
+  the window's room and placed on its own, so an edit in one part
+  doesn't lay out another. A part narrower than the room is placed in
+  all the room, where as a column it had the widest part's width: a
+  place between two parts is pressed anywhere across the page.
+- **A form taken again is compared with the one kept** (`Form.same`),
+  and one that's the same changes nothing. The laws say which values an
+  edit can touch, not which come out different, and a selection moving
+  touches the values on its way that mostly draw the same. The other
+  course is for each value to read only what of the selection is its
+  own, so the comparison isn't needed.
 - **What's over the document** is boxes of its own, placed by the window
   from the room of what each is for, as the selection's outline is. The
   Rust version attaches one box to another with a function of where the

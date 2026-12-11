@@ -437,16 +437,13 @@ theorem forms_ok : forms.ok := Derived.owned_ok shape
 
 /-! ## Boxes, from nothing -/
 
-mutual
+/-- A form's boxes, with its kids' boxes in their slots: what a tree of
+forms' boxes are worked out by, from the leaves up. -/
+def boxed (l : Look) (form : Form) (kids : List (Box Mark)) : Box Mark := form.box l kids.toArray
+
 /-- A tree of forms' boxes: each node's own form's, with its kids' in
 their slots. -/
-def boxOf (l : Look) : Tree Form → Box Mark
-  | .node form kids => form.box l (boxesOf l kids).toArray
-
-def boxesOf (l : Look) : List (Tree Form) → List (Box Mark)
-  | [] => []
-  | k :: ks => boxOf l k :: boxesOf l ks
-end
+def boxOf (l : Look) (t : Tree Form) : Box Mark := Tree.top (Tree.folds (boxed l) t)
 
 /-- A part's forms, from nothing. -/
 def partForms (seen : Display.Seen) (cells : Derived.Cells) (e : Display.Entry) : Tree Form :=
@@ -455,13 +452,6 @@ def partForms (seen : Display.Seen) (cells : Derived.Cells) (e : Display.Entry) 
 /-- A part's boxes. -/
 def part (l : Look) (seen : Display.Seen) (cells : Derived.Cells) (e : Display.Entry) : Box Mark :=
   boxOf l (partForms seen cells e)
-
-/-- A document's parts, one under another: all of it, worked out from
-nothing. -/
-def page (l : Look) (d : Document) (c : Display.Seen) : Box Mark :=
-  match (Display.entries d.root).map (part l c d.cells) with
-  | [] => (t "").box l #[]
-  | first :: rest => .column 0 [] first rest
 
 end Boxed
 

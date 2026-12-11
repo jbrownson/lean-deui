@@ -828,6 +828,46 @@ theorem Edit.trimRun_run (same : L → L → Bool) (sound : ∀ a b, same a b = 
   rw [← Edit.applyRun_eq, ← Edit.applyRun_eq]
   exact Edit.trimRun_ok same sound es t
 
+/-- A tree's fold, kept at every node, as an incremental function of the
+tree: what it gives is the fold at the top. A run that changes no node
+gives no edit, and nothing is worked out for it; any other gives the new
+top, the nodes it changes and those above them worked out again. It
+keeps the tree and its fold. -/
+def folded (alg : L → List B → B) (same : L → L → Bool) : Cached (runs (edits L)) (runs (latest B)) where
+  Cache := Tree L × Tree B
+  f t :=
+    let made := folds alg t
+    (top made, t, made)
+  df k es :=
+    let left := Edit.trimRun same es k.1
+    if left.isEmpty then ([], k)
+    else
+      let made := Edit.foldRun alg left k.1 k.2
+      ([top made], run (edits L) left k.1, made)
+
+theorem folded_ok (alg : L → List B → B) (same : L → L → Bool) (sound : ∀ a b, same a b = true → a = b) :
+    (folded alg same).ok := by
+  intro t es
+  have took := Edit.trimRun_run same sound es t
+  have made := Edit.foldRun_run alg (Edit.trimRun same es t) t
+  rw [took] at made
+  show ((runs (latest B)).apply ((folded alg same).df (t, folds alg t) es).1 (top (folds alg t)),
+      ((folded alg same).df (t, folds alg t) es).2) =
+    (top (folds alg (run (edits L) es t)), run (edits L) es t, folds alg (run (edits L) es t))
+  simp only [folded]
+  cases hl : (Edit.trimRun same es t).isEmpty with
+  | true =>
+    have none : Edit.trimRun same es t = [] := List.isEmpty_iff.mp hl
+    rw [none] at took
+    have stays : t = run (edits L) es t := took
+    simp only [ite_true]
+    rw [← stays]
+    rfl
+  | false =>
+    simp only [Bool.false_eq_true, ite_false]
+    rw [made, took]
+    rfl
+
 /-! ## Walks that are guided
 
 A walk that asks each node whether it's stale needn't enter a subtree

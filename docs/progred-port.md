@@ -884,7 +884,9 @@ Not here yet:
   differs (`sameFor`): small values compared once each, and what Lean
   gave as one object before it's looked into. None is a search for what
   changed. Within a part no node is compared with what it was: a node
-  says, from its label and the edit, whether it could be stale. A frame
+  says, from its label and the edit, whether it could be stale. (The
+  forms for boxes, which `progred` doesn't draw with yet, are compared
+  with what was kept: `docs/boxes.md`, "What was decided".) A frame
   drawn again is told which kids it keeps; its tokens are compared with
   what was kept from the front and from the end, to splice only what's
   between (`Fit.mend`). A document written isn't compared with what it

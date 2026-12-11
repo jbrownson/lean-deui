@@ -20,7 +20,7 @@ def prod (ca cb : EditStructure) : EditStructure :=
 
 namespace Cached
 
-variable {ca cb cc : EditStructure}
+variable {ca cb cc cd : EditStructure}
 
 /-- `g` on the second of a pair, the first carried along as it is. -/
 def second (g : Cached cb cc) : Cached (prod ca cb) (prod ca cc) where
@@ -61,6 +61,22 @@ theorem carrying_ok {D : Type} (h : ca.Value → D) (g : Cached (prod ca cb) cc)
   have e := hg a d
   show ((h (ca.apply d.1 a.1), cc.apply (g.df (g.f a).2 d).1 (g.f a).1), (ca.apply d.1 a.1, (g.df (g.f a).2 d).2)) =
     ((h (ca.apply d.1 a.1), (g.f ((prod ca cb).apply d a)).1), (ca.apply d.1 a.1, (g.f ((prod ca cb).apply d a)).2))
+  rw [← e]
+
+/-- `g`, with something more beside what it's worked out under, carried
+along as it is. -/
+def aside (g : Cached (prod cb cc) cd) : Cached (prod (prod ca cb) cc) (prod ca cd) where
+  Cache := g.Cache
+  f a := ((a.1.1, (g.f (a.1.2, a.2)).1), (g.f (a.1.2, a.2)).2)
+  df c d := ((d.1.1, (g.df c (d.1.2, d.2)).1), (g.df c (d.1.2, d.2)).2)
+
+theorem aside_ok (g : Cached (prod cb cc) cd) (h : g.ok) : (aside (ca := ca) g).ok := by
+  intro a d
+  have e := h (a.1.2, a.2) (d.1.2, d.2)
+  show ((ca.apply d.1.1 a.1.1, cd.apply (g.df (g.f (a.1.2, a.2)).2 (d.1.2, d.2)).1 (g.f (a.1.2, a.2)).1),
+      (g.df (g.f (a.1.2, a.2)).2 (d.1.2, d.2)).2) =
+    ((ca.apply d.1.1 a.1.1, (g.f ((prod cb cc).apply (d.1.2, d.2) (a.1.2, a.2))).1),
+      (g.f ((prod cb cc).apply (d.1.2, d.2) (a.1.2, a.2))).2)
   rw [← e]
 
 /-- A pair whose first is set, with a function of it in its place. -/

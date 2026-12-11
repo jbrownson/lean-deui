@@ -104,7 +104,7 @@ lean_exe progred_derived where
 
 /-- What the checks of one way of drawing against another share. -/
 lean_lib Spike where
-  roots := #[`Spike.Selections, `Spike.Script]
+  roots := #[`Spike.Selections, `Spike.Script, `Spike.Notebook]
 
 /-- The editor drawn as boxes, tried: in a window, played with none,
 against the text in lines, and timed. -/

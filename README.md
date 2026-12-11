@@ -98,8 +98,12 @@ module does.
   the node's own label, where how the nodes under it stand to it is
   known from how the tree is made (`nested`). It passes a subtree both
   say nothing's stale in, and gives what the walk of every node gives
-  (`refreshGuided_eq`). Progred's view is built on it
-  (`Progred/Derived/`).
+  (`refreshGuided_eq`). What's worked out from the leaves up, a node's
+  result from its label and its kids' results, is kept at every node
+  beside the tree (`folds`, `Edit.fold_ok`), and an edit that gives a
+  node the label it had is told apart before anything is made of it
+  (`Edit.trim_ok`); `folded_ok` is the two as one incremental function.
+  Progred's view is built on it (`Progred/Derived/`).
 - `App.lean`: an app: a state, a `Cached` view from runs of its edits to
   runs of the scene's, and handlers, from the state and what a press hit,
   a key, text typed or the wheel, to edits; a handler also reads what the
@@ -206,17 +210,21 @@ version does, what this one decides, and what isn't here yet.
   `Display.lean` has what the editor's state and a part are, and the
   forms the view was first grown from, which `progred_derived` checks the
   forms it's drawn by now against.
-- `Form.lean`, `Boxed.lean`, `Moves.lean`, `Cards.lean`, `Window.lean`:
-  the editor drawn as boxes (`docs/boxes.md`). The same forms as boxes;
-  the selection moved by reading them, the arrow keys and Tab through
-  the stops of the layout chosen and a press to what's placed under the
-  pointer; the caret in the text being typed; the picker's card, the
-  menu bar and a prompt's card, each a box of its own placed from the
-  room of what it's for; and the window, whose events go to the editor's
-  own handlers (`Editing.lean`), which read what's drawn through a
-  `Reading`. `progred` doesn't draw with them yet: `progred_boxes` is
-  the editor drawn this way, played with no window, and checked against
-  the text in lines.
+- `Form.lean`, `Boxed.lean`, `Page.lean`, `Laid.lean`, `Moves.lean`,
+  `Cards.lean`, `Window.lean`: the editor drawn as boxes
+  (`docs/boxes.md`). The same forms as boxes; the page, which is the
+  document's parts each laid out on its own, and kept between events
+  with the law that what's kept is what laying it out from nothing gives
+  (`paged_ok`), part by part: inside a part the layout is worked out
+  again when the part changes; the selection moved by reading the
+  pieces, the arrow keys and Tab through their stops and a press to
+  what's placed under the pointer; the caret in the text being typed;
+  the picker's card, the menu bar and a prompt's card, each a box of its
+  own placed from the room of what it's for; and the window, whose
+  events go to the editor's own handlers (`Editing.lean`), which read
+  what's drawn through a `Reading`. `progred` doesn't draw with them
+  yet: `progred_boxes` is the editor drawn this way, played with no
+  window, checked against the text in lines, and timed.
 - `Writes.lean`, `Derived/`: a part of the document, drawn by derivative.
   A part's value is a tree that mirrors it (`Derived/Tree.lean`), each
   node labelled with its path, how its place asks it to be drawn, and its
@@ -349,6 +357,7 @@ lake build progred_boxes && .lake/build/bin/progred_boxes examples/tour.gid   # 
 .lake/build/bin/progred_boxes fuzz examples/tour.gid 300 7   # or steps picked at random, saying where the selection was left nowhere drawn
 .lake/build/bin/progred_boxes check examples/tour.gid   # whether the boxes mark the occurrences the text in lines does
 .lake/build/bin/progred_boxes walk examples/tour.gid 960 # whether the keys go through the selections they do by lines
+.lake/build/bin/progred_boxes time 1000 examples/tour.gid 1000 # what laying out and each kind of event take, on the tour and a notebook of 1000 entries
 ```
 
 Lean comes from [elan](https://github.com/leanprover/elan), at the version

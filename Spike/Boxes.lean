@@ -5,6 +5,7 @@ import Progred.Window
 import Progred.Outside
 import Spike.Selections
 import Spike.Script
+import Spike.Notebook
 import Deui.Placed
 import Deui.Stops
 import Deui.Screen
@@ -27,8 +28,10 @@ With `check` and files, it says whether the boxes mark the occurrences
 the text in lines does, with nothing selected and with each of the
 selections their occurrences give (`widths` is the first of those alone,
 for a long file). With `walk`, a file and a width, whether the keys go
-through the selections they do by lines. With `time`, a file and a
-width, what laying it out from nothing takes.
+through the selections they do by lines. With `time`, a width and
+files, or numbers for notebooks of that many entries, what laying each
+out from nothing takes, and what each kind of event takes with the page
+kept.
 -/
 
 open Deui Deui.Boxes Progred
@@ -109,26 +112,110 @@ end
 
 def micros (a b : Nat) : String := s!"{(b - a) / 1000} µs"
 
+/-- A window that isn't on a screen: a unit is a pixel. -/
+def unseen (m : Model) (width : Nat := 1000) : Boxed.Window :=
+  { m, d := ⟨1, 1⟩, width := .ofDevice width, height := .ofDevice 720 }
+
+/-- A line said at once, so what's been timed shows while the rest runs. -/
+def say (line : String) : IO Unit := do
+  IO.println line
+  (← IO.getStdout).flush
+
+/-- The time events take, each. -/
+def timed (name : String) (w : Boxed.Window) (events : List App.Event) : IO Boxed.Window := do
+  let t0 ← IO.monoNanosNow
+  let mut w := w
+  for e in events do
+    w := w.step e
+  let t1 ← IO.monoNanosNow
+  say s!"  {name}: {(t1 - t0) / events.length / 1000} µs an event"
+  return w
+
+/-- The time edits from outside take, each run of them. -/
+def timedEdits (name : String) (w : Boxed.Window) (runs : List (List Model.Edit)) : IO Boxed.Window := do
+  let t0 ← IO.monoNanosNow
+  let mut w := w
+  for es in runs do
+    w := (w.edited es).settled
+  let t1 ← IO.monoNanosNow
+  say s!"  {name}: {(t1 - t0) / runs.length / 1000} µs each"
+  return w
+
+/-- How long a document takes: laid out from nothing, and for each kind
+of event, with the page kept. -/
 def time (path : String) (width : Nat) : IO Unit := do
-  match ← GidText.parse (← IO.FS.readFile path) with
-  | .error e => IO.println s!"{path}: {e}"
+  let parsed ← match path.toNat? with
+    | some n => pure (.ok (notebook n))
+    | none => do GidText.parse (← IO.FS.readFile path)
+  match parsed with
+  | .error e => say s!"{path}: {e}"
   | .ok doc =>
     let d : Density := ⟨1, 1⟩
+    let s : Boxed.Setting := Boxed.settingOf d (.ofDevice width)
+    let model : Model := { doc, ids := ← (List.range 64).mapM fun _ => CellId.new }
+    let parts := Display.entries doc.root
     for _ in [0, 1] do
       let t0 ← IO.monoNanosNow
-      let box := Boxed.page (look d) doc {}
-      IO.println s!"{path}: boxes that ask {box.natural.height.count} high"
+      let boxes := parts.map (Boxed.part s.look {} doc.cells)
+      say s!"{path}: {parts.length} parts, that ask {(boxes.map (·.natural.height.count)).foldl (· + ·) 0} high"
       let t1 ← IO.monoNanosNow
-      IO.println s!"  asks {box.natural.width.count} wide, at least {box.least.count}"
+      let chosen := boxes.map (·.chosen s.room s.ribbon)
+      say s!"  chosen: {(chosen.map fun c => count c.val).foldl (· + ·) 0} boxes"
       let t2 ← IO.monoNanosNow
-      let chosen := box.chosen (d.px width) (d.px 720)
-      IO.println s!"  chosen: {count chosen.val} boxes, {chosen.extent.width.count} by {chosen.extent.height.count}"
+      let extents := chosen.map (·.extent)
+      say s!"  {(extents.map (·.height.count)).foldl (· + ·) 0} high"
       let t3 ← IO.monoNanosNow
-      IO.println s!"  scene: {sceneSize chosen.place.scene} parts"
+      let placed := chosen.map (·.place)
+      say s!"  scene: {(placed.map fun p => sceneSize p.scene).foldl (· + ·) 0} parts"
       let t4 ← IO.monoNanosNow
-      IO.println s!"  stops: {(chosen.stops fun (m : Mark) => m.stop?).order.length}"
+      say s!"  stops: {(chosen.map fun c => (c.stops fun (m : Mark) => m.stop?).order.length).foldl (· + ·) 0}"
       let t5 ← IO.monoNanosNow
-      IO.println s!"  boxes {micros t0 t1}, asking {micros t1 t2}, choosing {micros t2 t3}, placing and the scene {micros t3 t4}, stops {micros t4 t5}"
+      say s!"  from nothing: boxes {micros t0 t1}, choosing {micros t1 t2}, asking what was chosen {micros t2 t3}, placing and the scene {micros t3 t4}, stops {micros t4 t5}"
+    let t0 ← IO.monoNanosNow
+    let w := unseen model width
+    say s!"  the page is {w.page.height.count} high"
+    let t1 ← IO.monoNanosNow
+    say s!"  the first page: {micros t0 t1}"
+    let t2 ← IO.monoNanosNow
+    say s!"  the scene has {sceneSize w.scene} parts"
+    let t3 ← IO.monoNanosNow
+    say s!"  the window's scene: {micros t2 t3}"
+    let key (code : UInt32) : App.Event := .key code true 0
+    let w ← timed "the wheel" w (List.replicate 20 (.scroll 0 0 0 (-1)))
+    let w ← timed "an arrow key" w (List.replicate 20 (key 63233))
+    let w ← timed "the pointer moved" w ((List.range 40).map fun i =>
+      App.Event.move (20 + 13 * i).toFloat (60 + 15 * i).toFloat)
+    let w ← timed "a press" w ((List.range 20).flatMap fun i =>
+      [App.Event.press (40 + 13 * i).toFloat (60 + 25 * i).toFloat 0 true 1 0,
+       App.Event.press (40 + 13 * i).toFloat (60 + 25 * i).toFloat 0 false 1 0])
+    let w ← timed "an arrow key, again" w (List.replicate 20 (key 63233))
+    let w ← timed "a new entry, typed" w ([key 13] ++ ("\"some words".toList.map fun c => .text c.toString) ++ [key 13])
+    let w ← timed "typing in it" w ("and more".toList.map fun c => App.Event.text c.toString)
+    let w ← timed "a function added" w [key 13, .text "l", .text "a", .text "m", key 13]
+    let w ← timed "typing in its definition" w ("named".toList.map fun c => App.Event.text c.toString)
+    let w ← timed "undo, and redo" w ((List.range 10).flatMap fun _ =>
+      [.key 'z'.toNat.toUInt32 true 2, .key 'z'.toNat.toUInt32 true 3])
+    let w ← timed "the window made narrower, and wider" w ((List.range 10).flatMap fun _ =>
+      [App.Event.resize (width.toUInt32 - 100) 720, App.Event.resize width.toUInt32 720])
+    let w ← if path.toNat?.isSome then do
+        let w ← timedEdits "a definition a tenth of the entries reach, written" w
+          ((List.range 20).map fun j => [Model.Edit.change (.write ⟨.cell shared[3]!, []⟩ (some (sharedValue 3 (j + 1))))])
+        timedEdits "every definition written at once" w
+          ((List.range 5).map fun j => [Model.Edit.change (.document
+            { w.m.doc with cells :=
+                (List.range 10).foldl (fun cells k => cells.insert shared[k]! (sharedValue k (100 + j))) {} })])
+      else pure w
+    let t4 ← IO.monoNanosNow
+    say s!"  the scene has {sceneSize w.scene} parts"
+    let t5 ← IO.monoNanosNow
+    say s!"  the window's scene: {micros t4 t5}"
+    -- What's kept is what laying the model out from nothing gives.
+    let fresh := Boxed.pieces w.setting w.m.doc w.m.seen w.m.selection
+    let same := w.page.pieces.length == fresh.length &&
+      (w.page.pieces.zip fresh).all fun (a, b) =>
+        a.fitted.extent == b.fitted.extent && a.fitted.occs == b.fitted.occs && a.lines == b.lines &&
+          a.selection == b.selection && a.drawn == b.drawn
+    say s!"  {if same then "the pieces kept have the sizes and stops of the ones laid out from nothing" else "!! the pieces kept aren't the ones laid out from nothing"}"
 
 /-! ## The window -/
 
@@ -138,8 +225,8 @@ selection where nothing's drawn. -/
 unsafe def outside (give : Model → IO (List Model.Edit)) (w : Boxed.Window) : IO (Boxed.Window × Bool) := do
   let edits ← give w.m
   if edits.isEmpty then return (w, false)
-  let m := Deui.run Editor.edits edits w.m
-  return (w.given m, w.strands m)
+  let edited := w.edited edits
+  return (edited.settled, edited.strands)
 
 unsafe def loop (screen : Screen.Window) (give : Model → IO (List Model.Edit)) (titled : IO.Ref String)
     (w : Boxed.Window) : IO Unit := do
@@ -194,7 +281,7 @@ def walk (path : String) (width : Nat) : IO Unit := do
   | .ok doc =>
     let d : Density := ⟨1, 1⟩
     let m : Model := { doc }
-    let boxes (m : Model) : Chosen Mark := (Boxed.page (look d) m.doc m.seen).chosen (d.px width) (d.px 720)
+    let boxes (m : Model) : Boxed.Page := ⟨Boxed.pieces ⟨d, d.px width, d.px 720⟩ m.doc m.seen m.selection⟩
     for (key, old, new) in [
         ("Right", fun (m : Model) => m.step Model.Layout.of true Model.isPlace true, fun (m : Model) => Boxed.arrowed m (boxes m) .right),
         ("Tab", fun (m : Model) => m.step Model.Layout.of true Model.isTabStop, fun (m : Model) => Boxed.tabbed m (boxes m) true)] do
@@ -222,10 +309,6 @@ def walk (path : String) (width : Nat) : IO Unit := do
 
 /-! ## Played, with no window -/
 
-/-- A window that isn't on a screen: a unit is a pixel. -/
-def unseen (doc : Document) : Boxed.Window :=
-  { m := { doc }, d := ⟨1, 1⟩, width := .ofDevice 1000, height := .ofDevice 720 }
-
 /-- What's selected, with what's typed there and the caret in it. -/
 def selected (w : Boxed.Window) : String :=
   let typing := w.m.selection.bind fun sel => sel.editing.map fun e =>
@@ -242,7 +325,7 @@ unsafe def played (give : Model → IO (List Model.Edit)) (w : Boxed.Window) (wo
   let mut stranded := false
   for e in script word do
     let (answered, made) := w.respond e
-    stranded := stranded || made.any answered.strands
+    stranded := stranded || made.any fun m => (answered.edited m.emitted).strands
     let (next, left) ← outside give (w.step e)
     stranded := stranded || left
     w := next
@@ -260,14 +343,14 @@ unsafe def main (args : List String) : IO Unit := do
     let functions ← IO.mkRef []
     return Outside.edits rt memo functions files dialogs clipboard
   match args with
-  | ["time", path, width] => time path width.toNat!
+  | "time" :: width :: paths => for path in paths do time path width.toNat!
   | "check" :: paths => for path in paths do check path
   | "widths" :: paths => for path in paths do check path (selected := false)
   | ["walk", path, width] => walk path width.toNat!
   | "play" :: path :: words =>
     opened path fun doc => do
       let give ← giving (← Outside.Files.inMemory) .none (← Outside.Clipboard.inMemory)
-      let mut w := (← outside give (unseen doc)).1
+      let mut w := (← outside give (unseen { doc })).1
       for word in words do
         let (next, stranded) ← played give w word
         w := next
@@ -279,7 +362,7 @@ unsafe def main (args : List String) : IO Unit := do
       let mut bad := 0
       for r in [0:runs.toNat!] do
         IO.setRandSeed (seed.toNat! + r)
-        let mut w := (← outside give (unseen doc)).1
+        let mut w := (← outside give (unseen { doc })).1
         let mut done : List String := []
         for _ in [0:40] do
           let word ← fuzzWord
@@ -310,4 +393,4 @@ unsafe def main (args : List String) : IO Unit := do
     loop screen give (← IO.mkRef "progred boxes") { m := { doc, file := some path }, d := ← screen.density, width, height }
     screen.close
   | _ =>
-    IO.println "progred_boxes file.gid | play file.gid steps | fuzz file.gid runs seed | check files | widths files | walk file.gid width | time file.gid width"
+    IO.println "progred_boxes file.gid | play file.gid steps | fuzz file.gid runs seed | check files | widths files | walk file.gid width | time width files"
