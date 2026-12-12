@@ -1,0 +1,513 @@
+# Laws the editor might be held to
+
+A draft to pick from. Nothing in it is decided, and nothing new is proved.
+
+There are two kinds of law in this repo.
+
+- A **behavior law** says what the editor does, as someone using it would
+  say it: undo gives back what was there, Tab ends, a paste puts the value
+  there. It's stated of the model and its events, and it doesn't care how
+  the screen is kept up to date.
+- A **refinement law** says a fast way of doing something gives what the
+  plain way gives: the page kept between events is the page laid out from
+  nothing, the edits sent to the screen make the scene that's drawn. Those
+  are what deui is for, and they're all proved (section 6).
+
+The behavior laws proved so far are few, and they're of the parts
+(writing, undoing, a line's text), not of a whole event. This is a list of
+candidates for the rest: each a Lean statement with no proof.
+
+The statements are in `Spike/Candidates.lean`, which the build checks, so
+each still means something of the code as it is. They're quoted here.
+Where one can be, it's stated of `Window.step`, which is the whole of what
+one event does:
+
+```lean
+def step (w : Window) (e : App.Event) : Window
+```
+
+## How each was looked at
+
+`progred_play` plays events picked at random (keys, the pointer, the
+window's size) through the editor with no window. With `candidates`, it
+looks at each candidate it can at every step:
+
+```
+.lake/build/bin/progred_play examples/tour.gid fuzz 300 7 candidates
+```
+
+The numbers below are from 800 runs of forty steps: 300 on
+`examples/tour.gid` (seed 7), 300 on `examples/projections.gid` (seed 11)
+and 200 on an empty document (seed 3). **Looking proves nothing.** It
+finds candidates that are false, and it found several.
+
+Each candidate has one of these:
+
+- **proved**: a theorem, named.
+- **looked at**: tried so many times, never failed. Not proved.
+- **false**: there's an example. Either the statement is wrong, or the
+  editor is.
+- **not looked at**: stated only.
+
+## What it found
+
+Two things that look like bugs in the editor. Neither is fixed.
+
+1. **Tab gets stuck at the end of a plain record** (3.3). In a new
+   document, `<tab> note <enter>`, `{`, then Tab forever: the selection
+   stays on the record's end, open for a label. At a label, Tab stops
+   typing, which rests on the record; the next stop after the record's
+   own mark is that same end again, when nothing inside the record is a
+   stop.
+
+   ```
+   .lake/build/bin/progred_play '<tab> note <enter>' '{' '<tab>' '<tab>' '<tab>'
+   ```
+
+2. **A copied text, pasted onto another text, types `{`** (4.4). Copy
+   with nothing of a line selected puts the value on the clipboard as a
+   GID document; pasting where a caret is types the first line of that
+   document's text, not the text that was copied. `Model.pasted`'s own
+   docstring says otherwise.
+
+   ```
+   .lake/build/bin/progred_play '<tab> note <enter> "hello <enter>' '<enter> <enter> "x <enter>' '<up>' '<c-c>' '<down>' '<c-v>'
+   ```
+
+And four candidates that are false as stated, where the statement may be
+what's wrong:
+
+3. **A selection open for a value, where there is one** (3.1, 3.2). A
+   lambda's name that isn't a text (a value pasted there) is drawn as an
+   empty place. Left onto it gives a selection that's `pending` at a path
+   that has a value. So Right, then Left, doesn't come back to the same
+   place, and "open for a value means there's none" isn't so.
+4. **A character typed, then Backspace** (2.1) is false for a combining
+   mark: it joins the letter before it, and Backspace erases both, since
+   it erases what ICU says is one character to a reader.
+5. **A new cell's id is new** (1.6) is false with no assumption: a model
+   that has run out of ids gives the default one.
+6. **Text cut from a query, pasted back** (4.3c) becomes a value: a
+   query (what's typed to a picker) isn't in the document, so the paste
+   lands as one. Probably right as it is.
+
+## 1. The document, and undo
+
+Proved already, of the parts:
+
+| law | says |
+| --- | --- |
+| `Model.write_doc` | writes give the document the plain definition of each write gives |
+| `Model.write_undone` | a write, undone, gives the document, the folds and the selection (at rest) there were, and the undo steps there were |
+| `Model.enact_joined` | a keystroke in a run of typing joins the run's step: one undo takes the whole run back |
+| `Model.undone_redone`, `Model.redone_undone` | undo then redo, and redo then undo, give the document and folds back |
+| `Model.opened_doc` | a document opened is that document, with nothing selected and nothing to undo |
+| `Model.back_ok` | a change taken back gives the root, the selection and the folds as they were |
+
+What's missing is the step from the parts to an event: that every event
+that changes the document does it through these.
+
+### 1.1 Every event is accounted for
+
+Whatever one event does to the document, undo knows of it. This is the
+one I'd pick first: it's what makes "undo gives it back" true of the
+editor and not just of `Model.write`.
+
+```lean
+/-- An event that's one thing done: not several characters typed at once. -/
+def single : App.Event → Prop
+  | .text t => t.length ≤ 1
+  | _ => True
+
+/-- What one event may have done to the document, as undo sees it, from the
+model before (`a`) to the model after (`b`). -/
+inductive Accounted (a b : Model) : Prop
+  -- the document is the same, and so are undo and redo
+  | nothing (doc : b.doc = a.doc) (undo : b.undo.length = a.undo.length) (redo : b.redo.length = a.redo.length)
+  -- one new step to undo, nothing to redo, and undoing it gives the document before
+  | step (undo : b.undo.length = a.undo.length + 1) (redo : b.redo = []) (back : b.undone.sameDoc a)
+  -- a keystroke joined to a run of typing: one undo takes back the whole run
+  | joined (run : a.typingRun = true) (undo : b.undo.length = a.undo.length) (back : b.undone.sameDoc a.undone)
+  -- a step taken back, or made again, and the other gives the document before
+  | undone (is : b.sameDoc a.undone) (again : b.redone.sameDoc a)
+  | redone (is : b.sameDoc a.redone) (back : b.undone.sameDoc a)
+  -- another document, which only happens with nothing unsaved, or from a prompt that asked
+  | another (undo : b.undo = []) (redo : b.redo = []) (asked : a.dirty = false ∨ a.prompt.isSome)
+
+def accounted : Prop := ∀ (w : Window) (e : App.Event), single e → Accounted w.m (w.step e).m
+```
+
+`sameDoc` is the same root, each cell defined the same, and the same
+folds.
+
+**Looked at** 42,015 times, never failed.
+
+### 1.1b A run of typing has a step to join
+
+```lean
+def run_joins : Prop := ∀ (w : Window) (e : App.Event),
+  (w.m.typingRun = true → w.m.undo ≠ []) → (w.step e).m.typingRun = true → (w.step e).m.undo ≠ []
+```
+
+**Looked at** 35,115 times, never failed. `enact_joined` assumes it.
+
+### 1.2 Moving leaves the document
+
+The arrows, Home, End, Escape, the pointer moved or let go, the wheel and
+the window's size write nothing.
+
+```lean
+def moving_doc : Prop := ∀ (w : Window) (e : App.Event), moves e = true → (w.step e).m.doc = w.m.doc
+```
+
+**Looked at** 13,564 times, never failed.
+
+### 1.3 Undo, then redo, as keys
+
+`undone_redone` is of the model's two functions. This is of the keys, with
+no menu open and no prompt asking (`quiet`).
+
+```lean
+def undo_redo : Prop := ∀ w : Window, quiet w → w.m.undo ≠ [] →
+  ((w.step (ctrl 'z')).step (ctrl 'z' true)).m.sameDoc w.m
+```
+
+**Looked at** 7,208 times, never failed.
+
+### 1.4 Settling leaves the document
+
+After each event the window moves the selection to somewhere that's drawn
+and scrolls to it (`Window.settled`). That writes nothing.
+
+```lean
+def settled_doc : Prop := ∀ w : Window, w.settled.m.doc = w.m.doc
+```
+
+**Not looked at.** True by reading the definition.
+
+### 1.5 The library's cells aren't written
+
+```lean
+def library_kept : Prop := ∀ (w : Window) (e : App.Event) (c : CellId),
+  w.m.library.any (·.1 == c) = true → (w.step e).m.doc.cells[c]? = w.m.doc.cells[c]?
+```
+
+**Looked at** 35,115 times, never failed.
+
+### 1.6 A new cell's id is new
+
+```lean
+def fresh_new : Prop := ∀ m : Model, m.doc.cells[m.fresh.1]? = none
+```
+
+**False** as stated: `Model.fresh` gives the default id when the model's
+ids have run out. The world outside adds 64 when there are fewer than
+32, after each batch of events, so the law that could hold is that a
+batch never uses more than the model has. And the ids are random,
+so "no document has this one already" is an assumption, not a theorem.
+
+### 1.7 No quitting with changes, unasked
+
+```lean
+def asked_first : Prop := ∀ (w : Window) (e : App.Event),
+  w.m.dirty = true → w.m.prompt = none → w.m.quitAsked = false → (w.step e).m.quitAsked = false
+```
+
+**Looked at** 8,295 times, never failed. The `another` case of 1.1 says
+the same of New and Open.
+
+## 2. Text
+
+Proved already:
+
+| law | says |
+| --- | --- |
+| `Model.retype_typed` | a line retyped is, to its readers, the text and caret that were typed |
+| `Model.typedIn_line`, `Model.typedIn_line_ok` | the text a caret is in is the document's, and the caret is within it |
+
+### 2.1 A character typed, then Backspace, leaves the document
+
+```lean
+def typed_back : Prop := ∀ (w : Window) (sel : Selection) (caret : Nat) (rested : Bool) (c : Char),
+  quiet w → w.m.selection = some sel → sel.editing = some (.line caret caret rested) →
+    ((w.step (.text c.toString)).step (.key Model.keyBackspace true 0)).m.doc = w.m.doc
+```
+
+**False** for a combining mark (found by hand, not by the fuzz, which
+tried `x` 2,332 times and never failed). It needs "a character that's one
+to a reader on its own" in place of `c : Char`.
+
+### 2.2 A text is written as typed
+
+`retype_typed` says what a line's readers see. This says what's in the
+document.
+
+```lean
+def text_written : Prop := ∀ (m : Model) (sel : Selection) (f : Deui.Field),
+  ((m.at? sel.path).bind (·.text?)).isSome → m.doc.writable m.library sel.path = true →
+    ((Model.retype m sel f).at? sel.path).bind (·.text?) = some f.text
+```
+
+**Not looked at.**
+
+## 3. The selection
+
+Proved already:
+
+| law | says |
+| --- | --- |
+| `Window.play_grounded` | after any events, the selection is somewhere that's drawn, or nothing's selected |
+
+### 3.1 The selection fits the document
+
+```lean
+structure Selection where
+  path : Path
+  stage : Stage                -- edge: resting on a value; pending: open for a value; label: open for a label
+  editing : Option Editing     -- a query a picker answers, a caret in a line, or a draft
+  anchor : Option Path
+
+/-- A selection that fits its document. -/
+structure Fits (m : Model) (sel : Selection) : Prop where
+  edge : sel.stage = .edge → (m.at? sel.path).isSome
+  pending : sel.stage = .pending → m.at? sel.path = none
+  label : sel.stage = .label → ∃ fields, m.at? sel.path = some (.record fields)
+  caret : (sel.editing.any fun e => !e.picker) = true → ((m.at? sel.path).bind Model.lineOf).isSome
+
+def fits : Prop := ∀ (w : Window) (e : App.Event),
+  (∀ sel, w.m.selection = some sel → Fits w.m sel) →
+    ∀ sel, (w.step e).m.selection = some sel → Fits (w.step e).m sel
+```
+
+(`Selection` is shortened here to what matters.)
+
+**False**, by `pending` (finding 3). In the runs themselves each part
+never failed: `edge` 7,345 times, `pending` 6,645, `label` 279, `caret`
+4,382. The example came from a step tried to the side, for 3.2.
+
+### 3.1e A menu and a prompt aren't both open
+
+```lean
+def one_open : Prop := ∀ (w : Window) (e : App.Event),
+  (w.m.menu = none ∨ w.m.prompt = none) → ((w.step e).m.menu = none ∨ (w.step e).m.prompt = none)
+```
+
+**Looked at** 35,115 times, never failed.
+
+### 3.2 Right, then Left, is where it was
+
+When Right moved the selection, Left moves it back. And the other way.
+
+```lean
+/-- Where a selection is: its path and its stage. -/
+def place (w : Window) : Option (Path × Stage) := w.m.selection.map fun s => (s.path, s.stage)
+
+def there_back (out back : UInt32) : Prop := ∀ w : Window, quiet w → (place w).isSome →
+  (place (w.step (arrow out))).isSome → place (w.step (arrow out)) ≠ place w →
+    place ((w.step (arrow out)).step (arrow back)) = place w
+
+def right_left : Prop := there_back Model.keyRight Model.keyLeft
+def left_right : Prop := there_back Model.keyLeft Model.keyRight
+```
+
+**False**: Right then Left failed 11 of 2,718 times, Left then Right 2 of
+466, all of them finding 3.
+
+### 3.3 Tab ends
+
+From nothing selected, Tab enough times comes to nothing selected again.
+
+```lean
+def tabs (w : Window) : Nat → Window
+  | 0 => w
+  | n + 1 => (tabs w n).step (.key Model.keyTab true 0)
+
+def tab_ends : Prop := ∀ w : Window, quiet w → w.m.selection = none → ∃ n, 0 < n ∧ (tabs w n).m.selection = none
+```
+
+**False**: 43 of 800 runs ended on a document where Tab never ends. This
+is bug 1.
+
+### 3.4 Tab goes through every place it stops at
+
+```lean
+/-- The places Tab stops at that a window draws. -/
+def stops (w : Window) : List Occ :=
+  w.page.pieces.flatMap fun p => p.fitted.occs.filter fun o => Model.isTabStop o.kind
+
+def tab_every : Prop := ∀ (w : Window) (o : Occ), quiet w → w.m.selection = none → o ∈ stops w → o.kind ≠ .entryPoint →
+  ∃ n sel, (tabs w n).m.selection = some sel ∧ sel.path = o.path
+```
+
+**Looked at** 757 times (the runs where Tab ended), never failed.
+
+### 3.5 Tab, then Shift+Tab, is where it was
+
+Of a place that's still drawn once the selection has left it. The hole a
+delete leaves is only there while it's selected, so Tab from it can't come
+back (4 of 4 times, as expected).
+
+```lean
+def tab_back : Prop := ∀ (w : Window) (sel : Selection), quiet w → w.m.selection = some sel →
+  (∃ o ∈ stops (w.step (.key Model.keyTab true 0)), o.path = sel.path) →
+    place ((w.step (.key Model.keyTab true 0)).step (.key Model.keyTab true 1)) = place w
+```
+
+**Looked at** 1,527 times, never failed.
+
+### 3.6 A press selects what's under it
+
+```lean
+def press_selects : Prop := ∀ (w : Window) (x y : Float) (at_ : Point) (piece : Piece) (o : Occ) (sel : Selection),
+  quiet w → (w.laid.targetAt (App.pointAt x y)) = none →
+  w.page.pieceAt (App.pointAt x y - w.origin) = some (at_, piece) →
+  occAt piece (App.pointAt x y - w.origin - at_) = some o → o.kind ≠ .entryPoint → Model.selectionOf o = some sel →
+    (w.step (.press x y 0 true 1 0)).m.selection.map (·.path) = some sel.path
+
+def press_nothing : Prop := ∀ (w : Window) (x y : Float),
+  quiet w → (w.laid.targetAt (App.pointAt x y)) = none →
+  ((w.page.pieceAt (App.pointAt x y - w.origin)).bind fun (at_, piece) =>
+    occAt piece (App.pointAt x y - w.origin - at_)) = none →
+    (w.step (.press x y 0 true 1 0)).m.selection = none
+```
+
+**Looked at**: a press on something 62 times, on nothing 631 times, never
+failed. This one reads badly: it says a press selects what the code finds
+under it, in the code's own words. A better one would say it of what's
+drawn there.
+
+### 3.7 Escape, four times, leaves everything
+
+```lean
+def escape_leaves : Prop := ∀ w : Window,
+  let left := (List.replicate 4 (arrow Model.keyEscape)).foldl Window.step w
+  left.m.selection = none ∧ left.m.menu = none ∧ left.m.prompt = none
+```
+
+**Looked at** 800 times, never failed.
+
+### 3.8 The scroll is within the page
+
+```lean
+def scroll_within : Prop := ∀ (w : Window) (e : App.Event),
+  w.scroll = w.within w.page w.scroll → (w.step e).scroll = (w.step e).within (w.step e).page (w.step e).scroll
+```
+
+**Looked at** 35,115 times, never failed.
+
+### 3.9 After a key, the selection shows
+
+`play_grounded` says the selection is drawn in the page. This says it's in
+the part of the page the window shows, when it's small enough to be.
+
+```lean
+def shows (w : Window) : Prop := ∀ at_ room, w.page.selectedRoom = some (at_, room) →
+  let top : Offset := (w.margin : Offset) + at_.y - room.ascent
+  let bottom : Offset := (w.margin : Offset) + at_.y + room.descent
+  let view : Offset := ((w.height - w.bar : Pixels) : Offset)
+  (bottom - top).count + 2 * ((w.d.px 8 : Pixels) : Offset).count ≤ view.count →
+    w.scroll.count ≤ top.count ∧ bottom.count ≤ w.scroll.count + view.count
+
+def key_shows : Prop := ∀ (w : Window) (code mods : UInt32),
+  quiet w → quiet (w.step (.key code true mods)) → shows (w.step (.key code true mods))
+```
+
+**Looked at** 7,993 times, never failed.
+
+## 4. The clipboard
+
+An event that copies or pastes goes through the world outside
+(`Outside.edits`, in `IO`), so no law of `Window.step` can say what the
+clipboard gets or gives. These are of the model's two halves: what's put
+on the clipboard (`Model.clipping`) and what a text from it does
+(`Model.pasted`).
+
+### 4.1 What's copied reads back
+
+```lean
+def copied_reads : Prop := ∀ (m : Model) (sel : Selection) (v : Value) (others : List (String × CellId)),
+  m.selection = some sel → m.at? sel.path = some v →
+    ∃ text, Model.clipping m = some text ∧ (GidText.load others text).map (·.root) = .ok (some v)
+```
+
+**Not looked at.** It should follow from `GidText.load_write` in a few
+lines.
+
+### 4.2 A value pasted in an empty place is there
+
+```lean
+def pasted_value : Prop := ∀ (m : Model) (sel : Selection) (text : String) (clip : Document) (v : Value),
+  m.selection = some sel → sel.editing = none → sel.stage = .pending → clip.root = some v →
+  (m.doc.set sel.path v).isSome →
+    (Model.pasted m text (some clip)).at? sel.path = some v
+```
+
+**Looked at** as events, through a clipboard: copy, Tab to an empty place,
+paste, 656 times, never failed. The statement itself wasn't.
+
+### 4.3 Cut, then paste, gives the document back
+
+No Lean statement yet: it needs the clipboard between the two. As events:
+a value, 601 times, never failed; text selected in a line, 60 times, never
+failed; text selected in a query, **9 of 25 failed** (finding 6).
+
+### 4.4 A copied line, pasted in a line, puts its text there
+
+```lean
+def pasted_line : Prop := ∀ (m : Model) (sel : Selection) (caret : Nat) (rested : Bool) (text : String)
+    (clip : Document) (v : Value) (s : String),
+  m.selection = some sel → sel.editing = some (.line caret caret rested) →
+  clip.root = some v → Model.lineOf v = some s → (∀ c ∈ s.toList, c ≠ '\n' ∧ c ≠ '\r') →
+    let made := Model.pasted m text (some clip)
+    (made.selection.bind fun now => now.editing.map (made.typedIn now)) =
+      some ((m.typedIn sel (.line caret caret rested)).put s)
+```
+
+**False**: bug 2.
+
+## 5. Files
+
+Proved already:
+
+| law | says |
+| --- | --- |
+| `GidText.load_write` | a document written as text, and read, is that document |
+
+Nothing can be stated of saving and opening as the editor does them:
+"saved, then opened, is the same document", "a save that fails leaves the
+changes marked unsaved", "opening a file that can't be read leaves the
+document". All of that is in `Outside.edits`, which is in `IO`. To have
+laws there, the world outside would be split in two: what it's asked and
+what it answers as plain data, and a pure function from the model and the
+answers to the model. Then these are laws of that function. The same
+split would let 4.2 and 4.3 be stated of events.
+
+## 6. The view (refinement laws)
+
+All proved; listed so the two kinds can be seen side by side.
+
+| law | says |
+| --- | --- |
+| `Editor.emitted_all` | the edits a model says it made, run on the model before, give it |
+| `Boxed.paged_ok`, `Boxed.paged_pieces` | the page kept between events is the page laid out from nothing |
+| `Boxed.parts_ok`, `Rows.edits_ok` | the parts the screen keeps, moved by the edits, are the parts of the new page |
+| `Window.play_frame` | after any events, the edits sent to the screen make the scene of the window |
+
+## What I'd pick
+
+If the aim is a small set of laws that say what an editor must never get
+wrong:
+
+1. **1.1 Every event is accounted for.** Nothing changes the document
+   behind undo's back. With 1.2 and 1.5 as its easy companions.
+2. **3.1 The selection fits the document**, once finding 3 is settled
+   either way. Most handlers lean on it without saying so.
+3. **3.3 and 3.4, Tab ends and goes everywhere**, once bug 1 is fixed. The
+   keyboard reaches everything, and can leave.
+4. **4.1 and 4.2, what's copied is what's pasted**, with bug 2 fixed and
+   4.4 beside them.
+5. **The split of the world outside** (section 5), so that saving, opening
+   and the clipboard can have laws at all. That's a change to the code's
+   shape, not a law.
+
+The rest are worth having but wouldn't change what I trust.

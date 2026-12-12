@@ -176,7 +176,9 @@ module does.
 [Progred](https://github.com/jbrownson/progred), in Lean, with Skinny, a
 subset of Lean, as its language in place of Grap. It's a separate library that depends
 on `Deui`, never the reverse. `docs/progred-port.md` says what the Rust
-version does, what this one decides, and what isn't here yet.
+version does, what this one decides, and what isn't here yet. `docs/laws.md`
+is a draft of laws the editor might be held to, as Lean statements with
+no proofs (`Spike/Candidates.lean`), and how each fared when looked at.
 
 - `Gid.lean`, `Kinds.lean`, `Builtin.lean`: the data. A document is a root
   value and a table of cells; a value is a cell, a blob, a list or a record
@@ -342,6 +344,7 @@ lake build progred && .lake/build/bin/progred examples/tour.gid # Progred, on a 
 lake build progred_play && .lake/build/bin/progred_play # plays keys through Progred, with no window
 .lake/build/bin/progred_play '<tab> note <enter> eva <enter> add <enter> 1 <enter> <tab> 2 <enter>' # or keys of your own
 .lake/build/bin/progred_play examples/tour.gid fuzz 300 # or keys, the pointer and the window's size picked at random, saying only what went wrong
+.lake/build/bin/progred_play examples/tour.gid fuzz 300 7 candidates # and how the candidate laws of docs/laws.md fared
 .lake/build/bin/progred examples/projections.gid        # kinds drawn by projections in the document
 lake build gid_show && .lake/build/bin/gid_show 400 examples/tour.gid  # a file's page as text, at a width
 lake build progred_measure && .lake/build/bin/progred_measure 1000 examples/tour.gid 1000  # what laying out and each kind of event take, on the tour and a notebook of 1000 entries

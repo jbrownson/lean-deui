@@ -97,9 +97,11 @@ lean_exe progred where
 lean_exe progred_measure where
   root := `Spike.Measure
 
-/-- What the tools that run the editor with no window share. -/
+/-- What the tools that run the editor with no window share, and the
+candidate laws (`Spike/Candidates.lean`): statements with no proofs, built
+so that each still means something of the code as it is. -/
 lean_lib Spike where
-  roots := #[`Spike.Script, `Spike.Notebook, `Spike.Shown]
+  roots := #[`Spike.Script, `Spike.Notebook, `Spike.Shown, `Spike.Candidates]
 
 /-- Prints how wide some texts are in each font. -/
 lean_exe text_widths where

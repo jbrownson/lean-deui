@@ -109,10 +109,228 @@ either defines. -/
 def sameDocument (a b : Document) : Bool :=
   equal a.root b.root && ((a.cells.toList ++ b.cells.toList).map (·.1)).all fun c => equal a.cells[c]? b.cells[c]?
 
+
+/-! ## Candidate laws, looked at
+
+`docs/laws.md` lists laws the editor might be held to. With `candidates`
+after `fuzz`, each that can be looked at is, at every step of the fuzz,
+and what's said at the end is how often each was tried and failed, with
+the steps before the first failure. These are numbered as they are there.
+Looking proves nothing: it finds the ones that are false. -/
+
+/-- Each candidate looked at: how often it was tried and failed, and the
+steps before its first failure. -/
+abbrev Tally := IO.Ref (List (String × Nat × Nat × String))
+
+def Tally.note (t : Tally) (name : String) (ok : Bool) (trail : String) : IO Unit :=
+  t.modify fun rows =>
+    match rows.find? (·.1 == name) with
+    | some (_, tried, failed, first) =>
+      (name, tried + 1, (if ok then failed else failed + 1), (if !ok && first.isEmpty then trail else first)) ::
+        rows.filter (·.1 != name)
+    | none => (name, 1, (if ok then 0 else 1), (if ok then "" else trail)) :: rows
+
+/-- Whether what an event did to the document is something undo knows
+of: nothing; a step, which taken back gives the document before; a
+keystroke joined to a run of typing; a step taken back, or made again; or
+another document, with no changes lost unasked. -/
+def accounted (a b : Model) : Bool :=
+  let same := sameDocument a.doc b.doc
+  (same && b.undo.length == a.undo.length && b.redo.length == a.redo.length) ||
+  (b.undo.length == a.undo.length + 1 && b.redo.isEmpty && sameDocument b.undone.doc a.doc) ||
+  (a.typingRun && b.undo.length == a.undo.length && !a.undo.isEmpty && b.redo.isEmpty &&
+    sameDocument b.undone.doc a.undone.doc) ||
+  (b.undo.length + 1 == a.undo.length && b.redo.length == a.redo.length + 1 && sameDocument b.doc a.undone.doc &&
+    sameDocument b.redone.doc a.doc) ||
+  (b.redo.length + 1 == a.redo.length && b.undo.length == a.undo.length + 1 && sameDocument b.doc a.redone.doc &&
+    sameDocument b.undone.doc a.doc) ||
+  (b.undo.isEmpty && b.redo.isEmpty && (!a.dirty || a.prompt.isSome))
+
+/-- Where a window's selection is: its path and stage. -/
+def whereAt (w : Boxed.Window) : Option (Path × Stage) := w.m.selection.map fun s => (s.path, s.stage)
+
+/-- A path, said in full. -/
+def fullPath (path : Path) : String := " ".intercalate (path.map fun
+  | .key c => c.short
+  | .element p => s!"#{p}"
+  | .follow => "→")
+
+/-- A window's selection, said in full. -/
+def full (w : Boxed.Window) : String :=
+  match w.m.selection with
+  | some s => s!"[{repr s.stage} {fullPath s.path} anchor {(s.anchor.map fullPath).getD "-"}]"
+  | none => "[none]"
+
+/-- The places Tab stops at that a window draws. -/
+def tabStops (w : Boxed.Window) : List Occ :=
+  w.page.pieces.flatMap fun p => p.fitted.occs.filter fun o => Model.isTabStop o.kind
+
+/-- The candidates looked at for one event, from the window before it to
+the window after. Some are of a step or two tried from the window before,
+which is left as it was. The clipboard's are tried one time in six, with
+evaluations kept apart from the run's own (`give2`). -/
+unsafe def candidates (t : Tally) (give2 : Model → IO (List Model.Edit)) (clipboard : Outside.Clipboard)
+    (w : Boxed.Window) (e : App.Event) (next : Boxed.Window) (trail : String) : IO Unit := do
+  let quiet := w.m.menu.isNone && w.m.prompt.isNone
+  let stepped := w.step e
+  let ctrl (c : Char) : App.Event := .key c.toNat.toUInt32 true 2
+  -- Moving never changes the document.
+  let moving : Bool := match e with
+    | .key code true _ => [63232, 63233, 63234, 63235, 63273, 63275, 27].contains code
+    | .move .. | .scroll .. | .leave | .resize .. | .density .. => true
+    | .press _ _ _ false _ _ => true
+    | _ => false
+  if moving then t.note "1.2 moving leaves the document" (sameDocument w.m.doc stepped.m.doc) trail
+  -- Every change of the document is one undo knows of.
+  let atoms : List App.Event := match e with
+    | .text s => s.toList.map fun c => .text c.toString
+    | e => [e]
+  let mut a := w
+  for atom in atoms do
+    let b := a.step atom
+    t.note "1.1 every event is accounted for" (accounted a.m b.m) trail
+    a := b
+  if w.m.dirty && w.m.prompt.isNone && !w.m.quitAsked then
+    t.note "1.7 no quitting with changes, unasked" (!stepped.m.quitAsked) trail
+  -- Undo then redo.
+  if quiet && !w.m.undo.isEmpty then
+    let back := (w.step (ctrl 'z')).step (.key 'z'.toNat.toUInt32 true 3)
+    t.note "1.3 undo, then redo" (sameDocument back.m.doc w.m.doc) trail
+  -- What a selection's stage says of what's there.
+  if let some sel := next.m.selection then
+    let there := next.m.at? sel.path
+    if sel.stage == .edge then t.note "3.1a resting, there's a value" there.isSome (trail ++ " | " ++ full next)
+    if sel.stage == .pending then t.note "3.1b open for a value, there's none" there.isNone (trail ++ " | " ++ full next)
+    if sel.stage == .label then
+      t.note "3.1c a label's place is a record" (match there with | some (.record _) => true | _ => false) (trail ++ " | " ++ full next)
+    match sel.editing with
+    | some (.line ..) | some (.draft _) =>
+      t.note "3.1d a caret is in a line" (there.bind Model.lineOf).isSome (trail ++ " | " ++ full next)
+    | _ => pure ()
+  t.note "3.1e a menu and a prompt aren't both open" (!(next.m.menu.isSome && next.m.prompt.isSome)) trail
+  t.note "1.1b a run of typing has a step to join" (!next.m.typingRun || !next.m.undo.isEmpty) trail
+  -- The scroll stays in the page.
+  t.note "3.8 the scroll is within the page" (next.scroll == next.within next.page next.scroll) trail
+  -- After a key, the selection shows.
+  match e with
+  | .key _ true _ | .text _ =>
+    if quiet && next.m.menu.isNone && next.m.prompt.isNone then
+      if let some (at_, room) := next.page.selectedRoom then
+        let top : Offset := (next.margin : Offset) + at_.y - room.ascent
+        let bottom : Offset := (next.margin : Offset) + at_.y + room.descent
+        let view : Offset := ((next.height - next.bar : Pixels) : Offset)
+        if (bottom - top).count + 2 * ((next.d.px 8 : Pixels) : Offset).count ≤ view.count then
+          t.note "3.9 after a key the selection shows"
+            (next.scroll.count ≤ top.count && bottom.count ≤ next.scroll.count + view.count) trail
+  | _ => pure ()
+  -- The library's cells aren't written.
+  t.note "1.5 the library's cells aren't written"
+    (w.m.library.all fun (c, _) => equal next.m.doc.cells[c]? w.m.doc.cells[c]?) trail
+  if quiet then
+    if let some sel := w.m.selection then
+      -- A character typed in a line, then Backspace.
+      if let some (.line c anchor _) := sel.editing then
+        if c == anchor then
+          let text := (w.m.typedIn sel (.line c anchor)).text
+          let w2 := (w.step (.text "x")).step (.key 127 true 0)
+          let text2 := w2.m.selection.bind fun s => s.editing.map fun e => (w2.m.typedIn s e).text
+          t.note "2.1 a character typed, then Backspace" (sameDocument w2.m.doc w.m.doc && text2 == some text) trail
+      -- Right then Left.
+      if sel.stage == .edge then
+        let w1 := w.step (.key 63235 true 0)
+        if whereAt w1 != whereAt w && (whereAt w1).isSome then
+          t.note "3.2 Right, then Left" (whereAt (w1.step (.key 63234 true 0)) == whereAt w)
+            (trail ++ s!" | from {full w} to {full w1} back to {full (w1.step (.key 63234 true 0))}")
+        let w1 := w.step (.key 63234 true 0)
+        if whereAt w1 != whereAt w && (whereAt w1).isSome then
+          t.note "3.2b Left, then Right" (whereAt (w1.step (.key 63235 true 0)) == whereAt w)
+            (trail ++ s!" | from {full w} to {full w1} back to {full (w1.step (.key 63235 true 0))}")
+      -- Tab then Shift+Tab, from a place Tab stops at with nothing typed.
+      let empty := match sel.editing with
+        | some (.query typed _) => typed.text.isEmpty
+        | none => true
+        | _ => false
+      if sel.stage != .edge && empty then
+        let w1 := w.step (.key 9 true 0)
+        -- Only of a place that's still there once the selection has left it.
+        let still := (tabStops w1).any fun o =>
+          if o.kind == .entryPoint then sel.anchor == some o.path else o.path == sel.path
+        if whereAt w1 != whereAt w && (whereAt w1).isSome then
+          let w2 := w1.step (.key 9 true 1)
+          if still then
+            let place (w : Boxed.Window) := w.m.selection.map fun s => (s.stage, (s.anchor.map fun a => (true, a)).getD (false, s.path))
+            t.note "3.5 Tab, then Shift+Tab" (place w2 == place w)
+              (trail ++ s!" | from {full w} to {full w1} back to {full w2}")
+          else t.note "3.5b Tab, then Shift+Tab, from a place that's gone once left" (whereAt w2 == whereAt w) trail
+  -- A press selects what's under it.
+  match e with
+  | .press x y 0 true clicks mods =>
+    if quiet && clicks == 1 && mods == 0 then
+      let laid := w.laid
+      if (laid.targetAt (App.pointAt x y)).isNone then
+        let p := App.pointAt x y - laid.origin
+        match (laid.page.pieceAt p).bind fun (at_, piece) => Boxed.occAt piece (p - at_) with
+        | some o =>
+          if o.kind != .entryPoint then
+            match Model.selectionOf o with
+            | some s =>
+              t.note "3.6 a press selects what's under it" (stepped.m.selection.map (·.path) == some s.path) trail
+            | none => pure ()
+        | none => t.note "3.6b a press on nothing selects nothing" stepped.m.selection.isNone trail
+  | _ => pure ()
+  -- The clipboard, now and then: these go through the world outside.
+  if quiet && (← IO.rand 0 5) == 0 then
+    let held ← clipboard.get
+    if w.m.can .cut then
+      let (w1, _) ← played give2 w [ctrl 'x']
+      let (w2, _) ← played give2 w1 [ctrl 'v']
+      let kind := match w.m.selection.bind (·.editing) with
+        | some (.query ..) => if w.m.typedSelected.isSome then "4.3c cut, then paste: a query's text" else "4.3a cut, then paste: a value"
+        | some _ => if w.m.typedSelected.isSome then "4.3b cut, then paste: a line's text" else "4.3a cut, then paste: a value"
+        | none => "4.3a cut, then paste: a value"
+      t.note kind (sameDocument w2.m.doc w.m.doc) trail
+    if w.m.typedSelected.isNone then
+      if let some sel := w.m.selection then
+        if let some v := w.m.at? sel.path then
+          let (w1, _) ← played give2 w [ctrl 'c']
+          let (w2, _) ← played give2 w1 [.key 9 true 0]
+          if let some hole := w2.m.selection then
+            if hole.stage == .pending && hole.path != sel.path && w2.m.doc.writable w2.m.library hole.path then
+              let (w3, _) ← played give2 w2 [ctrl 'v']
+              t.note "4.2 copy, then paste in an empty place" (equal (w3.m.at? hole.path) (some v)) trail
+    clipboard.set held
+
+/-- Tab, from nothing selected, goes through every place it stops at, and ends with nothing selected. -/
+unsafe def tabsVisit (t : Tally) (w : Boxed.Window) (trail : String) : IO Unit := do
+  let mut w := w
+  for _ in [0:4] do w := w.step (.key 27 true 0)
+  if w.m.selection.isSome || w.m.menu.isSome || w.m.prompt.isSome then
+    t.note "3.7 Escape, four times, leaves everything" false trail
+    return
+  t.note "3.7 Escape, four times, leaves everything" true trail
+  let stops := tabStops w
+  let mut seen : List Selection := []
+  let mut n := 0
+  w := w.step (.key 9 true 0)
+  while n < 400 && w.m.selection.isSome do
+    seen := w.m.selection.toList ++ seen
+    w := w.step (.key 9 true 0)
+    n := n + 1
+  let all := stops.all fun o => seen.any fun s =>
+    if o.kind == .entryPoint then s.anchor == some o.path else s.path == o.path
+  t.note "3.3 Tab ends with nothing selected" (n < 400)
+    (trail ++ s!" ({n} tabs, {stops.length} stops; the last: {(seen.take 5).map fun s => named (some s)})")
+  if n < 400 then
+    let missed := stops.filter fun o => !seen.any fun s =>
+      if o.kind == .entryPoint then s.anchor == some o.path else s.path == o.path
+    t.note "3.4 Tab goes through every place" all
+      (trail ++ s!" ({n} tabs, {stops.length} stops; missed {missed.map fun o => (named (some { path := o.path }), repr o.kind)})")
+
 /-- With arguments, plays each as a step, from an empty document, or from
 the file that's the first argument; with none, plays the walk below. With
 `fuzz`, a number of runs and a seed, plays forty steps at random each run,
-then takes every step back, and says what went wrong. With `unwind`, plays
+then takes every step back, and says what went wrong; and with
+`candidates` too, how the candidate laws fared. With `unwind`, plays
 the steps after it, takes every step back, and says whether that's the
 document it began from. -/
 unsafe def main (args : List String) : IO Unit := do
@@ -135,6 +353,9 @@ unsafe def main (args : List String) : IO Unit := do
   let files ← Outside.Files.inMemory
     (if words.head? == some "fuzz" then some (GidText.write doc Builtin.library) else none)
   let give := Outside.edits rt memo functions files .none clipboard
+  let give2 := Outside.edits rt (← IO.mkRef []) (← IO.mkRef []) files .none clipboard
+  let tally : Tally ← IO.mkRef []
+  let looking := words.contains "candidates"
   let start : IO Boxed.Window := do return (← Outside.given give (unseen { doc })).1.sent
   -- Every step taken back: Escape leaves a menu or a prompt, and again leaves what's being typed.
   let unwound (w : Boxed.Window) : IO Boxed.Window := do
@@ -162,6 +383,7 @@ unsafe def main (args : List String) : IO Unit := do
         let mut onTheWay : List String := []
         for e in script word do
           let (next, went) ← played give w [e]
+          if looking then candidates tally give2 clipboard w e next s!"seed {seed + r}: {" ".intercalate done}"
           onTheWay := (onTheWay ++ went).eraseDups
           w := next
           -- A document opened has no steps to take back or make again.
@@ -185,6 +407,7 @@ unsafe def main (args : List String) : IO Unit := do
           bad := bad + 1
           failed := true
           IO.println s!"seed {seed + r}: the document written can't be read ({e}), after: {" ".intercalate done}"
+      if looking then tabsVisit tally w s!"seed {seed + r}: {" ".intercalate done}"
       -- Every step taken back gives the document the run began from.
       if !failed then
         w ← unwound w
@@ -192,6 +415,8 @@ unsafe def main (args : List String) : IO Unit := do
           bad := bad + 1
           IO.println s!"seed {seed + r}: every step taken back doesn't give the document back, after: {" ".intercalate done}"
     IO.println s!"{runs} runs of forty steps, {bad} with something wrong"
+    for (name, tried, failed, first) in (← tally.get).toArray.qsort (fun a b => a.1 < b.1) do
+      IO.println s!"{name}: tried {tried}, failed {failed}{if first.isEmpty then "" else "\n    first: " ++ first}"
     return
   let mut w ← start
   if words.head? == some "unwind" then

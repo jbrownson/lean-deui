@@ -70,6 +70,10 @@ Read `README.md` first for what the repository is.
 - `docs/progred-port.md` is the reading map for `Progred/`: what the Rust
   version does, what this port decides, and what isn't here yet. Keep its
   last section true as things land.
+- `docs/laws.md` is a draft of behavior laws to pick from: candidates
+  stated in `Spike/Candidates.lean` with no proofs, and what
+  `progred_play … fuzz … candidates` found of each. A candidate that's
+  proved moves to `Progred/` as a theorem, and the doc says so.
 - `Progred` depends on `Deui`, never the reverse. Something Progred needs
   goes into `Deui` only when it's general.
 - A new cell id in source is minted with `openssl rand -hex 16`, and at run
