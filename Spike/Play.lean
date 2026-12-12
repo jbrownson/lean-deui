@@ -78,21 +78,27 @@ def show_ (w : Boxed.Window) : IO Unit := do
       IO.println ("  offers: " ++ ", ".intercalate ((offers.take 6).map fun o => (if o.isNew then "new " else "") ++ o.text ++ " (" ++ o.detail ++ ")"))
   | none => IO.println "  selection: none"
 
-/-- A window after events, and whether a handler or the world outside
-left the selection where nothing's drawn on the way. Settling lands it,
-on the nearest thing above; a handler does better to leave it somewhere
-itself. -/
+/-- A window after events, and what went wrong on the way. A handler or
+the world outside left the selection where nothing's drawn: settling
+lands it, on the nearest thing above, and a handler does better to leave
+it somewhere itself. Or the scene a screen would hold, taken along by
+each frame's edits, isn't the window's: the laws say it is
+(`Boxed.Window.play_frame`), and this looks. The window given is one
+that was sent, and so is the one given back. -/
 unsafe def played (give : Model → IO (List Model.Edit)) (w : Boxed.Window) (es : List App.Event) :
-    IO (Boxed.Window × Bool) := do
+    IO (Boxed.Window × List String) := do
   let mut w := w
   let mut stranded := false
+  let mut unsent := false
   for e in es do
     let (answered, made) := w.respond e
     stranded := stranded || made.any fun m => (answered.edited m.emitted).strands
     let (next, left) ← Outside.given give (w.step e)
     stranded := stranded || left
-    w := next
-  return (w, stranded)
+    unsent := unsent || run sceneEdits next.frame w.scene != next.scene
+    w := next.sent
+  return (w, (if stranded then ["the selection was left where nothing's drawn, and landed"] else []) ++
+    (if unsent then ["the scene the screen would hold isn't the window's"] else []))
 
 def enter := key 13
 def tab := key 9
@@ -129,7 +135,7 @@ unsafe def main (args : List String) : IO Unit := do
   let files ← Outside.Files.inMemory
     (if words.head? == some "fuzz" then some (GidText.write doc Builtin.library) else none)
   let give := Outside.edits rt memo functions files .none clipboard
-  let start : IO Boxed.Window := do return (← Outside.given give (unseen { doc })).1
+  let start : IO Boxed.Window := do return (← Outside.given give (unseen { doc })).1.sent
   -- Every step taken back: Escape leaves a menu or a prompt, and again leaves what's being typed.
   let unwound (w : Boxed.Window) : IO Boxed.Window := do
     let mut w := w
@@ -153,14 +159,14 @@ unsafe def main (args : List String) : IO Unit := do
       for _ in [0:40] do
         let word ← fuzzWord
         done := done ++ [word]
-        let mut stranded := false
+        let mut onTheWay : List String := []
         for e in script word do
-          let (next, left) ← played give w [e]
-          stranded := stranded || left
+          let (next, went) ← played give w [e]
+          onTheWay := (onTheWay ++ went).eraseDups
           w := next
           -- A document opened has no steps to take back or make again.
           if w.m.undo.isEmpty && w.m.redo.isEmpty then base := w.m.doc
-        let ws := wrong w ++ (if stranded then ["the selection was left where nothing's drawn, and landed"] else [])
+        let ws := wrong w ++ onTheWay
         if !ws.isEmpty then
           bad := bad + 1
           failed := true
@@ -203,11 +209,11 @@ unsafe def main (args : List String) : IO Unit := do
       if step.startsWith ">" then
         IO.FS.writeFile (step.drop 1).toString (GidText.write w.m.doc w.m.library)
         continue
-      let (next, stranded) ← played give w (script step)
+      let (next, went) ← played give w (script step)
       w := next
       IO.println s!"-- {step}"
       show_ w
-      if stranded then IO.println "  !! the selection was left where nothing's drawn, and landed"
+      for problem in went do IO.println ("  !! " ++ problem)
     return
   let up := key 63232
   let steps : List (String × List App.Event) := [

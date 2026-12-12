@@ -218,3 +218,21 @@ or a new axiom. -/
 
 /-- info: 'Progred.Boxed.Window.start_grounded' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Boxed.Window.start_grounded
+
+/-- info: 'Progred.Boxed.laidNext_run' depends on axioms: [propext] -/
+#guard_msgs in #print axioms Progred.Boxed.laidNext_run
+
+/-- info: 'Progred.Boxed.editRows_ok' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Boxed.editRows_ok
+
+/-- info: 'Progred.Boxed.parts_ok' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Boxed.parts_ok
+
+/-- info: 'Progred.Boxed.Window.step_follows' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Boxed.Window.step_follows
+
+/-- info: 'Progred.Boxed.Window.frame_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Boxed.Window.frame_ok
+
+/-- info: 'Progred.Boxed.Window.play_frame' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Boxed.Window.play_frame

@@ -190,6 +190,32 @@ def Piece.of (fitted : Fitted) (selection : Option Selection) : Piece :=
   let at_ := selection.bind fun sel => fitted.find sel.path (selected sel)
   ⟨fitted, selection, at_, at_.bind fitted.roomAt⟩
 
+/-- How a part laid out changes: it's laid out again, or only read again
+for the selection, its boxes as they were. An edit says which, so what's
+made of a part's boxes needn't ask whether they changed. -/
+inductive Piece.Edit where
+  | laid (p : Piece)
+  | read (selection : Option Selection)
+
+def Piece.Edit.apply : Piece.Edit → Piece → Piece
+  | .laid p, _ => p
+  | .read selection, p => Piece.of p.fitted selection
+
+abbrev Piece.edits : EditStructure := ⟨Piece, Piece.Edit, Piece.Edit.apply⟩
+
+/-- Whether a part's edits leave its boxes as they were. -/
+def Piece.Edit.reads : List Piece.Edit → Bool
+  | [] => true
+  | .read _ :: es => reads es
+  | .laid _ :: _ => false
+
+/-- A part only read again has the boxes it had. -/
+theorem Piece.Edit.reads_fitted : ∀ (es : List Piece.Edit) (p : Piece), reads es = true →
+    (run Piece.edits es p).fitted = p.fitted
+  | [], _, _ => rfl
+  | .read selection :: es, p, h => reads_fitted es (Piece.of p.fitted selection) h
+  | .laid _ :: _, _, h => by cases h
+
 /-! ### Laws: what's found value by value is what the whole part has -/
 
 /-- What a part is fitted as keeps its marks truly: what's read of it

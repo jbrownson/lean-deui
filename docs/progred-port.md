@@ -628,10 +628,11 @@ was played through the same steps and gave the same selections, and the
 text-lines numbers are beside the boxes' in that table.
 
 `progred_measure 1000 1000`, a notebook of 1,000 entries, a tenth of
-which reach each of ten definitions: the first page 0.55 s, an arrow key
-0.6 ms, a keystroke 1 ms, a function added 1.6 ms, undo and redo 2 ms, a
-definition a tenth of the entries reach, written, 22 ms, and every
-definition written at once 0.77 s.
+which reach each of ten definitions: the first page 0.52 s, an arrow key
+0.6 ms, a keystroke 1.2 ms, a function added 2 ms, undo and redo 2.2 ms,
+a definition a tenth of the entries reach, written, 16 ms, and every
+definition written at once 0.5 s. After each, the frame that tells the
+screen what changed is 0.2 to 0.8 ms.
 
 What's still so of the tree under the boxes, which is the one it was:
 
@@ -656,7 +657,8 @@ new cell's bits cost was the same on every run.
 
 Here, and tried (`progred_play` plays keys through the editor with no window,
 and with `fuzz`, keys picked at random, checking after each that the
-page the window keeps is the model's page, and after each run that the document is
+page the window keeps is the model's page and that the frame takes the
+scene a screen would hold to the window's, and after each run that the document is
 one a file can hold and is read back the same when written, and that
 every step taken back gives the document it began from; the window was
 driven under Xvfb):
@@ -788,9 +790,12 @@ Not here yet:
   - A write within an evaluation, or within a record drawn by a
     projection, makes that node's form again with the kids it had, since
     those read their whole value.
-  - What's over the document, and the window's scene, are made from
-    nothing at each event and each drawing: the scene is the pieces that
-    show, cut to the window, 0.1 to 1 ms.
+  - What's over the document and what's under the page's parts (the
+    outlines, the washes, the caret) are made from nothing at each event
+    and each drawing. The parts themselves are kept on the screen and
+    sent what changes (`docs/boxes.md`, "The screen keeps the parts"); a
+    part laid out again is drawn again whole, and nothing goes inside
+    one.
 - Where a comparison remains. A change of the selection, the folds or what
   Lean gave is asked of each part by whether what the part takes of it
   differs (`sameFor`): small values compared once each, and what Lean

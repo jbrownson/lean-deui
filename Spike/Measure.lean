@@ -5,7 +5,8 @@ import Deui.Stops
 /-! Times the editor with no window: `progred_measure width files`, where
 a number in place of a file is a notebook of that many entries, and after
 `one` the same entries as one part. For each, what laying it out from
-nothing takes, and what each kind of event takes with the page kept. -/
+nothing takes, and what each kind of event takes with the page kept, and
+the frame after it that tells the screen what changed. -/
 
 open Deui Deui.Boxes Progred
 
@@ -46,25 +47,45 @@ def say (line : String) : IO Unit := do
   IO.println line
   (← IO.getStdout).flush
 
-/-- The time events take, each. -/
-def timed (name : String) (w : Boxed.Window) (events : List App.Event) : IO Boxed.Window := do
+/-- How much an edit of the scene says: the shapes, targets and groups it
+carries. -/
+def editSize : SceneEdit → Nat
+  | .insert _ s => sceneSize s
+  | .update _ e => editSize e
+  | _ => 1
+
+/-- How much a window's frame says. -/
+def frameSize (w : Boxed.Window) : Nat := (w.frame.map editSize).foldl (· + ·) 0
+
+/-- The time steps take, each, and then the time the frame after each
+takes: what tells the screen what changed. And how much such a frame says.
+Each step is from a window that was sent. -/
+def timedSteps (name each : String) (w : Boxed.Window) (steps : List (Boxed.Window → Boxed.Window)) :
+    IO Boxed.Window := do
   let t0 ← IO.monoNanosNow
   let mut w := w
-  for e in events do
-    w := w.step e
+  let mut after : Array Boxed.Window := #[]
+  for step in steps do
+    let next := step w
+    after := after.push next
+    w := next.sent
   let t1 ← IO.monoNanosNow
-  say s!"  {name}: {(t1 - t0) / events.length / 1000} µs an event"
+  let mut said := 0
+  for next in after do
+    said := said + frameSize next
+  let t2 ← IO.monoNanosNow
+  -- The windows are held till here, so that letting them go isn't in a frame's time.
+  let n := after.size
+  say s!"  {name}: {(t1 - t0) / n / 1000} µs {each}, and {(t2 - t1) / n / 1000} µs for its frame, which says {said / n} parts"
   return w
 
+/-- The time events take, each. -/
+def timed (name : String) (w : Boxed.Window) (events : List App.Event) : IO Boxed.Window :=
+  timedSteps name "an event" w (events.map fun e w => w.step e)
+
 /-- The time edits from outside take, each run of them. -/
-def timedEdits (name : String) (w : Boxed.Window) (runs : List (List Model.Edit)) : IO Boxed.Window := do
-  let t0 ← IO.monoNanosNow
-  let mut w := w
-  for es in runs do
-    w := (w.edited es).settled
-  let t1 ← IO.monoNanosNow
-  say s!"  {name}: {(t1 - t0) / runs.length / 1000} µs each"
-  return w
+def timedEdits (name : String) (w : Boxed.Window) (runs : List (List Model.Edit)) : IO Boxed.Window :=
+  timedSteps name "each" w (runs.map fun es w => (w.edited es).settled)
 
 /-- How long a document takes: laid out from nothing, and for each kind
 of event, with the page kept. -/

@@ -7,7 +7,9 @@ file, saves to this one or another, and quits. -/
 open Progred Deui
 
 /-- The window, kept on the screen: what the world outside gives is taken
-in, the scene is set and drawn, and the events that came are answered. -/
+in, the screen's scene is taken to the window's by the edits the window
+noted (`Boxed.Window.frame`), it's drawn, and the events that came are
+answered. The screen holds the scene of the window given, as it was sent. -/
 unsafe def loop (screen : Screen.Window) (give : Model → IO (List Model.Edit)) (titled : IO.Ref String)
     (w : Boxed.Window) : IO Unit := do
   -- Quit, asked from the menu or by its key, ends the program.
@@ -18,11 +20,11 @@ unsafe def loop (screen : Screen.Window) (give : Model → IO (List Model.Edit))
   if title != (← titled.get) then
     Screen.setTitle title
     titled.set title
-  screen.setScene w.scene
+  screen.edit w.frame
   screen.draw Editor.paper
   let es ← screen.events
   unless es.any (· matches .close) do
-    loop screen give titled (es.foldl Boxed.Window.step w)
+    loop screen give titled (es.foldl Boxed.Window.step w.sent)
 
 unsafe def main (args : List String) : IO Unit := do
   let file := args.head?
@@ -48,5 +50,8 @@ unsafe def main (args : List String) : IO Unit := do
   let give := Outside.edits rt memo functions Outside.Files.onDisk dialogs ⟨Screen.clipboardSet, Screen.clipboardGet⟩
   let screen ← Screen.Window.open "Progred" 1000 720
   let (width, height) ← screen.size
-  loop screen give (← IO.mkRef "Progred") { m := { doc, file }, d := ← screen.density, width, height }
+  let w : Boxed.Window := { m := { doc, file }, d := ← screen.density, width, height }
+  -- The scene is set once; from here on the screen is given what changes.
+  screen.setScene w.scene
+  loop screen give (← IO.mkRef "Progred") w
   screen.close

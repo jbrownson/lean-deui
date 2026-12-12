@@ -17,6 +17,7 @@ import Deui.Shape
 import Deui.Box
 import Deui.Stops
 import Deui.Placed
+import Deui.Rows
 import Deui.Slots
 import Deui.Items
 import Deui.Nested

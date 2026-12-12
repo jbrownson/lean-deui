@@ -8,6 +8,7 @@ import Deui.Field
 import Deui.Breaks
 import Deui.Box
 import Deui.Placed
+import Deui.Rows
 import Deui.Stops
 import Deui.Nested
 import Deui.Read
@@ -289,3 +290,6 @@ new axiom. -/
 
 /-- info: 'Deui.Boxes.findIdx_with' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Deui.Boxes.findIdx_with
+
+/-- info: 'Deui.Rows.edits_ok' depends on axioms: [propext] -/
+#guard_msgs in #print axioms Deui.Rows.edits_ok

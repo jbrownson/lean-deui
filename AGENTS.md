@@ -33,6 +33,10 @@ Read `README.md` first for what the repository is.
   `Point`) by their layout: a constructor's object fields, then its
   scalars. When a type it reads changes, check the
   layout with `set_option trace.compiler.ir.result true`.
+- `progred` sets the screen's scene once and then sends edits
+  (`Boxed.Window.frame`). The laws stop at the edits: that the screen
+  does what they say is checked by comparing the window's pixels, under
+  Xvfb, with a build that sets `w.scene` every frame.
 - Text is measured and drawn by `native/text.c` alone, with the fonts in
   `assets/`. `Font.width` must stay a function of its arguments: the
   layout's laws treat it as one. A width that's kept is kept with a proof

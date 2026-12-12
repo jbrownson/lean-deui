@@ -58,6 +58,11 @@ module does.
   key changes, or when an edit is large enough that drawing afresh costs
   less. Nothing here compares a list with what it was to find a change: a
   change arrives as an edit.
+- `Rows.lean`: a group's children, each there or not, taken from what
+  they were to what they are. What's said of each is what becomes of it
+  (it stays, it's moved, or it's drawn again, there or not), and the
+  scene's edits are made from that alone, never by looking at what was
+  drawn (`edits_ok`).
 - `Tree.lean`: a tree taken node by node: each node's own part of what's
   drawn, from its label and a context, with places in it for its kids'.
   What a node's own is isn't said there: for Progred it's a form, which
@@ -197,8 +202,8 @@ version does, what this one decides, and what isn't here yet.
   entry of the root notebook each. A value is drawn by the form of its
   kind (text, numbers, notebook, section, evaluation, lambda, call,
   value wrapper), the generic `kind name {fields}`, else raw.
-- `Form.lean`, `Boxed.lean`, `Page.lean`, `Laid.lean`, `Moves.lean`,
-  `Cards.lean`, `Window.lean`: the editor drawn as boxes
+- `Form.lean`, `Boxed.lean`, `Page.lean`, `Laid.lean`, `Shown.lean`,
+  `Moves.lean`, `Cards.lean`, `Window.lean`: the editor drawn as boxes
   (`docs/boxes.md`). A value is drawn by its form, in proportional text,
   on one line where it fits the window's width, else stacked; a blob's
   bytes are monospace. The page is the document's parts each laid out
@@ -213,7 +218,12 @@ version does, what this one decides, and what isn't here yet.
   window's events go to the editor's handlers (`Editing.lean`), which
   read what's drawn through a `Reading`, and after any of them the
   selection is somewhere that's drawn, or nothing's selected
-  (`Window.play_grounded`).
+  (`Window.play_grounded`). The screen keeps the page's parts between
+  frames: a part's row is in the scene while any of it shows, and the
+  window notes, as it changes, what the screen is to do for the rows to
+  be the ones it has (`Shown.lean`, `parts_ok`). What's sent for a frame
+  takes the scene on the screen to the window's scene, drawn from nothing
+  (`Window.play_frame`).
 - `Writes.lean`, `Derived/`: a part of the document as a tree, kept by
   derivative. A part's value is a tree that mirrors it
   (`Derived/Tree.lean`), each node labelled with its path, how its place
@@ -273,12 +283,12 @@ kind. `examples/projections.gid` has one of each: a fraction, and a bar as
 long as its amount.
 
 On a notebook of 1,000 entries (`progred_measure 1000 1000`): the first
-page takes 0.55 s, an arrow key 0.6 ms, a keystroke of typing 1 ms, a
-function added 1.6 ms, the window's scene up to 1 ms, and a definition
-that a tenth of the entries reach, written, 22 ms. On the Rust version's
-`toolpaths.gid`, one part of 18,963 boxes: the first page 0.08 s, an
-arrow key 0.2 to 0.5 ms, a keystroke 0.26 ms. `docs/boxes.md` has the
-table and says what each is made of.
+page takes 0.52 s, an arrow key 0.6 ms, a keystroke of typing 1.2 ms, a
+function added 2 ms, the frame that tells the screen what changed 0.2 to
+0.8 ms, and a definition that a tenth of the entries reach, written,
+16 ms. On the Rust version's `toolpaths.gid`, one part of 18,963 boxes:
+the first page 0.08 s, an arrow key 0.2 ms, a keystroke 0.4 ms, a frame
+0.2 ms. `docs/boxes.md` has the table and says what each is made of.
 
 Keys: Tab and Shift+Tab go to the next and previous place a value can go;
 type to fill it, and Return takes the chosen offer (Up and Down choose).

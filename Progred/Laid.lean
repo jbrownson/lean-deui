@@ -18,8 +18,10 @@ in. A value in them that's asked what it was asked before answers with
 what it kept. For each part of the document, what's read of its layout
 for the selection (`laid`): a part is fitted again when its forms
 change, or what the page is laid out for does, and read again when that
-or what of the selection is its own changes. A part an edit doesn't
-touch is asked nothing but whether what it's drawn with is as it was.
+or what of the selection is its own changes; its edit says which
+(`Piece.Edit`), for what's made of the page's parts (`Progred/Shown.lean`).
+A part an edit doesn't touch is asked nothing but whether what it's
+drawn with is as it was.
 
 `Kept` is the page with what its layout keeps, of a type that says which
 model and setting it's of: there's no making one that's of another.
@@ -73,16 +75,16 @@ theorem laidOf_look (l : Look) (s : Setting) (h : s.look = l) (selection : Optio
 nothing, and read again if the selection changed; else as it gave,
 read. -/
 def laidNext (now : Setting) (selected selection : Option Selection) (fitted : Fitted)
-    (made : List (Fitted) × KeptFit) : List Piece × KeptPart :=
+    (made : List (Fitted) × KeptFit) : List Piece.Edit × KeptPart :=
   match made.1.getLast? with
-  | none => (if selection = selected then [] else [Piece.of fitted selection], (now, selection, fitted, made.2))
-  | some x => ([Piece.of (x) selection], (now, selection, x, made.2))
+  | none => (if selection = selected then [] else [.read selection], (now, selection, fitted, made.2))
+  | some x => ([.laid (Piece.of (x) selection)], (now, selection, x, made.2))
 
 /-- What `laidNext` gives takes the part as it was to the part fitted as
 `fit`'s derivative says, read for the selection. -/
 theorem laidNext_run (now : Setting) (selected selection : Option Selection) (before : Fitted)
     (made : List (Fitted) × KeptFit) :
-    ((laidNext now selected selection before made).1.getLast?.getD (Piece.of before selected),
+    (run Piece.edits (laidNext now selected selection before made).1 (Piece.of before selected),
         (laidNext now selected selection before made).2) =
       (Piece.of (made.1.getLast?.getD before) selection,
         (now, selection, made.1.getLast?.getD before, made.2)) := by
@@ -98,12 +100,13 @@ theorem laidNext_run (now : Setting) (selected selection : Option Selection) (be
 
 /-- A part laid out, as an incremental function of what the page is laid
 out for, what of the selection is the part's, and its forms. Its edit is
-the part laid out again, or none. Each value of the part is asked again
+the part laid out again, or read again for the selection, or none. Each
+value of the part is asked again
 only if it changed or is asked for other room (`fit`); where no form
 changed and the room is as it was, the part is read again for the
 selection if that changed, and else nothing's done. At another density
 every box is made again. -/
-def laid : Cached (prod (latest Setting) Drawn) (runs (latest Piece)) where
+def laid : Cached (prod (latest Setting) Drawn) (runs Piece.edits) where
   Cache := KeptPart
   f a := laidOf a.1 a.2.1 a.2.2
   df k d :=
@@ -114,11 +117,11 @@ def laid : Cached (prod (latest Setting) Drawn) (runs (latest Piece)) where
       laidNext now k.2.1 selection k.2.2.1 ((fit was.look).df k.2.2.2 ((now.room, now.ribbon), d.2.2))
     else
       let made := laidOf now selection (run (Tree.edits Form) d.2.2 k.2.2.2.2.1)
-      ([made.1], made.2)
+      ([.laid made.1], made.2)
 
 theorem laid_ok : laid.ok := by
   rintro ⟨(s : Setting), (sel : Option Selection), t⟩ ⟨(s' : Setting), (sel' : Option Selection), es⟩
-  show (run (latest Piece) (laid.df (laidOf s sel t).2 (s', sel', es)).1 (laidOf s sel t).1,
+  show (run Piece.edits (laid.df (laidOf s sel t).2 (s', sel', es)).1 (laidOf s sel t).1,
       (laid.df (laidOf s sel t).2 (s', sel', es)).2) = laidOf s' sel' (run (Tree.edits Form) es t)
   by_cases hd : s'.density = s.density
   · have look : s'.look = s.look := by simp only [Setting.look, hd]
@@ -133,10 +136,10 @@ theorem laid_ok : laid.ok := by
         laidNext s' sel sel' ((fit s.look).f ((s.room, s.ribbon), t)).1
           ((fit s.look).df ((fit s.look).f ((s.room, s.ribbon), t)).2 ((s'.room, s'.ribbon), es)) := by
       exact ite_eq_left hd
-    rw [unfolded, run_latest, laidOf_look s.look s' look, ← kept, ← top]
+    rw [unfolded, laidOf_look s.look s' look, ← kept, ← top]
     exact laidNext_run s' sel sel' _ _
   · have unfolded : laid.df (laidOf s sel t).2 (s', sel', es) =
-        ([(laidOf s' sel' (run (Tree.edits Form) es t)).1], (laidOf s' sel' (run (Tree.edits Form) es t)).2) := by
+        ([.laid (laidOf s' sel' (run (Tree.edits Form) es t)).1], (laidOf s' sel' (run (Tree.edits Form) es t)).2) := by
       exact ite_eq_right hd
     rw [unfolded]
     rfl
@@ -178,7 +181,7 @@ selection, and what every part is drawn under. -/
 abbrev Context : EditStructure := prod (latest Setting) Read
 
 /-- A part laid out: its forms, laid out. -/
-def piece : Cached (prod Context (runs Display.Entry.edits)) (runs (latest Piece)) :=
+def piece : Cached (prod Context (runs Display.Entry.edits)) (runs Piece.edits) :=
   compose (Cached.aside formed) laid
 
 theorem piece_ok : piece.ok := compose_ok _ _ (Cached.aside_ok _ formed_ok) laid_ok
@@ -228,8 +231,9 @@ def quiet (c : Context.Value) (d : Context.Edit) : Bool :=
   let selection : Option Selection := d.2.1
   decide (now = was) && decide (selection = selected) && Editor.quiet c.2.2 d.2.2
 
-/-- The page's pieces, each edited by being laid out again. -/
-abbrev Pieces : EditStructure := runs (Lists.editStructure (runs (latest Piece)))
+/-- The page's pieces, each edited by being laid out again, or read
+again. -/
+abbrev Pieces : EditStructure := runs (Lists.editStructure (runs Piece.edits))
 
 /-- The page laid out, as an incremental function of what it's laid out
 for and the model: each part is given the edits, and makes of them what
@@ -284,13 +288,22 @@ theorem pieces_eq (k : Kept s m) : k.pieces = Boxed.pieces s m.doc m.seen m.sele
 
 /-- The page after edits of the model, laid out for a setting that may be
 another: what the layout's derivative makes of what was kept, which is
-the page of the model the edits make. -/
-def moved (k : Kept s m) (s' : Setting) (es : List Model.Edit) : Kept s' (run Editor.edits es m) :=
+the page of the model the edits make. And the edits that take the pieces
+kept to its own: which parts were laid out again, or read again, or came
+or went. -/
+def next (k : Kept s m) (s' : Setting) (es : List Model.Edit) : Kept s' (run Editor.edits es m) × Pieces.Edit :=
   let made := paged.df k.made.2 (s', es)
-  ⟨(Pieces.apply made.1 k.made.1, made.2), by
+  (⟨(Pieces.apply made.1 k.made.1, made.2), by
     have law := paged_ok (s, m) (s', es)
     rw [← k.fresh] at law
-    exact law⟩
+    exact law⟩, made.1)
+
+/-- The page after edits of the model. -/
+def moved (k : Kept s m) (s' : Setting) (es : List Model.Edit) : Kept s' (run Editor.edits es m) := (k.next s' es).1
+
+/-- The edits are the ones that make the page's pieces of the ones kept. -/
+theorem next_pieces (k : Kept s m) (s' : Setting) (es : List Model.Edit) :
+    (k.next s' es).1.pieces = Pieces.apply (k.next s' es).2 k.pieces := rfl
 
 end Kept
 

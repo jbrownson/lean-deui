@@ -633,7 +633,9 @@ window settled. Files, the clipboard and what Lean gives come in as
 edits from outside (`Outside.edits`), and are settled the same
 (`Outside.given`). `Window.scene` is the pieces of the page that show in
 the window, with the outlines and the caret under them, then the bar and
-the cards; what an evaluation's error is about is washed red.
+the cards; what an evaluation's error is about is washed red. It's the
+scene from nothing, and the definition: the screen is set to it once and
+then sent what changes ("The screen keeps the parts", below).
 
 **The selection is somewhere drawn.** `Window.settled` is what follows
 an edit of the model, or a new size or density:
@@ -797,6 +799,8 @@ model's where `Derived.within` says the selection is in the part.
 - For each part, its `Fitted` and its `Piece` (`laid`): the part is
   fitted again, by `fit`, when a form in it changes or the room does,
   and only read again when what of the selection is its own changes.
+  Its edit says which (`Piece.Edit.laid`, `Piece.Edit.read`), so what's
+  made of a part's boxes needn't ask whether they changed.
   Reading is finding the selection's mark and its room, value by value.
   At another density every box is made again.
 - For the page, the list of pieces (`Lists.mapUnder`): a part an edit
@@ -835,6 +839,8 @@ structure Kept (s : Setting) (m : Model) where
   made : List Piece × paged.Cache
   fresh : made = paged.f (s, m)
 
+def Kept.next (k : Kept s m) (s' : Setting) (es : List Model.Edit) :
+    Kept s' (run Editor.edits es m) × Pieces.Edit       -- the page moved, and its pieces' edits
 def Kept.moved (k : Kept s m) (s' : Setting) (es : List Model.Edit) : Kept s' (run Editor.edits es m)
 theorem Kept.pieces_eq (k : Kept s m) : k.pieces = pieces s m.doc m.seen m.selection
 ```
@@ -848,20 +854,22 @@ handler that asks about a model it's passing through is answered by
 moving it by the edits that model has come to (`Window.pageFor`).
 
 **What an event takes** (`progred_measure 1000 …`, each event answered,
-settled and the page moved; in parentheses, the editor that drew text in
-lines, measured before it was deleted, which also made its scene's
-edits):
+settled, the page moved and what the screen is to do for its parts noted;
+in parentheses, the editor that drew text in lines, measured before it
+was deleted, which also made its scene's edits):
 
 | | the tour, 14 parts | a notebook of 1,000 entries | `toolpaths.gid`, one part |
 |---|---|---|---|
-| the first page | 1.5 ms | 0.55 s | 0.10 s |
-| an arrow key | 20 µs (40) | 0.6 ms (0.08) | 0.3 to 0.7 ms (0.05) |
-| the pointer moved | 6 µs | 6 µs | 14 µs |
-| typing a character | 39 µs (109) | 1.0 ms (0.8) | 0.26 ms (0.18) |
-| a function added | 35 µs (99) | 1.6 ms (1.8) | 0.18 ms (0.11) |
-| undo, and redo | 46 µs (108) | 2.0 ms (3.3) | 0.27 ms (0.19) |
-| the window made narrower | 26 µs | 0.11 s | 20 µs |
-| the window's scene | 0.1 ms | 0.4 to 1.0 ms | 0.5 to 1.2 ms |
+| the first page | 1.8 ms | 0.52 s | 0.08 s |
+| an arrow key | 22 µs (40) | 0.6 ms (0.08) | 0.2 ms (0.05) |
+| the pointer moved | 6 µs | 6 µs | 13 µs |
+| the wheel | under 1 µs | 74 µs | 0.13 ms |
+| typing a character | 42 µs (109) | 1.2 ms (0.8) | 0.4 ms (0.18) |
+| a function added | 38 µs (99) | 2.0 ms (1.8) | 0.26 ms (0.11) |
+| undo, and redo | 52 µs (108) | 2.2 ms (3.3) | 0.42 ms (0.19) |
+| the window made narrower | 76 µs | 0.07 s | 0.13 ms |
+| the frame after an event | 60 to 75 µs | 0.14 to 0.2 ms; 0.5 to 0.8 with offers showing | 0.16 to 0.23 ms |
+| the window's scene, from nothing | 0.1 ms | 0.4 to 0.75 ms | 0.35 to 0.48 ms |
 
 In a document of many parts an event costs what its part costs, and a
 little for each other part to say it's untouched: an arrow key in the
@@ -871,9 +879,12 @@ touches: before values kept what they chose, typing a character in
 `toolpaths.gid` (18,963 boxes) took 0.37 s; before what's read was found
 value by value, 17 ms, and the window's scene 8 to 35 ms. **An arrow
 key is what still reads a whole part**: the lines of stops are read of
-all of it when one is pressed, 0.3 to 0.7 ms there. A new width in the
+all of it when one is pressed. A new width in the
 notebook is a thousand parts each given another room; the parts that
-fit before and after aren't chosen again.
+fit before and after aren't chosen again. The frame is what's sent to
+the screen after the events since the last one: what was noted, and
+what's under and over the parts afresh ("The screen keeps the parts",
+below, which says what it saves and what it doesn't).
 
 **What's not proved, or not there.**
 
@@ -908,6 +919,193 @@ fit before and after aren't chosen again.
   (`Window.grounding_base`), and for the rest the tools look after every
   step that no change is left noted.
 
+## The screen keeps the parts
+
+`Progred/Shown.lean` is the page's parts on the screen, as an
+incremental function; `Deui/Rows.lean` is what it's made with; the end of
+`Progred/Window.lean` is the window noting what the screen is to do.
+
+Until this, the window's scene was made from nothing for every frame and
+the screen read all of it again. Now the screen is set once, when the
+window opens, and after that it's sent edits.
+
+**The scene.** A part in view has a row; a part out of view has none.
+
+```lean
+structure View where             -- what of the page shows: what's between two heights down it
+  top : Offset
+  bottom : Offset
+
+inductive Seen where             -- how much of a part shows
+  | whole
+  | between (top bottom : Offset)     -- from its baseline
+
+def seen (v : View) (top : Offset) (f : Fitted) : Option Seen      -- none of it, all of it, or what's between the view's edges
+def row (v : View) (top : Offset) (f : Fitted) : Option Scene :=   -- what shows of it, at its baseline
+  (seen v top f).map fun how => .group ⟨0, top + f.extent.ascent⟩ [how.drawn f]
+def rows (v : View) : Offset → List Piece → List Scene              -- one for each part that shows
+
+def Window.framed (w : Window) (below above : Scene) : Scene :=
+  .group ⟨0, 0⟩ [.group w.origin [below, parts.f (w.view, w.page.pieces)], above]
+def Window.scene (w : Window) : Scene :=
+  let laid := w.laid
+  w.framed (w.below laid) (above laid)
+```
+
+A part all in view is drawn whole, and one partly in view is cut to what
+shows, as before. `below` is the washes, the outlines and the caret;
+`above` is the menu bar and the cards.
+
+**A part's edit says what happened to it.**
+
+```lean
+inductive Piece.Edit where
+  | laid (p : Piece)                         -- laid out again
+  | read (selection : Option Selection)      -- read again for the selection, its boxes as they were
+
+abbrev Pieces := runs (Lists.editStructure (runs Piece.edits))
+```
+
+A piece's edit used to be the new piece. Then an arrow key, which reads
+two parts again and lays none out, would have looked to the screen like
+two parts that might have changed, and telling would have meant
+comparing their boxes. The layout knows which it did, so it says
+(`laidNext`), and a part only read again costs the screen nothing
+(`rows_read`): the selection is drawn under the parts, not in them.
+
+**What becomes of a row** (`Deui/Rows.lean`):
+
+```lean
+inductive Becomes where
+  | same                         -- as it was, there or not
+  | moved (by_ : Point)          -- as it was, moved, if it was there
+  | drawn (now : Option Scene)   -- drawn again: this, or nothing
+
+def edits : Nat → List (Bool × Becomes) → List SceneEdit    -- each child: whether it was there, and what becomes of it
+theorem edits_ok (at_ : Point) (pre : List Scene) (rows : List (Option Scene × Becomes)) :
+    run sceneEdits (edits pre.length (rows.map fun r => (r.1.isSome, r.2))) (.group at_ (pre ++ rows.filterMap (·.1))) =
+      .group at_ (pre ++ rows.filterMap fun r => r.2.of r.1)
+```
+
+The edits are made from whether each child was there and what becomes of
+it, and from nothing that was drawn. For a part, what becomes of its row
+is worked out from how much of it showed and how much shows
+(`becomes`): the same amount at the same place is `same`, the same
+amount elsewhere is `moved`, and anything else is `drawn`. That's
+arithmetic on the part's place and height. No scene is compared with
+another.
+
+```lean
+def parts : Inc (prod (latest View) Pieces) (runs sceneEdits)
+theorem parts_ok : parts.ok
+```
+
+`parts.f (v, pieces)` is `.group ⟨0, 0⟩ (rows v 0 pieces)`. Its
+derivative, for the page's edits and a new view:
+
+- A part inserted, deleted or laid out again has its row drawn, and the
+  rows under it move by what its height changed by, the ones that come
+  into view or leave it drawn or dropped.
+- A part only read again: nothing.
+- A new view (a scroll, a new height): each part is asked how much of it
+  shows now. The rows that were all in view and still are stay as they
+  are: the document's group moves, and they move with it. Rows at the
+  window's edges are drawn again, cut to what shows now.
+- More than 16 edits of the page's parts at once (a new width, which
+  gives every part another room): the rows are deleted and drawn
+  afresh.
+
+**The window notes it as it changes.**
+
+```lean
+structure Window where
+  …
+  pending : List SceneEdit := []      -- what the screen is to do for its parts to be this window's
+
+def edited (w : Window) (es : List Model.Edit) : Window
+def sized (w : Window) (d : Density) (width height : Pixels) : Window
+def scrolled (w : Window) (to : Offset) : Window
+def pointed (w : Window) (to : Option Point) : Window
+
+def frame (w : Window) : List SceneEdit :=
+  let laid := w.laid
+  w.pending ++ [.update 0 (.delete 0), .update 0 (.insert 0 (w.below laid)), .delete 1, .insert 1 (above laid)]
+def sent (w : Window) : Window := { w with pending := [] }
+```
+
+Those four are how a window's model, size, scroll and pointer are
+changed, and each adds to `pending` what the parts' derivative makes of
+the change (`pointed` adds nothing: the pointer isn't in the parts). A
+frame is what's pending, then `below` and `above` replaced. The program
+(`Progred/Main.lean`) sets the screen to `w.scene` once, and then each
+turn sends `w.frame`, draws, and goes on from `w.sent`.
+
+```lean
+def Follows (a b : Window) : Prop :=
+  ∃ es, b.pending = a.pending ++ es ∧
+    ∀ below above, run sceneEdits es (a.framed below above) = b.framed below above
+
+theorem step_follows (w : Window) (e : App.Event) : w.Follows (w.step e)
+theorem frame_ok (a b : Window) (follows : a.Follows b) (clean : a.pending = []) :
+    run sceneEdits b.frame a.scene = b.scene
+theorem play_frame (es : List App.Event) (w : Window) (clean : w.pending = []) :
+    run sceneEdits (es.foldl step w).frame w.scene = (es.foldl step w).scene
+```
+
+`Follows a b` says `b` is `a` further on as the screen is told it: what
+`b` noted since `a` takes `a`'s parts on the screen to `b`'s, whatever
+is under and over them. Every way a window changes follows
+(`edited_follows`, `sized_follows`, `scrolled_follows`,
+`pointed_follows`, `settled_follows`), so a step does, and any run of
+them. `play_frame` is the law for the loop: from a window that was sent,
+after any events, the frame takes the scene the screen holds to the
+scene of the window as it is, made from nothing.
+
+**What it costs.** `progred` under Xvfb, drawing with a software
+Vulkan: the time from the events answered to the scene on the native
+side, a frame, before and after (the median of 20 to 40 frames).
+
+| | the tour | the notebook of 1,000 | `toolpaths.gid` | the 1,000 entries as one part |
+|---|---|---|---|---|
+| an arrow key | 1.04 → 0.24 ms | 1.79 → 0.76 ms | 1.59 → 0.70 ms | 2.94 → 1.71 ms |
+| the wheel | 1.20 → 0.41 ms | 1.79 → 0.82 ms | 2.61 → 1.95 ms | 3.03 → 2.57 ms |
+| typing a character | 0.91 → 0.20 ms | 1.38 → 0.55 ms | 1.67 → 0.60 ms | 2.38 → 1.38 ms |
+
+Most of what's saved is the screen not reading the parts again and
+making their paints again. Making the frame in Lean isn't much less work
+than making the scene was (the table above: 0.2 ms against 0.4 to 0.75
+in the notebook), because what's left for each frame was most of it:
+finding which parts show, and what's under them. And drawing takes 10 to
+16 ms a frame on that machine before and after, where ThorVG renders
+without a graphics card: nothing here could be measured on a real one.
+
+**What's not proved, or not there.**
+
+- That the screen does what an edit says is outside the proofs
+  (`native/screen.c` applies them as `SceneEdit.apply` does). It was
+  checked by playing the same 22 steps of keys, typing, the wheel,
+  presses and resizes through this program and the one that set the
+  whole scene every frame, on four documents, and comparing the windows'
+  pixels after each step: 88 pairs, all the same. `progred_play` checks
+  after every event that the frame takes the scene before to the scene
+  after, which is `play_frame` seen in the built program.
+- The program's loop, and edits from outside (`Outside.given`, which is
+  `edited` and then `settled`, each of which follows), are in `IO`, and
+  no law is about them: `progred_play` goes through the same
+  `Outside.given`.
+- What's under the parts and over the document is made from nothing for
+  every frame. Under them that's each part that shows cut to the window
+  again for its marks' rooms, which is most of a frame's 0.2 ms.
+- Nothing goes inside a part. A part laid out again has its row drawn
+  again, all that shows of it; and a part taller than the window is
+  drawn again, cut, at every scroll. So in `toolpaths.gid`, which is one
+  part, a keystroke or a turn of the wheel sends the screen everything
+  that shows (800 to 1,000 shapes and groups), and the screen keeping
+  it saves only what an arrow key or the pointer costs.
+- Every event still asks each part how much of it showed and shows: the
+  wheel in the notebook is 74 µs where it was 5. The page isn't held
+  split at the window's top, as `Deui/Scroll.lean` holds a list.
+
 ## What isn't decided
 
 1. **A shape's points.** Layout is in whole pixels, and so are a
@@ -931,6 +1129,20 @@ fit before and after aren't chosen again.
 
 ## What was decided
 
+- **The screen is sent what changed, and the window notes it as it
+  changes.** A frame's events are several, so what's sent isn't one
+  derivative applied once: each way a window changes appends what the
+  parts' derivative makes of it, and the law is about the run
+  (`Window.play_frame`). What's under the parts and over the document
+  is a few shapes and is replaced each frame; a derivative for them
+  would be for the selection's outline and the menu bar.
+- **A part's edit says whether it was laid out again or only read
+  again**, where it used to be the new piece. The layout knows; without
+  it said, the screen's side would have had to compare boxes to find
+  out, which is the information thrown away and then looked for.
+- **What becomes of a row is decided from how much of its part showed
+  and how much shows**, never by comparing what was drawn with what's
+  drawn now.
 - **A window measures in pixels, and there's no other kind.** The window
   that measured in the system's units and had the screen scale what it
   drew is gone, with the scene's fills, labels and rings, whose places
