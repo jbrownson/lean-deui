@@ -36,11 +36,20 @@ def marginAt (d : Density) : Pixels := d.px 20
 between its margins, and the ribbon. -/
 def settingOf (d : Density) (width : Pixels) : Setting := ⟨d, width - marginAt d - marginAt d, d.px 720⟩
 
+/-- The width of one pane: the whole window when unsplit, or half when split. -/
+def paneWidth (width : Pixels) (split : Bool) : Pixels :=
+  if split then width.half else width
+
+/-- What a pane is laid out for in a window. -/
+def paneSetting (d : Density) (width : Pixels) (split : Bool) : Setting :=
+  settingOf d (paneWidth width split)
+
 /-- The window: the editor's state, and what of the window isn't the
 editor's, in pixels of the screen's; and the page, laid out, which by
-its type is this model's for this window. The model is one taken up,
-with nothing noted (`takenUp`), so the edits a handler's model comes to
-say all the handler did to it (`Editor.emitted_all`). -/
+its type is this model's for this window. When split side by side, `other`
+holds the inactive pane's page for the same document under the other preset.
+The model is one taken up, with nothing noted (`takenUp`), so the edits a
+handler's model comes to say all the handler did to it (`Editor.emitted_all`). -/
 structure Window where
   m : Model
   takenUp : m.base = m.toRead := by rfl
@@ -50,15 +59,18 @@ structure Window where
   /-- How far down the page, with its margins, the top of the room under
   the menu bar is. -/
   scroll : Offset := 0
+  /-- Scroll offset of the inactive pane when split. -/
+  otherScroll : Offset := 0
   pointer : Option Point := none
-  layout : Kept (settingOf d width) m := Kept.of _ _
+  layout : Kept (paneSetting d width m.split.isSome) m := Kept.of _ _
+  other : Option (Kept (paneSetting d width true) (Editor.otherModel m)) := none
   /-- What the screen hasn't been told: the edits that take the parts it
   keeps to this window's. -/
   pending : List SceneEdit := []
 
 namespace Window
 
-def setting (w : Window) : Setting := settingOf w.d w.width
+def setting (w : Window) : Setting := paneSetting w.d w.width w.m.split.isSome
 
 def look (w : Window) : Look := w.setting.look
 
@@ -67,17 +79,43 @@ def margin (w : Window) : Pixels := marginAt w.d
 /-- The menu bar's height. -/
 def bar (w : Window) : Pixels := w.d.px Model.bar
 
-/-- The window's page. -/
+/-- The window's active page. -/
 def page (w : Window) : Page := ⟨w.layout.pieces⟩
 
-/-- Where the page's top left is, from the window's. -/
-def origin (w : Window) : Point := ⟨w.margin, ((w.bar + w.margin : Pixels) : Offset) - w.scroll⟩
+/-- The left x-coordinate of the active pane. -/
+def activeX (w : Window) : Pixels :=
+  match w.m.split with
+  | some (_, true) => w.width.half
+  | _ => 0
 
-/-- What of the page the window shows: what's in it, and a little past its
-edges, for an outline of something just out of it. -/
-def view (w : Window) : View :=
+/-- The left x-coordinate of the inactive pane when split. -/
+def otherX (w : Window) : Pixels :=
+  match w.m.split with
+  | some (_, true) => 0
+  | _ => w.width.half
+
+/-- Whether a window point falls in the inactive split pane. -/
+def inOtherPane (w : Window) (p : Point) : Bool :=
+  match w.m.split with
+  | some (_, rightActive) =>
+    let half : Offset := w.width.half
+    if rightActive then p.x.count < half.count else half.count ≤ p.x.count
+  | none => false
+
+/-- Where the active page's top left is, from the window's. -/
+def origin (w : Window) : Point := ⟨w.activeX + w.margin, ((w.bar + w.margin : Pixels) : Offset) - w.scroll⟩
+
+/-- Where the inactive page's top left is, from the window's. -/
+def otherOrigin (w : Window) : Point := ⟨w.otherX + w.margin, ((w.bar + w.margin : Pixels) : Offset) - w.otherScroll⟩
+
+/-- What of a page at `orig` the window shows: what's in it, and a little past
+its edges, for an outline of something just out of it. -/
+def viewAt (w : Window) (orig : Point) : View :=
   let spare : Offset := w.d.px 8
-  ⟨0 - w.origin.y - spare, (w.height : Offset) - w.origin.y + spare⟩
+  ⟨0 - orig.y - spare, (w.height : Offset) - orig.y + spare⟩
+
+/-- What of the active page the window shows. -/
+def view (w : Window) : View := w.viewAt w.origin
 
 /-- The window's scene but for what's drawn below the parts and above the
 document, which are given: the document where it is, and in it the page's
@@ -92,24 +130,99 @@ def redraw (w next : Window) (es : Pieces.Edit) : List SceneEdit :=
   (if next.origin = w.origin then [] else [.update 0 (.translate (next.origin - w.origin))]) ++
     (parts.df (w.view, w.page.pieces) (next.view, es)).map fun e => .update 0 (.update 1 e)
 
+/-- What the screen is to do when the active pane's parts are swapped whole
+(such as switching split panes). -/
+def redrawReset (w next : Window) : List SceneEdit :=
+  (if next.origin = w.origin then [] else [.update 0 (.translate (next.origin - w.origin))]) ++
+    [.update 0 (.delete 1), .update 0 (.insert 1 (parts.f (next.view, next.page.pieces)))]
+
 /-- `next`, which `w` has become, with what the screen is to do for it
 noted after what `w` had noted. -/
 def noting (w next : Window) (es : Pieces.Edit) : Window := { next with pending := w.pending ++ redraw w next es }
 
-/-- The window with its model edited: the page is moved by the layout's
-derivative, and the parts on the screen by theirs. -/
+/-- `next`, with its active parts replaced on the screen. -/
+def notingReset (w next : Window) : Window := { next with pending := w.pending ++ redrawReset w next }
+
+private def castKept {s1 s2 : Setting} {m1 m2 : Model} (hs : s1 = s2) (hm : m1 = m2) (k : Kept s1 m1) : Kept s2 m2 :=
+  hs ▸ hm ▸ k
+
+/-- The window with its model edited: the active page (and inactive split pane,
+if open) are moved by the layout's derivative, and the parts on the screen by
+theirs. Switching panes swaps the two kept layouts without re-laying them out. -/
 def edited (w : Window) (es : List Model.Edit) : Window :=
-  let made := w.layout.next (settingOf w.d w.width) es
-  w.noting { w with m := run Editor.edits es w.m, takenUp := Editor.run_base es w.m w.takenUp, layout := made.1 } made.2
+  let m' := run Editor.edits es w.m
+  let sSplit := paneSetting w.d w.width true
+  let s' := paneSetting w.d w.width m'.split.isSome
+  let switched : Bool :=
+    match w.m.split, m'.split with
+    | some (_, r), some (_, r') => r != r'
+    | _, _ => false
+  if hsw : switched = true ∧ !es.isEmpty = true then
+    match hw : w.other with
+    | some k =>
+      have hne : es ≠ [] := by
+        intro h; rw [h] at hsw; exact absurd hsw.2 (by decide)
+      have hsplit : m'.split.isSome = true := by
+        unfold switched at hsw
+        cases h1 : w.m.split <;> cases h2 : m'.split <;> simp [h1, h2] at hsw
+        rfl
+      have hEq1 : run Editor.edits (Editor.retargetEdits es (Editor.otherModel w.m) m') (Editor.otherModel w.m) = m' :=
+        Editor.retargetEdits_run es w.m (Editor.otherModel w.m) m'
+          (by unfold Editor.otherModel; cases w.m.split <;> rfl)
+          rfl
+          (Editor.run_taken_of_ne_nil es w.m hne)
+      have hEq2 : run Editor.edits (Editor.retargetEdits es w.m (Editor.otherModel m')) w.m = Editor.otherModel m' :=
+        Editor.retargetEdits_run es w.m w.m (Editor.otherModel m')
+          rfl
+          (by unfold Editor.otherModel; cases m'.split <;> rfl)
+          (Editor.otherModel_taken m')
+      let layout' : Kept s' m' :=
+        castKept (by simp [sSplit, s', hsplit]) hEq1
+          (k.moved sSplit (Editor.retargetEdits es (Editor.otherModel w.m) m'))
+      let other' : Kept sSplit (Editor.otherModel m') :=
+        castKept rfl hEq2
+          (w.layout.moved sSplit (Editor.retargetEdits es w.m (Editor.otherModel m')))
+      w.notingReset { w with
+        m := m', takenUp := Editor.run_base es w.m w.takenUp,
+        scroll := w.otherScroll, otherScroll := w.scroll,
+        layout := layout', other := some other' }
+    | none =>
+      let made := w.layout.next s' es
+      let other' := if m'.split.isSome then some (Kept.of sSplit (Editor.otherModel m')) else none
+      w.noting { w with m := m', takenUp := Editor.run_base es w.m w.takenUp, layout := made.1, other := other' } made.2
+  else
+    let made := w.layout.next s' es
+    let other' : Option (Kept sSplit (Editor.otherModel m')) :=
+      if m'.split.isSome then
+        match w.other with
+        | some k =>
+          have hEq : run Editor.edits (Editor.retargetEdits es (Editor.otherModel w.m) (Editor.otherModel m'))
+              (Editor.otherModel w.m) = Editor.otherModel m' :=
+            Editor.retargetEdits_run es w.m (Editor.otherModel w.m) (Editor.otherModel m')
+              (by unfold Editor.otherModel; cases w.m.split <;> rfl)
+              (by unfold Editor.otherModel; cases m'.split <;> rfl)
+              (Editor.otherModel_taken m')
+          some (castKept rfl hEq
+            (k.moved sSplit (Editor.retargetEdits es (Editor.otherModel w.m) (Editor.otherModel m'))))
+        | none => some (Kept.of sSplit (Editor.otherModel m'))
+      else none
+    let otherScroll' := if w.m.split.isNone && m'.split.isSome then w.scroll else w.otherScroll
+    w.noting { w with
+      m := m', takenUp := Editor.run_base es w.m w.takenUp,
+      otherScroll := otherScroll', layout := made.1, other := other' } made.2
 
 /-- The window at another size or density: the page is laid out for it. -/
 def sized (w : Window) (d : Density) (width height : Pixels) : Window :=
-  let made := w.layout.next (settingOf d width) []
-  w.noting { w with d, width, height, layout := made.1 } made.2
+  let made := w.layout.next (paneSetting d width w.m.split.isSome) []
+  let other' := w.other.map fun k => k.moved (paneSetting d width true) []
+  w.noting { w with d, width, height, layout := made.1, other := other' } made.2
 
-/-- The window scrolled to so far down the page. -/
+/-- The window scrolled to so far down the active page. -/
 def scrolled (w : Window) (to : Offset) : Window :=
   if to = w.scroll then w else w.noting { w with scroll := to } []
+
+/-- The inactive split pane scrolled to so far down its page. -/
+def scrolledOther (w : Window) (to : Offset) : Window := { w with otherScroll := to }
 
 /-- The window with the pointer somewhere, or nowhere. -/
 def pointed (w : Window) (to : Option Point) : Window := { w with pointer := to }
@@ -313,11 +426,26 @@ def respond (w : Window) : App.Event → Window × Option Model
   | .resize width height => ((w.sized w.d (.ofDevice width.toNat) (.ofDevice height.toNat)).settled, none)
   | .density d => ((w.sized d w.width w.height).settled, none)
   | .leave => (w.pointed none, none)
-  | .scroll _ _ _ dy =>
+  | .scroll x y _ dy =>
     if w.m.prompt.isSome then (w, none)
     else
       let by_ : Offset := .ofDevice (dy * (w.d.px 40).count.toFloat).toInt64.toInt
-      (w.scrolled (within w w.page (w.scroll - by_)), none)
+      if w.inOtherPane (App.pointAt x y) then
+        match w.other with
+        | some k => (w.scrolledOther (within w ⟨k.pieces⟩ (w.otherScroll - by_)), none)
+        | none => (w.scrolled (within w w.page (w.scroll - by_)), none)
+      else
+        (w.scrolled (within w w.page (w.scroll - by_)), none)
+  | .press x y 0 true clicks mods =>
+    let p := App.pointAt x y
+    let laid (_ : Unit) := w.laid
+    match w.m.prompt with
+    | some pr => (w, asked w laid pr (.press x y 0 true clicks mods))
+    | none =>
+      if w.m.menu.isNone && w.inOtherPane p && ((laid ()).targetAt p).isNone then
+        let sw := (w.edited (Model.perform w.reading w.m .switchPane).emitted).settled
+        (sw, some (pressed sw.look sw.m sw.page (p - sw.origin) clicks mods))
+      else (w, unasked w laid (.press x y 0 true clicks mods))
   | e =>
     let w := match e with
       | .move x y => w.pointed (some (App.pointAt x y))
@@ -421,6 +549,58 @@ theorem scrolledTo_page (w : Window) (top reveal : Bool) : (w.scrolledTo top rev
   cases top <;> cases reveal <;>
     simp only [scrolledTo, scrolled_page, revealing_page, Bool.false_eq_true, ↓reduceIte]
 
+theorem edited_m (w : Window) (es : List Model.Edit) : (w.edited es).m = run Editor.edits es w.m := by
+  unfold edited
+  dsimp only
+  split
+  · split <;> rfl
+  · rfl
+
+theorem edited_d (w : Window) (es : List Model.Edit) : (w.edited es).d = w.d := by
+  unfold edited
+  dsimp only
+  split
+  · split <;> rfl
+  · rfl
+
+theorem edited_width (w : Window) (es : List Model.Edit) : (w.edited es).width = w.width := by
+  unfold edited
+  dsimp only
+  split
+  · split <;> rfl
+  · rfl
+
+theorem grounding_split (w : Window) : w.grounding.1.split = w.m.split := by
+  have hc : (Model.caretIn w.m).split = w.m.split := by
+    unfold Model.caretIn
+    cases w.m.selection with
+    | none => rfl
+    | some sel =>
+      dsimp only
+      split <;> rfl
+  have hr : ∀ (m : Model) (path : Path), (Model.restDrawn w.reading m path).split = m.split := by
+    intro m path
+    induction h : path.length using Nat.strongRecOn generalizing path with
+    | _ n ih =>
+      unfold Model.restDrawn
+      dsimp only
+      split
+      · rfl
+      · rename_i more
+        cases path with
+        | nil => simp at more
+        | cons step rest => exact ih _ (by subst h; simp) _ rfl
+  unfold grounding
+  dsimp only
+  split
+  · split
+    · exact hc
+    · dsimp only
+      split
+      · exact (hr _ _).trans hc
+      · exact hc
+  · exact hc
+
 /-- **A settled window's selection is somewhere that's drawn**, or
 nothing's selected, whatever window is settled: the page it draws is the
 page of its model laid out from nothing (`Kept.pieces_eq`), and the
@@ -432,12 +612,25 @@ theorem settled_grounded (w : Window) : w.settled.Grounded := by
   have page : w.pageFor quiet = w.pageFor made := by
     rw [pageFor_eq w quiet base, pageFor_eq w made (grounding_base w)]
     rfl
-  have model : (w.edited quiet.emitted).m = quiet.taken := Editor.emitted_all w.m quiet base
+  have model : (w.edited quiet.emitted).m = quiet.taken := by
+    rw [edited_m]
+    exact Editor.emitted_all w.m quiet base
+  have hsplit : (w.edited quiet.emitted).m.split = w.m.split := by
+    rw [model]
+    exact grounding_split w
+  have hset : (w.edited quiet.emitted).setting = w.setting := by
+    simp only [setting, edited_d, edited_width, hsplit]
+  have hpage : (w.edited quiet.emitted).page = w.pageFor quiet := by
+    rw [pageFor_eq w quiet base]
+    show (⟨(w.edited quiet.emitted).layout.pieces⟩ : Page) = _
+    rw [Kept.pieces_eq]
+    have hps : paneSetting (w.edited quiet.emitted).d (w.edited quiet.emitted).width
+        (w.edited quiet.emitted).m.split.isSome = w.setting := hset
+    rw [hps, model]
+    rfl
   show ((w.edited quiet.emitted).scrolledTo made.toTop w.grounding.2).m.selection.isSome →
     ((w.edited quiet.emitted).scrolledTo made.toTop w.grounding.2).page.drawn = true
-  rw [scrolledTo_m, scrolledTo_page, model]
-  show made.selection.isSome → (w.pageFor quiet).drawn = true
-  rw [page]
+  rw [scrolledTo_m, scrolledTo_page, model, hpage, page]
   exact grounding_drawn w
 
 theorem scrolled_grounded (w : Window) (to : Offset) (g : w.Grounded) : (w.scrolled to).Grounded := by
@@ -449,11 +642,27 @@ theorem scrolled_grounded (w : Window) (to : Offset) (g : w.Grounded) : (w.scrol
 it was: a new size or density is settled, and the rest doesn't touch the
 page or the model. -/
 theorem respond_grounded (w : Window) (e : App.Event) (g : w.Grounded) : (w.respond e).1.Grounded := by
-  cases e
-  all_goals first
-    | exact g
-    | exact settled_grounded _
-    | (unfold respond; dsimp only; split <;> first | exact g | exact scrolled_grounded _ _ g)
+  unfold respond
+  split
+  · exact settled_grounded _
+  · exact settled_grounded _
+  · exact g
+  · dsimp only
+    split
+    · exact g
+    · split
+      · split
+        · exact g
+        · exact scrolled_grounded _ _ g
+      · exact scrolled_grounded _ _ g
+  · dsimp only
+    split
+    · exact g
+    · split
+      · exact settled_grounded _
+      · exact g
+  · dsimp only
+    split <;> exact g
 
 /-- **After any event the selection is somewhere that's drawn**, if it
 was before it. -/
@@ -495,26 +704,20 @@ def hovered (w : Window) (laid : Laid) : Option (Occ × Point × Extent) :=
   if w.m.menu.isSome || w.m.prompt.isSome || w.m.drag.isSome then none
   else
     w.pointer.bind fun p =>
-      if (laid.targetAt p).isSome then none
+      if (laid.targetAt p).isSome || w.inOtherPane p then none
       else
         (under laid.page (p - laid.origin)).bind fun (piece, o, at_, room) =>
           if piece.isSelected o then none else some (o, at_, room)
 
-/-- What's drawn below the page's parts, from the page's top left: what
-an evaluation's error is about, washed red; a fainter wash on the other
-places the cell that's selected is, and the cell the pointer is on; what
-the pointer is on, outlined; the selection's outline; and the caret. It's
-found of the parts that show, and of each of what shows of it. -/
-def below (w : Window) (laid : Laid) : Scene :=
+/-- The shapes drawn below a pane's parts, from that pane's top left. -/
+def paneBelow (w : Window) (page : Page) (v : View) (active : Bool)
+    (hover : Option (Occ × Point × Extent)) : List Shape :=
   let l := w.look
-  let hover := hovered w laid
   let chosen := w.m.selectedCell
-  let v := w.view
-  -- Each piece that shows, where it is, and its marks' rooms that show.
   let shown : List (Point × Piece × List (Mark × Point × Extent)) :=
-    (laid.page.between v.top v.bottom).map fun (at_, piece) =>
+    (page.between v.top v.bottom).map fun (at_, piece) =>
       (at_, piece, (piece.fitted.placed.cut (v.top - at_.y) (v.bottom - at_.y)).rooms)
-  let caret := typing w.m laid.page
+  let caret := if active then typing w.m page else none
   let mistaken := shown.flatMap fun (at_, _, rooms) =>
     outlines { wash := some Editor.mistaken } w.d at_ rooms (·.failed)
   let same := shown.flatMap fun (at_, piece, rooms) =>
@@ -531,15 +734,56 @@ def below (w : Window) (laid : Laid) : Scene :=
     | some (_, at_, room) => hoverOutline.shapes w.d at_ room
     | none => []
   let selected := shown.flatMap fun (at_, piece, rooms) =>
-    if piece.drawn then outlines (selectedOutline caret.isSome) w.d at_ rooms piece.isSelected else []
+    if piece.drawn then
+      if active then outlines (selectedOutline caret.isSome) w.d at_ rooms piece.isSelected
+      else outlines { wash := some Editor.same } w.d at_ rooms piece.isSelected
+    else []
   let carets := match caret with
     | some (f, at_, room) => caretShapes l Editor.picked Editor.accent f at_ room
     | none => []
-  .group ⟨0, 0⟩ ((mistaken ++ same ++ alike ++ pointed ++ selected ++ carets).map .shape)
+  mistaken ++ same ++ alike ++ pointed ++ selected ++ carets
 
-/-- What's drawn above the document: the menu bar, and what's over the
-document, the topmost last. -/
-def above (laid : Laid) : Scene := .group ⟨0, 0⟩ (laid.overs.map fun o => o.placed.scene.translate o.at_)
+/-- The inactive split pane's full scene (its washes and visible parts) at `w.otherOrigin`. -/
+def otherPaneScene (w : Window) (k : Kept (paneSetting w.d w.width true) (Editor.otherModel w.m)) : Scene :=
+  let v := w.viewAt w.otherOrigin
+  let page : Page := ⟨k.pieces⟩
+  .group w.otherOrigin
+    [.group ⟨0, 0⟩ ((paneBelow w page v false none).map .shape), parts.f (v, page.pieces)]
+
+/-- Opaque paper mask over the right split half under the menu bar, preventing
+any rightward overflow from the left pane from bleeding across the divider. -/
+def rightMask (w : Window) : Scene :=
+  let half : Pixels := w.width.half
+  .shape (.fill (rectangle half w.bar (w.width - half) (w.height - w.bar)) Editor.paper)
+
+/-- What's drawn below the active page's parts, from the active page's top left.
+When split with the right pane active, the left (inactive) pane and the right
+half's paper mask are drawn here beneath the active pane's own washes and parts. -/
+def below (w : Window) (laid : Laid) : Scene :=
+  let activeShapes := (paneBelow w laid.page w.view true (hovered w laid)).map .shape
+  match w.other, w.m.split with
+  | some k, some (_, true) =>
+    let shift : Point := ⟨0, 0⟩ - w.origin
+    .group ⟨0, 0⟩
+      ((w.otherPaneScene k).translate shift :: w.rightMask.translate shift :: activeShapes)
+  | _, _ => .group ⟨0, 0⟩ activeShapes
+
+/-- What's drawn above the active document: when split, the right pane (if the
+left pane is active), the 1 px pane divider, and the active-pane accent bar;
+then the menu bar and any overlay cards, topmost last. -/
+def above (w : Window) (laid : Laid) : Scene :=
+  let overs := laid.overs.map fun o => o.placed.scene.translate o.at_
+  match w.other, w.m.split with
+  | some k, some (_, rightActive) =>
+    let l := w.look
+    let half : Pixels := w.width.half
+    let divider : Scene := .shape (.fill (rectangle half w.bar (w.d.px 1) (w.height - w.bar)) (l.color .delimiter))
+    let activeBar : Scene := .shape (.fill (rectangle w.activeX w.bar half (w.d.px 2)) Editor.accent)
+    let splitDecor :=
+      if rightActive then [divider, activeBar]
+      else [w.rightMask, w.otherPaneScene k, divider, activeBar]
+    .group ⟨0, 0⟩ (splitDecor ++ overs)
+  | _, _ => .group ⟨0, 0⟩ overs
 
 /-- The window's scene, from nothing. The document, where the window is
 scrolled to: the parts of the page that show and no others, and of each
@@ -547,7 +791,7 @@ what shows (`Progred/Shown.lean`), over what's drawn below them. And
 above it the menu bar and the cards. -/
 def scene (w : Window) : Scene :=
   let laid := w.laid
-  w.framed (w.below laid) (above laid)
+  w.framed (w.below laid) (w.above laid)
 
 /-! ## The screen keeps the parts -/
 
@@ -556,13 +800,38 @@ for its parts, then what's below them and what's above the document,
 afresh. -/
 def frame (w : Window) : List SceneEdit :=
   let laid := w.laid
-  w.pending ++ [.update 0 (.delete 0), .update 0 (.insert 0 (w.below laid)), .delete 1, .insert 1 (above laid)]
+  w.pending ++ [.update 0 (.delete 0), .update 0 (.insert 0 (w.below laid)), .delete 1, .insert 1 (w.above laid)]
 
 /-- The window once its frame is sent: nothing's pending. -/
 def sent (w : Window) : Window := { w with pending := [] }
 
 /-- A window whose frame is sent has the scene it had. -/
-theorem sent_scene (w : Window) : w.sent.scene = w.scene := rfl
+theorem sent_scene (w : Window) : w.sent.scene = w.scene := by
+  have hbelow : ∀ l, w.sent.below l = w.below l := by
+    intro l
+    unfold below
+    dsimp only [sent]
+    cases w.other with
+    | none => rfl
+    | some k =>
+      cases w.m.split with
+      | none => rfl
+      | some p => cases p with | mk _ b => cases b <;> rfl
+  have habove : ∀ l, w.sent.above l = w.above l := by
+    intro l
+    unfold above
+    dsimp only [sent]
+    cases w.other with
+    | none => rfl
+    | some k =>
+      cases w.m.split with
+      | none => rfl
+      | some p => cases p with | mk _ b => cases b <;> rfl
+  show w.sent.framed (w.sent.below w.sent.laid) (w.sent.above w.sent.laid) =
+    w.framed (w.below w.laid) (w.above w.laid)
+  have hlaid : w.sent.laid = w.laid := rfl
+  rw [hlaid, hbelow, habove]
+  rfl
 
 /-- `b` is `a` further on, as the screen is told it: what `b` has noted
 since `a` takes the parts of `a` on the screen to the parts of `b`,
@@ -612,9 +881,34 @@ theorem noting_follows (w next : Window) (es : Pieces.Edit)
     (h : next.page.pieces = Pieces.apply es w.page.pieces) : w.Follows (w.noting next es) :=
   ⟨redraw w next es, rfl, fun below above => redraw_ok w next es h below above⟩
 
+theorem redrawReset_ok (w next : Window) (below above : Scene) :
+    run sceneEdits (redrawReset w next) (w.framed below above) = next.framed below above := by
+  have moved : ∀ a b : Point, a + (b - a) = b := by
+    rintro ⟨ax, ay⟩ ⟨bx, by_⟩
+    show Point.mk (ax + (bx - ax)) (ay + (by_ - ay)) = _
+    congr 1 <;> (apply Offset.ext; simp <;> omega)
+  simp only [redrawReset, framed]
+  rw [Deui.run_append]
+  split
+  · rename_i same
+    rw [same]
+    rfl
+  · show run sceneEdits _ (.group _ [.group (w.origin + (next.origin - w.origin)) [below, _], above]) = _
+    rw [moved]
+    rfl
+
+theorem notingReset_follows (w next : Window) : w.Follows (w.notingReset next) :=
+  ⟨redrawReset w next, rfl, fun below above => redrawReset_ok w next below above⟩
+
 /-- Each way a window changes is followed on the screen. -/
-theorem edited_follows (w : Window) (es : List Model.Edit) : w.Follows (w.edited es) :=
-  noting_follows w _ _ (Kept.next_pieces w.layout _ es)
+theorem edited_follows (w : Window) (es : List Model.Edit) : w.Follows (w.edited es) := by
+  unfold edited
+  dsimp only
+  split
+  · split
+    · exact notingReset_follows w _
+    · exact noting_follows w _ _ (Kept.next_pieces w.layout _ es)
+  · exact noting_follows w _ _ (Kept.next_pieces w.layout _ es)
 
 theorem sized_follows (w : Window) (d : Density) (width height : Pixels) : w.Follows (w.sized d width height) :=
   noting_follows w _ _ (Kept.next_pieces w.layout _ [])
@@ -624,6 +918,9 @@ theorem scrolled_follows (w : Window) (to : Offset) : w.Follows (w.scrolled to) 
   split
   · exact Follows.refl w
   · exact noting_follows w _ _ rfl
+
+theorem scrolledOther_follows (w : Window) (to : Offset) : w.Follows (w.scrolledOther to) :=
+  ⟨[], (List.append_nil _).symm, fun _ _ => rfl⟩
 
 theorem pointed_follows (w : Window) (to : Option Point) : w.Follows (w.pointed to) :=
   ⟨[], (List.append_nil _).symm, fun _ _ => rfl⟩
@@ -646,12 +943,29 @@ theorem settled_follows (w : Window) : w.Follows w.settled :=
   (edited_follows w _).trans (scrolledTo_follows _ _ _)
 
 theorem respond_follows (w : Window) (e : App.Event) : w.Follows (w.respond e).1 := by
-  cases e
-  all_goals first
-    | exact Follows.refl w
-    | exact pointed_follows w _
-    | exact (sized_follows w _ _ _).trans (settled_follows _)
-    | (unfold respond; dsimp only; split <;> first | exact Follows.refl w | exact scrolled_follows _ _)
+  unfold respond
+  split
+  · exact (sized_follows w _ _ _).trans (settled_follows _)
+  · exact (sized_follows w _ _ _).trans (settled_follows _)
+  · exact pointed_follows w _
+  · dsimp only
+    split
+    · exact Follows.refl w
+    · split
+      · split
+        · exact scrolledOther_follows w _
+        · exact scrolled_follows w _
+      · exact scrolled_follows w _
+  · dsimp only
+    split
+    · exact Follows.refl w
+    · split
+      · exact (edited_follows w _).trans (settled_follows _)
+      · exact Follows.refl w
+  · dsimp only
+    split
+    · exact pointed_follows w _
+    · exact Follows.refl w
 
 /-- **An event is followed on the screen**: what the window notes for it
 takes the parts on the screen to the parts of the window after it. -/

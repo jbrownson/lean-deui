@@ -98,16 +98,82 @@ theorem menuTaken_disabled (r : Model.Reading) (m : Model) (menu entry : Nat) (c
     Model.menuTaken r m menu entry = m := by
   simp [Model.menuTaken, hat, hdis]
 
-/-- Performing a preset command updates `preset` and leaves the document and
-selection untouched. -/
+private theorem restDrawn_keeps (r : Model.Reading) (m : Model) (path : Path) :
+    (Model.restDrawn r m path).doc = m.doc ∧
+    (Model.restDrawn r m path).preset = m.preset ∧
+    (Model.restDrawn r m path).split = m.split := by
+  induction h : path.length using Nat.strongRecOn generalizing path with
+  | _ n ih =>
+    unfold Model.restDrawn
+    dsimp only
+    split
+    · exact ⟨rfl, rfl, rfl⟩
+    · rename_i more
+      cases path with
+      | nil => simp at more
+      | cons step rest => exact ih _ (by subst h; simp) _ rfl
+
+private theorem restIfHidden_keeps (r : Model.Reading) (m : Model) :
+    (Model.restIfHidden r m).doc = m.doc ∧
+    (Model.restIfHidden r m).preset = m.preset ∧
+    (Model.restIfHidden r m).split = m.split := by
+  unfold Model.restIfHidden
+  cases m.selection with
+  | none => exact ⟨rfl, rfl, rfl⟩
+  | some sel =>
+    dsimp only
+    split
+    · exact ⟨rfl, rfl, rfl⟩
+    · exact restDrawn_keeps r m sel.path.dropLast
+
+/-- Performing a preset command updates `preset` and leaves the document
+untouched (resting the selection only if the new preset hides it). -/
 theorem preset_perform (r : Model.Reading) (m : Model) :
     let mAll := Model.perform r m .presetAll
     let mPlain := Model.perform r m .presetPlain
     let mRaw := Model.perform r m .presetRaw
-    (mAll.preset = .all ∧ mAll.doc = m.doc ∧ mAll.selection = m.selection) ∧
-    (mPlain.preset = .plain ∧ mPlain.doc = m.doc ∧ mPlain.selection = m.selection) ∧
-    (mRaw.preset = .raw ∧ mRaw.doc = m.doc ∧ mRaw.selection = m.selection) := by
-  exact ⟨⟨rfl, rfl, rfl⟩, ⟨rfl, rfl, rfl⟩, ⟨rfl, rfl, rfl⟩⟩
+    (mAll.preset = .all ∧ mAll.doc = m.doc) ∧
+    (mPlain.preset = .plain ∧ mPlain.doc = m.doc) ∧
+    (mRaw.preset = .raw ∧ mRaw.doc = m.doc) := by
+  refine ⟨?_, ?_, ?_⟩
+  · have h := restIfHidden_keeps r (m.change (.preset .all)); exact ⟨h.2.1, h.1⟩
+  · have h := restIfHidden_keeps r (m.change (.preset .plain)); exact ⟨h.2.1, h.1⟩
+  · have h := restIfHidden_keeps r (m.change (.preset .raw)); exact ⟨h.2.1, h.1⟩
+
+/-- Toggling split view flips `split.isSome` and leaves the document,
+selection, and active preset untouched. -/
+theorem splitPane_perform (r : Model.Reading) (m : Model) :
+    let m' := Model.perform r m .splitPane
+    m'.split.isSome = !m.split.isSome ∧ m'.doc = m.doc ∧ m'.selection = m.selection ∧ m'.preset = m.preset := by
+  unfold Model.perform
+  cases m.split <;> exact ⟨rfl, rfl, rfl, rfl⟩
+
+/-- Switching split panes swaps the active and inactive presets, flips which
+side is active, and leaves the document untouched. When not split,
+`switchPane` is a no-op. -/
+theorem switchPane_perform (r : Model.Reading) (m : Model) :
+    match m.split with
+    | some (other, right) =>
+      let m' := Model.perform r m .switchPane
+      m'.preset = other ∧ m'.split = some (m.preset, !right) ∧ m'.doc = m.doc
+    | none => Model.perform r m .switchPane = m := by
+  cases h : m.split with
+  | none => simp [Model.perform, h]
+  | some p =>
+    obtain ⟨other, right⟩ := p
+    dsimp only [Model.perform]
+    rw [h]
+    have hk := restIfHidden_keeps r { m.change (.preset other) with split := some (m.preset, !right) }
+    exact ⟨hk.2.1, hk.2.2, hk.1⟩
+
+/-- When split view is open, the inactive pane's kept layout always equals
+laying out the exact same document from nothing under the inactive preset. -/
+theorem split_other_eq (w : Boxed.Window) (k : Boxed.Kept (Boxed.paneSetting w.d w.width true) (Editor.otherModel w.m))
+    (_h : w.other = some k) :
+    k.pieces = Boxed.pieces (Boxed.paneSetting w.d w.width true) w.m.doc (Editor.otherModel w.m).seen w.m.selection := by
+  rw [Boxed.Kept.pieces_eq]
+  unfold Editor.otherModel
+  cases w.m.split <;> rfl
 
 /-! ## 3. View Preset contract -/
 

@@ -770,6 +770,8 @@ def can (m : Model) : Command → Bool
   | .presetAll => m.preset != .all
   | .presetPlain => m.preset != .plain
   | .presetRaw => m.preset != .raw
+  | .splitPane => true
+  | .switchPane => m.split.isSome
 
 /-- The model asking the platform for a file, to save to or to open,
 starting from a folder or file. -/
@@ -800,6 +802,13 @@ def discarding (m : Model) : Command → Model
   | .quit => { m with quitAsked := true }
   | _ => m
 
+/-- If a preset change hides the current selection (e.g. an `isa` label when
+switching from `Raw` to `All`), rest on the nearest drawn ancestor. -/
+def restIfHidden (r : Reading) (m : Model) : Model :=
+  match m.selection with
+  | some sel => if r.drawn m then m else restDrawn r m sel.path.dropLast
+  | none => m
+
 /-- A command done, whether a key asked for it or a menu. One that would
 lose changes not saved asks first. Saving a document that has no file asks
 where to, as saving it as another does. -/
@@ -818,9 +827,17 @@ def perform (r : Reading) (m : Model) : Command → Model
   -- cut; else the value at the selection, a line being typed in too.
   | .copy => { m with copied := m.typedSelected <|> clipping m }
   | .paste => { m with pasteAsked := true }
-  | .presetAll => m.change (.preset .all)
-  | .presetPlain => m.change (.preset .plain)
-  | .presetRaw => m.change (.preset .raw)
+  | .presetAll => restIfHidden r (m.change (.preset .all))
+  | .presetPlain => restIfHidden r (m.change (.preset .plain))
+  | .presetRaw => restIfHidden r (m.change (.preset .raw))
+  | .splitPane =>
+    match m.split with
+    | none => { m with split := some (if m.preset == .raw then .all else .raw, false) }
+    | some _ => { m with split := none }
+  | .switchPane =>
+    match m.split with
+    | some (other, right) => restIfHidden r { m.change (.preset other) with split := some (m.preset, !right) }
+    | none => m
   | .cut =>
     match m.selection with
     | some sel =>

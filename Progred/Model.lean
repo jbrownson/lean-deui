@@ -98,6 +98,10 @@ structure Model extends Read where
   menu : Option (Nat × Option Nat) := none
   /-- Whether quitting was asked. -/
   quitAsked : Bool := false
+  /-- Split pane state: `some (otherPreset, rightActive)` when split side by
+  side, where `preset` is always the active pane's preset and `otherPreset` is
+  the inactive pane's preset. -/
+  split : Option (Preset × Bool) := none
   /-- The changes made since the model was last taken up, latest first:
   what its edits are. -/
   log : List Change := []

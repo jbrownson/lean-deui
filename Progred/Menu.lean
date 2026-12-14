@@ -24,6 +24,8 @@ inductive Command where
   | presetAll
   | presetPlain
   | presetRaw
+  | splitPane
+  | switchPane
   deriving DecidableEq, Repr, Inhabited
 
 namespace Command
@@ -42,6 +44,8 @@ def label : Command → String
   | .presetAll => "All Projections"
   | .presetPlain => "Plain"
   | .presetRaw => "Raw GID"
+  | .splitPane => "Split Pane"
+  | .switchPane => "Switch Pane"
 
 /-- The key that asks for a command, with Ctrl or Cmd held, and whether
 Shift is held too. -/
@@ -59,6 +63,8 @@ def shortcut : Command → Char × Bool
   | .presetAll => ('1', false)
   | .presetPlain => ('2', false)
   | .presetRaw => ('3', false)
+  | .splitPane => ('\\', false)
+  | .switchPane => ('\\', true)
 
 /-- The key, as a menu shows it. -/
 def shortcutLabel (c : Command) : String :=
@@ -83,7 +89,8 @@ def all : List Menu := [
   ⟨"File", [.command .new, .command .open_, .separator, .command .save, .command .saveAs, .separator,
     .command .quit]⟩,
   ⟨"Edit", [.command .undo, .command .redo, .separator, .command .cut, .command .copy, .command .paste]⟩,
-  ⟨"View", [.command .presetAll, .command .presetPlain, .command .presetRaw]⟩]
+  ⟨"View", [.command .presetAll, .command .presetPlain, .command .presetRaw, .separator,
+    .command .splitPane, .command .switchPane]⟩]
 
 /-- A menu's commands, in order. An entry is counted among these: the
 lines between aren't entries to be on. -/

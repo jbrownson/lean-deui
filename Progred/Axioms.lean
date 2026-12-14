@@ -27,6 +27,15 @@ or a new axiom. -/
 /-- info: 'Progred.Spec.preset_perform' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.preset_perform
 
+/-- info: 'Progred.Spec.splitPane_perform' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.splitPane_perform
+
+/-- info: 'Progred.Spec.switchPane_perform' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.switchPane_perform
+
+/-- info: 'Progred.Spec.split_other_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.split_other_eq
+
 /-- info: 'Progred.Spec.drawn_raw' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.drawn_raw
 
