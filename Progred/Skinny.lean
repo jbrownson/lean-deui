@@ -144,11 +144,22 @@ partial def term (bound : List CellId) (at_ : Where) (v : Value) : M Term := do
           return tagged (← `(fun $(params.toArray)* => $body))
         | none => fail n s!"{doc.shown lib c} isn't a function Lean supplies"
       else
-        match d with
-        | .record (.cons l _ _ .nil) =>
-          if l == Kinds.name then fail n s!"{doc.shown lib c} is only a name: it has no value"
-          else term bound (into at_ [.follow]) d
-        | _ => term bound (into at_ [.follow]) d
+        if (← get).defining.contains c then
+          fail n s!"{doc.shown lib c} refers to itself in a circle"
+        else
+          match d with
+          | .record (.cons l _ _ .nil) =>
+            if l == Kinds.name then fail n s!"{doc.shown lib c} is only a name: it has no value"
+            else
+              modify fun s => { s with defining := c :: s.defining }
+              let r ← term bound (into at_ [.follow]) d
+              modify fun s => { s with defining := s.defining.erase c }
+              return r
+          | _ =>
+            modify fun s => { s with defining := c :: s.defining }
+            let r ← term bound (into at_ [.follow]) d
+            modify fun s => { s with defining := s.defining.erase c }
+            return r
   | .blob _ => fail n "a blob isn't an expression"
   | .list items => do
     let parts ← items.toList.mapM fun (p, x) => term bound (into at_ [.element p]) x

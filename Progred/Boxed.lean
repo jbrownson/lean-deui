@@ -391,7 +391,7 @@ def shape (l : Label) : Form :=
       -- A name with nothing in it: its text, where the caret is, is before
       -- what stands for it.
       | some n => occ w l.path .value (if n.isEmpty then .row [bare "", dim missing] else bare n)
-      | none => occ w l.path .hole (dim missing)
+      | none => value look w l
   | .param =>
     -- A parameter: its name, and its definition, hung under it, of which
     -- its type is drawn.

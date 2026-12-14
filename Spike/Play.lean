@@ -267,7 +267,7 @@ unsafe def candidates (t : Tally) (give2 : Model → IO (List Model.Edit)) (clip
   | .press x y 0 true clicks mods =>
     if quiet && clicks == 1 && mods == 0 then
       let laid := w.laid
-      if (laid.targetAt (App.pointAt x y)).isNone then
+      if (laid.targetAt (App.pointAt x y)).isNone && !w.inOtherPane (App.pointAt x y) then
         let p := App.pointAt x y - laid.origin
         match (laid.page.pieceAt p).bind fun (at_, piece) => Boxed.occAt piece (p - at_) with
         | some o =>

@@ -37,7 +37,8 @@ def rest (m : Model) (path : Path) : Model :=
 
 /-- The model with a hole open at a path, to be typed into. -/
 def openAt (m : Model) (path : Path) (stage : Stage := .pending) (text : String := "") : Model :=
-  { m.selecting (some { path, stage, editing := some (picker text), anchor := m.anchorFor path }) with typingRun := false }
+  let anchor := if stage == .pending then m.anchorFor path else none
+  { m.selecting (some { path, stage, editing := some (picker text), anchor }) with typingRun := false }
 
 /-- The fields a kind's records show. -/
 def fieldsOf (m : Model) (k : CellId) : List CellId :=
@@ -621,9 +622,13 @@ def pasted (m : Model) (text : String) (clip : Option Document) : Model :=
       | some _ => true
       | none => false
     let built := (clip.bind (·.root)).any fun v => (lineOf v).isNone
+    let insertText : String :=
+      match (clip.bind (·.root)).bind lineOf with
+      | some s => s
+      | none => text
     match (if typing && !built then sel.editing else none) with
     | some e =>
-      retype m sel ((m.typedIn sel e).put (String.ofList (text.toList.takeWhile fun c => c != '\n' && c != '\r')))
+      retype m sel ((m.typedIn sel e).put (String.ofList (insertText.toList.takeWhile fun c => c != '\n' && c != '\r')))
         e.picker
     | none =>
     if sel.stage == Stage.label || !m.doc.writable m.library sel.path then m
@@ -1090,7 +1095,10 @@ def key (r : Reading) (m : Model) (code mods : UInt32) : Model :=
           placed r m (if command then within m sel.path shift else peer m sel.path shift)
         else stopTyping m sel
       else if code == keyTab then
-        let m := if e.picker && !typed.text.isEmpty then commit m else stopTyping m sel
+        let m :=
+          if e.picker && !typed.text.isEmpty then commit m
+          else if sel.stage == .label then m
+          else stopTyping m sel
         r.step m (!shift) true false
       else if code == keyEscape then
         -- A query over a value gives the value back; a line is let go of,
