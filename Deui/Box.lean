@@ -89,7 +89,7 @@ inductive Box (M : Type) where
   have one where each value inside it goes, and `Box.fill` puts the
   kid's boxes there. Left as it is, it stands for the kid as two sizes:
   the room it asks for where that fits, else its least width. -/
-  | slot (i : Nat) (asks : Extent) (least : Pixels)
+  | slot (i : Nat) (asks : Extent) (least : Pixels) (margin : Option Pixels)
   deriving Inhabited
 
 variable {M : Type}
@@ -170,7 +170,7 @@ def Box.natural : Box M → Extent
   | .either [] last => last.natural
   | .either (first :: _) _ => first.natural
   | .marked _ kid _ => kid.natural
-  | .slot _ asks _ => asks
+  | .slot _ asks _ _ => asks
 
 def Box.naturals : List (Box M) → List Extent
   | [] => []
@@ -191,7 +191,7 @@ def Box.least : Box M → Pixels
   | .flow _ _ kids => Box.leastOf kids
   | .either preferred last => Box.narrowest preferred last.least
   | .marked _ kid _ => kid.least
-  | .slot _ asks least => min least asks.width
+  | .slot _ asks least _ => min least asks.width
 
 def Box.leasts : List (Box M) → List Pixels
   | [] => []
@@ -224,7 +224,7 @@ def Box.settled : Box M → Bool
   | .flow _ _ _ => false
   | .either _ _ => false
   | .marked _ kid _ => kid.settled
-  | .slot _ asks least => decide (least = asks.width)
+  | .slot _ asks least m => decide (least = asks.width ∧ m = none)
 
 def Box.allSettled : List (Box M) → Bool
   | [] => true
@@ -246,7 +246,7 @@ def Box.first : Box M → Box M
   | .either [] last => last.first
   | .either (first :: _) _ => first.first
   | .marked mark kid given => .marked mark kid.first given
-  | .slot i asks _ => .slot i asks asks.width
+  | .slot i asks _ _ => .slot i asks asks.width none
 
 def Box.firsts : List (Box M) → List (Box M)
   | [] => []
@@ -315,9 +315,9 @@ def Box.choose (room ribbon : Pixels) : Box M → Box M
       | some form => form.first
       | none => made
   | .marked mark kid given => .marked mark (kid.choose room ribbon) given
-  | .slot i asks least =>
-    if asks.width ≤ min room ribbon then .slot i asks asks.width
-    else .slot i ⟨min least asks.width, asks.ascent, asks.descent⟩ (min least asks.width)
+  | .slot i asks least _ =>
+    if asks.width ≤ min room ribbon then .slot i asks asks.width none
+    else .slot i ⟨min least asks.width, asks.ascent, asks.descent⟩ (min least asks.width) none
 
 /-- Each of some boxes chosen for the same room. -/
 def Box.chooseEach (room ribbon : Pixels) : List (Box M) → List (Box M)
@@ -516,7 +516,7 @@ def Box.place (given : Extent) : Box M → Placed M
   | .either [] last => last.place given
   | .either (first :: _) _ => first.place given
   | .marked mark kid whole => .mark mark (if whole then given else kid.natural) (kid.place given)
-  | .slot _ _ _ => .shapes given []
+  | .slot _ _ _ _ => .shapes given []
 
 /-- Some boxes placed one after another. -/
 def Box.placeEach (places : Places) : Pixels → List (Box M) → List (Point × Placed M)
@@ -552,7 +552,7 @@ theorem Box.first_settled : ∀ b : Box M, b.first.settled = true
   | .either [] last => by simp [Box.first, Box.first_settled last]
   | .either (first :: _) _ => by simp [Box.first, Box.first_settled first]
   | .marked _ kid _ => by simp [Box.first, Box.settled, Box.first_settled kid]
-  | .slot _ _ _ => by simp [Box.first, Box.settled]
+  | .slot _ _ _ _ => by simp [Box.first, Box.settled]
 
 theorem Box.firsts_settled : ∀ bs : List (Box M), Box.allSettled (Box.firsts bs) = true
   | [] => by simp [Box.firsts, Box.allSettled]
@@ -575,7 +575,7 @@ theorem Box.first_natural : ∀ b : Box M, b.first.natural = b.natural
   | .either [] last => by simp [Box.first, Box.natural, Box.first_natural last]
   | .either (first :: _) _ => by simp [Box.first, Box.natural, Box.first_natural first]
   | .marked _ kid _ => by simp [Box.first, Box.natural, Box.first_natural kid]
-  | .slot _ _ _ => by simp [Box.first, Box.natural]
+  | .slot _ _ _ _ => by simp [Box.first, Box.natural]
 
 theorem Box.firsts_naturals : ∀ bs : List (Box M), Box.naturals (Box.firsts bs) = Box.naturals bs
   | [] => by simp [Box.firsts, Box.naturals]
@@ -604,8 +604,8 @@ theorem Box.first_of_settled : ∀ b : Box M, b.settled = true → b.first = b
   | .either _ _, h => by simp [Box.settled] at h
   | .marked _ kid _, h => by
     simp only [Box.settled] at h; simp [Box.first, Box.first_of_settled kid h]
-  | .slot _ _ _, h => by
-    simp only [Box.settled, decide_eq_true_eq] at h; simp [Box.first, h]
+  | .slot _ _ _ _, h => by
+    simp only [Box.settled, decide_eq_true_eq] at h; simp [Box.first, h.1, h.2]
 
 theorem Box.firsts_of_settled : ∀ bs : List (Box M), Box.allSettled bs = true → Box.firsts bs = bs
   | [], _ => by simp [Box.firsts]
@@ -629,7 +629,7 @@ variable {P : Box M → Prop}
   (flow : ∀ gap lineGap kids, (∀ k ∈ kids, P k) → P (.flow gap lineGap kids))
   (either : ∀ preferred last, (∀ k ∈ preferred, P k) → P last → P (.either preferred last))
   (marked : ∀ mark kid given, P kid → P (.marked mark kid given))
-  (slot : ∀ i asks least, P (.slot i asks least))
+  (slot : ∀ i asks least margin, P (.slot i asks least margin))
 include leaf row rowTop column layers pad center flow either marked slot
 
 mutual
@@ -647,7 +647,7 @@ theorem Box.induct : ∀ b : Box M, P b
   | .flow gap lineGap kids => flow gap lineGap kids (Box.inductAll kids)
   | .either preferred last => either preferred last (Box.inductAll preferred) (Box.induct last)
   | .marked mark kid given => marked mark kid given (Box.induct kid)
-  | .slot i asks least => slot i asks least
+  | .slot i asks least margin => slot i asks least margin
 
 theorem Box.inductAll : ∀ bs : List (Box M), ∀ b ∈ bs, P b
   | [], _, h => by simp at h
@@ -852,7 +852,7 @@ theorem Box.least_le_natural (b : Box M) : b.least ≤ b.natural.width := by
     | nil => simpa [Box.least, Box.narrowest, Box.natural] using ihl
     | cons first rest => simpa [Box.least, Box.natural] using Box.narrowest_le_first first rest last.least
   | marked mark kid whole ih => simpa [Box.least, Box.natural] using ih
-  | slot i asks least => simp only [Box.least, Box.natural]; px_omega
+  | slot i asks least margin => simp only [Box.least, Box.natural]; px_omega
 
 /-! ## Laws: choosing leaves nothing to choose -/
 
@@ -941,7 +941,7 @@ theorem Box.choose_settled : ∀ (b : Box M) (room ribbon : Pixels), (b.choose r
       · exact Box.first_settled _
       · exact Box.choose_settled last room ribbon
   | .marked _ kid _, _, _ => by simp [Box.choose, Box.settled, Box.choose_settled kid]
-  | .slot _ _ _, _, _ => by simp only [Box.choose]; split <;> simp [Box.settled]
+  | .slot _ _ _ _, _, _ => by simp only [Box.choose]; split <;> simp [Box.settled]
 
 theorem Box.chooseEach_settled : ∀ (bs : List (Box M)) (room ribbon : Pixels),
     Box.allSettled (Box.chooseEach room ribbon bs) = true
@@ -1195,7 +1195,7 @@ theorem Box.choose_first (b : Box M) : ∀ room ribbon : Pixels,
     intro room ribbon h
     simp only [Box.natural] at h
     simp [Box.choose, Box.first, ih _ _ h]
-  | slot i asks least =>
+  | slot i asks least margin =>
     intro room ribbon h
     simp only [Box.natural] at h
     simp [Box.choose, Box.first, h]
@@ -1301,7 +1301,7 @@ theorem Box.choose_fits (b : Box M) : ∀ room ribbon : Pixels,
     intro room ribbon h
     simp only [Box.least] at h
     simpa [Box.choose, Box.natural] using ih room ribbon h
-  | slot i asks least =>
+  | slot i asks least margin =>
     intro room ribbon h
     simp only [Box.least] at h
     simp only [Box.choose]
@@ -1344,10 +1344,11 @@ theorem Box.choose_same (b : Box M) : b.settled = true → ∀ room ribbon : Pix
     intro h room ribbon
     simp only [Box.settled] at h
     simp [Box.choose, ih h]
-  | slot i asks least =>
+  | slot i asks least margin =>
     intro h room ribbon
     simp only [Box.settled, decide_eq_true_eq] at h
-    subst h
+    obtain ⟨hl, hm⟩ := h
+    subst hl; subst hm
     cases asks
     simp only [Box.choose]
     split
@@ -1383,7 +1384,7 @@ def Box.guarded : Box M → Box M
   | .flow gap lineGap kids => .flow gap lineGap (Box.guardedAll kids)
   | .either preferred last => .either (Box.guardedAll preferred) last.guarded
   | .marked mark kid given => .marked mark kid.guarded given
-  | .slot i asks least => .slot i asks least
+  | .slot i asks least margin => .slot i asks least margin
 
 def Box.guardedAll : List (Box M) → List (Box M)
   | [] => []
@@ -1414,7 +1415,7 @@ theorem Box.guarded_natural (b : Box M) : b.guarded.natural = b.natural := by
     | nil => simp [Box.guarded, Box.guardedAll, Box.natural, ihl]
     | cons first rest => simp [Box.guarded, Box.guardedAll, Box.natural, ihp first (by simp)]
   | marked mark kid whole ih => simp [Box.guarded, Box.natural, ih]
-  | slot i asks least => simp [Box.guarded]
+  | slot i asks least margin => simp [Box.guarded]
 
 theorem le_highest : ∀ (es : List Extent) (e : Extent), e ∈ es → e.ascent ≤ highest es
   | [], _, h => by simp at h
@@ -1533,10 +1534,631 @@ theorem Box.place_guarded (b : Box M) : ∀ given : Extent, b.natural ≤ given 
     intro given h
     simp only [Box.natural] at h
     simp [Box.guarded, Box.place, Box.guarded_natural, ih _ h]
-  | slot i asks least => intro given _; simp [Box.guarded]
+  | slot i asks least margin => intro given _; simp [Box.guarded]
 
 /-- Of a chosen box placed: no leaf draws for less room than it asked. -/
 theorem Chosen.place_guarded (c : Chosen M) : c.val.guarded.place c.extent = c.place :=
   c.val.place_guarded _ (by simp only [Chosen.extent]; px_omega)
+
+/-! ## Room independence: placing and ribbon margins -/
+
+/-- Whether placing a box ignores the room it is given: groups give their
+kids room from their own sizes, whatever they were given. -/
+def Box.ignoresGiven : Box M → Bool
+  | .row _ _ _ => true
+  | .rowTop _ _ _ _ => true
+  | .column _ _ _ _ => true
+  | .layers _ => true
+  | .flow _ _ _ => true
+  | .marked _ inner false => inner.ignoresGiven
+  | .either [] last => last.ignoresGiven
+  | .either (first :: _) _ => first.ignoresGiven
+  | _ => false
+
+/-- The greater of two optional pixel margins, where `none` means choosing
+does not depend on `room` at all. -/
+def optMax : Option Pixels → Option Pixels → Option Pixels
+  | none, y => y
+  | x, none => x
+  | some a, some b => some (max a b)
+
+/-- A margin shifted up by `d`, staying `none` if none was needed. -/
+def optAdd (d : Pixels) : Option Pixels → Option Pixels
+  | none => none
+  | some m => some (m + d)
+
+/-- Sum of least widths across boxes in a row. -/
+def Box.sumLeasts : List (Box M) → Pixels
+  | [] => 0
+  | b :: rest => b.least + Box.sumLeasts rest
+
+/-- Sum of natural widths across boxes in a row. -/
+def Box.sumWidths : List (Box M) → Pixels
+  | [] => 0
+  | b :: rest => b.natural.width + Box.sumWidths rest
+
+/-- Total gap width between adjacent boxes in a list. -/
+def Box.gaps (gap : Pixels) : List (Box M) → Pixels
+  | [] => 0
+  | [_] => 0
+  | _ :: rest => gap + Box.gaps gap rest
+
+mutual
+/-- How much wider than `ribbon` a box may need `room` to be before
+choosing no longer depends on `room`: `none` means choosing does not
+depend on `room` at all; `some m` means any `room ≥ ribbon + m` chooses
+the same as `ribbon + m`. -/
+def Box.margin : Box M → Option Pixels
+  | .leaf _ _ => none
+  | .row _ gap kids => optAdd (Box.gaps gap kids) (Box.marginAlong kids)
+  | .rowTop gap before on after =>
+    let rest := optMax (optAdd (Box.sumLeasts after) on.margin) (optAdd on.natural.width (Box.marginAlong after))
+    optAdd (Box.gaps gap (before ++ on :: after))
+      (optMax (optAdd (on.least + Box.sumLeasts after) (Box.marginAlong before)) (optAdd (Box.sumWidths before) rest))
+  | .column _ above on below => optMax (Box.marginOf above) (optMax on.margin (Box.marginOf below))
+  | .layers kids => Box.marginOf kids
+  | .pad left _ right _ inner => optAdd (left + right) inner.margin
+  | .center inner => inner.margin
+  | .flow _ _ kids => optMax (some 0) (Box.marginOf kids)
+  | .either _ last => optMax (some 0) last.margin
+  | .marked _ inner _ => inner.margin
+  | .slot _ asks least m => if least = asks.width then m else optMax (some 0) m
+
+/-- The greatest margin of some boxes. -/
+def Box.marginOf : List (Box M) → Option Pixels
+  | [] => none
+  | b :: rest => optMax b.margin (Box.marginOf rest)
+
+/-- Available width margin above `ribbon` for `Box.chooseAlong` (measured
+on `spare + Box.sumLeasts bs`, so a kid's own `least` cancels out). -/
+def Box.marginAlong : List (Box M) → Option Pixels
+  | [] => none
+  | b :: rest =>
+    optMax (optAdd (Box.sumLeasts rest) b.margin) (optAdd b.natural.width (Box.marginAlong rest))
+end
+
+theorem Box.sumLeasts_append : ∀ (xs ys : List (Box M)),
+    Box.sumLeasts (xs ++ ys) = Box.sumLeasts xs + Box.sumLeasts ys
+  | [], ys => by simp [Box.sumLeasts]; px_omega
+  | x :: xs, ys => by simp [Box.sumLeasts, Box.sumLeasts_append xs ys]; px_omega
+
+theorem Box.spaced_leasts (gap : Pixels) : ∀ bs : List (Box M),
+    spaced gap (Box.leasts bs) = Box.sumLeasts bs + Box.gaps gap bs
+  | [] => by simp [spaced, run, Box.leasts, Box.sumLeasts, Box.gaps]; px_omega
+  | [b] => by simp [spaced, run, Box.leasts, Box.sumLeasts, Box.gaps]; px_omega
+  | b :: c :: rest => by
+    have hr := Box.spaced_leasts gap (c :: rest)
+    simp only [spaced, Box.leasts, run, Box.sumLeasts, Box.gaps] at hr ⊢
+    px_omega
+
+theorem optMax_none_iff (a b : Option Pixels) : optMax a b = none ↔ a = none ∧ b = none := by
+  cases a <;> cases b <;> simp [optMax]
+
+theorem optAdd_none_iff (d : Pixels) (a : Option Pixels) : optAdd d a = none ↔ a = none := by
+  cases a <;> simp [optAdd]
+
+theorem optAdd_zero (a : Option Pixels) : optAdd 0 a = a := by
+  cases a with
+  | none => rfl
+  | some m => simp only [optAdd]; congr 1
+
+theorem optAdd_add (d1 d2 : Pixels) (a : Option Pixels) : optAdd d1 (optAdd d2 a) = optAdd (d1 + d2) a := by
+  cases a with
+  | none => rfl
+  | some m => simp only [optAdd]; congr 1; px_omega
+
+theorem optAdd_comm (d1 d2 : Pixels) (a : Option Pixels) : optAdd d1 (optAdd d2 a) = optAdd d2 (optAdd d1 a) := by
+  cases a with
+  | none => rfl
+  | some m => simp only [optAdd]; congr 1; px_omega
+
+theorem optAdd_optMax (d : Pixels) (a b : Option Pixels) :
+    optAdd d (optMax a b) = optMax (optAdd d a) (optAdd d b) := by
+  cases a <;> cases b <;> simp [optAdd, optMax]
+  px_omega
+
+theorem optMax_assoc (a b c : Option Pixels) : optMax (optMax a b) c = optMax a (optMax b c) := by
+  cases a <;> cases b <;> cases c <;> simp [optMax]
+  px_omega
+
+theorem Box.marginAlong_append : ∀ (xs ys : List (Box M)),
+    Box.marginAlong (xs ++ ys) = optMax (optAdd (Box.sumLeasts ys) (Box.marginAlong xs)) (optAdd (Box.sumWidths xs) (Box.marginAlong ys))
+  | [], ys => by simp only [List.nil_append, Box.marginAlong, Box.sumWidths, optAdd_zero]; rfl
+  | x :: xs, ys => by
+    simp only [List.cons_append, Box.marginAlong, Box.sumWidths, Box.sumLeasts_append,
+      Box.marginAlong_append xs ys, optAdd_optMax, optAdd_add, optMax_assoc]
+    congr 1
+    · rw [show Box.sumLeasts xs + Box.sumLeasts ys = Box.sumLeasts ys + Box.sumLeasts xs by px_omega]
+    · congr 1
+      rw [show x.natural.width + Box.sumLeasts ys = Box.sumLeasts ys + x.natural.width by px_omega]
+
+/-- `a` is bounded by `b` when both are optional margins (`none` ≤ everything). -/
+def optLe : Option Pixels → Option Pixels → Prop
+  | none, _ => True
+  | some _, none => False
+  | some a, some b => a ≤ b
+
+theorem optLe_left (a b : Option Pixels) : optLe a (optMax a b) := by
+  cases a <;> cases b <;> simp [optMax, optLe] <;> px_omega
+
+theorem optLe_right (a b : Option Pixels) : optLe b (optMax a b) := by
+  cases a <;> cases b <;> simp [optMax, optLe] <;> px_omega
+
+theorem optLe_trans {a b c : Option Pixels} (h1 : optLe a b) (h2 : optLe b c) : optLe a c := by
+  cases a <;> cases b <;> cases c <;> simp [optLe] at h1 h2 ⊢ <;> px_omega
+
+/-- Whether `room` and `room'` are both past a margin above `ribbon`. -/
+def Past (ribbon room room' : Pixels) : Option Pixels → Prop
+  | none => True
+  | some m => ribbon + m ≤ room ∧ ribbon + m ≤ room'
+
+theorem Past.mono {ribbon room room' : Pixels} {a b : Option Pixels} (hle : optLe a b) (h : Past ribbon room room' b) :
+    Past ribbon room room' a := by
+  cases a <;> cases b <;> simp [optLe, Past] at hle h ⊢
+  exact ⟨by px_omega, by px_omega⟩
+
+theorem Box.marginOf_mem : ∀ (bs : List (Box M)) (b : Box M), b ∈ bs → optLe b.margin (Box.marginOf bs)
+  | [], _, h => by simp at h
+  | x :: rest, b, h => by
+    simp only [Box.marginOf]
+    rcases List.mem_cons.mp h with rfl | h
+    · exact optLe_left _ _
+    · exact optLe_trans (Box.marginOf_mem rest b h) (optLe_right _ _)
+
+theorem Box.marginAlong_none_iff : ∀ bs : List (Box M), Box.marginAlong bs = none ↔ ∀ b ∈ bs, b.margin = none
+  | [] => by simp [Box.marginAlong]
+  | b :: rest => by
+    simp only [Box.marginAlong, optMax_none_iff, optAdd_none_iff,
+      Box.marginAlong_none_iff rest, List.mem_cons, forall_eq_or_imp]
+
+theorem Box.marginOf_none_iff : ∀ bs : List (Box M), Box.marginOf bs = none ↔ ∀ b ∈ bs, b.margin = none
+  | [] => by simp [Box.marginOf]
+  | b :: rest => by
+    simp only [Box.marginOf, optMax_none_iff, Box.marginOf_none_iff rest, List.mem_cons, forall_eq_or_imp]
+
+theorem Box.margin_none_settled (b : Box M) : b.margin = none → b.settled = true := by
+  induction b using Box.induct with
+  | leaf asks draw => intro _; simp [Box.settled]
+  | row align gap kids ih =>
+    intro h
+    simp only [Box.margin, optAdd_none_iff, Box.marginAlong_none_iff] at h
+    exact (Box.allSettled_iff kids).mpr fun k hk => ih k hk (h k hk)
+  | rowTop gap before on after ihb iho iha =>
+    intro h
+    simp only [Box.margin, optAdd_none_iff, optMax_none_iff,
+      Box.marginAlong_none_iff] at h
+    simp only [Box.settled, Bool.and_eq_true]
+    exact ⟨⟨(Box.allSettled_iff before).mpr fun k hk => ihb k hk (h.1 k hk), iho h.2.1⟩,
+      (Box.allSettled_iff after).mpr fun k hk => iha k hk (h.2.2 k hk)⟩
+  | column gap above on below iha iho ihb =>
+    intro h
+    simp only [Box.margin, optMax_none_iff, Box.marginOf_none_iff] at h
+    simp only [Box.settled, Bool.and_eq_true]
+    exact ⟨⟨(Box.allSettled_iff above).mpr fun k hk => iha k hk (h.1 k hk), iho h.2.1⟩,
+      (Box.allSettled_iff below).mpr fun k hk => ihb k hk (h.2.2 k hk)⟩
+  | layers kids ih =>
+    intro h
+    simp only [Box.margin, Box.marginOf_none_iff] at h
+    exact (Box.allSettled_iff kids).mpr fun k hk => ih k hk (h k hk)
+  | pad left top right bottom kid ih =>
+    intro h; simp only [Box.margin, optAdd_none_iff] at h; exact ih h
+  | center kid ih => intro h; exact ih h
+  | flow gap lineGap kids ih =>
+    intro h; simp only [Box.margin, optMax_none_iff] at h; cases h.1
+  | either preferred last ihp ihl =>
+    intro h; simp only [Box.margin, optMax_none_iff] at h; cases h.1
+  | marked mark kid whole ih => intro h; exact ih h
+  | slot i asks least m =>
+    intro h
+    simp only [Box.margin] at h
+    split at h
+    · next eq => simp [Box.settled, eq, h]
+    · simp only [optMax_none_iff] at h; cases h.1
+
+theorem Box.settled_least (b : Box M) : b.settled = true → b.least = b.natural.width := by
+  induction b using Box.induct with
+  | leaf asks draw => intro _; rfl
+  | row align gap kids ih =>
+    intro h
+    have all := (Box.allSettled_iff kids).mp h
+    rw [Box.row_width, Box.least]
+    congr 1
+    clear h
+    induction kids with
+    | nil => rfl
+    | cons k ks ihk =>
+      simp only [Box.leasts, Box.widths, ih k (by simp) (all k (by simp)),
+        ihk (fun c hc => ih c (by simp [hc])) (fun c hc => all c (by simp [hc]))]
+  | rowTop gap before on after ihb iho iha =>
+    intro h
+    simp only [Box.settled, Bool.and_eq_true] at h
+    have hb := (Box.allSettled_iff before).mp h.1.1
+    have ha := (Box.allSettled_iff after).mp h.2
+    rw [Box.rowTop_width, Box.rowTop_least]
+    congr 1
+    have eqL : ∀ (bs : List (Box M)), (∀ k ∈ bs, k.least = k.natural.width) → Box.leasts bs = Box.widths bs := by
+      intro bs hbs
+      induction bs with
+      | nil => rfl
+      | cons k ks ihk => simp [Box.leasts, Box.widths, hbs k (by simp), ihk (fun c hc => hbs c (by simp [hc]))]
+    exact eqL (before ++ on :: after) fun k hk => by
+      simp only [List.mem_append, List.mem_cons] at hk
+      rcases hk with hk | rfl | hk
+      · exact ihb k hk (hb k hk)
+      · exact iho h.1.2
+      · exact iha k hk (ha k hk)
+  | column gap above on below iha iho ihb =>
+    intro h
+    simp only [Box.settled, Bool.and_eq_true] at h
+    have ha := (Box.allSettled_iff above).mp h.1.1
+    have hb := (Box.allSettled_iff below).mp h.2
+    rw [Box.column_width, Box.least]
+    have eqW : ∀ (bs : List (Box M)), (∀ k ∈ bs, k.least = k.natural.width) → Box.leastOf bs = widest (Box.naturals bs) := by
+      intro bs hbs
+      induction bs with
+      | nil => rfl
+      | cons k ks ihk => simp [Box.leastOf, Box.naturals, widest, hbs k (by simp), ihk (fun c hc => hbs c (by simp [hc]))]
+    have wa : widest (Box.naturals (above ++ on :: below)) =
+        max (widest (Box.naturals above)) (max on.natural.width (widest (Box.naturals below))) := by
+      clear ha hb h iha iho ihb
+      induction above with
+      | nil => simp [Box.naturals, widest]; px_omega
+      | cons k ks ihk =>
+        simp only [List.cons_append, Box.naturals, widest, ihk]
+        px_omega
+    rw [wa, eqW above (fun k hk => iha k hk (ha k hk)), iho h.1.2, eqW below (fun k hk => ihb k hk (hb k hk))]
+  | layers kids ih =>
+    intro h
+    have all := (Box.allSettled_iff kids).mp h
+    simp only [Box.least, Box.natural, Extent.over]
+    clear h
+    induction kids with
+    | nil => rfl
+    | cons k ks ihk =>
+      simp [Box.leastOf, Box.naturals, widest, ih k (by simp) (all k (by simp)),
+        ihk (fun c hc => ih c (by simp [hc])) (fun c hc => all c (by simp [hc]))]
+  | pad left top right bottom kid ih =>
+    intro h; simp only [Box.least, Box.natural, Extent.padded, ih h]
+  | center kid ih => intro h; exact ih h
+  | flow _ _ _ _ => intro h; simp [Box.settled] at h
+  | either _ _ _ _ => intro h; simp [Box.settled] at h
+  | marked mark kid whole ih => intro h; exact ih h
+  | slot i asks least m =>
+    intro h; simp only [Box.settled, decide_eq_true_eq] at h
+    simp only [Box.least, Box.natural, h.1]; px_omega
+
+theorem Box.choose_margin_none (b : Box M) (h : b.margin = none) (room room' ribbon ribbon' : Pixels) :
+    b.choose room ribbon = b.choose room' ribbon' := by
+  have s := b.margin_none_settled h
+  rw [b.choose_same s room ribbon, b.choose_same s room' ribbon']
+
+theorem run_le (gap : Pixels) : ∀ (a b : List Pixels), a.length = b.length →
+    (∀ i : Nat, (a[i]?.getD 0) ≤ (b[i]?.getD 0)) → run gap a ≤ run gap b
+  | [], [], _, _ => by px_omega
+  | x :: xs, y :: ys, hlen, h => by
+    have h0 : x ≤ y := by simpa using h 0
+    have hrest := run_le gap xs ys (by simpa using hlen) (fun i => by simpa using h (i + 1))
+    simp only [run]; px_omega
+
+theorem spaced_le (gap : Pixels) (a b : List Pixels) (hlen : a.length = b.length)
+    (h : ∀ i : Nat, (a[i]?.getD 0) ≤ (b[i]?.getD 0)) : spaced gap a ≤ spaced gap b := by
+  have := run_le gap a b hlen h
+  simp only [spaced]; px_omega
+
+theorem Box.broken_width_le (gap across : Pixels) : ∀ (bs line : List (Box M)) (used : Pixels),
+    ∀ l ∈ Box.broken gap across bs line used,
+      spaced gap (Box.widths l) ≤ spaced gap (Box.widths line.reverse ++ Box.widths bs)
+  | [], [], _, _, h => by simp [Box.broken] at h
+  | [], x :: line, _, l, h => by
+    simp only [Box.broken, List.mem_singleton] at h
+    subst h
+    simp [Box.widths]; px_omega
+  | b :: rest, [], _, l, h => by
+    simp only [Box.broken] at h
+    have := Box.broken_width_le gap across rest [b] b.natural.width l h
+    simpa [Box.widths] using this
+  | b :: rest, x :: line, used, l, h => by
+    simp only [Box.broken] at h
+    split at h
+    · have := Box.broken_width_le gap across rest (b :: x :: line) _ l h
+      simp only [List.reverse_cons, Box.widths_append, Box.widths, List.append_assoc, List.cons_append,
+        List.nil_append] at this ⊢
+      exact this
+    · rcases List.mem_cons.mp h with rfl | h
+      · simp only [spaced, run_append]; px_omega
+      · have := Box.broken_width_le gap across rest [b] b.natural.width l h
+        simp only [List.reverse_singleton, Box.widths, List.cons_append, List.nil_append] at this
+        simp only [spaced, run_append, Box.widths] at this ⊢
+        px_omega
+
+theorem Box.fitting_le_first (width : Pixels) (first : Box M) (rest : List (Box M)) (form : Box M)
+    (h : Box.fitting width (first :: rest) = some form) : form.natural.width ≤ first.natural.width := by
+  simp only [Box.fitting] at h
+  split at h
+  · cases h; px_omega
+  · have := (Box.fitting_some width rest form h).2; px_omega
+
+theorem Box.chooseEach_widths_le (room ribbon : Pixels) : ∀ (bs : List (Box M)),
+    (∀ b ∈ bs, (b.choose room ribbon).natural.width ≤ b.natural.width) →
+    (Box.widths (Box.chooseEach room ribbon bs)).length = (Box.widths bs).length ∧
+    ∀ i : Nat, ((Box.widths (Box.chooseEach room ribbon bs))[i]?.getD 0) ≤ ((Box.widths bs)[i]?.getD 0)
+  | [], _ => ⟨rfl, fun _ => by simp [Box.chooseEach, Box.widths]; px_omega⟩
+  | b :: rest, h => by
+    have hr := Box.chooseEach_widths_le room ribbon rest (fun c hc => h c (by simp [hc]))
+    refine ⟨by simp [Box.chooseEach, Box.widths, hr.1], fun i => ?_⟩
+    cases i with
+    | zero => simpa [Box.chooseEach, Box.widths] using h b (by simp)
+    | succ j => simpa [Box.chooseEach, Box.widths] using hr.2 j
+
+theorem Box.chooseAlong_widths_le (ribbon : Pixels) : ∀ (bs : List (Box M)) (spare : Pixels),
+    (∀ b ∈ bs, ∀ r, (b.choose r ribbon).natural.width ≤ b.natural.width) →
+    (Box.widths (Box.chooseAlong ribbon spare bs).1).length = (Box.widths bs).length ∧
+    ∀ i : Nat, ((Box.widths (Box.chooseAlong ribbon spare bs).1)[i]?.getD 0) ≤ ((Box.widths bs)[i]?.getD 0)
+  | [], _, _ => ⟨rfl, fun _ => by simp [Box.chooseAlong, Box.widths]; px_omega⟩
+  | b :: rest, spare, h => by
+    have hr := Box.chooseAlong_widths_le ribbon rest (b.least + spare - (b.choose (b.least + spare) ribbon).natural.width)
+      (fun c hc => h c (by simp [hc]))
+    refine ⟨by simp [Box.chooseAlong, Box.widths, hr.1], fun i => ?_⟩
+    cases i with
+    | zero => simpa [Box.chooseAlong, Box.widths] using h b (by simp) _
+    | succ j => simpa [Box.chooseAlong, Box.widths] using hr.2 j
+
+theorem Box.chooseEach_widest_le (room ribbon : Pixels) : ∀ (bs : List (Box M)),
+    (∀ b ∈ bs, (b.choose room ribbon).natural.width ≤ b.natural.width) →
+    widest (Box.naturals (Box.chooseEach room ribbon bs)) ≤ widest (Box.naturals bs)
+  | [], _ => by simp [Box.chooseEach]; px_omega
+  | b :: rest, h => by
+    have h0 := h b (by simp)
+    have hr := Box.chooseEach_widest_le room ribbon rest (fun c hc => h c (by simp [hc]))
+    simp only [Box.chooseEach, Box.naturals, widest]; px_omega
+
+/-- Choosing never makes a box wider than it asks to be. -/
+theorem Box.choose_le_natural (b : Box M) : ∀ room ribbon : Pixels,
+    (b.choose room ribbon).natural.width ≤ b.natural.width := by
+  induction b using Box.induct with
+  | leaf asks draw => intro _ _; simp [Box.choose]; px_omega
+  | row align gap kids ih =>
+    intro room ribbon
+    simp only [Box.choose, Box.row_width]
+    have hl := Box.chooseAlong_widths_le ribbon kids (room - spaced gap (Box.leasts kids)) (fun k hk r => ih k hk r ribbon)
+    exact spaced_le gap _ _ hl.1 hl.2
+  | rowTop gap before on after ihb iho iha =>
+    intro room ribbon
+    obtain ⟨xs, y, zs, hrt, happ, _⟩ := Box.choose_rowTop room ribbon gap before on after
+    rw [hrt, Box.rowTop_width, Box.rowTop_width]
+    have hall : ∀ b ∈ before ++ on :: after, ∀ r, (b.choose r ribbon).natural.width ≤ b.natural.width := by
+      intro b hb r
+      simp only [List.mem_append, List.mem_cons] at hb
+      rcases hb with hb | rfl | hb
+      · exact ihb b hb r ribbon
+      · exact iho r ribbon
+      · exact iha b hb r ribbon
+    have hl := Box.chooseAlong_widths_le ribbon (before ++ on :: after)
+      (room - spaced gap (Box.leasts (before ++ on :: after))) hall
+    rw [happ]
+    exact spaced_le gap _ _ hl.1 hl.2
+  | column gap above on below iha iho ihb =>
+    intro room ribbon
+    simp only [Box.choose, Box.column_width]
+    have wa : widest (Box.naturals (Box.chooseEach room ribbon above)) ≤ widest (Box.naturals above) :=
+      Box.chooseEach_widest_le room ribbon above (fun k hk => iha k hk room ribbon)
+    have wo : (on.choose room ribbon).natural.width ≤ on.natural.width := iho room ribbon
+    have wb : widest (Box.naturals (Box.chooseEach room ribbon below)) ≤ widest (Box.naturals below) :=
+      Box.chooseEach_widest_le room ribbon below (fun k hk => ihb k hk room ribbon)
+    have splitW : ∀ (xs : List (Box M)) (m : Box M) (ys : List (Box M)),
+        widest (Box.naturals (xs ++ m :: ys)) = max (widest (Box.naturals xs)) (max m.natural.width (widest (Box.naturals ys))) := by
+      intro xs m ys
+      induction xs with
+      | nil => simp [Box.naturals, widest]; px_omega
+      | cons k ks ihk => simp only [List.cons_append, Box.naturals, widest, ihk]; px_omega
+    rw [splitW, splitW]; px_omega
+  | layers kids ih =>
+    intro room ribbon
+    simp only [Box.choose, Box.natural, Extent.over]
+    exact Box.chooseEach_widest_le room ribbon kids (fun k hk => ih k hk room ribbon)
+  | pad left top right bottom kid ih =>
+    intro room ribbon
+    have := ih (room - left - right) ribbon
+    simp only [Box.choose, Box.natural, Extent.padded]; px_omega
+  | center kid ih => intro room ribbon; exact ih room ribbon
+  | flow gap lineGap kids ih =>
+    intro room ribbon
+    simp only [Box.choose, Box.flow_width]
+    have hkids := Box.chooseEach_widths_le room ribbon kids (fun k hk => ih k hk room ribbon)
+    have hsp := spaced_le gap _ _ hkids.1 hkids.2
+    refine Box.lines_width gap lineGap _ _ fun l hl => ?_
+    have hbr := Box.broken_width_le gap (min room ribbon) (Box.chooseEach room ribbon kids) [] 0 l hl
+    simp only [List.reverse_nil, Box.widths, List.nil_append] at hbr
+    px_omega
+  | either preferred last ihp ihl =>
+    intro room ribbon
+    cases preferred with
+    | nil =>
+      simp only [Box.choose, Box.fitting, Box.natural]
+      exact ihl room ribbon
+    | cons first rest =>
+      simp only [Box.choose, Box.natural]
+      split
+      · next form hf =>
+        rw [Box.first_natural]
+        exact Box.fitting_le_first _ first rest form hf
+      · split
+        · next form hf =>
+          rw [Box.first_natural]
+          exact Box.fitting_le_first _ first rest form hf
+        · next hnone =>
+          have := Box.fitting_none _ (first :: rest) hnone first (by simp)
+          px_omega
+  | marked mark kid whole ih => intro room ribbon; exact ih room ribbon
+  | slot i asks least m =>
+    intro room ribbon
+    simp only [Box.choose, Box.natural]
+    split <;> simp only [Box.natural] <;> px_omega
+
+theorem Box.chooseEach_margin (room room' ribbon : Pixels) : ∀ (bs : List (Box M)),
+    (∀ b ∈ bs, Past ribbon room room' b.margin → b.choose room ribbon = b.choose room' ribbon) →
+    Past ribbon room room' (Box.marginOf bs) →
+    Box.chooseEach room ribbon bs = Box.chooseEach room' ribbon bs
+  | [], _, _ => rfl
+  | b :: rest, ih, h => by
+    simp only [Box.marginOf] at h
+    simp only [Box.chooseEach,
+      ih b (by simp) (h.mono (optLe_left _ _)),
+      Box.chooseEach_margin room room' ribbon rest (fun c hc => ih c (by simp [hc])) (h.mono (optLe_right _ _))]
+
+theorem Box.chooseAlong_margin (ribbon : Pixels) : ∀ (bs : List (Box M)) (spare spare' : Pixels),
+    (∀ b ∈ bs, ∀ r r', Past ribbon r r' b.margin → b.choose r ribbon = b.choose r' ribbon) →
+    Past ribbon (spare + Box.sumLeasts bs) (spare' + Box.sumLeasts bs) (Box.marginAlong bs) →
+    (Box.chooseAlong ribbon spare bs).1 = (Box.chooseAlong ribbon spare' bs).1
+  | [], _, _, _, _ => rfl
+  | b :: rest, spare, spare', ih, h => by
+    simp only [Box.marginAlong, Box.sumLeasts] at h
+    have hHere := h.mono (optLe_left _ _)
+    have hLater := h.mono (optLe_right _ _)
+    have hb : b.choose (b.least + spare) ribbon = b.choose (b.least + spare') ribbon := by
+      refine ih b (by simp) _ _ ?_
+      cases hm : b.margin with
+      | none => trivial
+      | some mb =>
+        rw [hm] at hHere
+        simp only [optAdd, Past] at hHere ⊢
+        exact ⟨by px_omega, by px_omega⟩
+    have hwide := b.choose_le_natural (b.least + spare) ribbon
+    have hrest : (Box.chooseAlong ribbon (b.least + spare - (b.choose (b.least + spare) ribbon).natural.width) rest).1 =
+        (Box.chooseAlong ribbon (b.least + spare' - (b.choose (b.least + spare') ribbon).natural.width) rest).1 := by
+      refine Box.chooseAlong_margin ribbon rest _ _ (fun c hc => ih c (by simp [hc])) ?_
+      rw [← hb]
+      cases hm : Box.marginAlong rest with
+      | none => trivial
+      | some mr =>
+        rw [hm] at hLater
+        simp only [optAdd, Past] at hLater ⊢
+        exact ⟨by px_omega, by px_omega⟩
+    simp only [Box.chooseAlong]
+    rw [hrest, hb]
+
+/-- Past its margin above the ribbon, choosing a box no longer depends on
+how much room it is given. -/
+theorem Box.choose_margin (b : Box M) : ∀ (room room' ribbon : Pixels),
+    Past ribbon room room' b.margin → b.choose room ribbon = b.choose room' ribbon := by
+  induction b using Box.induct with
+  | leaf asks draw => intros; rfl
+  | row align gap kids ih =>
+    intro room room' ribbon h
+    simp only [Box.margin] at h
+    simp only [Box.choose]
+    congr 1
+    refine Box.chooseAlong_margin ribbon kids _ _ (fun k hk r r' hp => ih k hk r r' ribbon hp) ?_
+    rw [Box.spaced_leasts]
+    cases hm : Box.marginAlong kids with
+    | none => trivial
+    | some sm =>
+      rw [hm] at h
+      simp only [optAdd, Past] at h ⊢
+      exact ⟨by px_omega, by px_omega⟩
+  | rowTop gap before on after ihb iho iha =>
+    intro room room' ribbon h
+    simp only [Box.margin] at h
+    have hmEq : Box.marginAlong (before ++ on :: after) =
+        optMax (optAdd (on.least + Box.sumLeasts after) (Box.marginAlong before))
+          (optAdd (Box.sumWidths before) (optMax (optAdd (Box.sumLeasts after) on.margin)
+            (optAdd on.natural.width (Box.marginAlong after)))) := by
+      rw [Box.marginAlong_append]; rfl
+    rw [← hmEq] at h
+    have hall : ∀ k ∈ before ++ on :: after, ∀ r r', Past ribbon r r' k.margin → k.choose r ribbon = k.choose r' ribbon := by
+      intro k hk r r' hp
+      simp only [List.mem_append, List.mem_cons] at hk
+      rcases hk with hk | rfl | hk
+      · exact ihb k hk r r' ribbon hp
+      · exact iho r r' ribbon hp
+      · exact iha k hk r r' ribbon hp
+    have hPast : Past ribbon
+        (room - spaced gap (Box.leasts (before ++ on :: after)) + Box.sumLeasts (before ++ on :: after))
+        (room' - spaced gap (Box.leasts (before ++ on :: after)) + Box.sumLeasts (before ++ on :: after))
+        (Box.marginAlong (before ++ on :: after)) := by
+      rw [Box.spaced_leasts]
+      cases hm : Box.marginAlong (before ++ on :: after) with
+      | none => trivial
+      | some sm =>
+        rw [hm] at h
+        simp only [optAdd, Past] at h ⊢
+        exact ⟨by px_omega, by px_omega⟩
+    have eqAll := Box.chooseAlong_margin ribbon (before ++ on :: after) _ _ hall hPast
+    obtain ⟨xs1, y1, zs1, hrt1, happ1, hlen1⟩ := Box.choose_rowTop room ribbon gap before on after
+    obtain ⟨xs2, y2, zs2, hrt2, happ2, hlen2⟩ := Box.choose_rowTop room' ribbon gap before on after
+    rw [← happ1, ← happ2] at eqAll
+    have ⟨eqBefore, eqRest⟩ := List.append_inj eqAll (by rw [hlen1, hlen2])
+    injection eqRest with eqOn eqAfter
+    rw [hrt1, hrt2, eqBefore, eqOn, eqAfter]
+  | column gap above on below iha iho ihb =>
+    intro room room' ribbon h
+    simp only [Box.margin] at h
+    have ha := Box.chooseEach_margin room room' ribbon above (fun k hk => iha k hk room room' ribbon) (h.mono (optLe_left _ _))
+    have h2 := h.mono (optLe_right _ _)
+    have ho := iho room room' ribbon (h2.mono (optLe_left _ _))
+    have hb := Box.chooseEach_margin room room' ribbon below (fun k hk => ihb k hk room room' ribbon) (h2.mono (optLe_right _ _))
+    simp only [Box.choose, ha, ho, hb]
+  | layers kids ih =>
+    intro room room' ribbon h
+    simp only [Box.margin] at h
+    simp only [Box.choose, Box.chooseEach_margin room room' ribbon kids (fun k hk => ih k hk room room' ribbon) h]
+  | pad left top right bottom kid ih =>
+    intro room room' ribbon h
+    simp only [Box.margin] at h
+    simp only [Box.choose]
+    congr 1
+    refine ih _ _ ribbon ?_
+    cases hm : kid.margin with
+    | none => trivial
+    | some mk =>
+      rw [hm] at h
+      simp only [optAdd, Past] at h ⊢
+      exact ⟨by px_omega, by px_omega⟩
+  | center kid ih =>
+    intro room room' ribbon h
+    simp only [Box.margin] at h
+    simp only [Box.choose, ih room room' ribbon h]
+  | flow gap lineGap kids ih =>
+    intro room room' ribbon h
+    simp only [Box.margin] at h
+    have h0 : ribbon + 0 ≤ room ∧ ribbon + 0 ≤ room' := h.mono (optLe_left _ _)
+    have hmin : min room ribbon = min room' ribbon := by px_omega
+    have hk := Box.chooseEach_margin room room' ribbon kids (fun k hk => ih k hk room room' ribbon) (h.mono (optLe_right _ _))
+    simp only [Box.choose, hmin, hk]
+  | either preferred last ihp ihl =>
+    intro room room' ribbon h
+    simp only [Box.margin] at h
+    have h0 : ribbon + 0 ≤ room ∧ ribbon + 0 ≤ room' := h.mono (optLe_left _ _)
+    have hmin : min room ribbon = min room' ribbon := by px_omega
+    have hl := ihl room room' ribbon (h.mono (optLe_right _ _))
+    simp only [Box.choose, hmin, hl]
+  | marked mark kid whole ih =>
+    intro room room' ribbon h
+    simp only [Box.margin] at h
+    simp only [Box.choose, ih room room' ribbon h]
+  | slot i asks least m =>
+    intro room room' ribbon h
+    simp only [Box.margin] at h
+    split at h
+    · next eq =>
+      simp only [Box.choose]
+      cases asks
+      split <;> split
+      · rfl
+      · congr 2 <;> px_omega
+      · congr 2 <;> px_omega
+      · rfl
+    · have h0 : ribbon + 0 ≤ room ∧ ribbon + 0 ≤ room' := h.mono (optLe_left _ _)
+      have hmin : min room ribbon = min room' ribbon := by px_omega
+      simp only [Box.choose, hmin]
+
+/-- Clamping `room` to `ribbon + m` chooses the same box. -/
+theorem Box.choose_cap (b : Box M) (room ribbon m : Pixels) (h : b.margin = some m) :
+    b.choose (min room (ribbon + m)) ribbon = b.choose room ribbon := by
+  by_cases le : room ≤ ribbon + m
+  · rw [show min room (ribbon + m) = room by px_omega]
+  · rw [show min room (ribbon + m) = ribbon + m by px_omega]
+    refine b.choose_margin (ribbon + m) room ribbon ?_
+    rw [h]; exact ⟨by px_omega, by px_omega⟩
 
 end Deui.Boxes

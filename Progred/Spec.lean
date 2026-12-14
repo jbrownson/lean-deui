@@ -313,14 +313,14 @@ theorem boxStops_first (b : Box Mark) : boxStops b.first = boxStops b := by
       | nil => simpa [Box.first, Box.marks] using ihl
       | cons first rest => simpa [Box.first, Box.marks] using ihp first (by simp)
     | marked _ kid _ ih => simp [Box.first, Box.marks, ih]
-    | slot _ _ _ => rfl
+    | slot _ _ _ _ => rfl
   simp [boxStops, hm]
 
 /-- A box whose `either` alternatives all expose the same stop occurrences,
 recursively. -/
 def StopsConsistent (b : Box Mark) : Prop :=
   match b with
-  | .leaf _ _ | .slot _ _ _ => True
+  | .leaf _ _ | .slot _ _ _ _ => True
   | .row _ _ kids | .layers kids | .flow _ _ kids => ∀ k ∈ kids, StopsConsistent k
   | .rowTop _ before on after =>
     (∀ k ∈ before, StopsConsistent k) ∧ StopsConsistent on ∧ (∀ k ∈ after, StopsConsistent k)
@@ -466,7 +466,7 @@ theorem choose_stopMarks_eq (b : Box Mark) (hc : StopsConsistent b) (room ribbon
     have hkid : List.filterMap Mark.stop? (kid.choose room ribbon).marks = List.filterMap Mark.stop? kid.marks :=
       ih hc room ribbon
     cases mark.stop? <;> simp [hkid]
-  | slot _ _ _ =>
+  | slot _ _ _ _ =>
     simp only [Box.choose]
     split <;> rfl
 

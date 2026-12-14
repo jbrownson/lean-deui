@@ -469,7 +469,7 @@ theorem boxed_plain (l : Look) : Plain (boxed l) where
     simp only [List.getElem?_toArray, List.getElem?_mapIdx]
     cases hk : kids[i]? with
     | none => exact Box.every_leaf _ _
-    | some k => exact Box.every_slot.mpr ⟨k, hk, rfl, rfl⟩
+    | some k => exact Box.every_slot.mpr ⟨k, hk, rfl, rfl, rfl⟩
 
 /-- A part's forms, from nothing. -/
 def partForms (seen : Display.Seen) (cells : Derived.Cells) (e : Display.Entry) : Tree Form :=

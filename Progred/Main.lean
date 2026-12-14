@@ -36,7 +36,8 @@ unsafe def loop (screen : Screen.Window) (give : Model → IO (List Model.Edit))
     loop screen give async titled (es.foldl Boxed.Window.step w) (!es.isEmpty)
 
 unsafe def main (args : List String) : IO Unit := do
-  let file := args.head?
+  let benchDraw := args.contains "--bench-draw"
+  let file := (args.filter (· != "--bench-draw")).head?
   let doc ← match file with
     | some path =>
       if ← (System.FilePath.mk path).pathExists then
@@ -62,6 +63,25 @@ unsafe def main (args : List String) : IO Unit := do
   let screen ← Screen.Window.open "Progred" 1000 720
   let (width, height) ← screen.size
   let w : Boxed.Window := { m := { doc, file }, d := ← screen.density, width, height }
+  if benchDraw then
+    let scene := w.scene
+    -- Warm up once.
+    screen.setScene scene
+    screen.draw Editor.paper
+    let n := 20
+    let mut setTotal := 0
+    let mut drawTotal := 0
+    for _ in List.range n do
+      let t0 ← IO.monoNanosNow
+      screen.setScene scene
+      let t1 ← IO.monoNanosNow
+      screen.draw Editor.paper
+      let t2 ← IO.monoNanosNow
+      setTotal := setTotal + (t1 - t0)
+      drawTotal := drawTotal + (t2 - t1)
+    IO.println s!"bench-draw ({file.getD "empty"}): setScene {setTotal / n / 1000} µs, draw {drawTotal / n / 1000} µs, total {(setTotal + drawTotal) / n / 1000} µs (avg of {n})"
+    screen.close
+    return
   -- The scene is set once; from here on the screen is given what changes.
   screen.setScene w.scene
   loop screen give async (← IO.mkRef "Progred") w

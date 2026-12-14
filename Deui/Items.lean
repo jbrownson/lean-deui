@@ -30,7 +30,7 @@ def Box.items : Box M → List (M ⊕ Nat)
   | .either [] last => last.items
   | .either (first :: _) _ => first.items
   | .marked mark kid _ => .inl mark :: kid.items
-  | .slot i _ _ => [.inr i]
+  | .slot i _ _ _ => [.inr i]
 
 def Box.itemsEach : List (Box M) → List (M ⊕ Nat)
   | [] => []
@@ -78,7 +78,7 @@ theorem Box.marks_fill (F : Nat → Option (Box M)) (b : Box M) :
     | nil => simpa only [Box.fill, Box.fillEach, Box.marks, Box.items] using ihl
     | cons first rest => simpa only [Box.fill, Box.fillEach, Box.marks, Box.items] using ihp first (by simp)
   | marked mark inner whole ih => simp only [Box.fill, Box.marks, Box.items, expand, ih]
-  | slot i asks least =>
+  | slot i asks least margin =>
     simp only [Box.fill, Box.items, expand, List.append_nil]
     cases F i <;> rfl
 
@@ -165,6 +165,6 @@ theorem Box.place_marks (b : Box M) : ∀ given : Extent, (b.place given).rooms.
     | nil => simpa only [Box.place, Box.marks] using ihl given
     | cons first rest => simpa only [Box.place, Box.marks] using ihp first (by simp) given
   | marked mark inner whole ih => intro given; simp [Box.place, Placed.rooms, Box.marks, ih]
-  | slot i asks least => intro given; rfl
+  | slot i asks least margin => intro given; rfl
 
 end Deui.Boxes

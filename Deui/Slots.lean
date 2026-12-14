@@ -33,7 +33,7 @@ def Box.fill (kid : Nat → Option (Box M)) : Box M → Box M
   | .flow gap lineGap kids => .flow gap lineGap (Box.fillEach kid kids)
   | .either preferred last => .either (Box.fillEach kid preferred) (last.fill kid)
   | .marked mark inner given => .marked mark (inner.fill kid) given
-  | .slot i asks least => (kid i).getD (.slot i asks least)
+  | .slot i asks least margin => (kid i).getD (.slot i asks least margin)
 
 def Box.fillEach (kid : Nat → Option (Box M)) : List (Box M) → List (Box M)
   | [] => []
@@ -45,8 +45,8 @@ theorem Box.fillEach_eq (kid : Nat → Option (Box M)) : ∀ bs : List (Box M), 
   | b :: rest => by simp [Box.fillEach, Box.fillEach_eq kid rest]
 
 /-- A slot as it's written: which kid, what it asks for, its least
-width. -/
-abbrev Slot : Type := Nat × Extent × Pixels
+width, and its ribbon margin. -/
+abbrev Slot : Type := Nat × Extent × Pixels × Option Pixels
 
 mutual
 /-- A box's slots, in the order the boxes are in. -/
@@ -61,7 +61,7 @@ def Box.slots : Box M → List Slot
   | .flow _ _ kids => Box.slotsEach kids
   | .either preferred last => Box.slotsEach preferred ++ last.slots
   | .marked _ inner _ => inner.slots
-  | .slot i asks least => [(i, asks, least)]
+  | .slot i asks least margin => [(i, asks, least, margin)]
 
 def Box.slotsEach : List (Box M) → List Slot
   | [] => []
@@ -141,8 +141,8 @@ theorem Box.every_either {preferred : List (Box M)} {last : Box M} :
     · exact hp k hk s hs
     · exact hl s hs
 
-theorem Box.every_slot {i : Nat} {asks : Extent} {least : Pixels} :
-    (Box.slot i asks least : Box M).Every R ↔ R (i, asks, least) := by
+theorem Box.every_slot {i : Nat} {asks : Extent} {least : Pixels} {margin : Option Pixels} :
+    (Box.slot i asks least margin : Box M).Every R ↔ R (i, asks, least, margin) := by
   simp [Box.Every, Box.slots]
 
 theorem Box.Every.imp {R' : Slot → Prop} {b : Box M} (h : b.Every R) (to : ∀ s, R s → R' s) : b.Every R' :=
@@ -156,12 +156,12 @@ def Box.Asks (kid : Nat → Option (Box M)) (b : Box M) : Prop :=
   b.Every fun s => ∃ k, kid s.1 = some k ∧ k.natural = s.2.1
 
 /-- Each slot of a box has a box to go in it, which asks for what the
-slot says and can come to the least width it says. -/
+slot says, can come to the least width it says, and has the margin it says. -/
 def Box.Stands (kid : Nat → Option (Box M)) (b : Box M) : Prop :=
-  b.Every fun s => ∃ k, kid s.1 = some k ∧ k.natural = s.2.1 ∧ k.least = s.2.2
+  b.Every fun s => ∃ k, kid s.1 = some k ∧ k.natural = s.2.1 ∧ k.least = s.2.2.1 ∧ k.margin = s.2.2.2
 
 theorem Box.Stands.asks {kid : Nat → Option (Box M)} {b : Box M} (h : b.Stands kid) : b.Asks kid :=
-  h.imp fun _ ⟨k, hk, hn, _⟩ => ⟨k, hk, hn⟩
+  h.imp fun _ ⟨k, hk, hn, _, _⟩ => ⟨k, hk, hn⟩
 
 /-! ## Laws: a box filled is the size it was -/
 
@@ -199,7 +199,7 @@ theorem Box.fill_congr (kid kid' : Nat → Option (Box M)) (b : Box M) :
     intro h; rw [Box.every_either] at h
     simp [Box.fill, Box.fillEach_congr kid kid' preferred (fun b hb => ihp b hb (h.1 b hb)), ihl h.2]
   | marked mark inner given ih => intro h; rw [Box.every_marked] at h; simp [Box.fill, ih h]
-  | slot i asks least => intro h; rw [Box.every_slot] at h; simp only [Box.fill]; rw [h]
+  | slot i asks least margin => intro h; rw [Box.every_slot] at h; simp only [Box.fill]; rw [h]
 
 theorem Box.fillEach_naturals (kid : Nat → Option (Box M)) : ∀ bs : List (Box M),
     (∀ b ∈ bs, (b.fill kid).natural = b.natural) → Box.naturals (Box.fillEach kid bs) = Box.naturals bs
@@ -240,7 +240,7 @@ theorem Box.fill_natural (kid : Nat → Option (Box M)) (b : Box M) : b.Asks kid
     | cons first rest => simp [Box.fill, Box.fillEach, Box.natural, ihp first (by simp) (h.1 first (by simp))]
   | marked mark inner given ih =>
     intro h; rw [Box.Asks, Box.every_marked] at h; simp [Box.fill, Box.natural, ih h]
-  | slot i asks least =>
+  | slot i asks least margin =>
     intro h; rw [Box.Asks, Box.every_slot] at h
     obtain ⟨k, hk, hn⟩ := h
     simp [Box.fill, hk, hn, Box.natural]
@@ -300,13 +300,117 @@ theorem Box.fill_least (kid : Nat → Option (Box M)) (b : Box M) : b.Stands kid
       Box.fillEach_narrowest kid _ preferred (fun b hb => b.fill_natural kid (Box.Stands.asks (h.1 b hb)))]
   | marked mark inner given ih =>
     intro h; rw [Box.Stands, Box.every_marked] at h; simp [Box.fill, Box.least, ih h]
-  | slot i asks least =>
+  | slot i asks least margin =>
     intro h; rw [Box.Stands, Box.every_slot] at h
-    obtain ⟨k, hk, hn, hl⟩ := h
+    obtain ⟨k, hk, hn, hl, _⟩ := h
     have := k.least_le_natural
     simp only at hn hl
     simp only [Box.fill, hk, Option.getD_some, Box.least]
     rw [← hn, ← hl]; px_omega
+
+theorem Box.fillEach_marginOf (kid : Nat → Option (Box M)) : ∀ bs : List (Box M),
+    (∀ b ∈ bs, (b.fill kid).margin = b.margin) → Box.marginOf (Box.fillEach kid bs) = Box.marginOf bs
+  | [], _ => rfl
+  | b :: rest, h => by
+    simp [Box.fillEach, Box.marginOf, h b (by simp), Box.fillEach_marginOf kid rest (fun c hc => h c (by simp [hc]))]
+
+theorem Box.fillEach_sumLeasts (kid : Nat → Option (Box M)) : ∀ bs : List (Box M),
+    (∀ b ∈ bs, (b.fill kid).least = b.least) → Box.sumLeasts (Box.fillEach kid bs) = Box.sumLeasts bs
+  | [], _ => rfl
+  | b :: rest, hl => by
+    simp [Box.fillEach, Box.sumLeasts, hl b (by simp),
+      Box.fillEach_sumLeasts kid rest (fun c hc => hl c (by simp [hc]))]
+
+theorem Box.fillEach_sumWidths (kid : Nat → Option (Box M)) : ∀ bs : List (Box M),
+    (∀ b ∈ bs, (b.fill kid).natural = b.natural) → Box.sumWidths (Box.fillEach kid bs) = Box.sumWidths bs
+  | [], _ => rfl
+  | b :: rest, hn => by
+    simp [Box.fillEach, Box.sumWidths, hn b (by simp),
+      Box.fillEach_sumWidths kid rest (fun c hc => hn c (by simp [hc]))]
+
+theorem Box.gaps_length (gap : Pixels) : ∀ (a b : List (Box M)), a.length = b.length →
+    Box.gaps gap a = Box.gaps gap b
+  | [], [], _ => rfl
+  | [_], [_], _ => rfl
+  | _ :: c1 :: r1, _ :: c2 :: r2, h => by
+    simp only [Box.gaps, Box.gaps_length gap (c1 :: r1) (c2 :: r2) (by simpa using h)]
+
+theorem Box.fillEach_gaps (kid : Nat → Option (Box M)) (gap : Pixels) (bs : List (Box M)) :
+    Box.gaps gap (Box.fillEach kid bs) = Box.gaps gap bs :=
+  Box.gaps_length gap _ _ (by simp [Box.fillEach_eq])
+
+theorem Box.fillEach_marginAlong (kid : Nat → Option (Box M)) : ∀ bs : List (Box M),
+    (∀ b ∈ bs, (b.fill kid).natural = b.natural) →
+    (∀ b ∈ bs, (b.fill kid).least = b.least) →
+    (∀ b ∈ bs, (b.fill kid).margin = b.margin) →
+    Box.marginAlong (Box.fillEach kid bs) = Box.marginAlong bs
+  | [], _, _, _ => rfl
+  | b :: rest, hn, hl, hm => by
+    simp [Box.fillEach, Box.marginAlong, hn b (by simp), hm b (by simp),
+      Box.fillEach_sumLeasts kid rest (fun c hc => hl c (by simp [hc])),
+      Box.fillEach_marginAlong kid rest (fun c hc => hn c (by simp [hc]))
+        (fun c hc => hl c (by simp [hc])) (fun c hc => hm c (by simp [hc]))]
+
+/-- A box filled has the ribbon margin it says: each slot said its kid's. -/
+theorem Box.fill_margin (kid : Nat → Option (Box M)) (b : Box M) : b.Stands kid → (b.fill kid).margin = b.margin := by
+  induction b using Box.induct with
+  | leaf asks draw => intro _; simp [Box.fill]
+  | row align gap kids ih =>
+    intro h; rw [Box.Stands, Box.every_row] at h
+    have hn : ∀ b ∈ kids, (b.fill kid).natural = b.natural := fun b hb => b.fill_natural kid (Box.Stands.asks (h b hb))
+    have hl : ∀ b ∈ kids, (b.fill kid).least = b.least := fun b hb => b.fill_least kid (h b hb)
+    simp [Box.fill, Box.margin, Box.fillEach_gaps kid gap kids,
+      Box.fillEach_marginAlong kid kids hn hl (fun b hb => ih b hb (h b hb))]
+  | rowTop gap before on after ihb iho iha =>
+    intro h; rw [Box.Stands, Box.every_rowTop] at h
+    have hnb : ∀ b ∈ before, (b.fill kid).natural = b.natural := fun b hb => b.fill_natural kid (Box.Stands.asks (h.1 b hb))
+    have hlb : ∀ b ∈ before, (b.fill kid).least = b.least := fun b hb => b.fill_least kid (h.1 b hb)
+    have hno : (on.fill kid).natural = on.natural := on.fill_natural kid (Box.Stands.asks h.2.1)
+    have hlo : (on.fill kid).least = on.least := on.fill_least kid h.2.1
+    have hna : ∀ b ∈ after, (b.fill kid).natural = b.natural := fun b hb => b.fill_natural kid (Box.Stands.asks (h.2.2 b hb))
+    have hla : ∀ b ∈ after, (b.fill kid).least = b.least := fun b hb => b.fill_least kid (h.2.2 b hb)
+    have hgaps : Box.gaps gap (Box.fillEach kid before ++ on.fill kid :: Box.fillEach kid after) =
+        Box.gaps gap (before ++ on :: after) :=
+      Box.gaps_length gap _ _ (by simp [Box.fillEach_eq])
+    simp [Box.fill, Box.margin, hgaps,
+      Box.fillEach_sumLeasts kid after hla, Box.fillEach_sumWidths kid before hnb, hno, hlo, iho h.2.1,
+      Box.fillEach_marginAlong kid before hnb hlb (fun b hb => ihb b hb (h.1 b hb)),
+      Box.fillEach_marginAlong kid after hna hla (fun b hb => iha b hb (h.2.2 b hb))]
+  | column gap above on below iha iho ihb =>
+    intro h; rw [Box.Stands, Box.every_column] at h
+    simp [Box.fill, Box.margin, Box.fillEach_marginOf kid above (fun b hb => iha b hb (h.1 b hb)), iho h.2.1,
+      Box.fillEach_marginOf kid below (fun b hb => ihb b hb (h.2.2 b hb))]
+  | layers kids ih =>
+    intro h; rw [Box.Stands, Box.every_layers] at h
+    simp [Box.fill, Box.margin, Box.fillEach_marginOf kid kids (fun b hb => ih b hb (h b hb))]
+  | pad left top right bottom inner ih =>
+    intro h; rw [Box.Stands, Box.every_pad] at h; simp [Box.fill, Box.margin, ih h]
+  | center inner ih =>
+    intro h; rw [Box.Stands, Box.every_center] at h; simp [Box.fill, Box.margin, ih h]
+  | flow gap lineGap kids ih =>
+    intro h; rw [Box.Stands, Box.every_flow] at h
+    simp [Box.fill, Box.margin, Box.fillEach_marginOf kid kids (fun b hb => ih b hb (h b hb))]
+  | either preferred last ihp ihl =>
+    intro h; rw [Box.Stands, Box.every_either] at h
+    simp [Box.fill, Box.margin, ihl h.2]
+  | marked mark inner given ih =>
+    intro h; rw [Box.Stands, Box.every_marked] at h; simp [Box.fill, Box.margin, ih h]
+  | slot i asks least margin =>
+    intro h; rw [Box.Stands, Box.every_slot] at h
+    obtain ⟨k, hk, hn, hl, hm⟩ := h
+    simp only at hn hl hm
+    simp only [Box.fill, hk, Option.getD_some, Box.margin]
+    split
+    · exact hm
+    · cases hm0 : margin with
+      | none =>
+        rw [hm0] at hm
+        have hle := k.settled_least (k.margin_none_settled hm)
+        rw [hn, hl] at hle
+        contradiction
+      | some v =>
+        rw [hm0] at hm
+        simp only [optMax, hm]; congr 1
 
 /-! ## What's been asked -/
 
@@ -406,9 +510,13 @@ def Box.chooseBy (room ribbon : Pixels) : Box M → Asked C → Box M × Asked C
   | .marked mark inner given, st =>
     let a := inner.chooseBy room ribbon st
     (.marked mark a.1 given, a.2)
-  | .slot i asks _, st =>
-    let c := if asks.width ≤ min room ribbon then kid i asks.width asks.width else kid i room ribbon
-    (.slot st.count (extent c) (extent c).width, st.push i c)
+  | .slot i asks _ margin, st =>
+    let c :=
+      if asks.width ≤ min room ribbon then kid i asks.width asks.width
+      else match margin with
+        | none => kid i asks.width asks.width
+        | some m => kid i (min room (ribbon + m)) ribbon
+    (.slot st.count (extent c) (extent c).width none, st.push i c)
 
 /-- Each of some boxes chosen for the same room. -/
 def Box.chooseEachBy (room ribbon : Pixels) : List (Box M) → Asked C → List (Box M) × Asked C
@@ -717,13 +825,16 @@ theorem Box.chooseBy_fill
     have a := ih (Box.every_marked.mp h) room ribbon st
     simp only [Made, Box.chooseBy, Box.fill, Box.choose]
     exact ⟨a.1, Box.every_marked.mpr a.2.1, by rw [a.2.2]⟩
-  | slot i asks least =>
+  | slot i asks least margin =>
     intro h room ribbon st
-    obtain ⟨k, hK, hn, _⟩ := Box.every_slot.mp h
-    simp only at hn hK
+    obtain ⟨k, hK, hn, _, hm⟩ := Box.every_slot.mp h
+    simp only at hn hK hm
     subst hn
     have key : ∀ c, c = (if k.natural.width ≤ min room ribbon then kid i k.natural.width k.natural.width
-        else kid i room ribbon) → full c = k.choose room ribbon ∧ extent c = (k.choose room ribbon).natural := by
+        else match margin with
+          | none => kid i k.natural.width k.natural.width
+          | some m => kid i (min room (ribbon + m)) ribbon) →
+        full c = k.choose room ribbon ∧ extent c = (k.choose room ribbon).natural := by
       intro c hc
       by_cases fits : k.natural.width ≤ min room ribbon
       · rw [ite_eq_left fits] at hc
@@ -732,8 +843,17 @@ theorem Box.chooseBy_fill
         rw [hc, Box.choose_first k _ _ fits]
         exact this
       · rw [ite_eq_right fits] at hc
-        rw [hc]
-        exact hk i k hK room ribbon
+        cases hm0 : margin with
+        | none =>
+          rw [hm0] at hc hm
+          have := hk i k hK k.natural.width k.natural.width
+          rw [hc, ← k.choose_margin_none hm k.natural.width room k.natural.width ribbon]
+          exact this
+        | some m =>
+          rw [hm0] at hc hm
+          have := hk i k hK (min room (ribbon + m)) ribbon
+          rw [hc, ← k.choose_cap room ribbon m hm]
+          exact this
     obtain ⟨hfull, hextent⟩ := key _ rfl
     simp only [Made, Box.chooseBy, Box.fill, hK, Option.getD_some]
     refine ⟨Asked.le_push _ _ _, Box.every_slot.mpr ⟨k.choose room ribbon, ?_, ?_⟩, ?_⟩
@@ -824,11 +944,13 @@ theorem Box.chooseBy_kids (hkid : ∀ i room ribbon, R (i, kid i room ribbon)) (
     intro room ribbon st h
     simp only [Box.chooseBy]
     exact ih room ribbon st h
-  | slot i asks least =>
+  | slot i asks least margin =>
     intro room ribbon st h x hx
     simp only [Box.chooseBy, Asked.push, List.mem_cons] at hx
     rcases hx with rfl | hx
-    · split <;> exact hkid _ _ _
+    · split
+      · exact hkid _ _ _
+      · cases margin <;> exact hkid _ _ _
     · exact h x hx
 
 end asked
@@ -886,7 +1008,7 @@ def Box.placeBy (given : Extent) : Box M → List (Nat × P) → Placed M × Lis
   | .marked mark inner whole, acc =>
     let made := inner.placeBy given acc
     (.mark mark (if whole then given else inner.natural) made.1, made.2)
-  | .slot k _ _, acc =>
+  | .slot k _ _ _, acc =>
     let p := kid k given
     (placed p, (k, p) :: acc)
 
@@ -975,7 +1097,7 @@ theorem Box.placeBy_fill (hk : ∀ k x, F k = some x → ∀ given, placed (kid 
     intro h given acc
     have hi := Box.every_marked.mp h
     simp only [Box.placeBy, Box.fill, Box.place, ih hi, inner.fill_natural F hi]
-  | slot i asks least =>
+  | slot i asks least margin =>
     intro h given acc
     obtain ⟨x, hx, _⟩ := Box.every_slot.mp h
     simp only at hx
@@ -1026,12 +1148,37 @@ theorem Box.placeBy_kids (hkid : ∀ k given, R (k, kid k given)) (b : Box M) :
     | nil => simp only [Box.placeBy]; exact ihl given acc h
     | cons first rest => simp only [Box.placeBy]; exact ihp first (by simp) given acc h
   | marked mark inner whole ih => intro given acc h; simp only [Box.placeBy]; exact ih given acc h
-  | slot i asks least =>
+  | slot i asks least margin =>
     intro given acc h x hx
     simp only [Box.placeBy, List.mem_cons] at hx
     rcases hx with rfl | hx
     · exact hkid _ _
     · exact h x hx
+
+/-- Placing a box that ignores the room it is given gives the exact same
+result and kid puts for any given extent. -/
+theorem Box.placeBy_ignoresGiven (b : Box M) (h : b.ignoresGiven = true) (g1 g2 : Extent) (acc : List (Nat × P)) :
+    b.placeBy placed kid g1 acc = b.placeBy placed kid g2 acc := by
+  induction b using Box.induct with
+  | leaf _ _ => simp [Box.ignoresGiven] at h
+  | row align _ _ _ => cases align <;> rfl
+  | rowTop _ _ _ _ _ _ _ => rfl
+  | column _ _ _ _ _ _ _ => rfl
+  | layers _ _ => rfl
+  | pad _ _ _ _ _ _ => simp [Box.ignoresGiven] at h
+  | center _ _ => simp [Box.ignoresGiven] at h
+  | flow _ _ _ _ => rfl
+  | either preferred last ihp ihl =>
+    cases preferred with
+    | nil => exact ihl h
+    | cons first _ => exact ihp first (by simp) h
+  | marked mark inner whole ih =>
+    cases whole with
+    | true => simp [Box.ignoresGiven] at h
+    | false =>
+      simp only [Box.placeBy, Bool.false_eq_true, ↓reduceIte]
+      rw [ih h]
+  | slot _ _ _ _ => simp [Box.ignoresGiven] at h
 
 end placing
 

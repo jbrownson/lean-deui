@@ -35,21 +35,22 @@ variable {L M N : Type} [Notes M N]
 
 /-! ## Each value's own boxes -/
 
-/-- A value's own boxes, with the room they ask for and the least width
-they come to. -/
+/-- A value's own boxes, with the room they ask for, the least width
+they come to, and the ribbon margin past which room doesn't matter. -/
 structure Sized (M : Type) where
   box : Box M
   asks : Extent
   least : Pixels
+  margin : Option Pixels
 
 /-- A slot for each of some kids, in their order. -/
-def slotsOf (kids : List (Sized M)) : List (Box M) := kids.mapIdx fun i k => .slot i k.asks k.least
+def slotsOf (kids : List (Sized M)) : List (Box M) := kids.mapIdx fun i k => .slot i k.asks k.least k.margin
 
 /-- A value's own boxes, from its label and its kids' sizes: `own` given
 a slot for each kid. -/
 def Sized.of (own : L → List (Box M) → Box M) (l : L) (kids : List (Sized M)) : Sized M :=
   let box := own l (slotsOf kids)
-  ⟨box, box.natural, box.least⟩
+  ⟨box, box.natural, box.least, box.margin⟩
 
 /-- A tree's values, each with its own boxes. -/
 def sizes (own : L → List (Box M) → Box M) (t : Tree L) : Tree (Sized M) := Tree.folds (Sized.of own) t
@@ -69,9 +70,9 @@ makes has those slots and no others, and is what it makes of the kids'
 boxes once they're in the slots. -/
 structure Plain (own : L → List (Box M) → Box M) : Prop where
   fills : ∀ (l : L) (kids : List (Box M)),
-    (own l (kids.mapIdx fun i k => .slot i k.natural k.least)).fill (fun i => kids[i]?) = own l kids
+    (own l (kids.mapIdx fun i k => .slot i k.natural k.least k.margin)).fill (fun i => kids[i]?) = own l kids
   stands : ∀ (l : L) (kids : List (Box M)),
-    (own l (kids.mapIdx fun i k => .slot i k.natural k.least)).Stands (fun i => kids[i]?)
+    (own l (kids.mapIdx fun i k => .slot i k.natural k.least k.margin)).Stands (fun i => kids[i]?)
 
 theorem sizes_node (own : L → List (Box M) → Box M) (l : L) (kids : List (Tree L)) :
     sizes own (.node l kids) =
@@ -80,13 +81,16 @@ theorem sizes_node (own : L → List (Box M) → Box M) (l : L) (kids : List (Tr
   rw [Tree.folds_node]
   rfl
 
-/-- A value's own boxes say what its whole boxes ask for and come to, and
-with its kids' whole boxes in their slots are its whole boxes. -/
+/-- A value's own boxes say what its whole boxes ask for, come to, and
+have as their margin, and with its kids' whole boxes in their slots are
+its whole boxes. -/
 theorem sizes_whole {own : L → List (Box M) → Box M} (plain : Plain own) : ∀ t : Tree L,
-    (Tree.top (sizes own t)).asks = (whole own t).natural ∧ (Tree.top (sizes own t)).least = (whole own t).least := by
+    (Tree.top (sizes own t)).asks = (whole own t).natural ∧
+    (Tree.top (sizes own t)).least = (whole own t).least ∧
+    (Tree.top (sizes own t)).margin = (whole own t).margin := by
   refine Tree.induct fun l kids ih => ?_
   have slots : slotsOf ((kids.map (sizes own)).map Tree.top) =
-      (kids.map (whole own)).mapIdx fun i k => .slot i k.natural k.least := by
+      (kids.map (whole own)).mapIdx fun i k => .slot i k.natural k.least k.margin := by
     apply List.ext_getElem?
     intro i
     simp only [slotsOf, List.getElem?_mapIdx, List.getElem?_map]
@@ -94,26 +98,26 @@ theorem sizes_whole {own : L → List (Box M) → Box M} (plain : Plain own) : �
     | none => rfl
     | some k =>
       have mem := List.mem_of_getElem? hk
-      simp [(ih k mem).1, (ih k mem).2]
+      simp [(ih k mem).1, (ih k mem).2.1, (ih k mem).2.2]
   have fill := plain.fills l (kids.map (whole own))
   have stands := plain.stands l (kids.map (whole own))
   rw [sizes_node, whole_node]
   simp only [Tree.top, Sized.of, slots]
   rw [← fill]
-  exact ⟨(Box.fill_natural _ _ stands.asks).symm, (Box.fill_least _ _ stands).symm⟩
+  exact ⟨(Box.fill_natural _ _ stands.asks).symm, (Box.fill_least _ _ stands).symm, (Box.fill_margin _ _ stands).symm⟩
 
 theorem sizes_box {own : L → List (Box M) → Box M} (plain : Plain own) (l : L) (kids : List (Tree L)) :
     (Tree.top (sizes own (.node l kids))).box.Stands (fun i => (kids.map (whole own))[i]?) ∧
       (Tree.top (sizes own (.node l kids))).box.fill (fun i => (kids.map (whole own))[i]?) =
         whole own (.node l kids) := by
   have slots : slotsOf ((kids.map (sizes own)).map Tree.top) =
-      (kids.map (whole own)).mapIdx fun i k => .slot i k.natural k.least := by
+      (kids.map (whole own)).mapIdx fun i k => .slot i k.natural k.least k.margin := by
     apply List.ext_getElem?
     intro i
     simp only [slotsOf, List.getElem?_mapIdx, List.getElem?_map]
     cases hk : kids[i]? with
     | none => rfl
-    | some k => simp [(sizes_whole plain k).1, (sizes_whole plain k).2]
+    | some k => simp [(sizes_whole plain k).1, (sizes_whole plain k).2.1, (sizes_whole plain k).2.2]
   rw [sizes_node, whole_node]
   simp only [Tree.top, Sized.of, slots]
   exact ⟨plain.stands l _, plain.fills l _⟩
@@ -395,10 +399,12 @@ def Put.kept? (slots : Array Nat) (puts : Array (Put M)) (k : Nat) : Option (Put
 
 mutual
 /-- Where a value that chose is put, given a room, from where it was put
-before: there, if the room is the same. -/
+before: there, if the room is the same or placing its boxes ignores the
+room given. -/
 def Put.again : Put M → Chose M N → Extent → Put M
   | .node p puts, .node c kids, given =>
     if p.given = given then .node p puts
+    else if c.made.ignoresGiven then .node { p with given } puts
     else Put.build c.made (Put.hook (Put.agains (Put.kept? p.slots.toArray puts.toArray) 0 kids).toArray) given
 
 def Put.agains (old : Nat → Option (Put M)) : Nat → List (Chose M N) → List (Extent → Put M)
@@ -456,18 +462,41 @@ theorem Put.again_of : ∀ (c : Chose M N) (p : Put M) (g given : Extent),
       simpa [Put.of_node, Put.build, Tree.top_node] using this
     by_cases same : pl.given = given
     · rw [ite_eq_left same, hp, ← same, was]
-    · rw [ite_eq_right same, Put.of_node, Put.agains_eq, Put.ofs_eq]
-      intro k ck pk hck hpk given
-      simp only [Put.kept?, Nat.zero_add, List.getElem?_toArray] at hpk
-      split at hpk
-      · next hs =>
-        have top : Tree.top (Put.of (.node c kids) g) = pl := by rw [← hp]; rfl
-        have under : Tree.kids (Put.of (.node c kids) g) = puts := by rw [← hp]; rfl
-        rw [Put.of_node] at top under
-        obtain ⟨g', hg⟩ := Put.build_kids c.made _ g k k pk (by rw [top]; exact hs) (by rw [under]; exact hpk)
-        simp only [Put.hook, List.getElem?_toArray, List.getElem?_map, hck, Option.map_some] at hg
-        exact ih ck (List.mem_of_getElem? hck) pk g' given hg
-      · cases hpk
+    · rw [ite_eq_right same]
+      by_cases ign : c.made.ignoresGiven = true
+      · rw [ite_eq_left ign, Put.of_node]
+        rw [Put.of_node, Put.build] at hp
+        injection hp with hp1 hp2
+        rw [hp1, hp2]
+        simp only [Put.build]
+        rw [Box.placeBy_ignoresGiven _ _ c.made ign g given []]
+      · rw [ite_eq_right ign, Put.of_node, Put.agains_eq, Put.ofs_eq]
+        intro k ck pk hck hpk given
+        simp only [Put.kept?, Nat.zero_add, List.getElem?_toArray] at hpk
+        split at hpk
+        · next hs =>
+          have top : Tree.top (Put.of (.node c kids) g) = pl := by rw [← hp]; rfl
+          have under : Tree.kids (Put.of (.node c kids) g) = puts := by rw [← hp]; rfl
+          rw [Put.of_node] at top under
+          obtain ⟨g', hg⟩ := Put.build_kids c.made _ g k k pk (by rw [top]; exact hs) (by rw [under]; exact hpk)
+          simp only [Put.hook, List.getElem?_toArray, List.getElem?_map, hck, Option.map_some] at hg
+          exact ih ck (List.mem_of_getElem? hck) pk g' given hg
+        · cases hpk
+
+omit [Notes M N] in
+theorem Put.again_placed (p : Put M) (c : Chose M N) (given : Extent)
+    (h : given = (Tree.top p).given ∨ (Tree.top c).made.ignoresGiven = true) :
+    (Tree.top (Put.again p c given)).placed = (Tree.top p).placed := by
+  cases p; cases c; rw [Put.again]
+  split
+  · rfl
+  · next hneq =>
+    split
+    · rfl
+    · next hnot =>
+      rcases h with heq | hign
+      · exact absurd heq.symm hneq
+      · exact absurd hign hnot
 
 /-! ## Where a kid comes from -/
 
@@ -896,40 +925,54 @@ structure Laid (M N : Type) where
   placed : Placed M
   chose : Chose M N
 
+/-- The canonical `(room, ribbon)` a top value is asked for: its own
+width where it fits or has no ribbon margin, and clamped to `ribbon + m`
+otherwise. -/
+def Fit.askedFor (s : Sized M) (room ribbon : Pixels) : Pixels × Pixels :=
+  if s.asks.width ≤ min room ribbon then (s.asks.width, s.asks.width)
+  else match s.margin with
+    | none => (s.asks.width, s.asks.width)
+    | some m => (min room (ribbon + m), ribbon)
+
 /-- What a tree's top chooses, asked as a kid is: for its own width where
-it fits, so one that fits before and after a change of the room is asked
-the same. -/
+it fits, or clamped to its ribbon margin, so one that fits or is past its
+margin before and after a change of the room is asked the same. -/
 def Fit.top (hint : Option (Hint L M N)) (t : Tree (Sized M)) (room ribbon : Pixels) : Fit M N :=
-  let width := (Tree.top t).asks.width
-  if width ≤ min room ribbon then Fit.again hint t width width else Fit.again hint t room ribbon
+  let ask := Fit.askedFor (Tree.top t) room ribbon
+  Fit.again hint t ask.1 ask.2
 
 theorem Fit.top_of (own : L → List (Box M) → Box M) (t : Tree (Sized M)) (h : Hint L M N) (sound : h.Sound own t)
     (room ribbon : Pixels) : Fit.top (some h) t room ribbon = Fit.top (none : Option (Hint L M N)) t room ribbon := by
   simp only [Fit.top]
-  split
-  · rw [Fit.again_of own t (some h) (fun h' eq => by cases eq; exact sound), Fit.again]
-  · rw [Fit.again_of own t (some h) (fun h' eq => by cases eq; exact sound), Fit.again]
+  rw [Fit.again_of own t (some h) (fun h' eq => by cases eq; exact sound), Fit.again]
 
 theorem Fit.top_put (t : Tree (Sized M)) (room ribbon : Pixels) :
     (Fit.top (none : Option (Hint L M N)) t room ribbon).2 =
       fun given => Put.of (Fit.top (none : Option (Hint L M N)) t room ribbon).1 given := by
   simp only [Fit.top]
-  split
-  · rw [Fit.again]; exact Fit.of_put t _ _
-  · rw [Fit.again]; exact Fit.of_put t _ _
+  rw [Fit.again]
+  exact Fit.of_put t _ _
 
 /-- What a tree's top is asked for chooses what the room and the ribbon
 choose. -/
 theorem Fit.top_whole {own : L → List (Box M) → Box M} (plain : Plain own) (t : Tree L) (room ribbon : Pixels) :
     ∃ r rb, (Fit.top (none : Option (Hint L M N)) (sizes own t) room ribbon).1 = Chose.of (sizes own t) r rb ∧
       (whole own t).choose r rb = (whole own t).choose room ribbon := by
-  simp only [Fit.top]
+  simp only [Fit.top, Fit.askedFor]
+  have sw := sizes_whole plain t
   split
   · next fits =>
-    rw [(sizes_whole plain t).1] at fits
+    rw [sw.1] at fits
     refine ⟨_, _, by rw [Fit.again]; rfl, ?_⟩
-    rw [(sizes_whole plain t).1, Box.choose_first _ _ _ fits, Box.choose_first _ _ _ (by px_omega)]
-  · exact ⟨room, ribbon, by rw [Fit.again]; rfl, rfl⟩
+    rw [sw.1, Box.choose_first _ _ _ fits, Box.choose_first _ _ _ (by px_omega)]
+  · cases hm : (Tree.top (sizes own t)).margin with
+    | none =>
+      refine ⟨_, _, by rw [Fit.again]; rfl, ?_⟩
+      rw [sw.1]
+      exact (whole own t).choose_margin_none (by rw [← sw.2.2, hm]) _ _ _ _
+    | some m =>
+      refine ⟨_, _, by rw [Fit.again]; rfl, ?_⟩
+      exact (whole own t).choose_cap room ribbon m (by rw [← sw.2.2, hm])
 
 /-- A tree's boxes chosen for a room and a ribbon, whole, and placed in
 the room `give` says they're given, for the room there is and the room
@@ -965,6 +1008,12 @@ def fitted (own : L → List (Box M) → Box M) (same : L → L → Bool) (give 
     let across : Pixels × Pixels := d.1
     let left := Tree.Edit.trimRun same d.2 k.2.1
     if left.isEmpty = true ∧ across = k.1 then ([], k)
+    else if left.isEmpty = true ∧
+        Fit.askedFor (Tree.top k.2.2.1) across.1 across.2 = Fit.askedFor (Tree.top k.2.2.1) k.1.1 k.1.2 ∧
+        (give across.1 (Tree.top k.2.2.2.1).extent = (Tree.top k.2.2.2.2).given ∨
+          (Tree.top k.2.2.2.1).made.ignoresGiven = true) then
+      let put := Put.again k.2.2.2.2 k.2.2.2.1 (give across.1 (Tree.top k.2.2.2.1).extent)
+      ([], (across, k.2.1, k.2.2.1, k.2.2.2.1, put))
     else
       let sized := Tree.Edit.foldRun (Sized.of own) left k.2.1 k.2.2.1
       let fit := Fit.top (some ⟨k.2.2.1, k.2.2.2.1, some k.2.2.2.2, left⟩) sized across.1 across.2
@@ -989,25 +1038,46 @@ theorem fitted_ok (own : L → List (Box M) → Box M) (same : L → L → Bool)
     have stays : t = Deui.run (Tree.edits L) es t := took
     rw [← stays, quiet.2]
     rfl
-  · obtain ⟨r, rb, chose⟩ : ∃ r rb, (Fit.top (none : Option (Hint L M N)) (sizes own t) across.1 across.2).1 =
-        Chose.of (sizes own t) r rb := by
-      simp only [Fit.top]
-      split
-      · exact ⟨_, _, by rw [Fit.again]; rfl⟩
-      · exact ⟨_, _, by rw [Fit.again]; rfl⟩
-    have known : Hint.Sound own
-        (⟨sizes own t, (Fit.top (none : Option (Hint L M N)) (sizes own t) across.1 across.2).1,
-          some (Put.of (Fit.top (none : Option (Hint L M N)) (sizes own t) across.1 across.2).1
-            (give across.1 (Tree.top (Fit.top (none : Option (Hint L M N)) (sizes own t) across.1 across.2).1).extent)),
-          Tree.Edit.trimRun same es t⟩ : Hint L M N)
-        (sizes own (Deui.run (Tree.edits L) es t)) :=
-      ⟨t, r, rb, rfl, chose, fun p hp => ⟨_, (Option.some.inj hp).symm⟩, by
-        show _ = sizes own (Tree.Edit.applyRun (Tree.Edit.trimRun same es t) t)
-        rw [Tree.Edit.applyRun_eq, took]⟩
-    have sized : Tree.Edit.foldRun (Sized.of own) (Tree.Edit.trimRun same es t) t (sizes own t) =
-        sizes own (Deui.run (Tree.edits L) es t) := made
-    rw [sized, took, Fit.top_of own _ _ known, Fit.top_put]
-    rfl
+  · split
+    · next still =>
+      have hnone : Tree.Edit.trimRun same es t = [] := List.isEmpty_iff.mp still.1
+      rw [hnone] at took
+      have stays : t = Deui.run (Tree.edits L) es t := took
+      rw [← stays]
+      have hchose : (Fit.top (none : Option (Hint L M N)) (sizes own t) across'.1 across'.2).1 =
+          (Fit.top (none : Option (Hint L M N)) (sizes own t) across.1 across.2).1 := by
+        simp only [Fit.top, still.2.1]
+      rw [hchose]
+      have hput := Put.again_of (Fit.top (none : Option (Hint L M N)) (sizes own t) across.1 across.2).1
+        (Put.of (Fit.top (none : Option (Hint L M N)) (sizes own t) across.1 across.2).1
+          (give across.1 (Tree.top (Fit.top (none : Option (Hint L M N)) (sizes own t) across.1 across.2).1).extent))
+        _ (give across'.1 (Tree.top (Fit.top (none : Option (Hint L M N)) (sizes own t) across.1 across.2).1).extent) rfl
+      have hplaced : (Tree.top (Put.of (Fit.top (none : Option (Hint L M N)) (sizes own t) across.1 across.2).1
+          (give across.1 (Tree.top (Fit.top (none : Option (Hint L M N)) (sizes own t) across.1 across.2).1).extent))).placed =
+          (Tree.top (Put.of (Fit.top (none : Option (Hint L M N)) (sizes own t) across.1 across.2).1
+          (give across'.1 (Tree.top (Fit.top (none : Option (Hint L M N)) (sizes own t) across.1 across.2).1).extent))).placed := by
+        rw [← hput]
+        exact (Put.again_placed _ _ _ still.2.2).symm
+      show (_, (across', t, sizes own t, _, _)) = _
+      rw [hput, hplaced]
+      rfl
+    · have chose : (Fit.top (none : Option (Hint L M N)) (sizes own t) across.1 across.2).1 =
+          Chose.of (sizes own t) (Fit.askedFor (Tree.top (sizes own t)) across.1 across.2).1
+            (Fit.askedFor (Tree.top (sizes own t)) across.1 across.2).2 := by
+        simp only [Fit.top, Fit.again]; rfl
+      have known : Hint.Sound own
+          (⟨sizes own t, (Fit.top (none : Option (Hint L M N)) (sizes own t) across.1 across.2).1,
+            some (Put.of (Fit.top (none : Option (Hint L M N)) (sizes own t) across.1 across.2).1
+              (give across.1 (Tree.top (Fit.top (none : Option (Hint L M N)) (sizes own t) across.1 across.2).1).extent)),
+            Tree.Edit.trimRun same es t⟩ : Hint L M N)
+          (sizes own (Deui.run (Tree.edits L) es t)) :=
+        ⟨t, _, _, rfl, chose, fun p hp => ⟨_, (Option.some.inj hp).symm⟩, by
+          show _ = sizes own (Tree.Edit.applyRun (Tree.Edit.trimRun same es t) t)
+          rw [Tree.Edit.applyRun_eq, took]⟩
+      have sized : Tree.Edit.foldRun (Sized.of own) (Tree.Edit.trimRun same es t) t (sizes own t) =
+          sizes own (Deui.run (Tree.edits L) es t) := made
+      rw [sized, took, Fit.top_of own _ _ known, Fit.top_put]
+      rfl
 
 /-- What `fitted` gives from nothing is the tree's boxes, whole, chosen
 and placed. -/

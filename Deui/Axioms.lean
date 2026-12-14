@@ -293,3 +293,12 @@ new axiom. -/
 
 /-- info: 'Deui.Rows.edits_ok' depends on axioms: [propext] -/
 #guard_msgs in #print axioms Deui.Rows.edits_ok
+
+/-- info: 'Deui.Boxes.Box.choose_le_natural' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Deui.Boxes.Box.choose_le_natural
+
+/-- info: 'Deui.Boxes.Box.choose_cap' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Deui.Boxes.Box.choose_cap
+
+/-- info: 'Deui.Boxes.Box.placeBy_ignoresGiven' depends on axioms: [propext] -/
+#guard_msgs in #print axioms Deui.Boxes.Box.placeBy_ignoresGiven

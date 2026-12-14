@@ -162,7 +162,7 @@ def Box.stops (stopOf : M → Option P) : Box M → Lines P
     match stopOf mark with
     | some p => (kid.stops stopOf).enclosed p
     | none => kid.stops stopOf
-  | .slot _ _ _ => ⟨0, []⟩
+  | .slot _ _ _ _ => ⟨0, []⟩
 
 def Box.stopsEach (stopOf : M → Option P) : List (Box M) → List (Lines P)
   | [] => []
@@ -184,7 +184,7 @@ def Box.marks : Box M → List M
   | .either [] last => last.marks
   | .either (first :: _) _ => first.marks
   | .marked mark kid _ => mark :: kid.marks
-  | .slot _ _ _ => []
+  | .slot _ _ _ _ => []
 
 def Box.marksEach : List (Box M) → List M
   | [] => []
@@ -405,7 +405,7 @@ theorem Box.count_stops (stopOf : M → Option P) (a : P) (b : Box M) :
     cases stopOf mark with
     | none => simpa using ih
     | some p => simp [Lines.count_enclosed, ih, List.count_cons]; omega
-  | slot i asks least => simp [Box.stops, Box.marks, Lines.all, allRows]
+  | slot i asks least margin => simp [Box.stops, Box.marks, Lines.all, allRows]
 
 /-- Every stop is in the lines once: in reading order are the stops the
 box marks, each as often as it's marked, and no others. -/
