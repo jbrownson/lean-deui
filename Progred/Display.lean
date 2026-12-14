@@ -111,6 +111,15 @@ inductive Outcome where
   | failed (message : String) (at_ : Option Path := none)
   deriving Inhabited, DecidableEq
 
+/-- How much projection to apply: all projections (user and built-in),
+plain (built-ins and generic kinded records, skipping user-defined
+projections), or raw (plain GID cells, blobs, lists and records). -/
+inductive Preset where
+  | all
+  | plain
+  | raw
+  deriving DecidableEq, Inhabited, Repr
+
 /-- What the projection is of, besides the document. -/
 structure Shown where
   doc : Document
@@ -123,6 +132,10 @@ structure Shown where
   /-- What projections that are functions gave: the function, the record,
   and its layout. -/
   layouts : List (Value × Value × Value) := []
+  /-- Which level of projection is active. -/
+  preset : Preset := .all
+  /-- Projection errors, by kind cell. -/
+  projectionErrors : List (CellId × String) := []
 
 /-- A layout: what a projection draws a record with. It's read from a
 value, a call of a layout function, whether a document holds it or a
@@ -135,6 +148,14 @@ inductive Node where
   | either (children : List Node)
   | words (content : String)
   | faint (content : String)
+  /-- Centered horizontally in the width its column or container gives it. -/
+  | center (child : Node)
+  /-- A horizontal rule across whatever width its column gives it. -/
+  | rule
+  /-- Room all round, in units. -/
+  | pad (amount : Nat) (child : Node)
+  /-- A rounded border round its child. -/
+  | border (child : Node)
   /-- The record's part at a field, drawn in place, where it's edited. -/
   | part (field : CellId)
   deriving Inhabited
@@ -156,6 +177,13 @@ partial def Node.read (v : Value) : Option Node := do
   else if function == Builtin.Layout.indent then .indent <$> ((v.field? Builtin.Layout.indentChild).bind Node.read)
   else if function == Builtin.Layout.words then .words <$> text Builtin.Layout.wordsContent
   else if function == Builtin.Layout.faint then .faint <$> text Builtin.Layout.faintContent
+  else if function == Builtin.Layout.center then .center <$> ((v.field? Builtin.Layout.centerChild).bind Node.read)
+  else if function == Builtin.Layout.rule then some .rule
+  else if function == Builtin.Layout.pad then do
+    let amount ← (v.field? Builtin.Layout.padAmount).bind Value.u64?
+    let child ← (v.field? Builtin.Layout.padChild).bind Node.read
+    return .pad amount child
+  else if function == Builtin.Layout.border then .border <$> ((v.field? Builtin.Layout.borderChild).bind Node.read)
   else if function == Builtin.Layout.part then
     match v.field? Builtin.Layout.partField with
     | some (.cell c) => some (.part c)
@@ -321,6 +349,11 @@ structure Seen where
   /-- The paths of the values evaluations' errors are about, for the view
   drawn by derivative, which a part is given them by. -/
   failing : List Path := []
+  /-- Which level of projection is active. -/
+  preset : Preset := .all
+  /-- Projection errors by kind cell, held as one object so parts compare it
+  at once. -/
+  projectionErrors : Shared (List (CellId × String)) := ⟨[]⟩
   deriving DecidableEq
 
 namespace Entry
@@ -363,17 +396,19 @@ with as it was: then no part is touched, and none is asked. -/
 def still (c c' : Seen) : Bool :=
   equal c.selection c'.selection && equal c.folds c'.folds &&
     equal c.results c'.results && equal c.layouts c'.layouts && equal c.named c'.named &&
-    equal c.failing c'.failing
+    equal c.failing c'.failing && decide (c.preset = c'.preset) &&
+    equal c.projectionErrors c'.projectionErrors
 
 /-- A change that's still leaves the state the parts are drawn with as it
 was. -/
 theorem eq_of_still (c c' : Seen) (h : still c c' = true) : c' = c := by
-  simp only [still, Bool.and_eq_true] at h
-  obtain ⟨⟨⟨⟨⟨hs, hf⟩, hres⟩, hl⟩, hn⟩, hfl⟩ := h
+  simp only [still, Bool.and_eq_true, decide_eq_true_eq] at h
+  obtain ⟨⟨⟨⟨⟨⟨⟨hs, hf⟩, hres⟩, hl⟩, hn⟩, hfl⟩, hp⟩, hpe⟩ := h
   cases c; cases c'
   simp only [Seen.mk.injEq]
   exact ⟨(equal_sound _ _ hs).symm, (equal_sound _ _ hf).symm, (equal_sound _ _ hres).symm,
-    (equal_sound _ _ hl).symm, (equal_sound _ _ hn).symm, (equal_sound _ _ hfl).symm⟩
+    (equal_sound _ _ hl).symm, (equal_sound _ _ hn).symm, (equal_sound _ _ hfl).symm,
+    hp.symm, (equal_sound _ _ hpe).symm⟩
 
 end Display
 

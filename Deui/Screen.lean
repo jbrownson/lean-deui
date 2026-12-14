@@ -66,6 +66,11 @@ opaque Window.draw (w : @& Window) (background : UInt32) : IO Unit
 @[extern "deui_window_close"]
 opaque Window.close (w : @& Window) : IO Unit
 
+/-- Headless native outline benchmark: walks `s` and generates HarfBuzz text
+and delimiter outlines without opening a window, returning total path commands. -/
+@[extern "deui_scene_measure"]
+opaque measureScene (s : @& Scene) : IO UInt64
+
 /-- Puts text on the clipboard. A window must be open. -/
 @[extern "deui_clipboard_set"]
 opaque clipboardSet (text : @& String) : IO Unit
@@ -160,6 +165,10 @@ partial def readEvents (ws : Array UInt32) (at_ : Nat := 0) (acc : Array Event :
 
 def Window.events (w : @& Window) : IO (List Event) := do
   return (readEvents (← w.waitWords 4294967295)).toList
+
+/-- Waits up to `ms` milliseconds for events (4294967295: indefinitely). -/
+def Window.eventsWithin (w : @& Window) (ms : UInt32) : IO (List Event) := do
+  return (readEvents (← w.waitWords ms)).toList
 
 /-! ## Running an app -/
 

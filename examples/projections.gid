@@ -11,6 +11,8 @@
     "column": 2e90a071a682ebdd84ed6593b81538a8, "column_children": d887d8d49571e6040a69e35e0e27fd0d,
     "words": fa6f68b37b42c5e9ed2fd9a7dbb91bc3, "words_content": a8c7d9ed588d9a78dc2293c3d0e57052,
     "faint": 709f8d0e2fbed1e7c95b11adcbebbae3, "faint_content": c5888843bed3e0f22edda8c069dee4e5,
+    "center": a9016bf059e1aef00f7c15722fb2ba74, "center_child": 011695f085d240bcfb22832ea635b2b3,
+    "rule": d07813e66557cd2e72254322d2930ba5,
     "part": 649d359c0bed68672c1f858fcbead6e6, "part_field": 3fc73f4c701f738a54d287f7c68c5c76,
     "field": bb9223322426dfef9326bdb5338de48f, "field_of": 9881f391f8fa5680968816745943b9b1, "field_label": 36fb69343d13af3580e93157be400755,
     "count": a8e0ae90f569e8485cf51e759233a475, "count_of": 51c60f7e8df75bfb1cd1b7c8a8011323,
@@ -20,9 +22,9 @@
     over: {name: "over"}, under: {name: "under"}, amount: {name: "amount"}, value: {name: "value"},
     fraction: {isa: def, name: "fraction", fields: [over, under],
       projection: {isa: call, function: column, column_children: [
-        {isa: call, function: part, part_field: over},
-        {isa: call, function: faint, faint_content: "────"},
-        {isa: call, function: part, part_field: under}]}},
+        {isa: call, function: center, center_child: {isa: call, function: part, part_field: over}},
+        {isa: call, function: rule},
+        {isa: call, function: center, center_child: {isa: call, function: part, part_field: under}}]}},
     bar: {isa: def, name: "bar", fields: [amount],
       projection: {isa: lambda, params: [value], body:
         {isa: call, function: row, row_children: [

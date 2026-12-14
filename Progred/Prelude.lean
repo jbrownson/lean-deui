@@ -25,6 +25,11 @@ def indent (child : Value) : Value := call Layout.indent [(Layout.indentChild, c
 def either (children : List Value) : Value := call Layout.either [(Layout.eitherChildren, items children)]
 def words (content : String) : Value := call Layout.words [(Layout.wordsContent, Value.text content)]
 def faint (content : String) : Value := call Layout.faint [(Layout.faintContent, Value.text content)]
+def center (child : Value) : Value := call Layout.center [(Layout.centerChild, child)]
+def rule : Value := call Layout.rule []
+def pad (amount : Nat) (child : Value) : Value :=
+  call Layout.pad [(Layout.padAmount, Value.u64 amount), (Layout.padChild, child)]
+def border (child : Value) : Value := call Layout.border [(Layout.borderChild, child)]
 
 /-- The part of the record at a field, drawn in place, given the field's id. -/
 def part (label : String) : Value := call Layout.part [(Layout.partField, .cell (cell! label))]

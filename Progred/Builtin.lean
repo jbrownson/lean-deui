@@ -40,6 +40,14 @@ def partField := cell! "3fc73f4c701f738a54d287f7c68c5c76"
 def field := cell! "bb9223322426dfef9326bdb5338de48f"
 def fieldOf := cell! "9881f391f8fa5680968816745943b9b1"
 def fieldLabel := cell! "36fb69343d13af3580e93157be400755"
+def center := cell! "a9016bf059e1aef00f7c15722fb2ba74"
+def centerChild := cell! "011695f085d240bcfb22832ea635b2b3"
+def rule := cell! "d07813e66557cd2e72254322d2930ba5"
+def pad := cell! "04731b1a2994c245ed073df157fe27bb"
+def padAmount := cell! "8149756f2e2ebbab4f242074e6eeca54"
+def padChild := cell! "80cea4ab182d432a26d6dc6ad31c9533"
+def border := cell! "306349a54026143f1a60fb665f5dffe1"
+def borderChild := cell! "0412e3a3d9c9bb6740038768599b3afa"
 end Layout
 
 /-- The parameters that take a field's label, the cell itself, and not a
@@ -99,6 +107,10 @@ def functions : List Function := [
   ⟨Layout.either, "either", [(Layout.eitherChildren, "children")], none⟩,
   ⟨Layout.words, "words", [(Layout.wordsContent, "content")], none⟩,
   ⟨Layout.faint, "faint", [(Layout.faintContent, "content")], none⟩,
+  ⟨Layout.center, "center", [(Layout.centerChild, "child")], none⟩,
+  ⟨Layout.rule, "rule", [], none⟩,
+  ⟨Layout.pad, "pad", [(Layout.padAmount, "amount"), (Layout.padChild, "child")], none⟩,
+  ⟨Layout.border, "border", [(Layout.borderChild, "child")], none⟩,
   ⟨Layout.part, "part", [(Layout.partField, "field")], none⟩,
   ⟨Layout.field, "field", [(Layout.fieldOf, "of"), (Layout.fieldLabel, "field")], none⟩,
   ⟨cell! "317149e7a11a128fcf663593380515ed", "number", [(cell! "c356e0d7e31a4859fa5b10c9b2cc2675", "of")], none⟩,

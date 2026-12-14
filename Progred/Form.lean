@@ -39,6 +39,14 @@ inductive Form where
   at `on`, its first unless said. -/
   | col (parts : List Form) (gap : Nat := 0) (on : Nat := 0)
   | indent (form : Form)
+  /-- Centered horizontally in the width it's given. -/
+  | center (form : Form)
+  /-- A horizontal rule across whatever width its column gives it. -/
+  | rule
+  /-- Room all round, in units. -/
+  | pad (amount : Nat) (form : Form)
+  /-- A rounded border round its form. -/
+  | border (form : Form)
   /-- `flat` where it fits, else `stacked`. -/
   | alt (flat stacked : Form)
   /-- Between a delimiter's two sides, each as tall as what's between. -/
@@ -62,10 +70,10 @@ mutual
 kid's, or a deeper occurrence's. An occurrence that does is where the
 arrow keys stop for it. -/
 def own : Form → Bool
-  | .text .. | .line .. | .frame | .point | .around .. => true
+  | .text .. | .line .. | .frame | .point | .around .. | .rule | .border .. => true
   | .space _ | .strip .. => false
   | .row parts | .col parts _ _ => owns parts
-  | .indent form => form.own
+  | .indent form | .center form | .pad _ form => form.own
   | .alt flat stacked => flat.own || stacked.own
   | .marked .. | .slot _ => false
 
@@ -113,6 +121,22 @@ def same : Form → Form → Bool
     match b with
     | .indent form' => form.same form'
     | _ => false
+  | .center form, b =>
+    match b with
+    | .center form' => form.same form'
+    | _ => false
+  | .rule, b =>
+    match b with
+    | .rule => true
+    | _ => false
+  | .pad amount form, b =>
+    match b with
+    | .pad amount' form' => decide (amount = amount') && form.same form'
+    | _ => false
+  | .border form, b =>
+    match b with
+    | .border form' => form.same form'
+    | _ => false
   | .alt flat stacked, b =>
     match b with
     | .alt flat' stacked' => flat.same flat' && stacked.same stacked'
@@ -158,6 +182,17 @@ theorem same_sound : ∀ a b : Form, a.same b = true → a = b
     cases b <;> simp only [same, Bool.false_eq_true, Bool.and_eq_true, decide_eq_true_eq] at h
     rw [sameAll_sound parts _ h.1, h.2.1, h.2.2]
   | .indent form, b, h => by
+    cases b <;> simp only [same, Bool.false_eq_true] at h
+    rw [same_sound form _ h]
+  | .center form, b, h => by
+    cases b <;> simp only [same, Bool.false_eq_true] at h
+    rw [same_sound form _ h]
+  | .rule, b, h => by
+    cases b <;> simp_all [same]
+  | .pad _ form, b, h => by
+    cases b <;> simp only [same, Bool.false_eq_true, Bool.and_eq_true, decide_eq_true_eq] at h
+    rw [h.1, same_sound form _ h.2]
+  | .border form, b, h => by
     cases b <;> simp only [same, Bool.false_eq_true] at h
     rw [same_sound form _ h]
   | .alt flat stacked, b, h => by
@@ -260,6 +295,21 @@ def Form.box (l : Look) (kids : Array (Box Mark)) : Form → Box Mark
     | [] => l.line 0 fun _ => []
     | first :: rest => .column (l.density.px gap) (made.take on) first rest
   | .indent form => .pad l.inset 0 0 0 (form.box l kids)
+  | .center form => .center (form.box l kids)
+  | .rule =>
+    .leaf ⟨0, l.density.px 2, l.density.px 2⟩ fun given =>
+      [.fill (rectangle 0 (-(l.density.px 1 : Offset)) given.width (l.density.px 1)) (l.color .delimiter)]
+  | .pad amount form =>
+    let p := l.density.px amount
+    .pad p p p p (form.box l kids)
+  | .border form =>
+    let px := l.density.px 4
+    let py := l.density.px 2
+    .layers [
+      .leaf ⟨0, 0, 0⟩ fun given =>
+        [Deui.frame 0 (-(given.ascent : Offset)) given.width given.height (l.density.px 3) (l.density.px 1)
+          (l.color .delimiter)],
+      .pad px py px py (form.box l kids)]
   | .alt flat stacked => .either [flat.box l kids] (stacked.box l kids)
   | .around delim form => .row .baseline 0 [l.side delim false, form.box l kids, l.side delim true]
   | .marked occ form => .marked (.occ occ form.own) (form.box l kids)
@@ -300,6 +350,16 @@ theorem Form.box_fill (l : Look) (slots fulls : Array (Box Mark)) (kid : Nat →
     | cons first rest => simp only [List.map_cons, Box.fill, Box.fillEach_eq]
   | .indent form => by
     simp only [Form.box, Box.fill]
+    rw [Form.box_fill l slots fulls kid h form]
+  | .center form => by
+    simp only [Form.box, Box.fill]
+    rw [Form.box_fill l slots fulls kid h form]
+  | .rule => by simp only [Form.box, Box.fill]
+  | .pad _ form => by
+    simp only [Form.box, Box.fill]
+    rw [Form.box_fill l slots fulls kid h form]
+  | .border form => by
+    simp only [Form.box, Box.fill, Box.fillEach]
     rw [Form.box_fill l slots fulls kid h form]
   | .alt flat stacked => by
     simp only [Form.box, Box.fill, Box.fillEach]
@@ -353,6 +413,20 @@ theorem Form.box_every (l : Look) (slots : Array (Box Mark)) (R : Slot → Prop)
   | .indent form => by
     simp only [Form.box]
     exact Box.every_pad.mpr (Form.box_every l slots R h form)
+  | .center form => by
+    simp only [Form.box]
+    exact Box.every_center.mpr (Form.box_every l slots R h form)
+  | .rule => by simp only [Form.box]; exact Box.every_leaf _ _
+  | .pad _ form => by
+    simp only [Form.box]
+    exact Box.every_pad.mpr (Form.box_every l slots R h form)
+  | .border form => by
+    simp only [Form.box]
+    refine Box.every_layers.mpr fun b hb => ?_
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hb
+    rcases hb with rfl | rfl
+    · exact Box.every_leaf _ _
+    · exact Box.every_pad.mpr (Form.box_every l slots R h form)
   | .alt flat stacked => by
     simp only [Form.box]
     exact Box.every_either.mpr ⟨fun b hb => by

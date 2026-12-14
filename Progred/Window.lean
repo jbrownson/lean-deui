@@ -246,10 +246,11 @@ def pathAt (w : Window) (laid : Laid) (typed : Deui.Field) (p : Point) : Option 
 /-- What an event does while a prompt is asking: the keys and what's typed
 are the prompt's, and a press is on one of its buttons, in its path, or
 does nothing. -/
-def asked (w : Window) (laid : Laid) (p : Prompt) : App.Event → Option Model
+def asked (w : Window) (laid : Unit → Laid) (p : Prompt) : App.Event → Option Model
   | .text t => some (Model.promptTyped w.m t)
   | .key code true mods => some (Model.promptKey w.m p code mods)
   | .press x y 0 true clicks mods =>
+    let laid := laid ()
     match laid.targetAt (App.pointAt x y), p with
     | some (.prompt on), .path _ typed _ =>
       if on == Prompt.fieldTag then
@@ -262,14 +263,14 @@ def asked (w : Window) (laid : Laid) (p : Prompt) : App.Event → Option Model
   | .move x y =>
     match p with
     | .path _ typed _ =>
-      (pathAt w laid typed (App.pointAt x y)).bind fun (carets, along) => Model.promptFieldDragged w.m carets along
+      (pathAt w (laid ()) typed (App.pointAt x y)).bind fun (carets, along) => Model.promptFieldDragged w.m carets along
     | _ => none
   | _ => none
 
 /-- What an event does with no prompt asking. While a menu is open the keys
 and the pointer are its own: a press off it closes it, and does nothing
 else. -/
-def unasked (w : Window) (laid : Laid) : App.Event → Option Model
+def unasked (w : Window) (laid : Unit → Laid) : App.Event → Option Model
   | .text t =>
     match w.m.menu with
     | some (menu, cursor) =>
@@ -281,6 +282,7 @@ def unasked (w : Window) (laid : Laid) : App.Event → Option Model
     | some made => some made
     | none => some { Model.key w.reading w.m code mods with reveal := true }
   | .press x y 0 true clicks mods =>
+    let laid := laid ()
     match laid.targetAt (App.pointAt x y) with
     | some (.menu on) => some (Model.menuPressed w.reading w.m on)
     | some (.offer index) => some (if w.m.menu.isSome then Model.menuClosed w.m else Model.clickedOffer w.m index)
@@ -292,10 +294,10 @@ def unasked (w : Window) (laid : Laid) : App.Event → Option Model
   | .move x y =>
     -- The pointer held down in the text being typed: what's selected
     -- follows it.
-    if w.m.drag.isSome then dragged w.look w.m laid.page (App.pointAt x y - laid.origin)
+    if w.m.drag.isSome then dragged w.look w.m w.page (App.pointAt x y - w.origin)
     else if w.m.menu.isNone then none
     else
-      let on := match laid.targetAt (App.pointAt x y) with
+      let on := match (laid ()).targetAt (App.pointAt x y) with
         | some (.menu on) => some on
         | _ => none
       let moved := Model.menuMoved w.m on
@@ -320,7 +322,7 @@ def respond (w : Window) : App.Event → Window × Option Model
     let w := match e with
       | .move x y => w.pointed (some (App.pointAt x y))
       | _ => w
-    let laid := w.laid
+    let laid (_ : Unit) := w.laid
     (w, match w.m.prompt with
       | some p => asked w laid p e
       | none => unasked w laid e)

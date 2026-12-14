@@ -29,6 +29,7 @@ def Box.fill (kid : Nat → Option (Box M)) : Box M → Box M
   | .column gap above on below => .column gap (Box.fillEach kid above) (on.fill kid) (Box.fillEach kid below)
   | .layers kids => .layers (Box.fillEach kid kids)
   | .pad left top right bottom inner => .pad left top right bottom (inner.fill kid)
+  | .center inner => .center (inner.fill kid)
   | .flow gap lineGap kids => .flow gap lineGap (Box.fillEach kid kids)
   | .either preferred last => .either (Box.fillEach kid preferred) (last.fill kid)
   | .marked mark inner given => .marked mark (inner.fill kid) given
@@ -56,6 +57,7 @@ def Box.slots : Box M → List Slot
   | .column _ above on below => Box.slotsEach above ++ on.slots ++ Box.slotsEach below
   | .layers kids => Box.slotsEach kids
   | .pad _ _ _ _ inner => inner.slots
+  | .center inner => inner.slots
   | .flow _ _ kids => Box.slotsEach kids
   | .either preferred last => Box.slotsEach preferred ++ last.slots
   | .marked _ inner _ => inner.slots
@@ -119,6 +121,10 @@ theorem Box.every_column {gap : Pixels} {above : List (Box M)} {on : Box M} {bel
 
 theorem Box.every_pad {left top right bottom : Pixels} {inner : Box M} :
     (Box.pad left top right bottom inner).Every R ↔ inner.Every R := by
+  simp [Box.Every, Box.slots]
+
+theorem Box.every_center {inner : Box M} :
+    (Box.center inner).Every R ↔ inner.Every R := by
   simp [Box.Every, Box.slots]
 
 theorem Box.every_marked {mark : M} {inner : Box M} {given : Bool} :
@@ -185,6 +191,7 @@ theorem Box.fill_congr (kid kid' : Nat → Option (Box M)) (b : Box M) :
     intro h; rw [Box.every_layers] at h
     simp [Box.fill, Box.fillEach_congr kid kid' kids (fun b hb => ih b hb (h b hb))]
   | pad left top right bottom inner ih => intro h; rw [Box.every_pad] at h; simp [Box.fill, ih h]
+  | center inner ih => intro h; rw [Box.every_center] at h; simp [Box.fill, ih h]
   | flow gap lineGap kids ih =>
     intro h; rw [Box.every_flow] at h
     simp [Box.fill, Box.fillEach_congr kid kid' kids (fun b hb => ih b hb (h b hb))]
@@ -221,6 +228,8 @@ theorem Box.fill_natural (kid : Nat → Option (Box M)) (b : Box M) : b.Asks kid
     simp [Box.fill, Box.natural, Box.fillEach_naturals kid kids (fun b hb => ih b hb (h b hb))]
   | pad left top right bottom inner ih =>
     intro h; rw [Box.Asks, Box.every_pad] at h; simp [Box.fill, Box.natural, ih h]
+  | center inner ih =>
+    intro h; rw [Box.Asks, Box.every_center] at h; simp [Box.fill, Box.natural, ih h]
   | flow gap lineGap kids ih =>
     intro h; rw [Box.Asks, Box.every_flow] at h
     simp [Box.fill, Box.natural, Box.fillEach_naturals kid kids (fun b hb => ih b hb (h b hb))]
@@ -280,6 +289,8 @@ theorem Box.fill_least (kid : Nat → Option (Box M)) (b : Box M) : b.Stands kid
     simp [Box.fill, Box.least, Box.fillEach_leastOf kid kids (fun b hb => ih b hb (h b hb))]
   | pad left top right bottom inner ih =>
     intro h; rw [Box.Stands, Box.every_pad] at h; simp [Box.fill, Box.least, ih h]
+  | center inner ih =>
+    intro h; rw [Box.Stands, Box.every_center] at h; simp [Box.fill, Box.least, ih h]
   | flow gap lineGap kids ih =>
     intro h; rw [Box.Stands, Box.every_flow] at h
     simp [Box.fill, Box.least, Box.fillEach_leastOf kid kids (fun b hb => ih b hb (h b hb))]
@@ -378,6 +389,9 @@ def Box.chooseBy (room ribbon : Pixels) : Box M → Asked C → Box M × Asked C
   | .pad left top right bottom inner, st =>
     let a := inner.chooseBy (room - left - right) ribbon st
     (.pad left top right bottom a.1, a.2)
+  | .center inner, st =>
+    let a := inner.chooseBy room ribbon st
+    (.center a.1, a.2)
   | .flow gap lineGap kids, st =>
     let a := Box.chooseEachBy room ribbon kids st
     (Box.lines gap lineGap (Box.broken gap (min room ribbon) a.1 [] 0), a.2)
@@ -665,6 +679,11 @@ theorem Box.chooseBy_fill
     have a := ih (Box.every_pad.mp h) (room - left - right) ribbon st
     simp only [Made, Box.chooseBy, Box.fill, Box.choose]
     exact ⟨a.1, Box.every_pad.mpr a.2.1, by rw [a.2.2]⟩
+  | center inner ih =>
+    intro h room ribbon st
+    have a := ih (Box.every_center.mp h) room ribbon st
+    simp only [Made, Box.chooseBy, Box.fill, Box.choose]
+    exact ⟨a.1, Box.every_center.mpr a.2.1, by rw [a.2.2]⟩
   | flow gap lineGap kids ih =>
     intro h room ribbon st
     have hs : ∀ k ∈ kids, k.Stands K := Box.every_flow.mp h
@@ -784,6 +803,10 @@ theorem Box.chooseBy_kids (hkid : ∀ i room ribbon, R (i, kid i room ribbon)) (
     intro room ribbon st h
     simp only [Box.chooseBy]
     exact ih _ ribbon st h
+  | center inner ih =>
+    intro room ribbon st h
+    simp only [Box.chooseBy]
+    exact ih room ribbon st h
   | flow gap lineGap kids ih =>
     intro room ribbon st h
     simp only [Box.chooseBy]
@@ -852,6 +875,9 @@ def Box.placeBy (given : Extent) : Box M → List (Nat × P) → Placed M × Lis
   | .pad left top right bottom inner, acc =>
     let made := inner.placeBy ⟨given.width - left - right, given.ascent - top, given.descent - bottom⟩ acc
     (.grouped [(⟨left, 0⟩, made.1)], made.2)
+  | .center inner, acc =>
+    let made := inner.placeBy ⟨inner.natural.width, given.ascent, given.descent⟩ acc
+    (.grouped [(⟨(given.width - inner.natural.width).half, 0⟩, made.1)], made.2)
   | .flow gap _ kids, acc =>
     let made := Box.placeEachBy (.row gap (.beside .baseline gap (Box.naturals kids))) 0 kids acc
     (.grouped made.1, made.2)
@@ -929,6 +955,10 @@ theorem Box.placeBy_fill (hk : ∀ k x, F k = some x → ∀ given, placed (kid 
   | pad left top right bottom inner ih =>
     intro h given acc
     simp only [Box.placeBy, Box.fill, Box.place, ih (Box.every_pad.mp h)]
+  | center inner ih =>
+    intro h given acc
+    have hs := Box.every_center.mp h
+    simp only [Box.placeBy, Box.fill, Box.place, inner.fill_natural F hs, ih hs]
   | flow gap lineGap kids ih =>
     intro h given acc
     have hs : ∀ k ∈ kids, k.Asks F := Box.every_flow.mp h
@@ -985,6 +1015,7 @@ theorem Box.placeBy_kids (hkid : ∀ k given, R (k, kid k given)) (b : Box M) :
     simp only [Box.placeBy]
     exact Box.placeEachBy_kids placed kid R _ kids _ ih acc h
   | pad left top right bottom inner ih => intro given acc h; simp only [Box.placeBy]; exact ih _ acc h
+  | center inner ih => intro given acc h; simp only [Box.placeBy]; exact ih _ acc h
   | flow gap lineGap kids ih =>
     intro given acc h
     simp only [Box.placeBy]

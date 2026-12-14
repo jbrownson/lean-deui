@@ -1,6 +1,7 @@
 import Progred.Window
 import Spike.Notebook
 import Deui.Stops
+import Deui.Screen
 
 /-! Times the editor with no window: `progred_measure width files`, where
 a number in place of a file is a notebook of that many entries, and after
@@ -18,6 +19,7 @@ def count : Box Mark → Nat
   | .column _ above on below => 1 + counts above + count on + counts below
   | .layers kids => 1 + counts kids
   | .pad _ _ _ _ kid => 1 + count kid
+  | .center kid => 1 + count kid
   | .flow _ _ kids => 1 + counts kids
   | .either preferred last => 1 + counts preferred + count last
   | .marked _ kid _ => 1 + count kid
@@ -123,9 +125,16 @@ def time (path : String) (width : Nat) (one : Bool := false) : IO Unit := do
     let t1 ← IO.monoNanosNow
     say s!"  the first page: {micros t0 t1}"
     let t2 ← IO.monoNanosNow
-    say s!"  the scene has {sceneSize w.scene} parts"
+    let scene := w.scene
+    say s!"  the scene has {sceneSize scene} parts"
     let t3 ← IO.monoNanosNow
     say s!"  the window's scene: {micros t2 t3}"
+    let t3a ← IO.monoNanosNow
+    let mut cmds : UInt64 := 0
+    for _ in List.range 10 do
+      cmds ← Screen.measureScene scene
+    let t3b ← IO.monoNanosNow
+    say s!"  native outlines (HarfBuzz + delims): {(t3b - t3a) / 10 / 1000} µs ({cmds} path cmds)"
     let key (code : UInt32) : App.Event := .key code true 0
     let w ← timed "the wheel" w (List.replicate 20 (.scroll 0 0 0 (-1)))
     let w ← timed "an arrow key" w (List.replicate 20 (key 63233))

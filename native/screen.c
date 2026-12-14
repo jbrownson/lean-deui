@@ -1109,3 +1109,56 @@ lean_obj_res deui_window_close(b_lean_obj_arg w, lean_obj_arg world) {
   }
   return ds_unit();
 }
+
+// Headless native outline cost: walks a Scene and runs the same HarfBuzz text
+// shaping and delimiter outline generation that `ds_shape` executes, without
+// touching SDL, Vulkan, or ThorVG. Returns total path commands produced.
+static uint64_t ds_measure_outline_segs(b_lean_obj_arg segs) {
+  uint64_t cmds = 0;
+  for (b_lean_obj_arg cur = segs; !lean_is_scalar(cur); cur = lean_ctor_get(cur, 1)) {
+    cmds += 1;
+  }
+  return cmds;
+}
+
+static uint64_t ds_measure_scene(b_lean_obj_arg s) {
+  unsigned kind = lean_ptr_tag(s);
+  if (kind == DS_SHAPE) {
+    b_lean_obj_arg sh = lean_ctor_get(s, 0);
+    unsigned tag = lean_ptr_tag(sh);
+    if (tag == 0 || tag == 1) {
+      return ds_measure_outline_segs(lean_ctor_get(sh, 0));
+    } else if (tag == 3) {
+      b_lean_obj_arg start = lean_ctor_get(sh, 0);
+      DeuiOutline o = { 0 };
+      deui_delim_outline(lean_ctor_get_uint8(sh, 4 * sizeof(void*) + 4),
+                         lean_ctor_get_uint8(sh, 4 * sizeof(void*) + 5),
+                         (float)ds_nat(lean_ctor_get(sh, 1)), (float)ds_nat(lean_ctor_get(sh, 2)),
+                         (float)ds_nat(lean_ctor_get(sh, 3)), ds_int(lean_ctor_get(start, 0)),
+                         ds_int(lean_ctor_get(start, 1)), &o);
+      uint64_t n = o.ncmds;
+      deui_outline_free(&o);
+      return n;
+    } else {
+      b_lean_obj_arg start = lean_ctor_get(sh, 0);
+      uint8_t font = lean_ctor_get_uint8(sh, 3 * sizeof(void*) + 4);
+      DeuiOutline o = { 0 };
+      deui_text_outline(font, (float)ds_nat(lean_ctor_get(sh, 1)), lean_string_cstr(lean_ctor_get(sh, 2)),
+                        ds_int(lean_ctor_get(start, 0)), ds_int(lean_ctor_get(start, 1)), &o);
+      uint64_t n = o.ncmds;
+      deui_outline_free(&o);
+      return n;
+    }
+  } else if (kind == DS_GROUP) {
+    uint64_t total = 0;
+    for (b_lean_obj_arg cs = lean_ctor_get(s, 1); !lean_is_scalar(cs); cs = lean_ctor_get(cs, 1)) {
+      total += ds_measure_scene(lean_ctor_get(cs, 0));
+    }
+    return total;
+  }
+  return 1;
+}
+
+lean_obj_res deui_scene_measure(b_lean_obj_arg s, lean_obj_arg world) {
+  return lean_io_result_mk_ok(lean_box_uint64(ds_measure_scene(s)));
+}

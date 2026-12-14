@@ -318,9 +318,13 @@ partial def layout (path : Path) (fields : List (CellId × Value)) : Node → Fo
     | last :: before => before.foldl (fun rest d => .alt d rest) last
   | .words content => t content
   | .faint content => dim content
+  | .center child => .center (layout path fields child)
+  | .rule => .rule
+  | .pad amount child => .pad amount (layout path fields child)
+  | .border child => .border (layout path fields child)
   | .part field => at_ w path fields field
 
-/-- A value, by the first form that takes it. -/
+/-- A value, by the first form that takes it, honoring the active view preset. -/
 def drawn (l : Label) : Form :=
   match l.value with
   | .cell c => cell look w l.path l.opened c
@@ -332,6 +336,7 @@ def drawn (l : Label) : Form :=
     if (v.text?.isSome || v.u64?.isSome || v.f64?.isSome) && fields.length == 2 then line l.path v none
     else if v.literal? Kinds.bool == some [1] then t "true" .name
     else if v.literal? Kinds.bool == some [0] then t "false" .name
+    else if w.preset == .raw then record look w l.path fields
     else
       match v.kind? with
       | some k =>
@@ -343,9 +348,13 @@ def drawn (l : Label) : Form :=
         else if k == Kinds.valueWrapper then
           .row [nameAt w l.path fields "name", t " = ", at_ w l.path fields Kinds.value]
         else
-          match projection look w.layouts k with
+          match if w.preset == .all then projection look w.layouts k else none with
           | some node => layout w l.path fields node
-          | none => kinded look w l.path k fields
+          | none =>
+            let base := kinded look w l.path k fields
+            match if w.preset == .all then w.projectionError else none with
+            | some err => .row [base, t (" ! " ++ Display.brief err) .error]
+            | none => base
       | none => record look w l.path fields
 
 /-- A value at its path, as an occurrence; one being typed over shows

@@ -21,6 +21,9 @@ inductive Command where
   | cut
   | copy
   | paste
+  | presetAll
+  | presetPlain
+  | presetRaw
   deriving DecidableEq, Repr, Inhabited
 
 namespace Command
@@ -36,6 +39,9 @@ def label : Command → String
   | .cut => "Cut"
   | .copy => "Copy"
   | .paste => "Paste"
+  | .presetAll => "All Projections"
+  | .presetPlain => "Plain"
+  | .presetRaw => "Raw GID"
 
 /-- The key that asks for a command, with Ctrl or Cmd held, and whether
 Shift is held too. -/
@@ -50,6 +56,9 @@ def shortcut : Command → Char × Bool
   | .cut => ('x', false)
   | .copy => ('c', false)
   | .paste => ('v', false)
+  | .presetAll => ('1', false)
+  | .presetPlain => ('2', false)
+  | .presetRaw => ('3', false)
 
 /-- The key, as a menu shows it. -/
 def shortcutLabel (c : Command) : String :=
@@ -73,7 +82,8 @@ namespace Menu
 def all : List Menu := [
   ⟨"File", [.command .new, .command .open_, .separator, .command .save, .command .saveAs, .separator,
     .command .quit]⟩,
-  ⟨"Edit", [.command .undo, .command .redo, .separator, .command .cut, .command .copy, .command .paste]⟩]
+  ⟨"Edit", [.command .undo, .command .redo, .separator, .command .cut, .command .copy, .command .paste]⟩,
+  ⟨"View", [.command .presetAll, .command .presetPlain, .command .presetRaw]⟩]
 
 /-- A menu's commands, in order. An entry is counted among these: the
 lines between aren't entries to be on. -/

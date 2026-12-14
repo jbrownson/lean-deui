@@ -25,6 +25,7 @@ def Box.items : Box M → List (M ⊕ Nat)
   | .column _ above on below => Box.itemsEach above ++ on.items ++ Box.itemsEach below
   | .layers kids => Box.itemsEach kids
   | .pad _ _ _ _ kid => kid.items
+  | .center kid => kid.items
   | .flow _ _ kids => Box.itemsEach kids
   | .either [] last => last.items
   | .either (first :: _) _ => first.items
@@ -70,6 +71,7 @@ theorem Box.marks_fill (F : Nat → Option (Box M)) (b : Box M) :
       Box.marksEach_fill F below ihb, iho]
   | layers kids ih => simp only [Box.fill, Box.marks, Box.items, Box.marksEach_fill F kids ih]
   | pad left top right bottom inner ih => simpa only [Box.fill, Box.marks, Box.items] using ih
+  | center inner ih => simpa only [Box.fill, Box.marks, Box.items] using ih
   | flow gap lineGap kids ih => simp only [Box.fill, Box.marks, Box.items, Box.marksEach_fill F kids ih]
   | either preferred last ihp ihl =>
     cases preferred with
@@ -148,6 +150,9 @@ theorem Box.place_marks (b : Box M) : ∀ given : Extent, (b.place given).rooms.
     simp only [Box.place, Placed.grouped, Placed.rooms, Placed.roomsAmong_marks, Box.marks,
       Box.placeEach_marks _ _ kids ih]
   | pad left top right bottom inner ih =>
+    intro given
+    simp [Box.place, Placed.grouped, Placed.rooms, Placed.roomsAmong_marks, Box.marks, ih]
+  | center inner ih =>
     intro given
     simp [Box.place, Placed.grouped, Placed.rooms, Placed.roomsAmong_marks, Box.marks, ih]
   | flow gap lineGap kids ih =>

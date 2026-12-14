@@ -73,12 +73,14 @@ partial def recordsOf (k : CellId) (found : Array Value) : Value → Array Value
 
 /-- What the projections that are functions give: for each def whose
 projection isn't a layout as it stands, its function run on every record of
-the kind in the document. One that fails is said once, and its records are
-drawn as records. -/
-unsafe def project (rt : Run.Runtime) (functions : Functions) (m : Model) : IO (List (Value × Value × Value)) := do
+the kind in the document, together with any errors by kind cell so the UI
+can show them on affected records. -/
+unsafe def project (rt : Run.Runtime) (functions : Functions) (m : Model) :
+    IO (List (Value × Value × Value) × List (CellId × String)) := do
   let known ← functions.get
   let mut kept := []
   let mut out := #[]
+  let mut errs := #[]
   for (c, d) in m.doc.cells.toList do
     if d.kind? == some Kinds.def_ then
       if let some p := d.field? Kinds.projection then
@@ -87,7 +89,7 @@ unsafe def project (rt : Run.Runtime) (functions : Functions) (m : Model) : IO (
           | _ => p
         if (Node.read source).isNone then
           match Skinny.function m.doc m.library p with
-          | .error f => IO.eprintln s!"{m.doc.shown m.library c}'s projection: {f.message}"
+          | .error f => errs := errs.push (c, f.message)
           | .ok (commands, term) =>
             let key := String.join (commands.toList.map toString) ++ " ⊢ " ++ toString term
             let f ← match known.find? (·.1 == key) with
@@ -96,7 +98,7 @@ unsafe def project (rt : Run.Runtime) (functions : Functions) (m : Model) : IO (
                 match ← rt.function commands term with
                 | .ok f => pure (some f)
                 | .error ps =>
-                  IO.eprintln s!"{m.doc.shown m.library c}'s projection: {named m ((ps.head?.map (·.message)).getD "it failed")}"
+                  errs := errs.push (c, named m ((ps.head?.map (·.message)).getD "it failed"))
                   pure none
             if let some f := f then
               kept := (key, f) :: kept
@@ -105,7 +107,7 @@ unsafe def project (rt : Run.Runtime) (functions : Functions) (m : Model) : IO (
               for v in records do
                 out := out.push (source, v, f v)
   functions.set kept
-  return out.toList
+  return (out.toList, errs.toList)
 
 /-- A clipboard: the window's, or one that stands in for it. -/
 structure Clipboard where
@@ -232,11 +234,12 @@ unsafe def edits (rt : Run.Runtime) (memo : Memo) (functions : Functions) (files
     m' := { m' with openAsked := none }
     changed := true
   if m'.stale then
-    let layouts ← project rt functions m'
+    let (layouts, projErrs) ← project rt functions m'
     let results ← evaluate rt memo m'
     -- What Lean gave goes in as changes, where it's not what's there.
     if results != m'.results then m' := m'.change (.results results)
     if layouts != m'.layouts.val then m' := m'.change (.layouts ⟨layouts⟩)
+    if projErrs != m'.projectionErrors.val then m' := m'.change (.projectionErrors ⟨projErrs⟩)
     m' := { m' with stale := false }
     changed := true
   return if changed then m'.emitted else []
@@ -249,5 +252,106 @@ unsafe def given (give : Model → IO (List Model.Edit)) (w : Boxed.Window) : IO
   if edits.isEmpty then return (w, false)
   let edited := w.edited edits
   return (edited.settled, edited.strands)
+
+/-! ## Asynchronous evaluation
+
+For the interactive window (`Progred/Main.lean`), Skinny elaboration and
+evaluation run on a background `Task` so typing, scrolling and quitting
+never stall — even on a slow or diverging `partial def`. Only one worker
+task runs at a time, owned exclusively between launch and completion, so
+`memo` and `functions` need no locks; rapid edits coalesce in `queued`. -/
+
+/-- The result of one background evaluation and projection pass. -/
+structure EvalOutput where
+  results : List (Value × Outcome)
+  layouts : List (Value × Value × Value)
+  projErrs : List (CellId × String)
+
+/-- Single-worker background evaluator state, touched only on the UI thread. -/
+structure AsyncEval where
+  task : IO.Ref (Option (Task (Except IO.Error EvalOutput)))
+  queued : IO.Ref (Option Model)
+
+def AsyncEval.new : IO AsyncEval := do
+  return ⟨← IO.mkRef none, ← IO.mkRef none⟩
+
+def AsyncEval.busy (a : AsyncEval) : IO Bool := do
+  return (← a.task.get).isSome || (← a.queued.get).isSome
+
+/-- Interactive outside edits: ids, clipboard, dialogs and file I/O run
+synchronously; Skinny evaluations and function projections run on a
+background task and land as ordinary model edits when finished. -/
+unsafe def editsAsync (rt : Run.Runtime) (memo : Memo) (functions : Functions) (async : AsyncEval)
+    (files : Files) (dialogs : Dialogs) (clipboard : Clipboard) (m : Model) : IO (List Model.Edit) := do
+  let mut m' := m.taken
+  let mut changed := false
+  if m.ids.length < 32 then
+    let more ← (List.range 64).mapM fun _ => CellId.new
+    m' := { m' with ids := m'.ids ++ more }
+    changed := true
+  if let some text := m.copied then
+    clipboard.set text
+    m' := { m' with copied := none }
+    changed := true
+  if m.pasteAsked && m.prompt.isSome then
+    m' := Model.promptTyped { m' with pasteAsked := false } (← clipboard.get)
+    changed := true
+  else if m.pasteAsked then
+    let text ← clipboard.get
+    let clip ←
+      if text.trimAscii.startsWith "{" then
+        match ← GidText.parse text with
+        | .ok d => pure (some d)
+        | .error _ => pure none
+      else pure none
+    m' := { (Model.pasted { m' with pasteAsked := false } text clip).caretIn with reveal := true }
+    changed := true
+  if let some answered ← asked dialogs m' then
+    m' := answered
+    changed := true
+  if let some path := m'.saveAsked then
+    match ← files.write path (GidText.write m.doc m.library) with
+    | .ok () => m' := { m' with dirty := false, file := some path, prompt := none }
+    | .error e => m' := { m' with prompt := some (.path true (.of path) (some e)) }
+    m' := { m' with saveAsked := none }
+    changed := true
+  if let some path := m'.openAsked then
+    let read ← match ← files.read path with
+      | .ok text => GidText.parse text
+      | .error e => pure (.error e)
+    match read with
+    | .ok doc => m' := { m'.opened doc (some path) with prompt := none }
+    | .error e => m' := { m' with prompt := some (.path false (.of path) (some e)) }
+    m' := { m' with openAsked := none }
+    changed := true
+  -- Harvest any finished background evaluation before launching the next.
+  if let some t ← async.task.get then
+    if ← IO.hasFinished t then
+      async.task.set none
+      match t.get with
+      | .ok out =>
+        if out.results != m'.results then
+          m' := m'.change (.results out.results)
+          changed := true
+        if out.layouts != m'.layouts.val then
+          m' := m'.change (.layouts ⟨out.layouts⟩)
+          changed := true
+        if out.projErrs != m'.projectionErrors.val then
+          m' := m'.change (.projectionErrors ⟨out.projErrs⟩)
+          changed := true
+      | .error _ => pure ()
+  if m'.stale then
+    async.queued.set (some m')
+    m' := { m' with stale := false }
+    changed := true
+  if (← async.task.get).isNone then
+    if let some qm ← async.queued.get then
+      async.queued.set none
+      let t ← IO.asTask do
+        let (layouts, projErrs) ← project rt functions qm
+        let results ← evaluate rt memo qm
+        return ⟨results, layouts, projErrs⟩
+      async.task.set (some t)
+  return if changed then m'.emitted else []
 
 end Progred.Outside

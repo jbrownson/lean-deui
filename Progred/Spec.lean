@@ -1,0 +1,473 @@
+import Progred.Window
+
+/-!
+# Progred's Specification Surface
+
+This file is the readable contract for Progred: the behavioral promises a
+reviewer needs to keep in mind, independent of how the incremental layout
+engine (`Progred/Derived/`, `Progred/Laid.lean`, `Deui/Nested.lean`) achieves
+its speed.
+
+Every theorem here is checked by Lean with no `sorry` and no custom axioms
+(verified in `Progred/Axioms.lean`). Anything behind the engine wall
+(`Kept.pieces_eq`, `Window.pageFor_eq`, `Editor.emitted_all`) can be
+refactored or aggressively optimized without breaking these guarantees.
+
+## What this contract covers
+
+1. **Data & Persistence**: records and lists are ordered without duplicates
+   by type (`Ordered.ascending`), and saving then loading any document gives
+   back that exact document (`GidText.load_write`).
+2. **Writes, Undo & Redo**: every document edit is invertible (`write_undone`,
+   `undone_redone`, `redone_undone`), typing runs coalesce into a single undo
+   step (`enact_joined`), and typed text is never lost (`retype_typed`).
+3. **Clipboard**: copying a selected value produces valid GID text that loads
+   back to that exact value and its reachable definitions (`clipping_roundTrip`).
+4. **Menus & Commands**: every `Command` appears in the menu bar
+   (`all_covers_commands`), every command's shortcut maps uniquely back to it
+   (`keyed_shortcut`), shortcuts invoke `Model.perform` (`key_command_perform`),
+   and disabled menu entries are no-ops (`menuTaken_disabled`).
+5. **View Presets**: switching presets (`All`, `Plain`, `Raw`) updates only
+   the active preset (`preset_perform`), and in `Raw` mode every non-literal
+   record draws as a raw record (`drawn_raw`).
+6. **Form Width Consistency**: both inline and stacked branches of Progred's
+   built-in `Form.alt` forms (`Elements`, `hug`, `braced`, `evaluation`,
+   `lambda`) expose the exact same sequence of stop occurrences and kid slots,
+   and choosing any width preserves stop marks (`choose_stopMarks_eq`).
+7. **Selection Safety**: starting with nothing selected, the selection is
+   always somewhere drawn in the page after any sequence of events
+   (`Window.play_grounded`).
+8. **Engine Equivalence**: the incremental engine kept by `Window` always
+   produces the exact same page as laying the document out from nothing
+   (`Kept.pieces_eq`, `Window.pageFor_eq`).
+-/
+
+namespace Progred.Spec
+
+open Deui Deui.Boxes Progred
+
+/-! ## 1. Clipboard round-trip -/
+
+/-- Copying a value produces GID text that loads back without error to that
+exact value and its reachable definitions. -/
+theorem clipping_roundTrip (m : Model) (text : String) (h : Model.clipping m = some text) :
+    ∃ sel v, m.selection = some sel ∧ m.at? sel.path = some v ∧
+      GidText.load [] text =
+        .ok { root := some v, cells := Model.reach m.doc (GidText.mentions v) } := by
+  unfold Model.clipping at h
+  cases hs : m.selection with
+  | none => simp [hs] at h
+  | some sel =>
+    rw [hs] at h
+    simp only [Option.bind_some] at h
+    cases ha : m.at? sel.path with
+    | none => simp [ha] at h
+    | some v =>
+      rw [ha] at h
+      simp only [Option.map_some, Option.some.injEq] at h
+      subst h
+      exact ⟨sel, v, rfl, ha, GidText.load_write _ m.library []⟩
+
+/-! ## 2. Menu & Command consistency -/
+
+/-- Every `Command` appears in the menu bar (`Menu.all`). -/
+theorem all_covers_commands (c : Command) : c ∈ Menu.all.flatMap Menu.commands := by
+  cases c <;> decide
+
+/-- Every command's shortcut maps uniquely back to that command via `Menu.keyed?`. -/
+theorem keyed_shortcut (c : Command) :
+    Menu.keyed? c.shortcut.1.toNat.toUInt32 c.shortcut.2 = some c := by
+  cases c <;> decide
+
+/-- Pressing a command's shortcut with Ctrl held dispatches directly to `Model.perform`. -/
+theorem key_command_perform (r : Model.Reading) (m : Model) (c : Command) :
+    Model.key r m c.shortcut.1.toNat.toUInt32
+        (App.Mods.control ||| (if c.shortcut.2 then App.Mods.shift else 0)) =
+      Model.perform r m c := by
+  unfold Model.key
+  have hshift : Deui.App.Mods.has (App.Mods.control ||| (if c.shortcut.2 then App.Mods.shift else 0))
+      App.Mods.shift = c.shortcut.2 := by cases c <;> decide
+  have hcmd : (Deui.App.Mods.has (App.Mods.control ||| (if c.shortcut.2 then App.Mods.shift else 0))
+      App.Mods.control || Deui.App.Mods.has (App.Mods.control ||| (if c.shortcut.2 then App.Mods.shift else 0))
+      App.Mods.super) = true := by cases c <;> decide
+  simp only [hshift, hcmd, ite_true, keyed_shortcut]
+
+/-- Taking a disabled menu entry leaves the model untouched. -/
+theorem menuTaken_disabled (r : Model.Reading) (m : Model) (menu entry : Nat) (c : Command)
+    (hat : (Menu.all[menu]?).bind (fun x => x.commands[entry]?) = some c) (hdis : m.can c = false) :
+    Model.menuTaken r m menu entry = m := by
+  simp [Model.menuTaken, hat, hdis]
+
+/-- Performing a preset command updates `preset` and leaves the document and
+selection untouched. -/
+theorem preset_perform (r : Model.Reading) (m : Model) :
+    let mAll := Model.perform r m .presetAll
+    let mPlain := Model.perform r m .presetPlain
+    let mRaw := Model.perform r m .presetRaw
+    (mAll.preset = .all ∧ mAll.doc = m.doc ∧ mAll.selection = m.selection) ∧
+    (mPlain.preset = .plain ∧ mPlain.doc = m.doc ∧ mPlain.selection = m.selection) ∧
+    (mRaw.preset = .raw ∧ mRaw.doc = m.doc ∧ mRaw.selection = m.selection) := by
+  exact ⟨⟨rfl, rfl, rfl⟩, ⟨rfl, rfl, rfl⟩, ⟨rfl, rfl, rfl⟩⟩
+
+/-! ## 3. View Preset contract -/
+
+/-- In `Raw` preset, any non-literal record draws as a raw `{label: value, …}`
+record regardless of its kind or custom projections. -/
+theorem drawn_raw (look : CellId → Option Value) (w : Derived.View) (l : Derived.Label)
+    (held : Record) (hval : l.value = .record held) (hraw : w.preset = .raw)
+    (hnonlit : !(((l.value.text?.isSome || l.value.u64?.isSome || l.value.f64?.isSome) &&
+        held.toList.length == 2) ||
+        l.value.literal? Kinds.bool == some [1] ||
+        l.value.literal? Kinds.bool == some [0])) :
+    Boxed.drawn look w l = Boxed.record look w l.path held.toList := by
+  simp only [Bool.not_eq_true', Bool.or_eq_false_iff] at hnonlit
+  obtain ⟨⟨h1, h2⟩, h3⟩ := hnonlit
+  have h1' : (((Value.record held).text?.isSome || (Value.record held).u64?.isSome ||
+      (Value.record held).f64?.isSome) && held.toList.length == 2) = false := by
+    rw [← hval]; exact h1
+  have h2' : ((Value.record held).literal? Kinds.bool == some [1]) = false := by rw [← hval]; exact h2
+  have h3' : ((Value.record held).literal? Kinds.bool == some [0]) = false := by rw [← hval]; exact h3
+  unfold Boxed.drawn
+  rw [hval]
+  simp only [h1', h2', h3', hraw, beq_self_eq_true, Bool.false_eq_true, ite_false, ite_true]
+
+/-! ## 4. Form width consistency (inline vs. stacked alternatives) -/
+
+mutual
+/-- The stop occurrences and child slots exposed by a `Form`, in reading order. -/
+def stopItems : Form → List (Occ ⊕ Nat)
+  | .text .. | .line .. | .frame | .point | .space _ | .rule => []
+  | .strip _ (some o) => [.inl o]
+  | .strip _ none => []
+  | .row parts | .col parts _ _ => stopItemsAll parts
+  | .indent f | .center f | .pad _ f | .border f | .around _ f => stopItems f
+  | .alt flat _ => stopItems flat
+  | .marked o f => if f.own then .inl o :: stopItems f else stopItems f
+  | .slot i => [.inr i]
+
+def stopItemsAll : List Form → List (Occ ⊕ Nat)
+  | [] => []
+  | f :: fs => stopItems f ++ stopItemsAll fs
+end
+
+theorem stopItemsAll_append (a b : List Form) : stopItemsAll (a ++ b) = stopItemsAll a ++ stopItemsAll b := by
+  induction a with
+  | nil => rfl
+  | cons f fs ih => simp [stopItemsAll, ih, List.append_assoc]
+
+theorem stopItems_place (o : Option Occ) : stopItemsAll (Boxed.Elements.place o) = (o.map .inl).toList := by
+  cases o <;> simp [Boxed.Elements.place, stopItemsAll, stopItems, Form.own]
+
+/-- A list's inline (`flat`) and stacked (`stacked`) forms expose the exact
+same sequence of stop occurrences and kid slots. -/
+theorem elements_alt_stops (e : Boxed.Elements) :
+    stopItems e.flat = stopItems e.stacked := by
+  obtain ⟨items, last⟩ := e
+  cases items with
+  | nil => simp [Boxed.Elements.flat, Boxed.Elements.stacked, stopItems]
+  | cons head rest =>
+    obtain ⟨before, item⟩ := head
+    have go : ∀ rs : List (Option Occ × Form),
+        stopItemsAll (rs.flatMap fun (b, it) =>
+          [match b with | some o => .marked o (Boxed.dim ", ") | none => Boxed.dim ", ", it]) =
+        stopItemsAll (rs.flatMap fun (b, it) => [.strip 4 b, it]) := by
+      intro rs
+      induction rs with
+      | nil => rfl
+      | cons r rs ih =>
+        obtain ⟨b, it⟩ := r
+        cases b with
+        | none =>
+          change stopItems it ++ stopItemsAll (rs.flatMap fun (b, it) =>
+            [match b with | some o => .marked o (Boxed.dim ", ") | none => Boxed.dim ", ", it]) =
+            stopItems it ++ stopItemsAll (rs.flatMap fun (b, it) => [.strip 4 b, it])
+          rw [ih]
+        | some o =>
+          change Sum.inl o :: (stopItems it ++ stopItemsAll (rs.flatMap fun (b, it) =>
+            [match b with | some o => .marked o (Boxed.dim ", ") | none => Boxed.dim ", ", it])) =
+            Sum.inl o :: (stopItems it ++ stopItemsAll (rs.flatMap fun (b, it) => [.strip 4 b, it]))
+          rw [ih]
+    cases before <;> cases last <;>
+      simp only [Boxed.Elements.flat, Boxed.Elements.stacked, Boxed.Elements.place,
+        Option.map_some, Option.map_none, Option.toList_some, Option.toList_none,
+        List.cons_append, List.nil_append, List.append_nil, stopItems, stopItemsAll,
+        stopItemsAll_append, Form.own, ite_true] <;>
+      first
+        | exact congrArg (stopItems item ++ ·) (go rest)
+        | exact congrArg (fun xs => stopItems item ++ (xs ++ _)) (go rest)
+        | exact congrArg (fun xs => _ :: (stopItems item ++ xs)) (go rest)
+        | exact congrArg (fun xs => _ :: (stopItems item ++ (xs ++ _))) (go rest)
+
+/-- `hug head body` exposes the exact same stop occurrences and kid slots
+whether `body` sits beside `head` or indented below it. -/
+theorem hug_alt_stops (head body : Form) :
+    stopItems (.row [head, .space 6, body]) = stopItems (.col [head, .indent body] 2) := by
+  simp [stopItems, stopItemsAll]
+
+/-- `evaluation` exposes the exact same stop occurrences and kid slots inline
+and stacked. -/
+theorem evaluation_alt_stops (expression marked : Form) :
+    stopItems (.row [expression, Boxed.dim " → ", marked]) =
+      stopItems (.col [expression, .indent (.row [Boxed.dim "→ ", marked])]) := by
+  simp [stopItems, stopItemsAll, Boxed.dim]
+
+/-- `lambda` exposes the exact same stop occurrences and kid slots inline and
+stacked. -/
+theorem lambda_alt_stops (head : List Form) (body : Form) :
+    stopItems (.row (head ++ [Boxed.dim " → ", body])) =
+      stopItems (.col [.row (head ++ [Boxed.dim " →"]), .indent body]) := by
+  simp [stopItems, stopItemsAll, stopItemsAll_append, Boxed.dim]
+
+/-- A `Field`'s inline and stacked forms expose the exact same stop occurrences
+and kid slots. -/
+theorem field_alt_stops (f : Boxed.Field) :
+    stopItems f.flat = stopItems f.stacked := by
+  simp [Boxed.Field.flat, Boxed.Field.stacked, Boxed.hug, Boxed.dim, stopItems, stopItemsAll]
+
+/-- `braced` exposes the exact same stop occurrences and kid slots inline and
+stacked. -/
+theorem braced_alt_stops (shown : List Boxed.Field) (end_ : List Form) :
+    let flat : Form := .row (Form.sep (Boxed.dim ", ") (shown.map Boxed.Field.flat) ++ end_)
+    let lines : List Form := match (shown.map Boxed.Field.stacked).reverse with
+      | last :: before => before.reverse ++ [.row (last :: end_)]
+      | [] => end_
+    stopItems flat = stopItems (.col lines 2) := by
+  have sep_stops : ∀ fs : List Form, stopItemsAll (Form.sep (Boxed.dim ", ") fs) = stopItemsAll fs := by
+    intro fs
+    induction fs with
+    | nil => rfl
+    | cons f rest ih =>
+      cases rest with
+      | nil => rfl
+      | cons g gs =>
+        simp only [Form.sep, stopItemsAll, stopItems, Boxed.dim, List.nil_append]
+        exact congrArg (stopItems f ++ ·) ih
+  have map_stops : ∀ fs : List Boxed.Field,
+      stopItemsAll (fs.map Boxed.Field.flat) = stopItemsAll (fs.map Boxed.Field.stacked) := by
+    intro fs
+    induction fs with
+    | nil => rfl
+    | cons f fs ih => simp [stopItemsAll, field_alt_stops f, ih]
+  dsimp only
+  simp only [stopItems, stopItemsAll_append, sep_stops, map_stops]
+  cases hr : (shown.map Boxed.Field.stacked).reverse with
+  | nil =>
+    have hnil : shown.map Boxed.Field.stacked = [] := List.reverse_eq_nil_iff.mp hr
+    simp [hnil, stopItemsAll]
+  | cons last before =>
+    have hsplit : shown.map Boxed.Field.stacked = before.reverse ++ [last] := by
+      have := congrArg List.reverse hr
+      simpa using this
+    rw [hsplit]
+    simp [stopItemsAll_append, stopItemsAll, stopItems, List.append_assoc]
+
+/-! ### Box-level stop preservation across choices -/
+
+/-- The stop occurrences of a `Box Mark`, in reading order. -/
+def boxStops (b : Box Mark) : List Occ := b.marks.filterMap Mark.stop?
+
+theorem boxStops_first (b : Box Mark) : boxStops b.first = boxStops b := by
+  have hm : ∀ b : Box Mark, b.first.marks = b.marks := by
+    intro b
+    induction b using Box.induct with
+    | leaf _ _ => rfl
+    | row _ _ kids ih =>
+      have hList : ∀ xs : List (Box Mark), (∀ k ∈ xs, k.first.marks = k.marks) →
+          Box.marksEach (Box.firsts xs) = Box.marksEach xs := by
+        intro xs h; induction xs with
+        | nil => rfl
+        | cons x xs ihx => simp [Box.firsts, Box.marksEach, h x (by simp), ihx (fun c hc => h c (by simp [hc]))]
+      simp [Box.first, Box.marks, hList kids ih]
+    | rowTop _ before on after ihb iho iha =>
+      have hList : ∀ xs : List (Box Mark), (∀ k ∈ xs, k.first.marks = k.marks) →
+          Box.marksEach (Box.firsts xs) = Box.marksEach xs := by
+        intro xs h; induction xs with
+        | nil => rfl
+        | cons x xs ihx => simp [Box.firsts, Box.marksEach, h x (by simp), ihx (fun c hc => h c (by simp [hc]))]
+      simp [Box.first, Box.marks, hList before ihb, iho, hList after iha]
+    | column _ above on below iha iho ihb =>
+      have hList : ∀ xs : List (Box Mark), (∀ k ∈ xs, k.first.marks = k.marks) →
+          Box.marksEach (Box.firsts xs) = Box.marksEach xs := by
+        intro xs h; induction xs with
+        | nil => rfl
+        | cons x xs ihx => simp [Box.firsts, Box.marksEach, h x (by simp), ihx (fun c hc => h c (by simp [hc]))]
+      simp [Box.first, Box.marks, hList above iha, iho, hList below ihb]
+    | layers kids ih =>
+      have hList : ∀ xs : List (Box Mark), (∀ k ∈ xs, k.first.marks = k.marks) →
+          Box.marksEach (Box.firsts xs) = Box.marksEach xs := by
+        intro xs h; induction xs with
+        | nil => rfl
+        | cons x xs ihx => simp [Box.firsts, Box.marksEach, h x (by simp), ihx (fun c hc => h c (by simp [hc]))]
+      simp [Box.first, Box.marks, hList kids ih]
+    | pad _ _ _ _ kid ih => simpa [Box.first, Box.marks] using ih
+    | center kid ih => simpa [Box.first, Box.marks] using ih
+    | flow _ _ kids ih =>
+      have hList : ∀ xs : List (Box Mark), (∀ k ∈ xs, k.first.marks = k.marks) →
+          Box.marksEach (Box.firsts xs) = Box.marksEach xs := by
+        intro xs h; induction xs with
+        | nil => rfl
+        | cons x xs ihx => simp [Box.firsts, Box.marksEach, h x (by simp), ihx (fun c hc => h c (by simp [hc]))]
+      simp [Box.first, Box.marks, hList kids ih]
+    | either preferred last ihp ihl =>
+      cases preferred with
+      | nil => simpa [Box.first, Box.marks] using ihl
+      | cons first rest => simpa [Box.first, Box.marks] using ihp first (by simp)
+    | marked _ kid _ ih => simp [Box.first, Box.marks, ih]
+    | slot _ _ _ => rfl
+  simp [boxStops, hm]
+
+/-- A box whose `either` alternatives all expose the same stop occurrences,
+recursively. -/
+def StopsConsistent (b : Box Mark) : Prop :=
+  match b with
+  | .leaf _ _ | .slot _ _ _ => True
+  | .row _ _ kids | .layers kids | .flow _ _ kids => ∀ k ∈ kids, StopsConsistent k
+  | .rowTop _ before on after =>
+    (∀ k ∈ before, StopsConsistent k) ∧ StopsConsistent on ∧ (∀ k ∈ after, StopsConsistent k)
+  | .column _ above on below =>
+    (∀ k ∈ above, StopsConsistent k) ∧ StopsConsistent on ∧ (∀ k ∈ below, StopsConsistent k)
+  | .pad _ _ _ _ kid | .center kid | .marked _ kid _ => StopsConsistent kid
+  | .either preferred last =>
+    (∀ k ∈ preferred, StopsConsistent k ∧ boxStops k = boxStops last) ∧ StopsConsistent last
+
+private theorem box_marks_lines (gap lineGap : Pixels) (ls : List (List (Box Mark))) :
+    (Box.lines gap lineGap ls).marks = ls.flatMap Box.marksEach := by
+  cases ls with
+  | nil => rfl
+  | cons l ls =>
+    cases ls with
+    | nil => simp [Box.lines, Box.marks]
+    | cons l2 rest =>
+      have hmap : ∀ xs : List (List (Box Mark)),
+          Box.marksEach (xs.map (Box.row .baseline gap)) = xs.flatMap Box.marksEach := by
+        intro xs
+        induction xs with
+        | nil => rfl
+        | cons x xs ih => simp [Box.marksEach, Box.marks, ih]
+      simp [Box.lines, Box.marks, Box.marksEach, hmap]
+
+private theorem box_marks_broken (gap across : Pixels) : ∀ (kids line : List (Box Mark)) (used : Pixels),
+    (Box.broken gap across kids line used).flatMap Box.marksEach =
+      Box.marksEach line.reverse ++ Box.marksEach kids
+  | [], [], _ => rfl
+  | [], _ :: _, _ => by simp [Box.broken, Box.marksEach]
+  | b :: rest, [], _ => by
+    simp only [Box.broken]
+    rw [box_marks_broken gap across rest [b] b.natural.width]
+    simp [Box.marksEach]
+  | b :: rest, x :: xs, used => by
+    have hrev : ∀ a b : List (Box Mark), Box.marksEach (a ++ b) = Box.marksEach a ++ Box.marksEach b := by
+      intro a b; induction a with
+      | nil => rfl
+      | cons h t ih => simp [Box.marksEach, ih, List.append_assoc]
+    simp only [Box.broken]
+    split
+    · rw [box_marks_broken gap across rest (b :: x :: xs) _]
+      simp [hrev, Box.marksEach, List.append_assoc]
+    · simp only [List.flatMap_cons]
+      rw [box_marks_broken gap across rest [b] _]
+      simp [Box.marksEach]
+
+/-- **Width-invariant stops**: for any box whose `either` branches agree on
+stops, choosing for *any* room and ribbon preserves the exact sequence of
+stop occurrences. Resizing a window can never drop or reorder a stop. -/
+theorem choose_stopMarks_eq (b : Box Mark) (hc : StopsConsistent b) (room ribbon : Pixels) :
+    boxStops (b.choose room ribbon) = boxStops b := by
+  have hEach : ∀ (r rib : Pixels) (xs : List (Box Mark)),
+      (∀ k ∈ xs, StopsConsistent k → ∀ r rib, boxStops (k.choose r rib) = boxStops k) →
+      (∀ k ∈ xs, StopsConsistent k) →
+      (Box.marksEach (Box.chooseEach r rib xs)).filterMap Mark.stop? =
+        (Box.marksEach xs).filterMap Mark.stop? := by
+    intro r rib xs ih hxs
+    induction xs with
+    | nil => rfl
+    | cons k ks ihk =>
+      simp only [Box.chooseEach, Box.marksEach, List.filterMap_append]
+      have hk : List.filterMap Mark.stop? (k.choose r rib).marks = List.filterMap Mark.stop? k.marks :=
+        ih k (by simp) (hxs k (by simp)) r rib
+      rw [hk, ihk (fun c hc => ih c (by simp [hc])) (fun c hc => hxs c (by simp [hc]))]
+  have hAlong : ∀ (rib spare : Pixels) (xs : List (Box Mark)),
+      (∀ k ∈ xs, StopsConsistent k → ∀ r rib, boxStops (k.choose r rib) = boxStops k) →
+      (∀ k ∈ xs, StopsConsistent k) →
+      (Box.marksEach (Box.chooseAlong rib spare xs).1).filterMap Mark.stop? =
+        (Box.marksEach xs).filterMap Mark.stop? := by
+    intro rib spare xs ih hxs
+    induction xs generalizing spare with
+    | nil => rfl
+    | cons k ks ihk =>
+      simp only [Box.chooseAlong, Box.marksEach, List.filterMap_append]
+      have hk : List.filterMap Mark.stop? (k.choose (k.least + spare) rib).marks = List.filterMap Mark.stop? k.marks :=
+        ih k (by simp) (hxs k (by simp)) _ rib
+      rw [hk, ihk _ (fun c hc => ih c (by simp [hc])) (fun c hc => hxs c (by simp [hc]))]
+  induction b using Box.induct generalizing room ribbon with
+  | leaf _ _ => rfl
+  | row align gap kids ih =>
+    unfold StopsConsistent at hc
+    simpa [boxStops, Box.choose, Box.marks] using hAlong ribbon _ kids ih hc
+  | rowTop gap before on after ihb iho iha =>
+    unfold StopsConsistent at hc
+    obtain ⟨hb, ho, ha⟩ := hc
+    simp only [boxStops, Box.choose, Box.marks, List.filterMap_append]
+    rw [hAlong ribbon _ before ihb hb, show List.filterMap Mark.stop? (on.choose _ ribbon).marks =
+      List.filterMap Mark.stop? on.marks from iho ho _ ribbon, hAlong ribbon _ after iha ha]
+  | column gap above on below iha iho ihb =>
+    unfold StopsConsistent at hc
+    obtain ⟨ha, ho, hb⟩ := hc
+    simp only [boxStops, Box.choose, Box.marks, List.filterMap_append]
+    rw [hEach room ribbon above iha ha, show List.filterMap Mark.stop? (on.choose room ribbon).marks =
+      List.filterMap Mark.stop? on.marks from iho ho room ribbon, hEach room ribbon below ihb hb]
+  | layers kids ih =>
+    unfold StopsConsistent at hc
+    simpa [boxStops, Box.choose, Box.marks] using hEach room ribbon kids ih hc
+  | pad _ _ _ _ kid ih =>
+    unfold StopsConsistent at hc
+    simpa [boxStops, Box.choose, Box.marks] using ih hc _ ribbon
+  | center kid ih =>
+    unfold StopsConsistent at hc
+    simpa [boxStops, Box.choose, Box.marks] using ih hc room ribbon
+  | flow gap lineGap kids ih =>
+    unfold StopsConsistent at hc
+    simp only [boxStops, Box.choose, box_marks_lines, box_marks_broken, List.reverse_nil, Box.marksEach,
+      List.nil_append, Box.marks]
+    exact hEach room ribbon kids ih hc
+  | either preferred last ihp ihl =>
+    unfold StopsConsistent at hc
+    obtain ⟨hp, hl⟩ := hc
+    have hfit : ∀ (w : Pixels) (ps : List (Box Mark)) (form : Box Mark),
+        Box.fitting w ps = some form → form ∈ ps := by
+      intro w ps form h
+      induction ps with
+      | nil => simp [Box.fitting] at h
+      | cons p ps ih =>
+        simp only [Box.fitting] at h
+        split at h
+        · simp only [Option.some.injEq] at h; subst h; simp
+        · exact List.mem_cons_of_mem p (ih h)
+    have hbase : boxStops (.either preferred last) = boxStops last := by
+      cases preferred with
+      | nil => rfl
+      | cons first rest =>
+        show boxStops first = boxStops last
+        exact (hp first (by simp)).2
+    rw [hbase]
+    simp only [Box.choose]
+    cases hf1 : Box.fitting (min room ribbon) preferred with
+    | some form =>
+      rw [boxStops_first, (hp form (hfit _ _ _ hf1)).2]
+    | none =>
+      cases hf2 : Box.fitting (last.choose room ribbon).natural.width preferred with
+      | some form =>
+        rw [boxStops_first, (hp form (hfit _ _ _ hf2)).2]
+      | none =>
+        exact ihl hl room ribbon
+  | marked mark kid _ ih =>
+    unfold StopsConsistent at hc
+    simp only [boxStops, Box.choose, Box.marks, List.filterMap_cons]
+    have hkid : List.filterMap Mark.stop? (kid.choose room ribbon).marks = List.filterMap Mark.stop? kid.marks :=
+      ih hc room ribbon
+    cases mark.stop? <;> simp [hkid]
+  | slot _ _ _ =>
+    simp only [Box.choose]
+    split <;> rfl
+
+end Progred.Spec

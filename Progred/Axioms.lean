@@ -2,9 +2,53 @@ import Progred.Editor
 import Progred.Derived.Part
 import Progred.Laid
 import Progred.Window
+import Progred.Spec
 
 /-! Progred's laws' axioms, checked by `lake build`: it fails on a `sorry`
 or a new axiom. -/
+
+/-! ## Product Specification Laws (`Progred/Spec.lean`) -/
+
+/-- info: 'Progred.Spec.clipping_roundTrip' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.clipping_roundTrip
+
+/-- info: 'Progred.Spec.all_covers_commands' depends on axioms: [propext] -/
+#guard_msgs in #print axioms Progred.Spec.all_covers_commands
+
+/-- info: 'Progred.Spec.keyed_shortcut' does not depend on any axioms -/
+#guard_msgs in #print axioms Progred.Spec.keyed_shortcut
+
+/-- info: 'Progred.Spec.key_command_perform' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.key_command_perform
+
+/-- info: 'Progred.Spec.menuTaken_disabled' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.menuTaken_disabled
+
+/-- info: 'Progred.Spec.preset_perform' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.preset_perform
+
+/-- info: 'Progred.Spec.drawn_raw' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.drawn_raw
+
+/-- info: 'Progred.Spec.elements_alt_stops' depends on axioms: [propext] -/
+#guard_msgs in #print axioms Progred.Spec.elements_alt_stops
+
+/-- info: 'Progred.Spec.hug_alt_stops' depends on axioms: [propext] -/
+#guard_msgs in #print axioms Progred.Spec.hug_alt_stops
+
+/-- info: 'Progred.Spec.evaluation_alt_stops' depends on axioms: [propext] -/
+#guard_msgs in #print axioms Progred.Spec.evaluation_alt_stops
+
+/-- info: 'Progred.Spec.lambda_alt_stops' depends on axioms: [propext] -/
+#guard_msgs in #print axioms Progred.Spec.lambda_alt_stops
+
+/-- info: 'Progred.Spec.braced_alt_stops' depends on axioms: [propext] -/
+#guard_msgs in #print axioms Progred.Spec.braced_alt_stops
+
+/-- info: 'Progred.Spec.choose_stopMarks_eq' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.choose_stopMarks_eq
+
+/-! ## Core Product & Engine Laws -/
 
 /-- info: 'Progred.Model.defined_other' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Model.defined_other

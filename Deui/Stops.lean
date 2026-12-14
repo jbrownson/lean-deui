@@ -154,6 +154,7 @@ def Box.stops (stopOf : M → Option P) : Box M → Lines P
   | .column _ above on below => .under (Box.stopsEach stopOf above) (on.stops stopOf) (Box.stopsEach stopOf below)
   | .layers kids => .besides (Box.stopsEach stopOf kids)
   | .pad _ _ _ _ kid => kid.stops stopOf
+  | .center kid => kid.stops stopOf
   | .flow _ _ kids => .besides (Box.stopsEach stopOf kids)
   | .either [] last => last.stops stopOf
   | .either (first :: _) _ => first.stops stopOf
@@ -178,6 +179,7 @@ def Box.marks : Box M → List M
   | .column _ above on below => Box.marksEach above ++ on.marks ++ Box.marksEach below
   | .layers kids => Box.marksEach kids
   | .pad _ _ _ _ kid => kid.marks
+  | .center kid => kid.marks
   | .flow _ _ kids => Box.marksEach kids
   | .either [] last => last.marks
   | .either (first :: _) _ => first.marks
@@ -392,6 +394,7 @@ theorem Box.count_stops (stopOf : M → Option P) (a : P) (b : Box M) :
       Box.count_stopsEach stopOf a below ihb]; omega
   | layers kids ih => simp [Box.stops, Box.marks, Lines.count_besides, Box.count_stopsEach stopOf a kids ih]
   | pad left top right bottom kid ih => simpa [Box.stops, Box.marks] using ih
+  | center kid ih => simpa [Box.stops, Box.marks] using ih
   | flow gap lineGap kids ih => simp [Box.stops, Box.marks, Lines.count_besides, Box.count_stopsEach stopOf a kids ih]
   | either preferred last ihp ihl =>
     cases preferred with

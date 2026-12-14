@@ -668,6 +668,9 @@ theorem Box.place_sound : ∀ (b : Box M) (given : Extent), (b.place given).soun
   | pad left top right bottom inner ih =>
     intro given
     exact Placed.grouped_sound _ (by simp [Placed.soundAmong, ih])
+  | center inner ih =>
+    intro given
+    exact Placed.grouped_sound _ (by simp [Placed.soundAmong, ih])
   | flow gap lineGap kids ih => intro given; exact Placed.grouped_sound _ (Box.placeEach_sound _ _ kids ih)
   | either preferred last ihp ihl =>
     intro given

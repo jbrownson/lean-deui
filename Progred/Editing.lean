@@ -767,6 +767,9 @@ def can (m : Model) : Command → Bool
       | none => sel.stage == .edge && m.doc.writable m.library sel.path && (m.at? sel.path).isSome
     | none => false
   | .paste => m.selection.isSome
+  | .presetAll => m.preset != .all
+  | .presetPlain => m.preset != .plain
+  | .presetRaw => m.preset != .raw
 
 /-- The model asking the platform for a file, to save to or to open,
 starting from a folder or file. -/
@@ -815,6 +818,9 @@ def perform (r : Reading) (m : Model) : Command → Model
   -- cut; else the value at the selection, a line being typed in too.
   | .copy => { m with copied := m.typedSelected <|> clipping m }
   | .paste => { m with pasteAsked := true }
+  | .presetAll => m.change (.preset .all)
+  | .presetPlain => m.change (.preset .plain)
+  | .presetRaw => m.change (.preset .raw)
   | .cut =>
     match m.selection with
     | some sel =>

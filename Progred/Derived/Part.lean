@@ -208,17 +208,18 @@ are looked through only when they're not the very same. -/
 def sameFor (e : Entry) (seen seen' : Display.Seen) : Bool :=
   (equal seen'.folds seen.folds || decide (foldsIn e seen'.folds = foldsIn e seen.folds)) &&
     equal seen'.results seen.results && equal seen'.layouts seen.layouts &&
+    decide (seen'.preset = seen.preset) && equal seen'.projectionErrors seen.projectionErrors &&
     decide (seen'.selection.filter (within e) = seen.selection.filter (within e))
 
 theorem narrow_same (e : Entry) (seen seen' : Display.Seen) (h : sameFor e seen seen' = true) :
     narrow e seen' = narrow e seen := by
   simp only [sameFor, Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq] at h
-  obtain ⟨⟨⟨hf, hres⟩, hl⟩, hs⟩ := h
+  obtain ⟨⟨⟨⟨⟨hf, hres⟩, hl⟩, hp⟩, hpe⟩, hs⟩ := h
   have hf' : foldsIn e seen'.folds = foldsIn e seen.folds := by
     rcases hf with hf | hf
     · rw [equal_sound _ _ hf]
     · exact hf
-  simp only [narrow, hf', equal_sound _ _ hres, equal_sound _ _ hl, hs]
+  simp only [narrow, hf', equal_sound _ _ hres, equal_sound _ _ hl, hp, equal_sound _ _ hpe, hs]
 
 section
 variable {cb : EditStructure}

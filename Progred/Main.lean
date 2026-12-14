@@ -9,22 +9,31 @@ open Progred Deui
 /-- The window, kept on the screen: what the world outside gives is taken
 in, the screen's scene is taken to the window's by the edits the window
 noted (`Boxed.Window.frame`), it's drawn, and the events that came are
-answered. The screen holds the scene of the window given, as it was sent. -/
-unsafe def loop (screen : Screen.Window) (give : Model → IO (List Model.Edit)) (titled : IO.Ref String)
-    (w : Boxed.Window) : IO Unit := do
+answered. The screen holds the scene of the window given, as it was sent.
+While background Skinny evaluation is in flight, events wait up to 16 ms
+so results land promptly without burning CPU when idle. -/
+unsafe def loop (screen : Screen.Window) (give : Model → IO (List Model.Edit)) (async : Outside.AsyncEval)
+    (titled : IO.Ref String) (w : Boxed.Window) (redraw : Bool := true) : IO Unit := do
   -- Quit, asked from the menu or by its key, ends the program.
   if w.m.quitAsked then IO.Process.exit 0
-  let (w, _) ← Outside.given give w
+  let edits ← give w.m
+  let (w, outsideChanged) :=
+    if edits.isEmpty then (w, false) else ((w.edited edits).settled, true)
   -- The window's title is the file's name, marked while there are changes that aren't saved.
   let title := s!"{if w.m.dirty then "* " else ""}{(w.m.file.map Model.nameOf).getD "untitled"} - Progred"
   if title != (← titled.get) then
     Screen.setTitle title
     titled.set title
-  screen.edit w.frame
-  screen.draw Editor.paper
-  let es ← screen.events
+  let w ←
+    if redraw || outsideChanged then do
+      screen.edit w.frame
+      screen.draw Editor.paper
+      pure w.sent
+    else pure w
+  let waitMs : UInt32 := if ← async.busy then 16 else 4294967295
+  let es ← screen.eventsWithin waitMs
   unless es.any (· matches .close) do
-    loop screen give titled (es.foldl Boxed.Window.step w.sent)
+    loop screen give async titled (es.foldl Boxed.Window.step w) (!es.isEmpty)
 
 unsafe def main (args : List String) : IO Unit := do
   let file := args.head?
@@ -39,6 +48,7 @@ unsafe def main (args : List String) : IO Unit := do
   let rt ← Run.Runtime.load
   let memo ← IO.mkRef []
   let functions ← IO.mkRef []
+  let async ← Outside.AsyncEval.new
   -- The platform's dialogs, for files of the document's kind. A dialog starts from a whole path.
   let dialogs : Outside.Dialogs := {
     file := fun saving from_ => do
@@ -47,11 +57,12 @@ unsafe def main (args : List String) : IO Unit := do
       Screen.askFile saving "GID" "gid" start
     answer := Screen.fileAnswer
     ask := fun question accept => Screen.ask "Progred" question accept "Cancel" }
-  let give := Outside.edits rt memo functions Outside.Files.onDisk dialogs ⟨Screen.clipboardSet, Screen.clipboardGet⟩
+  let give := Outside.editsAsync rt memo functions async Outside.Files.onDisk dialogs
+    ⟨Screen.clipboardSet, Screen.clipboardGet⟩
   let screen ← Screen.Window.open "Progred" 1000 720
   let (width, height) ← screen.size
   let w : Boxed.Window := { m := { doc, file }, d := ← screen.density, width, height }
   -- The scene is set once; from here on the screen is given what changes.
   screen.setScene w.scene
-  loop screen give (← IO.mkRef "Progred") w
+  loop screen give async (← IO.mkRef "Progred") w
   screen.close

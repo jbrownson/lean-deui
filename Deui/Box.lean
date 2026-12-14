@@ -70,6 +70,9 @@ inductive Box (M : Type) where
   together. -/
   | layers (kids : List (Box M))
   | pad (left top right bottom : Pixels) (kid : Box M)
+  /-- Centered horizontally in the width it's given, asking for its kid's
+  room and giving its kid its natural width. -/
+  | center (kid : Box M)
   /-- Side by side, going on to another line `lineGap` below where one is
   full, as words do. -/
   | flow (gap lineGap : Pixels) (kids : List (Box M))
@@ -162,6 +165,7 @@ def Box.natural : Box M → Extent
   | .column gap above on below => .under gap (Box.naturals above) on.natural (Box.naturals below)
   | .layers kids => .over (Box.naturals kids)
   | .pad left top right bottom kid => .padded left top right bottom kid.natural
+  | .center kid => kid.natural
   | .flow gap _ kids => .beside .baseline gap (Box.naturals kids)
   | .either [] last => last.natural
   | .either (first :: _) _ => first.natural
@@ -183,6 +187,7 @@ def Box.least : Box M → Pixels
   | .column _ above on below => max (Box.leastOf above) (max on.least (Box.leastOf below))
   | .layers kids => Box.leastOf kids
   | .pad left _ right _ kid => left + kid.least + right
+  | .center kid => kid.least
   | .flow _ _ kids => Box.leastOf kids
   | .either preferred last => Box.narrowest preferred last.least
   | .marked _ kid _ => kid.least
@@ -215,6 +220,7 @@ def Box.settled : Box M → Bool
   | .column _ above on below => Box.allSettled above && on.settled && Box.allSettled below
   | .layers kids => Box.allSettled kids
   | .pad _ _ _ _ kid => kid.settled
+  | .center kid => kid.settled
   | .flow _ _ _ => false
   | .either _ _ => false
   | .marked _ kid _ => kid.settled
@@ -235,6 +241,7 @@ def Box.first : Box M → Box M
   | .column gap above on below => .column gap (Box.firsts above) on.first (Box.firsts below)
   | .layers kids => .layers (Box.firsts kids)
   | .pad left top right bottom kid => .pad left top right bottom kid.first
+  | .center kid => .center kid.first
   | .flow gap _ kids => .row .baseline gap (Box.firsts kids)
   | .either [] last => last.first
   | .either (first :: _) _ => first.first
@@ -296,6 +303,7 @@ def Box.choose (room ribbon : Pixels) : Box M → Box M
     .column gap (Box.chooseEach room ribbon above) (on.choose room ribbon) (Box.chooseEach room ribbon below)
   | .layers kids => .layers (Box.chooseEach room ribbon kids)
   | .pad left top right bottom kid => .pad left top right bottom (kid.choose (room - left - right) ribbon)
+  | .center kid => .center (kid.choose room ribbon)
   | .flow gap lineGap kids =>
     Box.lines gap lineGap (Box.broken gap (min room ribbon) (Box.chooseEach room ribbon kids) [] 0)
   | .either preferred last =>
@@ -500,6 +508,9 @@ def Box.place (given : Extent) : Box M → Placed M
   | .layers kids => .grouped (Box.placeEach (.over (.over (Box.naturals kids))) 0 kids)
   | .pad left top right bottom kid =>
     .grouped [(⟨left, 0⟩, kid.place ⟨given.width - left - right, given.ascent - top, given.descent - bottom⟩)]
+  | .center kid =>
+    .grouped [(⟨(given.width - kid.natural.width).half, 0⟩,
+      kid.place ⟨kid.natural.width, given.ascent, given.descent⟩)]
   | .flow gap _ kids =>
     .grouped (Box.placeEach (.row gap (.beside .baseline gap (Box.naturals kids))) 0 kids)
   | .either [] last => last.place given
@@ -536,6 +547,7 @@ theorem Box.first_settled : ∀ b : Box M, b.first.settled = true
     simp [Box.first, Box.settled, Box.firsts_settled above, Box.first_settled on, Box.firsts_settled below]
   | .layers kids => by simp [Box.first, Box.settled, Box.firsts_settled kids]
   | .pad _ _ _ _ kid => by simp [Box.first, Box.settled, Box.first_settled kid]
+  | .center kid => by simp [Box.first, Box.settled, Box.first_settled kid]
   | .flow _ _ kids => by simp [Box.first, Box.settled, Box.firsts_settled kids]
   | .either [] last => by simp [Box.first, Box.first_settled last]
   | .either (first :: _) _ => by simp [Box.first, Box.first_settled first]
@@ -558,6 +570,7 @@ theorem Box.first_natural : ∀ b : Box M, b.first.natural = b.natural
     simp [Box.first, Box.natural, Box.firsts_naturals above, Box.first_natural on, Box.firsts_naturals below]
   | .layers kids => by simp [Box.first, Box.natural, Box.firsts_naturals kids]
   | .pad _ _ _ _ kid => by simp [Box.first, Box.natural, Box.first_natural kid]
+  | .center kid => by simp [Box.first, Box.natural, Box.first_natural kid]
   | .flow _ _ kids => by simp [Box.first, Box.natural, Box.firsts_naturals kids]
   | .either [] last => by simp [Box.first, Box.natural, Box.first_natural last]
   | .either (first :: _) _ => by simp [Box.first, Box.natural, Box.first_natural first]
@@ -585,6 +598,8 @@ theorem Box.first_of_settled : ∀ b : Box M, b.settled = true → b.first = b
     simp only [Box.settled] at h; simp [Box.first, Box.firsts_of_settled kids h]
   | .pad _ _ _ _ kid, h => by
     simp only [Box.settled] at h; simp [Box.first, Box.first_of_settled kid h]
+  | .center kid, h => by
+    simp only [Box.settled] at h; simp [Box.first, Box.first_of_settled kid h]
   | .flow _ _ _, h => by simp [Box.settled] at h
   | .either _ _, h => by simp [Box.settled] at h
   | .marked _ kid _, h => by
@@ -610,11 +625,12 @@ variable {P : Box M → Prop}
   (column : ∀ gap above on below, (∀ k ∈ above, P k) → P on → (∀ k ∈ below, P k) → P (.column gap above on below))
   (layers : ∀ kids, (∀ k ∈ kids, P k) → P (.layers kids))
   (pad : ∀ left top right bottom kid, P kid → P (.pad left top right bottom kid))
+  (center : ∀ kid, P kid → P (.center kid))
   (flow : ∀ gap lineGap kids, (∀ k ∈ kids, P k) → P (.flow gap lineGap kids))
   (either : ∀ preferred last, (∀ k ∈ preferred, P k) → P last → P (.either preferred last))
   (marked : ∀ mark kid given, P kid → P (.marked mark kid given))
   (slot : ∀ i asks least, P (.slot i asks least))
-include leaf row rowTop column layers pad flow either marked slot
+include leaf row rowTop column layers pad center flow either marked slot
 
 mutual
 /-- What holds of every box, shown of each kind from its boxes. -/
@@ -627,6 +643,7 @@ theorem Box.induct : ∀ b : Box M, P b
     column gap above on below (Box.inductAll above) (Box.induct on) (Box.inductAll below)
   | .layers kids => layers kids (Box.inductAll kids)
   | .pad left top right bottom kid => pad left top right bottom kid (Box.induct kid)
+  | .center kid => center kid (Box.induct kid)
   | .flow gap lineGap kids => flow gap lineGap kids (Box.inductAll kids)
   | .either preferred last => either preferred last (Box.inductAll preferred) (Box.induct last)
   | .marked mark kid given => marked mark kid given (Box.induct kid)
@@ -825,6 +842,7 @@ theorem Box.least_le_natural (b : Box M) : b.least ≤ b.natural.width := by
     exact Box.leastOf_le _ kids (fun b hb => by
       have := ih b hb; have := le_widest _ _ (Box.mem_naturals kids b hb); px_omega)
   | pad left top right bottom kid ih => simp only [Box.least, Box.natural, Extent.padded]; px_omega
+  | center kid ih => simp only [Box.least, Box.natural]; exact ih
   | flow gap lineGap kids ih =>
     rw [Box.flow_width]; simp only [Box.least]
     exact Box.leastOf_le _ kids (fun b hb => by
@@ -910,6 +928,7 @@ theorem Box.choose_settled : ∀ (b : Box M) (room ribbon : Pixels), (b.choose r
       Box.chooseEach_settled below room ribbon]
   | .layers kids, room, ribbon => by simp [Box.choose, Box.settled, Box.chooseEach_settled kids room ribbon]
   | .pad _ _ _ _ kid, _, _ => by simp [Box.choose, Box.settled, Box.choose_settled kid]
+  | .center kid, _, _ => by simp [Box.choose, Box.settled, Box.choose_settled kid]
   | .flow gap lineGap kids, room, ribbon => by
     simp only [Box.choose]
     exact Box.lines_settled gap lineGap _ (Box.broken_settled gap _ _ [] 0
@@ -1150,6 +1169,11 @@ theorem Box.choose_first (b : Box M) : ∀ room ribbon : Pixels,
     simp only [Box.natural, Extent.padded] at h
     simp only [Box.choose, Box.first]
     rw [ih _ _ (by px_omega)]
+  | center kid ih =>
+    intro room ribbon h
+    simp only [Box.natural] at h
+    simp only [Box.choose, Box.first]
+    rw [ih _ _ h]
   | flow gap lineGap kids ih =>
     intro room ribbon h
     rw [Box.flow_width] at h
@@ -1242,6 +1266,11 @@ theorem Box.choose_fits (b : Box M) : ∀ room ribbon : Pixels,
     simp only [Box.least] at h
     have := ih (room - left - right) ribbon (by px_omega)
     simp only [Box.choose, Box.natural, Extent.padded]; px_omega
+  | center kid ih =>
+    intro room ribbon h
+    simp only [Box.least] at h
+    simp only [Box.choose, Box.natural]
+    exact ih room ribbon h
   | flow gap lineGap kids ih =>
     intro room ribbon h
     simp only [Box.least] at h
@@ -1305,6 +1334,10 @@ theorem Box.choose_same (b : Box M) : b.settled = true → ∀ room ribbon : Pix
     intro h room ribbon
     simp only [Box.settled] at h
     simp [Box.choose, ih h]
+  | center kid ih =>
+    intro h room ribbon
+    simp only [Box.settled] at h
+    simp [Box.choose, ih h]
   | flow gap lineGap kids ih => intro h; simp [Box.settled] at h
   | either preferred last ihp ihl => intro h; simp [Box.settled] at h
   | marked mark kid whole ih =>
@@ -1346,6 +1379,7 @@ def Box.guarded : Box M → Box M
   | .column gap above on below => .column gap (Box.guardedAll above) on.guarded (Box.guardedAll below)
   | .layers kids => .layers (Box.guardedAll kids)
   | .pad left top right bottom kid => .pad left top right bottom kid.guarded
+  | .center kid => .center kid.guarded
   | .flow gap lineGap kids => .flow gap lineGap (Box.guardedAll kids)
   | .either preferred last => .either (Box.guardedAll preferred) last.guarded
   | .marked mark kid given => .marked mark kid.guarded given
@@ -1373,6 +1407,7 @@ theorem Box.guarded_natural (b : Box M) : b.guarded.natural = b.natural := by
     simp [Box.guarded, Box.natural, Box.guardedAll_naturals above iha, iho, Box.guardedAll_naturals below ihb]
   | layers kids ih => simp [Box.guarded, Box.natural, Box.guardedAll_naturals kids ih]
   | pad left top right bottom kid ih => simp [Box.guarded, Box.natural, ih]
+  | center kid ih => simp [Box.guarded, Box.natural, ih]
   | flow gap lineGap kids ih => simp [Box.guarded, Box.natural, Box.guardedAll_naturals kids ih]
   | either preferred last ihp ihl =>
     cases preferred with
@@ -1474,6 +1509,11 @@ theorem Box.place_guarded (b : Box M) : ∀ given : Extent, b.natural ≤ given 
     intro given h
     simp only [Box.natural, Extent.padded] at h
     simp only [Box.guarded, Box.place]
+    rw [ih _ (by px_omega)]
+  | center kid ih =>
+    intro given h
+    simp only [Box.natural] at h
+    simp only [Box.guarded, Box.place, Box.guarded_natural]
     rw [ih _ (by px_omega)]
   | flow gap lineGap kids ih =>
     intro given _

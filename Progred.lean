@@ -18,6 +18,7 @@ import Progred.Moves
 import Progred.Laid
 import Progred.Cards
 import Progred.Window
+import Progred.Spec
 import Progred.Derived.Tree
 import Progred.Derived.Links
 import Progred.Derived.Part

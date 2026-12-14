@@ -96,6 +96,8 @@ lean_exe progred where
 /-- Times the editor on files, with no window. -/
 lean_exe progred_measure where
   root := `Spike.Measure
+  moreLinkObjs := #[libscreen]
+  moreLinkArgs := #["-ldl"]
 
 /-- What the tools that run the editor with no window share, and the
 candidate laws (`Spike/Candidates.lean`): statements with no proofs, built

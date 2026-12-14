@@ -303,5 +303,7 @@ theorem edits_ok (m : Model) (e : Model.Edit) :
     | folds _ => rfl
     | results _ => rfl
     | layouts _ => rfl
+    | preset _ => rfl
+    | projectionErrors _ => rfl
 
 end Progred.Entries

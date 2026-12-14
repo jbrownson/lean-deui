@@ -26,6 +26,8 @@ inductive Change where
   | folds (fs : List (Path × Bool))
   | results (rs : List (Value × Outcome))
   | layouts (ls : Shared (List (Value × Value × Value)))
+  | preset (p : Preset)
+  | projectionErrors (es : Shared (List (CellId × String)))
 
 /-- What the view reads of the editor's state. A `Change` changes it, and
 nothing else does. -/
@@ -40,6 +42,10 @@ structure Read where
   /-- What projections that are functions gave, held as one object so
   parts compare it at once. -/
   layouts : Shared (List (Value × Value × Value)) := ⟨[]⟩
+  /-- Which level of projection is active (`all`, `plain`, `raw`). -/
+  preset : Preset := .all
+  /-- Projection errors, by kind cell. -/
+  projectionErrors : Shared (List (CellId × String)) := ⟨[]⟩
 
 /-- What the view reads, with a change made to it. -/
 def Change.read : Change → Read → Read
@@ -49,6 +55,8 @@ def Change.read : Change → Read → Read
   | .folds fs, m => { m with folds := fs }
   | .results rs, m => { m with results := rs }
   | .layouts ls, m => { m with layouts := ls }
+  | .preset p, m => { m with preset := p }
+  | .projectionErrors es, m => { m with projectionErrors := es }
 
 /-- The editor's state: what the view reads of it (`Read`), and the rest,
 which is set freely. -/
@@ -111,7 +119,7 @@ def bar : Nat := 26
 
 def shown (m : Model) : Shown :=
   { doc := m.doc, library := m.library, selection := m.selection, folds := m.folds, results := m.results,
-    layouts := m.layouts.val }
+    layouts := m.layouts.val, preset := m.preset, projectionErrors := m.projectionErrors.val }
 
 /-- The value at a path. -/
 def at? (m : Model) (path : Path) : Option Value := m.doc.find? m.library path
@@ -143,7 +151,8 @@ def seen (m : Model) : Display.Seen :=
         | _ => []
       else []
     | none => []
-  { selection, folds := m.folds, results := m.results, layouts := m.layouts, named }
+  { selection, folds := m.folds, results := m.results, layouts := m.layouts, named,
+    preset := m.preset, projectionErrors := m.projectionErrors }
 
 /-! ## Changes
 
@@ -169,7 +178,7 @@ private def noting (m : Model) (c : Change) : Model :=
 can be taken back; the rest, the selection, the folds and what Lean gave,
 are made outright. -/
 def _root_.Progred.Change.ofDocument : Change → Bool
-  | .select _ | .folds _ | .results _ | .layouts _ => false
+  | .select _ | .folds _ | .results _ | .layouts _ | .preset _ | .projectionErrors _ => false
   | _ => true
 
 /-- The model with a change that isn't to the document, the change noted.
@@ -262,6 +271,8 @@ def back (m : Model) (c : Change) : Change :=
   | .folds _ => .folds m.folds
   | .results _ => .results m.results
   | .layouts _ => .layouts m.layouts
+  | .preset _ => .preset m.preset
+  | .projectionErrors _ => .projectionErrors m.projectionErrors
 
 /-- Changes made one after another, with what takes them back, the latest
 first. -/
@@ -371,6 +382,8 @@ theorem back_ok (m : Model) (c : Change) :
   | folds fs => exact ⟨rfl, rfl, rfl⟩
   | results rs => exact ⟨rfl, rfl, rfl⟩
   | layouts ls => exact ⟨rfl, rfl, rfl⟩
+  | preset _ => exact ⟨rfl, rfl, rfl⟩
+  | projectionErrors _ => exact ⟨rfl, rfl, rfl⟩
 
 /-- And every cell's definition as it was. -/
 theorem back_cells (m : Model) (c : Change) (x : CellId) :
@@ -384,6 +397,8 @@ theorem back_cells (m : Model) (c : Change) (x : CellId) :
   | folds fs => rfl
   | results rs => rfl
   | layouts ls => rfl
+  | preset _ => rfl
+  | projectionErrors _ => rfl
 
 /-! ### Steps taken back, and made again -/
 
@@ -425,6 +440,8 @@ theorem apply_sameDoc (c : Change) {a b : Model} (h : a.sameDoc b) : (c.apply a)
   | folds fs => exact ⟨root, cells, rfl⟩
   | results rs => exact ⟨root, cells, folds⟩
   | layouts ls => exact ⟨root, cells, folds⟩
+  | preset _ => exact ⟨root, cells, folds⟩
+  | projectionErrors _ => exact ⟨root, cells, folds⟩
 
 /-- Whatever selection it makes. -/
 theorem rested_sameDoc (c : Change) {a b : Model} (h : a.sameDoc b) :
