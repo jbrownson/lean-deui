@@ -1,0 +1,1699 @@
+import Progred.Window
+
+/-!
+# Whole-Event Behavioral Proof Machinery
+
+Proves the structural invariants that lift Progred's per-helper laws
+(`Progred/Model.lean`, `Progred/Editing.lean`) up to whole `Window.step`
+events:
+
+- Every event handler preserves `m.base`, so `Editor.emitted_all` ties
+  `(w.edited m.emitted).m` directly back to `m.taken`.
+- Every single event satisfies `Accounted` (undo knows of every document
+  change), `run_joins` (`typingRun = true → undo ≠ []`), `asked_first`
+  (never quits with unsaved changes unasked), and `one_open` (never has
+  both a menu and a prompt open).
+- Dedicated proofs for `settled_doc`, `moving_doc`, `undo_redo`,
+  `escape_leaves`, `scroll_within`, `text_written`, `pasted_value`, and
+  `pasted_line`.
+
+Public, human-readable product laws are re-exported in `Progred/Spec.lean`.
+-/
+
+namespace Progred.Laws
+
+open Deui Deui.Boxes Progred Progred.Boxed
+
+/-! ## 1. Core Transition Predicates -/
+
+/-- An event that is one atomic user action (not a multi-character text burst,
+which corresponds to several keystrokes of a typing run). -/
+def single : App.Event → Prop
+  | .text t => t.length ≤ 1
+  | _ => True
+
+/-- What one atomic event may have done to the document, as undo sees it, from
+the model before (`a`) to the model after (`b`). -/
+inductive Accounted (a b : Model) : Prop
+  | nothing (doc : b.doc = a.doc) (undo : b.undo.length = a.undo.length) (redo : b.redo.length = a.redo.length)
+  | step (undo : b.undo.length = a.undo.length + 1) (redo : b.redo = []) (back : b.undone.sameDoc a)
+  | joined (run : a.typingRun = true) (undo : b.undo.length = a.undo.length) (back : b.undone.sameDoc a.undone)
+  | undone (is : b.sameDoc a.undone) (again : b.redone.sameDoc a)
+  | redone (is : b.sameDoc a.redone) (back : b.undone.sameDoc a)
+  | another (undo : b.undo = []) (redo : b.redo = []) (asked : a.dirty = false ∨ a.prompt.isSome)
+
+/-- A transition that leaves document, folds, undo/redo, dirty, quitAsked,
+menu, prompt, and base untouched, and never turns `typingRun` from `false` to `true`. -/
+structure SilentStep (a b : Model) : Prop where
+  base : b.base = a.base
+  doc : b.doc = a.doc
+  folds : b.folds = a.folds
+  undo : b.undo = a.undo
+  redo : b.redo = a.redo
+  dirty : b.dirty = a.dirty
+  quitAsked : b.quitAsked = a.quitAsked
+  menu : b.menu = a.menu
+  prompt : b.prompt = a.prompt
+  typingRun : b.typingRun = true → a.typingRun = true
+
+/-- Like `SilentStep`, except `folds` may change (for `unfolded`, `settle`,
+`within`, `peer`, `toggleFold`). -/
+structure FoldStep (a b : Model) : Prop where
+  base : b.base = a.base
+  doc : b.doc = a.doc
+  undo : b.undo = a.undo
+  redo : b.redo = a.redo
+  dirty : b.dirty = a.dirty
+  quitAsked : b.quitAsked = a.quitAsked
+  menu : b.menu = a.menu
+  prompt : b.prompt = a.prompt
+  typingRun : b.typingRun = true → a.typingRun = true
+
+/-- Bundled behavioral invariants satisfied by every pure single-event handler. -/
+structure ValidStep (a b : Model) : Prop where
+  base : b.base = a.base
+  accounted : Accounted a b
+  runJoins : (a.typingRun = true → a.undo ≠ []) → b.typingRun = true → b.undo ≠ []
+  askedFirst : a.dirty = true → a.prompt = none → a.quitAsked = false → b.quitAsked = false
+  oneOpen : (a.menu = none ∨ a.prompt = none) → (b.menu = none ∨ b.prompt = none)
+
+namespace SilentStep
+
+theorem refl (a : Model) : SilentStep a a :=
+  ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, id⟩
+
+theorem trans {a b c : Model} (ab : SilentStep a b) (bc : SilentStep b c) : SilentStep a c :=
+  ⟨bc.base.trans ab.base, bc.doc.trans ab.doc, bc.folds.trans ab.folds,
+   bc.undo.trans ab.undo, bc.redo.trans ab.redo, bc.dirty.trans ab.dirty,
+   bc.quitAsked.trans ab.quitAsked, bc.menu.trans ab.menu, bc.prompt.trans ab.prompt,
+   fun h => ab.typingRun (bc.typingRun h)⟩
+
+theorem sameDoc {a b : Model} (h : SilentStep a b) : b.sameDoc a :=
+  ⟨congrArg (·.root) h.doc, fun k => congrArg (·.cells[k]?) h.doc, h.folds⟩
+
+theorem toFold {a b : Model} (h : SilentStep a b) : FoldStep a b :=
+  ⟨h.base, h.doc, h.undo, h.redo, h.dirty, h.quitAsked, h.menu, h.prompt, h.typingRun⟩
+
+theorem toValid {a b : Model} (h : SilentStep a b) : ValidStep a b where
+  base := h.base
+  accounted := .nothing h.doc (congrArg List.length h.undo) (congrArg List.length h.redo)
+  runJoins := fun hr ht => h.undo ▸ hr (h.typingRun ht)
+  askedFirst := fun _ _ hq => h.quitAsked.trans hq
+  oneOpen := fun ho => by rw [h.menu, h.prompt]; exact ho
+
+end SilentStep
+
+namespace FoldStep
+
+theorem refl (a : Model) : FoldStep a a :=
+  ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, id⟩
+
+theorem trans {a b c : Model} (ab : FoldStep a b) (bc : FoldStep b c) : FoldStep a c :=
+  ⟨bc.base.trans ab.base, bc.doc.trans ab.doc, bc.undo.trans ab.undo, bc.redo.trans ab.redo,
+   bc.dirty.trans ab.dirty, bc.quitAsked.trans ab.quitAsked, bc.menu.trans ab.menu,
+   bc.prompt.trans ab.prompt, fun h => ab.typingRun (bc.typingRun h)⟩
+
+theorem toValid {a b : Model} (h : FoldStep a b) : ValidStep a b where
+  base := h.base
+  accounted := .nothing h.doc (congrArg List.length h.undo) (congrArg List.length h.redo)
+  runJoins := fun hr ht => h.undo ▸ hr (h.typingRun ht)
+  askedFirst := fun _ _ hq => h.quitAsked.trans hq
+  oneOpen := fun ho => by rw [h.menu, h.prompt]; exact ho
+
+end FoldStep
+
+theorem Accounted.trans_silent {a b c : Model} (ab : Accounted a b) (bc : SilentStep b c) : Accounted a c := by
+  have hsd : c.sameDoc b := bc.sameDoc
+  have hu : c.undone.sameDoc b.undone := Model.undone_sameDoc hsd bc.undo
+  have hr : c.redone.sameDoc b.redone := Model.redone_sameDoc hsd bc.redo
+  cases ab with
+  | nothing d u r => exact .nothing (bc.doc.trans d) (by rw [bc.undo, u]) (by rw [bc.redo, r])
+  | step u r back => exact .step (by rw [bc.undo, u]) (bc.redo.trans r) (hu.trans back)
+  | joined run u back => exact .joined run (by rw [bc.undo, u]) (hu.trans back)
+  | undone is again => exact .undone (hsd.trans is) (hr.trans again)
+  | redone is back => exact .redone (hsd.trans is) (hu.trans back)
+  | another u r asked => exact .another (bc.undo.trans u) (bc.redo.trans r) asked
+
+theorem ValidStep.trans_silent {a b c : Model} (ab : ValidStep a b) (bc : SilentStep b c) : ValidStep a c where
+  base := bc.base.trans ab.base
+  accounted := ab.accounted.trans_silent bc
+  runJoins := fun hr ht => bc.undo ▸ ab.runJoins hr (bc.typingRun ht)
+  askedFirst := fun hd hp hq => bc.quitAsked.trans (ab.askedFirst hd hp hq)
+  oneOpen := fun ho => by rw [bc.menu, bc.prompt]; exact ab.oneOpen ho
+
+theorem Accounted.silent_trans {a b c : Model} (ab : SilentStep a b) (bc : Accounted b c) : Accounted a c := by
+  have hsd : b.sameDoc a := ab.sameDoc
+  have hu : b.undone.sameDoc a.undone := Model.undone_sameDoc hsd ab.undo
+  have hr : b.redone.sameDoc a.redone := Model.redone_sameDoc hsd ab.redo
+  cases bc with
+  | nothing d u r => exact .nothing (d.trans ab.doc) (u.trans (congrArg List.length ab.undo)) (r.trans (congrArg List.length ab.redo))
+  | step u r back => exact .step (u.trans (congrArg (· + 1) (congrArg List.length ab.undo))) r (back.trans hsd)
+  | joined run u back => exact .joined (ab.typingRun run) (u.trans (congrArg List.length ab.undo)) (back.trans hu)
+  | undone is again => exact .undone (is.trans hu) (again.trans hsd)
+  | redone is back => exact .redone (is.trans hr) (back.trans hsd)
+  | another u r asked => exact .another u r (by rw [← ab.dirty, ← ab.prompt]; exact asked)
+
+theorem ValidStep.silent_trans {a b c : Model} (ab : SilentStep a b) (bc : ValidStep b c) : ValidStep a c where
+  base := bc.base.trans ab.base
+  accounted := Accounted.silent_trans ab bc.accounted
+  runJoins := fun hr ht => bc.runJoins (fun hbt => ab.undo ▸ hr (ab.typingRun hbt)) ht
+  askedFirst := fun hd hp hq => bc.askedFirst (ab.dirty.trans hd) (ab.prompt.trans hp) (ab.quitAsked.trans hq)
+  oneOpen := fun ho => bc.oneOpen (by rw [ab.menu, ab.prompt]; exact ho)
+
+/-- Same document/undo/menu/prompt fields, ignoring `base` and `log` (used to
+transfer invariants through `Model.taken` and `Window.settled`). -/
+structure DocSame (a b : Model) : Prop where
+  doc : b.doc = a.doc
+  folds : b.folds = a.folds
+  undo : b.undo = a.undo
+  redo : b.redo = a.redo
+  dirty : b.dirty = a.dirty
+  quitAsked : b.quitAsked = a.quitAsked
+  menu : b.menu = a.menu
+  prompt : b.prompt = a.prompt
+  typingRun : b.typingRun = true → a.typingRun = true
+
+theorem DocSame.trans {a b c : Model} (ab : DocSame a b) (bc : DocSame b c) : DocSame a c :=
+  ⟨bc.doc.trans ab.doc, bc.folds.trans ab.folds, bc.undo.trans ab.undo, bc.redo.trans ab.redo,
+   bc.dirty.trans ab.dirty, bc.quitAsked.trans ab.quitAsked, bc.menu.trans ab.menu,
+   bc.prompt.trans ab.prompt, fun h => ab.typingRun (bc.typingRun h)⟩
+
+theorem DocSame.sameDoc {a b : Model} (h : DocSame a b) : b.sameDoc a :=
+  ⟨congrArg (·.root) h.doc, fun k => congrArg (·.cells[k]?) h.doc, h.folds⟩
+
+theorem Accounted.trans_docSame {a b c : Model} (ab : Accounted a b) (bc : DocSame b c) : Accounted a c := by
+  have hsd : c.sameDoc b := bc.sameDoc
+  have hu : c.undone.sameDoc b.undone := Model.undone_sameDoc hsd bc.undo
+  have hr : c.redone.sameDoc b.redone := Model.redone_sameDoc hsd bc.redo
+  cases ab with
+  | nothing d u r => exact .nothing (bc.doc.trans d) (by rw [bc.undo, u]) (by rw [bc.redo, r])
+  | step u r back => exact .step (by rw [bc.undo, u]) (bc.redo.trans r) (hu.trans back)
+  | joined run u back => exact .joined run (by rw [bc.undo, u]) (hu.trans back)
+  | undone is again => exact .undone (hsd.trans is) (hr.trans again)
+  | redone is back => exact .redone (hsd.trans is) (hu.trans back)
+  | another u r asked => exact .another (bc.undo.trans u) (bc.redo.trans r) asked
+
+theorem Accounted.docSame_trans {a b c : Model} (ab : DocSame a b) (bc : Accounted b c) : Accounted a c := by
+  have hsd : b.sameDoc a := ab.sameDoc
+  have hu : b.undone.sameDoc a.undone := Model.undone_sameDoc hsd ab.undo
+  have hr : b.redone.sameDoc a.redone := Model.redone_sameDoc hsd ab.redo
+  cases bc with
+  | nothing d u r => exact .nothing (d.trans ab.doc) (u.trans (congrArg List.length ab.undo)) (r.trans (congrArg List.length ab.redo))
+  | step u r back => exact .step (u.trans (congrArg (· + 1) (congrArg List.length ab.undo))) r (back.trans hsd)
+  | joined run u back => exact .joined (ab.typingRun run) (u.trans (congrArg List.length ab.undo)) (back.trans hu)
+  | undone is again => exact .undone (is.trans hu) (again.trans hsd)
+  | redone is back => exact .redone (is.trans hr) (back.trans hsd)
+  | another u r asked => exact .another u r (by rw [← ab.dirty, ← ab.prompt]; exact asked)
+
+theorem ValidStep.refl (a : Model) : ValidStep a a := (SilentStep.refl a).toValid
+
+/-- A `Model.write` with `typing = false` followed by any `FoldStep` (such as
+`unfolded`, `settle`, `rest`, `openAt`) is a `ValidStep`. -/
+theorem write_false_fold_valid {m made out : Model} {ws : List Model.Write}
+    (hw : m.write ws false = some made) (hf : FoldStep made out) : ValidStep m out := by
+  simp only [Model.write, Option.map_eq_some_iff] at hw
+  obtain ⟨places, _, rfl⟩ := hw
+  let cs := places.map fun (l, v) => Change.write l v
+  refine ⟨hf.base.trans (Model.enact_base m cs false), ?_, ?_, ?_, ?_⟩
+  · refine .step (by rw [hf.undo]; exact Model.enact_undo_len_step m cs false (Or.inl rfl))
+      (hf.redo.trans (Model.enact_redo m cs false)) ?_
+    exact Model.enact_undone_of_doc m out cs false (Or.inl rfl) hf.doc hf.undo
+  · intro _ ht
+    have htf : (m.enact cs false).typingRun = true := hf.typingRun ht
+    rw [Model.enact_typingRun] at htf; cases htf
+  · intro _ _ hq
+    exact hf.quitAsked.trans ((Model.enact_quitAsked m cs false).trans hq)
+  · intro ho
+    rw [hf.menu, hf.prompt, Model.enact_menu, Model.enact_prompt]
+    exact ho
+
+/-- A `Model.write` with `typing = true` (e.g. `writeLine`) is a `ValidStep`. -/
+theorem write_true_valid {m made : Model} {ws : List Model.Write}
+    (hw : m.write ws true = some made) : ValidStep m made := by
+  simp only [Model.write, Option.map_eq_some_iff] at hw
+  obtain ⟨places, _, rfl⟩ := hw
+  let cs := places.map fun (l, v) => Change.write l v
+  refine ⟨Model.enact_base m cs true, ?_, ?_, ?_, ?_⟩
+  · cases hrun : m.typingRun with
+    | false =>
+      exact .step (Model.enact_undo_len_step m cs true (Or.inl (by simp [hrun])))
+        (Model.enact_redo m cs true)
+        (Model.enact_undone_of_doc m (m.enact cs true) cs true (Or.inl (by simp [hrun])) rfl rfl)
+    | true =>
+      cases hu : m.undo with
+      | nil =>
+        exact .step (Model.enact_undo_len_step m cs true (Or.inr hu))
+          (Model.enact_redo m cs true)
+          (Model.enact_undone_of_doc m (m.enact cs true) cs true (Or.inr hu) rfl rfl)
+      | cons step rest =>
+        have hj := Model.enact_joined m cs step rest hrun hu
+        exact .joined hrun (Model.enact_undo_len_joined m cs step rest hrun hu) hj.1
+  · intro _ _
+    exact Model.enact_undo_ne_nil m cs true
+  · intro _ _ hq
+    exact (Model.enact_quitAsked m cs true).trans hq
+  · intro ho
+    rw [Model.enact_menu, Model.enact_prompt]
+    exact ho
+
+theorem undone_valid (m : Model) : ValidStep m m.undone := by
+  cases hu : m.undo with
+  | nil =>
+    have h : m.undone = m := by unfold Model.undone; rw [hu]
+    rw [h]; exact ValidStep.refl m
+  | cons step rest =>
+    have hne : m.undo ≠ [] := by rw [hu]; simp
+    refine ⟨Model.undone_base m, ?_, ?_, ?_, ?_⟩
+    · exact .undone (Model.sameDoc.refl _) (Model.undone_redone m step rest hu)
+    · intro _ ht
+      rw [Model.undone_typingRun m hne] at ht; cases ht
+    · intro _ _ hq
+      exact (Model.undone_quitAsked m).trans hq
+    · intro ho
+      rw [Model.undone_menu, Model.undone_prompt]
+      exact ho
+
+theorem redone_valid (m : Model) : ValidStep m m.redone := by
+  cases hr : m.redo with
+  | nil =>
+    have h : m.redone = m := by unfold Model.redone; rw [hr]
+    rw [h]; exact ValidStep.refl m
+  | cons step rest =>
+    have hne : m.redo ≠ [] := by rw [hr]; simp
+    refine ⟨Model.redone_base m, ?_, ?_, ?_, ?_⟩
+    · exact .redone (Model.sameDoc.refl _) (Model.redone_undone m step rest hr)
+    · intro _ ht
+      rw [Model.redone_typingRun m hne] at ht; cases ht
+    · intro _ _ hq
+      exact (Model.redone_quitAsked m).trans hq
+    · intro ho
+      rw [Model.redone_menu, Model.redone_prompt]
+      exact ho
+
+theorem opened_valid (m : Model) (doc : Document) (file : Option String)
+    (hasked : m.dirty = false ∨ m.prompt.isSome) : ValidStep m (m.opened doc file) where
+  base := Model.opened_base m doc file
+  accounted := .another rfl rfl hasked
+  runJoins := fun _ ht => by simp [Model.opened] at ht
+  askedFirst := fun _ _ hq => hq
+  oneOpen := fun ho => ho
+
+/-! ## 2. Silent & Valid Lemmas for Editing & Moves Helpers -/
+
+theorem change_silent (m : Model) (c : Change) (h : c.ofDocument = false) (hf : ∀ fs, c ≠ .folds fs) :
+    SilentStep m (m.change c h) := by
+  cases c with
+  | select _ | results _ | layouts _ | preset _ | projectionErrors _ =>
+    exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, id⟩
+  | folds fs => exact absurd rfl (hf fs)
+  | write _ _ | document _ => simp [Change.ofDocument] at h
+
+theorem selecting_silent (m : Model) (sel : Option Selection) : SilentStep m (m.selecting sel) :=
+  ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, id⟩
+
+theorem folding_fold (m : Model) (fs : List (Path × Bool)) : FoldStep m (m.folding fs) :=
+  ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, id⟩
+
+theorem rest_silent (m : Model) (path : Path) : SilentStep m (m.rest path) :=
+  ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun h => by simp [Model.rest] at h⟩
+
+theorem openAt_silent (m : Model) (path : Path) (stage : Stage := .pending) (text : String := "") :
+    SilentStep m (m.openAt path stage text) :=
+  ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun h => by simp [Model.openAt] at h⟩
+
+theorem fresh_silent (m : Model) : SilentStep m m.fresh.2 := by
+  unfold Model.fresh
+  cases m.ids with
+  | nil => exact SilentStep.refl m
+  | cons _ _ => exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, id⟩
+
+theorem select_silent (m : Model) (o : Occ) (start : Bool := false) : SilentStep m (m.select o start) := by
+  unfold Model.select
+  cases o.kind <;> dsimp only
+  all_goals first
+    | exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun h => by simp at h⟩
+    | (split
+       · exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun h => by simp at h⟩
+       · exact SilentStep.refl m)
+
+theorem caretIn_silent (m : Model) : SilentStep m (Model.caretIn m) := by
+  unfold Model.caretIn
+  cases m.selection with
+  | none => exact SilentStep.refl m
+  | some sel =>
+    dsimp only
+    split
+    · exact selecting_silent m _
+    · exact SilentStep.refl m
+
+theorem unfolded_fold (m : Model) (path : Path) : FoldStep m (m.unfolded path) := by
+  unfold Model.unfolded
+  split
+  · exact folding_fold m _
+  · exact FoldStep.refl m
+
+theorem settle_fold (m : Model) (path : Path) (fuel : Nat) : FoldStep m (m.settle path fuel) := by
+  induction fuel generalizing m path with
+  | zero => exact (rest_silent m path).toFold
+  | succ fuel ih =>
+    unfold Model.settle
+    cases m.at? path with
+    | none => exact (rest_silent m path).toFold
+    | some v =>
+      cases v with
+      | cell c =>
+        dsimp only
+        split
+        · exact (folding_fold m _).trans (ih _ _)
+        · exact (rest_silent m path).toFold
+      | blob _ => exact (rest_silent m path).toFold
+      | list items =>
+        cases items with
+        | nil => exact (openAt_silent m _).toFold
+        | cons _ _ _ _ => exact (rest_silent m path).toFold
+      | record fields =>
+        dsimp only
+        split
+        · split
+          · exact (openAt_silent m _).toFold
+          · split
+            · exact ih m _
+            · exact (rest_silent m path).toFold
+        · split
+          · exact (openAt_silent m _ _).toFold
+          · exact (rest_silent m path).toFold
+
+theorem within_fold (m : Model) (path : Path) (first : Bool) (fuel : Nat) :
+    FoldStep m (Model.within m path first fuel) := by
+  induction fuel generalizing m path with
+  | zero => exact FoldStep.refl m
+  | succ fuel ih =>
+    unfold Model.within
+    cases m.at? path with
+    | none => exact FoldStep.refl m
+    | some v =>
+      cases v with
+      | record _ => exact (openAt_silent m _ _).toFold
+      | list _ => exact (openAt_silent m _).toFold
+      | cell _ =>
+        dsimp only
+        split
+        · exact (folding_fold m _).trans (ih _ _)
+        · exact (openAt_silent m _).toFold
+      | blob _ => exact FoldStep.refl m
+
+theorem peer_fold (m : Model) (path : Path) (before : Bool) : FoldStep m (Model.peer m path before) := by
+  induction hlen : path.length using Nat.strongRecOn generalizing path with
+  | _ n ih =>
+    unfold Model.peer
+    split
+    · exact (openAt_silent m _).toFold
+    · next holder _ h =>
+      have hlt : holder.length < n := by
+        subst hlen
+        unfold Model.parent? at h
+        cases hp : path.getLast? with
+        | none => simp [hp] at h
+        | some _ =>
+          simp [hp] at h
+          rw [← h.1, List.length_dropLast]
+          cases path with
+          | nil => simp at hp
+          | cons _ _ => simp
+      split
+      · exact ih _ hlt holder rfl
+      · exact (openAt_silent m _ _).toFold
+    · next holder h =>
+      have hlt : holder.length < n := by
+        subst hlen
+        unfold Model.parent? at h
+        cases hp : path.getLast? with
+        | none => simp [hp] at h
+        | some _ =>
+          simp [hp] at h
+          rw [← h.1, List.length_dropLast]
+          cases path with
+          | nil => simp at hp
+          | cons _ _ => simp
+      exact ih _ hlt holder rfl
+    · exact within_fold m path false 32
+
+theorem put_valid (m : Model) (path : Path) (v : Value) : ValidStep m (m.put path v) := by
+  unfold Model.put
+  cases hw : m.write [.set path v] with
+  | none => exact ValidStep.refl m
+  | some made =>
+    exact write_false_fold_valid hw ((unfolded_fold made path).trans (settle_fold _ _ 32))
+
+theorem putNew_valid (m : Model) (path : Path) (kind : CellId) : ValidStep m (m.putNew path kind) := by
+  unfold Model.putNew
+  dsimp only
+  split
+  · have hf : SilentStep m m.fresh.2 := fresh_silent m
+    cases hw : m.fresh.2.write [.define m.fresh.1 _, .set path (.cell m.fresh.1)] with
+    | none => exact hf.toValid
+    | some made =>
+      exact ValidStep.silent_trans hf
+        (write_false_fold_valid hw ((unfolded_fold made path).trans (settle_fold _ _ 32)))
+  · exact put_valid m path _
+
+theorem customOfferOf_valid (m : Model) (path : Path) (v : Value) :
+    ValidStep m ((Model.customOfferOf m path v).take m) := by
+  unfold Model.customOfferOf
+  cases v with
+  | cell c =>
+    dsimp only
+    split
+    · exact putNew_valid m path c
+    · dsimp only
+      cases hw : m.write [.set path (.cell c)] with
+      | none => exact ValidStep.refl m
+      | some made =>
+        exact write_false_fold_valid hw ((unfolded_fold made path).trans (rest_silent _ path).toFold)
+  | blob _ | list _ | record _ => exact put_valid m path _
+
+theorem customOffers_valid (m : Model) (path : Path) {o : Model.Offer}
+    (h : o ∈ Model.customOffers m path) : ValidStep m (o.take m) := by
+  unfold Model.customOffers at h
+  simp only [List.mem_map] at h
+  obtain ⟨v, _, rfl⟩ := h
+  exact customOfferOf_valid m path v
+
+theorem valueOffers_valid (m : Model) (path : Path) (query : String) {o : Model.Offer}
+    (h : o ∈ Model.valueOffers m path query) : ValidStep m (o.take m) := by
+  unfold Model.valueOffers at h
+  dsimp only at h
+  split at h
+  · simp only [List.mem_singleton] at h; subst h; exact put_valid m path _
+  · split at h
+    · simp only [List.mem_singleton] at h; subst h; exact put_valid m path _
+    · split at h
+      · simp only [List.mem_filterMap] at h
+        obtain ⟨⟨k, _⟩, _, hm⟩ := h
+        simp only [Option.map_eq_some_iff] at hm
+        obtain ⟨_, _, rfl⟩ := hm
+        exact put_valid m path _
+      · have hcustom : ∀ x ∈ (Model.customOffers m path).filter (fun o => (Model.matchRank query o.text).isSome), ValidStep m (x.take m) := by
+          intro x hx
+          simp only [List.mem_filter] at hx
+          exact customOffers_valid m path hx.1
+        have hread : ∀ x ∈
+            ((match Model.parseNat? query with | some n => [⟨query, "u64", false, fun m => m.put path (Value.u64 n)⟩] | none => []) ++
+            (match Model.parseFloat? query with | some x => [⟨query, "f64", false, fun m => m.put path (Value.f64 x)⟩] | none => []) : List Model.Offer),
+            ValidStep m (x.take m) := by
+          intro x hx
+          simp only [List.mem_append] at hx
+          rcases hx with h1 | h2
+          · cases hp : Model.parseNat? query <;> simp [hp] at h1
+            subst h1; exact put_valid m path _
+          · cases hp : Model.parseFloat? query <;> simp [hp] at h2
+            subst h2; exact put_valid m path _
+        have hmakers : ∀ x ∈
+            ([⟨"list", "[", true, fun m => m.put path (.list .nil)⟩,
+              ⟨"record", "{", true, fun m => m.put path (.record .nil)⟩,
+              ⟨"cell", "(", true, fun m => let (id, m) := m.fresh; m.put path (.cell id)⟩] : List Model.Offer),
+            ValidStep m (x.take m) := by
+          intro x hx
+          simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
+          rcases hx with rfl | rfl | rfl
+          · exact put_valid m path _
+          · exact put_valid m path _
+          · exact ValidStep.silent_trans (fresh_silent m) (put_valid m.fresh.2 path _)
+        have hkinds : ∀ x ∈ (Model.kindsOffered m).map fun (k, name) =>
+            (⟨name, "kind", true, fun m => m.putNew path k⟩ : Model.Offer), ValidStep m (x.take m) := by
+          intro x hx
+          simp only [List.mem_map] at hx
+          obtain ⟨⟨k, _⟩, _, rfl⟩ := hx
+          exact putNew_valid m path k
+        have hcells : ∀ x ∈ (Model.namedCells m).flatMap fun (c, name, v) =>
+            let reference : Model.Offer := ⟨name, (v.kind?.map (m.doc.shown m.library)).getD "cell", false,
+              fun m => match m.write [.set path (.cell c)] with
+                | some made => (made.unfolded path).rest path
+                | none => m⟩
+            let isType := ((Builtin.function? c).map (·.params.isEmpty)).getD false
+            if isType then [{ reference with detail := "type" }]
+            else if v.kind? == some Kinds.lambda || v.kind? == some Kinds.leanFunction then
+              [⟨name, "call", false, fun m => m.put path (Value.ofKind Kinds.call [(Kinds.function, .cell c)])⟩, reference]
+            else [reference], ValidStep m (x.take m) := by
+          intro x hx
+          simp only [List.mem_flatMap] at hx
+          obtain ⟨⟨c, name, v⟩, _, hmem⟩ := hx
+          dsimp only at hmem
+          have href : ∀ m : Model, ValidStep m (match m.write [.set path (.cell c)] with
+              | some made => (made.unfolded path).rest path | none => m) := by
+            intro m
+            cases hw : m.write [.set path (.cell c)] with
+            | none => exact ValidStep.refl m
+            | some made => exact write_false_fold_valid hw ((unfolded_fold made path).trans (rest_silent _ path).toFold)
+          split at hmem
+          · simp only [List.mem_singleton] at hmem; subst hmem; exact href m
+          · split at hmem
+            · simp only [List.mem_cons, List.not_mem_nil, or_false] at hmem
+              rcases hmem with rfl | rfl
+              · exact put_valid m path _
+              · exact href m
+            · simp only [List.mem_singleton] at hmem; subst hmem; exact href m
+        have hnamed : ∀ x ∈ (if query.isEmpty then [] else [⟨query, "cell", true, fun m =>
+            let (id, m) := m.fresh
+            match m.write [.define id (Builtin.named query), .set path (.cell id)] with
+            | some made => (made.unfolded path).rest path
+            | none => m⟩] : List Model.Offer), ValidStep m (x.take m) := by
+          intro x hx
+          split at hx
+          · cases hx
+          · simp only [List.mem_singleton] at hx; subst hx
+            dsimp only
+            have hf := fresh_silent m
+            cases hw : m.fresh.2.write [.define m.fresh.1 (Builtin.named query), .set path (.cell m.fresh.1)] with
+            | none => exact hf.toValid
+            | some made =>
+              exact ValidStep.silent_trans hf
+                (write_false_fold_valid hw ((unfolded_fold made path).trans (rest_silent _ path).toFold))
+        have htext : ∀ x ∈ (if query.isEmpty then [] else [⟨"\"" ++ query ++ "\"", "text", false, fun m => m.put path (Value.text query)⟩] : List Model.Offer),
+            ValidStep m (x.take m) := by
+          intro x hx
+          split at hx
+          · cases hx
+          · simp only [List.mem_singleton] at hx; subst hx; exact put_valid m path _
+        simp only [List.mem_append] at h
+        rcases h with hmain | htail
+        · split at hmain <;> simp only [List.mem_append] at hmain
+          · rcases hmain with ((((h1 | h2) | h3) | h4) | h5)
+            · exact hnamed o h1
+            · exact hcustom o h2
+            · split at h3
+              · cases h3
+              · simp only [List.mem_filter, List.mem_append] at h3
+                rcases h3.1 with (hx | hx) | hx
+                · exact hcells o hx
+                · exact hkinds o hx
+                · exact hmakers o hx
+            · simp only [List.mem_filter, List.mem_append] at h4
+              rcases h4.1 with (hx | hx) | hx
+              · exact hmakers o hx
+              · exact hkinds o hx
+              · exact hcells o hx
+            · simp only [List.mem_filter, List.mem_append] at h5
+              rcases h5.1 with (hx | hx) | hx
+              · exact hmakers o hx
+              · exact hkinds o hx
+              · exact hcells o hx
+          · rcases hmain with (((((h1 | h2) | h3) | h4) | h5) | h6)
+            · exact hread o (List.mem_append.mpr h1)
+            · exact hcustom o h2
+            · split at h3
+              · cases h3
+              · simp only [List.mem_filter, List.mem_append] at h3
+                rcases h3.1 with (hx | hx) | hx
+                · exact hcells o hx
+                · exact hkinds o hx
+                · exact hmakers o hx
+            · simp only [List.mem_filter, List.mem_append] at h4
+              rcases h4.1 with (hx | hx) | hx
+              · exact hmakers o hx
+              · exact hkinds o hx
+              · exact hcells o hx
+            · simp only [List.mem_filter, List.mem_append] at h5
+              rcases h5.1 with (hx | hx) | hx
+              · exact hmakers o hx
+              · exact hkinds o hx
+              · exact hcells o hx
+            · exact hnamed o h6
+        · exact htext o htail
+
+theorem labelOffers_valid (m : Model) (path : Path) (query : String) {o : Model.Offer}
+    (h : o ∈ Model.labelOffers m path query) : ValidStep m (o.take m) := by
+  unfold Model.labelOffers at h
+  cases hm : m.at? path with
+  | none => simp [hm] at h
+  | some v =>
+    cases v with
+    | cell _ | blob _ | list _ => simp [hm] at h
+    | record fields =>
+      simp only [hm, List.mem_append] at h
+      have hopen : ∀ (l : CellId) (det : String),
+          ((Model.matchRank query (m.doc.shown m.library l)).map fun _ =>
+            (⟨m.doc.shown m.library l, det, false, fun m => m.openAt (path ++ [.key l])⟩ : Model.Offer)) = some o →
+          ValidStep m (o.take m) := by
+        intro l det heq
+        cases hr : Model.matchRank query (m.doc.shown m.library l) <;> simp [hr] at heq
+        subst heq
+        exact (openAt_silent m _).toValid
+      rcases h with ((h1 | h2) | h3) | h4
+      · simp only [List.mem_filterMap] at h1
+        obtain ⟨l, _, heq⟩ := h1
+        exact hopen l "field" heq
+      · simp only [List.mem_filterMap] at h2
+        obtain ⟨⟨c, d⟩, _, heq⟩ := h2
+        cases d with
+        | cell _ | blob _ | list _ => simp at heq
+        | record r =>
+          cases r with
+          | nil => simp at heq
+          | cons l _ _ rest =>
+            cases rest with
+            | cons _ _ _ _ => simp at heq
+            | nil =>
+              dsimp only at heq
+              split at heq
+              · exact hopen c "label" heq
+              · cases heq
+      · simp only [List.mem_filterMap] at h3
+        obtain ⟨l, _, heq⟩ := h3
+        exact hopen l "field" heq
+      · split at h4
+        · cases h4
+        · simp only [List.mem_singleton] at h4
+          subst h4
+          dsimp only
+          have hf := fresh_silent m
+          cases hw : m.fresh.2.write [.define m.fresh.1 (Builtin.named query)] with
+          | none => exact (hf.trans (openAt_silent _ _)).toValid
+          | some made =>
+            exact ValidStep.silent_trans hf (write_false_fold_valid hw (openAt_silent made _).toFold)
+
+theorem offers_valid (m : Model) {o : Model.Offer} (h : o ∈ Model.offers m) : ValidStep m (o.take m) := by
+  unfold Model.offers at h
+  cases hs : m.selection with
+  | none => simp [hs] at h
+  | some sel =>
+    simp only [hs] at h
+    cases he : sel.editing with
+    | none => simp [he] at h
+    | some e =>
+      cases e with
+      | line _ _ _ | draft _ => simp [he] at h
+      | query typed _ =>
+        simp only [he] at h
+        split at h
+        · exact labelOffers_valid m sel.path typed.text h
+        · exact valueOffers_valid m sel.path typed.text h
+
+theorem commit_valid (m : Model) : ValidStep m (Model.commit m) := by
+  unfold Model.commit
+  cases hs : m.selection with
+  | none => exact ValidStep.refl m
+  | some sel =>
+    cases sel with
+    | mk path stage editing anchor =>
+      cases editing with
+      | none => exact ValidStep.refl m
+      | some e =>
+        dsimp only
+        cases hg : (Model.offers m)[e.choice]? with
+        | none => exact ValidStep.refl m
+        | some o => exact offers_valid m (List.mem_of_getElem? hg)
+
+theorem clickedOffer_valid (m : Model) (index : Nat) : ValidStep m (Model.clickedOffer m index) := by
+  unfold Model.clickedOffer
+  cases hs : m.selection with
+  | none => exact ValidStep.refl m
+  | some sel =>
+    dsimp only
+    cases he : sel.editing with
+    | none => exact ValidStep.refl m
+    | some e => exact ValidStep.silent_trans (selecting_silent m _) (commit_valid _)
+
+theorem writeLine_valid (m : Model) (path : Path) (text : String) :
+    ValidStep m (Model.writeLine m path text) := by
+  unfold Model.writeLine
+  dsimp only
+  have hbind : ∀ ob : Option (List UInt8),
+      ValidStep m ((ob.bind fun b => m.write [.set (path ++ [.key Kinds.bytes]) (.blob b)] (typing := true)).getD m) := by
+    intro ob
+    cases ob with
+    | none => exact ValidStep.refl m
+    | some b =>
+      simp only [Option.bind_some]
+      cases hw : m.write [.set (path ++ [.key Kinds.bytes]) (.blob b)] (typing := true) with
+      | none => exact ValidStep.refl m
+      | some made => exact write_true_valid hw
+  exact hbind _
+
+theorem retype_valid (m : Model) (sel : Selection) (f : Deui.Field) (query : Bool) :
+    ValidStep m (Model.retype m sel f query) := by
+  unfold Model.retype
+  cases query with
+  | true => exact (selecting_silent m _).toValid
+  | false => exact (writeLine_valid m sel.path f.text).trans_silent (selecting_silent _ _)
+
+theorem toggleFold_fold (m : Model) (path : Path) (c : CellId) :
+    FoldStep m (Model.toggleFold m path c) :=
+  folding_fold m _
+
+theorem typed_valid (m : Model) (c : Char) : ValidStep m (m.typed c) := by
+  unfold Model.typed
+  cases hs : m.selection with
+  | none => exact ValidStep.refl m
+  | some sel =>
+    dsimp only
+    cases he : sel.editing with
+    | some e =>
+      dsimp only
+      split
+      · cases hf : (Model.valueOffers m sel.path "").find? _ with
+        | none => exact ValidStep.refl m
+        | some o => exact valueOffers_valid m sel.path "" (List.mem_of_find?_eq_some hf)
+      · exact retype_valid m sel _ e.picker
+    | none =>
+      dsimp only
+      split
+      · next v _ =>
+        have hplace : ∀ p, SilentStep m (if (m.at? p).isSome then m.rest p else m.openAt p) := by
+          intro p; split; exact rest_silent m p; exact openAt_silent m p
+        have hfall : ValidStep m (
+            if c == ':' && (((m.at? sel.path).bind (·.kind?)) == some Kinds.lambda) then
+              (if (m.at? (sel.path ++ [.key Kinds.returns])).isSome then m.rest (sel.path ++ [.key Kinds.returns])
+               else m.openAt (sel.path ++ [.key Kinds.returns]))
+            else if !m.doc.writable m.library sel.path then m
+            else match Model.lineOf v with
+              | some text => Model.retype m sel (.of (text ++ c.toString))
+              | none => m.selecting (some { sel with editing := some (Model.picker c.toString) })) := by
+          split
+          · exact (hplace _).toValid
+          · split
+            · exact ValidStep.refl m
+            · split
+              · exact retype_valid m sel _ false
+              · exact (selecting_silent m _).toValid
+        split
+        · exact (toggleFold_fold m sel.path _).toValid
+        · split
+          · exact (hplace _).toValid
+          · split
+            · exact (hplace _).toValid
+            · exact ValidStep.refl m
+        · split
+          · exact (hplace _).toValid
+          · exact ValidStep.refl m
+        · exact hfall
+      · split
+        · exact ValidStep.refl m
+        · split
+          · cases hw : m.write [.set sel.path (Value.text c.toString)] with
+            | none => exact ValidStep.refl m
+            | some made =>
+              simp only [Model.write, Option.map_eq_some_iff] at hw
+              obtain ⟨places, _, rfl⟩ := hw
+              let cs := places.map fun (l, v) => Change.write l v
+              let out : Model := { ((m.enact cs false).unfolded sel.path).selecting (some { path := sel.path, editing := some (.line 1) }) with typingRun := true }
+              have huf := unfolded_fold (m.enact cs false) sel.path
+              have hdoc : out.doc = (m.enact cs false).doc := huf.doc
+              have hu : out.undo = (m.enact cs false).undo := huf.undo
+              refine ⟨huf.base.trans (Model.enact_base m cs false), ?_, ?_, ?_, ?_⟩
+              · exact .step (by rw [hu]; exact Model.enact_undo_len_step m cs false (Or.inl rfl))
+                  (huf.redo.trans (Model.enact_redo m cs false))
+                  (Model.enact_undone_of_doc m out cs false (Or.inl rfl) hdoc hu)
+              · intro _ _
+                rw [hu]; exact Model.enact_undo_ne_nil m cs false
+              · intro _ _ hq
+                exact huf.quitAsked.trans ((Model.enact_quitAsked m cs false).trans hq)
+              · intro ho
+                show ((m.enact cs false).unfolded sel.path).menu = none ∨ ((m.enact cs false).unfolded sel.path).prompt = none
+                rw [huf.menu, huf.prompt, Model.enact_menu, Model.enact_prompt]
+                exact ho
+          · exact (openAt_silent m sel.path sel.stage c.toString).toValid
+
+/-- A `Reading` whose `step` and `line` only move the selection. -/
+structure ReadingSilent (r : Model.Reading) : Prop where
+  step : ∀ m forward tab start, SilentStep m (r.step m forward tab start)
+  line : ∀ m down, SilentStep m (r.line m down)
+
+theorem arrowed_silent (m : Model) (page : Page) (arrow : Arrow) (start : Bool) :
+    SilentStep m (arrowed m page arrow start) := by
+  unfold arrowed
+  split
+  · dsimp only
+    split
+    · split
+      · exact select_silent m _ start
+      · exact SilentStep.refl m
+    · exact SilentStep.refl m
+  · dsimp only
+    split
+    · exact select_silent m _ start
+    · exact SilentStep.refl m
+
+theorem tabbed_silent (m : Model) (page : Page) (forward : Bool) :
+    SilentStep m (tabbed m page forward) := by
+  unfold tabbed
+  dsimp only
+  split
+  · exact select_silent m _
+  · exact change_silent m (.select none) rfl (fun _ h => by cases h)
+
+theorem boxed_reading_silent (laid : Model → Page) : ReadingSilent (Boxed.reading laid) where
+  step := fun m forward tab start => by
+    show SilentStep m (if tab then tabbed m (laid m) forward else arrowed m (laid m) (if forward then .right else .left) start)
+    split
+    · exact tabbed_silent m (laid m) forward
+    · exact arrowed_silent m (laid m) _ start
+  line := fun m down => arrowed_silent m (laid m) _ _
+
+theorem restDrawn_silent (r : Model.Reading) (m : Model) (path : Path) :
+    SilentStep m (Model.restDrawn r m path) := by
+  induction hlen : path.length using Nat.strongRecOn generalizing path with
+  | _ n ih =>
+    unfold Model.restDrawn
+    dsimp only
+    split
+    · exact rest_silent m path
+    · rename_i more
+      cases path with
+      | nil => simp at more
+      | cons step rest => exact ih _ (by subst hlen; simp) _ rfl
+
+theorem restIfHidden_silent (r : Model.Reading) (m : Model) : SilentStep m (Model.restIfHidden r m) := by
+  unfold Model.restIfHidden
+  split
+  · split
+    · exact SilentStep.refl m
+    · exact restDrawn_silent r m _
+  · exact SilentStep.refl m
+
+theorem restStepped_silent (r : Model.Reading) (m : Model) : SilentStep m (Model.restStepped r m) := by
+  unfold Model.restStepped
+  split
+  · split
+    · split
+      · exact rest_silent m _
+      · exact SilentStep.refl m
+    · split
+      · exact SilentStep.refl m
+      · exact restDrawn_silent r m _
+  · exact SilentStep.refl m
+
+theorem placed_valid (r : Model.Reading) {before after : Model} (h : ValidStep before after) :
+    ValidStep before (Model.placed r before after) := by
+  unfold Model.placed
+  split
+  · split
+    · exact h
+    · exact ValidStep.refl before
+  · exact h
+
+theorem stopTyping_silent (m : Model) (sel : Selection) : SilentStep m (Model.stopTyping m sel) := by
+  unfold Model.stopTyping
+  split
+  · exact rest_silent m sel.path
+  · exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun h => by simp at h⟩
+
+theorem leaving_silent (m : Model) (sel : Selection) :
+    SilentStep m (Model.leaving m sel Model.stopTyping) := by
+  unfold Model.leaving
+  split
+  · exact SilentStep.refl m
+  · exact stopTyping_silent m sel
+
+theorem leave_silent (r : Model.Reading) (m : Model) (sel : Selection) :
+    SilentStep m (Model.leave r m sel) := by
+  unfold Model.leave
+  split
+  · split
+    · exact rest_silent m sel.path
+    · split
+      · dsimp only
+        split
+        · exact rest_silent m _
+        · exact restDrawn_silent r m _
+      · exact restDrawn_silent r m _
+  · exact selecting_silent m none
+
+theorem delete_valid (r : Model.Reading) (m : Model) (sel : Selection) :
+    ValidStep m (Model.delete r m sel) := by
+  unfold Model.delete
+  split
+  · cases hw : m.write [.delete sel.path] with
+    | none => exact ValidStep.refl m
+    | some made =>
+      have hpost : SilentStep made (if Model.holeDrawn made sel.path then
+          made.selecting (some { path := sel.path, stage := .pending, anchor := made.anchorFor sel.path })
+          else Model.restDrawn r made sel.path.dropLast) := by
+        split
+        · exact selecting_silent made _
+        · exact restDrawn_silent r made sel.path.dropLast
+      exact write_false_fold_valid hw hpost.toFold
+  · exact (leave_silent r m sel).toValid
+
+theorem perform_valid (r : Model.Reading) (m : Model) (c : Command) (hmenu : m.menu = none) :
+    ValidStep m (Model.perform r m c) := by
+  cases c with
+  | new =>
+    unfold Model.perform
+    cases hd : m.dirty with
+    | true => exact ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun _ => Or.inl hmenu⟩
+    | false => exact opened_valid m {} none (Or.inl hd)
+  | open_ =>
+    unfold Model.perform
+    cases m.dirty with
+    | true => exact ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun _ => Or.inl hmenu⟩
+    | false => exact ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun _ => Or.inl hmenu⟩
+  | quit =>
+    unfold Model.perform
+    cases hd : m.dirty with
+    | true => exact ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun _ => Or.inl hmenu⟩
+    | false =>
+      refine ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, ?_, fun _ => Or.inl hmenu⟩
+      intro hdt _ _; rw [hd] at hdt; cases hdt
+  | save =>
+    unfold Model.perform
+    cases m.file with
+    | some _ => exact ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun ho => ho⟩
+    | none => exact ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun _ => Or.inl hmenu⟩
+  | saveAs =>
+    exact ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun _ => Or.inl hmenu⟩
+  | undo => exact (undone_valid m).trans_silent (restStepped_silent r m.undone)
+  | redo => exact (redone_valid m).trans_silent (restStepped_silent r m.redone)
+  | copy => exact ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun ho => ho⟩
+  | paste => exact ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun ho => ho⟩
+  | presetAll =>
+    exact (SilentStep.trans (change_silent m (.preset .all) rfl (fun _ h => by cases h)) (restIfHidden_silent r _)).toValid
+  | presetPlain =>
+    exact (SilentStep.trans (change_silent m (.preset .plain) rfl (fun _ h => by cases h)) (restIfHidden_silent r _)).toValid
+  | presetRaw =>
+    exact (SilentStep.trans (change_silent m (.preset .raw) rfl (fun _ h => by cases h)) (restIfHidden_silent r _)).toValid
+  | splitPane =>
+    unfold Model.perform
+    cases m.split <;> exact ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun ho => ho⟩
+  | switchPane =>
+    unfold Model.perform
+    cases hsp : m.split with
+    | none => exact ValidStep.refl m
+    | some p =>
+      exact (SilentStep.trans
+        (⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, id⟩ :
+          SilentStep m { m.change (.preset p.1) with split := some (m.preset, !p.2) })
+        (restIfHidden_silent r _)).toValid
+  | cut =>
+    unfold Model.perform
+    cases hs : m.selection with
+    | none => exact ValidStep.refl m
+    | some sel =>
+      dsimp only
+      cases he : sel.editing with
+      | some e =>
+        dsimp only
+        split
+        · exact ValidStep.silent_trans
+            (⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, id⟩ : SilentStep m { m with copied := some (m.typedIn sel e).selected })
+            (retype_valid _ sel _ e.picker)
+        · split
+          · exact ValidStep.silent_trans
+              (⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, id⟩ : SilentStep m { m with copied := Model.clipping m })
+              (delete_valid r { m with copied := Model.clipping m } { sel with editing := none })
+          · exact ValidStep.refl m
+      | none =>
+        dsimp only
+        split
+        · exact ValidStep.silent_trans
+            (⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, id⟩ : SilentStep m { m with copied := Model.clipping m })
+            (delete_valid r { m with copied := Model.clipping m } sel)
+        · exact ValidStep.refl m
+
+theorem menuClosed_valid (m : Model) : ValidStep m (Model.menuClosed m) where
+  base := rfl
+  accounted := .nothing rfl rfl rfl
+  runJoins := fun hr ht => hr ht
+  askedFirst := fun _ _ hq => hq
+  oneOpen := fun _ => Or.inl rfl
+
+theorem menuOpened_valid (m : Model) (menu : Nat) (cursor : Option Nat) (hp : m.prompt = none) :
+    ValidStep m (Model.menuOpened m menu cursor) where
+  base := rfl
+  accounted := .nothing rfl rfl rfl
+  runJoins := fun hr ht => hr ht
+  askedFirst := fun _ _ hq => hq
+  oneOpen := fun _ => Or.inr hp
+
+theorem menuTaken_valid (r : Model.Reading) (m : Model) (menu entry : Nat) :
+    ValidStep m (Model.menuTaken r m menu entry) := by
+  unfold Model.menuTaken
+  cases hc : (Menu.all[menu]?).bind fun x => x.commands[entry]? with
+  | none => exact ValidStep.refl m
+  | some c =>
+    dsimp only
+    split
+    · have hp : ValidStep (Model.menuClosed m) (Model.perform r (Model.menuClosed m) c) :=
+        perform_valid r (Model.menuClosed m) c rfl
+      have hsd : (Model.menuClosed m).sameDoc m := ⟨rfl, fun _ => rfl, rfl⟩
+      have hu : (Model.menuClosed m).undone.sameDoc m.undone := Model.undone_sameDoc hsd rfl
+      have hr : (Model.menuClosed m).redone.sameDoc m.redone := Model.redone_sameDoc hsd rfl
+      have hacc : Accounted m (Model.perform r (Model.menuClosed m) c) := by
+        cases hp.accounted with
+        | nothing d u r => exact .nothing d u r
+        | step u r back => exact .step u r (back.trans hsd)
+        | joined run u back => exact .joined run u (back.trans hu)
+        | undone is again => exact .undone (is.trans hu) (again.trans hsd)
+        | redone is back => exact .redone (is.trans hr) (back.trans hsd)
+        | another u r asked => exact .another u r asked
+      refine ⟨hp.base, ?_, hp.runJoins, hp.askedFirst, fun _ => hp.oneOpen (Or.inl rfl)⟩
+      exact hacc.trans_silent ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, id⟩
+    · exact ValidStep.refl m
+
+theorem menuKey_valid (r : Model.Reading) (m made : Model) (code : UInt32) (hp : m.prompt = none)
+    (h : Model.menuKey r m code = some made) : ValidStep m made := by
+  unfold Model.menuKey at h
+  cases hm : m.menu with
+  | none =>
+    simp only [hm] at h
+    split at h
+    · simp only [Option.some.injEq] at h; subst h; exact menuOpened_valid m _ _ hp
+    · cases h
+  | some mc =>
+    simp only [hm, Option.some.injEq] at h
+    subst h
+    split
+    · exact menuClosed_valid m
+    · split
+      · exact menuOpened_valid m _ _ hp
+      · split
+        · exact menuOpened_valid m _ _ hp
+        · split
+          · exact menuOpened_valid m _ _ hp
+          · split
+            · cases mc.2 with
+              | some entry => exact menuTaken_valid r m mc.1 entry
+              | none => exact ValidStep.refl m
+            · exact ValidStep.refl m
+
+theorem menuPressed_valid (r : Model.Reading) (m : Model) (on : Nat) (hp : m.prompt = none) :
+    ValidStep m (Model.menuPressed r m on) := by
+  unfold Model.menuPressed
+  split
+  · split
+    · exact menuTaken_valid r m _ _
+    · exact ValidStep.refl m
+  · split
+    · split
+      · exact menuClosed_valid m
+      · exact menuOpened_valid m on none hp
+    · split
+      · exact ValidStep.refl m
+      · exact menuClosed_valid m
+
+theorem menuMoved_valid (m : Model) (on : Option Nat) (hp : m.prompt = none) :
+    ValidStep m (Model.menuMoved m on) := by
+  unfold Model.menuMoved
+  split
+  · split
+    · split
+      · exact menuOpened_valid m _ _ hp
+      · exact ValidStep.refl m
+    · split
+      · exact menuOpened_valid m _ _ hp
+      · exact ValidStep.refl m
+  · exact ValidStep.refl m
+
+private theorem valid_ite {P : Prop} [Decidable P] {a b c : Model}
+    (ht : ValidStep a b) (hf : ValidStep a c) : ValidStep a (if P then b else c) := by
+  by_cases h : P
+  · simp only [h, ↓reduceIte]; exact ht
+  · simp only [h, ↓reduceIte]; exact hf
+
+theorem key_valid (r : Model.Reading) (hr : ReadingSilent r) (m : Model) (code mods : UInt32)
+    (hmenu : m.menu = none) : ValidStep m (Model.key r m code mods) := by
+  unfold Model.key
+  dsimp only
+  generalize (if (Deui.App.Mods.has mods Deui.App.Mods.control || Deui.App.Mods.has mods Deui.App.Mods.super) = true then Menu.keyed? code (Deui.App.Mods.has mods Deui.App.Mods.shift) else none) = keyed
+  cases keyed with
+  | some c => exact perform_valid r m c hmenu
+  | none =>
+    generalize ((Deui.App.Mods.has mods Deui.App.Mods.control || Deui.App.Mods.has mods Deui.App.Mods.super) && code == 'y'.toNat.toUInt32) = isY
+    cases isY with
+    | true => exact perform_valid r m .redo hmenu
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte]
+      cases hs : m.selection with
+      | none =>
+        exact valid_ite (hr.step m _ _ _).toValid (ValidStep.refl m)
+      | some sel =>
+        dsimp only
+        cases he : sel.editing with
+        | some e =>
+          dsimp only
+          cases hfk : Model.fieldKey (m.typedIn sel e) code mods with
+          | some fc =>
+            dsimp only
+            exact valid_ite (selecting_silent m _).toValid (retype_valid m sel _ e.picker)
+          | none =>
+            dsimp only
+            apply valid_ite (valid_ite (ValidStep.refl m) ((leaving_silent m sel).trans (hr.step _ false false false)).toValid)
+            apply valid_ite (valid_ite (ValidStep.refl m) ((leaving_silent m sel).trans (hr.step _ true false true)).toValid)
+            apply valid_ite (delete_valid r m _)
+            apply valid_ite
+              (valid_ite (selecting_silent m _).toValid
+                (valid_ite (valid_ite (selecting_silent m _).toValid ((leaving_silent m sel).trans (hr.line _ false)).toValid)
+                  ((leaving_silent m sel).trans (hr.line _ false)).toValid))
+            apply valid_ite
+              (valid_ite (selecting_silent m _).toValid
+                (valid_ite (valid_ite (selecting_silent m _).toValid ((leaving_silent m sel).trans (hr.line _ true)).toValid)
+                  ((leaving_silent m sel).trans (hr.line _ true)).toValid))
+            apply valid_ite
+              (valid_ite
+                (valid_ite (ValidStep.refl m) (valid_ite (stopTyping_silent m sel).toValid (commit_valid m)))
+                (valid_ite (retype_valid m sel _ false)
+                  (valid_ite
+                    (placed_valid r (valid_ite (within_fold m sel.path _ 32).toValid (peer_fold m sel.path _).toValid))
+                    (stopTyping_silent m sel).toValid)))
+            apply valid_ite
+              ((valid_ite (commit_valid m) (valid_ite (ValidStep.refl m) (stopTyping_silent m sel).toValid)).trans_silent
+                (hr.step _ _ true false))
+            apply valid_ite
+              (valid_ite (valid_ite (stopTyping_silent m sel).toValid (selecting_silent m none).toValid)
+                (leave_silent r m sel).toValid)
+            exact ValidStep.refl m
+        | none =>
+          dsimp only
+          apply valid_ite (hr.step m false false false).toValid
+          apply valid_ite (hr.step m true false true).toValid
+          apply valid_ite (hr.line m false).toValid
+          apply valid_ite (hr.line m true).toValid
+          apply valid_ite (hr.step m _ true false).toValid
+          apply valid_ite (selecting_silent m none).toValid
+          apply valid_ite (valid_ite (delete_valid r m sel) (ValidStep.refl m))
+          apply valid_ite
+            (valid_ite (ValidStep.refl m)
+              (valid_ite (openAt_silent m sel.path).toValid
+                (placed_valid r (valid_ite (within_fold m sel.path _ 32).toValid (peer_fold m sel.path _).toValid))))
+          exact ValidStep.refl m
+
+theorem picked_valid (m made : Model) (v : Value) (h : Model.picked m v = some made) :
+    ValidStep m made := by
+  unfold Model.picked at h
+  cases hs : m.selection with
+  | none => simp only [hs] at h; cases h
+  | some sel =>
+    simp only [hs] at h
+    split at h
+    · split at h
+      · simp only [Option.some.injEq] at h; subst h; exact put_valid m sel.path _
+      · cases h
+    · simp only [Option.some.injEq] at h; subst h
+      split
+      · exact (rest_silent m _).toValid
+      · exact (openAt_silent m _).toValid
+    · cases h
+
+theorem pressedText_silent (m made : Model) (along : Path → String → Option (Array Nat × Nat))
+    (o : Occ) (clicks mods : UInt32) (h : Model.pressedText m along o clicks mods = some made) :
+    SilentStep m made := by
+  unfold Model.pressedText at h
+  dsimp only at h
+  split at h
+  · simp only [Option.map_eq_some_iff] at h
+    obtain ⟨_, _, rfl⟩ := h
+    exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun ht => by simp at ht⟩
+  · split at h
+    · simp only [Option.bind_eq_some_iff, Option.map_eq_some_iff] at h
+      obtain ⟨_, _, _, _, rfl⟩ := h
+      exact (select_silent m o).trans ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, id⟩
+    · cases h
+
+theorem draggedTo_silent (m made : Model) (carets : Array Nat) (x : Nat)
+    (h : Model.draggedTo m carets x = some made) : SilentStep m made := by
+  unfold Model.draggedTo at h
+  simp only [Option.bind_eq_some_iff] at h
+  obtain ⟨_, _, _, _, _, _, h⟩ := h
+  split at h
+  · cases h
+  · simp only [Option.some.injEq] at h; subst h; exact selecting_silent m _
+
+theorem pressed_valid (l : Look) (m : Model) (page : Page) (p : Point) (clicks mods : UInt32) :
+    ValidStep m (pressed l m page p clicks mods) := by
+  unfold pressed
+  split
+  · dsimp only
+    split
+    · rename_i h
+      split at h
+      · simp only [Option.bind_eq_some_iff] at h
+        obtain ⟨v, _, hpk⟩ := h
+        exact picked_valid m _ v hpk
+      · cases h
+    · cases hpt : Model.pressedText m _ _ clicks mods with
+      | some made => exact (pressedText_silent m made _ _ clicks mods hpt).toValid
+      | none => exact (select_silent m _).toValid
+  · exact (selecting_silent m none).toValid
+
+theorem dragged_silent (l : Look) (m made : Model) (page : Page) (p : Point)
+    (h : dragged l m page p = some made) : SilentStep m made := by
+  unfold dragged at h
+  cases hs : m.selection with
+  | none => simp [hs] at h
+  | some sel =>
+    simp only [hs, Option.bind_some] at h
+    cases he : sel.editing with
+    | none => simp [he] at h
+    | some e =>
+      simp only [he, Option.bind_some] at h
+      cases hst : page.selectedText sel.path with
+      | none => simp [hst] at h
+      | some orig =>
+        simp only [hst, Option.bind_some] at h
+        exact draggedTo_silent m made _ _ h
+
+theorem promptTyped_valid (m : Model) (t : String) (hp : m.prompt.isSome) :
+    ValidStep m (Model.promptTyped m t) := by
+  unfold Model.promptTyped
+  cases hpr : m.prompt with
+  | none => simp [hpr] at hp
+  | some p =>
+    cases p with
+    | path _ _ _ =>
+      refine ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun ho => ?_⟩
+      rcases ho with hm | hpn
+      · exact Or.inl hm
+      · rw [hpr] at hpn; cases hpn
+    | discard _ _ | file _ _ _ => exact ValidStep.refl m
+
+theorem promptAccepted_valid (m : Model) (p : Prompt) (hp : m.prompt = some p) :
+    ValidStep m (Model.promptAccepted m p) := by
+  cases p with
+  | file _ _ _ => exact ValidStep.refl m
+  | path saving typed _ =>
+    show ValidStep m (if typed.text.isEmpty then m else if saving then { m with saveAsked := some typed.text } else { m with openAsked := some typed.text })
+    split
+    · exact ValidStep.refl m
+    · split
+      · exact ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun ho => ho⟩
+      · exact ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun ho => ho⟩
+  | discard then_ _ =>
+    have hps : m.prompt.isSome = true := by rw [hp]; rfl
+    have hmenu : (m.menu = none ∨ m.prompt = none) → m.menu = none := fun ho => by
+      rcases ho with hm | hpn
+      · exact hm
+      · rw [hp] at hpn; cases hpn
+    show ValidStep m (({ m with prompt := none } : Model).discarding then_)
+    cases then_ with
+    | new =>
+      refine ⟨rfl, .another rfl rfl (Or.inr hps), fun _ ht => by simp [Model.discarding, Model.opened] at ht, ?_, ?_⟩
+      · intro _ hpn _; rw [hp] at hpn; cases hpn
+      · intro _; exact Or.inr rfl
+    | open_ =>
+      refine ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, ?_, ?_⟩
+      · intro _ hpn _; rw [hp] at hpn; cases hpn
+      · intro ho; exact Or.inl (hmenu ho)
+    | quit =>
+      refine ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, ?_, ?_⟩
+      · intro _ hpn _; rw [hp] at hpn; cases hpn
+      · intro _; exact Or.inr rfl
+    | save | saveAs | undo | redo | cut | copy | paste
+    | presetAll | presetPlain | presetRaw | splitPane | switchPane =>
+      refine ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, ?_, ?_⟩
+      · intro _ hpn _; rw [hp] at hpn; cases hpn
+      · intro _; exact Or.inr rfl
+
+theorem promptClosed_valid (m : Model) : ValidStep m (Model.promptClosed m) where
+  base := rfl
+  accounted := .nothing rfl rfl rfl
+  runJoins := fun hr ht => hr ht
+  askedFirst := fun _ _ hq => hq
+  oneOpen := fun _ => Or.inr rfl
+
+theorem promptKey_valid (m : Model) (p : Prompt) (code mods : UInt32) (hp : m.prompt = some p) :
+    ValidStep m (Model.promptKey m p code mods) := by
+  unfold Model.promptKey
+  dsimp only
+  split
+  · exact promptClosed_valid m
+  · split
+    · exact promptAccepted_valid m p hp
+    · cases p with
+      | path saving typed _ =>
+        dsimp only
+        split
+        · exact ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun ho => ho⟩
+        · split
+          · refine ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun ho => ?_⟩
+            rcases ho with hm | hpn
+            · exact Or.inl hm
+            · rw [hp] at hpn; cases hpn
+          · exact ValidStep.refl m
+      | discard _ _ | file _ _ _ => exact ValidStep.refl m
+
+theorem promptPressed_valid (m : Model) (p : Prompt) (on : Nat) (hp : m.prompt = some p) :
+    ValidStep m (Model.promptPressed m p on) := by
+  unfold Model.promptPressed
+  split
+  · exact promptAccepted_valid m p hp
+  · split
+    · exact promptClosed_valid m
+    · exact ValidStep.refl m
+
+theorem promptFieldPressed_valid (m : Model) (carets : Array Nat) (x : Nat) (clicks mods : UInt32) :
+    ValidStep m (Model.promptFieldPressed m carets x clicks mods) := by
+  unfold Model.promptFieldPressed
+  cases hpr : m.prompt with
+  | none => exact ValidStep.refl m
+  | some p =>
+    cases p with
+    | path _ _ _ =>
+      refine ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun ho => ?_⟩
+      rcases ho with hm | hpn
+      · exact Or.inl hm
+      · rw [hpr] at hpn; cases hpn
+    | discard _ _ | file _ _ _ => exact ValidStep.refl m
+
+theorem promptFieldDragged_valid (m made : Model) (carets : Array Nat) (x : Nat)
+    (h : Model.promptFieldDragged m carets x = some made) : ValidStep m made := by
+  unfold Model.promptFieldDragged at h
+  cases hpr : m.prompt with
+  | none => simp [hpr] at h
+  | some p =>
+    cases p with
+    | discard _ _ | file _ _ _ => simp [hpr] at h
+    | path _ _ _ =>
+      cases hd : m.drag with
+      | none => simp [hpr, hd] at h
+      | some _ =>
+        simp only [hpr, hd] at h
+        split at h
+        · cases h
+        · simp only [Option.some.injEq] at h; subst h
+          refine ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun ho => ?_⟩
+          rcases ho with hm | hpn
+          · exact Or.inl hm
+          · rw [hpr] at hpn; cases hpn
+
+theorem asked_valid (w : Window) (laid : Unit → Window.Laid) (p : Prompt) (e : App.Event) (made : Model)
+    (hp : w.m.prompt = some p) (h : Window.asked w laid p e = some made) : ValidStep w.m made := by
+  unfold Window.asked at h
+  split at h
+  · simp only [Option.some.injEq] at h; subst h
+    exact promptTyped_valid w.m _ (by rw [hp]; rfl)
+  · simp only [Option.some.injEq] at h; subst h
+    exact promptKey_valid w.m p _ _ hp
+  · dsimp only at h
+    split at h
+    · split at h
+      · simp only [Option.map_eq_some_iff] at h
+        obtain ⟨_, _, rfl⟩ := h
+        exact promptFieldPressed_valid w.m _ _ _ _
+      · simp only [Option.some.injEq] at h; subst h
+        exact promptPressed_valid w.m _ _ hp
+    · simp only [Option.some.injEq] at h; subst h
+      exact promptPressed_valid w.m _ _ hp
+    · cases h
+  · split at h
+    · simp only [Option.some.injEq] at h; subst h
+      exact ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun ho => ho⟩
+    · cases h
+  · split at h
+    · simp only [Option.bind_eq_some_iff] at h
+      obtain ⟨_, _, hfd⟩ := h
+      exact promptFieldDragged_valid w.m made _ _ hfd
+    · cases h
+  · cases h
+
+theorem unasked_valid (w : Window) (laid : Unit → Window.Laid) (e : App.Event) (made : Model)
+    (hs : single e) (hp : w.m.prompt = none) (h : Window.unasked w laid e = some made) :
+    ValidStep w.m made := by
+  have hr : ReadingSilent w.reading := boxed_reading_silent w.pageFor
+  unfold Window.unasked at h
+  split at h
+  · next t =>
+    cases hm : w.m.menu with
+    | some mc =>
+      simp only [hm] at h
+      split at h
+      · simp only [Option.map_eq_some_iff] at h
+        obtain ⟨_, _, rfl⟩ := h
+        exact menuTaken_valid w.reading w.m mc.1 _
+      · cases h
+    | none =>
+      simp only [hm, Option.some.injEq] at h; subst h
+      have hlen : t.toList.length ≤ 1 := by
+        simpa [single, String.length] using hs
+      have hfold : ValidStep w.m (t.foldl (fun m c => Model.placed w.reading m (m.typed c)) w.m) := by
+        rw [show t.foldl (fun m c => Model.placed w.reading m (m.typed c)) w.m =
+            t.toList.foldl (fun m c => Model.placed w.reading m (m.typed c)) w.m by simp [String.foldl]]
+        cases hl : t.toList with
+        | nil => exact ValidStep.refl w.m
+        | cons c rest =>
+          cases rest with
+          | nil => exact placed_valid w.reading (typed_valid w.m c)
+          | cons _ _ => rw [hl] at hlen; simp at hlen
+      exact hfold.trans_silent ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, id⟩
+  · next code mods =>
+    cases hmk : Model.menuKey w.reading w.m code with
+    | some m' =>
+      simp only [hmk, Option.some.injEq] at h; subst h
+      exact menuKey_valid w.reading w.m m' code hp hmk
+    | none =>
+      simp only [hmk, Option.some.injEq] at h; subst h
+      have hmenu : w.m.menu = none := by
+        unfold Model.menuKey at hmk
+        cases hm : w.m.menu with
+        | none => rfl
+        | some _ => simp [hm] at hmk
+      exact (key_valid w.reading hr w.m code mods hmenu).trans_silent
+        ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, id⟩
+  · next x y clicks mods =>
+    dsimp only at h
+    split at h
+    · simp only [Option.some.injEq] at h; subst h
+      exact menuPressed_valid w.reading w.m _ hp
+    · simp only [Option.some.injEq] at h; subst h
+      split
+      · exact menuClosed_valid w.m
+      · exact clickedOffer_valid w.m _
+    · cases h
+    · simp only [Option.some.injEq] at h; subst h
+      split
+      · exact menuClosed_valid w.m
+      · exact pressed_valid w.look w.m _ _ clicks mods
+  · split at h
+    · simp only [Option.some.injEq] at h; subst h
+      exact ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun ho => ho⟩
+    · cases h
+  · next x y =>
+    split at h
+    · exact (dragged_silent w.look w.m made w.page _ h).toValid
+    · split at h
+      · cases h
+      · dsimp only at h
+        let on : Option Nat := match (laid ()).targetAt (App.pointAt x y) with | some (.menu on) => some on | _ => none
+        change (if ((Model.menuMoved w.m on).menu == w.m.menu) = true then none else some (Model.menuMoved w.m on)) = some made at h
+        by_cases hmv : ((Model.menuMoved w.m on).menu == w.m.menu) = true
+        · simp only [hmv, ↓reduceIte] at h; cases h
+        · simp only [hmv, Bool.false_eq_true, ↓reduceIte] at h
+          injection h with h
+          subst h
+          exact menuMoved_valid w.m on hp
+  · cases h
+
+/-! ## 3. Window Lifting (`settled`, `respond`, `step`) -/
+
+/-- `Window.grounding` only moves the selection / caret, leaving document,
+folds, undo/redo, dirty, quitAsked, menu, prompt, and typingRun unchanged. -/
+theorem grounding_silent (w : Window) : SilentStep w.m w.grounding.1 := by
+  have hc : SilentStep w.m (Model.caretIn w.m) := caretIn_silent w.m
+  unfold Window.grounding
+  dsimp only
+  split
+  · split
+    · exact hc
+    · dsimp only
+      split
+      · exact hc.trans (restDrawn_silent w.reading _ _)
+      · exact hc.trans (selecting_silent _ none)
+  · exact hc
+
+/-- Exact model produced by `Window.settled`. -/
+theorem settled_m (w : Window) :
+    w.settled.m = ({ w.grounding.1 with reveal := false, toTop := false } : Model).taken := by
+  unfold Window.settled
+  rw [Window.scrolledTo_m, Window.edited_m]
+  exact Editor.emitted_all w.m { w.grounding.1 with reveal := false, toTop := false } (Window.grounding_base w)
+
+/-- `Window.settled` preserves all document/undo/menu/prompt fields. -/
+theorem settled_docSame (w : Window) : DocSame w.m w.settled.m := by
+  have hg := grounding_silent w
+  rw [settled_m]
+  exact ⟨hg.doc, hg.folds, hg.undo, hg.redo, hg.dirty, hg.quitAsked, hg.menu, hg.prompt, hg.typingRun⟩
+
+/-- Settling a window never changes the document (Candidate 1.4). -/
+theorem settled_doc (w : Window) : w.settled.m.doc = w.m.doc := (settled_docSame w).doc
+
+/-- Whole-event invariant bundle on `(a, b)`. -/
+def EventOk (a b : Model) : Prop :=
+  Accounted a b ∧
+  ((a.typingRun = true → a.undo ≠ []) → b.typingRun = true → b.undo ≠ []) ∧
+  (a.dirty = true → a.prompt = none → a.quitAsked = false → b.quitAsked = false) ∧
+  ((a.menu = none ∨ a.prompt = none) → (b.menu = none ∨ b.prompt = none))
+
+theorem EventOk.refl (a : Model) : EventOk a a :=
+  ⟨.nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, id⟩
+
+theorem EventOk.of_docSame {a b : Model} (h : DocSame a b) : EventOk a b :=
+  ⟨.nothing h.doc (congrArg List.length h.undo) (congrArg List.length h.redo),
+   fun hr ht => h.undo ▸ hr (h.typingRun ht),
+   fun _ _ hq => h.quitAsked.trans hq,
+   fun ho => by rw [h.menu, h.prompt]; exact ho⟩
+
+theorem EventOk.trans_docSame {a b c : Model} (ab : EventOk a b) (bc : DocSame b c) : EventOk a c :=
+  ⟨ab.1.trans_docSame bc,
+   fun hr ht => bc.undo ▸ ab.2.1 hr (bc.typingRun ht),
+   fun hd hp hq => bc.quitAsked.trans (ab.2.2.1 hd hp hq),
+   fun ho => by rw [bc.menu, bc.prompt]; exact ab.2.2.2 ho⟩
+
+theorem EventOk.docSame_trans {a b c : Model} (ab : DocSame a b) (bc : EventOk b c) : EventOk a c :=
+  ⟨Accounted.docSame_trans ab bc.1,
+   fun hr ht => bc.2.1 (fun hbt => ab.undo ▸ hr (ab.typingRun hbt)) ht,
+   fun hd hp hq => bc.2.2.1 (ab.dirty.trans hd) (ab.prompt.trans hp) (ab.quitAsked.trans hq),
+   fun ho => bc.2.2.2 (by rw [ab.menu, ab.prompt]; exact ho)⟩
+
+/-- Applying a `ValidStep` model through `w.edited m.emitted` followed by
+`Window.settled` satisfies `EventOk`. -/
+theorem edited_settled_ok (w : Window) (m : Model) (hv : ValidStep w.m m) :
+    EventOk w.m (w.edited m.emitted).settled.m := by
+  have hbase : m.base = w.m.toRead := hv.base.trans w.takenUp
+  have hm : (w.edited m.emitted).m = m.taken := by
+    rw [Window.edited_m]
+    exact Editor.emitted_all w.m m hbase
+  have hds1 : DocSame m (w.edited m.emitted).m := by
+    rw [hm]; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, id⟩
+  have hds : DocSame m (w.edited m.emitted).settled.m := hds1.trans (settled_docSame _)
+  exact EventOk.trans_docSame ⟨hv.accounted, hv.runJoins, hv.askedFirst, hv.oneOpen⟩ hds
+
+/-- `Window.sized` leaves the model unchanged. -/
+theorem sized_m (w : Window) (d : Density) (width height : Pixels) : (w.sized d width height).m = w.m := rfl
+
+/-- Helper for the default event branch of `Window.respond`. -/
+private theorem step_default_invariants (w w' : Window) (e : App.Event) (hs : single e)
+    (hw'm : w'.m = w.m)
+    (hres : w.respond e = (w', match w'.m.prompt with
+      | some p => Window.asked w' (fun _ => w'.laid) p e
+      | none => Window.unasked w' (fun _ => w'.laid) e)) :
+    EventOk w.m (w.step e).m := by
+  unfold Window.step
+  rw [hres]
+  cases hp : w'.m.prompt with
+  | some pr =>
+    dsimp only
+    cases ha : Window.asked w' (fun _ => w'.laid) pr e with
+    | none => rw [hw'm]; exact EventOk.refl w.m
+    | some made =>
+      have hok := edited_settled_ok w' made (asked_valid w' _ pr e made hp ha)
+      simpa [hw'm] using hok
+  | none =>
+    dsimp only
+    cases hu : Window.unasked w' (fun _ => w'.laid) e with
+    | none => rw [hw'm]; exact EventOk.refl w.m
+    | some made =>
+      have hok := edited_settled_ok w' made (unasked_valid w' _ e made hs hp hu)
+      simpa [hw'm] using hok
+
+theorem respond_press_left (w : Window) (x y : Float) (clicks mods : UInt32) :
+    w.respond (.press x y 0 true clicks mods) =
+      let p := App.pointAt x y
+      let laid (_ : Unit) := w.laid
+      match w.m.prompt with
+      | some pr => (w, Window.asked w laid pr (.press x y 0 true clicks mods))
+      | none =>
+        if w.m.menu.isNone && w.inOtherPane p && ((laid ()).targetAt p).isNone then
+          let sw := (w.edited (Model.perform w.reading w.m .switchPane).emitted).settled
+          (sw, some (pressed sw.look sw.m sw.page (p - sw.origin) clicks mods))
+        else (w, Window.unasked w laid (.press x y 0 true clicks mods)) := rfl
+
+private theorem perform_switchPane_silent (r : Model.Reading) (m : Model) :
+    SilentStep m (Model.perform r m .switchPane) := by
+  show SilentStep m (match m.split with
+    | some (other, right) => Model.restIfHidden r { m.change (.preset other) with split := some (m.preset, !right) }
+    | none => m)
+  cases m.split with
+  | none => exact SilentStep.refl m
+  | some p =>
+    exact SilentStep.trans
+      (⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, id⟩ :
+        SilentStep m { m.change (.preset p.1) with split := some (m.preset, !p.2) })
+      (restIfHidden_silent r _)
+
+/-- **Master whole-event theorem**: every atomic `Window.step` event satisfies
+`Accounted` (1.1), `run_joins` (1.1b), `asked_first` (1.7), and `one_open` (3.1e). -/
+theorem step_invariants (w : Window) (e : App.Event) (hs : single e) :
+    EventOk w.m (w.step e).m := by
+  cases e with
+  | resize width height =>
+    unfold Window.step Window.respond
+    dsimp only
+    rw [← sized_m w w.d (.ofDevice width.toNat) (.ofDevice height.toNat)]
+    exact EventOk.of_docSame (settled_docSame _)
+  | density d =>
+    unfold Window.step Window.respond
+    dsimp only
+    rw [← sized_m w d w.width w.height]
+    exact EventOk.of_docSame (settled_docSame _)
+  | leave => exact EventOk.refl w.m
+  | scroll x y dx dy =>
+    unfold Window.step Window.respond
+    dsimp only
+    by_cases hpr : w.m.prompt.isSome = true
+    · simp only [hpr, ↓reduceIte]; exact EventOk.refl w.m
+    · simp only [hpr, Bool.false_eq_true, ↓reduceIte]
+      by_cases hio : w.inOtherPane (App.pointAt x y) = true
+      · simp only [hio, ↓reduceIte]
+        cases w.other with
+        | some _ => exact EventOk.refl w.m
+        | none => rw [Window.scrolled_m]; exact EventOk.refl w.m
+      · simp only [hio, Bool.false_eq_true, ↓reduceIte]; rw [Window.scrolled_m]; exact EventOk.refl w.m
+  | press x y btn down clicks mods =>
+    by_cases hbd : btn = 0 ∧ down = true
+    · obtain ⟨rfl, rfl⟩ := hbd
+      unfold Window.step
+      rw [respond_press_left]
+      dsimp only
+      cases hp : w.m.prompt with
+      | some pr =>
+        dsimp only
+        cases ha : Window.asked w (fun _ => w.laid) pr (.press x y 0 true clicks mods) with
+        | none => exact EventOk.refl w.m
+        | some made => exact edited_settled_ok w made (asked_valid w _ pr _ made hp ha)
+      | none =>
+        dsimp only
+        by_cases hcond : (w.m.menu.isNone && w.inOtherPane (App.pointAt x y) && (w.laid.targetAt (App.pointAt x y)).isNone) = true
+        · simp only [hcond, ↓reduceIte]
+          have hpv := perform_switchPane_silent w.reading w.m
+          have hm : (w.edited (Model.perform w.reading w.m .switchPane).emitted).m =
+              (Model.perform w.reading w.m .switchPane).taken := by
+            rw [Window.edited_m]
+            exact Editor.emitted_all w.m _ (hpv.base.trans w.takenUp)
+          have hds0 : DocSame w.m (w.edited (Model.perform w.reading w.m .switchPane).emitted).m := by
+            rw [hm]
+            exact ⟨hpv.doc, hpv.folds, hpv.undo, hpv.redo, hpv.dirty, hpv.quitAsked, hpv.menu, hpv.prompt, hpv.typingRun⟩
+          have hds : DocSame w.m (w.edited (Model.perform w.reading w.m .switchPane).emitted).settled.m :=
+            hds0.trans (settled_docSame _)
+          exact EventOk.docSame_trans hds (edited_settled_ok _ _ (pressed_valid _ _ _ _ clicks mods))
+        · simp only [hcond, Bool.false_eq_true, ↓reduceIte]
+          cases hu : Window.unasked w (fun _ => w.laid) (.press x y 0 true clicks mods) with
+          | none => exact EventOk.refl w.m
+          | some made =>
+            exact edited_settled_ok w made (unasked_valid w (fun _ => w.laid) (.press x y 0 true clicks mods) made trivial hp hu)
+    · apply step_default_invariants w w (.press x y btn down clicks mods) hs rfl
+      unfold Window.respond
+      cases down with
+      | false =>
+        split
+        · contradiction
+        · contradiction
+        · contradiction
+        · contradiction
+        · next _ _ _ _ heq => cases heq
+        · rfl
+      | true =>
+        have hbn : btn ≠ 0 := fun h => hbd ⟨h, rfl⟩
+        split
+        · contradiction
+        · contradiction
+        · contradiction
+        · contradiction
+        · next _ _ _ _ heq => injection heq with _ _ hb; exact absurd hb hbn
+        · rfl
+  | move x y => exact step_default_invariants w (w.pointed (some (App.pointAt x y))) (.move x y) hs rfl rfl
+  | key code down mods => exact step_default_invariants w w (.key code down mods) hs rfl rfl
+  | text t => exact step_default_invariants w w (.text t) hs rfl rfl
+  | close => exact step_default_invariants w w .close hs rfl rfl
+  | focus on => exact step_default_invariants w w (.focus on) hs rfl rfl
+
+
+end Progred.Laws

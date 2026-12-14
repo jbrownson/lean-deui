@@ -63,25 +63,29 @@ def places (m : Model) (v : Value) : List CellId :=
   | none => []
 
 /-- After a value is written at a path, where the selection goes: into its
-first empty place, if it has one, else resting on it. -/
-partial def settle (m : Model) (path : Path) : Model :=
-  match m.at? path with
-  | some (.cell c) =>
-    if (m.doc.definition? c).isSome then settle (m.folding ((path, false) :: m.folds)) (path ++ [.follow])
-    else m.rest path
-  | some (.list .nil) => m.openAt (path ++ [.element (Position.between none none)])
-  | some v@(.record fields) =>
-    match v.kind? with
-    | some _ =>
-      match (places m v).find? fun l => (v.field? l).isNone with
-      | some l => m.openAt (path ++ [.key l])
-      | none =>
-        -- A place that's there but empty: a list to fill, as a lambda's body isn't.
-        match (places m v).find? fun l => v.field? l == some (.list .nil) && l != Kinds.params with
-        | some l => settle m (path ++ [.key l])
-        | none => m.rest path
-    | none => if fields.size == 0 then m.openAt path .label else m.rest path
-  | _ => m.rest path
+first empty place, if it has one, else resting on it. Bounded by `fuel`
+so a cyclic cell definition never loops. -/
+def settle (m : Model) (path : Path) (fuel : Nat := 32) : Model :=
+  match fuel with
+  | 0 => m.rest path
+  | fuel + 1 =>
+    match m.at? path with
+    | some (.cell c) =>
+      if (m.doc.definition? c).isSome then settle (m.folding ((path, false) :: m.folds)) (path ++ [.follow]) fuel
+      else m.rest path
+    | some (.list .nil) => m.openAt (path ++ [.element (Position.between none none)])
+    | some v@(.record fields) =>
+      match v.kind? with
+      | some _ =>
+        match (places m v).find? fun l => (v.field? l).isNone with
+        | some l => m.openAt (path ++ [.key l])
+        | none =>
+          -- A place that's there but empty: a list to fill, as a lambda's body isn't.
+          match (places m v).find? fun l => v.field? l == some (.list .nil) && l != Kinds.params with
+          | some l => settle m (path ++ [.key l]) fuel
+          | none => m.rest path
+      | none => if fields.size == 0 then m.openAt path .label else m.rest path
+    | _ => m.rest path
 
 /-- The model with the cell drawn open whose definition a path is to: a
 definition just given is shown, wherever its cell is drawn. For any
@@ -410,8 +414,10 @@ def typed (m : Model) (c : Char) : Model :=
         if !m.doc.writable m.library sel.path then m
         else if sel.path.getLast? == some (.key Kinds.name) then
           -- A name is text: the first letter writes it, and the rest type in it.
-          let m := m.put sel.path (Value.text c.toString)
-          { m.selecting (some { path := sel.path, editing := some (.line 1) }) with typingRun := true }
+          match m.write [.set sel.path (Value.text c.toString)] with
+          | some made =>
+            { (made.unfolded sel.path).selecting (some { path := sel.path, editing := some (.line 1) }) with typingRun := true }
+          | none => m
         else m.openAt sel.path sel.stage c.toString
 
 /-- The place of a path in what holds it: the holder's path and the step. -/
@@ -425,25 +431,28 @@ def positionsAt (m : Model) (path : Path) : List Position :=
   | _ => []
 
 /-- A place within the selected value: a field on a record, an element at
-a list's end, or its start. -/
-partial def within (m : Model) (path : Path) (first : Bool) : Model :=
-  match m.at? path with
-  | some (.record _) => m.openAt path .label
-  | some (.list items) =>
-    let p := if first then Position.between none (items.toList.head?.map (·.1))
-      else Position.between (items.toList.getLast?.map (·.1)) none
-    m.openAt (path ++ [.element p])
-  | some (.cell c) =>
-    if (m.doc.lookup? m.library c).isSome then within (m.folding ((path, false) :: m.folds)) (path ++ [.follow]) first
-    else m.openAt (path ++ [.follow])
-  | _ => m
+a list's end, or its start. Bounded by `fuel` so a cyclic cell never loops. -/
+def within (m : Model) (path : Path) (first : Bool) (fuel : Nat := 32) : Model :=
+  match fuel with
+  | 0 => m
+  | fuel + 1 =>
+    match m.at? path with
+    | some (.record _) => m.openAt path .label
+    | some (.list items) =>
+      let p := if first then Position.between none (items.toList.head?.map (·.1))
+        else Position.between (items.toList.getLast?.map (·.1)) none
+      m.openAt (path ++ [.element p])
+    | some (.cell c) =>
+      if (m.doc.lookup? m.library c).isSome then within (m.folding ((path, false) :: m.folds)) (path ++ [.follow]) first fuel
+      else m.openAt (path ++ [.follow])
+    | _ => m
 
 /-- A peer of the selected value: an element after it in its list, or
 before; a field on the plain record holding it. A value held by a record
 of a kind, a call's argument or an evaluation's expression, has no peers of
 its own: the peer is the record's; and a cell's definition's is the cell's. -/
-partial def peer (m : Model) (path : Path) (before : Bool) : Model :=
-  match parent? path with
+def peer (m : Model) (path : Path) (before : Bool) : Model :=
+  match h : parent? path with
   | some (holder, .element p) =>
     let positions := positionsAt m holder
     let earlier := (positions.filter (Position.lt · p)).getLast?
@@ -451,10 +460,32 @@ partial def peer (m : Model) (path : Path) (before : Bool) : Model :=
     let new := if before then Position.between earlier (some p) else Position.between (some p) later
     m.openAt (holder ++ [.element new])
   | some (holder, .key _) =>
+    have : holder.length < path.length := by
+      unfold parent? at h
+      cases hp : path.getLast? with
+      | none => simp [hp] at h
+      | some last =>
+        simp [hp] at h
+        rw [← h.1, List.length_dropLast]
+        cases path with
+        | nil => simp at hp
+        | cons _ _ => simp
     if ((m.at? holder).bind (·.kind?)).isSome && !holder.isEmpty then peer m holder before
     else m.openAt holder .label
-  | some (holder, .follow) => peer m holder before
+  | some (holder, .follow) =>
+    have : holder.length < path.length := by
+      unfold parent? at h
+      cases hp : path.getLast? with
+      | none => simp [hp] at h
+      | some last =>
+        simp [hp] at h
+        rw [← h.1, List.length_dropLast]
+        cases path with
+        | nil => simp at hp
+        | cons _ _ => simp
+    peer m holder before
   | none => within m path false
+termination_by path.length
 
 /-- Whether a hole is drawn at a path with no value: a kind's field, a
 list's element being added, or the definition of a cell that has none. -/
@@ -577,16 +608,97 @@ def delete (r : Reading) (m : Model) (sel : Selection) : Model :=
 
 /-! ## The clipboard -/
 
-/-- The definitions cells reach, from the document. -/
-partial def reach (d : Document) (todo : List CellId) (seen : Std.ExtTreeMap CellId Value := {}) :
-    Std.ExtTreeMap CellId Value :=
+/-- Collect definitions reachable from `todo`, removing each visited cell from
+`remaining` so termination is structural on `(remaining.size, todo.length)`. -/
+def reachGo (remaining : Std.ExtTreeMap CellId Value) (todo : List CellId)
+    (seen : Std.ExtTreeMap CellId Value) : Std.ExtTreeMap CellId Value :=
   match todo with
   | [] => seen
   | c :: rest =>
-    if seen.contains c then reach d rest seen
-    else match d.cells.get? c with
-      | some v => reach d (GidText.mentions v ++ rest) (seen.insert c v)
-      | none => reach d rest seen
+    if seen.contains c then reachGo remaining rest seen
+    else match h : remaining.get? c with
+      | some v =>
+        have : (remaining.erase c).size < remaining.size := by
+          have hmem : c ∈ remaining := by
+            cases hc : remaining.contains c with
+            | true => exact Std.ExtTreeMap.mem_iff_contains.mpr hc
+            | false =>
+              have hnone : remaining[c]? = none :=
+                Std.ExtTreeMap.getElem?_eq_none (by rw [Std.ExtTreeMap.mem_iff_contains, hc]; decide)
+              rw [Std.ExtTreeMap.get?_eq_getElem?, hnone] at h; cases h
+          have hcont : remaining.contains c = true := Std.ExtTreeMap.mem_iff_contains.mp hmem
+          rw [Std.ExtTreeMap.size_erase]
+          simp only [hcont, ↓reduceIte]
+          have hpos : 0 < remaining.size := by
+            rw [← Std.ExtTreeMap.length_toList]
+            have hmeml : (c, v) ∈ remaining.toList :=
+              Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some.mpr (by simpa [Std.ExtTreeMap.get?_eq_getElem?] using h)
+            cases hl : remaining.toList with
+            | nil => rw [hl] at hmeml; cases hmeml
+            | cons _ _ => simp
+          omega
+        reachGo (remaining.erase c) (GidText.mentions v ++ rest) (seen.insert c v)
+      | none => reachGo remaining rest seen
+termination_by (remaining.size, todo.length)
+
+/-- The definitions cells reach, from the document. -/
+def reach (d : Document) (todo : List CellId) (seen : Std.ExtTreeMap CellId Value := {}) :
+    Std.ExtTreeMap CellId Value :=
+  reachGo d.cells todo seen
+
+/-- Every cell collected by `reach` (starting from empty `seen`) is defined in `d.cells`. -/
+theorem reach_mem_cells (d : Document) (todo : List CellId) :
+    ∀ c ∈ reach d todo, c ∈ d.cells := by
+  have go : ∀ (rem : Std.ExtTreeMap CellId Value) (todo : List CellId) (seen : Std.ExtTreeMap CellId Value),
+      (∀ k, k ∈ rem → k ∈ d.cells) → (∀ k, k ∈ seen → k ∈ d.cells) →
+      ∀ c, c ∈ reachGo rem todo seen → c ∈ d.cells := by
+    intro rem todo seen hrem hseen c hc
+    induction rem, todo, seen using reachGo.induct with
+    | case1 rem seen =>
+      exact hseen c (by simpa [reachGo] using hc)
+    | case2 rem seen k rest hcont ih =>
+      unfold reachGo at hc
+      simp only [hcont, ↓reduceIte] at hc
+      exact ih hrem hseen hc
+    | case3 rem seen k rest hnc v hget _ ih =>
+      unfold reachGo at hc
+      have hnc' : seen.contains k = false := by
+        cases h' : seen.contains k
+        · rfl
+        · exact absurd h' hnc
+      simp only [hnc', Bool.false_eq_true, ↓reduceIte] at hc
+      split at hc
+      · next v' hget' =>
+        rw [hget] at hget'; injection hget' with hv; subst hv
+        have hk : k ∈ rem := by
+          cases hck : rem.contains k with
+          | true => exact Std.ExtTreeMap.mem_iff_contains.mpr hck
+          | false =>
+            have hnone : rem[k]? = none :=
+              Std.ExtTreeMap.getElem?_eq_none (by rw [Std.ExtTreeMap.mem_iff_contains, hck]; decide)
+            rw [Std.ExtTreeMap.get?_eq_getElem?, hnone] at hget; cases hget
+        apply ih
+        · intro x hx
+          exact hrem x (Std.ExtTreeMap.mem_of_mem_erase hx)
+        · intro x hx
+          rcases Std.ExtTreeMap.mem_insert.mp hx with hcmp | hx'
+          · have heq := Std.LawfulEqCmp.eq_of_compare hcmp
+            subst heq; exact hrem k hk
+          · exact hseen x hx'
+        · exact hc
+      · next hget' => rw [hget] at hget'; cases hget'
+    | case4 rem seen k rest hnc hget ih =>
+      unfold reachGo at hc
+      have hnc' : seen.contains k = false := by
+        cases h' : seen.contains k
+        · rfl
+        · exact absurd h' hnc
+      simp only [hnc', Bool.false_eq_true, ↓reduceIte] at hc
+      split at hc
+      · next hget' => rw [hget] at hget'; cases hget'
+      · exact ih hrem hseen hc
+  intro c hc
+  exact go d.cells todo {} (fun _ h => h) (fun _ h => by simp at h) c hc
 
 /-- The selected value as a document of its own, as text: the value as the
 root, with the definitions it reaches. -/

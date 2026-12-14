@@ -732,6 +732,219 @@ theorem redone_undone (m : Model) (step : List Change) (rest : List (List Change
     ⟨rfl, fun _ => rfl, rfl⟩
   exact (changing_sameDoc (m.changing step).2 made).symm.trans (changing_back step m)
 
+theorem changing_base (cs : List Change) (m : Model) : (m.changing cs).1.base = m.base := by
+  rw [changing_model]
+  induction cs generalizing m with
+  | nil => rfl
+  | cons c rest ih => exact ih (m.noting c)
+
+theorem changing_doc_eq (cs : List Change) : ∀ {a b : Model}, a.doc = b.doc →
+    (a.changing cs).1.doc = (b.changing cs).1.doc := by
+  intro a b h
+  rw [changing_model, changing_model]
+  induction cs generalizing a b with
+  | nil => exact h
+  | cons c rest ih =>
+    apply ih
+    cases c with
+    | write l v => show a.doc.written l v = b.doc.written l v; rw [h]
+    | document d => rfl
+    | select _ | folds _ | results _ | layouts _ | preset _ | projectionErrors _ => exact h
+
+theorem changing_menu (cs : List Change) (m : Model) : (m.changing cs).1.menu = m.menu := by
+  rw [changing_model]
+  induction cs generalizing m with
+  | nil => rfl
+  | cons c rest ih => exact ih (m.noting c)
+
+theorem changing_prompt (cs : List Change) (m : Model) : (m.changing cs).1.prompt = m.prompt := by
+  rw [changing_model]
+  induction cs generalizing m with
+  | nil => rfl
+  | cons c rest ih => exact ih (m.noting c)
+
+theorem changing_quitAsked (cs : List Change) (m : Model) : (m.changing cs).1.quitAsked = m.quitAsked := by
+  rw [changing_model]
+  induction cs generalizing m with
+  | nil => rfl
+  | cons c rest ih => exact ih (m.noting c)
+
+theorem changing_undo (cs : List Change) (m : Model) : (m.changing cs).1.undo = m.undo := by
+  rw [changing_model]
+  induction cs generalizing m with
+  | nil => rfl
+  | cons c rest ih => exact ih (m.noting c)
+
+theorem changing_redo (cs : List Change) (m : Model) : (m.changing cs).1.redo = m.redo := by
+  rw [changing_model]
+  induction cs generalizing m with
+  | nil => rfl
+  | cons c rest ih => exact ih (m.noting c)
+
+theorem changing_library (cs : List Change) (m : Model) : (m.changing cs).1.library = m.library := by
+  rw [changing_model]
+  induction cs generalizing m with
+  | nil => rfl
+  | cons c rest ih => exact (ih (m.noting c)).trans (by cases c <;> rfl)
+
+theorem changing_copied (cs : List Change) (m : Model) : (m.changing cs).1.copied = m.copied := by
+  rw [changing_model]
+  induction cs generalizing m with
+  | nil => rfl
+  | cons c rest ih => exact ih (m.noting c)
+
+theorem enact_copied (m : Model) (cs : List Change) (typing : Bool) : (m.enact cs typing).copied = m.copied :=
+  changing_copied cs m
+
+theorem enact_base (m : Model) (cs : List Change) (typing : Bool) : (m.enact cs typing).base = m.base :=
+  changing_base cs m
+
+theorem enact_menu (m : Model) (cs : List Change) (typing : Bool) : (m.enact cs typing).menu = m.menu :=
+  changing_menu cs m
+
+theorem enact_prompt (m : Model) (cs : List Change) (typing : Bool) : (m.enact cs typing).prompt = m.prompt :=
+  changing_prompt cs m
+
+theorem enact_quitAsked (m : Model) (cs : List Change) (typing : Bool) :
+    (m.enact cs typing).quitAsked = m.quitAsked :=
+  changing_quitAsked cs m
+
+theorem enact_redo (m : Model) (cs : List Change) (typing : Bool) : (m.enact cs typing).redo = [] := rfl
+
+theorem enact_typingRun (m : Model) (cs : List Change) (typing : Bool) :
+    (m.enact cs typing).typingRun = typing := rfl
+
+theorem enact_undo_len_step (m : Model) (cs : List Change) (typing : Bool)
+    (own : (typing && m.typingRun) = false ∨ m.undo = []) :
+    (m.enact cs typing).undo.length = m.undo.length + 1 := by
+  rcases own with h | h
+  · simp only [enact, h, List.length_cons]
+  · simp only [enact, h]
+    cases (typing && m.typingRun) <;> rfl
+
+theorem enact_undo_ne_nil (m : Model) (cs : List Change) (typing : Bool) :
+    (m.enact cs typing).undo ≠ [] := by
+  simp only [enact]
+  cases (typing && m.typingRun) <;> cases m.undo <;> simp
+
+theorem enact_undo_len_joined (m : Model) (cs : List Change) (step : List Change) (rest : List (List Change))
+    (hrun : m.typingRun = true) (hu : m.undo = step :: rest) :
+    (m.enact cs true).undo.length = m.undo.length := by
+  simp only [enact, hrun, hu, Bool.and_self]
+  split <;> simp
+
+theorem write_base (m made : Model) (ws : List Write) (typing : Bool) (h : m.write ws typing = some made) :
+    made.base = m.base := by
+  simp only [write, Option.map_eq_some_iff] at h
+  obtain ⟨_, _, rfl⟩ := h
+  exact enact_base m _ typing
+
+theorem undone_base (m : Model) : m.undone.base = m.base := by
+  unfold undone
+  cases m.undo with
+  | nil => rfl
+  | cons step rest => exact changing_base step m
+
+theorem undone_menu (m : Model) : m.undone.menu = m.menu := by
+  unfold undone
+  cases m.undo with
+  | nil => rfl
+  | cons step rest => exact changing_menu step m
+
+theorem undone_prompt (m : Model) : m.undone.prompt = m.prompt := by
+  unfold undone
+  cases m.undo with
+  | nil => rfl
+  | cons step rest => exact changing_prompt step m
+
+theorem undone_quitAsked (m : Model) : m.undone.quitAsked = m.quitAsked := by
+  unfold undone
+  cases m.undo with
+  | nil => rfl
+  | cons step rest => exact changing_quitAsked step m
+
+theorem undone_typingRun (m : Model) (hne : m.undo ≠ []) : m.undone.typingRun = false := by
+  cases hu : m.undo with
+  | nil => exact absurd hu hne
+  | cons step rest => rw [undone_step m step rest hu]; rfl
+
+theorem redone_base (m : Model) : m.redone.base = m.base := by
+  unfold redone
+  cases m.redo with
+  | nil => rfl
+  | cons step rest => exact changing_base step m
+
+theorem redone_menu (m : Model) : m.redone.menu = m.menu := by
+  unfold redone
+  cases m.redo with
+  | nil => rfl
+  | cons step rest => exact changing_menu step m
+
+theorem redone_prompt (m : Model) : m.redone.prompt = m.prompt := by
+  unfold redone
+  cases m.redo with
+  | nil => rfl
+  | cons step rest => exact changing_prompt step m
+
+theorem redone_quitAsked (m : Model) : m.redone.quitAsked = m.quitAsked := by
+  unfold redone
+  cases m.redo with
+  | nil => rfl
+  | cons step rest => exact changing_quitAsked step m
+
+theorem redone_typingRun (m : Model) (hne : m.redo ≠ []) : m.redone.typingRun = false := by
+  cases hr : m.redo with
+  | nil => exact absurd hr hne
+  | cons step rest => rw [redone_step m step rest hr]; rfl
+
+theorem opened_base (m : Model) (doc : Document) (file : Option String) : (m.opened doc file).base = m.base := rfl
+
+theorem undone_sameDoc {a b : Model} (h : a.sameDoc b) (hu : a.undo = b.undo) :
+    a.undone.sameDoc b.undone := by
+  cases hs : a.undo with
+  | nil =>
+    have hb : b.undo = [] := hu.symm.trans hs
+    simp only [undone, hs, hb]
+    exact h
+  | cons step rest =>
+    have hb : b.undo = step :: rest := hu.symm.trans hs
+    rw [undone_step a step rest hs, undone_step b step rest hb]
+    exact changing_sameDoc' step h
+
+theorem redone_sameDoc {a b : Model} (h : a.sameDoc b) (hr : a.redo = b.redo) :
+    a.redone.sameDoc b.redone := by
+  cases hs : a.redo with
+  | nil =>
+    have hb : b.redo = [] := hr.symm.trans hs
+    simp only [redone, hs, hb]
+    exact h
+  | cons step rest =>
+    have hb : b.redo = step :: rest := hr.symm.trans hs
+    rw [redone_step a step rest hs, redone_step b step rest hb]
+    exact changing_sameDoc' step h
+
+/-- Generalized `enact_undone`: also holds when `m.undo = []` (even if `typing`
+and `m.typingRun` are both true), and when only `doc` and `undo` match (so
+subsequent `folding` / `selecting` after `write` still undoes cleanly to `m`). -/
+theorem enact_undone_of_doc (m a : Model) (changes : List Change) (typing : Bool)
+    (own : (typing && m.typingRun) = false ∨ m.undo = [])
+    (hdoc : a.doc = (m.enact changes typing).doc)
+    (hundo : a.undo = (m.enact changes typing).undo) :
+    a.undone.sameDoc m := by
+  have hstep : (m.enact changes typing).undo =
+      ((m.changing changes).2 ++ [.select (m.selection.map (·.rested)), .folds m.folds]) :: m.undo := by
+    rcases own with h | h
+    · simp only [enact, h]
+    · simp only [enact, h]
+      cases (typing && m.typingRun) <;> rfl
+  rw [undone_step a _ m.undo (hundo.trans hstep)]
+  show (a.changing ((m.changing changes).2 ++ [.select (m.selection.map (·.rested)), .folds m.folds])).1.sameDoc m
+  rw [changing_append]
+  have h1 : (a.changing (m.changing changes).2).1.doc = ((m.changing changes).1.changing (m.changing changes).2).1.doc :=
+    changing_doc_eq (m.changing changes).2 hdoc
+  have h2 := changing_back changes m
+  exact ⟨(congrArg (·.root) h1).trans h2.1, fun k => (congrArg (·.cells[k]?) h1).trans (h2.2.1 k), rfl⟩
+
 /-- A fresh cell id, and the model without it. -/
 def fresh (m : Model) : CellId × Model :=
   match m.ids with
