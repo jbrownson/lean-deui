@@ -245,8 +245,8 @@ def valueOffers (m : Model) (path : Path) (query : String) : List Offer :=
         match m.write [.define id (Builtin.named query), .set path (.cell id)] with
         | some made => (made.unfolded path).rest path
         | none => m⟩]
-    -- Among a lambda's parameters, what's typed is first a new parameter's name.
-    let inParams := path.dropLast.getLast? == some (.key Kinds.params)
+    -- Among a lambda's parameters or a let binding, what's typed is first a new variable cell.
+    let inParams := path.dropLast.getLast? == some (.key Kinds.params) || path.getLast? == some (.key Kinds.binding)
     (if inParams then named ++ custom ++ exact ++ ranked 0 ++ ranked 1
       else readings ++ custom ++ exact ++ ranked 0 ++ ranked 1 ++ named) ++
       (if query.isEmpty then [] else [text query])

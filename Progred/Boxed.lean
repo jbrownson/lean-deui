@@ -282,6 +282,12 @@ def lambda (path : Path) (fields : List (CellId × Value)) : Form :=
   let head := [nameAt w path fields "λ", t " ", at_ w path fields Kinds.params] ++ returns
   .alt (.row (head ++ [dim " → ", body])) (.col [.row (head ++ [dim " →"]), .indent body])
 
+/-- A local binding: `let x = val in body`, or stacked with `body` indented under it. -/
+def let_ (path : Path) (fields : List (CellId × Value)) : Form :=
+  let head := .row [t "let " .name, at_ w path fields Kinds.binding, dim " = ", at_ w path fields Kinds.value]
+  let body := at_ w path fields Kinds.body
+  .alt (.row [head, t " in " .name, body]) (.col [head, .indent body] 2)
+
 /-- A call: the function, then its arguments by parameter; a function
 written between two arguments goes between them. -/
 def call (path : Path) (fields : List (CellId × Value)) : Form :=
@@ -344,6 +350,7 @@ def drawn (l : Label) : Form :=
         else if k == Kinds.section_ then section_ w l.path fields
         else if k == Kinds.evaluation then evaluation w l.path fields w.outcome
         else if k == Kinds.lambda then lambda w l.path fields
+        else if k == Kinds.let_ then let_ w l.path fields
         else if k == Kinds.call then call look w l.path fields
         else if k == Kinds.valueWrapper then
           .row [nameAt w l.path fields "name", t " = ", at_ w l.path fields Kinds.value]

@@ -90,6 +90,8 @@ def fieldHint (hint : Hint) (kind : Option CellId) (l : CellId) (kid : Value) : 
         else .value false
       else if k == Kinds.lambda then
         if l == Kinds.name then .name "λ" else if l == Kinds.params then .params else .value false
+      else if k == Kinds.let_ then
+        if l == Kinds.binding then .param else .value false
       else if k == Kinds.evaluation || k == Kinds.call then .value false
       else if l == Kinds.name then .name "name"
       else .value false

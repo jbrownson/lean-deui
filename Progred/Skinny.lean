@@ -96,6 +96,15 @@ def supplied (name : String) (args : Array Term) : M Term := do
   | "count", #[v] => `((Progred.Prelude.count $v))
   | "content", #[v] => `((Progred.Prelude.content $v))
   | "repeat", #[t, n] => `((String.join (List.replicate $n $t)))
+  | "hasField", #[v, l] => `((Progred.Prelude.hasField $v $l))
+  | "isKind", #[v, k] => `((Progred.Prelude.isKind $v $k))
+  | "elements", #[v] => `((Progred.Prelude.elements $v))
+  | "head", #[l, d] => `((List.headD $l $d))
+  | "tail", #[l] => `((List.tail $l))
+  | "isEmpty", #[l] => `((List.isEmpty $l))
+  | "nth", #[l, i, d] => `((List.getD $l $i $d))
+  | "greater", #[a, b] => `((decide ($a > $b)))
+  | "lessOrEqual", #[a, b] => `((decide ($a ≤ $b)))
   | _, _ => fail 0 s!"Lean has no function {name} of {args.size} arguments"
 
 variable (doc : Document) (lib : Library)
@@ -170,6 +179,18 @@ partial def term (bound : List CellId) (at_ : Where) (v : Value) : M Term := do
             | some type => `(Lean.Parser.Term.funBinder| ($(ident "p_" p) : $type))
             | none => `(Lean.Parser.Term.funBinder| $(ident "p_" p):ident)
           return tagged (← `(fun $(binders.toArray)* => $body))
+      else if k == Kinds.let_ then
+        match v.field? Kinds.binding, v.field? Kinds.value, v.field? Kinds.body with
+        | some (.cell b), some val, some bod =>
+          let valTerm ← term bound (into at_ [.key Kinds.value]) val
+          let bodTerm ← term (b :: bound) (into at_ [.key Kinds.body]) bod
+          match ← paramType bound b with
+          | some type => return tagged (← `(let $(ident "p_" b) : $type := $valTerm; $bodTerm))
+          | none => return tagged (← `(let $(ident "p_" b) := $valTerm; $bodTerm))
+        | none, _, _ => fail n "a let needs a binding"
+        | some (.cell _), none, _ => fail n "a let needs a value"
+        | some (.cell _), some _, none => fail n "a let needs a body"
+        | some _, _, _ => fail n "a let's binding must be a cell"
       else if k == Kinds.call then call bound at_ n v
       else if k == Kinds.valueWrapper then
         match v.field? Kinds.value with

@@ -284,6 +284,13 @@ theorem lambda_alt_stops (head : List Form) (body : Form) :
       stopItems (.col [.row (head ++ [Boxed.dim " →"]), .indent body]) := by
   simp [stopItems, stopItemsAll, stopItemsAll_append, Boxed.dim]
 
+/-- `let_` exposes the exact same stop occurrences and kid slots inline and
+stacked. -/
+theorem let_alt_stops (head body : Form) :
+    stopItems (.row [head, Boxed.t " in " .name, body]) =
+      stopItems (.col [head, .indent body] 2) := by
+  simp [stopItems, stopItemsAll, Boxed.t]
+
 /-- A `Field`'s inline and stacked forms expose the exact same stop occurrences
 and kid slots. -/
 theorem field_alt_stops (f : Boxed.Field) :

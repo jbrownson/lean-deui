@@ -51,6 +51,9 @@ or a new axiom. -/
 /-- info: 'Progred.Spec.lambda_alt_stops' depends on axioms: [propext] -/
 #guard_msgs in #print axioms Progred.Spec.lambda_alt_stops
 
+/-- info: 'Progred.Spec.let_alt_stops' depends on axioms: [propext] -/
+#guard_msgs in #print axioms Progred.Spec.let_alt_stops
+
 /-- info: 'Progred.Spec.braced_alt_stops' depends on axioms: [propext] -/
 #guard_msgs in #print axioms Progred.Spec.braced_alt_stops
 

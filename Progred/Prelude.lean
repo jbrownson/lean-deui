@@ -37,6 +37,18 @@ def part (label : String) : Value := call Layout.part [(Layout.partField, .cell 
 /-- A record's field, given the field's id: an empty record if it has none. -/
 def field (v : Value) (label : String) : Value := (v.field? (cell! label)).getD (.record .nil)
 
+/-- Whether a record holds a given field, by its id. -/
+def hasField (v : Value) (label : String) : Bool := (v.field? (cell! label)).isSome
+
+/-- Whether a value is a record of a given kind, by the kind's id. -/
+def isKind (v : Value) (kind : String) : Bool := v.kind? == some (cell! kind)
+
+/-- The elements of a GID list value (empty list for non-list values). -/
+def elements (v : Value) : List Value :=
+  match v with
+  | .list items => items.toList.map (·.2)
+  | _ => []
+
 /-- A value as a number: 0 if it isn't one. -/
 def number (v : Value) : Float :=
   match v.f64? with

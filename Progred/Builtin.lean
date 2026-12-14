@@ -50,9 +50,12 @@ def border := cell! "306349a54026143f1a60fb665f5dffe1"
 def borderChild := cell! "0412e3a3d9c9bb6740038768599b3afa"
 end Layout
 
-/-- The parameters that take a field's label, the cell itself, and not a
+/-- The parameters that take a field's label or kind cell itself, and not a
 value. -/
-def labelParams : List CellId := [Layout.partField, Layout.fieldLabel]
+def labelParams : List CellId :=
+  [Layout.partField, Layout.fieldLabel,
+   cell! "0b0fadb7ef95c569509144dd2acae98f",
+   cell! "23bf0deb0855f2f91d00d5d8968f3220"]
 
 def functions : List Function := [
   ⟨cell! "6f49af7620696d771b7a9d00550795aa", "add",
@@ -117,7 +120,26 @@ def functions : List Function := [
   ⟨cell! "a8e0ae90f569e8485cf51e759233a475", "count", [(cell! "51c60f7e8df75bfb1cd1b7c8a8011323", "of")], none⟩,
   ⟨cell! "1f69ef36f064749137baf0e16c170696", "content", [(cell! "afc20324d18afae369e9409eba08b433", "of")], none⟩,
   ⟨cell! "162cdf43aabfe4ec36ec8925f59067a2", "repeat",
-    [(cell! "44e5289c4c5811d5642389a427b22afe", "text"), (cell! "c126ee6e7b3a61db2f83596c8cf17ecc", "count")], none⟩]
+    [(cell! "44e5289c4c5811d5642389a427b22afe", "text"), (cell! "c126ee6e7b3a61db2f83596c8cf17ecc", "count")], none⟩,
+  ⟨cell! "924634389f1d340bd74978caba8585e2", "hasField",
+    [(cell! "9ea98b7e6164d438d11b4916d4fe9e31", "of"), (cell! "0b0fadb7ef95c569509144dd2acae98f", "field")], none⟩,
+  ⟨cell! "ee5de6892a2ffe88d54c23ac48e16337", "isKind",
+    [(cell! "2c4fc598231c082183a746ffb2f8888b", "of"), (cell! "23bf0deb0855f2f91d00d5d8968f3220", "kind")], none⟩,
+  ⟨cell! "c61b2a9658bc2efe71baaf6fa617adec", "elements",
+    [(cell! "c1b15a8f3150beaad673e0df3ea74f06", "of")], none⟩,
+  ⟨cell! "776b70fdb9e865facfba2df47e3de392", "head",
+    [(cell! "4c29563a2fb2a56cedc1c26bb590a803", "list"), (cell! "7af78f07d8c88def525cf489890c10f4", "default")], none⟩,
+  ⟨cell! "4f55186db6fdb8ed9bf73b7316394be3", "tail",
+    [(cell! "53151143ee65af08bf81f7f7b8c6fe3b", "list")], none⟩,
+  ⟨cell! "b4d9c0534d70c73217a083193c1ebe75", "isEmpty",
+    [(cell! "178d6a91bebb26cfe6c16eb1d1ef5e82", "list")], none⟩,
+  ⟨cell! "3c278d45fd0d9501a1c615513bf294e8", "nth",
+    [(cell! "bbee302169b7abd3acf19b24c1d8fec7", "list"), (cell! "8961585b127d5db1c79d9ff3897ad525", "index"),
+     (cell! "671e315261be595b6a6c057eb0135430", "default")], none⟩,
+  ⟨cell! "5e93877427c68d2fd45ce9c97a8c7b28", "greater",
+    [(cell! "9d43e5d4de4952975ed289c64a89db51", "a"), (cell! "1d97a9a6bb6299cab8367c437c98f77c", "b")], some ">"⟩,
+  ⟨cell! "1a4aca54d076842a85cd11fc91315936", "lessOrEqual",
+    [(cell! "5ae73ba3a8dfd825a9a925f6848cff85", "a"), (cell! "e0cdb1ed0961be50cb86d7515d4635f9", "b")], some "≤"⟩]
 
 /-- Whether a function is a type, or makes one. -/
 def Function.isType (f : Function) : Bool :=
@@ -138,6 +160,7 @@ def kinds : List (CellId × Value) := [
   (Kinds.evaluation, kind "evaluation" [Kinds.expression]),
   (Kinds.valueWrapper, kind "value wrapper" [Kinds.name, Kinds.value]),
   (Kinds.lambda, kind "lambda" [Kinds.name, Kinds.params, Kinds.body]),
+  (Kinds.let_, kind "let" [Kinds.binding, Kinds.value, Kinds.body]),
   (Kinds.call, kind "call" [Kinds.function]),
   (Kinds.section_, kind "section" [Kinds.name, Kinds.sectionBody]),
   (Kinds.notebook, kind "notebook" [Kinds.entries]),
@@ -154,6 +177,7 @@ def library : Library :=
     (Kinds.value, named "value"), (Kinds.expression, named "expression"),
     (Kinds.leanFunction, named "lean function"), (Kinds.type_, named "type"), (Kinds.returns, named "returns"),
     (Kinds.projection, named "projection"), (Kinds.offers, named "offers"), (Kinds.libraries, named "libraries"),
+    (Kinds.binding, named "binding"),
     (Kinds.true_, Value.ofKind Kinds.valueWrapper
       [(Kinds.name, Value.text "true"), (Kinds.value, Value.literal Kinds.bool [1])]),
     (Kinds.false_, Value.ofKind Kinds.valueWrapper

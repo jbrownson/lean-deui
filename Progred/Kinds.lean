@@ -59,6 +59,9 @@ def offers := cell! "f19d242378c0c22620d533a99af261c5"
 /-- External library documents referenced by a document root: a list of
 `.gid` file paths whose definitions are merged into the read-only library. -/
 def libraries := cell! "5764cb3c03d230997de6bbae85a9894c"
+/-- A local `let` binding expression: `{isa: let, binding, value, body}`. -/
+def let_ := cell! "1334f75321fa8ecbddf07da5247bd66d"
+def binding := cell! "db8c95ac5862bbfb4a2e04b1075f6254"
 
 end Kinds
 
