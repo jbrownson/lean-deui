@@ -262,26 +262,33 @@ no proofs (`Spike/Candidates.lean`), and how each fared when looked at.
   values. A parameter can have a type and a lambda what it returns; a
   lambda that calls itself needs both. Errors come back at the node
   they're about, which is drawn on red.
-- `Spec.lean`, `Axioms.lean`: Progred's human-readable behavioral
-  contract (`Progred/Spec.lean`, 21 proved laws): clipboard round-trip
-  (`clipping_roundTrip`), menu and shortcut consistency
-  (`all_covers_commands`, `keyed_shortcut`, `key_command_perform`,
+- `Spec.lean`, `Laws.lean`, `ActionLaws.lean`, `Protocol.lean`, `Axioms.lean`:
+  Progred's human-readable behavioral contract (`Progred/Spec.lean`, 40 proved
+  product laws): whole-event undo accounting (`accounted`, `run_joins`,
+  `undo_redo`, `moving_doc`, `settled_doc`, `asked_first`, `one_open`),
+  selection/scroll/escape laws (`escape_leaves`, `scroll_within`,
+  `press_nothing`), pure file/clipboard protocol (`save_then_open_doc`,
+  `save_ok_clears_dirty`, `save_err_keeps_dirty`, `open_err_keeps_doc`,
+  `cut_then_paste_restores`, `clipping_roundTrip`, `copied_reads`,
+  `pasted_value`, `pasted_line`), text editing (`text_written`,
+  `indexOfLineCol_lineColOf`, `shiftReturn_newline`), menu and shortcut
+  consistency (`all_covers_commands`, `keyed_shortcut`, `key_command_perform`,
   `menuTaken_disabled`), view presets and split panes (`preset_perform`,
   `drawn_raw`, `splitPane_perform`, `switchPane_perform`, `split_other_eq`),
-  multi-line text (`indexOfLineCol_lineColOf`, `shiftReturn_newline`), custom
-  offers and document libraries (`customOffers_included`,
+  custom offers and document libraries (`customOffers_included`,
   `library_merge_lookup`), and width-invariant stop preservation across inline
   vs. stacked forms (`elements_alt_stops`, `hug_alt_stops`, `braced_alt_stops`,
   `evaluation_alt_stops`, `lambda_alt_stops`, `let_alt_stops`,
   `choose_stopMarks_eq`). `Progred/Axioms.lean` guards every product law and
   internal engine law against `sorry` or extra axioms.
 - `Editor.lean`, `Entries.lean`, `Outside.lean`, `Main.lean`: the
-  model's edits; what reaches the editor from outside (fresh ids,
-  evaluations' results, what projections that are functions give and any
-  projection errors, external `.gid` libraries via `--lib` or a document's
-  `libraries` field, the clipboard, files read and written); and the program,
-  which runs Skinny evaluation and projection functions asynchronously on a
-  background task (`Outside.editsAsync`) so typing never blocks. The model's
+  model's edits; a thin `IO` runner (`Outside.lean`, delegating all state
+  transitions to the pure `Progred/Protocol.lean`) for what reaches the editor
+  from outside (fresh ids, evaluations' results, function projections and
+  errors, external `.gid` libraries via `--lib` or a document's `libraries`
+  field, the clipboard, platform dialogs, files read and written); and the
+  program, which runs Skinny evaluation and projection functions asynchronously
+  on a background task (`Outside.editsAsync`) so typing never blocks. The model's
   edits say what changed (`Model.lean`): a handler changes what's drawn only
   by a `Change`, which the model notes, so the state the window holds is
   the model the handler made (`emitted_all`). `Entries.lean` turns those

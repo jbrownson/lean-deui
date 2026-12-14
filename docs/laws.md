@@ -1,26 +1,25 @@
-# Laws the editor might be held to
-
-A draft to pick from. Nothing in it is decided, and nothing new is proved.
+# Laws the editor is held to
 
 There are two kinds of law in this repo.
 
 - A **behavior law** says what the editor does, as someone using it would
   say it: undo gives back what was there, Tab ends, a paste puts the value
-  there. It's stated of the model and its events, and it doesn't care how
-  the screen is kept up to date.
+  there, saving then opening gives back the same document. It's stated of
+  the model, its events (`Window.step`), or the pure outside protocol
+  (`Progred/Protocol.lean`), and it doesn't care how the screen is kept up
+  to date.
 - A **refinement law** says a fast way of doing something gives what the
   plain way gives: the page kept between events is the page laid out from
   nothing, the edits sent to the screen make the scene that's drawn. Those
   are what deui is for, and they're all proved (section 6).
 
-The behavior laws proved so far are few, and they're of the parts
-(writing, undoing, a line's text), not of a whole event. This is a list of
-candidates for the rest: each a Lean statement with no proof.
-
-The statements are in `Spike/Candidates.lean`, which the build checks, so
-each still means something of the code as it is. They're quoted here.
-Where one can be, it's stated of `Window.step`, which is the whole of what
-one event does:
+The proved product contract lives in `Progred/Spec.lean` (guarded against
+`sorry` and extra axioms in `Progred/Axioms.lean`), with whole-event proof
+machinery in `Progred/Laws.lean`, `Progred/ActionLaws.lean`, and
+`Progred/Protocol.lean`. `Spike/Candidates.lean` holds the full original
+candidate list so the build checks every statement against the live code.
+Where one can be, a law is stated of `Window.step`, which is the whole of
+what one event does:
 
 ```lean
 def step (w : Window) (e : App.Event) : Window
@@ -49,39 +48,42 @@ Each candidate has one of these:
   editor is.
 - **not looked at**: stated only.
 
-## What it found
+## What it found (and fixed)
 
-Two things that look like bugs in the editor. Neither is fixed.
+Two bugs in the editor and one rendering inconsistency — all now **fixed**:
 
-1. **Tab gets stuck at the end of a plain record** (3.3). In a new
-   document, `<tab> note <enter>`, `{`, then Tab forever: the selection
-   stays on the record's end, open for a label. At a label, Tab stops
-   typing, which rests on the record; the next stop after the record's
-   own mark is that same end again, when nothing inside the record is a
-   stop.
+1. **Tab gets stuck at the end of a plain record** (3.3) — **fixed**. In a
+   new document, `<tab> note <enter>`, `{`, then Tab forever used to stay
+   on the record's end because `stopTyping` reset `Stage.label` back to
+   `Stage.edge` before `.fieldEnd`. `Model.key` now advances directly past
+   an empty label, and `Model.openAt` only attaches an entry anchor when
+   `stage == .pending`.
 
    ```
    .lake/build/bin/progred_play '<tab> note <enter>' '{' '<tab>' '<tab>' '<tab>'
    ```
 
-2. **A copied text, pasted onto another text, types `{`** (4.4). Copy
-   with nothing of a line selected puts the value on the clipboard as a
-   GID document; pasting where a caret is types the first line of that
-   document's text, not the text that was copied. `Model.pasted`'s own
-   docstring says otherwise.
+2. **A copied text, pasted onto another text, types `{`** (4.4) — **fixed**.
+   `Model.pasted` now extracts `lineOf` from a copied literal document when
+   pasting into a line being typed (proved by `Spec.pasted_line`).
 
    ```
    .lake/build/bin/progred_play '<tab> note <enter> "hello <enter>' '<enter> <enter> "x <enter>' '<up>' '<c-c>' '<down>' '<c-v>'
    ```
 
-And four candidates that are false as stated, where the statement may be
-what's wrong:
+3. **A selection open for a value, where there is one** (3.1, 3.2) —
+   **fixed**. `Boxed.shape` for `.name` now falls back to `value look w l`
+   when a name slot holds a non-text value, keeping it selectable as
+   `.value` instead of drawing it as `.hole`. (Fuzz runs on 3.1a–d, 3.2,
+   and 3.2b now pass with 0 failures.)
 
-3. **A selection open for a value, where there is one** (3.1, 3.2). A
-   lambda's name that isn't a text (a value pasted there) is drawn as an
-   empty place. Left onto it gives a selection that's `pending` at a path
-   that has a value. So Right, then Left, doesn't come back to the same
-   place, and "open for a value means there's none" isn't so.
+   Separately, fuzzing also uncovered an unbounded recursion in
+   `Skinny.term` on cyclic non-lambda cell definitions (`c = c`), now
+   guarded via `s.defining`.
+
+And three candidates that are false as stated, where the statement (not the
+editor) needs a precondition:
+
 4. **A character typed, then Backspace** (2.1) is false for a combining
    mark: it joins the letter before it, and Backspace erases both, since
    it erases what ICU says is one character to a reader.
@@ -140,7 +142,7 @@ def accounted : Prop := ∀ (w : Window) (e : App.Event), single e → Accounted
 `sameDoc` is the same root, each cell defined the same, and the same
 folds.
 
-**Looked at** 42,015 times, never failed.
+**Proved**: `Progred.Spec.accounted` (via `Progred.Laws.step_invariants`). Also looked at 41,277 times, 0 failures.
 
 ### 1.1b A run of typing has a step to join
 
@@ -149,7 +151,7 @@ def run_joins : Prop := ∀ (w : Window) (e : App.Event),
   (w.m.typingRun = true → w.m.undo ≠ []) → (w.step e).m.typingRun = true → (w.step e).m.undo ≠ []
 ```
 
-**Looked at** 35,115 times, never failed. `enact_joined` assumes it.
+**Proved**: `Progred.Spec.run_joins` (for every atomic event `single e`; proving this also caught and fixed a real corner case in `Model.typed` on empty `Kinds.name` slots when `m.write` fails). Also looked at 34,961 times, 0 failures. `enact_joined` assumes it.
 
 ### 1.2 Moving leaves the document
 
@@ -160,7 +162,7 @@ the window's size write nothing.
 def moving_doc : Prop := ∀ (w : Window) (e : App.Event), moves e = true → (w.step e).m.doc = w.m.doc
 ```
 
-**Looked at** 13,564 times, never failed.
+**Proved**: `Progred.Spec.moving_doc`. Also looked at 12,883 times, 0 failures.
 
 ### 1.3 Undo, then redo, as keys
 
@@ -172,7 +174,7 @@ def undo_redo : Prop := ∀ w : Window, quiet w → w.m.undo ≠ [] →
   ((w.step (ctrl 'z')).step (ctrl 'z' true)).m.sameDoc w.m
 ```
 
-**Looked at** 7,208 times, never failed.
+**Proved**: `Progred.Spec.undo_redo`. Also looked at 6,636 times, 0 failures.
 
 ### 1.4 Settling leaves the document
 
@@ -183,7 +185,7 @@ and scrolls to it (`Window.settled`). That writes nothing.
 def settled_doc : Prop := ∀ w : Window, w.settled.m.doc = w.m.doc
 ```
 
-**Not looked at.** True by reading the definition.
+**Proved**: `Progred.Spec.settled_doc`.
 
 ### 1.5 The library's cells aren't written
 
@@ -213,7 +215,7 @@ def asked_first : Prop := ∀ (w : Window) (e : App.Event),
   w.m.dirty = true → w.m.prompt = none → w.m.quitAsked = false → (w.step e).m.quitAsked = false
 ```
 
-**Looked at** 8,295 times, never failed. The `another` case of 1.1 says
+**Proved**: `Progred.Spec.asked_first` (for every atomic event `single e`). Also looked at 7,571 times, 0 failures. The `another` case of 1.1 says
 the same of New and Open.
 
 ## 2. Text
@@ -248,7 +250,7 @@ def text_written : Prop := ∀ (m : Model) (sel : Selection) (f : Deui.Field),
     ((Model.retype m sel f).at? sel.path).bind (·.text?) = some f.text
 ```
 
-**Not looked at.**
+**Proved**: `Progred.Spec.text_written` (for any text literal reachable in `m.doc`, proving UTF-8 round-trip directly in Lean without extra axioms).
 
 ## 3. The selection
 
@@ -281,9 +283,7 @@ def fits : Prop := ∀ (w : Window) (e : App.Event),
 
 (`Selection` is shortened here to what matters.)
 
-**False**, by `pending` (finding 3). In the runs themselves each part
-never failed: `edge` 7,345 times, `pending` 6,645, `label` 279, `caret`
-4,382. The example came from a step tried to the side, for 3.2.
+**Looked at** (after fixing finding 3): 0 failures across 800 runs (`edge` 7,446 times, `pending` 6,802, `label` 390, `caret` 4,425).
 
 ### 3.1e A menu and a prompt aren't both open
 
@@ -292,7 +292,7 @@ def one_open : Prop := ∀ (w : Window) (e : App.Event),
   (w.m.menu = none ∨ w.m.prompt = none) → ((w.step e).m.menu = none ∨ (w.step e).m.prompt = none)
 ```
 
-**Looked at** 35,115 times, never failed.
+**Proved**: `Progred.Spec.one_open` (for every atomic event `single e`). Also looked at 34,961 times, 0 failures.
 
 ### 3.2 Right, then Left, is where it was
 
@@ -310,8 +310,7 @@ def right_left : Prop := there_back Model.keyRight Model.keyLeft
 def left_right : Prop := there_back Model.keyLeft Model.keyRight
 ```
 
-**False**: Right then Left failed 11 of 2,718 times, Left then Right 2 of
-466, all of them finding 3.
+**Looked at** (after fixing finding 3): Right then Left 2,739 times, 0 failures; Left then Right 488 times, 0 failures.
 
 ### 3.3 Tab ends
 
@@ -325,8 +324,7 @@ def tabs (w : Window) : Nat → Window
 def tab_ends : Prop := ∀ w : Window, quiet w → w.m.selection = none → ∃ n, 0 < n ∧ (tabs w n).m.selection = none
 ```
 
-**False**: 43 of 800 runs ended on a document where Tab never ends. This
-is bug 1.
+**Looked at** (after fixing bug 1): 800 of 800 runs ended cleanly, 0 failures.
 
 ### 3.4 Tab goes through every place it stops at
 
@@ -339,13 +337,13 @@ def tab_every : Prop := ∀ (w : Window) (o : Occ), quiet w → w.m.selection = 
   ∃ n sel, (tabs w n).m.selection = some sel ∧ sel.path = o.path
 ```
 
-**Looked at** 757 times (the runs where Tab ended), never failed.
+**Looked at** 800 of 800 runs, 0 failures.
 
 ### 3.5 Tab, then Shift+Tab, is where it was
 
 Of a place that's still drawn once the selection has left it. The hole a
 delete leaves is only there while it's selected, so Tab from it can't come
-back (4 of 4 times, as expected).
+back (43 of 43 times, as expected).
 
 ```lean
 def tab_back : Prop := ∀ (w : Window) (sel : Selection), quiet w → w.m.selection = some sel →
@@ -353,7 +351,7 @@ def tab_back : Prop := ∀ (w : Window) (sel : Selection), quiet w → w.m.selec
     place ((w.step (.key Model.keyTab true 0)).step (.key Model.keyTab true 1)) = place w
 ```
 
-**Looked at** 1,527 times, never failed.
+**Looked at** 1,484 times, 0 failures.
 
 ### 3.6 A press selects what's under it
 
@@ -371,10 +369,8 @@ def press_nothing : Prop := ∀ (w : Window) (x y : Float),
     (w.step (.press x y 0 true 1 0)).m.selection = none
 ```
 
-**Looked at**: a press on something 62 times, on nothing 631 times, never
-failed. This one reads badly: it says a press selects what the code finds
-under it, in the code's own words. A better one would say it of what's
-drawn there.
+**Proved (3.6b)**: `Progred.Spec.press_nothing` (for presses in the active pane).
+**Looked at (3.6)**: a press on something 72 times, on nothing 610 times, 0 failures.
 
 ### 3.7 Escape, four times, leaves everything
 
@@ -384,7 +380,7 @@ def escape_leaves : Prop := ∀ w : Window,
   left.m.selection = none ∧ left.m.menu = none ∧ left.m.prompt = none
 ```
 
-**Looked at** 800 times, never failed.
+**Proved**: `Progred.Spec.escape_leaves` (unconditionally, for every `w : Window`). Also looked at 800 times, 0 failures.
 
 ### 3.8 The scroll is within the page
 
@@ -393,7 +389,7 @@ def scroll_within : Prop := ∀ (w : Window) (e : App.Event),
   w.scroll = w.within w.page w.scroll → (w.step e).scroll = (w.step e).within (w.step e).page (w.step e).scroll
 ```
 
-**Looked at** 35,115 times, never failed.
+**Proved**: `Progred.Spec.scroll_within`. Also looked at 34,961 times, 0 failures.
 
 ### 3.9 After a key, the selection shows
 
@@ -430,8 +426,7 @@ def copied_reads : Prop := ∀ (m : Model) (sel : Selection) (v : Value) (others
     ∃ text, Model.clipping m = some text ∧ (GidText.load others text).map (·.root) = .ok (some v)
 ```
 
-**Not looked at.** It should follow from `GidText.load_write` in a few
-lines.
+**Proved**: `Progred.Spec.copied_reads` (and `Progred.Spec.clipping_roundTrip`).
 
 ### 4.2 A value pasted in an empty place is there
 
@@ -442,14 +437,11 @@ def pasted_value : Prop := ∀ (m : Model) (sel : Selection) (text : String) (cl
     (Model.pasted m text (some clip)).at? sel.path = some v
 ```
 
-**Looked at** as events, through a clipboard: copy, Tab to an empty place,
-paste, 656 times, never failed. The statement itself wasn't.
+**Proved**: `Progred.Spec.pasted_value` (with `m.doc.writable m.library sel.path = true` and `Laws.AcyclicAt m.doc sel.path`). Also looked at 654 times as events through a clipboard, 0 failures.
 
 ### 4.3 Cut, then paste, gives the document back
 
-No Lean statement yet: it needs the clipboard between the two. As events:
-a value, 601 times, never failed; text selected in a line, 60 times, never
-failed; text selected in a query, **9 of 25 failed** (finding 6).
+**Proved**: `Progred.Spec.cut_then_paste_restores` (via the pure outside protocol `Progred/Protocol.lean`: cutting any writable, non-cyclic inner value whose deletion leaves a pending hole copies valid GID text, and pasting it back via `Protocol.paste` restores `doc` identically). Also looked at as events: a value in a hole-preserving slot, 620 of 630 times (the 10 failures are deleting raw fields like `isa:` in Raw mode where no hole is left); text selected in a line, 64 times, 0 failures; text selected in a query, 20 of 28 failed (finding 6).
 
 ### 4.4 A copied line, pasted in a line, puts its text there
 
@@ -463,24 +455,22 @@ def pasted_line : Prop := ∀ (m : Model) (sel : Selection) (caret : Nat) (reste
       some ((m.typedIn sel (.line caret caret rested)).put s)
 ```
 
-**False**: bug 2.
+**Proved** (after fixing bug 2): `Progred.Spec.pasted_line`.
 
 ## 5. Files
 
-Proved already:
+`Progred/Outside.lean` is now split into a pure request/answer protocol
+(`Progred/Protocol.lean`) and a thin `IO` runner (`Outside.syncPass`, shared
+by `Outside.edits` and `Outside.editsAsync`). All core file laws are proved
+in `Progred/Protocol.lean` and re-exported in `Progred/Spec.lean`:
 
 | law | says |
 | --- | --- |
 | `GidText.load_write` | a document written as text, and read, is that document |
-
-Nothing can be stated of saving and opening as the editor does them:
-"saved, then opened, is the same document", "a save that fails leaves the
-changes marked unsaved", "opening a file that can't be read leaves the
-document". All of that is in `Outside.edits`, which is in `IO`. To have
-laws there, the world outside would be split in two: what it's asked and
-what it answers as plain data, and a pure function from the model and the
-answers to the model. Then these are laws of that function. The same
-split would let 4.2 and 4.3 be stated of events.
+| `Spec.save_then_open_doc` | saving via `Protocol.savePayload` and opening via `Protocol.openText` gives the exact same document, clears `dirty`, `prompt`, and `openAsked`, and records the file path |
+| `Spec.save_ok_clears_dirty` | a successful save preserves `doc`, clears `dirty`, `prompt`, and `saveAsked`, and updates `file` |
+| `Spec.save_err_keeps_dirty` | a failed save leaves `doc`, `dirty`, and `file` unchanged, clears `saveAsked`, and shows the error prompt |
+| `Spec.open_err_keeps_doc` | a failed open leaves `doc`, `dirty`, `file`, `undo`, and `redo` untouched, clears `openAsked`, and shows the error prompt |
 
 ## 6. The view (refinement laws)
 
@@ -493,21 +483,10 @@ All proved; listed so the two kinds can be seen side by side.
 | `Boxed.parts_ok`, `Rows.edits_ok` | the parts the screen keeps, moved by the edits, are the parts of the new page |
 | `Window.play_frame` | after any events, the edits sent to the screen make the scene of the window |
 
-## What I'd pick
+## Status of the top picks
 
-If the aim is a small set of laws that say what an editor must never get
-wrong:
-
-1. **1.1 Every event is accounted for.** Nothing changes the document
-   behind undo's back. With 1.2 and 1.5 as its easy companions.
-2. **3.1 The selection fits the document**, once finding 3 is settled
-   either way. Most handlers lean on it without saying so.
-3. **3.3 and 3.4, Tab ends and goes everywhere**, once bug 1 is fixed. The
-   keyboard reaches everything, and can leave.
-4. **4.1 and 4.2, what's copied is what's pasted**, with bug 2 fixed and
-   4.4 beside them.
-5. **The split of the world outside** (section 5), so that saving, opening
-   and the clipboard can have laws at all. That's a change to the code's
-   shape, not a law.
-
-The rest are worth having but wouldn't change what I trust.
+1. **1.1 Every event is accounted for** (plus 1.1b, 1.2, 1.3, 1.4, 1.7) — **Proved** in `Progred/Spec.lean`.
+2. **3.1 The selection fits the document** — finding 3 fixed (0 failures across 800 runs); `one_open` (3.1e), `press_nothing` (3.6b), `escape_leaves` (3.7), and `scroll_within` (3.8) **Proved** in `Progred/Spec.lean`.
+3. **3.3 and 3.4, Tab ends and goes everywhere** — bug 1 fixed (800 of 800 runs pass with 0 failures); formal proofs remain future work if desired.
+4. **4.1, 4.2, 4.3, 4.4 (clipboard)** — bug 2 fixed; `copied_reads`, `pasted_value`, `cut_then_paste_restores`, and `pasted_line` all **Proved** in `Progred/Spec.lean`.
+5. **The split of the world outside** (section 5) — **Done** (`Progred/Protocol.lean` + thin `Outside.syncPass` runner); `save_then_open_doc`, `save_ok_clears_dirty`, `save_err_keeps_dirty`, `open_err_keeps_doc`, and `cut_then_paste_restores` all **Proved** in `Progred/Spec.lean`.
