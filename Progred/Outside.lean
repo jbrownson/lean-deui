@@ -1,5 +1,6 @@
 import Progred.Window
 import Progred.Skinny
+import Progred.Protocol
 
 /-!
 What reaches the editor from outside its pure update: fresh cell ids, what
@@ -161,26 +162,25 @@ def Dialogs.none : Dialogs := ⟨fun _ _ => pure false, pure .none, fun _ _ => p
 
 /-- A prompt that's the platform's to ask, asked: a file in its dialog, and
 the answer taken when it comes; whether to lose changes, in its message
-box. Where the platform can't ask, the window does, on a card. -/
+box. Where the platform can't ask, the window does, on a card. State
+transitions go through the pure `Protocol.dialog`. -/
 def asked (dialogs : Dialogs) (m : Model) : IO (Option Model) := do
   match m.prompt with
   | some (.file saving from_ false) =>
-    if ← dialogs.file saving from_ then return some { m with prompt := some (.file saving from_ true) }
-    else return some (m.askingPath saving from_)
-  | some (.file saving from_ true) =>
+    if ← dialogs.file saving from_ then return some (Protocol.dialog m .fileOpened)
+    else return some (Protocol.dialog m (.fileUnavailable none))
+  | some (.file _ _ true) =>
     match ← dialogs.answer with
-    | some (.ok (some path)) => return some (m.fileChosen saving path)
-    | some (.ok .none) => return some m.promptClosed
+    | some (.ok (some path)) => return some (Protocol.dialog m (.fileChosen path))
+    | some (.ok .none) => return some (Protocol.dialog m .cancelled)
     | some (.error why) =>
       -- Why is the platform's business; the window says only that it's asking instead.
       IO.eprintln s!"no file dialog: {why}"
-      return some (m.askingPath saving from_ (some "There's no file dialog here to ask with: type the path."))
+      return some (Protocol.dialog m (.fileUnavailable (some "There's no file dialog here to ask with: type the path.")))
     | .none => return .none
-  | some (.discard then_ false) =>
-    match ← dialogs.ask "Discard the changes that aren't saved?" "Discard" with
-    | some true => return some (m.promptAccepted (.discard then_ false))
-    | some false => return some m.promptClosed
-    | .none => return some { m with prompt := some (.discard then_ true) }
+  | some (.discard _ false) =>
+    let go ← dialogs.ask "Discard the changes that aren't saved?" "Discard"
+    return some (Protocol.dialog m (.discardAnswered go))
   | _ => return .none
 
 /-- Load external `.gid` library documents from file paths (resolving relative
@@ -197,6 +197,45 @@ def loadLibraries (files : Files) (baseDir : String) (paths : List String) : IO 
     | .error e => IO.eprintln s!"library {resolved}: {e}"
   return acc
 
+/-- Synchronous outside I/O pass shared by `edits` and `editsAsync`: fetches
+fresh IDs, clipboard, platform dialog answers, and file read/write outcomes,
+applying every state transition through the pure `Progred.Protocol`. -/
+def syncPass (files : Files) (dialogs : Dialogs) (clipboard : Clipboard) (m : Model) : IO (Model × Bool) := do
+  let mut m' := m.taken
+  let mut changed := false
+  if m.ids.length < 32 then
+    let more ← (List.range 64).mapM fun _ => CellId.new
+    m' := Protocol.addIds m' more
+    changed := true
+  if let some text := m.copied then
+    clipboard.set text
+    m' := Protocol.copyDelivered m'
+    changed := true
+  if m.pasteAsked then
+    let text ← clipboard.get
+    let clip ←
+      if !m'.prompt.isSome && text.trimAscii.startsWith "{" then
+        match ← GidText.parse text with
+        | .ok d => pure (some d)
+        | .error _ => pure none
+      else pure none
+    m' := Protocol.paste m' text clip
+    changed := true
+  if let some answered ← asked dialogs m' then
+    m' := answered
+    changed := true
+  if let some path := m'.saveAsked then
+    let result ← files.write path (Protocol.savePayload m)
+    m' := Protocol.saved m' path result
+    changed := true
+  if let some path := m'.openAsked then
+    let read ← match ← files.read path with
+      | .ok text => GidText.parse text
+      | .error e => pure (.error e)
+    m' := Protocol.opened m' path read
+    changed := true
+  return (m', changed)
+
 /-- The edits from outside, for a model: ids topped up, what was copied put
 on the clipboard, a paste asked for read from it, the platform asked what
 a prompt asks, a file written if a save was asked, one read if it was asked
@@ -205,56 +244,14 @@ can't be written, read or made sense of leaves the document as it is, and
 the window says why. -/
 unsafe def edits (rt : Run.Runtime) (memo : Memo) (functions : Functions) (files : Files)
     (dialogs : Dialogs) (clipboard : Clipboard) (m : Model) : IO (List Model.Edit) := do
-  let mut m' := m.taken
-  let mut changed := false
-  if m.ids.length < 32 then
-    let more ← (List.range 64).mapM fun _ => CellId.new
-    m' := { m' with ids := m'.ids ++ more }
-    changed := true
-  if let some text := m.copied then
-    clipboard.set text
-    m' := { m' with copied := none }
-    changed := true
-  if m.pasteAsked && m.prompt.isSome then
-    -- A paste asked while a path is being typed goes into the path.
-    m' := Model.promptTyped { m' with pasteAsked := false } (← clipboard.get)
-    changed := true
-  else if m.pasteAsked then
-    let text ← clipboard.get
-    let clip ←
-      if text.trimAscii.startsWith "{" then
-        match ← GidText.parse text with
-        | .ok d => pure (some d)
-        | .error _ => pure none
-      else pure none
-    m' := { (Model.pasted { m' with pasteAsked := false } text clip).caretIn with reveal := true }
-    changed := true
-  if let some answered ← asked dialogs m' then
-    m' := answered
-    changed := true
-  if let some path := m'.saveAsked then
-    match ← files.write path (GidText.write m.doc m.library) with
-    | .ok () => m' := { m' with dirty := false, file := some path, prompt := none }
-    | .error e => m' := { m' with prompt := some (.path true (.of path) (some e)) }
-    m' := { m' with saveAsked := none }
-    changed := true
-  if let some path := m'.openAsked then
-    let read ← match ← files.read path with
-      | .ok text => GidText.parse text
-      | .error e => pure (.error e)
-    match read with
-    | .ok doc => m' := { m'.opened doc (some path) with prompt := none }
-    | .error e => m' := { m' with prompt := some (.path false (.of path) (some e)) }
-    m' := { m' with openAsked := none }
-    changed := true
+  let (m', changed) ← syncPass files dialogs clipboard m
+  let mut m' := m'
+  let mut changed := changed
   if m'.stale then
     let (layouts, projErrs) ← project rt functions m'
     let results ← evaluate rt memo m'
-    -- What Lean gave goes in as changes, where it's not what's there.
-    if results != m'.results then m' := m'.change (.results results)
-    if layouts != m'.layouts.val then m' := m'.change (.layouts ⟨layouts⟩)
-    if projErrs != m'.projectionErrors.val then m' := m'.change (.projectionErrors ⟨projErrs⟩)
-    m' := { m' with stale := false }
+    let (m'', _) := Protocol.applyEval m' results layouts projErrs
+    m' := { m'' with stale := false }
     changed := true
   return if changed then m'.emitted else []
 
@@ -293,66 +290,22 @@ def AsyncEval.busy (a : AsyncEval) : IO Bool := do
   return (← a.task.get).isSome || (← a.queued.get).isSome
 
 /-- Interactive outside edits: ids, clipboard, dialogs and file I/O run
-synchronously; Skinny evaluations and function projections run on a
-background task and land as ordinary model edits when finished. -/
+synchronously via `syncPass`; Skinny evaluations and function projections
+run on a background task and land as ordinary model edits when finished. -/
 unsafe def editsAsync (rt : Run.Runtime) (memo : Memo) (functions : Functions) (async : AsyncEval)
     (files : Files) (dialogs : Dialogs) (clipboard : Clipboard) (m : Model) : IO (List Model.Edit) := do
-  let mut m' := m.taken
-  let mut changed := false
-  if m.ids.length < 32 then
-    let more ← (List.range 64).mapM fun _ => CellId.new
-    m' := { m' with ids := m'.ids ++ more }
-    changed := true
-  if let some text := m.copied then
-    clipboard.set text
-    m' := { m' with copied := none }
-    changed := true
-  if m.pasteAsked && m.prompt.isSome then
-    m' := Model.promptTyped { m' with pasteAsked := false } (← clipboard.get)
-    changed := true
-  else if m.pasteAsked then
-    let text ← clipboard.get
-    let clip ←
-      if text.trimAscii.startsWith "{" then
-        match ← GidText.parse text with
-        | .ok d => pure (some d)
-        | .error _ => pure none
-      else pure none
-    m' := { (Model.pasted { m' with pasteAsked := false } text clip).caretIn with reveal := true }
-    changed := true
-  if let some answered ← asked dialogs m' then
-    m' := answered
-    changed := true
-  if let some path := m'.saveAsked then
-    match ← files.write path (GidText.write m.doc m.library) with
-    | .ok () => m' := { m' with dirty := false, file := some path, prompt := none }
-    | .error e => m' := { m' with prompt := some (.path true (.of path) (some e)) }
-    m' := { m' with saveAsked := none }
-    changed := true
-  if let some path := m'.openAsked then
-    let read ← match ← files.read path with
-      | .ok text => GidText.parse text
-      | .error e => pure (.error e)
-    match read with
-    | .ok doc => m' := { m'.opened doc (some path) with prompt := none }
-    | .error e => m' := { m' with prompt := some (.path false (.of path) (some e)) }
-    m' := { m' with openAsked := none }
-    changed := true
+  let (m', changed) ← syncPass files dialogs clipboard m
+  let mut m' := m'
+  let mut changed := changed
   -- Harvest any finished background evaluation before launching the next.
   if let some t ← async.task.get then
     if ← IO.hasFinished t then
       async.task.set none
       match t.get with
       | .ok out =>
-        if out.results != m'.results then
-          m' := m'.change (.results out.results)
-          changed := true
-        if out.layouts != m'.layouts.val then
-          m' := m'.change (.layouts ⟨out.layouts⟩)
-          changed := true
-        if out.projErrs != m'.projectionErrors.val then
-          m' := m'.change (.projectionErrors ⟨out.projErrs⟩)
-          changed := true
+        let (m'', evalChanged) := Protocol.applyEval m' out.results out.layouts out.projErrs
+        m' := m''
+        if evalChanged then changed := true
       | .error _ => pure ()
   if m'.stale then
     async.queued.set (some m')

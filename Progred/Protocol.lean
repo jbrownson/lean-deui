@@ -1,0 +1,479 @@
+import Progred.ActionLaws
+
+/-!
+# Pure Outside Protocol & File/Clipboard Laws
+
+Separates the pure state transitions for outside effects (fresh IDs,
+clipboard copy/paste, platform dialogs, file save/open, and evaluation
+results) from the `IO` runner in `Progred/Outside.lean`.
+
+Because every state transition here is pure and total, we can prove the
+behavioral laws for files and the clipboard directly:
+- **Save then open round-trips the exact document** (`save_then_open_doc`).
+- **Successful save clears `dirty` and preserves `doc`** (`save_ok_clears_dirty`).
+- **Failed save leaves `doc` untouched and `dirty` unchanged** (`save_err_keeps_dirty`).
+- **Failed open leaves `doc`, `dirty`, `file`, `undo`, and `redo` untouched** (`open_err_keeps_doc`).
+- **Cut then paste restores the exact document** (`cut_then_paste_restores`).
+-/
+
+namespace Progred.Protocol
+
+open Progred
+
+/-- Outcome of asking the platform's file/discard dialog for a prompt. -/
+inductive DialogAnswer where
+  /-- Platform file dialog opened and is now waiting for the user. -/
+  | fileOpened
+  /-- Platform file dialog is unavailable; fall back to the in-window path prompt. -/
+  | fileUnavailable (problem : Option String := none)
+  /-- User picked a file path in the platform dialog. -/
+  | fileChosen (path : String)
+  /-- User cancelled the platform dialog. -/
+  | cancelled
+  /-- Platform discard confirmation answered (`some true` = discard, `some false` = cancel,
+  `none` = unavailable, show in-window card). -/
+  | discardAnswered (go : Option Bool)
+
+/-- Append freshly minted cell IDs to the model's pool. -/
+def addIds (m : Model) (more : List CellId) : Model :=
+  { m with ids := m.ids ++ more }
+
+/-- Clear the pending clipboard copy once delivered to the platform clipboard. -/
+def copyDelivered (m : Model) : Model :=
+  { m with copied := none }
+
+/-- Parse clipboard text as a GID document if it looks like one. -/
+def parseClip (text : String) (others : List (String × CellId) := []) : Option Document :=
+  if text.trimAscii.startsWith "{" then (GidText.load others text).toOption else none
+
+/-- Apply a clipboard paste answer: into the active path prompt if one is open,
+otherwise into the document via `Model.pasted`. -/
+def paste (m : Model) (text : String) (clip : Option Document) : Model :=
+  if m.prompt.isSome then
+    Model.promptTyped { m with pasteAsked := false } text
+  else
+    { (Model.pasted { m with pasteAsked := false } text clip).caretIn with reveal := true }
+
+/-- Apply a platform dialog answer to the model's current prompt. -/
+def dialog (m : Model) (answer : DialogAnswer) : Model :=
+  match m.prompt, answer with
+  | some (.file saving from_ false), .fileOpened =>
+    { m with prompt := some (.file saving from_ true) }
+  | some (.file saving from_ _), .fileUnavailable problem =>
+    m.askingPath saving from_ problem
+  | some (.file saving _ true), .fileChosen path =>
+    m.fileChosen saving path
+  | some (.file _ _ true), .cancelled =>
+    m.promptClosed
+  | some (.discard then_ false), .discardAnswered (some true) =>
+    m.promptAccepted (.discard then_ false)
+  | some (.discard _ false), .discardAnswered (some false) =>
+    m.promptClosed
+  | some (.discard then_ false), .discardAnswered none =>
+    { m with prompt := some (.discard then_ true) }
+  | _, _ => m
+
+/-- The serialized `.gid` text written to disk when saving a model. -/
+def savePayload (m : Model) : String :=
+  GidText.write m.doc m.library
+
+/-- Apply the outcome of writing `savePayload` to `path`. -/
+def saved (m : Model) (path : String) (result : Except String Unit) : Model :=
+  match result with
+  | .ok () => { m with dirty := false, file := some path, prompt := none, saveAsked := none }
+  | .error e => { m with prompt := some (.path true (.of path) (some e)), saveAsked := none }
+
+/-- Apply the outcome of reading and parsing a document from `path`. -/
+def opened (m : Model) (path : String) (result : Except String Document) : Model :=
+  match result with
+  | .ok doc => { m.opened doc (some path) with prompt := none, openAsked := none }
+  | .error e => { m with prompt := some (.path false (.of path) (some e)), openAsked := none }
+
+/-- Apply the outcome of reading raw `.gid` text from `path`, parsing it purely
+with `GidText.load`. -/
+def openText (m : Model) (path : String) (read : Except String String)
+    (others : List (String × CellId) := []) : Model :=
+  opened m path (read.bind (GidText.load others))
+
+/-- Apply finished evaluation and projection results to the model, noting
+only changes that actually differ from the current state. Returns the updated
+model and whether anything changed. -/
+def applyEval (m : Model) (results : List (Value × Outcome))
+    (layouts : List (Value × Value × Value)) (projErrs : List (CellId × String)) : Model × Bool :=
+  let (m, c1) := if results != m.results then (m.change (.results results), true) else (m, false)
+  let (m, c2) := if layouts != m.layouts.val then (m.change (.layouts ⟨layouts⟩), true) else (m, false)
+  let (m, c3) := if projErrs != m.projectionErrors.val then (m.change (.projectionErrors ⟨projErrs⟩), true) else (m, false)
+  (m, c1 || c2 || c3)
+
+/-! ## File Laws -/
+
+/-- **Save then open gives the exact same document**: serializing `m` via
+`savePayload` and opening that text into any model `m'` via `openText`
+recovers `m.doc` identically, clears `dirty`, `prompt`, and `openAsked`,
+and records `file = some path`. -/
+theorem save_then_open_doc (m m' : Model) (path : String) (others : List (String × CellId)) :
+    let out := openText m' path (.ok (savePayload m)) others
+    out.doc = m.doc ∧ out.dirty = false ∧ out.file = some path ∧
+      out.prompt = none ∧ out.openAsked = none := by
+  simp only [openText, opened, savePayload, Except.bind, GidText.load_write]
+  exact ⟨(Model.opened_doc m' m.doc (some path)).1, rfl, rfl, trivial, trivial⟩
+
+/-- **Successful save clears `dirty` and preserves `doc`**. -/
+theorem save_ok_clears_dirty (m : Model) (path : String) :
+    let out := saved m path (.ok ())
+    out.doc = m.doc ∧ out.dirty = false ∧ out.file = some path ∧
+      out.prompt = none ∧ out.saveAsked = none :=
+  ⟨rfl, rfl, rfl, rfl, rfl⟩
+
+/-- **Failed save leaves `doc` untouched and `dirty` unchanged** (in particular,
+a dirty document stays dirty), clears `saveAsked`, and reports the error. -/
+theorem save_err_keeps_dirty (m : Model) (path err : String) :
+    let out := saved m path (.error err)
+    out.doc = m.doc ∧ out.dirty = m.dirty ∧ out.file = m.file ∧
+      out.saveAsked = none ∧ out.prompt = some (.path true (.of path) (some err)) :=
+  ⟨rfl, rfl, rfl, rfl, rfl⟩
+
+/-- **Failed open leaves the document untouched**: whether reading or parsing
+fails, `doc`, `dirty`, `file`, `undo`, and `redo` are all unchanged, `openAsked`
+is cleared, and the error is shown in the path prompt. -/
+theorem open_err_keeps_doc (m : Model) (path err : String) :
+    let out := opened m path (.error err)
+    out.doc = m.doc ∧ out.dirty = m.dirty ∧ out.file = m.file ∧
+      out.undo = m.undo ∧ out.redo = m.redo ∧
+      out.openAsked = none ∧ out.prompt = some (.path false (.of path) (some err)) :=
+  ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+/-- **Failed file read leaves the document untouched** at the raw text level. -/
+theorem openText_err_keeps_doc (m : Model) (path err : String) (others : List (String × CellId)) :
+    let out := openText m path (.error err) others
+    out.doc = m.doc ∧ out.dirty = m.dirty ∧ out.file = m.file ∧
+      out.undo = m.undo ∧ out.redo = m.redo ∧ out.openAsked = none :=
+  ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+/-! ## Cut-then-Paste Law -/
+
+private theorem foldr_brought_nil (cells : Std.ExtTreeMap CellId Value) (d : Document)
+    (hsub : ∀ c ∈ cells, c ∈ d.cells) :
+    cells.foldr (init := ([] : List Model.Write))
+      (fun c v acc => if d.cells.contains c then acc else .define c v :: acc) = [] := by
+  rw [Std.ExtTreeMap.foldr_eq_foldr_toList]
+  have go : ∀ (xs : List (CellId × Value)), (∀ kv ∈ xs, kv.1 ∈ d.cells) →
+      xs.foldr (fun kv acc => if d.cells.contains kv.1 then acc else Model.Write.define kv.1 kv.2 :: acc) [] = [] := by
+    intro xs hxs
+    induction xs with
+    | nil => rfl
+    | cons kv rest ih =>
+      have hmem : kv.1 ∈ d.cells := hxs kv (by simp)
+      have hcont : d.cells.contains kv.1 = true := Std.ExtTreeMap.mem_iff_contains.mp hmem
+      simp only [List.foldr, hcont, ↓reduceIte]
+      exact ih (fun y hy => hxs y (by simp [hy]))
+  apply go
+  intro kv hkv
+  have hget := Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some.mp hkv
+  have hmem_cells : kv.1 ∈ cells := by
+    cases hc : cells.contains kv.1 with
+    | true => exact Std.ExtTreeMap.mem_iff_contains.mpr hc
+    | false =>
+      have hnone : cells[kv.1]? = none :=
+        Std.ExtTreeMap.getElem?_eq_none (by rw [Std.ExtTreeMap.mem_iff_contains, hc]; decide)
+      rw [hnone] at hget; cases hget
+  exact hsub kv.1 hmem_cells
+
+private theorem written_preserves_mem_cells (d : Document) (l : Location) (w : Option Value)
+    (hsteps : l.steps ≠ []) : ∀ c ∈ d.cells, c ∈ (d.written l w).cells := by
+  intro c hc
+  obtain ⟨start, steps⟩ := l
+  cases steps with
+  | nil => exact absurd rfl hsteps
+  | cons s rest =>
+    cases start with
+    | root => exact hc
+    | cell id =>
+      unfold Document.written Model.definedWithin
+      dsimp only
+      cases hd : d.cells[id]? with
+      | none => exact hc
+      | some r =>
+        simp only [Std.ExtTreeMap.mem_insert]
+        exact Or.inr hc
+
+private theorem written_lands_same (d : Document) (l : Location) (w : Option Value)
+    (hsteps : l.steps ≠ []) (hlands : d.lands l = true) :
+    (d.written l w).lands l = true := by
+  obtain ⟨start, steps⟩ := l
+  cases steps with
+  | nil => exact absurd rfl hsteps
+  | cons s rest =>
+    have hval_lands : ∀ r : Value, r.lands (s :: rest) = true → (r.written (s :: rest) w).lands (s :: rest) = true := by
+      intro r hr
+      have hback := Value.written_back (s :: rest) r w
+      have hput := Value.put_lands (s :: rest) (by simp) (r.written (s :: rest) w) (r.at? (s :: rest))
+      -- Direct: r.written (s :: rest) w preserves container structure along s :: rest
+      have go : ∀ (tp : TreePath), tp ≠ [] → ∀ (v : Value) (x : Option Value),
+          v.lands tp = true → (v.written tp x).lands tp = true := by
+        intro tp
+        induction tp with
+        | nil => intro h; exact absurd rfl h
+        | cons t ts ih =>
+          intro _ v x hv
+          cases ts with
+          | nil =>
+            cases v with
+            | cell _ | blob _ => cases t <;> simp [Value.lands, Value.fits] at hv
+            | record fields =>
+              cases t with
+              | element _ => simp [Value.lands, Value.fits] at hv
+              | key k => cases x <;> simp [Value.written, Value.put, Value.set, Value.without, Value.setStep, Value.withoutStep, Option.getD, Value.lands, Value.fits]
+            | list items =>
+              cases t with
+              | key _ => simp [Value.lands, Value.fits] at hv
+              | element p => cases x <;> simp [Value.written, Value.put, Value.set, Value.without, Value.setStep, Value.withoutStep, Option.getD, Value.lands, Value.fits]
+          | cons t2 ts2 =>
+            simp only [Value.lands] at hv
+            cases hst : v.step? t with
+            | none => rw [hst] at hv; cases hv
+            | some inner =>
+              rw [hst] at hv
+              simp only [Option.any_some] at hv
+              have hinner := ih (by simp) inner x hv
+              have hput_some := Value.put_lands (t2 :: ts2) (by simp) inner x
+              rw [hv] at hput_some
+              cases hp : inner.put (t2 :: ts2) x with
+              | none => rw [hp] at hput_some; cases hput_some
+              | some inner' =>
+                have hinner'_eq : inner.written (t2 :: ts2) x = inner' := by
+                  simp [Value.written, hp]
+                rw [hinner'_eq] at hinner
+                have hss := Value.setStep_some v t inner hst inner'
+                cases hv' : v.setStep t inner' with
+                | none => rw [hv'] at hss; cases hss
+                | some v' =>
+                  have hvw : v.written (t :: t2 :: ts2) x = v' := by
+                    cases x with
+                    | some xv =>
+                      have hset_inner : inner.set (t2 :: ts2) xv = some inner' := hp
+                      simp [Value.written, Value.put, Value.set, Bind.bind, hst, hset_inner, hv']
+                    | none =>
+                      have hwo_inner : inner.without (t2 :: ts2) = some inner' := hp
+                      simp [Value.written, Value.put, Value.without, Bind.bind, hst, hwo_inner, hv']
+                  rw [hvw]
+                  simp only [Value.lands, Value.step_setStep_same v t inner' v' hv', Option.any_some]
+                  exact hinner
+      exact go (s :: rest) (by simp) r w hr
+    cases start with
+    | root =>
+      unfold Document.lands Document.startValue? at hlands ⊢
+      cases hr : d.root with
+      | none => rw [hr] at hlands; cases hlands
+      | some r =>
+        rw [hr] at hlands
+        simp only [Option.any_some] at hlands
+        simp [Document.written, hr, hval_lands r hlands]
+    | cell id =>
+      unfold Document.lands at hlands ⊢
+      rw [Document.startValue_cell] at hlands ⊢
+      cases hr : d.cells[id]? with
+      | none => rw [hr] at hlands; cases hlands
+      | some r =>
+        rw [hr] at hlands
+        simp only [Option.any_some] at hlands
+        simp [Document.written, Model.definedWithin, hr, Std.ReflCmp.compare_self, hval_lands r hlands]
+
+/-- **Cut then paste restores the exact document**: cutting a selected value at
+a writable, non-cyclic inner path (whose deletion leaves a pending hole) copies
+its GID text to `copied`, and pasting that parsed GID text back via
+`Protocol.paste` restores `doc` identically. -/
+theorem cut_then_paste_restores (r : Model.Reading) (m : Model) (sel : Selection) (v : Value)
+    (l : Location)
+    (hs : m.selection = some sel)
+    (hed : sel.editing = none)
+    (hstage : sel.stage = .edge)
+    (hprompt : m.prompt = none)
+    (hwr : m.doc.writable m.library sel.path = true)
+    (hat : m.doc.at? sel.path = some v)
+    (hloc : m.doc.location? sel.path = some l)
+    (hsteps : l.steps ≠ [])
+    (hlands : m.doc.lands l = true)
+    (hacyc : Progred.Laws.AcyclicAt m.doc sel.path)
+    (hhole : ∀ made : Model, made.doc = m.doc.written l none → made.library = m.library →
+      Model.holeDrawn made sel.path = true) :
+    let cut := Model.perform r m .cut
+    ∃ text clip,
+      cut.copied = some text ∧
+      GidText.load [] text = .ok clip ∧
+      (paste (copyDelivered cut) text (some clip)).doc = m.doc := by
+  have hfind : m.at? sel.path = some v := Progred.Laws.Document.find?_of_at? m.doc m.library sel.path v hat
+  let text := GidText.write { root := some v, cells := Model.reach m.doc (GidText.mentions v) } m.library
+  let clip : Document := { root := some v, cells := Model.reach m.doc (GidText.mentions v) }
+  have hclip : Model.clipping m = some text := by simp [Model.clipping, hs, hfind, text]
+  have hload : GidText.load [] text = .ok clip := GidText.load_write clip m.library []
+  let m0 : Model := { m with copied := some text }
+  have hdel_doc : m0.doc.delete sel.path = some (m.doc.written l none) := by
+    show m.doc.delete sel.path = _
+    simp [Document.delete, hloc, Document.deleteAt_eq, hlands]
+  have hwd := Model.write_doc m0 [.delete sel.path] false
+  simp only [Model.Write.madeAll, Model.Write.made, hdel_doc, Option.bind_some] at hwd
+  cases hw : m0.write [.delete sel.path] false with
+  | none => rw [hw] at hwd; cases hwd
+  | some made =>
+    rw [hw] at hwd
+    simp only [Option.map_some, Option.some.injEq] at hwd
+    have hmade_lib : made.library = m.library := by
+      simp only [Model.write, Option.map_eq_some_iff] at hw
+      obtain ⟨_, _, rfl⟩ := hw
+      exact Model.changing_library _ m0
+    have hmade_copied : made.copied = some text := by
+      simp only [Model.write, Option.map_eq_some_iff] at hw
+      obtain ⟨_, _, rfl⟩ := hw
+      exact Model.enact_copied m0 _ false
+    have hmade_prompt : made.prompt = none := by
+      simp only [Model.write, Option.map_eq_some_iff] at hw
+      obtain ⟨_, _, rfl⟩ := hw
+      exact (Model.enact_prompt m0 _ false).trans hprompt
+    have hhd : Model.holeDrawn made sel.path = true := hhole made hwd hmade_lib
+    have hcut_eq : Model.perform r m .cut =
+        made.selecting (some { path := sel.path, stage := .pending, anchor := made.anchorFor sel.path }) := by
+      unfold Model.perform
+      simp only [hs, hed, hstage, hwr, beq_self_eq_true, Bool.and_self, ↓reduceIte, hclip]
+      show Model.delete r m0 sel = _
+      unfold Model.delete
+      have hfind0 : m0.at? sel.path = some v := hfind
+      simp only [hfind0, Option.isSome_some, hstage, beq_self_eq_true, Bool.and_self, ↓reduceIte]
+      rw [hw]
+      simp only [hhd, ↓reduceIte]
+    refine ⟨text, clip, ?_, hload, ?_⟩
+    · rw [hcut_eq]; exact hmade_copied
+    · let m1 : Model := { copyDelivered (Model.perform r m .cut) with pasteAsked := false }
+      have hm1_prompt : (copyDelivered (Model.perform r m .cut)).prompt = none := by
+        show (Model.perform r m .cut).prompt = none
+        rw [hcut_eq]; exact hmade_prompt
+      have hm1_doc : m1.doc = m.doc.written l none := by
+        show (Model.perform r m .cut).doc = _; rw [hcut_eq]; exact hwd
+      have hm1_lib : m1.library = m.library := by
+        show (Model.perform r m .cut).library = _; rw [hcut_eq]; exact hmade_lib
+      have hm1_sel : m1.selection = some { path := sel.path, stage := .pending, anchor := made.anchorFor sel.path } := by
+        show (Model.perform r m .cut).selection = _; rw [hcut_eq]; rfl
+      -- Every cell in clip.cells (= reach m.doc ...) is still in m1.doc.cells
+      have hsub : ∀ c ∈ clip.cells, c ∈ m1.doc.cells := by
+        intro c hc
+        rw [hm1_doc]
+        exact written_preserves_mem_cells m.doc l none hsteps c (Model.reach_mem_cells m.doc (GidText.mentions v) c hc)
+      have hbrought : clip.cells.foldr (init := ([] : List Model.Write))
+          (fun c d acc => if m1.doc.cells.contains c then acc else .define c d :: acc) = [] :=
+        foldr_brought_nil clip.cells m1.doc hsub
+      -- Location of sel.path in m1.doc is still l
+      have hloc1 : m1.doc.location? sel.path = some l := by
+        rw [hm1_doc]
+        unfold Document.location? at hloc ⊢
+        rcases hsp : Document.split sel.path with ⟨_ | toCell, steps⟩
+        · rw [hsp] at hloc; exact hloc
+        · rw [hsp] at hloc
+          dsimp only at hloc
+          cases htc : m.doc.at? toCell with
+          | none => rw [htc] at hloc; cases hloc
+          | some u =>
+            rw [htc] at hloc
+            cases u with
+            | blob _ | list _ | record _ => cases hloc
+            | cell cid =>
+              simp only [Option.some.injEq] at hloc
+              have htc' : (m.doc.written l none).at? toCell = some (.cell cid) := by
+                apply hacyc toCell steps cid (m.doc.written l none) hsp htc
+                · intro x
+                  rw [← hloc]
+                  cases steps with
+                  | nil => rw [← hloc] at hsteps; exact absurd rfl hsteps
+                  | cons _ _ =>
+                    unfold Document.written Model.definedWithin
+                    dsimp only
+                    cases hd : m.doc.cells[cid]? with
+                    | none => exact Or.inl rfl
+                    | some _ =>
+                      by_cases hxc : x = cid
+                      · exact Or.inr hxc
+                      · have hne_cmp : compare cid x ≠ .eq := fun h => hxc (Std.LawfulEqCmp.eq_of_compare h).symm
+                        exact Or.inl (by simp [Std.ExtTreeMap.getElem?_insert, hne_cmp])
+                · rw [← hloc]
+                  cases steps with
+                  | nil => rw [← hloc] at hsteps; exact absurd rfl hsteps
+                  | cons _ _ => rfl
+              dsimp only
+              rw [htc', ← hloc]
+      -- Writable still holds in m1.doc
+      have hwr1 : m1.doc.writable m1.library sel.path = true := by
+        rw [hm1_lib]
+        unfold Document.writable at hwr ⊢
+        rcases hsp : Document.split sel.path with ⟨_ | toCell, steps⟩
+        · rfl
+        · rw [hsp] at hwr
+          dsimp only at hwr
+          have htc : ∃ cid, m.doc.at? toCell = some (.cell cid) := by
+            unfold Document.location? at hloc
+            rw [hsp] at hloc
+            dsimp only at hloc
+            cases h1 : m.doc.at? toCell with
+            | none => rw [h1] at hloc; cases hloc
+            | some u =>
+              rw [h1] at hloc
+              cases u with
+              | cell cid => exact ⟨cid, rfl⟩
+              | blob _ | list _ | record _ => cases hloc
+          obtain ⟨cid, htc⟩ := htc
+          have htc_find : m.doc.find? m.library toCell = some (.cell cid) :=
+            Progred.Laws.Document.find?_of_at? m.doc m.library toCell (.cell cid) htc
+          rw [htc_find] at hwr
+          have htc1 : m1.doc.at? toCell = some (.cell cid) := by
+            unfold Document.location? at hloc hloc1
+            rw [hsp] at hloc hloc1
+            dsimp only at hloc hloc1
+            rw [htc] at hloc
+            cases h2 : m1.doc.at? toCell with
+            | none => rw [h2] at hloc1; cases hloc1
+            | some u =>
+              rw [h2] at hloc1
+              cases u with
+              | cell cid2 =>
+                simp only [Option.some.injEq] at hloc hloc1
+                rw [← hloc] at hloc1
+                injection hloc1 with hstart _
+                injection hstart with hcid
+                rw [hcid]
+              | blob _ | list _ | record _ => cases hloc1
+          dsimp only
+          rw [Progred.Laws.Document.find?_of_at? m1.doc m.library toCell (.cell cid) htc1]
+          exact hwr
+      -- Now m1.doc.set sel.path v = some m.doc!
+      have hlands1 : m1.doc.lands l = true := by
+        rw [hm1_doc]; exact written_lands_same m.doc l none hsteps hlands
+      have hval_l : m.doc.valueAt l = some v := (Document.location_value m.doc sel.path l hloc).trans hat
+      have hset1 : m1.doc.set sel.path v = some m.doc := by
+        simp only [Document.set, hloc1, Option.bind_some, Document.setAt_eq, hlands1, ↓reduceIte]
+        congr 1
+        rw [hm1_doc, ← hval_l, Document.written_back]
+      have hwd2 := Model.write_doc m1 [.set sel.path v] false
+      simp only [Model.Write.madeAll, Model.Write.made, hset1, Option.bind_some] at hwd2
+      cases hw2 : m1.write [.set sel.path v] false with
+      | none => rw [hw2] at hwd2; cases hwd2
+      | some made2 =>
+        rw [hw2] at hwd2
+        simp only [Option.map_some, Option.some.injEq] at hwd2
+        have hpn : (copyDelivered (Model.perform r m .cut)).prompt.isSome = false := by
+          rw [hm1_prompt]; rfl
+        show (paste (copyDelivered (Model.perform r m .cut)) text (some clip)).doc = m.doc
+        unfold paste
+        simp only [hpn, Bool.false_eq_true, ↓reduceIte]
+        rw [(Progred.Laws.caretIn_silent _).doc]
+        have hp_eq : Model.pasted m1 text (some clip) = (made2.unfolded sel.path).rest sel.path := by
+          unfold Model.pasted
+          simp only [hm1_sel, hwr1, Bool.false_and, Bool.false_eq_true, ↓reduceIte,
+            Bool.not_true, Option.bind_some]
+          change (match m1.write (clip.cells.foldr (init := []) (fun c d acc =>
+              if m1.doc.cells.contains c then acc else .define c d :: acc) ++ [.set sel.path v]) false with
+            | some made => (made.unfolded sel.path).rest sel.path
+            | none => m1) = _
+          rw [hbrought, List.nil_append, hw2]
+        change (Model.pasted m1 text (some clip)).doc = m.doc
+        rw [hp_eq]
+        exact ((Progred.Laws.unfolded_fold made2 sel.path).doc).trans hwd2
+
+end Progred.Protocol

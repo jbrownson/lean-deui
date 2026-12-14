@@ -72,6 +72,63 @@ or a new axiom. -/
 /-- info: 'Progred.Spec.library_merge_lookup' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.library_merge_lookup
 
+/-- info: 'Progred.Spec.accounted' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.accounted
+
+/-- info: 'Progred.Spec.run_joins' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.run_joins
+
+/-- info: 'Progred.Spec.moving_doc' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.moving_doc
+
+/-- info: 'Progred.Spec.undo_redo' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.undo_redo
+
+/-- info: 'Progred.Spec.settled_doc' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.settled_doc
+
+/-- info: 'Progred.Spec.asked_first' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.asked_first
+
+/-- info: 'Progred.Spec.text_written' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.text_written
+
+/-- info: 'Progred.Spec.one_open' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.one_open
+
+/-- info: 'Progred.Spec.press_nothing' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.press_nothing
+
+/-- info: 'Progred.Spec.escape_leaves' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.escape_leaves
+
+/-- info: 'Progred.Spec.scroll_within' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.scroll_within
+
+/-- info: 'Progred.Spec.copied_reads' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.copied_reads
+
+/-- info: 'Progred.Spec.pasted_value' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.pasted_value
+
+/-- info: 'Progred.Spec.pasted_line' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.pasted_line
+
+/-- info: 'Progred.Spec.save_then_open_doc' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.save_then_open_doc
+
+/-- info: 'Progred.Spec.save_ok_clears_dirty' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.save_ok_clears_dirty
+
+/-- info: 'Progred.Spec.save_err_keeps_dirty' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.save_err_keeps_dirty
+
+/-- info: 'Progred.Spec.open_err_keeps_doc' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.open_err_keeps_doc
+
+/-- info: 'Progred.Spec.cut_then_paste_restores' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.cut_then_paste_restores
+
 /-! ## Core Product & Engine Laws -/
 
 /-- info: 'Progred.Model.defined_other' depends on axioms: [propext, Classical.choice, Quot.sound] -/

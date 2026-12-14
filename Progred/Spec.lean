@@ -1,4 +1,5 @@
 import Progred.Window
+import Progred.Protocol
 
 /-!
 # Progred's Specification Surface
@@ -16,38 +17,51 @@ refactored or aggressively optimized without breaking these guarantees.
 ## What this contract covers
 
 1. **Data & Persistence**: records and lists are ordered without duplicates
-   by type (`Ordered.ascending`), and saving then loading any document gives
-   back that exact document (`GidText.load_write`).
-2. **Writes, Undo & Redo**: every document edit is invertible (`write_undone`,
-   `undone_redone`, `redone_undone`), typing runs coalesce into a single undo
-   step (`enact_joined`), and typed text is never lost (`retype_typed`).
-3. **Clipboard**: copying a selected value produces valid GID text that loads
-   back to that exact value and its reachable definitions (`clipping_roundTrip`).
-4. **Menus & Commands**: every `Command` appears in the menu bar
+   by type (`Ordered.ascending`), saving then loading any document gives
+   back that exact document (`GidText.load_write`), and the pure outside
+   protocol guarantees save/open round-trips and error safety
+   (`save_then_open_doc`, `save_ok_clears_dirty`, `save_err_keeps_dirty`,
+   `open_err_keeps_doc`).
+2. **Whole-Event Document, Undo & Safety Laws**: every atomic `Window.step`
+   event is accounted for by undo (`accounted`), typing runs always have an
+   undo step to join (`run_joins`), movement events never change the document
+   (`moving_doc`), Ctrl+Z followed by Ctrl+Shift+Z restores the document
+   (`undo_redo`), settling never changes the document (`settled_doc`), no
+   event quits unasked with unsaved changes (`asked_first`), and a menu and
+   a prompt are never both open (`one_open`).
+3. **Text Editing**: retyping a text literal writes its exact UTF-8 bytes
+   (`text_written`), typed text is never lost (`retype_typed`), `(line, col)`
+   round-trips (`indexOfLineCol_lineColOf`), and `Shift+Return` inserts a
+   newline (`shiftReturn_newline`).
+4. **Selection, Escape & Scroll**: starting with nothing selected, the
+   selection is always drawn (`Window.play_grounded`), four Escapes dismiss
+   everything (`escape_leaves`), pressing on empty space clears the selection
+   (`press_nothing`), and scroll stays clamped within the page
+   (`scroll_within`).
+5. **Clipboard**: copying a selected value produces valid GID text that loads
+   back to that exact value and its reachable definitions (`clipping_roundTrip`,
+   `copied_reads`), pasting a copied line into a line inserts its text
+   (`pasted_line`), pasting a value at a writable non-cyclic hole places it
+   there (`pasted_value`), and cutting then pasting restores the exact
+   document (`cut_then_paste_restores`).
+6. **Menus & Commands**: every `Command` appears in the menu bar
    (`all_covers_commands`), every command's shortcut maps uniquely back to it
    (`keyed_shortcut`), shortcuts invoke `Model.perform` (`key_command_perform`),
    and disabled menu entries are no-ops (`menuTaken_disabled`).
-5. **View Presets & Split Panes**: switching presets (`All`, `Plain`, `Raw`)
+7. **View Presets & Split Panes**: switching presets (`All`, `Plain`, `Raw`)
    updates only the active preset (`preset_perform`), in `Raw` mode every
    non-literal record draws as a raw record (`drawn_raw`), toggling a split
    pane preserves the document and selection (`splitPane_perform`), switching
    panes swaps the active and other presets (`switchPane_perform`), and the
    other pane renders with the other preset and no selection (`split_other_eq`).
-6. **Multi-line Text**: splitting a string into `(line, col)` and mapping back
-   round-trips for every character index (`indexOfLineCol_lineColOf`), and
-   `Shift+Return` inside writable non-name text inserts a newline
-   (`shiftReturn_newline`).
-7. **Custom Offers & Document Libraries**: a field's `offers` definitions
+8. **Custom Offers & Document Libraries**: a field's `offers` definitions
    appear in `Model.valueOffers` (`customOffers_included`), and merging an
    external library resolves its cells without shadowing built-ins or the
    document's own cells (`library_merge_lookup`).
-8. **Form Width Consistency**: both inline and stacked branches of Progred's
+9. **Form Width Consistency**: both inline and stacked branches of Progred's
    built-in `Form.alt` forms (`Elements`, `hug`, `braced`, `evaluation`,
    `lambda`, `let_`) expose the exact same sequence of stop occurrences and kid
    slots, and choosing any width preserves stop marks (`choose_stopMarks_eq`).
-9. **Selection Safety**: starting with nothing selected, the selection is
-   always somewhere drawn in the page after any sequence of events
-   (`Window.play_grounded`).
 10. **Engine Equivalence**: the incremental engine kept by `Window` always
     produces the exact same page as laying the document out from nothing
     (`Kept.pieces_eq`, `Window.pageFor_eq`), and incremental screen updates
@@ -725,5 +739,161 @@ theorem library_merge_lookup (doc : Document) (extra base : Library) (c : CellId
     doc.lookup? (Library.merge extra base) c = some v := by
   simp only [Document.lookup?, Library.merge, hnone, Option.orElse, List.find?_append, hfind]
   rfl
+
+/-! ## 7. Whole-Event Behavioral Laws (`Window.step`) -/
+
+/-- **1.1 Every atomic event is accounted for by undo**: every single
+`Window.step` event either leaves `doc`/undo/redo unchanged, adds one
+invertible undo step, joins an active typing run, performs an invertible undo
+or redo, or opens another document only when clean or after a prompt asked. -/
+theorem accounted (w : Boxed.Window) (e : App.Event) (hs : Laws.single e) :
+    Laws.Accounted w.m (w.step e).m :=
+  (Laws.step_invariants w e hs).1
+
+/-- **1.1b A run of typing has a step to join**: whenever `typingRun` is set,
+the undo stack is non-empty, preserved by every atomic event. -/
+theorem run_joins (w : Boxed.Window) (e : App.Event) (hs : Laws.single e)
+    (h : w.m.typingRun = true → w.m.undo ≠ []) :
+    (w.step e).m.typingRun = true → (w.step e).m.undo ≠ [] :=
+  (Laws.step_invariants w e hs).2.1 h
+
+/-- **1.2 Moving leaves the document**: arrows, Home, End, Escape, pointer
+moves/releases, scroll, leave, resize, and density never modify `doc`. -/
+theorem moving_doc (w : Boxed.Window) (e : App.Event) (hm : Laws.moves e = true) :
+    (w.step e).m.doc = w.m.doc :=
+  Laws.moving_doc w e hm
+
+/-- **1.3 Undo, then redo, as keys, gives the document back**. -/
+theorem undo_redo (w : Boxed.Window) (hq : Laws.quiet w) (hne : w.m.undo ≠ []) :
+    ((w.step (Laws.ctrl 'z')).step (Laws.ctrl 'z' true)).m.sameDoc w.m :=
+  Laws.undo_redo w hq hne
+
+/-- **1.4 Settling leaves the document**. -/
+theorem settled_doc (w : Boxed.Window) : w.settled.m.doc = w.m.doc :=
+  Laws.settled_doc w
+
+/-- **1.7 No quitting with unsaved changes, unasked**: when the document is
+dirty and no prompt is asking, no atomic event sets `quitAsked`. -/
+theorem asked_first (w : Boxed.Window) (e : App.Event) (hs : Laws.single e)
+    (hd : w.m.dirty = true) (hp : w.m.prompt = none) (hq : w.m.quitAsked = false) :
+    (w.step e).m.quitAsked = false :=
+  (Laws.step_invariants w e hs).2.2.1 hd hp hq
+
+/-- **2.2 A text is written as typed**: retyping any text literal in the
+document writes its exact UTF-8 bytes so reading `text?` back returns `f.text`. -/
+theorem text_written (m : Model) (sel : Selection) (f : Deui.Field)
+    (htext : ((m.doc.at? sel.path).bind (·.text?)).isSome = true) :
+    ((Model.retype m sel f).at? sel.path).bind (·.text?) = some f.text :=
+  Laws.text_written m sel f htext
+
+/-- **3.1e A menu and a prompt are never both open**, preserved by every
+atomic event. -/
+theorem one_open (w : Boxed.Window) (e : App.Event) (hs : Laws.single e)
+    (h : w.m.menu = none ∨ w.m.prompt = none) :
+    (w.step e).m.menu = none ∨ (w.step e).m.prompt = none :=
+  (Laws.step_invariants w e hs).2.2.2 h
+
+/-- **3.6b A press on nothing selects nothing**. -/
+theorem press_nothing (w : Boxed.Window) (x y : Float)
+    (hq : Laws.quiet w) (hactive : w.inOtherPane (App.pointAt x y) = false)
+    (hcard : w.laid.targetAt (App.pointAt x y) = none)
+    (hoff : ((w.page.pieceAt (App.pointAt x y - w.origin)).bind fun (at_, piece) =>
+      Boxed.occAt piece (App.pointAt x y - w.origin - at_)) = none) :
+    (w.step (.press x y 0 true 1 0)).m.selection = none :=
+  Laws.press_nothing w x y hq hactive hcard hoff
+
+/-- **3.7 Escape, four times, leaves everything**: from any window state,
+four Escape presses leave nothing selected, no menu open, and no prompt asking. -/
+theorem escape_leaves (w : Boxed.Window) :
+    let left := (List.replicate 4 (Laws.plainKey Model.keyEscape)).foldl Boxed.Window.step w
+    left.m.selection = none ∧ left.m.menu = none ∧ left.m.prompt = none :=
+  Laws.escape_leaves w
+
+/-- **3.8 The scroll stays within the page**, after any event, if it was
+before. -/
+theorem scroll_within (w : Boxed.Window) (e : App.Event)
+    (h : w.scroll = w.within w.page w.scroll) :
+    (w.step e).scroll = (w.step e).within (w.step e).page (w.step e).scroll :=
+  Laws.scroll_within w e h
+
+/-- **4.1 What's copied reads back** to the selected value's root. -/
+theorem copied_reads (m : Model) (sel : Selection) (v : Value) (others : List (String × CellId))
+    (hs : m.selection = some sel) (ha : m.at? sel.path = some v) :
+    ∃ text, Model.clipping m = some text ∧ (GidText.load others text).map (·.root) = .ok (some v) :=
+  Laws.copied_reads m sel v others hs ha
+
+/-- **4.2 A value pasted in an empty place is there**: pasting a parsed
+document at a writable, non-cyclic pending hole places its root value there. -/
+theorem pasted_value (m : Model) (sel : Selection) (text : String) (clip : Document) (v : Value)
+    (hs : m.selection = some sel) (hed : sel.editing = none) (hstage : sel.stage = .pending)
+    (hroot : clip.root = some v) (hwr : m.doc.writable m.library sel.path = true)
+    (hset : (m.doc.set sel.path v).isSome = true) (hacyc : Laws.AcyclicAt m.doc sel.path) :
+    (Model.pasted m text (some clip)).at? sel.path = some v :=
+  Laws.pasted_value m sel text clip v hs hed hstage hroot hwr hset hacyc
+
+/-- **4.4 A copied line, pasted in a line, puts its text there**. -/
+theorem pasted_line (m : Model) (sel : Selection) (caret : Nat) (rested : Bool)
+    (text : String) (clip : Document) (v : Value) (s : String)
+    (hs : m.selection = some sel) (he : sel.editing = some (.line caret caret rested))
+    (hroot : clip.root = some v) (hline : Model.lineOf v = some s)
+    (hnolf : ∀ c ∈ s.toList, c ≠ '\n' ∧ c ≠ '\r') :
+    let made := Model.pasted m text (some clip)
+    (made.selection.bind fun now => now.editing.map (made.typedIn now)) =
+      some ((m.typedIn sel (.line caret caret rested)).put s) :=
+  Laws.pasted_line m sel caret rested text clip v s hs he hroot hline hnolf
+
+/-! ## 8. Pure Outside Protocol Laws (Files & Cut-then-Paste) -/
+
+/-- **Save then open gives the exact same document**, clears `dirty`, `prompt`,
+and `openAsked`, and records the opened path. -/
+theorem save_then_open_doc (m m' : Model) (path : String) (others : List (String × CellId)) :
+    let out := Protocol.openText m' path (.ok (Protocol.savePayload m)) others
+    out.doc = m.doc ∧ out.dirty = false ∧ out.file = some path ∧
+      out.prompt = none ∧ out.openAsked = none :=
+  Protocol.save_then_open_doc m m' path others
+
+/-- **Successful save clears `dirty` and preserves `doc`**. -/
+theorem save_ok_clears_dirty (m : Model) (path : String) :
+    let out := Protocol.saved m path (.ok ())
+    out.doc = m.doc ∧ out.dirty = false ∧ out.file = some path ∧
+      out.prompt = none ∧ out.saveAsked = none :=
+  Protocol.save_ok_clears_dirty m path
+
+/-- **Failed save leaves `doc` untouched and `dirty` unchanged** (so a dirty
+document stays dirty) and shows the error prompt. -/
+theorem save_err_keeps_dirty (m : Model) (path err : String) :
+    let out := Protocol.saved m path (.error err)
+    out.doc = m.doc ∧ out.dirty = m.dirty ∧ out.file = m.file ∧
+      out.saveAsked = none ∧ out.prompt = some (.path true (.of path) (some err)) :=
+  Protocol.save_err_keeps_dirty m path err
+
+/-- **Failed open leaves the document untouched** (`doc`, `dirty`, `file`,
+`undo`, `redo` all unchanged) and shows the error prompt. -/
+theorem open_err_keeps_doc (m : Model) (path err : String) :
+    let out := Protocol.opened m path (.error err)
+    out.doc = m.doc ∧ out.dirty = m.dirty ∧ out.file = m.file ∧
+      out.undo = m.undo ∧ out.redo = m.redo ∧
+      out.openAsked = none ∧ out.prompt = some (.path false (.of path) (some err)) :=
+  Protocol.open_err_keeps_doc m path err
+
+/-- **Cut then paste restores the exact document**: cutting a selected value at
+a writable, non-cyclic inner path whose deletion leaves a pending hole copies
+valid GID text, and pasting that parsed clipboard text back restores `doc`
+identically. -/
+theorem cut_then_paste_restores (r : Model.Reading) (m : Model) (sel : Selection) (v : Value)
+    (l : Location)
+    (hs : m.selection = some sel) (hed : sel.editing = none) (hstage : sel.stage = .edge)
+    (hprompt : m.prompt = none) (hwr : m.doc.writable m.library sel.path = true)
+    (hat : m.doc.at? sel.path = some v) (hloc : m.doc.location? sel.path = some l)
+    (hsteps : l.steps ≠ []) (hlands : m.doc.lands l = true)
+    (hacyc : Laws.AcyclicAt m.doc sel.path)
+    (hhole : ∀ made : Model, made.doc = m.doc.written l none → made.library = m.library →
+      Model.holeDrawn made sel.path = true) :
+    let cut := Model.perform r m .cut
+    ∃ text clip,
+      cut.copied = some text ∧
+      GidText.load [] text = .ok clip ∧
+      (Protocol.paste (Protocol.copyDelivered cut) text (some clip)).doc = m.doc :=
+  Protocol.cut_then_paste_restores r m sel v l hs hed hstage hprompt hwr hat hloc hsteps hlands hacyc hhole
 
 end Progred.Spec
