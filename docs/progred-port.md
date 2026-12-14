@@ -727,43 +727,60 @@ driven under Xvfb):
   value, a label's cell too; a new field's label takes a cell, opening
   the field for its value, or selecting it if the record has it. With no
   place open it's a press.
-- The language: literals, lists, lambdas, calls, named values, references, the
-  supplied functions, evaluated by Lean, with the value and its type shown, or
-  Lean's error, in the document's names, and the value it's about on red.
-  Types on parameters and results, and a function that calls itself
-  (`fact {n: 10} → 3628800 : Nat`).
-- Projections defined in the document: a def's `projection` as a layout, and
-  as a function of the record (`examples/projections.gid`), their parts edited
-  in place.
+- The language: literals, lists, lambdas, `let` bindings (`let x = e in body`),
+  calls, named values, references, the supplied functions (arithmetic,
+  comparisons `=`, `<`, `>`, `≤`, booleans, strings, record/list helpers
+  `hasField`, `isKind`, `elements`, `head`, `tail`, `isEmpty`, `nth`), evaluated
+  by Lean, with the value and its type shown, or Lean's error, in the document's
+  names, and the value it's about on red. Types on parameters and results, and a
+  function that calls itself (`fact {n: 10} → 3628800 : Nat`).
+- Projections defined in the document: a def's `projection` as a layout
+  (`row`, `column`, `indent`, `either`, `words`, `faint`, `center`, `rule`,
+  `pad`, `border`, `part`), and as a function of the record
+  (`examples/projections.gid`), their parts edited in place, with projection
+  errors shown inline on affected records.
+- View presets (`All Projections`, `Plain`, `Raw GID`) in the View menu
+  (`Ctrl+1`, `Ctrl+2`, `Ctrl+3`) and side-by-side Split Panes (`Ctrl+\` to
+  toggle, `Ctrl+Shift+\` or clicking the other pane to switch focus, each pane
+  independently scrollable and holding its own view preset), proved in
+  `Progred/Spec.lean` alongside `Window.play_frame`.
+- Multi-line text literals: `Shift+Return` inserts a newline in writable
+  non-name text, `Up`/`Down` navigate lines inside multi-line text before
+  leaving, and carets, multi-line selections, and click/drag hit-testing work
+  across lines (`indexOfLineCol_lineColOf`, `shiftReturn_newline`).
+- Custom `offers` on definitions (a field def's `offers` list ranks custom
+  offers first when filling that field, `customOffers_included`) and external
+  `.gid` document libraries (`--lib <file.gid>` on the command line or a
+  document's `libraries` field, merged read-only without shadowing built-ins or
+  the document's own cells, `library_merge_lookup`).
+- Asynchronous Skinny evaluation (`Outside.editsAsync`) in the interactive
+  window so slow or diverging code doesn't freeze editing.
 - The page by derivative, down to a value's own boxes
   (`docs/boxes.md`): delimiters as tall as what they're round, a stacked
   list between one bracket down each side, a record's fields hugging
-  their labels. What the page costs, above, has what it takes.
+  their labels, and a proved resize fast path (`Box.ignoresGiven`,
+  `Box.margin`, `Put.again`) that skips relayout of unchanged parts on
+  window resize. What the page costs, above, has what it takes.
 
 Not here yet:
 
-- Panes, and the Raw, Plain and All presets; number scrubbing; names made
-  of parts.
+- Number scrubbing; names made of parts.
 - Of hover: the other places what the pointer is on is are marked for a
   cell only, the Rust version's also for the same place in a cell drawn
   twice, which one view doesn't do. An offers card that
   comes up under a pointer left still doesn't hide what's hovered
   beneath it until the pointer moves.
-- Offers defined in the document (a field's `offers`); libraries as documents;
-  the Rust layout's other nodes (`center`, `rule`, `pad`, `border`, `drawing`,
-  `at`, `jump`, handlers); a place to see a projection's error, which goes to
-  the terminal; a projection's fields it doesn't draw, which aren't shown.
-- Definitions that refer to each other in a circle; `match`, `let`, structures:
-  Skinny is expressions, lambdas, calls and types.
+- The Rust layout's other nodes (`drawing`, `at`, `jump`, handlers);
+  a projection's fields it doesn't draw, which aren't shown.
+- Definitions that refer to each other in a circle; `match`, structures:
+  Skinny is expressions, `let` bindings, lambdas, calls and types.
 - Of text: scripts that run right to
   left, fonts beyond the two built in (the system's, for a character
-  neither has), places finer than a pixel, input methods, and a text of
-  more than one line.
+  neither has), places finer than a pixel, and input methods.
 - More than one window, so New Window and Close; Open here replaces the
   document in the one window, as the Rust version does on the web.
-- The rest of the menus: Examples; View, Projections and Libraries, which
-  are for what isn't here; Help. A tap of Alt to open the bar; the
-  native menu on macOS.
+- The rest of the menus: Examples, Projections, Libraries, and Help. A tap of
+  Alt to open the bar; the native menu on macOS.
 - CAM, Fidget, the web and macOS targets.
 - What the page still does in proportion to more than the change
   (`docs/boxes.md` has the layout's own):

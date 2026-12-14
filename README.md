@@ -262,11 +262,27 @@ no proofs (`Spike/Candidates.lean`), and how each fared when looked at.
   values. A parameter can have a type and a lambda what it returns; a
   lambda that calls itself needs both. Errors come back at the node
   they're about, which is drawn on red.
+- `Spec.lean`, `Axioms.lean`: Progred's human-readable behavioral
+  contract (`Progred/Spec.lean`, 21 proved laws): clipboard round-trip
+  (`clipping_roundTrip`), menu and shortcut consistency
+  (`all_covers_commands`, `keyed_shortcut`, `key_command_perform`,
+  `menuTaken_disabled`), view presets and split panes (`preset_perform`,
+  `drawn_raw`, `splitPane_perform`, `switchPane_perform`, `split_other_eq`),
+  multi-line text (`indexOfLineCol_lineColOf`, `shiftReturn_newline`), custom
+  offers and document libraries (`customOffers_included`,
+  `library_merge_lookup`), and width-invariant stop preservation across inline
+  vs. stacked forms (`elements_alt_stops`, `hug_alt_stops`, `braced_alt_stops`,
+  `evaluation_alt_stops`, `lambda_alt_stops`, `let_alt_stops`,
+  `choose_stopMarks_eq`). `Progred/Axioms.lean` guards every product law and
+  internal engine law against `sorry` or extra axioms.
 - `Editor.lean`, `Entries.lean`, `Outside.lean`, `Main.lean`: the
   model's edits; what reaches the editor from outside (fresh ids,
-  evaluations' results, what projections that are functions give, the
-  clipboard, files read and written); and the program. The model's edits
-  say what changed (`Model.lean`): a handler changes what's drawn only
+  evaluations' results, what projections that are functions give and any
+  projection errors, external `.gid` libraries via `--lib` or a document's
+  `libraries` field, the clipboard, files read and written); and the program,
+  which runs Skinny evaluation and projection functions asynchronously on a
+  background task (`Outside.editsAsync`) so typing never blocks. The model's
+  edits say what changed (`Model.lean`): a handler changes what's drawn only
   by a `Change`, which the model notes, so the state the window holds is
   the model the handler made (`emitted_all`). `Entries.lean` turns those
   edits into edits of the document's parts: an entry written within is
@@ -278,19 +294,29 @@ no proofs (`Spike/Candidates.lean`), and how each fared when looked at.
 
 A kind's records are drawn by its def's `projection`, written in the
 document: a layout (`row`, `column`, `indent`, `either`, `words`, `faint`,
-and `part`, which draws the record's own value at a field, where it's
-edited), or a function of the record that gives one. A layout as it stands
-is read with no code run; a function is run by Lean on each record of the
-kind. `examples/projections.gid` has one of each: a fraction, and a bar as
-long as its amount.
+`center`, `rule`, `pad`, `border`, and `part`, which draws the record's own
+value at a field, where it's edited), or a function of the record that gives
+one. A layout as it stands is read with no code run; a function is run by
+Lean on each record of the kind, with any failure shown inline on affected
+records. `examples/projections.gid` has one of each: a centered fraction
+with a horizontal rule, and a bar as long as its amount. The View menu
+(`Ctrl+1`, `Ctrl+2`, `Ctrl+3`) switches between All Projections, Plain,
+and Raw GID views, and Split Pane (`Ctrl+\`, switch with `Ctrl+Shift+\` or
+clicking the other pane) shows two views of the same document side by side.
+A field's `offers` can supply custom picker suggestions, external `.gid` files
+can be loaded as read-only libraries (`--lib <file.gid>` or a document's
+`libraries` field), and Skinny supports `let` bindings along with record and
+list helpers (`hasField`, `isKind`, `elements`, `head`, `tail`, `isEmpty`,
+`nth`, `>`, `≤`).
 
 On a notebook of 1,000 entries (`progred_measure 1000 1000`): the first
-page takes 0.52 s, an arrow key 0.6 ms, a keystroke of typing 1.2 ms, a
-function added 2 ms, the frame that tells the screen what changed 0.2 to
-0.8 ms, and a definition that a tenth of the entries reach, written,
-16 ms. On the Rust version's `toolpaths.gid`, one part of 18,963 boxes:
-the first page 0.08 s, an arrow key 0.2 ms, a keystroke 0.4 ms, a frame
-0.2 ms. `docs/boxes.md` has the table and says what each is made of.
+page takes 0.38 s, an arrow key 0.3 ms, a keystroke of typing 0.47 ms, a
+window resize 0.52 ms, a function added 1.4 ms, the frame that tells the
+screen what changed 0.1 to 0.45 ms (22 parts on resize), and a definition
+that a tenth of the entries reach, written, 10 ms. On the Rust version's
+`toolpaths.gid`, one part of 18,963 boxes: the first page 61 ms, an arrow
+key 0.12 ms, a keystroke 0.27 ms, a window resize 84 µs, a frame 0.13 ms.
+`docs/boxes.md` has the table and says what each is made of.
 
 Keys: Tab and Shift+Tab go to the next and previous place a value can go;
 type to fill it, and Return takes the chosen offer (Up and Down choose).

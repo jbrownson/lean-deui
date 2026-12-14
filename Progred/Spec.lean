@@ -27,19 +27,31 @@ refactored or aggressively optimized without breaking these guarantees.
    (`all_covers_commands`), every command's shortcut maps uniquely back to it
    (`keyed_shortcut`), shortcuts invoke `Model.perform` (`key_command_perform`),
    and disabled menu entries are no-ops (`menuTaken_disabled`).
-5. **View Presets**: switching presets (`All`, `Plain`, `Raw`) updates only
-   the active preset (`preset_perform`), and in `Raw` mode every non-literal
-   record draws as a raw record (`drawn_raw`).
-6. **Form Width Consistency**: both inline and stacked branches of Progred's
+5. **View Presets & Split Panes**: switching presets (`All`, `Plain`, `Raw`)
+   updates only the active preset (`preset_perform`), in `Raw` mode every
+   non-literal record draws as a raw record (`drawn_raw`), toggling a split
+   pane preserves the document and selection (`splitPane_perform`), switching
+   panes swaps the active and other presets (`switchPane_perform`), and the
+   other pane renders with the other preset and no selection (`split_other_eq`).
+6. **Multi-line Text**: splitting a string into `(line, col)` and mapping back
+   round-trips for every character index (`indexOfLineCol_lineColOf`), and
+   `Shift+Return` inside writable non-name text inserts a newline
+   (`shiftReturn_newline`).
+7. **Custom Offers & Document Libraries**: a field's `offers` definitions
+   appear in `Model.valueOffers` (`customOffers_included`), and merging an
+   external library resolves its cells without shadowing built-ins or the
+   document's own cells (`library_merge_lookup`).
+8. **Form Width Consistency**: both inline and stacked branches of Progred's
    built-in `Form.alt` forms (`Elements`, `hug`, `braced`, `evaluation`,
-   `lambda`) expose the exact same sequence of stop occurrences and kid slots,
-   and choosing any width preserves stop marks (`choose_stopMarks_eq`).
-7. **Selection Safety**: starting with nothing selected, the selection is
+   `lambda`, `let_`) expose the exact same sequence of stop occurrences and kid
+   slots, and choosing any width preserves stop marks (`choose_stopMarks_eq`).
+9. **Selection Safety**: starting with nothing selected, the selection is
    always somewhere drawn in the page after any sequence of events
    (`Window.play_grounded`).
-8. **Engine Equivalence**: the incremental engine kept by `Window` always
-   produces the exact same page as laying the document out from nothing
-   (`Kept.pieces_eq`, `Window.pageFor_eq`).
+10. **Engine Equivalence**: the incremental engine kept by `Window` always
+    produces the exact same page as laying the document out from nothing
+    (`Kept.pieces_eq`, `Window.pageFor_eq`), and incremental screen updates
+    produce the exact same scene (`Window.play_frame`).
 -/
 
 namespace Progred.Spec
