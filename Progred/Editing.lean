@@ -135,29 +135,69 @@ def parseFloat? (s : String) : Option Float :=
 /-- Whether an offer's text answers a query: 0 for a prefix, 1 for holding
 it, ignoring case, else none. -/
 def matchRank (query text : String) : Option Nat :=
-  let q := query.toLower
-  let t := text.toLower
-  if q.isEmpty then some 1
-  else if t.startsWith q then some 0
-  else if (t.splitOn q).length > 1 then some 1
-  else none
+  if query.isEmpty then some 1
+  else
+    let q := query.toLower
+    let t := text.toLower
+    if t.startsWith q then some 0
+    else if (t.splitOn q).length > 1 then some 1
+    else none
 
 /-- The cells a value can refer to by name: the document's named cells, and
-the library's values and functions. -/
+the library's values, lambdas, and functions. -/
 def namedCells (m : Model) : List (CellId × String × Value) :=
   let doc := m.doc.cells.toList.filterMap fun (c, v) => (m.doc.name? m.library c).map (c, ·, v)
   let lib := m.library.filterMap fun (c, v) =>
-    if v.kind? == some Kinds.valueWrapper || v.kind? == some Kinds.leanFunction then
+    if v.kind? == some Kinds.valueWrapper || v.kind? == some Kinds.leanFunction || v.kind? == some Kinds.lambda then
       (m.doc.name? m.library c).map (c, ·, v)
     else none
   doc ++ lib
 
-/-- The kinds a new record can be of: the library's, and the document's
-defs. -/
+/-- The kinds a new record can be of: the library's (including external
+library documents) and the document's defs. -/
 def kindsOffered (m : Model) : List (CellId × String) :=
-  (Builtin.kinds.map fun (k, _) => (k, m.doc.shown m.library k)) ++
-    m.doc.cells.toList.filterMap fun (c, v) =>
-      if v.kind? == some Kinds.def_ then some (c, m.doc.shown m.library c) else none
+  let builtin := Builtin.kinds.map fun (k, _) => (k, m.doc.shown m.library k)
+  let libExtra := m.library.filterMap fun (c, v) =>
+    if v.kind? == some Kinds.def_ && !(Builtin.kinds.any (·.1 == c)) then
+      some (c, m.doc.shown m.library c)
+    else none
+  let doc := m.doc.cells.toList.filterMap fun (c, v) =>
+    if v.kind? == some Kinds.def_ then some (c, m.doc.shown m.library c) else none
+  builtin ++ libExtra ++ doc
+
+/-- Turn a single declared custom offer value (from a field or kind def's
+`offers` list) into a picker `Offer` at `path`. -/
+def customOfferOf (m : Model) (path : Path) : Value → Offer
+  | .cell c =>
+    if (m.doc.lookup? m.library c).bind Value.kind? == some Kinds.def_ then
+      ⟨m.doc.shown m.library c, "kind", true, fun m => m.putNew path c⟩
+    else
+      ⟨m.doc.shown m.library c, "offer", false, fun m =>
+        match m.write [.set path (.cell c)] with
+        | some made => (made.unfolded path).rest path
+        | none => m⟩
+  | v =>
+    let label :=
+      v.text?.getD ((v.u64?.map toString).getD ((v.f64?.map Display.number).getD
+        ((v.kind?.map (m.doc.shown m.library)).getD "value")))
+    ⟨label, "offer", false, fun m => m.put path v⟩
+
+/-- Custom offers declared via `Kinds.offers` on the field label's cell or the
+enclosing record's kind definition. -/
+def customOffers (m : Model) (path : Path) : List Offer :=
+  let listFrom (def_ : Option Value) : List Value :=
+    match def_.bind (·.field? Kinds.offers) with
+    | some (.list items) => items.toList.map (·.2)
+    | _ => []
+  let fieldItems :=
+    match path.getLast? with
+    | some (.key l) => listFrom (m.doc.lookup? m.library l)
+    | _ => []
+  let kindItems :=
+    match (m.at? path.dropLast).bind Value.kind? with
+    | some k => listFrom (m.doc.lookup? m.library k)
+    | _ => []
+  (fieldItems ++ kindItems).map (customOfferOf m path)
 
 /-- The offers for a value at a path, answering a query. -/
 def valueOffers (m : Model) (path : Path) (query : String) : List Offer :=
@@ -168,6 +208,7 @@ def valueOffers (m : Model) (path : Path) (query : String) : List Offer :=
     (kindsOffered m).filterMap fun (k, name) =>
       (matchRank query name).map fun _ => ⟨name, "kind", false, fun m => m.put path (.cell k)⟩
   else
+    let custom := (customOffers m path).filter fun o => (matchRank query o.text).isSome
     let readings : List Offer :=
       (match parseNat? query with
         | some n => [⟨query, "u64", false, fun m => m.put path (Value.u64 n)⟩]
@@ -206,8 +247,8 @@ def valueOffers (m : Model) (path : Path) (query : String) : List Offer :=
         | none => m⟩]
     -- Among a lambda's parameters, what's typed is first a new parameter's name.
     let inParams := path.dropLast.getLast? == some (.key Kinds.params)
-    (if inParams then named ++ exact ++ ranked 0 ++ ranked 1
-      else readings ++ exact ++ ranked 0 ++ ranked 1 ++ named) ++
+    (if inParams then named ++ custom ++ exact ++ ranked 0 ++ ranked 1
+      else readings ++ custom ++ exact ++ ranked 0 ++ ranked 1 ++ named) ++
       (if query.isEmpty then [] else [text query])
 
 /-- The offers for a new field's label on the record at a path: its kind's

@@ -46,6 +46,9 @@ structure Read where
   preset : Preset := .all
   /-- Projection errors, by kind cell. -/
   projectionErrors : Shared (List (CellId × String)) := ⟨[]⟩
+  /-- Extra read-only library cells loaded from external `.gid` library
+  documents, held as one shared object for O(1) layout comparison. -/
+  extraLib : Shared Library := ⟨[]⟩
 
 /-- What the view reads, with a change made to it. -/
 def Change.read : Change → Read → Read
@@ -156,7 +159,7 @@ def seen (m : Model) : Display.Seen :=
       else []
     | none => []
   { selection, folds := m.folds, results := m.results, layouts := m.layouts, named,
-    preset := m.preset, projectionErrors := m.projectionErrors }
+    preset := m.preset, projectionErrors := m.projectionErrors, extraLib := m.extraLib }
 
 /-! ## Changes
 

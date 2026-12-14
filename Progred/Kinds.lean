@@ -53,6 +53,12 @@ def projection := cell! "873503e2e37a1722a0dd21399be9ee7f"
 returns, on the lambda: Skinny expressions that are types. New here. -/
 def type_ := cell! "c66b9576e877d337b605e9dea35a2c11"
 def returns := cell! "6f67b36c0228799e333f2ec9e075a555"
+/-- Custom completion offers, on a field or kind definition: a list of cells
+or values offered first when filling a hole for that field or kind. -/
+def offers := cell! "f19d242378c0c22620d533a99af261c5"
+/-- External library documents referenced by a document root: a list of
+`.gid` file paths whose definitions are merged into the read-only library. -/
+def libraries := cell! "5764cb3c03d230997de6bbae85a9894c"
 
 end Kinds
 
@@ -104,7 +110,23 @@ end Value
 refer to but doesn't hold. -/
 abbrev Library := List (CellId × Value)
 
+namespace Library
+
+/-- Extract a read-only library from a `.gid` document's definitions. -/
+def ofDocument (d : Document) : Library := d.cells.toList
+
+/-- Merge an extra library ahead of a base library (`extra` takes precedence). -/
+def merge (extra base : Library) : Library := extra ++ base
+
+end Library
+
 namespace Document
+
+/-- External library file paths listed in a document's `libraries` field. -/
+def libraryPaths (d : Document) : List String :=
+  match d.root.bind (·.field? Kinds.libraries) with
+  | some (.list items) => items.toList.filterMap fun (_, v) => v.text?
+  | _ => []
 
 /-- A cell's definition: the document's, else the library's. -/
 def lookup? (d : Document) (lib : Library) (c : CellId) : Option Value :=

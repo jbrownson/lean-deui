@@ -63,6 +63,12 @@ or a new axiom. -/
 /-- info: 'Progred.Spec.shiftReturn_newline' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.shiftReturn_newline
 
+/-- info: 'Progred.Spec.customOffers_included' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.customOffers_included
+
+/-- info: 'Progred.Spec.library_merge_lookup' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.library_merge_lookup
+
 /-! ## Core Product & Engine Laws -/
 
 /-- info: 'Progred.Model.defined_other' depends on axioms: [propext, Classical.choice, Quot.sound] -/

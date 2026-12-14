@@ -183,6 +183,20 @@ def asked (dialogs : Dialogs) (m : Model) : IO (Option Model) := do
     | .none => return some { m with prompt := some (.discard then_ true) }
   | _ => return .none
 
+/-- Load external `.gid` library documents from file paths (resolving relative
+paths against `baseDir`) and merge their cell definitions into one `Library`. -/
+def loadLibraries (files : Files) (baseDir : String) (paths : List String) : IO Library := do
+  let mut acc : Library := []
+  for p in paths do
+    let resolved := if p.startsWith "/" || baseDir.isEmpty then p else baseDir ++ p
+    match ← files.read resolved with
+    | .ok text =>
+      match ← GidText.parse text with
+      | .ok d => acc := Library.merge (Library.ofDocument d) acc
+      | .error e => IO.eprintln s!"library {resolved}: {e}"
+    | .error e => IO.eprintln s!"library {resolved}: {e}"
+  return acc
+
 /-- The edits from outside, for a model: ids topped up, what was copied put
 on the clipboard, a paste asked for read from it, the platform asked what
 a prompt asks, a file written if a save was asked, one read if it was asked

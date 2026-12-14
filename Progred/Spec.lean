@@ -659,4 +659,52 @@ theorem shiftReturn_newline (r : Model.Reading) (m : Model) (sel : Selection) (e
   simp [Model.keyReturn, Model.keyLeft, Model.keyRight, Model.keyBackspace, Model.keyDelete,
     Model.keyUp, Model.keyDown]
 
+/-! ## 6. Custom field offers & document libraries -/
+
+/-- Any offer declared in `Kinds.offers` on a field cell `l` (not `name` or
+`isa`) appears in `Model.valueOffers` when filling a hole at that field with
+an empty query. -/
+theorem customOffers_included (m : Model) (path : Path) (l : CellId) (def_ : Value)
+    (items : List (Position × Value)) (v : Value)
+    (hlast : path.getLast? = some (.key l))
+    (hnname : l ≠ Kinds.name) (hnisa : l ≠ Kinds.isa)
+    (hdef : m.doc.lookup? m.library l = some def_)
+    (hoffs : def_.field? Kinds.offers = some (.list (Ordered.ofList items)))
+    (hmem : v ∈ (Ordered.ofList items).toList.map (·.2)) :
+    Model.customOfferOf m path v ∈ Model.valueOffers m path "" := by
+  have h1 : (path.getLast? == some (.key Kinds.name)) = false := by
+    rw [hlast]; simp [hnname]
+  have h2 : (path.getLast? == some (.key Kinds.isa)) = false := by
+    rw [hlast]; simp [hnisa]
+  have hq : ("".startsWith "\"") = false := by decide
+  have hrank : ∀ t : String, (Model.matchRank "" t).isSome = true := by
+    intro t; simp [Model.matchRank]
+  have hmemCustom : Model.customOfferOf m path v ∈ Model.customOffers m path := by
+    unfold Model.customOffers
+    rw [hlast]
+    dsimp only
+    rw [hdef]
+    simp only [Option.bind_some, hoffs, List.mem_map]
+    exact ⟨v, List.mem_append_left _ hmem, rfl⟩
+  have hmemFiltered : Model.customOfferOf m path v ∈
+      (Model.customOffers m path).filter (fun o => (Model.matchRank "" o.text).isSome) :=
+    List.mem_filter.mpr ⟨hmemCustom, hrank _⟩
+  unfold Model.valueOffers
+  simp only [h1, h2, hq, Bool.false_eq_true, ↓reduceIte]
+  split
+  · exact List.mem_append_left _ (List.mem_append_left _ (List.mem_append_left _ (List.mem_append_left _
+      (List.mem_append_right _ hmemFiltered))))
+  · exact List.mem_append_left _ (List.mem_append_left _ (List.mem_append_left _ (List.mem_append_left _
+      (List.mem_append_left _ (List.mem_append_right _ hmemFiltered)))))
+
+/-- Merging an external library ahead of a base library resolves cells defined
+in the external library when the document itself does not shadow them, while
+falling back to the base library otherwise. -/
+theorem library_merge_lookup (doc : Document) (extra base : Library) (c : CellId) (v : Value)
+    (hnone : doc.definition? c = none)
+    (hfind : extra.find? (·.1 == c) = some (c, v)) :
+    doc.lookup? (Library.merge extra base) c = some v := by
+  simp only [Document.lookup?, Library.merge, hnone, Option.orElse, List.find?_append, hfind]
+  rfl
+
 end Progred.Spec

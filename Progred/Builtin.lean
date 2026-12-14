@@ -141,7 +141,7 @@ def kinds : List (CellId × Value) := [
   (Kinds.call, kind "call" [Kinds.function]),
   (Kinds.section_, kind "section" [Kinds.name, Kinds.sectionBody]),
   (Kinds.notebook, kind "notebook" [Kinds.entries]),
-  (Kinds.def_, kind "def" [Kinds.name, Kinds.fields, Kinds.projection]),
+  (Kinds.def_, kind "def" [Kinds.name, Kinds.fields, Kinds.projection, Kinds.offers]),
   (Kinds.library, kind "library" [Kinds.name, Kinds.defs, Kinds.functions])]
 
 def library : Library :=
@@ -153,7 +153,7 @@ def library : Library :=
     (Kinds.params, named "params"), (Kinds.body, named "body"), (Kinds.function, named "function"),
     (Kinds.value, named "value"), (Kinds.expression, named "expression"),
     (Kinds.leanFunction, named "lean function"), (Kinds.type_, named "type"), (Kinds.returns, named "returns"),
-    (Kinds.projection, named "projection"),
+    (Kinds.projection, named "projection"), (Kinds.offers, named "offers"), (Kinds.libraries, named "libraries"),
     (Kinds.true_, Value.ofKind Kinds.valueWrapper
       [(Kinds.name, Value.text "true"), (Kinds.value, Value.literal Kinds.bool [1])]),
     (Kinds.false_, Value.ofKind Kinds.valueWrapper

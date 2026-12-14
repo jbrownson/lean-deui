@@ -35,6 +35,8 @@ structure View where
   preset : Preset := .all
   /-- The error from this record's kind's projection, if it failed. -/
   projectionError : Option String := none
+  /-- Extra read-only library cells loaded from external `.gid` libraries. -/
+  extraLib : Library := []
   deriving DecidableEq
 
 section forms
@@ -263,7 +265,7 @@ def projectionErrorFor (errs : List (CellId × String)) (l : Label) : Option Str
 /-- What a node sees of what a part is drawn with. -/
 def view (seen : Display.Seen) (l : Label) : View :=
   ⟨seenBy l seen.selection, failingFor seen.failing l, outcomeFor seen.results l, layoutsFor seen.layouts.val l,
-    seen.preset, projectionErrorFor seen.projectionErrors.val l⟩
+    seen.preset, projectionErrorFor seen.projectionErrors.val l, seen.extraLib.val⟩
 
 /-- What an edit of what a part is drawn under is, worked out once for a
 walk: the states before and after, how deep each one's selection is,
@@ -279,6 +281,7 @@ structure Edited where
   sameFailing : Bool
   samePreset : Bool
   sameProjErrs : Bool
+  sameExtraLib : Bool
   written : Bool
   moved : Bool
   refolded : Bool
@@ -287,7 +290,7 @@ def edited (c : Under.Value) (d : Under.Edit) : Edited :=
   ⟨c, d, depthOf c.1.selection, depthOf d.1.selection,
     equal d.1.results c.1.results && equal d.1.layouts c.1.layouts,
     equal d.1.failing c.1.failing, decide (d.1.preset = c.1.preset),
-    equal d.1.projectionErrors c.1.projectionErrors, !d.2.isEmpty,
+    equal d.1.projectionErrors c.1.projectionErrors, equal d.1.extraLib c.1.extraLib, !d.2.isEmpty,
     decide (d.1.selection ≠ c.1.selection), !equal d.1.folds c.1.folds⟩
 
 /-- Whether what a node sees could differ across an edit. A node nowhere
@@ -299,6 +302,7 @@ def differs (p : Edited) (l : Label) : Bool :=
       decide (seenBy l p.edit.1.selection ≠ seenBy l p.before.1.selection)) ||
     (!p.sameFailing && decide (failingFor p.edit.1.failing l ≠ failingFor p.before.1.failing l)) ||
     !p.samePreset ||
+    !p.sameExtraLib ||
     (!p.sameProjErrs &&
       decide (projectionErrorFor p.edit.1.projectionErrors.val l ≠ projectionErrorFor p.before.1.projectionErrors.val l)) ||
     (l.deep.isSome && !p.same &&
@@ -311,7 +315,7 @@ theorem same_of_decide {α : Type} [DecidableEq α] (a b : α) (h : decide (a �
 theorem view_of_not_differs (c : Under.Value) (d : Under.Edit) (l : Label) (h : differs (edited c d) l = false) :
     view d.1 l = view c.1 l := by
   simp only [differs, edited, Bool.or_eq_false_iff] at h
-  obtain ⟨⟨⟨⟨hsel, hfail⟩, hpre⟩, hperr⟩, hdeep⟩ := h
+  obtain ⟨⟨⟨⟨⟨hsel, hfail⟩, hpre⟩, hel⟩, hperr⟩, hdeep⟩ := h
   have e0 : failingFor d.1.failing l = failingFor c.1.failing l := by
     cases he : equal d.1.failing c.1.failing with
     | true => rw [equal_sound _ _ he]
@@ -331,6 +335,9 @@ theorem view_of_not_differs (c : Under.Value) (d : Under.Edit) (l : Label) (h : 
   have epre : d.1.preset = c.1.preset := by
     simp only [Bool.not_eq_false', decide_eq_true_eq] at hpre
     exact hpre
+  have eel : d.1.extraLib.val = c.1.extraLib.val := by
+    simp only [Bool.not_eq_false'] at hel
+    exact congrArg Shared.val (equal_sound _ _ hel)
   have eperr : projectionErrorFor d.1.projectionErrors.val l = projectionErrorFor c.1.projectionErrors.val l := by
     cases he : equal d.1.projectionErrors c.1.projectionErrors with
     | true => rw [equal_sound _ _ he]
@@ -352,7 +359,7 @@ theorem view_of_not_differs (c : Under.Value) (d : Under.Edit) (l : Label) (h : 
         have := hdeep
         simp only [hd, he, Option.isSome_some, Bool.not_false, Bool.true_and, Bool.or_eq_false_iff] at this
         exact ⟨same_of_decide _ _ this.1, same_of_decide _ _ this.2⟩
-  simp only [view, e0, e1, e23.1, e23.2, epre, eperr]
+  simp only [view, e0, e1, e23.1, e23.2, epre, eperr, eel]
 
 variable {D : Type} (shape : (CellId → Option Value) → View → Label → D)
 
@@ -463,14 +470,15 @@ theorem folded_off (c : Under.Value) (d : Under.Edit) (l x : Label) (h : l.path 
 is the same, a node that isn't entered sees what it saw. -/
 theorem differs_off (c : Under.Value) (d : Under.Edit) (hs : (edited c d).same = true)
     (hf : (edited c d).sameFailing = true) (hp : (edited c d).samePreset = true)
-    (hpe : (edited c d).sameProjErrs = true) (x : Label) (h : enters (edited c d) x = false) :
+    (hpe : (edited c d).sameProjErrs = true) (hel : (edited c d).sameExtraLib = true)
+    (x : Label) (h : enters (edited c d) x = false) :
     differs (edited c d) x = false := by
   simp only [enters, Bool.and_eq_false_iff, Bool.or_eq_false_iff] at h
   rcases h with h | h
   · have same : d.1.selection = c.1.selection := by simpa [edited] using h
-    simp only [edited, Bool.and_eq_true] at hs hf hp hpe
-    simp [differs, edited, same, hs.1, hs.2, hf, hp, hpe]
-  · simp [differs, near_off _ _ x h.1, near_off _ _ x h.2, hs, hf, hp, hpe]
+    simp only [edited, Bool.and_eq_true] at hs hf hp hpe hel
+    simp [differs, edited, same, hs.1, hs.2, hf, hp, hpe, hel]
+  · simp [differs, near_off _ _ x h.1, near_off _ _ x h.2, hs, hf, hp, hpe, hel]
 
 /-- Whether an edit could change a node's own doc: it changes what the
 node sees, or writes one of its keys. -/
@@ -809,7 +817,7 @@ def owned.df (u : Under.Value) (seed : Seed) (t : Tree Label) (n : Tree Nat) (d 
   let w := wrote u d
   let made := treed.df (folded p) w.miss u' u seed t n d es
   let first :=
-    if p.same && p.sameFailing && p.samePreset && p.sameProjErrs then
+    if p.same && p.sameFailing && p.samePreset && p.sameProjErrs && p.sameExtraLib then
       Tree.refreshGuided (own shape u') (stale p) (enters p) w.miss t n
     else Tree.refresh (own shape u') (stale p) t
   (first ++ Tree.Edit.mapRun (own shape u') made.1,
@@ -859,7 +867,8 @@ theorem owned_ok : (owned shape).ok := by
   rw [ht] at t1 t2
   -- The nodes' own: the guided walk gives what the walk of every node does.
   have first : run (Tree.edits D)
-      (if (edited u du).same && (edited u du).sameFailing && (edited u du).samePreset && (edited u du).sameProjErrs then
+      (if (edited u du).same && (edited u du).sameFailing && (edited u du).samePreset &&
+          (edited u du).sameProjErrs && (edited u du).sameExtraLib then
         Tree.refreshGuided (own shape (Under.apply du u)) (stale (edited u du)) (enters (edited u du))
           (wrote u du).miss t (Tree.notes (note u) join t)
       else Tree.refresh (own shape (Under.apply du u)) (stale (edited u du)) t)
@@ -867,7 +876,7 @@ theorem owned_ok : (owned shape).ok := by
     have whole := Tree.refresh_ok (own shape u) (own shape (Under.apply du u)) (stale (edited u du)) t
       fun l _ h => own_stale shape u du l h
     cases hp : ((edited u du).same && (edited u du).sameFailing && (edited u du).samePreset &&
-        (edited u du).sameProjErrs) with
+        (edited u du).sameProjErrs && (edited u du).sameExtraLib) with
     | false => exact whole
     | true =>
       simp only [Bool.and_eq_true] at hp
@@ -880,7 +889,8 @@ theorem owned_ok : (owned shape).ok := by
             · exact enters_under _ l x hx hl
           have quiet := (missed_node u du x hm).1
           simp only [touched] at quiet
-          simp only [stale, differs_off u du hp.1.1.1 hp.1.1.2 hp.1.2 hp.2 x off, Bool.false_or, Bool.and_eq_false_iff]
+          simp only [stale, differs_off u du hp.1.1.1.1 hp.1.1.1.2 hp.1.1.2 hp.1.2 hp.2 x off,
+            Bool.false_or, Bool.and_eq_false_iff]
           exact Or.inr quiet) t nested]
       exact whole
   have made := Tree.redrawn_ok (own shape u) (own shape (Under.apply du u)) _ t

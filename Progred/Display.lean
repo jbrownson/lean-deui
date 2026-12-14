@@ -354,6 +354,9 @@ structure Seen where
   /-- Projection errors by kind cell, held as one object so parts compare it
   at once. -/
   projectionErrors : Shared (List (CellId × String)) := ⟨[]⟩
+  /-- Extra read-only library cells loaded from external `.gid` library
+  documents, held as one object for O(1) pointer comparison. -/
+  extraLib : Shared Library := ⟨[]⟩
   deriving DecidableEq
 
 namespace Entry
@@ -397,18 +400,18 @@ def still (c c' : Seen) : Bool :=
   equal c.selection c'.selection && equal c.folds c'.folds &&
     equal c.results c'.results && equal c.layouts c'.layouts && equal c.named c'.named &&
     equal c.failing c'.failing && decide (c.preset = c'.preset) &&
-    equal c.projectionErrors c'.projectionErrors
+    equal c.projectionErrors c'.projectionErrors && equal c.extraLib c'.extraLib
 
 /-- A change that's still leaves the state the parts are drawn with as it
 was. -/
 theorem eq_of_still (c c' : Seen) (h : still c c' = true) : c' = c := by
   simp only [still, Bool.and_eq_true, decide_eq_true_eq] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨hs, hf⟩, hres⟩, hl⟩, hn⟩, hfl⟩, hp⟩, hpe⟩ := h
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨hs, hf⟩, hres⟩, hl⟩, hn⟩, hfl⟩, hp⟩, hpe⟩, hel⟩ := h
   cases c; cases c'
   simp only [Seen.mk.injEq]
   exact ⟨(equal_sound _ _ hs).symm, (equal_sound _ _ hf).symm, (equal_sound _ _ hres).symm,
     (equal_sound _ _ hl).symm, (equal_sound _ _ hn).symm, (equal_sound _ _ hfl).symm,
-    hp.symm, (equal_sound _ _ hpe).symm⟩
+    hp.symm, (equal_sound _ _ hpe).symm, (equal_sound _ _ hel).symm⟩
 
 end Display
 
