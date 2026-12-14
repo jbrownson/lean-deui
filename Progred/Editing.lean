@@ -1013,16 +1013,35 @@ def key (r : Reading) (m : Model) (code mods : UInt32) : Model :=
       else if code == keyUp then
         if e.picker && !(offers m).isEmpty then
           (m.selecting (some { sel with editing := some (e.choosing (e.choice - 1)) }))
+        else if !e.picker && typed.text.contains '\n' then
+          let (row, col) := lineColOf typed.text typed.caret
+          if row > 0 then
+            let i' := indexOfLineCol typed.text (row - 1) col
+            m.selecting (some { sel with editing := some (e.moved i' (if shift then typed.anchor else i')) })
+          else r.line (leaving m sel stopTyping) false
         else r.line (leaving m sel stopTyping) false
       else if code == keyDown then
         if e.picker && !(offers m).isEmpty then
           (m.selecting (some { sel with editing := some (e.choosing (min (e.choice + 1) ((offers m).length - 1))) }))
+        else if !e.picker && typed.text.contains '\n' then
+          let lines := splitLines typed.text
+          let (row, col) := lineColOf typed.text typed.caret
+          if row + 1 < lines.length then
+            let i' := indexOfLineCol typed.text (row + 1) col
+            m.selecting (some { sel with editing := some (e.moved i' (if shift then typed.anchor else i')) })
+          else r.line (leaving m sel stopTyping) true
         else r.line (leaving m sel stopTyping) true
       else if code == keyReturn then
         if e.picker then
           if command then m
           else if typed.text.isEmpty && e.choice == 0 then stopTyping m sel
           else commit m
+        -- Shift+Return inside a text literal inserts a newline (except in record names).
+        else if shift && !command && sel.stage == .edge &&
+            sel.path.getLast? != some (.key Kinds.name) &&
+            ((m.at? sel.path).bind Value.text?).isSome &&
+            m.doc.writable m.library sel.path then
+          retype m sel (typed.put "\n") false
         -- On a line with nothing done in it, as on any value: a peer after
         -- it, or within it. After typing or moving in it, Return ends that:
         -- the caret goes to the end, and a number reads as it was written.

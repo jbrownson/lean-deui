@@ -274,9 +274,16 @@ mutual
 def Form.box (l : Look) (kids : Array (Box Mark)) : Form → Box Mark
   | .text s face mono => .text (fontOf mono) l.size (l.color face) s
   | .line path s face query =>
-    let wide := Font.sans.advance l.size s
-    .marked (.text path)
-      (l.line (if query then max wide l.frameWidth else wide) fun _ => [.text ⟨0, 0⟩ .sans l.size (l.color face) s])
+    if s.contains '\n' then
+      let boxes := (splitLines s).map fun line =>
+        l.line (Font.sans.advance l.size line) fun _ => [.text ⟨0, 0⟩ .sans l.size (l.color face) line]
+      match boxes with
+      | first :: rest => .marked (.text path) (.column (l.density.px 2) [] first rest)
+      | [] => .marked (.text path) (l.line 0 fun _ => [])
+    else
+      let wide := Font.sans.advance l.size s
+      .marked (.text path)
+        (l.line (if query then max wide l.frameWidth else wide) fun _ => [.text ⟨0, 0⟩ .sans l.size (l.color face) s])
   | .frame =>
     l.line l.frameWidth fun given =>
       [Deui.frame 0 (-(given.ascent : Offset)) given.width given.height (l.density.px 3) (l.density.px 1)
@@ -334,7 +341,22 @@ theorem Form.box_fill (l : Look) (slots fulls : Array (Box Mark)) (kid : Nat →
     (h : ∀ i : Nat, (slots[i]?.getD (l.line 0 fun _ => [])).fill kid = fulls[i]?.getD (l.line 0 fun _ => [])) :
     ∀ f : Form, (f.box l slots).fill kid = f.box l fulls
   | .text .. => by simp only [Form.box, Box.text, Box.fill]
-  | .line .. => by simp only [Form.box, Look.line, Box.fill]
+  | .line path s face query => by
+    simp only [Form.box]
+    split
+    · have hf : ∀ ls : List String,
+          Box.fillEach kid (ls.map fun line =>
+            l.line (Font.sans.advance l.size line) fun _ => [.text ⟨0, 0⟩ .sans l.size (l.color face) line]) =
+          ls.map fun line =>
+            l.line (Font.sans.advance l.size line) fun _ => [.text ⟨0, 0⟩ .sans l.size (l.color face) line] := by
+        intro ls
+        induction ls with
+        | nil => rfl
+        | cons x xs ih => simp only [List.map_cons, Box.fillEach, ih]; rfl
+      cases hls : splitLines s with
+      | nil => simp [Look.line, Box.fill]
+      | cons first rest => simp only [List.map_cons, Box.fill, Box.fillEach, hf rest]; rfl
+    · simp only [Look.line, Box.fill]
   | .frame => by simp only [Form.box, Look.line, Box.fill]
   | .point => by simp only [Form.box, Look.line, Box.fill]
   | .space _ => by simp only [Form.box, Look.line, Box.fill]
@@ -389,7 +411,17 @@ every slot in its boxes: it has no other. -/
 theorem Form.box_every (l : Look) (slots : Array (Box Mark)) (R : Slot → Prop)
     (h : ∀ i : Nat, (slots[i]?.getD (l.line 0 fun _ => [])).Every R) : ∀ f : Form, (f.box l slots).Every R
   | .text .. => by simp only [Form.box, Box.text]; exact Box.every_leaf _ _
-  | .line .. => by simp only [Form.box, Look.line]; exact Box.every_marked.mpr (Box.every_leaf _ _)
+  | .line path s face query => by
+    simp only [Form.box]
+    split
+    · cases splitLines s with
+      | nil => exact Box.every_marked.mpr (Box.every_leaf _ _)
+      | cons first rest =>
+        simp only [List.map_cons]
+        refine Box.every_marked.mpr (Box.every_column.mpr ⟨by simp, Box.every_leaf _ _, fun b hb => ?_⟩)
+        obtain ⟨_, _, rfl⟩ := List.mem_map.mp hb
+        exact Box.every_leaf _ _
+    · exact Box.every_marked.mpr (Box.every_leaf _ _)
   | .frame => by simp only [Form.box, Look.line]; exact Box.every_leaf _ _
   | .point => by simp only [Form.box, Look.line]; exact Box.every_leaf _ _
   | .space _ => by simp only [Form.box, Look.line]; exact Box.every_leaf _ _

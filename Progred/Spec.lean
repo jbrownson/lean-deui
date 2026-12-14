@@ -536,4 +536,127 @@ theorem choose_stopMarks_eq (b : Box Mark) (hc : StopsConsistent b) (room ribbon
     simp only [Box.choose]
     split <;> rfl
 
+/-! ## 5. Multi-line text editing -/
+
+private theorem splitLinesChars_ne_nil : ∀ cs : List Char, splitLinesChars cs ≠ []
+  | [] => by simp [splitLinesChars]
+  | c :: rest => by
+    have hne := splitLinesChars_ne_nil rest
+    simp only [splitLinesChars]
+    split
+    · simp
+    · cases h : splitLinesChars rest with
+      | nil => exact absurd h hne
+      | cons _ _ => simp
+
+private theorem lineColChars_row_lt : ∀ (cs : List Char) (i : Nat),
+    (lineColChars cs i).1 < (splitLinesChars cs).length
+  | [], i => by cases i <;> simp [lineColChars, splitLinesChars]
+  | c :: rest, 0 => by
+    have hne := splitLinesChars_ne_nil (c :: rest)
+    cases h : splitLinesChars (c :: rest) with
+    | nil => exact absurd h hne
+    | cons _ _ => simp [lineColChars]
+  | c :: rest, k + 1 => by
+    have ih := lineColChars_row_lt rest k
+    have hne := splitLinesChars_ne_nil rest
+    simp only [lineColChars, splitLinesChars]
+    by_cases hnl : c = '\n'
+    · subst hnl
+      simp only [beq_self_eq_true, ↓reduceIte, List.length_cons]
+      omega
+    · have hne_b : (c == '\n') = false := beq_false_of_ne hnl
+      simp only [hne_b, Bool.false_eq_true, ↓reduceIte]
+      cases h : splitLinesChars rest with
+      | nil => exact absurd h hne
+      | cons l more =>
+        rw [h] at ih
+        simp only [List.length_cons] at ih ⊢
+        split <;> omega
+
+private theorem indexOfLineColLines_lineColChars : ∀ (cs : List Char) (i : Nat), i ≤ cs.length →
+    indexOfLineColLines (splitLinesChars cs) (lineColChars cs i).1 (lineColChars cs i).2 = i
+  | [], i, hi => by
+    have h0 : i = 0 := by simp at hi; exact hi
+    subst h0; rfl
+  | c :: rest, 0, _ => by
+    have hne := splitLinesChars_ne_nil (c :: rest)
+    cases h : splitLinesChars (c :: rest) with
+    | nil => exact absurd h hne
+    | cons l more =>
+      cases more <;> simp [lineColChars, indexOfLineColLines]
+  | c :: rest, k + 1, hi => by
+    have hk : k ≤ rest.length := by simp at hi; omega
+    have ih := indexOfLineColLines_lineColChars rest k hk
+    have hne := splitLinesChars_ne_nil rest
+    have hlt := lineColChars_row_lt rest k
+    by_cases hnl : c = '\n'
+    · subst hnl
+      cases h : splitLinesChars rest with
+      | nil => exact absurd h hne
+      | cons r1 more =>
+        rw [h] at ih
+        simp only [splitLinesChars, lineColChars, beq_self_eq_true, ↓reduceIte, h,
+          indexOfLineColLines, List.length_nil]
+        omega
+    · have hne_b : (c == '\n') = false := beq_false_of_ne hnl
+      cases h : splitLinesChars rest with
+      | nil => exact absurd h hne
+      | cons l more =>
+        rw [h] at ih hlt
+        simp only [splitLinesChars, lineColChars, hne_b, Bool.false_eq_true, ↓reduceIte, h]
+        cases hp : lineColChars rest k with
+        | mk r col =>
+          rw [hp] at ih hlt
+          cases r with
+          | zero =>
+            simp only [beq_self_eq_true, ↓reduceIte]
+            cases more with
+            | nil =>
+              simp only [indexOfLineColLines, List.length_cons] at ih ⊢
+              omega
+            | cons r1 more' =>
+              simp only [indexOfLineColLines, List.length_cons] at ih ⊢
+              omega
+          | succ r' =>
+            simp only [Nat.succ_ne_zero, beq_iff_eq, ↓reduceIte]
+            cases more with
+            | nil =>
+              simp only [List.length_singleton] at hlt
+              omega
+            | cons r1 more' =>
+              simp only [indexOfLineColLines, List.length_cons] at ih ⊢
+              omega
+
+/-- Mapping any character index `i ≤ s.length` to `(row, col)` and back
+recovers the exact character index `i`. -/
+theorem indexOfLineCol_lineColOf (s : String) (i : Nat) (hi : i ≤ s.toList.length) :
+    indexOfLineCol s (lineColOf s i).1 (lineColOf s i).2 = i :=
+  indexOfLineColLines_lineColChars s.toList i hi
+
+/-- Pressing Shift+Return while editing a writable, non-name text literal
+inserts a newline at the caret and updates the text literal in place. -/
+theorem shiftReturn_newline (r : Model.Reading) (m : Model) (sel : Selection) (e : Editing)
+    (hsel : m.selection = some sel) (hed : sel.editing = some e) (hnp : e.picker = false)
+    (hstage : sel.stage = .edge) (hnotname : sel.path.getLast? ≠ some (.key Kinds.name))
+    (htxt : ((m.at? sel.path).bind Value.text?).isSome = true)
+    (hwr : m.doc.writable m.library sel.path = true) :
+    let typed := m.typedIn sel e
+    Model.key r m Model.keyReturn App.Mods.shift = Model.retype m sel (typed.put "\n") false := by
+  have hfk : Model.fieldKey (m.typedIn sel e) Model.keyReturn App.Mods.shift = none := by
+    simp [Model.fieldKey, Model.keyReturn, Model.keyLeft, Model.keyRight, Model.keyHome, Model.keyEnd,
+      Model.keyBackspace, Model.keyDelete, Deui.App.Mods.has, Deui.App.Mods.shift, Deui.App.Mods.control,
+      Deui.App.Mods.super]
+  have hshift : Deui.App.Mods.has App.Mods.shift App.Mods.shift = true := by decide
+  have hcmd : (Deui.App.Mods.has App.Mods.shift App.Mods.control ||
+      Deui.App.Mods.has App.Mods.shift App.Mods.super) = false := by decide
+  have hnn : (sel.path.getLast? != some (.key Kinds.name)) = true := by
+    simp [bne_iff_ne, hnotname]
+  unfold Model.key
+  simp only [hshift, hcmd, Bool.false_eq_true, ↓reduceIte, Bool.false_and, hsel, hed, hnp, hstage,
+    hnn, htxt, hwr, beq_self_eq_true, Bool.not_false, Bool.and_self]
+  rw [hfk]
+  simp [Model.keyReturn, Model.keyLeft, Model.keyRight, Model.keyBackspace, Model.keyDelete,
+    Model.keyUp, Model.keyDown]
+
 end Progred.Spec

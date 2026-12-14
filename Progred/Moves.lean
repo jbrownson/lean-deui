@@ -128,6 +128,31 @@ def carets (l : Look) (text : String) : Array Nat := (Font.sans.caretsAt l.size 
 nothing, before it. -/
 def alongRoom (origin p : Point) : Nat := (p.x - origin.x).count.toNat
 
+/-- Monotonic caret positions and target X for clicking or dragging inside
+single-line or multi-line text. -/
+def textAlong (l : Look) (text : String) (origin p : Point) : Array Nat × Nat :=
+  if !text.contains '\n' then (carets l text, alongRoom origin p)
+  else
+    let lines := splitLines text
+    let ascent := Font.sans.ascent l.size
+    let descent := Font.sans.descent l.size
+    let lineStep : Nat := (ascent + descent + l.density.px 2).count
+    let top : Offset := origin.y - ascent
+    let relY : Nat := (p.y - top).count.toNat
+    let targetRow : Nat := if lineStep == 0 then 0 else min (lines.length - 1) (relY / lineStep)
+    let x := alongRoom origin p
+    let lineCarets := carets l (lines.getD targetRow "")
+    let far : Nat := (lineCarets.back?.getD 0) + 1000000
+    let rec build (r : Nat) (acc : Array Nat) : List String → Array Nat
+      | [] => acc
+      | line :: rest =>
+        let cs :=
+          if r < targetRow then Array.replicate (line.length + 1) 0
+          else if r == targetRow then lineCarets.map (· + 1)
+          else Array.replicate (line.length + 1) far
+        build (r + 1) (acc ++ cs) rest
+    (build 0 #[] lines, x + 1)
+
 /-- The selection after a press at a point. On a line of text it's the
 text's: the caret goes where the press was, and a second press selects
 the word (`Model.pressedText`). With the command key, the value pressed
@@ -141,7 +166,7 @@ def pressed (l : Look) (m : Model) (page : Page) (p : Point) (clicks mods : UInt
     | some made => made
     | none =>
       let along (path : Path) (text : String) : Option (Array Nat × Nat) :=
-        (Page.textIn piece path).map fun (origin, _) => (carets l text, alongRoom origin (p - at_))
+        (Page.textIn piece path).map fun (origin, _) => textAlong l text origin (p - at_)
       (Model.pressedText m along o clicks mods).getD (m.select o)
   | none => m.change (.select none)
 
@@ -151,7 +176,8 @@ Nothing, if that changes nothing. -/
 def dragged (l : Look) (m : Model) (page : Page) (p : Point) : Option Model :=
   m.selection.bind fun sel => sel.editing.bind fun e =>
     (page.selectedText sel.path).bind fun (origin, _) =>
-      Model.draggedTo m (carets l (m.typedIn sel e).text) (alongRoom origin p)
+      let (cs, x) := textAlong l (m.typedIn sel e).text origin p
+      Model.draggedTo m cs x
 
 /-! ## What's drawn of the selection -/
 
@@ -202,10 +228,37 @@ selected of the text: drawn over the text's room, by where HarfBuzz
 stands the carets in it. They take no room, and moving the caret lays
 nothing out. -/
 def caretShapes (l : Look) (wash caret : UInt32) (f : Deui.Field) (origin : Point) (room : Extent) : List Shape :=
-  let at_ (i : Nat) : Pixels := caretAlong l f.text i
-  let top : Offset := origin.y - room.ascent
-  (if f.selecting then [Shape.fill (rectangle (origin.x + at_ f.lo) top (at_ f.hi - at_ f.lo) room.height) wash]
-    else []) ++
-    [.fill (rectangle (origin.x + at_ f.caret - l.density.px 1) top (l.density.px 2) room.height) caret]
+  if !f.text.contains '\n' then
+    let at_ (i : Nat) : Pixels := caretAlong l f.text i
+    let top : Offset := origin.y - room.ascent
+    (if f.selecting then [Shape.fill (rectangle (origin.x + at_ f.lo) top (at_ f.hi - at_ f.lo) room.height) wash]
+      else []) ++
+      [.fill (rectangle (origin.x + at_ f.caret - l.density.px 1) top (l.density.px 2) room.height) caret]
+  else
+    let lines := splitLines f.text
+    let ascent := Font.sans.ascent l.size
+    let descent := Font.sans.descent l.size
+    let lineH : Pixels := ascent + descent
+    let step : Offset := (lineH + l.density.px 2 : Pixels)
+    let topAt (r : Nat) : Offset := origin.y - ascent + .ofDevice (r * step.count)
+    let washes : List Shape :=
+      if !f.selecting then []
+      else
+        let (loRow, loCol) := lineColOf f.text f.lo
+        let (hiRow, hiCol) := lineColOf f.text f.hi
+        (List.range (hiRow - loRow + 1)).map fun dr =>
+          let r := loRow + dr
+          let line := lines.getD r ""
+          let c0 := if r == loRow then loCol else 0
+          let c1 := if r == hiRow then hiCol else line.length
+          let x0 := caretAlong l line c0
+          let x1 :=
+            if r < hiRow then max (caretAlong l line c1 + l.density.px 4) (x0 + l.density.px 4)
+            else caretAlong l line c1
+          Shape.fill (rectangle (origin.x + x0) (topAt r) (x1 - x0) lineH) wash
+    let (cRow, cCol) := lineColOf f.text f.caret
+    let cLine := lines.getD cRow ""
+    let cx := origin.x + caretAlong l cLine cCol
+    washes ++ [.fill (rectangle (cx - l.density.px 1) (topAt cRow) (l.density.px 2) lineH) caret]
 
 end Progred.Boxed

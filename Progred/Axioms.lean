@@ -57,6 +57,12 @@ or a new axiom. -/
 /-- info: 'Progred.Spec.choose_stopMarks_eq' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.choose_stopMarks_eq
 
+/-- info: 'Progred.Spec.indexOfLineCol_lineColOf' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.indexOfLineCol_lineColOf
+
+/-- info: 'Progred.Spec.shiftReturn_newline' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.shiftReturn_newline
+
 /-! ## Core Product & Engine Laws -/
 
 /-- info: 'Progred.Model.defined_other' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -212,10 +218,10 @@ or a new axiom. -/
 /-- info: 'Progred.Boxed.Kept.pieces_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Boxed.Kept.pieces_eq
 
-/-- info: 'Progred.Form.box_fill' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Progred.Form.box_fill' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Form.box_fill
 
-/-- info: 'Progred.Form.box_every' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Progred.Form.box_every' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Form.box_every
 
 /-- info: 'Progred.Boxed.boxed_plain' depends on axioms: [propext, Classical.choice, Quot.sound] -/

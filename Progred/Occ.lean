@@ -56,4 +56,42 @@ pixel each side for its outline, as the Rust version's is
 (`text_frame::empty`). -/
 def frameWidth : Nat := 3 * textSize.toNat / 2 + 2
 
+/-- Split a character list on `'\n'`, always yielding at least one line. -/
+def splitLinesChars : List Char → List (List Char)
+  | [] => [[]]
+  | c :: rest =>
+    if c == '\n' then [] :: splitLinesChars rest
+    else
+      match splitLinesChars rest with
+      | [] => [[c]]
+      | line :: more => (c :: line) :: more
+
+/-- Split a string into lines on `'\n'` (always non-empty). -/
+def splitLines (s : String) : List String :=
+  (splitLinesChars s.toList).map String.ofList
+
+/-- Line index and column offset of character index `i` in `cs`, splitting on `'\n'`. -/
+def lineColChars : List Char → Nat → Nat × Nat
+  | _, 0 => (0, 0)
+  | [], _ => (0, 0)
+  | c :: rest, k + 1 =>
+    let (r, col) := lineColChars rest k
+    if c == '\n' then (r + 1, col)
+    else if r == 0 then (0, col + 1) else (r, col)
+
+/-- Line index and column offset of character index `i` in `s`, splitting on `'\n'`. -/
+def lineColOf (s : String) (i : Nat) : Nat × Nat :=
+  lineColChars s.toList i
+
+/-- Flat character index of `(row, col)` across split lines (clamped to the line). -/
+def indexOfLineColLines : List (List Char) → Nat → Nat → Nat
+  | [], _, _ => 0
+  | [l], _, col => min col l.length
+  | l :: _, 0, col => min col l.length
+  | l :: r1 :: more, row + 1, col => l.length + 1 + indexOfLineColLines (r1 :: more) row col
+
+/-- Flat character index of `(row, col)` in `s`, splitting on `'\n'`. -/
+def indexOfLineCol (s : String) (row col : Nat) : Nat :=
+  indexOfLineColLines (splitLinesChars s.toList) row col
+
 end Progred
