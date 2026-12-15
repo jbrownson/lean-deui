@@ -64,6 +64,9 @@ new axiom. -/
 /-- info: 'Deui.Lists.mapUnderAt_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Deui.Lists.mapUnderAt_ok
 
+/-- info: 'Deui.Lists.mapUnderAtU_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Deui.Lists.mapUnderAtU_ok
+
 /-- info: 'Deui.Tree.drawn_ok' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Deui.Tree.drawn_ok
 
@@ -305,3 +308,6 @@ new axiom. -/
 
 /-- info: 'Deui.Boxes.Box.placeBy_ignoresGiven' depends on axioms: [propext] -/
 #guard_msgs in #print axioms Deui.Boxes.Box.placeBy_ignoresGiven
+
+/-- info: 'Deui.Boxes.Box.place_rooms_vertical' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Deui.Boxes.Box.place_rooms_vertical

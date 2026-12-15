@@ -194,7 +194,7 @@ def library_kept : Prop := ∀ (w : Window) (e : App.Event) (c : CellId),
   w.m.library.any (·.1 == c) = true → (w.step e).m.doc.cells[c]? = w.m.doc.cells[c]?
 ```
 
-**Looked at** 35,115 times, never failed.
+**Proved (core write-protection laws)**: `Progred.Spec.writable_set_library` and `Progred.Spec.writable_delete_library` (any `Document.set` or `Document.delete` at a `writable` path leaves every library cell's entry in `d.cells` untouched). Whole-event `library_kept` also looked at 35,115 times, never failed.
 
 ### 1.6 A new cell's id is new
 
@@ -369,8 +369,7 @@ def press_nothing : Prop := ∀ (w : Window) (x y : Float),
     (w.step (.press x y 0 true 1 0)).m.selection = none
 ```
 
-**Proved (3.6b)**: `Progred.Spec.press_nothing` (for presses in the active pane).
-**Looked at (3.6)**: a press on something 72 times, on nothing 610 times, 0 failures.
+**Proved (3.6 and 3.6b)**: `Progred.Spec.press_selects` (for presses on a non-entryPoint occurrence in the active pane whose resulting selection is drawn) and `Progred.Spec.press_nothing` (for presses on nothing in the active pane). Also looked at: a press on something 72 times, on nothing 610 times, 0 failures.
 
 ### 3.7 Escape, four times, leaves everything
 
@@ -408,7 +407,7 @@ def key_shows : Prop := ∀ (w : Window) (code mods : UInt32),
   quiet w → quiet (w.step (.key code true mods)) → shows (w.step (.key code true mods))
 ```
 
-**Looked at** 7,993 times, never failed.
+**Proved**: `Progred.Spec.key_shows` (unconditionally as stated, proved via vertical room containment `Deui.Boxes.Box.place_rooms_vertical` and `Progred.Boxed.Page.pieces_selectedRoom_bounds`), plus `Progred.Spec.text_shows` for text input. Also looked at 7,993 times, 0 failures.
 
 ## 4. The clipboard
 
@@ -485,8 +484,8 @@ All proved; listed so the two kinds can be seen side by side.
 
 ## Status of the top picks
 
-1. **1.1 Every event is accounted for** (plus 1.1b, 1.2, 1.3, 1.4, 1.7) — **Proved** in `Progred/Spec.lean`.
-2. **3.1 The selection fits the document** — finding 3 fixed (0 failures across 800 runs); `one_open` (3.1e), `press_nothing` (3.6b), `escape_leaves` (3.7), and `scroll_within` (3.8) **Proved** in `Progred/Spec.lean`.
+1. **1.1 Every event is accounted for** (plus 1.1b, 1.2, 1.3, 1.4, 1.5 core write protection, 1.7) — **Proved** in `Progred/Spec.lean`.
+2. **3.1 The selection fits the document** — finding 3 fixed (0 failures across 800 runs); `one_open` (3.1e), `press_selects` (3.6), `press_nothing` (3.6b), `escape_leaves` (3.7), `scroll_within` (3.8), `key_shows` (3.9), and `text_shows` **Proved** in `Progred/Spec.lean`.
 3. **3.3 and 3.4, Tab ends and goes everywhere** — bug 1 fixed (800 of 800 runs pass with 0 failures); formal proofs remain future work if desired.
 4. **4.1, 4.2, 4.3, 4.4 (clipboard)** — bug 2 fixed; `copied_reads`, `pasted_value`, `cut_then_paste_restores`, and `pasted_line` all **Proved** in `Progred/Spec.lean`.
 5. **The split of the world outside** (section 5) — **Done** (`Progred/Protocol.lean` + thin `Outside.syncPass` runner); `save_then_open_doc`, `save_ok_clears_dirty`, `save_err_keeps_dirty`, `open_err_keeps_doc`, and `cut_then_paste_restores` all **Proved** in `Progred/Spec.lean`.

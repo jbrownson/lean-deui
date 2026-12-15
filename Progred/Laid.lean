@@ -176,6 +176,33 @@ theorem formed_ok : formed.ok := by
   rw [kept, made]
   rfl
 
+/-- Context-passed counterpart of `formed`: omits `Cells` from per-part cache. -/
+def formedU : Lists.UnderCached Read (runs Display.Entry.edits) Drawn where
+  Cache := (Derived.partOfU formsU).Cache
+  f a :=
+    let made := (Derived.partOfU formsU).f (a.1.2, a.2)
+    ((Option.filter (Derived.within a.2) a.1.1, made.1), made.2)
+  df c k d :=
+    let made := (Derived.partOfU formsU).df c.2 k (d.1.2, d.2)
+    ((Option.filter (Derived.within made.2.2.1) d.1.1, made.1), made.2)
+
+theorem formedU_ok : formedU.ok := by
+  intro c e d ds
+  have law := Derived.partOfU_ok formsU formsU_ok c.2 e d.2 ds
+  have made := congrArg Prod.fst law
+  have kept := congrArg Prod.snd law
+  simp only at made kept
+  show ((Option.filter (Derived.within ((Derived.partOfU formsU).df c.2 ((Derived.partOfU formsU).f (c.2, e)).2
+        (d.2, ds)).2.2.1) d.1,
+      run (Tree.edits Form) ((Derived.partOfU formsU).df c.2 ((Derived.partOfU formsU).f (c.2, e)).2 (d.2, ds)).1
+        ((Derived.partOfU formsU).f (c.2, e)).1),
+      ((Derived.partOfU formsU).df c.2 ((Derived.partOfU formsU).f (c.2, e)).2 (d.2, ds)).2) =
+    ((Option.filter (Derived.within (run Display.Entry.edits ds e)) d.1,
+      ((Derived.partOfU formsU).f (Derived.Under.apply d.2 c.2, run Display.Entry.edits ds e)).1),
+      ((Derived.partOfU formsU).f (Derived.Under.apply d.2 c.2, run Display.Entry.edits ds e)).2)
+  rw [kept, made]
+  rfl
+
 /-- What every part is laid out under: what the page is laid out for, the
 selection, and what every part is drawn under. -/
 abbrev Context : EditStructure := prod (latest Setting) Read
@@ -185,6 +212,41 @@ def piece : Cached (prod Context (runs Display.Entry.edits)) (runs Piece.edits) 
   compose (Cached.aside formed) laid
 
 theorem piece_ok : piece.ok := compose_ok _ _ (Cached.aside_ok _ formed_ok) laid_ok
+
+/-- Context-passed part layout: omits `Cells` from per-part cache, enabling
+O(N/64) bloom-mask skipping of untouched entries on cell-definition edits. -/
+def pieceU : Lists.UnderCached Context (runs Display.Entry.edits) (runs Piece.edits) where
+  Cache := formedU.Cache × laid.Cache
+  f a :=
+    let f1 := formedU.f (a.1.2, a.2)
+    let f2 := laid.f (a.1.1, f1.1)
+    (f2.1, (f1.2, f2.2))
+  df c k d :=
+    let m1 := formedU.df c.2 k.1 (d.1.2, d.2)
+    let m2 := laid.df k.2 (d.1.1, m1.1)
+    (m2.1, (m1.2, m2.2))
+
+theorem pieceU_ok : pieceU.ok := by
+  intro c e d ds
+  have l1 := formedU_ok c.2 e d.2 ds
+  have l2 := laid_ok (c.1, (formedU.f (c.2, e)).1) (d.1, (formedU.df c.2 (formedU.f (c.2, e)).2 (d.2, ds)).1)
+  have h1 := congrArg Prod.fst l1
+  have h2 := congrArg Prod.snd l1
+  simp only at h1 h2
+  simp only [pieceU]
+  have l2a := congrArg Prod.fst l2
+  have l2b := congrArg Prod.snd l2
+  simp only [prod, latest] at l2a l2b
+  rw [h1] at l2a l2b
+  exact Prod.ext l2a (Prod.ext h2 l2b)
+
+theorem pieceU_of (s : Setting) (selection : Option Selection) (seen : Display.Seen) (cells : Derived.Cells)
+    (e : Display.Entry) :
+    (pieceU.f ((s, selection, (seen, cells)), e)).1 =
+      Piece.of (Fitted.of s (partForms seen cells e)) (selection.filter (Derived.within e)) := by
+  show Piece.of ((fit s.look).f ((s.room, s.ribbon), partForms seen cells e)).1 _ = _
+  rw [fit_of]
+  rfl
 
 /-- What `piece` gives from nothing is the part's boxes fitted, read for
 the selection if it's in the part. -/
@@ -250,7 +312,10 @@ def entryKind : Display.Entry → EntryKind
   | .end_ => .end_
   | .whole _ => .whole
 
-def pieceKind (k : piece.Cache) : EntryKind := entryKind k.1.2.1
+def pieceKind (k : pieceU.Cache) : EntryKind := entryKind k.1.2.1
+
+/-- Root cell-read bloom mask of a part's cache (O(1) field read). -/
+def pieceMask (k : pieceU.Cache) : Nat := Tree.top k.1.2.2.2.2.2
 
 def adjKind : EntryKind → EntryKind → Bool
   | .entry p, .entry q => compare p q == .lt
@@ -258,7 +323,7 @@ def adjKind : EntryKind → EntryKind → Bool
   | _, _ => false
 
 /-- Binary search for an entry with position `p` in `ks[lo .. hi)`. -/
-def findEntryLoop (ks : Array piece.Cache) (p : Position) (lo hi : Nat) : Option Nat :=
+def findEntryLoop (ks : Array pieceU.Cache) (p : Position) (lo hi : Nat) : Option Nat :=
   if lo < hi then
     let mid := lo + (hi - lo) / 2
     if h : mid < ks.size then
@@ -274,12 +339,12 @@ def findEntryLoop (ks : Array piece.Cache) (p : Position) (lo hi : Nat) : Option
 termination_by hi - lo
 
 /-- O(log N) lookup of the entry index for position `p` in a sorted notebook cache. -/
-def findEntry (ks : Array piece.Cache) (p : Position) : Option Nat :=
+def findEntry (ks : Array pieceU.Cache) (p : Position) : Option Nat :=
   findEntryLoop ks p 0 (ks.size - 1)
 
 /-- Indices in a sorted notebook cache that a selection can possibly touch.
 Returns `none` if the selection is at the notebook root/entries (touches all entries). -/
-def selTargets (ks : Array piece.Cache) : Option Selection → Option (List Nat)
+def selTargets (ks : Array pieceU.Cache) : Option Selection → Option (List Nat)
   | none => some []
   | some s =>
     let pathIdxs : Option (List Nat) :=
@@ -297,7 +362,7 @@ def selTargets (ks : Array piece.Cache) : Option Selection → Option (List Nat)
       ps ++ anchorIdxs
 
 /-- Indices in a sorted notebook cache whose folds could differ between `f1` and `f2`. -/
-def foldTargets (ks : Array piece.Cache) (f1 f2 : List (Path × Bool)) : Option (List Nat) :=
+def foldTargets (ks : Array pieceU.Cache) (f1 f2 : List (Path × Bool)) : Option (List Nat) :=
   if equal f2 f1 then some []
   else if f1.length + f2.length ≤ 32 then
     let ofPath (path : Path) : List Nat :=
@@ -307,10 +372,31 @@ def foldTargets (ks : Array piece.Cache) (f1 f2 : List (Path × Bool)) : Option 
     some ((f1.flatMap fun x => ofPath x.1) ++ (f2.flatMap fun x => ofPath x.1))
   else none
 
-/-- For context edits that keep the setting, definitions, and global display
-tables unchanged, return the exact small set of entry indices (typically 1–2)
-whose selection or folds could change, avoiding an O(N) scan of all parts. -/
-def targets (c : Context.Value) (d : Context.Edit) (ks : Array piece.Cache) (bad : Nat) : Option (List Nat) :=
+/-- Collect indices in `[lo, min hi ks.size)` whose cell bloom mask overlaps `w`. -/
+def scanBlock (ks : Array pieceU.Cache) (w lo hi : Nat) (acc : List Nat) : List Nat :=
+  if h : lo < hi ∧ lo < ks.size then
+    let acc' := if (pieceMask ks[lo] &&& w) == 0 then acc else lo :: acc
+    scanBlock ks w (lo + 1) hi acc'
+  else acc
+termination_by hi - lo
+
+/-- Scan 64-entry block OR-masks, inspecting only blocks whose combined mask overlaps `w`. -/
+def scanBlocks (ks : Array pieceU.Cache) (blocks : Array Nat) (w b : Nat) (acc : List Nat) : List Nat :=
+  if h : b < blocks.size then
+    let acc' :=
+      if (blocks[b] &&& w) == 0 then acc
+      else scanBlock ks w (b * 64) ((b + 1) * 64) acc
+    scanBlocks ks blocks w (b + 1) acc'
+  else acc
+termination_by blocks.size - b
+
+/-- For context edits that keep the setting and global display tables unchanged
+(and do not replace all definitions), return the exact set of entry indices
+whose selection, folds, or referenced cell definitions could change:
+O(log N) binary search for selection/folds, plus O(N/64) bloom-block scan for
+sparse cell-definition edits. -/
+def targets (c : Context.Value) (d : Context.Edit) (ks : Array pieceU.Cache) (bad : Nat)
+    (blocks : Array Nat) : Option (List Nat) :=
   let s : Setting := c.1
   let sel : Option Selection := c.2.1
   let seen : Display.Seen := c.2.2.1
@@ -318,7 +404,7 @@ def targets (c : Context.Value) (d : Context.Edit) (ks : Array piece.Cache) (bad
   let sel' : Option Selection := d.2.1
   let seen' : Display.Seen := d.2.2.1
   let ces : List Model.CellsEdit := d.2.2.2
-  if decide (s' = s) && ces.isEmpty && bad == 0 &&
+  if decide (s' = s) && !Derived.anyAll ces && bad == 0 &&
       equal seen'.results seen.results && equal seen'.layouts seen.layouts &&
       decide (seen'.preset = seen.preset) && equal seen'.projectionErrors seen.projectionErrors &&
       equal seen'.extraLib seen.extraLib then
@@ -327,12 +413,16 @@ def targets (c : Context.Value) (d : Context.Edit) (ks : Array piece.Cache) (bad
         match selTargets ks sel, selTargets ks sel' with
         | some i1, some i2 =>
           let seenSelIdxs : Option (List Nat) :=
-            if equal seen'.selection seen.selection then some []
+            if ces.isEmpty && equal seen'.selection seen.selection then some []
             else match selTargets ks seen.selection, selTargets ks seen'.selection with
               | some i3, some i4 => some (i3 ++ i4)
               | _, _ => none
           match seenSelIdxs, foldTargets ks seen.folds seen'.folds with
-          | some iSel, some iFold => some (i1 ++ i2 ++ iSel ++ iFold)
+          | some iSel, some iFold =>
+            let cellIdxs : List Nat :=
+              if ces.isEmpty then []
+              else scanBlocks ks blocks (Derived.maskOf (Derived.writtenCells ces)) 0 []
+            some (i1 ++ i2 ++ iSel ++ iFold ++ cellIdxs)
           | _, _ => none
         | _, _ => none
       else none
@@ -426,13 +516,13 @@ private theorem findEntryLoop_complete (c : Context.Value) (xs : List Display.En
     (p : Position) (idx : Nat) (hidx_lt : idx < xs.length - 1)
     (hidx_eq : entryKind (xs[idx]'(by omega)) = .entry p)
     (lo hi : Nat) (hlo : lo ≤ idx) (hhi : idx < hi) (hhi_le : hi ≤ xs.length - 1) :
-    let ks := (xs.map fun x => (piece.f (c, x)).2).toArray
+    let ks := (xs.map fun x => (pieceU.f (c, x)).2).toArray
     findEntryLoop ks p lo hi = some idx := by
   intro ks
   unfold findEntryLoop
   have hlt : lo < hi := by omega
   have hmid_sz : lo + (hi - lo) / 2 < ks.size := by
-    change lo + (hi - lo) / 2 < (xs.map fun x => (piece.f (c, x)).2).length
+    change lo + (hi - lo) / 2 < (xs.map fun x => (pieceU.f (c, x)).2).length
     simp; omega
   rw [ite_eq_left (by simp [hlt])]
   dsimp only
@@ -501,10 +591,10 @@ private theorem selTargets_not_touches (c : Context.Value) (xs : List Display.En
       entryKind (xs[i]'(by omega)) = .entry p → entryKind (xs[j]'(by omega)) = .entry q → compare p q = .lt)
     (hne : 0 < xs.length) (hend : entryKind (xs[xs.length - 1]'(Nat.sub_lt hne Nat.one_pos)) = .end_)
     (sel : Option Selection) (idxs : List Nat)
-    (hres : selTargets ((xs.map fun x => (piece.f (c, x)).2).toArray) sel = some idxs)
+    (hres : selTargets ((xs.map fun x => (pieceU.f (c, x)).2).toArray) sel = some idxs)
     (i : Nat) (hi : i < xs.length) (hni : i ∉ idxs) :
     sel.filter (Derived.within xs[i]) = none := by
-  let ks := (xs.map fun x => (piece.f (c, x)).2).toArray
+  let ks := (xs.map fun x => (pieceU.f (c, x)).2).toArray
   cases sel with
   | none => rfl
   | some s =>
@@ -678,10 +768,10 @@ private theorem foldTargets_same (c : Context.Value) (xs : List Display.Entry)
       entryKind (xs[i]'(by omega)) = .entry p → entryKind (xs[j]'(by omega)) = .entry q → compare p q = .lt)
     (hne : 0 < xs.length) (hend : entryKind (xs[xs.length - 1]'(Nat.sub_lt hne Nat.one_pos)) = .end_)
     (f1 f2 : List (Path × Bool)) (idxs : List Nat)
-    (hres : foldTargets ((xs.map fun x => (piece.f (c, x)).2).toArray) f1 f2 = some idxs)
+    (hres : foldTargets ((xs.map fun x => (pieceU.f (c, x)).2).toArray) f1 f2 = some idxs)
     (i : Nat) (hi : i < xs.length) (hni : i ∉ idxs) :
     Derived.foldsIn xs[i] f2 = Derived.foldsIn xs[i] f1 := by
-  let ks := (xs.map fun x => (piece.f (c, x)).2).toArray
+  let ks := (xs.map fun x => (pieceU.f (c, x)).2).toArray
   change foldTargets ks f1 f2 = some idxs at hres
   unfold foldTargets at hres
   by_cases heq : equal f2 f1 = true
@@ -753,30 +843,98 @@ private theorem foldTargets_same (c : Context.Value) (xs : List Display.Entry)
       rw [hf1, hf2]
     · simp [hlen] at hres
 
+private theorem scanBlock_miss (ks : Array pieceU.Cache) (w lo hi : Nat) (acc : List Nat)
+    (i : Nat) (hi_ks : i < ks.size) (hnot : i ∉ scanBlock ks w lo hi acc) :
+    i ∉ acc ∧ (lo ≤ i → i < hi → (pieceMask ks[i] &&& w) = 0) := by
+  unfold scanBlock at hnot
+  by_cases h : lo < hi ∧ lo < ks.size
+  · rw [dite_eq_left h] at hnot
+    let acc' := if (pieceMask ks[lo] &&& w) == 0 then acc else lo :: acc
+    obtain ⟨hacc', hrest⟩ := scanBlock_miss ks w (lo + 1) hi acc' i hi_ks hnot
+    have hnot_acc : i ∉ acc := by
+      intro hmem
+      apply hacc'
+      simp only [acc']
+      split
+      · exact hmem
+      · exact List.mem_cons_of_mem _ hmem
+    refine ⟨hnot_acc, fun hlo hhi => ?_⟩
+    by_cases heq : i = lo
+    · subst heq
+      cases hm : (pieceMask ks[i] &&& w) == 0 with
+      | true => exact eq_of_beq hm
+      | false =>
+        exfalso
+        apply hacc'
+        simp [acc', hm]
+    · exact hrest (by omega) hhi
+  · rw [dite_eq_right h] at hnot
+    exact ⟨hnot, fun hlo hhi => by exfalso; exact h ⟨by omega, by omega⟩⟩
+termination_by hi - lo
+
+private theorem scanBlocks_mono (ks : Array pieceU.Cache) (blocks : Array Nat) (w b : Nat) (a : List Nat)
+    (i : Nat) (hi_ks : i < ks.size) (ha : i ∈ a) : i ∈ scanBlocks ks blocks w b a := by
+  unfold scanBlocks
+  by_cases h : b < blocks.size
+  · rw [dite_eq_left h]
+    apply scanBlocks_mono ks blocks w (b + 1) _ i hi_ks
+    split
+    · exact ha
+    · exact Decidable.byContradiction fun hn => (scanBlock_miss ks w (b * 64) ((b + 1) * 64) a i hi_ks hn).1 ha
+  · rw [dite_eq_right h]; exact ha
+termination_by blocks.size - b
+
+private theorem scanBlocks_miss (ks : Array pieceU.Cache) (w b : Nat) (acc : List Nat)
+    (i : Nat) (hi_ks : i < ks.size) (hb : b ≤ i / 64)
+    (hnot : i ∉ scanBlocks ks (Lists.allBlocks pieceMask ks) w b acc) :
+    (pieceMask ks[i] &&& w) = 0 := by
+  let blocks := Lists.allBlocks pieceMask ks
+  have hbi : i / 64 < blocks.size := by simp [blocks, Lists.allBlocks]; omega
+  unfold scanBlocks at hnot
+  have hlt : b < blocks.size := by omega
+  rw [dite_eq_left hlt] at hnot
+  let acc' :=
+    if (blocks[b] &&& w) == 0 then acc
+    else scanBlock ks w (b * 64) ((b + 1) * 64) acc
+  by_cases heq : b = i / 64
+  · subst heq
+    have hnot_acc' : i ∉ acc' := fun hmem => hnot (scanBlocks_mono ks blocks w (i / 64 + 1) acc' i hi_ks hmem)
+    cases hbm : (blocks[i / 64] &&& w) == 0 with
+    | true =>
+      exact Lists.allBlocks_miss pieceMask ks i w hi_ks (eq_of_beq hbm)
+    | false =>
+      simp only [acc', hbm, Bool.false_eq_true, ite_false] at hnot_acc'
+      exact (scanBlock_miss ks w ((i / 64) * 64) ((i / 64 + 1) * 64) acc i hi_ks hnot_acc').2 (by omega) (by omega)
+  · exact scanBlocks_miss ks w (b + 1) acc' i hi_ks (by omega) hnot
+termination_by i / 64 - b
+
 private theorem targets_ok (c : Context.Value) (d : Context.Edit) (xs : List Display.Entry) (idxs : List Nat)
-    (ht : targets c d ((xs.map fun x => (piece.f (c, x)).2).toArray)
-      (Lists.countBad adjKind (((xs.map fun x => (piece.f (c, x)).2).toArray).toList.map pieceKind)) = some idxs)
+    (ht : targets c d ((xs.map fun x => (pieceU.f (c, x)).2).toArray)
+      (Lists.countBad adjKind (((xs.map fun x => (pieceU.f (c, x)).2).toArray).toList.map pieceKind))
+      (Lists.allBlocks pieceMask ((xs.map fun x => (pieceU.f (c, x)).2).toArray)) = some idxs)
     (i : Nat) (hi : i < xs.length) (hni : i ∉ idxs) :
-    piece.f (Context.apply d c, xs[i]) = piece.f (c, xs[i]) := by
+    pieceU.f (Context.apply d c, xs[i]) = pieceU.f (c, xs[i]) := by
   obtain ⟨(s : Setting), (sel : Option Selection), (seen : Display.Seen), cells⟩ := c
   obtain ⟨(s' : Setting), (sel' : Option Selection), (seen' : Display.Seen), (ces : List Model.CellsEdit)⟩ := d
-  let ks := (xs.map fun x => (piece.f ((s, sel, seen, cells), x)).2).toArray
+  let ks := (xs.map fun x => (pieceU.f ((s, sel, seen, cells), x)).2).toArray
+  let blocks := Lists.allBlocks pieceMask ks
   have hbad_eq : Lists.countBad adjKind (ks.toList.map pieceKind) = Lists.countBad adjKind (xs.map entryKind) := by
-    change Lists.countBad adjKind ((xs.map fun x => (piece.f ((s, sel, seen, cells), x)).2).map pieceKind) = _
+    change Lists.countBad adjKind ((xs.map fun x => (pieceU.f ((s, sel, seen, cells), x)).2).map pieceKind) = _
     rw [List.map_map]
     rfl
-  change targets (s, sel, seen, cells) (s', sel', seen', ces) ks (Lists.countBad adjKind (ks.toList.map pieceKind)) = some idxs at ht
+  change targets (s, sel, seen, cells) (s', sel', seen', ces) ks
+    (Lists.countBad adjKind (ks.toList.map pieceKind)) blocks = some idxs at ht
   unfold targets at ht
   dsimp only at ht
-  by_cases hcond : (decide (s' = s) && ces.isEmpty &&
+  by_cases hcond : (decide (s' = s) && !Derived.anyAll ces &&
       (Lists.countBad adjKind (ks.toList.map pieceKind) == 0) &&
       equal seen'.results seen.results && equal seen'.layouts seen.layouts &&
       decide (seen'.preset = seen.preset) && equal seen'.projectionErrors seen.projectionErrors &&
       equal seen'.extraLib seen.extraLib) = true
   · rw [ite_eq_left hcond] at ht
-    simp only [Bool.and_eq_true, decide_eq_true_eq, List.isEmpty_iff, beq_iff_eq] at hcond
-    obtain ⟨⟨⟨⟨⟨⟨⟨hs, hces⟩, hbad0⟩, hres⟩, hlay⟩, hpre⟩, hpe⟩, hel⟩ := hcond
-    subst hs; subst hces
+    simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true', beq_iff_eq] at hcond
+    obtain ⟨⟨⟨⟨⟨⟨⟨hs, hall⟩, hbad0⟩, hres⟩, hlay⟩, hpre⟩, hpe⟩, hel⟩ := hcond
+    subst hs
     rw [hbad_eq] at hbad0
     by_cases hne : 0 < ks.size
     · rw [dite_eq_left hne] at ht
@@ -797,7 +955,7 @@ private theorem targets_ok (c : Context.Value) (d : Context.Edit) (xs : List Dis
           | some i2 =>
             rw [hs1, hs2] at ht
             dsimp only at ht
-            cases hss : (if equal seen'.selection seen.selection then some []
+            cases hss : (if ces.isEmpty && equal seen'.selection seen.selection then some []
               else match selTargets ks seen.selection, selTargets ks seen'.selection with
                 | some i3, some i4 => some (i3 ++ i4)
                 | _, _ => none) with
@@ -813,47 +971,93 @@ private theorem targets_ok (c : Context.Value) (d : Context.Edit) (xs : List Dis
                 have hni2 : i ∉ i2 := fun h => hni (by simp [h])
                 have hniSel : i ∉ iSel := fun h => hni (by simp [h])
                 have hniFold : i ∉ iFold := fun h => hni (by simp [h])
+                have hniCell : i ∉ (if ces.isEmpty then []
+                    else scanBlocks ks blocks (Derived.maskOf (Derived.writtenCells ces)) 0 []) :=
+                  fun h => hni (List.mem_append_right _ h)
                 have hsel1 := selTargets_not_touches (s', sel, seen, cells) xs h1 h2 hne_xs hend_xs sel i1 hs1 i hi hni1
                 have hsel2 := selTargets_not_touches (s', sel, seen, cells) xs h1 h2 hne_xs hend_xs sel' i2 hs2 i hi hni2
                 have hsel_eq : sel'.filter (Derived.within xs[i]) = sel.filter (Derived.within xs[i]) := by
                   rw [hsel1, hsel2]
-                have hseen_sel_eq : seen'.selection.filter (Derived.within xs[i]) = seen.selection.filter (Derived.within xs[i]) := by
-                  by_cases heqs : equal seen'.selection seen.selection = true
-                  · rw [equal_sound _ _ heqs]
-                  · rw [ite_eq_right heqs] at hss
-                    cases hs3 : selTargets ks seen.selection with
-                    | none => rw [hs3] at hss; cases hss
-                    | some i3 =>
-                      cases hs4 : selTargets ks seen'.selection with
-                      | none => rw [hs3, hs4] at hss; cases hss
-                      | some i4 =>
-                        rw [hs3, hs4] at hss
-                        injection hss with hss
-                        subst hss
-                        have h3 := selTargets_not_touches (s', sel, seen, cells) xs h1 h2 hne_xs hend_xs seen.selection i3 hs3 i hi (fun h => hniSel (List.mem_append_left _ h))
-                        have h4 := selTargets_not_touches (s', sel, seen, cells) xs h1 h2 hne_xs hend_xs seen'.selection i4 hs4 i hi (fun h => hniSel (List.mem_append_right _ h))
-                        rw [h3, h4]
                 have hfolds_eq := foldTargets_same (s', sel, seen, cells) xs h1 h2 hne_xs hend_xs seen.folds seen'.folds iFold hf i hi hniFold
-                have hnarrow : Derived.narrow xs[i] seen' = Derived.narrow xs[i] seen := by
-                  simp only [Derived.narrow, hfolds_eq, equal_sound _ _ hres, equal_sound _ _ hlay, hpre,
-                    equal_sound _ _ hpe, equal_sound _ _ hel, hseen_sel_eq]
-                have hformed : formed.f ((sel', seen', cells), xs[i]) = formed.f ((sel, seen, cells), xs[i]) := by
-                  simp only [formed, hsel_eq, Derived.partOf_narrow forms seen seen' cells xs[i] hnarrow]
-                show piece.f ((s', sel', seen', cells), xs[i]) = piece.f ((s', sel, seen, cells), xs[i])
-                simp only [piece, compose, Cached.aside, hformed]
+                by_cases hces : ces.isEmpty = true
+                · have hces_nil : ces = [] := List.isEmpty_iff.mp hces
+                  subst hces_nil
+                  have hseen_sel_eq : seen'.selection.filter (Derived.within xs[i]) = seen.selection.filter (Derived.within xs[i]) := by
+                    by_cases heqs : equal seen'.selection seen.selection = true
+                    · rw [equal_sound _ _ heqs]
+                    · simp only [List.isEmpty_nil, heqs, Bool.and_false, Bool.false_eq_true, ite_false] at hss
+                      cases hs3 : selTargets ks seen.selection with
+                      | none => rw [hs3] at hss; cases hss
+                      | some i3 =>
+                        cases hs4 : selTargets ks seen'.selection with
+                        | none => rw [hs3, hs4] at hss; cases hss
+                        | some i4 =>
+                          rw [hs3, hs4] at hss
+                          injection hss with hss
+                          subst hss
+                          have h3 := selTargets_not_touches (s', sel, seen, cells) xs h1 h2 hne_xs hend_xs seen.selection i3 hs3 i hi (fun h => hniSel (List.mem_append_left _ h))
+                          have h4 := selTargets_not_touches (s', sel, seen, cells) xs h1 h2 hne_xs hend_xs seen'.selection i4 hs4 i hi (fun h => hniSel (List.mem_append_right _ h))
+                          rw [h3, h4]
+                  have hnarrow : Derived.narrow xs[i] seen' = Derived.narrow xs[i] seen := by
+                    simp only [Derived.narrow, hfolds_eq, equal_sound _ _ hres, equal_sound _ _ hlay, hpre,
+                      equal_sound _ _ hpe, equal_sound _ _ hel, hseen_sel_eq]
+                  have hformed : formedU.f ((sel', seen', cells), xs[i]) = formedU.f ((sel, seen, cells), xs[i]) := by
+                    simp only [formedU, hsel_eq, Derived.partOfU_narrow formsU seen seen' cells xs[i] hnarrow]
+                  show pieceU.f ((s', sel', seen', cells), xs[i]) = pieceU.f ((s', sel, seen, cells), xs[i])
+                  simp only [pieceU, hformed]
+                · simp only [hces, Bool.false_and, Bool.false_eq_true, ite_false] at hss hniCell
+                  cases hs3 : selTargets ks seen.selection with
+                  | none => rw [hs3] at hss; cases hss
+                  | some i3 =>
+                    cases hs4 : selTargets ks seen'.selection with
+                    | none => rw [hs3, hs4] at hss; cases hss
+                    | some i4 =>
+                      rw [hs3, hs4] at hss
+                      injection hss with hss
+                      subst hss
+                      have h3 := selTargets_not_touches (s', sel, seen, cells) xs h1 h2 hne_xs hend_xs seen.selection i3 hs3 i hi (fun h => hniSel (List.mem_append_left _ h))
+                      have h4 := selTargets_not_touches (s', sel, seen, cells) xs h1 h2 hne_xs hend_xs seen'.selection i4 hs4 i hi (fun h => hniSel (List.mem_append_right _ h))
+                      have hseen_sel_eq : seen'.selection.filter (Derived.within xs[i]) = seen.selection.filter (Derived.within xs[i]) := by
+                        rw [h3, h4]
+                      have hnarrow : Derived.narrow xs[i] seen' = Derived.narrow xs[i] seen := by
+                        simp only [Derived.narrow, hfolds_eq, equal_sound _ _ hres, equal_sound _ _ hlay, hpre,
+                          equal_sound _ _ hpe, equal_sound _ _ hel, hseen_sel_eq]
+                      have hi_ks : i < ks.size := by simpa [ks] using hi
+                      have hmask0 := scanBlocks_miss ks (Derived.maskOf (Derived.writtenCells ces)) 0 [] i hi_ks (Nat.zero_le _) hniCell
+                      have hmask_eq : pieceMask (ks[i]'hi_ks) =
+                          Tree.top (Tree.notes (Derived.note (Derived.narrow xs[i] seen, cells)) Derived.join
+                            ((Derived.seed xs[i]).tree (Derived.linked (Derived.links (Derived.narrow xs[i] seen, cells)) Derived.follows))) := by
+                        simp [ks, pieceMask]; rfl
+                      rw [hmask_eq] at hmask0
+                      have howned := Derived.ownedU_miss shapeWithLib (Derived.narrow xs[i] seen) cells ces (Derived.seed xs[i])
+                        (by simpa [Derived.narrow] using h3) hall hmask0
+                      have hpart : (Derived.partOfU formsU).f ((seen', run Editor.cellsEdits ces cells), xs[i]) =
+                          (Derived.partOfU formsU).f ((seen, cells), xs[i]) := by
+                        simp only [Derived.partOfU, hnarrow]
+                        change ((formsU.f ((Derived.narrow xs[i] seen, run Derived.cellsEdits ces cells), Derived.seed xs[i])).1,
+                            (Derived.narrow xs[i] seen, xs[i],
+                              (formsU.f ((Derived.narrow xs[i] seen, run Derived.cellsEdits ces cells), Derived.seed xs[i])).2)) = _
+                        rw [formsU, howned]
+                      have hformed : formedU.f ((sel', seen', run Editor.cellsEdits ces cells), xs[i]) =
+                          formedU.f ((sel, seen, cells), xs[i]) := by
+                        simp only [formedU, hsel_eq, hpart]
+                      show pieceU.f ((s', sel', seen', run Editor.cellsEdits ces cells), xs[i]) =
+                        pieceU.f ((s', sel, seen, cells), xs[i])
+                      simp only [pieceU, hformed]
       · rw [ite_eq_right hend] at ht; cases ht
     · rw [dite_eq_right hne] at ht; cases ht
   · rw [ite_eq_right hcond] at ht; cases ht
 
 /-- The page laid out, as an incremental function of what it's laid out
 for and the model: selection and fold edits dispatch in O(log N) to only
-the 1–2 affected parts, and other edits update in an array cache. -/
+the 1–2 affected parts, and sparse cell-definition edits skip untouched
+entries via 64-entry chunked bloom masks. -/
 def paged : Cached (prod (latest Setting) (runs Editor.edits)) Pieces :=
-  compose (cached source) (Lists.mapUnderAt piece idle quiet pieceKind adjKind targets)
+  compose (cached source) (Lists.mapUnderAtU pieceU idle quiet pieceKind adjKind pieceMask targets)
 
 theorem paged_ok : paged.ok :=
   compose_ok _ _ (cached_ok _ source_ok)
-    (Lists.mapUnderAt_ok piece idle quiet pieceKind adjKind targets piece_ok (fun _ => rfl)
+    (Lists.mapUnderAtU_ok pieceU idle quiet pieceKind adjKind pieceMask targets pieceU_ok (fun _ => rfl)
       (fun c d h x => by
         obtain ⟨s, sel, seen, cells⟩ := c
         obtain ⟨s', sel', seen', ces⟩ := d
@@ -863,7 +1067,7 @@ theorem paged_ok : paged.ok :=
         subst hc
         subst hs
         subst hsel
-        show piece.f ((s', sel', (seen', cells)), x) = piece.f ((s', sel', (seen, cells)), x)
+        show pieceU.f ((s', sel', (seen', cells)), x) = pieceU.f ((s', sel', (seen, cells)), x)
         rw [e])
       (fun _ _ _ => rfl)
       targets_ok)
@@ -871,8 +1075,8 @@ theorem paged_ok : paged.ok :=
 /-- What the layout gives from nothing is the document's parts, each laid
 out from nothing. -/
 theorem paged_pieces (s : Setting) (m : Model) : (paged.f (s, m)).1 = pieces s m.doc m.seen m.selection := by
-  show (Display.entries m.doc.root).map (fun e => (piece.f ((s, m.selection, (m.seen, m.doc.cells)), e)).1) = _
-  exact List.map_congr_left fun e _ => piece_of s m.selection m.seen m.doc.cells e
+  show (Display.entries m.doc.root).map (fun e => (pieceU.f ((s, m.selection, (m.seen, m.doc.cells)), e)).1) = _
+  exact List.map_congr_left fun e _ => pieceU_of s m.selection m.seen m.doc.cells e
 
 /-! ## Incremental page height maintenance (O(1) per edit) -/
 

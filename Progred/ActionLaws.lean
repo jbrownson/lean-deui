@@ -1780,6 +1780,675 @@ theorem pasted_value (m : Model) (sel : Selection) (text : String) (clip : Docum
     rw [hdoc, hlib]
     exact Document.find?_of_at? d2 m.library sel.path v hd2_at
 
+/-! ### 4.8 After a key or text event, the selection shows (Candidate 3.9) -/
+
+/-- A window that shows its selection, where there's room for the whole of
+it: it's between the top of what's seen and the bottom. -/
+def shows (w : Window) : Prop := ∀ at_ room, w.page.selectedRoom = some (at_, room) →
+  let top : Offset := (w.margin : Offset) + at_.y - room.ascent
+  let bottom : Offset := (w.margin : Offset) + at_.y + room.descent
+  let view : Offset := ((w.height - w.bar : Pixels) : Offset)
+  (bottom - top).count + 2 * ((w.d.px 8 : Pixels) : Offset).count ≤ view.count →
+    w.scroll.count ≤ top.count ∧ bottom.count ≤ w.scroll.count + view.count
+
+/-- A window's selected room lies vertically within `[0, w.page.height]`. -/
+theorem window_selectedRoom_bounds (w : Window) (at_ : Point) (room : Extent)
+    (h : w.page.selectedRoom = some (at_, room)) :
+    0 ≤ at_.y.count - room.ascent.count ∧
+      at_.y.count + room.descent.count ≤ (w.page.height.count : Int) := by
+  have hpeq : w.page = ⟨Boxed.pieces w.setting w.m.doc w.m.seen w.m.selection⟩ := by
+    show (⟨w.layout.pieces⟩ : Page) = _
+    rw [Kept.pieces_eq]
+    rfl
+  rw [hpeq] at h ⊢
+  exact Page.pieces_selectedRoom_bounds w.setting w.m.doc w.m.seen w.m.selection at_ room h
+
+private theorem scrolled_fields (w : Window) (to : Offset) :
+    (w.scrolled to).scroll = to ∧ (w.scrolled to).page = w.page ∧
+      (w.scrolled to).d = w.d ∧ (w.scrolled to).height = w.height := by
+  by_cases h : to = w.scroll
+  · simp [Window.scrolled, h]
+  · unfold Window.scrolled
+    simp only [h, ↓reduceIte]
+    exact ⟨rfl, rfl, rfl, rfl⟩
+
+/-- `Window.revealing` always shows the selection when it fits the viewport. -/
+theorem revealing_shows (w : Window) : shows w.revealing := by
+  intro at_ room hsr
+  dsimp only
+  intro hfits
+  unfold Window.revealing at hsr hfits ⊢
+  dsimp only at hsr hfits ⊢
+  cases hwr : w.page.selectedRoom with
+  | none =>
+    simp only [hwr] at hsr
+    cases hsr
+  | some pr =>
+    simp only [hwr] at hsr hfits ⊢
+    let spare : Offset := w.d.px 8
+    let baseline : Offset := (w.margin : Offset) + pr.1.y
+    let shown := Deui.Boxes.revealed w.scroll (w.height - w.bar) (baseline - pr.2.ascent - spare)
+      (baseline + pr.2.descent + spare)
+    obtain ⟨hscroll, hpage, hd, hh⟩ := scrolled_fields w (w.withinHeight w.layout.height shown)
+    rw [hpage, hwr] at hsr
+    injection hsr with hpr
+    have hat : pr.1 = at_ := congrArg Prod.fst hpr
+    have hrm : pr.2 = room := congrArg Prod.snd hpr
+    subst hat hrm
+    have hbounds := window_selectedRoom_bounds w pr.1 pr.2 hwr
+    have hhl : w.layout.height = w.page.height := Kept.height_eq_page w.layout
+    have hmargin : (w.scrolled (w.withinHeight w.layout.height shown)).margin = w.margin := by
+      unfold Window.margin; rw [hd]
+    have hbar : (w.scrolled (w.withinHeight w.layout.height shown)).bar = w.bar := by
+      unfold Window.bar; rw [hd]
+    rw [hmargin, hbar, hh] at hfits ⊢
+    rw [hd] at hfits
+    rw [hscroll]
+    let top : Offset := (w.margin : Offset) + pr.1.y - pr.2.ascent
+    let bottom : Offset := (w.margin : Offset) + pr.1.y + pr.2.descent
+    let view : Pixels := w.height - w.bar
+    have hfit_spare : (baseline + pr.2.descent + spare).count - (baseline - pr.2.ascent - spare).count ≤ view.count := by
+      change ((baseline.count + (pr.2.descent.count : Int) + spare.count) -
+        (baseline.count - (pr.2.ascent.count : Int) - spare.count)) ≤ (view.count : Int)
+      have hf : (bottom.count - top.count) + 2 * spare.count ≤ (view.count : Int) := hfits
+      have htop_c : top.count = baseline.count - (pr.2.ascent.count : Int) := rfl
+      have hbot_c : bottom.count = baseline.count + (pr.2.descent.count : Int) := rfl
+      omega
+    have hrev := Deui.Boxes.revealed_shows w.scroll view (baseline - pr.2.ascent - spare)
+      (baseline + pr.2.descent + spare) hfit_spare
+    have hrev1 : shown.count ≤ (baseline - pr.2.ascent - spare).count := hrev.1
+    have hrev2 : (baseline + pr.2.descent + spare).count ≤ shown.count + (view.count : Int) := hrev.2
+    have htop_nonneg : 0 ≤ top.count := by
+      change 0 ≤ ((w.margin.count : Int) + pr.1.y.count) - (pr.2.ascent.count : Int)
+      omega
+    have hbot_le : bottom.count ≤ (w.layout.height + w.margin + w.margin).count := by
+      rw [hhl]
+      change ((w.margin.count : Int) + pr.1.y.count) + (pr.2.descent.count : Int) ≤
+        ((w.page.height.count + w.margin.count + w.margin.count : Nat) : Int)
+      omega
+    have hspare_nonneg : 0 ≤ spare.count := by
+      change 0 ≤ ((w.d.px 8).count : Int); omega
+    show (w.withinHeight w.layout.height shown).count ≤ top.count ∧
+      bottom.count ≤ (w.withinHeight w.layout.height shown).count + (view.count : Int)
+    unfold Window.withinHeight
+    change max 0 (min shown.count (((w.layout.height + w.margin + w.margin).count : Int) - (view.count : Int))) ≤ top.count ∧
+      bottom.count ≤ max 0 (min shown.count (((w.layout.height + w.margin + w.margin).count : Int) - (view.count : Int))) + (view.count : Int)
+    have htop_c : (baseline - pr.2.ascent - spare).count = top.count - spare.count := rfl
+    have hbot_c : (baseline + pr.2.descent + spare).count = bottom.count + spare.count := rfl
+    omega
+
+/-- `scrolledTo top true` always shows the selection when it fits. -/
+theorem scrolledTo_reveal_shows (w : Window) (top : Bool) : shows (w.scrolledTo top true) := by
+  let w1 := if top then w.scrolled 0 else w
+  let w2 := w1.revealing
+  have hshow2 : shows w2 := revealing_shows w1
+  show shows (w2.scrolled (w2.withinHeight w2.layout.height w2.scroll))
+  intro at_ room hsr
+  dsimp only
+  intro hfits
+  obtain ⟨hscroll, hpage, hd, hh⟩ := scrolled_fields w2 (w2.withinHeight w2.layout.height w2.scroll)
+  rw [hpage] at hsr
+  have hwithin : w2.withinHeight w2.layout.height w2.scroll = w2.scroll := by
+    have hwr : w1.page.selectedRoom = some (at_, room) := by
+      rwa [Window.revealing_page] at hsr
+    let target := w1.withinHeight w1.layout.height
+      (Deui.Boxes.revealed w1.scroll (w1.height - w1.bar)
+        ((w1.margin : Offset) + at_.y - room.ascent - (w1.d.px 8 : Offset))
+        ((w1.margin : Offset) + at_.y + room.descent + (w1.d.px 8 : Offset)))
+    have hw2_eq : w2 = w1.scrolled target := by
+      show w1.revealing = w1.scrolled target
+      unfold Window.revealing
+      dsimp only
+      rw [hwr]
+    obtain ⟨hs2, _, hd2, hh2⟩ := scrolled_fields w1 target
+    rw [Window.withinHeight_layout]
+    have hsame : w2.within w2.page = w1.within w1.page := by
+      funext s
+      rw [Window.revealing_page]
+      unfold Window.within Window.withinHeight Window.margin Window.bar
+      have hd' : w2.d = w1.d := by rw [hw2_eq]; exact hd2
+      have hh' : w2.height = w1.height := by rw [hw2_eq]; exact hh2
+      rw [hd', hh']
+    have hs2' : w2.scroll = target := by rw [hw2_eq]; exact hs2
+    rw [hsame, hs2']
+    change w1.within w1.page (w1.withinHeight w1.layout.height _) = w1.withinHeight w1.layout.height _
+    rw [Window.withinHeight_layout]
+    exact within_idem w1 w1.page _
+  dsimp only [Window.margin, Window.bar] at hfits ⊢
+  rw [hd, hh] at hfits ⊢
+  rw [hscroll, hwithin]
+  exact hshow2 at_ room hsr hfits
+
+/-- When nothing is selected, `selectedRoom` is `none`. -/
+private theorem selectedRoom_none_of_selection_none (w : Window) (h : w.m.selection = none) :
+    w.page.selectedRoom = none := by
+  have hpeq : w.page = ⟨Boxed.pieces w.setting w.m.doc w.m.seen w.m.selection⟩ := by
+    show (⟨w.layout.pieces⟩ : Page) = _
+    rw [Kept.pieces_eq]
+    rfl
+  rw [hpeq, h]
+  have go : ∀ (cur : Offset) (es : List Display.Entry),
+      Page.selectedRoomFrom cur
+        (es.map fun e => Piece.of (Fitted.of w.setting (partForms w.m.seen w.m.doc.cells e))
+          ((none : Option Selection).filter (Derived.within e))) = none := by
+    intro cur es
+    induction es generalizing cur with
+    | nil => rfl
+    | cons e rest ih =>
+      simp only [List.map_cons, Page.selectedRoomFrom, Option.filter_none, Piece.of, Option.bind_none]
+      exact ih _
+  exact go 0 (Display.entries w.m.doc.root)
+
+private theorem caretIn_reveal (m : Model) : (Model.caretIn m).reveal = m.reveal := by
+  unfold Model.caretIn
+  cases m.selection with
+  | none => rfl
+  | some sel =>
+    dsimp only
+    split <;> rfl
+
+/-- Any window with `w.m.reveal = true` shows its selection after settling. -/
+theorem settled_shows (w : Window) (hr : w.m.reveal = true) : shows w.settled := by
+  unfold Window.settled
+  dsimp only
+  cases hgr : w.grounding.2 with
+  | true =>
+    exact scrolledTo_reveal_shows _ _
+  | false =>
+    have hsel_none : w.grounding.1.selection = none := by
+      unfold Window.grounding at hgr ⊢
+      dsimp only at hgr ⊢
+      cases hs : (Model.caretIn w.m).selection with
+      | none => exact hs
+      | some sel =>
+        simp only [hs] at hgr ⊢
+        by_cases hd : w.reading.drawn (Model.caretIn w.m) = true
+        · simp only [hd, ↓reduceIte] at hgr
+          rw [caretIn_reveal, hr] at hgr
+          cases hgr
+        · simp only [hd, Bool.false_eq_true, ↓reduceIte] at hgr
+          cases hgr
+    have hm_none : ((w.edited ({ w.grounding.1 with reveal := false, toTop := false } : Model).emitted).scrolledTo
+        w.grounding.1.toTop false).m.selection = none := by
+      rw [Window.scrolledTo_m, Window.edited_m,
+        Editor.emitted_all w.m { w.grounding.1 with reveal := false, toTop := false } (Window.grounding_base w)]
+      exact hsel_none
+    intro at_ room hsr _
+    rw [selectedRoom_none_of_selection_none _ hm_none] at hsr
+    cases hsr
+
+private theorem grounding_menu (w : Window) : w.grounding.1.menu = w.m.menu := by
+  have hc : (Model.caretIn w.m).menu = w.m.menu := by
+    unfold Model.caretIn
+    cases w.m.selection with
+    | none => rfl
+    | some _ => dsimp only; split <;> rfl
+  have hr : ∀ (m : Model) (path : Path), (Model.restDrawn w.reading m path).menu = m.menu := by
+    intro m path
+    induction h : path.length using Nat.strongRecOn generalizing path with
+    | _ n ih =>
+      unfold Model.restDrawn
+      dsimp only
+      split
+      · rfl
+      · next more =>
+        cases path with
+        | nil => simp at more
+        | cons _ _ => exact ih _ (by subst h; simp) _ rfl
+  unfold Window.grounding
+  dsimp only
+  split
+  · split
+    · exact hc
+    · dsimp only
+      split
+      · exact (hr _ _).trans hc
+      · exact hc
+  · exact hc
+
+/-- **After a key, the selection shows** (Candidate 3.9): with no menu or
+prompt open before or after the key, the selection is visible inside the
+viewport whenever it fits. -/
+theorem key_shows (w : Window) (code mods : UInt32)
+    (hq : quiet w) (hq' : quiet (w.step (.key code true mods))) :
+    shows (w.step (.key code true mods)) := by
+  obtain ⟨hm, hp⟩ := hq
+  have hnotF10 : (code == Model.keyF10) = false := by
+    cases hf : (code == Model.keyF10) with
+    | false => rfl
+    | true =>
+      have hmk : Model.menuKey w.reading w.m code =
+          some (Model.menuOpened w.m 0 (Menu.step (Model.menuEnabled w.m 0) none true)) := by
+        unfold Model.menuKey
+        rw [hm]
+        simp [hf]
+      have hstep : w.step (.key code true mods) =
+          (w.edited (Model.menuOpened w.m 0 (Menu.step (Model.menuEnabled w.m 0) none true)).emitted).settled := by
+        unfold Window.step Window.respond
+        dsimp only
+        rw [hp]
+        dsimp only [Window.unasked]
+        rw [hmk]
+      have hmenu' : (w.step (.key code true mods)).m.menu =
+          some (0, Menu.step (Model.menuEnabled w.m 0) none true) := by
+        rw [hstep, settled_m]
+        have he : (w.edited (Model.menuOpened w.m 0 (Menu.step (Model.menuEnabled w.m 0) none true)).emitted).m =
+            (Model.menuOpened w.m 0 (Menu.step (Model.menuEnabled w.m 0) none true)).taken := by
+          rw [Window.edited_m]
+          exact Editor.emitted_all w.m _ w.takenUp
+        show (w.edited _).grounding.1.menu = _
+        rw [grounding_menu, he]
+        rfl
+      have hq1 := hq'.1
+      rw [hmenu'] at hq1
+      cases hq1
+  have hmk : Model.menuKey w.reading w.m code = none := by
+    unfold Model.menuKey
+    rw [hm]
+    simp [hnotF10]
+  have hstep : w.step (.key code true mods) =
+      (w.edited ({ Model.key w.reading w.m code mods with reveal := true } : Model).emitted).settled := by
+    unfold Window.step Window.respond
+    dsimp only
+    rw [hp]
+    dsimp only [Window.unasked]
+    rw [hmk]
+  rw [hstep]
+  apply settled_shows
+  rw [Window.edited_m]
+  have hbase : ({ Model.key w.reading w.m code mods with reveal := true } : Model).base = w.m.toRead :=
+    (key_valid w.reading (boxed_reading_silent w.pageFor) w.m code mods hm).base.trans w.takenUp
+  rw [Editor.emitted_all w.m _ hbase]
+  rfl
+
+/-- **After text input, the selection shows**: with no menu or prompt open,
+typing text keeps the selection visible inside the viewport whenever it fits. -/
+theorem text_shows (w : Window) (t : String) (hq : quiet w) :
+    shows (w.step (.text t)) := by
+  obtain ⟨hm, hp⟩ := hq
+  let folded := t.foldl (fun m c => Model.placed w.reading m (m.typed c)) w.m
+  have hstep : w.step (.text t) = (w.edited ({ folded with reveal := true } : Model).emitted).settled := by
+    unfold Window.step Window.respond
+    dsimp only
+    rw [hp]
+    dsimp only [Window.unasked]
+    rw [hm]
+  rw [hstep]
+  apply settled_shows
+  rw [Window.edited_m]
+  have hfold_base : ∀ (cs : List Char) (m : Model),
+      (cs.foldl (fun m c => Model.placed w.reading m (m.typed c)) m).base = m.base := by
+    intro cs
+    induction cs with
+    | nil => intro m; rfl
+    | cons c rest ih =>
+      intro m
+      simp only [List.foldl_cons]
+      rw [ih]
+      exact (placed_valid w.reading (typed_valid m c)).base
+  have hbase : ({ folded with reveal := true } : Model).base = w.m.toRead := by
+    change folded.base = w.m.toRead
+    have hf : folded = t.toList.foldl (fun m c => Model.placed w.reading m (m.typed c)) w.m := by
+      simp [folded]
+    rw [hf, hfold_base]
+    exact w.takenUp
+  rw [Editor.emitted_all w.m _ hbase]
+  rfl
+
+/-! ### 4.9 A press selects what's under it (Candidate 3.6) -/
+
+private theorem selectionOf_path (o : Occ) (sel : Selection) (h : Model.selectionOf o = some sel) :
+    sel.path = o.path := by
+  unfold Model.selectionOf at h
+  cases hk : o.kind <;> rw [hk] at h <;> cases h <;> rfl
+
+private theorem withCaret_path (m : Model) (sel : Selection) (start : Bool) :
+    (m.withCaret sel start).path = sel.path := by
+  unfold Model.withCaret
+  split
+  · split <;> rfl
+  · rfl
+
+private theorem withCaret_idem (m : Model) (sel : Selection) (start : Bool) :
+    ((m.withCaret (m.withCaret sel start) false).editing.isSome && (m.withCaret sel start).editing.isNone) = false := by
+  unfold Model.withCaret
+  by_cases h1 : (sel.editing.isNone && sel.stage == .edge && m.doc.writable m.library sel.path) = true
+  · simp only [h1, ↓reduceIte]
+    cases hline : (m.at? sel.path).bind Model.lineOf with
+    | some text => simp
+    | none =>
+      simp only [h1, ↓reduceIte, hline]
+      cases he : sel.editing <;> simp
+  · have h1f : (sel.editing.isNone && sel.stage == .edge && m.doc.writable m.library sel.path) = false :=
+      Bool.eq_false_iff.mpr h1
+    simp only [h1f, Bool.false_eq_true, ↓reduceIte]
+    cases he : sel.editing <;> simp
+
+private theorem pressed_selection_and_caretIn (l : Look) (m : Model) (page : Page) (p : Point)
+    (at_ : Point) (piece : Piece) (o : Occ) (sel : Selection)
+    (hpiece : page.pieceAt p = some (at_, piece))
+    (hocc : occAt piece (p - at_) = some o)
+    (hne : o.kind ≠ .entryPoint)
+    (hsel : Model.selectionOf o = some sel) :
+    let made := pressed l m page p 1 0
+    made.selection.map (·.path) = some sel.path ∧
+      (∀ m' : Model, m'.toRead = made.toRead → Model.caretIn m' = m') ∧
+      made.base = m.base ∧
+      made.split = m.split := by
+  have hcmd : (App.Mods.has 0 App.Mods.super || App.Mods.has 0 App.Mods.control) = false := by decide
+  have hbind : ((page.pieceAt p).bind fun (at_, piece) => (occAt piece (p - at_)).map fun o => (at_, piece, o)) =
+      some (at_, piece, o) := by
+    rw [hpiece]; simp [hocc]
+  let along (path : Path) (text : String) : Option (Array Nat × Nat) :=
+    (Page.textIn piece path).map fun (origin, _) => textAlong l text origin (p - at_)
+  have hp_eq : pressed l m page p 1 0 = (Model.pressedText m along o 1 0).getD (m.select o) := by
+    unfold pressed
+    rw [hbind]
+    simp only [hcmd, Bool.false_eq_true, ↓reduceIte, along]
+  have hms : m.select o = { m.change (.select (some (m.withCaret sel false))) with typingRun := false } := by
+    unfold Model.select
+    cases hk : o.kind with
+    | entryPoint => exact absurd hk hne
+    | _ => simp [hsel]
+  have hselect_props : (m.select o).selection = some (m.withCaret sel false) ∧
+      (∀ m' : Model, m'.toRead = (m.select o).toRead → Model.caretIn m' = m') ∧
+      (m.select o).base = m.base ∧
+      (m.select o).split = m.split := by
+    rw [hms]
+    refine ⟨rfl, ?_, rfl, rfl⟩
+    intro m' htr
+    unfold Model.caretIn
+    have hsel' : m'.selection = some (m.withCaret sel false) := congrArg Read.selection htr
+    have hdoc' : m'.doc = m.doc := by
+      have h := congrArg Read.doc htr; exact h
+    have hlib' : m'.library = m.library := by
+      have h := congrArg Read.library htr; exact h
+    rw [hsel']
+    dsimp only
+    have hwc_eq : m'.withCaret (m.withCaret sel false) = m.withCaret (m.withCaret sel false) := by
+      unfold Model.withCaret Model.at?
+      rw [hdoc', hlib']
+    rw [hwc_eq, withCaret_idem m sel false]
+    rfl
+  rw [hp_eq]
+  cases hpt : Model.pressedText m along o 1 0 with
+  | none =>
+    simp only [Option.getD_none]
+    refine ⟨?_, hselect_props.2.1, hselect_props.2.2.1, hselect_props.2.2.2⟩
+    rw [hselect_props.1]
+    simp [withCaret_path]
+  | some m1 =>
+    simp only [Option.getD_some]
+    unfold Model.pressedText at hpt
+    dsimp only at hpt
+    cases hty : (m.selection.bind fun s => s.editing.bind fun e => if s.path == o.path then some (s, e) else none) with
+    | some se =>
+      rw [hty] at hpt
+      simp only [Option.map_eq_some_iff] at hpt
+      obtain ⟨⟨carets, x⟩, _, rfl⟩ := hpt
+      have hpath : se.1.path = o.path := by
+        cases hms0 : m.selection with
+        | none => rw [hms0] at hty; cases hty
+        | some s0 =>
+          rw [hms0] at hty; simp only [Option.bind_some] at hty
+          cases he0 : s0.editing with
+          | none => rw [he0] at hty; cases hty
+          | some e0 =>
+            rw [he0] at hty; simp only [Option.bind_some] at hty
+            split at hty
+            · next heq => injection hty with hse; subst hse; exact eq_of_beq heq
+            · cases hty
+      refine ⟨?_, ?_, rfl, rfl⟩
+      · have hsel_eq : ({ m.selecting (some { se.1 with editing := some (se.2.moved
+            (Model.fieldPressed (m.typedIn se.1 se.2) carets x 1 0).1.caret
+            (Model.fieldPressed (m.typedIn se.1 se.2) carets x 1 0).1.anchor) }) with
+            drag := some (Model.fieldPressed (m.typedIn se.1 se.2) carets x 1 0).2, typingRun := false } : Model).selection =
+          some { se.1 with editing := some (se.2.moved
+            (Model.fieldPressed (m.typedIn se.1 se.2) carets x 1 0).1.caret
+            (Model.fieldPressed (m.typedIn se.1 se.2) carets x 1 0).1.anchor) } := rfl
+        rw [hsel_eq]
+        simp [hpath, selectionOf_path o sel hsel]
+      · intro m' htr
+        have hs' : m'.selection = some { se.1 with editing := some (se.2.moved
+            (Model.fieldPressed (m.typedIn se.1 se.2) carets x 1 0).1.caret
+            (Model.fieldPressed (m.typedIn se.1 se.2) carets x 1 0).1.anchor) } :=
+          congrArg Read.selection htr
+        unfold Model.caretIn
+        rw [hs']
+        simp
+    | none =>
+      rw [hty] at hpt
+      by_cases hcond : o.kind == .value && m.doc.writable m.library o.path
+      · simp only [hcond, ↓reduceIte, Option.bind_eq_some_iff, Option.map_eq_some_iff] at hpt
+        obtain ⟨text, _, sel0, hsel0, rfl⟩ := hpt
+        rw [hselect_props.1, Option.some.injEq] at hsel0
+        subst hsel0
+        refine ⟨?_, ?_, hselect_props.2.2.1, hselect_props.2.2.2⟩
+        · let res := match along o.path text with
+            | some (carets, x) => Model.fieldPressed ((Deui.Field.of text).to 0) carets x 1 0
+            | none => (Deui.Field.of text, (text.length, 1))
+          show Option.map (·.path) (some { m.withCaret sel false with editing := some (.line res.1.caret res.1.anchor) }) = some sel.path
+          simp [withCaret_path]
+        · intro m' htr
+          have hs' : m'.selection = some { m.withCaret sel false with editing := some (.line
+              (match along o.path text with
+                | some (carets, x) => Model.fieldPressed ((Deui.Field.of text).to 0) carets x 1 0
+                | none => (Deui.Field.of text, (text.length, 1))).1.caret
+              (match along o.path text with
+                | some (carets, x) => Model.fieldPressed ((Deui.Field.of text).to 0) carets x 1 0
+                | none => (Deui.Field.of text, (text.length, 1))).1.anchor) } :=
+            congrArg Read.selection htr
+          unfold Model.caretIn
+          rw [hs']
+          simp
+      · simp only [hcond, Bool.false_eq_true, ↓reduceIte] at hpt
+        cases hpt
+
+/-- **A press selects what's under it** (Candidate 3.6): with no menu or
+prompt open, pressing on a non-entryPoint occurrence in the active pane
+outside overlays selects its path whenever that selection is drawn. -/
+theorem press_selects (w : Window) (x y : Float) (at_ : Point) (piece : Piece) (o : Occ) (sel : Selection)
+    (hq : quiet w)
+    (hactive : w.inOtherPane (App.pointAt x y) = false)
+    (hcard : w.laid.targetAt (App.pointAt x y) = none)
+    (hpiece : w.page.pieceAt (App.pointAt x y - w.origin) = some (at_, piece))
+    (hocc : occAt piece (App.pointAt x y - w.origin - at_) = some o)
+    (hne : o.kind ≠ .entryPoint)
+    (hsel : Model.selectionOf o = some sel)
+    (hdrawn : w.reading.drawn (pressed w.look w.m w.page (App.pointAt x y - w.origin) 1 0) = true) :
+    (w.step (.press x y 0 true 1 0)).m.selection.map (·.path) = some sel.path := by
+  obtain ⟨hm, hp⟩ := hq
+  let made := pressed w.look w.m w.page (App.pointAt x y - w.origin) 1 0
+  obtain ⟨hpath, hcaret, hbase_m, hsplit_m⟩ :=
+    pressed_selection_and_caretIn w.look w.m w.page (App.pointAt x y - w.origin) at_ piece o sel hpiece hocc hne hsel
+  have hbase : made.base = w.m.toRead := hbase_m.trans w.takenUp
+  have hstep : w.step (.press x y 0 true 1 0) = (w.edited made.emitted).settled := by
+    unfold Window.step
+    rw [respond_press_left]
+    dsimp only
+    rw [hp, hactive]
+    simp only [Bool.and_false, Bool.false_and, Bool.false_eq_true, ↓reduceIte]
+    rw [unasked_press_left]
+    dsimp only
+    rw [hcard]
+    dsimp only
+    rw [hm]
+    simp only [Option.isSome_none, Bool.false_eq_true, ↓reduceIte]
+    rfl
+  rw [hstep, settled_m]
+  let w1 := w.edited made.emitted
+  have hw1_m : w1.m = made.taken := by
+    rw [Window.edited_m]
+    exact Editor.emitted_all w.m made hbase
+  have hw1_tr : w1.m.toRead = made.toRead := by rw [hw1_m]; rfl
+  have hci : Model.caretIn w1.m = w1.m := hcaret w1.m hw1_tr
+  have hw1_setting : w1.setting = w.setting := by
+    have hs1 : w1.m.split = w.m.split := by rw [hw1_m]; exact hsplit_m
+    show Boxed.paneSetting w1.d w1.width w1.m.split.isSome = Boxed.paneSetting w.d w.width w.m.split.isSome
+    rw [Window.edited_d, Window.edited_width, hs1]
+  have hdrawn1 : w1.reading.drawn w1.m = true := by
+    show (w1.pageFor w1.m).drawn = true
+    rw [Window.pageFor_eq w1 w1.m w1.takenUp, hw1_setting]
+    have hpage_eq : w.pageFor made = ⟨Boxed.pieces w.setting made.doc made.seen made.selection⟩ :=
+      Window.pageFor_eq w made hbase
+    have htr_doc : w1.m.doc = made.doc := congrArg Read.doc hw1_tr
+    have htr_sel : w1.m.selection = made.selection := congrArg Read.selection hw1_tr
+    have htr_seen : w1.m.seen = made.seen := by
+      unfold Model.seen
+      rw [htr_doc, htr_sel, congrArg Read.folds hw1_tr, congrArg Read.results hw1_tr,
+        congrArg Read.layouts hw1_tr, congrArg Read.preset hw1_tr, congrArg Read.projectionErrors hw1_tr,
+        congrArg Read.extraLib hw1_tr]
+    rw [htr_doc, htr_sel, htr_seen, ← hpage_eq]
+    exact hdrawn
+  have hgr : w1.grounding.1 = w1.m := by
+    unfold Window.grounding
+    dsimp only
+    rw [hci]
+    cases hs1 : w1.m.selection with
+    | none => rfl
+    | some _ => simp [hdrawn1]
+  show w1.grounding.1.selection.map (·.path) = some sel.path
+  rw [hgr, congrArg Read.selection hw1_tr]
+  exact hpath
+
+/-! ### 4.10 Library write protection (Candidate 1.5 core law) -/
+
+/-- A writable path never resolves to a library cell's start location. -/
+theorem writable_location_not_library (d : Document) (lib : Library) (path : Path) (l : Location) (c : CellId)
+    (hwr : d.writable lib path = true)
+    (hloc : d.location? path = some l)
+    (hlib : lib.any (·.1 == c) = true) :
+    l.start ≠ .cell c := by
+  unfold Document.writable at hwr
+  unfold Document.location? at hloc
+  cases hsp : Document.split path with
+  | mk mto steps =>
+    simp only [hsp] at hwr hloc
+    cases mto with
+    | none =>
+      injection hloc with hl
+      rw [← hl]
+      intro h; cases h
+    | some toCell =>
+      dsimp only at hwr hloc
+      cases hat : d.at? toCell with
+      | none => rw [hat] at hloc; cases hloc
+      | some v =>
+        rw [hat] at hloc
+        cases v with
+        | cell c' =>
+          injection hloc with hl
+          rw [← hl]
+          have hfind : d.find? lib toCell = some (.cell c') := Document.find?_of_at? d lib toCell (.cell c') hat
+          rw [hfind] at hwr
+          intro heq
+          injection heq with hc
+          subst hc
+          simp [hlib] at hwr
+        | _ => cases hloc
+
+/-- Writing at a writable path's location leaves every library cell's definition
+in `d.cells` untouched. -/
+theorem writable_written_library (d : Document) (lib : Library) (path : Path) (l : Location)
+    (w : Option Value) (c : CellId)
+    (hwr : d.writable lib path = true)
+    (hloc : d.location? path = some l)
+    (hlib : lib.any (·.1 == c) = true) :
+    (d.written l w).cells[c]? = d.cells[c]? := by
+  have hne := writable_location_not_library d lib path l c hwr hloc hlib
+  unfold Document.written
+  cases hs : l.start with
+  | root => cases l.steps <;> rfl
+  | cell c' =>
+    have hne' : c ≠ c' := fun h => hne (by rw [hs, h])
+    cases l.steps with
+    | nil => exact Model.defined_other d.cells c' w c hne'
+    | cons _ _ => exact Model.definedWithin_other d.cells c' _ w c hne'
+
+/-- `Document.set` at a writable path leaves every library cell in `d.cells` untouched. -/
+theorem writable_set_library (d d' : Document) (lib : Library) (path : Path) (v : Value) (c : CellId)
+    (hwr : d.writable lib path = true)
+    (hset : d.set path v = some d')
+    (hlib : lib.any (·.1 == c) = true) :
+    d'.cells[c]? = d.cells[c]? := by
+  unfold Document.set at hset
+  cases hloc : d.location? path with
+  | none => rw [hloc] at hset; cases hset
+  | some l =>
+    rw [hloc] at hset
+    simp only [Option.bind_some] at hset
+    have hne := writable_location_not_library d lib path l c hwr hloc hlib
+    unfold Document.setAt at hset
+    cases hst : l.steps with
+    | nil =>
+      rw [hst] at hset; simp only [Option.some.injEq] at hset; subst hset
+      cases hs : l.start with
+      | root => rfl
+      | cell c' =>
+        have hne' : c ≠ c' := fun h => hne (by rw [hs, h])
+        exact Model.defined_other d.cells c' (some v) c hne'
+    | cons s rest =>
+      rw [hst] at hset
+      dsimp only [Bind.bind, Option.bind, Pure.pure] at hset
+      cases hsv : d.startValue? l.start with
+      | none => rw [hsv] at hset; cases hset
+      | some sv =>
+        rw [hsv] at hset
+        dsimp only at hset
+        cases hin : sv.set (s :: rest) v with
+        | none => rw [hin] at hset; cases hset
+        | some inner =>
+          rw [hin] at hset
+          dsimp only at hset
+          injection hset with hd'; subst hd'
+          cases hs : l.start with
+          | root => rfl
+          | cell c' =>
+            have hne' : c ≠ c' := fun h => hne (by rw [hs, h])
+            exact Model.defined_other d.cells c' (some inner) c hne'
+
+/-- `Document.delete` at a writable path leaves every library cell in `d.cells` untouched. -/
+theorem writable_delete_library (d d' : Document) (lib : Library) (path : Path) (c : CellId)
+    (hwr : d.writable lib path = true)
+    (hdel : d.delete path = some d')
+    (hlib : lib.any (·.1 == c) = true) :
+    d'.cells[c]? = d.cells[c]? := by
+  unfold Document.delete at hdel
+  cases hloc : d.location? path with
+  | none => rw [hloc] at hdel; cases hdel
+  | some l =>
+    rw [hloc] at hdel
+    simp only [Option.bind_some] at hdel
+    have hne := writable_location_not_library d lib path l c hwr hloc hlib
+    unfold Document.deleteAt at hdel
+    cases hst : l.steps with
+    | nil =>
+      rw [hst] at hdel; simp only [Option.some.injEq] at hdel; subst hdel
+      cases hs : l.start with
+      | root => rfl
+      | cell c' =>
+        have hne' : c ≠ c' := fun h => hne (by rw [hs, h])
+        exact Model.defined_other d.cells c' none c hne'
+    | cons s rest =>
+      rw [hst] at hdel
+      dsimp only [Bind.bind, Option.bind, Pure.pure] at hdel
+      cases hsv : d.startValue? l.start with
+      | none => rw [hsv] at hdel; cases hdel
+      | some sv =>
+        rw [hsv] at hdel
+        dsimp only at hdel
+        cases hin : sv.without (s :: rest) with
+        | none => rw [hin] at hdel; cases hdel
+        | some inner =>
+          rw [hin] at hdel
+          dsimp only at hdel
+          injection hdel with hd'; subst hd'
+          cases hs : l.start with
+          | root => rfl
+          | cell c' =>
+            have hne' : c ≠ c' := fun h => hne (by rw [hs, h])
+            exact Model.defined_other d.cells c' (some inner) c hne'
+
 end Progred.Laws
 
 

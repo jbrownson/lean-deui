@@ -538,6 +538,122 @@ theorem selectedTextFrom_eq (path : Path) (cur : Offset) (ps : List Piece) :
       simp only [↓reduceIte]
       cases textIn p path <;> simp [ih]
 
+/-! ### Vertical bounds of rooms and the selected room -/
+
+/-- Every room in a fitted part stays vertically within the part's ascent and descent. -/
+theorem Fitted.of_rooms_vertical (s : Setting) (t : Tree Form) (m : Mark) (origin : Point) (room : Extent)
+    (h : (m, origin, room) ∈ (Fitted.of s t).placed.rooms) :
+    -((Fitted.of s t).extent.ascent.count : Int) ≤ origin.y.count - room.ascent.count ∧
+      origin.y.count + room.descent.count ≤ (Fitted.of s t).extent.descent.count := by
+  let chosen := (whole (boxed s.look) t).choose s.room s.ribbon
+  have h1 := Box.place_rooms_vertical chosen (give s.room chosen.natural)
+    (by simp [give]; px_omega) (by simp [give]; px_omega) m origin room h
+  simpa [Fitted.of, Laid.of, give, chosen] using h1
+
+/-- If `Piece.of (Fitted.of s t) sel` has a selection room, it stays vertically
+within the piece's ascent and descent. -/
+theorem Piece.of_room_vertical (s : Setting) (t : Tree Form) (sel : Option Selection)
+    (origin : Point) (room : Extent)
+    (h : (Piece.of (Fitted.of s t) sel).room = some (origin, room)) :
+    -((Fitted.of s t).extent.ascent.count : Int) ≤ origin.y.count - room.ascent.count ∧
+      origin.y.count + room.descent.count ≤ (Fitted.of s t).extent.descent.count := by
+  rw [Piece.of_room] at h
+  cases sel with
+  | none => cases h
+  | some sel' =>
+    simp only [Option.bind_some] at h
+    have hmem : ∃ m, (m, origin, room) ∈ (Fitted.of s t).placed.rooms := by
+      have go : ∀ (xs : List (Mark × Point × Extent)),
+          (xs.findSome? fun x => if selected sel' x.1 then some x.2 else none) = some (origin, room) →
+          ∃ m, (m, origin, room) ∈ xs := by
+        intro xs
+        induction xs with
+        | nil => intro h0; cases h0
+        | cons x rest ih =>
+          intro h0
+          simp only [List.findSome?_cons] at h0
+          by_cases hs : selected sel' x.1 = true
+          · simp only [hs, ↓reduceIte, Option.some.injEq] at h0
+            exact ⟨x.1, by cases x; simp only at h0; subst h0; simp⟩
+          · simp only [hs, Bool.false_eq_true, ↓reduceIte] at h0
+            obtain ⟨m, hm⟩ := ih h0
+            exact ⟨m, List.mem_cons_of_mem _ hm⟩
+      exact go _ h
+    obtain ⟨m, hm⟩ := hmem
+    exact Fitted.of_rooms_vertical s t m origin room hm
+
+private theorem page_height_foldl_shift (h0 : Pixels) (ps : List Piece) :
+    (ps.foldl (fun (h : Pixels) (piece : Piece) => h + piece.height) h0).count =
+      h0.count + (ps.foldl (fun (h : Pixels) (piece : Piece) => h + piece.height) 0).count := by
+  induction ps generalizing h0 with
+  | nil => simp [Pixels.count_zero]
+  | cons p ps ih =>
+    simp only [List.foldl_cons]
+    rw [ih (h0 + p.height), ih (0 + p.height)]
+    simp only [Pixels.count_add, Pixels.count_zero]
+    omega
+
+private theorem selectedRoomFrom_bounds (cur : Offset) (ps : List Piece)
+    (hcur : 0 ≤ cur.count)
+    (hrooms : ∀ p ∈ ps, ∀ origin room, p.room = some (origin, room) →
+      -(p.fitted.extent.ascent.count : Int) ≤ origin.y.count - room.ascent.count ∧
+        origin.y.count + room.descent.count ≤ p.fitted.extent.descent.count)
+    (at_ : Point) (room : Extent)
+    (h : selectedRoomFrom cur ps = some (at_, room)) :
+    0 ≤ at_.y.count - room.ascent.count ∧
+      at_.y.count + room.descent.count ≤ cur.count + (ps.foldl (fun (h : Pixels) (piece : Piece) => h + piece.height) 0).count := by
+  induction ps generalizing cur with
+  | nil => cases h
+  | cons p ps ih =>
+    simp only [selectedRoomFrom] at h
+    cases hr : p.room with
+    | some pr =>
+      rw [hr] at h
+      simp only [Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      have ⟨hlo, hhi⟩ := hrooms p (by simp) pr.1 pr.2 hr
+      have htail : (p.height.count : Int) ≤ ((p :: ps).foldl (fun (h : Pixels) (piece : Piece) => h + piece.height) 0).count := by
+        simp only [List.foldl_cons]
+        rw [page_height_foldl_shift]
+        simp only [Pixels.count_add, Pixels.count_zero]
+        omega
+      change 0 ≤ (pr.1.y.count + (cur.count + (p.fitted.extent.ascent.count : Int))) - pr.2.ascent.count ∧
+        (pr.1.y.count + (cur.count + (p.fitted.extent.ascent.count : Int))) + pr.2.descent.count ≤
+          cur.count + (((p :: ps).foldl (fun (h : Pixels) (piece : Piece) => h + piece.height) 0).count : Int)
+      have hph : p.height.count = p.fitted.extent.ascent.count + p.fitted.extent.descent.count := rfl
+      omega
+    | none =>
+      rw [hr] at h
+      have hnext : 0 ≤ (cur + (p.height : Offset)).count := by
+        change 0 ≤ cur.count + (p.height.count : Int); omega
+      have hrec := ih (cur + (p.height : Offset)) hnext (fun q hq => hrooms q (by simp [hq])) h
+      have hshift : cur.count + ((p :: ps).foldl (fun (h : Pixels) (piece : Piece) => h + piece.height) 0).count =
+          (cur + (p.height : Offset)).count + (ps.foldl (fun (h : Pixels) (piece : Piece) => h + piece.height) 0).count := by
+        simp only [List.foldl_cons]
+        rw [page_height_foldl_shift]
+        change cur.count + (((0 + p.height).count + (ps.foldl (fun (h : Pixels) (piece : Piece) => h + piece.height) 0).count : Nat) : Int) =
+          (cur.count + (p.height.count : Int)) + ((ps.foldl (fun (h : Pixels) (piece : Piece) => h + piece.height) 0).count : Int)
+        simp only [Pixels.count_add, Pixels.count_zero]
+        omega
+      omega
+
+/-- The selected room on a page built by `Boxed.pieces` lies vertically within
+`[0, page.height]`. -/
+theorem pieces_selectedRoom_bounds (s : Setting) (d : Document) (seen : Display.Seen) (selection : Option Selection)
+    (at_ : Point) (room : Extent)
+    (h : (⟨Boxed.pieces s d seen selection⟩ : Page).selectedRoom = some (at_, room)) :
+    0 ≤ at_.y.count - room.ascent.count ∧
+      at_.y.count + room.descent.count ≤ ((⟨Boxed.pieces s d seen selection⟩ : Page).height.count : Int) := by
+  have hrooms : ∀ p ∈ Boxed.pieces s d seen selection, ∀ origin r, p.room = some (origin, r) →
+      -(p.fitted.extent.ascent.count : Int) ≤ origin.y.count - r.ascent.count ∧
+        origin.y.count + r.descent.count ≤ p.fitted.extent.descent.count := by
+    intro p hp origin r hr
+    simp only [Boxed.pieces, List.mem_map] at hp
+    obtain ⟨e, _, rfl⟩ := hp
+    exact Piece.of_room_vertical s (partForms seen d.cells e) (selection.filter (Derived.within e)) origin r hr
+  have hb := selectedRoomFrom_bounds 0 (Boxed.pieces s d seen selection) (by change (0 : Int) ≤ 0; omega) hrooms at_ room h
+  simpa [Page.height] using hb
+
 end Page
 
 end Progred.Boxed

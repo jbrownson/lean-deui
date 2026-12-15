@@ -5,7 +5,7 @@ import Progred.ViewLaws
 /-!
 # Progred's Specification Surface
 
-This file is the **readable behavioral contract** for Progred: 40 product
+This file is the **readable behavioral contract** for Progred: 45 product
 laws a reviewer can read in five minutes, independent of how the incremental
 layout engine (`Progred/Derived/`, `Progred/Laid.lean`, `Deui/Nested.lean`,
 `Progred/Shown.lean`) achieves its speed.
@@ -72,7 +72,37 @@ theorem one_open (w : Boxed.Window) (e : App.Event) (hs : Laws.single e)
     (w.step e).m.menu = none ∨ (w.step e).m.prompt = none :=
   (Laws.step_invariants w e hs).2.2.2 h
 
+/-- **Library cells are write-protected under `Document.set`**: setting a value
+at any writable path leaves every library cell's entry in `d.cells` untouched. -/
+theorem writable_set_library (d d' : Document) (lib : Library) (path : Path) (v : Value) (c : CellId)
+    (hwr : d.writable lib path = true) (hset : d.set path v = some d')
+    (hlib : lib.any (·.1 == c) = true) :
+    d'.cells[c]? = d.cells[c]? :=
+  Laws.writable_set_library d d' lib path v c hwr hset hlib
+
+/-- **Library cells are write-protected under `Document.delete`**: deleting at
+any writable path leaves every library cell's entry in `d.cells` untouched. -/
+theorem writable_delete_library (d d' : Document) (lib : Library) (path : Path) (c : CellId)
+    (hwr : d.writable lib path = true) (hdel : d.delete path = some d')
+    (hlib : lib.any (·.1 == c) = true) :
+    d'.cells[c]? = d.cells[c]? :=
+  Laws.writable_delete_library d d' lib path c hwr hdel hlib
+
 /-! ## 2. Selection, Escape & Scroll Laws -/
+
+/-- **A press selects what's under it**: with no menu or prompt open, pressing
+on a non-entryPoint occurrence in the active pane outside overlays selects its
+path whenever that selection is drawn. -/
+theorem press_selects (w : Boxed.Window) (x y : Float) (at_ : Point) (piece : Boxed.Piece) (o : Occ)
+    (sel : Selection)
+    (hq : Laws.quiet w) (hactive : w.inOtherPane (App.pointAt x y) = false)
+    (hcard : w.laid.targetAt (App.pointAt x y) = none)
+    (hpiece : w.page.pieceAt (App.pointAt x y - w.origin) = some (at_, piece))
+    (hocc : Boxed.occAt piece (App.pointAt x y - w.origin - at_) = some o)
+    (hne : o.kind ≠ .entryPoint) (hsel : Model.selectionOf o = some sel)
+    (hdrawn : w.reading.drawn (Boxed.pressed w.look w.m w.page (App.pointAt x y - w.origin) 1 0) = true) :
+    (w.step (.press x y 0 true 1 0)).m.selection.map (·.path) = some sel.path :=
+  Laws.press_selects w x y at_ piece o sel hq hactive hcard hpiece hocc hne hsel hdrawn
 
 /-- **A press on nothing selects nothing**. -/
 theorem press_nothing (w : Boxed.Window) (x y : Float)
@@ -95,6 +125,19 @@ theorem scroll_within (w : Boxed.Window) (e : App.Event)
     (h : w.scroll = w.within w.page w.scroll) :
     (w.step e).scroll = (w.step e).within (w.step e).page (w.step e).scroll :=
   Laws.scroll_within w e h
+
+/-- **After a key, the selection shows**: with no menu or prompt open before
+or after a key press, the selection lies inside the viewport whenever it fits. -/
+theorem key_shows (w : Boxed.Window) (code mods : UInt32)
+    (hq : Laws.quiet w) (hq' : Laws.quiet (w.step (.key code true mods))) :
+    Laws.shows (w.step (.key code true mods)) :=
+  Laws.key_shows w code mods hq hq'
+
+/-- **After text input, the selection shows**: with no menu or prompt open,
+typing text keeps the selection inside the viewport whenever it fits. -/
+theorem text_shows (w : Boxed.Window) (t : String) (hq : Laws.quiet w) :
+    Laws.shows (w.step (.text t)) :=
+  Laws.text_shows w t hq
 
 /-! ## 3. Text & Multi-Line Editing Laws -/
 

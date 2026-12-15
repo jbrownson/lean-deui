@@ -1,4 +1,5 @@
 import Progred.Derived.Links
+import Deui.Under
 
 /-!
 A node's own, kept: what each node of a value's tree is drawn as, from
@@ -908,5 +909,118 @@ theorem owned_ok : (owned shape).ok := by
   simp only [owned, owned.df, ht, t1, t2, made, notes0, notes]
   rfl
 
+/-! ## Context-passed `ownedU` (omits `Cells` from per-part cache) -/
+
+/-- Like `owned`, but receives `Cells` from the caller in `df` instead of
+storing it inside every part's cache. As a result, a cell-definition edit
+that misses a part's bloom mask leaves both output and cache identical
+(`ownedU_miss`). -/
+def ownedU : Lists.UnderCached Under (runs Seeds) (runs (Tree.edits D)) where
+  Cache := Display.Seen × Seed × Tree Label × Tree Nat
+  f a :=
+    let t := a.2.tree (linked (links a.1) follows)
+    (Tree.map (own shape a.1) t, (a.1.1, a.2, t, Tree.notes (note a.1) join t))
+  df c k d :=
+    let made := owned.df shape (k.1, c.2) k.2.1 k.2.2.1 k.2.2.2 d.1 d.2
+    (made.1, (made.2.1.1, made.2.2))
+
+theorem ownedU_ok : (ownedU shape).ok := by
+  intro c s dc ds
+  have law := owned_ok shape (c, s) (dc, ds)
+  have h1 : run (Tree.edits D) (owned.df shape c s (s.tree (linked (links c) follows))
+      (Tree.notes (note c) join (s.tree (linked (links c) follows))) dc ds).1
+      (Tree.map (own shape c) (s.tree (linked (links c) follows))) =
+      Tree.map (own shape (Under.apply dc c)) ((run Seeds ds s).tree (linked (links (Under.apply dc c)) follows)) :=
+    congrArg Prod.fst law
+  have h2 := congrArg Prod.snd law
+  simp only [owned] at h2
+  have hseen : (owned.df shape c s (s.tree (linked (links c) follows))
+      (Tree.notes (note c) join (s.tree (linked (links c) follows))) dc ds).2.1.1 =
+      (Under.apply dc c).1 := congrArg (fun r => r.1.1) h2
+  have hrest : (owned.df shape c s (s.tree (linked (links c) follows))
+      (Tree.notes (note c) join (s.tree (linked (links c) follows))) dc ds).2.2 =
+      (run Seeds ds s, (run Seeds ds s).tree (linked (links (Under.apply dc c)) follows),
+        Tree.notes (note (Under.apply dc c)) join ((run Seeds ds s).tree (linked (links (Under.apply dc c)) follows))) :=
+    congrArg Prod.snd h2
+  exact Prod.ext h1 (Prod.ext hseen hrest)
+
+private theorem tree_map_congr {A B : Type} (f g : A → B) :
+    ∀ (t : Tree A), (∀ l ∈ Tree.labels t, f l = g l) → Tree.map f t = Tree.map g t
+  | .node a ks, h => by
+    simp only [Tree.map, Tree.node.injEq]
+    refine ⟨h a (by rw [Tree.labels_node]; exact List.mem_cons_self ..), ?_⟩
+    exact tree_maps_congr f g ks fun l hl => h l (by rw [Tree.labels_node]; exact List.mem_cons_of_mem _ hl)
+where
+  tree_maps_congr {A B : Type} (f g : A → B) :
+      ∀ (ks : List (Tree A)), (∀ l ∈ Tree.labelsAll ks, f l = g l) →
+        Tree.maps f ks = Tree.maps g ks
+    | [], _ => rfl
+    | k :: ks, h => by
+      simp only [Tree.maps, List.cons.injEq]
+      exact ⟨tree_map_congr f g k fun l hl => h l (by rw [Tree.labelsAll_cons]; exact List.mem_append_left _ hl),
+        tree_maps_congr f g ks fun l hl => h l (by rw [Tree.labelsAll_cons]; exact List.mem_append_right _ hl)⟩
+
+private theorem tree_notes_congr {A B : Type} (f g : A → B) (j : B → B → B) :
+    ∀ (t : Tree A), (∀ l ∈ Tree.labels t, f l = g l) → Tree.notes f j t = Tree.notes g j t
+  | .node a ks, h => by
+    simp only [Tree.notes]
+    have ha : f a = g a := h a (by rw [Tree.labels_node]; exact List.mem_cons_self ..)
+    have hks : Tree.notesAll f j ks = Tree.notesAll g j ks :=
+      tree_notesAll_congr f g j ks fun l hl => h l (by rw [Tree.labels_node]; exact List.mem_cons_of_mem _ hl)
+    rw [ha, hks]
+where
+  tree_notesAll_congr {A B : Type} (f g : A → B) (j : B → B → B) :
+      ∀ (ks : List (Tree A)), (∀ l ∈ Tree.labelsAll ks, f l = g l) →
+        Tree.notesAll f j ks = Tree.notesAll g j ks
+    | [], _ => rfl
+    | k :: ks, h => by
+      simp only [Tree.notesAll, List.cons.injEq]
+      exact ⟨tree_notes_congr f g j k fun l hl => h l (by rw [Tree.labelsAll_cons]; exact List.mem_append_left _ hl),
+        tree_notesAll_congr f g j ks fun l hl => h l (by rw [Tree.labelsAll_cons]; exact List.mem_append_right _ hl)⟩
+
+/-- If a cell-definition edit keeps `seen` unchanged (with `seen.selection = none`),
+does not replace all cells, and its bitmask misses the root bloom note of `seed`,
+then `ownedU.f` returns the exact same output and cache. -/
+theorem ownedU_miss (seen : Display.Seen) (cells : Cells) (ces : List Model.CellsEdit) (s : Seed)
+    (hsel : seen.selection = none) (hall : anyAll ces = false)
+    (hmiss : (Tree.top (Tree.notes (note (seen, cells)) join (s.tree (linked (links (seen, cells)) follows))) &&&
+        maskOf (writtenCells ces)) = 0) :
+    (ownedU shape).f ((seen, run cellsEdits ces cells), s) = (ownedU shape).f ((seen, cells), s) := by
+  let u : Under.Value := (seen, cells)
+  let d : Under.Edit := (seen, ces)
+  let u' : Under.Value := Under.apply d u
+  let t := s.tree (linked (links u) follows)
+  have hw : (wrote u d).miss (Tree.top (Tree.notes (note u) join t)) = true := by
+    simp only [Wrote.miss, wrote, u, d, hsel, selKey, hall, miss, maskOf, List.foldl_nil,
+      Nat.zero_and, beq_self_eq_true, Bool.not_true, Bool.or_self, Bool.not_false, Bool.true_and,
+      beq_iff_eq]
+    exact hmiss
+  have hall_nodes : ∀ l ∈ Tree.labels t,
+      touched u d l = false ∧ note u' l = note u l ∧ ∀ c, l.value = .cell c → touchedBy ces c = false :=
+    fun l hl => missed_node u d l (Tree.notes_all (note u) join (wrote u d).miss (wrote u d).miss_join t hw l hl)
+  have ht : s.tree (linked (links u') follows) = t := by
+    refine linked_same (links u) (links u')
+      (fun l => ∀ c, l.value = .cell c → touchedBy ces c = false) ?_ follows _ _ _ ?_
+    · intro l c hl hv
+      exact target_same _ _ _ _ c rfl (cells_untouched ces cells c (hl c hv))
+    · intro l hl
+      exact (hall_nodes l hl).2.2
+  have hown : ∀ l ∈ Tree.labels t, own shape u' l = own shape u l := fun l hl => by
+    refine own_stale shape u d l ?_
+    have hdiff : differs (edited u d) l = false := by
+      simp [differs, edited, u, d, equal_refl]
+    have htouch : Tree.touched2 get touches (fun l' => keys1 (seenBy l' u.1.selection) l') keys2 u d l = false :=
+      (hall_nodes l hl).1
+    simp only [stale, hdiff, Bool.false_or]
+    change ((edited u d).written &&
+      Tree.touched2 get touches (fun l' => keys1 (seenBy l' u.1.selection) l') keys2 u d l) = false
+    rw [htouch, Bool.and_false]
+  have hmap : Tree.map (own shape u') t = Tree.map (own shape u) t := tree_map_congr _ _ t hown
+  have hnotes : Tree.notes (note u') join t = Tree.notes (note u) join t :=
+    tree_notes_congr _ _ join t fun l hl => (hall_nodes l hl).2.1
+  show (Tree.map (own shape u') (s.tree (linked (links u') follows)),
+      (seen, s, s.tree (linked (links u') follows), Tree.notes (note u') join (s.tree (linked (links u') follows)))) =
+    (Tree.map (own shape u) t, (seen, s, t, Tree.notes (note u) join t))
+  rw [ht, hmap, hnotes]
 
 end Progred.Derived

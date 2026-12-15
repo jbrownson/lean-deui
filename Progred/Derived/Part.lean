@@ -287,6 +287,53 @@ theorem partOf_ok (g : Cached (prod Under (runs Seeds)) (runs cb)) (hg : g.ok) :
         run Entry.edits ds e := congrArg Prod.fst l2
     exact Prod.ext l1 (Prod.ext (by rw [le]) l2)
 
+/-- Context-passed counterpart of `partOf`: omits `Cells` from per-part cache,
+allowing cell-definition writes that miss a part's bloom mask to skip the part
+completely (`partOfU_miss`). -/
+def partOfU (g : Lists.UnderCached Under (runs Seeds) (runs cb)) :
+    Lists.UnderCached Under (runs Entry.edits) (runs cb) where
+  Cache := Display.Seen × Entry × g.Cache
+  f a :=
+    let ns := narrow a.2 a.1.1
+    let made := g.f ((ns, a.1.2), seed a.2)
+    (made.1, (ns, a.2, made.2))
+  df c k d :=
+    if d.1.2.isEmpty && d.2.isEmpty && sameNarrow k.2.1 k.1 d.1.1 then ([], k)
+    else
+      let e' := run Entry.edits d.2 k.2.1
+      let ns' := narrow e' d.1.1
+      let made := g.df (k.1, c.2) k.2.2 ((ns', d.1.2), seedRun k.2.1 d.2)
+      (made.1, (ns', e', made.2))
+
+theorem partOfU_narrow (g : Lists.UnderCached Under (runs Seeds) (runs cb)) (seen seen' : Display.Seen)
+    (cells : Cells) (e : Entry) (h : narrow e seen' = narrow e seen) :
+    (partOfU g).f ((seen', cells), e) = (partOfU g).f ((seen, cells), e) := by
+  simp only [partOfU, h]
+
+theorem partOfU_ok (g : Lists.UnderCached Under (runs Seeds) (runs cb)) (hg : g.ok) : (partOfU g).ok := by
+  intro c e d ds
+  obtain ⟨seen, cells⟩ := c
+  obtain ⟨seen', ces⟩ := d
+  simp only [partOfU]
+  cases hq : (ces.isEmpty && ds.isEmpty && sameNarrow e (narrow e seen) seen') with
+  | true =>
+    simp only [Bool.and_eq_true, List.isEmpty_iff] at hq
+    obtain ⟨⟨h1, h2⟩, h3⟩ := hq
+    subst h1; subst h2
+    have hn : narrow e seen' = narrow e seen := narrow_sameNarrow e seen seen' h3
+    simp only [ite_true]
+    show ((g.f ((narrow e seen, cells), seed e)).1, (narrow e seen, e, (g.f ((narrow e seen, cells), seed e)).2)) =
+      ((g.f ((narrow e seen', cells), seed e)).1, (narrow e seen', e, (g.f ((narrow e seen', cells), seed e)).2))
+    rw [hn]
+  | false =>
+    simp only [Bool.false_eq_true, ite_false]
+    have law := hg (narrow e seen, cells) (seed e) (narrow (run Entry.edits ds e) seen', ces) (seedRun e ds)
+    dsimp only [runs] at law
+    rw [seedRun_ok ds e] at law
+    have h1 := congrArg Prod.fst law
+    have h2 := congrArg Prod.snd law
+    exact Prod.ext h1 (Prod.ext rfl (Prod.ext rfl h2))
+
 end
 
 end Progred.Derived

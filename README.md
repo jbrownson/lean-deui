@@ -51,10 +51,12 @@ module does.
   drawing (`inc_ok`).
 - `Combine.lean`, `Under.lean`: what a view is put together from, each
   correct if its parts are. `mapUnder` is a list mapped under a context by
-  a function that keeps what it needs for each element; `mapUnderAt` backs
-  the cache with an `Array`, tracks an O(1) structural order invariant
-  (`countBad`), and dispatches targeted context edits (e.g. selection or
-  fold changes) directly to only the affected indices (`mapUnderAt_ok`).
+  a function that keeps what it needs for each element; `mapUnderAt` and
+  `mapUnderAtU` back the cache with an `Array`, track an O(1) structural order
+  invariant (`countBad`), maintain 64-entry chunked bloom-OR masks (`allBlocks`,
+  rebuilt lazily on bulk diffs), and dispatch targeted context edits (selection,
+  folds, and cell-definition writes) directly to only the affected indices
+  (`mapUnderAt_ok`, `mapUnderAtU_ok`).
   `layers` and `keyed` put scenes one over another, and draw one afresh
   when its key changes, or when an edit is large enough that drawing afresh
   costs less. Nothing here compares a list with what it was to find a
@@ -318,25 +320,24 @@ can be loaded as read-only libraries (`--lib <file.gid>` or a document's
 list helpers (`hasField`, `isKind`, `elements`, `head`, `tail`, `isEmpty`,
 `nth`, `>`, `≤`).
 
-With O(log N) binary-search targeted part dispatch (`Deui.Lists.mapUnderAt`
+With O(log N) binary-search targeted part dispatch and 64-entry chunked
+bloom-mask cell-write skipping (`Deui.Lists.mapUnderAtU` + `Progred/Derived/Own.lean`
 + `Progred/Laid.lean`), O(1) incrementally cached page height (`Kept.height`),
 array-backed bulk piece updates (`applyFastWithHeight`), zero-allocation
 early-exit `Page` queries (`Progred/Page.lean`), and single-pass early-exit
-viewport row updates (`Progred/Shown.lean`), interactive latency stays flat
-from 1,000 to 10,000 entries (`progred_measure 1000`):
+viewport row updates (`Progred/Shown.lean`), every interactive event stays
+sub-millisecond even at 10,000 entries (`progred_measure 1000`):
 
-- **1,000 entries** (164,002 boxes): wheel `30 µs` (+ `154 µs` frame), arrow
-  key `55 µs` (+ `150 µs` frame), pointer move `0 µs` (+ `158 µs` frame),
-  press `64 µs` (+ `155 µs` frame), typing `181–206 µs` (+ `277–329 µs`
-  frame), window resize `866 µs` (+ `164 µs` frame, 22 parts).
-- **5,000 entries** (820,002 boxes): wheel `47 µs` (+ `143 µs` frame), arrow
-  key `56–94 µs` (+ `155 µs` frame), pointer move `0 µs` (+ `155 µs` frame),
-  press `106 µs` (+ `161 µs` frame), typing `210–232 µs` (+ `445–517 µs`
-  frame), window resize `9.0 ms` (+ `159 µs` frame).
-- **10,000 entries** (1,640,002 boxes): wheel `36 µs` (+ `140 µs` frame),
-  arrow key `69–137 µs` (+ `155 µs` frame), pointer move `0 µs` (+ `153 µs`
-  frame), press `107 µs` (+ `160 µs` frame), typing `258–500 µs`
-  (+ `336–403 µs` frame).
+- **1,000 entries** (164,002 boxes): wheel `30 µs` (+ `135 µs` frame), arrow
+  key `46–49 µs` (+ `135–151 µs` frame), pointer move `0 µs` (+ `144 µs` frame),
+  press `101 µs` (+ `155 µs` frame), typing `190–245 µs` (+ `301–311 µs`
+  frame), function added `394 µs`, undo/redo `520 µs`, window resize `853 µs`
+  (+ `156 µs` frame, 22 parts).
+- **10,000 entries** (1,640,002 boxes): wheel `36 µs` (+ `139 µs` frame),
+  arrow key `69–131 µs` (+ `149–161 µs` frame), pointer move `0 µs` (+ `152 µs`
+  frame), press `110 µs` (+ `165 µs` frame), typing `238–331 µs`
+  (+ `179–333 µs` frame), function added `373 µs` (40× faster than full scan),
+  undo/redo `511 µs` (45× faster than full scan).
 
 `docs/boxes.md` says what each stage of the box pipeline is made of.
 

@@ -96,6 +96,15 @@ or a new axiom. -/
 /-- info: 'Progred.Spec.one_open' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.one_open
 
+/-- info: 'Progred.Spec.writable_set_library' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.writable_set_library
+
+/-- info: 'Progred.Spec.writable_delete_library' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.writable_delete_library
+
+/-- info: 'Progred.Spec.press_selects' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.press_selects
+
 /-- info: 'Progred.Spec.press_nothing' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.press_nothing
 
@@ -104,6 +113,12 @@ or a new axiom. -/
 
 /-- info: 'Progred.Spec.scroll_within' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.scroll_within
+
+/-- info: 'Progred.Spec.key_shows' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.key_shows
+
+/-- info: 'Progred.Spec.text_shows' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.text_shows
 
 /-- info: 'Progred.Spec.copied_reads' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.copied_reads
@@ -316,6 +331,21 @@ or a new axiom. -/
 
 /-- info: 'Progred.Boxed.piece_of' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Boxed.piece_of
+
+/-- info: 'Progred.Derived.ownedU_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Derived.ownedU_ok
+
+/-- info: 'Progred.Derived.ownedU_miss' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Derived.ownedU_miss
+
+/-- info: 'Progred.Derived.partOfU_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Derived.partOfU_ok
+
+/-- info: 'Progred.Boxed.pieceU_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Boxed.pieceU_ok
+
+/-- info: 'Progred.Boxed.Page.pieces_selectedRoom_bounds' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Boxed.Page.pieces_selectedRoom_bounds
 
 /-- info: 'Progred.Boxed.holds_skips' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Boxed.holds_skips

@@ -680,4 +680,307 @@ theorem Box.place_sound : ∀ (b : Box M) (given : Extent), (b.place given).soun
   | marked mark inner whole ih => intro given; simpa [Box.place, Placed.sound] using ih given
   | slot i asks least => intro given; rfl
 
+theorem Placed.roomsAmong_append (a b : List (Point × Placed M)) :
+    Placed.roomsAmong (a ++ b) = Placed.roomsAmong a ++ Placed.roomsAmong b := by
+  induction a with
+  | nil => rfl
+  | cons x rest ih =>
+    cases x
+    simp [Placed.roomsAmong, ih, List.append_assoc]
+
+private theorem Places.column_along_eq (gap : Pixels) (size : Extent) (start : Pixels) (es : List Extent) :
+    (Places.column gap size).along start es = start + stacked gap es := by
+  induction es generalizing start with
+  | nil => simp only [Places.along, stacked]; px_omega
+  | cons e rest ih =>
+    simp only [Places.along, stacked]
+    rw [ih]
+    simp only [Places.column]
+    px_omega
+
+private theorem Box.placeEach_rooms_vertical (places : Places) (top bot : Int) :
+    ∀ (along : Pixels) (kids : List (Box M)),
+      (∀ b ∈ kids, ∀ given : Extent,
+        b.natural.ascent ≤ given.ascent → b.natural.descent ≤ given.descent →
+        ∀ m origin room, (m, origin, room) ∈ (b.place given).rooms →
+          -(given.ascent.count : Int) ≤ origin.y.count - room.ascent.count ∧
+            origin.y.count + room.descent.count ≤ given.descent.count) →
+      (∀ b ∈ kids, b.natural.ascent ≤ (places.give b.natural).ascent ∧
+        b.natural.descent ≤ (places.give b.natural).descent) →
+      (∀ (i : Nat) (b : Box M), kids[i]? = some b →
+        let a := places.along along (Box.naturals (kids.take i))
+        top ≤ (places.point b.natural a).y.count - (places.give b.natural).ascent.count ∧
+          (places.point b.natural a).y.count + (places.give b.natural).descent.count ≤ bot) →
+      ∀ m origin room, (m, origin, room) ∈ Placed.roomsAmong (Box.placeEach places along kids) →
+        top ≤ origin.y.count - room.ascent.count ∧ origin.y.count + room.descent.count ≤ bot
+  | _, [], _, _, _, _, _, _, hm => by cases hm
+  | along, b :: rest, ih, hgive, hpos, m, origin, room, hm => by
+    simp only [Box.placeEach, Placed.roomsAmong, List.mem_append, List.mem_map] at hm
+    rcases hm with ⟨⟨m', o', r'⟩, hin, heq⟩ | hrest
+    · injection heq with h1 h2
+      injection h2 with h2 h3
+      subst h1 h2 h3
+      have ⟨ha, hd⟩ := hgive b (by simp)
+      have ⟨hlo, hhi⟩ := ih b (by simp) (places.give b.natural) ha hd m' o' r' hin
+      have ⟨p0, p1⟩ := hpos 0 b (by simp)
+      simp only [List.take_zero, Box.naturals, Places.along] at p0 p1
+      change top ≤ (o'.y.count + (places.point b.natural along).y.count) - r'.ascent.count ∧
+        (o'.y.count + (places.point b.natural along).y.count) + r'.descent.count ≤ bot
+      omega
+    · refine Box.placeEach_rooms_vertical places top bot (along + places.step b.natural) rest
+        (fun c hc => ih c (by simp [hc])) (fun c hc => hgive c (by simp [hc])) ?_ m origin room hrest
+      intro i c hc
+      have h := hpos (i + 1) c (by simpa using hc)
+      simpa only [List.take_succ_cons, Box.naturals, Places.along] using h
+
+private theorem column_above_bound (gap : Pixels) (size : Extent) :
+    ∀ (along : Pixels) (kids : List (Box M)),
+      along.count + (stacked gap (Box.naturals kids)).count ≤ size.height.count →
+      ∀ (i : Nat) (b : Box M), kids[i]? = some b →
+        let a := (Places.column gap size).along along (Box.naturals (kids.take i))
+        a.count + b.natural.height.count ≤ size.height.count
+  | _, [], _, _, _, h => by simp at h
+  | along, b :: rest, hle, 0, c, h => by
+    simp only [List.getElem?_cons_zero, Option.some.injEq] at h; subst h
+    simp only [List.take_zero, Box.naturals, Places.along, stacked] at hle ⊢
+    px_omega
+  | along, b :: rest, hle, i + 1, c, h => by
+    simp only [List.getElem?_cons_succ] at h
+    simp only [List.take_succ_cons, Box.naturals, Places.along, Places.column]
+    refine column_above_bound gap size (along + (b.natural.height + gap)) rest ?_ i c h
+    simp only [Box.naturals, stacked] at hle
+    px_omega
+
+private theorem column_below_bound (gap : Pixels) (size : Extent) :
+    ∀ (along : Pixels) (kids : List (Box M)),
+      (match kids with
+        | [] => True
+        | b :: rest => along.count + b.natural.height.count +
+            (((Box.naturals rest).map fun e : Extent => gap + e.height).foldr (· + ·) 0).count ≤ size.height.count) →
+      ∀ (i : Nat) (b : Box M), kids[i]? = some b →
+        let a := (Places.column gap size).along along (Box.naturals (kids.take i))
+        a.count + b.natural.height.count ≤ size.height.count
+  | _, [], _, _, _, h => by simp at h
+  | along, b :: rest, hle, 0, c, h => by
+    simp only [List.getElem?_cons_zero, Option.some.injEq] at h; subst h
+    simp only [List.take_zero, Box.naturals, Places.along]
+    omega
+  | along, b :: rest, hle, i + 1, c, h => by
+    simp only [List.getElem?_cons_succ] at h
+    simp only [List.take_succ_cons, Box.naturals, Places.along, Places.column]
+    refine column_below_bound gap size (along + (b.natural.height + gap)) rest ?_ i c h
+    cases rest with
+    | nil => trivial
+    | cons b' rest' =>
+      simp only [Box.naturals, List.map_cons, List.foldr_cons] at hle
+      px_omega
+
+/-- Every marked room placed inside a box stays vertically within the box's
+given ascent and descent, whenever the given room is at least as tall as the
+box asks for. -/
+theorem Box.place_rooms_vertical (b : Box M) : ∀ (given : Extent),
+    b.natural.ascent ≤ given.ascent → b.natural.descent ≤ given.descent →
+    ∀ m origin room, (m, origin, room) ∈ (b.place given).rooms →
+      -(given.ascent.count : Int) ≤ origin.y.count - room.ascent.count ∧
+        origin.y.count + room.descent.count ≤ given.descent.count := by
+  induction b using Box.induct with
+  | leaf asks draw => intro given _ _ m origin room h; cases h
+  | row align gap kids ih =>
+    intro given ha hd m origin room h
+    cases align with
+    | baseline =>
+      simp only [Box.natural, Extent.beside] at ha hd
+      simp only [Box.place, Placed.grouped, Placed.rooms] at h
+      have hres := Box.placeEach_rooms_vertical (.row gap (.beside .baseline gap (Box.naturals kids)))
+        (-(given.ascent.count : Int)) (given.descent.count : Int) 0 kids ih
+        (fun b hb => ⟨le_highest _ _ (Box.mem_naturals kids b hb), le_lowest _ _ (Box.mem_naturals kids b hb)⟩)
+        (fun i b hb => by
+          simp only [Places.row, Extent.beside]
+          change -(given.ascent.count : Int) ≤ 0 - ((highest (Box.naturals kids)).count : Int) ∧
+            0 + ((lowest (Box.naturals kids)).count : Int) ≤ (given.descent.count : Int)
+          px_omega) m origin room h
+      exact hres
+    | center =>
+      simp only [Box.natural, Extent.beside] at ha hd
+      simp only [Box.place, Placed.grouped, Placed.rooms] at h
+      refine Box.placeEach_rooms_vertical (.centred gap (.beside .center gap (Box.naturals kids)))
+        (-(given.ascent.count : Int)) (given.descent.count : Int) 0 kids ih
+        (fun b _ => ⟨by simp only [Places.centred]; px_omega, by simp only [Places.centred]; px_omega⟩)
+        (fun i b hb => by
+          have hmem : b ∈ kids := List.mem_of_getElem? hb
+          have ht := le_tallest _ _ (Box.mem_naturals kids b hmem)
+          simp only [Places.centred, Extent.beside]
+          change -(given.ascent.count : Int) ≤
+              (((b.natural.ascent + ((tallest (Box.naturals kids)).height - b.natural.height).half).count : Int) -
+                ((tallest (Box.naturals kids)).ascent.count : Int)) -
+                ((b.natural.ascent + ((tallest (Box.naturals kids)).height - b.natural.height).half).count : Int) ∧
+            (((b.natural.ascent + ((tallest (Box.naturals kids)).height - b.natural.height).half).count : Int) -
+                ((tallest (Box.naturals kids)).ascent.count : Int)) +
+                ((b.natural.descent + ((tallest (Box.naturals kids)).height - b.natural.height -
+                  ((tallest (Box.naturals kids)).height - b.natural.height).half)).count : Int) ≤
+              (given.descent.count : Int)
+          px_omega) m origin room h
+  | rowTop gap before on after ihb iho iha =>
+    intro given ha hd m origin room h
+    simp only [Box.natural, Extent.besideTops] at ha hd
+    simp only [Box.place, Placed.grouped, Placed.rooms, Placed.roomsAmong_append, Placed.roomsAmong,
+      List.mem_append, List.mem_map] at h
+    let size := Extent.besideTops gap (Box.naturals before) on.natural (Box.naturals after)
+    let places := Places.tops gap size
+    have hton : on.natural.height ≤ (tallest (Box.naturals before ++ on.natural :: Box.naturals after)).height := by
+      have := le_tallest _ _ (Box.mem_naturals (before ++ on :: after) on (by simp))
+      simpa only [Box.naturals_append, Box.naturals] using this
+    have hgive : ∀ b ∈ before ++ on :: after,
+        b.natural.ascent ≤ (places.give b.natural).ascent ∧ b.natural.descent ≤ (places.give b.natural).descent := by
+      intro b hb
+      have ht := le_tallest _ _ (Box.mem_naturals (before ++ on :: after) b hb)
+      simp only [Box.naturals_append, Box.naturals] at ht
+      simp only [places, Places.tops, size, Extent.besideTops]
+      constructor <;> px_omega
+    have hpos : ∀ b ∈ before ++ on :: after, ∀ a : Pixels,
+        -(given.ascent.count : Int) ≤ (places.point b.natural a).y.count - (places.give b.natural).ascent.count ∧
+          (places.point b.natural a).y.count + (places.give b.natural).descent.count ≤ given.descent.count := by
+      intro b hb a
+      have ht := le_tallest _ _ (Box.mem_naturals (before ++ on :: after) b hb)
+      simp only [Box.naturals_append, Box.naturals] at ht
+      simp only [places, Places.tops, size, Extent.besideTops]
+      change -(given.ascent.count : Int) ≤
+          ((b.natural.ascent.count : Int) - (on.natural.ascent.count : Int)) - (b.natural.ascent.count : Int) ∧
+        ((b.natural.ascent.count : Int) - (on.natural.ascent.count : Int)) +
+          (((on.natural.ascent + ((tallest (Box.naturals before ++ on.natural :: Box.naturals after)).height -
+            on.natural.ascent)) - b.natural.ascent).count : Int) ≤ (given.descent.count : Int)
+      px_omega
+    rcases h with hbefore | (⟨⟨m', o', r'⟩, hin, heq⟩ | hafter)
+    · exact Box.placeEach_rooms_vertical places (-(given.ascent.count : Int)) (given.descent.count : Int) 0 before ihb
+        (fun b hb => hgive b (by simp [hb])) (fun i b hb => hpos b (by simp [List.mem_of_getElem? hb]) _)
+        m origin room hbefore
+    · injection heq with h1 h2; injection h2 with h2 h3; subst h1 h2 h3
+      have ⟨g1, g2⟩ := hgive on (by simp)
+      have ⟨hlo, hhi⟩ := iho (places.give on.natural) g1 g2 m' o' r' hin
+      have ⟨p0, p1⟩ := hpos on (by simp) (places.along 0 (Box.naturals before))
+      change -(given.ascent.count : Int) ≤
+          (o'.y.count + (places.point on.natural (places.along 0 (Box.naturals before))).y.count) - r'.ascent.count ∧
+        (o'.y.count + (places.point on.natural (places.along 0 (Box.naturals before))).y.count) + r'.descent.count ≤
+          given.descent.count
+      omega
+    · exact Box.placeEach_rooms_vertical places (-(given.ascent.count : Int)) (given.descent.count : Int) _ after iha
+        (fun b hb => hgive b (by simp [hb])) (fun i b hb => hpos b (by simp [List.mem_of_getElem? hb]) _)
+        m origin room hafter
+  | column gap above on below iha iho ihb =>
+    intro given ha hd m origin room h
+    simp only [Box.natural, Extent.under] at ha hd
+    simp only [Box.place, Placed.grouped, Placed.rooms, Placed.roomsAmong_append, Placed.roomsAmong,
+      List.mem_append, List.mem_map] at h
+    let size := Extent.under gap (Box.naturals above) on.natural (Box.naturals below)
+    let places := Places.column gap size
+    have hpos_of : ∀ (e : Extent) (a : Pixels), a.count + e.height.count ≤ size.height.count →
+        -(given.ascent.count : Int) ≤ (places.point e a).y.count - (places.give e).ascent.count ∧
+          (places.point e a).y.count + (places.give e).descent.count ≤ given.descent.count := by
+      intro e a hle
+      simp only [places, Places.column]
+      change -(given.ascent.count : Int) ≤
+          (((a + e.ascent).count : Int) - (size.ascent.count : Int)) - (e.ascent.count : Int) ∧
+        (((a + e.ascent).count : Int) - (size.ascent.count : Int)) + (e.descent.count : Int) ≤
+          (given.descent.count : Int)
+      simp only [size, Extent.under] at hle ⊢
+      px_omega
+    rcases h with habove | (⟨⟨m', o', r'⟩, hin, heq⟩ | hbelow)
+    · refine Box.placeEach_rooms_vertical places (-(given.ascent.count : Int)) (given.descent.count : Int) 0 above iha
+        (fun b _ => ⟨by simp [places, Places.column]; px_omega, by simp [places, Places.column]; px_omega⟩)
+        (fun i b hb => hpos_of b.natural _ (column_above_bound gap size 0 above (by simp only [size, Extent.under]; px_omega) i b hb))
+        m origin room habove
+    · injection heq with h1 h2; injection h2 with h2 h3; subst h1 h2 h3
+      have ⟨hlo, hhi⟩ := iho (places.give on.natural)
+        (by simp [places, Places.column]; px_omega) (by simp [places, Places.column]; px_omega) m' o' r' hin
+      have hhere : places.along 0 (Box.naturals above) = 0 + stacked gap (Box.naturals above) :=
+        Places.column_along_eq gap size 0 (Box.naturals above)
+      have ⟨p0, p1⟩ := hpos_of on.natural (places.along 0 (Box.naturals above))
+        (by rw [hhere]; simp only [size, Extent.under]; px_omega)
+      change -(given.ascent.count : Int) ≤
+          (o'.y.count + (places.point on.natural (places.along 0 (Box.naturals above))).y.count) - r'.ascent.count ∧
+        (o'.y.count + (places.point on.natural (places.along 0 (Box.naturals above))).y.count) + r'.descent.count ≤
+          given.descent.count
+      omega
+    · have hhere : places.along 0 (Box.naturals above) = 0 + stacked gap (Box.naturals above) :=
+        Places.column_along_eq gap size 0 (Box.naturals above)
+      refine Box.placeEach_rooms_vertical places (-(given.ascent.count : Int)) (given.descent.count : Int) _ below ihb
+        (fun b _ => ⟨by simp [places, Places.column]; px_omega, by simp [places, Places.column]; px_omega⟩)
+        (fun i b hb => hpos_of b.natural _ (column_below_bound gap size _ below (by
+          cases below with
+          | nil => trivial
+          | cons b' rest' =>
+            rw [hhere]
+            simp only [Places.column, size, Extent.under, Box.naturals, List.map_cons, List.foldr_cons]
+            px_omega) i b hb))
+        m origin room hbelow
+  | layers kids ih =>
+    intro given ha hd m origin room h
+    simp only [Box.natural, Extent.over] at ha hd
+    simp only [Box.place, Placed.grouped, Placed.rooms] at h
+    exact Box.placeEach_rooms_vertical (.over (.over (Box.naturals kids)))
+      (-(given.ascent.count : Int)) (given.descent.count : Int) 0 kids ih
+      (fun b hb => ⟨le_highest _ _ (Box.mem_naturals kids b hb), le_lowest _ _ (Box.mem_naturals kids b hb)⟩)
+      (fun i b hb => by
+        simp only [Places.over, Extent.over]
+        change -(given.ascent.count : Int) ≤ 0 - ((highest (Box.naturals kids)).count : Int) ∧
+          0 + ((lowest (Box.naturals kids)).count : Int) ≤ (given.descent.count : Int)
+        px_omega) m origin room h
+  | pad left top right bottom inner ih =>
+    intro given ha hd m origin room h
+    simp only [Box.natural, Extent.padded] at ha hd
+    simp only [Box.place, Placed.grouped, Placed.rooms, Placed.roomsAmong, List.append_nil, List.mem_map] at h
+    obtain ⟨⟨m', o', r'⟩, hin, heq⟩ := h
+    injection heq with h1 h2; injection h2 with h2 h3; subst h1 h2 h3
+    have ⟨hlo, hhi⟩ := ih ⟨given.width - left - right, given.ascent - top, given.descent - bottom⟩
+      (by px_omega) (by px_omega) m' o' r' hin
+    change -(given.ascent.count : Int) ≤ (o'.y.count + 0) - r'.ascent.count ∧
+      (o'.y.count + 0) + r'.descent.count ≤ given.descent.count
+    px_omega
+  | center inner ih =>
+    intro given ha hd m origin room h
+    simp only [Box.natural] at ha hd
+    simp only [Box.place, Placed.grouped, Placed.rooms, Placed.roomsAmong, List.append_nil, List.mem_map] at h
+    obtain ⟨⟨m', o', r'⟩, hin, heq⟩ := h
+    injection heq with h1 h2; injection h2 with h2 h3; subst h1 h2 h3
+    have ⟨hlo, hhi⟩ := ih ⟨inner.natural.width, given.ascent, given.descent⟩ ha hd m' o' r' hin
+    dsimp only at hlo hhi
+    change -(given.ascent.count : Int) ≤ (o'.y.count + 0) - r'.ascent.count ∧
+      (o'.y.count + 0) + r'.descent.count ≤ given.descent.count
+    omega
+  | flow gap lineGap kids ih =>
+    intro given ha hd m origin room h
+    simp only [Box.natural, Extent.beside] at ha hd
+    simp only [Box.place, Placed.grouped, Placed.rooms] at h
+    exact Box.placeEach_rooms_vertical (.row gap (.beside .baseline gap (Box.naturals kids)))
+      (-(given.ascent.count : Int)) (given.descent.count : Int) 0 kids ih
+      (fun b hb => ⟨le_highest _ _ (Box.mem_naturals kids b hb), le_lowest _ _ (Box.mem_naturals kids b hb)⟩)
+      (fun i b hb => by
+        simp only [Places.row, Extent.beside]
+        change -(given.ascent.count : Int) ≤ 0 - ((highest (Box.naturals kids)).count : Int) ∧
+          0 + ((lowest (Box.naturals kids)).count : Int) ≤ (given.descent.count : Int)
+        px_omega) m origin room h
+  | either preferred last ihp ihl =>
+    intro given ha hd m origin room h
+    cases preferred with
+    | nil => exact ihl given ha hd m origin room h
+    | cons first rest => exact ihp first (by simp) given ha hd m origin room h
+  | marked mark inner whole ih =>
+    intro given ha hd m origin room h
+    simp only [Box.natural] at ha hd
+    simp only [Box.place, Placed.rooms, List.mem_cons, Prod.mk.injEq] at h
+    rcases h with ⟨_, rfl, rfl⟩ | hin
+    · cases whole with
+      | true =>
+        simp only [↓reduceIte]
+        change -(given.ascent.count : Int) ≤ 0 - (given.ascent.count : Int) ∧
+          0 + (given.descent.count : Int) ≤ given.descent.count
+        omega
+      | false =>
+        simp only [Bool.false_eq_true, ↓reduceIte]
+        change -(given.ascent.count : Int) ≤ 0 - (inner.natural.ascent.count : Int) ∧
+          0 + (inner.natural.descent.count : Int) ≤ given.descent.count
+        px_omega
+    · exact ih given ha hd m origin room hin
+  | slot i asks least => intro given _ _ m origin room h; cases h
+
 end Deui.Boxes

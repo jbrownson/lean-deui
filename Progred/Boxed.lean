@@ -458,6 +458,11 @@ def forms : Cached (prod Derived.Under (runs Derived.Seeds)) (runs (Tree.edits F
 
 theorem forms_ok : forms.ok := Derived.owned_ok shapeWithLib
 
+def formsU : Lists.UnderCached Derived.Under (runs Derived.Seeds) (runs (Tree.edits Form)) :=
+  Derived.ownedU shapeWithLib
+
+theorem formsU_ok : formsU.ok := Derived.ownedU_ok shapeWithLib
+
 /-! ## Boxes, from nothing -/
 
 /-- A form's boxes, with its kids' boxes in their slots: what a tree of
