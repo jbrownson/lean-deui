@@ -308,15 +308,31 @@ theorem preset_perform (r : Model.Reading) (m : Model) :
     (mRaw.preset = .raw ∧ mRaw.doc = m.doc) :=
   ViewLaws.preset_perform r m
 
-/-- In `Raw` preset, any non-literal record draws as a raw `{label: value, …}` record. -/
+/-- In `Raw` preset, every record (including strings, numbers, and booleans)
+draws as a raw `{id: value, …}` record. -/
 theorem drawn_raw (look : CellId → Option Value) (w : Derived.View) (l : Derived.Label)
-    (held : Record) (hval : l.value = .record held) (hraw : w.preset = .raw)
+    (held : Record) (hval : l.value = .record held) (hraw : w.preset = .raw) :
+    Boxed.drawn look w l = Boxed.record look w l.path held.toList :=
+  ViewLaws.drawn_raw look w l held hval hraw
+
+/-- In `Raw` preset, any closed defined cell draws as its short ID, never a name. -/
+theorem raw_cell_id (look : CellId → Option Value) (w : Derived.View) (l : Derived.Label)
+    (c : CellId) (v : Value) (hval : l.value = .cell c) (hclosed : l.opened = false)
+    (hdef : look c = some v) (hraw : w.preset = .raw) :
+    Boxed.drawn look w l = Boxed.dim c.short :=
+  ViewLaws.raw_cell_id look w l c v hval hclosed hdef hraw
+
+/-- In `Plain` preset, any non-literal kinded record draws via generic `kinded`
+(with domain and custom projections disabled). -/
+theorem drawn_plain (look : CellId → Option Value) (w : Derived.View) (l : Derived.Label)
+    (held : Record) (k : CellId) (hval : l.value = .record held) (hplain : w.preset = .plain)
+    (hkind : l.value.kind? = some k)
     (hnonlit : !(((l.value.text?.isSome || l.value.u64?.isSome || l.value.f64?.isSome) &&
         held.toList.length == 2) ||
         l.value.literal? Kinds.bool == some [1] ||
         l.value.literal? Kinds.bool == some [0])) :
-    Boxed.drawn look w l = Boxed.record look w l.path held.toList :=
-  ViewLaws.drawn_raw look w l held hval hraw hnonlit
+    Boxed.drawn look w l = Boxed.kinded look w l.path k held.toList :=
+  ViewLaws.drawn_plain look w l held k hval hplain hkind hnonlit
 
 /-- Toggling split view flips `split.isSome` and leaves doc, selection, and preset untouched. -/
 theorem splitPane_perform (r : Model.Reading) (m : Model) :

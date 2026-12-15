@@ -406,13 +406,14 @@ def typed (m : Model) (c : Char) : Model :=
         | _, _ =>
           if c == ':' && lambdaAt sel.path then place (sel.path ++ [.key Kinds.returns]) else
           if !m.doc.writable m.library sel.path then m
+          else if m.preset == .raw then (m.selecting (some { sel with editing := some (picker c.toString) }))
           else match lineOf v with
             | some text =>
               retype m sel (.of (text ++ c.toString))
             | none => (m.selecting (some { sel with editing := some (picker c.toString) }))
       | none =>
         if !m.doc.writable m.library sel.path then m
-        else if sel.path.getLast? == some (.key Kinds.name) then
+        else if m.preset != .raw && sel.path.getLast? == some (.key Kinds.name) then
           -- A name is text: the first letter writes it, and the rest type in it.
           match m.write [.set sel.path (Value.text c.toString)] with
           | some made =>
@@ -861,7 +862,7 @@ def pressedText (m : Model) (along : Path → String → Option (Array Nat × Na
       { m.selecting (some { sel with editing := some (e.moved field.caret field.anchor) }) with
         drag := some drag, typingRun := false }
   | none =>
-    if o.kind == .value && m.doc.writable m.library o.path then
+    if o.kind == .value && m.preset != .raw && m.doc.writable m.library o.path then
       ((m.at? o.path).bind lineOf).bind fun text =>
         -- Where the text isn't drawn, the caret goes to its end.
         let (field, drag) := match along o.path text with
@@ -886,7 +887,7 @@ def draggedTo (m : Model) (carets : Array Nat) (x : Nat) : Option Model :=
 /-- Start a 2D number scrub on a writable `u64` or `f64` value occurrence at
 device coordinates `(x, y)`. -/
 def scrubStart (m : Model) (o : Occ) (x y : Int) : Option Model :=
-  if o.kind == .value && m.doc.writable m.library o.path then
+  if o.kind == .value && m.preset != .raw && m.doc.writable m.library o.path then
     match m.at? o.path with
     | some v =>
       match v.f64?, v.u64? with
@@ -1017,11 +1018,23 @@ def discarding (m : Model) : Command → Model
   | .quit => { m with quitAsked := true }
   | _ => m
 
+/-- In `Raw` preset, clear any active `.line` caret since literals render as
+ordinary `{…}` records rather than inline text fields. -/
+def dropRawLine (m : Model) : Model :=
+  match m.preset, m.selection with
+  | .raw, some sel =>
+    match sel.editing with
+    | some (.line _ _ _) => m.selecting (some { sel with editing := none })
+    | _ => m
+  | _, _ => m
+
 /-- If a preset change hides the current selection (e.g. an `isa` label when
-switching from `Raw` to `All`), rest on the nearest drawn ancestor. -/
+switching from `Raw` to `All`) or enters `Raw` while a `.line` caret is active,
+clear the caret and rest on the nearest drawn ancestor. -/
 def restIfHidden (r : Reading) (m : Model) : Model :=
+  let m := dropRawLine m
   match m.selection with
-  | some sel => if r.drawn m then m else restDrawn r m sel.path.dropLast
+  | some sel => if r.drawn m then m else restDrawn r m sel.path
   | none => m
 
 /-- A command done, whether a key asked for it or a menu. One that would

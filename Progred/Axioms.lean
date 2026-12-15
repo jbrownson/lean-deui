@@ -39,6 +39,12 @@ or a new axiom. -/
 /-- info: 'Progred.Spec.drawn_raw' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.drawn_raw
 
+/-- info: 'Progred.Spec.raw_cell_id' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.raw_cell_id
+
+/-- info: 'Progred.Spec.drawn_plain' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.drawn_plain
+
 /-- info: 'Progred.Spec.elements_alt_stops' depends on axioms: [propext] -/
 #guard_msgs in #print axioms Progred.Spec.elements_alt_stops
 

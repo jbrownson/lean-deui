@@ -717,7 +717,7 @@ private theorem settled_escapeReady_of_no_editing (w : Window)
         injection hs with hs
         subst hs
         unfold Model.withCaret
-        by_cases hcond : (s0.editing.isNone && (s0.stage == .edge) && w.m.doc.writable w.m.library s0.path) = true
+        by_cases hcond : (w.m.preset != .raw && s0.editing.isNone && (s0.stage == .edge) && w.m.doc.writable w.m.library s0.path) = true
         · simp only [hcond, ↓reduceIte]
           cases ha : w.m.at? s0.path with
           | none => exact Or.inl hs0e
@@ -2116,14 +2116,14 @@ private theorem withCaret_path (m : Model) (sel : Selection) (start : Bool) :
 private theorem withCaret_idem (m : Model) (sel : Selection) (start : Bool) :
     ((m.withCaret (m.withCaret sel start) false).editing.isSome && (m.withCaret sel start).editing.isNone) = false := by
   unfold Model.withCaret
-  by_cases h1 : (sel.editing.isNone && sel.stage == .edge && m.doc.writable m.library sel.path) = true
+  by_cases h1 : (m.preset != .raw && sel.editing.isNone && sel.stage == .edge && m.doc.writable m.library sel.path) = true
   · simp only [h1, ↓reduceIte]
     cases hline : (m.at? sel.path).bind Model.lineOf with
     | some text => simp
     | none =>
       simp only [h1, ↓reduceIte, hline]
       cases he : sel.editing <;> simp
-  · have h1f : (sel.editing.isNone && sel.stage == .edge && m.doc.writable m.library sel.path) = false :=
+  · have h1f : (m.preset != .raw && sel.editing.isNone && sel.stage == .edge && m.doc.writable m.library sel.path) = false :=
       Bool.eq_false_iff.mpr h1
     simp only [h1f, Bool.false_eq_true, ↓reduceIte]
     cases he : sel.editing <;> simp
@@ -2170,8 +2170,9 @@ private theorem pressed_selection_and_caretIn (l : Look) (m : Model) (page : Pag
     rw [hsel']
     dsimp only
     have hwc_eq : m'.withCaret (m.withCaret sel false) = m.withCaret (m.withCaret sel false) := by
+      have hpre' : m'.preset = m.preset := (congrArg Read.preset htr).trans rfl
       unfold Model.withCaret Model.at?
-      rw [hdoc', hlib']
+      rw [hdoc', hlib', hpre']
     rw [hwc_eq, withCaret_idem m sel false]
     rfl
   rw [hp_eq]
@@ -2222,7 +2223,7 @@ private theorem pressed_selection_and_caretIn (l : Look) (m : Model) (page : Pag
         simp
     | none =>
       rw [hty] at hpt
-      by_cases hcond : o.kind == .value && m.doc.writable m.library o.path
+      by_cases hcond : o.kind == .value && m.preset != .raw && m.doc.writable m.library o.path
       · simp only [hcond, ↓reduceIte, Option.bind_eq_some_iff, Option.map_eq_some_iff] at hpt
         obtain ⟨text, _, sel0, hsel0, rfl⟩ := hpt
         rw [hselect_props.1, Option.some.injEq] at hsel0

@@ -162,6 +162,7 @@ open on a hole, where a definition is given. -/
 def cell (path : Path) (opened : Bool) (c : CellId) : Form :=
   if opened then .around .paren (.slot 0)
   else if (look c).isNone then .around .paren (hole w (path ++ [.follow]))
+  else if w.preset == .raw then dim c.short
   else
     match name? look c with
     | some n => t n .name
@@ -209,9 +210,10 @@ def elements (path : Path) (items : List (Position × Value)) : Elements :=
 def list (path : Path) (items : List (Position × Value)) : Form :=
   container .bracket (elements w path items)
 
-/-- A field: its label, and its value. -/
+/-- A field: its label, and its value. In `Raw`, labels show short IDs instead of names. -/
 def field (path : Path) (fields : List (CellId × Value)) (l : CellId) : Field :=
-  ⟨.row [occ w (path ++ [.key l]) .label (t (shown look l) .label) (some l), dim ":"], at_ w path fields l⟩
+  let labelForm := if w.preset == .raw then dim l.short else t (shown look l) .label
+  ⟨.row [occ w (path ++ [.key l]) .label labelForm (some l), dim ":"], at_ w path fields l⟩
 
 /-- The label being typed for a new field, if the selection is adding one
 to the record at a path. -/
@@ -228,10 +230,11 @@ def pendingField (path : Path) (fields : List (CellId × Value)) : List Field :=
   | _ => []
 
 /-- A raw record: `{label: value, …}`, with a place at its end to add a
-field. -/
+field. In `Raw`, fields stay in cell-ID order rather than sorting by name. -/
 def record (path : Path) (fields : List (CellId × Value)) : Form :=
   let adding := pendingField look w path fields ++ newLabel w path
-  let shown := (ordered look fields).map fun (l, _) => field look w path fields l
+  let items := if w.preset == .raw then fields else ordered look fields
+  let shown := items.map fun (l, _) => field look w path fields l
   let end_ := if adding.isEmpty then [occ w path .fieldEnd .point] else []
   braced (shown ++ adding) end_
 
@@ -335,7 +338,10 @@ def call (path : Path) (fields : List (CellId × Value)) : Form :=
       pending ++ newLabel w path
     .row [head, t " ", braced parts]
 
-/-- A value, by the first form that takes it, honoring the active view preset. -/
+/-- A value, by the first form that takes it, honoring the active view preset:
+- `Raw`: pure GID primitives only (cells by short ID, blobs as hex, lists, and records — including literals).
+- `Plain`: names, kinds (`kinded`), and literals (`text`, numbers, `bool`), with all domain/custom projections off.
+- `All`: full domain projections and user-defined projections. -/
 def drawn (l : Label) : Form :=
   match l.value with
   | .cell c => cell look w l.path l.opened c
@@ -344,10 +350,14 @@ def drawn (l : Label) : Form :=
   | .record held =>
     let v := l.value
     let fields := held.toList
-    if (v.text?.isSome || v.u64?.isSome || v.f64?.isSome) && fields.length == 2 then line l.path v none
+    if w.preset == .raw then record look w l.path fields
+    else if (v.text?.isSome || v.u64?.isSome || v.f64?.isSome) && fields.length == 2 then line l.path v none
     else if v.literal? Kinds.bool == some [1] then t "true" .name
     else if v.literal? Kinds.bool == some [0] then t "false" .name
-    else if w.preset == .raw then record look w l.path fields
+    else if w.preset == .plain then
+      match v.kind? with
+      | some k => kinded look w l.path k fields
+      | none => record look w l.path fields
     else
       match v.kind? with
       | some k =>
@@ -360,11 +370,11 @@ def drawn (l : Label) : Form :=
         else if k == Kinds.valueWrapper then
           .row [nameAt w l.path fields "name", t " = ", at_ w l.path fields Kinds.value]
         else
-          match if w.preset == .all then projection look w.layouts k else none with
+          match projection look w.layouts k with
           | some node => layout w l.path fields node
           | none =>
             let base := kinded look w l.path k fields
-            match if w.preset == .all then w.projectionError else none with
+            match w.projectionError with
             | some err => .row [base, t (" ! " ++ Display.brief err) .error]
             | none => base
       | none => record look w l.path fields
@@ -378,6 +388,7 @@ def value (l : Label) : Form :=
   match editingAt w l.path .edge with
   | some (typed, query) =>
     if query then occ w l.path .value (.line l.path typed .ink true) cell
+    else if w.preset == .raw then occ w l.path .value (drawn look w l) cell
     else occ w l.path .value (line l.path l.value (some typed)) cell
   | none => occ w l.path .value (drawn look w l) cell
 
@@ -386,38 +397,46 @@ def shape (l : Label) : Form :=
   match l.hint with
   | .value _ => value look w l
   | .name missing =>
-    -- A record's name, typed in place; without one, `missing` in its place.
-    let bare (text : String) : Form := .line l.path text .name
-    match editingAt w l.path .edge, editingAt w l.path .pending with
-    | some (typed, _), _ => occ w l.path .value (bare typed)
-    | _, some (typed, _) => occ w l.path .hole (bare typed)
-    | none, none =>
-      match l.value.text? with
-      -- A name with nothing in it: its text, where the caret is, is before
-      -- what stands for it.
-      | some n => occ w l.path .value (if n.isEmpty then .row [bare "", dim missing] else bare n)
-      | none => value look w l
+    if w.preset == .raw then value look w l
+    else
+      -- A record's name, typed in place; without one, `missing` in its place.
+      let bare (text : String) : Form := .line l.path text .name
+      match editingAt w l.path .edge, editingAt w l.path .pending with
+      | some (typed, _), _ => occ w l.path .value (bare typed)
+      | _, some (typed, _) => occ w l.path .hole (bare typed)
+      | none, none =>
+        match l.value.text? with
+        -- A name with nothing in it: its text, where the caret is, is before
+        -- what stands for it.
+        | some n => occ w l.path .value (if n.isEmpty then .row [bare "", dim missing] else bare n)
+        | none => value look w l
   | .param =>
-    -- A parameter: its name, and its definition, hung under it, of which
-    -- its type is drawn.
-    match l.value, editingAt w l.path .edge with
-    | .cell c, none =>
-      occ w l.path .value (.row [t (shown look c) .name, if l.opened then .slot 0 else .row []]) (some c)
-    | _, _ => value look w l
+    if w.preset != .all then value look w l
+    else
+      -- A parameter: its name, and its definition, hung under it, of which
+      -- its type is drawn.
+      match l.value, editingAt w l.path .edge with
+      | .cell c, none =>
+        occ w l.path .value (.row [t (shown look c) .name, if l.opened then .slot 0 else .row []]) (some c)
+      | _, _ => value look w l
   | .entries =>
-    -- A notebook's entries, one under another, numbered.
-    match l.value with
-    | .list items =>
-      let parts := (elements w l.path items.toList).beside
-      let numbered := (List.range parts.length).zip parts |>.map fun (i, d) =>
-        (.row [dim (toString (i + 1) ++ (if i < 9 then "  " else " ")), d] : Form)
-      .col (sep (t "") numbered)
-    | _ => value look w l
+    if w.preset != .all then value look w l
+    else
+      -- A notebook's entries, one under another, numbered.
+      match l.value with
+      | .list items =>
+        let parts := (elements w l.path items.toList).beside
+        let numbered := (List.range parts.length).zip parts |>.map fun (i, d) =>
+          (.row [dim (toString (i + 1) ++ (if i < 9 then "  " else " ")), d] : Form)
+        .col (sep (t "") numbered)
+      | _ => value look w l
   | .body =>
-    -- A section's body, one under another.
-    match l.value with
-    | .list items => .col (elements w l.path items.toList).beside
-    | _ => value look w l
+    if w.preset != .all then value look w l
+    else
+      -- A section's body, one under another.
+      match l.value with
+      | .list items => .col (elements w l.path items.toList).beside
+      | _ => value look w l
   | .entry p =>
     -- A part that's an entry of the root notebook: the place to add an
     -- entry before it, and the entry. An entry being added before it is a
@@ -436,14 +455,16 @@ def shape (l : Label) : Form :=
     hole w l.path
   | .params => value look w l
   | .paramType =>
-    -- A parameter's definition, as its type: drawn if it has one, or one is being given.
-    match l.value with
-    | .record record =>
-      let fields := record.toList
-      if (slotOf fields Kinds.type_).isSome || pendingAt w (l.path ++ [.key Kinds.type_]) then
-        .row [dim ": ", at_ w l.path fields Kinds.type_]
-      else .row []
-    | _ => .row []
+    if w.preset != .all then value look w l
+    else
+      -- A parameter's definition, as its type: drawn if it has one, or one is being given.
+      match l.value with
+      | .record record =>
+        let fields := record.toList
+        if (slotOf fields Kinds.type_).isSome || pendingAt w (l.path ++ [.key Kinds.type_]) then
+          .row [dim ": ", at_ w l.path fields Kinds.type_]
+        else .row []
+      | _ => .row []
 
 end forms
 

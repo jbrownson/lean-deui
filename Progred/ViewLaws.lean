@@ -74,18 +74,30 @@ private theorem restDrawn_keeps (r : Model.Reading) (m : Model) (path : Path) :
       | nil => simp at more
       | cons step rest => exact ih _ (by subst h; simp) _ rfl
 
+private theorem dropRawLine_keeps (m : Model) :
+    (Model.dropRawLine m).doc = m.doc ∧
+    (Model.dropRawLine m).preset = m.preset ∧
+    (Model.dropRawLine m).split = m.split := by
+  unfold Model.dropRawLine
+  split
+  · split <;> exact ⟨rfl, rfl, rfl⟩
+  · exact ⟨rfl, rfl, rfl⟩
+
 private theorem restIfHidden_keeps (r : Model.Reading) (m : Model) :
     (Model.restIfHidden r m).doc = m.doc ∧
     (Model.restIfHidden r m).preset = m.preset ∧
     (Model.restIfHidden r m).split = m.split := by
   unfold Model.restIfHidden
-  cases m.selection with
-  | none => exact ⟨rfl, rfl, rfl⟩
+  dsimp only
+  have h1 := dropRawLine_keeps m
+  cases hs : (Model.dropRawLine m).selection with
+  | none => exact h1
   | some sel =>
-    dsimp only
-    split
-    · exact ⟨rfl, rfl, rfl⟩
-    · exact restDrawn_keeps r m sel.path.dropLast
+    by_cases hd : r.drawn (Model.dropRawLine m) = true
+    · simp only [hd, ite_true]; exact h1
+    · simp only [hd]
+      have hk := restDrawn_keeps r (Model.dropRawLine m) sel.path
+      exact ⟨hk.1.trans h1.1, hk.2.1.trans h1.2.1, hk.2.2.trans h1.2.2⟩
 
 theorem preset_perform (r : Model.Reading) (m : Model) :
     let mAll := Model.perform r m .presetAll
@@ -130,12 +142,27 @@ theorem split_other_eq (w : Boxed.Window) (k : Boxed.Kept (Boxed.paneSetting w.d
 /-! ## 3. View Preset contract -/
 
 theorem drawn_raw (look : CellId → Option Value) (w : Derived.View) (l : Derived.Label)
-    (held : Record) (hval : l.value = .record held) (hraw : w.preset = .raw)
+    (held : Record) (hval : l.value = .record held) (hraw : w.preset = .raw) :
+    Boxed.drawn look w l = Boxed.record look w l.path held.toList := by
+  unfold Boxed.drawn
+  rw [hval]
+  simp only [hraw, beq_self_eq_true, ite_true]
+
+theorem raw_cell_id (look : CellId → Option Value) (w : Derived.View) (l : Derived.Label)
+    (c : CellId) (v : Value) (hval : l.value = .cell c) (hclosed : l.opened = false)
+    (hdef : look c = some v) (hraw : w.preset = .raw) :
+    Boxed.drawn look w l = Boxed.dim c.short := by
+  simp only [Boxed.drawn, Boxed.cell, hval, hclosed, hdef, hraw]
+  rfl
+
+theorem drawn_plain (look : CellId → Option Value) (w : Derived.View) (l : Derived.Label)
+    (held : Record) (k : CellId) (hval : l.value = .record held) (hplain : w.preset = .plain)
+    (hkind : l.value.kind? = some k)
     (hnonlit : !(((l.value.text?.isSome || l.value.u64?.isSome || l.value.f64?.isSome) &&
         held.toList.length == 2) ||
         l.value.literal? Kinds.bool == some [1] ||
         l.value.literal? Kinds.bool == some [0])) :
-    Boxed.drawn look w l = Boxed.record look w l.path held.toList := by
+    Boxed.drawn look w l = Boxed.kinded look w l.path k held.toList := by
   simp only [Bool.not_eq_true', Bool.or_eq_false_iff] at hnonlit
   obtain ⟨⟨h1, h2⟩, h3⟩ := hnonlit
   have h1' : (((Value.record held).text?.isSome || (Value.record held).u64?.isSome ||
@@ -143,9 +170,11 @@ theorem drawn_raw (look : CellId → Option Value) (w : Derived.View) (l : Deriv
     rw [← hval]; exact h1
   have h2' : ((Value.record held).literal? Kinds.bool == some [1]) = false := by rw [← hval]; exact h2
   have h3' : ((Value.record held).literal? Kinds.bool == some [0]) = false := by rw [← hval]; exact h3
+  have hk' : (Value.record held).kind? = some k := by rw [← hval]; exact hkind
+  have hpr : (Preset.plain == Preset.raw) = false := rfl
   unfold Boxed.drawn
   rw [hval]
-  simp only [h1', h2', h3', hraw, beq_self_eq_true, Bool.false_eq_true, ite_false, ite_true]
+  simp only [hplain, hpr, h1', h2', h3', hk', beq_self_eq_true, Bool.false_eq_true, ite_false, ite_true]
 
 /-! ## 4. Form width consistency (inline vs. stacked alternatives) -/
 

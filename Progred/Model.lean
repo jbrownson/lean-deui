@@ -1009,7 +1009,7 @@ be written is typing in it, the caret at its end, or at its start, with
 nothing done in it yet (`Editing.rested`). The Rust version's line is so
 too, by the editor it gives a selected line that has none. -/
 def withCaret (m : Model) (sel : Selection) (start : Bool := false) : Selection :=
-  if sel.editing.isNone && sel.stage == .edge && m.doc.writable m.library sel.path then
+  if m.preset != .raw && sel.editing.isNone && sel.stage == .edge && m.doc.writable m.library sel.path then
     match (m.at? sel.path).bind lineOf with
     | some text => { sel with editing := some (.line (if start then 0 else text.length) (rested := true)) }
     | none => sel

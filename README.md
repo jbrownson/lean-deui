@@ -266,8 +266,8 @@ no proofs (`Spike/Candidates.lean`), and how each fared when looked at.
   lambda that calls itself needs both. Errors come back at the node
   they're about, which is drawn on red.
 - `Spec.lean`, `ViewLaws.lean`, `Laws.lean`, `ActionLaws.lean`, `Protocol.lean`, `Axioms.lean`:
-  Progred's human-readable behavioral contract (`Progred/Spec.lean`, ~440 lines
-  with 48 proved product laws whose proofs live in `Laws.lean`, `ActionLaws.lean`,
+  Progred's human-readable behavioral contract (`Progred/Spec.lean`, ~460 lines
+  with 50 proved product laws whose proofs live in `Laws.lean`, `ActionLaws.lean`,
   `Protocol.lean`, and `ViewLaws.lean`): whole-event undo accounting (`accounted`, `run_joins`,
   `undo_redo`, `moving_doc`, `settled_doc`, `asked_first`, `one_open`),
   2D number scrubbing and drawing links (`scrub_drag_single_undo`,
@@ -280,7 +280,7 @@ no proofs (`Spike/Candidates.lean`), and how each fared when looked at.
   `indexOfLineCol_lineColOf`, `shiftReturn_newline`), menu and shortcut
   consistency (`all_covers_commands`, `keyed_shortcut`, `key_command_perform`,
   `menuTaken_disabled`), view presets and split panes (`preset_perform`,
-  `drawn_raw`, `splitPane_perform`, `switchPane_perform`, `split_other_eq`),
+  `drawn_raw`, `raw_cell_id`, `drawn_plain`, `splitPane_perform`, `switchPane_perform`, `split_other_eq`),
   custom offers and document libraries (`customOffers_included`,
   `library_merge_lookup`, `writable_set_library`, `writable_delete_library`),
   and width-invariant stop preservation across inline vs. stacked forms
@@ -314,9 +314,12 @@ one. A layout as it stands is read with no code run; a function is run by
 Lean on each record of the kind, with any failure shown inline on affected
 records. `examples/projections.gid` has one of each: a centered fraction
 with a horizontal rule, and a bar as long as its amount. The View menu
-(`Ctrl+1`, `Ctrl+2`, `Ctrl+3`) switches between All Projections, Plain,
-and Raw GID views, and Split Pane (`Ctrl+\`, switch with `Ctrl+Shift+\` or
-clicking the other pane) shows two views of the same document side by side.
+(`Ctrl+1`, `Ctrl+2`, `Ctrl+3`) switches between All Projections, Plain
+(names, `kinded` records, and literals only, with domain and custom projections
+off), and Raw GID (pure cells by short ID, hex blobs, lists, and records —
+including strings, numbers, and booleans), and Split Pane (`Ctrl+\`, switch with
+`Ctrl+Shift+\` or clicking the other pane) shows two views of the same document
+side by side.
 A field's `offers` can supply custom picker suggestions, external `.gid` files
 can be loaded as read-only libraries (`--lib <file.gid>` or a document's
 `libraries` field), and Skinny supports `let` bindings, record and list helpers

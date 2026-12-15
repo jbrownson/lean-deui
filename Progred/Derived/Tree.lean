@@ -38,14 +38,10 @@ structure Label where
   at it, or a step in, at every keystroke, and most can tell by this. -/
   depth : Nat := 0
 
-/-- Whether a value is drawn whole, with no kids: a literal. It reads no
-further than the value's fields. -/
-def whole : Value → Bool
-  | .record fields =>
-    ((Value.record fields).text?.isSome || (Value.record fields).u64?.isSome ||
-        (Value.record fields).f64?.isSome) && fields.size == 2 ||
-      (Value.record fields).literal? Kinds.bool == some [1] || (Value.record fields).literal? Kinds.bool == some [0]
-  | _ => false
+/-- Whether a value is drawn whole, with no kids. Kept `false` so literal
+records (`text`, `u64`, `f64`, `bool`) retain their `isa` and `bytes` children
+in the tree for `Raw` preset while `All`/`Plain` simply ignore those slots. -/
+def whole (_ : Value) : Bool := false
 
 /-- The kinds with a form of their own, which no projection draws. -/
 def special (k : CellId) : Bool :=

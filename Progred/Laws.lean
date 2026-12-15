@@ -766,6 +766,7 @@ theorem typed_valid (m : Model) (c : Char) : ValidStep m (m.typed c) := by
               (if (m.at? (sel.path ++ [.key Kinds.returns])).isSome then m.rest (sel.path ++ [.key Kinds.returns])
                else m.openAt (sel.path ++ [.key Kinds.returns]))
             else if !m.doc.writable m.library sel.path then m
+            else if m.preset == .raw then m.selecting (some { sel with editing := some (Model.picker c.toString) })
             else match Model.lineOf v with
               | some text => Model.retype m sel (.of (text ++ c.toString))
               | none => m.selecting (some { sel with editing := some (Model.picker c.toString) })) := by
@@ -774,8 +775,10 @@ theorem typed_valid (m : Model) (c : Char) : ValidStep m (m.typed c) := by
           · split
             · exact ValidStep.refl m
             · split
-              · exact retype_valid m sel _ false
               · exact (selecting_silent m _).toValid
+              · split
+                · exact retype_valid m sel _ false
+                · exact (selecting_silent m _).toValid
         split
         · exact (toggleFold_fold m sel.path _).toValid
         · split
@@ -863,13 +866,24 @@ theorem restDrawn_silent (r : Model.Reading) (m : Model) (path : Path) :
       | nil => simp at more
       | cons step rest => exact ih _ (by subst hlen; simp) _ rfl
 
-theorem restIfHidden_silent (r : Model.Reading) (m : Model) : SilentStep m (Model.restIfHidden r m) := by
-  unfold Model.restIfHidden
+theorem dropRawLine_silent (m : Model) : SilentStep m (Model.dropRawLine m) := by
+  unfold Model.dropRawLine
   split
   · split
+    · exact selecting_silent m _
     · exact SilentStep.refl m
-    · exact restDrawn_silent r m _
   · exact SilentStep.refl m
+
+theorem restIfHidden_silent (r : Model.Reading) (m : Model) : SilentStep m (Model.restIfHidden r m) := by
+  unfold Model.restIfHidden
+  dsimp only
+  have h1 := dropRawLine_silent m
+  cases hs : (Model.dropRawLine m).selection with
+  | none => exact h1
+  | some sel =>
+    by_cases hd : r.drawn (Model.dropRawLine m) = true
+    · simp only [hd, ite_true]; exact h1
+    · simp only [hd]; exact SilentStep.trans h1 (restDrawn_silent r (Model.dropRawLine m) sel.path)
 
 theorem restStepped_silent (r : Model.Reading) (m : Model) : SilentStep m (Model.restStepped r m) := by
   unfold Model.restStepped
