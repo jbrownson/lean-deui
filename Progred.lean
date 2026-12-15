@@ -21,6 +21,7 @@ import Progred.Window
 import Progred.Laws
 import Progred.ActionLaws
 import Progred.Protocol
+import Progred.ViewLaws
 import Progred.Spec
 import Progred.Derived.Tree
 import Progred.Derived.Links
