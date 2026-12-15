@@ -153,22 +153,64 @@ def textAlong (l : Look) (text : String) (origin p : Point) : Array Nat × Nat :
         build (r + 1) (acc ++ cs) rest
     (build 0 #[] lines, x + 1)
 
+/-- The source link of a drawing graphic under a point, if any, with its room
+from the page's top left. -/
+def linkUnder (page : Page) (p : Point) : Option (LinkTarget × Point × Extent) :=
+  (page.pieceAt p).bind fun (at_, piece) =>
+    (piece.fitted.placed.roomsAt (p - at_)).findSome? fun (mark, origin, room) =>
+      mark.link?.map fun target => (target, origin + at_, room)
+
+/-- Whether an occurrence matches a drawing link target: either its cell
+matches `.cell c`, or its path matches `.path p`. -/
+def matchesLink (doc : Document) (target : LinkTarget) (o : Occ) : Bool :=
+  match target with
+  | .cell c =>
+    o.cell == some c ||
+      match doc.location? o.path with
+      | some ⟨.cell c', _⟩ => c' == c
+      | _ => false
+  | .path p => o.path == p
+
+/-- Find the first stop occurrence on the page matching a drawing link target.
+Prefers an occurrence inside the target cell's definition (e.g. its value) if
+present, falling back to any occurrence of the cell itself. -/
+def findLinkOcc (doc : Document) (page : Page) (target : LinkTarget) : Option Occ :=
+  match target with
+  | .path p =>
+    page.pieces.findSome? fun piece => piece.fitted.occs.find? fun o => o.path == p
+  | .cell c =>
+    let inDef := page.pieces.findSome? fun piece =>
+      piece.fitted.occs.find? fun o =>
+        o.kind == .value &&
+          match doc.location? o.path with
+          | some ⟨.cell c', steps⟩ => c' == c && (steps == [.key Kinds.value] || steps == [])
+          | _ => false
+    inDef.orElse fun _ =>
+      page.pieces.findSome? fun piece => piece.fitted.occs.find? fun o => o.cell == some c
+
 /-- The selection after a press at a point. On a line of text it's the
 text's: the caret goes where the press was, and a second press selects
 the word (`Model.pressedText`). With the command key, the value pressed
-is picked into the place that's open for one. Else what's under the
-point is selected, and a press on nothing selects nothing. -/
+is picked into the place that's open for one, a linked drawing shape
+jumps to its source cell/path, or a writable number starts 2D scrubbing.
+Else what's under the point is selected, and a press on nothing selects nothing. -/
 def pressed (l : Look) (m : Model) (page : Page) (p : Point) (clicks mods : UInt32) : Model :=
-  match (page.pieceAt p).bind fun (at_, piece) => (occAt piece (p - at_)).map fun o => (at_, piece, o) with
-  | some (at_, piece, o) =>
-    let command := App.Mods.has mods App.Mods.super || App.Mods.has mods App.Mods.control
-    match (if command then (Model.pickAt m o).bind (Model.picked m) else none) with
-    | some made => made
-    | none =>
-      let along (path : Path) (text : String) : Option (Array Nat × Nat) :=
-        (Page.textIn piece path).map fun (origin, _) => textAlong l text origin (p - at_)
-      (Model.pressedText m along o clicks mods).getD (m.select o)
-  | none => m.change (.select none)
+  let command := App.Mods.has mods App.Mods.super || App.Mods.has mods App.Mods.control
+  match (if command then (linkUnder page p).bind fun (t, _, _) => findLinkOcc m.doc page t else none) with
+  | some linkedOcc => { m.select linkedOcc with reveal := true }
+  | none =>
+    match (page.pieceAt p).bind fun (at_, piece) => (occAt piece (p - at_)).map fun o => (at_, piece, o) with
+    | some (at_, piece, o) =>
+      match (if command then (Model.pickAt m o).bind (Model.picked m) else none) with
+      | some made => made
+      | none =>
+        match (if command then Model.scrubStart m o p.x.count p.y.count else none) with
+        | some made => made
+        | none =>
+          let along (path : Path) (text : String) : Option (Array Nat × Nat) :=
+            (Page.textIn piece path).map fun (origin, _) => textAlong l text origin (p - at_)
+          (Model.pressedText m along o clicks mods).getD (m.select o)
+    | none => m.change (.select none)
 
 /-- The pointer moved to a point while it's held down in the text being
 typed: what's selected of the text follows it (`Model.draggedTo`).

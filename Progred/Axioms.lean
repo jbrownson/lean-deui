@@ -60,6 +60,9 @@ or a new axiom. -/
 /-- info: 'Progred.Spec.choose_stopMarks_eq' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.choose_stopMarks_eq
 
+/-- info: 'Progred.Spec.drawing_box_stops' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.drawing_box_stops
+
 /-- info: 'Progred.Spec.indexOfLineCol_lineColOf' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.indexOfLineCol_lineColOf
 
@@ -119,6 +122,12 @@ or a new axiom. -/
 
 /-- info: 'Progred.Spec.text_shows' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.text_shows
+
+/-- info: 'Progred.Spec.scrub_drag_single_undo' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.scrub_drag_single_undo
+
+/-- info: 'Progred.Spec.link_press_selects' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.link_press_selects
 
 /-- info: 'Progred.Spec.copied_reads' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.copied_reads

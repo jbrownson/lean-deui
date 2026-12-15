@@ -414,11 +414,18 @@ def unasked (w : Window) (laid : Unit → Laid) : App.Event → Option Model
     | none =>
       some (if w.m.menu.isSome then Model.menuClosed w.m
         else pressed w.look w.m laid.page (App.pointAt x y - laid.origin) clicks mods)
-  | .press _ _ 0 false _ _ => if w.m.drag.isSome then some { w.m with drag := none } else none
+  | .press _ _ 0 false _ _ =>
+    if w.m.drag.isSome || w.m.scrub.isSome then
+      some { w.m with drag := none, scrub := none, typingRun := if w.m.scrub.isSome then false else w.m.typingRun }
+    else none
   | .move x y =>
+    -- Active 2D number scrub: live-adjust the number as the pointer moves.
+    if w.m.scrub.isSome then
+      let p := App.pointAt x y - w.origin
+      Model.scrubTo w.m p.x.count p.y.count (w.d.px 40).count
     -- The pointer held down in the text being typed: what's selected
     -- follows it.
-    if w.m.drag.isSome then dragged w.look w.m w.page (App.pointAt x y - w.origin)
+    else if w.m.drag.isSome then dragged w.look w.m w.page (App.pointAt x y - w.origin)
     else if w.m.menu.isNone then none
     else
       let on := match (laid ()).targetAt (App.pointAt x y) with
@@ -712,7 +719,7 @@ the page's top left: nothing while a menu or a prompt is up, or the
 pointer is over one of the cards or held down in a text, and nothing on
 what's selected already. -/
 def hovered (w : Window) (laid : Laid) : Option (Occ × Point × Extent) :=
-  if w.m.menu.isSome || w.m.prompt.isSome || w.m.drag.isSome then none
+  if w.m.menu.isSome || w.m.prompt.isSome || w.m.drag.isSome || w.m.scrub.isSome then none
   else
     w.pointer.bind fun p =>
       if (laid.targetAt p).isSome || w.inOtherPane p then none
@@ -720,11 +727,31 @@ def hovered (w : Window) (laid : Laid) : Option (Occ × Point × Extent) :=
         (under laid.page (p - laid.origin)).bind fun (piece, o, at_, room) =>
           if piece.isSelected o then none else some (o, at_, room)
 
+/-- What drawing source link the pointer is on, if any, with its room from the
+page's top left. -/
+def hoveredLink (w : Window) (laid : Laid) : Option (LinkTarget × Point × Extent) :=
+  if w.m.menu.isSome || w.m.prompt.isSome || w.m.drag.isSome || w.m.scrub.isSome then none
+  else
+    w.pointer.bind fun p =>
+      if (laid.targetAt p).isSome || w.inOtherPane p then none
+      else linkUnder laid.page (p - laid.origin)
+
 /-- The shapes drawn below a pane's parts, from that pane's top left. -/
 def paneBelow (w : Window) (page : Page) (v : View) (active : Bool)
-    (hover : Option (Occ × Point × Extent)) : List Shape :=
+    (hover : Option (Occ × Point × Extent))
+    (hoverLink : Option (LinkTarget × Point × Extent) := none) : List Shape :=
   let l := w.look
   let chosen := w.m.selectedCell
+  let cellAt (path : Path) : Option CellId :=
+    match w.m.doc.location? path with
+    | some ⟨.cell c, _⟩ => some c
+    | _ => none
+  let activeCell : Option CellId :=
+    (hover.bind fun (h, _, _) => cellOf h <|> cellAt h.path) <|>
+    chosen <|>
+    (w.m.selection.bind fun sel => cellAt sel.path)
+  let activePath : Option Path :=
+    (hover.map fun (h, _, _) => h.path) <|> (w.m.selection.map (·.path))
   let shown : List (Point × Piece × List (Mark × Point × Extent)) :=
     (page.between v.top v.bottom).map fun (at_, piece) =>
       (at_, piece, (piece.fitted.placed.cut (v.top - at_.y) (v.bottom - at_.y)).rooms)
@@ -744,6 +771,27 @@ def paneBelow (w : Window) (page : Page) (v : View) (active : Bool)
   let pointed := match hover with
     | some (_, at_, room) => hoverOutline.shapes w.d at_ room
     | none => []
+  -- Drawing → Source: hovering a linked graphic highlights its source cell/path.
+  let fromLink := match hoverLink with
+    | some (target, at_, room) =>
+      let sourceBoxes := shown.flatMap fun (pat, piece, rooms) =>
+        outlines hoverOutline w.d pat rooms fun o =>
+          matchesLink w.m.doc target o && !piece.isSelected o
+      ({ ring := some Editor.accent, halves := 4 } : Outline).shapes w.d at_ room ++ sourceBoxes
+    | none => []
+  -- Source → Drawing: hovering or selecting a cell/path highlights all linked shapes.
+  let toLinks := shown.flatMap fun (at_, _, rooms) =>
+    rooms.flatMap fun (mark, origin, room) =>
+      match mark.link? with
+      | some (.cell c) =>
+        if activeCell == some c then
+          ({ ring := some Editor.accent, halves := 4 } : Outline).shapes w.d (origin + at_) room
+        else []
+      | some (.path p) =>
+        if activePath == some p then
+          ({ ring := some Editor.accent, halves := 4 } : Outline).shapes w.d (origin + at_) room
+        else []
+      | none => []
   let selected := shown.flatMap fun (at_, piece, rooms) =>
     if piece.drawn then
       if active then outlines (selectedOutline caret.isSome) w.d at_ rooms piece.isSelected
@@ -752,7 +800,7 @@ def paneBelow (w : Window) (page : Page) (v : View) (active : Bool)
   let carets := match caret with
     | some (f, at_, room) => caretShapes l Editor.picked Editor.accent f at_ room
     | none => []
-  mistaken ++ same ++ alike ++ pointed ++ selected ++ carets
+  mistaken ++ same ++ alike ++ pointed ++ fromLink ++ toLinks ++ selected ++ carets
 
 /-- The inactive split pane's full scene (its washes and visible parts) at `w.otherOrigin`. -/
 def otherPaneScene (w : Window) (k : Kept (paneSetting w.d w.width true) (Editor.otherModel w.m)) : Scene :=
@@ -771,7 +819,7 @@ def rightMask (w : Window) : Scene :=
 When split with the right pane active, the left (inactive) pane and the right
 half's paper mask are drawn here beneath the active pane's own washes and parts. -/
 def below (w : Window) (laid : Laid) : Scene :=
-  let activeShapes := (paneBelow w laid.page w.view true (hovered w laid)).map .shape
+  let activeShapes := (paneBelow w laid.page w.view true (hovered w laid) (hoveredLink w laid)).map .shape
   match w.other, w.m.split with
   | some k, some (_, true) =>
     let shift : Point := ⟨0, 0⟩ - w.origin

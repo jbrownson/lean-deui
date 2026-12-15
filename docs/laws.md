@@ -155,14 +155,15 @@ def run_joins : Prop := ∀ (w : Window) (e : App.Event),
 
 ### 1.2 Moving leaves the document
 
-The arrows, Home, End, Escape, the pointer moved or let go, the wheel and
+The arrows, Home, End, Escape, the pointer moved (when not 2D-scrubbing a number) or let go, the wheel and
 the window's size write nothing.
 
 ```lean
-def moving_doc : Prop := ∀ (w : Window) (e : App.Event), moves e = true → (w.step e).m.doc = w.m.doc
+def moving_doc : Prop := ∀ (w : Window) (e : App.Event),
+  moves e = true → w.m.scrub = none → (w.step e).m.doc = w.m.doc
 ```
 
-**Proved**: `Progred.Spec.moving_doc`. Also looked at 12,883 times, 0 failures.
+**Proved**: `Progred.Spec.moving_doc` (and for 2D number scrubbing, `Progred.Spec.scrub_drag_single_undo` proves an entire scrub drag collapses into a single undo step restoring the original document). Also looked at 12,883 times, 0 failures.
 
 ### 1.3 Undo, then redo, as keys
 
@@ -489,3 +490,4 @@ All proved; listed so the two kinds can be seen side by side.
 3. **3.3 and 3.4, Tab ends and goes everywhere** — bug 1 fixed (800 of 800 runs pass with 0 failures); formal proofs remain future work if desired.
 4. **4.1, 4.2, 4.3, 4.4 (clipboard)** — bug 2 fixed; `copied_reads`, `pasted_value`, `cut_then_paste_restores`, and `pasted_line` all **Proved** in `Progred/Spec.lean`.
 5. **The split of the world outside** (section 5) — **Done** (`Progred/Protocol.lean` + thin `Outside.syncPass` runner); `save_then_open_doc`, `save_ok_clears_dirty`, `save_err_keeps_dirty`, `open_err_keeps_doc`, and `cut_then_paste_restores` all **Proved** in `Progred/Spec.lean`.
+6. **Direct manipulation & live 2D drawings** — `scrub_drag_single_undo` (an entire 2D number scrub drag collapses to 1 undo step), `link_press_selects` (`Ctrl/Cmd`-click on a linked drawing shape selects and reveals its source without mutating `doc`), and `drawing_box_stops` (`Form.drawing` and its `Mark.link` overlays introduce zero Tab/arrow stops) all **Proved** in `Progred/Spec.lean` (48 product laws total).

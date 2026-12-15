@@ -73,10 +73,12 @@ theorem shared_right : ∀ a b : Path, shared a b <+: b
 /-- Whether a mark is a place Tab stops at. -/
 def tabStop (m : Mark) : Bool := m.stop?.any fun o => Model.isTabStop o.kind
 
-/-- A mark's path: its occurrence's, or its text's. -/
+/-- A mark's path: its occurrence's, its text's, or its link's path (empty for cell links). -/
 def _root_.Progred.Mark.path : Mark → Path
   | .occ o _ => o.path
   | .text path => path
+  | .link (.path path) => path
+  | .link (.cell _) => []
 
 instance : Notes Mark Scope where
   note m := ⟨some m.path, tabStop m⟩
@@ -251,11 +253,13 @@ theorem selected_at (sel : Selection) (m : Mark) (h : selected sel m = true) : m
       simp only [selected, Mark.stop?, Option.any_some, Model.isSelected, Bool.and_eq_true] at h
       exact eq_of_beq h.1
   | text path => simp [selected, Mark.stop?] at h
+  | link _ => simp [selected, Mark.stop?] at h
 
 theorem isText_at (path : Path) (m : Mark) (h : Mark.isText path m = true) : m.path = path := by
   cases m with
   | occ o stop => simp [Mark.isText] at h
   | text p => exact eq_of_beq h
+  | link _ => simp [Mark.isText] at h
 
 /-- The selection is drawn in a part when one of the occurrences the
 keys stop at in it, whole, is what it selects. -/

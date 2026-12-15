@@ -51,7 +51,12 @@ unsafe def evaluate (rt : Run.Runtime) (memo : Memo) (m : Model) : IO (List (Val
         | some (_, o) => pure o
         | none =>
           match ← rt.eval commands term with
-          | .ok s => pure (Outcome.value s.value s.type)
+          | .ok s =>
+            match s.layout with
+            | some v =>
+              if (Node.read v).isSome then pure (Outcome.layout v s.type)
+              else pure (Outcome.value s.value s.type)
+            | none => pure (Outcome.value s.value s.type)
           | .error ps =>
             let at_ := (ps.head?.bind fun p => nodes[p.node - 1]?).join
             pure (Outcome.failed (named m ((ps.head?.map (·.message)).getD "it failed")) (if (ps.head?.map (·.node)).getD 0 == 0 then none else at_))

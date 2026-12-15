@@ -84,15 +84,18 @@ def run (env : Environment) (x : CommandElabM α) : IO (Except (List Problem) α
     let pos := (e.getRef.getPos?.map (·.byteIdx)).getD 0
     return (.error [⟨pos, ← e.toMessageData.toString⟩], env)
 
-/-- A value and its type, as text. -/
+/-- A value and its type, as text, plus the raw `Progred.Value` when the
+expression evaluates to one (so live layouts and 2D drawings render inline). -/
 structure Shown where
   value : String
   type : String
-  deriving Repr, Inhabited
+  layout : Option Value := none
+  deriving Inhabited
 
 /-- Elaborates the commands in order, then evaluates the term: its value,
 by its `Repr` or `ToString`, and its type. A function has no value to show,
-only its type. -/
+only its type. When the term evaluates to a `Progred.Value`, its runtime value
+is returned in `layout` so live 2D drawings and layouts render directly. -/
 unsafe def Runtime.eval (rt : Runtime) (commands : Array Syntax) (term : Syntax) :
     IO (Except (List Problem) Shown) := do
   let mut env := rt.env
@@ -113,7 +116,10 @@ unsafe def Runtime.eval (rt : Runtime) (commands : Array Syntax) (term : Syntax)
     let type ← instantiateMVars (← inferType e)
     let typeText := toString (← ppExpr type)
     if (← whnf type).isForall then
-      return (⟨"", typeText⟩ : Shown)
+      return (⟨"", typeText, none⟩ : Shown)
+    if rt.prelude && (← isDefEq type (mkConst ``Progred.Value)) then
+      let val ← evalExpr Value (mkConst ``Progred.Value) e
+      return (⟨"", typeText, some val⟩ : Shown)
     -- By Repr if there is one, else by ToString.
     let shown ←
       try
@@ -124,7 +130,7 @@ unsafe def Runtime.eval (rt : Runtime) (commands : Array Syntax) (term : Syntax)
         let s ← elabTerm (← `(toString $t)) (some (mkConst ``String))
         synthesizeSyntheticMVarsNoPostponing
         instantiateMVars s
-    return ⟨← evalExpr String (mkConst ``String) shown, typeText⟩
+    return ⟨← evalExpr String (mkConst ``String) shown, typeText, none⟩
   return r
 
 /-- Elaborates the commands in order, then the term, a function from a

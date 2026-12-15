@@ -1218,22 +1218,94 @@ theorem draggedTo_silent (m made : Model) (carets : Array Nat) (x : Nat)
   · cases h
   · simp only [Option.some.injEq] at h; subst h; exact selecting_silent m _
 
+theorem scrubStart_silent (m made : Model) (o : Occ) (x y : Int)
+    (h : Model.scrubStart m o x y = some made) : SilentStep m made := by
+  unfold Model.scrubStart at h
+  split at h
+  · cases ha : m.at? o.path with
+    | none => simp [ha] at h
+    | some v =>
+      simp only [ha] at h
+      cases hf : v.f64? with
+      | some f =>
+        simp only [hf, Option.some.injEq] at h; subst h
+        exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun ht => by cases ht⟩
+      | none =>
+        simp only [hf] at h
+        cases hu : v.u64? with
+        | some n =>
+          simp only [hu, Option.some.injEq] at h; subst h
+          exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun ht => by cases ht⟩
+        | none => simp [hu] at h
+  · cases h
+
+theorem scrubTo_valid (m made : Model) (x y : Int) (stepPx : Nat)
+    (h : Model.scrubTo m x y stepPx = some made) : ValidStep m made := by
+  unfold Model.scrubTo at h
+  cases hs : m.scrub with
+  | none => rw [hs] at h; cases h
+  | some sc =>
+    rw [hs] at h
+    simp only [Option.bind_some] at h
+    split at h
+    · cases h
+    · cases hw : m.write [.set (sc.path ++ [.key Kinds.bytes]) (.blob (Model.scrubBytes sc x y stepPx))]
+          (typing := sc.started && m.typingRun) with
+      | none => rw [hw] at h; cases h
+      | some m1 =>
+        rw [hw] at h
+        simp only [Option.some.injEq] at h; subst h
+        cases hjoin : (sc.started && m.typingRun) with
+        | false =>
+          rw [hjoin] at hw
+          simp only [Model.write, Option.map_eq_some_iff] at hw
+          obtain ⟨places, _, rfl⟩ := hw
+          let cs := places.map fun (l, v) => Change.write l v
+          let m1 := m.enact cs false
+          let out : Model := { m1 with typingRun := true, scrub := some { sc with started := true } }
+          have hlen : out.undo.length = m.undo.length + 1 := Model.enact_undo_len_step m cs false (Or.inl rfl)
+          refine ⟨Model.enact_base m cs false,
+            .step hlen (Model.enact_redo m cs false)
+              (Model.enact_undone_of_doc m out cs false (Or.inl rfl) rfl rfl),
+            fun _ _ hnil => by rw [hnil] at hlen; simp at hlen,
+            fun _ _ hq => (Model.enact_quitAsked m cs false).trans hq,
+            fun ho => by
+              change m1.menu = none ∨ m1.prompt = none
+              rw [Model.enact_menu, Model.enact_prompt]; exact ho⟩
+        | true =>
+          rw [hjoin] at hw
+          have hv := write_true_valid hw
+          exact hv.trans_silent ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ => by
+            simp only [Model.write, Option.map_eq_some_iff] at hw
+            obtain ⟨places, _, rfl⟩ := hw
+            exact Model.enact_typingRun m _ true⟩
+
 theorem pressed_valid (l : Look) (m : Model) (page : Page) (p : Point) (clicks mods : UInt32) :
     ValidStep m (pressed l m page p clicks mods) := by
   unfold pressed
+  dsimp only
   split
-  · dsimp only
-    split
-    · rename_i h
-      split at h
-      · simp only [Option.bind_eq_some_iff] at h
-        obtain ⟨v, _, hpk⟩ := h
-        exact picked_valid m _ v hpk
-      · cases h
-    · cases hpt : Model.pressedText m _ _ clicks mods with
-      | some made => exact (pressedText_silent m made _ _ clicks mods hpt).toValid
-      | none => exact (select_silent m _).toValid
-  · exact (selecting_silent m none).toValid
+  · next linkedOcc _ =>
+    exact ((select_silent m linkedOcc).trans
+      (⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, id⟩ :
+        SilentStep (m.select linkedOcc) { m.select linkedOcc with reveal := true })).toValid
+  · split
+    · split
+      · rename_i h
+        split at h
+        · simp only [Option.bind_eq_some_iff] at h
+          obtain ⟨v, _, hpk⟩ := h
+          exact picked_valid m _ v hpk
+        · cases h
+      · split
+        · rename_i h
+          split at h
+          · exact (scrubStart_silent m _ _ _ _ h).toValid
+          · cases h
+        · cases hpt : Model.pressedText m _ _ clicks mods with
+          | some made => exact (pressedText_silent m made _ _ clicks mods hpt).toValid
+          | none => exact (select_silent m _).toValid
+    · exact (selecting_silent m none).toValid
 
 theorem dragged_silent (l : Look) (m made : Model) (page : Page) (p : Point)
     (h : dragged l m page p = some made) : SilentStep m made := by
@@ -1464,22 +1536,28 @@ theorem unasked_valid (w : Window) (laid : Unit → Window.Laid) (e : App.Event)
       · exact pressed_valid w.look w.m _ _ clicks mods
   · split at h
     · simp only [Option.some.injEq] at h; subst h
-      exact ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun ho => ho⟩
+      refine ⟨rfl, .nothing rfl rfl rfl, ?_, fun _ _ hq => hq, fun ho => ho⟩
+      intro hr ht
+      cases hsc : w.m.scrub.isSome with
+      | true => simp [hsc] at ht
+      | false => simp [hsc] at ht; exact hr ht
     · cases h
   · next x y =>
     split at h
-    · exact (dragged_silent w.look w.m made w.page _ h).toValid
+    · exact scrubTo_valid w.m made _ _ _ h
     · split at h
-      · cases h
-      · dsimp only at h
-        let on : Option Nat := match (laid ()).targetAt (App.pointAt x y) with | some (.menu on) => some on | _ => none
-        change (if ((Model.menuMoved w.m on).menu == w.m.menu) = true then none else some (Model.menuMoved w.m on)) = some made at h
-        by_cases hmv : ((Model.menuMoved w.m on).menu == w.m.menu) = true
-        · simp only [hmv, ↓reduceIte] at h; cases h
-        · simp only [hmv, Bool.false_eq_true, ↓reduceIte] at h
-          injection h with h
-          subst h
-          exact menuMoved_valid w.m on hp
+      · exact (dragged_silent w.look w.m made w.page _ h).toValid
+      · split at h
+        · cases h
+        · dsimp only at h
+          let on : Option Nat := match (laid ()).targetAt (App.pointAt x y) with | some (.menu on) => some on | _ => none
+          change (if ((Model.menuMoved w.m on).menu == w.m.menu) = true then none else some (Model.menuMoved w.m on)) = some made at h
+          by_cases hmv : ((Model.menuMoved w.m on).menu == w.m.menu) = true
+          · simp only [hmv, ↓reduceIte] at h; cases h
+          · simp only [hmv, Bool.false_eq_true, ↓reduceIte] at h
+            injection h with h
+            subst h
+            exact menuMoved_valid w.m on hp
   · cases h
 
 /-! ## 3. Window Lifting (`settled`, `respond`, `step`) -/

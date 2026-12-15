@@ -1,0 +1,120 @@
+{
+  "binders": {
+    "isa": dbd7e1a38e30425fb1b408b2e446bb1b, "name": 02e562654d6d0828d3a7559e6f75fffe,
+    "notebook": 9111dde9a00f4106a817720187b45645, "entries": 26b6e7f1fc0d482da89e2a4835d2f789,
+    "value_wrapper": f615f8d777294ffd9e5296faf34edd9d, "val": 5adde9ececa6ad57c81a3b2907e75e08,
+    "evaluation": 549dd85073474d6296d773c8df9c0526, "expression": ccc55b0eb63b9f564ea74436094d4014,
+    "lambda": e4a0653134ca48379cab2e008bed03e7, "params": 195b378d0d31d90ab0d7366c15346b70,
+    "body": 986143866eda2e2fbf9ab8484357a0c9, "type": c66b9576e877d337b605e9dea35a2c11,
+    "returns": 6f67b36c0228799e333f2ec9e075a555,
+    "let": 1334f75321fa8ecbddf07da5247bd66d, "binding": db8c95ac5862bbfb4a2e04b1075f6254,
+    "call": 8dd318828a4c42cf9f2d5d1ba9b068fe, "function": 751fca4373debdd0b7e6eb73e08d684b,
+    "u64": fc77282178c2fa31b80aed2b8b6f7888, "f64": ed11fde03b7c2c1ba2fccc3cdba5d561,
+    "bytes": fe06bf0459d2598aa29b30302e3b29b8,
+    "Nat": 8be94c0287981cd16f6d25f77b85e93c, "Float": 4cfc5800e5940f5dea841a236f283576,
+    "List": c49f205d823111a4b541e0f0063b64d6, "List_of": 59295ade0021750cc016eadbaec6ea5b,
+    "Value": b10000144026143f1a60fb665f5d0014,
+    "add": 6f49af7620696d771b7a9d00550795aa, "add_a": 558b23a7bb86b251e9510f6da7aab770, "add_b": 42cec7db784ab28ee617b5479bc46b7f,
+    "sub": 5c243e29c0dc824d2a78d8b46e5a42af, "sub_a": f872895549eae8966eac4e46304b15dd, "sub_b": 292c41a1c52e76eb5f04464b19b20dac,
+    "mul": a5e0524516e0966327d76d7dfee47ee3, "mul_a": 64965964de931ab59e57d658d7cbb1d2, "mul_b": 8c3a3aa08880dc6fa7e111a73a8af08f,
+    "div": d4b512c569b9a748aa2abf6c598fe557, "div_a": b0acc6bc69597e0aabffce6d15e72eb0, "div_b": a9f66532b69243e9fd5c9ac80dbac051,
+    "eq": 5a3d7f2620768e2f4091ea5a3c5945b9, "eq_a": 3efad80789625401ff13e7ebb4073278, "eq_b": e31588c22413a8762b8ca8447ee8a52a,
+    "if": 640c5b08f987c238366e77fee5743ebb, "if_c": 05c1e64859ace06f98dbd9c21ebc18a6, "if_t": 1bbb65fdb0cd0cf0ca52394fb183c326, "if_e": dd4b95c3fd1396cd3eca153d02c91008,
+    "append": ecfc5e40505d0629ac72576b5f381a0c, "app_a": a7fa3cd2d952b21bd9100f99c1d9e35b, "app_b": 13caac88fb91f667f28bfaf5676e8912,
+    "sin": b10000054026143f1a60fb665f5d0005, "sin_x": b10000064026143f1a60fb665f5d0006,
+    "cos": b10000074026143f1a60fb665f5d0007, "cos_x": b10000084026143f1a60fb665f5d0008,
+    "pi": b100000b4026143f1a60fb665f5d000b,
+    "toFloat": b100000e4026143f1a60fb665f5d000e, "toFloat_n": b100000f4026143f1a60fb665f5d000f,
+    "rgb": b10000014026143f1a60fb665f5d0001, "rgb_r": b10000024026143f1a60fb665f5d0002, "rgb_g": b10000034026143f1a60fb665f5d0003, "rgb_b": b10000044026143f1a60fb665f5d0004,
+    "drawing": a10000014026143f1a60fb665f5d0001, "dw": a10000024026143f1a60fb665f5d0002, "dh": a10000034026143f1a60fb665f5d0003, "ds": a10000044026143f1a60fb665f5d0004,
+    "line": a10000054026143f1a60fb665f5d0005, "lx1": a10000064026143f1a60fb665f5d0006, "ly1": a10000074026143f1a60fb665f5d0007, "lx2": a10000084026143f1a60fb665f5d0008, "ly2": a10000094026143f1a60fb665f5d0009, "lth": a100000a4026143f1a60fb665f5d000a, "lc": a100000b4026143f1a60fb665f5d000b,
+    "circle": a100000c4026143f1a60fb665f5d000c, "cx": a100000d4026143f1a60fb665f5d000d, "cy": a100000e4026143f1a60fb665f5d000e, "cr": a100000f4026143f1a60fb665f5d000f, "cc": a10000104026143f1a60fb665f5d0010,
+    "rect": a10000114026143f1a60fb665f5d0011, "rx": a10000124026143f1a60fb665f5d0012, "ry": a10000134026143f1a60fb665f5d0013, "rw": a10000144026143f1a60fb665f5d0014, "rh": a10000154026143f1a60fb665f5d0015, "rc": a10000164026143f1a60fb665f5d0016,
+    "linked": a10000274026143f1a60fb665f5d0027, "lt": a10000284026143f1a60fb665f5d0028, "ls": a10000294026143f1a60fb665f5d0029,
+  },
+  "cells": {
+    trunkLength: {isa: value_wrapper, name: "trunkLength", val: {isa: f64, bytes: 0x0000000000005140}},
+    branchAngle: {isa: value_wrapper, name: "branchAngle", val: {isa: f64, bytes: 0xcdccccccccccdc3f}},
+    shrink: {isa: value_wrapper, name: "shrink", val: {isa: f64, bytes: 0x0ad7a3703d0ae73f}},
+    depth: {isa: value_wrapper, name: "depth", val: {isa: u64, bytes: 0x0600000000000000}},
+    leafSize: {isa: value_wrapper, name: "leafSize", val: {isa: f64, bytes: 0x0000000000001c40}},
+    px: {name: "x", type: {isa: call, function: Float}},
+    py: {name: "y", type: {isa: call, function: Float}},
+    plen: {name: "len", type: {isa: call, function: Float}},
+    pang: {name: "ang", type: {isa: call, function: Float}},
+    pd: {name: "d", type: {isa: call, function: Nat}},
+    bx2: {name: "x2"},
+    by2: {name: "y2"},
+    branch: {
+      isa: lambda, name: "branch",
+      params: [px, py, plen, pang, pd],
+      returns: {isa: call, function: List, List_of: {isa: call, function: Value}},
+      body: {
+        isa: let, binding: bx2,
+        val: {isa: call, function: add, add_a: px, add_b: {isa: call, function: mul, mul_a: plen, mul_b: {isa: call, function: cos, cos_x: pang}}},
+        body: {
+          isa: let, binding: by2,
+          val: {isa: call, function: sub, sub_a: py, sub_b: {isa: call, function: mul, mul_a: plen, mul_b: {isa: call, function: sin, sin_x: pang}}},
+          body: {
+            isa: call, function: if,
+            if_c: {isa: call, function: eq, eq_a: pd, eq_b: {isa: u64, bytes: 0x0000000000000000}},
+            if_t: [
+              {isa: call, function: linked, lt: leafSize, ls:
+                {isa: call, function: circle, cx: bx2, cy: by2, cr: leafSize,
+                  cc: {isa: call, function: rgb, rgb_r: {isa: u64, bytes: 0x4200000000000000}, rgb_g: {isa: u64, bytes: 0x9e00000000000000}, rgb_b: {isa: u64, bytes: 0x4c00000000000000}}}}
+            ],
+            if_e: {
+              isa: call, function: append,
+              app_a: [
+                {isa: call, function: linked, lt: branchAngle, ls:
+                  {isa: call, function: line, lx1: px, ly1: py, lx2: bx2, ly2: by2,
+                    lth: {isa: call, function: add, add_a: {isa: f64, bytes: 0x000000000000f83f}, add_b: {isa: call, function: mul, mul_a: {isa: call, function: toFloat, toFloat_n: pd}, mul_b: {isa: f64, bytes: 0xcdccccccccccec3f}}},
+                    lc: {isa: call, function: rgb, rgb_r: {isa: u64, bytes: 0x6800000000000000}, rgb_g: {isa: u64, bytes: 0x4400000000000000}, rgb_b: {isa: u64, bytes: 0x2a00000000000000}}}}
+              ],
+              app_b: {
+                isa: call, function: append,
+                app_a: {isa: call, function: branch,
+                  px: bx2, py: by2,
+                  plen: {isa: call, function: mul, mul_a: plen, mul_b: shrink},
+                  pang: {isa: call, function: add, add_a: pang, add_b: branchAngle},
+                  pd: {isa: call, function: sub, sub_a: pd, sub_b: {isa: u64, bytes: 0x0100000000000000}}},
+                app_b: {isa: call, function: branch,
+                  px: bx2, py: by2,
+                  plen: {isa: call, function: mul, mul_a: plen, mul_b: shrink},
+                  pang: {isa: call, function: sub, sub_a: pang, sub_b: branchAngle},
+                  pd: {isa: call, function: sub, sub_a: pd, sub_b: {isa: u64, bytes: 0x0100000000000000}}}
+              }
+            }
+          }
+        }
+      }
+    },
+  },
+  "root": { isa: notebook, entries: [
+    "Inventing on Principle tree — Ctrl/Cmd-drag any number to scrub it live, hover a parameter to highlight its shapes, or Ctrl/Cmd-click a branch or leaf to jump to its source.",
+    trunkLength,
+    branchAngle,
+    shrink,
+    depth,
+    leafSize,
+    branch,
+    {isa: evaluation, expression:
+      {isa: call, function: drawing,
+        dw: {isa: u64, bytes: 0x6801000000000000},
+        dh: {isa: u64, bytes: 0x1801000000000000},
+        ds: {isa: call, function: append,
+          app_a: [
+            {isa: call, function: rect, rx: {isa: f64, bytes: 0x0000000000000000}, ry: {isa: f64, bytes: 0x0000000000000000}, rw: {isa: f64, bytes: 0x0000000000807640}, rh: {isa: f64, bytes: 0x0000000000807140}, rc: {isa: call, function: rgb, rgb_r: {isa: u64, bytes: 0xf600000000000000}, rgb_g: {isa: u64, bytes: 0xfa00000000000000}, rgb_b: {isa: u64, bytes: 0xff00000000000000}}},
+            {isa: call, function: rect, rx: {isa: f64, bytes: 0x0000000000000000}, ry: {isa: f64, bytes: 0x0000000000006f40}, rw: {isa: f64, bytes: 0x0000000000807640}, rh: {isa: f64, bytes: 0x0000000000004040}, rc: {isa: call, function: rgb, rgb_r: {isa: u64, bytes: 0xda00000000000000}, rgb_g: {isa: u64, bytes: 0xec00000000000000}, rgb_b: {isa: u64, bytes: 0xce00000000000000}}}
+          ],
+          app_b: {isa: call, function: branch,
+            px: {isa: f64, bytes: 0x0000000000806640},
+            py: {isa: f64, bytes: 0x0000000000406f40},
+            plen: trunkLength,
+            pang: {isa: call, function: div, div_a: {isa: call, function: pi}, div_b: {isa: f64, bytes: 0x0000000000000040}},
+            pd: depth}
+        }
+      }
+    }
+  ] },
+}

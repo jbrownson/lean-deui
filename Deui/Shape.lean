@@ -143,4 +143,21 @@ def frame (left top : Offset) (width height round thick : Pixels) (color : UInt3
   .fill (rounded left top width height round
     ++ roundedBack (left + thick) (top + thick) (width - thick - thick) (height - thick - thick) (round - thick)) color
 
+/-- A circle's outline centered at `(cx, cy)` with radius `r`, approximated by
+four cubic Bézier arcs (`κ ≈ 0.552`). -/
+def circle (cx cy : Offset) (r : Pixels) : List Segment :=
+  let k : Pixels := r.part 552 1000
+  [.move ⟨cx, cy - r⟩,
+   .curve ⟨cx + k, cy - r⟩ ⟨cx + r, cy - k⟩ ⟨cx + r, cy⟩,
+   .curve ⟨cx + r, cy + k⟩ ⟨cx + k, cy + r⟩ ⟨cx, cy + r⟩,
+   .curve ⟨cx - k, cy + r⟩ ⟨cx - r, cy + k⟩ ⟨cx - r, cy⟩,
+   .curve ⟨cx - r, cy - k⟩ ⟨cx - k, cy - r⟩ ⟨cx, cy - r⟩,
+   .close]
+
+/-- A polyline or closed polygon outline from a list of points. -/
+def polyline (pts : List Point) (closed : Bool := false) : List Segment :=
+  match pts with
+  | [] => []
+  | p :: rest => .move p :: rest.map .line ++ (if closed then [.close] else [])
+
 end Deui

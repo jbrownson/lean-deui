@@ -152,7 +152,7 @@ theorem drawn_raw (look : CellId → Option Value) (w : Derived.View) (l : Deriv
 mutual
 /-- The stop occurrences and child slots exposed by a `Form`, in reading order. -/
 def stopItems : Form → List (Occ ⊕ Nat)
-  | .text .. | .line .. | .frame | .point | .space _ | .rule => []
+  | .text .. | .line .. | .frame | .point | .space _ | .rule | .drawing .. => []
   | .strip _ (some o) => [.inl o]
   | .strip _ none => []
   | .row parts | .col parts _ _ => stopItemsAll parts
@@ -631,5 +631,36 @@ theorem library_merge_lookup (doc : Document) (extra base : Library) (c : CellId
     doc.lookup? (Library.merge extra base) c = some v := by
   simp only [Document.lookup?, Library.merge, hnone, Option.orElse, List.find?_append, hfind]
   rfl
+
+/-- **2D drawings expose zero navigation stops**: `Form.drawing` and its
+`Mark.link` overlays never introduce Tab or arrow stops. -/
+theorem drawing_box_stops (l : Look) (kids : Array (Box Mark)) (width height : Nat) (gs : List Graphic) :
+    stopItems (.drawing width height gs) = [] ∧ boxStops ((Form.drawing width height gs).box l kids) = [] := by
+  refine ⟨rfl, ?_⟩
+  have hlink_stops : ∀ bs : List (Box Mark),
+      (∀ b ∈ bs, boxStops b = []) → (Box.marksEach bs).filterMap Mark.stop? = [] := by
+    intro bs hb
+    induction bs with
+    | nil => rfl
+    | cons x xs ih =>
+      simp only [Box.marksEach, List.filterMap_append]
+      have hx : x.marks.filterMap Mark.stop? = [] := hb x (by simp)
+      rw [hx, ih (fun y hy => hb y (by simp [hy]))]
+      rfl
+  unfold Form.box boxStops
+  dsimp only
+  split
+  · rfl
+  · simp only [Box.marks, Box.marksEach, List.nil_append]
+    apply hlink_stops
+    intro b hb
+    obtain ⟨g, _, hg⟩ := List.mem_filterMap.mp hb
+    unfold Look.linkOverlay at hg
+    cases hl : g.linkOf with
+    | none => simp [hl] at hg
+    | some t =>
+      simp only [hl, Option.map_some, Option.some.injEq] at hg
+      subst hg
+      simp [boxStops, Box.marks, Box.marksEach, Mark.stop?]
 
 end Progred.ViewLaws

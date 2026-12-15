@@ -48,12 +48,53 @@ def padAmount := cell! "8149756f2e2ebbab4f242074e6eeca54"
 def padChild := cell! "80cea4ab182d432a26d6dc6ad31c9533"
 def border := cell! "306349a54026143f1a60fb665f5dffe1"
 def borderChild := cell! "0412e3a3d9c9bb6740038768599b3afa"
+def drawing := cell! "a10000014026143f1a60fb665f5d0001"
+def drawingWidth := cell! "a10000024026143f1a60fb665f5d0002"
+def drawingHeight := cell! "a10000034026143f1a60fb665f5d0003"
+def drawingShapes := cell! "a10000044026143f1a60fb665f5d0004"
+def line := cell! "a10000054026143f1a60fb665f5d0005"
+def lineX1 := cell! "a10000064026143f1a60fb665f5d0006"
+def lineY1 := cell! "a10000074026143f1a60fb665f5d0007"
+def lineX2 := cell! "a10000084026143f1a60fb665f5d0008"
+def lineY2 := cell! "a10000094026143f1a60fb665f5d0009"
+def lineThick := cell! "a100000a4026143f1a60fb665f5d000a"
+def lineColor := cell! "a100000b4026143f1a60fb665f5d000b"
+def circle := cell! "a100000c4026143f1a60fb665f5d000c"
+def circleX := cell! "a100000d4026143f1a60fb665f5d000d"
+def circleY := cell! "a100000e4026143f1a60fb665f5d000e"
+def circleRadius := cell! "a100000f4026143f1a60fb665f5d000f"
+def circleColor := cell! "a10000104026143f1a60fb665f5d0010"
+def rect := cell! "a10000114026143f1a60fb665f5d0011"
+def rectX := cell! "a10000124026143f1a60fb665f5d0012"
+def rectY := cell! "a10000134026143f1a60fb665f5d0013"
+def rectW := cell! "a10000144026143f1a60fb665f5d0014"
+def rectH := cell! "a10000154026143f1a60fb665f5d0015"
+def rectColor := cell! "a10000164026143f1a60fb665f5d0016"
+def point := cell! "a10000174026143f1a60fb665f5d0017"
+def pointX := cell! "a10000184026143f1a60fb665f5d0018"
+def pointY := cell! "a10000194026143f1a60fb665f5d0019"
+def polygon := cell! "a100001a4026143f1a60fb665f5d001a"
+def polygonPoints := cell! "a100001b4026143f1a60fb665f5d001b"
+def polygonColor := cell! "a100001c4026143f1a60fb665f5d001c"
+def polyline := cell! "a100001d4026143f1a60fb665f5d001d"
+def polylinePoints := cell! "a100001e4026143f1a60fb665f5d001e"
+def polylineThick := cell! "a100001f4026143f1a60fb665f5d001f"
+def polylineColor := cell! "a10000204026143f1a60fb665f5d0020"
+def label := cell! "a10000214026143f1a60fb665f5d0021"
+def labelX := cell! "a10000224026143f1a60fb665f5d0022"
+def labelY := cell! "a10000234026143f1a60fb665f5d0023"
+def labelText := cell! "a10000244026143f1a60fb665f5d0024"
+def labelSize := cell! "a10000254026143f1a60fb665f5d0025"
+def labelColor := cell! "a10000264026143f1a60fb665f5d0026"
+def linked := cell! "a10000274026143f1a60fb665f5d0027"
+def linkedTarget := cell! "a10000284026143f1a60fb665f5d0028"
+def linkedShape := cell! "a10000294026143f1a60fb665f5d0029"
 end Layout
 
 /-- The parameters that take a field's label or kind cell itself, and not a
 value. -/
 def labelParams : List CellId :=
-  [Layout.partField, Layout.fieldLabel,
+  [Layout.partField, Layout.fieldLabel, Layout.linkedTarget,
    cell! "0b0fadb7ef95c569509144dd2acae98f",
    cell! "23bf0deb0855f2f91d00d5d8968f3220"]
 
@@ -139,11 +180,44 @@ def functions : List Function := [
   ⟨cell! "5e93877427c68d2fd45ce9c97a8c7b28", "greater",
     [(cell! "9d43e5d4de4952975ed289c64a89db51", "a"), (cell! "1d97a9a6bb6299cab8367c437c98f77c", "b")], some ">"⟩,
   ⟨cell! "1a4aca54d076842a85cd11fc91315936", "lessOrEqual",
-    [(cell! "5ae73ba3a8dfd825a9a925f6848cff85", "a"), (cell! "e0cdb1ed0961be50cb86d7515d4635f9", "b")], some "≤"⟩]
+    [(cell! "5ae73ba3a8dfd825a9a925f6848cff85", "a"), (cell! "e0cdb1ed0961be50cb86d7515d4635f9", "b")], some "≤"⟩,
+  -- 2D drawing layout constructors
+  ⟨Layout.drawing, "drawing",
+    [(Layout.drawingWidth, "width"), (Layout.drawingHeight, "height"), (Layout.drawingShapes, "shapes")], none⟩,
+  ⟨Layout.line, "line",
+    [(Layout.lineX1, "x1"), (Layout.lineY1, "y1"), (Layout.lineX2, "x2"), (Layout.lineY2, "y2"),
+     (Layout.lineThick, "thick"), (Layout.lineColor, "color")], none⟩,
+  ⟨Layout.circle, "circle",
+    [(Layout.circleX, "x"), (Layout.circleY, "y"), (Layout.circleRadius, "r"), (Layout.circleColor, "color")], none⟩,
+  ⟨Layout.rect, "rect",
+    [(Layout.rectX, "x"), (Layout.rectY, "y"), (Layout.rectW, "width"), (Layout.rectH, "height"),
+     (Layout.rectColor, "color")], none⟩,
+  ⟨Layout.point, "point", [(Layout.pointX, "x"), (Layout.pointY, "y")], none⟩,
+  ⟨Layout.polygon, "polygon", [(Layout.polygonPoints, "points"), (Layout.polygonColor, "color")], none⟩,
+  ⟨Layout.polyline, "polyline",
+    [(Layout.polylinePoints, "points"), (Layout.polylineThick, "thick"), (Layout.polylineColor, "color")], none⟩,
+  ⟨Layout.label, "label",
+    [(Layout.labelX, "x"), (Layout.labelY, "y"), (Layout.labelText, "text"),
+     (Layout.labelSize, "size"), (Layout.labelColor, "color")], none⟩,
+  ⟨Layout.linked, "linked", [(Layout.linkedTarget, "target"), (Layout.linkedShape, "shape")], none⟩,
+  -- Math & color helpers for drawings
+  ⟨cell! "b10000014026143f1a60fb665f5d0001", "rgb",
+    [(cell! "b10000024026143f1a60fb665f5d0002", "r"),
+     (cell! "b10000034026143f1a60fb665f5d0003", "g"),
+     (cell! "b10000044026143f1a60fb665f5d0004", "b")], none⟩,
+  ⟨cell! "b10000054026143f1a60fb665f5d0005", "sin", [(cell! "b10000064026143f1a60fb665f5d0006", "x")], none⟩,
+  ⟨cell! "b10000074026143f1a60fb665f5d0007", "cos", [(cell! "b10000084026143f1a60fb665f5d0008", "x")], none⟩,
+  ⟨cell! "b10000094026143f1a60fb665f5d0009", "sqrt", [(cell! "b100000a4026143f1a60fb665f5d000a", "x")], none⟩,
+  ⟨cell! "b100000b4026143f1a60fb665f5d000b", "pi", [], none⟩,
+  ⟨cell! "b100000c4026143f1a60fb665f5d000c", "neg", [(cell! "b100000d4026143f1a60fb665f5d000d", "x")], none⟩,
+  ⟨cell! "b100000e4026143f1a60fb665f5d000e", "toFloat", [(cell! "b100000f4026143f1a60fb665f5d000f", "n")], none⟩,
+  ⟨cell! "b10000104026143f1a60fb665f5d0010", "toNat", [(cell! "b10000114026143f1a60fb665f5d0011", "x")], none⟩,
+  ⟨cell! "b10000124026143f1a60fb665f5d0012", "concat", [(cell! "b10000134026143f1a60fb665f5d0013", "lists")], none⟩,
+  ⟨cell! "b10000144026143f1a60fb665f5d0014", "Value", [], none⟩]
 
 /-- Whether a function is a type, or makes one. -/
 def Function.isType (f : Function) : Bool :=
-  ["Nat", "Int", "Float", "Text", "Bool", "List", "Function"].contains f.name
+  ["Nat", "Int", "Float", "Text", "Bool", "List", "Function", "Value"].contains f.name
 
 def function? (c : CellId) : Option Function := functions.find? (·.id == c)
 

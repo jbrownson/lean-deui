@@ -883,6 +883,63 @@ def draggedTo (m : Model) (carets : Array Nat) (x : Nat) : Option Model :=
     if field == f then none
     else some (m.selecting (some { sel with editing := some (e.moved field.caret field.anchor) }))
 
+/-- Start a 2D number scrub on a writable `u64` or `f64` value occurrence at
+device coordinates `(x, y)`. -/
+def scrubStart (m : Model) (o : Occ) (x y : Int) : Option Model :=
+  if o.kind == .value && m.doc.writable m.library o.path then
+    match m.at? o.path with
+    | some v =>
+      match v.f64?, v.u64? with
+      | some f, _ =>
+        some { m.selecting (some { path := o.path }) with
+          scrub := some ⟨o.path, x, y, f.toBits, true, false⟩, drag := none, typingRun := false }
+      | none, some n =>
+        some { m.selecting (some { path := o.path }) with
+          scrub := some ⟨o.path, x, y, n.toFloat.toBits, false, false⟩, drag := none, typingRun := false }
+      | none, none => none
+    | none => none
+  else none
+
+/-- Compute the new 8-byte literal payload for a 2D scrub at `(x, y)` where
+`stepPx` is the vertical distance (in device pixels) that doubles or halves
+scrubbing sensitivity. Horizontal movement changes the value; upward movement
+(`y < originY`) makes adjustments coarser, downward finer. -/
+def scrubBytes (sc : Scrub) (x y : Int) (stepPx : Nat) : List UInt8 :=
+  let unitY : Float := (max 1 stepPx).toFloat
+  let unitX : Float := max 1.0 (unitY / 40.0)
+  let dx : Float := (x - sc.originX).toFloat / unitX
+  let dy : Float := (sc.originY - y).toFloat
+  let exp : Float := max (-4.0) (min 4.0 (dy / unitY))
+  let factor : Float := Float.pow 2.0 exp
+  let start : Float := Float.ofBits sc.startBits
+  if sc.isFloat then
+    let base : Float := max 0.05 (Float.abs start * 0.005)
+    let raw : Float := start + dx * base * factor
+    let prec : Float := if factor >= 1.0 then 100.0 else 10000.0
+    let rounded : Float := Float.round (raw * prec) / prec
+    let clean : Float := if rounded == 0.0 then 0.0 else rounded
+    Value.bytes8 clean.toBits
+  else
+    let raw : Float := start + dx * 0.25 * factor
+    let n : UInt64 := if raw <= 0.0 then 0 else (Float.round raw).toUInt64
+    Value.bytes8 n
+
+/-- Advance an active 2D number scrub to device coordinates `(x, y)`. The first
+write creates one undo step; every subsequent move in the same drag joins that
+exact step so a single undo restores the pre-scrub value. -/
+def scrubTo (m : Model) (x y : Int) (stepPx : Nat) : Option Model :=
+  m.scrub.bind fun sc =>
+    if !m.doc.writable m.library sc.path then none
+    else
+      let bytes := scrubBytes sc x y stepPx
+      let join := sc.started && m.typingRun
+      match m.write [.set (sc.path ++ [.key Kinds.bytes]) (.blob bytes)] (typing := join) with
+      | some made =>
+        some { made with
+          typingRun := true
+          scrub := some { sc with started := true } }
+      | none => none
+
 /-- A press in the path a prompt is asking for, `x` pixels along it, and
 the pointer moved there while it's held down: as in a line of the
 document. -/

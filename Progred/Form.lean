@@ -47,6 +47,8 @@ inductive Form where
   | pad (amount : Nat) (form : Form)
   /-- A rounded border round its form. -/
   | border (form : Form)
+  /-- A 2D vector drawing canvas of `width × height` logical units. -/
+  | drawing (width height : Nat) (graphics : List Graphic)
   /-- `flat` where it fits, else `stacked`. -/
   | alt (flat stacked : Form)
   /-- Between a delimiter's two sides, each as tall as what's between. -/
@@ -70,7 +72,7 @@ mutual
 kid's, or a deeper occurrence's. An occurrence that does is where the
 arrow keys stop for it. -/
 def own : Form → Bool
-  | .text .. | .line .. | .frame | .point | .around .. | .rule | .border .. => true
+  | .text .. | .line .. | .frame | .point | .around .. | .rule | .border .. | .drawing .. => true
   | .space _ | .strip .. => false
   | .row parts | .col parts _ _ => owns parts
   | .indent form | .center form | .pad _ form => form.own
@@ -137,6 +139,10 @@ def same : Form → Form → Bool
     match b with
     | .border form' => form.same form'
     | _ => false
+  | .drawing w h gs, b =>
+    match b with
+    | .drawing w' h' gs' => decide (w = w' ∧ h = h' ∧ gs = gs')
+    | _ => false
   | .alt flat stacked, b =>
     match b with
     | .alt flat' stacked' => flat.same flat' && stacked.same stacked'
@@ -195,6 +201,8 @@ theorem same_sound : ∀ a b : Form, a.same b = true → a = b
   | .border form, b, h => by
     cases b <;> simp only [same, Bool.false_eq_true] at h
     rw [same_sound form _ h]
+  | .drawing .., b, h => by
+    cases b <;> simp_all [same]
   | .alt flat stacked, b, h => by
     cases b <;> simp only [same, Bool.false_eq_true, Bool.and_eq_true] at h
     rw [same_sound flat _ h.1, same_sound stacked _ h.2]
@@ -224,6 +232,8 @@ inductive Mark where
   | occ (occ : Occ) (stop : Bool)
   /-- The text of the line at a path. -/
   | text (path : Path)
+  /-- A source link on a graphic in a 2D drawing. -/
+  | link (target : LinkTarget)
   deriving DecidableEq, Inhabited
 
 namespace Mark
@@ -237,6 +247,11 @@ def stop? : Mark → Option Occ
 def isText (path : Path) : Mark → Bool
   | .text p => p == path
   | _ => false
+
+/-- The source link a mark carries, if any. -/
+def link? : Mark → Option LinkTarget
+  | .link t => some t
+  | _ => none
 
 end Mark
 
@@ -266,6 +281,112 @@ def side (l : Look) (delim : Delim) (closing : Bool) : Box Mark :=
   let gap := l.density.px 2
   .leaf ⟨delim.advance size + gap, Delim.ascent size, Delim.descent size⟩ fun given =>
     [.delimiter ⟨if closing then gap else 0, 0⟩ delim closing size given.ascent given.descent (l.color .delimiter)]
+
+/-- Convert a fixed-point 1/16th logical coordinate into device `Offset`. -/
+def coordOffset (d : Density) (c : Int) : Offset :=
+  let scale : Int := (d.px 16).count
+  .ofDevice ((c * scale) / 256)
+
+/-- Convert a fixed-point 1/16th logical length into device `Pixels`. -/
+def coordPixels (d : Density) (c : Nat) : Pixels :=
+  let scale : Nat := (d.px 16).count
+  .ofDevice ((c * scale + 128) / 256)
+
+/-- Render one `Graphic` primitive into `Deui.Shape`s relative to the canvas
+top-left `(0, 0)`. -/
+def graphicShapes (l : Look) : Graphic → List Shape
+  | .line x1 y1 x2 y2 thick color _ =>
+    let p1 : Point := ⟨coordOffset l.density x1, coordOffset l.density y1⟩
+    let p2 : Point := ⟨coordOffset l.density x2, coordOffset l.density y2⟩
+    let t : Pixels := max (l.density.px 1) (coordPixels l.density thick)
+    [.stroke [.move p1, .line p2] t color]
+  | .circle cx cy r color stroke _ =>
+    let out := Deui.circle (coordOffset l.density cx) (coordOffset l.density cy) (coordPixels l.density r)
+    .fill out color :: match stroke with
+      | some (st, sc) => [.stroke out (max (l.density.px 1) (coordPixels l.density st)) sc]
+      | none => []
+  | .rect x y w h round color stroke _ =>
+    let lx := coordOffset l.density x
+    let ty := coordOffset l.density y
+    let pw := coordPixels l.density w
+    let ph := coordPixels l.density h
+    let out := if round == 0 then Deui.rectangle lx ty pw ph
+      else Deui.rounded lx ty pw ph (coordPixels l.density round)
+    .fill out color :: match stroke with
+      | some (st, sc) => [.stroke out (max (l.density.px 1) (coordPixels l.density st)) sc]
+      | none => []
+  | .polygon pts color stroke _ =>
+    let ps := pts.map fun (x, y) => (⟨coordOffset l.density x, coordOffset l.density y⟩ : Point)
+    let out := Deui.polyline ps true
+    if out.isEmpty then []
+    else .fill out color :: match stroke with
+      | some (st, sc) => [.stroke out (max (l.density.px 1) (coordPixels l.density st)) sc]
+      | none => []
+  | .polyline pts thick color _ =>
+    let ps := pts.map fun (x, y) => (⟨coordOffset l.density x, coordOffset l.density y⟩ : Point)
+    let out := Deui.polyline ps false
+    if out.isEmpty then []
+    else [.stroke out (max (l.density.px 1) (coordPixels l.density thick)) color]
+  | .label x y text size color _ =>
+    let sz := l.density.px (max 6 size)
+    [.text ⟨coordOffset l.density x, coordOffset l.density y⟩ .sans sz color text]
+
+/-- Bounding box `(left, top, width, height)` in device pixels of a `Graphic`,
+clamped inside `[0, cw] × [0, ch]` with a minimum hit padding so thin lines are
+easy to hover and click. -/
+def graphicBounds (l : Look) (cw ch : Pixels) (g : Graphic) : Pixels × Pixels × Pixels × Pixels :=
+  let pad : Int := (l.density.px 4).count
+  let clampX (v : Int) : Nat := min cw.count v.toNat
+  let clampY (v : Int) : Nat := min ch.count v.toNat
+  let raw : Int × Int × Int × Int := match g with
+    | .line x1 y1 x2 y2 thick _ _ =>
+      let ox1 := (coordOffset l.density x1).count
+      let oy1 := (coordOffset l.density y1).count
+      let ox2 := (coordOffset l.density x2).count
+      let oy2 := (coordOffset l.density y2).count
+      let halfT : Int := max pad (((coordPixels l.density thick).count : Int) / 2 + 1)
+      (min ox1 ox2 - halfT, min oy1 oy2 - halfT, max ox1 ox2 + halfT, max oy1 oy2 + halfT)
+    | .circle cx cy r _ _ _ =>
+      let ox := (coordOffset l.density cx).count
+      let oy := (coordOffset l.density cy).count
+      let pr : Int := max pad (coordPixels l.density r).count
+      (ox - pr, oy - pr, ox + pr, oy + pr)
+    | .rect x y w h _ _ _ _ =>
+      let ox := (coordOffset l.density x).count
+      let oy := (coordOffset l.density y).count
+      (ox, oy, ox + (coordPixels l.density w).count, oy + (coordPixels l.density h).count)
+    | .polygon pts _ _ _ | .polyline pts _ _ _ =>
+      match pts with
+      | [] => (0, 0, 0, 0)
+      | (x0, y0) :: rest =>
+        let p0x := (coordOffset l.density x0).count
+        let p0y := (coordOffset l.density y0).count
+        let (xlo, ylo, xhi, yhi) := rest.foldl (fun (a, b, c, d) (px, py) =>
+          let ox := (coordOffset l.density px).count
+          let oy := (coordOffset l.density py).count
+          (min a ox, min b oy, max c ox, max d oy)) (p0x, p0y, p0x, p0y)
+        (xlo - pad, ylo - pad, xhi + pad, yhi + pad)
+    | .label x y text size _ _ =>
+      let sz := l.density.px (max 6 size)
+      let ox := (coordOffset l.density x).count
+      let oy := (coordOffset l.density y).count
+      let adv : Int := (Font.sans.advance sz text).count
+      let asc : Int := (Font.sans.ascent sz).count
+      let desc : Int := (Font.sans.descent sz).count
+      (ox, oy - asc, ox + adv, oy + desc)
+  let x0 := clampX raw.1
+  let y0 := clampY raw.2.1
+  let x1 := max x0 (clampX raw.2.2.1)
+  let y1 := max y0 (clampY raw.2.2.2)
+  (.ofDevice x0, .ofDevice y0, .ofDevice (x1 - x0), .ofDevice (y1 - y0))
+
+/-- Zero-draw linked bounding-box overlay placed inside a drawing canvas
+(`ascent = 0, descent = ch`), preserving exact vertical containment. -/
+def linkOverlay (l : Look) (cw ch : Pixels) (g : Graphic) : Option (Box Mark) :=
+  g.linkOf.map fun target =>
+    let (left, top, bw, bh) := graphicBounds l cw ch g
+    .column 0 [] (.leaf ⟨0, 0, top⟩ fun _ => [])
+      [.pad left 0 0 0 (.marked (.link target) (.leaf ⟨bw, 0, bh⟩ fun _ => []) false)]
 
 end Look
 
@@ -317,6 +438,14 @@ def Form.box (l : Look) (kids : Array (Box Mark)) : Form → Box Mark
         [Deui.frame 0 (-(given.ascent : Offset)) given.width given.height (l.density.px 3) (l.density.px 1)
           (l.color .delimiter)],
       .pad px py px py (form.box l kids)]
+  | .drawing width height graphics =>
+    let cw := l.density.px width
+    let ch := l.density.px height
+    let borderShape := Deui.frame 0 0 cw ch (l.density.px 4) (l.density.px 1) (l.color .delimiter)
+    let shapes := graphics.flatMap (l.graphicShapes)
+    let canvas : Box Mark := .leaf ⟨cw, 0, ch⟩ fun _ => shapes ++ [borderShape]
+    let links := graphics.filterMap (l.linkOverlay cw ch)
+    if links.isEmpty then canvas else .layers (canvas :: links)
   | .alt flat stacked => .either [flat.box l kids] (stacked.box l kids)
   | .around delim form => .row .baseline 0 [l.side delim false, form.box l kids, l.side delim true]
   | .marked occ form => .marked (.occ occ form.own) (form.box l kids)
@@ -383,6 +512,32 @@ theorem Form.box_fill (l : Look) (slots fulls : Array (Box Mark)) (kid : Nat →
   | .border form => by
     simp only [Form.box, Box.fill, Box.fillEach]
     rw [Form.box_fill l slots fulls kid h form]
+  | .drawing width height graphics => by
+    have hlink : ∀ bs : List (Box Mark),
+        (∀ b ∈ bs, b.fill kid = b) → Box.fillEach kid bs = bs := by
+      intro bs hb
+      induction bs with
+      | nil => rfl
+      | cons x xs ih =>
+        simp only [Box.fillEach, hb x (by simp), ih (fun y hy => hb y (by simp [hy]))]
+    have hov : ∀ g, ∀ b, l.linkOverlay (l.density.px width) (l.density.px height) g = some b → b.fill kid = b := by
+      intro g b hg
+      unfold Look.linkOverlay at hg
+      cases hl : g.linkOf with
+      | none => simp [hl] at hg
+      | some t =>
+        simp only [hl, Option.map_some, Option.some.injEq] at hg
+        subst hg
+        simp [Box.fill, Box.fillEach]
+    simp only [Form.box]
+    split
+    · rfl
+    · simp only [Box.fill, Box.fillEach]
+      congr 2
+      apply hlink
+      intro b hb
+      obtain ⟨g, _, hg⟩ := List.mem_filterMap.mp hb
+      exact hov g b hg
   | .alt flat stacked => by
     simp only [Form.box, Box.fill, Box.fillEach]
     rw [Form.box_fill l slots fulls kid h flat, Form.box_fill l slots fulls kid h stacked]
@@ -459,6 +614,23 @@ theorem Form.box_every (l : Look) (slots : Array (Box Mark)) (R : Slot → Prop)
     rcases hb with rfl | rfl
     · exact Box.every_leaf _ _
     · exact Box.every_pad.mpr (Form.box_every l slots R h form)
+  | .drawing width height graphics => by
+    simp only [Form.box]
+    split
+    · exact Box.every_leaf _ _
+    · refine Box.every_layers.mpr fun b hb => ?_
+      rcases List.mem_cons.mp hb with rfl | hb
+      · exact Box.every_leaf _ _
+      · obtain ⟨g, _, hg⟩ := List.mem_filterMap.mp hb
+        unfold Look.linkOverlay at hg
+        cases hl : g.linkOf with
+        | none => simp [hl] at hg
+        | some t =>
+          simp only [hl, Option.map_some, Option.some.injEq] at hg
+          subst hg
+          refine Box.every_column.mpr ⟨by simp, Box.every_leaf _ _, fun c hc => ?_⟩
+          rw [List.mem_singleton.mp hc]
+          exact Box.every_pad.mpr (Box.every_marked.mpr (Box.every_leaf _ _))
   | .alt flat stacked => by
     simp only [Form.box]
     exact Box.every_either.mpr ⟨fun b hb => by

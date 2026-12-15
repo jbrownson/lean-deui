@@ -5,7 +5,7 @@ import Progred.ViewLaws
 /-!
 # Progred's Specification Surface
 
-This file is the **readable behavioral contract** for Progred: 45 product
+This file is the **readable behavioral contract** for Progred: 48 product
 laws a reviewer can read in five minutes, independent of how the incremental
 layout engine (`Progred/Derived/`, `Progred/Laid.lean`, `Deui/Nested.lean`,
 `Progred/Shown.lean`) achieves its speed.
@@ -45,10 +45,12 @@ theorem run_joins (w : Boxed.Window) (e : App.Event) (hs : Laws.single e)
   (Laws.step_invariants w e hs).2.1 h
 
 /-- **Moving leaves the document**: arrows, Home, End, Escape, pointer
-moves/releases, scroll, leave, resize, and density never modify `doc`. -/
-theorem moving_doc (w : Boxed.Window) (e : App.Event) (hm : Laws.moves e = true) :
+moves (when not scrubbing a number), releases, scroll, leave, resize, and
+density never modify `doc`. -/
+theorem moving_doc (w : Boxed.Window) (e : App.Event) (hm : Laws.moves e = true)
+    (hns : w.m.scrub = none) :
     (w.step e).m.doc = w.m.doc :=
-  Laws.moving_doc w e hm
+  Laws.moving_doc w e hm hns
 
 /-- **Undo, then redo, as keys, gives the document back**. -/
 theorem undo_redo (w : Boxed.Window) (hq : Laws.quiet w) (hne : w.m.undo ≠ []) :
@@ -138,6 +140,30 @@ typing text keeps the selection inside the viewport whenever it fits. -/
 theorem text_shows (w : Boxed.Window) (t : String) (hq : Laws.quiet w) :
     Laws.shows (w.step (.text t)) :=
   Laws.text_shows w t hq
+
+/-- **A 2D number scrub drag collapses into a single undo step**: starting a
+scrub on a writable number and dragging through any sequence of pointer
+positions pushes exactly one undo step whose undo restores the exact original
+document. -/
+theorem scrub_drag_single_undo (m m0 m1 : Model) (o : Occ) (x0 y0 x1 y1 : Int) (stepPx : Nat)
+    (more : List (Int × Int))
+    (hstart : Model.scrubStart m o x0 y0 = some m0)
+    (hfirst : Model.scrubTo m0 x1 y1 stepPx = some m1) :
+    let final := more.foldl (fun cur pt => (Model.scrubTo cur pt.1 pt.2 stepPx).getD cur) m1
+    final.undo.length = m.undo.length + 1 ∧ final.undone.sameDoc m :=
+  Laws.scrub_drag_single_undo m m0 m1 o x0 y0 x1 y1 stepPx more hstart hfirst
+
+/-- **Command-clicking a linked drawing graphic jumps to its source**: pressing
+with Ctrl/Cmd on a linked shape selects its source occurrence, sets
+`reveal = true`, and leaves `doc` untouched. -/
+theorem link_press_selects (l : Look) (m : Model) (page : Boxed.Page) (p : Point) (clicks mods : UInt32)
+    (target : LinkTarget) (at_ : Point) (room : Extent) (linkedOcc : Occ)
+    (hcmd : (App.Mods.has mods App.Mods.super || App.Mods.has mods App.Mods.control) = true)
+    (hlink : Boxed.linkUnder page p = some (target, at_, room))
+    (hfind : Boxed.findLinkOcc m.doc page target = some linkedOcc) :
+    let made := Boxed.pressed l m page p clicks mods
+    made = { m.select linkedOcc with reveal := true } ∧ made.doc = m.doc :=
+  Laws.link_press_selects l m page p clicks mods target at_ room linkedOcc hcmd hlink hfind
 
 /-! ## 3. Text & Multi-Line Editing Laws -/
 
@@ -374,5 +400,11 @@ theorem braced_alt_stops (shown : List Boxed.Field) (end_ : List Form) :
 theorem choose_stopMarks_eq (b : Box Mark) (hc : StopsConsistent b) (room ribbon : Pixels) :
     boxStops (b.choose room ribbon) = boxStops b :=
   ViewLaws.choose_stopMarks_eq b hc room ribbon
+
+/-- **2D drawings expose zero navigation stops**: `Form.drawing` and its
+`Mark.link` overlays never introduce Tab or arrow stops. -/
+theorem drawing_box_stops (l : Look) (kids : Array (Box Mark)) (width height : Nat) (gs : List Graphic) :
+    stopItems (.drawing width height gs) = [] ∧ boxStops ((Form.drawing width height gs).box l kids) = [] :=
+  ViewLaws.drawing_box_stops l kids width height gs
 
 end Progred.Spec

@@ -104,10 +104,27 @@ structure Selection where
   anchor : Option Path := none
   deriving DecidableEq, Inhabited
 
-/-- What an evaluation gave: a value and its type, or what went wrong, and
-the value it's about, as a path from the expression, if it's in it. -/
+/-- Active 2D number scrubbing gesture: dragging horizontally adjusts the
+value, dragging upward makes steps coarser, and dragging downward makes steps
+finer. The whole drag collapses into a single undo step. -/
+structure Scrub where
+  path : Path
+  originX : Int
+  originY : Int
+  /-- Initial numeric value as IEEE-754 bits (gives exact `DecidableEq`). -/
+  startBits : UInt64
+  /-- True for `f64`, false for `u64`. -/
+  isFloat : Bool
+  /-- Whether at least one scrubbed write has landed (so subsequent moves join
+  the same undo step instead of pushing new ones). -/
+  started : Bool := false
+  deriving DecidableEq, Inhabited
+
+/-- What an evaluation gave: a value and its type as text, a live layout
+value (such as a 2D drawing), or what went wrong and the value it's about. -/
 inductive Outcome where
   | value (shown type : String)
+  | layout (node : Value) (type : String)
   | failed (message : String) (at_ : Option Path := none)
   deriving Inhabited, DecidableEq
 
@@ -156,9 +173,89 @@ inductive Node where
   | pad (amount : Nat) (child : Node)
   /-- A rounded border round its child. -/
   | border (child : Node)
+  /-- A 2D vector drawing canvas of `width × height` logical units. -/
+  | drawing (width height : Nat) (graphics : List Graphic)
   /-- The record's part at a field, drawn in place, where it's edited. -/
   | part (field : CellId)
   deriving Inhabited
+
+/-- Read a float or u64 value as fixed-point 1/16th logical units (`16 = 1.0`). -/
+private def readCoord (v : Value) : Option Int :=
+  match v.f64? with
+  | some x => some (Float.round (x * 16.0)).toInt64.toInt
+  | none => (v.u64?).map fun n => (n : Int) * 16
+
+private def readCoordNat (v : Value) : Option Nat :=
+  match v.f64? with
+  | some x => some (if x <= 0.0 then 0 else (Float.round (x * 16.0)).toUInt64.toNat)
+  | none => (v.u64?).map fun n => n * 16
+
+private def readUInt32 (v : Value) : Option UInt32 :=
+  match v.u64? with
+  | some n => some n.toUInt32
+  | none => (v.f64?).map fun x => (if x <= 0.0 then 0 else x.toUInt64.toNat).toUInt32
+
+private def readPoint (v : Value) : Option (Int × Int) := do
+  guard (v.kind? == some Kinds.call)
+  guard (v.field? Kinds.function == some (.cell Builtin.Layout.point))
+  let x ← (v.field? Builtin.Layout.pointX).bind readCoord
+  let y ← (v.field? Builtin.Layout.pointY).bind readCoord
+  return (x, y)
+
+/-- Read a single 2D graphic primitive from a layout call value. -/
+partial def Graphic.read (v : Value) : Option Graphic := do
+  guard (v.kind? == some Kinds.call)
+  let fn ← match v.field? Kinds.function with
+    | some (.cell c) => some c
+    | _ => none
+  if fn == Builtin.Layout.linked then
+    let target ← match v.field? Builtin.Layout.linkedTarget with
+      | some (.cell c) => some (LinkTarget.cell c)
+      | _ => none
+    let inner ← (v.field? Builtin.Layout.linkedShape).bind Graphic.read
+    return inner.withLink target
+  else if fn == Builtin.Layout.line then
+    let x1 ← (v.field? Builtin.Layout.lineX1).bind readCoord
+    let y1 ← (v.field? Builtin.Layout.lineY1).bind readCoord
+    let x2 ← (v.field? Builtin.Layout.lineX2).bind readCoord
+    let y2 ← (v.field? Builtin.Layout.lineY2).bind readCoord
+    let thick ← (v.field? Builtin.Layout.lineThick).bind readCoordNat
+    let color ← (v.field? Builtin.Layout.lineColor).bind readUInt32
+    return .line x1 y1 x2 y2 thick color
+  else if fn == Builtin.Layout.circle then
+    let cx ← (v.field? Builtin.Layout.circleX).bind readCoord
+    let cy ← (v.field? Builtin.Layout.circleY).bind readCoord
+    let r ← (v.field? Builtin.Layout.circleRadius).bind readCoordNat
+    let color ← (v.field? Builtin.Layout.circleColor).bind readUInt32
+    return .circle cx cy r color
+  else if fn == Builtin.Layout.rect then
+    let x ← (v.field? Builtin.Layout.rectX).bind readCoord
+    let y ← (v.field? Builtin.Layout.rectY).bind readCoord
+    let w ← (v.field? Builtin.Layout.rectW).bind readCoordNat
+    let h ← (v.field? Builtin.Layout.rectH).bind readCoordNat
+    let color ← (v.field? Builtin.Layout.rectColor).bind readUInt32
+    return .rect x y w h 0 color
+  else if fn == Builtin.Layout.polygon then
+    let pts ← match v.field? Builtin.Layout.polygonPoints with
+      | some (.list items) => items.toList.mapM fun (_, w) => readPoint w
+      | _ => none
+    let color ← (v.field? Builtin.Layout.polygonColor).bind readUInt32
+    return .polygon pts color
+  else if fn == Builtin.Layout.polyline then
+    let pts ← match v.field? Builtin.Layout.polylinePoints with
+      | some (.list items) => items.toList.mapM fun (_, w) => readPoint w
+      | _ => none
+    let thick ← (v.field? Builtin.Layout.polylineThick).bind readCoordNat
+    let color ← (v.field? Builtin.Layout.polylineColor).bind readUInt32
+    return .polyline pts thick color
+  else if fn == Builtin.Layout.label then
+    let x ← (v.field? Builtin.Layout.labelX).bind readCoord
+    let y ← (v.field? Builtin.Layout.labelY).bind readCoord
+    let text ← (v.field? Builtin.Layout.labelText).bind Value.text?
+    let size ← (v.field? Builtin.Layout.labelSize).bind Value.u64?
+    let color ← (v.field? Builtin.Layout.labelColor).bind readUInt32
+    return .label x y text size color
+  else none
 
 /-- A layout, read from a value; none if the value isn't one all through. -/
 partial def Node.read (v : Value) : Option Node := do
@@ -184,6 +281,13 @@ partial def Node.read (v : Value) : Option Node := do
     let child ← (v.field? Builtin.Layout.padChild).bind Node.read
     return .pad amount child
   else if function == Builtin.Layout.border then .border <$> ((v.field? Builtin.Layout.borderChild).bind Node.read)
+  else if function == Builtin.Layout.drawing then do
+    let w ← (v.field? Builtin.Layout.drawingWidth).bind Value.u64?
+    let h ← (v.field? Builtin.Layout.drawingHeight).bind Value.u64?
+    let shapes ← match v.field? Builtin.Layout.drawingShapes with
+      | some (.list items) => items.toList.mapM fun (_, w) => Graphic.read w
+      | _ => none
+    return .drawing w h shapes
   else if function == Builtin.Layout.part then
     match v.field? Builtin.Layout.partField with
     | some (.cell c) => some (.part c)

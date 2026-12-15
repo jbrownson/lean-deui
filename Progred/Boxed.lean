@@ -259,6 +259,25 @@ def notebook (path : Path) (fields : List (CellId × Value)) : Form :=
 def section_ (path : Path) (fields : List (CellId × Value)) : Form :=
   .col [.row [dim "▾ ", nameAt w path fields "section"], .indent (at_ w path fields Kinds.sectionBody)]
 
+/-- A record, drawn by a layout: its parts are the record's own, at their
+fields, so they're edited where they're drawn. -/
+partial def layout (path : Path) (fields : List (CellId × Value)) : Node → Form
+  | .row children => .row (children.map (layout path fields))
+  | .column children => .col (children.map (layout path fields))
+  | .indent child => .indent (layout path fields child)
+  | .either children =>
+    match (children.map (layout path fields)).reverse with
+    | [] => .row []
+    | last :: before => before.foldl (fun rest d => .alt d rest) last
+  | .words content => t content
+  | .faint content => dim content
+  | .center child => .center (layout path fields child)
+  | .rule => .rule
+  | .pad amount child => .pad amount (layout path fields child)
+  | .border child => .border (layout path fields child)
+  | .drawing width height graphics => .drawing width height graphics
+  | .part field => at_ w path fields field
+
 /-- An evaluation: its expression, then what it gives. -/
 def evaluation (path : Path) (fields : List (CellId × Value)) (outcome : Option Outcome) : Form :=
   let expression := at_ w path fields Kinds.expression
@@ -266,6 +285,10 @@ def evaluation (path : Path) (fields : List (CellId × Value)) (outcome : Option
     match outcome with
     | some (.value shown type) =>
       if shown.isEmpty then .row [t type .dim] else .row [t shown .result, t (" : " ++ type) .dim]
+    | some (.layout val _) =>
+      match Node.read val with
+      | some node => layout w path fields node
+      | none => dim "…"
     | some (.failed message _) => t (Display.brief message) .error
     | none => dim "…"
   let marked := occ w (path ++ [.key Kinds.evaluation]) .computed result
@@ -311,24 +334,6 @@ def call (path : Path) (fields : List (CellId × Value)) : Form :=
     let parts := params.map (field look w path fields) ++ (extra.map fun (l, _) => field look w path fields l) ++
       pending ++ newLabel w path
     .row [head, t " ", braced parts]
-
-/-- A record, drawn by a layout: its parts are the record's own, at their
-fields, so they're edited where they're drawn. -/
-partial def layout (path : Path) (fields : List (CellId × Value)) : Node → Form
-  | .row children => .row (children.map (layout path fields))
-  | .column children => .col (children.map (layout path fields))
-  | .indent child => .indent (layout path fields child)
-  | .either children =>
-    match (children.map (layout path fields)).reverse with
-    | [] => .row []
-    | last :: before => before.foldl (fun rest d => .alt d rest) last
-  | .words content => t content
-  | .faint content => dim content
-  | .center child => .center (layout path fields child)
-  | .rule => .rule
-  | .pad amount child => .pad amount (layout path fields child)
-  | .border child => .border (layout path fields child)
-  | .part field => at_ w path fields field
 
 /-- A value, by the first form that takes it, honoring the active view preset. -/
 def drawn (l : Label) : Form :=

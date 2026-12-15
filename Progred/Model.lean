@@ -76,6 +76,9 @@ structure Model extends Read where
   place in the text it was pressed at, and which press of a row that was.
   Moving it selects, by words after a second press. -/
   drag : Option (Nat × Nat) := none
+  /-- While the pointer is Command/Ctrl-dragged on a writable number: live 2D
+  number scrubbing state. -/
+  scrub : Option Scrub := none
   /-- Fresh cell ids, minted outside and used as new cells are made. -/
   ids : List CellId := []
   /-- The file the document is from, or was last saved to; none, for one

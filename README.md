@@ -266,12 +266,14 @@ no proofs (`Spike/Candidates.lean`), and how each fared when looked at.
   lambda that calls itself needs both. Errors come back at the node
   they're about, which is drawn on red.
 - `Spec.lean`, `ViewLaws.lean`, `Laws.lean`, `ActionLaws.lean`, `Protocol.lean`, `Axioms.lean`:
-  Progred's human-readable behavioral contract (`Progred/Spec.lean`, ~330 lines
-  with 40 proved product laws whose proofs live in `Laws.lean`, `ActionLaws.lean`,
+  Progred's human-readable behavioral contract (`Progred/Spec.lean`, ~440 lines
+  with 48 proved product laws whose proofs live in `Laws.lean`, `ActionLaws.lean`,
   `Protocol.lean`, and `ViewLaws.lean`): whole-event undo accounting (`accounted`, `run_joins`,
   `undo_redo`, `moving_doc`, `settled_doc`, `asked_first`, `one_open`),
+  2D number scrubbing and drawing links (`scrub_drag_single_undo`,
+  `link_press_selects`, `drawing_box_stops`),
   selection/scroll/escape laws (`escape_leaves`, `scroll_within`,
-  `press_nothing`), pure file/clipboard protocol (`save_then_open_doc`,
+  `press_selects`, `press_nothing`, `key_shows`, `text_shows`), pure file/clipboard protocol (`save_then_open_doc`,
   `save_ok_clears_dirty`, `save_err_keeps_dirty`, `open_err_keeps_doc`,
   `cut_then_paste_restores`, `clipping_roundTrip`, `copied_reads`,
   `pasted_value`, `pasted_line`), text editing (`text_written`,
@@ -280,8 +282,9 @@ no proofs (`Spike/Candidates.lean`), and how each fared when looked at.
   `menuTaken_disabled`), view presets and split panes (`preset_perform`,
   `drawn_raw`, `splitPane_perform`, `switchPane_perform`, `split_other_eq`),
   custom offers and document libraries (`customOffers_included`,
-  `library_merge_lookup`), and width-invariant stop preservation across inline
-  vs. stacked forms (`elements_alt_stops`, `hug_alt_stops`, `braced_alt_stops`,
+  `library_merge_lookup`, `writable_set_library`, `writable_delete_library`),
+  and width-invariant stop preservation across inline vs. stacked forms
+  (`elements_alt_stops`, `hug_alt_stops`, `braced_alt_stops`,
   `evaluation_alt_stops`, `lambda_alt_stops`, `let_alt_stops`,
   `choose_stopMarks_eq`). `Progred/Axioms.lean` guards every product law and
   internal engine law against `sorry` or extra axioms.
@@ -316,9 +319,15 @@ and Raw GID views, and Split Pane (`Ctrl+\`, switch with `Ctrl+Shift+\` or
 clicking the other pane) shows two views of the same document side by side.
 A field's `offers` can supply custom picker suggestions, external `.gid` files
 can be loaded as read-only libraries (`--lib <file.gid>` or a document's
-`libraries` field), and Skinny supports `let` bindings along with record and
-list helpers (`hasField`, `isKind`, `elements`, `head`, `tail`, `isEmpty`,
-`nth`, `>`, `≤`).
+`libraries` field), and Skinny supports `let` bindings, record and list helpers
+(`hasField`, `isKind`, `elements`, `head`, `tail`, `isEmpty`, `nth`, `>`, `≤`,
+`concat`), math builtins (`rgb`, `sin`, `cos`, `sqrt`, `pi`, `neg`, `toFloat`,
+`toNat`), and live 2D vector drawings (`drawing`, `line`, `circle`, `rect`,
+`point`, `polygon`, `polyline`, `label`, `linked`) rendered directly in
+evaluation outcomes. `examples/iop-tree.gid` combines live recursive tree
+drawing, 2D number scrubbing (`Ctrl/Cmd`-drag on any number: horizontal adjusts
+the value, vertical adjusts precision, and the whole drag collapses to a single
+undo step), and bidirectional source↔drawing hover and `Ctrl/Cmd`-click links.
 
 With O(log N) binary-search targeted part dispatch and 64-entry chunked
 bloom-mask cell-write skipping (`Deui.Lists.mapUnderAtU` + `Progred/Derived/Own.lean`
@@ -357,8 +366,12 @@ line's ends with Cmd, and Home and End take it to the ends; an arrow that
 has nowhere left to go in the line moves on from it. Shift with any of
 those selects, as does Shift with a press, and the pointer held and moved.
 A second press selects a word, and held and moved, by words; a third
-selects the line. What the pointer is on is outlined, faintly; and with a
-hole open, a press with Ctrl or Cmd on any value puts that value in it. Ctrl+A selects all of it, and with Shift none. Typing
+selects the line. What the pointer is on is outlined, faintly; with a hole open, a press with
+Ctrl or Cmd on any value puts that value in it; on a number with no hole open,
+Ctrl/Cmd-drag scrubs the number in 2D (horizontal adjusts the value, up is
+coarser, down is finer, collapsing into a single undo step); and hovering or
+Ctrl/Cmd-clicking a linked graphic in a live 2D drawing highlights or jumps to
+its source expression (and vice versa). Ctrl+A selects all of it, and with Shift none. Typing
 replaces what's selected; Backspace and Delete take it away, or a
 character, a word with Ctrl or Alt, or the rest of the line with Cmd, and
 on an empty line the value itself. Ctrl+C and Ctrl+X copy and cut what's
@@ -395,6 +408,7 @@ lake build progred_play && .lake/build/bin/progred_play # plays keys through Pro
 .lake/build/bin/progred_play examples/tour.gid fuzz 300 # or keys, the pointer and the window's size picked at random, saying only what went wrong
 .lake/build/bin/progred_play examples/tour.gid fuzz 300 7 candidates # and how the candidate laws of docs/laws.md fared
 .lake/build/bin/progred examples/projections.gid        # kinds drawn by projections in the document
+.lake/build/bin/progred examples/iop-tree.gid           # live Inventing on Principle tree: 2D number scrubbing + vector drawings + source↔drawing links
 lake build gid_show && .lake/build/bin/gid_show 400 examples/tour.gid  # a file's page as text, at a width
 lake build progred_measure && .lake/build/bin/progred_measure 1000 examples/tour.gid 1000  # what laying out and each kind of event take, on the tour and a notebook of 1000 entries
 ```

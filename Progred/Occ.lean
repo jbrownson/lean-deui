@@ -94,4 +94,46 @@ def indexOfLineColLines : List (List Char) → Nat → Nat → Nat
 def indexOfLineCol (s : String) (row col : Nat) : Nat :=
   indexOfLineColLines (splitLinesChars s.toList) row col
 
+/-- What a linked shape in a 2D drawing points back to: a document cell
+(such as a parameter or named definition) or a specific path. -/
+inductive LinkTarget where
+  | cell (c : CellId)
+  | path (p : Path)
+  deriving DecidableEq, Inhabited
+
+/-- A 2D vector graphic primitive in 1/16th logical units (`16 = 1.0` logical
+unit), measured from the top-left of its drawing canvas. Fixed-point integers
+keep smooth diagonal geometry while preserving exact `DecidableEq`. -/
+inductive Graphic where
+  | line (x1 y1 x2 y2 : Int) (thick : Nat) (color : UInt32) (link : Option LinkTarget := none)
+  | circle (cx cy : Int) (r : Nat) (color : UInt32) (stroke : Option (Nat × UInt32) := none)
+      (link : Option LinkTarget := none)
+  | rect (x y : Int) (w h round : Nat) (color : UInt32) (stroke : Option (Nat × UInt32) := none)
+      (link : Option LinkTarget := none)
+  | polygon (pts : List (Int × Int)) (color : UInt32) (stroke : Option (Nat × UInt32) := none)
+      (link : Option LinkTarget := none)
+  | polyline (pts : List (Int × Int)) (thick : Nat) (color : UInt32) (link : Option LinkTarget := none)
+  | label (x y : Int) (text : String) (size : Nat) (color : UInt32) (link : Option LinkTarget := none)
+  deriving DecidableEq, Inhabited
+
+namespace Graphic
+
+def linkOf : Graphic → Option LinkTarget
+  | .line _ _ _ _ _ _ l => l
+  | .circle _ _ _ _ _ l => l
+  | .rect _ _ _ _ _ _ _ l => l
+  | .polygon _ _ _ l => l
+  | .polyline _ _ _ l => l
+  | .label _ _ _ _ _ l => l
+
+def withLink (t : LinkTarget) : Graphic → Graphic
+  | .line x1 y1 x2 y2 thick color _ => .line x1 y1 x2 y2 thick color (some t)
+  | .circle cx cy r color stroke _ => .circle cx cy r color stroke (some t)
+  | .rect x y w h round color stroke _ => .rect x y w h round color stroke (some t)
+  | .polygon pts color stroke _ => .polygon pts color stroke (some t)
+  | .polyline pts thick color _ => .polyline pts thick color (some t)
+  | .label x y text size color _ => .label x y text size color (some t)
+
+end Graphic
+
 end Progred
