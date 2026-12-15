@@ -284,6 +284,21 @@ or a new axiom. -/
 /-- info: 'Progred.Boxed.Kept.pieces_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Boxed.Kept.pieces_eq
 
+/-- info: 'Progred.Boxed.Kept.height_eq_page' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Boxed.Kept.height_eq_page
+
+/-- info: 'Progred.Boxed.Page.betweenFrom_eq' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Boxed.Page.betweenFrom_eq
+
+/-- info: 'Progred.Boxed.Page.pieceAtFrom_eq' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Boxed.Page.pieceAtFrom_eq
+
+/-- info: 'Progred.Boxed.Page.selectedRoomFrom_eq' depends on axioms: [propext] -/
+#guard_msgs in #print axioms Progred.Boxed.Page.selectedRoomFrom_eq
+
+/-- info: 'Progred.Boxed.Page.selectedTextFrom_eq' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Boxed.Page.selectedTextFrom_eq
+
 /-- info: 'Progred.Form.box_fill' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Form.box_fill
 

@@ -235,15 +235,625 @@ def quiet (c : Context.Value) (d : Context.Edit) : Bool :=
 again. -/
 abbrev Pieces : EditStructure := runs (Lists.editStructure (runs Piece.edits))
 
+/-! ## Targeted part dispatch (O(log N) lookup by entry position) -/
+
+/-- Structural key of a document part, used to track sorted notebook layout
+in O(1) per edit and enable O(log N) binary search for targeted refreshes. -/
+inductive EntryKind where
+  | entry (p : Position)
+  | end_
+  | whole
+  deriving DecidableEq
+
+def entryKind : Display.Entry → EntryKind
+  | .entry p _ => .entry p
+  | .end_ => .end_
+  | .whole _ => .whole
+
+def pieceKind (k : piece.Cache) : EntryKind := entryKind k.1.2.1
+
+def adjKind : EntryKind → EntryKind → Bool
+  | .entry p, .entry q => compare p q == .lt
+  | .entry _, .end_ => true
+  | _, _ => false
+
+/-- Binary search for an entry with position `p` in `ks[lo .. hi)`. -/
+def findEntryLoop (ks : Array piece.Cache) (p : Position) (lo hi : Nat) : Option Nat :=
+  if lo < hi then
+    let mid := lo + (hi - lo) / 2
+    if h : mid < ks.size then
+      match pieceKind ks[mid] with
+      | .entry q =>
+        match compare p q with
+        | .lt => findEntryLoop ks p lo mid
+        | .eq => some mid
+        | .gt => findEntryLoop ks p (mid + 1) hi
+      | _ => none
+    else none
+  else none
+termination_by hi - lo
+
+/-- O(log N) lookup of the entry index for position `p` in a sorted notebook cache. -/
+def findEntry (ks : Array piece.Cache) (p : Position) : Option Nat :=
+  findEntryLoop ks p 0 (ks.size - 1)
+
+/-- Indices in a sorted notebook cache that a selection can possibly touch.
+Returns `none` if the selection is at the notebook root/entries (touches all entries). -/
+def selTargets (ks : Array piece.Cache) : Option Selection → Option (List Nat)
+  | none => some []
+  | some s =>
+    let pathIdxs : Option (List Nat) :=
+      match s.path with
+      | [] => none
+      | [.key k] => if k == Kinds.entries then none else some []
+      | .key k :: .element p :: _ => if k == Kinds.entries then some (findEntry ks p).toList else some []
+      | _ => some []
+    pathIdxs.map fun ps =>
+      let anchorIdxs : List Nat :=
+        match s.anchor with
+        | some [.key k, .element q] => if k == Kinds.entries then (findEntry ks q).toList else []
+        | some [.key k] => if k == Kinds.entries then [ks.size - 1] else []
+        | _ => []
+      ps ++ anchorIdxs
+
+/-- Indices in a sorted notebook cache whose folds could differ between `f1` and `f2`. -/
+def foldTargets (ks : Array piece.Cache) (f1 f2 : List (Path × Bool)) : Option (List Nat) :=
+  if equal f2 f1 then some []
+  else if f1.length + f2.length ≤ 32 then
+    let ofPath (path : Path) : List Nat :=
+      match path with
+      | .key k :: .element p :: _ => if k == Kinds.entries then (findEntry ks p).toList else []
+      | _ => []
+    some ((f1.flatMap fun x => ofPath x.1) ++ (f2.flatMap fun x => ofPath x.1))
+  else none
+
+/-- For context edits that keep the setting, definitions, and global display
+tables unchanged, return the exact small set of entry indices (typically 1–2)
+whose selection or folds could change, avoiding an O(N) scan of all parts. -/
+def targets (c : Context.Value) (d : Context.Edit) (ks : Array piece.Cache) (bad : Nat) : Option (List Nat) :=
+  let s : Setting := c.1
+  let sel : Option Selection := c.2.1
+  let seen : Display.Seen := c.2.2.1
+  let s' : Setting := d.1
+  let sel' : Option Selection := d.2.1
+  let seen' : Display.Seen := d.2.2.1
+  let ces : List Model.CellsEdit := d.2.2.2
+  if decide (s' = s) && ces.isEmpty && bad == 0 &&
+      equal seen'.results seen.results && equal seen'.layouts seen.layouts &&
+      decide (seen'.preset = seen.preset) && equal seen'.projectionErrors seen.projectionErrors &&
+      equal seen'.extraLib seen.extraLib then
+    if h : 0 < ks.size then
+      if pieceKind ks[ks.size - 1] == .end_ then
+        match selTargets ks sel, selTargets ks sel' with
+        | some i1, some i2 =>
+          let seenSelIdxs : Option (List Nat) :=
+            if equal seen'.selection seen.selection then some []
+            else match selTargets ks seen.selection, selTargets ks seen'.selection with
+              | some i3, some i4 => some (i3 ++ i4)
+              | _, _ => none
+          match seenSelIdxs, foldTargets ks seen.folds seen'.folds with
+          | some iSel, some iFold => some (i1 ++ i2 ++ iSel ++ iFold)
+          | _, _ => none
+        | _, _ => none
+      else none
+    else none
+  else none
+
+private theorem countBad_zero_adj {K : Type} (adj : K → K → Bool) :
+    ∀ (l : List K), Lists.countBad adj l = 0 →
+      ∀ (j : Nat) (h : j + 1 < l.length), adj (l[j]'(Nat.lt_of_succ_lt h)) l[j + 1] = true
+  | [], _, _, h => by simp at h
+  | [_], _, _, h => by simp at h
+  | a :: b :: rest, h0, j, hj => by
+    simp only [Lists.countBad, Lists.badPair] at h0
+    have hab : adj a b = true := by
+      cases h : adj a b with
+      | true => rfl
+      | false => simp [h] at h0
+    have hrest : Lists.countBad adj (b :: rest) = 0 := by
+      simp [hab] at h0; exact h0
+    cases j with
+    | zero => exact hab
+    | succ k =>
+      exact countBad_zero_adj adj (b :: rest) hrest k (by simpa using hj)
+
+private theorem notebook_entries_of_bad_zero (xs : List Display.Entry)
+    (hbad : Lists.countBad adjKind (xs.map entryKind) = 0)
+    (hne : 0 < xs.length) (hend : entryKind (xs[xs.length - 1]'(Nat.sub_lt hne Nat.one_pos)) = .end_) :
+    (∀ (i : Nat) (hi : i < xs.length - 1), ∃ p, entryKind (xs[i]'(by omega)) = .entry p) ∧
+    (∀ (i j : Nat) (hij : i < j) (hj : j < xs.length - 1) (p q : Position),
+      entryKind (xs[i]'(by omega)) = .entry p → entryKind (xs[j]'(by omega)) = .entry q → compare p q = .lt) := by
+  have hadj : ∀ (k : Nat) (hk : k + 1 < xs.length),
+      adjKind (entryKind (xs[k]'(by omega))) (entryKind (xs[k + 1]'hk)) = true := fun k hk => by
+    have := countBad_zero_adj adjKind (xs.map entryKind) hbad k (by simpa using hk)
+    simpa using this
+  have hentry : ∀ (d : Nat) (i : Nat) (_ : i + d = xs.length - 1) (_ : 0 < d),
+      ∃ p, entryKind (xs[i]'(by omega)) = .entry p := by
+    intro d
+    induction d with
+    | zero => intro _ _ hd; omega
+    | succ d ih =>
+      intro i hid _
+      cases d with
+      | zero =>
+        have hi1 : i + 1 = xs.length - 1 := by omega
+        have h := hadj i (by omega)
+        have heq : entryKind (xs[i + 1]'(by omega)) = .end_ := by
+          simpa [hi1] using hend
+        rw [heq] at h
+        cases hk : entryKind (xs[i]'(by omega)) with
+        | entry p => exact ⟨p, rfl⟩
+        | end_ => simp [hk, adjKind] at h
+        | whole => simp [hk, adjKind] at h
+      | succ d' =>
+        obtain ⟨q, hq⟩ := ih (i + 1) (by omega) (by omega)
+        have h := hadj i (by omega)
+        rw [hq] at h
+        cases hk : entryKind (xs[i]'(by omega)) with
+        | entry p => exact ⟨p, rfl⟩
+        | end_ => simp [hk, adjKind] at h
+        | whole => simp [hk, adjKind] at h
+  have h1 : ∀ (i : Nat) (hi : i < xs.length - 1), ∃ p, entryKind (xs[i]'(by omega)) = .entry p :=
+    fun i hi => hentry (xs.length - 1 - i) i (by omega) (by omega)
+  have h2 : ∀ (d : Nat) (i : Nat) (hi : i + d < xs.length - 1) (hd : 0 < d) (p q : Position),
+      entryKind (xs[i]'(by omega)) = .entry p → entryKind (xs[i + d]'(by omega)) = .entry q →
+      compare p q = .lt := by
+    intro d
+    induction d with
+    | zero => intro _ _ hd; omega
+    | succ d ih =>
+      intro i hi _ p q hp hq
+      cases d with
+      | zero =>
+        have h := hadj i (by omega)
+        rw [hp, hq] at h
+        simpa [adjKind] using h
+      | succ d' =>
+        obtain ⟨r, hr⟩ := h1 (i + 1) (by omega)
+        have hstep := hadj i (by omega)
+        rw [hp, hr] at hstep
+        have hlt1 : compare p r = .lt := by simpa [adjKind] using hstep
+        have hlt2 : compare r q = .lt := ih (i + 1) (by omega) (by omega) r q hr (by simpa [Nat.add_assoc, Nat.add_comm 1] using hq)
+        exact Std.TransCmp.lt_trans hlt1 hlt2
+  exact ⟨h1, fun i j hij hj p q hp hq => by
+    have := h2 (j - i) i (by omega) (by omega) p q hp (by simpa [Nat.add_sub_cancel' (Nat.le_of_lt hij)] using hq)
+    exact this⟩
+
+private theorem findEntryLoop_complete (c : Context.Value) (xs : List Display.Entry)
+    (h1 : ∀ (i : Nat) (hi : i < xs.length - 1), ∃ p, entryKind (xs[i]'(by omega)) = .entry p)
+    (h2 : ∀ (i j : Nat) (hij : i < j) (hj : j < xs.length - 1) (p q : Position),
+      entryKind (xs[i]'(by omega)) = .entry p → entryKind (xs[j]'(by omega)) = .entry q → compare p q = .lt)
+    (p : Position) (idx : Nat) (hidx_lt : idx < xs.length - 1)
+    (hidx_eq : entryKind (xs[idx]'(by omega)) = .entry p)
+    (lo hi : Nat) (hlo : lo ≤ idx) (hhi : idx < hi) (hhi_le : hi ≤ xs.length - 1) :
+    let ks := (xs.map fun x => (piece.f (c, x)).2).toArray
+    findEntryLoop ks p lo hi = some idx := by
+  intro ks
+  unfold findEntryLoop
+  have hlt : lo < hi := by omega
+  have hmid_sz : lo + (hi - lo) / 2 < ks.size := by
+    change lo + (hi - lo) / 2 < (xs.map fun x => (piece.f (c, x)).2).length
+    simp; omega
+  rw [ite_eq_left (by simp [hlt])]
+  dsimp only
+  rw [dite_eq_left hmid_sz]
+  let mid := lo + (hi - lo) / 2
+  have hmid_lo : lo ≤ mid := Nat.le_add_right _ _
+  have hmid_hi : mid < hi := by omega
+  have hmid_lt : mid < xs.length - 1 := by omega
+  obtain ⟨q, hq⟩ := h1 mid hmid_lt
+  have hpk : pieceKind (ks[mid]'hmid_sz) = .entry q := by
+    have : pieceKind (ks[mid]'hmid_sz) = entryKind (xs[mid]'(by omega)) := by
+      simp [ks, pieceKind]; rfl
+    rw [this, hq]
+  change (match pieceKind (ks[mid]'hmid_sz) with
+    | .entry q =>
+      match compare p q with
+      | .lt => findEntryLoop ks p lo mid
+      | .eq => some mid
+      | .gt => findEntryLoop ks p (mid + 1) hi
+    | _ => none) = some idx
+  rw [hpk]
+  dsimp only
+  cases hcmp : compare p q with
+  | lt =>
+    have hidx_mid : idx < mid := by
+      by_cases hge : mid ≤ idx
+      · by_cases heq : mid = idx
+        · subst heq
+          have hpq : p = q := by rw [hidx_eq] at hq; exact EntryKind.entry.inj hq
+          subst hpq
+          rw [Std.ReflCmp.compare_self (cmp := compare)] at hcmp; cases hcmp
+        · have hgt : compare q p = .lt := h2 mid idx (by omega) hidx_lt q p hq hidx_eq
+          have hgt' : compare p q = .gt := by
+            rw [Std.OrientedCmp.eq_swap (cmp := compare) (a := p) (b := q), hgt]; rfl
+          rw [hgt'] at hcmp; cases hcmp
+      · omega
+    exact findEntryLoop_complete c xs h1 h2 p idx hidx_lt hidx_eq lo mid hlo hidx_mid (by omega)
+  | eq =>
+    have hpq : p = q := Std.LawfulEqCmp.eq_of_compare hcmp
+    have hmid_eq : mid = idx := by
+      by_cases hlt1 : mid < idx
+      · have hgt := h2 mid idx hlt1 hidx_lt q p hq hidx_eq
+        rw [hpq, Std.ReflCmp.compare_self (cmp := compare)] at hgt; cases hgt
+      · by_cases hlt2 : idx < mid
+        · have hlt' := h2 idx mid hlt2 hmid_lt p q hidx_eq hq
+          rw [hpq, Std.ReflCmp.compare_self (cmp := compare)] at hlt'; cases hlt'
+        · omega
+    exact congrArg some hmid_eq
+  | gt =>
+    have hmid_idx : mid < idx := by
+      by_cases hle : idx ≤ mid
+      · by_cases heq : idx = mid
+        · subst heq
+          have hpq : p = q := by rw [hidx_eq] at hq; exact EntryKind.entry.inj hq
+          subst hpq
+          rw [Std.ReflCmp.compare_self (cmp := compare)] at hcmp; cases hcmp
+        · have hlt' := h2 idx mid (by omega) hmid_lt p q hidx_eq hq
+          rw [hlt'] at hcmp; cases hcmp
+      · omega
+    exact findEntryLoop_complete c xs h1 h2 p idx hidx_lt hidx_eq (mid + 1) hi hmid_idx hhi hhi_le
+termination_by hi - lo
+
+private theorem selTargets_not_touches (c : Context.Value) (xs : List Display.Entry)
+    (h1 : ∀ (i : Nat) (hi : i < xs.length - 1), ∃ p, entryKind (xs[i]'(by omega)) = .entry p)
+    (h2 : ∀ (i j : Nat) (hij : i < j) (hj : j < xs.length - 1) (p q : Position),
+      entryKind (xs[i]'(by omega)) = .entry p → entryKind (xs[j]'(by omega)) = .entry q → compare p q = .lt)
+    (hne : 0 < xs.length) (hend : entryKind (xs[xs.length - 1]'(Nat.sub_lt hne Nat.one_pos)) = .end_)
+    (sel : Option Selection) (idxs : List Nat)
+    (hres : selTargets ((xs.map fun x => (piece.f (c, x)).2).toArray) sel = some idxs)
+    (i : Nat) (hi : i < xs.length) (hni : i ∉ idxs) :
+    sel.filter (Derived.within xs[i]) = none := by
+  let ks := (xs.map fun x => (piece.f (c, x)).2).toArray
+  cases sel with
+  | none => rfl
+  | some s =>
+    simp only [Option.filter_some]
+    suffices ht : Derived.within xs[i] s = false by simp [ht]
+    change xs[i].touches s = false
+    change selTargets ks (some s) = some idxs at hres
+    unfold selTargets at hres
+    dsimp only at hres
+    cases hpi : (match s.path with
+      | [] => none
+      | [.key k] => if k == Kinds.entries then none else some []
+      | .key k :: .element p :: _ => if k == Kinds.entries then some (findEntry ks p).toList else some []
+      | _ => some []) with
+    | none => rw [hpi] at hres; cases hres
+    | some ps =>
+      rw [hpi] at hres
+      simp only [Option.map_some, Option.some.injEq] at hres
+      subst hres
+      have hni_ps : i ∉ ps := fun h => hni (List.mem_append_left _ h)
+      have hni_anc : i ∉ (match s.anchor with
+        | some [.key k, .element q] => if k == Kinds.entries then (findEntry ks q).toList else []
+        | some [.key k] => if k == Kinds.entries then [ks.size - 1] else []
+        | _ => []) := fun h => hni (List.mem_append_right _ h)
+      by_cases hlast : i = xs.length - 1
+      · have he : xs[i] = .end_ := by
+          have hk : entryKind xs[i] = .end_ := by simpa [hlast] using hend
+          cases hx : xs[i] with
+          | end_ => rfl
+          | entry _ _ => simp [hx, entryKind] at hk
+          | whole _ => simp [hx, entryKind] at hk
+        rw [he]
+        simp only [Display.Entry.touches, Bool.or_eq_false_iff]
+        constructor
+        · cases hanc : s.anchor with
+          | none => rfl
+          | some ap =>
+            cases ap with
+            | nil => rfl
+            | cons a1 as1 =>
+              cases a1 with
+              | key k =>
+                cases as1 with
+                | nil =>
+                  by_cases hk : (k == Kinds.entries) = true
+                  · simp only [hanc, hk, ite_true] at hni_anc
+                    have : i = ks.size - 1 := by simp [ks, hlast]
+                    exact absurd (by simp [this]) hni_anc
+                  · simp [hk]
+                | cons _ _ => rfl
+              | element _ => rfl
+              | follow => rfl
+        · cases hp : s.path with
+          | nil => simp [hp] at hpi
+          | cons a1 as1 =>
+            cases a1 with
+            | key k =>
+              cases as1 with
+              | nil =>
+                by_cases hk : (k == Kinds.entries) = true
+                · simp [hp, hk] at hpi
+                · simp [hk]
+              | cons _ _ => rfl
+            | element _ => rfl
+            | follow => rfl
+      · have hilt : i < xs.length - 1 := by omega
+        obtain ⟨p, hp_kind⟩ := h1 i hilt
+        have he : ∃ v, xs[i] = .entry p v := by
+          cases hx : xs[i] with
+          | entry q v =>
+            simp only [hx, entryKind, EntryKind.entry.injEq] at hp_kind
+            exact ⟨v, by rw [hp_kind]⟩
+          | end_ => simp [hx, entryKind] at hp_kind
+          | whole _ => simp [hx, entryKind] at hp_kind
+        obtain ⟨v, hv⟩ := he
+        rw [hv]
+        have hfind : findEntry ks p = some i := by
+          unfold findEntry
+          have hsz : ks.size - 1 = xs.length - 1 := by simp [ks]
+          rw [hsz]
+          exact findEntryLoop_complete c xs h1 h2 p i hilt hp_kind 0 (xs.length - 1) (Nat.zero_le _) hilt (Nat.le_refl _)
+        simp only [Display.Entry.touches, Bool.or_eq_false_iff]
+        refine ⟨⟨?_, ?_⟩, ?_⟩
+        · cases hp : s.path with
+          | nil => rfl
+          | cons a1 as1 =>
+            cases a1 with
+            | key k =>
+              cases as1 with
+              | nil => rfl
+              | cons a2 as2 =>
+                cases a2 with
+                | element q =>
+                  simp only [Display.Entry.under, Bool.and_eq_false_iff]
+                  by_cases hk : (k == Kinds.entries) = true
+                  · by_cases hqp : (q == p) = true
+                    · have hqeq : q = p := eq_of_beq hqp
+                      subst hqeq
+                      simp only [hp, hk, ite_true, hfind, Option.toList_some, Option.some.injEq] at hpi
+                      subst hpi
+                      exact absurd (List.mem_cons_self ..) hni_ps
+                    · exact Or.inr (by simpa using hqp)
+                  · exact Or.inl (by simpa using hk)
+                | key _ => rfl
+                | follow => rfl
+            | element _ => rfl
+            | follow => rfl
+        · cases hp : s.path with
+          | nil => simp [hp] at hpi
+          | cons a1 as1 =>
+            cases a1 with
+            | key k =>
+              cases as1 with
+              | nil =>
+                by_cases hk : (k == Kinds.entries) = true
+                · simp [hp, hk] at hpi
+                · simp [Display.Entry.over, hk]
+              | cons a2 as2 =>
+                cases a2 with
+                | element q =>
+                  cases as2 with
+                  | nil =>
+                    simp only [Display.Entry.over, Bool.and_eq_false_iff]
+                    by_cases hk : (k == Kinds.entries) = true
+                    · by_cases hqp : (q == p) = true
+                      · have hqeq : q = p := eq_of_beq hqp
+                        subst hqeq
+                        simp only [hp, hk, ite_true, hfind, Option.toList_some, Option.some.injEq] at hpi
+                        subst hpi
+                        exact absurd (List.mem_cons_self ..) hni_ps
+                      · exact Or.inr (by simpa using hqp)
+                    · exact Or.inl (by simpa using hk)
+                  | cons _ _ => rfl
+                | key _ => rfl
+                | follow => rfl
+            | element _ => rfl
+            | follow => rfl
+        · cases hanc : s.anchor with
+          | none => rfl
+          | some ap =>
+            cases ap with
+            | nil => rfl
+            | cons a1 as1 =>
+              cases a1 with
+              | key k =>
+                cases as1 with
+                | nil => rfl
+                | cons a2 as2 =>
+                  cases a2 with
+                  | element q =>
+                    cases as2 with
+                    | nil =>
+                      simp only [Bool.and_eq_false_iff]
+                      by_cases hk : (k == Kinds.entries) = true
+                      · by_cases hqp : (q == p) = true
+                        · have hqeq : q = p := eq_of_beq hqp
+                          subst hqeq
+                          simp only [hanc, hk, ite_true, hfind, Option.toList_some] at hni_anc
+                          exact absurd (List.mem_cons_self ..) hni_anc
+                        · exact Or.inr (by simpa using hqp)
+                      · exact Or.inl (by simpa using hk)
+                    | cons _ _ => rfl
+                  | key _ => rfl
+                  | follow => rfl
+              | element _ => rfl
+              | follow => rfl
+
+private theorem foldTargets_same (c : Context.Value) (xs : List Display.Entry)
+    (h1 : ∀ (i : Nat) (hi : i < xs.length - 1), ∃ p, entryKind (xs[i]'(by omega)) = .entry p)
+    (h2 : ∀ (i j : Nat) (hij : i < j) (hj : j < xs.length - 1) (p q : Position),
+      entryKind (xs[i]'(by omega)) = .entry p → entryKind (xs[j]'(by omega)) = .entry q → compare p q = .lt)
+    (hne : 0 < xs.length) (hend : entryKind (xs[xs.length - 1]'(Nat.sub_lt hne Nat.one_pos)) = .end_)
+    (f1 f2 : List (Path × Bool)) (idxs : List Nat)
+    (hres : foldTargets ((xs.map fun x => (piece.f (c, x)).2).toArray) f1 f2 = some idxs)
+    (i : Nat) (hi : i < xs.length) (hni : i ∉ idxs) :
+    Derived.foldsIn xs[i] f2 = Derived.foldsIn xs[i] f1 := by
+  let ks := (xs.map fun x => (piece.f (c, x)).2).toArray
+  change foldTargets ks f1 f2 = some idxs at hres
+  unfold foldTargets at hres
+  by_cases heq : equal f2 f1 = true
+  · rw [equal_sound _ _ heq]
+  · rw [ite_eq_right heq] at hres
+    by_cases hlen : f1.length + f2.length ≤ 32
+    · rw [ite_eq_left (by simp [hlen])] at hres
+      injection hres with hres
+      subst hres
+      have hnone : ∀ (fs : List (Path × Bool)),
+          (∀ x ∈ fs, i ∉ (match x.1 with
+            | .key k :: .element p :: _ => if k == Kinds.entries then (findEntry ks p).toList else []
+            | _ => [])) →
+          Derived.foldsIn xs[i] fs = [] := by
+        intro fs hfs
+        simp only [Derived.foldsIn, List.filter_eq_nil_iff]
+        intro x hx
+        have hnot := hfs x hx
+        by_cases hlast : i = xs.length - 1
+        · have he : xs[i] = .end_ := by
+            have hk : entryKind xs[i] = .end_ := by simpa [hlast] using hend
+            cases hxi : xs[i] with
+            | end_ => rfl
+            | entry _ _ => simp [hxi, entryKind] at hk
+            | whole _ => simp [hxi, entryKind] at hk
+          rw [he]; simp [Derived.inside]
+        · have hilt : i < xs.length - 1 := by omega
+          obtain ⟨p, hp_kind⟩ := h1 i hilt
+          have he : ∃ v, xs[i] = .entry p v := by
+            cases hxi : xs[i] with
+            | entry q v =>
+              simp only [hxi, entryKind, EntryKind.entry.injEq] at hp_kind
+              exact ⟨v, by rw [hp_kind]⟩
+            | end_ => simp [hxi, entryKind] at hp_kind
+            | whole _ => simp [hxi, entryKind] at hp_kind
+          obtain ⟨v, hv⟩ := he
+          rw [hv]
+          have hfind : findEntry ks p = some i := by
+            unfold findEntry
+            have hsz : ks.size - 1 = xs.length - 1 := by simp [ks]
+            rw [hsz]
+            exact findEntryLoop_complete c xs h1 h2 p i hilt hp_kind 0 (xs.length - 1) (Nat.zero_le _) hilt (Nat.le_refl _)
+          simp only [Derived.inside, Display.entryAt, Display.entriesPath, List.cons_append, List.nil_append]
+          intro hin
+          cases hxp : x.1 with
+          | nil => simp [hxp] at hin
+          | cons a1 as1 =>
+            cases a1 with
+            | key k =>
+              cases as1 with
+              | nil => simp [hxp] at hin
+              | cons a2 as2 =>
+                cases a2 with
+                | element q =>
+                  simp only [hxp, List.isPrefixOf, Bool.and_eq_true, beq_iff_eq, Step.key.injEq,
+                    Step.element.injEq] at hin
+                  obtain ⟨hk, hq, _⟩ := hin
+                  subst hk; subst hq
+                  simp only [hxp, beq_self_eq_true, ite_true, hfind, Option.toList_some] at hnot
+                  exact hnot (List.mem_cons_self ..)
+                | key _ => simp [hxp] at hin
+                | follow => simp [hxp] at hin
+            | element _ => simp [hxp] at hin
+            | follow => simp [hxp] at hin
+      have hf1 : Derived.foldsIn xs[i] f1 = [] :=
+        hnone f1 fun x hx hmem => hni (List.mem_append_left _ (List.mem_flatMap.mpr ⟨x, hx, hmem⟩))
+      have hf2 : Derived.foldsIn xs[i] f2 = [] :=
+        hnone f2 fun x hx hmem => hni (List.mem_append_right _ (List.mem_flatMap.mpr ⟨x, hx, hmem⟩))
+      rw [hf1, hf2]
+    · simp [hlen] at hres
+
+private theorem targets_ok (c : Context.Value) (d : Context.Edit) (xs : List Display.Entry) (idxs : List Nat)
+    (ht : targets c d ((xs.map fun x => (piece.f (c, x)).2).toArray)
+      (Lists.countBad adjKind (((xs.map fun x => (piece.f (c, x)).2).toArray).toList.map pieceKind)) = some idxs)
+    (i : Nat) (hi : i < xs.length) (hni : i ∉ idxs) :
+    piece.f (Context.apply d c, xs[i]) = piece.f (c, xs[i]) := by
+  obtain ⟨(s : Setting), (sel : Option Selection), (seen : Display.Seen), cells⟩ := c
+  obtain ⟨(s' : Setting), (sel' : Option Selection), (seen' : Display.Seen), (ces : List Model.CellsEdit)⟩ := d
+  let ks := (xs.map fun x => (piece.f ((s, sel, seen, cells), x)).2).toArray
+  have hbad_eq : Lists.countBad adjKind (ks.toList.map pieceKind) = Lists.countBad adjKind (xs.map entryKind) := by
+    change Lists.countBad adjKind ((xs.map fun x => (piece.f ((s, sel, seen, cells), x)).2).map pieceKind) = _
+    rw [List.map_map]
+    rfl
+  change targets (s, sel, seen, cells) (s', sel', seen', ces) ks (Lists.countBad adjKind (ks.toList.map pieceKind)) = some idxs at ht
+  unfold targets at ht
+  dsimp only at ht
+  by_cases hcond : (decide (s' = s) && ces.isEmpty &&
+      (Lists.countBad adjKind (ks.toList.map pieceKind) == 0) &&
+      equal seen'.results seen.results && equal seen'.layouts seen.layouts &&
+      decide (seen'.preset = seen.preset) && equal seen'.projectionErrors seen.projectionErrors &&
+      equal seen'.extraLib seen.extraLib) = true
+  · rw [ite_eq_left hcond] at ht
+    simp only [Bool.and_eq_true, decide_eq_true_eq, List.isEmpty_iff, beq_iff_eq] at hcond
+    obtain ⟨⟨⟨⟨⟨⟨⟨hs, hces⟩, hbad0⟩, hres⟩, hlay⟩, hpre⟩, hpe⟩, hel⟩ := hcond
+    subst hs; subst hces
+    rw [hbad_eq] at hbad0
+    by_cases hne : 0 < ks.size
+    · rw [dite_eq_left hne] at ht
+      have hne_xs : 0 < xs.length := by simpa [ks] using hne
+      by_cases hend : (pieceKind (ks[ks.size - 1]'(Nat.sub_lt hne Nat.one_pos)) == .end_) = true
+      · rw [ite_eq_left hend] at ht
+        have hend_xs : entryKind (xs[xs.length - 1]'(Nat.sub_lt hne_xs Nat.one_pos)) = .end_ := by
+          have : pieceKind (ks[ks.size - 1]'(Nat.sub_lt hne Nat.one_pos)) =
+              entryKind (xs[xs.length - 1]'(Nat.sub_lt hne_xs Nat.one_pos)) := by
+            simp [ks, pieceKind]; rfl
+          rw [← this]; exact eq_of_beq hend
+        obtain ⟨h1, h2⟩ := notebook_entries_of_bad_zero xs hbad0 hne_xs hend_xs
+        cases hs1 : selTargets ks sel with
+        | none => rw [hs1] at ht; cases ht
+        | some i1 =>
+          cases hs2 : selTargets ks sel' with
+          | none => rw [hs1, hs2] at ht; cases ht
+          | some i2 =>
+            rw [hs1, hs2] at ht
+            dsimp only at ht
+            cases hss : (if equal seen'.selection seen.selection then some []
+              else match selTargets ks seen.selection, selTargets ks seen'.selection with
+                | some i3, some i4 => some (i3 ++ i4)
+                | _, _ => none) with
+            | none => rw [hss] at ht; cases ht
+            | some iSel =>
+              cases hf : foldTargets ks seen.folds seen'.folds with
+              | none => rw [hss, hf] at ht; cases ht
+              | some iFold =>
+                rw [hss, hf] at ht
+                injection ht with ht
+                subst ht
+                have hni1 : i ∉ i1 := fun h => hni (by simp [h])
+                have hni2 : i ∉ i2 := fun h => hni (by simp [h])
+                have hniSel : i ∉ iSel := fun h => hni (by simp [h])
+                have hniFold : i ∉ iFold := fun h => hni (by simp [h])
+                have hsel1 := selTargets_not_touches (s', sel, seen, cells) xs h1 h2 hne_xs hend_xs sel i1 hs1 i hi hni1
+                have hsel2 := selTargets_not_touches (s', sel, seen, cells) xs h1 h2 hne_xs hend_xs sel' i2 hs2 i hi hni2
+                have hsel_eq : sel'.filter (Derived.within xs[i]) = sel.filter (Derived.within xs[i]) := by
+                  rw [hsel1, hsel2]
+                have hseen_sel_eq : seen'.selection.filter (Derived.within xs[i]) = seen.selection.filter (Derived.within xs[i]) := by
+                  by_cases heqs : equal seen'.selection seen.selection = true
+                  · rw [equal_sound _ _ heqs]
+                  · rw [ite_eq_right heqs] at hss
+                    cases hs3 : selTargets ks seen.selection with
+                    | none => rw [hs3] at hss; cases hss
+                    | some i3 =>
+                      cases hs4 : selTargets ks seen'.selection with
+                      | none => rw [hs3, hs4] at hss; cases hss
+                      | some i4 =>
+                        rw [hs3, hs4] at hss
+                        injection hss with hss
+                        subst hss
+                        have h3 := selTargets_not_touches (s', sel, seen, cells) xs h1 h2 hne_xs hend_xs seen.selection i3 hs3 i hi (fun h => hniSel (List.mem_append_left _ h))
+                        have h4 := selTargets_not_touches (s', sel, seen, cells) xs h1 h2 hne_xs hend_xs seen'.selection i4 hs4 i hi (fun h => hniSel (List.mem_append_right _ h))
+                        rw [h3, h4]
+                have hfolds_eq := foldTargets_same (s', sel, seen, cells) xs h1 h2 hne_xs hend_xs seen.folds seen'.folds iFold hf i hi hniFold
+                have hnarrow : Derived.narrow xs[i] seen' = Derived.narrow xs[i] seen := by
+                  simp only [Derived.narrow, hfolds_eq, equal_sound _ _ hres, equal_sound _ _ hlay, hpre,
+                    equal_sound _ _ hpe, equal_sound _ _ hel, hseen_sel_eq]
+                have hformed : formed.f ((sel', seen', cells), xs[i]) = formed.f ((sel, seen, cells), xs[i]) := by
+                  simp only [formed, hsel_eq, Derived.partOf_narrow forms seen seen' cells xs[i] hnarrow]
+                show piece.f ((s', sel', seen', cells), xs[i]) = piece.f ((s', sel, seen, cells), xs[i])
+                simp only [piece, compose, Cached.aside, hformed]
+      · rw [ite_eq_right hend] at ht; cases ht
+    · rw [dite_eq_right hne] at ht; cases ht
+  · rw [ite_eq_right hcond] at ht; cases ht
+
 /-- The page laid out, as an incremental function of what it's laid out
-for and the model: each part is given the edits, and makes of them what
-it's sensitive to. -/
+for and the model: selection and fold edits dispatch in O(log N) to only
+the 1–2 affected parts, and other edits update in an array cache. -/
 def paged : Cached (prod (latest Setting) (runs Editor.edits)) Pieces :=
-  compose (cached source) (Lists.mapUnder piece idle quiet)
+  compose (cached source) (Lists.mapUnderAt piece idle quiet pieceKind adjKind targets)
 
 theorem paged_ok : paged.ok :=
   compose_ok _ _ (cached_ok _ source_ok)
-    (Lists.mapUnder_ok piece idle quiet piece_ok (fun _ => rfl)
+    (Lists.mapUnderAt_ok piece idle quiet pieceKind adjKind targets piece_ok (fun _ => rfl)
       (fun c d h x => by
         obtain ⟨s, sel, seen, cells⟩ := c
         obtain ⟨s', sel', seen', ces⟩ := d
@@ -254,7 +864,9 @@ theorem paged_ok : paged.ok :=
         subst hs
         subst hsel
         show piece.f ((s', sel', (seen', cells)), x) = piece.f ((s', sel', (seen, cells)), x)
-        rw [e]))
+        rw [e])
+      (fun _ _ _ => rfl)
+      targets_ok)
 
 /-- What the layout gives from nothing is the document's parts, each laid
 out from nothing. -/
@@ -262,23 +874,410 @@ theorem paged_pieces (s : Setting) (m : Model) : (paged.f (s, m)).1 = pieces s m
   show (Display.entries m.doc.root).map (fun e => (piece.f ((s, m.selection, (m.seen, m.doc.cells)), e)).1) = _
   exact List.map_congr_left fun e _ => piece_of s m.selection m.seen m.doc.cells e
 
+/-! ## Incremental page height maintenance (O(1) per edit) -/
+
+private def sumHeight (ps : List Piece) : Pixels :=
+  ps.foldl (fun h p => h + p.height) 0
+
+private theorem sumHeight_acc (ps : List Piece) (acc : Pixels) :
+    ps.foldl (fun h p => h + p.height) acc = acc + sumHeight ps := by
+  induction ps generalizing acc with
+  | nil => apply Pixels.ext; simp [sumHeight]
+  | cons p ps ih =>
+    simp only [List.foldl_cons, sumHeight]
+    rw [ih (acc + p.height), ih (0 + p.height)]
+    apply Pixels.ext
+    change acc.count + p.height.count + (sumHeight ps).count =
+      acc.count + (0 + p.height.count + (sumHeight ps).count)
+    omega
+
+private theorem sumHeight_cons (p : Piece) (ps : List Piece) :
+    sumHeight (p :: ps) = p.height + sumHeight ps := by
+  unfold sumHeight
+  rw [List.foldl_cons, sumHeight_acc]
+  apply Pixels.ext
+  change 0 + p.height.count + (sumHeight ps).count = p.height.count + (sumHeight ps).count
+  omega
+
+private def insertWithHeight : List Piece → Nat → Piece → List Piece × Pixels
+  | [], _, p => ([p], p.height)
+  | ps, 0, p => (p :: ps, p.height)
+  | q :: ps, i + 1, p =>
+    let r := insertWithHeight ps i p
+    (q :: r.1, r.2)
+
+private def removeWithHeight : List Piece → Nat → List Piece × Pixels
+  | [], _ => ([], 0)
+  | q :: ps, 0 => (ps, q.height)
+  | q :: ps, i + 1 =>
+    let r := removeWithHeight ps i
+    (q :: r.1, r.2)
+
+private def updateWithHeight : List Piece → Nat → List Piece.Edit → List Piece × Pixels × Pixels
+  | [], _, _ => ([], 0, 0)
+  | q :: ps, 0, es =>
+    let q' := run Piece.edits es q
+    (q' :: ps, q.height, q'.height)
+  | q :: ps, i + 1, es =>
+    let r := updateWithHeight ps i es
+    (q :: r.1, r.2)
+
+private theorem insertWithHeight_ok (ps : List Piece) (i : Nat) (p : Piece) :
+    (insertWithHeight ps i p).1 = Lists.insert ps i p ∧
+      (insertWithHeight ps i p).2 = p.height ∧
+      sumHeight (Lists.insert ps i p) = sumHeight ps + p.height := by
+  induction ps generalizing i with
+  | nil =>
+    refine ⟨rfl, rfl, ?_⟩
+    apply Pixels.ext
+    simp [Lists.insert, sumHeight]
+  | cons q ps ih =>
+    cases i with
+    | zero =>
+      refine ⟨rfl, rfl, ?_⟩
+      apply Pixels.ext
+      simp only [Lists.insert, sumHeight_cons]
+      change p.height.count + (q.height.count + (sumHeight ps).count) =
+        q.height.count + (sumHeight ps).count + p.height.count
+      omega
+    | succ i =>
+      obtain ⟨h1, h2, h3⟩ := ih i
+      refine ⟨congrArg (q :: ·) h1, h2, ?_⟩
+      simp only [Lists.insert, sumHeight_cons, h3]
+      apply Pixels.ext
+      change q.height.count + ((sumHeight ps).count + p.height.count) =
+        q.height.count + (sumHeight ps).count + p.height.count
+      omega
+
+private theorem removeWithHeight_ok (ps : List Piece) (i : Nat) :
+    (removeWithHeight ps i).1 = Lists.remove ps i ∧
+      (removeWithHeight ps i).2.count ≤ (sumHeight ps).count ∧
+      (sumHeight (Lists.remove ps i)).count = (sumHeight ps).count - (removeWithHeight ps i).2.count := by
+  induction ps generalizing i with
+  | nil => simp [removeWithHeight, Lists.remove, sumHeight]
+  | cons q ps ih =>
+    cases i with
+    | zero =>
+      simp only [removeWithHeight, Lists.remove, sumHeight_cons]
+      refine ⟨trivial, ?_, ?_⟩
+      · change q.height.count ≤ q.height.count + (sumHeight ps).count; omega
+      · change (sumHeight ps).count = q.height.count + (sumHeight ps).count - q.height.count; omega
+    | succ i =>
+      obtain ⟨h1, h2, h3⟩ := ih i
+      refine ⟨congrArg (q :: ·) h1, ?_, ?_⟩
+      · simp only [removeWithHeight, sumHeight_cons]
+        change (removeWithHeight ps i).2.count ≤ q.height.count + (sumHeight ps).count
+        omega
+      · simp only [removeWithHeight, Lists.remove, sumHeight_cons]
+        change q.height.count + (sumHeight (Lists.remove ps i)).count =
+          q.height.count + (sumHeight ps).count - (removeWithHeight ps i).2.count
+        omega
+
+private theorem updateWithHeight_ok (ps : List Piece) (i : Nat) (es : List Piece.Edit) :
+    (updateWithHeight ps i es).1 = Lists.update (runs Piece.edits) ps i es ∧
+      (updateWithHeight ps i es).2.1.count ≤ (sumHeight ps).count ∧
+      (sumHeight (Lists.update (runs Piece.edits) ps i es)).count =
+        (sumHeight ps).count - (updateWithHeight ps i es).2.1.count + (updateWithHeight ps i es).2.2.count := by
+  induction ps generalizing i with
+  | nil => simp [updateWithHeight, Lists.update, sumHeight]
+  | cons q ps ih =>
+    cases i with
+    | zero =>
+      simp only [updateWithHeight, Lists.update, sumHeight_cons]
+      refine ⟨trivial, ?_, ?_⟩
+      · change q.height.count ≤ q.height.count + (sumHeight ps).count; omega
+      · change (run Piece.edits es q).height.count + (sumHeight ps).count =
+          q.height.count + (sumHeight ps).count - q.height.count + (run Piece.edits es q).height.count
+        omega
+    | succ i =>
+      obtain ⟨h1, h2, h3⟩ := ih i
+      refine ⟨congrArg (q :: ·) h1, ?_, ?_⟩
+      · simp only [updateWithHeight, sumHeight_cons]
+        change (updateWithHeight ps i es).2.1.count ≤ q.height.count + (sumHeight ps).count
+        omega
+      · simp only [updateWithHeight, Lists.update, sumHeight_cons]
+        change q.height.count + (sumHeight (Lists.update (runs Piece.edits) ps i es)).count =
+          q.height.count + (sumHeight ps).count - (updateWithHeight ps i es).2.1.count +
+            (updateWithHeight ps i es).2.2.count
+        omega
+
+/-- Apply a run of piece edits while maintaining total page height incrementally. -/
+def applyWithHeight : List (Lists.Edit.of (runs Piece.edits)) → List Piece → Pixels → List Piece × Pixels
+  | [], ps, h => (ps, h)
+  | .insert i p :: es, ps, h =>
+    let r := insertWithHeight ps i p
+    applyWithHeight es r.1 (h + r.2)
+  | .delete i :: es, ps, h =>
+    let r := removeWithHeight ps i
+    applyWithHeight es r.1 (.ofDevice (h.count - r.2.count))
+  | .update i pes :: es, ps, h =>
+    if Piece.Edit.reads pes then
+      applyWithHeight es (Lists.update (runs Piece.edits) ps i pes) h
+    else
+      let r := updateWithHeight ps i pes
+      applyWithHeight es r.1 (.ofDevice (h.count - r.2.1.count + r.2.2.count))
+
+private theorem sumHeight_reads (ps : List Piece) (i : Nat) (pes : List Piece.Edit)
+    (hr : Piece.Edit.reads pes = true) :
+    sumHeight (Lists.update (runs Piece.edits) ps i pes) = sumHeight ps := by
+  induction ps generalizing i with
+  | nil => rfl
+  | cons q ps ih =>
+    cases i with
+    | zero =>
+      simp only [Lists.update, sumHeight_cons]
+      have hf : (run Piece.edits pes q).fitted = q.fitted := Piece.Edit.reads_fitted pes q hr
+      have hh : (run Piece.edits pes q).height = q.height := by simp [Piece.height, hf]
+      rw [hh]
+    | succ i => simp only [Lists.update, sumHeight_cons, ih]
+
+theorem applyWithHeight_ok (es : List (Lists.Edit.of (runs Piece.edits))) (ps : List Piece) :
+    (applyWithHeight es ps (sumHeight ps)).1 = Pieces.apply es ps ∧
+      (applyWithHeight es ps (sumHeight ps)).2 = sumHeight (Pieces.apply es ps) := by
+  induction es generalizing ps with
+  | nil => exact ⟨rfl, rfl⟩
+  | cons e es ih =>
+    cases e with
+    | insert i p =>
+      obtain ⟨h1, h2, h3⟩ := insertWithHeight_ok ps i p
+      simp only [applyWithHeight, h1, h2, ← h3]
+      exact ih (Lists.insert ps i p)
+    | delete i =>
+      obtain ⟨h1, _, h3⟩ := removeWithHeight_ok ps i
+      have hpx : Pixels.ofDevice ((sumHeight ps).count - (removeWithHeight ps i).2.count) =
+          sumHeight (Lists.remove ps i) := Pixels.ext h3.symm
+      simp only [applyWithHeight, h1, hpx]
+      exact ih (Lists.remove ps i)
+    | update i pes =>
+      simp only [applyWithHeight]
+      cases hr : Piece.Edit.reads pes with
+      | true =>
+        simp only [ite_true]
+        rw [← sumHeight_reads ps i pes hr]
+        exact ih (Lists.update (runs Piece.edits) ps i pes)
+      | false =>
+        simp only [Bool.false_eq_true, ite_false]
+        obtain ⟨h1, _, h3⟩ := updateWithHeight_ok ps i pes
+        have hpx : Pixels.ofDevice ((sumHeight ps).count - (updateWithHeight ps i pes).2.1.count +
+            (updateWithHeight ps i pes).2.2.count) =
+            sumHeight (Lists.update (runs Piece.edits) ps i pes) := Pixels.ext h3.symm
+        rw [h1, hpx]
+        exact ih (Lists.update (runs Piece.edits) ps i pes)
+
+/-- Apply a run of piece edits in-place on an `Array Piece`, maintaining total
+height in O(1) per edit. Avoids O(N²) list traversal when many parts change at
+once (e.g. whole-notebook selection during grounding or bulk cell updates). -/
+def applyArrWithHeight : List (Lists.Edit.of (runs Piece.edits)) → Array Piece → Pixels → Array Piece × Pixels
+  | [], arr, h => (arr, h)
+  | .insert i p :: es, arr, h =>
+    let arr' := if hi : i ≤ arr.size then arr.insertIdx i p hi else arr.push p
+    applyArrWithHeight es arr' (h + p.height)
+  | .delete i :: es, arr, h =>
+    if hi : i < arr.size then
+      let q := arr[i]
+      applyArrWithHeight es (arr.eraseIdx i hi) (.ofDevice (h.count - q.height.count))
+    else
+      applyArrWithHeight es arr h
+  | .update i pes :: es, arr, h =>
+    if hi : i < arr.size then
+      let q := arr[i]
+      let q' := run Piece.edits pes q
+      let h' := if Piece.Edit.reads pes then h else .ofDevice (h.count - q.height.count + q'.height.count)
+      applyArrWithHeight es (arr.set i q' hi) h'
+    else
+      applyArrWithHeight es arr h
+
+private theorem list_insertIdx_eq_insert {α : Type} (ys : List α) (i : Nat) (x : α) (h : i ≤ ys.length) :
+    ys.insertIdx i x = Lists.insert ys i x := by
+  induction ys generalizing i with
+  | nil =>
+    cases i with
+    | zero => rfl
+    | succ i => simp at h
+  | cons y ys ih =>
+    cases i with
+    | zero => rfl
+    | succ i =>
+      rw [List.insertIdx_succ_cons]
+      exact congrArg (y :: ·) (ih i (Nat.le_of_succ_le_succ h))
+
+private theorem list_eraseIdx_eq_remove {α : Type} (ys : List α) (i : Nat) :
+    ys.eraseIdx i = Lists.remove ys i := by
+  induction ys generalizing i with
+  | nil => rfl
+  | cons y ys ih =>
+    cases i with
+    | zero => rfl
+    | succ i => exact congrArg (y :: ·) (ih i)
+
+private theorem removeWithHeight_get (ps : List Piece) (i : Nat) (hi : i < ps.length) :
+    (removeWithHeight ps i).2 = ps[i].height := by
+  induction ps generalizing i with
+  | nil => simp at hi
+  | cons q ps ih =>
+    cases i with
+    | zero => rfl
+    | succ i => exact ih i (Nat.lt_of_succ_lt_succ hi)
+
+private theorem updateWithHeight_get (ps : List Piece) (i : Nat) (pes : List Piece.Edit) (hi : i < ps.length) :
+    (updateWithHeight ps i pes).2 = (ps[i].height, (run Piece.edits pes ps[i]).height) := by
+  induction ps generalizing i with
+  | nil => simp at hi
+  | cons q ps ih =>
+    cases i with
+    | zero => rfl
+    | succ i => exact ih i (Nat.lt_of_succ_lt_succ hi)
+
+private theorem list_set_eq_update_pieces (ps : List Piece) (i : Nat) (pes : List Piece.Edit) (hi : i < ps.length) :
+    ps.set i (run Piece.edits pes ps[i]) = Lists.update (runs Piece.edits) ps i pes := by
+  induction ps generalizing i with
+  | nil => simp at hi
+  | cons q ps ih =>
+    cases i with
+    | zero => rfl
+    | succ i => exact congrArg (q :: ·) (ih i (Nat.lt_of_succ_lt_succ hi))
+
+private theorem applyArrWithHeight_ok (es : List (Lists.Edit.of (runs Piece.edits))) (arr : Array Piece) :
+    (applyArrWithHeight es arr (sumHeight arr.toList)).1.toList = Pieces.apply es arr.toList ∧
+      (applyArrWithHeight es arr (sumHeight arr.toList)).2 = sumHeight (Pieces.apply es arr.toList) := by
+  induction es generalizing arr with
+  | nil => exact ⟨rfl, rfl⟩
+  | cons e es ih =>
+    cases e with
+    | insert i p =>
+      simp only [applyArrWithHeight]
+      let arr' := if hi : i ≤ arr.size then arr.insertIdx i p hi else arr.push p
+      have hlist : arr'.toList = Lists.insert arr.toList i p := by
+        simp only [arr']
+        by_cases hi : i ≤ arr.size
+        · simp only [hi, dite_true, Array.toList_insertIdx]
+          exact list_insertIdx_eq_insert arr.toList i p hi
+        · simp only [hi, dite_false, Array.toList_push, Lists.insert_take_drop]
+          have hge : arr.toList.length ≤ i := Nat.le_of_lt (Nat.lt_of_not_le hi)
+          rw [List.take_of_length_le hge, List.drop_of_length_le hge]
+      have hh : sumHeight arr.toList + p.height = sumHeight arr'.toList := by
+        rw [hlist]; exact (insertWithHeight_ok arr.toList i p).2.2.symm
+      change (applyArrWithHeight es arr' (sumHeight arr.toList + p.height)).1.toList =
+          Pieces.apply es (Lists.insert arr.toList i p) ∧
+        (applyArrWithHeight es arr' (sumHeight arr.toList + p.height)).2 =
+          sumHeight (Pieces.apply es (Lists.insert arr.toList i p))
+      rw [hh, ← hlist]
+      exact ih arr'
+    | delete i =>
+      simp only [applyArrWithHeight]
+      by_cases hi : i < arr.size
+      · simp only [hi, dite_true]
+        let arr' := arr.eraseIdx i hi
+        have hlist : arr'.toList = Lists.remove arr.toList i := by
+          simp only [arr', Array.toList_eraseIdx]
+          exact list_eraseIdx_eq_remove arr.toList i
+        have hget : (removeWithHeight arr.toList i).2 = (arr[i]'hi).height :=
+          removeWithHeight_get arr.toList i hi
+        have hh : Pixels.ofDevice ((sumHeight arr.toList).count - (arr[i]'hi).height.count) =
+            sumHeight arr'.toList := by
+          rw [hlist, ← hget]
+          exact Pixels.ext (removeWithHeight_ok arr.toList i).2.2.symm
+        change (applyArrWithHeight es arr' (Pixels.ofDevice ((sumHeight arr.toList).count - (arr[i]'hi).height.count))).1.toList =
+            Pieces.apply es (Lists.remove arr.toList i) ∧
+          (applyArrWithHeight es arr' (Pixels.ofDevice ((sumHeight arr.toList).count - (arr[i]'hi).height.count))).2 =
+            sumHeight (Pieces.apply es (Lists.remove arr.toList i))
+        rw [hh, ← hlist]
+        exact ih arr'
+      · simp only [hi, dite_false]
+        have hrem : Lists.remove arr.toList i = arr.toList := by
+          rw [← list_eraseIdx_eq_remove]
+          exact List.eraseIdx_of_length_le (Nat.le_of_not_lt hi)
+        change (applyArrWithHeight es arr (sumHeight arr.toList)).1.toList =
+            Pieces.apply es (Lists.remove arr.toList i) ∧
+          (applyArrWithHeight es arr (sumHeight arr.toList)).2 =
+            sumHeight (Pieces.apply es (Lists.remove arr.toList i))
+        rw [hrem]
+        exact ih arr
+    | update i pes =>
+      simp only [applyArrWithHeight]
+      by_cases hi : i < arr.size
+      · simp only [hi, dite_true]
+        let q := arr[i]'hi
+        let q' := run Piece.edits pes q
+        let arr' := arr.set i q' hi
+        have hlist : arr'.toList = Lists.update (runs Piece.edits) arr.toList i pes := by
+          simp only [arr', Array.toList_set]
+          exact list_set_eq_update_pieces arr.toList i pes hi
+        have hh : (if Piece.Edit.reads pes then sumHeight arr.toList
+            else Pixels.ofDevice ((sumHeight arr.toList).count - q.height.count + q'.height.count)) =
+            sumHeight arr'.toList := by
+          rw [hlist]
+          cases hr : Piece.Edit.reads pes with
+          | true =>
+            simp only [ite_true]
+            exact (sumHeight_reads arr.toList i pes hr).symm
+          | false =>
+            simp only [Bool.false_eq_true, ite_false]
+            have hget := updateWithHeight_get arr.toList i pes hi
+            have h1 : (updateWithHeight arr.toList i pes).2.1 = q.height := congrArg Prod.fst hget
+            have h2 : (updateWithHeight arr.toList i pes).2.2 = q'.height := congrArg Prod.snd hget
+            rw [← h1, ← h2]
+            exact Pixels.ext (updateWithHeight_ok arr.toList i pes).2.2.symm
+        change (applyArrWithHeight es arr' (if Piece.Edit.reads pes then sumHeight arr.toList
+            else Pixels.ofDevice ((sumHeight arr.toList).count - q.height.count + q'.height.count))).1.toList =
+            Pieces.apply es (Lists.update (runs Piece.edits) arr.toList i pes) ∧
+          (applyArrWithHeight es arr' (if Piece.Edit.reads pes then sumHeight arr.toList
+            else Pixels.ofDevice ((sumHeight arr.toList).count - q.height.count + q'.height.count))).2 =
+            sumHeight (Pieces.apply es (Lists.update (runs Piece.edits) arr.toList i pes))
+        rw [hh, ← hlist]
+        exact ih arr'
+      · simp only [hi, dite_false]
+        have hupd : Lists.update (runs Piece.edits) arr.toList i pes = arr.toList :=
+          Lists.update_past (ca := runs Piece.edits) arr.toList i (Nat.le_of_not_lt hi) pes
+        change (applyArrWithHeight es arr (sumHeight arr.toList)).1.toList =
+            Pieces.apply es (Lists.update (runs Piece.edits) arr.toList i pes) ∧
+          (applyArrWithHeight es arr (sumHeight arr.toList)).2 =
+            sumHeight (Pieces.apply es (Lists.update (runs Piece.edits) arr.toList i pes))
+        rw [hupd]
+        exact ih arr
+
+/-- Apply piece edits with cached height: direct list walk for small batches
+(≤ 4 edits), and array-backed O(N + |es|) for larger batches. -/
+def applyFastWithHeight (es : List (Lists.Edit.of (runs Piece.edits))) (ps : List Piece) (h : Pixels) :
+    List Piece × Pixels :=
+  match es with
+  | [] | [_] | [_, _] | [_, _, _] | [_, _, _, _] => applyWithHeight es ps h
+  | _ =>
+    let r := applyArrWithHeight es ps.toArray h
+    (r.1.toList, r.2)
+
+theorem applyFastWithHeight_ok (es : List (Lists.Edit.of (runs Piece.edits))) (ps : List Piece) :
+    (applyFastWithHeight es ps (sumHeight ps)).1 = Pieces.apply es ps ∧
+      (applyFastWithHeight es ps (sumHeight ps)).2 = sumHeight (Pieces.apply es ps) := by
+  unfold applyFastWithHeight
+  split <;> first | exact applyWithHeight_ok _ ps | exact applyArrWithHeight_ok _ ps.toArray
+
 /-! ## The page, kept -/
 
 /-- The page of a model, laid out for a setting, with what the layout
 keeps to lay out the next: by its type, what `paged` gives for that
-setting and that model from nothing. -/
+setting and that model from nothing, plus its cached total height. -/
 structure Kept (s : Setting) (m : Model) where
   made : List Piece × paged.Cache
   fresh : made = paged.f (s, m)
+  totalHeight : Pixels
+  height_eq : totalHeight = (⟨made.1⟩ : Page).height
 
 namespace Kept
 
 variable {s : Setting} {m : Model}
 
 /-- A model's page, laid out from nothing. -/
-def of (s : Setting) (m : Model) : Kept s m := ⟨paged.f (s, m), rfl⟩
+def of (s : Setting) (m : Model) : Kept s m :=
+  let made := paged.f (s, m)
+  ⟨made, rfl, (⟨made.1⟩ : Page).height, rfl⟩
 
 def pieces (k : Kept s m) : List Piece := k.made.1
+
+/-- The page's total height, cached in O(1). -/
+def height (k : Kept s m) : Pixels := k.totalHeight
+
+theorem height_eq_page (k : Kept s m) : k.height = (⟨k.pieces⟩ : Page).height := k.height_eq
 
 /-- The pieces kept are the document's parts, each as it's laid out from
 nothing. -/
@@ -293,17 +1292,32 @@ kept to its own: which parts were laid out again, or read again, or came
 or went. -/
 def next (k : Kept s m) (s' : Setting) (es : List Model.Edit) : Kept s' (run Editor.edits es m) × Pieces.Edit :=
   let made := paged.df k.made.2 (s', es)
-  (⟨(Pieces.apply made.1 k.made.1, made.2), by
+  let updated := applyFastWithHeight made.1 k.made.1 k.totalHeight
+  have hupd : updated = applyFastWithHeight made.1 k.made.1 (sumHeight k.made.1) := by
+    simp only [updated, k.height_eq]; rfl
+  have hok := applyFastWithHeight_ok made.1 k.made.1
+  (⟨(updated.1, made.2), by
+    have hp : updated.1 = Pieces.apply made.1 k.made.1 := by rw [hupd]; exact hok.1
+    rw [hp]
     have law := paged_ok (s, m) (s', es)
     rw [← k.fresh] at law
-    exact law⟩, made.1)
+    exact law,
+    updated.2, by
+    rw [hupd]
+    exact hok.2.trans (by rw [← hok.1]; rfl)⟩, made.1)
 
 /-- The page after edits of the model. -/
 def moved (k : Kept s m) (s' : Setting) (es : List Model.Edit) : Kept s' (run Editor.edits es m) := (k.next s' es).1
 
 /-- The edits are the ones that make the page's pieces of the ones kept. -/
 theorem next_pieces (k : Kept s m) (s' : Setting) (es : List Model.Edit) :
-    (k.next s' es).1.pieces = Pieces.apply (k.next s' es).2 k.pieces := rfl
+    (k.next s' es).1.pieces = Pieces.apply (k.next s' es).2 k.pieces := by
+  simp only [next, pieces]
+  have hupd : (applyFastWithHeight (paged.df k.made.2 (s', es)).1 k.made.1 k.totalHeight).1 =
+      (applyFastWithHeight (paged.df k.made.2 (s', es)).1 k.made.1 (sumHeight k.made.1)).1 := by
+    rw [k.height_eq]; rfl
+  rw [hupd]
+  exact (applyFastWithHeight_ok _ _).1
 
 end Kept
 

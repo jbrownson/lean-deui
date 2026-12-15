@@ -51,13 +51,14 @@ module does.
   drawing (`inc_ok`).
 - `Combine.lean`, `Under.lean`: what a view is put together from, each
   correct if its parts are. `mapUnder` is a list mapped under a context by
-  a function that keeps what it needs for each element: a context edit is
-  given to each element, which makes of it what it's sensitive to, and
-  nothing where it isn't; an element's own edit goes to it alone. `layers`
-  and `keyed` put scenes one over another, and draw one afresh when its
-  key changes, or when an edit is large enough that drawing afresh costs
-  less. Nothing here compares a list with what it was to find a change: a
-  change arrives as an edit.
+  a function that keeps what it needs for each element; `mapUnderAt` backs
+  the cache with an `Array`, tracks an O(1) structural order invariant
+  (`countBad`), and dispatches targeted context edits (e.g. selection or
+  fold changes) directly to only the affected indices (`mapUnderAt_ok`).
+  `layers` and `keyed` put scenes one over another, and draw one afresh
+  when its key changes, or when an edit is large enough that drawing afresh
+  costs less. Nothing here compares a list with what it was to find a
+  change: a change arrives as an edit.
 - `Rows.lean`: a group's children, each there or not, taken from what
   they were to what they are. What's said of each is what becomes of it
   (it stays, it's moved, or it's drawn again, there or not), and the
@@ -262,9 +263,10 @@ no proofs (`Spike/Candidates.lean`), and how each fared when looked at.
   values. A parameter can have a type and a lambda what it returns; a
   lambda that calls itself needs both. Errors come back at the node
   they're about, which is drawn on red.
-- `Spec.lean`, `Laws.lean`, `ActionLaws.lean`, `Protocol.lean`, `Axioms.lean`:
-  Progred's human-readable behavioral contract (`Progred/Spec.lean`, 40 proved
-  product laws): whole-event undo accounting (`accounted`, `run_joins`,
+- `Spec.lean`, `ViewLaws.lean`, `Laws.lean`, `ActionLaws.lean`, `Protocol.lean`, `Axioms.lean`:
+  Progred's human-readable behavioral contract (`Progred/Spec.lean`, ~330 lines
+  with 40 proved product laws whose proofs live in `Laws.lean`, `ActionLaws.lean`,
+  `Protocol.lean`, and `ViewLaws.lean`): whole-event undo accounting (`accounted`, `run_joins`,
   `undo_redo`, `moving_doc`, `settled_doc`, `asked_first`, `one_open`),
   selection/scroll/escape laws (`escape_leaves`, `scroll_within`,
   `press_nothing`), pure file/clipboard protocol (`save_then_open_doc`,
@@ -316,14 +318,27 @@ can be loaded as read-only libraries (`--lib <file.gid>` or a document's
 list helpers (`hasField`, `isKind`, `elements`, `head`, `tail`, `isEmpty`,
 `nth`, `>`, `≤`).
 
-On a notebook of 1,000 entries (`progred_measure 1000 1000`): the first
-page takes 0.38 s, an arrow key 0.3 ms, a keystroke of typing 0.47 ms, a
-window resize 0.52 ms, a function added 1.4 ms, the frame that tells the
-screen what changed 0.1 to 0.45 ms (22 parts on resize), and a definition
-that a tenth of the entries reach, written, 10 ms. On the Rust version's
-`toolpaths.gid`, one part of 18,963 boxes: the first page 61 ms, an arrow
-key 0.12 ms, a keystroke 0.27 ms, a window resize 84 µs, a frame 0.13 ms.
-`docs/boxes.md` has the table and says what each is made of.
+With O(log N) binary-search targeted part dispatch (`Deui.Lists.mapUnderAt`
++ `Progred/Laid.lean`), O(1) incrementally cached page height (`Kept.height`),
+array-backed bulk piece updates (`applyFastWithHeight`), zero-allocation
+early-exit `Page` queries (`Progred/Page.lean`), and single-pass early-exit
+viewport row updates (`Progred/Shown.lean`), interactive latency stays flat
+from 1,000 to 10,000 entries (`progred_measure 1000`):
+
+- **1,000 entries** (164,002 boxes): wheel `30 µs` (+ `154 µs` frame), arrow
+  key `55 µs` (+ `150 µs` frame), pointer move `0 µs` (+ `158 µs` frame),
+  press `64 µs` (+ `155 µs` frame), typing `181–206 µs` (+ `277–329 µs`
+  frame), window resize `866 µs` (+ `164 µs` frame, 22 parts).
+- **5,000 entries** (820,002 boxes): wheel `47 µs` (+ `143 µs` frame), arrow
+  key `56–94 µs` (+ `155 µs` frame), pointer move `0 µs` (+ `155 µs` frame),
+  press `106 µs` (+ `161 µs` frame), typing `210–232 µs` (+ `445–517 µs`
+  frame), window resize `9.0 ms` (+ `159 µs` frame).
+- **10,000 entries** (1,640,002 boxes): wheel `36 µs` (+ `140 µs` frame),
+  arrow key `69–137 µs` (+ `155 µs` frame), pointer move `0 µs` (+ `153 µs`
+  frame), press `107 µs` (+ `160 µs` frame), typing `258–500 µs`
+  (+ `336–403 µs` frame).
+
+`docs/boxes.md` says what each stage of the box pipeline is made of.
 
 Keys: Tab and Shift+Tab go to the next and previous place a value can go;
 type to fill it, and Return takes the chosen offer (Up and Down choose).

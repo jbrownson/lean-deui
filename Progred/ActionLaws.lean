@@ -529,7 +529,7 @@ theorem undo_redo (w : Window) (hq : quiet w) (hne : w.m.undo ≠ []) :
 
 theorem within_idem (w : Window) (page : Page) (s : Offset) :
     w.within page (w.within page s) = w.within page s := by
-  unfold Window.within
+  unfold Window.within Window.withinHeight
   apply Offset.ext
   show max 0 (min (max 0 (min s.count _)) _) = max 0 (min s.count _)
   omega
@@ -549,7 +549,7 @@ theorem settled_scroll_within (w : Window) :
     w.settled.scroll = w.settled.within w.settled.page w.settled.scroll := by
   unfold Window.settled Window.scrolledTo
   dsimp only
-  rw [scrolled_scroll, scrolled_within_eq, Window.scrolled_page]
+  rw [Window.withinHeight_layout, scrolled_scroll, scrolled_within_eq, Window.scrolled_page]
   exact (within_idem _ _ _).symm
 
 private theorem scroll_within_of_respond (w w' : Window) (e : App.Event) (om : Option Model)
@@ -587,10 +587,10 @@ theorem scroll_within (w : Window) (e : App.Event)
         cases w.other with
         | some _ => exact h
         | none =>
-          rw [scrolled_scroll, scrolled_within_eq, Window.scrolled_page]
+          rw [Window.withinHeight_layout, scrolled_scroll, scrolled_within_eq, Window.scrolled_page]
           exact (within_idem w w.page _).symm
       · simp only [hio, Bool.false_eq_true, ↓reduceIte]
-        rw [scrolled_scroll, scrolled_within_eq, Window.scrolled_page]
+        rw [Window.withinHeight_layout, scrolled_scroll, scrolled_within_eq, Window.scrolled_page]
         exact (within_idem w w.page _).symm
   | press x y btn down clicks mods =>
     by_cases hbd : btn = 0 ∧ down = true

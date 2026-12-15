@@ -61,6 +61,9 @@ new axiom. -/
 /-- info: 'Deui.Lists.mapUnder_ok' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Deui.Lists.mapUnder_ok
 
+/-- info: 'Deui.Lists.mapUnderAt_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Deui.Lists.mapUnderAt_ok
+
 /-- info: 'Deui.Tree.drawn_ok' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Deui.Tree.drawn_ok
 

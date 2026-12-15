@@ -355,38 +355,188 @@ def placedFrom (top : Offset) : List Piece → List (Point × Piece)
 /-- The page's pieces, each with where it is from the page's top left. -/
 def placed (p : Page) : List (Point × Piece) := placedFrom 0 p.pieces
 
+/-- The pieces that show between `top` and `bottom`, walking directly from
+`cur` and stopping as soon as `cur` reaches `bottom` (no intermediate list
+allocation and O(1) early exit past the viewport). -/
+def betweenFrom (top bottom cur : Offset) : List Piece → List (Point × Piece)
+  | [] => []
+  | p :: ps =>
+    if bottom.count ≤ cur.count then []
+    else
+      let next : Offset := cur + (p.height : Offset)
+      let rest := betweenFrom top bottom next ps
+      if top.count < next.count then (⟨0, cur + (p.fitted.extent.ascent : Offset)⟩, p) :: rest
+      else rest
+
 /-- The pieces that show between two heights down the page, each with
 where it is. -/
 def between (p : Page) (top bottom : Offset) : List (Point × Piece) :=
-  p.placed.filter fun (at_, piece) =>
-    (at_.y - (piece.fitted.extent.ascent : Offset)).count < bottom.count &&
-      top.count < (at_.y + (piece.fitted.extent.descent : Offset)).count
+  betweenFrom top bottom 0 p.pieces
+
+/-- The piece at `at_`, walking directly from `cur` and stopping as soon as
+`at_.y` is above `cur` (no intermediate list allocation). -/
+def pieceAtFrom (at_ : Point) (cur : Offset) : List Piece → Option (Point × Piece)
+  | [] => none
+  | p :: ps =>
+    if at_.y.count < cur.count then none
+    else
+      let next : Offset := cur + (p.height : Offset)
+      if at_.y.count < next.count then some (⟨0, cur + (p.fitted.extent.ascent : Offset)⟩, p)
+      else pieceAtFrom at_ next ps
 
 /-- The piece a point of the page is in, with where it is: a piece has
 all the page's width, from its top down to the next one's. -/
 def pieceAt (p : Page) (at_ : Point) : Option (Point × Piece) :=
-  p.placed.find? fun (origin, piece) =>
-    (origin.y - (piece.fitted.extent.ascent : Offset)).count ≤ at_.y.count &&
-      at_.y.count < (origin.y + (piece.fitted.extent.descent : Offset)).count
+  pieceAtFrom at_ 0 p.pieces
 
 /-- Whether the selection is drawn. -/
 def drawn (p : Page) : Bool := p.pieces.any (·.drawn)
 
+/-- Direct scan for the first piece with a selection room (no intermediate list). -/
+def selectedRoomFrom (cur : Offset) : List Piece → Option (Point × Extent)
+  | [] => none
+  | p :: ps =>
+    match p.room with
+    | some (at_, room) => some (at_ + ⟨0, cur + (p.fitted.extent.ascent : Offset)⟩, room)
+    | none => selectedRoomFrom (cur + (p.height : Offset)) ps
+
 /-- Where the selection is drawn, if it is: its room in the first piece
 it's drawn in, from the page's top left. -/
 def selectedRoom (p : Page) : Option (Point × Extent) :=
-  p.placed.findSome? fun (origin, piece) => piece.room.map fun (at_, room) => (at_ + origin, room)
+  selectedRoomFrom 0 p.pieces
 
 /-- Where the text of the line at a path is drawn, in a piece: the left
 end of its baseline, and its room. -/
 def textIn (piece : Piece) (path : Path) : Option (Point × Extent) :=
   (piece.fitted.find path (Mark.isText path)).bind piece.fitted.roomAt
 
+/-- Direct scan for the selected text's room (no intermediate list). -/
+def selectedTextFrom (path : Path) (cur : Offset) : List Piece → Option (Point × Extent)
+  | [] => none
+  | p :: ps =>
+    if p.selection.isSome then
+      match textIn p path with
+      | some (at_, room) => some (at_ + ⟨0, cur + (p.fitted.extent.ascent : Offset)⟩, room)
+      | none => selectedTextFrom path (cur + (p.height : Offset)) ps
+    else selectedTextFrom path (cur + (p.height : Offset)) ps
+
 /-- Where the text of the line that's selected is drawn, from the page's
 top left: it's looked for in the pieces the selection is in. -/
 def selectedText (p : Page) (path : Path) : Option (Point × Extent) :=
-  p.placed.findSome? fun (origin, piece) =>
-    if piece.selection.isSome then (textIn piece path).map fun (at_, room) => (at_ + origin, room) else none
+  selectedTextFrom path 0 p.pieces
+
+/-! ### Equivalence with the placed-list specifications -/
+
+private theorem offset_add_height_ge (cur : Offset) (p : Piece) :
+    cur.count ≤ (cur + (p.height : Offset)).count := by
+  change cur.count ≤ cur.count + (p.height.count : Int); omega
+
+private theorem betweenFrom_eq_nil_of_le (top bottom cur : Offset) (ps : List Piece)
+    (h : bottom.count ≤ cur.count) :
+    (placedFrom cur ps).filter (fun (at_, piece) =>
+      (at_.y - (piece.fitted.extent.ascent : Offset)).count < bottom.count &&
+        top.count < (at_.y + (piece.fitted.extent.descent : Offset)).count) = [] := by
+  induction ps generalizing cur with
+  | nil => rfl
+  | cons p ps ih =>
+    simp only [placedFrom, List.filter_cons]
+    have htop : (cur + (p.fitted.extent.ascent : Offset) - (p.fitted.extent.ascent : Offset)).count = cur.count := by
+      change cur.count + (p.fitted.extent.ascent.count : Int) - (p.fitted.extent.ascent.count : Int) = cur.count
+      omega
+    have hnot : ¬(cur + (p.fitted.extent.ascent : Offset) - (p.fitted.extent.ascent : Offset)).count < bottom.count := by
+      omega
+    simp only [hnot, decide_false, Bool.false_and, Bool.false_eq_true, ↓reduceIte]
+    exact ih (cur + (p.height : Offset)) (Int.le_trans h (offset_add_height_ge cur p))
+
+theorem betweenFrom_eq (top bottom cur : Offset) (ps : List Piece) :
+    betweenFrom top bottom cur ps =
+      (placedFrom cur ps).filter fun (at_, piece) =>
+        (at_.y - (piece.fitted.extent.ascent : Offset)).count < bottom.count &&
+          top.count < (at_.y + (piece.fitted.extent.descent : Offset)).count := by
+  induction ps generalizing cur with
+  | nil => rfl
+  | cons p ps ih =>
+    unfold betweenFrom
+    by_cases hle : bottom.count ≤ cur.count
+    · simp only [hle, ↓reduceIte]
+      exact (betweenFrom_eq_nil_of_le top bottom cur (p :: ps) hle).symm
+    · simp only [hle, ↓reduceIte, placedFrom, List.filter_cons]
+      have hlt : (cur + (p.fitted.extent.ascent : Offset) - (p.fitted.extent.ascent : Offset)).count < bottom.count := by
+        change cur.count + (p.fitted.extent.ascent.count : Int) - (p.fitted.extent.ascent.count : Int) < bottom.count
+        omega
+      have hbot : (cur + (p.fitted.extent.ascent : Offset) + (p.fitted.extent.descent : Offset)).count =
+          (cur + (p.height : Offset)).count := by
+        change cur.count + (p.fitted.extent.ascent.count : Int) + (p.fitted.extent.descent.count : Int) =
+          cur.count + ((p.fitted.extent.ascent.count + p.fitted.extent.descent.count : Nat) : Int)
+        omega
+      simp only [hlt, decide_true, Bool.true_and, hbot]
+      by_cases htop : top.count < (cur + (p.height : Offset)).count
+      · simp only [htop, decide_true, ↓reduceIte, ih]
+      · simp only [htop, decide_false, Bool.false_eq_true, ↓reduceIte, ih]
+
+private theorem pieceAtFrom_eq_none_of_lt (at_ : Point) (cur : Offset) (ps : List Piece)
+    (h : at_.y.count < cur.count) :
+    (placedFrom cur ps).find? (fun (origin, piece) =>
+      (origin.y - (piece.fitted.extent.ascent : Offset)).count ≤ at_.y.count &&
+        at_.y.count < (origin.y + (piece.fitted.extent.descent : Offset)).count) = none := by
+  induction ps generalizing cur with
+  | nil => rfl
+  | cons p ps ih =>
+    simp only [placedFrom, List.find?_cons]
+    have hnot : ¬(cur + (p.fitted.extent.ascent : Offset) - (p.fitted.extent.ascent : Offset)).count ≤ at_.y.count := by
+      change ¬(cur.count + (p.fitted.extent.ascent.count : Int) - (p.fitted.extent.ascent.count : Int) ≤ at_.y.count)
+      omega
+    simp only [hnot, decide_false, Bool.false_and]
+    exact ih (cur + (p.height : Offset)) (Int.lt_of_lt_of_le h (offset_add_height_ge cur p))
+
+theorem pieceAtFrom_eq (at_ : Point) (cur : Offset) (ps : List Piece) :
+    pieceAtFrom at_ cur ps =
+      (placedFrom cur ps).find? fun (origin, piece) =>
+        (origin.y - (piece.fitted.extent.ascent : Offset)).count ≤ at_.y.count &&
+          at_.y.count < (origin.y + (piece.fitted.extent.descent : Offset)).count := by
+  induction ps generalizing cur with
+  | nil => rfl
+  | cons p ps ih =>
+    unfold pieceAtFrom
+    by_cases hlt : at_.y.count < cur.count
+    · simp only [hlt, ↓reduceIte]
+      exact (pieceAtFrom_eq_none_of_lt at_ cur (p :: ps) hlt).symm
+    · simp only [hlt, ↓reduceIte, placedFrom, List.find?_cons]
+      have hge : (cur + (p.fitted.extent.ascent : Offset) - (p.fitted.extent.ascent : Offset)).count ≤ at_.y.count := by
+        change cur.count + (p.fitted.extent.ascent.count : Int) - (p.fitted.extent.ascent.count : Int) ≤ at_.y.count
+        omega
+      have hbot : (cur + (p.fitted.extent.ascent : Offset) + (p.fitted.extent.descent : Offset)).count =
+          (cur + (p.height : Offset)).count := by
+        change cur.count + (p.fitted.extent.ascent.count : Int) + (p.fitted.extent.descent.count : Int) =
+          cur.count + ((p.fitted.extent.ascent.count + p.fitted.extent.descent.count : Nat) : Int)
+        omega
+      simp only [hge, decide_true, Bool.true_and, hbot]
+      by_cases hin : at_.y.count < (cur + (p.height : Offset)).count
+      · simp only [hin, decide_true, ↓reduceIte]
+      · simp only [hin, decide_false, ↓reduceIte, ih]
+
+theorem selectedRoomFrom_eq (cur : Offset) (ps : List Piece) :
+    selectedRoomFrom cur ps =
+      (placedFrom cur ps).findSome? fun (origin, piece) => piece.room.map fun (at_, room) => (at_ + origin, room) := by
+  induction ps generalizing cur with
+  | nil => rfl
+  | cons p ps ih =>
+    simp only [selectedRoomFrom, placedFrom, List.findSome?_cons]
+    cases p.room <;> simp [ih]
+
+theorem selectedTextFrom_eq (path : Path) (cur : Offset) (ps : List Piece) :
+    selectedTextFrom path cur ps =
+      (placedFrom cur ps).findSome? fun (origin, piece) =>
+        if piece.selection.isSome then (textIn piece path).map fun (at_, room) => (at_ + origin, room) else none := by
+  induction ps generalizing cur with
+  | nil => rfl
+  | cons p ps ih =>
+    simp only [selectedTextFrom, placedFrom, List.findSome?_cons]
+    cases p.selection.isSome with
+    | false => simp [ih]
+    | true =>
+      simp only [↓reduceIte]
+      cases textIn p path <;> simp [ih]
 
 end Page
 

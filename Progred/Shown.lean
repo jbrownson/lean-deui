@@ -58,10 +58,33 @@ def row (v : View) (top : Offset) (f : Fitted) : Option Scene :=
   (seen v top f).map fun how => .group ⟨0, top + f.extent.ascent⟩ [how.drawn f]
 
 /-- The rows of parts one under another from `top`: one for each part
-that shows. -/
+that shows. Stops as soon as `top` passes the view's bottom. -/
 def rows (v : View) : Offset → List Piece → List Scene
   | _, [] => []
-  | top, p :: ps => (row v top p.fitted).toList ++ rows v (top + p.height) ps
+  | top, p :: ps =>
+    if v.bottom.count ≤ top.count then []
+    else (row v top p.fitted).toList ++ rows v (top + p.height) ps
+
+private theorem offset_add_height_ge (top : Offset) (p : Piece) :
+    top.count ≤ (top + p.height).count := by
+  change top.count ≤ top.count + (p.height.count : Int); omega
+
+theorem rows_of_le (v : View) (top : Offset) (ps : List Piece) (h : v.bottom.count ≤ top.count) :
+    rows v top ps = [] := by
+  cases ps with
+  | nil => rfl
+  | cons p ps => simp [rows, h]
+
+theorem rows_cons (v : View) (top : Offset) (p : Piece) (ps : List Piece) :
+    rows v top (p :: ps) = (row v top p.fitted).toList ++ rows v (top + p.height) ps := by
+  simp only [rows]
+  by_cases h : v.bottom.count ≤ top.count
+  · simp only [h, ↓reduceIte]
+    have hs : seen v top p.fitted = none := by simp [seen, h]
+    have hr : row v top p.fitted = none := by simp [row, hs]
+    rw [hr, rows_of_le v (top + p.height) ps (Int.le_trans h (offset_add_height_ge top p))]
+    rfl
+  · simp [h]
 
 /-- How far down the bottom of the last of some parts is, the first's top
 at `top`. -/
@@ -73,7 +96,7 @@ theorem rows_append (v : View) (top : Offset) (as bs : List Piece) :
     rows v top (as ++ bs) = rows v top as ++ rows v (past top as) bs := by
   induction as generalizing top with
   | nil => rfl
-  | cons a as ih => simp only [List.cons_append, rows, past, ih, List.append_assoc]
+  | cons a as ih => simp only [List.cons_append, rows_cons, past, ih, List.append_assoc]
 
 /-! ## What becomes of a row -/
 
@@ -111,26 +134,34 @@ theorem becomes_of (v v' : View) (top top' : Offset) (f : Fitted) :
   · rfl
 
 /-- What becomes of each row of parts one under another, for another view
-or another place. -/
+or another place. Stops as soon as both `top` and `top'` pass their views'
+bottoms (no subsequent part can show in either view). -/
 def reseen (v v' : View) : Offset → Offset → List Piece → List (Bool × Becomes)
   | _, _, [] => []
-  | top, top', p :: ps => becomes v v' top top' p.fitted :: reseen v v' (top + p.height) (top' + p.height) ps
+  | top, top', p :: ps =>
+    if v.bottom.count ≤ top.count && v'.bottom.count ≤ top'.count then []
+    else becomes v v' top top' p.fitted :: reseen v v' (top + p.height) (top' + p.height) ps
 
 /-- Each row as it was, with what becomes of it: what the laws are said
 of. -/
 def reseenOf (v v' : View) : Offset → Offset → List Piece → List (Option Scene × Becomes)
   | _, _, [] => []
   | top, top', p :: ps =>
-    (row v top p.fitted, (becomes v v' top top' p.fitted).2) :: reseenOf v v' (top + p.height) (top' + p.height) ps
+    if v.bottom.count ≤ top.count && v'.bottom.count ≤ top'.count then []
+    else (row v top p.fitted, (becomes v v' top top' p.fitted).2) ::
+      reseenOf v v' (top + p.height) (top' + p.height) ps
 
 theorem reseenOf_there (v v' : View) (top top' : Offset) (ps : List Piece) :
     (reseenOf v v' top top' ps).map (fun r => (r.1.isSome, r.2)) = reseen v v' top top' ps := by
   induction ps generalizing top top' with
   | nil => rfl
   | cons p ps ih =>
-    simp only [reseenOf, reseen, List.map_cons, ih]
-    congr 1
-    exact Prod.ext (becomes_there v v' top top' p.fitted).symm rfl
+    simp only [reseenOf, reseen]
+    split
+    · rfl
+    · simp only [List.map_cons, ih]
+      congr 1
+      exact Prod.ext (becomes_there v v' top top' p.fitted).symm rfl
 
 theorem filterMap_cons_toList {A B : Type} (f : A → Option B) (x : A) (xs : List A) :
     (x :: xs).filterMap f = (f x).toList ++ xs.filterMap f := by
@@ -141,60 +172,177 @@ theorem reseenOf_was (v v' : View) (top top' : Offset) (ps : List Piece) :
     (reseenOf v v' top top' ps).filterMap (·.1) = rows v top ps := by
   induction ps generalizing top top' with
   | nil => rfl
-  | cons p ps ih => simp only [reseenOf, rows, filterMap_cons_toList, ih]
+  | cons p ps ih =>
+    simp only [reseenOf]
+    split
+    · rename_i h
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+      exact (rows_of_le v top (p :: ps) h.1).symm
+    · simp only [rows_cons, filterMap_cons_toList, ih]
 
 theorem reseenOf_now (v v' : View) (top top' : Offset) (ps : List Piece) :
     (reseenOf v v' top top' ps).filterMap (fun r => r.2.of r.1) = rows v' top' ps := by
   induction ps generalizing top top' with
   | nil => rfl
-  | cons p ps ih => simp only [reseenOf, rows, filterMap_cons_toList, ih, becomes_of]
+  | cons p ps ih =>
+    simp only [reseenOf]
+    split
+    · rename_i h
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+      exact (rows_of_le v' top' (p :: ps) h.2).symm
+    · simp only [rows_cons, filterMap_cons_toList, ih, becomes_of]
 
-/-! ## One edit of the parts -/
+/-! ## One edit of the parts (single-pass, early-exit past viewport bottom) -/
+
+def editRowsInsert (v : View) (top : Offset) : Nat → Piece → List Piece → List (Bool × Becomes)
+  | i, p, ps =>
+    if v.bottom.count ≤ top.count then []
+    else
+      match i, ps with
+      | 0, ps => (false, .drawn (row v top p.fitted)) :: reseen v v top (top + p.height) ps
+      | _ + 1, [] => [(false, .drawn (row v top p.fitted))]
+      | i + 1, q :: qs => becomes v v top top q.fitted :: editRowsInsert v (top + q.height) i p qs
+
+def editRowsInsertOf (v : View) (top : Offset) : Nat → Piece → List Piece → List (Option Scene × Becomes)
+  | i, p, ps =>
+    if v.bottom.count ≤ top.count then []
+    else
+      match i, ps with
+      | 0, ps => (none, .drawn (row v top p.fitted)) :: reseenOf v v top (top + p.height) ps
+      | _ + 1, [] => [(none, .drawn (row v top p.fitted))]
+      | i + 1, q :: qs => (row v top q.fitted, (becomes v v top top q.fitted).2) :: editRowsInsertOf v (top + q.height) i p qs
+
+def editRowsDelete (v : View) (top : Offset) : Nat → List Piece → List (Bool × Becomes)
+  | i, ps =>
+    if v.bottom.count ≤ top.count then []
+    else
+      match i, ps with
+      | _, [] => []
+      | 0, q :: qs => ((seen v top q.fitted).isSome, .drawn none) :: reseen v v (top + q.height) top qs
+      | i + 1, q :: qs => becomes v v top top q.fitted :: editRowsDelete v (top + q.height) i qs
+
+def editRowsDeleteOf (v : View) (top : Offset) : Nat → List Piece → List (Option Scene × Becomes)
+  | i, ps =>
+    if v.bottom.count ≤ top.count then []
+    else
+      match i, ps with
+      | _, [] => []
+      | 0, q :: qs => (row v top q.fitted, .drawn none) :: reseenOf v v (top + q.height) top qs
+      | i + 1, q :: qs => (row v top q.fitted, (becomes v v top top q.fitted).2) :: editRowsDeleteOf v (top + q.height) i qs
+
+def editRowsUpdate (v : View) (top : Offset) : Nat → List Piece.Edit → List Piece → List (Bool × Becomes)
+  | i, es, ps =>
+    if v.bottom.count ≤ top.count then []
+    else
+      match i, ps with
+      | _, [] => []
+      | 0, q :: qs =>
+        let q' := run Piece.edits es q
+        ((seen v top q.fitted).isSome, .drawn (row v top q'.fitted)) ::
+          reseen v v (top + q.height) (top + q'.height) qs
+      | i + 1, q :: qs => becomes v v top top q.fitted :: editRowsUpdate v (top + q.height) i es qs
+
+def editRowsUpdateOf (v : View) (top : Offset) : Nat → List Piece.Edit → List Piece → List (Option Scene × Becomes)
+  | i, es, ps =>
+    if v.bottom.count ≤ top.count then []
+    else
+      match i, ps with
+      | _, [] => []
+      | 0, q :: qs =>
+        let q' := run Piece.edits es q
+        (row v top q.fitted, .drawn (row v top q'.fitted)) ::
+          reseenOf v v (top + q.height) (top + q'.height) qs
+      | i + 1, q :: qs => (row v top q.fitted, (becomes v v top top q.fitted).2) :: editRowsUpdateOf v (top + q.height) i es qs
 
 /-- What becomes of each row for one edit of the parts, under a view: a
 part that comes is drawn, one that goes isn't, one laid out again is
 drawn again, and the rows under it are seen again where they are now. A
-part only read again changes nothing. -/
+part only read again changes nothing. Stops as soon as `top` passes `v.bottom`. -/
 def editRows (v : View) (ps : List Piece) : Lists.Edit.of (runs Piece.edits) → List (Bool × Becomes)
-  | .insert i p =>
-    let before := ps.take i
-    let top := past 0 before
-    reseen v v 0 0 before ++ (false, .drawn (row v top p.fitted)) :: reseen v v top (top + p.height) (ps.drop i)
-  | .delete i =>
-    let before := ps.take i
-    let top := past 0 before
-    match ps.drop i with
-    | [] => []
-    | q :: after =>
-      reseen v v 0 0 before ++ ((seen v top q.fitted).isSome, .drawn none) :: reseen v v (top + q.height) top after
-  | .update i es =>
-    if Piece.Edit.reads es then []
-    else
-      let before := ps.take i
-      let top := past 0 before
-      match ps.drop i with
-      | [] => []
-      | q :: after =>
-        let q' := run Piece.edits es q
-        reseen v v 0 0 before ++ ((seen v top q.fitted).isSome, .drawn (row v top q'.fitted)) ::
-          reseen v v (top + q.height) (top + q'.height) after
+  | .insert i p => editRowsInsert v 0 i p ps
+  | .delete i => editRowsDelete v 0 i ps
+  | .update i es => if Piece.Edit.reads es then [] else editRowsUpdate v 0 i es ps
 
-theorem remove_split {A : Type} (xs : List A) (i : Nat) : Lists.remove xs i = xs.take i ++ (xs.drop i).drop 1 := by
-  induction xs generalizing i with
-  | nil => simp [Lists.remove]
-  | cons x xs ih =>
-    cases i with
-    | zero => rfl
-    | succ i => simp [Lists.remove, ih]
+private theorem editRowsInsertOf_ok (v : View) (top : Offset) (i : Nat) (p : Piece) (ps : List Piece) :
+    (editRowsInsertOf v top i p ps).map (fun r => (r.1.isSome, r.2)) = editRowsInsert v top i p ps ∧
+      (editRowsInsertOf v top i p ps).filterMap (·.1) = rows v top ps ∧
+      (editRowsInsertOf v top i p ps).filterMap (fun r => r.2.of r.1) = rows v top (Lists.insert ps i p) := by
+  induction ps generalizing top i with
+  | nil =>
+    unfold editRowsInsertOf editRowsInsert
+    by_cases h : v.bottom.count ≤ top.count
+    · simp only [h, ↓reduceIte]
+      exact ⟨rfl, rfl, (rows_of_le v top _ h).symm⟩
+    · simp only [h, ↓reduceIte]
+      cases i with
+      | zero => simp [Lists.insert, reseenOf, reseen, rows_cons, filterMap_cons_toList, rows]
+      | succ i => simp [Lists.insert, rows_cons, filterMap_cons_toList, rows]
+  | cons q qs ih =>
+    unfold editRowsInsertOf editRowsInsert
+    by_cases h : v.bottom.count ≤ top.count
+    · simp only [h, ↓reduceIte]
+      exact ⟨rfl, (rows_of_le v top _ h).symm, (rows_of_le v top _ h).symm⟩
+    · simp only [h, ↓reduceIte]
+      cases i with
+      | zero =>
+        simp only [Lists.insert, List.map_cons, Option.isSome_none, reseenOf_there,
+          filterMap_cons_toList, Option.toList_none, List.nil_append, reseenOf_was, Becomes.of_drawn, reseenOf_now]
+        exact ⟨trivial, trivial, (rows_cons v top p (q :: qs)).symm⟩
+      | succ i =>
+        obtain ⟨h1, h2, h3⟩ := ih (top + q.height) i
+        simp only [Lists.insert, List.map_cons, h1, filterMap_cons_toList, h2, h3, becomes_of, rows_cons]
+        exact ⟨congrArg (· :: _) (Prod.ext (becomes_there v v top top q.fitted).symm rfl), trivial, trivial⟩
 
-theorem update_split (ce : EditStructure) (xs : List ce.Value) (i : Nat) (d : ce.Edit) :
-    Lists.update ce xs i d = xs.take i ++ (match xs.drop i with | [] => [] | q :: after => ce.apply d q :: after) := by
-  induction xs generalizing i with
-  | nil => simp [Lists.update]
-  | cons x xs ih =>
-    cases i with
-    | zero => rfl
-    | succ i => simp [Lists.update, ih]
+private theorem editRowsDeleteOf_ok (v : View) (top : Offset) (i : Nat) (ps : List Piece) :
+    (editRowsDeleteOf v top i ps).map (fun r => (r.1.isSome, r.2)) = editRowsDelete v top i ps ∧
+      (editRowsDeleteOf v top i ps).filterMap (·.1) = rows v top ps ∧
+      (editRowsDeleteOf v top i ps).filterMap (fun r => r.2.of r.1) = rows v top (Lists.remove ps i) := by
+  induction ps generalizing top i with
+  | nil =>
+    unfold editRowsDeleteOf editRowsDelete
+    split <;> exact ⟨rfl, rfl, rfl⟩
+  | cons q qs ih =>
+    unfold editRowsDeleteOf editRowsDelete
+    by_cases h : v.bottom.count ≤ top.count
+    · simp only [h, ↓reduceIte]
+      exact ⟨rfl, (rows_of_le v top _ h).symm, (rows_of_le v top _ h).symm⟩
+    · simp only [h, ↓reduceIte]
+      cases i with
+      | zero =>
+        simp only [Lists.remove, List.map_cons, reseenOf_there, filterMap_cons_toList,
+          reseenOf_was, Becomes.of_drawn, Option.toList_none, List.nil_append, reseenOf_now, rows_cons]
+        have hthere : (row v top q.fitted).isSome = (seen v top q.fitted).isSome := by simp [row]
+        exact ⟨by rw [hthere], trivial, trivial⟩
+      | succ i =>
+        obtain ⟨h1, h2, h3⟩ := ih (top + q.height) i
+        simp only [Lists.remove, List.map_cons, h1, filterMap_cons_toList, h2, h3, becomes_of, rows_cons]
+        exact ⟨congrArg (· :: _) (Prod.ext (becomes_there v v top top q.fitted).symm rfl), trivial, trivial⟩
+
+private theorem editRowsUpdateOf_ok (v : View) (top : Offset) (i : Nat) (es : List Piece.Edit) (ps : List Piece) :
+    (editRowsUpdateOf v top i es ps).map (fun r => (r.1.isSome, r.2)) = editRowsUpdate v top i es ps ∧
+      (editRowsUpdateOf v top i es ps).filterMap (·.1) = rows v top ps ∧
+      (editRowsUpdateOf v top i es ps).filterMap (fun r => r.2.of r.1) =
+        rows v top (Lists.update (runs Piece.edits) ps i es) := by
+  induction ps generalizing top i with
+  | nil =>
+    unfold editRowsUpdateOf editRowsUpdate
+    split <;> exact ⟨rfl, rfl, rfl⟩
+  | cons q qs ih =>
+    unfold editRowsUpdateOf editRowsUpdate
+    by_cases h : v.bottom.count ≤ top.count
+    · simp only [h, ↓reduceIte]
+      exact ⟨rfl, (rows_of_le v top _ h).symm, (rows_of_le v top _ h).symm⟩
+    · simp only [h, ↓reduceIte]
+      cases i with
+      | zero =>
+        simp only [Lists.update, List.map_cons, reseenOf_there, filterMap_cons_toList,
+          reseenOf_was, Becomes.of_drawn, reseenOf_now, rows_cons]
+        have hthere : (row v top q.fitted).isSome = (seen v top q.fitted).isSome := by simp [row]
+        exact ⟨by rw [hthere], trivial, trivial⟩
+      | succ i =>
+        obtain ⟨h1, h2, h3⟩ := ih (top + q.height) i
+        simp only [Lists.update, List.map_cons, h1, filterMap_cons_toList, h2, h3, becomes_of, rows_cons]
+        exact ⟨congrArg (· :: _) (Prod.ext (becomes_there v v top top q.fitted).symm rfl), trivial, trivial⟩
 
 /-- A part only read again has the row it had, and is as high. -/
 theorem rows_read (v : View) (ps : List Piece) (i : Nat) (es : List Piece.Edit) (reads : Piece.Edit.reads es = true)
@@ -205,10 +353,10 @@ theorem rows_read (v : View) (ps : List Piece) (i : Nat) (es : List Piece.Edit) 
     cases i with
     | zero =>
       show rows v top (run Piece.edits es p :: ps) = _
-      simp only [rows, Piece.height, Piece.Edit.reads_fitted es p reads]
+      simp only [rows_cons, Piece.height, Piece.Edit.reads_fitted es p reads]
     | succ i =>
       show rows v top (p :: Lists.update (runs Piece.edits) ps i es) = _
-      simp only [rows, ih]
+      simp only [rows_cons, ih]
 
 /-- **One edit's rows.** The edits made of what becomes of each row take
 the rows of the parts as they were to the rows of the parts after the
@@ -218,45 +366,15 @@ theorem editRows_ok (at_ : Point) (v : View) (ps : List Piece) (e : Lists.Edit.o
       .group at_ (rows v 0 (Lists.edit (runs Piece.edits) e ps)) := by
   cases e with
   | insert i p =>
-    have law := edits_ok at_ []
-      (reseenOf v v 0 0 (ps.take i) ++ (none, .drawn (row v (past 0 (ps.take i)) p.fitted)) ::
-        reseenOf v v (past 0 (ps.take i)) (past 0 (ps.take i) + p.height) (ps.drop i))
-    simp only [List.map_append, List.map_cons, reseenOf_there, List.filterMap_append, filterMap_cons_toList,
-      reseenOf_was, reseenOf_now, List.nil_append, List.length_nil, Option.isSome_none, Becomes.of_drawn,
-      Option.toList_none] at law
-    show run sceneEdits (edits 0 (editRows v ps (.insert i p))) _ = .group at_ (rows v 0 (Lists.insert ps i p))
-    rw [Lists.insert_take_drop, rows_append]
-    simp only [editRows, rows]
-    rw [← rows_append, List.take_append_drop] at law
+    obtain ⟨h1, h2, h3⟩ := editRowsInsertOf_ok v 0 i p ps
+    have law := edits_ok at_ [] (editRowsInsertOf v 0 i p ps)
+    simp only [List.length_nil, List.nil_append, h1, h2, h3] at law
     exact law
   | delete i =>
-    show run sceneEdits (edits 0 (editRows v ps (.delete i))) _ = .group at_ (rows v 0 (Lists.remove ps i))
-    rw [remove_split]
-    simp only [editRows]
-    cases tail : ps.drop i with
-    | nil =>
-      have whole : ps.take i = ps := by
-        have := List.take_append_drop i ps
-        rw [tail, List.append_nil] at this
-        exact this
-      simp only [List.drop_nil, List.append_nil, whole]
-      rfl
-    | cons q after =>
-      have law := edits_ok at_ []
-        (reseenOf v v 0 0 (ps.take i) ++ (row v (past 0 (ps.take i)) q.fitted, .drawn none) ::
-          reseenOf v v (past 0 (ps.take i) + q.height) (past 0 (ps.take i)) after)
-      simp only [List.map_append, List.map_cons, reseenOf_there, List.filterMap_append, filterMap_cons_toList,
-        reseenOf_was, reseenOf_now, List.nil_append, List.length_nil, Becomes.of_drawn, Option.toList_none] at law
-      have was : rows v 0 ps = rows v 0 (ps.take i) ++
-          ((row v (past 0 (ps.take i)) q.fitted).toList ++ rows v (past 0 (ps.take i) + q.height) after) := by
-        conv => lhs; rw [← List.take_append_drop i ps, tail, rows_append]
-        rfl
-      have there : (row v (past 0 (ps.take i)) q.fitted).isSome = (seen v (past 0 (ps.take i)) q.fitted).isSome := by
-        simp [row]
-      rw [was]
-      simp only [List.drop_succ_cons, List.drop_zero, rows_append]
-      rw [there] at law
-      exact law
+    obtain ⟨h1, h2, h3⟩ := editRowsDeleteOf_ok v 0 i ps
+    have law := edits_ok at_ [] (editRowsDeleteOf v 0 i ps)
+    simp only [List.length_nil, List.nil_append, h1, h2, h3] at law
+    exact law
   | update i es =>
     show run sceneEdits (edits 0 (editRows v ps (.update i es))) _ =
       .group at_ (rows v 0 (Lists.update (runs Piece.edits) ps i es))
@@ -267,32 +385,10 @@ theorem editRows_ok (at_ : Point) (v : View) (ps : List Piece) (e : Lists.Edit.o
       rfl
     | false =>
       simp only [Bool.false_eq_true, ↓reduceIte]
-      rw [update_split]
-      cases tail : ps.drop i with
-      | nil =>
-        have whole : ps.take i = ps := by
-          have := List.take_append_drop i ps
-          rw [tail, List.append_nil] at this
-          exact this
-        simp only [List.append_nil, whole]
-        rfl
-      | cons q after =>
-        have law := edits_ok at_ []
-          (reseenOf v v 0 0 (ps.take i) ++
-            (row v (past 0 (ps.take i)) q.fitted, .drawn (row v (past 0 (ps.take i)) (run Piece.edits es q).fitted)) ::
-              reseenOf v v (past 0 (ps.take i) + q.height) (past 0 (ps.take i) + (run Piece.edits es q).height) after)
-        simp only [List.map_append, List.map_cons, reseenOf_there, List.filterMap_append, filterMap_cons_toList,
-          reseenOf_was, reseenOf_now, List.nil_append, List.length_nil, Becomes.of_drawn] at law
-        have was : rows v 0 ps = rows v 0 (ps.take i) ++
-            ((row v (past 0 (ps.take i)) q.fitted).toList ++ rows v (past 0 (ps.take i) + q.height) after) := by
-          conv => lhs; rw [← List.take_append_drop i ps, tail, rows_append]
-          rfl
-        have there : (row v (past 0 (ps.take i)) q.fitted).isSome = (seen v (past 0 (ps.take i)) q.fitted).isSome := by
-          simp [row]
-        rw [was]
-        simp only [rows_append]
-        rw [there] at law
-        exact law
+      obtain ⟨h1, h2, h3⟩ := editRowsUpdateOf_ok v 0 i es ps
+      have law := edits_ok at_ [] (editRowsUpdateOf v 0 i es ps)
+      simp only [List.length_nil, List.nil_append, h1, h2, h3] at law
+      exact law
 
 /-! ## A run of edits, and another view -/
 

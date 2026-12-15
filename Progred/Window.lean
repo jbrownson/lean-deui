@@ -267,11 +267,14 @@ def laid (w : Window) : Laid :=
   let bar := over 0 0 (menuBar l w.width w.m)
   -- The offers, under the caret of what's being typed.
   let offers : List Over :=
-    match offersCard l w.m, typing w.m page with
-    | some card, some (f, at_, room) =>
-      let left : Offset := origin.x + at_.x + caretAlong l f.text f.caret
-      [over (kept w left card) (origin.y + at_.y + room.descent + w.d.px 4) card]
-    | _, _ => []
+    match offersCard l w.m with
+    | some card =>
+      match typing w.m page with
+      | some (f, at_, room) =>
+        let left : Offset := origin.x + at_.x + caretAlong l f.text f.caret
+        [over (kept w left card) (origin.y + at_.y + room.descent + w.d.px 4) card]
+      | none => []
+    | none => []
   -- The open menu, under its heading.
   let menu : List Over :=
     match w.m.menu with
@@ -299,10 +302,18 @@ def Laid.roomOf (laid : Laid) (t : Target) : Option (Point × Extent) :=
   laid.overs.findSome? fun o =>
     (o.placed.rooms.find? fun (mark, _, _) => mark == t).map fun (_, at_, room) => (o.at_ + at_, room)
 
+/-- A scroll kept within a page of total height `h`. -/
+def withinHeight (w : Window) (h : Pixels) (scroll : Offset) : Offset :=
+  let most : Int := (h + w.margin + w.margin).count - (w.height - w.bar).count
+  .ofDevice (max 0 (min scroll.count most))
+
 /-- A scroll kept within the page. -/
 def within (w : Window) (page : Page) (scroll : Offset) : Offset :=
-  let most : Int := (page.height + w.margin + w.margin).count - (w.height - w.bar).count
-  .ofDevice (max 0 (min scroll.count most))
+  w.withinHeight page.height scroll
+
+theorem withinHeight_layout (w : Window) (scroll : Offset) :
+    w.withinHeight w.layout.height scroll = w.within w.page scroll := by
+  simp only [within, Kept.height_eq_page, page]
 
 /-- The window scrolled so the selection shows, with a little room round
 it. -/
@@ -314,7 +325,7 @@ def revealing (w : Window) : Window :=
     let spare : Offset := w.d.px 8
     let baseline : Offset := (w.margin : Offset) + at_.y
     let shown := revealed w.scroll (w.height - w.bar) (baseline - room.ascent - spare) (baseline + room.descent + spare)
-    w.scrolled (within w page shown)
+    w.scrolled (w.withinHeight w.layout.height shown)
 
 /-- The model a window settles on, and whether the window is to be
 scrolled to its selection: a selection resting on a line has the caret
@@ -338,7 +349,7 @@ its page goes. -/
 def scrolledTo (w : Window) (top reveal : Bool) : Window :=
   let w := if top then w.scrolled 0 else w
   let w := if reveal then w.revealing else w
-  w.scrolled (within w w.page w.scroll)
+  w.scrolled (w.withinHeight w.layout.height w.scroll)
 
 /-- A window whose model an event or the world outside has edited, or
 whose size has changed, with what follows: the selection is somewhere
@@ -432,10 +443,10 @@ def respond (w : Window) : App.Event → Window × Option Model
       let by_ : Offset := .ofDevice (dy * (w.d.px 40).count.toFloat).toInt64.toInt
       if w.inOtherPane (App.pointAt x y) then
         match w.other with
-        | some k => (w.scrolledOther (within w ⟨k.pieces⟩ (w.otherScroll - by_)), none)
-        | none => (w.scrolled (within w w.page (w.scroll - by_)), none)
+        | some k => (w.scrolledOther (w.withinHeight k.height (w.otherScroll - by_)), none)
+        | none => (w.scrolled (w.withinHeight w.layout.height (w.scroll - by_)), none)
       else
-        (w.scrolled (within w w.page (w.scroll - by_)), none)
+        (w.scrolled (w.withinHeight w.layout.height (w.scroll - by_)), none)
   | .press x y 0 true clicks mods =>
     let p := App.pointAt x y
     let laid (_ : Unit) := w.laid

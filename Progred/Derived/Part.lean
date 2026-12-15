@@ -202,44 +202,47 @@ theorem seeded_ok : seeded.ok := by
   rw [seedRun_ok]
   rfl
 
-/-- Whether a part is drawn with the same by two states: most keystrokes
-are in another part, and this is all that part does about them. The folds
-are looked through only when they're not the very same. -/
-def sameFor (e : Entry) (seen seen' : Display.Seen) : Bool :=
-  (equal seen'.folds seen.folds || decide (foldsIn e seen'.folds = foldsIn e seen.folds)) &&
-    equal seen'.results seen.results && equal seen'.layouts seen.layouts &&
-    decide (seen'.preset = seen.preset) && equal seen'.projectionErrors seen.projectionErrors &&
-    equal seen'.extraLib seen.extraLib &&
-    decide (seen'.selection.filter (within e) = seen.selection.filter (within e))
+/-- Whether a part is drawn with the same by `seen'` as by its previously
+narrowed state `was`: most keystrokes are in another part, and this is all
+that part does about them. -/
+def sameNarrow (e : Entry) (was seen' : Display.Seen) : Bool :=
+  ((seen'.folds.isEmpty && was.folds.isEmpty) || decide (foldsIn e seen'.folds = was.folds)) &&
+    equal seen'.results was.results && equal seen'.layouts was.layouts &&
+    decide (seen'.preset = was.preset) && equal seen'.projectionErrors was.projectionErrors &&
+    equal seen'.extraLib was.extraLib &&
+    decide (seen'.selection.filter (within e) = was.selection)
 
-theorem narrow_same (e : Entry) (seen seen' : Display.Seen) (h : sameFor e seen seen' = true) :
+theorem narrow_sameNarrow (e : Entry) (seen seen' : Display.Seen)
+    (h : sameNarrow e (narrow e seen) seen' = true) :
     narrow e seen' = narrow e seen := by
-  simp only [sameFor, Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq] at h
+  simp only [sameNarrow, narrow, Bool.and_eq_true, Bool.or_eq_true, List.isEmpty_iff] at h ⊢
   obtain ⟨⟨⟨⟨⟨⟨hf, hres⟩, hl⟩, hp⟩, hpe⟩, hel⟩, hs⟩ := h
   have hf' : foldsIn e seen'.folds = foldsIn e seen.folds := by
-    rcases hf with hf | hf
-    · rw [equal_sound _ _ hf]
-    · exact hf
-  simp only [narrow, hf', equal_sound _ _ hres, equal_sound _ _ hl, hp, equal_sound _ _ hpe,
-    equal_sound _ _ hel, hs]
+    rcases hf with ⟨h1, h2⟩ | hf
+    · rw [h1, h2]; rfl
+    · exact of_decide_eq_true hf
+  simp only [hf', equal_sound _ _ hres, equal_sound _ _ hl, of_decide_eq_true hp,
+    equal_sound _ _ hpe, equal_sound _ _ hel, of_decide_eq_true hs]
 
 section
 variable {cb : EditStructure}
 
 /-- A part by `g`, which is given the part's seed under what the part is
 drawn with: an incremental function of what parts are drawn under and the
-part. It keeps what it was last drawn with: an edit that writes no
-definition, doesn't edit the part and leaves what the part is drawn with
-as it was, gives no edit and asks nothing of `g`. Most keystrokes are in
-another part, and this is all this part does about them. -/
+part. It keeps the narrowed state it was last drawn with: an edit that writes
+no definition, doesn't edit the part and leaves what the part is drawn with
+as it was, gives no edit and returns its cache unchanged. Because the cache
+stores only `narrow e seen`, both output and cache depend on `seen` solely
+through `narrow e seen` (`partOf_narrow`), enabling targeted O(log N) dispatch
+across parts. -/
 def partOf (g : Cached (prod Under (runs Seeds)) (runs cb)) : Cached (prod Under (runs Entry.edits)) (runs cb) where
   Cache := Display.Seen × (compose seeded g).Cache
-  f a := (((compose seeded g).f a).1, (a.1.1, ((compose seeded g).f a).2))
+  f a := (((compose seeded g).f a).1, (narrow a.2 a.1.1, ((compose seeded g).f a).2))
   df k d :=
-    if d.1.2.isEmpty && d.2.isEmpty && sameFor k.2.1 k.1 d.1.1 then ([], (d.1.1, k.2))
+    if d.1.2.isEmpty && d.2.isEmpty && sameNarrow k.2.1 k.1 d.1.1 then ([], k)
     else
       let made := (compose seeded g).df k.2 d
-      (made.1, (d.1.1, made.2))
+      (made.1, (narrow made.2.1 d.1.1, made.2))
 
 /-- A part by `g` depends on the state only by what the part is drawn
 with. -/
@@ -248,32 +251,41 @@ theorem seeded_narrow (g : Cached (prod Under (runs Seeds)) (runs cb)) (seen see
     (compose seeded g).f ((seen', cells), e) = (compose seeded g).f ((seen, cells), e) := by
   simp only [compose, seeded, h]
 
+/-- Both output and cache of `partOf g` depend on `seen` only through `narrow e seen`. -/
+theorem partOf_narrow (g : Cached (prod Under (runs Seeds)) (runs cb)) (seen seen' : Display.Seen) (cells : Cells)
+    (e : Entry) (h : narrow e seen' = narrow e seen) :
+    (partOf g).f ((seen', cells), e) = (partOf g).f ((seen, cells), e) := by
+  simp only [partOf, h, seeded_narrow g seen seen' cells e h]
+
 theorem partOf_ok (g : Cached (prod Under (runs Seeds)) (runs cb)) (hg : g.ok) : (partOf g).ok := by
   intro a d
   obtain ⟨⟨seen, cells⟩, e⟩ := a
   obtain ⟨⟨seen', ces⟩, ds⟩ := d
   have law := compose_ok _ _ seeded_ok hg ((seen, cells), e) ((seen', ces), ds)
   show (run cb _ ((compose seeded g).f ((seen, cells), e)).1, _) =
-    (((compose seeded g).f _).1, (seen', ((compose seeded g).f _).2))
+    (((compose seeded g).f _).1, (narrow (run Entry.edits ds e) seen', ((compose seeded g).f _).2))
   simp only [partOf]
-  cases hq : (ces.isEmpty && ds.isEmpty && sameFor ((compose seeded g).f ((seen, cells), e)).2.1 seen seen') with
+  cases hq : (ces.isEmpty && ds.isEmpty && sameNarrow ((compose seeded g).f ((seen, cells), e)).2.1 (narrow e seen) seen') with
   | true =>
     simp only [Bool.and_eq_true, List.isEmpty_iff] at hq
     obtain ⟨⟨h1, h2⟩, h3⟩ := hq
     subst h1
     subst h2
+    have hn : narrow e seen' = narrow e seen := narrow_sameNarrow e seen seen' h3
     have same : (compose seeded g).f ((seen', cells), e) = (compose seeded g).f ((seen, cells), e) :=
-      seeded_narrow g seen seen' cells e (narrow_same e seen seen' h3)
+      seeded_narrow g seen seen' cells e hn
     simp only [ite_true]
-    show (((compose seeded g).f ((seen, cells), e)).1, (seen', ((compose seeded g).f ((seen, cells), e)).2)) =
-      (((compose seeded g).f ((seen', cells), e)).1, (seen', ((compose seeded g).f ((seen', cells), e)).2))
-    rw [same]
+    show (((compose seeded g).f ((seen, cells), e)).1, (narrow e seen, ((compose seeded g).f ((seen, cells), e)).2)) =
+      (((compose seeded g).f ((seen', cells), e)).1, (narrow e seen', ((compose seeded g).f ((seen', cells), e)).2))
+    rw [same, hn]
   | false =>
     simp only [Bool.false_eq_true, ite_false]
     have l1 := congrArg Prod.fst law
     have l2 := congrArg Prod.snd law
     simp only at l1 l2
-    exact Prod.ext l1 (Prod.ext rfl l2)
+    have le : ((compose seeded g).df ((compose seeded g).f ((seen, cells), e)).2 ((seen', ces), ds)).2.1 =
+        run Entry.edits ds e := congrArg Prod.fst l2
+    exact Prod.ext l1 (Prod.ext (by rw [le]) l2)
 
 end
 
