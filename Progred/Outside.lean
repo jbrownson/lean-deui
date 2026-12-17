@@ -1,6 +1,7 @@
 import Progred.Window
 import Progred.Skinny
 import Progred.Protocol
+import Progred.Evaluation
 
 /-!
 What reaches the editor from outside its pure update: fresh cell ids, what
@@ -13,9 +14,8 @@ namespace Progred.Outside
 
 open Progred Deui
 
-/-- What an expression gave, remembered by the Lean it became, so an edit
-elsewhere doesn't run it again. -/
-abbrev Memo := IO.Ref (List (String × Outcome))
+/-- The runtime's answers before translating diagnostics back to the document. -/
+abbrev Memo := IO.Ref (Evaluation.Answers (Except (List Run.Problem) Run.Shown))
 
 /-- A message with the Lean names of the document's cells, `p_` or `d_` and
 the cell's id, as the cells are shown. -/
@@ -39,35 +39,33 @@ def named (m : Model) (message : String) : String := Id.run do
 
 /-- What each evaluation in the document gives. -/
 unsafe def evaluate (rt : Run.Runtime) (memo : Memo) (m : Model) : IO (List (Value × Outcome)) := do
-  let known ← memo.get
-  let mut results := []
-  let mut kept := []
+  let mut known ← memo.get
+  let mut count := 0
+  let mut results := #[]
   for e in Skinny.expressions m.doc do
     match Skinny.convert m.doc m.library e with
-    | .error f => results := results ++ [(e, Outcome.failed f.message)]
+    | .error f => results := results.push (e, Outcome.failed f.message)
     | .ok (commands, term, nodes) =>
-      let key := String.join (commands.toList.map toString) ++ " ⊢ " ++ toString term
-      let outcome ← match known.find? (·.1 == key) with
-        | some (_, o) => pure o
-        | none =>
-          match ← rt.eval commands term with
-          | .ok s =>
-            match s.layout with
-            | some v =>
-              if (Node.read v).isSome then pure (Outcome.layout v s.type)
-              else pure (Outcome.value s.value s.type)
-            | none => pure (Outcome.value s.value s.type)
-          | .error ps =>
-            let at_ := (ps.head?.bind fun p => nodes[p.node - 1]?).join
-            pure (Outcome.failed (named m ((ps.head?.map (·.message)).getD "it failed")) (if (ps.head?.map (·.node)).getD 0 == 0 then none else at_))
-      results := results ++ [(e, outcome)]
-      kept := (key, outcome) :: kept
-  memo.set kept
-  return results
+      let (answer, next) ← Evaluation.ask (fun q => rt.eval q.commands q.term) known ⟨commands, term⟩
+      known := next
+      count := count + 1
+      let outcome := match answer with
+        | .ok s =>
+          match s.layout with
+          | some v =>
+            if (Node.read v).isSome then Outcome.layout v s.type
+            else Outcome.value s.value s.type
+          | none => Outcome.value s.value s.type
+        | .error ps =>
+          let node := (ps.head?.map (·.node)).getD 0
+          let at_ := if node == 0 then none else nodes[node - 1]?.join
+          Outcome.failed (named m ((ps.head?.map (·.message)).getD "it failed")) at_
+      results := results.push (e, outcome)
+  memo.set (Evaluation.keep known count)
+  return results.toList
 
-/-- Projections that are functions, by the Lean they became, so one is
-elaborated once. -/
-abbrev Functions := IO.Ref (List (String × (Value → Value)))
+/-- A projection function or its raw diagnostic, by the exact syntax elaborated. -/
+abbrev Functions := IO.Ref (Evaluation.Answers (Except (List Run.Problem) (Value → Value)))
 
 /-- Every record of a kind in a value, after those found. -/
 partial def recordsOf (k : CellId) (found : Array Value) : Value → Array Value
@@ -83,8 +81,8 @@ the kind in the document, together with any errors by kind cell so the UI
 can show them on affected records. -/
 unsafe def project (rt : Run.Runtime) (functions : Functions) (m : Model) :
     IO (List (Value × Value × Value) × List (CellId × String)) := do
-  let known ← functions.get
-  let mut kept := []
+  let mut known ← functions.get
+  let mut count := 0
   let mut out := #[]
   let mut errs := #[]
   for (c, d) in m.doc.cells.toList do
@@ -97,22 +95,19 @@ unsafe def project (rt : Run.Runtime) (functions : Functions) (m : Model) :
           match Skinny.function m.doc m.library p with
           | .error f => errs := errs.push (c, f.message)
           | .ok (commands, term) =>
-            let key := String.join (commands.toList.map toString) ++ " ⊢ " ++ toString term
-            let f ← match known.find? (·.1 == key) with
-              | some (_, f) => pure (some f)
-              | none =>
-                match ← rt.function commands term with
-                | .ok f => pure (some f)
-                | .error ps =>
-                  errs := errs.push (c, named m ((ps.head?.map (·.message)).getD "it failed"))
-                  pure none
-            if let some f := f then
-              kept := (key, f) :: kept
+            let (answer, next) ← Evaluation.ask (fun q => rt.function q.commands q.term)
+              known ⟨commands, term⟩
+            known := next
+            count := count + 1
+            match answer with
+            | .error ps =>
+              errs := errs.push (c, named m ((ps.head?.map (·.message)).getD "it failed"))
+            | .ok f =>
               let records := m.doc.cells.toList.foldl (fun found (_, v) => recordsOf c found v)
                 ((m.doc.root.map (recordsOf c #[])).getD #[])
               for v in records do
                 out := out.push (source, v, f v)
-  functions.set kept
+  functions.set (Evaluation.keep known count)
   return (out.toList, errs.toList)
 
 /-- A clipboard: the window's, or one that stands in for it. -/
@@ -230,8 +225,9 @@ def syncPass (files : Files) (dialogs : Dialogs) (clipboard : Clipboard) (m : Mo
     m' := answered
     changed := true
   if let some path := m'.saveAsked then
-    let result ← files.write path (Protocol.savePayload m)
-    m' := Protocol.saved m' path result
+    let request := Protocol.save m' path
+    let result ← files.write path request.1
+    m' := request.2 result
     changed := true
   if let some path := m'.openAsked then
     let read ← match ← files.read path with
@@ -277,15 +273,9 @@ never stall — even on a slow or diverging `partial def`. Only one worker
 task runs at a time, owned exclusively between launch and completion, so
 `memo` and `functions` need no locks; rapid edits coalesce in `queued`. -/
 
-/-- The result of one background evaluation and projection pass. -/
-structure EvalOutput where
-  results : List (Value × Outcome)
-  layouts : List (Value × Value × Value)
-  projErrs : List (CellId × String)
-
 /-- Single-worker background evaluator state, touched only on the UI thread. -/
 structure AsyncEval where
-  task : IO.Ref (Option (Task (Except IO.Error EvalOutput)))
+  task : IO.Ref (Option (Task (Except IO.Error Protocol.EvalOutput)))
   queued : IO.Ref (Option Model)
 
 def AsyncEval.new : IO AsyncEval := do
@@ -308,7 +298,7 @@ unsafe def editsAsync (rt : Run.Runtime) (memo : Memo) (functions : Functions) (
       async.task.set none
       match t.get with
       | .ok out =>
-        let (m'', evalChanged) := Protocol.applyEval m' out.results out.layouts out.projErrs
+        let (m'', evalChanged) := Protocol.finished m' (← async.queued.get) out
         m' := m''
         if evalChanged then changed := true
       | .error _ => pure ()

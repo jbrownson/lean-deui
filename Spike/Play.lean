@@ -130,21 +130,25 @@ def Tally.note (t : Tally) (name : String) (ok : Bool) (trail : String) : IO Uni
         rows.filter (·.1 != name)
     | none => (name, 1, (if ok then 0 else 1), (if ok then "" else trail)) :: rows
 
-/-- Whether what an event did to the document is something undo knows
-of: nothing; a step, which taken back gives the document before; a
-keystroke joined to a run of typing; a step taken back, or made again; or
-another document, with no changes lost unasked. -/
+/-- Compare every document reached through the two stacks, nearest first. -/
+def sameHistory : List Document → List Document → Bool
+  | [], [] => true
+  | a :: as, b :: bs => sameDocument a b && sameHistory as bs
+  | _, _ => false
+
+/-- Check the documents reachable by undo and redo after one event. -/
 def accounted (a b : Model) : Bool :=
-  let same := sameDocument a.doc b.doc
-  (same && b.undo.length == a.undo.length && b.redo.length == a.redo.length) ||
-  (b.undo.length == a.undo.length + 1 && b.redo.isEmpty && sameDocument b.undone.doc a.doc) ||
-  (a.typingRun && b.undo.length == a.undo.length && !a.undo.isEmpty && b.redo.isEmpty &&
-    sameDocument b.undone.doc a.undone.doc) ||
-  (b.undo.length + 1 == a.undo.length && b.redo.length == a.redo.length + 1 && sameDocument b.doc a.undone.doc &&
-    sameDocument b.redone.doc a.doc) ||
-  (b.redo.length + 1 == a.redo.length && b.undo.length == a.undo.length + 1 && sameDocument b.doc a.redone.doc &&
-    sameDocument b.undone.doc a.doc) ||
-  (b.undo.isEmpty && b.redo.isEmpty && (!a.dirty || a.prompt.isSome))
+  let past := a.past
+  let future := a.future
+  let past' := b.past
+  let future' := b.future
+  (sameDocument a.doc b.doc && sameHistory past' past && sameHistory future' future) ||
+  (b.redo.isEmpty && sameHistory past' (a.doc :: past)) ||
+  (a.typingRun && !a.undo.isEmpty && b.redo.isEmpty && sameHistory past' past) ||
+  (sameHistory past (b.doc :: past') && sameHistory future' (a.doc :: future)) ||
+  (sameHistory future (b.doc :: future') && sameHistory past' (a.doc :: past)) ||
+  (b.undo.isEmpty && b.redo.isEmpty && sameDocument b.doc {} &&
+    (!a.dirty || a.prompt matches some (.discard .new _)))
 
 /-- Where a window's selection is: its path and stage. -/
 def whereAt (w : Boxed.Window) : Option (Path × Stage) := w.m.selection.map fun s => (s.path, s.stage)

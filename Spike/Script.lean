@@ -58,6 +58,7 @@ def script (s : String) : List App.Event :=
         else if inner.startsWith "s-" then (1, (inner.drop 2).toString)
         else (0, inner)
       match name with
+      | "close" => [.close]
       | "enter" => key 13 mods
       | "tab" => key 9 mods
       | "back" => key 127 mods

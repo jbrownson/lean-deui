@@ -83,6 +83,18 @@ def saved (m : Model) (path : String) (result : Except String Unit) : Model :=
   | .ok () => { m with dirty := false, file := some path, prompt := none, saveAsked := none }
   | .error e => { m with prompt := some (.path true (.of path) (some e)), saveAsked := none }
 
+/-- The bytes to send and how to handle the answer belong to one
+snapshot, taken after any paste and dialog answers in this batch. -/
+def save (m : Model) (path : String) : String × (Except String Unit → Model) :=
+  (savePayload m, saved m path)
+
+/-- The document marked clean is exactly the one sent to the file. -/
+theorem save_snapshot (m : Model) (path : String) (others : List (String × CellId)) :
+    let request := save m path
+    let after := request.2 (.ok ())
+    after.doc = m.doc ∧ after.dirty = false ∧ GidText.load others request.1 = .ok after.doc :=
+  ⟨rfl, rfl, GidText.load_write m.doc m.library others⟩
+
 /-- Apply the outcome of reading and parsing a document from `path`. -/
 def opened (m : Model) (path : String) (result : Except String Document) : Model :=
   match result with
@@ -104,6 +116,35 @@ def applyEval (m : Model) (results : List (Value × Outcome))
   let (m, c2) := if layouts != m.layouts.val then (m.change (.layouts ⟨layouts⟩), true) else (m, false)
   let (m, c3) := if projErrs != m.projectionErrors.val then (m.change (.projectionErrors ⟨projErrs⟩), true) else (m, false)
   (m, c1 || c2 || c3)
+
+/-- The result of one background evaluation and projection pass. -/
+structure EvalOutput where
+  results : List (Value × Outcome)
+  layouts : List (Value × Value × Value)
+  projErrs : List (CellId × String)
+
+/-- Only one task can be running. A queued model supersedes its answers,
+as does an edit in the current batch that has yet to be queued. -/
+def finished (m : Model) (queued : Option Model) (out : EvalOutput) : Model × Bool :=
+  if m.stale || queued.isSome then (m, false)
+  else applyEval m out.results out.layouts out.projErrs
+
+/-- A superseded evaluation changes nothing, including projected layouts
+and errors, even on the tick that a new edit arrives. -/
+theorem superseded_eval (m : Model) (queued : Option Model) (out : EvalOutput)
+    (h : m.stale = true ∨ queued.isSome = true) : finished m queued out = (m, false) := by
+  simp only [finished, Bool.or_eq_true_iff.mpr h, ite_true]
+
+/-- With no newer edit waiting, the finished pass supplies all three
+answers together and leaves the document alone. -/
+theorem current_eval (m : Model) (out : EvalOutput) (h : m.stale = false) :
+    let reply := finished m none out
+    let after := if reply.2 then reply.1 else m
+    after.doc = m.doc ∧ after.results = out.results ∧ after.layouts.val = out.layouts ∧
+      after.projectionErrors.val = out.projErrs := by
+  simp only [finished, h, Option.isSome_none, Bool.false_or, Bool.false_eq_true, ite_false, applyEval]
+  split <;> split <;> split <;> rename_i hr hl he <;> simp only [bne_iff_ne, ne_eq, Decidable.not_not] at hr hl he <;>
+    refine ⟨rfl, ?_, ?_, ?_⟩ <;> first | rfl | symm; assumption
 
 /-! ## File Laws -/
 

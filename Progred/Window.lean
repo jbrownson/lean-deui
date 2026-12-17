@@ -433,6 +433,7 @@ def unasked (w : Window) (laid : Unit → Laid) : App.Event → Option Model
         | _ => none
       let moved := Model.menuMoved w.m on
       if moved.menu == w.m.menu then none else some moved
+  | .close => some (Model.perform w.reading (Model.menuClosed w.m) .quit)
   | _ => none
 
 /-- An event answered: the window with what's its own done, which is its

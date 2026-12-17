@@ -14,11 +14,12 @@ While background Skinny evaluation is in flight, events wait up to 16 ms
 so results land promptly without burning CPU when idle. -/
 unsafe def loop (screen : Screen.Window) (give : Model → IO (List Model.Edit)) (async : Outside.AsyncEval)
     (titled : IO.Ref String) (w : Boxed.Window) (redraw : Bool := true) : IO Unit := do
-  -- Quit, asked from the menu or by its key, ends the program.
+  -- The command or a confirmed discard ends the program.
   if w.m.quitAsked then IO.Process.exit 0
   let edits ← give w.m
   let (w, outsideChanged) :=
     if edits.isEmpty then (w, false) else ((w.edited edits).settled, true)
+  if w.m.quitAsked then IO.Process.exit 0
   -- The window's title is the file's name, marked while there are changes that aren't saved.
   let title := s!"{if w.m.dirty then "* " else ""}{(w.m.file.map Model.nameOf).getD "untitled"} - Progred"
   if title != (← titled.get) then
@@ -32,8 +33,8 @@ unsafe def loop (screen : Screen.Window) (give : Model → IO (List Model.Edit))
     else pure w
   let waitMs : UInt32 := if ← async.busy then 16 else 4294967295
   let es ← screen.eventsWithin waitMs
-  unless es.any (· matches .close) do
-    loop screen give async titled (es.foldl Boxed.Window.step w) (!es.isEmpty)
+  let next := es.foldl (fun w e => if w.m.quitAsked then w else w.step e) w
+  loop screen give async titled next (!es.isEmpty)
 
 /-- Parse CLI arguments: `--bench-draw`, repeatable `--lib <file.gid>`, and an
 optional document path. -/
@@ -63,7 +64,6 @@ unsafe def main (args : List String) : IO Unit := do
   let docLibs ← Outside.loadLibraries Outside.Files.onDisk baseDir doc.libraryPaths
   let flagLibs ← Outside.loadLibraries Outside.Files.onDisk "" cliLibs
   let extraLib : Library := Library.merge flagLibs docLibs
-  let library : Library := Library.merge extraLib Builtin.library
   let rt ← Run.Runtime.load
   let memo ← IO.mkRef []
   let functions ← IO.mkRef []
@@ -80,7 +80,7 @@ unsafe def main (args : List String) : IO Unit := do
     ⟨Screen.clipboardSet, Screen.clipboardGet⟩
   let screen ← Screen.Window.open "Progred" 1000 720
   let (width, height) ← screen.size
-  let initModel : Model := { doc, library, extraLib := ⟨extraLib⟩, file }
+  let initModel : Model := { doc, extraLib := ⟨extraLib⟩, file }
   let w : Boxed.Window := { m := initModel.taken, d := ← screen.density, width, height }
   if benchDraw then
     let scene := w.scene

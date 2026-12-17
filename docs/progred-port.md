@@ -296,8 +296,11 @@ completion, defs' `projection` and `offers`, handlers written in Grap.
   names, and the cells the definitions of its kind, its function or
   itself name. So a definition written draws again the nodes with that
   key, their kids kept (`Tree.refresh`), and that holds for every form
-  with no proof of its own. A key left out would show as a name not
-  drawn.
+  independently of the form. For the actual forms, `Boxed.own_shape`
+  proves that these keys are sufficient. `Spec.projected_page` compares
+  the retained page with a fresh drawing whose forms may consult every
+  definition. Omitting the name of a notebook's missing entries field
+  broke this proof.
 - **A node sees the selection only at its own path, or a step in**
   (`seenBy`), and of what evaluations and functions gave, and of what
   errors are about, only what's for its own value (`view`). A keystroke
@@ -678,7 +681,9 @@ driven under Xvfb):
   Backspace to a hole and then away; text, numbers and names typed in place and
   written through, a run of typing one undo step; undo and redo of the
   document, the selection and folds; Space folds a cell; clicks select, and
-  take an offer; the wheel scrolls; the window resizes.
+  take an offer; the wheel scrolls; the window resizes. If a projection
+  draws the same place twice, Tab uses its first occurrence in both
+  directions (`Piece.seek_nearest`, `Spec.tab_progress`).
   Return on a call's argument or an evaluation's expression adds a peer of
   the entry they're in, not a field on the call. Up and Down go to the
   first stop of the line above or below, as the Rust version's do.
@@ -703,9 +708,11 @@ driven under Xvfb):
   asks instead, with a card that the path is typed into (a line of text
   with a line's keys, and Ctrl+V pastes into it). A path that can't be read, made sense
   of or written leaves the document as it is and the card says why.
-  New, Open and Quit ask first when there are changes that aren't
-  saved, in the platform's message box, or on a card where that can't
-  be shown; Save with no file asks where to. The file's name is in the
+  New, Open and Quit ask first when there are unsaved changes. A native
+  close request goes through Quit (`Spec.close_dirty`). The platform's
+  message box asks, with a card as fallback. Save with no file asks where
+  to. A paste in the same batch precedes the save. The exact document
+  sent is the one marked clean on success (`Spec.save_snapshot`). The file's name is in the
   window's title and at the bar's right, marked while there are such
   changes. The dialog was tried here with a stand-in for zenity, there
   being no desktop: a file opened, one saved to, a dialog left. The
@@ -751,10 +758,25 @@ driven under Xvfb):
 - Custom `offers` on definitions (a field def's `offers` list ranks custom
   offers first when filling that field, `customOffers_included`) and external
   `.gid` document libraries (`--lib <file.gid>` on the command line or a
-  document's `libraries` field, merged read-only without shadowing built-ins or
-  the document's own cells, `library_merge_lookup`).
-- Asynchronous Skinny evaluation (`Outside.editsAsync`) in the interactive
-  window so slow or diverging code doesn't freeze editing.
+  document's `libraries` field at startup). The document takes precedence
+  over external libraries, which take precedence over built-ins. This
+  order applies to editing, forms, and definitions opened by a fold
+  (`Derived.lookup_eq`, `Derived.target_fold`, `Spec.projected_page`).
+- The interactive window runs Skinny evaluation on a single worker.
+  A pending edit or a newer queued model supersedes the worker's reply
+  (`Spec.superseded_eval`). A current reply updates results, layouts and
+  errors together (`Spec.current_eval`). For a fixed evaluator, reusing
+  raw replies by exact Lean syntax agrees with evaluating afresh
+  (`Spec.evaluation_reuse`). Error names and paths are resolved anew.
+- Ctrl/Cmd-drag scrubs numbers as one undo step. Live vector drawings
+  can link a graphic to a source value (`examples/iop-tree.gid`).
+- `Spec.accounted` describes what one atomic event can do to the
+  documents reachable through the entire undo and redo history.
+  `Spec.undo_history` and `Spec.redo_history` establish the transfers
+  made by the keyboard shortcuts. `Spec.write_here` and `Spec.write_apart`
+  describe which stored values a write can affect, including through
+  aliases. `Spec.typed_text` follows a character typed into a text
+  literal through the whole event to the changed bytes.
 - The page by derivative, down to a value's own boxes
   (`docs/boxes.md`): delimiters as tall as what they're round, a stacked
   list between one bracket down each side, a record's fields hugging
@@ -764,13 +786,13 @@ driven under Xvfb):
 
 Not here yet:
 
-- Number scrubbing; names made of parts.
+- Names made of parts.
 - Of hover: the other places what the pointer is on is are marked for a
   cell only, the Rust version's also for the same place in a cell drawn
   twice, which one view doesn't do. An offers card that
   comes up under a pointer left still doesn't hide what's hovered
   beneath it until the pointer moves.
-- The Rust layout's other nodes (`drawing`, `at`, `jump`, handlers);
+- The remaining Rust layout nodes (`at`, `jump`, handlers);
   a projection's fields it doesn't draw, which aren't shown.
 - Definitions that refer to each other in a circle; `match`, structures:
   Skinny is expressions, `let` bindings, lambdas, calls and types.
@@ -789,8 +811,9 @@ Not here yet:
     kids. A value on the way to a change is chosen and placed again with
     its kids as they stand, so it costs its width. A sequence held as a
     tree would make these the logarithm.
-  - Every part is asked about every edit, and says it's untouched: an
-    arrow key in a notebook of 1,000 entries is 0.6 ms, most of it that.
+  - `Boxed.targets` can restrict notebook edits to the entries reached
+    by a changed selection, fold or definition. A change of preset,
+    library or evaluation results can still require visiting all parts.
   - An arrow key reads the lines of stops of its whole part.
   - A fold changed sends the walk that hangs cells again to every place
     in the part a fold is set, before or after: the folds arrive whole,
@@ -827,32 +850,17 @@ Not here yet:
   alone. A whole document, or a root written whole, has its parts cleared
   and filled again, with nothing matched against what was there.
 - Entry numbers, which the Rust version shows in a margin.
-- `emitted_all` says a model's edits give the model, for one that
-  still has the base it was taken up with. The window's own model is one
-  taken up, by its type, and what settling does to it keeps the base
-  (`grounding_base`). Nothing says a handler gives such a one back: `taken`, `Change.apply` and `Edit.apply` start a
-  model anew, and a handler that used one midway, or gave back another
-  model altogether, would lose what was noted before. None does, and
-  setting a field can't do it.
-- Laws about Progred beyond its page: `paged_ok` and `Kept.pieces_eq` say
-  the page the window keeps is the model's page laid out from nothing, and
-  `Window.play_grounded` that the selection is somewhere it draws. The
-  scene is made from the page at each drawing, with no law of its own
-  but that what's cut to the window is what shows of it
-  (`Placed.cut_leaves`). That second one is a guard proved to be in the right
-  place: it says where the selection can't be, not that a key leaves it
-  where it should. `write_undone` says a step taken back gives the
-  document back, and a change to the document that isn't a step doesn't
-  compile; `write_doc` says the document after a step is the
-  writes asked for and nothing else; nothing says a handler asks for
-  the write where the selection was. A change kept for a step back
-  holds a location and a value as plain data, so nothing in its type
-  ties it to the document it was made for: the laws are about a change
-  made to that document, which is the only one `undone` and `redone`
-  make it to. `retype_typed` says that typing in a line leaves
-  the caret in the text typed, the document's or a draft's; the room
-  the caret is drawn over is found by the text's mark (`Page.textIn`),
-  and no law says it's found. What
-  runs outside the pure update (Lean, the files, the clipboard) isn't in
-  any law, and Lean's results are remembered there by the code they came
-  from.
+- The event proofs cover atomic events. Text input can also arrive in a
+  batch of multiple characters. The fuzz checks those one character at a
+  time. The history laws describe documents at every depth, with folds
+  checked on the immediate round trip. They leave the intent of many
+  individual commands open.
+- Tab's progress within a fixed piece leaves open how to reason about
+  the full walk when selecting a place changes the page or creates an
+  entry point. A custom projection may show different fields at different
+  widths. The built-in choice laws in `Spec` cover the outer alternatives.
+- `Window.play_frame` covers the edits sent to the screen. The native
+  renderer is checked separately against redrawing the scene. Likewise
+  the file, clipboard and evaluation laws cover the pure protocol. File
+  system behavior, task scheduling and the Lean runtime are outside the
+  proofs. A diverging evaluation can still keep the next task waiting.

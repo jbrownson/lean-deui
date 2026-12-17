@@ -33,7 +33,6 @@ inductive Change where
 nothing else does. -/
 structure Read where
   doc : Document := {}
-  library : Library := Builtin.library
   selection : Option Selection := none
   folds : List (Path × Bool) := []
   /-- What evaluations gave, by expression; `stale` when the document has
@@ -49,6 +48,9 @@ structure Read where
   /-- Extra read-only library cells loaded from external `.gid` library
   documents, held as one shared object for O(1) layout comparison. -/
   extraLib : Shared Library := ⟨[]⟩
+
+/-- Extra definitions precede the built-ins for both editing and drawing. -/
+def Read.library (r : Read) : Library := Library.merge r.extraLib.val Builtin.library
 
 /-- What the view reads, with a change made to it. -/
 def Change.read : Change → Read → Read
@@ -947,6 +949,84 @@ theorem enact_undone_of_doc (m a : Model) (changes : List Change) (typing : Bool
     changing_doc_eq (m.changing changes).2 hdoc
   have h2 := changing_back changes m
   exact ⟨(congrArg (·.root) h1).trans h2.1, fun k => (congrArg (·.cells[k]?) h1).trans (h2.2.1 k), rfl⟩
+
+/-! ## The documents in the history -/
+
+/-- Read a stack as the documents its steps give, nearest first. This is
+a specification. The editor only keeps the steps. -/
+def documents (doc : Document) : List (List Change) → List Document
+  | [] => []
+  | step :: rest =>
+    let previous := (({ doc } : Model).changing step).1.doc
+    previous :: documents previous rest
+
+/-- The documents reachable by successive undos, nearest first. -/
+def past (m : Model) : List Document := documents m.doc m.undo
+
+/-- The documents reachable by successive redos, nearest first. -/
+def future (m : Model) : List Document := documents m.doc m.redo
+
+/-- An undo visits the first document of the past and leaves the rest. -/
+theorem past_undo (m : Model) (h : m.undo ≠ []) :
+    m.past = m.undone.doc :: m.undone.past := by
+  obtain ⟨step, rest, hs⟩ := List.exists_cons_of_ne_nil h
+  have hd : (({ doc := m.doc } : Model).changing step).1.doc = m.undone.doc := by
+    rw [undone_step _ _ _ hs]
+    exact changing_doc_eq step (a := { doc := m.doc }) (b := m) rfl
+  unfold past
+  rw [hs, documents, hd, undone_step _ _ _ hs]
+
+/-- A redo visits the first document of the future and leaves the rest. -/
+theorem future_redo (m : Model) (h : m.redo ≠ []) :
+    m.future = m.redone.doc :: m.redone.future := by
+  obtain ⟨step, rest, hs⟩ := List.exists_cons_of_ne_nil h
+  have hd : (({ doc := m.doc } : Model).changing step).1.doc = m.redone.doc := by
+    rw [redone_step _ _ _ hs]
+    exact changing_doc_eq step (a := { doc := m.doc }) (b := m) rfl
+  unfold future
+  rw [hs, documents, hd, redone_step _ _ _ hs]
+
+/-- Undo puts the current document in front of the entire redo history. -/
+theorem future_undo (m : Model) (h : m.undo ≠ []) :
+    m.undone.future = m.doc :: m.future := by
+  obtain ⟨step, rest, hs⟩ := List.exists_cons_of_ne_nil h
+  have hn : m.undone.redo ≠ [] := by rw [undone_step _ _ _ hs]; simp
+  have hr : m.undone.redone.redo = m.redo := by
+    rw [undone_step _ _ _ hs, redone_step _ (m.stepped step).2 m.redo rfl]
+  rw [future_redo _ hn]
+  simp only [future, hr, (undone_redone _ _ _ hs).doc]
+
+/-- Redo puts the current document in front of the entire undo history. -/
+theorem past_redo (m : Model) (h : m.redo ≠ []) :
+    m.redone.past = m.doc :: m.past := by
+  obtain ⟨step, rest, hs⟩ := List.exists_cons_of_ne_nil h
+  have hn : m.redone.undo ≠ [] := by rw [redone_step _ _ _ hs]; simp
+  have hu : m.redone.undone.undo = m.undo := by
+    rw [redone_step _ _ _ hs, undone_step _ (m.stepped step).2 m.undo rfl]
+  rw [past_undo _ hn]
+  simp only [past, hu, (redone_undone _ _ _ hs).doc]
+
+/-- A new step adds the previous document, preserving every older document. -/
+theorem enact_past (m : Model) (cs : List Change) (typing : Bool)
+    (own : (typing && m.typingRun) = false ∨ m.undo = []) :
+    (m.enact cs typing).past = m.doc :: m.past := by
+  have htail : (m.enact cs typing).undone.undo = m.undo := by
+    have hs : (m.enact cs typing).undo =
+        ((m.changing cs).2 ++ [.select (m.selection.map (·.rested)), .folds m.folds]) :: m.undo := by
+      rcases own with h | h
+      · simp only [enact, h]
+      · simp only [enact, h]; cases (typing && m.typingRun) <;> rfl
+    rw [undone_step _ _ _ hs]
+  rw [past_undo _ (enact_undo_ne_nil _ _ _)]
+  simp only [past, htail, (enact_undone_of_doc m (m.enact cs typing) cs typing own rfl rfl).doc]
+
+/-- Extending a typing run leaves the whole sequence of earlier documents intact. -/
+theorem joined_past (m : Model) (cs : List Change) (step : List Change) (rest : List (List Change))
+    (run : m.typingRun = true) (h : m.undo = step :: rest) :
+    (m.enact cs true).past = m.past := by
+  obtain ⟨hb, hu⟩ := enact_joined m cs step rest run h
+  rw [past_undo _ (enact_undo_ne_nil _ _ _), past_undo m (by simp [h])]
+  simp only [past, hb.doc, hu]
 
 /-- A fresh cell id, and the model without it. -/
 def fresh (m : Model) : CellId × Model :=

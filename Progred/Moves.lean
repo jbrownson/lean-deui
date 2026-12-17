@@ -71,23 +71,23 @@ def arrowed (m : Model) (page : Page) (arrow : Arrow) (start : Bool := arrow == 
 what's selected, in the order the boxes are in, or with `forward` false
 the one before. Past the last, nothing is selected. Each piece is asked
 for its first such place from a position on, or its last before one
-(`Piece.tabFrom`, `Piece.tabBefore`). -/
+(`Piece.seek`). -/
 def tabbed (m : Model) (page : Page) (forward : Bool) : Model :=
   let found :=
     if forward then
       match page.pieces.dropWhile (!·.drawn) with
-      | [] => page.pieces.findSome? (·.tabFrom 0)
+      | [] => page.pieces.findSome? (·.seek true 0)
       | here :: rest =>
-        match here.tabFrom (here.at_.getD 0 + 1) with
+        match here.seek true (here.at_.getD 0 + 1) with
         | some o => some o
-        | none => rest.findSome? (·.tabFrom 0)
+        | none => rest.findSome? (·.seek true 0)
     else
       match page.pieces.reverse.dropWhile (!·.drawn) with
-      | [] => page.pieces.reverse.findSome? fun p => p.tabBefore p.marks
+      | [] => page.pieces.reverse.findSome? fun p => p.seek false p.marks
       | here :: rest =>
-        match here.tabBefore (here.lastAt.getD 0) with
+        match here.seek false (here.at_.getD 0) with
         | some o => some o
-        | none => rest.findSome? fun p => p.tabBefore p.marks
+        | none => rest.findSome? fun p => p.seek false p.marks
   match found with
   | some o => m.select o
   | none => m.change (.select none)

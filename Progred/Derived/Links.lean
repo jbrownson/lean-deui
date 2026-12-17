@@ -30,8 +30,29 @@ abbrev cellsEdits : EditStructure := ⟨Cells, Model.CellsEdit, Model.CellsEdit.
 /-- The library's definitions, by cell. -/
 def table : Cells := Builtin.library.foldr (fun (c, v) m => m.insert c v) {}
 
-/-- A cell's definition: the document's, else the library's. -/
-def lookup (cells : Cells) (c : CellId) : Option Value := (cells[c]?).orElse fun _ => table[c]?
+/-- The first definition wins, including when a library names a cell twice. -/
+private theorem table_lookup (lib : Library) (c : CellId) :
+    (lib.foldr (fun (k, v) (m : Cells) => m.insert k v) {})[c]? =
+      (lib.find? (·.1 == c)).map Prod.snd := by
+  induction lib with
+  | nil => simp
+  | cons entry rest ih =>
+    obtain ⟨k, v⟩ := entry
+    by_cases h : k = c
+    · subst k; simp
+    · simp [Std.ExtTreeMap.getElem?_insert, h, ih]
+
+/-- The document first, then the extra libraries in order, then the built-ins. -/
+def lookup (cells : Cells) (extra : Library) (c : CellId) : Option Value :=
+  (cells[c]?).orElse fun _ =>
+    ((extra.find? (·.1 == c)).map Prod.snd).orElse fun _ => table[c]?
+
+/-- The lookup used for links and forms agrees with the editor's lookup. -/
+theorem lookup_eq (doc : Document) (extra : Library) (c : CellId) :
+    lookup doc.cells extra c = doc.lookup? (Library.merge extra Builtin.library) c := by
+  have ht : table[c]? = (Builtin.library.find? (·.1 == c)).map Prod.snd := table_lookup _ _
+  simp only [lookup, ht, Document.lookup?, Document.definition?, Library.merge, List.find?_append]
+  cases extra.find? (·.1 == c) <;> rfl
 
 /-- Whether an edit of the definitions writes a cell. -/
 def writes (c : CellId) : Model.CellsEdit → Bool
@@ -64,6 +85,7 @@ by path, true for closed. -/
 structure Links where
   cells : Cells
   folds : List (Path × Bool)
+  extra : Library
 
 /-- Whether a cell is drawn open at a path: as the user set it, else open
 when it has a definition of the document's that's more than a name, isn't
@@ -71,7 +93,7 @@ inside another cell's definition, and is the root, a list's element, an
 evaluation's expression, or a field of a record with no kind. -/
 def isOpen (ln : Links) (path : Path) (c : CellId) (plain : Bool) : Bool :=
   match ln.folds.find? (·.1 == path) with
-  | some (_, closed) => !closed && (lookup ln.cells c).isSome
+  | some (_, closed) => !closed && (lookup ln.cells ln.extra c).isSome
   | none =>
     let more := match ln.cells[c]? with
       | some (.record (.cons l _ _ .nil)) => l != Kinds.name
@@ -101,7 +123,17 @@ def linkHint : Hint → Hint
 
 /-- The definition hung under a cell, if one is. -/
 def target (ln : Links) (path : Path) (hint : Hint) (c : CellId) : Option Value :=
-  if opens ln path hint c then lookup ln.cells c else none
+  if opens ln path hint c then lookup ln.cells ln.extra c else none
+
+/-- An explicit fold on a value wins over automatic opening. Opening
+shows precisely the definition the editor would read, even in a library. -/
+theorem target_fold (doc : Document) (extra : Library) (folds : List (Path × Bool))
+    (path : Path) (c : CellId) (plain closed : Bool)
+    (fold : folds.find? (·.1 == path) = some (path, closed)) :
+    target ⟨doc.cells, folds, extra⟩ path (.value plain) c =
+      if closed then none else doc.lookup? (Library.merge extra Builtin.library) c := by
+  simp only [target, opens, isOpen, fold, lookup_eq doc]
+  cases closed <;> cases doc.lookup? (Library.merge extra Builtin.library) c <;> rfl
 
 /-- What hangs under a cell: its definition's tree, with what hangs under
 the cells in that, as far as `n` definitions in. -/
@@ -330,7 +362,7 @@ isn't touched has the definition it had, and a subtree that's passed is
 hung the same both ways. -/
 theorem relinkCell_ok {M : Type} (ln ln' : Links) (touched : CellId → Bool) (enter : Label → Bool) (miss : M → Bool)
     (μ : Label → M) (join : M → M → M)
-    (hsame : ∀ c, touched c = false → lookup ln'.cells c = lookup ln.cells c)
+    (hsame : ∀ c, touched c = false → lookup ln'.cells ln'.extra c = lookup ln.cells ln.extra c)
     (hskip : ∀ (n : Nat) (v : Value) (path : Path) (hint : Hint) (l : Label) (ks : List (Tree Label)),
       tree (linked ln n) path hint v = .node l ks → enter l = false →
         miss (Tree.top (Tree.notes μ join (.node l ks))) = true →
@@ -413,7 +445,7 @@ termination_by n => n
 with, and the definitions. -/
 abbrev Under : EditStructure := prod (latest Display.Seen) (runs cellsEdits)
 
-def links (u : Under.Value) : Links := ⟨u.2, u.1.folds⟩
+def links (u : Under.Value) : Links := ⟨u.2, u.1.folds, u.1.extraLib.val⟩
 
 /-- What a tree is of: where it starts, how the value there is drawn, and
 the value. -/
@@ -659,8 +691,8 @@ theorem linked_under (ln : Links) : ∀ (n : Nat) (p : Path) (h : Hint) (c : Cel
 where it is and on its definition. -/
 theorem target_same (ln ln' : Links) (p : Path) (h : Hint) (c : CellId)
     (hfolds : ln'.folds.find? (·.1 == p) = ln.folds.find? (·.1 == p))
-    (hc : ln'.cells[c]? = ln.cells[c]?) : target ln' p h c = target ln p h c := by
-  have look : lookup ln'.cells c = lookup ln.cells c := by simp only [lookup, hc]
+    (hc : ln'.cells[c]? = ln.cells[c]?) (hl : ln'.extra = ln.extra) : target ln' p h c = target ln p h c := by
+  have look : lookup ln'.cells ln'.extra c = lookup ln.cells ln.extra c := by simp only [lookup, hc, hl]
   have open_ : ∀ plain, isOpen ln' p c plain = isOpen ln p c plain := by
     intro plain
     simp only [isOpen, hfolds, look, hc]
@@ -709,13 +741,17 @@ theorem linked_nested (ln : Links) : ∀ (n : Nat) (p : Path) (h : Hint) (c : Ce
 
 /-! ## The tree's edits -/
 
+/-- A change of library can change the definition under any open cell. -/
+def relinkTouched (u : Under.Value) (d : Under.Edit) : CellId → Bool :=
+  if equal d.1.extraLib u.1.extraLib then touchedBy d.2 else fun _ => true
+
 /-- The tree's edits and the seed after, for an edit of what it's under
 and a run of edits of the seed: its cells relinked, by its notes, then the
 seed's edits. `u'` is what it's under after the edit, which whoever asks
 has worked out. -/
 def treed.df {M : Type} (enter : Label → Bool) (miss : M → Bool) (u' u : Under.Value) (seed : Seed) (t : Tree Label)
     (n : Tree M) (d : Under.Edit) (es : List Seed.Edit) : List (Tree.Edit Label) × Seed :=
-  let first := relinkTree (relinkCell (links u) (links u') (touchedBy d.2) enter miss follows) enter miss t n
+  let first := relinkTree (relinkCell (links u) (links u') (relinkTouched u d) enter miss follows) enter miss t n
   let made := reseeds (linked (links u') follows) es seed
   (first ++ made.1, made.2)
 
@@ -740,15 +776,19 @@ theorem treed_df_ok {M : Type} (enter : Label → Bool) (miss : M → Bool) (μ 
   simp only [treed.df]
   rw [run_append]
   have first : run (Tree.edits Label)
-      (relinkTree (relinkCell (links u) (links (Under.apply d u)) (touchedBy d.2) enter miss follows) enter miss
+      (relinkTree (relinkCell (links u) (links (Under.apply d u)) (relinkTouched u d) enter miss follows) enter miss
         (seed.tree (linked (links u) follows)) (Tree.notes μ join (seed.tree (linked (links u) follows))))
       (seed.tree (linked (links u) follows)) =
       seed.tree (linked (links (Under.apply d u)) follows) :=
     relinkTree_ok _ enter miss μ join _ _
-      (relinkCell_ok (links u) (links (Under.apply d u)) (touchedBy d.2) enter miss μ join
+      (relinkCell_ok (links u) (links (Under.apply d u)) (relinkTouched u d) enter miss μ join
         (fun c hc => by
-          show ((run cellsEdits d.2 u.2)[c]?).orElse _ = (u.2[c]?).orElse _
-          rw [cells_untouched d.2 u.2 c hc]) hskip follows) (hskip follows) seed.value seed.path seed.hint
+          unfold relinkTouched at hc
+          split at hc
+          · rename_i same
+            change lookup (run cellsEdits d.2 u.2) d.1.extraLib.val c = lookup u.2 u.1.extraLib.val c
+            simp only [lookup, equal_sound _ _ same, cells_untouched d.2 u.2 c hc]
+          · contradiction) hskip follows) (hskip follows) seed.value seed.path seed.hint
   rw [first]
   exact r2
 

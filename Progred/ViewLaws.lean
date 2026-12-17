@@ -238,35 +238,35 @@ theorem elements_alt_stops (e : Boxed.Elements) :
         | exact congrArg (fun xs => _ :: (stopItems item ++ xs)) (go rest)
         | exact congrArg (fun xs => _ :: (stopItems item ++ (xs ++ _))) (go rest)
 
-theorem hug_alt_stops (head body : Form) :
-    stopItems (.row [head, .space 6, body]) = stopItems (.col [head, .indent body] 2) := by
-  simp [stopItems, stopItemsAll]
+/-- The form actually offers an inline and a stacked version, and they
+expose the same occurrences and child slots in order. This concerns the
+outer choice alone. A document-supplied layout inside may make its own choices. -/
+def sameStops : Form → Prop
+  | .alt a b | .around _ (.alt a b) => stopItems a = stopItems b
+  | _ => False
 
-theorem evaluation_alt_stops (expression marked : Form) :
-    stopItems (.row [expression, Boxed.dim " → ", marked]) =
-      stopItems (.col [expression, .indent (.row [Boxed.dim "→ ", marked])]) := by
-  simp [stopItems, stopItemsAll, Boxed.dim]
+theorem hug_alt_stops (head body : Form) : sameStops (Boxed.hug head body) := by
+  simp [Boxed.hug, sameStops, stopItems, stopItemsAll]
 
-theorem lambda_alt_stops (head : List Form) (body : Form) :
-    stopItems (.row (head ++ [Boxed.dim " → ", body])) =
-      stopItems (.col [.row (head ++ [Boxed.dim " →"]), .indent body]) := by
-  simp [stopItems, stopItemsAll, stopItemsAll_append, Boxed.dim]
+theorem evaluation_alt_stops (w : Derived.View) (path : Path) (fields : List (CellId × Value))
+    (outcome : Option Outcome) : sameStops (Boxed.evaluation w path fields outcome) := by
+  simp [Boxed.evaluation, sameStops, stopItems, stopItemsAll, Boxed.dim]
 
-theorem let_alt_stops (head body : Form) :
-    stopItems (.row [head, Boxed.t " in " .name, body]) =
-      stopItems (.col [head, .indent body] 2) := by
-  simp [stopItems, stopItemsAll, Boxed.t]
+theorem lambda_alt_stops (w : Derived.View) (path : Path) (fields : List (CellId × Value)) :
+    sameStops (Boxed.lambda w path fields) := by
+  simp [Boxed.lambda, sameStops, stopItems, stopItemsAll, stopItemsAll_append, Boxed.dim]
+
+theorem let_alt_stops (w : Derived.View) (path : Path) (fields : List (CellId × Value)) :
+    sameStops (Boxed.let_ w path fields) := by
+  simp [Boxed.let_, sameStops, stopItems, stopItemsAll, Boxed.t]
 
 theorem field_alt_stops (f : Boxed.Field) :
     stopItems f.flat = stopItems f.stacked := by
   simp [Boxed.Field.flat, Boxed.Field.stacked, Boxed.hug, Boxed.dim, stopItems, stopItemsAll]
 
 theorem braced_alt_stops (shown : List Boxed.Field) (end_ : List Form) :
-    let flat : Form := .row (Form.sep (Boxed.dim ", ") (shown.map Boxed.Field.flat) ++ end_)
-    let lines : List Form := match (shown.map Boxed.Field.stacked).reverse with
-      | last :: before => before.reverse ++ [.row (last :: end_)]
-      | [] => end_
-    stopItems flat = stopItems (.col lines 2) := by
+    sameStops (Boxed.braced shown end_) := by
+  unfold Boxed.braced
   have sep_stops : ∀ fs : List Form, stopItemsAll (Form.sep (Boxed.dim ", ") fs) = stopItemsAll fs := by
     intro fs
     induction fs with
@@ -283,8 +283,7 @@ theorem braced_alt_stops (shown : List Boxed.Field) (end_ : List Form) :
     induction fs with
     | nil => rfl
     | cons f fs ih => simp [stopItemsAll, field_alt_stops f, ih]
-  dsimp only
-  simp only [stopItems, stopItemsAll_append, sep_stops, map_stops]
+  simp only [sameStops, stopItems, stopItemsAll_append, sep_stops, map_stops]
   cases hr : (shown.map Boxed.Field.stacked).reverse with
   | nil =>
     have hnil : shown.map Boxed.Field.stacked = [] := List.reverse_eq_nil_iff.mp hr

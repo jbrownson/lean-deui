@@ -16,10 +16,13 @@ import Progred.Colors
 import Progred.Page
 import Progred.Moves
 import Progred.Laid
+import Progred.Projection
 import Progred.Cards
 import Progred.Window
 import Progred.Laws
 import Progred.ActionLaws
+import Progred.Storage
+import Progred.Evaluation
 import Progred.Protocol
 import Progred.ViewLaws
 import Progred.Spec

@@ -36,8 +36,6 @@ structure View where
   preset : Preset := .all
   /-- The error from this record's kind's projection, if it failed. -/
   projectionError : Option String := none
-  /-- Extra read-only library cells loaded from external `.gid` libraries. -/
-  extraLib : Library := []
   deriving DecidableEq
 
 section forms
@@ -80,10 +78,10 @@ def slotOf (fields : List (CellId × Value)) (l : CellId) : Option Nat := fields
 /-- A record's fields in the order raw shows them: named labels by name,
 then the rest. Each label's name is looked up once. -/
 def ordered (fields : List (CellId × Value)) : List (CellId × Value) :=
-  let withNames := fields.map fun f => (name? look f.1, f)
+  let withNames := fields.attach.map fun f => (name? look f.val.1, f)
   let named := withNames.filter (·.1.isSome)
   let unnamed := withNames.filter (·.1.isNone)
-  ((named.toArray.qsort (fun a b => a.1.getD "" < b.1.getD "")).toList ++ unnamed).map (·.2)
+  ((named.toArray.qsort (fun a b => a.1.getD "" < b.1.getD "")).toList ++ unnamed).map (·.2.val)
 
 /-- Whether the selection is at one of some fields of the record at a path. -/
 def selectedAmong (path : Path) (labels : List CellId) : Bool :=
@@ -131,13 +129,14 @@ def cellOf : Option Value → List CellId
 
 /-- The cells a node's own value names, whose definitions it may read:
 itself if it's a cell; a record's labels, for their names, and the cells
-its fields hold. A literal reads none. -/
+its fields hold. A notebook also names the entries field when it's missing. -/
 def stored (l : Label) : List CellId :=
   match l.value with
   | .cell c => [c]
   | .record fields =>
-    if l.leaf then []
-    else fields.toList.map (·.1) ++ fields.toList.filterMap fun (_, x) => match x with | .cell c => some c | _ => none
+    let labels := if l.value.kind? == some Kinds.notebook then [Kinds.entries] else []
+    (labels ++ fields.toList.map (·.1)) ++
+      fields.toList.filterMap fun (_, x) => match x with | .cell c => some c | _ => none
   | _ => []
 
 /-- The label of a field the selection is adding to a record, which the
@@ -145,11 +144,9 @@ record doesn't hold yet. -/
 def pending (sel : Option Selection) (l : Label) : List CellId :=
   match l.value with
   | .record _ =>
-    if l.leaf then []
-    else
-      match pendingIn { selection := sel } l.path with
-      | some (.key k) => [k]
-      | _ => []
+    match pendingIn { selection := sel } l.path with
+    | some (.key k) => [k]
+    | _ => []
   | _ => []
 
 /-- A node's first keys: what its value names, and what the selection adds. -/
@@ -170,7 +167,7 @@ def through (l : Label) : List CellId :=
   match l.value with
   | .cell c => [c]
   | .record _ =>
-    if l.leaf then [] else cellOf (l.value.field? Kinds.isa) ++ cellOf (l.value.field? Kinds.function)
+    cellOf (l.value.field? Kinds.isa) ++ cellOf (l.value.field? Kinds.function)
   | _ => []
 
 /-- The cells those definitions name. -/
@@ -182,13 +179,13 @@ def keys2 (l : Label) (look : CellId → Option Value) : List CellId :=
 /-! ## Under the definitions -/
 
 /-- A cell's definition, under what a part is drawn under. -/
-def get (u : Under.Value) (c : CellId) : Option Value := lookup u.2 c
+def get (extra : Library) (u : Under.Value) (c : CellId) : Option Value := lookup u.2 extra c
 
 def touches (d : Under.Edit) (c : CellId) : Bool := d.2.any (writes c)
 
 /-- A cell no edit of a run writes has the definition it had. -/
-theorem get_untouched (u : Under.Value) (d : Under.Edit) (c : CellId) (h : touches d c = false) :
-    get (Under.apply d u) c = get u c := by
+theorem get_untouched (extra : Library) (u : Under.Value) (d : Under.Edit) (c : CellId) (h : touches d c = false) :
+    get extra (Under.apply d u) c = get extra u c := by
   show ((run cellsEdits d.2 u.2)[c]?).orElse _ = (u.2[c]?).orElse _
   rw [cells_untouched d.2 u.2 c h]
 
@@ -266,7 +263,7 @@ def projectionErrorFor (errs : List (CellId × String)) (l : Label) : Option Str
 /-- What a node sees of what a part is drawn with. -/
 def view (seen : Display.Seen) (l : Label) : View :=
   ⟨seenBy l seen.selection, failingFor seen.failing l, outcomeFor seen.results l, layoutsFor seen.layouts.val l,
-    seen.preset, projectionErrorFor seen.projectionErrors.val l, seen.extraLib.val⟩
+    seen.preset, projectionErrorFor seen.projectionErrors.val l⟩
 
 /-- What an edit of what a part is drawn under is, worked out once for a
 walk: the states before and after, how deep each one's selection is,
@@ -314,7 +311,7 @@ theorem same_of_decide {α : Type} [DecidableEq α] (a b : α) (h : decide (a �
   Decidable.not_not.mp (of_decide_eq_false h)
 
 theorem view_of_not_differs (c : Under.Value) (d : Under.Edit) (l : Label) (h : differs (edited c d) l = false) :
-    view d.1 l = view c.1 l := by
+    view d.1 l = view c.1 l ∧ d.1.extraLib.val = c.1.extraLib.val := by
   simp only [differs, edited, Bool.or_eq_false_iff] at h
   obtain ⟨⟨⟨⟨⟨hsel, hfail⟩, hpre⟩, hel⟩, hperr⟩, hdeep⟩ := h
   have e0 : failingFor d.1.failing l = failingFor c.1.failing l := by
@@ -360,7 +357,7 @@ theorem view_of_not_differs (c : Under.Value) (d : Under.Edit) (l : Label) (h : 
         have := hdeep
         simp only [hd, he, Option.isSome_some, Bool.not_false, Bool.true_and, Bool.or_eq_false_iff] at this
         exact ⟨same_of_decide _ _ this.1, same_of_decide _ _ this.2⟩
-  simp only [view, e0, e1, e23.1, e23.2, epre, eperr, eel]
+  exact ⟨by simp only [view, e0, e1, e23.1, e23.2, epre, eperr], eel⟩
 
 variable {D : Type} (shape : (CellId → Option Value) → View → Label → D)
 
@@ -368,7 +365,7 @@ variable {D : Type} (shape : (CellId → Option Value) → View → Label → D)
 definitions of `u`: it reads those through its keys. `shape` is the
 forms: a node's own from a lookup, what the node sees, and its label. -/
 def ownBy (seen : Display.Seen) (u : Under.Value) (l : Label) : D :=
-  Tree.reading2 get (fun l' => keys1 (seenBy l' seen.selection) l') keys2
+  Tree.reading2 (get seen.extraLib.val) (fun l' => keys1 (seenBy l' seen.selection) l') keys2
     (fun l' look => shape look (view seen l') l') u l
 
 /-- A node's own, under what a part is drawn under. -/
@@ -486,19 +483,21 @@ node sees, or writes one of its keys. -/
 def stale (p : Edited) (l : Label) : Bool :=
   differs p l ||
     (p.written &&
-      Tree.touched2 get touches (fun l' => keys1 (seenBy l' p.before.1.selection) l') keys2 p.before p.edit l)
+      Tree.touched2 (get p.before.1.extraLib.val) touches (fun l' => keys1 (seenBy l' p.before.1.selection) l') keys2 p.before p.edit l)
 
 /-- A node that sees the same by two states is drawn the same by them,
 under the same definitions. -/
-theorem ownBy_view (seen seen' : Display.Seen) (u : Under.Value) (l : Label) (h : view seen' l = view seen l) :
+theorem ownBy_view (seen seen' : Display.Seen) (u : Under.Value) (l : Label)
+    (same : view seen' l = view seen l ∧ seen'.extraLib.val = seen.extraLib.val) :
     ownBy shape seen' u l = ownBy shape seen u l := by
+  obtain ⟨h, hl⟩ := same
   have hs : seenBy l seen'.selection = seenBy l seen.selection := congrArg View.selection h
-  simp only [ownBy, Tree.reading2, h, hs]
+  simp only [ownBy, Tree.reading2, h, hs, hl]
 
 /-- A node's doc depends on what it's under only by the definitions. -/
 theorem ownBy_cells (seen : Display.Seen) (u u' : Under.Value) (l : Label) (h : u'.2 = u.2) :
     ownBy shape seen u' l = ownBy shape seen u l := by
-  have same : ∀ ks, Tree.only get ks u' = Tree.only get ks u := fun ks => by
+  have same : ∀ ks, Tree.only (get seen.extraLib.val) ks u' = Tree.only (get seen.extraLib.val) ks u := fun ks => by
     funext k
     simp only [Tree.only, get, h]
   simp only [ownBy, Tree.reading2, same]
@@ -506,9 +505,9 @@ theorem ownBy_cells (seen : Display.Seen) (u u' : Under.Value) (l : Label) (h : 
 /-- A node none of whose keys an edit writes is drawn, by what it saw, as
 it was. -/
 theorem own_untouched (c : Under.Value) (d : Under.Edit) (l : Label)
-    (h : Tree.touched2 get touches (fun l' => keys1 (seenBy l' c.1.selection) l') keys2 c d l = false) :
+    (h : Tree.touched2 (get c.1.extraLib.val) touches (fun l' => keys1 (seenBy l' c.1.selection) l') keys2 c d l = false) :
     ownBy shape c.1 (Under.apply d c) l = ownBy shape c.1 c l :=
-  Tree.reading2_touched get _ keys2 _ touches get_untouched c d l h
+  Tree.reading2_touched (get c.1.extraLib.val) _ keys2 _ touches (get_untouched _) c d l h
 
 /-- A node that isn't stale is drawn as it was. -/
 theorem own_stale (c : Under.Value) (d : Under.Edit) (l : Label) (hs : stale (edited c d) l = false) :
@@ -517,7 +516,7 @@ theorem own_stale (c : Under.Value) (d : Under.Edit) (l : Label) (hs : stale (ed
   show ownBy shape d.1 (Under.apply d c) l = ownBy shape c.1 c l
   rw [ownBy_view shape c.1 d.1 _ l (view_of_not_differs c d l hs.1)]
   -- With no definition written, no key is touched.
-  have untouched : Tree.touched2 get touches (fun l' => keys1 (seenBy l' c.1.selection) l') keys2 c d l = false := by
+  have untouched : Tree.touched2 (get c.1.extraLib.val) touches (fun l' => keys1 (seenBy l' c.1.selection) l') keys2 c d l = false := by
     cases he : d.2.isEmpty with
     | false => simpa [edited, he] using hs.2
     | true =>
@@ -593,7 +592,7 @@ theorem miss_mem (ks ws : List CellId) (h : miss (maskOf ks) (maskOf ws) = true)
 
 /-- A node's note: the bits of the cells it reads, first and second. -/
 def note (u : Under.Value) (l : Label) : Nat :=
-  join (maskOf (stored l)) (maskOf (keys2 l (Tree.only get (stored l) u)))
+  join (maskOf (stored l)) (maskOf (keys2 l (Tree.only (get u.1.extraLib.val) (stored l) u)))
 
 /-- The cells a run of edits of the definitions writes one by one. -/
 def writtenCells : List Model.CellsEdit → List CellId
@@ -648,7 +647,7 @@ structure Wrote where
 
 def wrote (u : Under.Value) (d : Under.Edit) : Wrote :=
   let bits := maskOf (writtenCells d.2)
-  ⟨anyAll d.2 || !miss (maskOf (selKey u.1.selection)) bits, bits⟩
+  ⟨!equal d.1.extraLib u.1.extraLib || anyAll d.2 || !miss (maskOf (selKey u.1.selection)) bits, bits⟩
 
 /-- Whether an edit writes none of the cells a note has. -/
 def Wrote.miss (w : Wrote) (m : Nat) : Bool := !w.everywhere && Derived.miss m w.bits
@@ -661,7 +660,7 @@ theorem Wrote.miss_join (w : Wrote) (a b : Nat) (h : w.miss (join a b) = true) :
 
 /-- Whether an edit writes one of a node's keys. -/
 def touched (u : Under.Value) (d : Under.Edit) (l : Label) : Bool :=
-  Tree.touched2 get touches (fun l' => keys1 (seenBy l' u.1.selection) l') keys2 u d l
+  Tree.touched2 (get u.1.extraLib.val) touches (fun l' => keys1 (seenBy l' u.1.selection) l') keys2 u d l
 
 theorem pending_selKey (sel : Option Selection) (l : Label) : ∀ k ∈ pending sel l, k ∈ selKey sel := by
   intro k hk
@@ -673,17 +672,15 @@ theorem pending_selKey (sel : Option Selection) (l : Label) : ∀ k ∈ pending 
     simp only [pending, pendingIn] at hk
     split at hk
     · split at hk
+      · next step heq =>
+        split at heq
+        · next hcond =>
+          simp only [Bool.and_eq_true] at hcond
+          simp only [List.mem_singleton] at hk
+          subst hk
+          simp [selKey, hcond.1, heq]
+        · cases heq
       · simp at hk
-      · split at hk
-        · next step heq =>
-          split at heq
-          · next hcond =>
-            simp only [Bool.and_eq_true] at hcond
-            simp only [List.mem_singleton] at hk
-            subst hk
-            simp [selKey, hcond.1, heq]
-          · cases heq
-        · simp at hk
     · simp at hk
 
 theorem selKey_seenBy (sel : Option Selection) (l : Label) : ∀ k ∈ selKey (seenBy l sel), k ∈ selKey sel := by
@@ -730,14 +727,11 @@ theorem through_stored (l : Label) : ∀ k ∈ through l, k ∈ stored l := by
   split at hk
   · exact hk
   · next fields hv =>
-    split at hk
-    · simp at hk
-    · next hleaf =>
-      simp only [hleaf, Bool.false_eq_true, ite_false, List.mem_append]
-      rw [hv] at hk
-      rcases List.mem_append.mp hk with h | h
-      · exact Or.inr (cellOf_field fields _ k h)
-      · exact Or.inr (cellOf_field fields _ k h)
+    simp only [List.mem_append]
+    rw [hv] at hk
+    rcases List.mem_append.mp hk with h | h
+    · exact Or.inr (cellOf_field fields _ k h)
+    · exact Or.inr (cellOf_field fields _ k h)
   · simp at hk
 
 theorem flatMap_same {α β : Type} (f g : α → List β) : ∀ xs : List α, (∀ x ∈ xs, f x = g x) →
@@ -750,7 +744,7 @@ theorem flatMap_same {α β : Type} (f g : α → List β) : ∀ xs : List α, (
 /-- A node's second keys are the same looked up through its value's cells
 alone: what the selection adds is a label, read for its name. -/
 theorem keys2_stored (sel : Option Selection) (u : Under.Value) (l : Label) :
-    keys2 l (Tree.only get (keys1 sel l) u) = keys2 l (Tree.only get (stored l) u) := by
+    keys2 l (Tree.only (get u.1.extraLib.val) (keys1 sel l) u) = keys2 l (Tree.only (get u.1.extraLib.val) (stored l) u) := by
   simp only [keys2]
   apply flatMap_same
   intro k hk
@@ -764,8 +758,9 @@ theorem keys2_stored (sel : Option Selection) (u : Under.Value) (l : Label) :
 none of the node's keys is written, its note is what it was, and if it's
 a cell, the cell isn't written. -/
 theorem quiet_node (u : Under.Value) (d : Under.Edit) (l : Label)
+    (hlib : d.1.extraLib = u.1.extraLib)
     (hsel : ∀ k ∈ selKey u.1.selection, touches d k = false) (hst : ∀ k ∈ stored l, touches d k = false)
-    (hk2 : ∀ k ∈ keys2 l (Tree.only get (stored l) u), touches d k = false) :
+    (hk2 : ∀ k ∈ keys2 l (Tree.only (get u.1.extraLib.val) (stored l) u), touches d k = false) :
     touched u d l = false ∧
       note (Under.apply d u) l = note u l ∧ ∀ c, l.value = .cell c → touchedBy d.2 c = false := by
   have stored_any : (stored l).any (touches d) = false := by
@@ -781,7 +776,8 @@ theorem quiet_node (u : Under.Value) (d : Under.Edit) (l : Label)
     · rw [keys2_stored] at hk
       simp [hk2 k hk]
   · simp only [note]
-    rw [Tree.only_untouched get touches get_untouched (stored l) u d stored_any]
+    have he : (Under.apply d u).1.extraLib = u.1.extraLib := hlib
+    rw [he, Tree.only_untouched (get u.1.extraLib.val) touches (get_untouched _) (stored l) u d stored_any]
   · intro c hv
     exact hst c (by simp [stored, hv])
 
@@ -793,9 +789,9 @@ theorem missed_node (u : Under.Value) (d : Under.Edit) (l : Label) (h : (wrote u
       ∀ c, l.value = .cell c → touchedBy d.2 c = false := by
   simp only [Wrote.miss, wrote, Bool.and_eq_true, Bool.not_eq_true', Bool.or_eq_false_iff,
     Bool.not_eq_false'] at h
-  obtain ⟨⟨hall, hsel⟩, hm⟩ := h
+  obtain ⟨⟨⟨hl, hall⟩, hsel⟩, hm⟩ := h
   obtain ⟨h1, h2⟩ := miss_join _ _ _ hm
-  exact quiet_node u d l (fun k hk => touches_written d k hall (miss_mem _ _ hsel k hk))
+  exact quiet_node u d l (equal_sound _ _ hl) (fun k hk => touches_written d k hall (miss_mem _ _ hsel k hk))
     (fun k hk => touches_written d k hall (miss_mem _ _ h1 k hk))
     (fun k hk => touches_written d k hall (miss_mem _ _ h2 k hk))
 
@@ -856,7 +852,10 @@ theorem owned_ok : (owned shape).ok := by
       refine linked_same (links u) (links (Under.apply du u))
         (fun x => (∀ c, x.value = .cell c → touchedBy du.2 c = false) ∧ l.path <+: x.path) ?_ n v p h ?_
       · intro x c hq hv
-        exact target_same _ _ _ _ c (folded_off u du l x hq.2 he) (cells_untouched du.2 u.2 c (hq.1 c hv))
+        refine target_same _ _ _ _ c (folded_off u du l x hq.2 he) (cells_untouched du.2 u.2 c (hq.1 c hv)) ?_
+        simp only [Wrote.miss, wrote, Bool.and_eq_true, Bool.not_eq_true', Bool.or_eq_false_iff,
+          Bool.not_eq_false'] at hm
+        exact congrArg Shared.val (equal_sound _ _ hm.1.1.1)
       · intro x hx
         rw [e] at hx
         refine ⟨(missed_node u du x
@@ -991,7 +990,7 @@ theorem ownedU_miss (seen : Display.Seen) (cells : Cells) (ces : List Model.Cell
   let u' : Under.Value := Under.apply d u
   let t := s.tree (linked (links u) follows)
   have hw : (wrote u d).miss (Tree.top (Tree.notes (note u) join t)) = true := by
-    simp only [Wrote.miss, wrote, u, d, hsel, selKey, hall, miss, maskOf, List.foldl_nil,
+    simp only [Wrote.miss, wrote, u, d, equal_refl, hsel, selKey, hall, miss, maskOf, List.foldl_nil,
       Nat.zero_and, beq_self_eq_true, Bool.not_true, Bool.or_self, Bool.not_false, Bool.true_and,
       beq_iff_eq]
     exact hmiss
@@ -1002,18 +1001,18 @@ theorem ownedU_miss (seen : Display.Seen) (cells : Cells) (ces : List Model.Cell
     refine linked_same (links u) (links u')
       (fun l => ∀ c, l.value = .cell c → touchedBy ces c = false) ?_ follows _ _ _ ?_
     · intro l c hl hv
-      exact target_same _ _ _ _ c rfl (cells_untouched ces cells c (hl c hv))
+      exact target_same _ _ _ _ c rfl (cells_untouched ces cells c (hl c hv)) rfl
     · intro l hl
       exact (hall_nodes l hl).2.2
   have hown : ∀ l ∈ Tree.labels t, own shape u' l = own shape u l := fun l hl => by
     refine own_stale shape u d l ?_
     have hdiff : differs (edited u d) l = false := by
       simp [differs, edited, u, d, equal_refl]
-    have htouch : Tree.touched2 get touches (fun l' => keys1 (seenBy l' u.1.selection) l') keys2 u d l = false :=
+    have htouch : Tree.touched2 (get u.1.extraLib.val) touches (fun l' => keys1 (seenBy l' u.1.selection) l') keys2 u d l = false :=
       (hall_nodes l hl).1
     simp only [stale, hdiff, Bool.false_or]
     change ((edited u d).written &&
-      Tree.touched2 get touches (fun l' => keys1 (seenBy l' u.1.selection) l') keys2 u d l) = false
+      Tree.touched2 (get u.1.extraLib.val) touches (fun l' => keys1 (seenBy l' u.1.selection) l') keys2 u d l) = false
     rw [htouch, Bool.and_false]
   have hmap : Tree.map (own shape u') t = Tree.map (own shape u) t := tree_map_congr _ _ t hown
   have hnotes : Tree.notes (note u') join t = Tree.notes (note u) join t :=

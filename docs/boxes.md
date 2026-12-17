@@ -331,6 +331,8 @@ from is the boxes chosen, part by part ("The page, kept", below):
   the arrows go on from it.
 - `tabbed`: Tab, through the marks in the order the boxes are in, to the
   next hole, place in a list, record's end or place for an entry.
+  `Piece.seek` skips repeated drawings of a field because the selection
+  lands on its first drawing. Both directions use that same position.
 - `pressed`: a press selects the innermost occurrence under the pointer
   that draws something of its own (`marksAt`), and a press on nothing
   selects nothing. On a line of text the press is the text's (below).

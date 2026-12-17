@@ -1,22 +1,16 @@
 import Progred.Window
+import Progred.Projection
 import Progred.Protocol
+import Progred.Storage
+import Progred.Evaluation
 import Progred.ViewLaws
 
 /-!
 # Progred's Specification Surface
 
-This file is the **readable behavioral contract** for Progred: 48 product
-laws a reviewer can read in five minutes, independent of how the incremental
-layout engine (`Progred/Derived/`, `Progred/Laid.lean`, `Deui/Nested.lean`,
-`Progred/Shown.lean`) achieves its speed.
-
-All proof machinery lives in separate modules (`Progred/Laws.lean`,
-`Progred/ActionLaws.lean`, `Progred/Protocol.lean`, `Progred/ViewLaws.lean`).
-Every theorem here is checked by Lean with **zero `sorry`** and **zero custom
-axioms** (enforced in `Progred/Axioms.lean`). Anything behind the engine wall
-(`Kept.pieces_eq`, `Window.pageFor_eq`, `Editor.emitted_all`,
-`Window.play_frame`) can be refactored or aggressively optimized without
-breaking these guarantees.
+The laws here state what the editor does, how much of a document an
+edit can change, and what the incremental view must agree with.
+`Progred/Axioms.lean` checks their axioms in the default build.
 -/
 
 namespace Progred.Spec
@@ -29,10 +23,10 @@ abbrev StopsConsistent := ViewLaws.StopsConsistent
 
 /-! ## 1. Whole-Event Document, Undo & Safety Laws (`Window.step`) -/
 
-/-- **Every atomic event is accounted for by undo**: every single
-`Window.step` event either leaves `doc`/undo/redo unchanged, adds one
-invertible undo step, joins an active typing run, performs an invertible undo
-or redo, or opens another document only when clean or after a prompt asked. -/
+/-- An atomic event preserves the document and both stacks, pushes a
+step, extends a typing run, moves between undo and redo, or starts a new
+document. The history is checked as the documents reached at every depth.
+A text event here carries at most one character. -/
 theorem accounted (w : Boxed.Window) (e : App.Event) (hs : Laws.single e) :
     Laws.Accounted w.m (w.step e).m :=
   (Laws.step_invariants w e hs).1
@@ -52,6 +46,20 @@ theorem moving_doc (w : Boxed.Window) (e : App.Event) (hm : Laws.moves e = true)
     (w.step e).m.doc = w.m.doc :=
   Laws.moving_doc w e hm hns
 
+/-- Undo as a key takes exactly one document from the past and puts
+the current document on the front of the future. -/
+theorem undo_history (w : Boxed.Window) (hq : Laws.quiet w) (hne : w.m.undo ≠ []) :
+    let next := (w.step (Laws.ctrl 'z')).m
+    w.m.past = next.doc :: next.past ∧ next.future = w.m.doc :: w.m.future :=
+  Laws.undo_history w hq hne
+
+/-- Redo as a key takes exactly one document from the future and puts
+the current document on the front of the past. -/
+theorem redo_history (w : Boxed.Window) (hq : Laws.quiet w) (hne : w.m.redo ≠ []) :
+    let next := (w.step (Laws.ctrl 'z' true)).m
+    w.m.future = next.doc :: next.future ∧ next.past = w.m.doc :: w.m.past :=
+  Laws.redo_history w hq hne
+
 /-- **Undo, then redo, as keys, gives the document back**. -/
 theorem undo_redo (w : Boxed.Window) (hq : Laws.quiet w) (hne : w.m.undo ≠ []) :
     ((w.step (Laws.ctrl 'z')).step (Laws.ctrl 'z' true)).m.sameDoc w.m :=
@@ -67,6 +75,14 @@ theorem asked_first (w : Boxed.Window) (e : App.Event) (hs : Laws.single e)
     (hd : w.m.dirty = true) (hp : w.m.prompt = none) (hq : w.m.quitAsked = false) :
     (w.step e).m.quitAsked = false :=
   (Laws.step_invariants w e hs).2.2.1 hd hp hq
+
+/-- A window close request on a dirty document asks before quitting,
+even with a menu open. An existing prompt remains modal. -/
+theorem close_dirty (w : Boxed.Window) (hd : w.m.dirty = true) (hp : w.m.prompt = none)
+    (hq : w.m.quitAsked = false) :
+    let m := (w.step .close).m
+    m.doc = w.m.doc ∧ m.dirty = true ∧ m.quitAsked = false ∧ m.prompt = some (.discard .quit false) :=
+  Laws.close_dirty w hd hp hq
 
 /-- **A menu and a prompt are never both open**, preserved by every atomic event. -/
 theorem one_open (w : Boxed.Window) (e : App.Event) (hs : Laws.single e)
@@ -90,7 +106,32 @@ theorem writable_delete_library (d d' : Document) (lib : Library) (path : Path) 
     d'.cells[c]? = d.cells[c]? :=
   Laws.writable_delete_library d d' lib path c hwr hdel hlib
 
+/-- A single accepted write puts precisely its requested value at its
+resolved location, including deletion and defining a cell. -/
+theorem write_here (m made : Model) (w : Model.Write) (typing : Bool) (l : Location) (v : Option Value)
+    (h : m.write [w] typing = some made) (hp : w.place? m.doc = some (l, v)) :
+    made.doc.valueAt l = v :=
+  Model.write_here m made w typing l v h hp
+
+/-- A step preserves every stored place separate from all its writes.
+Each path is resolved in the document left by the preceding writes. -/
+theorem write_apart (m made : Model) (ws : List Model.Write) (typing : Bool)
+    (places : List (Location × Option Value)) (other : Location)
+    (h : m.write ws typing = some made) (hp : Model.Write.places? m.doc ws = some places)
+    (ha : ∀ p ∈ places, p.1.apart other) : made.doc.valueAt other = m.doc.valueAt other :=
+  Model.write_apart m made ws typing places other h hp ha
+
 /-! ## 2. Selection, Escape & Scroll Laws -/
+
+/-- Within a fixed layout, Tab advances past the current mark and
+Shift+Tab moves before it. Drawing a field more than once cannot cause a
+cycle. A notebook entry point creates a fresh path and is excluded. -/
+theorem tab_progress (p : Boxed.Piece) (forward : Bool) (i : Nat) (o : Occ) (sel : Selection)
+    (found : p.seek forward (if forward then i + 1 else i) = some o)
+    (atSel : Model.selectionOf o = some sel) :
+    ∃ j, (Boxed.Piece.of p.fitted (some sel)).at_ = some j ∧
+      (if forward then i < j else j < i) := by
+  cases forward <;> exact Boxed.Piece.seek_progress p _ _ _ _ found atSel
 
 /-- **A press selects what's under it**: with no menu or prompt open, pressing
 on a non-entryPoint occurrence in the active pane outside overlays selects its
@@ -174,6 +215,19 @@ theorem text_written (m : Model) (sel : Selection) (f : Deui.Field)
     ((Model.retype m sel f).at? sel.path).bind (·.text?) = some f.text :=
   Laws.text_written m sel f htext
 
+/-- Typing in an existing text edits the selected line and leaves every
+stored place separate from its bytes untouched. The location can be in
+a definition reached by any number of references. -/
+theorem typed_text (w : Boxed.Window) (sel : Selection) (e : Editing) (c : Char)
+    (hq : Laws.quiet w) (hs : w.m.selection = some sel) (he : sel.editing = some e) (line : e.picker = false)
+    (ht : ((w.m.doc.at? sel.path).bind (·.text?)).isSome = true) :
+    let doc := (w.step (.text c.toString)).m.doc
+    let f := (w.m.typedIn sel e).put c.toString
+    (doc.find? w.m.library sel.path).bind (·.text?) = some f.text ∧
+      ∀ here other, w.m.doc.location? (sel.path ++ [.key Kinds.bytes]) = some here →
+        here.apart other → doc.valueAt other = w.m.doc.valueAt other :=
+  Laws.typed_text w sel e c hq hs he line ht
+
 /-- Mapping any character index `i ≤ s.length` to `(row, col)` and back
 recovers the exact character index `i`. -/
 theorem indexOfLineCol_lineColOf (s : String) (i : Nat) (hi : i ≤ s.toList.length) :
@@ -244,6 +298,13 @@ theorem cut_then_paste_restores (r : Model.Reading) (m : Model) (sel : Selection
       (Protocol.paste (Protocol.copyDelivered cut) text (some clip)).doc = m.doc :=
   Protocol.cut_then_paste_restores r m sel v l hs hed hstage hprompt hwr hat hloc hsteps hlands hacyc hhole
 
+/-- A successful save marks exactly the document sent to the file clean. -/
+theorem save_snapshot (m : Model) (path : String) (others : List (String × CellId)) :
+    let request := Protocol.save m path
+    let after := request.2 (.ok ())
+    after.doc = m.doc ∧ after.dirty = false ∧ GidText.load others request.1 = .ok after.doc :=
+  Protocol.save_snapshot m path others
+
 /-- **Save then open gives the exact same document**, clears `dirty`, `prompt`,
 and `openAsked`, and records the opened path. -/
 theorem save_then_open_doc (m m' : Model) (path : String) (others : List (String × CellId)) :
@@ -273,6 +334,29 @@ theorem open_err_keeps_doc (m : Model) (path err : String) :
       out.undo = m.undo ∧ out.redo = m.redo ∧
       out.openAsked = none ∧ out.prompt = some (.path false (.of path) (some err)) :=
   Protocol.open_err_keeps_doc m path err
+
+/-! ## Background evaluation and reuse of answers -/
+
+/-- For a fixed evaluator, reusing answers for identical syntax gives
+the same answers as running every request again. This applies both to
+expressions and to functions used as projections. -/
+theorem evaluation_reuse {α : Type} (run : Evaluation.Request → α) :
+    (Evaluation.answers run).ok := Evaluation.answers_ok run
+
+/-- A newer edit, already queued or still in this batch, rules out all
+answers of the running evaluation, including layouts and errors. -/
+theorem superseded_eval (m : Model) (queued : Option Model) (out : Protocol.EvalOutput)
+    (h : m.stale = true ∨ queued.isSome = true) : Protocol.finished m queued out = (m, false) :=
+  Protocol.superseded_eval m queued out h
+
+/-- With no newer edit waiting, the finished pass supplies all three
+answers together and leaves the document alone. -/
+theorem current_eval (m : Model) (out : Protocol.EvalOutput) (h : m.stale = false) :
+    let reply := Protocol.finished m none out
+    let after := if reply.2 then reply.1 else m
+    after.doc = m.doc ∧ after.results = out.results ∧ after.layouts.val = out.layouts ∧
+      after.projectionErrors.val = out.projErrs :=
+  Protocol.current_eval m out h
 
 /-! ## 5. Menus, Commands, Presets, Split Panes, Offers & Libraries -/
 
@@ -373,46 +457,45 @@ theorem library_merge_lookup (doc : Document) (extra base : Library) (c : CellId
     doc.lookup? (Library.merge extra base) c = some v :=
   ViewLaws.library_merge_lookup doc extra base c v hnone hfind
 
-/-! ## 6. Form Width Consistency (Inline vs. Stacked Alternatives) -/
+/-- The page kept across edits is the page drawn entry by entry with
+the editor's unrestricted document and library lookup. -/
+theorem projected_page {s : Boxed.Setting} {m : Model} (k : Boxed.Kept s m) :
+    k.pieces = Boxed.projectedPieces s m :=
+  k.projected
+
+/-! ## 6. Stops at the inline and stacked choices made by built-in forms -/
 
 /-- A list's inline and stacked forms expose the exact same stop occurrences and kid slots. -/
 theorem elements_alt_stops (e : Boxed.Elements) :
     stopItems e.flat = stopItems e.stacked :=
   ViewLaws.elements_alt_stops e
 
-/-- `hug head body` exposes the exact same stops inline and stacked. -/
-theorem hug_alt_stops (head body : Form) :
-    stopItems (.row [head, .space 6, body]) = stopItems (.col [head, .indent body] 2) :=
+/-- A head and body expose the same stops and slots side by side and stacked. -/
+theorem hug_alt_stops (head body : Form) : ViewLaws.sameStops (Boxed.hug head body) :=
   ViewLaws.hug_alt_stops head body
 
-/-- `evaluation` exposes the exact same stops inline and stacked. -/
-theorem evaluation_alt_stops (expression marked : Form) :
-    stopItems (.row [expression, Boxed.dim " → ", marked]) =
-      stopItems (.col [expression, .indent (.row [Boxed.dim "→ ", marked])]) :=
-  ViewLaws.evaluation_alt_stops expression marked
+/-- Stacking the expression and its result preserves their stops and slots. -/
+theorem evaluation_alt_stops (w : Derived.View) (path : Path) (fields : List (CellId × Value))
+    (outcome : Option Outcome) : ViewLaws.sameStops (Boxed.evaluation w path fields outcome) :=
+  ViewLaws.evaluation_alt_stops w path fields outcome
 
-/-- `lambda` exposes the exact same stops inline and stacked. -/
-theorem lambda_alt_stops (head : List Form) (body : Form) :
-    stopItems (.row (head ++ [Boxed.dim " → ", body])) =
-      stopItems (.col [.row (head ++ [Boxed.dim " →"]), .indent body]) :=
-  ViewLaws.lambda_alt_stops head body
+/-- Stacking a lambda preserves its stops and slots, including its body. -/
+theorem lambda_alt_stops (w : Derived.View) (path : Path) (fields : List (CellId × Value)) :
+    ViewLaws.sameStops (Boxed.lambda w path fields) :=
+  ViewLaws.lambda_alt_stops w path fields
 
-/-- `let_` exposes the exact same stops inline and stacked. -/
-theorem let_alt_stops (head body : Form) :
-    stopItems (.row [head, Boxed.t " in " .name, body]) =
-      stopItems (.col [head, .indent body] 2) :=
-  ViewLaws.let_alt_stops head body
+/-- Stacking a local binding preserves its stops and slots. -/
+theorem let_alt_stops (w : Derived.View) (path : Path) (fields : List (CellId × Value)) :
+    ViewLaws.sameStops (Boxed.let_ w path fields) :=
+  ViewLaws.let_alt_stops w path fields
 
-/-- `braced` exposes the exact same stops inline and stacked. -/
+/-- Stacking braced fields preserves their stops and slots. -/
 theorem braced_alt_stops (shown : List Boxed.Field) (end_ : List Form) :
-    let flat : Form := .row (Form.sep (Boxed.dim ", ") (shown.map Boxed.Field.flat) ++ end_)
-    let lines : List Form := match (shown.map Boxed.Field.stacked).reverse with
-      | last :: before => before.reverse ++ [.row (last :: end_)]
-      | [] => end_
-    stopItems flat = stopItems (.col lines 2) :=
+    ViewLaws.sameStops (Boxed.braced shown end_) :=
   ViewLaws.braced_alt_stops shown end_
 
-/-- **Width-invariant stops**: resizing a window can never drop or reorder a stop. -/
+/-- Choosing a width preserves stops when every alternative, recursively,
+has the same stops. A document's custom layout can violate this premise. -/
 theorem choose_stopMarks_eq (b : Box Mark) (hc : StopsConsistent b) (room ribbon : Pixels) :
     boxStops (b.choose room ribbon) = boxStops b :=
   ViewLaws.choose_stopMarks_eq b hc room ribbon

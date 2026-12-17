@@ -1,0 +1,276 @@
+import Progred.Laid
+
+/-!
+# Drawing with the whole document
+
+A node only gets answers for the cells in its keys. Here we let it ask
+about any cell. The two drawings must agree, even for names reached
+through the definition of a kind, a function, or another cell.
+-/
+
+namespace Progred.Boxed
+open Deui Derived
+
+/-- Draw each entry from scratch, letting every form consult the editor's
+full lookup. This drawing needs neither dependency lists nor notes. -/
+def projectedForms (m : Model) (e : Display.Entry) : Tree Form :=
+  let seen := narrow e m.seen
+  let labels := (seed e).tree (linked ⟨m.doc.cells, m.folds, m.extraLib.val⟩ follows)
+  Tree.map (fun l => shape (m.doc.lookup? m.library) (view seen l) l) labels
+
+private abbrev Lookup := CellId → Option Value
+
+/-- A definition can give a name to a field, a parameter or a projection. -/
+private def ReadsThrough (a b : Lookup) (k : CellId) : Prop :=
+  a k = b k ∧ ∀ d, b k = some d → ∀ i ∈ mentions d, a i = b i
+
+private structure Agrees (a b : Lookup) (w : View) (l : Label) : Prop where
+  first : ∀ i ∈ keys1 w.selection l, a i = b i
+  further : ∀ k ∈ through l, ReadsThrough a b k
+
+variable {a b : Lookup} {w : View} {l : Label}
+
+private theorem mentioned (d : Value) (k : CellId) (v : Value) (h : d.field? k = some v) :
+    ∀ i ∈ (match v with
+      | .cell c => [c]
+      | .list xs => cellsOf (some (.list xs))
+      | _ => []), i ∈ mentions d := by
+  cases d <;> simp only [Value.field?, Ordered.get?_eq] at h
+  case record fs =>
+    obtain ⟨p, hp, rfl⟩ := Option.map_eq_some_iff.mp h
+    intro i hi
+    refine List.mem_flatMap.mpr ⟨p, List.mem_of_find?_eq_some hp, ?_⟩
+    cases p with
+    | mk k v => cases v <;> exact hi
+  all_goals cases h
+
+private theorem ReadsThrough.kind (h : ReadsThrough a b k) (d : Value) (hd : b k = some d)
+    (i : CellId) (hi : d.kind? = some i) : a i = b i := by
+  unfold Value.kind? at hi
+  split at hi
+  · next c hc =>
+    cases hi
+    exact h.2 d hd i (mentioned _ _ _ hc i (by simp))
+  · contradiction
+
+private theorem ReadsThrough.list (h : ReadsThrough a b k) (field : CellId)
+    (i : CellId) (hi : i ∈ cellsOf ((b k).bind (·.field? field))) : a i = b i := by
+  cases hd : b k with
+  | none => simp [hd, cellsOf] at hi
+  | some d =>
+    simp only [hd, Option.bind_some] at hi
+    cases hv : d.field? field with
+    | none => simp [hv, cellsOf] at hi
+    | some v =>
+      rw [hv] at hi
+      cases v with
+      | list xs => exact h.2 d hd i (mentioned _ _ _ hv i hi)
+      | _ => simp [cellsOf] at hi
+
+private theorem projection_eq (h : ReadsThrough a b k) (layouts : List (Value × Value × Value)) :
+    projection a layouts k = projection b layouts k := by
+  unfold projection
+  rw [h.1]
+  cases hd : b k with
+  | none => rfl
+  | some d =>
+    cases hp : d.field? Kinds.projection with
+    | none => simp [hp]
+    | some v =>
+      cases v with
+      | cell i => simp only [hp, Option.bind_some, h.2 d hd i (mentioned _ _ _ hp i (by simp))]
+      | _ => simp [hp]
+
+private theorem cell_eq (h : ReadsThrough a b c) (w : View) (p : Path) (opened : Bool) :
+    cell a w p opened c = cell b w p opened c := by
+  simp only [cell, name?, h.1]
+  cases hd : b c with
+  | none => rfl
+  | some d =>
+    cases hk : d.kind? with
+    | none => simp [hk]
+    | some i => simp [hk, shown, name?, h.kind d hd i hk]
+
+private theorem field_eq (h : a i = b i) (w : View) (p : Path) (fs : List (CellId × Value)) :
+    field a w p fs i = field b w p fs i := by simp only [field, shown, name?, h]
+
+private theorem ordered_mem (a : Lookup) (fs : List (CellId × Value)) (x : CellId × Value)
+    (hx : x ∈ ordered a fs) : x ∈ fs := by
+  obtain ⟨p, _, rfl⟩ := List.mem_map.mp hx
+  exact p.2.property
+
+private theorem ordered_eq (fs : List (CellId × Value)) (h : ∀ x ∈ fs, a x.1 = b x.1) :
+    ordered a fs = ordered b fs := by
+  have names : fs.attach.map (fun f => (name? a f.val.1, f)) =
+      fs.attach.map (fun f => (name? b f.val.1, f)) := by
+    apply List.map_congr_left
+    intro f _
+    simp only [name?, h f.val f.property]
+  unfold ordered
+  rw [names]
+
+private theorem fields_eq (w : View) (p : Path) (fs xs : List (CellId × Value))
+    (h : ∀ x ∈ xs, a x.1 = b x.1) :
+    xs.map (fun x => field a w p fs x.1) = xs.map (fun x => field b w p fs x.1) :=
+  List.map_congr_left fun x hx => field_eq (h x hx) _ _ _
+
+private theorem Agrees.fields (h : Agrees a b w l) (hv : l.value = .record fs) :
+    ∀ x ∈ fs.toList, a x.1 = b x.1 := by
+  intro x hx
+  apply h.first
+  exact List.mem_append_right _ (by rw [stored, hv]; exact List.mem_append_left _ (List.mem_append_right _ (List.mem_map.mpr ⟨x, hx, rfl⟩)))
+
+private theorem Agrees.adding (h : Agrees a b w l) (hv : l.value = .record fs) :
+    pendingField a w l.path fs.toList = pendingField b w l.path fs.toList := by
+  unfold pendingField
+  split
+  · next i hi =>
+    have eq : a i = b i := by
+      apply h.first
+      apply List.mem_append_left
+      rw [pending, hv]
+      change pendingIn { selection := w.selection } l.path = some (.key i) at hi
+      simp [hi]
+    rw [field_eq eq]
+  · rfl
+
+private theorem record_eq (h : Agrees a b w l) (hv : l.value = .record fs) :
+    record a w l.path fs.toList = record b w l.path fs.toList := by
+  have hf := h.fields hv
+  simp only [record, h.adding hv, ordered_eq _ hf]
+  have hm : ∀ x ∈ (if w.preset == .raw then fs.toList else ordered b fs.toList), a x.1 = b x.1 := by
+    split
+    · exact hf
+    · exact fun x hx => hf x (ordered_mem _ _ x hx)
+  simp only [fields_eq w l.path fs.toList _ hm]
+
+private theorem kinded_eq (h : Agrees a b w l) (hv : l.value = .record fs) (hk : ReadsThrough a b k) :
+    kinded a w l.path k fs.toList = kinded b w l.path k fs.toList := by
+  have hf := h.fields hv
+  let declared := (fieldsOf b k).filter (· != Kinds.name)
+  have hd : declared.map (field a w l.path fs.toList) = declared.map (field b w l.path fs.toList) :=
+    List.map_congr_left fun i hi => field_eq (hk.list _ i (List.mem_filter.mp hi).1) _ _ _
+  have hr := fun (test : CellId × Value → Bool) =>
+    fields_eq w l.path fs.toList ((ordered b fs.toList).filter test)
+      (fun x hx => hf x (ordered_mem _ _ x (List.mem_filter.mp hx).1))
+  have he : fieldsOf a k = fieldsOf b k := by rw [fieldsOf, hk.1]; rfl
+  unfold declared at hd
+  simp only [kinded, he, h.adding hv, ordered_eq _ hf, hd, hr, shown, name?, hk.1]
+
+private theorem call_eq (h : Agrees a b w l) (hv : l.value = .record fs) :
+    call a w l.path fs.toList = call b w l.path fs.toList := by
+  have hf := h.fields hv
+  have hr := fun (test : CellId × Value → Bool) =>
+    fields_eq w l.path fs.toList ((ordered b fs.toList).filter test)
+      (fun x hx => hf x (ordered_mem _ _ x (List.mem_filter.mp hx).1))
+  unfold call
+  cases he : valueOf fs.toList Kinds.function with
+  | none => simp [h.adding hv, ordered_eq _ hf, hr]
+  | some f =>
+    cases f with
+    | cell c =>
+      have hc : ReadsThrough a b c := by
+        apply h.further
+        rw [through, hv]
+        apply List.mem_append_right
+        have eq : (Value.record fs).field? Kinds.function = some (.cell c) := by
+          rw [Value.field?, Ordered.get?_eq]
+          exact he
+        simp [eq, cellOf]
+      let params := cellsOf ((b c).bind (·.field? Kinds.params))
+      have hp : params.map (field a w l.path fs.toList) = params.map (field b w l.path fs.toList) :=
+        List.map_congr_left fun i hi => field_eq (hc.list _ i hi) _ _ _
+      unfold params at hp
+      simp only [hc.1, hp, h.adding hv, ordered_eq _ hf, hr]
+    | _ => simp [h.adding hv, ordered_eq _ hf, hr]
+
+private theorem Agrees.cell (h : Agrees a b w l) (hv : l.value = .cell c) : ReadsThrough a b c :=
+  h.further c (by simp [through, hv])
+
+private theorem drawn_eq (h : Agrees a b w l) : drawn a w l = drawn b w l := by
+  unfold drawn
+  cases hv : l.value with
+  | cell c => exact cell_eq (h.cell hv) _ _ _
+  | record fs =>
+    cases hk : (Value.record fs).kind? with
+    | none => simp only [hk, record_eq h hv]
+    | some k =>
+      have ht : ReadsThrough a b k := by
+        apply h.further
+        rw [through, hv]
+        apply List.mem_append_left
+        unfold Value.kind? at hk
+        split at hk
+        · next c hc => cases hk; simp [hc, cellOf]
+        · contradiction
+      have hn : (k == Kinds.notebook) = true →
+          notebook a w l.path fs.toList = notebook b w l.path fs.toList := by
+        intro he
+        have eq : a Kinds.entries = b Kinds.entries := by
+          apply h.first
+          simp [keys1, stored, hv, hk, eq_of_beq he]
+        simp only [notebook, field_eq eq]
+      cases he : k == Kinds.notebook with
+      | true => simp only [hk, he, record_eq h hv, kinded_eq h hv ht, hn he, ite_true]
+      | false => simp only [hk, he, record_eq h hv, kinded_eq h hv ht, projection_eq ht, call_eq h hv,
+          Bool.false_eq_true, ite_false]
+  | _ => rfl
+
+private theorem value_eq (h : Agrees a b w l) : value a w l = value b w l := by
+  simp only [value, drawn_eq h]
+
+private theorem shape_eq (h : Agrees a b w l) : shape a w l = shape b w l := by
+  simp only [shape, value_eq h]
+  cases hv : l.value with
+  | cell c => cases editingAt w l.path .edge <;> simp only [shown, name?, (h.cell hv).1] <;> rfl
+  | _ => rfl
+
+/-- The keys of a node suffice for its actual form. Giving the form unrestricted
+access to the document and library produces exactly the same result. -/
+theorem own_shape (doc : Document) (seen : Display.Seen) (l : Label) :
+    own shape (seen, doc.cells) l =
+      shape (doc.lookup? (Library.merge seen.extraLib.val Builtin.library)) (view seen l) l := by
+  let u : Under.Value := (seen, doc.cells)
+  let full := get seen.extraLib.val
+  let first := keys1 (seenBy l seen.selection) l
+  let look := Tree.only full first u
+  have same : doc.lookup? (Library.merge seen.extraLib.val Builtin.library) = full u :=
+    funext fun c => (lookup_eq doc seen.extraLib.val c).symm
+  rw [same]
+  change shape (Tree.only full (first ++ keys2 l look) u) (view seen l) l = _
+  apply shape_eq
+  have known : ∀ c ∈ first, Tree.only full (first ++ keys2 l look) u c = full u c :=
+    fun c hc => by simp [Tree.only, hc]
+  refine ⟨known, ?_⟩
+  intro k hk
+  have hk1 : k ∈ first := List.mem_append_right _ (through_stored l k hk)
+  refine ⟨known k hk1, ?_⟩
+  intro d hd i hi
+  have at_k : look k = some d := by simp [look, Tree.only, hk1, hd]
+  have hi2 : i ∈ keys2 l look := List.mem_flatMap.mpr ⟨k, hk, by simpa only [at_k] using hi⟩
+  simp [Tree.only, hi2]
+
+/-- The forms from which a part is fitted are its forms drawn with the
+editor's full lookup, including definitions opened by a fold. -/
+theorem partForms_eq (m : Model) (e : Display.Entry) :
+    partForms m.seen m.doc.cells e = projectedForms m e := by
+  let seen := narrow e m.seen
+  change Tree.map (own shape (seen, m.doc.cells))
+    ((seed e).tree (linked ⟨m.doc.cells, foldsIn e m.folds, m.extraLib.val⟩ follows)) = _
+  rw [tree_inside, funext (own_shape m.doc seen)]
+  rfl
+
+/-- Lay out every entry independently, using unrestricted lookup for each form. -/
+def projectedPieces (s : Setting) (m : Model) : List Piece :=
+  (Display.entries m.doc.root).map fun e =>
+    Piece.of (Fitted.of s (projectedForms m e)) (m.selection.filter (within e))
+
+/-- What the window keeps is the page drawn from the full document. -/
+theorem Kept.projected {s : Setting} {m : Model} (k : Kept s m) :
+    k.pieces = projectedPieces s m := by
+  rw [k.pieces_eq]
+  apply List.map_congr_left
+  intro e _
+  rw [partForms_eq]
+
+end Progred.Boxed

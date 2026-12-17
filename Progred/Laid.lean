@@ -1029,7 +1029,7 @@ private theorem targets_ok (c : Context.Value) (d : Context.Edit) (xs : List Dis
                             ((Derived.seed xs[i]).tree (Derived.linked (Derived.links (Derived.narrow xs[i] seen, cells)) Derived.follows))) := by
                         simp [ks, pieceMask]; rfl
                       rw [hmask_eq] at hmask0
-                      have howned := Derived.ownedU_miss shapeWithLib (Derived.narrow xs[i] seen) cells ces (Derived.seed xs[i])
+                      have howned := Derived.ownedU_miss shape (Derived.narrow xs[i] seen) cells ces (Derived.seed xs[i])
                         (by simpa [Derived.narrow] using h3) hall hmask0
                       have hpart : (Derived.partOfU formsU).f ((seen', run Editor.cellsEdits ces cells), xs[i]) =
                           (Derived.partOfU formsU).f ((seen, cells), xs[i]) := by

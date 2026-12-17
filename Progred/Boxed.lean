@@ -470,24 +470,17 @@ end forms
 
 /-! ## A part's forms, kept -/
 
-/-- A node's own form, consulting extra library definitions if loaded. -/
-def shapeWithLib (look : CellId → Option Value) (w : View) (l : Label) : Form :=
-  let look' : CellId → Option Value :=
-    if w.extraLib.isEmpty then look
-    else fun c => (look c).orElse fun _ => (w.extraLib.find? (·.1 == c)).map (·.2)
-  shape look' w l
-
 /-- A part's tree of forms: each node's own, as an incremental function
 of what a part is drawn under and its seed. An edit takes again the forms
 of the nodes it could change, and no others. -/
-def forms : Cached (prod Derived.Under (runs Derived.Seeds)) (runs (Tree.edits Form)) := Derived.owned shapeWithLib
+def forms : Cached (prod Derived.Under (runs Derived.Seeds)) (runs (Tree.edits Form)) := Derived.owned shape
 
-theorem forms_ok : forms.ok := Derived.owned_ok shapeWithLib
+theorem forms_ok : forms.ok := Derived.owned_ok shape
 
 def formsU : Lists.UnderCached Derived.Under (runs Derived.Seeds) (runs (Tree.edits Form)) :=
-  Derived.ownedU shapeWithLib
+  Derived.ownedU shape
 
-theorem formsU_ok : formsU.ok := Derived.ownedU_ok shapeWithLib
+theorem formsU_ok : formsU.ok := Derived.ownedU_ok shape
 
 /-! ## Boxes, from nothing -/
 

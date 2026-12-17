@@ -32,15 +32,21 @@ def single : App.Event → Prop
   | .text t => t.length ≤ 1
   | _ => True
 
-/-- What one atomic event may have done to the document, as undo sees it, from
-the model before (`a`) to the model after (`b`). -/
+/-- Undo and redo as two sequences of actual documents, nearest first.
+An ordinary step pushes, typing can extend the most recent step, and
+undo and redo transfer the current document between the two sequences.
+Only New can clear both stacks here. Opening a file happens outside. -/
 inductive Accounted (a b : Model) : Prop
-  | nothing (doc : b.doc = a.doc) (undo : b.undo.length = a.undo.length) (redo : b.redo.length = a.redo.length)
-  | step (undo : b.undo.length = a.undo.length + 1) (redo : b.redo = []) (back : b.undone.sameDoc a)
-  | joined (run : a.typingRun = true) (undo : b.undo.length = a.undo.length) (back : b.undone.sameDoc a.undone)
-  | undone (is : b.sameDoc a.undone) (again : b.redone.sameDoc a)
-  | redone (is : b.sameDoc a.redone) (back : b.undone.sameDoc a)
-  | another (undo : b.undo = []) (redo : b.redo = []) (asked : a.dirty = false ∨ a.prompt.isSome)
+  | nothing (doc : b.doc = a.doc) (undo : b.undo = a.undo) (redo : b.redo = a.redo)
+  | step (past : b.past = a.doc :: a.past) (redo : b.redo = []) (back : b.undone.sameDoc a)
+  | joined (run : a.typingRun = true) (active : a.undo ≠ []) (past : b.past = a.past)
+      (redo : b.redo = []) (back : b.undone.sameDoc a.undone)
+  | undone (past : a.past = b.doc :: b.past) (future : b.future = a.doc :: a.future)
+      (is : b.sameDoc a.undone) (again : b.redone.sameDoc a)
+  | redone (past : b.past = a.doc :: a.past) (future : a.future = b.doc :: b.future)
+      (is : b.sameDoc a.redone) (back : b.undone.sameDoc a)
+  | new (doc : b.doc = {}) (undo : b.undo = []) (redo : b.redo = [])
+      (asked : a.dirty = false ∨ ∃ card, a.prompt = some (.discard .new card))
 
 /-- A transition that leaves document, folds, undo/redo, dirty, quitAsked,
 menu, prompt, and base untouched, and never turns `typingRun` from `false` to `true`. -/
@@ -96,7 +102,7 @@ theorem toFold {a b : Model} (h : SilentStep a b) : FoldStep a b :=
 
 theorem toValid {a b : Model} (h : SilentStep a b) : ValidStep a b where
   base := h.base
-  accounted := .nothing h.doc (congrArg List.length h.undo) (congrArg List.length h.redo)
+  accounted := .nothing h.doc h.undo h.redo
   runJoins := fun hr ht => h.undo ▸ hr (h.typingRun ht)
   askedFirst := fun _ _ hq => h.quitAsked.trans hq
   oneOpen := fun ho => by rw [h.menu, h.prompt]; exact ho
@@ -115,24 +121,44 @@ theorem trans {a b c : Model} (ab : FoldStep a b) (bc : FoldStep b c) : FoldStep
 
 theorem toValid {a b : Model} (h : FoldStep a b) : ValidStep a b where
   base := h.base
-  accounted := .nothing h.doc (congrArg List.length h.undo) (congrArg List.length h.redo)
+  accounted := .nothing h.doc h.undo h.redo
   runJoins := fun hr ht => h.undo ▸ hr (h.typingRun ht)
   askedFirst := fun _ _ hq => h.quitAsked.trans hq
   oneOpen := fun ho => by rw [h.menu, h.prompt]; exact ho
 
 end FoldStep
 
-theorem Accounted.trans_silent {a b c : Model} (ab : Accounted a b) (bc : SilentStep b c) : Accounted a c := by
-  have hsd : c.sameDoc b := bc.sameDoc
-  have hu : c.undone.sameDoc b.undone := Model.undone_sameDoc hsd bc.undo
-  have hr : c.redone.sameDoc b.redone := Model.redone_sameDoc hsd bc.redo
+private theorem Accounted.after {a b c : Model} (ab : Accounted a b) (same : c.sameDoc b)
+    (undo : c.undo = b.undo) (redo : c.redo = b.redo) : Accounted a c := by
+  have hu := Model.undone_sameDoc same undo
+  have hr := Model.redone_sameDoc same redo
+  have p : c.past = b.past := by rw [Model.past, Model.past, undo, same.doc]
+  have f : c.future = b.future := by rw [Model.future, Model.future, redo, same.doc]
   cases ab with
-  | nothing d u r => exact .nothing (bc.doc.trans d) (by rw [bc.undo, u]) (by rw [bc.redo, r])
-  | step u r back => exact .step (by rw [bc.undo, u]) (bc.redo.trans r) (hu.trans back)
-  | joined run u back => exact .joined run (by rw [bc.undo, u]) (hu.trans back)
-  | undone is again => exact .undone (hsd.trans is) (hr.trans again)
-  | redone is back => exact .redone (hsd.trans is) (hu.trans back)
-  | another u r asked => exact .another (bc.undo.trans u) (bc.redo.trans r) asked
+  | nothing d u r => exact .nothing (same.doc.trans d) (undo.trans u) (redo.trans r)
+  | step u r back => exact .step (p.trans u) (redo.trans r) (hu.trans back)
+  | joined run active u r back => exact .joined run active (p.trans u) (redo.trans r) (hu.trans back)
+  | undone u r is again => exact .undone (by rw [p, same.doc, u]) (f.trans r) (same.trans is) (hr.trans again)
+  | redone u r is back => exact .redone (p.trans u) (by rw [f, same.doc, r]) (same.trans is) (hu.trans back)
+  | new d u r asked => exact .new (same.doc.trans d) (undo.trans u) (redo.trans r) asked
+
+private theorem Accounted.before {a b c : Model} (bc : Accounted b c) (same : b.sameDoc a)
+    (undo : b.undo = a.undo) (redo : b.redo = a.redo) (run : b.typingRun = true → a.typingRun = true)
+    (dirty : b.dirty = a.dirty) (prompt : b.prompt = a.prompt) : Accounted a c := by
+  have hu := Model.undone_sameDoc same undo
+  have hr := Model.redone_sameDoc same redo
+  have p : b.past = a.past := by rw [Model.past, Model.past, undo, same.doc]
+  have f : b.future = a.future := by rw [Model.future, Model.future, redo, same.doc]
+  cases bc with
+  | nothing d u r => exact .nothing (d.trans same.doc) (u.trans undo) (r.trans redo)
+  | step u r back => exact .step (by rw [u, p, same.doc]) r (back.trans same)
+  | joined t active u r back => exact .joined (run t) (undo ▸ active) (u.trans p) r (back.trans hu)
+  | undone u r is again => exact .undone (p.symm.trans u) (by rw [r, f, same.doc]) (is.trans hu) (again.trans same)
+  | redone u r is back => exact .redone (by rw [u, p, same.doc]) (f.symm.trans r) (is.trans hr) (back.trans same)
+  | new d u r asked => exact .new d u r (by rw [← dirty, ← prompt]; exact asked)
+
+theorem Accounted.trans_silent {a b c : Model} (ab : Accounted a b) (bc : SilentStep b c) : Accounted a c :=
+  ab.after bc.sameDoc bc.undo bc.redo
 
 theorem ValidStep.trans_silent {a b c : Model} (ab : ValidStep a b) (bc : SilentStep b c) : ValidStep a c where
   base := bc.base.trans ab.base
@@ -141,17 +167,8 @@ theorem ValidStep.trans_silent {a b c : Model} (ab : ValidStep a b) (bc : Silent
   askedFirst := fun hd hp hq => bc.quitAsked.trans (ab.askedFirst hd hp hq)
   oneOpen := fun ho => by rw [bc.menu, bc.prompt]; exact ab.oneOpen ho
 
-theorem Accounted.silent_trans {a b c : Model} (ab : SilentStep a b) (bc : Accounted b c) : Accounted a c := by
-  have hsd : b.sameDoc a := ab.sameDoc
-  have hu : b.undone.sameDoc a.undone := Model.undone_sameDoc hsd ab.undo
-  have hr : b.redone.sameDoc a.redone := Model.redone_sameDoc hsd ab.redo
-  cases bc with
-  | nothing d u r => exact .nothing (d.trans ab.doc) (u.trans (congrArg List.length ab.undo)) (r.trans (congrArg List.length ab.redo))
-  | step u r back => exact .step (u.trans (congrArg (· + 1) (congrArg List.length ab.undo))) r (back.trans hsd)
-  | joined run u back => exact .joined (ab.typingRun run) (u.trans (congrArg List.length ab.undo)) (back.trans hu)
-  | undone is again => exact .undone (is.trans hu) (again.trans hsd)
-  | redone is back => exact .redone (is.trans hr) (back.trans hsd)
-  | another u r asked => exact .another u r (by rw [← ab.dirty, ← ab.prompt]; exact asked)
+theorem Accounted.silent_trans {a b c : Model} (ab : SilentStep a b) (bc : Accounted b c) : Accounted a c :=
+  bc.before ab.sameDoc ab.undo ab.redo ab.typingRun ab.dirty ab.prompt
 
 theorem ValidStep.silent_trans {a b c : Model} (ab : SilentStep a b) (bc : ValidStep b c) : ValidStep a c where
   base := bc.base.trans ab.base
@@ -181,29 +198,11 @@ theorem DocSame.trans {a b c : Model} (ab : DocSame a b) (bc : DocSame b c) : Do
 theorem DocSame.sameDoc {a b : Model} (h : DocSame a b) : b.sameDoc a :=
   ⟨congrArg (·.root) h.doc, fun k => congrArg (·.cells[k]?) h.doc, h.folds⟩
 
-theorem Accounted.trans_docSame {a b c : Model} (ab : Accounted a b) (bc : DocSame b c) : Accounted a c := by
-  have hsd : c.sameDoc b := bc.sameDoc
-  have hu : c.undone.sameDoc b.undone := Model.undone_sameDoc hsd bc.undo
-  have hr : c.redone.sameDoc b.redone := Model.redone_sameDoc hsd bc.redo
-  cases ab with
-  | nothing d u r => exact .nothing (bc.doc.trans d) (by rw [bc.undo, u]) (by rw [bc.redo, r])
-  | step u r back => exact .step (by rw [bc.undo, u]) (bc.redo.trans r) (hu.trans back)
-  | joined run u back => exact .joined run (by rw [bc.undo, u]) (hu.trans back)
-  | undone is again => exact .undone (hsd.trans is) (hr.trans again)
-  | redone is back => exact .redone (hsd.trans is) (hu.trans back)
-  | another u r asked => exact .another (bc.undo.trans u) (bc.redo.trans r) asked
+theorem Accounted.trans_docSame {a b c : Model} (ab : Accounted a b) (bc : DocSame b c) : Accounted a c :=
+  ab.after bc.sameDoc bc.undo bc.redo
 
-theorem Accounted.docSame_trans {a b c : Model} (ab : DocSame a b) (bc : Accounted b c) : Accounted a c := by
-  have hsd : b.sameDoc a := ab.sameDoc
-  have hu : b.undone.sameDoc a.undone := Model.undone_sameDoc hsd ab.undo
-  have hr : b.redone.sameDoc a.redone := Model.redone_sameDoc hsd ab.redo
-  cases bc with
-  | nothing d u r => exact .nothing (d.trans ab.doc) (u.trans (congrArg List.length ab.undo)) (r.trans (congrArg List.length ab.redo))
-  | step u r back => exact .step (u.trans (congrArg (· + 1) (congrArg List.length ab.undo))) r (back.trans hsd)
-  | joined run u back => exact .joined (ab.typingRun run) (u.trans (congrArg List.length ab.undo)) (back.trans hu)
-  | undone is again => exact .undone (is.trans hu) (again.trans hsd)
-  | redone is back => exact .redone (is.trans hr) (back.trans hsd)
-  | another u r asked => exact .another u r (by rw [← ab.dirty, ← ab.prompt]; exact asked)
+theorem Accounted.docSame_trans {a b c : Model} (ab : DocSame a b) (bc : Accounted b c) : Accounted a c :=
+  bc.before ab.sameDoc ab.undo ab.redo ab.typingRun ab.dirty ab.prompt
 
 theorem ValidStep.refl (a : Model) : ValidStep a a := (SilentStep.refl a).toValid
 
@@ -215,7 +214,7 @@ theorem write_false_fold_valid {m made out : Model} {ws : List Model.Write}
   obtain ⟨places, _, rfl⟩ := hw
   let cs := places.map fun (l, v) => Change.write l v
   refine ⟨hf.base.trans (Model.enact_base m cs false), ?_, ?_, ?_, ?_⟩
-  · refine .step (by rw [hf.undo]; exact Model.enact_undo_len_step m cs false (Or.inl rfl))
+  · refine .step (by rw [Model.past, hf.doc, hf.undo]; exact Model.enact_past m cs false (Or.inl rfl))
       (hf.redo.trans (Model.enact_redo m cs false)) ?_
     exact Model.enact_undone_of_doc m out cs false (Or.inl rfl) hf.doc hf.undo
   · intro _ ht
@@ -236,18 +235,18 @@ theorem write_true_valid {m made : Model} {ws : List Model.Write}
   refine ⟨Model.enact_base m cs true, ?_, ?_, ?_, ?_⟩
   · cases hrun : m.typingRun with
     | false =>
-      exact .step (Model.enact_undo_len_step m cs true (Or.inl (by simp [hrun])))
+      exact .step (Model.enact_past m cs true (Or.inl (by simp [hrun])))
         (Model.enact_redo m cs true)
         (Model.enact_undone_of_doc m (m.enact cs true) cs true (Or.inl (by simp [hrun])) rfl rfl)
     | true =>
       cases hu : m.undo with
       | nil =>
-        exact .step (Model.enact_undo_len_step m cs true (Or.inr hu))
+        exact .step (Model.enact_past m cs true (Or.inr hu))
           (Model.enact_redo m cs true)
           (Model.enact_undone_of_doc m (m.enact cs true) cs true (Or.inr hu) rfl rfl)
       | cons step rest =>
         have hj := Model.enact_joined m cs step rest hrun hu
-        exact .joined hrun (Model.enact_undo_len_joined m cs step rest hrun hu) hj.1
+        exact .joined hrun (by simp [hu]) (Model.joined_past m cs step rest hrun hu) rfl hj.1
   · intro _ _
     exact Model.enact_undo_ne_nil m cs true
   · intro _ _ hq
@@ -264,7 +263,7 @@ theorem undone_valid (m : Model) : ValidStep m m.undone := by
   | cons step rest =>
     have hne : m.undo ≠ [] := by rw [hu]; simp
     refine ⟨Model.undone_base m, ?_, ?_, ?_, ?_⟩
-    · exact .undone (Model.sameDoc.refl _) (Model.undone_redone m step rest hu)
+    · exact .undone (m.past_undo hne) (m.future_undo hne) (Model.sameDoc.refl _) (Model.undone_redone m step rest hu)
     · intro _ ht
       rw [Model.undone_typingRun m hne] at ht; cases ht
     · intro _ _ hq
@@ -281,7 +280,7 @@ theorem redone_valid (m : Model) : ValidStep m m.redone := by
   | cons step rest =>
     have hne : m.redo ≠ [] := by rw [hr]; simp
     refine ⟨Model.redone_base m, ?_, ?_, ?_, ?_⟩
-    · exact .redone (Model.sameDoc.refl _) (Model.redone_undone m step rest hr)
+    · exact .redone (m.past_redo hne) (m.future_redo hne) (Model.sameDoc.refl _) (Model.redone_undone m step rest hr)
     · intro _ ht
       rw [Model.redone_typingRun m hne] at ht; cases ht
     · intro _ _ hq
@@ -290,10 +289,9 @@ theorem redone_valid (m : Model) : ValidStep m m.redone := by
       rw [Model.redone_menu, Model.redone_prompt]
       exact ho
 
-theorem opened_valid (m : Model) (doc : Document) (file : Option String)
-    (hasked : m.dirty = false ∨ m.prompt.isSome) : ValidStep m (m.opened doc file) where
-  base := Model.opened_base m doc file
-  accounted := .another rfl rfl hasked
+theorem new_valid (m : Model) (clean : m.dirty = false) : ValidStep m (m.opened {} none) where
+  base := Model.opened_base m {} none
+  accounted := .new rfl rfl rfl (Or.inl clean)
   runJoins := fun _ ht => by simp [Model.opened] at ht
   askedFirst := fun _ _ hq => hq
   oneOpen := fun ho => ho
@@ -804,7 +802,7 @@ theorem typed_valid (m : Model) (c : Char) : ValidStep m (m.typed c) := by
               have hdoc : out.doc = (m.enact cs false).doc := huf.doc
               have hu : out.undo = (m.enact cs false).undo := huf.undo
               refine ⟨huf.base.trans (Model.enact_base m cs false), ?_, ?_, ?_, ?_⟩
-              · exact .step (by rw [hu]; exact Model.enact_undo_len_step m cs false (Or.inl rfl))
+              · exact .step (by rw [Model.past, hdoc, hu]; exact Model.enact_past m cs false (Or.inl rfl))
                   (huf.redo.trans (Model.enact_redo m cs false))
                   (Model.enact_undone_of_doc m out cs false (Or.inl rfl) hdoc hu)
               · intro _ _
@@ -956,7 +954,7 @@ theorem perform_valid (r : Model.Reading) (m : Model) (c : Command) (hmenu : m.m
     unfold Model.perform
     cases hd : m.dirty with
     | true => exact ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun _ => Or.inl hmenu⟩
-    | false => exact opened_valid m {} none (Or.inl hd)
+    | false => exact new_valid m hd
   | open_ =>
     unfold Model.perform
     cases m.dirty with
@@ -1039,6 +1037,12 @@ theorem menuOpened_valid (m : Model) (menu : Nat) (cursor : Option Nat) (hp : m.
   askedFirst := fun _ _ hq => hq
   oneOpen := fun _ => Or.inr hp
 
+theorem perform_closed_valid (r : Model.Reading) (m : Model) (c : Command) :
+    ValidStep m (Model.perform r (Model.menuClosed m) c) := by
+  have h := perform_valid r (Model.menuClosed m) c rfl
+  exact ⟨h.base, h.accounted.before ⟨rfl, fun _ => rfl, rfl⟩ rfl rfl id rfl rfl,
+    h.runJoins, h.askedFirst, fun _ => h.oneOpen (Or.inl rfl)⟩
+
 theorem menuTaken_valid (r : Model.Reading) (m : Model) (menu entry : Nat) :
     ValidStep m (Model.menuTaken r m menu entry) := by
   unfold Model.menuTaken
@@ -1047,21 +1051,7 @@ theorem menuTaken_valid (r : Model.Reading) (m : Model) (menu entry : Nat) :
   | some c =>
     dsimp only
     split
-    · have hp : ValidStep (Model.menuClosed m) (Model.perform r (Model.menuClosed m) c) :=
-        perform_valid r (Model.menuClosed m) c rfl
-      have hsd : (Model.menuClosed m).sameDoc m := ⟨rfl, fun _ => rfl, rfl⟩
-      have hu : (Model.menuClosed m).undone.sameDoc m.undone := Model.undone_sameDoc hsd rfl
-      have hr : (Model.menuClosed m).redone.sameDoc m.redone := Model.redone_sameDoc hsd rfl
-      have hacc : Accounted m (Model.perform r (Model.menuClosed m) c) := by
-        cases hp.accounted with
-        | nothing d u r => exact .nothing d u r
-        | step u r back => exact .step u r (back.trans hsd)
-        | joined run u back => exact .joined run u (back.trans hu)
-        | undone is again => exact .undone (is.trans hu) (again.trans hsd)
-        | redone is back => exact .redone (is.trans hr) (back.trans hsd)
-        | another u r asked => exact .another u r asked
-      refine ⟨hp.base, ?_, hp.runJoins, hp.askedFirst, fun _ => hp.oneOpen (Or.inl rfl)⟩
-      exact hacc.trans_silent ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, id⟩
+    · exact (perform_closed_valid r m c).trans_silent ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, id⟩
     · exact ValidStep.refl m
 
 theorem menuKey_valid (r : Model.Reading) (m made : Model) (code : UInt32) (hp : m.prompt = none)
@@ -1279,7 +1269,7 @@ theorem scrubTo_valid (m made : Model) (x y : Int) (stepPx : Nat)
           let out : Model := { m1 with typingRun := true, scrub := some { sc with started := true } }
           have hlen : out.undo.length = m.undo.length + 1 := Model.enact_undo_len_step m cs false (Or.inl rfl)
           refine ⟨Model.enact_base m cs false,
-            .step hlen (Model.enact_redo m cs false)
+            .step (Model.enact_past m cs false (Or.inl rfl)) (Model.enact_redo m cs false)
               (Model.enact_undone_of_doc m out cs false (Or.inl rfl) rfl rfl),
             fun _ _ hnil => by rw [hnil] at hlen; simp at hlen,
             fun _ _ hq => (Model.enact_quitAsked m cs false).trans hq,
@@ -1364,7 +1354,6 @@ theorem promptAccepted_valid (m : Model) (p : Prompt) (hp : m.prompt = some p) :
       · exact ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun ho => ho⟩
       · exact ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun ho => ho⟩
   | discard then_ _ =>
-    have hps : m.prompt.isSome = true := by rw [hp]; rfl
     have hmenu : (m.menu = none ∨ m.prompt = none) → m.menu = none := fun ho => by
       rcases ho with hm | hpn
       · exact hm
@@ -1372,7 +1361,7 @@ theorem promptAccepted_valid (m : Model) (p : Prompt) (hp : m.prompt = some p) :
     show ValidStep m (({ m with prompt := none } : Model).discarding then_)
     cases then_ with
     | new =>
-      refine ⟨rfl, .another rfl rfl (Or.inr hps), fun _ ht => by simp [Model.discarding, Model.opened] at ht, ?_, ?_⟩
+      refine ⟨rfl, .new rfl rfl rfl (Or.inr ⟨_, hp⟩), fun _ ht => by simp [Model.discarding, Model.opened] at ht, ?_, ?_⟩
       · intro _ hpn _; rw [hp] at hpn; cases hpn
       · intro _; exact Or.inr rfl
     | open_ =>
@@ -1572,6 +1561,9 @@ theorem unasked_valid (w : Window) (laid : Unit → Window.Laid) (e : App.Event)
             injection h with h
             subst h
             exact menuMoved_valid w.m on hp
+  · injection h with h
+    subst made
+    exact perform_closed_valid w.reading w.m .quit
   · cases h
 
 /-! ## 3. Window Lifting (`settled`, `respond`, `step`) -/
@@ -1618,7 +1610,7 @@ theorem EventOk.refl (a : Model) : EventOk a a :=
   ⟨.nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, id⟩
 
 theorem EventOk.of_docSame {a b : Model} (h : DocSame a b) : EventOk a b :=
-  ⟨.nothing h.doc (congrArg List.length h.undo) (congrArg List.length h.redo),
+  ⟨.nothing h.doc h.undo h.redo,
    fun hr ht => h.undo ▸ hr (h.typingRun ht),
    fun _ _ hq => h.quitAsked.trans hq,
    fun ho => by rw [h.menu, h.prompt]; exact ho⟩

@@ -13,11 +13,11 @@ There are two kinds of law in this repo.
   nothing, the edits sent to the screen make the scene that's drawn. Those
   are what deui is for, and they're all proved (section 6).
 
-The proved product contract lives in `Progred/Spec.lean` (guarded against
-`sorry` and extra axioms in `Progred/Axioms.lean`), with whole-event proof
-machinery in `Progred/Laws.lean`, `Progred/ActionLaws.lean`, and
-`Progred/Protocol.lean`. `Spike/Candidates.lean` holds the full original
-candidate list so the build checks every statement against the live code.
+Read the proved product laws in [Progred/Spec.lean](../Progred/Spec.lean).
+The default `lake build` checks both libraries, including the axiom guards
+in [Progred/Axioms.lean](../Progred/Axioms.lean) and `Deui/Axioms.lean`.
+[Spike/Candidates.lean](../Spike/Candidates.lean) has proposed laws,
+including some whose proved versions need more precise hypotheses.
 Where one can be, a law is stated of `Window.step`, which is the whole of
 what one event does:
 
@@ -106,43 +106,34 @@ Proved already, of the parts:
 | `Model.opened_doc` | a document opened is that document, with nothing selected and nothing to undo |
 | `Model.back_ok` | a change taken back gives the root, the selection and the folds as they were |
 
-What's missing is the step from the parts to an event: that every event
-that changes the document does it through these.
+The following laws connect these operations to the events the window
+actually handles.
 
 ### 1.1 Every event is accounted for
 
-Whatever one event does to the document, undo knows of it. This is the
-one I'd pick first: it's what makes "undo gives it back" true of the
-editor and not just of `Model.write`.
+`Spec.accounted` is proved for every atomic `Window.step`. An atomic
+text event carries at most one character. The fuzz checks a string
+one character at a time.
 
-```lean
-/-- An event that's one thing done: not several characters typed at once. -/
-def single : App.Event → Prop
-  | .text t => t.length ≤ 1
-  | _ => True
+`Model.past` and `Model.future` read the two stacks as sequences of
+documents, nearest first. The editor keeps only the changes. The
+specification replays them to describe every reachable document.
+[The six cases of `Laws.Accounted`](../Progred/Laws.lean) are as follows.
 
-/-- What one event may have done to the document, as undo sees it, from the
-model before (`a`) to the model after (`b`). -/
-inductive Accounted (a b : Model) : Prop
-  -- the document is the same, and so are undo and redo
-  | nothing (doc : b.doc = a.doc) (undo : b.undo.length = a.undo.length) (redo : b.redo.length = a.redo.length)
-  -- one new step to undo, nothing to redo, and undoing it gives the document before
-  | step (undo : b.undo.length = a.undo.length + 1) (redo : b.redo = []) (back : b.undone.sameDoc a)
-  -- a keystroke joined to a run of typing: one undo takes back the whole run
-  | joined (run : a.typingRun = true) (undo : b.undo.length = a.undo.length) (back : b.undone.sameDoc a.undone)
-  -- a step taken back, or made again, and the other gives the document before
-  | undone (is : b.sameDoc a.undone) (again : b.redone.sameDoc a)
-  | redone (is : b.sameDoc a.redone) (back : b.undone.sameDoc a)
-  -- another document, which only happens with nothing unsaved, or from a prompt that asked
-  | another (undo : b.undo = []) (redo : b.redo = []) (asked : a.dirty = false ∨ a.prompt.isSome)
+| Event effect | What has to hold |
+| --- | --- |
+| No document change | The document and both stacks are unchanged |
+| A step | The previous document heads the new past, the whole old past follows it, and redo is empty |
+| Joining a typing run | The run has a step, the entire past is unchanged, and redo is empty |
+| Undo | The current document moves to the front of the future and the first past document becomes current |
+| Redo | The current document moves to the front of the past and the first future document becomes current |
+| New | The document and both stacks are empty. The previous document was clean or a discard prompt for New was open |
 
-def accounted : Prop := ∀ (w : Window) (e : App.Event), single e → Accounted w.m (w.step e).m
-```
-
-`sameDoc` is the same root, each cell defined the same, and the same
-folds.
-
-**Proved**: `Progred.Spec.accounted` (via `Progred.Laws.step_invariants`). Also looked at 41,277 times, 0 failures.
+The step and transfer cases also check that reversing the step restores
+the document and folds (`sameDoc`). Opening a file happens in the outside
+protocol. The original fuzz check compared stack lengths and the nearest
+document. The current check compares the documents at every depth.
+In 300 runs starting at seed 7 it checked 15,464 atomic events with no failures.
 
 ### 1.1b A run of typing has a step to join
 
@@ -175,7 +166,10 @@ def undo_redo : Prop := ∀ w : Window, quiet w → w.m.undo ≠ [] →
   ((w.step (ctrl 'z')).step (ctrl 'z' true)).m.sameDoc w.m
 ```
 
-**Proved**: `Progred.Spec.undo_redo`. Also looked at 6,636 times, 0 failures.
+`Spec.undo_redo` proves the round trip. The two keys could both do
+nothing and still satisfy that law. `Spec.undo_history` and
+`Spec.redo_history` each prove the transfer of one document when the
+corresponding stack has a step and no prompt or menu is open.
 
 ### 1.4 Settling leaves the document
 
@@ -197,6 +191,16 @@ def library_kept : Prop := ∀ (w : Window) (e : App.Event) (c : CellId),
 
 **Proved (core write-protection laws)**: `Progred.Spec.writable_set_library` and `Progred.Spec.writable_delete_library` (any `Document.set` or `Document.delete` at a `writable` path leaves every library cell's entry in `d.cells` untouched). Whole-event `library_kept` also looked at 35,115 times, never failed.
 
+### Where a write lands
+
+`Spec.write_here` proves that a single accepted write reads back at its
+resolved location, including absence after deletion. `Spec.write_apart`
+proves that a batch preserves every separate stored location. For each
+write the path is resolved after applying all preceding writes. Two
+paths through different references can reach the same cell. In one
+stored tree the changed place, its ancestors and its descendants can
+change. Sibling subtrees cannot.
+
 ### 1.6 A new cell's id is new
 
 ```lean
@@ -216,8 +220,11 @@ def asked_first : Prop := ∀ (w : Window) (e : App.Event),
   w.m.dirty = true → w.m.prompt = none → w.m.quitAsked = false → (w.step e).m.quitAsked = false
 ```
 
-**Proved**: `Progred.Spec.asked_first` (for every atomic event `single e`). Also looked at 7,571 times, 0 failures. The `another` case of 1.1 says
-the same of New and Open.
+`Spec.asked_first` is proved for each atomic event. A close request from
+the window manager now goes through Quit. `Spec.close_dirty` proves that
+with unsaved changes, no prompt and no prior quit request, closing asks
+to discard and keeps the document dirty. The headless script accepts
+`<close>`. The platform's handling of the dialog remains outside Lean.
 
 ## 2. Text
 
@@ -252,6 +259,11 @@ def text_written : Prop := ∀ (m : Model) (sel : Selection) (f : Deui.Field),
 ```
 
 **Proved**: `Progred.Spec.text_written` (for any text literal reachable in `m.doc`, proving UTF-8 round-trip directly in Lean without extra axioms).
+
+`Spec.typed_text` goes through a whole window event. With a text literal
+open for editing and no menu or prompt, typing one character gives the
+text that `Field.put` specifies. Every stored location separate from that
+literal's bytes stays unchanged, including other fields in the same cell.
 
 ## 3. The selection
 
@@ -326,6 +338,15 @@ def tab_ends : Prop := ∀ w : Window, quiet w → w.m.selection = none → ∃ 
 ```
 
 **Looked at** (after fixing bug 1): 800 of 800 runs ended cleanly, 0 failures.
+
+A projection drawing the holes A, B, A exposed a cycle in both
+directions. The selection always lands on the first drawing of a field.
+`Piece.seek` now counts only that drawing. `Spec.tab_progress` proves
+strict movement through a fixed piece for destinations with a selection.
+`Piece.seek_nearest` proves agreement with the nearest stop in the flat
+list when that stop is the first drawing of its selection. Entry points
+that create paths and layouts that change during navigation still need
+a whole-window termination argument.
 
 ### 3.4 Tab goes through every place it stops at
 
@@ -467,27 +488,62 @@ in `Progred/Protocol.lean` and re-exported in `Progred/Spec.lean`:
 | law | says |
 | --- | --- |
 | `GidText.load_write` | a document written as text, and read, is that document |
+| `Spec.save_snapshot` | the bytes sent to the file load as exactly the document marked clean on success, after any paste in the same batch |
 | `Spec.save_then_open_doc` | saving via `Protocol.savePayload` and opening via `Protocol.openText` gives the exact same document, clears `dirty`, `prompt`, and `openAsked`, and records the file path |
 | `Spec.save_ok_clears_dirty` | a successful save preserves `doc`, clears `dirty`, `prompt`, and `saveAsked`, and updates `file` |
 | `Spec.save_err_keeps_dirty` | a failed save leaves `doc`, `dirty`, and `file` unchanged, clears `saveAsked`, and shows the error prompt |
 | `Spec.open_err_keeps_doc` | a failed open leaves `doc`, `dirty`, `file`, `undo`, and `redo` untouched, clears `openAsked`, and shows the error prompt |
 
+The save laws describe the request and the answer. Whether the file
+system writes those bytes is an assumption. The in-memory runner was
+also checked with a simultaneous paste and save.
+
 ## 6. The view (refinement laws)
 
-All proved; listed so the two kinds can be seen side by side.
+These equalities compare the incremental computation with its reference.
 
 | law | says |
 | --- | --- |
 | `Editor.emitted_all` | the edits a model says it made, run on the model before, give it |
 | `Boxed.paged_ok`, `Boxed.paged_pieces` | the page kept between events is the page laid out from nothing |
+| `Derived.lookup_eq`, `Derived.target_fold` | indexed lookup and explicitly opened values follow document, extra library, built-in precedence |
+| `Boxed.own_shape`, `Spec.projected_page` | giving every form unrestricted lookup yields the same forms and page as restricting each node to its keys |
 | `Boxed.parts_ok`, `Rows.edits_ok` | the parts the screen keeps, moved by the edits, are the parts of the new page |
 | `Window.play_frame` | after any events, the edits sent to the screen make the scene of the window |
+
+The width laws for `hug`, `evaluation`, `lambda`, `let_` and `braced` now
+refer to the actual constructors. They compare the stops and slots at
+the outer choice. `Spec.choose_stopMarks_eq` assumes matching alternatives
+recursively. A custom `either` can show different fields at different widths.
+
+## 7. Evaluation
+
+`Spec.evaluation_reuse` proves the `Cached` derivative for any fixed
+function of the full Lean commands and term. Reuse compares syntax,
+including source positions, and keeps the raw answer. Paths and names
+in diagnostics are resolved against the current document. The proof
+assumes a fixed environment and deterministic runtime.
+
+For the single worker, a queued model or an edit awaiting dispatch makes
+a completion obsolete. `Spec.superseded_eval` rejects the whole reply.
+`Spec.current_eval` proves that a current reply supplies all results,
+layouts and errors together. These laws govern delivery. They leave task
+scheduling and the behavior of code run by Lean outside the proof.
+
+## Checks against the candidate laws
+
+In `progred_play examples/tour.gid fuzz 300 7 candidates`, all 300
+walks passed the page, scene and undo checks. Three stronger proposed
+laws still have counterexamples. Returning to a stop that disappeared
+failed 14 of 14 times, restoring an arbitrary cut value failed 19 of
+386 times, and restoring query text failed 10 of 13 times. The proved
+cut-and-paste law requires a writable place whose hole survives deletion.
 
 ## Status of the top picks
 
 1. **1.1 Every event is accounted for** (plus 1.1b, 1.2, 1.3, 1.4, 1.5 core write protection, 1.7) — **Proved** in `Progred/Spec.lean`.
 2. **3.1 The selection fits the document** — finding 3 fixed (0 failures across 800 runs); `one_open` (3.1e), `press_selects` (3.6), `press_nothing` (3.6b), `escape_leaves` (3.7), `scroll_within` (3.8), `key_shows` (3.9), and `text_shows` **Proved** in `Progred/Spec.lean`.
-3. **3.3 and 3.4, Tab ends and goes everywhere** — bug 1 fixed (800 of 800 runs pass with 0 failures); formal proofs remain future work if desired.
+3. **3.3 and 3.4, Tab ends and goes everywhere** — A fixed piece has a progress law. Termination and coverage across changing pages remain open.
 4. **4.1, 4.2, 4.3, 4.4 (clipboard)** — bug 2 fixed; `copied_reads`, `pasted_value`, `cut_then_paste_restores`, and `pasted_line` all **Proved** in `Progred/Spec.lean`.
 5. **The split of the world outside** (section 5) — **Done** (`Progred/Protocol.lean` + thin `Outside.syncPass` runner); `save_then_open_doc`, `save_ok_clears_dirty`, `save_err_keeps_dirty`, `open_err_keeps_doc`, and `cut_then_paste_restores` all **Proved** in `Progred/Spec.lean`.
-6. **Direct manipulation & live 2D drawings** — `scrub_drag_single_undo` (an entire 2D number scrub drag collapses to 1 undo step), `link_press_selects` (`Ctrl/Cmd`-click on a linked drawing shape selects and reveals its source without mutating `doc`), and `drawing_box_stops` (`Form.drawing` and its `Mark.link` overlays introduce zero Tab/arrow stops) all **Proved** in `Progred/Spec.lean` (48 product laws total).
+6. **Direct manipulation & live 2D drawings** — `scrub_drag_single_undo` (an entire 2D number scrub drag collapses to 1 undo step), `link_press_selects` (`Ctrl/Cmd`-click on a linked drawing shape selects and reveals its source without mutating `doc`), and `drawing_box_stops` (`Form.drawing` and its `Mark.link` overlays introduce zero Tab/arrow stops) all **Proved** in `Progred/Spec.lean`.

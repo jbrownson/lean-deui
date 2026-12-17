@@ -9,6 +9,78 @@ or a new axiom. -/
 
 /-! ## Product Specification Laws (`Progred/Spec.lean`) -/
 
+/-- info: 'Progred.Spec.undo_history' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.undo_history
+
+/-- info: 'Progred.Spec.redo_history' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.redo_history
+
+/-- info: 'Progred.Spec.current_eval' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.current_eval
+
+/-- info: 'Progred.Spec.evaluation_reuse' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.evaluation_reuse
+
+/-- info: 'Progred.Spec.tab_progress' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.tab_progress
+
+/-- info: 'Progred.Boxed.Piece.seek_nearest' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Boxed.Piece.seek_nearest
+
+/-- info: 'Progred.Spec.close_dirty' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.close_dirty
+
+/-- info: 'Progred.Spec.save_snapshot' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.save_snapshot
+
+/-- info: 'Progred.Spec.write_here' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.write_here
+
+/-- info: 'Progred.Spec.write_apart' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.write_apart
+
+/-- info: 'Progred.Spec.typed_text' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.typed_text
+
+/-- info: 'Progred.Spec.superseded_eval' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.superseded_eval
+
+/-- info: 'Progred.Model.past_undo' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Model.past_undo
+
+/-- info: 'Progred.Model.future_redo' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Model.future_redo
+
+/-- info: 'Progred.Model.future_undo' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Model.future_undo
+
+/-- info: 'Progred.Model.past_redo' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Model.past_redo
+
+/-- info: 'Progred.Model.enact_past' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Model.enact_past
+
+/-- info: 'Progred.Model.joined_past' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Model.joined_past
+
+/-- info: 'Progred.Derived.target_fold' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Derived.target_fold
+
+/-- info: 'Progred.Derived.lookup_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Derived.lookup_eq
+
+/-- info: 'Progred.Boxed.own_shape' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Boxed.own_shape
+
+/-- info: 'Progred.Boxed.partForms_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Boxed.partForms_eq
+
+/-- info: 'Progred.Document.written_here' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Document.written_here
+
+/-- info: 'Progred.Document.written_apart' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Document.written_apart
+
 /-- info: 'Progred.Spec.clipping_roundTrip' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.clipping_roundTrip
 
@@ -45,19 +117,22 @@ or a new axiom. -/
 /-- info: 'Progred.Spec.drawn_plain' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.drawn_plain
 
+/-- info: 'Progred.Spec.projected_page' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.projected_page
+
 /-- info: 'Progred.Spec.elements_alt_stops' depends on axioms: [propext] -/
 #guard_msgs in #print axioms Progred.Spec.elements_alt_stops
 
 /-- info: 'Progred.Spec.hug_alt_stops' depends on axioms: [propext] -/
 #guard_msgs in #print axioms Progred.Spec.hug_alt_stops
 
-/-- info: 'Progred.Spec.evaluation_alt_stops' depends on axioms: [propext] -/
+/-- info: 'Progred.Spec.evaluation_alt_stops' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.evaluation_alt_stops
 
-/-- info: 'Progred.Spec.lambda_alt_stops' depends on axioms: [propext] -/
+/-- info: 'Progred.Spec.lambda_alt_stops' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.lambda_alt_stops
 
-/-- info: 'Progred.Spec.let_alt_stops' depends on axioms: [propext] -/
+/-- info: 'Progred.Spec.let_alt_stops' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.let_alt_stops
 
 /-- info: 'Progred.Spec.braced_alt_stops' depends on axioms: [propext] -/

@@ -170,13 +170,13 @@ theorem cells_inside (e : Entry) (hang : Path → Hint → CellId → List (Tree
 
 /-- A part's tree hangs the same by the folds in the part as by all the
 folds: a fold elsewhere isn't one of its cells'. -/
-theorem tree_inside (e : Entry) (cells : Cells) (folds : List (Path × Bool)) :
-    (seed e).tree (linked ⟨cells, foldsIn e folds⟩ follows) = (seed e).tree (linked ⟨cells, folds⟩ follows) := by
-  refine linked_same ⟨cells, folds⟩ ⟨cells, foldsIn e folds⟩
+theorem tree_inside (e : Entry) (cells : Cells) (folds : List (Path × Bool)) (extra : Library) :
+    (seed e).tree (linked ⟨cells, foldsIn e folds, extra⟩ follows) = (seed e).tree (linked ⟨cells, folds, extra⟩ follows) := by
+  refine linked_same ⟨cells, folds, extra⟩ ⟨cells, foldsIn e folds, extra⟩
     (fun l => ∀ c, l.value = .cell c → inside e l.path = true) ?_ follows _ _ _ ?_
   · intro l c hl hv
-    exact target_same _ _ _ _ c (find_inside e l.path (hl c hv) folds) rfl
-  · exact cells_inside e _ (linked_under ⟨cells, folds⟩ follows)
+    exact target_same _ _ _ _ c (find_inside e l.path (hl c hv) folds) rfl rfl
+  · exact cells_inside e _ (linked_under ⟨cells, folds, extra⟩ follows)
 
 /-- A part's nodes' own are the same with the folds in it as with all the
 folds. -/
@@ -184,8 +184,8 @@ theorem owned_inside {D : Type} (shape : (CellId → Option Value) → View → 
     (seen : Display.Seen) (cells : Cells) :
     ((owned shape).f ((narrow e seen, cells), seed e)).1 =
       ((owned shape).f (({ narrow e seen with folds := seen.folds }, cells), seed e)).1 := by
-  show Tree.map _ ((seed e).tree (linked ⟨cells, foldsIn e seen.folds⟩ follows)) =
-    Tree.map _ ((seed e).tree (linked ⟨cells, seen.folds⟩ follows))
+  show Tree.map _ ((seed e).tree (linked ⟨cells, foldsIn e seen.folds, seen.extraLib.val⟩ follows)) =
+    Tree.map _ ((seed e).tree (linked ⟨cells, seen.folds, seen.extraLib.val⟩ follows))
   rw [tree_inside]
   rfl
 

@@ -314,23 +314,85 @@ go on from it. It's read of the whole part, when an arrow key asks. -/
 def lines (p : Piece) : List (List Occ) :=
   (p.fitted.chosen.stops fun mark => mark.stop?.filter fun o => Model.isPlace o.kind || selects p.selection o).flat
 
-/-- Where among the part's marks the last the selection selects is. -/
-def lastAt (p : Piece) : Option Nat :=
-  p.selection.bind fun sel =>
-    (p.fitted.chose.last (selected sel) (Scope.holds sel.path) (Tree.top p.fitted.chose).marks).map (·.1)
-
-/-- The first place Tab stops at, among the part's marks from a position
-on. -/
-def tabFrom (p : Piece) (from_ : Nat) : Option Occ :=
-  (p.fitted.chose.first tabStop Scope.tab from_).bind (·.2.stop?)
-
-/-- The last place Tab stops at, among the part's marks before a
-position. -/
-def tabBefore (p : Piece) (before : Nat) : Option Occ :=
-  (p.fitted.chose.last tabStop Scope.tab before).bind (·.2.stop?)
-
 /-- How many marks the part has. -/
 def marks (p : Piece) : Nat := (Tree.top p.fitted.chose).marks
+
+/-- A projection can draw the same place more than once. A selection
+always lands on its first drawing. Count just that drawing, in both
+directions, so that advancing cannot send the caret back to an earlier
+place. An entry point creates a new path when selected. -/
+def seek (p : Piece) (forward : Bool) (boundary : Nat) : Option Occ :=
+  let found := if forward then p.fitted.chose.first tabStop Scope.tab boundary
+    else p.fitted.chose.last tabStop Scope.tab boundary
+  match found with
+  | none => none
+  | some (i, mark) =>
+    if _h : (if forward then boundary ≤ i ∧ i < p.marks else i < boundary) then
+      match mark.stop? with
+      | none => none
+      | some o =>
+        match Model.selectionOf o with
+        | none => some o
+        | some sel =>
+          if p.fitted.find sel.path (selected sel) = some i then some o
+          else p.seek forward (if forward then i + 1 else i)
+    else none
+termination_by if forward then p.marks - boundary else boundary
+decreasing_by cases forward <;> simp_all <;> omega
+
+/-- For an ordinary Tab stop, where the new selection is drawn in this
+layout is on the requested side of the boundary, even with repeated
+fields. Entry points have no selection until a new path is made. -/
+theorem seek_progress (p : Piece) (forward : Bool) (boundary : Nat) (o : Occ) (sel : Selection)
+    (found : p.seek forward boundary = some o) (atSel : Model.selectionOf o = some sel) :
+    ∃ i, (Piece.of p.fitted (some sel)).at_ = some i ∧
+      (if forward then boundary ≤ i else i < boundary) := by
+  fun_induction seek p forward boundary <;> simp_all
+  · cases forward <;> simp_all [Piece.of]
+  · rename_i ih
+    obtain ⟨i, hi, h⟩ := ih
+    refine ⟨i, hi, ?_⟩
+    cases forward <;> simp_all <;> omega
+
+/-- When the nearest Tab stop in the flat list is the first drawing of
+its selection, the search through the tree returns exactly that stop. -/
+theorem seek_nearest (s : Setting) (t : Tree Form) (current : Option Selection)
+    (forward : Bool) (boundary i : Nat) (mark : Mark) (o : Occ)
+    (hit : (if forward then firstFrom tabStop (Fitted.of s t).chosen.marks 0 boundary
+      else lastBefore tabStop (Fitted.of s t).chosen.marks 0 boundary) = some (i, mark))
+    (stop : mark.stop? = some o)
+    (first : ∀ sel, Model.selectionOf o = some sel →
+      (Fitted.of s t).chosen.marks.findIdx? (selected sel) = some i) :
+    (Piece.of (Fitted.of s t) current).seek forward boundary = some o := by
+  have bounds : ∀ (ms : List Mark) (pos : Nat),
+      (if forward then firstFrom tabStop ms pos boundary else lastBefore tabStop ms pos boundary) =
+        some (i, mark) →
+      (if forward then boundary ≤ i ∧ i < pos + ms.length else i < boundary) := by
+    intro ms
+    induction ms with
+    | nil => cases forward <;> simp [firstFrom, lastBefore]
+    | cons m rest ih =>
+      intro pos
+      cases forward <;> simp only [Bool.false_eq_true, ite_false, ite_true, firstFrom, lastBefore,
+        List.length_cons] at ih ⊢
+      · split
+        · next val hv => intro he; exact ih _ (hv.trans he)
+        · split <;> simp_all <;> omega
+      · split
+        · simp_all; omega
+        · intro h; have := ih _ h; omega
+  have count : (Piece.of (Fitted.of s t) current).marks = (Fitted.of s t).chosen.marks.length := by
+    obtain ⟨reads, full, _⟩ := Fitted.of_true s t
+    exact (Chose.Reads.count _ reads).trans (by rw [full])
+  have range := bounds _ _ hit
+  simp only [Nat.zero_add] at range
+  rw [seek]
+  simp only [Piece.of, (Fitted.tab_of s t boundary).1, (Fitted.tab_of s t boundary).2, hit]
+  simp only [Piece.of] at count
+  simp only [count, range, dite_true, stop]
+  cases ho : Model.selectionOf o with
+  | none => rfl
+  | some sel => simp only [Fitted.find_of s t sel.path (selected sel) (selected_at sel), first _ ho, ite_true]
 
 end Piece
 

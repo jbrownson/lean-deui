@@ -20,36 +20,7 @@ namespace Candidates
 
 /-! ## 1. The document, and undo -/
 
-/-- An event that's one thing done: not several characters typed at once,
-which are several steps of a run of typing. -/
-def single : App.Event → Prop
-  | .text t => t.length ≤ 1
-  | _ => True
-
-/-- What one event may have done to the document, as undo sees it, from the
-model before (`a`) to the model after (`b`):
-
-- `nothing`: the document is the same, and so are undo and redo;
-- `step`: one new step to undo, nothing left to redo, and undoing it gives
-  the document before;
-- `joined`: a keystroke joined to the run of typing before it, so that
-  one undo takes back the whole run;
-- `undone`, `redone`: a step taken back, or made again, and the other
-  gives the document before;
-- `another`: another document (a new one, or one opened), with nothing to
-  undo or redo, which only happens with no changes unsaved, or from a
-  prompt that asked. -/
-inductive Accounted (a b : Model) : Prop
-  | nothing (doc : b.doc = a.doc) (undo : b.undo.length = a.undo.length) (redo : b.redo.length = a.redo.length)
-  | step (undo : b.undo.length = a.undo.length + 1) (redo : b.redo = []) (back : b.undone.sameDoc a)
-  | joined (run : a.typingRun = true) (undo : b.undo.length = a.undo.length) (back : b.undone.sameDoc a.undone)
-  | undone (is : b.sameDoc a.undone) (again : b.redone.sameDoc a)
-  | redone (is : b.sameDoc a.redone) (back : b.undone.sameDoc a)
-  | another (undo : b.undo = []) (redo : b.redo = []) (asked : a.dirty = false ∨ a.prompt.isSome)
-
-/-- 1.1 **Every event is accounted for**: whatever an event does to the
-document, undo knows of it. -/
-def accounted : Prop := ∀ (w : Window) (e : App.Event), single e → Accounted w.m (w.step e).m
+-- 1.1 is proved as Progred.Spec.accounted, with histories of documents.
 
 /-- 1.1b **A run of typing has a step to join**: while typing is a run,
 there's a step to undo. -/

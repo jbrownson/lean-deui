@@ -66,6 +66,7 @@ lean_exe boxes_window where
   moreLinkArgs := #["-ldl"]
 
 /-- Progred: a projectional editor, on deui. -/
+@[default_target]
 lean_lib Progred
 
 /-- A spike: Lean built as data and run at run time. -/

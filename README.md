@@ -3,8 +3,8 @@
 deui, said "dewey": dUI, the change in the UI. A view is a pure function of
 one state, and deui gives it a derivative: from the state and a change to
 it, the change to the screen. A law says the derivative is right, that
-applying its change gives what drawing again would, and Lean checks it. The
-work a frame does is then the size of the change, not the size of the view.
+applying its change gives what drawing again would, and Lean checks it. An
+edit can then touch just the affected parts of the view.
 [Two Piles of State](https://jbrownson.github.io/two-piles/) explains why.
 
 This began as [bend-deui](https://github.com/jbrownson/bend-deui), in Bend,
@@ -265,29 +265,29 @@ no proofs (`Spike/Candidates.lean`), and how each fared when looked at.
   values. A parameter can have a type and a lambda what it returns; a
   lambda that calls itself needs both. Errors come back at the node
   they're about, which is drawn on red.
-- `Spec.lean`, `ViewLaws.lean`, `Laws.lean`, `ActionLaws.lean`, `Protocol.lean`, `Axioms.lean`:
-  Progred's human-readable behavioral contract (`Progred/Spec.lean`, ~460 lines
-  with 50 proved product laws whose proofs live in `Laws.lean`, `ActionLaws.lean`,
-  `Protocol.lean`, and `ViewLaws.lean`): whole-event undo accounting (`accounted`, `run_joins`,
-  `undo_redo`, `moving_doc`, `settled_doc`, `asked_first`, `one_open`),
-  2D number scrubbing and drawing links (`scrub_drag_single_undo`,
-  `link_press_selects`, `drawing_box_stops`),
-  selection/scroll/escape laws (`escape_leaves`, `scroll_within`,
-  `press_selects`, `press_nothing`, `key_shows`, `text_shows`), pure file/clipboard protocol (`save_then_open_doc`,
-  `save_ok_clears_dirty`, `save_err_keeps_dirty`, `open_err_keeps_doc`,
-  `cut_then_paste_restores`, `clipping_roundTrip`, `copied_reads`,
-  `pasted_value`, `pasted_line`), text editing (`text_written`,
-  `indexOfLineCol_lineColOf`, `shiftReturn_newline`), menu and shortcut
-  consistency (`all_covers_commands`, `keyed_shortcut`, `key_command_perform`,
-  `menuTaken_disabled`), view presets and split panes (`preset_perform`,
-  `drawn_raw`, `raw_cell_id`, `drawn_plain`, `splitPane_perform`, `switchPane_perform`, `split_other_eq`),
-  custom offers and document libraries (`customOffers_included`,
-  `library_merge_lookup`, `writable_set_library`, `writable_delete_library`),
-  and width-invariant stop preservation across inline vs. stacked forms
-  (`elements_alt_stops`, `hug_alt_stops`, `braced_alt_stops`,
-  `evaluation_alt_stops`, `lambda_alt_stops`, `let_alt_stops`,
-  `choose_stopMarks_eq`). `Progred/Axioms.lean` guards every product law and
-  internal engine law against `sorry` or extra axioms.
+- [Spec.lean](Progred/Spec.lean) is the editor's behavioral contract.
+  [Axioms.lean](Progred/Axioms.lean) checks every law there in the default
+  build, alongside the guards for deui. [The law notes](docs/laws.md)
+  distinguish proofs from examples and proposed laws that failed.
+  - `Laws.lean` and `ActionLaws.lean` follow events through the window.
+    `accounted` tracks the documents reached by undo and redo at every
+    depth. `undo_history` and `redo_history` say which document the keys
+    actually visit. `close_dirty` covers the window manager's close button.
+  - `Storage.lean` follows paths to stored locations. `write_here` and
+    `write_apart` say what a write puts there and what it leaves alone.
+    `typed_text` connects that guarantee to typing through `Window.step`.
+  - `Protocol.lean` covers files, the clipboard and background replies.
+    `save_snapshot` ties the bytes written to the document marked clean.
+    `Evaluation.lean` proves reuse of raw answers for a fixed evaluator.
+  - `Projection.lean` compares the page kept across edits with a fresh
+    drawing that lets each form look up any definition. Both the model
+    and the drawing consult the document first, then extra libraries,
+    then built-ins.
+  - `ViewLaws.lean` covers menus, presets, split panes, custom offers and
+    the inline and stacked choices of built-in forms. A user projection
+    can supply alternatives with different stops. `choose_stopMarks_eq`
+    requires matching stops throughout the box. `Page.lean` proves that
+    Tab advances through a fixed piece even when a field occurs twice.
 - `Editor.lean`, `Entries.lean`, `Outside.lean`, `Main.lean`: the
   model's edits; a thin `IO` runner (`Outside.lean`, delegating all state
   transitions to the pure `Progred/Protocol.lean`) for what reaches the editor
@@ -337,8 +337,9 @@ bloom-mask cell-write skipping (`Deui.Lists.mapUnderAtU` + `Progred/Derived/Own.
 + `Progred/Laid.lean`), O(1) incrementally cached page height (`Kept.height`),
 array-backed bulk piece updates (`applyFastWithHeight`), zero-allocation
 early-exit `Page` queries (`Progred/Page.lean`), and single-pass early-exit
-viewport row updates (`Progred/Shown.lean`), every interactive event stays
-sub-millisecond even at 10,000 entries (`progred_measure 1000`):
+viewport row updates (`Progred/Shown.lean`), the following sample timings
+were measured with `progred_measure 1000`. The figures cover selected
+events in a notebook split into entries. They exclude native drawing.
 
 - **1,000 entries** (164,002 boxes): wheel `30 µs` (+ `135 µs` frame), arrow
   key `46–49 µs` (+ `135–151 µs` frame), pointer move `0 µs` (+ `144 µs` frame),
@@ -351,6 +352,11 @@ sub-millisecond even at 10,000 entries (`progred_measure 1000`):
   (+ `179–333 µs` frame), function added `373 µs` (40× faster than full scan),
   undo/redo `511 µs` (45× faster than full scan).
 
+The size of a part matters. In a separate 1,000-entry run, typing took
+107 µs with entries laid out separately and 12.7 ms with `one`, which
+puts the same notebook in a single part. Writing every definition took
+556 ms and 615 ms respectively. These are individual measurements.
+The equality proofs give no bound on the cost of an edit.
 `docs/boxes.md` says what each stage of the box pipeline is made of.
 
 Keys: Tab and Shift+Tab go to the next and previous place a value can go;
@@ -399,7 +405,7 @@ colon on a parameter gives it a type, and on a lambda what it returns.
 ## Building
 
 ```bash
-lake build                                   # checks every law
+lake build                                   # checks Deui and Progred, including both sets of axiom guards
 lake build todo && .lake/build/bin/todo      # plays events through the to-do list
 lake build todo_window && .lake/build/bin/todo_window   # the to-do list in a window
 lake build todo_long && .lake/build/bin/todo_long       # with 10,000 items

@@ -413,6 +413,7 @@ theorem moving_doc (w : Window) (e : App.Event) (hm : moves e = true) (hns : w.m
               · next _ _ _ _ heq => cases heq
               · next _ _ _ _ heq => injection heq with _ _ h0; exact absurd h0 hb
               · contradiction
+              · contradiction
               · cases hu
           exact hedit w made (hv.base.trans w.takenUp) hdoc
   | key code down mods =>
@@ -446,87 +447,126 @@ theorem moving_doc (w : Window) (e : App.Event) (hm : moves e = true) (hns : w.m
   | close => simp [moves] at hm
   | focus _ => simp [moves] at hm
 
+/-- A close request goes through Quit. With changes outstanding it
+leaves the document open and asks before losing them. -/
+theorem close_dirty (w : Window) (hd : w.m.dirty = true) (hp : w.m.prompt = none)
+    (hq : w.m.quitAsked = false) :
+    let m := (w.step .close).m
+    m.doc = w.m.doc ∧ m.dirty = true ∧ m.quitAsked = false ∧ m.prompt = some (.discard .quit false) := by
+  let made := Model.perform w.reading w.m.menuClosed .quit
+  have step : w.step .close = (w.edited made.emitted).settled := by
+    simp only [Window.step, Window.respond, hp, Window.unasked, made]
+  have hm : (w.edited made.emitted).m = made.taken := by
+    rw [Window.edited_m]
+    exact Editor.emitted_all _ _ ((perform_closed_valid w.reading w.m .quit).base.trans w.takenUp)
+  have hs := settled_docSame (w.edited made.emitted)
+  dsimp only
+  rw [step, hs.doc, hs.dirty, hs.quitAsked, hs.prompt, hm]
+  simp only [made, Model.menuClosed, Model.perform, hd, ite_true, Model.taken, hq, and_self]
+
 /-! ### 4.2 Undo then Redo as keys restores the document (Candidate 1.3) -/
 
-/-- **Undo, then redo, as keys, gives the document back** (Candidate 1.3). -/
+private theorem undo_key (w : Window) (hq : quiet w) :
+    DocSame w.m.undone (w.step (ctrl 'z')).m := by
+  obtain ⟨hmenu, hprompt⟩ := hq
+  have hmk1 : Model.menuKey w.reading w.m 'z'.toNat.toUInt32 = none := by
+    unfold Model.menuKey
+    rw [hmenu]
+    have : ('z'.toNat.toUInt32 == Model.keyF10) = false := by decide
+    simp only [this, Bool.false_eq_true, ↓reduceIte]
+  have hkey1 : Model.key w.reading w.m 'z'.toNat.toUInt32 2 = Model.perform w.reading w.m .undo := by
+    unfold Model.key
+    have hsh : Deui.App.Mods.has 2 Deui.App.Mods.shift = false := by decide
+    have hcm : (Deui.App.Mods.has 2 Deui.App.Mods.control || Deui.App.Mods.has 2 Deui.App.Mods.super) = true := by decide
+    have hkd : Menu.keyed? 'z'.toNat.toUInt32 false = some .undo := by decide
+    simp only [hsh, hcm, ↓reduceIte, hkd]
+  let m1 : Model := { Model.restStepped w.reading w.m.undone with reveal := true }
+  have hbase1 : m1.base = w.m.toRead :=
+    ((restStepped_silent w.reading w.m.undone).base.trans (Model.undone_base w.m)).trans w.takenUp
+  let w1 := w.step (ctrl 'z')
+  have hw1 : w1 = (w.edited m1.emitted).settled := by
+    show w.step (.key 'z'.toNat.toUInt32 true 2) = _
+    unfold Window.step Window.respond
+    dsimp only
+    rw [hprompt]
+    dsimp only [Window.unasked]
+    rw [hmk1, hkey1]
+    rfl
+  have hds1 : DocSame w.m.undone w1.m := by
+    rw [hw1]
+    have hrs := restStepped_silent w.reading w.m.undone
+    have h1 : DocSame w.m.undone m1 :=
+      ⟨hrs.doc, hrs.folds, hrs.undo, hrs.redo, hrs.dirty, hrs.quitAsked, hrs.menu, hrs.prompt, hrs.typingRun⟩
+    have hm1 : (w.edited m1.emitted).m = m1.taken := by
+      rw [Window.edited_m]; exact Editor.emitted_all w.m m1 hbase1
+    have h2 : DocSame m1 (w.edited m1.emitted).m := by
+      rw [hm1]; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, id⟩
+    exact (h1.trans h2).trans (settled_docSame _)
+  exact hds1
+
+private theorem redo_key (w : Window) (hq : quiet w) :
+    DocSame w.m.redone (w.step (ctrl 'z' true)).m := by
+  obtain ⟨hmenu, hprompt⟩ := hq
+  have hmk2 : Model.menuKey w.reading w.m 'z'.toNat.toUInt32 = none := by
+    unfold Model.menuKey
+    rw [hmenu]
+    have : ('z'.toNat.toUInt32 == Model.keyF10) = false := by decide
+    simp only [this, Bool.false_eq_true, ↓reduceIte]
+  have hkey2 : Model.key w.reading w.m 'z'.toNat.toUInt32 3 = Model.perform w.reading w.m .redo := by
+    unfold Model.key
+    have hsh : Deui.App.Mods.has 3 Deui.App.Mods.shift = true := by decide
+    have hcm : (Deui.App.Mods.has 3 Deui.App.Mods.control || Deui.App.Mods.has 3 Deui.App.Mods.super) = true := by decide
+    have hkd : Menu.keyed? 'z'.toNat.toUInt32 true = some .redo := by decide
+    simp only [hsh, hcm, ↓reduceIte, hkd]
+  let m2 : Model := { Model.restStepped w.reading w.m.redone with reveal := true }
+  have hbase2 : m2.base = w.m.toRead :=
+    ((restStepped_silent w.reading w.m.redone).base.trans (Model.redone_base w.m)).trans w.takenUp
+  have hw2 : w.step (ctrl 'z' true) = (w.edited m2.emitted).settled := by
+    show w.step (.key 'z'.toNat.toUInt32 true 3) = _
+    unfold Window.step Window.respond
+    dsimp only
+    rw [hprompt]
+    dsimp only [Window.unasked]
+    rw [hmk2, hkey2]
+    rfl
+  have hds2 : DocSame w.m.redone (w.step (ctrl 'z' true)).m := by
+    rw [hw2]
+    have hrs := restStepped_silent w.reading w.m.redone
+    have h1 : DocSame w.m.redone m2 :=
+      ⟨hrs.doc, hrs.folds, hrs.undo, hrs.redo, hrs.dirty, hrs.quitAsked, hrs.menu, hrs.prompt, hrs.typingRun⟩
+    have hm2 : (w.edited m2.emitted).m = m2.taken := by
+      rw [Window.edited_m]; exact Editor.emitted_all w.m m2 hbase2
+    have h2 : DocSame m2 (w.edited m2.emitted).m := by
+      rw [hm2]; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, id⟩
+    exact (h1.trans h2).trans (settled_docSame _)
+  exact hds2
+
+/-- Ctrl+Z visits the previous document and puts this one on redo. -/
+theorem undo_history (w : Window) (hq : quiet w) (hne : w.m.undo ≠ []) :
+    let next := (w.step (ctrl 'z')).m
+    w.m.past = next.doc :: next.past ∧ next.future = w.m.doc :: w.m.future := by
+  have h := undo_key w hq
+  simpa only [Model.past, Model.future, h.doc, h.undo, h.redo] using
+    And.intro (Model.past_undo w.m hne) (Model.future_undo w.m hne)
+
+/-- Ctrl+Shift+Z visits the next document and puts this one on undo. -/
+theorem redo_history (w : Window) (hq : quiet w) (hne : w.m.redo ≠ []) :
+    let next := (w.step (ctrl 'z' true)).m
+    w.m.future = next.doc :: next.future ∧ next.past = w.m.doc :: w.m.past := by
+  have h := redo_key w hq
+  simpa only [Model.past, Model.future, h.doc, h.undo, h.redo] using
+    And.intro (Model.future_redo w.m hne) (Model.past_redo w.m hne)
+
+/-- Undo, then redo, as keys, gives the document back. -/
 theorem undo_redo (w : Window) (hq : quiet w) (hne : w.m.undo ≠ []) :
     ((w.step (ctrl 'z')).step (ctrl 'z' true)).m.sameDoc w.m := by
-  obtain ⟨hmenu, hprompt⟩ := hq
-  cases hu : w.m.undo with
-  | nil => exact absurd hu hne
-  | cons step rest =>
-    -- Step 1: Ctrl+Z runs Model.perform .undo = restStepped w.reading w.m.undone
-    have hmk1 : Model.menuKey w.reading w.m 'z'.toNat.toUInt32 = none := by
-      unfold Model.menuKey
-      rw [hmenu]
-      have : ('z'.toNat.toUInt32 == Model.keyF10) = false := by decide
-      simp only [this, Bool.false_eq_true, ↓reduceIte]
-    have hkey1 : Model.key w.reading w.m 'z'.toNat.toUInt32 2 = Model.perform w.reading w.m .undo := by
-      unfold Model.key
-      have hsh : Deui.App.Mods.has 2 Deui.App.Mods.shift = false := by decide
-      have hcm : (Deui.App.Mods.has 2 Deui.App.Mods.control || Deui.App.Mods.has 2 Deui.App.Mods.super) = true := by decide
-      have hkd : Menu.keyed? 'z'.toNat.toUInt32 false = some .undo := by decide
-      simp only [hsh, hcm, ↓reduceIte, hkd]
-    let m1 : Model := { Model.restStepped w.reading w.m.undone with reveal := true }
-    have hbase1 : m1.base = w.m.toRead :=
-      ((restStepped_silent w.reading w.m.undone).base.trans (Model.undone_base w.m)).trans w.takenUp
-    let w1 := w.step (ctrl 'z')
-    have hw1 : w1 = (w.edited m1.emitted).settled := by
-      show w.step (.key 'z'.toNat.toUInt32 true 2) = _
-      unfold Window.step Window.respond
-      dsimp only
-      rw [hprompt]
-      dsimp only [Window.unasked]
-      rw [hmk1, hkey1]
-      rfl
-    have hds1 : DocSame w.m.undone w1.m := by
-      rw [hw1]
-      have hrs := restStepped_silent w.reading w.m.undone
-      have h1 : DocSame w.m.undone m1 :=
-        ⟨hrs.doc, hrs.folds, hrs.undo, hrs.redo, hrs.dirty, hrs.quitAsked, hrs.menu, hrs.prompt, hrs.typingRun⟩
-      have hm1 : (w.edited m1.emitted).m = m1.taken := by
-        rw [Window.edited_m]; exact Editor.emitted_all w.m m1 hbase1
-      have h2 : DocSame m1 (w.edited m1.emitted).m := by
-        rw [hm1]; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, id⟩
-      exact (h1.trans h2).trans (settled_docSame _)
-    have hmenu1 : w1.m.menu = none := hds1.menu.trans ((Model.undone_menu w.m).trans hmenu)
-    have hprompt1 : w1.m.prompt = none := hds1.prompt.trans ((Model.undone_prompt w.m).trans hprompt)
-    -- Step 2: Ctrl+Shift+Z runs Model.perform .redo = restStepped w1.reading w1.m.redone
-    have hmk2 : Model.menuKey w1.reading w1.m 'z'.toNat.toUInt32 = none := by
-      unfold Model.menuKey
-      rw [hmenu1]
-      have : ('z'.toNat.toUInt32 == Model.keyF10) = false := by decide
-      simp only [this, Bool.false_eq_true, ↓reduceIte]
-    have hkey2 : Model.key w1.reading w1.m 'z'.toNat.toUInt32 3 = Model.perform w1.reading w1.m .redo := by
-      unfold Model.key
-      have hsh : Deui.App.Mods.has 3 Deui.App.Mods.shift = true := by decide
-      have hcm : (Deui.App.Mods.has 3 Deui.App.Mods.control || Deui.App.Mods.has 3 Deui.App.Mods.super) = true := by decide
-      have hkd : Menu.keyed? 'z'.toNat.toUInt32 true = some .redo := by decide
-      simp only [hsh, hcm, ↓reduceIte, hkd]
-    let m2 : Model := { Model.restStepped w1.reading w1.m.redone with reveal := true }
-    have hbase2 : m2.base = w1.m.toRead :=
-      ((restStepped_silent w1.reading w1.m.redone).base.trans (Model.redone_base w1.m)).trans w1.takenUp
-    have hw2 : w1.step (ctrl 'z' true) = (w1.edited m2.emitted).settled := by
-      show w1.step (.key 'z'.toNat.toUInt32 true 3) = _
-      unfold Window.step Window.respond
-      dsimp only
-      rw [hprompt1]
-      dsimp only [Window.unasked]
-      rw [hmk2, hkey2]
-      rfl
-    have hds2 : DocSame w1.m.redone (w1.step (ctrl 'z' true)).m := by
-      rw [hw2]
-      have hrs := restStepped_silent w1.reading w1.m.redone
-      have h1 : DocSame w1.m.redone m2 :=
-        ⟨hrs.doc, hrs.folds, hrs.undo, hrs.redo, hrs.dirty, hrs.quitAsked, hrs.menu, hrs.prompt, hrs.typingRun⟩
-      have hm2 : (w1.edited m2.emitted).m = m2.taken := by
-        rw [Window.edited_m]; exact Editor.emitted_all w1.m m2 hbase2
-      have h2 : DocSame m2 (w1.edited m2.emitted).m := by
-        rw [hm2]; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, id⟩
-      exact (h1.trans h2).trans (settled_docSame _)
-    have h1sd : w1.m.sameDoc w.m.undone := hds1.sameDoc
-    have h2sd : (w1.step (ctrl 'z' true)).m.sameDoc w1.m.redone := hds2.sameDoc
-    exact (h2sd.trans (Model.redone_sameDoc h1sd hds1.redo)).trans (Model.undone_redone w.m step rest hu)
+  obtain ⟨step, rest, hu⟩ := List.exists_cons_of_ne_nil hne
+  have h := undo_key w hq
+  have quiet' : quiet (w.step (ctrl 'z')) :=
+    ⟨h.menu.trans ((Model.undone_menu w.m).trans hq.1),
+     h.prompt.trans ((Model.undone_prompt w.m).trans hq.2)⟩
+  have back := (redo_key _ quiet').sameDoc
+  exact (back.trans (Model.redone_sameDoc h.sameDoc h.redo)).trans (Model.undone_redone w.m step rest hu)
 
 /-! ### 4.3 Scroll stays within the page (Candidate 3.8) -/
 
