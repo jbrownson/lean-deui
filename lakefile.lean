@@ -65,9 +65,16 @@ lean_exe boxes_window where
   moreLinkObjs := #[libscreen]
   moreLinkArgs := #["-ldl"]
 
+/-- The GID sources bundled in the Examples menu. -/
+input_dir exampleFiles where
+  path := "examples"
+  text := true
+  filter := .extension "gid"
+
 /-- Progred: a projectional editor, on deui. -/
 @[default_target]
-lean_lib Progred
+lean_lib Progred where
+  needs := #[exampleFiles]
 
 /-- A spike: Lean built as data and run at run time. -/
 lean_exe spike where

@@ -93,6 +93,18 @@ or a new axiom. -/
 /-- info: 'Progred.Spec.key_command_perform' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.key_command_perform
 
+/-- info: 'Progred.Spec.example_clean' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.example_clean
+
+/-- info: 'Progred.Spec.example_dirty' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.example_dirty
+
+/-- info: 'Progred.Spec.example_copy' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.example_copy
+
+/-- info: 'Progred.Spec.example_error' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.example_error
+
 /-- info: 'Progred.Spec.menuTaken_disabled' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.menuTaken_disabled
 
@@ -514,3 +526,11 @@ or a new axiom. -/
 
 /-- info: 'Progred.Boxed.Window.play_frame' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Boxed.Window.play_frame
+
+-- Parse every bundled example with the same reader as the editor.
+open Progred in
+#eval show IO Unit from do
+  for command in Menu.all.flatMap Menu.commands do
+    if let .example which := command then
+      if let .error problem ← GidText.parse which.source then
+        throw (IO.userError s!"{command.label}: {problem}")

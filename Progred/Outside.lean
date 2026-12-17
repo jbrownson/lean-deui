@@ -229,18 +229,25 @@ def syncPass (files : Files) (dialogs : Dialogs) (clipboard : Clipboard) (m : Mo
     let result ← files.write path request.1
     m' := request.2 result
     changed := true
-  if let some path := m'.openAsked then
-    let read ← match ← files.read path with
-      | .ok text => GidText.parse text
-      | .error e => pure (.error e)
-    m' := Protocol.opened m' path read
+  if let some request := m'.openAsked then
+    match request with
+    | .file path =>
+      let read ← match ← files.read path with
+        | .ok text => GidText.parse text
+        | .error e => pure (.error e)
+      m' := Protocol.opened m' path read
+    | .example which =>
+      let result ← GidText.parse which.source
+      if let .error problem := result then IO.eprintln s!"{(Command.example which).label}: {problem}"
+      m' := Protocol.exampleOpened m' result
     changed := true
   return (m', changed)
 
 /-- The edits from outside, for a model: ids topped up, what was copied put
 on the clipboard, a paste asked for read from it, the platform asked what
 a prompt asks, a file written if a save was asked, one read if it was asked
-to be opened, and evaluations run if the document changed. A file that
+to be opened, or a bundled example parsed, and evaluations run if the
+document changed. A file that
 can't be written, read or made sense of leaves the document as it is, and
 the window says why. -/
 unsafe def edits (rt : Run.Runtime) (memo : Memo) (functions : Functions) (files : Files)

@@ -36,11 +36,11 @@ theorem clipping_roundTrip (m : Model) (text : String) (h : Model.clipping m = s
 /-! ## 2. Menu & Command consistency -/
 
 theorem all_covers_commands (c : Command) : c ∈ Menu.all.flatMap Menu.commands := by
-  cases c <;> decide
+  cases c <;> (try cases ‹Example›) <;> decide
 
 theorem keyed_shortcut (c : Command) :
     Menu.keyed? c.shortcut.1.toNat.toUInt32 c.shortcut.2 = some c := by
-  cases c <;> decide
+  cases c <;> (try cases ‹Example›) <;> decide
 
 theorem key_command_perform (r : Model.Reading) (m : Model) (c : Command) :
     Model.key r m c.shortcut.1.toNat.toUInt32
@@ -48,10 +48,10 @@ theorem key_command_perform (r : Model.Reading) (m : Model) (c : Command) :
       Model.perform r m c := by
   unfold Model.key
   have hshift : Deui.App.Mods.has (App.Mods.control ||| (if c.shortcut.2 then App.Mods.shift else 0))
-      App.Mods.shift = c.shortcut.2 := by cases c <;> decide
+      App.Mods.shift = c.shortcut.2 := by cases c <;> (try cases ‹Example›) <;> decide
   have hcmd : (Deui.App.Mods.has (App.Mods.control ||| (if c.shortcut.2 then App.Mods.shift else 0))
       App.Mods.control || Deui.App.Mods.has (App.Mods.control ||| (if c.shortcut.2 then App.Mods.shift else 0))
-      App.Mods.super) = true := by cases c <;> decide
+      App.Mods.super) = true := by cases c <;> (try cases ‹Example›) <;> decide
   simp only [hshift, hcmd, ite_true, keyed_shortcut]
 
 theorem menuTaken_disabled (r : Model.Reading) (m : Model) (menu entry : Nat) (c : Command)

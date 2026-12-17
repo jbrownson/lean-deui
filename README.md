@@ -315,7 +315,7 @@ Lean on each record of the kind, with any failure shown inline on affected
 records. `examples/projections.gid` has one of each: a centered fraction
 with a horizontal rule, and a bar as long as its amount.
 
-Try adding a note to the fraction. Open `examples/projections.gid`, press
+Try adding a note to the fraction. Press Ctrl+5 for Custom Projections, then
 Right to select the first fraction, then Ctrl+Return. Type `note`, press
 Return, type `"hello` and press Return. The note appears in braces beside
 the fraction or below it if space is tight. Edit it there or switch to
@@ -431,6 +431,12 @@ that aren't saved, and what would lose those asks first.
 The menu bar has all of these, each with its key: click a heading, or
 press F10 and use the arrows, Return to take an entry, Escape to leave. A
 colon on a parameter gives it a type, and on a lambda what it returns.
+
+The **Examples** menu opens the Editor Tour (Ctrl+4), Custom Projections
+(Ctrl+5), or the Inventing on Principle Tree (Ctrl+6). Each opens in the
+current window as an untitled copy with All Projections active. If you
+have unsaved changes, the editor asks before replacing them. Ctrl+S asks
+where to save your copy.
 
 ## Building
 

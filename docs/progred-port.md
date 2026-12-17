@@ -690,15 +690,19 @@ driven under Xvfb):
 - Copy, cut and paste (Ctrl+C, Ctrl+X, Ctrl+V), through the system
   clipboard.
 - The menu bar, drawn in the window as the Rust version draws its own:
-  File (New, Open, Save, Save As, Quit) and Edit (Undo, Redo, Cut, Copy,
-  Paste), each entry
-  with its key, dimmed when it can't be done. A heading opens its menu
+  File, Edit, View and Examples. Each entry shows its key and is dimmed
+  when it can't be done. A heading opens its menu
   and the pointer over another opens that one instead; F10 opens the
   first, the arrows move, Return or Space takes an entry, Escape or Tab
   leaves. The commands, their names and keys are one list
   (`Progred/Menu.lean`) that the keys and the bar both read. The bar is
   a box of its own (`Progred/Cards.lean`), made from the window's width,
   what's open and what can be done.
+- Examples embeds this port's three notebooks in the executable. Ctrl+4
+  opens the Editor Tour, Ctrl+5 Custom Projections and Ctrl+6 the Inventing
+  on Principle Tree. Each opens in this window after the usual discard
+  check, as an untitled copy in All Projections. The next Save asks for a
+  path. Opening one needs no files in the working directory.
 - Files: New, Open, Save and Save As, with the file's path held in the
   model. A file is asked for in the platform's dialog, through SDL3,
   as the Rust version asks through its own library: on Linux that's the
@@ -812,7 +816,7 @@ Not here yet:
   neither has), places finer than a pixel, and input methods.
 - More than one window, so New Window and Close; Open here replaces the
   document in the one window, as the Rust version does on the web.
-- The rest of the menus: Examples, Projections, Libraries, and Help. A tap of
+- The remaining menus are Projections, Libraries and Help. A tap of
   Alt to open the bar; the native menu on macOS.
 - CAM, Fidget, the web and macOS targets.
 - What the page still does in proportion to more than the change

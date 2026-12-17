@@ -87,9 +87,9 @@ structure Model extends Read where
   that's new. And whether the document differs from it. -/
   file : Option String := none
   dirty : Bool := false
-  /-- A file asked to be written to, and one asked to be opened. -/
+  /-- A file to save to, and a file or bundled example to open. -/
   saveAsked : Option String := none
-  openAsked : Option String := none
+  openAsked : Option OpenRequest := none
   /-- What the window is asking, if anything. -/
   prompt : Option Prompt := none
   /-- Text waiting to go to the clipboard, and whether a paste was asked. -/

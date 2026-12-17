@@ -9,6 +9,19 @@ before it goes on with one: a file's path, or whether to lose changes.
 
 namespace Progred
 
+/-- The documents that come with the editor. -/
+inductive Example where
+  | tour
+  | projections
+  | tree
+  deriving DecidableEq, Repr, Inhabited
+
+/-- A file keeps its path when opened. A bundled example opens as a copy. -/
+inductive OpenRequest where
+  | file (path : String)
+  | example (which : Example)
+  deriving DecidableEq, Repr
+
 /-- What the menus and their keys ask for. -/
 inductive Command where
   | new
@@ -26,6 +39,7 @@ inductive Command where
   | presetRaw
   | splitPane
   | switchPane
+  | example (which : Example)
   deriving DecidableEq, Repr, Inhabited
 
 namespace Command
@@ -46,6 +60,9 @@ def label : Command → String
   | .presetRaw => "Raw GID"
   | .splitPane => "Split Pane"
   | .switchPane => "Switch Pane"
+  | .example .tour => "Editor Tour"
+  | .example .projections => "Custom Projections"
+  | .example .tree => "Inventing on Principle Tree"
 
 /-- The key that asks for a command, with Ctrl or Cmd held, and whether
 Shift is held too. -/
@@ -65,6 +82,9 @@ def shortcut : Command → Char × Bool
   | .presetRaw => ('3', false)
   | .splitPane => ('\\', false)
   | .switchPane => ('\\', true)
+  | .example .tour => ('4', false)
+  | .example .projections => ('5', false)
+  | .example .tree => ('6', false)
 
 /-- The key, as a menu shows it. -/
 def shortcutLabel (c : Command) : String :=
@@ -90,7 +110,8 @@ def all : List Menu := [
     .command .quit]⟩,
   ⟨"Edit", [.command .undo, .command .redo, .separator, .command .cut, .command .copy, .command .paste]⟩,
   ⟨"View", [.command .presetAll, .command .presetPlain, .command .presetRaw, .separator,
-    .command .splitPane, .command .switchPane]⟩]
+    .command .splitPane, .command .switchPane]⟩,
+  ⟨"Examples", [.command (.example .tour), .command (.example .projections), .command (.example .tree)]⟩]
 
 /-- A menu's commands, in order. An entry is counted among these: the
 lines between aren't entries to be on. -/

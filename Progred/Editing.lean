@@ -969,7 +969,7 @@ def typedSelected (m : Model) : Option String :=
 /-- Whether a command would do anything now: a menu shows the ones that
 wouldn't dimmed, and doesn't take them. -/
 def can (m : Model) : Command → Bool
-  | .new | .open_ | .save | .saveAs | .quit => true
+  | .new | .open_ | .example _ | .save | .saveAs | .quit => true
   | .undo => !m.undo.isEmpty
   | .redo => !m.redo.isEmpty
   | .copy => (m.selection.bind fun sel => m.at? sel.path).isSome || m.typedSelected.isSome
@@ -1011,9 +1011,10 @@ def folderOf (file : String) : String :=
   | parts => "/".intercalate parts ++ "/"
 
 /-- A command that loses the changes not saved, gone on with: a new
-document; a file asked for, to open; the editor left. -/
+document, opening a file or example, or leaving the editor. -/
 def discarding (m : Model) : Command → Model
   | .new => m.opened {} none
+  | .example which => { m with openAsked := some (.example which) }
   | .open_ => m.askingFile false ((m.file.map folderOf).getD "")
   | .quit => { m with quitAsked := true }
   | _ => m
@@ -1041,6 +1042,9 @@ def restIfHidden (r : Reading) (m : Model) : Model :=
 lose changes not saved asks first. Saving a document that has no file asks
 where to, as saving it as another does. -/
 def perform (r : Reading) (m : Model) : Command → Model
+  | .example which =>
+    if m.dirty then { m with prompt := some (.discard (.example which) false) }
+    else m.discarding (.example which)
   | .new => if m.dirty then { m with prompt := some (.discard .new false) } else m.discarding .new
   | .open_ => if m.dirty then { m with prompt := some (.discard .open_ false) } else m.discarding .open_
   | .quit => if m.dirty then { m with prompt := some (.discard .quit false) } else m.discarding .quit
@@ -1170,13 +1174,13 @@ def promptAccepted (m : Model) : Prompt → Model
   | .path saving typed _ =>
     if typed.text.isEmpty then m
     else if saving then { m with saveAsked := some typed.text }
-    else { m with openAsked := some typed.text }
+    else { m with openAsked := some (.file typed.text) }
   | .discard then_ _ => ({ m with prompt := none } : Model).discarding then_
 
 /-- A file the platform's dialog gave: it's saved to, or opened. -/
 def fileChosen (m : Model) (saving : Bool) (path : String) : Model :=
   if saving then { m with prompt := none, saveAsked := some path }
-  else { m with prompt := none, openAsked := some path }
+  else { m with prompt := none, openAsked := some (.file path) }
 
 def promptClosed (m : Model) : Model := { m with prompt := none }
 

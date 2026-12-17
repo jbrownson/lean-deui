@@ -130,7 +130,7 @@ specification replays them to describe every reachable document.
 | New | The document and both stacks are empty. The previous document was clean or a discard prompt for New was open |
 
 The step and transfer cases also check that reversing the step restores
-the document and folds (`sameDoc`). Opening a file happens in the outside
+the document and folds (`sameDoc`). Files and examples open in the outside
 protocol. The original fuzz check compared stack lengths and the nearest
 document. The current check compares the documents at every depth.
 In 300 runs starting at seed 7 it checked 15,464 atomic events with no failures.
@@ -478,7 +478,7 @@ def pasted_line : Prop := ∀ (m : Model) (sel : Selection) (caret : Nat) (reste
 
 **Proved** (after fixing bug 2): `Progred.Spec.pasted_line`.
 
-## 5. Files
+## 5. Files and bundled examples
 
 `Progred/Outside.lean` is now split into a pure request/answer protocol
 (`Progred/Protocol.lean`) and a thin `IO` runner (`Outside.syncPass`, shared
@@ -493,6 +493,13 @@ in `Progred/Protocol.lean` and re-exported in `Progred/Spec.lean`:
 | `Spec.save_ok_clears_dirty` | a successful save preserves `doc`, clears `dirty`, `prompt`, and `saveAsked`, and updates `file` |
 | `Spec.save_err_keeps_dirty` | a failed save leaves `doc`, `dirty`, and `file` unchanged, clears `saveAsked`, and shows the error prompt |
 | `Spec.open_err_keeps_doc` | a failed open leaves `doc`, `dirty`, `file`, `undo`, and `redo` untouched, clears `openAsked`, and shows the error prompt |
+
+The Examples menu uses the same discard prompt as New and Open.
+`Spec.example_clean` and `Spec.example_dirty` cover the request, including
+cancelling and confirming with unsaved work. `Spec.example_copy` says the
+parsed document starts clean with no file or history, in All Projections,
+and Save asks for a path. `Spec.example_error` says a parse failure only
+clears the request. The default build also parses each example in the menu.
 
 The save laws describe the request and the answer. Whether the file
 system writes those bytes is an assumption. The in-memory runner was

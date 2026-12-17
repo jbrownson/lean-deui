@@ -33,7 +33,14 @@ unsafe def loop (screen : Screen.Window) (give : Model → IO (List Model.Edit))
     else pure w
   let waitMs : UInt32 := if ← async.busy then 16 else 4294967295
   let es ← screen.eventsWithin waitMs
-  let next := es.foldl (fun w e => if w.m.quitAsked then w else w.step e) w
+  let mut next := w
+  for e in es do
+    if next.m.quitAsked then break
+    -- A paste can make the document dirty. An open changes which document
+    -- a following keystroke edits, even within one batch of events.
+    if next.m.pasteAsked || next.m.openAsked.isSome then
+      next := (← Outside.given give next).1
+    next := next.step e
   loop screen give async titled next (!es.isEmpty)
 
 /-- Parse CLI arguments: `--bench-draw`, repeatable `--lib <file.gid>`, and an

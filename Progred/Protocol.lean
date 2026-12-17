@@ -16,6 +16,13 @@ behavioral laws for files and the clipboard directly:
 - **Cut then paste restores the exact document** (`cut_then_paste_restores`).
 -/
 
+/-- Each example travels with the editor. Opening one never reads a path
+relative to the working directory. -/
+def Progred.Example.source : Progred.Example → String
+  | .tour => include_str "../examples/tour.gid"
+  | .projections => include_str "../examples/projections.gid"
+  | .tree => include_str "../examples/iop-tree.gid"
+
 namespace Progred.Protocol
 
 open Progred
@@ -100,6 +107,16 @@ def opened (m : Model) (path : String) (result : Except String Document) : Model
   match result with
   | .ok doc => { m.opened doc (some path) with prompt := none, openAsked := none }
   | .error e => { m with prompt := some (.path false (.of path) (some e)), openAsked := none }
+
+/-- Start an untitled copy in the full view. Forget answers from the old
+document while the new one is being evaluated. -/
+def exampleOpened (m : Model) (result : Except String Document) : Model :=
+  match result with
+  | .error _ => { m with openAsked := none }
+  | .ok doc =>
+    let fresh := (m.opened doc none).change (.preset .all)
+    let fresh := ((fresh.change (.results [])).change (.layouts ⟨[]⟩)).change (.projectionErrors ⟨[]⟩)
+    { fresh with prompt := none, openAsked := none, saveAsked := none, drag := none, scrub := none }
 
 /-- Apply the outcome of reading raw `.gid` text from `path`, parsing it purely
 with `GidText.load`. -/

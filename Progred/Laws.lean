@@ -35,7 +35,7 @@ def single : App.Event → Prop
 /-- Undo and redo as two sequences of actual documents, nearest first.
 An ordinary step pushes, typing can extend the most recent step, and
 undo and redo transfer the current document between the two sequences.
-Only New can clear both stacks here. Opening a file happens outside. -/
+Only New can clear both stacks here. Files and examples open outside. -/
 inductive Accounted (a b : Model) : Prop
   | nothing (doc : b.doc = a.doc) (undo : b.undo = a.undo) (redo : b.redo = a.redo)
   | step (past : b.past = a.doc :: a.past) (redo : b.redo = []) (back : b.undone.sameDoc a)
@@ -952,7 +952,7 @@ theorem perform_valid (r : Model.Reading) (m : Model) (c : Command) (hmenu : m.m
     cases hd : m.dirty with
     | true => exact ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun _ => Or.inl hmenu⟩
     | false => exact new_valid m hd
-  | open_ =>
+  | open_ | «example» _ =>
     unfold Model.perform
     cases m.dirty with
     | true => exact ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun _ => Or.inl hmenu⟩
@@ -1344,7 +1344,7 @@ theorem promptAccepted_valid (m : Model) (p : Prompt) (hp : m.prompt = some p) :
   cases p with
   | file _ _ _ => exact ValidStep.refl m
   | path saving typed _ =>
-    show ValidStep m (if typed.text.isEmpty then m else if saving then { m with saveAsked := some typed.text } else { m with openAsked := some typed.text })
+    show ValidStep m (if typed.text.isEmpty then m else if saving then { m with saveAsked := some typed.text } else { m with openAsked := some (.file typed.text) })
     split
     · exact ValidStep.refl m
     · split
@@ -1361,7 +1361,7 @@ theorem promptAccepted_valid (m : Model) (p : Prompt) (hp : m.prompt = some p) :
       refine ⟨rfl, .new rfl rfl rfl (Or.inr ⟨_, hp⟩), fun _ ht => by simp [Model.discarding, Model.opened] at ht, ?_, ?_⟩
       · intro _ hpn _; rw [hp] at hpn; cases hpn
       · intro _; exact Or.inr rfl
-    | open_ =>
+    | open_ | «example» _ =>
       refine ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, ?_, ?_⟩
       · intro _ hpn _; rw [hp] at hpn; cases hpn
       · intro ho; exact Or.inl (hmenu ho)

@@ -382,6 +382,42 @@ theorem menuTaken_disabled (r : Model.Reading) (m : Model) (menu entry : Nat) (c
     Model.menuTaken r m menu entry = m :=
   ViewLaws.menuTaken_disabled r m menu entry c hat hdis
 
+/-- On a clean document the chosen example is requested immediately. -/
+theorem example_clean (r : Model.Reading) (m : Model) (which : Example) (h : m.dirty = false) :
+    Model.perform r m (.example which) = { m with openAsked := some (.example which) } := by
+  simp only [Model.perform, h, Bool.false_eq_true, ite_false, Model.discarding]
+
+/-- With unsaved edits only the prompt changes. Cancelling leaves the whole
+model as it was, and confirming requests exactly the example chosen. -/
+theorem example_dirty (r : Model.Reading) (m : Model) (which : Example)
+    (hd : m.dirty = true) (hp : m.prompt = none) :
+    let asked := Model.perform r m (.example which)
+    asked = { m with prompt := some (.discard (.example which) false) } ∧
+      Protocol.dialog asked (.discardAnswered (some false)) = m ∧
+      Protocol.dialog asked (.discardAnswered (some true)) =
+        { m with openAsked := some (.example which) } := by
+  rw [Model.perform, ite_eq_left hd]
+  have closed : m.promptClosed = m := by
+    unfold Model.promptClosed
+    rw [← hp]
+  exact ⟨rfl, closed, congrArg (fun original => original.discarding (.example which)) closed⟩
+
+/-- An example opens as a clean, untitled copy with its own history. It
+starts in the full view awaiting fresh results and projections. Save must
+ask for a filename, even if the previous document had one. -/
+theorem example_copy (r : Model.Reading) (m : Model) (doc : Document) :
+    let copy := Protocol.exampleOpened m (.ok doc)
+    copy.doc = doc ∧ copy.file = none ∧ copy.dirty = false ∧
+      copy.undo = [] ∧ copy.redo = [] ∧ copy.selection = none ∧ copy.preset = .all ∧
+      copy.stale = true ∧ copy.results = [] ∧ copy.layouts.val = [] ∧ copy.projectionErrors.val = [] ∧
+      copy.openAsked = none ∧ copy.saveAsked = none ∧
+      (Model.perform r copy .save).prompt = some (.file true "untitled.gid" false) :=
+  ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+/-- If an example cannot be parsed, only the request is consumed. -/
+theorem example_error (m : Model) (problem : String) :
+    Protocol.exampleOpened m (.error problem) = { m with openAsked := none } := rfl
+
 /-- Performing a preset command updates `preset` and leaves the document untouched. -/
 theorem preset_perform (r : Model.Reading) (m : Model) :
     let mAll := Model.perform r m .presetAll

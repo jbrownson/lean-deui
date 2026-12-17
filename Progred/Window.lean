@@ -281,7 +281,8 @@ def laid (w : Window) : Laid :=
     | some (i, cursor) =>
       match Menu.all[i]?, bar.placed.rooms.find? fun (mark, _, _) => mark == .menu i with
       | some menu, some (_, at_, _) =>
-        [over (bar.at_.x + at_.x) w.bar (menuCard l menu cursor (Model.menuEnabled w.m i))]
+        let card := menuCard l menu cursor (Model.menuEnabled w.m i)
+        [over (kept w (bar.at_.x + at_.x) card) w.bar card]
       | _, _ => []
     | none => []
   -- A prompt, under the bar and across the window's middle.
