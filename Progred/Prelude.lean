@@ -64,6 +64,26 @@ def count (v : Value) : Nat :=
 /-- A value as text: empty if it isn't text. -/
 def content (v : Value) : String := v.text?.getD ""
 
+/-- SplitMix64's output function, as in Progred's random library. -/
+private def mix (z : UInt64) : UInt64 :=
+  let z := (z ^^^ (z >>> 30)) * 0xbf58476d1ce4e5b9
+  let z := (z ^^^ (z >>> 27)) * 0x94d049bb133111eb
+  z ^^^ (z >>> 31)
+
+/-- Give each part of a drawing a reproducible key of its own. -/
+def randomKey (key : Nat) (index : Float) : Nat :=
+  (mix (key.toUInt64 ^^^ mix (index.toBits + 0x9e3779b97f4a7c15))).toNat
+
+/-- Draw by key and index so changing one part leaves all other draws alone. -/
+def randomBetween (key : Nat) (index low high : Float) : Float :=
+  let bits := mix (key.toUInt64 ^^^ mix (index.toBits + 0x3c6ef372fe94f82a))
+  low + (high - low) * ((bits >>> 11).toFloat / 9007199254740992)
+
+/-- Give a color an alpha from 0 (transparent) to 255 (opaque). The high
+byte stores transparency so ordinary RGB colors stay opaque. -/
+def opacity (color alpha : Nat) : Nat :=
+  ((255 - alpha) <<< 24) ||| (color &&& 0xffffff)
+
 /-- Pack `(r, g, b)` channels (`0..255`) into an `0xRRGGBB` color. -/
 def rgb (r g b : Nat) : Nat :=
   ((min r 255) <<< 16) ||| ((min g 255) <<< 8) ||| (min b 255)

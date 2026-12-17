@@ -25,18 +25,19 @@
         {isa: call, function: center, center_child: {isa: call, function: part, part_field: over}},
         {isa: call, function: rule},
         {isa: call, function: center, center_child: {isa: call, function: part, part_field: under}}]}},
-    bar: {isa: def, name: "bar", fields: [amount],
+    tally: {isa: def, name: "tally", fields: [amount],
       projection: {isa: lambda, params: [value], body:
         {isa: call, function: row, row_children: [
+          {isa: call, function: faint, faint_content: "Count  "},
           {isa: call, function: part, part_field: amount},
           {isa: call, function: faint, faint_content: " "},
           {isa: call, function: words, words_content:
-            {isa: call, function: repeat, repeat_text: "█", repeat_count:
+            {isa: call, function: repeat, repeat_text: " •", repeat_count:
               {isa: call, function: count, count_of: {isa: call, function: field, field_of: value, field_label: amount}}}}]}}},
   },
   "root": { isa: notebook, entries: [
     {isa: fraction, over: {isa: u64, bytes: 0x0100000000000000}, under: {isa: u64, bytes: 0x0200000000000000}},
-    {isa: bar, amount: {isa: u64, bytes: 0x0700000000000000}},
+    {isa: tally, amount: {isa: u64, bytes: 0x0700000000000000}},
     {isa: fraction, over: {isa: u64, bytes: 0x0300000000000000}},
   ] },
 }

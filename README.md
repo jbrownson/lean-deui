@@ -313,7 +313,7 @@ value at a field, where it's edited), or a function of the record that gives
 one. A layout as it stands is read with no code run; a function is run by
 Lean on each record of the kind, with any failure shown inline on affected
 records. `examples/projections.gid` has one of each: a centered fraction
-with a horizontal rule, and a bar as long as its amount.
+with a horizontal rule, and a tally that draws one dot per count.
 
 Try adding a note to the fraction. Press Ctrl+5 for Custom Projections, then
 Right to select the first fraction, then Ctrl+Return. Type `note`, press
@@ -332,13 +332,19 @@ A field's `offers` can supply custom picker suggestions, external `.gid` files
 can be loaded as read-only libraries (`--lib <file.gid>` or a document's
 `libraries` field), and Skinny supports `let` bindings, record and list helpers
 (`hasField`, `isKind`, `elements`, `head`, `tail`, `isEmpty`, `nth`, `>`, `≤`,
-`concat`), math builtins (`rgb`, `sin`, `cos`, `sqrt`, `pi`, `neg`, `toFloat`,
-`toNat`), and live 2D vector drawings (`drawing`, `line`, `circle`, `rect`,
+`concat`), math and color builtins (`rgb`, `opacity`, `sin`, `cos`, `sqrt`, `pi`,
+`neg`, `toFloat`, `toNat`), repeatable draws (`random key`, `random between`),
+and live 2D vector drawings (`drawing`, `line`, `circle`, `rect`,
 `point`, `polygon`, `polyline`, `label`, `linked`) rendered directly in
-evaluation outcomes. `examples/iop-tree.gid` combines live recursive tree
-drawing, 2D number scrubbing (`Ctrl/Cmd`-drag on any number: horizontal adjusts
-the value, vertical adjusts precision, and the whole drag collapses to a single
-undo step), and bidirectional source↔drawing hover and `Ctrl/Cmd`-click links.
+evaluation outcomes and projections.
+
+Press Ctrl+6 for `examples/iop-tree.gid`, the flowering tree inspired by
+Bret Victor’s *Inventing on Principle*. Ctrl/Cmd-drag **branch length** to
+grow the tree or **blossom radius** to change the flowers. Horizontal motion
+changes the value, vertical motion changes the precision, and one Undo
+reverses the drag. Ctrl/Cmd-click a branch or blossom to select its
+parameter. The **Program** section below the drawing contains the editable
+functions that generate the scene.
 
 With O(log N) binary-search targeted part dispatch and 64-entry chunked
 bloom-mask cell-write skipping (`Deui.Lists.mapUnderAtU` + `Progred/Derived/Own.lean`

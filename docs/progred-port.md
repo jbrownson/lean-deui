@@ -783,7 +783,14 @@ driven under Xvfb):
   raw replies by exact Lean syntax agrees with evaluating afresh
   (`Spec.evaluation_reuse`). Error names and paths are resolved anew.
 - Ctrl/Cmd-drag scrubs numbers as one undo step. Live vector drawings
-  can link a graphic to a source value (`examples/iop-tree.gid`).
+  can link a graphic to a source value. In `examples/iop-tree.gid`, a
+  projection draws the sky, two ridges and a flowering tree beside the
+  editable parameters, or above them on narrow pages. The program below
+  uses the Rust random library’s keys and draws, with 16 translucent
+  blossoms per twig by default (capped at 32). `opacity` takes an RGB
+  color and an alpha from 0 to 255.
+  The canvas is a fixed 300 by 375 logical units. Rust sizes its drawing
+  to the window and places the whole program alongside it.
 - `Spec.accounted` describes what one atomic event can do to the
   documents reachable through the entire undo and redo history.
   `Spec.undo_history` and `Spec.redo_history` establish the transfers

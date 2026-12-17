@@ -650,7 +650,7 @@ static void ds_text(DsWords* b, const char* s) {
 
 // One event's words, after a word for their count, as Screen.lean reads
 // them; nothing for the rest.
-static void ds_event(DsWords* b, SDL_Event* ev) {
+static void ds_event(DsWords* b, SDL_Event* ev, u32 mods) {
   u32 at = b->n;
   // The pointer is where SDL says, in its units: in pixels, that many
   // times the pixels to a unit.
@@ -665,7 +665,7 @@ static void ds_event(DsWords* b, SDL_Event* ev) {
       ds_put(b, ds_button(ev->button.button));
       ds_put(b, ev->button.down ? 1 : 0);
       ds_put(b, ev->button.clicks);
-      ds_put(b, ds_mods(ds_SDL_GetModState != NULL ? ds_SDL_GetModState() : 0));
+      ds_put(b, mods);
       break;
     case SDL_EVENT_MOUSE_MOTION:
       ds_put(b, 2);
@@ -677,7 +677,7 @@ static void ds_event(DsWords* b, SDL_Event* ev) {
       ds_put(b, 3);
       ds_put(b, ds_key(ev->key.key, ev->key.scancode));
       ds_put(b, ev->key.down ? 1 : 0);
-      ds_put(b, ds_mods(ev->key.mod));
+      ds_put(b, mods);
       break;
     case SDL_EVENT_TEXT_INPUT:
       ds_put(b, 4);
@@ -726,10 +726,18 @@ lean_obj_res deui_window_wait(b_lean_obj_arg w, uint32_t ms, lean_obj_arg world)
     return ds_fail("screen: the window is closed");
   }
   DsWords b = { 0 };
+  // Pumping events can advance SDL's modifier state past a queued click.
+  // Start before the pump and follow the keys in this batch in order.
+  u32 mods = ds_mods(ds_SDL_GetModState != NULL ? ds_SDL_GetModState() : 0);
   SDL_Event ev;
   bool any = ds_SDL_WaitEventTimeout(&ev, ms == 4294967295u ? -1 : (Sint32)ms);
   while (any) {
-    ds_event(&b, &ev);
+    if (ev.type == SDL_EVENT_KEY_DOWN || ev.type == SDL_EVENT_KEY_UP) {
+      mods = ds_mods(ev.key.mod);
+    } else if (ev.type == SDL_EVENT_WINDOW_FOCUS_LOST) {
+      mods = 0;
+    }
+    ds_event(&b, &ev, mods);
     any = ds_SDL_PollEvent(&ev);
   }
   lean_object* arr = lean_alloc_array(b.n, b.n);
@@ -877,16 +885,18 @@ static void ds_outline(Tvg_Paint paint, b_lean_obj_arg segments) {
 static Tvg_Paint ds_shape(b_lean_obj_arg s) {
   Tvg_Paint paint = ds_tvg_shape_new();
   unsigned tag = lean_ptr_tag(s);
+  // The high byte is transparency, so plain RGB is opaque.
+  const u32 color = ds_u32(s, lean_ctor_num_objs(s), 0);
+  const uint8_t alpha = 255 - (color >> 24);
   uint8_t r, g, b;
+  ds_rgb(color, &r, &g, &b);
   if (tag == 0) {
     ds_outline(paint, lean_ctor_get(s, 0));
-    ds_rgb(ds_u32(s, 1, 0), &r, &g, &b);
-    ds_tvg_shape_set_fill_color(paint, r, g, b, 255);
+    ds_tvg_shape_set_fill_color(paint, r, g, b, alpha);
   } else if (tag == 1) {
     ds_outline(paint, lean_ctor_get(s, 0));
-    ds_rgb(ds_u32(s, 2, 0), &r, &g, &b);
     ds_tvg_shape_set_stroke_width(paint, (float)ds_nat(lean_ctor_get(s, 1)));
-    ds_tvg_shape_set_stroke_color(paint, r, g, b, 255);
+    ds_tvg_shape_set_stroke_color(paint, r, g, b, alpha);
   } else if (tag == 3) {
     // The delimiter's outline (delim.c), the left end of its baseline at
     // its start.
@@ -900,8 +910,7 @@ static Tvg_Paint ds_shape(b_lean_obj_arg s) {
       ds_tvg_shape_append_path(paint, o.cmds, o.ncmds, (const Tvg_Point*)o.pts, o.npts);
     }
     deui_outline_free(&o);
-    ds_rgb(ds_u32(s, 4, 0), &r, &g, &b);
-    ds_tvg_shape_set_fill_color(paint, r, g, b, 255);
+    ds_tvg_shape_set_fill_color(paint, r, g, b, alpha);
   } else {
     // The text's outlines, as HarfBuzz shapes it (text.c): the left end of
     // its baseline at its start.
@@ -914,8 +923,7 @@ static Tvg_Paint ds_shape(b_lean_obj_arg s) {
       ds_tvg_shape_append_path(paint, o.cmds, o.ncmds, (const Tvg_Point*)o.pts, o.npts);
     }
     deui_outline_free(&o);
-    ds_rgb(ds_u32(s, 3, 0), &r, &g, &b);
-    ds_tvg_shape_set_fill_color(paint, r, g, b, 255);
+    ds_tvg_shape_set_fill_color(paint, r, g, b, alpha);
   }
   return paint;
 }

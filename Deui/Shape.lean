@@ -56,7 +56,8 @@ def Delim.ascent (size : Pixels) : Pixels := size.part 704 1000
 def Delim.descent (size : Pixels) : Pixels := size.part 171 1000
 
 /-- Something drawn. Text is one of them: a leaf can hold several runs of
-it beside other shapes.
+it beside other shapes. Colors are RGB with the high byte giving the
+transparency (zero for opaque, 255 for invisible).
 
 An outline is filled where it's wound around: an outline inside another
 and drawn the other way round is a hole in it. A stroke is centred on its

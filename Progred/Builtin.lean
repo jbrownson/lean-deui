@@ -200,7 +200,15 @@ def functions : List Function := [
     [(Layout.labelX, "x"), (Layout.labelY, "y"), (Layout.labelText, "text"),
      (Layout.labelSize, "size"), (Layout.labelColor, "color")], none⟩,
   ⟨Layout.linked, "linked", [(Layout.linkedTarget, "target"), (Layout.linkedShape, "shape")], none⟩,
+  -- The random library's cells in progred/src/libraries/random.rs.
+  ⟨cell! "f623f74deb375d0c1476ed4baed4bd3c", "random key",
+    [(cell! "78727d568538f936fcb3e28c5961d0ca", "key"), (cell! "b71da70705ea6085786117b5c47525e7", "index")], none⟩,
+  ⟨cell! "e8a99ada91800bca33709da0db80c29f", "random between",
+    [(cell! "78727d568538f936fcb3e28c5961d0ca", "key"), (cell! "b71da70705ea6085786117b5c47525e7", "index"),
+     (cell! "61213005b01abca2d4fb351cc4fe4d98", "minimum"), (cell! "4be40301b427aeed939ef079ab63cf92", "maximum")], none⟩,
   -- Math & color helpers for drawings
+  ⟨cell! "3c78a32aa0d549e9e7043b82600438e3", "opacity",
+    [(cell! "e8235c304e12ee6d79478a01975c4b0c", "color"), (cell! "9f58c2da73f1e0cf6fefde68a3f3166f", "alpha")], none⟩,
   ⟨cell! "b10000014026143f1a60fb665f5d0001", "rgb",
     [(cell! "b10000024026143f1a60fb665f5d0002", "r"),
      (cell! "b10000034026143f1a60fb665f5d0003", "g"),
