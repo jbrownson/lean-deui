@@ -11,8 +11,8 @@ only a press, an outline and the caret read where things were placed.
 Each reads the pieces it concerns: the keys the piece the selection is
 drawn in and the ones beside it, the pointer the piece it's over. In a
 piece, Tab and the pointer go only into the values and the groups what
-they're after may be in; the arrows read the piece's lines of stops
-whole.
+they're after may be in; the arrows use the lines of stops kept with the
+piece while its boxes stay the same.
 
 What an occurrence selects, which occurrence a selection is, and what a
 key or a press in text does are the editor's as they were
@@ -40,6 +40,23 @@ def around (before : List Piece) : List Piece → Option (List Piece × Piece ×
   | [] => none
   | p :: ps => if p.drawn then some (before, p, ps) else around (p :: before) ps
 
+/-- Search the part's lines once, with the nearest line above and
+below to move on to at its ends. -/
+def Piece.arrows (here : Piece) (before after : List Piece) : Option (Arrows Occ) :=
+  arrowsBetween here.isSelected (before.findSome? (·.lines.getLast?)) here.lines
+    (after.findSome? (·.lines.head?))
+
+/-- The arrows from the first selected stop are the ones read from the
+boxes afresh, with the nearest line on either side of the part. -/
+theorem Piece.arrows_eq (here : Piece) (before after : List Piece) :
+    here.arrows before after =
+      let lines := here.fitted.lines here.selection
+      let above := (before.findSome? fun p => (p.fitted.lines p.selection).getLast?).toList
+      let below := (after.findSome? fun p => (p.fitted.lines p.selection).head?).toList
+      (lines.findSome? (·.find? here.isSelected)).bind fun at_ =>
+        arrowsIn at_ none (above ++ lines ++ below) := by
+  simp only [Piece.arrows, Piece.lines_eq, arrowsBetween_eq]
+
 /-- The selection moved by an arrow key: Left and Right to the stop
 before or after it as they're read, Up and Down to the first stop of the
 line above or below. The lines are the pieces' one after another: from
@@ -50,14 +67,8 @@ last. Arrived at from the left, a line has its caret at its start. -/
 def arrowed (m : Model) (page : Page) (arrow : Arrow) (start : Bool := arrow == .right) : Model :=
   match around [] page.pieces with
   | some (before, here, after) =>
-    let lines := here.lines
-    match lines.findSome? (·.find? here.isSelected) with
-    | some at_ =>
-      let above := (before.findSome? (·.lines.getLast?)).toList
-      let below := (after.findSome? (·.lines.head?)).toList
-      match (arrowsIn at_ none (above ++ lines ++ below)).bind (Arrow.of · arrow) with
-      | some to => m.select to start
-      | none => m
+    match (here.arrows before after).bind (Arrow.of · arrow) with
+    | some to => m.select to start
     | none => m
   | none =>
     let to :=

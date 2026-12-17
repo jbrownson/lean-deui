@@ -735,6 +735,7 @@ structure Piece where            -- a part laid out, read for the selection
   selection : Option Selection   -- the selection, if it's in the part
   at_ : Option Nat               -- where among the part's marks the selection's is, if it's drawn
   room : Option (Point × Extent) -- where the selection is drawn in it
+  places : { lines : Thunk (List (List Occ)) // lines.get = fitted.lines none }
 
 structure Page where
   pieces : List Piece
@@ -780,13 +781,26 @@ it's on is found in that piece (`Page.pieceAt`, `under`). The scene is
 the pieces that show in the window (`Page.between`). So none of these
 looks through a part it doesn't concern. In a piece, Tab asks for the
 first place it stops at after the selection's position or the last
-before it (`Piece.tabFrom`, `Piece.tabBefore`), the pointer for the
+before it (`Piece.seek`), the pointer for the
 marks whose reach it's in (`Placed.roomsAt`), and the scene for what
-shows (`Placed.cut`): none looks through the piece. The arrows do: a
-piece's lines of stops are read of all of it, when an arrow key asks
-(`Piece.lines`). A part is asked whether an
-occurrence is selected by the selection it was given, which is the
-model's where `Derived.within` says the selection is in the part.
+shows (`Placed.cut`). A part uses the selection it was given, which is
+the model's where `Derived.within` says the selection is in the part.
+
+**Arrow stops depend on the boxes and sometimes the selection.** At an
+edge, the selection can only select a value or a hole. Both are already
+stops. So the first arrow that needs a piece's ordinary lines reads them
+from its chosen boxes. A `Piece.Edit.read` keeps those lines and a
+`Piece.Edit.laid` supplies a new piece. No arrow means no work to make
+the lines. For a pending selection or a field label the whole piece is
+read again, since an insertion or a field end may need a stop.
+
+`Piece.lines_eq` says that in every case the lines are the ones a fresh
+walk finds with the current selection. `Piece.arrows_eq` says the same
+of all four destinations, including the lines from the neighbouring
+pieces. The search carries the previous line along and stops at the
+first selected occurrence. It needs only the next line to finish.
+If that same occurrence is also drawn on the neighbouring line above
+the piece, that drawing still comes first (`arrowsBetween_eq`).
 
 **What's kept, and at what size.**
 
@@ -879,9 +893,8 @@ notebook is half a millisecond, most of it a thousand parts asked two or
 three times over. In a document that's one part, an event costs what it
 touches: before values kept what they chose, typing a character in
 `toolpaths.gid` (18,963 boxes) took 0.37 s; before what's read was found
-value by value, 17 ms, and the window's scene 8 to 35 ms. **An arrow
-key is what still reads a whole part**: the lines of stops are read of
-all of it when one is pressed. A new width in the
+value by value, 17 ms, and the window's scene 8 to 35 ms. The first
+arrow that needs a part's lines still reads the whole part. A new width in the
 notebook is a thousand parts each given another room; the parts that
 fit before and after aren't chosen again. The frame is what's sent to
 the screen after the events since the last one: what was noted, and
@@ -890,10 +903,9 @@ below, which says what it saves and what it doesn't).
 
 **What's not proved, or not there.**
 
-- The arrows' lines of stops are read of the whole part
-  (`Piece.lines`), when an arrow key asks; so is the text's room looked
-  for where the selection isn't a part's own. Everything else that's
-  read of a part goes only where what it's after may be.
+- Even when the ordinary lines are kept, the arrows search them from
+  the top for the first selected stop. Finding the room of text outside
+  a part's own selection can also take a walk through the whole part.
 - That the editor's forms keep a value's marks' paths under one path
   isn't needed for any law and isn't proved: a scope is worked out from
   the marks there are (`Notes`), so a form that marked a path somewhere
@@ -1119,11 +1131,10 @@ without a graphics card: nothing here could be measured on a real one.
    as a glyph's are.
 2. **The arrows' lines, value by value.** Up and Down go by lines of
    stops, which are folded from the whole part's boxes
-   (`Box.stops`) when an arrow key is pressed. To find them value by
-   value each value would keep its own lines, joined where its slots
-   are, and the line above a stop would be looked for without
-   flattening them. Not built: an arrow key in 18,963 boxes is half a
-   millisecond.
+   (`Box.stops`) on first use. To find them value by value each value
+   would keep its own lines, joined where its slots are, and the line
+   above a stop would be looked for without flattening them. This would
+   help the first arrow after editing a large part.
 3. **A function in a leaf.** Two boxes can't be compared or printed,
    only what they draw once placed. The editor's forms are compared as
    `Form`s, before they're boxes. If that isn't enough, the other course
@@ -1188,7 +1199,7 @@ without a graphics card: nothing here could be measured on a real one.
   comparing: an edit of a tree says which kid each kid was and what
   changed in it (`Origin.run`, and the law that it says so truly,
   `Origin.Tracks.run`).
-- **What's read of a part is found, not kept.** A value keeps its
+- **Finding marks and rooms.** A value keeps its
   marks' count and what's noted of them, a group of what's placed its
   count and its reach, and a search goes by those. The other course
   was each value keeping its own lists of stops and rooms, joined into

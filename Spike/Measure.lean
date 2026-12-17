@@ -137,13 +137,15 @@ def time (path : String) (width : Nat) (one : Bool := false) : IO Unit := do
     say s!"  native outlines (HarfBuzz + delims): {(t3b - t3a) / 10 / 1000} µs ({cmds} path cmds)"
     let key (code : UInt32) : App.Event := .key code true 0
     let w ← timed "the wheel" w (List.replicate 20 (.scroll 0 0 0 (-1)))
-    let w ← timed "an arrow key" w (List.replicate 20 (key 63233))
+    let w ← timed "the first arrow key" w [key 63233]
+    let w ← timed "the next arrow keys" w (List.replicate 19 (key 63233))
     let w ← timed "the pointer moved" w ((List.range 40).map fun i =>
       App.Event.move (20 + 13 * i).toFloat (60 + 15 * i).toFloat)
     let w ← timed "a press" w ((List.range 20).flatMap fun i =>
       [App.Event.press (40 + 13 * i).toFloat (60 + 25 * i).toFloat 0 true 1 0,
        App.Event.press (40 + 13 * i).toFloat (60 + 25 * i).toFloat 0 false 1 0])
-    let w ← timed "an arrow key, again" w (List.replicate 20 (key 63233))
+    let w ← timed "the first arrow key after the presses" w [key 63233]
+    let w ← timed "the next arrow keys after the presses" w (List.replicate 19 (key 63233))
     let w ← timed "a new entry, typed" w ([key 13] ++ ("\"some words".toList.map fun c => .text c.toString) ++ [key 13])
     let w ← timed "typing in it" w ("and more".toList.map fun c => App.Event.text c.toString)
     let w ← timed "a function added" w [key 13, .text "l", .text "a", .text "m", key 13]
@@ -168,9 +170,17 @@ def time (path : String) (width : Nat) (one : Bool := false) : IO Unit := do
     let fresh := Boxed.pieces w.setting w.m.doc w.m.seen w.m.selection
     let same := w.page.pieces.length == fresh.length &&
       (w.page.pieces.zip fresh).all fun (a, b) =>
-        a.fitted.extent == b.fitted.extent && a.fitted.occs == b.fitted.occs && a.lines == b.lines &&
+        a.fitted.extent == b.fitted.extent && a.fitted.occs == b.fitted.occs && a.lines == b.fitted.lines b.selection &&
           a.selection == b.selection && a.at_ == b.at_ && a.room == b.room
     say s!"  {if same then "the pieces kept have the sizes and stops of the ones laid out from nothing" else "!! the pieces kept aren't the ones laid out from nothing"}"
+    -- The ordinary walk starts at the top. Give the single part the
+    -- same test from its last entry, with a fresh page of its own.
+    if let (true, some n) := (one, path.toNat?) then
+      if let some last := (Position.spread n).getLast? then
+        let sel : Selection := { path := [.element last] }
+        let nearEnd := unseen (model.change (.select (some sel))) width
+        let nearEnd ← timed "the first Up near the end" nearEnd [key 63232]
+        let _ ← timed "repeated Up near the end" nearEnd (List.replicate 19 (key 63232))
 
 def main (args : List String) : IO Unit := do
   match args.filter (· != "one") with

@@ -717,10 +717,12 @@ def Hint.kid (olds : Array (Tree (Sized M))) (asked : List Nat) (askedArray : Ar
 
 /-- What's known of each kid a value has now. -/
 def Hint.kids (h : Hint L M N) : List (Option (Hint L M N)) :=
-  let puts : Nat → Option (Put M) :=
-    match h.put with
-    | some p => Put.kept? (Tree.top p).slots.toArray (Tree.kids p).toArray
-    | none => fun _ => none
+  -- Index the old placements once for all siblings. Matching inside the
+  -- lookup function would rebuild both arrays for each child.
+  let indexed := match h.put with
+    | some p => ((Tree.top p).slots.toArray, (Tree.kids p).toArray)
+    | none => (#[], #[])
+  let puts := Put.kept? indexed.1 indexed.2
   (Origin.run h.run (Origin.same 0 (Tree.kids h.tree))).map
     (Hint.kid (Tree.kids h.tree).toArray (Tree.top h.chose).asked (Tree.top h.chose).asked.toArray
       (Tree.kids h.chose).toArray puts)
@@ -844,7 +846,7 @@ theorem Hint.kids_sound {own : L → List (Box M) → Box M} {h : Hint L M N} {t
               rw [← hi] at hpk ⊢
               simp only at hpk ⊢
               cases hp : h.put with
-              | none => simp [hp] at hpk
+              | none => simp [hp, Put.kept?] at hpk
               | some p =>
                 rw [hp] at hpk
                 simp only [Put.kept?, List.getElem?_toArray] at hpk

@@ -814,7 +814,10 @@ Not here yet:
   - `Boxed.targets` can restrict notebook edits to the entries reached
     by a changed selection, fold or definition. A change of preset,
     library or evaluation results can still require visiting all parts.
-  - An arrow key reads the lines of stops of its whole part.
+  - The first arrow to use a part's ordinary lines reads all its boxes.
+    The lines stay with the part through selection changes. An arrow
+    still searches from the top, and for a pending selection or a field
+    label it reads the boxes again (`Piece.lines_eq`, `Piece.arrows_eq`).
   - A fold changed sends the walk that hangs cells again to every place
     in the part a fold is set, before or after: the folds arrive whole,
     not as the one that changed.

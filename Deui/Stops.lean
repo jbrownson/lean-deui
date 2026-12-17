@@ -114,8 +114,8 @@ def tops (baseline : Nat) (boxes : List (Lines P)) : Lines P :=
 /-- Boxes one under another: each one's lines after the last's. The
 baseline is `on`'s. -/
 def under (above : List (Lines P)) (on : Lines P) (below : List (Lines P)) : Lines P :=
-  ⟨(above.flatMap (·.rows)).length + on.baseline,
-    above.flatMap (·.rows) ++ on.rows ++ below.flatMap (·.rows)⟩
+  let rows := above.flatMap (·.rows)
+  ⟨rows.length + on.baseline, rows ++ on.rows ++ below.flatMap (·.rows)⟩
 
 /-- A value's stop put before its contents: on their line where they
 take one, else on an entry line above the block they are. A value
@@ -145,12 +145,13 @@ end Lines
 mutual
 /-- A box's stops by line. `stopOf` says which marks are stops. A box
 with choices left is read as it asks to be. -/
-def Box.stops (stopOf : M → Option P) : Box M → Lines P
+@[specialize] def Box.stops (stopOf : M → Option P) : Box M → Lines P
   | .leaf _ _ => ⟨0, []⟩
   | .row .baseline _ kids => .besides (Box.stopsEach stopOf kids)
   | .row .center _ kids => .tops 0 (Box.stopsEach stopOf kids)
   | .rowTop _ before on after =>
-    .tops (on.stops stopOf).baseline (Box.stopsEach stopOf before ++ on.stops stopOf :: Box.stopsEach stopOf after)
+    let middle := on.stops stopOf
+    .tops middle.baseline (Box.stopsEach stopOf before ++ middle :: Box.stopsEach stopOf after)
   | .column _ above on below => .under (Box.stopsEach stopOf above) (on.stops stopOf) (Box.stopsEach stopOf below)
   | .layers kids => .besides (Box.stopsEach stopOf kids)
   | .pad _ _ _ _ kid => kid.stops stopOf
@@ -164,7 +165,7 @@ def Box.stops (stopOf : M → Option P) : Box M → Lines P
     | none => kid.stops stopOf
   | .slot _ _ _ _ => ⟨0, []⟩
 
-def Box.stopsEach (stopOf : M → Option P) : List (Box M) → List (Lines P)
+@[specialize] def Box.stopsEach (stopOf : M → Option P) : List (Box M) → List (Lines P)
   | [] => []
   | b :: rest => b.stops stopOf :: Box.stopsEach stopOf rest
 end
@@ -444,6 +445,73 @@ theorem cut_none (p : P) : ∀ line : List P, cut p line = none → p ∉ line
       have := cut_none p rest (by simpa using h)
       simp only [List.mem_cons, not_or]
       exact ⟨fun h => hq h.symm, this⟩
+
+/-- The first stop that `accept` picks and the arrows from it. Only
+the previous line and the next one are needed when it's found. -/
+@[specialize] def arrowsAtFirst (accept : P → Bool) (below : Option (List P)) :
+    Option (List P) → List (List P) → Option (P × Option (Arrows P))
+  | _, [] => none
+  | above, line :: rest =>
+    match line.find? accept with
+    | none => arrowsAtFirst accept below (some line) rest
+    | some p => some (p, arrowsIn p above (line :: (rest.head?.or below).toList))
+
+/-- Searching once gives the same arrows as finding the stop and then
+looking for it again from the top, with the next line appended. -/
+theorem arrowsAtFirst_eq (accept : P → Bool) (below : Option (List P)) :
+    ∀ (above : Option (List P)) (lines : List (List P)),
+      arrowsAtFirst accept below above lines =
+        (lines.findSome? (·.find? accept)).map fun p => (p, arrowsIn p above (lines ++ below.toList))
+  | _, [] => rfl
+  | above, line :: rest => by
+    simp only [arrowsAtFirst, List.findSome?_cons, List.cons_append]
+    cases h : line.find? accept with
+    | none =>
+      rw [arrowsAtFirst_eq accept below (some line) rest]
+      cases hr : rest.findSome? (·.find? accept) with
+      | none => rfl
+      | some p =>
+        obtain ⟨_, _, _, _, found, _⟩ := List.findSome?_eq_some_iff.mp hr
+        have skip : cut p line = none := by
+          cases hc : cut p line with
+          | none => rfl
+          | some pair =>
+            have mem : p ∈ line := by rw [(cut_some p line pair.1 pair.2 hc).1]; simp
+            exact absurd (List.find?_some found) (List.find?_eq_none.mp h p mem)
+        simp only [arrowsIn, skip, Option.map_some]
+    | some p =>
+      cases hc : cut p line with
+      | none => exact absurd (List.mem_of_find?_eq_some h) (cut_none p line hc)
+      | some pair =>
+        cases rest <;> cases below <;> simp [arrowsIn, hc]
+
+/-- Find the stop in these lines. Where the same stop is drawn on the
+line just above them, that drawing is first in reading order. -/
+@[inline] def arrowsBetween (accept : P → Bool) (above : Option (List P)) (lines : List (List P))
+    (below : Option (List P)) : Option (Arrows P) := do
+  let (p, arrows) ← arrowsAtFirst accept below above lines
+  if above.any (fun line => (cut p line).isSome) then
+    arrowsIn p none (above.toList ++ lines.head?.toList)
+  else arrows
+
+/-- The arrows from a selection in one piece are the arrows through
+its lines with the neighbouring lines added on either side. -/
+theorem arrowsBetween_eq (accept : P → Bool) (above : Option (List P)) (lines : List (List P))
+    (below : Option (List P)) :
+    arrowsBetween accept above lines below =
+      (lines.findSome? (·.find? accept)).bind fun p =>
+        arrowsIn p none (above.toList ++ lines ++ below.toList) := by
+  rw [arrowsBetween, arrowsAtFirst_eq]
+  cases h : lines.findSome? (·.find? accept) with
+  | none => rfl
+  | some p =>
+    cases above with
+    | none => rfl
+    | some line =>
+      cases lines with
+      | nil => cases h
+      | cons first rest =>
+        cases hc : cut p line <;> simp [hc, arrowsIn]
 
 omit [DecidableEq P] in
 /-- A list is cut at the first of something one way. -/

@@ -180,6 +180,12 @@ new axiom. -/
 /-- info: 'Deui.Boxes.Chosen.stops_all' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Deui.Boxes.Chosen.stops_all
 
+/-- info: 'Deui.Boxes.arrowsAtFirst_eq' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Deui.Boxes.arrowsAtFirst_eq
+
+/-- info: 'Deui.Boxes.arrowsBetween_eq' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Deui.Boxes.arrowsBetween_eq
+
 /-- info: 'Deui.Boxes.Lines.arrows_reading' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Deui.Boxes.Lines.arrows_reading
 

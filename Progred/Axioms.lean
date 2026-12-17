@@ -455,6 +455,12 @@ or a new axiom. -/
 /-- info: 'Progred.Boxed.Piece.of_drawn' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Boxed.Piece.of_drawn
 
+/-- info: 'Progred.Boxed.Piece.lines_eq' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Boxed.Piece.lines_eq
+
+/-- info: 'Progred.Boxed.Piece.arrows_eq' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Boxed.Piece.arrows_eq
+
 /-- info: 'Progred.Boxed.Piece.of_room' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Boxed.Piece.of_room
 
@@ -479,7 +485,7 @@ or a new axiom. -/
 /-- info: 'Progred.Boxed.Window.start_grounded' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Boxed.Window.start_grounded
 
-/-- info: 'Progred.Boxed.laidNext_run' depends on axioms: [propext] -/
+/-- info: 'Progred.Boxed.laidNext_run' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Boxed.laidNext_run
 
 /-- info: 'Progred.Boxed.editRows_ok' depends on axioms: [propext, Quot.sound] -/

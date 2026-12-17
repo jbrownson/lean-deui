@@ -168,12 +168,12 @@ abbrev Ask (M : Type) : Type := Nat × Bool × (Nat → Option (Nat × M))
 /-- The first mark at `from_` or after that `pred` accepts, among a
 value's items counted from `at_`: a kid all before `from_`, or with none
 that may be one, isn't asked. -/
-def firstAmong (pred : M → Bool) (kids : Array (Ask M)) : List (M ⊕ Nat) → Nat → Nat → Option (Nat × M)
+def firstAmong (pred : M → Bool) (kids : Nat → Option (Ask M)) : List (M ⊕ Nat) → Nat → Nat → Option (Nat × M)
   | [], _, _ => none
   | .inl m :: rest, at_, from_ =>
     if from_ ≤ at_ && pred m then some (at_, m) else firstAmong pred kids rest (at_ + 1) from_
   | .inr k :: rest, at_, from_ =>
-    match kids[k]? with
+    match kids k with
     | none => firstAmong pred kids rest at_ from_
     | some (count, may, ask) =>
       if may && from_ < at_ + count then
@@ -185,7 +185,7 @@ def firstAmong (pred : M → Bool) (kids : Array (Ask M)) : List (M ⊕ Nat) →
 /-- The last mark before `before` that `pred` accepts, among a value's
 items counted from `at_`: what's at `before` or after isn't looked at,
 and a kid with none that may be one isn't asked. -/
-def lastAmong (pred : M → Bool) (kids : Array (Ask M)) : List (M ⊕ Nat) → Nat → Nat → Option (Nat × M)
+def lastAmong (pred : M → Bool) (kids : Nat → Option (Ask M)) : List (M ⊕ Nat) → Nat → Nat → Option (Nat × M)
   | [], _, _ => none
   | .inl m :: rest, at_, before =>
     if before ≤ at_ then none
@@ -196,7 +196,7 @@ def lastAmong (pred : M → Bool) (kids : Array (Ask M)) : List (M ⊕ Nat) → 
   | .inr k :: rest, at_, before =>
     if before ≤ at_ then none
     else
-      match kids[k]? with
+      match kids k with
       | none => lastAmong pred kids rest at_ before
       | some (count, may, ask) =>
         match lastAmong pred kids rest (at_ + count) before with
@@ -204,9 +204,9 @@ def lastAmong (pred : M → Bool) (kids : Array (Ask M)) : List (M ⊕ Nat) → 
         | none => if may then (ask (before - at_)).map fun x => (at_ + x.1, x.2) else none
 
 omit [Notes M N] in
-theorem firstAmong_eq (pred : M → Bool) (kids : Array (Ask M)) (kidMarks : Nat → List M)
-    (hnone : ∀ k, kids[k]? = none → kidMarks k = [])
-    (hsome : ∀ k e, kids[k]? = some e → e.1 = (kidMarks k).length ∧
+theorem firstAmong_eq (pred : M → Bool) (kids : Nat → Option (Ask M)) (kidMarks : Nat → List M)
+    (hnone : ∀ k, kids k = none → kidMarks k = [])
+    (hsome : ∀ k e, kids k = some e → e.1 = (kidMarks k).length ∧
       (e.2.1 = false → ∀ m ∈ kidMarks k, pred m = false) ∧ ∀ from_, e.2.2 from_ = firstFrom pred (kidMarks k) 0 from_) :
     ∀ (items : List (M ⊕ Nat)) (at_ from_ : Nat),
       firstAmong pred kids items at_ from_ = firstFrom pred (expand kidMarks items) at_ from_
@@ -215,7 +215,7 @@ theorem firstAmong_eq (pred : M → Bool) (kids : Array (Ask M)) (kidMarks : Nat
     simp only [firstAmong, expand, firstFrom, firstAmong_eq pred kids kidMarks hnone hsome rest]
   | .inr k :: rest, at_, from_ => by
     simp only [firstAmong, expand, firstFrom_append]
-    cases hk : kids[k]? with
+    cases hk : kids k with
     | none =>
       simp only [hnone k hk, firstFrom, List.length_nil, Nat.add_zero]
       exact firstAmong_eq pred kids kidMarks hnone hsome rest at_ from_
@@ -243,9 +243,9 @@ theorem firstAmong_eq (pred : M → Bool) (kids : Array (Ask M)) (kidMarks : Nat
         simpa [hcount] using rest_eq
 
 omit [Notes M N] in
-theorem lastAmong_eq (pred : M → Bool) (kids : Array (Ask M)) (kidMarks : Nat → List M)
-    (hnone : ∀ k, kids[k]? = none → kidMarks k = [])
-    (hsome : ∀ k e, kids[k]? = some e → e.1 = (kidMarks k).length ∧
+theorem lastAmong_eq (pred : M → Bool) (kids : Nat → Option (Ask M)) (kidMarks : Nat → List M)
+    (hnone : ∀ k, kids k = none → kidMarks k = [])
+    (hsome : ∀ k e, kids k = some e → e.1 = (kidMarks k).length ∧
       (e.2.1 = false → ∀ m ∈ kidMarks k, pred m = false) ∧
       ∀ before, e.2.2 before = lastBefore pred (kidMarks k) 0 before) :
     ∀ (items : List (M ⊕ Nat)) (at_ before : Nat),
@@ -267,7 +267,7 @@ theorem lastAmong_eq (pred : M → Bool) (kids : Array (Ask M)) (kidMarks : Nat 
     · next after =>
       simp only [lastBefore_after pred _ (at_ + (kidMarks k).length) before (by omega),
         lastBefore_after pred _ at_ before after]
-    · cases hk : kids[k]? with
+    · cases hk : kids k with
       | none =>
         simp only [hnone k hk, lastBefore, List.length_nil, Nat.add_zero]
         rw [lastAmong_eq pred kids kidMarks hnone hsome rest at_ before]
@@ -406,46 +406,32 @@ theorem Chose.skipped {pred : M → Bool} {may : N → Bool} (sk : Skips pred ma
       rw [hkc] at hk hm
       exact ih kc (List.mem_of_getElem? hkc) (each kc (List.mem_of_getElem? hkc)) hk m hm
 
-mutual
 /-- The first mark of a value's boxes, at a position or after, that
 `pred` accepts, with its position among them: found by going only into
 the values it may be in. -/
 def Chose.first (pred : M → Bool) (may : N → Bool) : Chose M N → Nat → Option (Nat × M)
-  | .node c kids, from_ => firstAmong pred (Chose.firsts pred may kids).toArray c.items 0 from_
+  | .node c kids, from_ =>
+    let indexed := kids.attach.toArray
+    firstAmong pred (fun i => indexed[i]?.map fun k =>
+      ((Tree.top k.val).marks, may (Tree.top k.val).note, fun n => Chose.first pred may k.val n)) c.items 0 from_
+termination_by t _ => sizeOf t
+decreasing_by
+  have := List.sizeOf_lt_of_mem k.property
+  simp only [Tree.node.sizeOf_spec]
+  omega
 
-def Chose.firsts (pred : M → Bool) (may : N → Bool) : List (Chose M N) → List (Ask M)
-  | [] => []
-  | k :: ks =>
-    ((Tree.top k).marks, may (Tree.top k).note, fun from_ => Chose.first pred may k from_) ::
-      Chose.firsts pred may ks
-end
-
-mutual
 /-- The last mark of a value's boxes, before a position, that `pred`
 accepts, with its position among them. -/
 def Chose.last (pred : M → Bool) (may : N → Bool) : Chose M N → Nat → Option (Nat × M)
-  | .node c kids, before => lastAmong pred (Chose.lasts pred may kids).toArray c.items 0 before
-
-def Chose.lasts (pred : M → Bool) (may : N → Bool) : List (Chose M N) → List (Ask M)
-  | [] => []
-  | k :: ks =>
-    ((Tree.top k).marks, may (Tree.top k).note, fun before => Chose.last pred may k before) ::
-      Chose.lasts pred may ks
-end
-
-omit [Notes M N] in
-theorem Chose.firsts_eq (pred : M → Bool) (may : N → Bool) : ∀ kids : List (Chose M N),
-    Chose.firsts pred may kids = kids.map fun k =>
-      ((Tree.top k).marks, may (Tree.top k).note, fun from_ => Chose.first pred may k from_)
-  | [] => rfl
-  | k :: ks => by simp [Chose.firsts, Chose.firsts_eq pred may ks]
-
-omit [Notes M N] in
-theorem Chose.lasts_eq (pred : M → Bool) (may : N → Bool) : ∀ kids : List (Chose M N),
-    Chose.lasts pred may kids = kids.map fun k =>
-      ((Tree.top k).marks, may (Tree.top k).note, fun before => Chose.last pred may k before)
-  | [] => rfl
-  | k :: ks => by simp [Chose.lasts, Chose.lasts_eq pred may ks]
+  | .node c kids, before =>
+    let indexed := kids.attach.toArray
+    lastAmong pred (fun i => indexed[i]?.map fun k =>
+      ((Tree.top k.val).marks, may (Tree.top k.val).note, fun n => Chose.last pred may k.val n)) c.items 0 before
+termination_by t _ => sizeOf t
+decreasing_by
+  have := List.sizeOf_lt_of_mem k.property
+  simp only [Tree.node.sizeOf_spec]
+  omega
 
 /-- What's found value by value is what looking through every mark of
 the whole finds. -/
@@ -453,22 +439,18 @@ theorem Chose.first_marks {pred : M → Bool} {may : N → Bool} (sk : Skips pre
     ∀ from_, c.first pred may from_ = firstFrom pred (Tree.top c).full.marks 0 from_ := by
   refine Tree.induct fun c kids ih => ?_
   intro reads from_
-  have all := reads
   cases reads with
   | node _ _ marks count note each =>
-    rw [Chose.first, Chose.firsts_eq, Tree.top_node, marks]
+    rw [Chose.first, Tree.top_node, marks]
+    have original (k : Nat) : kids[k]? = kids.attach[k]?.map Subtype.val := by
+      rw [← List.getElem?_map, List.attach_map_subtype_val]
     refine firstAmong_eq pred _ (Chose.kidMarks kids) (fun k hk => ?_) (fun k e hk => ?_) c.items 0 from_
-    · simp only [List.getElem?_toArray, List.getElem?_map, Option.map_eq_none_iff] at hk
-      simp [Chose.kidMarks, hk]
-    · simp only [List.getElem?_toArray, List.getElem?_map] at hk
-      cases hkc : kids[k]? with
-      | none => simp [hkc] at hk
-      | some kc =>
-        rw [hkc] at hk
-        cases hk
-        have mem := List.mem_of_getElem? hkc
-        simp only [Chose.kidMarks, hkc, Option.map_some, Option.getD_some]
-        exact ⟨Chose.Reads.count kc (each kc mem), Chose.skipped sk kc (each kc mem), ih kc mem (each kc mem)⟩
+    · simp only [List.getElem?_toArray, Option.map_eq_none_iff] at hk
+      simp [Chose.kidMarks, original k, hk]
+    · simp only [List.getElem?_toArray, Option.map_eq_some_iff] at hk
+      obtain ⟨⟨kc, mem⟩, hkc, rfl⟩ := hk
+      simp only [Chose.kidMarks, original k, hkc, Option.map_some, Option.getD_some]
+      exact ⟨Chose.Reads.count kc (each kc mem), Chose.skipped sk kc (each kc mem), ih kc mem (each kc mem)⟩
 
 theorem Chose.last_marks {pred : M → Bool} {may : N → Bool} (sk : Skips pred may) : ∀ c : Chose M N, c.Reads →
     ∀ before, c.last pred may before = lastBefore pred (Tree.top c).full.marks 0 before := by
@@ -476,19 +458,16 @@ theorem Chose.last_marks {pred : M → Bool} {may : N → Bool} (sk : Skips pred
   intro reads before
   cases reads with
   | node _ _ marks count note each =>
-    rw [Chose.last, Chose.lasts_eq, Tree.top_node, marks]
+    rw [Chose.last, Tree.top_node, marks]
+    have original (k : Nat) : kids[k]? = kids.attach[k]?.map Subtype.val := by
+      rw [← List.getElem?_map, List.attach_map_subtype_val]
     refine lastAmong_eq pred _ (Chose.kidMarks kids) (fun k hk => ?_) (fun k e hk => ?_) c.items 0 before
-    · simp only [List.getElem?_toArray, List.getElem?_map, Option.map_eq_none_iff] at hk
-      simp [Chose.kidMarks, hk]
-    · simp only [List.getElem?_toArray, List.getElem?_map] at hk
-      cases hkc : kids[k]? with
-      | none => simp [hkc] at hk
-      | some kc =>
-        rw [hkc] at hk
-        cases hk
-        have mem := List.mem_of_getElem? hkc
-        simp only [Chose.kidMarks, hkc, Option.map_some, Option.getD_some]
-        exact ⟨Chose.Reads.count kc (each kc mem), Chose.skipped sk kc (each kc mem), ih kc mem (each kc mem)⟩
+    · simp only [List.getElem?_toArray, Option.map_eq_none_iff] at hk
+      simp [Chose.kidMarks, original k, hk]
+    · simp only [List.getElem?_toArray, Option.map_eq_some_iff] at hk
+      obtain ⟨⟨kc, mem⟩, hkc, rfl⟩ := hk
+      simp only [Chose.kidMarks, original k, hkc, Option.map_some, Option.getD_some]
+      exact ⟨Chose.Reads.count kc (each kc mem), Chose.skipped sk kc (each kc mem), ih kc mem (each kc mem)⟩
 
 /-! ## What's fitted -/
 

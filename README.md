@@ -352,10 +352,27 @@ events in a notebook split into entries. They exclude native drawing.
   (+ `179–333 µs` frame), function added `373 µs` (40× faster than full scan),
   undo/redo `511 µs` (45× faster than full scan).
 
-The size of a part matters. In a separate 1,000-entry run, typing took
-107 µs with entries laid out separately and 12.7 ms with `one`, which
-puts the same notebook in a single part. Writing every definition took
-556 ms and 615 ms respectively. These are individual measurements.
+The size of a part matters. The same 1,000 entries can be laid out as
+a notebook or as one list (`one`). These are median times in milliseconds
+from three runs on the same CPU core, before and after sharing the
+placement arrays and arrow lines. The earlier build (`cf0cf6c`) used the
+same timing boundaries. Times exclude the frame and native drawing.
+
+| Event | Notebook before | Notebook after | One part before | One part after |
+|---|---:|---:|---:|---:|
+| First page | 842 | 729 | 840 | 939 |
+| First Down | 0.183 | 0.185 | 23.6 | 32.1 |
+| Next 19 Down keys, each | 0.045 | 0.024 | 24.1 | 0.072 |
+| First Up from the last entry | — | — | 45.6 | 46.4 |
+| Next 19 Up keys, each | — | — | 40.2 | 13.1 |
+| Typing a character | 0.195 | 0.152 | 26.6 | 8.9 |
+| Undo or redo | 0.464 | 0.710 | 63.9 | 26.0 |
+| Writing every definition | 948 | 894 | 1,023 | 1,088 |
+
+The first arrow pays for keeping a whole part's lines. Moving near
+the end still searches them from the top. The timings vary, especially
+when edits write newly minted cells whose bits may coincide with other
+cells' bits. In one baseline notebook run undo and redo took 46 ms each.
 The equality proofs give no bound on the cost of an edit.
 `docs/boxes.md` says what each stage of the box pipeline is made of.
 
@@ -419,7 +436,8 @@ lake build progred_play && .lake/build/bin/progred_play # plays keys through Pro
 .lake/build/bin/progred examples/projections.gid        # kinds drawn by projections in the document
 .lake/build/bin/progred examples/iop-tree.gid           # live Inventing on Principle tree: 2D number scrubbing + vector drawings + source↔drawing links
 lake build gid_show && .lake/build/bin/gid_show 400 examples/tour.gid  # a file's page as text, at a width
-lake build progred_measure && .lake/build/bin/progred_measure 1000 examples/tour.gid 1000  # what laying out and each kind of event take, on the tour and a notebook of 1000 entries
+lake build progred_measure && .lake/build/bin/progred_measure 1000 examples/tour.gid 1000  # the tour and a notebook of 1000 entries
+.lake/build/bin/progred_measure 1000 one examples/tour.gid 1000  # the same entries in one part, including arrows near the end
 ```
 
 Lean comes from [elan](https://github.com/leanprover/elan), at the version

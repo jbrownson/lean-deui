@@ -824,11 +824,8 @@ theorem arrowed_silent (m : Model) (page : Page) (arrow : Arrow) (start : Bool) 
     SilentStep m (arrowed m page arrow start) := by
   unfold arrowed
   split
-  · dsimp only
-    split
-    · split
-      · exact select_silent m _ start
-      · exact SilentStep.refl m
+  · split
+    · exact select_silent m _ start
     · exact SilentStep.refl m
   · dsimp only
     split
