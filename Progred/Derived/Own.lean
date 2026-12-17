@@ -75,13 +75,20 @@ def valueOf (fields : List (CellId × Value)) (l : CellId) : Option Value := (fi
 /-- Where a field's value is among a record's kids. -/
 def slotOf (fields : List (CellId × Value)) (l : CellId) : Option Nat := fields.findIdx? (·.1 == l)
 
-/-- A record's fields in the order raw shows them: named labels by name,
-then the rest. Each label's name is looked up once. -/
+/-- Named labels by name, then the rest. Ties keep their order in the record. -/
 def ordered (fields : List (CellId × Value)) : List (CellId × Value) :=
-  let withNames := fields.attach.map fun f => (name? look f.val.1, f)
+  let withNames := fields.map fun f => (name? look f.1, f)
   let named := withNames.filter (·.1.isSome)
-  let unnamed := withNames.filter (·.1.isNone)
-  ((named.toArray.qsort (fun a b => a.1.getD "" < b.1.getD "")).toList ++ unnamed).map (·.2.val)
+  let unnamed := withNames.filter (!·.1.isSome)
+  (named.mergeSort (fun a b => a.1.getD "" ≤ b.1.getD "") ++ unnamed).map Prod.snd
+
+/-- Ordering by label keeps every field, including labels with identical names. -/
+theorem ordered_perm (fields : List (CellId × Value)) : (ordered look fields).Perm fields := by
+  unfold ordered
+  dsimp only
+  apply List.Perm.trans (((List.mergeSort_perm _ _).append_right _).map Prod.snd)
+  apply List.Perm.trans ((List.filter_append_perm _ _).map Prod.snd)
+  simp [List.map_map, Function.comp_def]
 
 /-- Whether the selection is at one of some fields of the record at a path. -/
 def selectedAmong (path : Path) (labels : List CellId) : Bool :=

@@ -463,6 +463,44 @@ theorem projected_page {s : Boxed.Setting} {m : Model} (k : Boxed.Kept s m) :
     k.pieces = Boxed.projectedPieces s m :=
   k.projected
 
+/-! ## Editing projected records -/
+
+/-- Ctrl+Return on a writable record opens a blank label at that
+record, without changing the document, when the view draws the prompt. -/
+theorem controlReturn_field (r : Model.Reading) (m : Model) (p : Path) (held : Record)
+    (hs : m.selection = some { path := p }) (hr : m.at? p = some (.record held))
+    (hw : m.doc.writable m.library p = true) (hd : r.drawn (m.openAt p .label) = true) :
+    let next := Model.key r m Model.keyReturn App.Mods.control
+    next.doc = m.doc ∧ next.selection = some { path := p, stage := .label, editing := some (Model.picker "") } :=
+  ViewLaws.controlReturn_field r m p held hs hr hw hd
+
+/-- In All Projections a custom layout draws the record. Fields
+named by `part` anywhere in that layout belong to it, even when only
+one alternative mentions them. -/
+theorem custom_projection (look : CellId → Option Value) (w : Derived.View) (l : Derived.Label)
+    (held : Record) (k : CellId) (node : Node) (hv : l.value = .record held) (hall : w.preset = .all)
+    (hk : l.value.kind? = some k)
+    (custom : k ∉ [Kinds.text, Kinds.u64, Kinds.f64, Kinds.bool, Kinds.notebook, Kinds.section_,
+      Kinds.evaluation, Kinds.lambda, Kinds.let_, Kinds.call, Kinds.valueWrapper])
+    (hp : Derived.projection look w.layouts k = some node) :
+    Boxed.drawn look w l = Boxed.withFields look w l.path held.toList (Boxed.layoutFields node)
+      (Boxed.layout w l.path held.toList node) :=
+  ViewLaws.custom_projection look w l held k node hv hall hk custom hp
+
+/-- A projection keeps its own stops. Every stored field except
+`isa` and the ones it covers follows once, its label paired with its
+original child slot. Last comes the label being typed or the new
+field's hole, unless the projection already covers it. -/
+theorem projected_fields (look : CellId → Option Value) (w : Derived.View) (p : Path)
+    (fields : List (CellId × Value)) (covered : List CellId) (content : Form) :
+    ∃ extra : List (CellId × Nat),
+      (extra.map Prod.fst).Perm ((fields.map Prod.fst).filter fun k => k != Kinds.isa && !covered.contains k) ∧
+      (∀ x ∈ extra, Derived.slotOf fields x.1 = some x.2) ∧
+      stopItems (Boxed.withFields look w p fields covered content) = stopItems content ++
+        extra.flatMap (fun x => [.inl ⟨p ++ [.key x.1], .label, false, some x.1⟩, .inr x.2]) ++
+        ViewLaws.addingStops w p fields covered :=
+  ViewLaws.projected_fields look w p fields covered content
+
 /-! ## 6. Stops at the inline and stacked choices made by built-in forms -/
 
 /-- A list's inline and stacked forms expose the exact same stop occurrences and kid slots. -/

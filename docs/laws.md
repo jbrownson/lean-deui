@@ -516,6 +516,29 @@ refer to the actual constructors. They compare the stops and slots at
 the outer choice. `Spec.choose_stopMarks_eq` assumes matching alternatives
 recursively. A custom `either` can show different fields at different widths.
 
+### Adding a field to a projected record
+
+`Spec.controlReturn_field` says that Ctrl+Return on a writable record
+opens an empty label without changing the document, provided the view
+draws that prompt. `Spec.custom_projection` connects a document's layout
+to the form that adds its other fields. `Spec.projected_fields` describes
+the stops of that form. The projection comes first. Every stored label
+except `isa` and those the projection covers follows once with its
+original child slot. `Derived.ordered_perm` keeps even same-named fields
+distinct. A new label or a pending field comes last. A pending field
+already covered by the projection gets no second hole.
+
+These laws concern key handling and the form's stops. The existing
+width laws cover the outer choices of `hug` and `braced`. The layout
+can mention a field in only one branch of an `either`.
+
+```sh
+.lake/build/bin/progred_play examples/projections.gid '<right> <c-enter>' 'note <enter>' '"hello <enter>' '<c-2>' '<c-1>' '<c-z>' '<c-s-z>'
+```
+
+The first fraction keeps its numerator and denominator. Its new note
+is editable in both views, disappears on undo and returns on redo.
+
 ## 7. Evaluation
 
 `Spec.evaluation_reuse` proves the `Cached` derivative for any fixed

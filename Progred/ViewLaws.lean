@@ -250,7 +250,7 @@ theorem hug_alt_stops (head body : Form) : sameStops (Boxed.hug head body) := by
 
 theorem evaluation_alt_stops (w : Derived.View) (path : Path) (fields : List (CellId × Value))
     (outcome : Option Outcome) : sameStops (Boxed.evaluation w path fields outcome) := by
-  simp [Boxed.evaluation, sameStops, stopItems, stopItemsAll, Boxed.dim]
+  simp [Boxed.evaluation, Boxed.evaluationWithFields, sameStops, stopItems, stopItemsAll, Boxed.dim]
 
 theorem lambda_alt_stops (w : Derived.View) (path : Path) (fields : List (CellId × Value)) :
     sameStops (Boxed.lambda w path fields) := by
@@ -264,19 +264,19 @@ theorem field_alt_stops (f : Boxed.Field) :
     stopItems f.flat = stopItems f.stacked := by
   simp [Boxed.Field.flat, Boxed.Field.stacked, Boxed.hug, Boxed.dim, stopItems, stopItemsAll]
 
+private theorem sep_stops (fs : List Form) : stopItemsAll (Form.sep (Boxed.dim ", ") fs) = stopItemsAll fs := by
+  induction fs with
+  | nil => rfl
+  | cons f rest ih =>
+    cases rest with
+    | nil => rfl
+    | cons g gs =>
+      simp only [Form.sep, stopItemsAll, stopItems, Boxed.dim, List.nil_append]
+      exact congrArg (stopItems f ++ ·) ih
+
 theorem braced_alt_stops (shown : List Boxed.Field) (end_ : List Form) :
     sameStops (Boxed.braced shown end_) := by
   unfold Boxed.braced
-  have sep_stops : ∀ fs : List Form, stopItemsAll (Form.sep (Boxed.dim ", ") fs) = stopItemsAll fs := by
-    intro fs
-    induction fs with
-    | nil => rfl
-    | cons f rest ih =>
-      cases rest with
-      | nil => rfl
-      | cons g gs =>
-        simp only [Form.sep, stopItemsAll, stopItems, Boxed.dim, List.nil_append]
-        exact congrArg (stopItems f ++ ·) ih
   have map_stops : ∀ fs : List Boxed.Field,
       stopItemsAll (fs.map Boxed.Field.flat) = stopItemsAll (fs.map Boxed.Field.stacked) := by
     intro fs
@@ -294,6 +294,173 @@ theorem braced_alt_stops (shown : List Boxed.Field) (end_ : List Form) :
       simpa using this
     rw [hsplit]
     simp [stopItemsAll_append, stopItemsAll, stopItems, List.append_assoc]
+
+/-! ## Adding fields to a projected record -/
+
+private theorem braced_stops (fs : List Boxed.Field) :
+    stopItems (Boxed.braced fs) = fs.flatMap (fun f => stopItems f.flat) := by
+  simp only [Boxed.braced, stopItems, List.append_nil, sep_stops]
+  induction fs with
+  | nil => rfl
+  | cons f fs ih => simp [stopItemsAll, ih]
+
+private theorem withFields_stops (look : CellId → Option Value) (w : Derived.View) (path : Path)
+    (fields : List (CellId × Value)) (covered : List CellId) (content : Form) :
+    let rest := (Derived.ordered look fields).filter fun x => x.1 != Kinds.isa && !covered.contains x.1
+    let pending := if Derived.selectedAmong w path covered then [] else Boxed.pendingField look w path fields
+    stopItems (Boxed.withFields look w path fields covered content) = stopItems content ++
+      rest.flatMap (fun x => stopItems (Boxed.field look w path fields x.1).flat) ++
+      pending.flatMap (fun f => stopItems f.flat) ++ (Boxed.newLabel w path).flatMap (fun f => stopItems f.flat) := by
+  have join (fs : List Boxed.Field) :
+      stopItems (if fs.isEmpty then content else Boxed.hug content (Boxed.braced fs)) =
+        stopItems content ++ fs.flatMap (fun f => stopItems f.flat) := by
+    cases fs with
+    | nil => simp
+    | cons f fs =>
+      simp only [List.isEmpty_cons, Bool.false_eq_true, ite_false, Boxed.hug, stopItems, stopItemsAll,
+        List.nil_append, List.append_nil, braced_stops]
+  simp only [Boxed.withFields, join, List.flatMap_append, List.flatMap_map, List.append_assoc]
+
+private theorem label_value (look : CellId → Option Value) (w : Derived.View) (p : Path)
+    (fields : List (CellId × Value)) (key : CellId) :
+    stopItems (Boxed.field look w p fields key).flat =
+      [.inl ⟨p ++ [.key key], .label, false, some key⟩,
+       match Derived.slotOf fields key with
+       | some i => .inr i
+       | none => .inl ⟨p ++ [.key key], .hole, false, none⟩] := by
+  unfold Boxed.field Boxed.at_
+  split <;> cases Derived.slotOf fields key with
+  | some => rfl
+  | none =>
+    simp only [Boxed.hole]
+    split <;> first | rfl | split <;> rfl
+
+/-- The stop for the label being typed, or the label and hole of a
+field being filled outside the projection. -/
+def addingStops (w : Derived.View) (p : Path) (fields : List (CellId × Value)) (covered : List CellId) :
+    List (Occ ⊕ Nat) :=
+  match Derived.pendingIn w p with
+  | some (.key k) =>
+    if covered.contains k || (Derived.slotOf fields k).isSome then []
+    else [.inl ⟨p ++ [.key k], .label, false, some k⟩, .inl ⟨p ++ [.key k], .hole, false, none⟩]
+  | _ => if (Derived.editingAt w p .label).isSome then [.inl ⟨p, .fieldEnd, false, none⟩] else []
+
+private theorem pending_covered (w : Derived.View) (p : Path) (covered : List CellId) (k : CellId)
+    (h : Derived.pendingIn w p = some (.key k)) :
+    Derived.selectedAmong w p covered = covered.contains k := by
+  unfold Derived.pendingIn at h
+  cases he : w.selection with
+  | none => simp [he] at h
+  | some s =>
+    simp only [he] at h
+    split at h
+    · next hl =>
+      have hp : s.path = p ++ [.key k] := by
+        rw [← (beq_iff_eq.mp (Bool.and_eq_true_iff.mp hl).2)]
+        obtain ⟨ys, hy⟩ := List.getLast?_eq_some_iff.mp h
+        simp [hy]
+      apply Bool.eq_iff_iff.mpr
+      simp [Derived.selectedAmong, he, hp]
+    · contradiction
+
+private theorem adding_stops (look : CellId → Option Value) (w : Derived.View) (p : Path)
+    (fields : List (CellId × Value)) (covered : List CellId) :
+    let pending := if Derived.selectedAmong w p covered then [] else Boxed.pendingField look w p fields
+    pending.flatMap (fun f => stopItems f.flat) ++ (Boxed.newLabel w p).flatMap (fun f => stopItems f.flat) =
+      addingStops w p fields covered := by
+  have label : (Boxed.newLabel w p).flatMap (fun f => stopItems f.flat) =
+      if (Derived.editingAt w p .label).isSome then [.inl ⟨p, .fieldEnd, false, none⟩] else [] := by
+    unfold Boxed.newLabel
+    cases Derived.editingAt w p .label with
+    | none => rfl
+    | some pair => cases pair; rfl
+  simp only [label, addingStops, Boxed.pendingField]
+  cases h : Derived.pendingIn w p with
+  | none => simp
+  | some step =>
+    cases step with
+    | element | follow => simp
+    | key k =>
+      have off : Derived.editingAt w p .label = none := by
+        unfold Derived.pendingIn at h
+        unfold Derived.editingAt
+        cases hs : w.selection <;> simp only [hs] at h
+        · contradiction
+        split at h
+        · next a => simp [eq_of_beq (Bool.and_eq_true_iff.mp a).1]
+        · contradiction
+      have has : fields.any (·.1 == k) = (Derived.slotOf fields k).isSome := List.findIdx?_isSome.symm
+      simp only [pending_covered w p covered k h, off, has]
+      cases covered.contains k <;> cases hk : Derived.slotOf fields k <;>
+        simp [label_value, hk]
+
+theorem projected_fields (look : CellId → Option Value) (w : Derived.View) (p : Path)
+    (fields : List (CellId × Value)) (covered : List CellId) (content : Form) :
+    ∃ extra : List (CellId × Nat),
+      (extra.map Prod.fst).Perm ((fields.map Prod.fst).filter fun k => k != Kinds.isa && !covered.contains k) ∧
+      (∀ x ∈ extra, Derived.slotOf fields x.1 = some x.2) ∧
+      stopItems (Boxed.withFields look w p fields covered content) = stopItems content ++
+        extra.flatMap (fun x => [.inl ⟨p ++ [.key x.1], .label, false, some x.1⟩, .inr x.2]) ++
+        addingStops w p fields covered := by
+  let rest := (Derived.ordered look fields).filter fun x => x.1 != Kinds.isa && !covered.contains x.1
+  let slot (x : CellId × Value) := (x.1, (Derived.slotOf fields x.1).getD 0)
+  have atSlot (x : CellId × Value) (hx : x ∈ rest) :
+      Derived.slotOf fields x.1 = some (slot x).2 := by
+    have mem := (Derived.ordered_perm look fields).mem_iff.mp (List.mem_filter.mp hx).1
+    unfold slot
+    cases he : Derived.slotOf fields x.1 with
+    | some => rfl
+    | none => exact absurd (List.findIdx?_eq_none_iff.mp he x mem) (by simp)
+  refine ⟨rest.map slot, ?_, ?_, ?_⟩
+  · simp only [rest, List.map_map, slot, Function.comp_def, List.filter_map]
+    exact (((Derived.ordered_perm look fields).filter _).map _)
+  · intro x hx
+    obtain ⟨y, hy, rfl⟩ := List.mem_map.mp hx
+    exact atSlot y hy
+  · rw [withFields_stops, List.append_assoc _ _ ((Boxed.newLabel w p).flatMap _), adding_stops]
+    rw [List.flatMap_map]
+    congr 2
+    simp only [List.flatMap_def]
+    apply congrArg List.flatten
+    apply List.map_congr_left
+    intro x hx
+    rw [label_value, atSlot x hx]
+
+theorem custom_projection (look : CellId → Option Value) (w : Derived.View) (l : Derived.Label)
+    (held : Record) (k : CellId) (node : Node) (hv : l.value = .record held) (hall : w.preset = .all)
+    (hk : l.value.kind? = some k)
+    (custom : k ∉ [Kinds.text, Kinds.u64, Kinds.f64, Kinds.bool, Kinds.notebook, Kinds.section_,
+      Kinds.evaluation, Kinds.lambda, Kinds.let_, Kinds.call, Kinds.valueWrapper])
+    (hp : Derived.projection look w.layouts k = some node) :
+    Boxed.drawn look w l = Boxed.withFields look w l.path held.toList (Boxed.layoutFields node)
+      (Boxed.layout w l.path held.toList node) := by
+  rw [hv] at hk
+  simp at custom
+  obtain ⟨a,b,c,d,e,f,g,h,i,j,r⟩ := custom
+  simp [Boxed.drawn, hv, hall, Value.text?, Value.u64?, Value.f64?, Value.literal?, hk,
+    a, b, c, d, e, f, g, h, i, j, r, hp]
+
+theorem controlReturn_field (r : Model.Reading) (m : Model) (p : Path) (held : Record)
+    (hs : m.selection = some { path := p }) (hr : m.at? p = some (.record held))
+    (hw : m.doc.writable m.library p = true) (hd : r.drawn (m.openAt p .label) = true) :
+    let next := Model.key r m Model.keyReturn App.Mods.control
+    next.doc = m.doc ∧ next.selection = some { path := p, stage := .label, editing := some (Model.picker "") } := by
+  have entered : Model.key r m Model.keyReturn App.Mods.control =
+      Model.placed r m (Model.within m p false) := by
+    have shift : App.Mods.has App.Mods.control App.Mods.shift = false := by decide
+    have cmd : App.Mods.has App.Mods.control App.Mods.control = true := by decide
+    have enter : Menu.keyed? 13 false = none := by decide
+    simp [Model.key, shift, cmd, enter, hs, hw, Model.keyReturn, Model.keyLeft, Model.keyRight,
+      Model.keyUp, Model.keyDown, Model.keyTab, Model.keyEscape, Model.keyBackspace, Model.keyDelete]
+  rw [entered]
+  have chosen : Model.within m p false = m.openAt p .label := by rw [Model.within, hr]
+  rw [chosen]
+  have sel : (m.openAt p .label).selection =
+      some { path := p, stage := .label, editing := some (Model.picker "") } := rfl
+  simp only [Model.placed, sel, hd, Bool.or_true, ite_true]
+  exact ⟨rfl, trivial⟩
+
+/-! ## Choosing boxes at a width -/
 
 /-- The stop occurrences of a `Box Mark`, in reading order. -/
 def boxStops (b : Box Mark) : List Occ := b.marks.filterMap Mark.stop?

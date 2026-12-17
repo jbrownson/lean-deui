@@ -108,6 +108,18 @@ or a new axiom. -/
 /-- info: 'Progred.Spec.split_other_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.split_other_eq
 
+/-- info: 'Progred.Derived.ordered_perm' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Derived.ordered_perm
+
+/-- info: 'Progred.Spec.controlReturn_field' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.controlReturn_field
+
+/-- info: 'Progred.Spec.custom_projection' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.custom_projection
+
+/-- info: 'Progred.Spec.projected_fields' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.projected_fields
+
 /-- info: 'Progred.Spec.drawn_raw' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.drawn_raw
 

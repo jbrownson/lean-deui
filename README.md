@@ -313,7 +313,15 @@ value at a field, where it's edited), or a function of the record that gives
 one. A layout as it stands is read with no code run; a function is run by
 Lean on each record of the kind, with any failure shown inline on affected
 records. `examples/projections.gid` has one of each: a centered fraction
-with a horizontal rule, and a bar as long as its amount. The View menu
+with a horizontal rule, and a bar as long as its amount.
+
+Try adding a note to the fraction. Open `examples/projections.gid`, press
+Right to select the first fraction, then Ctrl+Return. Type `note`, press
+Return, type `"hello` and press Return. The note appears in braces beside
+the fraction or below it if space is tight. Edit it there or switch to
+Plain with Ctrl+2 to see the same field alongside `over` and `under`.
+
+The View menu
 (`Ctrl+1`, `Ctrl+2`, `Ctrl+3`) switches between All Projections, Plain
 (names, `kinded` records, and literals only, with domain and custom projections
 off), and Raw GID (pure cells by short ID, hex blobs, lists, and records —

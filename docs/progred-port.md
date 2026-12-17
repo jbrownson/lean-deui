@@ -746,6 +746,16 @@ driven under Xvfb):
   `pad`, `border`, `part`), and as a function of the record
   (`examples/projections.gid`), their parts edited in place, with projection
   errors shown inline on affected records.
+- Ctrl+Return on a projected record opens a label, then a place to
+  fill. Fields outside the projection follow in braces, each edited in
+  its original slot. This applies to custom layouts, nested notebooks,
+  sections, evaluations (including layouts returned as results), lambdas,
+  local bindings, infix calls and value wrappers. In a custom layout,
+  every `part` in any alternative counts as covered, so switching widths
+  never adds another copy. The kind (`isa`) stays implicit.
+  Rust's `libraries/def.rs` lets a custom view hide all other stored
+  fields. Here they stay available in All Projections
+  (`Spec.custom_projection`, `Spec.projected_fields`).
 - View presets (`All Projections`, `Plain`, `Raw GID`) in the View menu
   (`Ctrl+1`, `Ctrl+2`, `Ctrl+3`) and side-by-side Split Panes (`Ctrl+\` to
   toggle, `Ctrl+Shift+\` or clicking the other pane to switch focus, each pane
@@ -792,8 +802,9 @@ Not here yet:
   twice, which one view doesn't do. An offers card that
   comes up under a pointer left still doesn't hide what's hovered
   beneath it until the pointer moves.
-- The remaining Rust layout nodes (`at`, `jump`, handlers);
-  a projection's fields it doesn't draw, which aren't shown.
+- The remaining Rust layout nodes (`at`, `jump`, handlers). A custom
+  `either` can still hide a part at some widths. Root notebooks laid out
+  as separate entries still show only their entries.
 - Definitions that refer to each other in a circle; `match`, structures:
   Skinny is expressions, `let` bindings, lambdas, calls and types.
 - Of text: scripts that run right to

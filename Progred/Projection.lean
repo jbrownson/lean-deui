@@ -96,16 +96,12 @@ private theorem field_eq (h : a i = b i) (w : View) (p : Path) (fs : List (CellI
 
 private theorem ordered_mem (a : Lookup) (fs : List (CellId × Value)) (x : CellId × Value)
     (hx : x ∈ ordered a fs) : x ∈ fs := by
-  obtain ⟨p, _, rfl⟩ := List.mem_map.mp hx
-  exact p.2.property
+  exact (ordered_perm a fs).mem_iff.mp hx
 
 private theorem ordered_eq (fs : List (CellId × Value)) (h : ∀ x ∈ fs, a x.1 = b x.1) :
     ordered a fs = ordered b fs := by
-  have names : fs.attach.map (fun f => (name? a f.val.1, f)) =
-      fs.attach.map (fun f => (name? b f.val.1, f)) := by
-    apply List.map_congr_left
-    intro f _
-    simp only [name?, h f.val f.property]
+  have names : fs.map (fun f => (name? a f.1, f)) = fs.map (fun f => (name? b f.1, f)) :=
+    List.map_congr_left fun f hf => by simp only [name?, h f hf]
   unfold ordered
   rw [names]
 
@@ -144,6 +140,15 @@ private theorem record_eq (h : Agrees a b w l) (hv : l.value = .record fs) :
     · exact fun x hx => hf x (ordered_mem _ _ x hx)
   simp only [fields_eq w l.path fs.toList _ hm]
 
+private theorem withFields_eq (h : Agrees a b w l) (hv : l.value = .record fs)
+    (covered : List CellId) (content : Form) :
+    withFields a w l.path fs.toList covered content = withFields b w l.path fs.toList covered content := by
+  have hf := h.fields hv
+  have rest := fun (test : CellId × Value → Bool) =>
+    fields_eq w l.path fs.toList ((ordered b fs.toList).filter test)
+      (fun x hx => hf x (ordered_mem _ _ x (List.mem_filter.mp hx).1))
+  simp only [withFields, ordered_eq _ hf, rest, h.adding hv]
+
 private theorem kinded_eq (h : Agrees a b w l) (hv : l.value = .record fs) (hk : ReadsThrough a b k) :
     kinded a w l.path k fs.toList = kinded b w l.path k fs.toList := by
   have hf := h.fields hv
@@ -181,7 +186,7 @@ private theorem call_eq (h : Agrees a b w l) (hv : l.value = .record fs) :
       have hp : params.map (field a w l.path fs.toList) = params.map (field b w l.path fs.toList) :=
         List.map_congr_left fun i hi => field_eq (hc.list _ i hi) _ _ _
       unfold params at hp
-      simp only [hc.1, hp, h.adding hv, ordered_eq _ hf, hr]
+      simp only [hc.1, hp, h.adding hv, ordered_eq _ hf, hr, withFields_eq h hv]
     | _ => simp [h.adding hv, ordered_eq _ hf, hr]
 
 private theorem Agrees.cell (h : Agrees a b w l) (hv : l.value = .cell c) : ReadsThrough a b c :=
@@ -211,8 +216,8 @@ private theorem drawn_eq (h : Agrees a b w l) : drawn a w l = drawn b w l := by
           simp [keys1, stored, hv, hk, eq_of_beq he]
         simp only [notebook, field_eq eq]
       cases he : k == Kinds.notebook with
-      | true => simp only [hk, he, record_eq h hv, kinded_eq h hv ht, hn he, ite_true]
-      | false => simp only [hk, he, record_eq h hv, kinded_eq h hv ht, projection_eq ht, call_eq h hv,
+      | true => simp only [hk, he, record_eq h hv, kinded_eq h hv ht, withFields_eq h hv, hn he, ite_true]
+      | false => simp only [hk, he, record_eq h hv, kinded_eq h hv ht, withFields_eq h hv, projection_eq ht, call_eq h hv,
           Bool.false_eq_true, ite_false]
   | _ => rfl
 

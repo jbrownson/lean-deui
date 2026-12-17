@@ -238,6 +238,23 @@ def record (path : Path) (fields : List (CellId × Value)) : Form :=
   let end_ := if adding.isEmpty then [occ w path .fieldEnd .point] else []
   braced (shown ++ adding) end_
 
+/-- The fields a layout names, across all its alternatives. A change
+of width can choose which of those parts to draw. -/
+def layoutFields : Node → List CellId
+  | .part key => [key]
+  | .row children | .column children | .either children => children.flatMap layoutFields
+  | .indent child | .center child | .pad _ child | .border child => layoutFields child
+  | .words _ | .faint _ | .rule | .drawing .. => []
+
+/-- Follow a projection with the record's other fields and the field
+being added. A part that's a hole already has a place to type in.
+With nothing to add, leave the projection alone. -/
+def withFields (path : Path) (fields : List (CellId × Value)) (covered : List CellId) (content : Form) : Form :=
+  let rest := (ordered look fields).filter fun x => x.1 != Kinds.isa && !covered.contains x.1
+  let pending := if selectedAmong w path covered then [] else pendingField look w path fields
+  let extra := rest.map (fun x => field look w path fields x.1) ++ pending ++ newLabel w path
+  if extra.isEmpty then content else hug content (braced extra)
+
 /-- A record of a kind: `kind name {fields}`, its kind's fields first, each
 a hole where missing, then the rest. -/
 def kinded (path : Path) (k : CellId) (fields : List (CellId × Value)) : Form :=
@@ -264,7 +281,7 @@ def section_ (path : Path) (fields : List (CellId × Value)) : Form :=
 
 /-- A record, drawn by a layout: its parts are the record's own, at their
 fields, so they're edited where they're drawn. -/
-partial def layout (path : Path) (fields : List (CellId × Value)) : Node → Form
+def layout (path : Path) (fields : List (CellId × Value)) : Node → Form
   | .row children => .row (children.map (layout path fields))
   | .column children => .col (children.map (layout path fields))
   | .indent child => .indent (layout path fields child)
@@ -281,21 +298,29 @@ partial def layout (path : Path) (fields : List (CellId × Value)) : Node → Fo
   | .drawing width height graphics => .drawing width height graphics
   | .part field => at_ w path fields field
 
-/-- An evaluation: its expression, then what it gives. -/
-def evaluation (path : Path) (fields : List (CellId × Value)) (outcome : Option Outcome) : Form :=
+/-- An evaluation and the fields it draws. A computed layout can
+show fields of the evaluation record alongside the expression. -/
+def evaluationWithFields (path : Path) (fields : List (CellId × Value)) (outcome : Option Outcome) :
+    Form × List CellId :=
   let expression := at_ w path fields Kinds.expression
-  let result : Form :=
+  let result : Form × List CellId :=
     match outcome with
     | some (.value shown type) =>
-      if shown.isEmpty then .row [t type .dim] else .row [t shown .result, t (" : " ++ type) .dim]
+      let text := if shown.isEmpty then t type .dim else .row [t shown .result, t (" : " ++ type) .dim]
+      (text, [])
     | some (.layout val _) =>
       match Node.read val with
-      | some node => layout w path fields node
-      | none => dim "…"
-    | some (.failed message _) => t (Display.brief message) .error
-    | none => dim "…"
-  let marked := occ w (path ++ [.key Kinds.evaluation]) .computed result
-  .alt (.row [expression, dim " → ", marked]) (.col [expression, .indent (.row [dim "→ ", marked])])
+      | some node => (layout w path fields node, layoutFields node)
+      | none => (dim "…", [])
+    | some (.failed message _) => (t (Display.brief message) .error, [])
+    | none => (dim "…", [])
+  let marked := occ w (path ++ [.key Kinds.evaluation]) .computed result.1
+  (.alt (.row [expression, dim " → ", marked]) (.col [expression, .indent (.row [dim "→ ", marked])]),
+    Kinds.expression :: result.2)
+
+/-- An evaluation: its expression, then what it gives. -/
+def evaluation (path : Path) (fields : List (CellId × Value)) (outcome : Option Outcome) : Form :=
+  (evaluationWithFields w path fields outcome).1
 
 /-- A lambda: `name [params] → body`, with what it returns after the
 parameters if it says, or is being told. -/
@@ -328,7 +353,8 @@ def call (path : Path) (fields : List (CellId × Value)) : Form :=
   match symbol, params with
   | some sym, [a, b] =>
     let op := occ w (path ++ [.key Kinds.function]) .value (dim (" " ++ sym ++ " "))
-    .around .paren (.row [at_ w path fields a, op, at_ w path fields b])
+    withFields look w path fields [Kinds.function, a, b]
+      (.around .paren (.row [at_ w path fields a, op, at_ w path fields b]))
   | _, _ =>
     let head := at_ w path fields Kinds.function
     let extra := (ordered look fields).filter fun (l, _) =>
@@ -361,17 +387,23 @@ def drawn (l : Label) : Form :=
     else
       match v.kind? with
       | some k =>
-        if k == Kinds.notebook then notebook look w l.path fields
-        else if k == Kinds.section_ then section_ w l.path fields
-        else if k == Kinds.evaluation then evaluation w l.path fields w.outcome
-        else if k == Kinds.lambda then lambda w l.path fields
-        else if k == Kinds.let_ then let_ w l.path fields
+        let project := withFields look w l.path fields
+        if k == Kinds.notebook then project [Kinds.entries] (notebook look w l.path fields)
+        else if k == Kinds.section_ then project [Kinds.name, Kinds.sectionBody] (section_ w l.path fields)
+        else if k == Kinds.evaluation then
+          let made := evaluationWithFields w l.path fields w.outcome
+          project made.2 made.1
+        else if k == Kinds.lambda then
+          project [Kinds.name, Kinds.params, Kinds.returns, Kinds.body] (lambda w l.path fields)
+        else if k == Kinds.let_ then
+          project [Kinds.binding, Kinds.value, Kinds.body] (let_ w l.path fields)
         else if k == Kinds.call then call look w l.path fields
         else if k == Kinds.valueWrapper then
-          .row [nameAt w l.path fields "name", t " = ", at_ w l.path fields Kinds.value]
+          project [Kinds.name, Kinds.value]
+            (.row [nameAt w l.path fields "name", t " = ", at_ w l.path fields Kinds.value])
         else
           match projection look w.layouts k with
-          | some node => layout w l.path fields node
+          | some node => project (layoutFields node) (layout w l.path fields node)
           | none =>
             let base := kinded look w l.path k fields
             match w.projectionError with
