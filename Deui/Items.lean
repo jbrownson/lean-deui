@@ -82,6 +82,46 @@ theorem Box.marks_fill (F : Nat → Option (Box M)) (b : Box M) :
     simp only [Box.fill, Box.items, expand, List.append_nil]
     cases F i <;> rfl
 
+/-! ## Joining the lines in slots -/
+
+variable {P : Type}
+
+theorem Box.stopsEachBy_fill (stopOf : M → Option P) (slot : Nat → Lines P) (kid : Nat → Option (Box M)) :
+    ∀ bs : List (Box M), (∀ b ∈ bs, b.stopsBy stopOf slot = (b.fill kid).stops stopOf) →
+      Box.stopsEachBy stopOf slot bs = Box.stopsEach stopOf (Box.fillEach kid bs)
+  | [], _ => rfl
+  | b :: rest, h => by
+    simp only [Box.stopsEachBy, Box.fillEach, Box.stopsEach, h b (by simp),
+      Box.stopsEachBy_fill stopOf slot kid rest (fun c hc => h c (by simp [hc]))]
+
+/-- Joining each kid's lines at its slot gives the lines of the whole
+box, with its baseline and its blocks, before flattening for the keys. -/
+theorem Box.stopsBy_fill (stopOf : M → Option P) (slot : Nat → Lines P) (kid : Nat → Option (Box M))
+    (h : ∀ i, slot i = ((kid i).map (Box.stops stopOf)).getD ⟨0, []⟩) (b : Box M) :
+    b.stopsBy stopOf slot = (b.fill kid).stops stopOf := by
+  induction b using Box.induct with
+  | leaf => rfl
+  | row align gap kids ih =>
+    cases align <;> simp only [Box.stops, Box.fill, Box.stopsBy, Box.stopsEachBy_fill stopOf slot kid kids ih]
+  | rowTop gap before on after ihb iho iha =>
+    simp only [Box.stops, Box.fill, Box.stopsBy, Box.stopsEachBy_fill stopOf slot kid before ihb, iho,
+      Box.stopsEachBy_fill stopOf slot kid after iha]
+  | column gap above on below iha iho ihb =>
+    simp only [Box.stops, Box.fill, Box.stopsBy, Box.stopsEachBy_fill stopOf slot kid above iha, iho,
+      Box.stopsEachBy_fill stopOf slot kid below ihb]
+  | layers kids ih | flow _ _ kids ih =>
+    simp only [Box.stops, Box.fill, Box.stopsBy, Box.stopsEachBy_fill stopOf slot kid kids ih]
+  | pad _ _ _ _ _ ih | center _ ih => exact ih
+  | either preferred last ihp ihl =>
+    cases preferred with
+    | nil => exact ihl
+    | cons first rest => exact ihp first (by simp)
+  | marked mark inner whole ih =>
+    simp only [Box.stops, Box.fill, Box.stopsBy, ih]
+  | slot i asks least margin =>
+    simp only [Box.stopsBy, h, Box.fill]
+    cases kid i <;> rfl
+
 /-- What's noted of marks, to know of many at once that none is one
 that's looked for: what's noted of one, of two lots together, and of
 none. Nothing's asked of it here; what a search asks is that its `may`
@@ -91,6 +131,10 @@ class Notes (M : Type) (N : outParam Type) where
   note : M → N
   join : N → N → N
   none : N
+  /-- What the arrows can stop at. -/
+  Stop : Type := Empty
+  /-- Which marks contribute a stop to the lines kept with each value. -/
+  stopOf : M → Option Stop := fun _ => Option.none
 
 /-- What's noted of items: of each mark, and at each slot what's noted
 of its marks. -/

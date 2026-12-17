@@ -143,32 +143,40 @@ def order (l : Lines P) : List P := l.flat.flatten
 end Lines
 
 mutual
-/-- A box's stops by line. `stopOf` says which marks are stops. A box
-with choices left is read as it asks to be. -/
-@[specialize] def Box.stops (stopOf : M → Option P) : Box M → Lines P
+/-- A box's stops by line, reading each slot as the lines of the
+value in it. Keep drawn rows and their baseline until the boxes are joined. -/
+@[specialize] def Box.stopsBy (stopOf : M → Option P) (slot : Nat → Lines P) : Box M → Lines P
   | .leaf _ _ => ⟨0, []⟩
-  | .row .baseline _ kids => .besides (Box.stopsEach stopOf kids)
-  | .row .center _ kids => .tops 0 (Box.stopsEach stopOf kids)
+  | .row .baseline _ kids => .besides (Box.stopsEachBy stopOf slot kids)
+  | .row .center _ kids => .tops 0 (Box.stopsEachBy stopOf slot kids)
   | .rowTop _ before on after =>
-    let middle := on.stops stopOf
-    .tops middle.baseline (Box.stopsEach stopOf before ++ middle :: Box.stopsEach stopOf after)
-  | .column _ above on below => .under (Box.stopsEach stopOf above) (on.stops stopOf) (Box.stopsEach stopOf below)
-  | .layers kids => .besides (Box.stopsEach stopOf kids)
-  | .pad _ _ _ _ kid => kid.stops stopOf
-  | .center kid => kid.stops stopOf
-  | .flow _ _ kids => .besides (Box.stopsEach stopOf kids)
-  | .either [] last => last.stops stopOf
-  | .either (first :: _) _ => first.stops stopOf
+    let middle := on.stopsBy stopOf slot
+    .tops middle.baseline (Box.stopsEachBy stopOf slot before ++ middle :: Box.stopsEachBy stopOf slot after)
+  | .column _ above on below =>
+    .under (Box.stopsEachBy stopOf slot above) (on.stopsBy stopOf slot) (Box.stopsEachBy stopOf slot below)
+  | .layers kids => .besides (Box.stopsEachBy stopOf slot kids)
+  | .pad _ _ _ _ kid => kid.stopsBy stopOf slot
+  | .center kid => kid.stopsBy stopOf slot
+  | .flow _ _ kids => .besides (Box.stopsEachBy stopOf slot kids)
+  | .either [] last => last.stopsBy stopOf slot
+  | .either (first :: _) _ => first.stopsBy stopOf slot
   | .marked mark kid _ =>
     match stopOf mark with
-    | some p => (kid.stops stopOf).enclosed p
-    | none => kid.stops stopOf
-  | .slot _ _ _ _ => ⟨0, []⟩
+    | some p => (kid.stopsBy stopOf slot).enclosed p
+    | none => kid.stopsBy stopOf slot
+  | .slot i _ _ _ => slot i
 
-@[specialize] def Box.stopsEach (stopOf : M → Option P) : List (Box M) → List (Lines P)
+@[specialize] def Box.stopsEachBy (stopOf : M → Option P) (slot : Nat → Lines P) : List (Box M) → List (Lines P)
   | [] => []
-  | b :: rest => b.stops stopOf :: Box.stopsEach stopOf rest
+  | b :: rest => b.stopsBy stopOf slot :: Box.stopsEachBy stopOf slot rest
 end
+
+/-- The stops of a whole box. An unfilled slot has no stops. -/
+abbrev Box.stops (stopOf : M → Option P) (b : Box M) : Lines P :=
+  b.stopsBy stopOf (fun _ => ⟨0, []⟩)
+
+abbrev Box.stopsEach (stopOf : M → Option P) (bs : List (Box M)) : List (Lines P) :=
+  Box.stopsEachBy stopOf (fun _ => ⟨0, []⟩) bs
 
 mutual
 /-- A box's marks in the order the boxes are in, a box before what's
@@ -375,38 +383,38 @@ theorem Lines.count_order (a : P) (l : Lines P) : l.order.count a = l.all.count 
 theorem Box.count_stopsEach (stopOf : M → Option P) (a : P) : ∀ bs : List (Box M),
     (∀ b ∈ bs, (b.stops stopOf).all.count a = (b.marks.filterMap stopOf).count a) →
     ((Box.stopsEach stopOf bs).flatMap Lines.all).count a = ((Box.marksEach bs).filterMap stopOf).count a
-  | [], _ => by simp [Box.stopsEach, Box.marksEach]
+  | [], _ => by simp [Box.stopsEach, Box.stopsEachBy, Box.marksEach]
   | b :: rest, h => by
-    simp [Box.stopsEach, Box.marksEach, h b (by simp),
+    simp [Box.stopsEach, Box.stopsEachBy, Box.marksEach, h b (by simp),
       Box.count_stopsEach stopOf a rest (fun c hc => h c (by simp [hc]))]
 
 theorem Box.count_stops (stopOf : M → Option P) (a : P) (b : Box M) :
     (b.stops stopOf).all.count a = (b.marks.filterMap stopOf).count a := by
   induction b using Box.induct with
-  | leaf asks draw => simp [Box.stops, Box.marks, Lines.all, allRows]
+  | leaf asks draw => simp [Box.stops, Box.stopsBy, Box.marks, Lines.all, allRows]
   | row align gap kids ih =>
     cases align <;>
-      simp [Box.stops, Box.marks, Lines.count_besides, Lines.count_tops, Box.count_stopsEach stopOf a kids ih]
+      simp [Box.stops, Box.stopsBy, Box.marks, Lines.count_besides, Lines.count_tops, Box.count_stopsEach stopOf a kids ih]
   | rowTop gap before on after ihb iho iha =>
-    simp [Box.stops, Box.marks, Lines.count_tops, Box.count_stopsEach stopOf a before ihb, iho,
+    simp [Box.stops, Box.stopsBy, Box.marks, Lines.count_tops, Box.count_stopsEach stopOf a before ihb, iho,
       Box.count_stopsEach stopOf a after iha]
   | column gap above on below iha iho ihb =>
-    simp [Box.stops, Box.marks, Lines.count_under, Box.count_stopsEach stopOf a above iha, iho,
+    simp [Box.stops, Box.stopsBy, Box.marks, Lines.count_under, Box.count_stopsEach stopOf a above iha, iho,
       Box.count_stopsEach stopOf a below ihb]; omega
-  | layers kids ih => simp [Box.stops, Box.marks, Lines.count_besides, Box.count_stopsEach stopOf a kids ih]
-  | pad left top right bottom kid ih => simpa [Box.stops, Box.marks] using ih
-  | center kid ih => simpa [Box.stops, Box.marks] using ih
-  | flow gap lineGap kids ih => simp [Box.stops, Box.marks, Lines.count_besides, Box.count_stopsEach stopOf a kids ih]
+  | layers kids ih => simp [Box.stops, Box.stopsBy, Box.marks, Lines.count_besides, Box.count_stopsEach stopOf a kids ih]
+  | pad left top right bottom kid ih => simpa [Box.stops, Box.stopsBy, Box.marks] using ih
+  | center kid ih => simpa [Box.stops, Box.stopsBy, Box.marks] using ih
+  | flow gap lineGap kids ih => simp [Box.stops, Box.stopsBy, Box.marks, Lines.count_besides, Box.count_stopsEach stopOf a kids ih]
   | either preferred last ihp ihl =>
     cases preferred with
-    | nil => simpa [Box.stops, Box.marks] using ihl
-    | cons first rest => simpa [Box.stops, Box.marks] using ihp first (by simp)
+    | nil => simpa [Box.stops, Box.stopsBy, Box.marks] using ihl
+    | cons first rest => simpa [Box.stops, Box.stopsBy, Box.marks] using ihp first (by simp)
   | marked mark kid whole ih =>
-    simp only [Box.stops, Box.marks, List.filterMap_cons]
+    simp only [Box.stops, Box.stopsBy, Box.marks, List.filterMap_cons]
     cases stopOf mark with
     | none => simpa using ih
     | some p => simp [Lines.count_enclosed, ih, List.count_cons]; omega
-  | slot i asks least margin => simp [Box.stops, Box.marks, Lines.all, allRows]
+  | slot i asks least margin => simp [Box.stops, Box.stopsBy, Box.marks, Lines.all, allRows]
 
 /-- Every stop is in the lines once: in reading order are the stops the
 box marks, each as often as it's marked, and no others. -/
@@ -485,14 +493,20 @@ theorem arrowsAtFirst_eq (accept : P → Bool) (below : Option (List P)) :
       | some pair =>
         cases rest <;> cases below <;> simp [arrowsIn, hc]
 
-/-- Find the stop in these lines. Where the same stop is drawn on the
-line just above them, that drawing is first in reading order. -/
-@[inline] def arrowsBetween (accept : P → Bool) (above : Option (List P)) (lines : List (List P))
-    (below : Option (List P)) : Option (Arrows P) := do
-  let (p, arrows) ← arrowsAtFirst accept below above lines
+/-- A projection may draw the same stop on the line just above the
+part. That earlier drawing wins, even when the search began below it. -/
+private def preferAbove (above : Option (List P)) (first : Unit → Option (List P))
+    (found : Option (P × Option (Arrows P))) : Option (Arrows P) := do
+  let (p, arrows) ← found
   if above.any (fun line => (cut p line).isSome) then
-    arrowsIn p none (above.toList ++ lines.head?.toList)
+    arrowsIn p none (above.toList ++ (first ()).toList)
   else arrows
+
+/-- Find the stop in these lines, including their two neighbours
+when deciding where to go. -/
+@[inline] def arrowsBetween (accept : P → Bool) (above : Option (List P)) (lines : List (List P))
+    (below : Option (List P)) : Option (Arrows P) :=
+  preferAbove above (fun _ => lines.head?) (arrowsAtFirst accept below above lines)
 
 /-- The arrows from a selection in one piece are the arrows through
 its lines with the neighbouring lines added on either side. -/
@@ -501,7 +515,7 @@ theorem arrowsBetween_eq (accept : P → Bool) (above : Option (List P)) (lines 
     arrowsBetween accept above lines below =
       (lines.findSome? (·.find? accept)).bind fun p =>
         arrowsIn p none (above.toList ++ lines ++ below.toList) := by
-  rw [arrowsBetween, arrowsAtFirst_eq]
+  rw [arrowsBetween, arrowsAtFirst_eq, preferAbove]
   cases h : lines.findSome? (·.find? accept) with
   | none => rfl
   | some p =>
@@ -618,5 +632,103 @@ theorem Lines.arrows_lines (l : Lines P) (p : P) (before : List (List P)) (line 
   exact ⟨a, by simpa [Lines.arrows, h] using ha, by simpa using hup, hdown⟩
 
 end
+
+/-! ## Reading only the rows up to a stop -/
+
+namespace Lines
+
+/-- The nonempty lines from one drawn row. A block can contribute
+several, and a row of padding contributes none. -/
+def inRow (r : Row P) : List (List P) := r.lines.filter (!·.isEmpty)
+
+def firstRow : List (Row P) → Option (List P)
+  | [] => none
+  | r :: rs =>
+    match inRow r with
+    | [] => firstRow rs
+    | line :: _ => some line
+
+def lastRow : List (Row P) → Option (List P) → Option (List P)
+  | [], last => last
+  | r :: rs, last => lastRow rs ((inRow r).getLast?.or last)
+
+/-- The neighbouring line a part contributes, going down. -/
+theorem firstRow_eq (l : Lines P) : firstRow l.rows = l.flat.head? := by
+  unfold flat
+  induction l.rows with
+  | nil => rfl
+  | cons r rs ih =>
+    simp only [firstRow, List.flatMap_cons, List.filter_append, List.head?_append, ← ih]
+    unfold inRow
+    cases r.lines.filter (fun line => !line.isEmpty) <;> rfl
+
+/-- The neighbouring line a part contributes, going up. -/
+theorem lastRow_eq (l : Lines P) (last : Option (List P)) :
+    lastRow l.rows last = l.flat.getLast?.or last := by
+  unfold flat
+  induction l.rows generalizing last with
+  | nil => rfl
+  | cons r rs ih =>
+    simp only [lastRow, ih, inRow, List.flatMap_cons, List.filter_append, List.getLast?_append, Option.or_assoc]
+
+variable [DecidableEq P]
+
+/-- Searching a prefix needs just the next line. With no match, carry
+the last line forward into the remainder of the search. -/
+theorem arrowsAtFirst_append (accept : P → Bool) (below : Option (List P)) (a b : List (List P))
+    (above : Option (List P)) :
+    arrowsAtFirst accept below above (a ++ b) =
+      match a.findSome? (·.find? accept) with
+      | none => arrowsAtFirst accept below (a.getLast?.or above) b
+      | some _ => arrowsAtFirst accept (b.head?.or below) above a := by
+  induction a generalizing above with
+  | nil => rfl
+  | cons line rest ih =>
+    simp only [List.cons_append, arrowsAtFirst, List.findSome?_cons]
+    cases hit : line.find? accept with
+    | some p => simp [List.head?_append, Option.or_assoc]
+    | none =>
+      rw [ih]
+      cases rest.findSome? (·.find? accept) <;> simp [List.getLast?_cons]
+
+/-- Scan one drawn row at a time. Only on a hit do we need to look
+ahead for the next nonempty line. -/
+@[specialize] def search (accept : P → Bool) (below : Option (List P)) :
+    Option (List P) → List (Row P) → Option (P × Option (Arrows P))
+  | _, [] => none
+  | above, r :: rs =>
+    let lines := inRow r
+    match lines.findSome? (·.find? accept) with
+    | none => search accept below (lines.getLast?.or above) rs
+    | some p => some (p, arrowsIn p above (lines ++ ((firstRow rs).or below).toList))
+
+/-- The first accepted stop and its neighbours are the same as if all
+the drawn rows had been flattened before the search. -/
+theorem search_eq (accept : P → Bool) (below above : Option (List P)) (l : Lines P) :
+    search accept below above l.rows = arrowsAtFirst accept below above l.flat := by
+  unfold flat
+  induction l.rows generalizing above with
+  | nil => rfl
+  | cons r rs ih =>
+    simp only [List.flatMap_cons, List.filter_append, search, ih, inRow, arrowsAtFirst_append]
+    rw [firstRow_eq (⟨0, rs⟩ : Lines P)]
+    cases h : (r.lines.filter (!·.isEmpty)).findSome? (·.find? accept) with
+    | none => rfl
+    | some p => simp only [arrowsAtFirst_eq, h, Option.map_some, flat]
+
+/-- The arrows in a part, given the closest lines outside it. -/
+@[inline] def between (accept : P → Bool) (above : Option (List P)) (l : Lines P)
+    (below : Option (List P)) : Option (Arrows P) :=
+  preferAbove above (fun _ => firstRow l.rows) (search accept below above l.rows)
+
+/-- Searching by drawn row gives all four directions through the
+flattened lines, including moves across the ends of the part. -/
+theorem between_eq (accept : P → Bool) (above : Option (List P)) (l : Lines P)
+    (below : Option (List P)) :
+    l.between accept above below = arrowsBetween accept above l.flat below := by
+  rw [between, search_eq, firstRow_eq]
+  rfl
+
+end Lines
 
 end Deui.Boxes

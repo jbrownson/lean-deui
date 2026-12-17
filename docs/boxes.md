@@ -421,14 +421,14 @@ editor's forms are (`boxed_plain`).
 **What a value chose, and where it was put**:
 
 ```lean
-structure Choice (M : Type) where     -- what a value chose, asked for a room and a ribbon
+structure Choice (M N : Type) [Notes M N] where     -- what a value chose, asked for a room and a ribbon
   room : Pixels
   ribbon : Pixels
   made : Box M        -- its own boxes chosen; each slot says which kid asked it holds, and that kid's room
   full : Box M        -- its boxes chosen, whole
   extent : Extent
   asked : List Nat    -- which of the value's kids each kid asked is
-abbrev Chose (M : Type) := Tree (Choice M)   -- and under it what each kid asked chose
+abbrev Chose (M N : Type) [Notes M N] := Tree (Choice M N)   -- and under it what each kid asked chose
 
 structure Place (M : Type) where      -- where a value was put, given a room
   given : Extent
@@ -436,8 +436,8 @@ structure Place (M : Type) where      -- where a value was put, given a room
   slots : List Nat
 abbrev Put (M : Type) := Tree (Place M)
 
-def Chose.of (t : Tree (Sized M)) (room ribbon : Pixels) : Chose M
-def Put.of : Chose M → Extent → Put M
+def Chose.of (t : Tree (Sized M)) (room ribbon : Pixels) : Chose M N
+def Put.of : Chose M N → Extent → Put M
 ```
 
 Choosing a value's own boxes goes as `Box.choose` does, and at a slot
@@ -463,18 +463,18 @@ of it from before: the value as it was, what it chose, where that was
 put, and the edits of it since.
 
 ```lean
-structure Hint (L M : Type) where
+structure Hint (L M N : Type) [Notes M N] where
   tree : Tree (Sized M)
-  chose : Chose M
+  chose : Chose M N
   put : Option (Put M)
   run : List (Tree.Edit L)
 
-def Fit.again : Option (Hint L M) → Tree (Sized M) → Pixels → Pixels → Fit M   -- a `Fit` is what was chosen, and how it's put
-def Put.again : Put M → Chose M → Extent → Put M
+def Fit.again : Option (Hint L M N) → Tree (Sized M) → Pixels → Pixels → Fit M N   -- a `Fit` is what was chosen, and how it's put
+def Put.again : Put M → Chose M N → Extent → Put M
 
-theorem Fit.again_of (own) (t : Tree (Sized M)) (hint : Option (Hint L M)) :
+theorem Fit.again_of (own) (t : Tree (Sized M)) (hint : Option (Hint L M N)) :
     (∀ h, hint = some h → h.Sound own t) → ∀ room ribbon, Fit.again hint t room ribbon = Fit.of t room ribbon
-theorem Put.again_of (c : Chose M) (p : Put M) (g given : Extent) :
+theorem Put.again_of (c : Chose M N) (p : Put M) (g given : Extent) :
     p = Put.of c g → Put.again p c given = Put.of c given
 ```
 
@@ -489,11 +489,13 @@ same. `Hint.Sound` says the hint is true of the value; `again_of` says
 that then the answer is the one from nothing.
 
 ```lean
-structure Laid (M N : Type) where   -- boxes fitted
+structure Laid (M N : Type) [Notes M N] where   -- boxes fitted
   chosen : Box M
   extent : Extent
   placed : Placed M
-  chose : Chose M N                 -- what each value chose: what's read goes through it
+  chose : Chose M N
+  stops : Lines (Notes.Stop M)
+  stops_eq : stops = chosen.stops Notes.stopOf
 
 def fitted (own) (same : L → L → Bool) (give : Pixels → Extent → Extent) :
     Cached (prod (latest (Pixels × Pixels)) (runs (Tree.edits L))) (runs (latest (Laid M N)))
@@ -519,11 +521,15 @@ class Notes (M : Type) (N : outParam Type) where   -- what's noted of marks
   note : M → N
   join : N → N → N
   none : N
+  Stop : Type := Empty
+  stopOf : M → Option Stop := fun _ => Option.none
 
 -- in `Choice`:
   items : List (M ⊕ Nat)   -- its own marks and slots, in the order the boxes are in
   marks : Nat              -- how many marks are in its boxes, whole
   note : N                 -- what's noted of them all
+  lines : Lines (Notes.Stop M)
+  lines_eq : lines = full.stops Notes.stopOf
 
 def Chose.first (pred : M → Bool) (may : N → Bool) : Chose M N → Nat → Option (Nat × M)
 def Chose.last (pred : M → Bool) (may : N → Bool) : Chose M N → Nat → Option (Nat × M)
@@ -735,7 +741,6 @@ structure Piece where            -- a part laid out, read for the selection
   selection : Option Selection   -- the selection, if it's in the part
   at_ : Option Nat               -- where among the part's marks the selection's is, if it's drawn
   room : Option (Point × Extent) -- where the selection is drawn in it
-  places : { lines : Thunk (List (List Occ)) // lines.get = fitted.lines none }
 
 structure Page where
   pieces : List Piece
@@ -788,19 +793,25 @@ the model's where `Derived.within` says the selection is in the part.
 
 **Arrow stops depend on the boxes and sometimes the selection.** At an
 edge, the selection can only select a value or a hole. Both are already
-stops. So the first arrow that needs a piece's ordinary lines reads them
-from its chosen boxes. A `Piece.Edit.read` keeps those lines and a
-`Piece.Edit.laid` supplies a new piece. No arrow means no work to make
-the lines. For a pending selection or a field label the whole piece is
-read again, since an insertion or a field end may need a stop.
+stops. A value keeps the lines of those stops with its chosen boxes.
+It reads its own marks and joins each kid's lines at its slot. A kid
+whose choice stands supplies its lines without another walk. A wide
+parent chosen again still has to join all its kids' lines.
 
-`Piece.lines_eq` says that in every case the lines are the ones a fresh
-walk finds with the current selection. `Piece.arrows_eq` says the same
-of all four destinations, including the lines from the neighbouring
-pieces. The search carries the previous line along and stops at the
-first selected occurrence. It needs only the next line to finish.
-If that same occurrence is also drawn on the neighbouring line above
-the piece, that drawing still comes first (`arrowsBetween_eq`).
+`Box.stopsBy_fill` says that joining at slots gives exactly what
+`Box.stops` reads from the filled boxes, including the baseline and
+the entry lines of blocks. `Choice.lines_eq` says this of each value
+and `Laid.stops_eq` of the part. For a pending selection or a field
+label, `Piece.stops` reads the whole part again since an insertion or a
+field end may need a stop. `Piece.lines_eq` covers both cases.
+
+The search reads one drawn row at a time. It carries the last nonempty
+line forward, and at the first selected stop needs only the next
+nonempty line to finish. `Lines.between_eq` says it gives the same
+answer as flattening all the rows first. `Piece.arrows_eq` says all
+four destinations agree with a fresh walk of the boxes, including the
+lines from neighbouring pieces. If the same occurrence is drawn on the
+line above the piece, that drawing still comes first.
 
 **What's kept, and at what size.**
 
@@ -893,8 +904,7 @@ notebook is half a millisecond, most of it a thousand parts asked two or
 three times over. In a document that's one part, an event costs what it
 touches: before values kept what they chose, typing a character in
 `toolpaths.gid` (18,963 boxes) took 0.37 s; before what's read was found
-value by value, 17 ms, and the window's scene 8 to 35 ms. The first
-arrow that needs a part's lines still reads the whole part. A new width in the
+value by value, 17 ms, and the window's scene 8 to 35 ms. A new width in the
 notebook is a thousand parts each given another room; the parts that
 fit before and after aren't chosen again. The frame is what's sent to
 the screen after the events since the last one: what was noted, and
@@ -1129,12 +1139,11 @@ without a graphics card: nothing here could be measured on a real one.
    touching a law, if something drawn needs it. A delimiter's curve did,
    and it's a shape of its own whose points are made on the native side,
    as a glyph's are.
-2. **The arrows' lines, value by value.** Up and Down go by lines of
-   stops, which are folded from the whole part's boxes
-   (`Box.stops`) on first use. To find them value by value each value
-   would keep its own lines, joined where its slots are, and the line
-   above a stop would be looked for without flattening them. This would
-   help the first arrow after editing a large part.
+2. **Skipping rows on the way to a stop.** Near the end of a long
+   part every arrow still reads nearly every row. A group of rows
+   could say which paths it covers, as a value's marks do. To skip
+   it we also need its last nonempty line for Up and Left, and a
+   proof that no earlier drawing of the selection was passed over.
 3. **A function in a leaf.** Two boxes can't be compared or printed,
    only what they draw once placed. The editor's forms are compared as
    `Form`s, before they're boxes. If that isn't enough, the other course

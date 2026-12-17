@@ -125,7 +125,7 @@ theorem sizes_box {own : L → List (Box M) → Box M} (plain : Plain own) (l : 
 /-! ## What a value chose, and where it was put -/
 
 /-- What a value chose, asked for a room and a ribbon. -/
-structure Choice (M N : Type) where
+structure Choice (M N : Type) [Notes M N] where
   room : Pixels
   ribbon : Pixels
   /-- Its own boxes with their choices made. Each slot says where among
@@ -143,10 +143,14 @@ structure Choice (M N : Type) where
   marks : Nat
   /-- What's noted of them all. -/
   note : N
+  /-- The lines in this value's chosen boxes, ready to join at its slot. -/
+  lines : Lines (Notes.Stop M)
+  /-- The lines joined at slots are the chosen boxes' lines, whole. -/
+  lines_eq : lines = full.stops Notes.stopOf
 
 /-- What a value chose, and under it what each kid asked chose, in the
 order they were asked. -/
-abbrev Chose (M N : Type) : Type := Tree (Choice M N)
+abbrev Chose (M N : Type) [Notes M N] : Type := Tree (Choice M N)
 
 /-- Where a value was put, given a room. -/
 structure Place (M : Type) where
@@ -186,24 +190,22 @@ def Put.ofs : List (Chose M N) → List (Extent → Put M)
   | k :: ks => (fun given => Put.of k given) :: Put.ofs ks
 end
 
-omit [Notes M N] in
 theorem Put.ofs_eq (kids : List (Chose M N)) : Put.ofs kids = kids.map fun k given => Put.of k given := by
   induction kids with
   | nil => rfl
   | cons k ks ih => simp [Put.ofs, ih]
 
-omit [Notes M N] in
 theorem Put.of_node (c : Choice M N) (kids : List (Chose M N)) (given : Extent) :
     Put.of (.node c kids) given =
       Put.build c.made (Put.hook (kids.map fun k given => Put.of k given).toArray) given := by
   rw [Put.of, Put.ofs_eq]
 
 /-- What a value chose, with how it's put in a room. -/
-abbrev Fit (M N : Type) : Type := Chose M N × (Extent → Put M)
+abbrev Fit (M N : Type) [Notes M N] : Type := Chose M N × (Extent → Put M)
 
 /-- What what isn't there chose. -/
 def Chose.blank : Chose M N :=
-  .node ⟨0, 0, .leaf ⟨0, 0, 0⟩ fun _ => [], .leaf ⟨0, 0, 0⟩ fun _ => [], ⟨0, 0, 0⟩, [], [], 0, Notes.none M⟩ []
+  .node ⟨0, 0, .leaf ⟨0, 0, 0⟩ fun _ => [], .leaf ⟨0, 0, 0⟩ fun _ => [], ⟨0, 0, 0⟩, [], [], 0, Notes.none M, ⟨0, []⟩, rfl⟩ []
 
 def Fit.blank : Fit M N := (Chose.blank, fun given => Put.of Chose.blank given)
 
@@ -228,9 +230,17 @@ def Fit.build (box : Box M) (kid : Nat → Pixels → Pixels → Fit M N) (room 
   let puts := (entries.map fun x => x.2.2).toArray
   let tops := (entries.map fun x => Tree.top x.2.1).toArray
   let items := r.1.items
+  let slot := fun k : Nat => (tops[k]?.map (·.lines)).getD ⟨0, []⟩
   (.node ⟨room, ribbon, r.1, r.1.fill (fun k => fulls[k]?), r.1.natural, entries.map (·.1), items,
       countItems (fun k => (tops[k]?.map (·.marks)).getD 0) items,
-      Notes.ofItems (fun k => (tops[k]?.map (·.note)).getD (Notes.none M)) items⟩ (entries.map (·.2.1)),
+      Notes.ofItems (fun k => (tops[k]?.map (·.note)).getD (Notes.none M)) items,
+      r.1.stopsBy Notes.stopOf slot, by
+        apply Box.stopsBy_fill
+        intro i
+        simp only [slot, tops, fulls, List.getElem?_toArray, List.getElem?_map, Option.map_map]
+        cases entries[i]? with
+        | none => rfl
+        | some x => exact (Tree.top x.2.1).lines_eq⟩ (entries.map (·.2.1)),
     fun given => Put.build r.1 (Put.hook puts) given)
 
 mutual
@@ -432,7 +442,6 @@ theorem Put.build_kids (made : Box M) (kid : Nat → Extent → Put M) (given : 
     subst hp
     exact each e (by simpa using List.mem_of_getElem? he)
 
-omit [Notes M N] in
 theorem Put.agains_eq (old : Nat → Option (Put M)) : ∀ (kids : List (Chose M N)) (k0 : Nat),
     (∀ k c p, kids[k]? = some c → old (k0 + k) = some p → ∀ given, Put.again p c given = Put.of c given) →
     Put.agains old k0 kids = Put.ofs kids
@@ -448,7 +457,6 @@ theorem Put.agains_eq (old : Nat → Option (Put M)) : ∀ (kids : List (Chose M
       funext given
       exact h 0 c p (by simp) (by simpa using ho) given
 
-omit [Notes M N] in
 /-- A value put again is put where it's put from nothing. -/
 theorem Put.again_of : ∀ (c : Chose M N) (p : Put M) (g given : Extent),
     p = Put.of c g → Put.again p c given = Put.of c given := by
@@ -483,7 +491,6 @@ theorem Put.again_of : ∀ (c : Chose M N) (p : Put M) (g given : Extent),
           exact ih ck (List.mem_of_getElem? hck) pk g' given hg
         · cases hpk
 
-omit [Notes M N] in
 theorem Put.again_placed (p : Put M) (c : Chose M N) (given : Extent)
     (h : given = (Tree.top p).given ∨ (Tree.top c).made.ignoresGiven = true) :
     (Tree.top (Put.again p c given)).placed = (Tree.top p).placed := by
@@ -662,7 +669,7 @@ it answered. Else its own boxes are chosen again, each kid asked with
 what's known of it: the kid it comes from, by the edits. -/
 
 /-- What's known of a value from before. -/
-structure Hint (L M N : Type) where
+structure Hint (L M N : Type) [Notes M N] where
   /-- The value as it was, with its own boxes. -/
   tree : Tree (Sized M)
   /-- What it chose. -/
@@ -921,11 +928,20 @@ theorem Fit.again_of (own : L → List (Box M) → Box M) : ∀ (t : Tree (Sized
 /-- Boxes fitted: with their choices made, the room they ask for, and
 they placed; and what each value chose, which what's read of them goes
 through (`Deui/Read.lean`). -/
-structure Laid (M N : Type) where
+structure Laid (M N : Type) [Notes M N] where
   chosen : Box M
   extent : Extent
   placed : Placed M
   chose : Chose M N
+  /-- The chosen boxes' stops, by drawn row. -/
+  stops : Lines (Notes.Stop M)
+  /-- The lines read from the top value are the whole part's lines. -/
+  stops_eq : stops = chosen.stops Notes.stopOf
+
+/-- Read a part's lines from what its values chose. -/
+def Laid.fromChoice (chose : Chose M N) (put : Put M) : Laid M N :=
+  let top := Tree.top chose
+  ⟨top.full, top.extent, (Tree.top put).placed, chose, top.lines, top.lines_eq⟩
 
 /-- The canonical `(room, ribbon)` a top value is asked for: its own
 width where it fits or has no ribbon margin, and clamped to `ribbon + m`
@@ -983,7 +999,7 @@ def Laid.of (give : Pixels → Extent → Extent) (own : L → List (Box M) → 
     Laid M N :=
   let chosen := (whole own t).choose room ribbon
   ⟨chosen, chosen.natural, chosen.place (give room chosen.natural),
-    (Fit.top (none : Option (Hint L M N)) (sizes own t) room ribbon).1⟩
+    (Fit.top (none : Option (Hint L M N)) (sizes own t) room ribbon).1, chosen.stops Notes.stopOf, rfl⟩
 
 /-- A tree's boxes fitted, value by value, with what each value chose and
 where it was put. -/
@@ -992,7 +1008,7 @@ def fittedOf (own : L → List (Box M) → Box M) (give : Pixels → Extent → 
   let sized := sizes own t
   let chose := (Fit.top (none : Option (Hint L M N)) sized across.1 across.2).1
   let put := Put.of chose (give across.1 (Tree.top chose).extent)
-  (⟨(Tree.top chose).full, (Tree.top chose).extent, (Tree.top put).placed, chose⟩, (across, t, sized, chose, put))
+  (Laid.fromChoice chose put, (across, t, sized, chose, put))
 
 /-- A tree's boxes fitted to a room and a ribbon, as an incremental
 function of them and the tree. It keeps the tree, each value's own
@@ -1020,7 +1036,7 @@ def fitted (own : L → List (Box M) → Box M) (same : L → L → Bool) (give 
       let sized := Tree.Edit.foldRun (Sized.of own) left k.2.1 k.2.2.1
       let fit := Fit.top (some ⟨k.2.2.1, k.2.2.2.1, some k.2.2.2.2, left⟩) sized across.1 across.2
       let put := fit.2 (give across.1 (Tree.top fit.1).extent)
-      ([⟨(Tree.top fit.1).full, (Tree.top fit.1).extent, (Tree.top put).placed, fit.1⟩],
+      ([Laid.fromChoice fit.1 put],
         (across, Deui.run (Tree.edits L) left k.2.1, sized, fit.1, put))
 
 theorem fitted_ok (own : L → List (Box M) → Box M) (same : L → L → Bool) (give : Pixels → Extent → Extent)
@@ -1061,6 +1077,7 @@ theorem fitted_ok (own : L → List (Box M) → Box M) (same : L → L → Bool)
         rw [← hput]
         exact (Put.again_placed _ _ _ still.2.2).symm
       show (_, (across', t, sizes own t, _, _)) = _
+      unfold Laid.fromChoice
       rw [hput, hplaced]
       rfl
     · have chose : (Fit.top (none : Option (Hint L M N)) (sizes own t) across.1 across.2).1 =
@@ -1088,10 +1105,11 @@ theorem fitted_of {own : L → List (Box M) → Box M} (plain : Plain own) (same
     ((fitted own same give).f ((room, ribbon), t)).1 = Laid.of give own t room ribbon := by
   obtain ⟨r, rb, chose, choice⟩ := Fit.top_whole plain t room ribbon
   show (fittedOf own give (room, ribbon) t).1 = _
-  simp only [fittedOf, Laid.of]
+  simp only [fittedOf, Laid.fromChoice, Laid.of]
   congr 1
   · rw [chose, Chose.of_full plain, choice]
   · rw [chose, Chose.of_extent plain, choice]
   · rw [chose, Chose.of_extent plain, Put.of_placed plain, choice]
+  · rw [Choice.lines_eq, chose, Chose.of_full plain, choice]
 
 end Deui.Boxes

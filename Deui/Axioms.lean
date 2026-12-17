@@ -186,6 +186,21 @@ new axiom. -/
 /-- info: 'Deui.Boxes.arrowsBetween_eq' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Deui.Boxes.arrowsBetween_eq
 
+/-- info: 'Deui.Boxes.Lines.firstRow_eq' depends on axioms: [propext] -/
+#guard_msgs in #print axioms Deui.Boxes.Lines.firstRow_eq
+
+/-- info: 'Deui.Boxes.Lines.lastRow_eq' depends on axioms: [propext] -/
+#guard_msgs in #print axioms Deui.Boxes.Lines.lastRow_eq
+
+/-- info: 'Deui.Boxes.Lines.arrowsAtFirst_append' depends on axioms: [propext] -/
+#guard_msgs in #print axioms Deui.Boxes.Lines.arrowsAtFirst_append
+
+/-- info: 'Deui.Boxes.Lines.search_eq' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Deui.Boxes.Lines.search_eq
+
+/-- info: 'Deui.Boxes.Lines.between_eq' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Deui.Boxes.Lines.between_eq
+
 /-- info: 'Deui.Boxes.Lines.arrows_reading' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Deui.Boxes.Lines.arrows_reading
 
@@ -281,6 +296,18 @@ new axiom. -/
 
 /-- info: 'Deui.Boxes.Placed.cut_leaves' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Deui.Boxes.Placed.cut_leaves
+
+/-- info: 'Deui.Boxes.Box.stopsEachBy_fill' depends on axioms: [propext] -/
+#guard_msgs in #print axioms Deui.Boxes.Box.stopsEachBy_fill
+
+/-- info: 'Deui.Boxes.Box.stopsBy_fill' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Deui.Boxes.Box.stopsBy_fill
+
+/-- info: 'Deui.Boxes.Choice.lines_eq' depends on axioms: [propext] -/
+#guard_msgs in #print axioms Deui.Boxes.Choice.lines_eq
+
+/-- info: 'Deui.Boxes.Laid.stops_eq' depends on axioms: [propext] -/
+#guard_msgs in #print axioms Deui.Boxes.Laid.stops_eq
 
 /-- info: 'Deui.Boxes.Box.marks_fill' depends on axioms: [propext] -/
 #guard_msgs in #print axioms Deui.Boxes.Box.marks_fill

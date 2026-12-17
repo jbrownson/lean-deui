@@ -43,8 +43,8 @@ def around (before : List Piece) : List Piece → Option (List Piece × Piece ×
 /-- Search the part's lines once, with the nearest line above and
 below to move on to at its ends. -/
 def Piece.arrows (here : Piece) (before after : List Piece) : Option (Arrows Occ) :=
-  arrowsBetween here.isSelected (before.findSome? (·.lines.getLast?)) here.lines
-    (after.findSome? (·.lines.head?))
+  here.stops.between here.isSelected (before.findSome? (fun p => Lines.lastRow p.stops.rows none))
+    (after.findSome? (fun p => Lines.firstRow p.stops.rows))
 
 /-- The arrows from the first selected stop are the ones read from the
 boxes afresh, with the nearest line on either side of the part. -/
@@ -55,7 +55,8 @@ theorem Piece.arrows_eq (here : Piece) (before after : List Piece) :
       let below := (after.findSome? fun p => (p.fitted.lines p.selection).head?).toList
       (lines.findSome? (·.find? here.isSelected)).bind fun at_ =>
         arrowsIn at_ none (above ++ lines ++ below) := by
-  simp only [Piece.arrows, Piece.lines_eq, arrowsBetween_eq]
+  simp only [Piece.arrows, Lines.between_eq, Lines.firstRow_eq, Lines.lastRow_eq, Option.or_none,
+    ← Piece.lines_eq, Piece.lines, arrowsBetween_eq]
 
 /-- The selection moved by an arrow key: Left and Right to the stop
 before or after it as they're read, Up and Down to the first stop of the
@@ -72,8 +73,8 @@ def arrowed (m : Model) (page : Page) (arrow : Arrow) (start : Bool := arrow == 
     | none => m
   | none =>
     let to :=
-      if arrow == .left then page.pieces.reverse.findSome? (·.lines.getLast?.bind (·.getLast?))
-      else page.pieces.findSome? (·.lines.head?.bind (·.head?))
+      if arrow == .left then page.pieces.reverse.findSome? fun p => (Lines.lastRow p.stops.rows none).bind (·.getLast?)
+      else page.pieces.findSome? fun p => (Lines.firstRow p.stops.rows).bind (·.head?)
     match to with
     | some to => m.select to start
     | none => m

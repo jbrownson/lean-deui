@@ -139,6 +139,11 @@ def time (path : String) (width : Nat) (one : Bool := false) : IO Unit := do
     let w ← timed "the wheel" w (List.replicate 20 (.scroll 0 0 0 (-1)))
     let w ← timed "the first arrow key" w [key 63233]
     let w ← timed "the next arrow keys" w (List.replicate 19 (key 63233))
+    if let (true, some n) := (one, path.toNat?) then
+      if let some last := (Position.spread n).getLast? then
+        let loc : Location := ⟨.root, [.element last, .key Kinds.name]⟩
+        let changed ← timedEdits "renaming the last entry" w [[.change (.write loc (some (Value.text "renamed")))]]
+        let _ ← timed "the first Down after the rename" changed [key 63233]
     let w ← timed "the pointer moved" w ((List.range 40).map fun i =>
       App.Event.move (20 + 13 * i).toFloat (60 + 15 * i).toFloat)
     let w ← timed "a press" w ((List.range 20).flatMap fun i =>

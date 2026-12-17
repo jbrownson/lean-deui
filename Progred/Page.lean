@@ -80,7 +80,17 @@ def _root_.Progred.Mark.path : Mark → Path
   | .link (.path path) => path
   | .link (.cell _) => []
 
+/-- Whether an occurrence is what's selected, by a selection if there's
+one. -/
+def selects (selection : Option Selection) (o : Occ) : Bool := selection.any fun sel => Model.isSelected sel o
+
+/-- A mark the arrows visit. A selection may need an extra stop. -/
+def arrowStop (selection : Option Selection) (mark : Mark) : Option Occ :=
+  mark.stop?.filter fun o => Model.isPlace o.kind || selects selection o
+
 instance : Notes Mark Scope where
+  Stop := Occ
+  stopOf := arrowStop none
   note m := ⟨some m.path, tabStop m⟩
   join a b :=
     ⟨match a.under, b.under with
@@ -164,19 +174,10 @@ end of its room's baseline from the left end of the part's, and the
 room. -/
 def Fitted.roomAt (f : Fitted) (i : Nat) : Option (Point × Extent) := (f.placed.roomAt i).map (·.2)
 
-/-- Whether an occurrence is what's selected, by a selection if there's
-one. -/
-def selects (selection : Option Selection) (o : Occ) : Bool := selection.any fun sel => Model.isSelected sel o
-
 /-- Each place that draws something of its own, and what's selected
 whatever it is, so the arrows can go on from it. -/
 def Fitted.lines (f : Fitted) (selection : Option Selection) : List (List Occ) :=
-  (f.chosen.stops fun mark => mark.stop?.filter fun o => Model.isPlace o.kind || selects selection o).flat
-
-/-- The ordinary arrow stops, read at the first arrow and kept as
-long as these boxes are kept. -/
-def Fitted.places (f : Fitted) : { lines : Thunk (List (List Occ)) // lines.get = f.lines none } :=
-  ⟨Thunk.mk (fun _ => f.lines none), rfl⟩
+  (f.chosen.stops (arrowStop selection)).flat
 
 /-- A part of the document, laid out, with what's read of it for the
 selection. -/
@@ -192,16 +193,15 @@ structure Piece where
   /-- Where the selection is drawn in it: the left end of its room's
   baseline from the left end of the part's, and the room. -/
   room : Option (Point × Extent)
-  places : { lines : Thunk (List (List Occ)) // lines.get = fitted.lines none }
 
 /-- Whether a mark is a stop that a selection selects. -/
 def selected (sel : Selection) (m : Mark) : Bool := m.stop?.any (Model.isSelected sel)
 
 /-- A part fitted, read for what of the selection is its own. With none,
 nothing's looked for. -/
-@[inline] def Piece.of (fitted : Fitted) (selection : Option Selection) : Piece :=
+def Piece.of (fitted : Fitted) (selection : Option Selection) : Piece :=
   let at_ := selection.bind fun sel => fitted.find sel.path (selected sel)
-  ⟨fitted, selection, at_, at_.bind fitted.roomAt, fitted.places⟩
+  ⟨fitted, selection, at_, at_.bind fitted.roomAt⟩
 
 /-- How a part laid out changes: it's laid out again, or only read again
 for the selection, its boxes as they were. An edit says which, so what's
@@ -212,7 +212,7 @@ inductive Piece.Edit where
 
 def Piece.Edit.apply : Piece.Edit → Piece → Piece
   | .laid p, _ => p
-  | .read selection, p => { Piece.of p.fitted selection with places := p.places }
+  | .read selection, p => Piece.of p.fitted selection
 
 abbrev Piece.edits : EditStructure := ⟨Piece, Piece.Edit, Piece.Edit.apply⟩
 
@@ -320,26 +320,28 @@ def drawn (p : Piece) : Bool := p.at_.isSome
 
 /-- At an edge the selection is already among the ordinary places.
 A field end or an insertion may need a stop of its own. -/
-def lines (p : Piece) : List (List Occ) :=
+def stops (p : Piece) : Lines Occ :=
   match p.selection with
-  | none | some { stage := .edge, .. } => p.places.val.get
-  | some sel => p.fitted.lines (some sel)
+  | none | some { stage := .edge, .. } => p.fitted.stops
+  | some sel => p.fitted.chosen.stops (arrowStop (some sel))
+
+def lines (p : Piece) : List (List Occ) := p.stops.flat
 
 /-- The lines the arrows use, even after reading the same boxes for a
 different selection, are the lines of all the places and what's selected
 as read from the whole part. -/
 theorem lines_eq (p : Piece) : p.lines = p.fitted.lines p.selection := by
-  unfold lines
+  unfold lines stops
   cases p.selection with
-  | none => exact p.places.property
+  | none => exact congrArg Lines.flat p.fitted.stops_eq
   | some sel =>
     cases sel with
     | mk path stage editing anchor =>
       cases stage with
       | pending | label => rfl
       | edge =>
-        refine p.places.property.trans ?_
-        unfold Fitted.lines
+        refine (show p.fitted.stops.flat = p.fitted.lines none from congrArg Lines.flat p.fitted.stops_eq).trans ?_
+        unfold Fitted.lines arrowStop
         congr 2
         funext mark
         congr 1

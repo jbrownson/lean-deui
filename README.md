@@ -354,26 +354,31 @@ events in a notebook split into entries. They exclude native drawing.
 
 The size of a part matters. The same 1,000 entries can be laid out as
 a notebook or as one list (`one`). These are median times in milliseconds
-from three runs on the same CPU core, before and after sharing the
-placement arrays and arrow lines. The earlier build (`cf0cf6c`) used the
-same timing boundaries. Times exclude the frame and native drawing.
+from three paired runs on the same CPU core at width 1,000. Both builds
+used the same `progred_measure` script. The earlier build (`3ecd515`)
+read a part's lines on the first arrow. Now each value keeps its lines
+with its chosen boxes. Times exclude the frame and native drawing.
 
 | Event | Notebook before | Notebook after | One part before | One part after |
 |---|---:|---:|---:|---:|
-| First page | 842 | 729 | 840 | 939 |
-| First Down | 0.183 | 0.185 | 23.6 | 32.1 |
-| Next 19 Down keys, each | 0.045 | 0.024 | 24.1 | 0.072 |
-| First Up from the last entry | — | — | 45.6 | 46.4 |
-| Next 19 Up keys, each | — | — | 40.2 | 13.1 |
-| Typing a character | 0.195 | 0.152 | 26.6 | 8.9 |
-| Undo or redo | 0.464 | 0.710 | 63.9 | 26.0 |
-| Writing every definition | 948 | 894 | 1,023 | 1,088 |
+| First page | 757 | 772 | 941 | 958 |
+| First Down | 0.253 | 0.130 | 32.4 | 1.54 |
+| Next 19 Down keys, each | 0.027 | 0.020 | 0.073 | 0.066 |
+| Rename the last entry with the selection near the top | — | — | 9.43 | 10.67 |
+| First Down after that rename | — | — | 27.49 | 0.110 |
+| First Up from the last entry | — | — | 43.0 | 10.5 |
+| Next 19 Up keys, each | — | — | 11.7 | 9.86 |
+| Typing a character | 0.163 | 0.176 | 8.66 | 9.18 |
+| Undo or redo | 0.429 | 0.496 | 23.2 | 26.4 |
+| Writing every definition | 891 | 830 | 1,025 | 1,066 |
 
-The first arrow pays for keeping a whole part's lines. Moving near
-the end still searches them from the top. The timings vary, especially
-when edits write newly minted cells whose bits may coincide with other
-cells' bits. In one baseline notebook run undo and redo took 46 ms each.
-The equality proofs give no bound on the cost of an edit.
+The rename and the following Down together took 36.9 ms before and
+10.8 ms after. Typing and undo also pay for joining the lines, even
+if no arrow follows. Moving near the end still searches rows from the
+top. Timings vary, especially for edits of newly minted cells whose
+bits may coincide with other cells' bits. In one notebook run with
+the new build, undo and redo took 42.6 ms each. The equality proofs
+give no bound on the cost of an edit.
 `docs/boxes.md` says what each stage of the box pipeline is made of.
 
 Keys: Tab and Shift+Tab go to the next and previous place a value can go;
