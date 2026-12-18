@@ -475,6 +475,145 @@ theorem split_other_eq (w : Boxed.Window) (k : Boxed.Kept (Boxed.paneSetting w.d
     k.pieces = Boxed.pieces (Boxed.paneSetting w.d w.width true) w.m.doc (Editor.otherModel w.m).seen w.m.selection :=
   ViewLaws.split_other_eq w k h
 
+/-- Before anything is typed in an empty projected document, the picker
+offers the two built-in kinds, the library templates in order, and the
+three basic constructors. -/
+theorem start_offers (m : Model) (empty : m.doc.root = none) (projected : m.preset ≠ .raw) :
+    (m.valueOffers [] "").map (·.text) =
+      ["notebook", "library"] ++ m.startingPoints.map (·.1) ++ ["list", "record", "cell"] := by
+  have hs : m.starting [] = true := by simp [Model.starting, empty, projected]
+  simp only [Model.valueOffers, hs, show "".isEmpty = true from rfl, Bool.and_true, ite_true,
+    Model.startOffers, List.map_append, Model.templates, List.map_map]
+  rfl
+
+/-- Return on the untouched picker at an empty projected root takes the
+first offer and opens a notebook. -/
+theorem start_return (r : Model.Reading) (m : Model) (empty : m.doc.root = none)
+    (projected : m.preset ≠ .raw) :
+    (m.openAt []).key r Model.keyReturn 0 = (m.openAt []).putNew [] Kinds.notebook := by
+  have hs : (m.openAt []).starting [] = true := by
+    change m.starting [] = true
+    simp [Model.starting, empty, projected]
+  let opened := m.openAt []
+  change (if !opened.starting [] then _ else opened.commit) = _
+  rw [show opened.starting [] = true from hs]
+  change opened.commit = _
+  have offers : opened.offers = opened.startOffers := by
+    change opened.valueOffers [] "" = _
+    rw [Model.valueOffers, ite_eq_left (by rw [show opened.starting [] = true from hs]; rfl)]
+  unfold Model.commit
+  rw [offers]
+  rfl
+
+/-- Leaving the only hole of an empty notebook clears the selection when
+neither the entries list nor the book itself has a mark on the page. -/
+theorem leave_empty_notebook (r : Model.Reading) (m : Model) (p : Position)
+    (sel : Selection) (entry : sel.path = Display.entryAt p) (pending : sel.stage = .pending)
+    (empty : m.at? Display.entriesPath = some (.list .nil))
+    (entries : r.drawn (m.rest Display.entriesPath) = false) (book : r.drawn (m.rest []) = false) :
+    m.leave r sel = m.selecting none := by
+  have parent : Model.parent? (Display.entryAt p) = some (Display.entriesPath, .element p) := rfl
+  have positions : m.positionsAt Display.entriesPath = [] := by rw [Model.positionsAt, empty]; rfl
+  unfold Model.leave
+  rw [entry, parent]
+  simp only [pending, show (Stage.pending == Stage.label) = false from rfl, Bool.false_eq_true,
+    ↓reduceIte, positions]
+  change Model.restDrawn r m Display.entriesPath = _
+  rw [Model.restDrawn]
+  simp only [entries, Bool.false_eq_true, ↓reduceIte]
+  change Model.restDrawn r m [] = _
+  rw [Model.restDrawn]
+  simp [book]
+
+/-- Every visible library cell declaring a nonempty name and a starting
+value contributes that template to an empty projected document. -/
+theorem library_start (m : Model) (empty : m.doc.root = none) (projected : m.preset ≠ .raw)
+    (c : CellId) (v value : Value) (name : String)
+    (visible : m.doc.definition? c = none) (defined : m.library.lookup c = some v)
+    (kind : v.kind? = some Kinds.startingPoint)
+    (named : (v.field? Kinds.name).bind Value.text? = some name) (nonempty : name ≠ "")
+    (initial : v.field? Kinds.value = some value) :
+    Model.templateOffer name value ∈ m.valueOffers [] "" := by
+  have member : (c, v) ∈ m.library := by
+    obtain ⟨_, _, h, _⟩ := List.lookup_eq_some_iff.mp defined
+    rw [h]
+    simp
+  have point : (name, value) ∈ m.startingPoints := by
+    unfold Model.startingPoints
+    refine List.mem_filterMap.mpr ⟨c, List.mem_eraseDups.mpr
+      (List.mem_filterMap.mpr ⟨(c, v), member, ?_⟩), ?_⟩
+    · simp [kind]
+    · simp [visible, defined, kind, named, nonempty, initial, guard]
+  have hs : m.starting [] = true := by simp [Model.starting, empty, projected]
+  rw [Model.valueOffers, ite_eq_left (by rw [hs]; rfl)]
+  exact List.mem_append_left _ (List.mem_append_right _ (List.mem_map.mpr ⟨(name, value), point, rfl⟩))
+
+/-- Taking a template writes exactly its value at the root. All definitions
+survive unchanged and a single undo restores the previous document. -/
+theorem template_taken (m : Model) (name : String) (value : Value) :
+    let after := (Model.templateOffer name value).take m
+    after.doc = { m.doc with root := some value } ∧
+      after.past = m.doc :: m.past ∧ after.undone.doc = m.doc := by
+  let changes : List Change := [.write ⟨.root, []⟩ (some value)]
+  let made := m.enact changes false
+  have hw : m.write [.set [] value] = some made := rfl
+  have ht : m.put [] value = made.settle [] := by unfold Model.put; rw [hw]; rfl
+  dsimp only [Model.templateOffer]
+  rw [ht]
+  have h := Laws.settle_fold made [] 32
+  refine ⟨h.doc.trans rfl, ?_, (Model.enact_undone_of_doc m _ changes false (Or.inl rfl) h.doc h.undo).doc⟩
+  unfold Model.past
+  rw [h.doc, h.undo]
+  exact m.enact_past changes false (Or.inl rfl)
+
+/-- Typing a name at an empty root still reaches every matching constructor,
+kind and named cell, as well as the matching templates. A leading quote
+enters literal text instead. -/
+theorem root_search (m : Model) (empty : m.doc.root = none) (projected : m.preset ≠ .raw)
+    (query : String) (typed : query.isEmpty = false) (unquoted : query.startsWith "\"" = false)
+    (o : Model.Offer) (matchesName : (Model.matchRank query o.text).isSome = true)
+    (offered : o ∈ m.templates ∨ o ∈ Model.basicOffers [] ∨ o ∈ m.cellOffers [] ∨
+      ∃ k name, (k, name) ∈ m.kindsOffered ∧
+        o = ⟨name, "kind", true, fun m => m.putNew [] k⟩) :
+    o ∈ m.valueOffers [] query := by
+  have hs : m.starting [] = true := by simp [Model.starting, empty, projected]
+  have rank : Model.matchRank query o.text = some 0 ∨ Model.matchRank query o.text = some 1 := by
+    simp only [Model.matchRank, typed, Bool.false_eq_true, ↓reduceIte] at matchesName ⊢
+    split at matchesName <;> simp_all only [↓reduceIte, true_or]
+    split at matchesName <;> simp_all
+  have noField (c : CellId) : ((none : Option Step) == some (.key c)) = false := rfl
+  simp only [Model.valueOffers, hs, typed, Bool.and_false, Bool.false_eq_true, ↓reduceIte,
+    Model.queriedOffers, unquoted, List.getLast?_nil, List.dropLast_nil, noField, Bool.false_or]
+  apply List.mem_append_left
+  apply List.mem_append_left
+  apply List.mem_append_right
+  have kinds : o ∈ m.templates ∨ o ∈ Model.basicOffers [] ∨ o ∈ m.cellOffers [] ∨
+      o ∈ (m.kindsOffered.map fun (k, name) => (⟨name, "kind", true, fun m => m.putNew [] k⟩ : Model.Offer)) := by
+    rcases offered with h | h | h | ⟨k, name, h, rfl⟩
+    · exact Or.inl h
+    · exact Or.inr (Or.inl h)
+    · exact Or.inr (Or.inr (Or.inl h))
+    · exact Or.inr (Or.inr (Or.inr (List.mem_map.mpr ⟨(k, name), h, rfl⟩)))
+  simp only [Model.searchOffers, typed, Bool.false_eq_true, ↓reduceIte, List.mem_append,
+    List.mem_filter, Bool.and_eq_true, Bool.false_or, beq_iff_eq, bne_iff_ne]
+  grind only
+
+/-- In a nonempty name search, all exact matches come before every partial
+match, even when a template and an ordinary value share a name. -/
+theorem exact_offers_first (query : String) (typed : query.isEmpty = false)
+    (templates makers kinds cells : List Model.Offer) :
+    ∃ front rest, Model.searchOffers query templates makers kinds cells = front ++ rest ∧
+      (∀ o, o ∈ front ↔ o ∈ (templates ++ cells ++ kinds ++ makers) ∧ o.text = query) ∧
+      ∀ o ∈ rest, o.text ≠ query := by
+  unfold Model.searchOffers
+  rw [ite_eq_right (by simp [typed]), List.append_assoc]
+  refine ⟨_, _, rfl, ?_, ?_⟩
+  · intro o
+    simp only [List.mem_filter, beq_iff_eq]
+  · intro o h
+    simp only [List.mem_append, List.mem_filter, typed, Bool.false_or, Bool.and_eq_true, bne_iff_ne] at h
+    exact h.elim (fun h => h.2.2) (fun h => h.2.2)
+
 /-- Any offer declared in `Kinds.offers` on a field cell `l` appears in `Model.valueOffers`. -/
 theorem customOffers_included (m : Model) (path : Path) (l : CellId) (def_ : Value)
     (items : List (Position × Value)) (v : Value)

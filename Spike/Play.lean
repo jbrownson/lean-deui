@@ -342,15 +342,23 @@ unsafe def main (args : List String) : IO Unit := do
   let memo ← IO.mkRef []
   let functions ← IO.mkRef []
   let clipboard ← Outside.Clipboard.inMemory
-  -- A first argument that's a file is the document to start from.
-  let (doc, args) ← match args with
+  -- As in the window, explicit libraries are read once before play starts.
+  let mut remaining := args
+  let mut libs := []
+  while remaining.head? == some "--lib" do
+    let _ :: path :: rest := remaining | throw (IO.userError "--lib needs a .gid file")
+    libs := path :: libs
+    remaining := rest
+  let extra ← Outside.loadLibraries Outside.Files.onDisk "" libs.reverse
+  -- A file before the keys is the document to start from.
+  let (doc, args) ← match remaining with
     | path :: rest =>
       if path.endsWith ".gid" then
         match ← GidText.parse (← IO.FS.readFile path) with
         | .ok d => pure (d, rest)
         | .error e => throw (IO.userError s!"{path}: {e}")
-      else pure (({} : Document), args)
-    | [] => pure (({} : Document), args)
+      else pure (({} : Document), remaining)
+    | [] => pure (({} : Document), remaining)
   let words := args.filter (· != "")
   -- Files that are only in memory. In a fuzz, one that was never written reads as the document begun
   -- from, so that what's opened is a document.
@@ -360,7 +368,7 @@ unsafe def main (args : List String) : IO Unit := do
   let give2 := Outside.edits rt (← IO.mkRef []) (← IO.mkRef []) files .none clipboard
   let tally : Tally ← IO.mkRef []
   let looking := words.contains "candidates"
-  let start : IO Boxed.Window := do return (← Outside.given give (unseen { doc })).1.sent
+  let start : IO Boxed.Window := do return (← Outside.given give (unseen { doc, extraLib := ⟨extra⟩ })).1.sent
   -- Every step taken back: Escape leaves a menu or a prompt, and again leaves what's being typed.
   let unwound (w : Boxed.Window) : IO Boxed.Window := do
     let mut w := w

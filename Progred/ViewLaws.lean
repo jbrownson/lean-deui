@@ -69,6 +69,8 @@ private theorem restDrawn_keeps (r : Model.Reading) (m : Model) (path : Path) :
     dsimp only
     split
     · exact ⟨rfl, rfl, rfl⟩
+    split
+    · exact ⟨rfl, rfl, rfl⟩
     · rename_i more
       cases path with
       | nil => simp at more
@@ -812,13 +814,16 @@ theorem customOffers_included (m : Model) (path : Path) (l : CellId) (def_ : Val
   have hmemFiltered : Model.customOfferOf m path v ∈
       (Model.customOffers m path).filter (fun o => (Model.matchRank "" o.text).isSome) :=
     List.mem_filter.mpr ⟨hmemCustom, hrank _⟩
-  unfold Model.valueOffers
-  simp only [h1, h2, hq, Bool.false_eq_true, ↓reduceIte]
+  have off : m.starting path = false := by
+    cases path with
+    | nil => cases hlast
+    | cons => rfl
+  simp only [Model.valueOffers, off, Bool.false_and, Model.queriedOffers, h1, h2, hq,
+    Bool.false_eq_true, ↓reduceIte]
   split
-  · exact List.mem_append_left _ (List.mem_append_left _ (List.mem_append_left _ (List.mem_append_left _
-      (List.mem_append_right _ hmemFiltered))))
-  · exact List.mem_append_left _ (List.mem_append_left _ (List.mem_append_left _ (List.mem_append_left _
-      (List.mem_append_left _ (List.mem_append_right _ hmemFiltered)))))
+  · exact List.mem_append_left _ (List.mem_append_left _ (List.mem_append_right _ hmemFiltered))
+  · exact List.mem_append_left _ (List.mem_append_left _
+      (List.mem_append_left _ (List.mem_append_right _ hmemFiltered)))
 
 theorem library_merge_lookup (doc : Document) (extra base : Library) (c : CellId) (v : Value)
     (hnone : doc.definition? c = none)

@@ -376,7 +376,7 @@ theorem settle_fold (m : Model) (path : Path) (fuel : Nat) : FoldStep m (m.settl
           · exact (openAt_silent m _).toFold
           · split
             · exact ih m _
-            · exact (rest_silent m path).toFold
+            · exact (rest_silent m _).toFold
         · split
           · exact (openAt_silent m _ _).toFold
           · exact (rest_silent m path).toFold
@@ -477,9 +477,28 @@ theorem customOffers_valid (m : Model) (path : Path) {o : Model.Offer}
   obtain ⟨v, _, rfl⟩ := h
   exact customOfferOf_valid m path v
 
-theorem valueOffers_valid (m : Model) (path : Path) (query : String) {o : Model.Offer}
-    (h : o ∈ Model.valueOffers m path query) : ValidStep m (o.take m) := by
-  unfold Model.valueOffers at h
+theorem basicOffers_valid (m : Model) (path : Path) {o : Model.Offer}
+    (h : o ∈ Model.basicOffers path) : ValidStep m (o.take m) := by
+  unfold Model.basicOffers at h
+  simp only [List.mem_cons, List.not_mem_nil, or_false] at h
+  rcases h with rfl | rfl | rfl
+  · exact put_valid m path _
+  · exact put_valid m path _
+  · exact ValidStep.silent_trans (fresh_silent m) (put_valid m.fresh.2 path _)
+
+theorem templates_valid (m : Model) {o : Model.Offer} (h : o ∈ m.templates) :
+    ValidStep m (o.take m) := by
+  obtain ⟨⟨name, value⟩, _, rfl⟩ := List.mem_map.mp h
+  exact put_valid m [] value
+
+private theorem mem_searchOffers {o : Model.Offer} {q : String} {ts bs ks cs : List Model.Offer}
+    (h : o ∈ Model.searchOffers q ts bs ks cs) : o ∈ ts ∨ o ∈ bs ∨ o ∈ ks ∨ o ∈ cs := by
+  unfold Model.searchOffers at h
+  split at h <;> simp only [List.mem_append, List.mem_filter, List.not_mem_nil] at h <;> grind
+
+theorem queriedOffers_valid (m : Model) (path : Path) (query : String) {o : Model.Offer}
+    (h : o ∈ Model.queriedOffers m path query) : ValidStep m (o.take m) := by
+  unfold Model.queriedOffers at h
   dsimp only at h
   split at h
   · simp only [List.mem_singleton] at h; subst h; exact put_valid m path _
@@ -506,34 +525,15 @@ theorem valueOffers_valid (m : Model) (path : Path) (query : String) {o : Model.
             subst h1; exact put_valid m path _
           · cases hp : Model.parseFloat? query <;> simp [hp] at h2
             subst h2; exact put_valid m path _
-        have hmakers : ∀ x ∈
-            ([⟨"list", "[", true, fun m => m.put path (.list .nil)⟩,
-              ⟨"record", "{", true, fun m => m.put path (.record .nil)⟩,
-              ⟨"cell", "(", true, fun m => let (id, m) := m.fresh; m.put path (.cell id)⟩] : List Model.Offer),
-            ValidStep m (x.take m) := by
-          intro x hx
-          simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
-          rcases hx with rfl | rfl | rfl
-          · exact put_valid m path _
-          · exact put_valid m path _
-          · exact ValidStep.silent_trans (fresh_silent m) (put_valid m.fresh.2 path _)
         have hkinds : ∀ x ∈ (Model.kindsOffered m).map fun (k, name) =>
             (⟨name, "kind", true, fun m => m.putNew path k⟩ : Model.Offer), ValidStep m (x.take m) := by
           intro x hx
           simp only [List.mem_map] at hx
           obtain ⟨⟨k, _⟩, _, rfl⟩ := hx
           exact putNew_valid m path k
-        have hcells : ∀ x ∈ (Model.namedCells m).flatMap fun (c, name, v) =>
-            let reference : Model.Offer := ⟨name, (v.kind?.map (m.doc.shown m.library)).getD "cell", false,
-              fun m => match m.write [.set path (.cell c)] with
-                | some made => (made.unfolded path).rest path
-                | none => m⟩
-            let isType := ((Builtin.function? c).map (·.params.isEmpty)).getD false
-            if isType then [{ reference with detail := "type" }]
-            else if v.kind? == some Kinds.lambda || v.kind? == some Kinds.leanFunction then
-              [⟨name, "call", false, fun m => m.put path (Value.ofKind Kinds.call [(Kinds.function, .cell c)])⟩, reference]
-            else [reference], ValidStep m (x.take m) := by
+        have hcells : ∀ x ∈ Model.cellOffers m path, ValidStep m (x.take m) := by
           intro x hx
+          unfold Model.cellOffers at hx
           simp only [List.mem_flatMap] at hx
           obtain ⟨⟨c, name, v⟩, _, hmem⟩ := hx
           dsimp only at hmem
@@ -573,51 +573,43 @@ theorem valueOffers_valid (m : Model) (path : Path) (query : String) {o : Model.
           split at hx
           · cases hx
           · simp only [List.mem_singleton] at hx; subst hx; exact put_valid m path _
+        have hchoices : ∀ x ∈ Model.searchOffers query (if m.starting path then m.templates else [])
+            (Model.basicOffers path) ((Model.kindsOffered m).map fun (k, name) =>
+              ⟨name, "kind", true, fun m => m.putNew path k⟩) (Model.cellOffers m path),
+            ValidStep m (x.take m) := by
+          intro x hx
+          rcases mem_searchOffers hx with ht | hb | hk | hc
+          · split at ht
+            · exact templates_valid m ht
+            · cases ht
+          · exact basicOffers_valid m path hb
+          · exact hkinds x hk
+          · exact hcells x hc
         simp only [List.mem_append] at h
         rcases h with hmain | htail
         · split at hmain <;> simp only [List.mem_append] at hmain
-          · rcases hmain with ((((h1 | h2) | h3) | h4) | h5)
+          · rcases hmain with (h1 | h2) | h3
             · exact hnamed o h1
             · exact hcustom o h2
-            · split at h3
-              · cases h3
-              · simp only [List.mem_filter, List.mem_append] at h3
-                rcases h3.1 with (hx | hx) | hx
-                · exact hcells o hx
-                · exact hkinds o hx
-                · exact hmakers o hx
-            · simp only [List.mem_filter, List.mem_append] at h4
-              rcases h4.1 with (hx | hx) | hx
-              · exact hmakers o hx
-              · exact hkinds o hx
-              · exact hcells o hx
-            · simp only [List.mem_filter, List.mem_append] at h5
-              rcases h5.1 with (hx | hx) | hx
-              · exact hmakers o hx
-              · exact hkinds o hx
-              · exact hcells o hx
-          · rcases hmain with (((((h1 | h2) | h3) | h4) | h5) | h6)
+            · exact hchoices o h3
+          · rcases hmain with ((h1 | h2) | h3) | h4
             · exact hread o (List.mem_append.mpr h1)
             · exact hcustom o h2
-            · split at h3
-              · cases h3
-              · simp only [List.mem_filter, List.mem_append] at h3
-                rcases h3.1 with (hx | hx) | hx
-                · exact hcells o hx
-                · exact hkinds o hx
-                · exact hmakers o hx
-            · simp only [List.mem_filter, List.mem_append] at h4
-              rcases h4.1 with (hx | hx) | hx
-              · exact hmakers o hx
-              · exact hkinds o hx
-              · exact hcells o hx
-            · simp only [List.mem_filter, List.mem_append] at h5
-              rcases h5.1 with (hx | hx) | hx
-              · exact hmakers o hx
-              · exact hkinds o hx
-              · exact hcells o hx
-            · exact hnamed o h6
+            · exact hchoices o h3
+            · exact hnamed o h4
         · exact htext o htail
+
+theorem valueOffers_valid (m : Model) (path : Path) (query : String) {o : Model.Offer}
+    (h : o ∈ Model.valueOffers m path query) : ValidStep m (o.take m) := by
+  unfold Model.valueOffers at h
+  split at h
+  · simp only [Model.startOffers, List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at h
+    rcases h with ((rfl | rfl) | h) | h
+    · exact putNew_valid m [] Kinds.notebook
+    · exact putNew_valid m [] Kinds.library
+    · exact templates_valid m h
+    · exact basicOffers_valid m [] h
+  · exact queriedOffers_valid m path query h
 
 theorem labelOffers_valid (m : Model) (path : Path) (query : String) {o : Model.Offer}
     (h : o ∈ Model.labelOffers m path query) : ValidStep m (o.take m) := by
@@ -749,9 +741,14 @@ theorem typed_valid (m : Model) (c : Char) : ValidStep m (m.typed c) := by
     | some e =>
       dsimp only
       split
-      · cases hf : (Model.valueOffers m sel.path "").find? _ with
+      · cases hf : (if m.starting sel.path then Model.basicOffers sel.path
+            else m.valueOffers sel.path "").find? _ with
         | none => exact ValidStep.refl m
-        | some o => exact valueOffers_valid m sel.path "" (List.mem_of_find?_eq_some hf)
+        | some o =>
+          have hm := List.mem_of_find?_eq_some hf
+          split at hm
+          · exact basicOffers_valid m sel.path hm
+          · exact valueOffers_valid m sel.path "" hm
       · exact retype_valid m sel _ e.picker
     | none =>
       dsimp only
@@ -856,6 +853,8 @@ theorem restDrawn_silent (r : Model.Reading) (m : Model) (path : Path) :
     dsimp only
     split
     · exact rest_silent m path
+    split
+    · exact selecting_silent m none
     · rename_i more
       cases path with
       | nil => simp at more

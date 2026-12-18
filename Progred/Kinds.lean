@@ -56,6 +56,8 @@ def returns := cell! "6f67b36c0228799e333f2ec9e075a555"
 /-- Custom completion offers, on a field or kind definition: a list of cells
 or values offered first when filling a hole for that field or kind. -/
 def offers := cell! "f19d242378c0c22620d533a99af261c5"
+/-- A named template supplied by a library for an empty document. -/
+def startingPoint := cell! "d0c3ae5af790046149a890dc44593d65"
 /-- External library documents referenced by a document root: a list of
 `.gid` file paths whose definitions are merged into the read-only library. -/
 def libraries := cell! "5764cb3c03d230997de6bbae85a9894c"

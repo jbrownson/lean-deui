@@ -247,10 +247,21 @@ def kinds : List (CellId × Value) := [
   (Kinds.section_, kind "section" [Kinds.name, Kinds.sectionBody]),
   (Kinds.notebook, kind "notebook" [Kinds.entries]),
   (Kinds.def_, kind "def" [Kinds.name, Kinds.fields, Kinds.projection, Kinds.offers]),
-  (Kinds.library, kind "library" [Kinds.name, Kinds.defs, Kinds.functions])]
+  (Kinds.library, kind "library" [Kinds.name, Kinds.defs, Kinds.functions]),
+  (Kinds.startingPoint, kind "starting point" [Kinds.name, Kinds.value])]
+
+/-- A small editable drawing program, offered by the built-in library. -/
+def drawingStart : Value :=
+  let canvas := Value.ofKind Kinds.call [
+    (Kinds.function, .cell Layout.drawing), (Layout.drawingWidth, Value.u64 300),
+    (Layout.drawingHeight, Value.u64 200), (Layout.drawingShapes, .list .nil)]
+  Value.ofKind Kinds.startingPoint [
+    (Kinds.name, Value.text "drawing"),
+    (Kinds.value, Value.ofKind Kinds.evaluation [(Kinds.expression, canvas)])]
 
 def library : Library :=
   kinds ++ [
+    (cell! "30862fb61602746611c5743c2cd69817", drawingStart),
     (Kinds.isa, named "isa"), (Kinds.bytes, named "bytes"), (Kinds.name, named "name"),
     (Kinds.text, named "text"), (Kinds.f64, named "f64"), (Kinds.u64, named "u64"), (Kinds.bool, named "bool"),
     (Kinds.fields, named "fields"), (Kinds.defs, named "defs"), (Kinds.functions, named "functions"),

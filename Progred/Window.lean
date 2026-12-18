@@ -606,6 +606,8 @@ theorem grounding_split (w : Window) : w.grounding.1.split = w.m.split := by
       dsimp only
       split
       · rfl
+      split
+      · rfl
       · rename_i more
         cases path with
         | nil => simp at more

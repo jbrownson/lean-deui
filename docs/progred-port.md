@@ -776,6 +776,16 @@ driven under Xvfb):
   over external libraries, which take precedence over built-ins. This
   order applies to editing, forms, and definitions opened by a fold
   (`Derived.lookup_eq`, `Derived.target_fold`, `Spec.projected_page`).
+- At an empty root, All Projections and Plain offer Notebook, Library,
+  loaded starting points, then List, Record and Cell. Drawing is a
+  starting point in the built-in library. A starting point is an ordinary
+  cell with a nonempty text `name` and a `value`. Taking it writes that
+  value as the root in one step. A prefilled notebook selects its first
+  entry. Typing searches the usual values too. Raw GID and holes inside
+  the document keep the ordinary picker. See `Spec.start_offers`,
+  `Spec.library_start`, `Spec.template_taken`, `Spec.root_search` and
+  `Spec.exact_offers_first`. Both `progred` and `progred_play` accept
+  `--lib file.gid` before the document.
 - The interactive window runs Skinny evaluation on a single worker.
   A pending edit or a newer queued model supersedes the worker's reply
   (`Spec.superseded_eval`). A current reply updates results, layouts and
@@ -807,6 +817,9 @@ driven under Xvfb):
 
 Not here yet:
 
+- A document can supply a starting value through a library. It can't
+  yet compose its own panes. Split Pane and its view presets live in
+  the editor.
 - Names made of parts.
 - Of hover: the other places what the pointer is on is are marked for a
   cell only, the Rust version's also for the same place in a cell drawn

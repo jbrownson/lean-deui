@@ -709,6 +709,8 @@ private theorem restDrawn_selection_no_editing (r : Model.Reading) (m : Model) (
     dsimp only
     split
     · intro sel hs; rw [rest_selection] at hs; injection hs with hs; subst hs; rfl
+    split
+    · intro sel hs; cases hs
     · rename_i more
       cases path with
       | nil => simp at more
@@ -2033,6 +2035,8 @@ private theorem grounding_menu (w : Window) : w.grounding.1.menu = w.m.menu := b
     | _ n ih =>
       unfold Model.restDrawn
       dsimp only
+      split
+      · rfl
       split
       · rfl
       · next more =>

@@ -338,6 +338,23 @@ and live 2D vector drawings (`drawing`, `line`, `circle`, `rect`,
 `point`, `polygon`, `polyline`, `label`, `linked`) rendered directly in
 evaluation outcomes and projections.
 
+In an empty document, press Tab to choose a starting point. Return makes
+a notebook and opens its first entry. Or type `draw` and press Return for
+an editable drawing. Tab there opens the first shape. Typing searches
+ordinary values too. For instance, `not` finds the function before
+`notebook`. Raw GID keeps the ordinary picker.
+
+A library can contribute a template with a **starting point** cell.
+Give it a name and a value. Choosing it puts that value at the root in
+one undo step. Cell references still point to the same definitions, so
+keep the library loaded if the value depends on it. To try both sides
+with the headless editor, run
+
+```sh
+.lake/build/bin/progred_play '<tab> starting <enter> greeting <enter> <tab> "hello <enter>' '>/tmp/greetings.gid'
+.lake/build/bin/progred_play --lib /tmp/greetings.gid '<tab>' 'greet <enter>' '<c-z>'
+```
+
 Press Ctrl+6 for `examples/iop-tree.gid`, the flowering tree inspired by
 Bret Victor’s *Inventing on Principle*. Ctrl/Cmd-drag **branch length** to
 grow the tree or **blossom radius** to change the flowers. Horizontal motion

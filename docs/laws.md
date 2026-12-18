@@ -523,6 +523,25 @@ refer to the actual constructors. They compare the stops and slots at
 the outer choice. `Spec.choose_stopMarks_eq` assumes matching alternatives
 recursively. A custom `either` can show different fields at different widths.
 
+### Starting a document
+
+`Spec.start_offers` gives the order in an empty projected document
+before typing. `Spec.start_return` checks that Return takes Notebook.
+When only the entry hole is drawn, leaving it clears the selection
+(`Spec.leave_empty_notebook`). `Spec.library_start` connects the library lookup
+to the offer. `Spec.template_taken` says which document taking the
+offer makes, that it adds exactly one step to the history, and that
+undo restores the previous document.
+
+`Spec.root_search` keeps matching constructors, kinds, named cells and
+templates available when typing an unquoted name. `Spec.exact_offers_first`
+puts every exact match ahead of partial matches in the name search.
+Literal readings and the fallback to creating a new cell are separate.
+
+```sh
+.lake/build/bin/progred_play '<tab>' 'not' '<esc>' '<tab> draw <enter>' '<tab>'
+```
+
 ### Adding a field to a projected record
 
 `Spec.controlReturn_field` says that Ctrl+Return on a writable record

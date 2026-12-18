@@ -83,7 +83,12 @@ def settle (m : Model) (path : Path) (fuel : Nat := 32) : Model :=
           -- A place that's there but empty: a list to fill, as a lambda's body isn't.
           match (places m v).find? fun l => v.field? l == some (.list .nil) && l != Kinds.params with
           | some l => settle m (path ++ [.key l]) fuel
-          | none => m.rest path
+          | none =>
+            -- A root notebook draws its entries directly, with no mark for the book.
+            let first := if path.isEmpty then
+                (Display.notebookEntries? (some v)).bind (·.nth? 0)
+              else none
+            m.rest (first.map (fun (p, _) => Display.entryAt p) |>.getD path)
       | none => if fields.size == 0 then m.openAt path .label else m.rest path
     | _ => m.rest path
 
@@ -106,7 +111,7 @@ def put (m : Model) (path : Path) (v : Value) : Model :=
   | none => m
 
 /-- A new record of a kind at a path. A kind that's referred to by name, a
-lambda, a value wrapper or a def, is a new cell with the record as its
+lambda, a value wrapper, a def or a starting point, is a new cell with the record as its
 definition. -/
 def putNew (m : Model) (path : Path) (kind : CellId) : Model :=
   let extra : List (CellId × Value) :=
@@ -115,7 +120,8 @@ def putNew (m : Model) (path : Path) (kind : CellId) : Model :=
     else if kind == Kinds.lambda then [(Kinds.params, .list .nil)]
     else []
   let record := Value.ofKind kind extra
-  if kind == Kinds.lambda || kind == Kinds.valueWrapper || kind == Kinds.def_ then
+  if kind == Kinds.lambda || kind == Kinds.valueWrapper || kind == Kinds.def_ ||
+      kind == Kinds.startingPoint then
     let (id, m) := m.fresh
     match m.write [.define id record, .set path (.cell id)] with
     | some made => (made.unfolded path).settle path
@@ -204,8 +210,70 @@ def customOffers (m : Model) (path : Path) : List Offer :=
     | _ => []
   (fieldItems ++ kindItems).map (customOfferOf m path)
 
+/-- Constructors available even without a library. -/
+def basicOffers (path : Path) : List Offer := [
+  ⟨"list", "[", true, fun m => m.put path (.list .nil)⟩,
+  ⟨"record", "{", true, fun m => m.put path (.record .nil)⟩,
+  ⟨"cell", "(", true, fun m => let (id, m) := m.fresh; m.put path (.cell id)⟩]
+
+/-- A library contributes a named starting point by declaring an ordinary
+cell with `name` and `value`. Ignore incomplete or shadowed declarations. -/
+def startingPoints (m : Model) : List (String × Value) :=
+  let lib := m.library
+  let candidates := lib.filterMap fun (c, v) =>
+    if v.kind? == some Kinds.startingPoint then some c else none
+  candidates.eraseDups.filterMap fun c => do
+    guard (m.doc.definition? c).isNone
+    let v ← lib.lookup c
+    guard (v.kind? == some Kinds.startingPoint)
+    let name ← (v.field? Kinds.name).bind Value.text?
+    guard (!name.isEmpty)
+    return (name, ← v.field? Kinds.value)
+
+/-- A template inserts its value into the document, leaving the library
+declaration alone. -/
+def templateOffer (name : String) (value : Value) : Offer :=
+  ⟨name, "template", true, fun m => m.put [] value⟩
+
+def templates (m : Model) : List Offer :=
+  m.startingPoints.map fun (name, value) => templateOffer name value
+
+/-- An empty root has no enclosing field to suggest what goes there. -/
+def starting (m : Model) (path : Path) : Bool :=
+  path.isEmpty && m.doc.root.isNone && m.preset != .raw
+
+/-- The short list before typing. A notebook and a library are ordinary
+kind constructors. A library can also provide a whole initial value. -/
+def startOffers (m : Model) : List Offer :=
+  [⟨"notebook", "kind", true, fun m => m.putNew [] Kinds.notebook⟩,
+   ⟨"library", "kind", true, fun m => m.putNew [] Kinds.library⟩] ++
+    m.templates ++ basicOffers []
+
+/-- Named values can be referenced directly. Functions also offer a call. -/
+def cellOffers (m : Model) (path : Path) : List Offer :=
+  (namedCells m).flatMap fun (c, name, v) =>
+    let reference : Offer := ⟨name, (v.kind?.map (m.doc.shown m.library)).getD "cell", false,
+      fun m => match m.write [.set path (.cell c)] with
+        | some made => (made.unfolded path).rest path
+        | none => m⟩
+    -- A function with no parameters is a type: there's nothing to call.
+    let isType := ((Builtin.function? c).map (·.params.isEmpty)).getD false
+    if isType then [{ reference with detail := "type" }]
+    else if v.kind? == some Kinds.lambda || v.kind? == some Kinds.leanFunction then
+      [⟨name, "call", false, fun m => m.put path (Value.ofKind Kinds.call [(Kinds.function, .cell c)])⟩, reference]
+    else [reference]
+
+/-- Searching still reaches ordinary values. An exact match precedes
+prefixes, which in turn precede matches inside a name. -/
+def searchOffers (query : String) (templates makers kinds cells : List Offer) : List Offer :=
+  let exact := if query.isEmpty then [] else (templates ++ cells ++ kinds ++ makers).filter (·.text == query)
+  let candidates := templates ++ makers ++ kinds ++ cells
+  let ranked (rank : Nat) := candidates.filter fun o =>
+    matchRank query o.text == some rank && (query.isEmpty || o.text != query)
+  exact ++ ranked 0 ++ ranked 1
+
 /-- The offers for a value at a path, answering a query. -/
-def valueOffers (m : Model) (path : Path) (query : String) : List Offer :=
+def queriedOffers (m : Model) (path : Path) (query : String) : List Offer :=
   let text (s : String) : Offer := ⟨"\"" ++ s ++ "\"", "text", false, fun m => m.put path (Value.text s)⟩
   if path.getLast? == some (.key Kinds.name) then [text query]
   else if query.startsWith "\"" then [text ((query.drop 1).toString.replace "\"" "")]
@@ -221,27 +289,11 @@ def valueOffers (m : Model) (path : Path) (query : String) : List Offer :=
       (match parseFloat? query with
         | some x => [⟨query, "f64", false, fun m => m.put path (Value.f64 x)⟩]
         | none => [])
-    let makers : List Offer := [
-      ⟨"list", "[", true, fun m => m.put path (.list .nil)⟩,
-      ⟨"record", "{", true, fun m => m.put path (.record .nil)⟩,
-      ⟨"cell", "(", true, fun m => let (id, m) := m.fresh; m.put path (.cell id)⟩]
+    let makers := basicOffers path
     let kinds : List Offer := (kindsOffered m).map fun (k, name) =>
       ⟨name, "kind", true, fun m => m.putNew path k⟩
-    let cells : List Offer := (namedCells m).flatMap fun (c, name, v) =>
-      let reference : Offer := ⟨name, (v.kind?.map (m.doc.shown m.library)).getD "cell", false,
-        fun m => match m.write [.set path (.cell c)] with
-          | some made => (made.unfolded path).rest path
-          | none => m⟩
-      -- A function with no parameters is a type: there's nothing to call.
-      let isType := ((Builtin.function? c).map (·.params.isEmpty)).getD false
-      if isType then [{ reference with detail := "type" }]
-      else if v.kind? == some Kinds.lambda || v.kind? == some Kinds.leanFunction then
-        [⟨name, "call", false, fun m => m.put path (Value.ofKind Kinds.call [(Kinds.function, .cell c)])⟩, reference]
-      else [reference]
-    -- What's named exactly as typed comes first: a parameter `n` before `notebook`.
-    let exact := if query.isEmpty then [] else (cells ++ kinds ++ makers).filter (·.text == query)
-    let ranked (rank : Nat) := (makers ++ kinds ++ cells).filter fun o =>
-      matchRank query o.text == some rank && (query.isEmpty || o.text != query)
+    let cells := cellOffers m path
+    let choices := searchOffers query (if m.starting path then m.templates else []) makers kinds cells
     -- A new cell with the query as its name: how a parameter is made.
     let named : List Offer :=
       if query.isEmpty then []
@@ -252,9 +304,13 @@ def valueOffers (m : Model) (path : Path) (query : String) : List Offer :=
         | none => m⟩]
     -- Among a lambda's parameters or a let binding, what's typed is first a new variable cell.
     let inParams := path.dropLast.getLast? == some (.key Kinds.params) || path.getLast? == some (.key Kinds.binding)
-    (if inParams then named ++ custom ++ exact ++ ranked 0 ++ ranked 1
-      else readings ++ custom ++ exact ++ ranked 0 ++ ranked 1 ++ named) ++
+    (if inParams then named ++ custom ++ choices
+      else readings ++ custom ++ choices ++ named) ++
       (if query.isEmpty then [] else [text query])
+
+/-- Only a blank query at an empty document starts with the short list. -/
+def valueOffers (m : Model) (path : Path) (query : String) : List Offer :=
+  if m.starting path && query.isEmpty then m.startOffers else m.queriedOffers path query
 
 /-- The offers for a new field's label on the record at a path: its kind's
 fields it lacks, the document's cells that are only names, and a new label
@@ -380,7 +436,9 @@ def typed (m : Model) (c : Char) : Model :=
       let f := m.typedIn sel e
       if e.picker && f.text.isEmpty && sel.stage != .label && (c == '[' || c == '{' || c == '(') then
         let name := if c == '[' then "list" else if c == '{' then "record" else "cell"
-        match (valueOffers m sel.path "").find? (·.text == name) with
+        -- A template named "list" can't take over the bracket shortcut.
+        let choices := if m.starting sel.path then basicOffers sel.path else m.valueOffers sel.path ""
+        match choices.find? (·.text == name) with
         | some o => o.take m
         | none => m
       else
@@ -514,10 +572,13 @@ structure Reading where
   line : Model → (down : Bool) → Model
 
 /-- The selection resting on a path, or on the nearest thing above it
-that's drawn. -/
+that's drawn. With no such place, as when leaving the only hole in an
+empty notebook, clear the selection. -/
 def restDrawn (r : Reading) (m : Model) (path : Path) : Model :=
   let rested := m.rest path
-  if r.drawn rested || path.isEmpty then rested else restDrawn r m path.dropLast
+  if r.drawn rested then rested
+  else if path.isEmpty then m.selecting none
+  else restDrawn r m path.dropLast
 termination_by path.length
 decreasing_by
   rename_i h
@@ -545,6 +606,8 @@ theorem restDrawn_base (r : Reading) (m : Model) (path : Path) : (restDrawn r m 
   | _ n ih =>
     unfold restDrawn
     dsimp only
+    split
+    · rfl
     split
     · rfl
     · rename_i more
@@ -1266,7 +1329,7 @@ def key (r : Reading) (m : Model) (code mods : UInt32) : Model :=
       else if code == keyReturn then
         if e.picker then
           if command then m
-          else if typed.text.isEmpty && e.choice == 0 then stopTyping m sel
+          else if typed.text.isEmpty && e.choice == 0 && !m.starting sel.path then stopTyping m sel
           else commit m
         -- Shift+Return inside a text literal inserts a newline (except in record names).
         else if shift && !command && sel.stage == .edge &&

@@ -174,6 +174,27 @@ or a new axiom. -/
 /-- info: 'Progred.Spec.shiftReturn_newline' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.shiftReturn_newline
 
+/-- info: 'Progred.Spec.start_offers' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.start_offers
+
+/-- info: 'Progred.Spec.start_return' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.start_return
+
+/-- info: 'Progred.Spec.leave_empty_notebook' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.leave_empty_notebook
+
+/-- info: 'Progred.Spec.library_start' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.library_start
+
+/-- info: 'Progred.Spec.template_taken' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.template_taken
+
+/-- info: 'Progred.Spec.root_search' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.root_search
+
+/-- info: 'Progred.Spec.exact_offers_first' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.exact_offers_first
+
 /-- info: 'Progred.Spec.customOffers_included' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.customOffers_included
 
