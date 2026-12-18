@@ -156,6 +156,26 @@ theorem press_nothing (w : Boxed.Window) (x y : Float)
     (w.step (.press x y 0 true 1 0)).m.selection = none :=
   Laws.press_nothing w x y hq hactive hcard hoff
 
+/-- **Hover previews selection.** When a selectable occurrence is
+highlighted, a plain click there selects its path whenever the result
+is drawn. A field label previews the value or hole it leads to. -/
+theorem hover_selects (w : Boxed.Window) (x y : Float) (o : Occ) (origin : Point) (room : Extent)
+    (sel : Selection) (selectable : Model.selectionOf o = some sel)
+    (pointer : w.pointer = some (App.pointAt x y))
+    (hover : w.hovered w.laid = some (.occurrence o origin room))
+    (drawn : w.reading.drawn (Boxed.pressed w.look w.m w.presented (App.pointAt x y - w.origin) 1 0) = true) :
+    (w.step (.press x y 0 true 1 0)).m.selection.map (·.path) = some o.path :=
+  Laws.hover_selects w x y o origin room sel selectable pointer hover drawn
+
+/-- **Whitespace belongs to no value.** If no pointer target covers a point,
+even nested selection outlines enclosing it give the pointer nothing to
+select. A plain press there clears the selection by `press_nothing`. -/
+theorem whitespace (piece : Boxed.Piece) (p : Point) (sound : piece.fitted.placed.sound = true)
+    (gap : ∀ area origin room, (Mark.target area, origin, room) ∈ piece.fitted.placed.rooms →
+      room.holds (p - origin) = true → Boxed.accepts area room (p - origin) = false) :
+    Boxed.occAt piece p = none :=
+  Laws.whitespace piece p sound gap
+
 /-- **Escape, four times, leaves everything**: from any window state,
 four Escape presses leave nothing selected, no menu open, and no prompt asking. -/
 theorem escape_leaves (w : Boxed.Window) :

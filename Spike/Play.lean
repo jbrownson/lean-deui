@@ -272,6 +272,9 @@ unsafe def candidates (t : Tally) (give2 : Model → IO (List Model.Edit)) (clip
     if quiet && clicks == 1 && mods == 0 then
       let laid := w.laid
       if (laid.targetAt (App.pointAt x y)).isNone && !w.inOtherPane (App.pointAt x y) then
+        let over := w.pointed (some (App.pointAt x y))
+        if let some (.occurrence o _ _) := over.hovered laid then
+          t.note "3.6c a click selects the hover preview" (stepped.m.selection.map (·.path) == some o.path) trail
         let p := App.pointAt x y - laid.origin
         match (laid.page.pieceAt p).bind fun (at_, piece) => Boxed.occAt piece (p - at_) with
         | some o =>

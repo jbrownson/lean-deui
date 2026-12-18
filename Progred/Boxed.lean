@@ -213,7 +213,7 @@ def list (path : Path) (items : List (Position × Value)) : Form :=
 /-- A field: its label, and its value. In `Raw`, labels show short IDs instead of names. -/
 def field (path : Path) (fields : List (CellId × Value)) (l : CellId) : Field :=
   let labelForm := if w.preset == .raw then dim l.short else t (shown look l) .label
-  ⟨.row [occ w (path ++ [.key l]) .label labelForm (some l), dim ":"], at_ w path fields l⟩
+  ⟨occ w (path ++ [.key l]) .label (.row [labelForm, dim ":"]) (some l), at_ w path fields l⟩
 
 /-- The label being typed for a new field, if the selection is adding one
 to the record at a path. -/

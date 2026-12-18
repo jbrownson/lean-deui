@@ -487,9 +487,10 @@ completion, defs' `projection` and `offers`, handlers written in Grap.
   reads, and it's gone when the program runs.
 - **What the pointer is on isn't kept.** The window has where the
   pointer is, two numbers, and nothing about what's there. What it's on
-  is worked out when the window is drawn (`Window.hovered`, `under`),
-  from the pointer and the rooms of what's placed, and outlined under the
-  page. So there's no hovered thing to be out of step with the pointer,
+  is worked out when the window is drawn (`Window.hovered`,
+  `pointerTarget`). A form gives the pointer a target on the parts
+  a reader can point to. The enclosing occurrence gives the outline.
+  So there's no hovered thing to be out of step with the pointer,
   and no handler that has to remember to clear it. A move of the pointer
   lays nothing out.
 - **A part takes nothing from the parts beside it.** An entry being added is
@@ -729,10 +730,13 @@ driven under Xvfb):
   step since the last document opened.
 - With a cell selected, or its name, the other places it is are marked:
   where it's a value, and where it's a field's label.
-- Hover: what a press would select is washed and ringed under the
-  pointer, fainter than the selection, a label apart from what it
-  labels; and where that's a cell, the other places the cell is, fainter
-  still. Nothing while a menu or a prompt is up, or on what's selected.
+- Hover previews what a plain click selects (`Spec.hover_selects`).
+  A field name and its colon point to the value or hole, leaving the key
+  alone. Brackets point to the enclosing value. Ordinary gaps clear the
+  selection on click (`Spec.whitespace`, `Spec.press_nothing`). Spaces
+  in editable text and the insertion strips between list elements are
+  intentional targets. A cell's other occurrences get a fainter wash.
+  There is no preview during a menu, prompt or drag, or on the selection.
 - A press with the command key (Ctrl or Cmd) picks the value pressed
   into the place that's open for one: a hole being filled takes any
   value, a label's cell too; a new field's label takes a cell, opening

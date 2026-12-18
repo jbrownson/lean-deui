@@ -1300,7 +1300,9 @@ theorem pressed_valid (l : Look) (m : Model) (page : Page) (p : Point) (clicks m
           split at h
           · exact (scrubStart_silent m _ _ _ _ h).toValid
           · cases h
-        · cases hpt : Model.pressedText m _ _ clicks mods with
+        · split
+          · exact (select_silent m _).toValid
+          cases hpt : Model.pressedText m _ _ clicks mods with
           | some made => exact (pressedText_silent m made _ _ clicks mods hpt).toValid
           | none => exact (select_silent m _).toValid
     · exact (selecting_silent m none).toValid

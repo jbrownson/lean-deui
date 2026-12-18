@@ -45,7 +45,7 @@ def Setting.look (s : Setting) : Look :=
 /-- What's noted of some marks, to know without looking whether one
 looked for may be among them. -/
 structure Scope where
-  /-- What every one's path starts with: none where there are no marks. -/
+  /-- The common prefix of the paths, ignoring marks without a path. -/
   under : Option Path
   /-- Whether any is a place Tab stops at. -/
   tab : Bool
@@ -80,10 +80,10 @@ theorem shared_right : ∀ a b : Path, shared a b <+: b
 def tabStop (m : Mark) : Bool := m.stop?.any fun o => Model.isTabStop o.kind
 
 /-- Only occurrences and text have a single document path. -/
-def _root_.Progred.Mark.path : Mark → Path
-  | .occ o _ => o.path
-  | .text path => path
-  | .drawing _ | .pane | .paneBody => []
+def _root_.Progred.Mark.path? : Mark → Option Path
+  | .occ o _ => some o.path
+  | .text path => some path
+  | .target _ | .drawing _ | .pane | .paneBody => none
 
 /-- Whether an occurrence is what's selected, by a selection if there's
 one. -/
@@ -96,7 +96,7 @@ def arrowStop (selection : Option Selection) (mark : Mark) : Option Occ :=
 instance : Notes Mark Scope where
   Stop := Occ
   stopOf := arrowStop none
-  note m := ⟨some m.path, tabStop m, m == .pane⟩
+  note m := ⟨m.path?, tabStop m, m == .pane⟩
   join a b :=
     ⟨match a.under, b.under with
       | some x, some y => some (shared x y)
@@ -109,13 +109,14 @@ instance : Notes Mark Scope where
 def Scope.holds (path : Path) (s : Scope) : Bool := s.under.any (·.isPrefixOf path)
 
 /-- A mark at a path isn't among marks whose scope doesn't hold it. -/
-theorem holds_skips (path : Path) (pred : Mark → Bool) (at_ : ∀ m, pred m = true → m.path = path) :
+theorem holds_skips (path : Path) (pred : Mark → Bool) (at_ : ∀ m, pred m = true → m.path? = some path) :
     Skips pred (Scope.holds path) where
   note m none := by
     cases h : pred m with
     | false => rfl
     | true =>
-      have : (Notes.note m : Scope) = ⟨some path, tabStop m, m == .pane⟩ := by rw [← at_ m h]; rfl
+      have : (Notes.note m : Scope) = ⟨some path, tabStop m, m == .pane⟩ := by
+        simp only [Notes.note, at_ m h]
       rw [this] at none
       simp only [Scope.holds, Option.any_some] at none
       rw [List.isPrefixOf_iff_prefix.mpr (List.prefix_refl path)] at none
@@ -246,7 +247,7 @@ theorem Fitted.of_true (s : Setting) (t : Tree Form) :
 /-- A mark found value by value is the first of the part's marks, whole,
 that `pred` accepts. -/
 theorem Fitted.find_of (s : Setting) (t : Tree Form) (path : Path) (pred : Mark → Bool)
-    (at_ : ∀ m, pred m = true → m.path = path) :
+    (at_ : ∀ m, pred m = true → m.path? = some path) :
     (Fitted.of s t).find path pred = (Fitted.of s t).chosen.marks.findIdx? pred := by
   obtain ⟨reads, full, _, _⟩ := Fitted.of_true s t
   simp only [Fitted.find]
@@ -260,22 +261,22 @@ theorem Fitted.roomAt_of (s : Setting) (t : Tree Form) (i : Nat) :
   simp only [Fitted.roomAt]
   rw [Placed.roomAt_rooms i _ (Fitted.of_true s t).2.2.1]
 
-theorem selected_at (sel : Selection) (m : Mark) (h : selected sel m = true) : m.path = sel.path := by
+theorem selected_at (sel : Selection) (m : Mark) (h : selected sel m = true) : m.path? = some sel.path := by
   cases m with
   | occ o stop =>
     cases stop with
     | false => simp [selected, Mark.stop?] at h
     | true =>
       simp only [selected, Mark.stop?, Option.any_some, Model.isSelected, Bool.and_eq_true] at h
-      exact eq_of_beq h.1
+      exact congrArg some (eq_of_beq h.1)
   | text path => simp [selected, Mark.stop?] at h
-  | drawing _ | pane | paneBody => simp [selected, Mark.stop?] at h
+  | target _ | drawing _ | pane | paneBody => simp [selected, Mark.stop?] at h
 
-theorem isText_at (path : Path) (m : Mark) (h : Mark.isText path m = true) : m.path = path := by
+theorem isText_at (path : Path) (m : Mark) (h : Mark.isText path m = true) : m.path? = some path := by
   cases m with
   | occ o stop => simp [Mark.isText] at h
-  | text p => exact eq_of_beq h
-  | drawing _ | pane | paneBody => simp [Mark.isText] at h
+  | text p => exact congrArg some (eq_of_beq h)
+  | target _ | drawing _ | pane | paneBody => simp [Mark.isText] at h
 
 /-- The selection is drawn in a part when one of the occurrences the
 keys stop at in it, whole, is what it selects. -/

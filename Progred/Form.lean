@@ -246,10 +246,20 @@ structure GraphicLink where
   room : Extent
   deriving DecidableEq
 
+/-- Where a press can start inside a marked box. A token omits any
+spacing around it. A border leaves the inside to its contents. -/
+inductive PointerArea where
+  | whole
+  | token (before after : Pixels)
+  | border (thickness : Pixels)
+  deriving DecidableEq
+
 /-- What a box of the editor's is marked with. -/
 inductive Mark where
   /-- The occurrence it draws, and whether the keys stop at it. -/
   | occ (occ : Occ) (stop : Bool)
+  /-- A pointer target for the enclosing occurrence, never a key stop. -/
+  | target (area : PointerArea)
   /-- The text of the line at a path. -/
   | text (path : Path)
   /-- The canvas's source links, topmost first. -/
@@ -291,6 +301,16 @@ def frameWidth (l : Look) : Pixels := l.density.px Progred.frameWidth
 def line {M : Type} (l : Look) (width : Pixels) (draw : Extent → List Shape) : Box M :=
   .leaf ⟨width, Font.sans.ascent l.size, Font.sans.descent l.size⟩ draw
 
+/-- Layout text may include spacing around punctuation or operators.
+Editable text keeps all its spaces, including leading and trailing ones. -/
+def tokenArea (font : Font) (size : Pixels) (s : String) : PointerArea :=
+  let width (spaces : String.Slice) := if spaces.isEmpty then 0 else font.advance size spaces.toString
+  .token (width (s.takeWhile Char.isWhitespace)) (width (s.takeEndWhile Char.isWhitespace))
+
+def textRow (l : Look) (face : Face) (s : String) : Box Mark :=
+  .marked (.target .whole) (l.line (Font.sans.advance l.size s)
+    fun _ => [.text ⟨0, 0⟩ .sans l.size (l.color face) s])
+
 /-- One side of a delimiter: it asks for what one beside a line of text
 takes, and is drawn as tall as the room it's given, which in a row is the
 row's. A closing one has a little room before it, and an opening one
@@ -298,8 +318,8 @@ after. -/
 def side (l : Look) (delim : Delim) (closing : Bool) : Box Mark :=
   let size := l.delimiterSize
   let gap := l.density.px 2
-  .leaf ⟨delim.advance size + gap, Delim.ascent size, Delim.descent size⟩ fun given =>
-    [.delimiter ⟨if closing then gap else 0, 0⟩ delim closing size given.ascent given.descent (l.color .delimiter)]
+  .marked (.target .whole) (.leaf ⟨delim.advance size + gap, Delim.ascent size, Delim.descent size⟩ fun given =>
+    [.delimiter ⟨if closing then gap else 0, 0⟩ delim closing size given.ascent given.descent (l.color .delimiter)]) true
 
 /-- Convert a fixed-point 1/16th logical coordinate into device `Offset`. -/
 def coordOffset (d : Density) (c : Int) : Offset :=
@@ -419,20 +439,21 @@ end Look
 mutual
 /-- A form's boxes, its kids' in their places. -/
 def Form.box (l : Look) (kids : Array (Box Mark)) : Form → Box Mark
-  | .text s face mono => .text (fontOf mono) l.size (l.color face) s
+  | .text s face mono =>
+    let font := fontOf mono
+    .marked (.target (Look.tokenArea font l.size s)) (.text font l.size (l.color face) s)
   | .line path s face query =>
     if s.contains '\n' then
-      let boxes := (splitLines s).map fun line =>
-        l.line (Font.sans.advance l.size line) fun _ => [.text ⟨0, 0⟩ .sans l.size (l.color face) line]
+      let boxes := (splitLines s).map (l.textRow face)
       match boxes with
       | first :: rest => .marked (.text path) (.column (l.density.px 2) [] first rest)
       | [] => .marked (.text path) (l.line 0 fun _ => [])
     else
       let wide := Font.sans.advance l.size s
-      .marked (.text path)
-        (l.line (if query then max wide l.frameWidth else wide) fun _ => [.text ⟨0, 0⟩ .sans l.size (l.color face) s])
+      .marked (.text path) (.marked (.target .whole)
+        (l.line (if query then max wide l.frameWidth else wide) fun _ => [.text ⟨0, 0⟩ .sans l.size (l.color face) s]))
   | .frame =>
-    l.line l.frameWidth fun given =>
+    .marked (.target .whole) <| l.line l.frameWidth fun given =>
       [Deui.frame 0 (-(given.ascent : Offset)) given.width given.height (l.density.px 3) (l.density.px 1)
         (l.color .delimiter)]
   | .point => l.line 0 fun _ => []
@@ -448,7 +469,7 @@ def Form.box (l : Look) (kids : Array (Box Mark)) : Form → Box Mark
   | .strip height place =>
     let blank : Box Mark := .leaf ⟨0, 0, l.density.px height⟩ fun _ => []
     match place with
-    | some occ => .marked (.occ occ true) blank (given := true)
+    | some occ => .marked (.occ occ true) (.marked (.target .whole) blank true) true
     | none => blank
   | .col parts gap on =>
     let made := Form.boxes l kids parts
@@ -458,8 +479,8 @@ def Form.box (l : Look) (kids : Array (Box Mark)) : Form → Box Mark
   | .indent form => .pad l.inset 0 0 0 (form.box l kids)
   | .center form => .center (form.box l kids)
   | .rule =>
-    .leaf ⟨0, l.density.px 2, l.density.px 2⟩ fun given =>
-      [.fill (rectangle 0 (-(l.density.px 1 : Offset)) given.width (l.density.px 1)) (l.color .delimiter)]
+    .marked (.target .whole) (.leaf ⟨0, l.density.px 2, l.density.px 2⟩ fun given =>
+      [.fill (rectangle 0 (-(l.density.px 1 : Offset)) given.width (l.density.px 1)) (l.color .delimiter)]) true
   | .pad amount form =>
     let p := l.density.px amount
     .pad p p p p (form.box l kids)
@@ -467,9 +488,9 @@ def Form.box (l : Look) (kids : Array (Box Mark)) : Form → Box Mark
     let px := l.density.px 4
     let py := l.density.px 2
     .layers [
-      .leaf ⟨0, 0, 0⟩ fun given =>
+      .marked (.target (.border py)) (.leaf ⟨0, 0, 0⟩ fun given =>
         [Deui.frame 0 (-(given.ascent : Offset)) given.width given.height (l.density.px 3) (l.density.px 1)
-          (l.color .delimiter)],
+          (l.color .delimiter)]) true,
       .pad px py px py (form.box l kids)]
   | .drawing width height graphics =>
     let cw := l.density.px width
@@ -507,10 +528,7 @@ theorem Form.box_fill (l : Look) (slots fulls : Array (Box Mark)) (kid : Nat →
     simp only [Form.box]
     split
     · have hf : ∀ ls : List String,
-          Box.fillEach kid (ls.map fun line =>
-            l.line (Font.sans.advance l.size line) fun _ => [.text ⟨0, 0⟩ .sans l.size (l.color face) line]) =
-          ls.map fun line =>
-            l.line (Font.sans.advance l.size line) fun _ => [.text ⟨0, 0⟩ .sans l.size (l.color face) line] := by
+          Box.fillEach kid (ls.map (l.textRow face)) = ls.map (l.textRow face) := by
         intro ls
         induction ls with
         | nil => rfl
@@ -577,7 +595,7 @@ mutual
 every slot in its boxes: it has no other. -/
 theorem Form.box_every (l : Look) (slots : Array (Box Mark)) (R : Slot → Prop)
     (h : ∀ i : Nat, (slots[i]?.getD (l.line 0 fun _ => [])).Every R) : ∀ f : Form, (f.box l slots).Every R
-  | .text .. => by simp only [Form.box, Box.text]; exact Box.every_leaf _ _
+  | .text .. => by exact Box.every_marked.mpr (Box.every_leaf _ _)
   | .line path s face query => by
     simp only [Form.box]
     split
@@ -585,17 +603,17 @@ theorem Form.box_every (l : Look) (slots : Array (Box Mark)) (R : Slot → Prop)
       | nil => exact Box.every_marked.mpr (Box.every_leaf _ _)
       | cons first rest =>
         simp only [List.map_cons]
-        refine Box.every_marked.mpr (Box.every_column.mpr ⟨by simp, Box.every_leaf _ _, fun b hb => ?_⟩)
+        refine Box.every_marked.mpr (Box.every_column.mpr ⟨by simp, Box.every_marked.mpr (Box.every_leaf _ _), fun b hb => ?_⟩)
         obtain ⟨_, _, rfl⟩ := List.mem_map.mp hb
-        exact Box.every_leaf _ _
-    · exact Box.every_marked.mpr (Box.every_leaf _ _)
-  | .frame => by simp only [Form.box, Look.line]; exact Box.every_leaf _ _
+        exact Box.every_marked.mpr (Box.every_leaf _ _)
+    · exact Box.every_marked.mpr (Box.every_marked.mpr (Box.every_leaf _ _))
+  | .frame => by exact Box.every_marked.mpr (Box.every_leaf _ _)
   | .point => by simp only [Form.box, Look.line]; exact Box.every_leaf _ _
   | .space _ => by simp only [Form.box, Look.line]; exact Box.every_leaf _ _
   | .strip _ place => by
     cases place with
     | none => simp only [Form.box]; exact Box.every_leaf _ _
-    | some _ => simp only [Form.box]; exact Box.every_marked.mpr (Box.every_leaf _ _)
+    | some _ => exact Box.every_marked.mpr (Box.every_marked.mpr (Box.every_leaf _ _))
   | .panes left right => by
     have a := Form.box_every l slots R h left
     have b := Form.box_every l slots R h right
@@ -620,7 +638,7 @@ theorem Form.box_every (l : Look) (slots : Array (Box Mark)) (R : Slot → Prop)
   | .center form => by
     simp only [Form.box]
     exact Box.every_center.mpr (Form.box_every l slots R h form)
-  | .rule => by simp only [Form.box]; exact Box.every_leaf _ _
+  | .rule => by exact Box.every_marked.mpr (Box.every_leaf _ _)
   | .pad _ form => by
     simp only [Form.box]
     exact Box.every_pad.mpr (Form.box_every l slots R h form)
@@ -629,7 +647,7 @@ theorem Form.box_every (l : Look) (slots : Array (Box Mark)) (R : Slot → Prop)
     refine Box.every_layers.mpr fun b hb => ?_
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hb
     rcases hb with rfl | rfl
-    · exact Box.every_leaf _ _
+    · exact Box.every_marked.mpr (Box.every_leaf _ _)
     · exact Box.every_pad.mpr (Form.box_every l slots R h form)
   | .drawing .. => by exact Box.every_marked.mpr (Box.every_leaf _ _)
   | .alt flat stacked => by
@@ -642,9 +660,9 @@ theorem Form.box_every (l : Look) (slots : Array (Box Mark)) (R : Slot → Prop)
     refine Box.every_row.mpr fun b hb => ?_
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hb
     rcases hb with rfl | rfl | rfl
-    · exact Box.every_leaf _ _
+    · exact Box.every_marked.mpr (Box.every_leaf _ _)
     · exact Form.box_every l slots R h form
-    · exact Box.every_leaf _ _
+    · exact Box.every_marked.mpr (Box.every_leaf _ _)
   | .marked _ form => by
     simp only [Form.box]
     exact Box.every_marked.mpr (Form.box_every l slots R h form)

@@ -116,17 +116,54 @@ def reading (laid : Model → Page) : Model.Reading where
 
 /-! ## The pointer -/
 
-/-- The occurrence a point of a piece is on: the innermost whose room
-it's in that draws something of its own. Room between the things in a
-column is nobody's but the column's, and a column that draws nothing
-isn't pointed at. -/
-def occAt (piece : Piece) (p : Point) : Option Occ := (piece.fitted.placed.roomsAt p).findSome? (·.1.stop?)
+/-- The pointer can use a token's text or the rim of a border.
+The caller has already checked that the point is inside the box. -/
+def accepts (area : PointerArea) (room : Extent) (p : Point) : Bool :=
+  match area with
+  | .whole => true
+  | .token before after =>
+    before.count ≤ p.x.count && p.x.count + after.count < room.width.count
+  | .border thickness =>
+    p.x.count < thickness.count || p.x.count + thickness.count ≥ room.width.count ||
+    p.y.count + room.ascent.count < thickness.count || p.y.count + thickness.count ≥ room.descent.count
 
-/-- Among the rooms at a point, innermost first, take the outermost
-room of the first occurrence. -/
-def under (at_ : Point) (found : List (Mark × Point × Extent)) : Option (Occ × Point × Extent) :=
-  (found.findSome? (·.1.stop?)).bind fun o =>
-    (found.filter (·.1.stop? == some o)).getLast?.map fun (_, origin, room) => (o, origin + at_, room)
+/-- A label points at its field's value or hole. Keep the label itself
+for Ctrl-click, which can pick the key into an open slot. -/
+structure PointerHit where
+  source : Occ
+  target : Occ
+  origin : Point
+  room : Extent
+
+/-- Resolve a visible part of an occurrence to what a click selects.
+A projection that provides no stop for the field has no label shortcut. -/
+def pointed (piece : Piece) (o : Occ) (origin : Point) (room : Extent) : Option PointerHit := do
+  match o.kind with
+  | .computed => none
+  | .label =>
+    let i ← piece.fitted.find o.path (selected { path := o.path })
+    let (mark, at_, extent) ← piece.fitted.placed.roomAt i
+    let field ← mark.stop?
+    return ⟨o, field, at_, extent⟩
+  | _ => return ⟨o, o, origin, room⟩
+
+/-- Only a pointer target can claim a press. Take its nearest enclosing
+stop, never an enclosing rectangle merely because the point is in it.
+Rooms are innermost first. -/
+def pointerTarget (piece : Piece) (p : Point) : List (Mark × Point × Extent) → Option PointerHit
+  | [] => none
+  | (.target area, origin, room) :: rest =>
+    if accepts area room (p - origin) then
+      rest.findSome? (fun (mark, at_, extent) => mark.stop?.map (·, at_, extent)) |>.bind
+        fun (o, at_, extent) => pointed piece o at_ extent
+    else none
+  | _ :: rest => pointerTarget piece p rest
+
+def hitAt (piece : Piece) (p : Point) : Option PointerHit :=
+  pointerTarget piece p (piece.fitted.placed.roomsAt p)
+
+/-- The occurrence selected by a plain click, also previewed on hover. -/
+def occAt (piece : Piece) (p : Point) : Option Occ := (hitAt piece p).map (·.target)
 
 /-- Where the carets stand in a line's text as it's drawn, in pixels of
 the screen's from its start. -/
@@ -284,17 +321,18 @@ def pressed (l : Look) (m : Model) (page : Page) (p : Point) (clicks mods : UInt
   match (if command then (linkUnder page p).bind fun (t, _, _) => findLinkOcc m.doc page t else none) with
   | some linkedOcc => { m.select linkedOcc with reveal := true }
   | none =>
-    match (page.pieceAt p).bind fun (at_, piece) => (occAt piece (p - at_)).map fun o => (at_, piece, o) with
-    | some (at_, piece, o) =>
-      match (if command then (Model.pickAt m o).bind (Model.picked m) else none) with
+    match (page.pieceAt p).bind fun (at_, piece) => (hitAt piece (p - at_)).map fun hit => (at_, piece, hit) with
+    | some (at_, piece, hit) =>
+      match (if command then (Model.pickAt m hit.source).bind (Model.picked m) else none) with
       | some made => made
       | none =>
-        match (if command then Model.scrubStart m o p.x.count p.y.count else none) with
+        match (if command then Model.scrubStart m hit.source p.x.count p.y.count else none) with
         | some made => made
         | none =>
           let along (path : Path) (text : String) : Option (Array Nat × Nat) :=
             (Page.textIn piece path).map fun (origin, _) => textAlong l text origin (p - at_)
-          (Model.pressedText m along o clicks mods).getD (m.select o)
+          if hit.source.kind == .label then m.select hit.target
+          else (Model.pressedText m along hit.target clicks mods).getD (m.select hit.target)
     | none => m.change (.select none)
 
 /-- The pointer moved to a point while it's held down in the text being

@@ -145,14 +145,14 @@ def tab_back : Prop := ∀ (w : Window) (sel : Selection), quiet w → w.m.selec
 /-- 3.6 **A press selects what's under it.** -/
 def press_selects : Prop := ∀ (w : Window) (x y : Float) (at_ : Point) (piece : Piece) (o : Occ) (sel : Selection),
   quiet w → (w.laid.targetAt (App.pointAt x y)) = none →
-  w.page.pieceAt (App.pointAt x y - w.origin) = some (at_, piece) →
+  w.presented.pieceAt (App.pointAt x y - w.origin) = some (at_, piece) →
   occAt piece (App.pointAt x y - w.origin - at_) = some o → o.kind ≠ .entryPoint → Model.selectionOf o = some sel →
     (w.step (.press x y 0 true 1 0)).m.selection.map (·.path) = some sel.path
 
 /-- 3.6b **A press on nothing selects nothing.** -/
 def press_nothing : Prop := ∀ (w : Window) (x y : Float),
   quiet w → (w.laid.targetAt (App.pointAt x y)) = none →
-  ((w.page.pieceAt (App.pointAt x y - w.origin)).bind fun (at_, piece) =>
+  ((w.presented.pieceAt (App.pointAt x y - w.origin)).bind fun (at_, piece) =>
     occAt piece (App.pointAt x y - w.origin - at_)) = none →
     (w.step (.press x y 0 true 1 0)).m.selection = none
 

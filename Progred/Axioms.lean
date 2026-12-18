@@ -267,6 +267,12 @@ or a new axiom. -/
 /-- info: 'Progred.Spec.press_selects' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.press_selects
 
+/-- info: 'Progred.Spec.hover_selects' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.hover_selects
+
+/-- info: 'Progred.Spec.whitespace' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.whitespace
+
 /-- info: 'Progred.Spec.press_nothing' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.press_nothing
 

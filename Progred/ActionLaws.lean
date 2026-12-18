@@ -1088,13 +1088,13 @@ theorem press_nothing (w : Window) (x y : Float)
     simp only [Option.isSome_none, Bool.false_eq_true, ↓reduceIte]
     congr 1
     have hnone : ((w.presented.pieceAt (App.pointAt x y - w.origin)).bind fun (at_, piece) =>
-        (occAt piece (App.pointAt x y - w.origin - at_)).map fun o => (at_, piece, o)) = none := by
+        (hitAt piece (App.pointAt x y - w.origin - at_)).map fun hit => (at_, piece, hit)) = none := by
       cases hpa : w.presented.pieceAt (App.pointAt x y - w.origin) with
       | none => rfl
       | some ap =>
         rw [hpa] at hoff
-        simp only [Option.bind_some] at hoff ⊢
-        rw [hoff]; rfl
+        simp only [Option.bind_some, occAt, Option.map_eq_none_iff] at hoff ⊢
+        exact hoff
     unfold pressed
     have hcmd : (App.Mods.has 0 App.Mods.super || App.Mods.has 0 App.Mods.control) = false := by decide
     have hlp : w.laid.page = w.presented := rfl
@@ -2239,15 +2239,20 @@ private theorem pressed_selection_and_caretIn (l : Look) (m : Model) (page : Pag
       made.base = m.base ∧
       made.split = m.split := by
   have hcmd : (App.Mods.has 0 App.Mods.super || App.Mods.has 0 App.Mods.control) = false := by decide
-  have hbind : ((page.pieceAt p).bind fun (at_, piece) => (occAt piece (p - at_)).map fun o => (at_, piece, o)) =
-      some (at_, piece, o) := by
-    rw [hpiece]; simp [hocc]
+  obtain ⟨hit, found, rfl⟩ := Option.map_eq_some_iff.mp hocc
+  let o := hit.target
+  have hbind : ((page.pieceAt p).bind fun (at_, piece) => (hitAt piece (p - at_)).map fun hit => (at_, piece, hit)) =
+      some (at_, piece, hit) := by
+    rw [hpiece]; simp [found]
   let along (path : Path) (text : String) : Option (Array Nat × Nat) :=
     (Page.textIn piece path).map fun (origin, _) => textAlong l text origin (p - at_)
-  have hp_eq : pressed l m page p 1 0 = (Model.pressedText m along o 1 0).getD (m.select o) := by
+  have hp_eq : pressed l m page p 1 0 =
+      (if hit.source.kind == .label then m.select o else (Model.pressedText m along o 1 0).getD (m.select o)) := by
     unfold pressed
     rw [hbind]
-    simp only [hcmd, Bool.false_eq_true, ↓reduceIte, along]
+    simp only [hcmd, Bool.false_eq_true, ↓reduceIte, along, o]
+  change o.kind ≠ .entryPoint at hne
+  change Model.selectionOf o = some sel at hsel
   have hms : m.select o = { m.change (.select (some (m.withCaret sel false))) with typingRun := false } := by
     unfold Model.select
     cases hk : o.kind with
@@ -2275,6 +2280,10 @@ private theorem pressed_selection_and_caretIn (l : Look) (m : Model) (page : Pag
     rw [hwc_eq, withCaret_idem m sel false]
     rfl
   rw [hp_eq]
+  split
+  · refine ⟨?_, hselect_props.2.1, hselect_props.2.2.1, hselect_props.2.2.2⟩
+    rw [hselect_props.1]
+    simp [withCaret_path]
   cases hpt : Model.pressedText m along o 1 0 with
   | none =>
     simp only [Option.getD_none]
@@ -2414,6 +2423,73 @@ theorem press_selects (w : Window) (x y : Float) (at_ : Point) (piece : Piece) (
   show w1.grounding.1.selection.map (·.path) = some sel.path
   rw [hgr, congrArg Read.selection hw1_tr]
   exact hpath
+
+/-- A plain press at the resting pointer selects the path previewed
+by the hover, provided the new selection is drawn. -/
+theorem hover_selects (w : Window) (x y : Float) (o : Occ) (origin : Point) (room : Extent)
+    (sel : Selection) (selectable : Model.selectionOf o = some sel)
+    (pointer : w.pointer = some (App.pointAt x y))
+    (hover : w.hovered w.laid = some (.occurrence o origin room))
+    (drawn : w.reading.drawn (pressed w.look w.m w.presented (App.pointAt x y - w.origin) 1 0) = true) :
+    (w.step (.press x y 0 true 1 0)).m.selection.map (·.path) = some o.path := by
+  unfold Window.hovered at hover
+  simp only [pointer, Option.bind_some, Option.bind_eq_bind, Option.pure_def] at hover
+  split at hover
+  · contradiction
+  next ready =>
+    simp at ready
+    split at hover
+    · contradiction
+    next clear =>
+      simp at clear
+      simp only [Option.bind_eq_some_iff] at hover
+      obtain ⟨⟨at_, piece⟩, hp, hover⟩ := hover
+      dsimp only at hover
+      split at hover
+      · simp [Option.bind_eq_some_iff] at hover
+      next outside =>
+        simp only [Option.bind_eq_some_iff] at hover
+        obtain ⟨hit, hitAtPoint, preview⟩ := hover
+        split at preview
+        · contradiction
+        next =>
+          cases preview
+          have notEntry : hit.target.kind ≠ .entryPoint := by
+            intro h
+            simp [Model.selectionOf, h] at selectable
+          have target : occAt piece (App.pointAt x y - w.origin - at_) = some hit.target := by
+            change hitAt piece (App.pointAt x y - w.origin - at_) = some hit at hitAtPoint
+            simp [occAt, hitAtPoint]
+          rw [← selectionOf_path _ _ selectable]
+          exact press_selects w x y at_ piece hit.target sel ready.1.1 clear.2 clear.1 hp target
+            notEntry selectable drawn
+
+/-- Inside any number of enclosing values, a gap with no pointer target
+has no occurrence. This includes space outside the text of a token and
+inside an empty border. Explicit insertion strips are targets. -/
+theorem whitespace (piece : Piece) (p : Point) (sound : piece.fitted.placed.sound = true)
+    (gap : ∀ area origin room, (Mark.target area, origin, room) ∈ piece.fitted.placed.rooms →
+      room.holds (p - origin) = true → accepts area room (p - origin) = false) :
+    occAt piece p = none := by
+  have empty : ∀ rooms : List (Mark × Point × Extent),
+      (∀ area origin room, (Mark.target area, origin, room) ∈ rooms →
+        accepts area room (p - origin) = false) → pointerTarget piece p rooms = none := by
+    intro rooms
+    induction rooms with
+    | nil => intro _; rfl
+    | cons head rest ih =>
+      obtain ⟨mark, origin, room⟩ := head
+      intro h
+      have tail := ih (fun a o r mem => h a o r (List.mem_cons_of_mem _ mem))
+      cases mark with
+      | target area => simp [pointerTarget, h area origin room (by simp)]
+      | _ => exact tail
+  unfold occAt hitAt
+  rw [Placed.roomsAt_rooms _ _ sound, empty]
+  · rfl
+  · intro area origin room mem
+    obtain ⟨inRooms, holds⟩ := List.mem_filter.mp (List.mem_reverse.mp mem)
+    exact gap area origin room inRooms holds
 
 /-! ### 4.10 Library write protection (Candidate 1.5 core law) -/
 

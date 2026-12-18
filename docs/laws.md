@@ -380,18 +380,26 @@ def tab_back : Prop := ∀ (w : Window) (sel : Selection), quiet w → w.m.selec
 ```lean
 def press_selects : Prop := ∀ (w : Window) (x y : Float) (at_ : Point) (piece : Piece) (o : Occ) (sel : Selection),
   quiet w → (w.laid.targetAt (App.pointAt x y)) = none →
-  w.page.pieceAt (App.pointAt x y - w.origin) = some (at_, piece) →
+  w.presented.pieceAt (App.pointAt x y - w.origin) = some (at_, piece) →
   occAt piece (App.pointAt x y - w.origin - at_) = some o → o.kind ≠ .entryPoint → Model.selectionOf o = some sel →
     (w.step (.press x y 0 true 1 0)).m.selection.map (·.path) = some sel.path
 
 def press_nothing : Prop := ∀ (w : Window) (x y : Float),
   quiet w → (w.laid.targetAt (App.pointAt x y)) = none →
-  ((w.page.pieceAt (App.pointAt x y - w.origin)).bind fun (at_, piece) =>
+  ((w.presented.pieceAt (App.pointAt x y - w.origin)).bind fun (at_, piece) =>
     occAt piece (App.pointAt x y - w.origin - at_)) = none →
     (w.step (.press x y 0 true 1 0)).m.selection = none
 ```
 
 **Proved (3.6 and 3.6b)**: `Progred.Spec.press_selects` (for presses on a non-entryPoint occurrence in the active pane whose resulting selection is drawn) and `Progred.Spec.press_nothing` (for presses on nothing in the active pane). Also looked at: a press on something 72 times, on nothing 610 times, 0 failures.
+
+`Progred.Spec.whitespace` starts with the geometry. If a point misses
+all pointer targets, enclosing occurrences cannot claim it. The outline of
+a whole record can surround many gaps. Its braces select the record.
+`Progred.Spec.hover_selects` connects the preview to the path selected by
+an ordinary click when the resulting selection is drawn. For example,
+hovering either the name or colon of a field previews its value or hole.
+Linked graphics use their own hover and command-click rules.
 
 ### 3.7 Escape, four times, leaves everything
 

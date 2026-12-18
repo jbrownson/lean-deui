@@ -817,8 +817,8 @@ def hovered (w : Window) (laid : Laid) : Option Hover := do
   if rooms.any (fun (mark, _, _) => match mark with | .drawing _ => true | _ => false) then
     let (link, corner) ← drawingHit at_ point rooms
     return .graphic link corner
-  let (o, origin, room) ← under at_ rooms
-  if piece.isSelected o then none else return .occurrence o origin room
+  let hit ← pointerTarget piece (point - at_) rooms
+  if piece.isSelected hit.target then none else return .occurrence hit.target (hit.origin + at_) hit.room
 
 /-- Use the graphic's own path or glyphs for the accent. A single
 pointed shape gets a stronger edge than a whole set linked to a source. -/
@@ -832,6 +832,52 @@ def highlightGraphic (l : Look) (link : GraphicLink) (direct : Bool) : List Scen
     [.shape (.stroke path (thick + l.density.px 1) color)]
   | some (.text start font size _ text) => [.shape (.text start font size color text)]
   | _ => []
+
+private def highlightedMark : Mark → Bool
+  | .occ _ true | .drawing _ => true
+  | _ => false
+
+mutual
+/-- Pointer regions need looking up only at the pointer. Gather just
+the rooms used to paint highlights, in order, translating each once. -/
+private def highlightRooms (base : Point) (tail : List (Mark × Point × Extent)) :
+    Boxes.Placed Mark → List (Mark × Point × Extent)
+  | .shapes .. => tail
+  | .mark m room kid =>
+    let more := highlightRooms base tail kid
+    if highlightedMark m then (m, base, room) :: more else more
+  | .group _ kids => highlightChildren base tail kids
+
+private def highlightChildren (base : Point) (tail : List (Mark × Point × Extent)) :
+    List (Point × Boxes.Placed Mark) → List (Mark × Point × Extent)
+  | [] => tail
+  | (at_, kid) :: rest => highlightRooms (at_ + base) (highlightChildren base tail rest) kid
+end
+
+private def highlightsAt (base : Point) (rooms : List (Mark × Point × Extent)) :=
+  (rooms.filter fun x => highlightedMark x.1).map fun (m, p, r) => (m, p + base, r)
+
+mutual
+private theorem highlightRooms_eq (base : Point) (tail : List (Mark × Point × Extent)) :
+    ∀ p : Boxes.Placed Mark, highlightRooms base tail p = highlightsAt base p.rooms ++ tail
+  | .shapes .. => rfl
+  | .mark m room kid => by
+    have zero : (⟨0, 0⟩ : Point) + base = base := by
+      cases base
+      simp only [HAdd.hAdd, Add.add, Point.mk.injEq]
+      constructor <;> apply Offset.ext <;> simp
+    simp only [highlightRooms, Placed.rooms, highlightRooms_eq base tail kid, highlightsAt, List.filter_cons]
+    split <;> simp [*]
+  | .group _ kids => highlightChildren_eq base tail kids
+
+private theorem highlightChildren_eq (base : Point) (tail : List (Mark × Point × Extent)) :
+    ∀ ps : List (Point × Boxes.Placed Mark),
+      highlightChildren base tail ps = highlightsAt base (Placed.roomsAmong ps) ++ tail
+  | [] => rfl
+  | (at_, kid) :: rest => by
+    rw [highlightChildren, highlightRooms_eq, highlightChildren_eq, Placed.roomsAmong]
+    simp [highlightsAt, List.filter_map, List.map_map, Function.comp_def, Point.add_assoc]
+end
 
 /-- Text highlights and carets go below the page. Graphic highlights
 go over the canvas, whose own fills would otherwise hide them. -/
@@ -854,7 +900,8 @@ def paneHighlights (w : Window) (page : Page) (v : View) (active : Bool)
     (hover.map fun (h, _, _) => h.path) <|> (w.m.selection.map (·.path))
   let shown : List (Point × Piece × List (Mark × Point × Extent)) :=
     (page.between v.top v.bottom).map fun (at_, piece) =>
-      (at_, piece, (piece.fitted.placed.cut (v.top - at_.y) (v.bottom - at_.y)).rooms)
+      let visible := piece.fitted.placed.cut (v.top - at_.y) (v.bottom - at_.y)
+      (at_, piece, highlightRooms ⟨0, 0⟩ [] visible)
   let caret := if active then typing w.m page else none
   let mistaken := shown.flatMap fun (at_, _, rooms) =>
     outlines { wash := some Editor.mistaken } w.d at_ rooms (·.failed)
