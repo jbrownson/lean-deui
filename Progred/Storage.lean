@@ -180,7 +180,8 @@ private theorem typed_line (w : Window) (sel : Selection) (e : Editing) (c : Cha
     ((retype_valid w.m sel f false).base.trans w.takenUp)]
   rfl
 
-private theorem writeLine_effects (m : Model) (p : Path) (text : String) :
+private theorem writeLine_effects (m : Model) (p : Path) (text : String)
+    (ht : ((m.doc.at? p).bind Value.text?).isSome = true) :
     let out := Model.writeLine m p text
     out.library = m.library ∧ ∀ here other,
       m.doc.location? (p ++ [.key Kinds.bytes]) = some here → here.apart other →
@@ -210,8 +211,13 @@ private theorem writeLine_effects (m : Model) (p : Path) (text : String) :
           · next hbad => simp [Model.write, Model.Write.places?, Model.Write.place?, Model.Write.along, loc, hbad] at hw
         exact Model.write_apart m made _ true [(here, some (.blob bs))] other hw
           (by simp [Model.Write.places?, hp]) (by simpa using apart)
-  unfold Model.writeLine
-  exact any _
+  obtain ⟨_, ht⟩ := Option.isSome_iff_exists.mp ht
+  obtain ⟨v, hv, ht⟩ := Option.bind_eq_some_iff.mp ht
+  have hf : m.at? p = some v := Document.find?_of_at? m.doc m.library p v hv
+  simp only [Model.writeLine, hf, Option.bind_some, Model.lineWrites, ht, Option.isSome_some, ite_true]
+  split
+  · exact any none
+  · exact any (some text.toUTF8.toList)
 
 /-- Typing in an existing text edits the selected line and leaves every
 stored place separate from its bytes untouched. The location can be in
@@ -229,7 +235,7 @@ theorem typed_text (w : Window) (sel : Selection) (e : Editing) (c : Char)
   let f := (w.m.typedIn sel e).put c.toString
   let m := w.m
   have written := text_written m sel f ht
-  have h := writeLine_effects m sel.path f.text
+  have h := writeLine_effects m sel.path f.text ht
   have lib : (Model.retype m sel f).library = m.library := h.1
   unfold Model.at? at written
   rw [lib] at written

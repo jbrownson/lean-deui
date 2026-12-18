@@ -315,8 +315,9 @@ theorem folding_fold (m : Model) (fs : List (Path × Bool)) : FoldStep m (m.fold
 theorem rest_silent (m : Model) (path : Path) : SilentStep m (m.rest path) :=
   ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun h => by simp [Model.rest] at h⟩
 
-theorem openAt_silent (m : Model) (path : Path) (stage : Stage := .pending) (text : String := "") :
-    SilentStep m (m.openAt path stage text) :=
+theorem openAt_silent (m : Model) (path : Path) (stage : Stage := .pending) (text : String := "")
+    (label : Option String := none) :
+    SilentStep m (m.openAt path stage text label) :=
   ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun h => by simp [Model.openAt] at h⟩
 
 theorem fresh_silent (m : Model) : SilentStep m m.fresh.2 := by
@@ -438,7 +439,7 @@ theorem peer_fold (m : Model) (path : Path) (before : Bool) : FoldStep m (Model.
 
 theorem put_valid (m : Model) (path : Path) (v : Value) : ValidStep m (m.put path v) := by
   unfold Model.put
-  cases hw : m.write [.set path v] with
+  cases hw : m.write (m.labelWrites path ++ [.set path v]) with
   | none => exact ValidStep.refl m
   | some made =>
     exact write_false_fold_valid hw ((unfolded_fold made path).trans (settle_fold _ _ 32))
@@ -448,7 +449,7 @@ theorem putNew_valid (m : Model) (path : Path) (kind : CellId) : ValidStep m (m.
   dsimp only
   split
   · have hf : SilentStep m m.fresh.2 := fresh_silent m
-    cases hw : m.fresh.2.write [.define m.fresh.1 _, .set path (.cell m.fresh.1)] with
+    cases hw : m.fresh.2.write (m.fresh.2.labelWrites path ++ [.define m.fresh.1 _, .set path (.cell m.fresh.1)]) with
     | none => exact hf.toValid
     | some made =>
       exact ValidStep.silent_trans hf
@@ -464,7 +465,7 @@ theorem customOfferOf_valid (m : Model) (path : Path) (v : Value) :
     split
     · exact putNew_valid m path c
     · dsimp only
-      cases hw : m.write [.set path (.cell c)] with
+      cases hw : m.write (m.labelWrites path ++ [.set path (.cell c)]) with
       | none => exact ValidStep.refl m
       | some made =>
         exact write_false_fold_valid hw ((unfolded_fold made path).trans (rest_silent _ path).toFold)
@@ -582,10 +583,10 @@ theorem queriedOffers_valid (m : Model) (path : Path) (query : String) {o : Mode
           exact putNew_valid m path k
         have hcells : ∀ x ∈ Model.cellOffers m path, ValidStep m (x.take m) := by
           intro x hx
-          have href (c : CellId) : ∀ m : Model, ValidStep m (match m.write [.set path (.cell c)] with
+          have href (c : CellId) : ∀ m : Model, ValidStep m (match m.write (m.labelWrites path ++ [.set path (.cell c)]) with
               | some made => (made.unfolded path).rest path | none => m) := by
             intro m
-            cases hw : m.write [.set path (.cell c)] with
+            cases hw : m.write (m.labelWrites path ++ [.set path (.cell c)]) with
             | none => exact ValidStep.refl m
             | some made => exact write_false_fold_valid hw ((unfolded_fold made path).trans (rest_silent _ path).toFold)
           simp only [Model.cellOffers, List.mem_append, List.mem_map, List.mem_flatMap] at hx
@@ -597,9 +598,9 @@ theorem queriedOffers_valid (m : Model) (path : Path) (query : String) {o : Mode
           · split at hmem
             · exact functionOffers_valid m _ path c name hmem
             · simp only [List.mem_singleton] at hmem; subst hmem; exact href c m
-        have hnamed : ∀ x ∈ (if query.isEmpty then [] else [⟨query, "cell", true, fun m =>
+        have hnamed : ∀ x ∈ (if query.isEmpty || Model.oversizedInteger path query then [] else [⟨query, "cell", true, fun m =>
             let (id, m) := m.fresh
-            match m.write [.define id (Builtin.named query), .set path (.cell id)] with
+            match m.write (m.labelWrites path ++ [.define id (Builtin.named query), .set path (.cell id)]) with
             | some made => (made.unfolded path).rest path
             | none => m⟩] : List Model.Offer), ValidStep m (x.take m) := by
           intro x hx
@@ -608,12 +609,12 @@ theorem queriedOffers_valid (m : Model) (path : Path) (query : String) {o : Mode
           · simp only [List.mem_singleton] at hx; subst hx
             dsimp only
             have hf := fresh_silent m
-            cases hw : m.fresh.2.write [.define m.fresh.1 (Builtin.named query), .set path (.cell m.fresh.1)] with
+            cases hw : m.fresh.2.write (m.fresh.2.labelWrites path ++ [.define m.fresh.1 (Builtin.named query), .set path (.cell m.fresh.1)]) with
             | none => exact hf.toValid
             | some made =>
               exact ValidStep.silent_trans hf
                 (write_false_fold_valid hw ((unfolded_fold made path).trans (rest_silent _ path).toFold))
-        have htext : ∀ x ∈ (if query.isEmpty then [] else [⟨"\"" ++ query ++ "\"", "text", false, fun m => m.put path (Value.text query)⟩] : List Model.Offer),
+        have htext : ∀ x ∈ (if query.isEmpty || Model.oversizedInteger path query then [] else [⟨"\"" ++ query ++ "\"", "text", false, fun m => m.put path (Value.text query)⟩] : List Model.Offer),
             ValidStep m (x.take m) := by
           intro x hx
           split at hx
@@ -701,12 +702,7 @@ theorem labelOffers_valid (m : Model) (path : Path) (query : String) {o : Model.
         · cases h4
         · simp only [List.mem_singleton] at h4
           subst h4
-          dsimp only
-          have hf := fresh_silent m
-          cases hw : m.fresh.2.write [.define m.fresh.1 (Builtin.named query)] with
-          | none => exact (hf.trans (openAt_silent _ _)).toValid
-          | some made =>
-            exact ValidStep.silent_trans hf (write_false_fold_valid hw (openAt_silent made _).toFold)
+          exact ((fresh_silent m).trans (openAt_silent _ _ (label := some query))).toValid
 
 theorem offers_valid (m : Model) {o : Model.Offer} (h : o ∈ Model.offers m) : ValidStep m (o.take m) := by
   unfold Model.offers at h
@@ -754,14 +750,14 @@ theorem writeLine_valid (m : Model) (path : Path) (text : String) :
     ValidStep m (Model.writeLine m path text) := by
   unfold Model.writeLine
   dsimp only
-  have hbind : ∀ ob : Option (List UInt8),
-      ValidStep m ((ob.bind fun b => m.write [.set (path ++ [.key Kinds.bytes]) (.blob b)] (typing := true)).getD m) := by
+  have hbind : ∀ ob : Option (List Model.Write),
+      ValidStep m ((ob.bind fun b => m.write b (typing := true)).getD m) := by
     intro ob
     cases ob with
     | none => exact ValidStep.refl m
     | some b =>
       simp only [Option.bind_some]
-      cases hw : m.write [.set (path ++ [.key Kinds.bytes]) (.blob b)] (typing := true) with
+      cases hw : m.write b (typing := true) with
       | none => exact ValidStep.refl m
       | some made => exact write_true_valid hw
   exact hbind _
@@ -1234,9 +1230,9 @@ theorem key_valid (r : Model.Reading) (hr : ReadingSilent r) (m : Model) (code m
               (valid_ite
                 (valid_ite (ValidStep.refl m) (valid_ite (stopTyping_silent m sel).toValid (commit_valid m)))
                 (valid_ite (retype_valid m sel _ false)
-                  (valid_ite
+                  (valid_ite (ValidStep.refl m) (valid_ite
                     (placed_valid r (valid_ite (within_fold m sel.path _ 32).toValid (peer_fold m sel.path _).toValid))
-                    (stopTyping_silent m sel).toValid)))
+                    (stopTyping_silent m sel).toValid))))
             apply valid_ite
               (valid_ite ((commit_valid m).trans_silent (tabAfterCommit_silent r hr _ _))
                 ((valid_ite (ValidStep.refl m) (stopTyping_silent m sel).toValid).trans_silent (hr.step _ _ true false)))

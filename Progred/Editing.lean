@@ -36,9 +36,25 @@ def rest (m : Model) (path : Path) : Model :=
   { m.selecting (some { path }) with typingRun := false }
 
 /-- The model with a hole open at a path, to be typed into. -/
-def openAt (m : Model) (path : Path) (stage : Stage := .pending) (text : String := "") : Model :=
+def openAt (m : Model) (path : Path) (stage : Stage := .pending) (text : String := "")
+    (label : Option String := none) : Model :=
   let anchor := if stage == .pending then m.anchorFor path else none
-  { m.selecting (some { path, stage, editing := some (picker text), anchor }) with typingRun := false }
+  let newLabel := if stage == .pending then label <|> m.selection.bind (·.labelAt path) else none
+  { m.selecting (some { path, stage, editing := some (picker text), anchor, newLabel }) with typingRun := false }
+
+/-- Accepting a fresh label only opens the value slot. -/
+def beginField (m : Model) (path : Path) (name : String) : Model :=
+  let (id, m) := m.fresh
+  m.openAt (path ++ [.key id]) (label := some name)
+
+/-- A label definition is part of the write that supplies its first value. -/
+def labelWrites (m : Model) (path : Path) : List Write :=
+  match path.getLast? with
+  | some (.key k) =>
+    match m.selection.bind (·.labelAt path) with
+    | some name => if m.doc.cells.contains k then [] else [.define k (Builtin.named name)]
+    | none => []
+  | _ => []
 
 /-- The fields a kind's records show. -/
 def fieldsOf (m : Model) (k : CellId) : List CellId :=
@@ -103,7 +119,7 @@ A record given its kind is drawn as that kind, which may not draw the kind
 as a field at all: there the selection settles in the record, in the first
 place its kind has for it. -/
 def put (m : Model) (path : Path) (v : Value) : Model :=
-  match m.write [.set path v] with
+  match m.write (m.labelWrites path ++ [.set path v]) with
   | some made =>
     (made.unfolded path).settle (if path.getLast? == some (.key Kinds.isa) then path.dropLast else path)
   | none => m
@@ -121,25 +137,29 @@ def putNew (m : Model) (path : Path) (kind : CellId) : Model :=
   if kind == Kinds.lambda || kind == Kinds.valueWrapper || kind == Kinds.def_ ||
       kind == Kinds.startingPoint then
     let (id, m) := m.fresh
-    match m.write [.define id record, .set path (.cell id)] with
+    match m.write (m.labelWrites path ++ [.define id record, .set path (.cell id)]) with
     | some made => (made.unfolded path).settle path
     | none => m
   else m.put path record
 
-def parseNat? (s : String) : Option Nat := if s.isEmpty then none else s.toNat?
+/-- Only integers that fit the document's eight bytes are offered or written. -/
+def parseNat? (s : String) : Option Nat :=
+  s.toNat?.filter (· < UInt64.size)
 
-/-- A number with a point, or a sign: `-1`, `2.5`. -/
-def parseFloat? (s : String) : Option Float :=
+/-- A finite number with a point or a minus sign. At least one digit
+is required, so a bare point is still an unfinished edit. -/
+def parseFloat? (s : String) : Option Float := do
   let (negative, body) := if s.startsWith "-" then (true, (s.drop 1).toString) else (false, s)
-  match body.splitOn "." with
-  | [whole] => if negative then (parseNat? whole).map fun n => -(n.toFloat) else none
-  | [whole, fraction] =>
-    match parseNat? (if whole.isEmpty then "0" else whole), parseNat? (if fraction.isEmpty then "0" else fraction) with
-    | some w, some f =>
-      let x := w.toFloat + f.toFloat / (10.0 ^ fraction.length.toFloat)
-      some (if negative then -x else x)
-    | _, _ => none
-  | _ => none
+  let x ← match body.splitOn "." with
+    | [whole] => if negative then whole.toNat?.map (·.toFloat) else none
+    | [whole, fraction] =>
+      (whole ++ fraction).toNat?.map fun n => Float.ofScientific n true fraction.length
+    | _ => none
+  guard x.isFinite
+  return if negative then -x else x
+
+private def readFloat? (s : String) : Option Float :=
+  (parseFloat? s).orElse fun _ => (s.toNat?.map (·.toFloat)).filter (·.isFinite)
 
 /-- Whether an offer's text answers a query: 0 for a prefix, 1 for holding
 it, ignoring case, else none. -/
@@ -182,7 +202,7 @@ def customOfferOf (m : Model) (path : Path) : Value → Offer
       ⟨m.doc.shown m.library c, "kind", true, fun m => m.putNew path c⟩
     else
       ⟨m.doc.shown m.library c, "offer", false, fun m =>
-        match m.write [.set path (.cell c)] with
+        match m.write (m.labelWrites path ++ [.set path (.cell c)]) with
         | some made => (made.unfolded path).rest path
         | none => m⟩
   | v =>
@@ -271,7 +291,7 @@ where
     | _, _, bound => bound
 
 def referenceOffer (path : Path) (c : CellId) (name detail : String) : Offer :=
-  ⟨name, detail, false, fun m => match m.write [.set path (.cell c)] with
+  ⟨name, detail, false, fun m => match m.write (m.labelWrites path ++ [.set path (.cell c)]) with
     | some made => (made.unfolded path).rest path
     | none => m⟩
 
@@ -397,6 +417,12 @@ def contextualOffers (m : Model) (path : Path) (query : String) (matches_ : List
 def bindingSite (path : Path) : Bool :=
   path.dropLast.getLast? == some (.key Kinds.params) || path.getLast? == some (.key Kinds.binding)
 
+/-- An oversized decimal integer in a value slot should not silently
+turn into a new cell. Names and binding sites still accept those digits. -/
+def oversizedInteger (path : Path) (query : String) : Bool :=
+  query.length ≥ 20 && path.getLast? != some (.key Kinds.name) && !bindingSite path &&
+    query.toNat?.any (· ≥ UInt64.size)
+
 /-- The offers for a value at a path, answering a query. -/
 def queriedOffers (m : Model) (path : Path) (query : String) : List Offer :=
   let text (s : String) : Offer := ⟨"\"" ++ s ++ "\"", "text", false, fun m => m.put path (Value.text s)⟩
@@ -423,17 +449,18 @@ def queriedOffers (m : Model) (path : Path) (query : String) : List Offer :=
     let choices := m.contextualOffers path query <|
       searchOffers query (if m.starting path then m.templates else []) makers kinds cells
     -- A new cell with the query as its name: how a parameter is made.
+    let noFallback := query.isEmpty || oversizedInteger path query
     let named : List Offer :=
-      if query.isEmpty then []
+      if noFallback then []
       else [⟨query, "cell", true, fun m =>
         let (id, m) := m.fresh
-        match m.write [.define id (Builtin.named query), .set path (.cell id)] with
+        match m.write (m.labelWrites path ++ [.define id (Builtin.named query), .set path (.cell id)]) with
         | some made => (made.unfolded path).rest path
         | none => m⟩]
     -- Among a lambda's parameters or a let binding, what's typed is first a new variable cell.
     (if bindingSite path then named ++ custom ++ choices
       else readings ++ custom ++ choices ++ named) ++
-      (if query.isEmpty then [] else [text query])
+      (if noFallback then [] else [text query])
 
 /-- Only a blank query at an empty document starts with the short list. -/
 def valueOffers (m : Model) (path : Path) (query : String) : List Offer :=
@@ -457,11 +484,7 @@ def labelOffers (m : Model) (path : Path) (query : String) : List Offer :=
     let common := ([Kinds.name, Kinds.isa].filter fun l => lacks l && !(places m v).contains l).filterMap (offer · "field")
     let new : List Offer :=
       if query.isEmpty then []
-      else [⟨query, "label", true, fun m =>
-        let (id, m) := m.fresh
-        -- The label is a cell made, which a step back unmakes.
-        let m := (m.write [.define id (Builtin.named query)]).getD m
-        m.openAt (path ++ [.key id])⟩]
+      else [⟨query, "label", true, fun m => m.beginField path query⟩]
     declared ++ labels ++ common ++ new
   | _ => []
 
@@ -486,26 +509,43 @@ def commit (m : Model) : Model :=
 
 /-! ## Lines -/
 
-/-- The document with a line's text written through: text as it is, a
-number when it reads as one; otherwise the document stays and the line
-shows what's typed. -/
+/-- A number can acquire a decimal point or a minus sign in place. Change
+its kind and bytes together so the evaluation sees the same number as
+the editor. Existing floating-point values keep their kind. -/
+def lineWrites (path : Path) (v : Value) (text : String) : Option (List Write) :=
+  let payload := fun bytes => Write.set (path ++ [.key Kinds.bytes]) (.blob bytes)
+  let stored := v.text?
+  if stored.isSome then
+    if stored == some text then none else some [payload text.toUTF8.toList]
+  else if let some n := v.u64? then
+    match parseNat? text with
+    | some i => if i == n then none else some [payload (Value.bytes8 i.toUInt64)]
+    | none => (parseFloat? text).map fun x =>
+      [.set (path ++ [.key Kinds.isa]) (.cell Kinds.f64), payload (Value.bytes8 x.toBits)]
+  else if let some x := v.f64? then
+    ((readFloat? text).filter (·.toBits != x.toBits)).map fun y => [payload (Value.bytes8 y.toBits)]
+  else none
+
 def writeLine (m : Model) (path : Path) (text : String) : Model :=
-  let bytes : Option (List UInt8) :=
-    match m.at? path with
-    | some v =>
-      let stored := v.text?
-      if stored.isSome then
-        if stored == some text then none else some text.toUTF8.toList
-      else if let some n := v.u64? then
-        ((parseNat? text).filter (· != n)).map fun n => Value.bytes8 n.toUInt64
-      else if let some x := v.f64? then
-        -- Replacing the displayed decimal with itself must keep the original precision.
-        if Display.number x == text then none else
-        let number := (parseFloat? text).orElse fun _ => (parseNat? text).map (·.toFloat)
-        (number.filter (·.toBits != x.toBits)).map fun y => Value.bytes8 y.toBits
-      else none
-    | none => none
-  (bytes.bind fun b => m.write [.set (path ++ [.key Kinds.bytes]) (.blob b)] (typing := true)).getD m
+  let writes := (m.at? path).bind fun v => lineWrites path v text
+  (writes.bind fun ws => m.write ws (typing := true)).getD m
+
+/-- A draft may be a valid spelling such as 3.00, or it may not yet
+represent a number. In the latter case show what the document still uses. -/
+def numberProblem? (m : Model) (e : Editing) : Option String := do
+  let sel ← m.selection
+  if let .query f _ := e then
+    guard (sel.stage != .label && oversizedInteger sel.path f.text)
+    return "Integer too large · use quotes for text"
+  let .draft f := e | none
+  let v ← m.at? sel.path
+  let stored ← lineOf v
+  if v.u64?.isSome then
+    guard ((parseNat? f.text).isNone && (parseFloat? f.text).isNone)
+  else
+    guard (v.f64?.isSome && (readFloat? f.text).isNone)
+  let why := if f.text.toNat?.isSome then "Number too large" else "Incomplete number"
+  return why ++ " · using " ++ stored
 
 /-- The model with the text being typed changed to a field's. A query's
 is kept, and its choice starts again. A line's is written through: if the
@@ -985,7 +1025,7 @@ def pasted (m : Model) (text : String) (clip : Option Document) : Model :=
         | some found => found
         | none => (plainValue text, {})
       -- The definitions it brings that the document hasn't, then the value.
-      let brought : List Write := cells.foldr (init := []) fun c d (acc : List Write) =>
+      let brought : List Write := cells.foldr (init := m.labelWrites sel.path) fun c d (acc : List Write) =>
         if m.doc.cells.contains c then acc else .define c d :: acc
       if sel.stage == Stage.edge && brought.isEmpty && equal (m.at? sel.path) (some v) then m else
       match m.write (brought ++ [Write.set sel.path v]) with
@@ -1157,7 +1197,7 @@ def scrubStart (m : Model) (o : Occ) (x y : Int) : Option Model :=
           scrub := some ⟨o.path, x, y, f.toBits, true, false⟩, drag := none, typingRun := false }
       | none, some n =>
         some { m.selecting (some { path := o.path }) with
-          scrub := some ⟨o.path, x, y, n.toFloat.toBits, false, false⟩, drag := none, typingRun := false }
+          scrub := some ⟨o.path, x, y, n.toUInt64, false, false⟩, drag := none, typingRun := false }
       | none, none => none
     | none => none
   else none
@@ -1167,33 +1207,35 @@ def scrubStart (m : Model) (o : Occ) (x y : Int) : Option Model :=
 scrubbing sensitivity. Horizontal movement changes the value; upward movement
 (`y < originY`) makes adjustments coarser, downward finer. -/
 def scrubBytes (sc : Scrub) (x y : Int) (stepPx : Nat) : List UInt8 :=
+  if x == sc.originX then Value.bytes8 sc.startBits else
   let unitY : Float := (max 1 stepPx).toFloat
   let unitX : Float := max 1.0 (unitY / 40.0)
   let dx : Float := (x - sc.originX).toFloat / unitX
   let dy : Float := (sc.originY - y).toFloat
   let exp : Float := max (-4.0) (min 4.0 (dy / unitY))
   let factor : Float := Float.pow 2.0 exp
-  let start : Float := Float.ofBits sc.startBits
   if sc.isFloat then
+    let start := Float.ofBits sc.startBits
     let base : Float := max 0.05 (Float.abs start * 0.005)
     let raw : Float := start + dx * base * factor
     let prec : Float := if factor >= 1.0 then 100.0 else 10000.0
     let rounded : Float := Float.round (raw * prec) / prec
     let clean : Float := if rounded == 0.0 then 0.0 else rounded
-    Value.bytes8 clean.toBits
+    Value.bytes8 (if clean.isFinite then clean.toBits else sc.startBits)
   else
-    let raw : Float := start + dx * 0.25 * factor
-    let n : UInt64 := if raw <= 0.0 then 0 else (Float.round raw).toUInt64
-    Value.bytes8 n
+    -- Round only the displacement. A Float cannot hold every starting integer.
+    let delta := (Float.floor (dx * 0.25 * factor + 0.5)).toInt64.toInt
+    let n := (Int.ofNat sc.startBits.toNat + delta).toNat
+    Value.bytes8 (min n (UInt64.size - 1)).toUInt64
 
 /-- Advance an active 2D number scrub to device coordinates `(x, y)`. The first
 write creates one undo step; every subsequent move in the same drag joins that
 exact step so a single undo restores the pre-scrub value. -/
 def scrubTo (m : Model) (x y : Int) (stepPx : Nat) : Option Model :=
   m.scrub.bind fun sc =>
-    if !m.doc.writable m.library sc.path then none
+    let bytes := scrubBytes sc x y stepPx
+    if !m.doc.writable m.library sc.path || (!sc.started && bytes == Value.bytes8 sc.startBits) then none
     else
-      let bytes := scrubBytes sc x y stepPx
       let join := sc.started && m.typingRun
       match m.write [.set (sc.path ++ [.key Kinds.bytes]) (.blob bytes)] (typing := join) with
       | some made =>
@@ -1535,9 +1577,11 @@ def key (r : Reading) (m : Model) (code mods : UInt32) : Model :=
   else
   match m.selection with
   | none =>
-    if code == keyDown || code == keyRight || code == keyTab || code == keyLeft || code == keyUp then
-      let forward := if code == keyTab then !shift else code == keyDown || code == keyRight
-      r.step m forward (code == keyTab) (code == keyRight)
+    let enter := code == keyReturn && !command && !shift &&
+      (m.doc.root.isNone || (Display.notebookEntries? m.doc.root).any (·.size == 0))
+    if enter || code == keyDown || code == keyRight || code == keyTab || code == keyLeft || code == keyUp then
+      let forward := if code == keyTab then !shift else enter || code == keyDown || code == keyRight
+      r.step m forward (enter || code == keyTab) (code == keyRight)
     else m
   | some sel =>
     match sel.editing with
@@ -1590,6 +1634,7 @@ def key (r : Reading) (m : Model) (code mods : UInt32) : Model :=
         -- On a line with nothing done in it, as on any value: a peer after
         -- it, or within it. After typing or moving in it, Return ends that:
         -- the caret goes to the end, and a number reads as it was written.
+        else if (m.numberProblem? e).isSome then m
         else if (e.rested || command) && sel.stage == .edge && m.doc.writable m.library sel.path then
           placed r m (if command then within m sel.path shift else peer m sel.path shift)
         else stopTyping m sel

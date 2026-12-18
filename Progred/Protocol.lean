@@ -526,6 +526,11 @@ theorem cut_then_paste_restores (r : Model.Reading) (m : Model) (sel : Selection
           unfold Model.pasted
           simp only [hm1_sel, hwr1, Bool.false_and, Bool.false_eq_true, ↓reduceIte,
             Bool.not_true, Option.bind_some]
+          have noLabel : m1.labelWrites sel.path = [] := by
+            unfold Model.labelWrites
+            rw [hm1_sel]
+            split <;> rfl
+          rw [noLabel]
           change (match m1.write (clip.cells.foldr (init := []) (fun c d acc =>
               if m1.doc.cells.contains c then acc else .define c d :: acc) ++ [.set sel.path v]) false with
             | some made => (made.unfolded sel.path).rest sel.path

@@ -351,6 +351,34 @@ unsafe def smoke (give : Model → IO (List Model.Edit)) (start : Boxed.Window) 
     String.intercalate "\n" (w.presented.pieces.flatMap fun p => plainOf p.fitted.placed)
   let blank ← play start "%640,450 <c-n>"
   check ((text blank).contains "Tab") "Explain how to start an empty document"
+  let emptyBook ← play blank "<enter> <enter> <esc>"
+  check ((text emptyBook).contains "+ Add entry" && emptyBook.m.selection.isNone)
+    "Leave a way back into the empty notebook after Escape"
+  let first ← play emptyBook "@43,53"
+  check ((first.laid.roomOf (.offer 0)).isSome && (← play emptyBook "<enter>").m.selection == first.m.selection)
+    "Click or press Return to resume the notebook"
+  let stock ← play first "{ sku <enter> \"Red <enter> <c-s> <enter>"
+  let field ← play stock "<enter> qty <enter>"
+  check (!field.m.dirty && sameDocument field.m.doc stock.m.doc && (text field).contains "qty:")
+    "A new field name is visible without a write"
+  let aborted ← play field "42 <esc>"
+  check (text aborted == text stock && !aborted.m.dirty && sameDocument aborted.m.doc stock.m.doc &&
+    aborted.m.undo.length == stock.m.undo.length) "Escape leaves no hidden definition or undo step"
+  let filled ← play field "<enter> 12 <enter>"
+  let removed ← play filled "<c-z>"
+  check ((text filled).contains "qty: 12" && sameDocument removed.m.doc stock.m.doc &&
+    text removed == text stock && !removed.m.dirty && sameDocument (← play removed "<c-s-z>").m.doc filled.m.doc)
+    "Undo and redo a fresh label and its value together"
+  let tags ← play filled "<enter> tags <enter> [ \"sale <enter> <enter> \"ABC <enter>"
+  let loadedStock ← play tags "<c-s> <c-n> <c-o> untitled.gid <enter>"
+  check (sameDocument tags.m.doc loadedStock.m.doc && (text loadedStock).contains "tags: [\"sale\", \"ABC\"]")
+    "Save and reopen a nested list under a new label"
+  let tooBig ← play first "18446744073709551616 <enter>"
+  check (sameDocument tooBig.m.doc first.m.doc && tooBig.m.offers.isEmpty && tooBig.m.selection.any
+    (fun s => s.editing.any (fun e => (tooBig.m.numberProblem? e).isSome)))
+    "An oversized integer remains editable without wrapping or creating a named cell"
+  let maximum ← play tooBig "<back> 5 <enter>"
+  check ((text maximum).contains "18446744073709551615") "Accept the largest unsigned integer"
   let clicked ← play blank "@40,55"
   check ((clicked.laid.roomOf (.offer 0)).isSome && !(text clicked).contains "Tab")
     "Click the starting prompt to open the picker"
@@ -366,6 +394,34 @@ unsafe def smoke (give : Model → IO (List Model.Edit)) (start : Boxed.Window) 
   check ((text plus).contains "(2 + 3) → 5 : Nat") "Open the first argument of the existing call"
   let byTab ← play blank "<tab> <enter> = <tab> + <tab> 2 <tab> 3 <enter>"
   check (sameDocument byTab.m.doc plus.m.doc) "Tab fills a new call from the first argument"
+  let decimalSum ← play byTab "<c-a> 4.5 <enter>"
+  check ((text decimalSum).contains "→ 6.5 : Float" &&
+    sameDocument (← play decimalSum "<c-z>").m.doc byTab.m.doc)
+    "Change an integer to a decimal live and undo the kind and value together"
+  let tiny ← play blank "<enter> <enter> = <tab> 0.0000001 <enter>"
+  check ((text tiny).contains "0.0000001 f64 → 0.0000001 : Float" &&
+    (text (← play tiny "<c-a> 1.23456789 <enter>")).contains "1.23456789 f64 → 1.23456789 : Float")
+    "Keep the significant digits in the editable value and its result"
+  let savedTiny ← play tiny "<c-s> <enter>"
+  let vertical ← play savedTiny "@ch:34,54 ~34,70 ^"
+  check (!vertical.m.dirty && sameDocument vertical.m.doc savedTiny.m.doc &&
+    vertical.m.undo.length == savedTiny.m.undo.length)
+    "Moving straight down to adjust sensitivity leaves the saved number alone"
+  let returned ← play savedTiny "@ch:34,54 ~50,54 ~34,70 ^"
+  check (sameDocument returned.m.doc savedTiny.m.doc && returned.m.undo.length == savedTiny.m.undo.length + 1)
+    "Dragging back to the starting column restores every digit"
+  let large ← play blank "<enter> <enter> = <tab> 9007199254740993 <enter>"
+  let adjusted ← play large "@ch:34,54 ~38,54 ^"
+  check ((text adjusted).contains "9007199254740994 → 9007199254740994 : Nat" &&
+    sameDocument (← play adjusted "<c-z>").m.doc large.m.doc)
+    "Scrub an integer beyond Float precision by one and undo"
+  let signed ← play byTab "<c-a> -3 <enter>"
+  check ((text signed).contains "→ -1 : Float") "Change the sign of an integer in place"
+  let unfinished ← play byTab "<c-a> . <enter>"
+  check (sameDocument unfinished.m.doc byTab.m.doc && unfinished.m.selection.any
+    (fun s => s.editing.any (fun e => (unfinished.m.numberProblem? e).isSome)) &&
+    (text (← play unfinished "5 <enter>")).contains "→ 2.5 : Float")
+    "A bare decimal point needs a digit and can be corrected after Return"
   -- Exercise a fresh clipboard before any copy, including the file prompt.
   let call ← play byTab "<c-u>"
   let emptyPaste ← play call "<c-v>"
@@ -598,11 +654,10 @@ unsafe def smoke (give : Model → IO (List Model.Edit)) (start : Boxed.Window) 
   let outer ← play nestedTally "<c-u> <c-p>"
   check ((text outer).contains "fraction {over: 1, under: 2, note: tally {amount: 7}}")
     "Select the enclosing fraction and inspect both kinds"
-  let withoutPaste ← play outer "<c-z>"
-  check (sameDocument withoutPaste.m.doc label.m.doc) "Undo the paste back to the new label"
-  let both ← play withoutPaste "<c-z>"
-  check (sameDocument both.m.doc tally.m.doc && both.m.preset == outer.m.preset)
-    "Undo the new label without undoing the view choices"
+  let both ← play outer "<c-z>"
+  check (sameDocument label.m.doc tally.m.doc && sameDocument both.m.doc tally.m.doc &&
+    both.m.preset == outer.m.preset && !(text both).contains "note:")
+    "Undo the paste and its fresh label without undoing the view choices"
   let projected ← play both "<c-\\> <c-s-\\> <c-1>"
   check (projected.m.split == some (both.m.preset, true) && text projected == text tally)
     "Show the same document fully projected in the other pane"

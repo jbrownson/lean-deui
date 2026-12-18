@@ -78,7 +78,10 @@ def offersCard (l : Look) (m : Model) (capacity : Nat) : Option (Box Target) :=
   match m.selection.bind (·.editing) with
   | some e =>
     let offers := if e.picker then Model.offers m else []
-    if offers.isEmpty then none
+    if offers.isEmpty then
+      (m.numberProblem? e).map fun message =>
+        l.carded (l.band (l.wide message + l.density.px 16) Model.lineHeight fun _ =>
+          [l.words (l.density.px 8) .error message])
     else
       let rows := min 8 (max 1 capacity)
       let from_ := e.choice + 1 - rows

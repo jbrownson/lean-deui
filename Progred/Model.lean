@@ -314,7 +314,8 @@ def covers (changes : List Change) (h : Change) : Bool :=
 nothing being typed. A place open for a value stays open, since there may
 be no value there to rest on; anything else is the value at its path. -/
 def _root_.Progred.Selection.rested (sel : Selection) : Selection :=
-  if sel.stage == .pending then { sel with editing := none } else { path := sel.path }
+  if sel.newLabel.isSome then { path := sel.path.dropLast }
+  else if sel.stage == .pending then { sel with editing := none } else { path := sel.path }
 
 /-- A change with the selection it makes at rest. -/
 def _root_.Progred.Change.rested : Change → Change
@@ -1121,7 +1122,8 @@ def withCaret (m : Model) (sel : Selection) (start : Bool := false) : Selection 
     match (m.at? sel.path).bind lineOf with
     | some text => { sel with editing := some (.line (if start then 0 else text.length) (rested := true)) }
     | none => sel
-  else sel
+  else
+    { sel with newLabel := if sel.stage == .pending then m.selection.bind (·.labelAt sel.path) else none }
 
 /-- The positions of the root notebook's entries, in order. -/
 def entryPositions (m : Model) : List Position :=

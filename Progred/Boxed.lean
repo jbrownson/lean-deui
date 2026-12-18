@@ -51,7 +51,7 @@ def line (path : Path) (v : Value) (typed : Option String) : Form :=
     | some n => content .number (toString n)
     | none =>
       match v.f64? with
-      | some x => .row [content .number (Display.number x), dim "f64"]
+      | some x => .row [content .number (Display.number x), dim " f64"]
       | none => content .ink ""
 
 /-- A list's elements as they're drawn: each with the place to insert
@@ -218,8 +218,11 @@ def list (path : Path) (items : List (Position × Value)) : Form :=
 
 /-- A field: its label, and its value. In `Raw`, labels show short IDs instead of names. -/
 def field (path : Path) (fields : List (CellId × Value)) (l : CellId) : Field :=
-  let labelForm := if w.preset == .raw then dim l.short else t (shown look l) .label
-  ⟨occ w (path ++ [.key l]) .label (.row [labelForm, dim ":"]) (some l), at_ w path fields l⟩
+  let fieldPath := path ++ [.key l]
+  let name := w.selection.bind (·.labelAt fieldPath)
+  let labelForm := if w.preset == .raw && name.isNone then dim l.short
+    else t (name.getD (shown look l)) .label
+  ⟨occ w fieldPath .label (.row [labelForm, dim ":"]) (some l), at_ w path fields l⟩
 
 /-- The label being typed for a new field, if the selection is adding one
 to the record at a path. -/
@@ -493,7 +496,7 @@ def shape (l : Label) : Form :=
     -- the last, or the one being added there.
     match adding w Display.entriesPath with
     | some at_ => hole w at_
-    | none => occ w Display.entriesPath .entryPoint .point
+    | none => occ w Display.entriesPath .entryPoint (dim "+ Add entry")
   | .label =>
     -- Where there's no value at all: the root of a document with none.
     hole w l.path (dim "Click or press Tab to start")

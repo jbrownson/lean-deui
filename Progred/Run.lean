@@ -1,5 +1,6 @@
 import Lean
 import Progred.Prelude
+import Progred.Display
 
 /-!
 Running Lean at run time, from syntax built as data: no text is parsed.
@@ -93,7 +94,7 @@ structure Shown where
   deriving Inhabited
 
 /-- Elaborates the commands in order, then evaluates the term: its value,
-by its `Repr` or `ToString`, and its type. A function has no value to show,
+as an editable decimal for a Float or by its `Repr` or `ToString`, and its type. A function has no value to show,
 only its type. When the term evaluates to a `Progred.Value`, its runtime value
 is returned in `layout` so live 2D drawings and layouts render directly. -/
 unsafe def Runtime.eval (rt : Runtime) (commands : Array Syntax) (term : Syntax) :
@@ -120,6 +121,9 @@ unsafe def Runtime.eval (rt : Runtime) (commands : Array Syntax) (term : Syntax)
     if rt.prelude && (← isDefEq type (mkConst ``Progred.Value)) then
       let val ← evalExpr Value (mkConst ``Progred.Value) e
       return (⟨"", typeText, some val⟩ : Shown)
+    if ← isDefEq type (mkConst ``Float) then
+      let val ← evalExpr Float (mkConst ``Float) e
+      return (⟨Display.number val, typeText, none⟩ : Shown)
     -- By Repr if there is one, else by ToString.
     let shown ←
       try

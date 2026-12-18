@@ -288,7 +288,7 @@ private def fieldVisible (w : Window) (baseline : Offset) (room : Extent) : Bool
 /-- Fit whole offers on the roomier side, keeping the chosen offer in
 the list. A query scrolled out of the window takes its card with it. -/
 def completion (w : Window) (page : Page) : Option Over := do
-  guard (w.m.selection.bind (·.editing) |>.any (·.picker))
+  guard (w.m.selection.bind (·.editing) |>.any (!·.inLine))
   let (f, at_, room) ← typing w.m page
   let baseline := w.origin.y + at_.y
   guard (w.fieldVisible baseline room)

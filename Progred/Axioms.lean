@@ -273,6 +273,15 @@ or a new axiom. -/
 /-- info: 'Progred.Spec.asked_first' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.asked_first
 
+/-- info: 'Progred.Spec.integer_range' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.integer_range
+
+/-- info: 'Progred.Spec.decimal_edit' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.decimal_edit
+
+/-- info: 'Progred.Spec.begin_field' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.begin_field
+
 /-- info: 'Progred.Spec.text_written' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.text_written
 
@@ -332,6 +341,9 @@ or a new axiom. -/
 
 /-- info: 'Progred.Spec.reveal_stays' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.reveal_stays
+
+/-- info: 'Progred.Spec.scrub_origin' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.scrub_origin
 
 /-- info: 'Progred.Spec.scrub_drag_single_undo' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.scrub_drag_single_undo

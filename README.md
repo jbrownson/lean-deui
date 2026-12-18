@@ -349,8 +349,10 @@ and live 2D vector drawings (`drawing`, `line`, `circle`, `rect`,
 `point`, `polygon`, `polyline`, `label`, `linked`) rendered directly in
 evaluation outcomes and projections.
 
-In an empty document, click the prompt or press Tab to choose a starting
-point. Return makes a notebook and opens its first entry. Or type `draw`
+In an empty document, click the prompt or press Tab or Return to choose a
+starting point. Return on Notebook makes one and opens its first entry.
+If you cancel the entry, click **+ Add entry** or press Tab or Return
+to start again. Or, in the starting point picker, type `draw`
 and press Return for an editable drawing. Tab there opens the first shape.
 Typing searches ordinary values too. For instance, `not` finds the
 function before `notebook`. Raw GID keeps the ordinary picker.
@@ -443,6 +445,17 @@ there. Try `=` Tab `+` Tab `2` Tab `3` Return in a blank notebook entry.
 The first `=` starts a calculation. Inside it, `=` compares two values.
 Select the plus sign and type `*` Return to multiply the same two numbers.
 Escape cancels a pending change and Ctrl+Z undoes a completed one.
+
+An integer fits in 64 unsigned bits. Typing a decimal point or a minus
+sign in an integer changes it to a Float. It stays a Float if you later
+type a whole number. While a number is incomplete, the editor shows the
+last valid value, which is what calculations and saving use. Return
+leaves the draft open for correction. Escape drops the unfinished
+spelling. Use Ctrl+Z to undo the whole edit.
+
+When you add a field to a record, the new name is provisional until you
+supply its value. Escape at the empty value drops the name too. One
+Ctrl+Z removes a newly completed field and its new name together.
 
 `[`, `{` and `(` in an empty place make a list, a record and a cell; a
 leading `"` makes text. The arrows move over what's drawn. A record, a

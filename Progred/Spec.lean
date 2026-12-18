@@ -336,10 +336,18 @@ theorem reveal_stays (w : Boxed.Window) (at_ here : Point) (room : Extent)
     (within : w.scroll = w.within w.page w.scroll) : w.revealing.scroll = w.scroll :=
   Laws.reveal_stays w at_ here room selected drawn moved inside within
 
-/-- **A 2D number scrub drag collapses into a single undo step**: starting a
-scrub on a writable number and dragging through any sequence of pointer
-positions pushes exactly one undo step whose undo restores the exact original
-document. -/
+/-- Vertical movement alone changes no number and takes no undo step.
+Returning to the original column after a drag gives the exact starting bytes. -/
+theorem scrub_origin (m : Model) (sc : Scrub) (y : Int) (stepPx : Nat)
+    (active : m.scrub = some sc) :
+    Model.scrubBytes sc sc.originX y stepPx = Value.bytes8 sc.startBits ∧
+    (sc.started = false → Model.scrubTo m sc.originX y stepPx = none) := by
+  have same : Model.scrubBytes sc sc.originX y stepPx = Value.bytes8 sc.startBits := by
+    simp [Model.scrubBytes]
+  exact ⟨same, fun initial => by simp [Model.scrubTo, active, same, initial]⟩
+
+/-- Once a drag changes the number, the first write and any subsequent
+moves push one undo step that restores the exact original document. -/
 theorem scrub_drag_single_undo (m m0 m1 : Model) (o : Occ) (x0 y0 x1 y1 : Int) (stepPx : Nat)
     (more : List (Int × Int))
     (hstart : Model.scrubStart m o x0 y0 = some m0)
@@ -381,6 +389,49 @@ theorem typed_text (w : Boxed.Window) (sel : Selection) (e : Editing) (c : Char)
       ∀ here other, w.m.doc.location? (sel.path ++ [.key Kinds.bytes]) = some here →
         here.apart other → doc.valueAt other = w.m.doc.valueAt other :=
   Laws.typed_text w sel e c hq hs he line ht
+
+/-- An integer can be offered as a u64 exactly when it parses and fits.
+In particular, an oversized input never wraps to a smaller integer. -/
+theorem integer_range (s : String) (n : Nat) :
+    Model.parseNat? s = some n ↔ s.toNat? = some n ∧ n < UInt64.size := by
+  unfold Model.parseNat?
+  cases s.toNat? with
+  | none => simp
+  | some k =>
+    by_cases h : k < UInt64.size
+    · simp [Option.filter, h]
+      intro e
+      exact e ▸ h
+    · simp [Option.filter, h]
+      intro e
+      exact e ▸ Nat.le_of_not_gt h
+
+/-- Editing an integer to a signed or fractional number changes the
+kind and the payload together. If either write fails, neither sticks. -/
+theorem decimal_edit (m : Model) (path : Path) (v : Value) (n : Nat) (s : String) (x : Float)
+    (atPath : m.at? path = some v) (integer : v.u64? = some n) (notText : v.text? = none)
+    (decimal : Model.parseFloat? s = some x) (notNat : Model.parseNat? s = none) :
+    (m.writeLine path s).doc =
+      ((m.doc.set (path ++ [.key Kinds.isa]) (.cell Kinds.f64)).bind fun d =>
+        d.set (path ++ [.key Kinds.bytes]) (.blob (Value.bytes8 x.toBits))).getD m.doc := by
+  let ws : List Model.Write := [.set (path ++ [.key Kinds.isa]) (.cell Kinds.f64),
+    .set (path ++ [.key Kinds.bytes]) (.blob (Value.bytes8 x.toBits))]
+  have edit : m.writeLine path s = (m.write ws true).getD m := by
+    simp [Model.writeLine, atPath, Model.lineWrites, notText, integer, decimal, notNat, ws]
+  rw [edit]
+  have result := Model.write_doc m ws true
+  simp [ws, Model.Write.madeAll, Model.Write.made] at result
+  rw [← result]
+  cases m.write ws true <;> rfl
+
+/-- A new field name is only a proposed label until the value is supplied.
+It neither dirties a saved document nor consumes undo or redo history. -/
+theorem begin_field (m : Model) (path : Path) (name : String) :
+    let next := m.beginField path name
+    next.doc = m.doc ∧ next.dirty = m.dirty ∧ next.undo = m.undo ∧ next.redo = m.redo ∧
+      (next.selection.bind (·.newLabel)) = some name := by
+  unfold Model.beginField Model.fresh
+  cases m.ids <;> exact ⟨rfl, rfl, rfl, rfl, rfl⟩
 
 /-- Mapping any character index `i ≤ s.length` to `(row, col)` and back
 recovers the exact character index `i`. -/
@@ -457,7 +508,7 @@ theorem paste_same_text (m : Model) (sel : Selection) (caret anchor : Nat) (rest
     obtain ⟨v, hv, ht⟩ := Option.bind_eq_some_iff.mp literal
     have site : ({ m with typingRun := false } : Model).at? sel.path = some v := hv
     change v.text? = some line.text at ht
-    simp [Model.writeLine, site, ht]
+    simp [Model.writeLine, Model.lineWrites, site, ht]
   have paste : Model.pasted m line.selected none =
       Model.clipboardEdit m sel (line.put line.selected) false := by
     simp [Model.pasted, hs, he, Editing.picker, Model.multiline, edge, name, literal, writable, line]
@@ -799,7 +850,7 @@ theorem template_taken (m : Model) (name : String) (value : Value) :
   let changes : List Change := [.write ⟨.root, []⟩ (some value)]
   let made := m.enact changes false
   have hw : m.write [.set [] value] = some made := rfl
-  have ht : m.put [] value = made.settle [] := by unfold Model.put; rw [hw]; rfl
+  have ht : m.put [] value = made.settle [] := by unfold Model.put; simp only [Model.labelWrites, List.getLast?_nil, List.nil_append, hw]; rfl
   dsimp only [Model.templateOffer]
   rw [ht]
   have h := Laws.settle_fold made [] 32

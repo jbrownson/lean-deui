@@ -858,7 +858,7 @@ private theorem escape_closes_prompt (w : Window) : (w.step (plainKey Model.keyE
         unfold Model.key
         simp only [hsh, hcm, Bool.false_eq_true, ↓reduceIte, Bool.false_and]
         cases w.m.selection with
-        | none => simp [hnl, hnu, hnd', hnr', hnt]
+        | none => simp [hnl, hnu, hnd', hnr', hnr, hnt]
         | some sel =>
           dsimp only
           cases hed : sel.editing with
@@ -915,7 +915,7 @@ private theorem escape_closes_menu (w : Window) (hp : w.m.prompt = none) :
     unfold Model.key
     simp only [hsh, hcm, Bool.false_eq_true, ↓reduceIte, Bool.false_and]
     cases w.m.selection with
-    | none => simp [hnl, hnu, hnd', hnr', hnt, hm]
+    | none => simp [hnl, hnu, hnd', hnr', hnr, hnt, hm]
     | some sel =>
       dsimp only
       cases hed : sel.editing with
@@ -966,7 +966,7 @@ private theorem escape_readies (w : Window) (hq : quiet w) :
   simp only [hsh, hcm, Bool.false_eq_true, ↓reduceIte, Bool.false_and] at hs
   cases hsel : w.m.selection with
   | none =>
-    simp [hsel, hnl, hnu, hnd', hnr', hnt] at hs
+    simp [hsel, hnl, hnu, hnd', hnr', hnr, hnt] at hs
   | some sel =>
     rw [hsel] at hs
     dsimp only at hs
@@ -1021,7 +1021,7 @@ private theorem escape_clears (w : Window) (hq : quiet w) (hr : EscapeReady w.m)
   unfold Model.key
   simp only [hsh, hcm, Bool.false_eq_true, ↓reduceIte, Bool.false_and]
   cases hsel : w.m.selection with
-  | none => simp [hnl, hnu, hnd', hnr', hnt, hsel]
+  | none => simp [hnl, hnu, hnd', hnr', hnr, hnt, hsel]
   | some sel =>
     dsimp only
     rcases hr sel hsel with henone | ⟨hst, hat, hnp⟩
@@ -1373,14 +1373,14 @@ theorem text_written (m : Model) (sel : Selection) (f : Deui.Field)
         rfl
       by_cases same : (Value.record fields).text? = some f.text
       · have noWrite : Model.writeLine m sel.path f.text = m := by
-          simp [Model.writeLine, hfind, same]
+          simp [Model.writeLine, Model.lineWrites, hfind, same]
         unfold Model.at?
         rw [hretype, hretype_lib, noWrite]
         exact (congrArg (fun v => v.bind Value.text?) hfind).trans same
       have hwl_eq : Model.writeLine m sel.path f.text =
           (m.write [.set (sel.path ++ [.key Kinds.bytes]) (.blob f.text.toUTF8.toList)] (typing := true)).getD m := by
         unfold Model.writeLine
-        simp [hfind, htext, same]
+        simp [Model.lineWrites, hfind, htext, same]
       -- Show m.doc.set (sel.path ++ [.key Kinds.bytes]) (.blob f.text.toUTF8.toList) succeeds
       have hset_res : ∃ d', m.doc.set (sel.path ++ [.key Kinds.bytes]) (.blob f.text.toUTF8.toList) = some d' ∧
           d'.at? sel.path = some (.record (fields.set Kinds.bytes trivial (.blob f.text.toUTF8.toList))) := by
@@ -1673,7 +1673,7 @@ theorem pasted_value (m : Model) (sel : Selection) (text : String) (clip : Docum
     (hset : (m.doc.set sel.path v).isSome = true)
     (hacyc : AcyclicAt m.doc sel.path) :
     (Model.pasted m text (some clip)).at? sel.path = some v := by
-  let brought : List Model.Write := clip.cells.foldr (init := []) fun c d (acc : List Model.Write) =>
+  let brought : List Model.Write := clip.cells.foldr (init := m.labelWrites sel.path) fun c d (acc : List Model.Write) =>
     if m.doc.cells.contains c then acc else .define c d :: acc
   have hall : ∀ w ∈ brought, ∃ c d, w = .define c d ∧ m.doc.cells[c]? = none := by
     have hfold : ∀ (entries : List (CellId × Value)) (acc : List Model.Write),
@@ -1700,10 +1700,19 @@ theorem pasted_value (m : Model) (sel : Selection) (text : String) (clip : Docum
           · exact ih acc hacc w hmem
     intro w hw
     have heq : brought = clip.cells.toList.foldr
-        (fun kv acc => if m.doc.cells.contains kv.1 then acc else .define kv.1 kv.2 :: acc) [] := by
+        (fun kv acc => if m.doc.cells.contains kv.1 then acc else .define kv.1 kv.2 :: acc) (m.labelWrites sel.path) := by
       simp [brought, Std.ExtTreeMap.foldr_eq_foldr_toList]
     rw [heq] at hw
-    exact hfold clip.cells.toList [] (fun _ h => by cases h) w hw
+    refine hfold clip.cells.toList _ ?_ w hw
+    intro write mem
+    unfold Model.labelWrites at mem
+    split at mem <;> try contradiction
+    split at mem <;> try contradiction
+    split at mem <;> try contradiction
+    next absent =>
+      simp only [List.mem_singleton] at mem
+      exact ⟨_, _, mem, Std.ExtTreeMap.getElem?_eq_none (by
+        simp [Std.ExtTreeMap.mem_iff_contains, absent])⟩
   obtain ⟨db, hdb_made, hdb_root, hdb_cells⟩ := madeAll_defines_extends m.doc brought hall m.doc (fun _ _ h => h)
   -- Since m.doc.set sel.path v = some _, db.set sel.path v = some d2 and d2.at? sel.path = some v
   have hdb_set : ∃ d2, db.set sel.path v = some d2 ∧ d2.at? sel.path = some v := by
@@ -2307,10 +2316,13 @@ private theorem pressed_selection_and_caretIn (l : Look) (m : Model) (page : Pag
       have h := congrArg Read.library htr; exact h
     rw [hsel']
     dsimp only
-    have hwc_eq : m'.withCaret (m.withCaret sel false) = m.withCaret (m.withCaret sel false) := by
+    have hwc_eq : (m'.withCaret (m.withCaret sel false)).editing =
+        (m.withCaret (m.withCaret sel false)).editing := by
       have hpre' : m'.preset = m.preset := (congrArg Read.preset htr).trans rfl
+      generalize m.withCaret sel false = current
       unfold Model.withCaret Model.at?
       rw [hdoc', hlib', hpre']
+      split <;> rfl
     rw [hwc_eq, withCaret_idem m sel false]
     rfl
   rw [hp_eq]

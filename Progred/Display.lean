@@ -102,7 +102,13 @@ structure Selection where
   /-- For an entry being added to the root notebook: the path of the entry
   it's before, or of the entries for one at their end. Its part draws it. -/
   anchor : Option Path := none
+  /-- A new field name waiting for its first value. Its fresh key is
+  the last step of the path. Leaving the hole discards the name. -/
+  newLabel : Option String := none
   deriving DecidableEq, Inhabited
+
+def Selection.labelAt (s : Selection) (path : Path) : Option String :=
+  s.newLabel.filter fun _ => s.stage == .pending && s.path == path
 
 /-- Active 2D number scrubbing gesture: dragging horizontally adjusts the
 value, dragging upward makes steps coarser, and dragging downward makes steps
@@ -111,7 +117,7 @@ structure Scrub where
   path : Path
   originX : Int
   originY : Int
-  /-- Initial numeric value as IEEE-754 bits (gives exact `DecidableEq`). -/
+  /-- The original eight bytes, either an unsigned integer or IEEE-754 bits. -/
   startBits : UInt64
   /-- True for `f64`, false for `u64`. -/
   isFloat : Bool
@@ -391,13 +397,32 @@ def isOpen (path : Path) (c : CellId) (plain : Bool) : Bool :=
       | some (.key l) => l == Kinds.expression || (l != Kinds.isa && plain)
       | some .follow => false
 
-/-- A number as it's typed: no trailing zeros, and no point if it's whole. -/
-def number (x : Float) : String :=
-  let text := toString x
-  if text.contains '.' && !text.contains 'e' then
-    let trimmed := (text.dropEndWhile (· == '0')).toString
-    if trimmed.endsWith "." then (trimmed.dropEnd 1).toString else trimmed
-  else text
+private def decimalDigits (n places : Nat) : String :=
+  let digits := toString n
+  if places == 0 then digits
+  else if digits.length ≤ places then
+    "0." ++ String.ofList (List.replicate (places - digits.length) '0') ++ digits
+  else (digits.dropEnd places).toString ++ "." ++ (digits.takeEnd places).toString
+
+/-- Show enough decimal places that editing the displayed number starts
+from the stored value. Lean's ordinary Float display rounds to six places. -/
+def number (x : Float) : String := Id.run do
+  if x == 0 then return if x.toBits == 0 then "0" else "-0"
+  let .finite _ mantissa exponent _ := x.toModel.unpack | return toString x
+  let sign := if x < 0 then "-" else ""
+  if exponent ≥ 0 then return sign ++ toString (mantissa <<< exponent.toNat)
+  -- The exact value is mantissa / 2^places. Skip leading fractional zeros,
+  -- then try rounding at each place until the decimal reads back exactly.
+  let places := exponent.natAbs
+  let denominator := 2 ^ places
+  let start := (toString (denominator / mantissa)).length - 1
+  let mut scaled := mantissa * 10 ^ start
+  for d in [start:places] do
+    let rounded := (scaled + denominator / 2) / denominator
+    if Float.ofScientific rounded true d == x.abs then
+      return sign ++ decimalDigits rounded d
+    scaled := scaled * 10
+  return sign ++ decimalDigits (mantissa * 5 ^ places) places
 
 /-- A message's first line and the indented lines that continue it, on one
 line, cut short if it's long. -/

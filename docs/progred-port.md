@@ -859,7 +859,18 @@ driven under Xvfb):
   the document keep the ordinary picker. See `Spec.start_offers`,
   `Spec.library_start`, `Spec.template_taken`, `Spec.root_search` and
   `Spec.exact_offers_first`. Both `progred` and `progred_play` accept
-  `--lib file.gid` before the document.
+  `--lib file.gid` before the document. Return and Tab both open the
+  picker at an empty root or reopen the first slot in an empty notebook.
+  The last notebook insertion point is visible as **+ Add entry**.
+- A fresh record label lives in the selection until the first value is
+  written. Starting the field leaves the document, dirty flag and both
+  histories untouched (`Spec.begin_field`). The first write defines the
+  label in the same step, including when the value comes from a paste.
+- Integer input must fit an unsigned 64-bit value (`Spec.integer_range`).
+  A signed or fractional edit changes the kind and bytes together
+  (`Spec.decimal_edit`). An incomplete draft shows the value still in
+  use. Float fields and individual Float results use the same decimal
+  spelling, with enough places to read the value back.
 - The interactive window runs Skinny evaluation on a single worker.
   A pending edit or a newer queued model supersedes the worker's reply
   (`Spec.superseded_eval`). A current reply updates results, layouts and
@@ -883,8 +894,12 @@ driven under Xvfb):
   `Spec.reveal_wide_caret`). Consecutive wheel movements in a frame are
   rounded and clamped individually. Only the final position needs
   scene edits (`Window.wheels_ok`).
-- Ctrl/Cmd-drag scrubs numbers as one undo step. Live vector drawings
-  can link a graphic to a source value. One mark on the canvas holds
+- Ctrl/Cmd-drag scrubs numbers as one undo step. Vertical movement alone
+  makes no edit. Moving back to the original column restores the exact
+  number (`Spec.scrub_origin`, `Spec.scrub_drag_single_undo`). Once the
+  value changes, the drag counts as a step even if it ends where it
+  started. The unsaved marker tracks steps since the last save.
+- Live vector drawings can link a graphic to a source value. One mark on the canvas holds
   the links. Hover and Ctrl/Cmd-click use the last linked shape hit
   (`Spec.drawing_link_at`, `Spec.drawing_link_overlap`). Thin strokes
   and small circles get a minimum picking radius of three logical units.

@@ -372,7 +372,7 @@ private theorem label_value (look : CellId → Option Value) (w : Derived.View) 
        match Derived.slotOf fields key with
        | some i => .inr i
        | none => .inl ⟨p ++ [.key key], .hole, false, none⟩] := by
-  unfold Boxed.field Boxed.at_
+  simp only [Boxed.field, Boxed.at_]
   split <;> cases Derived.slotOf fields key with
   | some => rfl
   | none =>
