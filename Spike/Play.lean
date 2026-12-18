@@ -219,7 +219,7 @@ unsafe def candidates (t : Tally) (give2 : Model → IO (List Model.Edit)) (clip
   match e with
   | .key _ true _ | .text _ =>
     if quiet && next.m.menu.isNone && next.m.prompt.isNone then
-      if let some (at_, room) := next.page.selectedRoom then
+      if let some (at_, room) := next.presented.selectedRoom then
         let top : Offset := (next.margin : Offset) + at_.y - room.ascent
         let bottom : Offset := (next.margin : Offset) + at_.y + room.descent
         let view : Offset := ((next.height - next.bar : Pixels) : Offset)

@@ -170,17 +170,30 @@ theorem scroll_within (w : Boxed.Window) (e : App.Event)
   Laws.scroll_within w e h
 
 /-- **After a key, the selection shows**: with no menu or prompt open before
-or after a key press, the selection lies inside the viewport whenever it fits. -/
+or after a key press, the selection as drawn, including any movement of
+its panes, lies inside the viewport whenever it fits with space around it. -/
 theorem key_shows (w : Boxed.Window) (code mods : UInt32)
     (hq : Laws.quiet w) (hq' : Laws.quiet (w.step (.key code true mods))) :
     Laws.shows (w.step (.key code true mods)) :=
   Laws.key_shows w code mods hq hq'
 
 /-- **After text input, the selection shows**: with no menu or prompt open,
-typing text keeps the selection inside the viewport whenever it fits. -/
+the selection as drawn lies inside the viewport whenever it fits with
+space around it. -/
 theorem text_shows (w : Boxed.Window) (t : String) (hq : Laws.quiet w) :
     Laws.shows (w.step (.text t)) :=
   Laws.text_shows w t hq
+
+/-- **A pinned field stays put.** If pinning already shows the whole
+selection and the scroll is still within the page, revealing it leaves
+the vertical scroll alone. This also holds for nested panes. -/
+theorem reveal_stays (w : Boxed.Window) (at_ here : Point) (room : Extent)
+    (selected : w.page.selectedRoom = some (at_, room))
+    (drawn : w.presented.selectedRoom = some (here, room)) (moved : at_.y ≠ here.y)
+    (inside : w.scroll.count ≤ ((w.margin : Offset) + here.y - room.ascent).count ∧
+      ((w.margin : Offset) + here.y + room.descent).count ≤ w.scroll.count + (w.height - w.bar).count)
+    (within : w.scroll = w.within w.page w.scroll) : w.revealing.scroll = w.scroll :=
+  Laws.reveal_stays w at_ here room selected drawn moved inside within
 
 /-- **A 2D number scrub drag collapses into a single undo step**: starting a
 scrub on a writable number and dragging through any sequence of pointer
@@ -699,20 +712,30 @@ theorem pane_position (passed : Offset) (available frame body : Pixels) (fits : 
   split <;> simp [Pixels.count_sub, *] <;> omega
 
 /-- Once the pane's top reaches the margin, and while its bottom still
-fits in the pair, the body mark is exactly at the margin. This is the
-same mark position the pointer and drawing read. -/
+fits in the pair, the body mark is exactly at the margin, provided
+the contents end within the body. Drawing and presses use this mark. -/
 theorem pane_pinned (pin : Offset) (available : Pixels) (frame body : Extent)
     (kid : Boxes.Placed Mark) (fits : body.height ≤ available)
     (reached : 0 ≤ (pin + body.ascent).count)
     (inside : (pin + body.ascent).count + body.height.count ≤ frame.height.count)
-    (aligned : frame.ascent = body.ascent) :
+    (aligned : frame.ascent = body.ascent)
+    (contained : ∀ r, (Placed.mark Mark.paneBody body kid).measure.reach = some r →
+      r.bottom.count ≤ body.descent.count) :
     let pane := Placed.mark Mark.pane frame (.mark .paneBody body kid)
     (Boxed.pinPanes pin available pane).rooms[1]? =
       some (.paneBody, ⟨0, pin + body.ascent⟩, body) := by
   have move : Boxed.shiftAt pin available .pane frame (.mark .paneBody body kid) = pin + body.ascent := by
-    apply Offset.ext
-    simp only [Boxed.shiftAt, Boxed.paneShift, fits, aligned, ite_true, Offset.count_ofDevice, Pixels.count_sub]
-    omega
+    have shift : Boxed.paneShift (pin + frame.ascent) available frame.height body.height = pin + body.ascent := by
+      apply Offset.ext
+      simp only [Boxed.paneShift, fits, aligned, ite_true, Offset.count_ofDevice, Pixels.count_sub]
+      omega
+    simp only [Boxed.shiftAt, shift]
+    cases h : (Placed.mark Mark.paneBody body kid).measure.reach with
+    | none => rfl
+    | some r =>
+      have bound := contained r h
+      have height : body.ascent.count + body.descent.count ≤ available.count := fits
+      simp [show r.bottom.count + (pin.count + body.ascent.count) ≤ pin.count + available.count by omega]
   dsimp only
   rw [Boxed.pinPanes, move]
   split

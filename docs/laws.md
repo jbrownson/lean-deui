@@ -416,9 +416,11 @@ def scroll_within : Prop := ∀ (w : Window) (e : App.Event),
 
 `play_grounded` says the selection is drawn in the page. This says it's in
 the part of the page the window shows, when it's small enough to be.
+Use its position after the panes move. Its original place on the page
+may be far above the window while the field is still in view.
 
 ```lean
-def shows (w : Window) : Prop := ∀ at_ room, w.page.selectedRoom = some (at_, room) →
+def shows (w : Window) : Prop := ∀ at_ room, w.presented.selectedRoom = some (at_, room) →
   let top : Offset := (w.margin : Offset) + at_.y - room.ascent
   let bottom : Offset := (w.margin : Offset) + at_.y + room.descent
   let view : Offset := ((w.height - w.bar : Pixels) : Offset)
@@ -429,7 +431,12 @@ def key_shows : Prop := ∀ (w : Window) (code mods : UInt32),
   quiet w → quiet (w.step (.key code true mods)) → shows (w.step (.key code true mods))
 ```
 
-**Proved**: `Progred.Spec.key_shows` (unconditionally as stated, proved via vertical room containment `Deui.Boxes.Box.place_rooms_vertical` and `Progred.Boxed.Page.pieces_selectedRoom_bounds`), plus `Progred.Spec.text_shows` for text input. Also looked at 7,993 times, 0 failures.
+**Proved** by `Progred.Spec.key_shows` and, for text input,
+`Progred.Spec.text_shows`. The original check, before pinning, ran
+7,993 times with no failures. `Page.presented_room` proves that pinning
+leaves the selection alone or moves it down without passing the bottom
+edge. `Progred.Spec.reveal_stays` proves that revealing a fully visible
+pinned selection keeps a scroll position that's still within the page.
 
 ## 4. The clipboard
 

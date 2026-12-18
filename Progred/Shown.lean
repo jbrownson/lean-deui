@@ -44,7 +44,12 @@ contents before the row gave both sides the same height. -/
 def shiftAt (pin : Offset) (available : Pixels) (mark : Mark) (room : Boxes.Extent)
     (kid : Boxes.Placed Mark) : Offset :=
   match mark, kid with
-  | .pane, .mark .paneBody body _ => paneShift (pin + room.ascent) available room.height body.height
+  | .pane, .mark .paneBody body _ =>
+    let dy := paneShift (pin + room.ascent) available room.height body.height
+    -- A mark can enclose more than its stated height. Keep the entire
+    -- subtree in reach when moving it, including any nested panes.
+    if kid.measure.reach.all (fun r => r.bottom.count + dy.count ≤ pin.count + available.count)
+      then dy else 0
   | _, _ => 0
 
 mutual
@@ -97,7 +102,7 @@ end
 
 /-- Drawing and hit testing use the very same moved boxes. -/
 def Fitted.inView (f : Fitted) (pin : Offset) (available : Pixels) : Boxes.Placed Mark :=
-  if (Tree.top f.chose).note.panes && 0 < (pin + f.extent.ascent).count then
+  if (Tree.top f.chose).note.panes && 0 < (pin + f.extent.ascent).count && 0 < available.count then
     pinPanes pin available f.placed
   else f.placed
 
@@ -117,6 +122,176 @@ def presentedFrom (v : View) (top : Offset) : List Piece → List Piece
       here :: presentedFrom v bottom ps
 
 def Page.presented (page : Page) (v : View) : Page := ⟨presentedFrom v 0 page.pieces⟩
+
+section
+open Deui.Boxes
+
+/-- Pinning leaves a room alone or moves it down without passing the
+bottom edge of the view. In particular it preserves a missing room. -/
+inductive RoomMotion (edge : Int) : Option (Point × Extent) → Option (Point × Extent) → Prop where
+  | same (r) : RoomMotion edge r r
+  | down (a b : Point) (e : Extent) (lower : a.y.count ≤ b.y.count)
+      (fits : b.y.count + e.descent.count ≤ edge) : RoomMotion edge (some (a,e)) (some (b,e))
+
+private def translated (p : Point) (r : Option (Point × Extent)) :=
+  r.map fun (a, e) => (a + p, e)
+
+private theorem RoomMotion.translate {x y : Option (Point × Extent)} {edge limit : Int}
+    (h : RoomMotion edge x y) (p : Point) (fits : edge + p.y.count ≤ limit) :
+    RoomMotion limit (translated p x) (translated p y) := by
+  cases h with
+  | same => exact .same _
+  | down a b e lower inside =>
+    simp only [translated, Option.map_some]
+    apply RoomMotion.down <;> simp <;> omega
+
+private theorem shiftAt_bounds (pin : Offset) (available : Pixels) (m : Mark) (e : Extent)
+    (kid : Boxes.Placed Mark) :
+    let dy := shiftAt pin available m e kid
+    0 ≤ dy.count ∧ (dy ≠ 0 → ∀ r, kid.measure.reach = some r →
+      r.bottom.count + dy.count ≤ pin.count + available.count) := by
+  unfold shiftAt
+  split
+  · dsimp only
+    split
+    · next h =>
+      constructor
+      · unfold paneShift; split <;> simp <;> omega
+      · intro _ r hr
+        simpa [hr] using h
+    · simp
+  · simp
+
+private def indexed (rs : List (Mark × Point × Extent)) (i : Nat) := rs[i]?.map (·.2)
+
+private theorem moved_room (pin : Offset) (available : Pixels) (m : Mark) (e : Extent)
+    (kid : Boxes.Placed Mark) (sound : kid.sound = true) (i : Nat)
+    (nonzero : shiftAt pin available m e kid ≠ 0) (moved : Option (Point × Extent))
+    (ih : RoomMotion ((pin - shiftAt pin available m e kid).count + available.count)
+      (indexed kid.rooms i) moved) :
+    let dy := shiftAt pin available m e kid
+    RoomMotion (pin.count + available.count) (indexed kid.rooms i) (translated ⟨0, dy⟩ moved) := by
+  have bounds := shiftAt_bounds pin available m e kid
+  generalize hd : shiftAt pin available m e kid = dy at *
+  dsimp only at *
+  generalize hr : indexed kid.rooms i = original at *
+  cases ih with
+  | down a b r lower fits =>
+    simp only [translated, Option.map_some]
+    apply RoomMotion.down <;> simp at * <;> omega
+  | same =>
+    cases moved with
+    | none => exact .same _
+    | some pair =>
+      obtain ⟨a,r⟩ := pair
+      simp only [translated, Option.map_some]
+      obtain ⟨x, hx, he⟩ := Option.map_eq_some_iff.mp hr
+      obtain ⟨reach, found, covers⟩ := Placed.over_rooms kid sound x (List.mem_of_getElem? hx)
+      have bottom := covers.bottom
+      rw [he] at bottom
+      have fit := bounds.2 nonzero reach found
+      apply RoomMotion.down <;> simp [Reach.of] at * <;> omega
+
+mutual
+private theorem pinPanes_room (pin : Offset) (available : Pixels) :
+    ∀ p : Boxes.Placed Mark, p.sound = true → ∀ i : Nat,
+    RoomMotion (pin.count + available.count) (indexed p.rooms i)
+      (indexed (pinPanes pin available p).rooms i)
+  | .shapes .., _, _ => .same _
+  | .mark m e kid, h, i => by
+    simp only [pinPanes, Placed.rooms]
+    cases i with
+    | zero => exact .same _
+    | succ i =>
+      have hk : kid.sound = true := h
+      have ih := pinPanes_room (pin - shiftAt pin available m e kid) available kid hk i
+      split
+      · next hz =>
+        have eq := eq_of_beq hz
+        simpa [indexed, eq] using ih
+      · next hz => simpa [indexed, Placed.grouped, Placed.rooms, Placed.roomsAmong, translated,
+          Function.comp_def] using moved_room pin available m e kid hk i (by simpa using hz) _ ih
+  | .group _ kids, h, i => pinChildren_room pin available kids (Placed.sound_group h).2 i
+
+private theorem pinChildren_room (pin : Offset) (available : Pixels) :
+    ∀ ps : List (Point × Boxes.Placed Mark), Placed.soundAmong ps = true → ∀ i : Nat,
+    RoomMotion (pin.count + available.count) (indexed (Placed.roomsAmong ps) i)
+      (indexed (Placed.roomsAmong (pinChildren pin available ps)) i)
+  | [], _, _ => .same _
+  | (p, kid) :: rest, h, i => by
+    obtain ⟨hk, hr⟩ := Placed.sound_cons h
+    have len := congrArg List.length (pinPanes_marks (pin - p.y) available kid).2
+    simp only [List.length_map] at len
+    simp only [indexed, Placed.roomsAmong, pinChildren]
+    by_cases hi : i < kid.rooms.length
+    · rw [List.getElem?_append_left (by simpa using hi), List.getElem?_append_left (by simpa [len] using hi)]
+      have ih := pinPanes_room (pin - p.y) available kid hk i
+      simpa [indexed, translated, Function.comp_def] using
+        ih.translate (limit := pin.count + available.count) p (by simp; omega)
+    · rw [List.getElem?_append_right (by simp; omega), List.getElem?_append_right (by simp [len]; omega),
+        List.length_map, List.length_map, len]
+      exact pinChildren_room pin available rest hr _
+end
+
+private theorem presentedFrom_room (v : View) (top : Offset) (edge : Int)
+    (limit : 0 < v.available.count → v.pin.count + v.available.count ≤ edge) (ps : List Piece)
+    (good : ∀ p ∈ ps, p.fitted.placed.sound = true ∧ p.room = p.at_.bind p.fitted.roomAt) :
+    RoomMotion edge (Page.selectedRoomFrom top ps)
+      (Page.selectedRoomFrom top (presentedFrom v top ps)) := by
+  induction ps generalizing top with
+  | nil => exact .same _
+  | cons p ps ih =>
+    rw [presentedFrom]
+    split
+    · exact .same _
+    have next := ih (top + (p.height : Offset)) (fun q h => good q (List.mem_cons_of_mem _ h))
+    dsimp only
+    split
+    · let base : Point := ⟨0, top + p.fitted.extent.ascent⟩
+      let pin := v.pin - base.y
+      let f : Fitted := {p.fitted with placed := p.fitted.inView pin v.available}
+      have move : RoomMotion edge (translated base p.room)
+          (translated base (p.at_.bind f.roomAt)) := by
+        obtain ⟨sound, found⟩ := good p (by simp)
+        rw [found]
+        cases p.at_ with
+        | none => exact .same _
+        | some i =>
+          simp only [Option.bind_some, f, Fitted.roomAt, Fitted.inView]
+          split
+          · next h =>
+            rw [Placed.roomAt_rooms i _ sound, Placed.roomAt_rooms i _ (pinPanes_marks _ _ _).1]
+            have bound := limit (by simpa using (Bool.and_eq_true_iff.mp h).2)
+            exact (pinPanes_room pin v.available _ sound i).translate base (by simp [pin]; omega)
+          · exact .same _
+      simp only [Page.selectedRoomFrom]
+      change RoomMotion edge (match p.room with
+        | some (a,r) => some (a + base,r)
+        | none => _) (match p.at_.bind f.roomAt with
+        | some (a,r) => some (a + base,r)
+        | none => _)
+      cases hp : p.room <;> cases hq : p.at_.bind f.roomAt <;>
+        simp only [hp, hq, translated, Option.map_none, Option.map_some] at move
+      · exact next
+      · cases move
+      · cases move
+      · exact move
+    · simp only [Page.selectedRoomFrom]
+      cases p.room
+      · exact next
+      · exact .same _
+
+/-- The selection on a laid out page stays where it was or follows a
+pane down as far as the bottom of the view allows. -/
+theorem Page.presented_room (s : Setting) (d : Document) (seen : Display.Seen) (sel : Option Selection)
+    (v : View) (edge : Int) (limit : 0 < v.available.count → v.pin.count + v.available.count ≤ edge) :
+    let page : Page := ⟨Boxed.pieces s d seen sel⟩
+    RoomMotion edge page.selectedRoom (page.presented v).selectedRoom := by
+  apply presentedFrom_room v 0 edge limit
+  intro p hp
+  obtain ⟨e, _, rfl⟩ := List.mem_map.mp hp
+  exact ⟨(Fitted.of_true _ _).2.2.1, rfl⟩
+end
 
 /-- How much of a part shows: all of it, or what's between two heights
 from its baseline. -/

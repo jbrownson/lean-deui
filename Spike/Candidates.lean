@@ -169,7 +169,7 @@ def scroll_within : Prop := ∀ (w : Window) (e : App.Event),
 
 /-- A window that shows its selection, where there's room for the whole of
 it: it's between the top of what's seen and the bottom. -/
-def shows (w : Window) : Prop := ∀ at_ room, w.page.selectedRoom = some (at_, room) →
+def shows (w : Window) : Prop := ∀ at_ room, w.presented.selectedRoom = some (at_, room) →
   let top : Offset := (w.margin : Offset) + at_.y - room.ascent
   let bottom : Offset := (w.margin : Offset) + at_.y + room.descent
   let view : Offset := ((w.height - w.bar : Pixels) : Offset)

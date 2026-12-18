@@ -1828,14 +1828,50 @@ theorem pasted_value (m : Model) (sel : Selection) (text : String) (clip : Docum
 
 /-! ### 4.8 After a key or text event, the selection shows (Candidate 3.9) -/
 
-/-- A window that shows its selection, where there's room for the whole of
-it: it's between the top of what's seen and the bottom. -/
-def shows (w : Window) : Prop := ∀ at_ room, w.page.selectedRoom = some (at_, room) →
+def visibleWhenItFits (w : Window) (r : Option (Point × Extent)) : Prop :=
+  ∀ at_ room, r = some (at_, room) →
   let top : Offset := (w.margin : Offset) + at_.y - room.ascent
   let bottom : Offset := (w.margin : Offset) + at_.y + room.descent
   let view : Offset := ((w.height - w.bar : Pixels) : Offset)
   (bottom - top).count + 2 * ((w.d.px 8 : Pixels) : Offset).count ≤ view.count →
     w.scroll.count ≤ top.count ∧ bottom.count ≤ w.scroll.count + view.count
+
+/-- The selection, where it is drawn after pinning, lies between the
+visible edges whenever there is room for it and a little space around it. -/
+def shows (w : Window) : Prop := visibleWhenItFits w w.presented.selectedRoom
+
+private theorem selection_motion (w : Window) :
+    RoomMotion (w.scroll.count + (w.height - w.bar).count - w.margin.count)
+      w.page.selectedRoom w.presented.selectedRoom := by
+  unfold Window.presented Window.page
+  rw [Kept.pieces_eq]
+  apply Page.presented_room
+  simp [Window.view, Window.viewAt, Window.origin, Pixels.count_sub]
+  omega
+
+private theorem shows_of_page (w : Window) (h : visibleWhenItFits w w.page.selectedRoom) :
+    shows w := by
+  unfold shows Window.presented at *
+  have move := selection_motion w
+  unfold Window.presented at move
+  generalize w.page.selectedRoom = x at *
+  generalize (w.page.presented w.view).selectedRoom = y at *
+  cases move with
+  | same => exact h
+  | down a b r lower fits =>
+    intro at_ room found
+    cases found
+    have bounds := h a r rfl
+    simp at bounds fits ⊢
+    omega
+
+private theorem shows_of_none (w : Window) (h : w.page.selectedRoom = none) : shows w :=
+  shows_of_page w (by intro a r found; rw [h] at found; cases found)
+
+private theorem shows_across (w : Window) (across : Offset) (h : shows w) :
+    shows (w.scrolled w.scroll across) := by
+  unfold Window.scrolled
+  split <;> exact h
 
 /-- A window's selected room lies vertically within `[0, w.page.height]`. -/
 theorem window_selectedRoom_bounds (w : Window) (at_ : Point) (room : Extent)
@@ -1857,23 +1893,51 @@ private theorem scrolled_fields (w : Window) (to across : Offset) :
   · next h => exact ⟨h.1.symm, rfl, rfl, rfl⟩
   · exact ⟨rfl, rfl, rfl, rfl⟩
 
+/-- Revealing a pinned selection that's already fully visible preserves
+the vertical scroll, provided the scroll is still within the page. -/
+theorem reveal_stays (w : Window) (at_ here : Point) (room : Extent)
+    (selected : w.page.selectedRoom = some (at_, room))
+    (drawn : w.presented.selectedRoom = some (here, room)) (moved : at_.y ≠ here.y)
+    (inside : w.scroll.count ≤ ((w.margin : Offset) + here.y - room.ascent).count ∧
+      ((w.margin : Offset) + here.y + room.descent).count ≤ w.scroll.count + (w.height - w.bar).count)
+    (within : w.scroll = w.within w.page w.scroll) : w.revealing.scroll = w.scroll := by
+  simp only [Window.revealing, selected]
+  rw [(scrolled_fields _ _ _).1]
+  have pin : w.pinnedVisible at_ = true := by
+    simpa [Window.pinnedVisible, Window.withinHeight_layout, ← within, drawn, moved] using inside
+  rw [Window.withinHeight_layout]
+  unfold Window.revealTarget
+  dsimp only
+  by_cases same : w.revealDown at_ room = w.scroll <;> simp [same, pin, ← within]
+
 /-- `Window.revealing` always shows the selection when it fits the viewport. -/
 theorem revealing_shows (w : Window) : shows w.revealing := by
-  intro at_ room hsr
+  unfold Window.revealing
   dsimp only
-  intro hfits
-  unfold Window.revealing at hsr hfits ⊢
-  dsimp only at hsr hfits ⊢
   cases hwr : w.page.selectedRoom with
-  | none =>
-    simp only [hwr] at hsr
-    cases hsr
+  | none => exact shows_of_none _ hwr
   | some pr =>
-    simp only [hwr] at hsr hfits ⊢
+    dsimp only
+    unfold Window.revealTarget
+    dsimp only
+    split
+    · next hit =>
+      have pin := (Bool.and_eq_true_iff.mp hit).2
+      simp only [Window.pinnedVisible, Bool.and_eq_true, beq_iff_eq] at pin
+      rw [pin.1]
+      apply shows_across
+      intro at_ room hsr
+      dsimp only
+      intro _
+      simp only [hsr, Option.any_some, Bool.and_eq_true, decide_eq_true_eq] at pin
+      exact ⟨pin.2.1.2, pin.2.2⟩
+    apply shows_of_page
+    intro at_ room hsr
+    dsimp only
+    intro hfits
     let spare : Offset := w.d.px 8
     let baseline : Offset := (w.margin : Offset) + pr.1.y
-    let shown := Deui.Boxes.revealed w.scroll (w.height - w.bar) (baseline - pr.2.ascent - spare)
-      (baseline + pr.2.descent + spare)
+    let shown := w.revealDown pr.1 pr.2
     obtain ⟨hscroll, hpage, hd, hh⟩ := scrolled_fields w (w.withinHeight w.layout.height shown) (w.revealAcross pr.1 pr.2)
     rw [hpage, hwr] at hsr
     injection hsr with hpr
@@ -1901,6 +1965,9 @@ theorem revealing_shows (w : Window) : shows w.revealing := by
       omega
     have hrev := Deui.Boxes.revealed_shows w.scroll view (baseline - pr.2.ascent - spare)
       (baseline + pr.2.descent + spare) hfit_spare
+    have hshown : shown = revealed w.scroll view (baseline - pr.2.ascent - spare)
+        (baseline + pr.2.descent + spare) := ite_eq_left hfit_spare
+    rw [← hshown] at hrev
     have hrev1 : shown.count ≤ (baseline - pr.2.ascent - spare).count := hrev.1
     have hrev2 : (baseline + pr.2.descent + spare).count ≤ shown.count + (view.count : Int) := hrev.2
     have htop_nonneg : 0 ≤ top.count := by
@@ -1928,18 +1995,13 @@ theorem scrolledTo_reveal_shows (w : Window) (top : Bool) : shows (w.scrolledTo 
   let w2 := w1.revealing
   have hshow2 : shows w2 := revealing_shows w1
   show shows (w2.scrolled (w2.withinHeight w2.layout.height w2.scroll) (w2.withinWidth w2.across))
-  intro at_ room hsr
-  dsimp only
-  intro hfits
-  obtain ⟨hscroll, hpage, hd, hh⟩ := scrolled_fields w2 (w2.withinHeight w2.layout.height w2.scroll) (w2.withinWidth w2.across)
-  rw [hpage] at hsr
+  cases hwr : w1.page.selectedRoom
+  · apply shows_of_none
+    rw [Window.scrolled_page, Window.revealing_page, hwr]
+  rename_i pair
+  obtain ⟨at_, room⟩ := pair
   have hwithin : w2.withinHeight w2.layout.height w2.scroll = w2.scroll := by
-    have hwr : w1.page.selectedRoom = some (at_, room) := by
-      rwa [Window.revealing_page] at hsr
-    let target := w1.withinHeight w1.layout.height
-      (Deui.Boxes.revealed w1.scroll (w1.height - w1.bar)
-        ((w1.margin : Offset) + at_.y - room.ascent - (w1.d.px 8 : Offset))
-        ((w1.margin : Offset) + at_.y + room.descent + (w1.d.px 8 : Offset)))
+    let target := w1.withinHeight w1.layout.height (w1.revealTarget at_ room)
     have hw2_eq : w2 = w1.scrolled target (w1.revealAcross at_ room) := by
       show w1.revealing = w1.scrolled target (w1.revealAcross at_ room)
       unfold Window.revealing
@@ -1959,10 +2021,8 @@ theorem scrolledTo_reveal_shows (w : Window) (top : Bool) : shows (w.scrolledTo 
     change w1.within w1.page (w1.withinHeight w1.layout.height _) = w1.withinHeight w1.layout.height _
     rw [Window.withinHeight_layout]
     exact within_idem w1 w1.page _
-  dsimp only [Window.margin, Window.bar] at hfits ⊢
-  rw [hd, hh] at hfits ⊢
-  rw [hscroll, hwithin]
-  exact hshow2 at_ room hsr hfits
+  rw [hwithin]
+  exact shows_across _ _ hshow2
 
 /-- When nothing is selected, `selectedRoom` is `none`. -/
 private theorem selectedRoom_none_of_selection_none (w : Window) (h : w.m.selection = none) :
@@ -2018,9 +2078,7 @@ theorem settled_shows (w : Window) (hr : w.m.reveal = true) : shows w.settled :=
       rw [Window.scrolledTo_m, Window.edited_m,
         Editor.emitted_all w.m { w.grounding.1 with reveal := false, toTop := false } (Window.grounding_base w)]
       exact hsel_none
-    intro at_ room hsr _
-    rw [selectedRoom_none_of_selection_none _ hm_none] at hsr
-    cases hsr
+    exact shows_of_none _ (selectedRoom_none_of_selection_none _ hm_none)
 
 private theorem grounding_menu (w : Window) : w.grounding.1.menu = w.m.menu := by
   have hc : (Model.caretIn w.m).menu = w.m.menu := by

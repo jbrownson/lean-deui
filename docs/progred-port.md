@@ -794,9 +794,14 @@ driven under Xvfb):
   (`Spec.evaluation_reuse`). Error names and paths are resolved anew.
 - A projection can compose two layouts with `panes`, including another
   pair or a `part` for an editable field. The pair shares the page's
-  scroll. A side that fits stays visible within the pair. Both sides
-  stack below 600 logical units between the page margins. Plain and Raw
-  GID expose the underlying data. Rust interprets rows and columns at
+  scroll. A side that fits stays visible within the pair. Revealing a
+  field already in view because of pinning leaves the vertical scroll
+  alone while it's still within the page (`Spec.reveal_stays`). Keyboard
+  navigation checks where the field is drawn (`Spec.key_shows`,
+  `Spec.text_shows`). In text taller than the window it follows the
+  caret's row. Both sides stack below 600 logical units between the page
+  margins. Plain and Raw
+  Rust interprets rows and columns at
   the root of a view in `workspace.rs`. Here a pair works anywhere a
   layout does, and the GID reader knows nothing of panes. In the full
   window, horizontal wheel movement pans the page and keyboard navigation
@@ -836,9 +841,7 @@ Not here yet:
 
 - Document panes share scrolling and have no draggable divider. Their
   breakpoint uses the width of the page, even for a nested pair.
-  Keyboard reveal still uses the selection's original vertical position.
-  Typing in a pinned field can scroll the other side back up. The
-  editor's separate Split Pane command still has two independently
+  The editor's separate Split Pane command still has two independently
   scrolled views and presets. Horizontal panning is off in that mode.
 - Names made of parts.
 - Of hover: the other places what the pointer is on is are marked for a

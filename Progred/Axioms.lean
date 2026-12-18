@@ -174,6 +174,9 @@ or a new axiom. -/
 /-- info: 'Progred.Spec.pane_marks' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.pane_marks
 
+/-- info: 'Progred.Boxed.Page.presented_room' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Boxed.Page.presented_room
+
 /-- info: 'Progred.Boxed.pinPanes_marks' depends on axioms: [propext] -/
 #guard_msgs in #print axioms Progred.Boxed.pinPanes_marks
 
@@ -278,6 +281,9 @@ or a new axiom. -/
 
 /-- info: 'Progred.Spec.text_shows' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.text_shows
+
+/-- info: 'Progred.Spec.reveal_stays' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.reveal_stays
 
 /-- info: 'Progred.Spec.scrub_drag_single_undo' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.scrub_drag_single_undo

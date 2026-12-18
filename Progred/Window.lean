@@ -346,17 +346,47 @@ def revealAcross (w : Window) (at_ : Point) (room : Extent) : Offset :=
     else (at_.x, at_.x + room.width)
   w.withinWidth (revealed w.across width left right)
 
-/-- The window scrolled so the selection shows, with a little room round
-it. -/
+/-- Reveal the whole selection when it fits. For taller text, follow
+the row of the caret. An oversized value without a caret is shown
+from its start, without alternating between opposite ends. -/
+def revealDown (w : Window) (at_ : Point) (room : Extent) : Offset :=
+  let view := w.height - w.bar
+  let spare : Offset := w.d.px 8
+  let baseline := (w.margin : Offset) + at_.y
+  let top := baseline - room.ascent - spare
+  let bottom := baseline + room.descent + spare
+  if bottom.count - top.count ≤ view.count then
+    revealed w.scroll view top bottom
+  else
+    match typing w.m w.page with
+    | some (field, origin, _) =>
+      let rows := textRows w.look origin
+      let y := (w.margin : Offset) + rows.topAt (lineColOf field.text field.caret).1
+      let pad := min (w.d.px 8) (view - rows.height).half
+      if rows.height ≤ view then revealed w.scroll view (y - pad) (y + rows.height + pad) else y
+    | none => top
+
+/-- A pinned selection already fully visible at the current scroll.
+Only consult the moved boxes when a vertical scroll is possible. -/
+def pinnedVisible (w : Window) (at_ : Point) : Bool :=
+  w.withinHeight w.layout.height w.scroll == w.scroll &&
+  w.presented.selectedRoom.any fun (here, room) =>
+    let y := (w.margin : Offset) + here.y
+    at_.y != here.y && w.scroll.count ≤ (y - room.ascent).count &&
+      (y + room.descent).count ≤ w.scroll.count + (w.height - w.bar).count
+
+def revealTarget (w : Window) (at_ : Point) (room : Extent) : Offset :=
+  let down := w.revealDown at_ room
+  if down != w.scroll && w.pinnedVisible at_ then w.scroll else down
+
+/-- Reveal in document coordinates unless a pane has already brought
+the selection into view. Horizontal panning is independent. -/
 def revealing (w : Window) : Window :=
   let page := w.page
   match page.selectedRoom with
   | none => w
   | some (at_, room) =>
-    let spare : Offset := w.d.px 8
-    let baseline : Offset := (w.margin : Offset) + at_.y
-    let shown := revealed w.scroll (w.height - w.bar) (baseline - room.ascent - spare) (baseline + room.descent + spare)
-    w.scrolled (w.withinHeight w.layout.height shown) (w.revealAcross at_ room)
+    w.scrolled (w.withinHeight w.layout.height (w.revealTarget at_ room)) (w.revealAcross at_ room)
 
 /-- The model a window settles on, and whether the window is to be
 scrolled to its selection: a selection resting on a line has the caret
