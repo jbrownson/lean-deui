@@ -122,15 +122,11 @@ column is nobody's but the column's, and a column that draws nothing
 isn't pointed at. -/
 def occAt (piece : Piece) (p : Point) : Option Occ := (piece.fitted.placed.roomsAt p).findSome? (·.1.stop?)
 
-/-- What the pointer is on, with the piece it's in and where its room is
-from the page's top left. -/
-def under (page : Page) (p : Point) : Option (Piece × Occ × Point × Extent) :=
-  (page.pieceAt p).bind fun (at_, piece) =>
-    -- The marks whose rooms the point is in, the innermost first.
-    let found := piece.fitted.placed.roomsAt (p - at_)
-    (found.findSome? (·.1.stop?)).bind fun o =>
-      -- Of the rooms marked as that occurrence's, the outermost.
-      (found.filter (·.1.stop? == some o)).getLast?.map fun (_, origin, room) => (piece, o, origin + at_, room)
+/-- Among the rooms at a point, innermost first, take the outermost
+room of the first occurrence. -/
+def under (at_ : Point) (found : List (Mark × Point × Extent)) : Option (Occ × Point × Extent) :=
+  (found.findSome? (·.1.stop?)).bind fun o =>
+    (found.filter (·.1.stop? == some o)).getLast?.map fun (_, origin, room) => (o, origin + at_, room)
 
 /-- Where the carets stand in a line's text as it's drawn, in pixels of
 the screen's from its start. -/
@@ -165,24 +161,78 @@ def textAlong (l : Look) (text : String) (origin p : Point) : Array Nat × Nat :
         build (r + 1) (acc ++ cs) rest
     (build 0 #[] lines, x + 1)
 
-/-- Look inside only the canvases under the pointer. Link rooms returned
-to the caller are relative to the page, just like other marks. -/
-def drawingLink (at_ p : Point) (rooms : List (Mark × Point × Extent)) :
-    Option (LinkTarget × Point × Extent) :=
+private def squared (x y : Int) := x * x + y * y
+
+/-- Distance to the finite stroke, including its ends. Compare squared
+distances so even a short diagonal needs no rounding or division. -/
+private def nearSegment (p a b : Point) (radius : Int) : Bool :=
+  let x := (p.x - a.x).count
+  let y := (p.y - a.y).count
+  let dx := (b.x - a.x).count
+  let dy := (b.y - a.y).count
+  let along := x * dx + y * dy
+  let lengthSquared := squared dx dy
+  let limit := radius * radius
+  if along ≤ 0 then decide (squared x y ≤ limit)
+  else if lengthSquared ≤ along then decide (squared (x - dx) (y - dy) ≤ limit)
+  else
+    let cross := x * dy - y * dx
+    decide (cross * cross ≤ limit * lengthSquared)
+
+/-- A horizontal ray counts upward and downward crossings in opposite
+directions. Include just one end of an edge at a vertex. -/
+private def crossing (p a b : Point) : Int :=
+  let cross := (b.x - a.x).count * (p.y - a.y).count - (b.y - a.y).count * (p.x - a.x).count
+  if a.y.count ≤ p.y.count ∧ p.y.count < b.y.count ∧ 0 < cross then 1
+  else if b.y.count ≤ p.y.count ∧ p.y.count < a.y.count ∧ cross < 0 then -1
+  else 0
+
+/-- Test the shape in canvas coordinates. Give small dots and thin
+strokes a minimum picking radius of three logical units. Labels use
+their measured text room. -/
+def _root_.Progred.GraphicLink.hits (link : GraphicLink) (p : Point) : Bool :=
+  if !link.room.holds (p - link.origin) then false else
+  let d := link.density
+  let point (x y : Int) : Point := ⟨Look.coordOffset d x, Look.coordOffset d y⟩
+  let length (n : Nat) : Int := (Look.coordPixels d n).count
+  match link.graphic with
+  | .line x y u v thick .. => nearSegment p (point x y) (point u v) (Look.strokeRadius d thick)
+  | .circle x y r .. =>
+    let delta := p - point x y
+    let size := Look.hitRadius d (length r)
+    decide (squared delta.x.count delta.y.count ≤ size * size)
+  | .rect x y w h round .. =>
+    let delta := p - point x y
+    let r := min (length round) (min (length w / 2) (length h / 2))
+    let inset (q size : Int) := max 0 (max (r - q) (q - (size - r)))
+    decide (squared (inset delta.x.count (length w)) (inset delta.y.count (length h)) ≤ r * r)
+  | .polyline pts thick .. =>
+    let ps := pts.map fun (x, y) => point x y
+    let radius := Look.strokeRadius d thick
+    (ps.zip ps.tail).any fun (a, b) => nearSegment p a b radius
+  | .polygon pts .. =>
+    let ps := pts.map fun (x, y) => point x y
+    let edges := ps.zip (ps.tail ++ ps.take 1)
+    edges.foldl (fun n (a, b) => n + crossing p a b) (0 : Int) != 0
+  | .label .. => true
+
+/-- The topmost linked shape at the pointer and its canvas's corner
+in page coordinates. Hover and command-click share this lookup. -/
+def drawingHit (at_ p : Point) (rooms : List (Mark × Point × Extent)) :
+    Option (GraphicLink × Point) :=
   rooms.findSome? fun (mark, origin, _) =>
     match mark with
     | .drawing links =>
       let corner := origin + at_
       let localPoint := p - corner
-      (links.find? fun link => link.room.holds (localPoint - link.origin)).map fun link =>
-        (link.target, link.origin + corner, link.room)
+      (links.find? fun link => link.hits localPoint).map (·, corner)
     | _ => none
 
-/-- The source link of a drawing graphic under a point, if any, with its room
-from the page's top left. -/
-def linkUnder (page : Page) (p : Point) : Option (LinkTarget × Point × Extent) :=
-  (page.pieceAt p).bind fun (at_, piece) =>
-    drawingLink at_ p (piece.fitted.placed.roomsAt (p - at_))
+/-- The source and page-relative bounds of the hit graphic. -/
+def linkUnder (page : Page) (p : Point) : Option (LinkTarget × Point × Extent) := do
+  let (at_, piece) ← page.pieceAt p
+  let (link, corner) ← drawingHit at_ p (piece.fitted.placed.roomsAt (p - at_))
+  return (link.target, link.origin + corner, link.room)
 
 /-- Whether an occurrence matches a drawing link target: either its cell
 matches `.cell c`, or its path matches `.path p`. -/

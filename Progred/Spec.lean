@@ -796,18 +796,16 @@ theorem choose_stopMarks_eq (b : Box Mark) (hc : StopsConsistent b) (room ribbon
     boxStops (b.choose room ribbon) = boxStops b :=
   ViewLaws.choose_stopMarks_eq b hc room ribbon
 
-/-- A placed drawing picks the last linked graphic whose bounds contain
-the pointer. The returned rectangle is in page coordinates, even when
-the canvas has moved. Outside the canvas there is no link. -/
+/-- Hover and command-click pick the last linked graphic hit by the
+pointer in canvas coordinates. Outside the canvas there is no link. -/
 theorem drawing_link_at (l : Look) (kids : Array (Box Mark)) (width height : Nat)
     (gs : List Graphic) (given : Extent) (corner p : Point) :
     let canvas := (Form.drawing width height gs).box l kids
     let size : Extent := ⟨l.density.px width, 0, l.density.px height⟩
     let links := gs.filterMap (l.graphicLink size.width size.height)
-    Boxed.drawingLink corner p ((canvas.place given).roomsAt (p - corner)) =
+    Boxed.drawingHit corner p ((canvas.place given).roomsAt (p - corner)) =
       if size.holds (p - corner) then
-        (links.filter fun link => link.room.holds (p - (link.origin + corner))).getLast?.map
-          fun link => (link.target, link.origin + corner, link.room)
+        (links.filter fun link => link.hits (p - corner)).getLast?.map (·, corner)
       else none := by
   have zero : (⟨0, 0⟩ : Point) + corner = corner := by
     cases corner
@@ -818,10 +816,25 @@ theorem drawing_link_at (l : Look) (kids : Array (Box Mark)) (width height : Nat
     simp [Extent.height]
   simp only [Form.box, Box.place, Box.natural, Bool.false_eq_true, ↓reduceIte, Placed.roomsAt, h]
   split
-  · simp only [Boxed.drawingLink, List.nil_append, List.findSome?_cons, zero, Point.sub_sub,
+  · simp only [Boxed.drawingHit, List.nil_append, List.findSome?_cons, zero,
       ← List.head?_filter, List.filter_reverse, List.head?_reverse, List.findSome?_nil]
     split <;> symm <;> assumption
   · rfl
+
+/-- A thin diagonal branch over a blossom. Within three pixels of the
+branch it wins. In the far corner of the very same bounding box the
+blossom is still reachable, and beyond both shapes there is no hit. -/
+theorem drawing_link_overlap :
+    let l : Look := ⟨⟨1, 1⟩, Editor.color, false⟩
+    let gs : List Graphic := [.circle 160 480 16 0 none (some (.path [])),
+      .line 160 160 480 480 16 0 (some (.path []))]
+    let side := Pixels.ofDevice 40
+    let canvas := ((Form.drawing 40 40 gs).box l #[]).place ⟨side, 0, side⟩
+    let pick := fun x y =>
+      let p : Point := ⟨.ofDevice x, .ofDevice y⟩
+      (Boxed.drawingHit ⟨0, 0⟩ p (canvas.roomsAt p)).map (·.1.graphic)
+    pick 20 24 = gs[1]? ∧ pick 12 30 = gs[0]? ∧ pick 30 10 = none := by
+  decide
 
 /-- **2D drawings expose zero navigation stops**: `Form.drawing` and its
 source links never introduce Tab or arrow stops. -/

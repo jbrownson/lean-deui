@@ -805,8 +805,12 @@ driven under Xvfb):
   scene edits (`Window.wheels_ok`).
 - Ctrl/Cmd-drag scrubs numbers as one undo step. Live vector drawings
   can link a graphic to a source value. One mark on the canvas holds
-  the link rectangles. A press finds the last linked graphic under it
-  (`Spec.drawing_link_at`). In `examples/iop-tree.gid`, the
+  the links. Hover and Ctrl/Cmd-click use the last linked shape hit
+  (`Spec.drawing_link_at`, `Spec.drawing_link_overlap`). Thin strokes
+  and small circles get a minimum picking radius of three logical units.
+  Labels use their measured text room. The accent follows the graphic
+  above the canvas, and the corresponding source is outlined in the text.
+  In `examples/iop-tree.gid`, the
   root's projection puts the sky, two ridges and a flowering tree in
   one pane and the editable controls and program in the other. The program
   uses the Rust random library’s keys and draws, with 16 translucent

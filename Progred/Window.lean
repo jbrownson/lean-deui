@@ -771,32 +771,45 @@ def selectedOutline (typing : Bool) : Outline :=
 
 def hoverOutline : Outline := { wash := some Editor.hoverWash, ring := some Editor.hoverRing, halves := 3 }
 
-/-- What the pointer is on, in the document, with where its room is from
-the page's top left: nothing while a menu or a prompt is up, or the
-pointer is over one of the cards or held down in a text, and nothing on
-what's selected already. -/
-def hovered (w : Window) (laid : Laid) : Option (Occ × Point × Extent) :=
-  if w.m.menu.isSome || w.m.prompt.isSome || w.m.drag.isSome || w.m.scrub.isSome then none
-  else
-    w.pointer.bind fun p =>
-      if (laid.targetAt p).isSome || w.inOtherPane p then none
-      else
-        (under laid.page (p - laid.origin)).bind fun (piece, o, at_, room) =>
-          if piece.isSelected o then none else some (o, at_, room)
+inductive Hover where
+  | occurrence (occ : Occ) (origin : Point) (room : Extent)
+  | graphic (link : GraphicLink) (corner : Point)
 
-/-- What drawing source link the pointer is on, if any, with its room from the
-page's top left. -/
-def hoveredLink (w : Window) (laid : Laid) : Option (LinkTarget × Point × Extent) :=
-  if w.m.menu.isSome || w.m.prompt.isSome || w.m.drag.isSome || w.m.scrub.isSome then none
-  else
-    w.pointer.bind fun p =>
-      if (laid.targetAt p).isSome || w.inOtherPane p then none
-      else linkUnder laid.page (p - laid.origin)
+/-- A canvas takes precedence over its enclosing occurrence, including
+in blank areas. A menu, prompt, drag or card suppresses document hover. -/
+def hovered (w : Window) (laid : Laid) : Option Hover := do
+  if w.m.menu.isSome || w.m.prompt.isSome || w.m.drag.isSome || w.m.scrub.isSome then none else
+  let p ← w.pointer
+  if (laid.targetAt p).isSome || w.inOtherPane p then none else
+  let point := p - laid.origin
+  let (at_, piece) ← laid.page.pieceAt point
+  let rooms := piece.fitted.placed.roomsAt (point - at_)
+  if rooms.any (fun (mark, _, _) => match mark with | .drawing _ => true | _ => false) then
+    let (link, corner) ← drawingHit at_ point rooms
+    return .graphic link corner
+  let (o, origin, room) ← under at_ rooms
+  if piece.isSelected o then none else return .occurrence o origin room
 
-/-- The shapes drawn below a pane's parts, from that pane's top left. -/
-def paneBelow (w : Window) (page : Page) (v : View) (active : Bool)
-    (hover : Option (Occ × Point × Extent))
-    (hoverLink : Option (LinkTarget × Point × Extent) := none) : List Shape :=
+/-- Use the graphic's own path or glyphs for the accent. A single
+pointed shape gets a stronger edge than a whole set linked to a source. -/
+def highlightGraphic (l : Look) (link : GraphicLink) (direct : Bool) : List Scene :=
+  let color := if direct then Editor.accent else 0x60000000 ||| Editor.accent
+  match (l.graphicShapes link.graphic).head? with
+  | some (.fill path _) =>
+    if direct then [.shape (.stroke path (l.density.px 2) color)]
+    else [.shape (.fill path (0xA0000000 ||| Editor.accent))]
+  | some (.stroke path thick _) =>
+    [.shape (.stroke path (thick + l.density.px 1) color)]
+  | some (.text start font size _ text) => [.shape (.text start font size color text)]
+  | _ => []
+
+/-- Text highlights and carets go below the page. Graphic highlights
+go over the canvas, whose own fills would otherwise hide them. -/
+def paneHighlights (w : Window) (page : Page) (v : View) (active : Bool)
+    (pointedAt : Option Hover) : List Shape × List Scene :=
+  let hover := match pointedAt with
+    | some (.occurrence o origin room) => some (o, origin, room)
+    | _ => none
   let l := w.look
   let chosen := w.m.selectedCell
   let cellAt (path : Path) : Option CellId :=
@@ -829,30 +842,29 @@ def paneBelow (w : Window) (page : Page) (v : View) (active : Bool)
     | some (_, at_, room) => hoverOutline.shapes w.d at_ room
     | none => []
   -- Drawing → Source: hovering a linked graphic highlights its source cell/path.
-  let fromLink := match hoverLink with
-    | some (target, at_, room) =>
-      let sourceBoxes := shown.flatMap fun (pat, piece, rooms) =>
+  let fromLink := match pointedAt with
+    | some (.graphic link _) =>
+      shown.flatMap fun (pat, piece, rooms) =>
         outlines hoverOutline w.d pat rooms fun o =>
-          matchesLink w.m.doc target o && !piece.isSelected o
-      ({ ring := some Editor.accent, halves := 4 } : Outline).shapes w.d at_ room ++ sourceBoxes
-    | none => []
-  -- Source → Drawing: hovering or selecting a cell/path highlights all linked shapes.
-  let toLinks := if activeCell.isNone && activePath.isNone then [] else
-    shown.flatMap fun (at_, _, rooms) =>
-      rooms.flatMap fun (mark, origin, _) =>
-        match mark with
-        | .drawing links =>
-          let corner := origin + at_
-          -- Visit topmost first and prepend, to paint in the drawing's order.
-          links.foldl (fun shapes link =>
-            let matchesSource := match link.target with
-              | .cell c => activeCell == some c
-              | .path p => activePath == some p
-            if matchesSource then
-              ({ ring := some Editor.accent, halves := 4 } : Outline).shapes w.d
-                (link.origin + corner) link.room ++ shapes
-            else shapes) []
-        | _ => []
+          matchesLink w.m.doc link.target o && !piece.isSelected o
+    | _ => []
+  -- Hovering the drawing singles out just that graphic, even after
+  -- jumping to a source shared by many shapes.
+  let graphics : List Scene := match pointedAt with
+    | some (.graphic link corner) => [.group corner (highlightGraphic l link true)]
+    | _ =>
+      if activeCell.isNone && activePath.isNone then [] else
+      shown.flatMap fun (at_, _, rooms) =>
+        rooms.filterMap fun (mark, origin, _) =>
+          match mark with
+          | .drawing links =>
+            let highlights := links.foldl (fun shapes link =>
+              let matchesSource := match link.target with
+                | .cell c => activeCell == some c
+                | .path p => activePath == some p
+              if matchesSource then highlightGraphic l link false ++ shapes else shapes) []
+            if highlights.isEmpty then none else some (.group (origin + at_) highlights)
+          | _ => none
   let selected := shown.flatMap fun (at_, piece, rooms) =>
     if piece.drawn then
       if active then outlines (selectedOutline caret.isSome) w.d at_ rooms piece.isSelected
@@ -861,14 +873,14 @@ def paneBelow (w : Window) (page : Page) (v : View) (active : Bool)
   let carets := match caret with
     | some (f, at_, room) => caretShapes l Editor.picked Editor.accent f at_ room
     | none => []
-  mistaken ++ same ++ alike ++ pointed ++ fromLink ++ toLinks ++ selected ++ carets
+  (mistaken ++ same ++ alike ++ pointed ++ fromLink ++ selected ++ carets, graphics)
 
 /-- The inactive split pane's full scene (its washes and visible parts) at `w.otherOrigin`. -/
 def otherPaneScene (w : Window) (k : Kept (paneSetting w.d w.width true) (Editor.otherModel w.m)) : Scene :=
   let v := w.viewAt w.otherOrigin
   let page : Page := ⟨k.pieces⟩
-  .group w.otherOrigin
-    [.group ⟨0, 0⟩ ((paneBelow w (page.presented v) v false none).map .shape), parts.f (v, page.pieces)]
+  let (back, front) := paneHighlights w (page.presented v) v false none
+  .group w.otherOrigin (.group ⟨0, 0⟩ (back.map .shape) :: parts.f (v, page.pieces) :: front)
 
 /-- Opaque paper mask over the right split half under the menu bar, preventing
 any rightward overflow from the left pane from bleeding across the divider. -/
@@ -876,42 +888,36 @@ def rightMask (w : Window) : Scene :=
   let half : Pixels := w.width.half
   .shape (.fill (rectangle half w.bar (w.width - half) (w.height - w.bar)) Editor.paper)
 
-/-- What's drawn below the active page's parts, from the active page's top left.
-When split with the right pane active, the left (inactive) pane and the right
-half's paper mask are drawn here beneath the active pane's own washes and parts. -/
-def below (w : Window) (laid : Laid) : Scene :=
-  let activeShapes := (paneBelow w laid.page w.view true (hovered w laid) (hoveredLink w laid)).map .shape
-  match w.other, w.m.split with
-  | some k, some (_, true) =>
-    let shift : Point := ⟨0, 0⟩ - w.origin
-    .group ⟨0, 0⟩
-      ((w.otherPaneScene k).translate shift :: w.rightMask.translate shift :: activeShapes)
-  | _, _ => .group ⟨0, 0⟩ activeShapes
-
-/-- What's drawn above the active document: when split, the right pane (if the
-left pane is active), the 1 px pane divider, and the active-pane accent bar;
-then the menu bar and any overlay cards, topmost last. -/
-def above (w : Window) (laid : Laid) : Scene :=
+/-- The two layers around the retained page. The lower one is relative
+to the page, the upper one to the window. Keep graphic accents below
+the divider, menu bar and cards. -/
+def layers (w : Window) (laid : Laid) : Scene × Scene :=
+  let (back, front) := paneHighlights w laid.page w.view true (hovered w laid)
+  let washes := back.map .shape
+  let accents := if front.isEmpty then [] else [Scene.group w.origin front]
   let overs := laid.overs.map fun o => o.placed.scene.translate o.at_
   match w.other, w.m.split with
   | some k, some (_, rightActive) =>
-    let l := w.look
     let half : Pixels := w.width.half
-    let divider : Scene := .shape (.fill (rectangle half w.bar (w.d.px 1) (w.height - w.bar)) (l.color .delimiter))
-    let activeBar : Scene := .shape (.fill (rectangle w.activeX w.bar half (w.d.px 2)) Editor.accent)
-    let splitDecor :=
-      if rightActive then [divider, activeBar]
-      else [w.rightMask, w.otherPaneScene k, divider, activeBar]
-    .group ⟨0, 0⟩ (splitDecor ++ overs)
-  | _, _ => .group ⟨0, 0⟩ overs
+    let divider := Scene.shape (.fill (rectangle half w.bar (w.d.px 1) (w.height - w.bar)) (w.look.color .delimiter))
+    let activeBar := Scene.shape (.fill (rectangle w.activeX w.bar half (w.d.px 2)) Editor.accent)
+    let other := w.otherPaneScene k
+    let decor := divider :: activeBar :: overs
+    if rightActive then
+      let shift : Point := ⟨0, 0⟩ - w.origin
+      (.group ⟨0, 0⟩ (other.translate shift :: w.rightMask.translate shift :: washes),
+       .group ⟨0, 0⟩ (accents ++ decor))
+    else
+      (.group ⟨0, 0⟩ washes, .group ⟨0, 0⟩ (accents ++ w.rightMask :: other :: decor))
+  | _, _ => (.group ⟨0, 0⟩ washes, .group ⟨0, 0⟩ (accents ++ overs))
 
 /-- The window's scene, from nothing. The document, where the window is
 scrolled to: the parts of the page that show and no others, and of each
 what shows (`Progred/Shown.lean`), over what's drawn below them. And
 above it the menu bar and the cards. -/
 def scene (w : Window) : Scene :=
-  let laid := w.laid
-  w.framed (w.below laid) (w.above laid)
+  let (back, front) := w.layers w.laid
+  w.framed back front
 
 /-! ## The screen keeps the parts -/
 
@@ -919,17 +925,16 @@ def scene (w : Window) : Scene :=
 for its parts, then what's below them and what's above the document,
 afresh. -/
 def frame (w : Window) : List SceneEdit :=
-  let laid := w.laid
-  w.pending ++ [.update 0 (.delete 0), .update 0 (.insert 0 (w.below laid)), .delete 1, .insert 1 (w.above laid)]
+  let (back, front) := w.layers w.laid
+  w.pending ++ [.update 0 (.delete 0), .update 0 (.insert 0 back), .delete 1, .insert 1 front]
 
 /-- The window once its frame is sent: nothing's pending. -/
 def sent (w : Window) : Window := { w with pending := [] }
 
 /-- A window whose frame is sent has the scene it had. -/
 theorem sent_scene (w : Window) : w.sent.scene = w.scene := by
-  have hbelow : ∀ l, w.sent.below l = w.below l := by
-    intro l
-    unfold below
+  have same : w.sent.layers w.laid = w.layers w.laid := by
+    unfold layers
     dsimp only [sent]
     cases w.other with
     | none => rfl
@@ -937,20 +942,9 @@ theorem sent_scene (w : Window) : w.sent.scene = w.scene := by
       cases w.m.split with
       | none => rfl
       | some p => cases p with | mk _ b => cases b <;> rfl
-  have habove : ∀ l, w.sent.above l = w.above l := by
-    intro l
-    unfold above
-    dsimp only [sent]
-    cases w.other with
-    | none => rfl
-    | some k =>
-      cases w.m.split with
-      | none => rfl
-      | some p => cases p with | mk _ b => cases b <;> rfl
-  show w.sent.framed (w.sent.below w.sent.laid) (w.sent.above w.sent.laid) =
-    w.framed (w.below w.laid) (w.above w.laid)
   have hlaid : w.sent.laid = w.laid := rfl
-  rw [hlaid, hbelow, habove]
+  unfold scene
+  rw [hlaid, same]
   rfl
 
 /-- `b` is `a` further on, as the screen is told it: what `b` has noted

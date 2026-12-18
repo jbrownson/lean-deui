@@ -236,9 +236,12 @@ end
 
 end Form
 
-/-- A linked graphic's hit region, measured from the canvas's top left. -/
+/-- A graphic and its source, with a canvas-relative rectangle for
+quickly rejecting distant points. -/
 structure GraphicLink where
   target : LinkTarget
+  graphic : Graphic
+  density : Density
   origin : Point
   room : Extent
   deriving DecidableEq
@@ -347,11 +350,16 @@ def graphicShapes (l : Look) : Graphic → List Shape
     let sz := l.density.px (max 6 size)
     [.text ⟨coordOffset l.density x, coordOffset l.density y⟩ .sans sz color text]
 
-/-- Bounding box `(left, top, width, height)` in device pixels of a `Graphic`,
-clamped inside `[0, cw] × [0, ch]` with a minimum hit padding so thin lines are
-easy to hover and click. -/
+/-- Thin strokes and small circles have a minimum hit radius of three
+logical units. -/
+def hitRadius (d : Density) (radius : Int) : Int := max (d.px 3).count radius
+
+def strokeRadius (d : Density) (thick : Nat) : Int :=
+  hitRadius d ((coordPixels d thick).count / 2)
+
+/-- A fast rejection rectangle clamped to the canvas. Include a point
+exactly one picking radius away even at the exclusive right and bottom. -/
 def graphicBounds (l : Look) (cw ch : Pixels) (g : Graphic) : Pixels × Pixels × Pixels × Pixels :=
-  let pad : Int := (l.density.px 4).count
   let clampX (v : Int) : Nat := min cw.count v.toNat
   let clampY (v : Int) : Nat := min ch.count v.toNat
   let raw : Int × Int × Int × Int := match g with
@@ -360,12 +368,12 @@ def graphicBounds (l : Look) (cw ch : Pixels) (g : Graphic) : Pixels × Pixels �
       let oy1 := (coordOffset l.density y1).count
       let ox2 := (coordOffset l.density x2).count
       let oy2 := (coordOffset l.density y2).count
-      let halfT : Int := max pad (((coordPixels l.density thick).count : Int) / 2 + 1)
+      let halfT := strokeRadius l.density thick + 1
       (min ox1 ox2 - halfT, min oy1 oy2 - halfT, max ox1 ox2 + halfT, max oy1 oy2 + halfT)
     | .circle cx cy r _ _ _ =>
       let ox := (coordOffset l.density cx).count
       let oy := (coordOffset l.density cy).count
-      let pr : Int := max pad (coordPixels l.density r).count
+      let pr := hitRadius l.density (coordPixels l.density r).count + 1
       (ox - pr, oy - pr, ox + pr, oy + pr)
     | .rect x y w h _ _ _ _ =>
       let ox := (coordOffset l.density x).count
@@ -381,7 +389,10 @@ def graphicBounds (l : Look) (cw ch : Pixels) (g : Graphic) : Pixels × Pixels �
           let ox := (coordOffset l.density px).count
           let oy := (coordOffset l.density py).count
           (min a ox, min b oy, max c ox, max d oy)) (p0x, p0y, p0x, p0y)
-        (xlo - pad, ylo - pad, xhi + pad, yhi + pad)
+        let margin := match g with
+          | .polyline _ thick .. => strokeRadius l.density thick + 1
+          | _ => 1
+        (xlo - margin, ylo - margin, xhi + margin, yhi + margin)
     | .label x y text size _ _ =>
       let sz := l.density.px (max 6 size)
       let ox := (coordOffset l.density x).count
@@ -401,7 +412,7 @@ still draws, but contributes no region. -/
 def graphicLink (l : Look) (cw ch : Pixels) (g : Graphic) : Option GraphicLink :=
   g.linkOf.map fun target =>
     let (left, top, width, height) := l.graphicBounds cw ch g
-    ⟨target, ⟨left, top⟩, ⟨width, 0, height⟩⟩
+    ⟨target, g, l.density, ⟨left, top⟩, ⟨width, 0, height⟩⟩
 
 end Look
 
