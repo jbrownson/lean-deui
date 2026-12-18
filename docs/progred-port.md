@@ -800,9 +800,13 @@ driven under Xvfb):
   the root of a view in `workspace.rs`. Here a pair works anywhere a
   layout does, and the GID reader knows nothing of panes. In the full
   window, horizontal wheel movement pans the page and keyboard navigation
-  reveals the selection across it.
+  reveals the selection across it. Consecutive wheel movements in a frame
+  are rounded and clamped individually. Only the final position needs
+  scene edits (`Window.wheels_ok`).
 - Ctrl/Cmd-drag scrubs numbers as one undo step. Live vector drawings
-  can link a graphic to a source value. In `examples/iop-tree.gid`, the
+  can link a graphic to a source value. One mark on the canvas holds
+  the link rectangles. A press finds the last linked graphic under it
+  (`Spec.drawing_link_at`). In `examples/iop-tree.gid`, the
   root's projection puts the sky, two ridges and a flowering tree in
   one pane and the editable controls and program in the other. The program
   uses the Rust random library’s keys and draws, with 16 translucent

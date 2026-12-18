@@ -834,34 +834,9 @@ theorem library_merge_lookup (doc : Document) (extra base : Library) (c : CellId
   rfl
 
 /-- **2D drawings expose zero navigation stops**: `Form.drawing` and its
-`Mark.link` overlays never introduce Tab or arrow stops. -/
+source links never introduce Tab or arrow stops. -/
 theorem drawing_box_stops (l : Look) (kids : Array (Box Mark)) (width height : Nat) (gs : List Graphic) :
     stopItems (.drawing width height gs) = [] ∧ boxStops ((Form.drawing width height gs).box l kids) = [] := by
-  refine ⟨rfl, ?_⟩
-  have hlink_stops : ∀ bs : List (Box Mark),
-      (∀ b ∈ bs, boxStops b = []) → (Box.marksEach bs).filterMap Mark.stop? = [] := by
-    intro bs hb
-    induction bs with
-    | nil => rfl
-    | cons x xs ih =>
-      simp only [Box.marksEach, List.filterMap_append]
-      have hx : x.marks.filterMap Mark.stop? = [] := hb x (by simp)
-      rw [hx, ih (fun y hy => hb y (by simp [hy]))]
-      rfl
-  unfold Form.box boxStops
-  dsimp only
-  split
-  · rfl
-  · simp only [Box.marks, Box.marksEach, List.nil_append]
-    apply hlink_stops
-    intro b hb
-    obtain ⟨g, _, hg⟩ := List.mem_filterMap.mp hb
-    unfold Look.linkOverlay at hg
-    cases hl : g.linkOf with
-    | none => simp [hl] at hg
-    | some t =>
-      simp only [hl, Option.map_some, Option.some.injEq] at hg
-      subst hg
-      simp [boxStops, Box.marks, Box.marksEach, Mark.stop?]
+  exact ⟨rfl, rfl⟩
 
 end Progred.ViewLaws

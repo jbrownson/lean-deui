@@ -186,6 +186,12 @@ or a new axiom. -/
 /-- info: 'Progred.Spec.reveal_across' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.reveal_across
 
+/-- info: 'Progred.Boxed.Window.wheels_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Boxed.Window.wheels_ok
+
+/-- info: 'Progred.Spec.drawing_link_at' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.drawing_link_at
+
 /-- info: 'Progred.Spec.drawing_box_stops' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.drawing_box_stops
 

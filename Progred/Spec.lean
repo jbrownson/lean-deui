@@ -796,8 +796,35 @@ theorem choose_stopMarks_eq (b : Box Mark) (hc : StopsConsistent b) (room ribbon
     boxStops (b.choose room ribbon) = boxStops b :=
   ViewLaws.choose_stopMarks_eq b hc room ribbon
 
+/-- A placed drawing picks the last linked graphic whose bounds contain
+the pointer. The returned rectangle is in page coordinates, even when
+the canvas has moved. Outside the canvas there is no link. -/
+theorem drawing_link_at (l : Look) (kids : Array (Box Mark)) (width height : Nat)
+    (gs : List Graphic) (given : Extent) (corner p : Point) :
+    let canvas := (Form.drawing width height gs).box l kids
+    let size : Extent := ⟨l.density.px width, 0, l.density.px height⟩
+    let links := gs.filterMap (l.graphicLink size.width size.height)
+    Boxed.drawingLink corner p ((canvas.place given).roomsAt (p - corner)) =
+      if size.holds (p - corner) then
+        (links.filter fun link => link.room.holds (p - (link.origin + corner))).getLast?.map
+          fun link => (link.target, link.origin + corner, link.room)
+      else none := by
+  have zero : (⟨0, 0⟩ : Point) + corner = corner := by
+    cases corner
+    show Point.mk _ _ = _
+    congr 1 <;> apply Offset.ext <;> simp
+  have h : (⟨l.density.px width, 0, l.density.px height⟩ : Extent).height = l.density.px height := by
+    apply Pixels.ext
+    simp [Extent.height]
+  simp only [Form.box, Box.place, Box.natural, Bool.false_eq_true, ↓reduceIte, Placed.roomsAt, h]
+  split
+  · simp only [Boxed.drawingLink, List.nil_append, List.findSome?_cons, zero, Point.sub_sub,
+      ← List.head?_filter, List.filter_reverse, List.head?_reverse, List.findSome?_nil]
+    split <;> symm <;> assumption
+  · rfl
+
 /-- **2D drawings expose zero navigation stops**: `Form.drawing` and its
-`Mark.link` overlays never introduce Tab or arrow stops. -/
+source links never introduce Tab or arrow stops. -/
 theorem drawing_box_stops (l : Look) (kids : Array (Box Mark)) (width height : Nat) (gs : List Graphic) :
     stopItems (.drawing width height gs) = [] ∧ boxStops ((Form.drawing width height gs).box l kids) = [] :=
   ViewLaws.drawing_box_stops l kids width height gs

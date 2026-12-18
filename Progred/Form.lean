@@ -236,14 +236,21 @@ end
 
 end Form
 
+/-- A linked graphic's hit region, measured from the canvas's top left. -/
+structure GraphicLink where
+  target : LinkTarget
+  origin : Point
+  room : Extent
+  deriving DecidableEq
+
 /-- What a box of the editor's is marked with. -/
 inductive Mark where
   /-- The occurrence it draws, and whether the keys stop at it. -/
   | occ (occ : Occ) (stop : Bool)
   /-- The text of the line at a path. -/
   | text (path : Path)
-  /-- A source link on a graphic in a 2D drawing. -/
-  | link (target : LinkTarget)
+  /-- The canvas's source links, topmost first. -/
+  | drawing (links : List GraphicLink)
   /-- The full height of a pane and the natural height of its contents. -/
   | pane
   | paneBody
@@ -260,11 +267,6 @@ def stop? : Mark → Option Occ
 def isText (path : Path) : Mark → Bool
   | .text p => p == path
   | _ => false
-
-/-- The source link a mark carries, if any. -/
-def link? : Mark → Option LinkTarget
-  | .link t => some t
-  | _ => none
 
 end Mark
 
@@ -394,13 +396,12 @@ def graphicBounds (l : Look) (cw ch : Pixels) (g : Graphic) : Pixels × Pixels �
   let y1 := max y0 (clampY raw.2.2.2)
   (.ofDevice x0, .ofDevice y0, .ofDevice (x1 - x0), .ofDevice (y1 - y0))
 
-/-- Zero-draw linked bounding-box overlay placed inside a drawing canvas
-(`ascent = 0, descent = ch`), preserving exact vertical containment. -/
-def linkOverlay (l : Look) (cw ch : Pixels) (g : Graphic) : Option (Box Mark) :=
+/-- Collect the hit regions with the drawing. A graphic without a source
+still draws, but contributes no region. -/
+def graphicLink (l : Look) (cw ch : Pixels) (g : Graphic) : Option GraphicLink :=
   g.linkOf.map fun target =>
-    let (left, top, bw, bh) := graphicBounds l cw ch g
-    .column 0 [] (.leaf ⟨0, 0, top⟩ fun _ => [])
-      [.pad left 0 0 0 (.marked (.link target) (.leaf ⟨bw, 0, bh⟩ fun _ => []) false)]
+    let (left, top, width, height) := l.graphicBounds cw ch g
+    ⟨target, ⟨left, top⟩, ⟨width, 0, height⟩⟩
 
 end Look
 
@@ -465,8 +466,8 @@ def Form.box (l : Look) (kids : Array (Box Mark)) : Form → Box Mark
     let borderShape := Deui.frame 0 0 cw ch (l.density.px 4) (l.density.px 1) (l.color .delimiter)
     let shapes := graphics.flatMap (l.graphicShapes)
     let canvas : Box Mark := .leaf ⟨cw, 0, ch⟩ fun _ => shapes ++ [borderShape]
-    let links := graphics.filterMap (l.linkOverlay cw ch)
-    if links.isEmpty then canvas else .layers (canvas :: links)
+    let links := graphics.filterMap (l.graphicLink cw ch)
+    .marked (.drawing links.reverse) canvas false
   | .alt flat stacked => .either [flat.box l kids] (stacked.box l kids)
   | .around delim form => .row .baseline 0 [l.side delim false, form.box l kids, l.side delim true]
   | .marked occ form => .marked (.occ occ form.own) (form.box l kids)
@@ -537,32 +538,7 @@ theorem Form.box_fill (l : Look) (slots fulls : Array (Box Mark)) (kid : Nat →
   | .border form => by
     simp only [Form.box, Box.fill, Box.fillEach]
     rw [Form.box_fill l slots fulls kid h form]
-  | .drawing width height graphics => by
-    have hlink : ∀ bs : List (Box Mark),
-        (∀ b ∈ bs, b.fill kid = b) → Box.fillEach kid bs = bs := by
-      intro bs hb
-      induction bs with
-      | nil => rfl
-      | cons x xs ih =>
-        simp only [Box.fillEach, hb x (by simp), ih (fun y hy => hb y (by simp [hy]))]
-    have hov : ∀ g, ∀ b, l.linkOverlay (l.density.px width) (l.density.px height) g = some b → b.fill kid = b := by
-      intro g b hg
-      unfold Look.linkOverlay at hg
-      cases hl : g.linkOf with
-      | none => simp [hl] at hg
-      | some t =>
-        simp only [hl, Option.map_some, Option.some.injEq] at hg
-        subst hg
-        simp [Box.fill, Box.fillEach]
-    simp only [Form.box]
-    split
-    · rfl
-    · simp only [Box.fill, Box.fillEach]
-      congr 2
-      apply hlink
-      intro b hb
-      obtain ⟨g, _, hg⟩ := List.mem_filterMap.mp hb
-      exact hov g b hg
+  | .drawing .. => by rfl
   | .alt flat stacked => by
     simp only [Form.box, Box.fill, Box.fillEach]
     rw [Form.box_fill l slots fulls kid h flat, Form.box_fill l slots fulls kid h stacked]
@@ -644,23 +620,7 @@ theorem Form.box_every (l : Look) (slots : Array (Box Mark)) (R : Slot → Prop)
     rcases hb with rfl | rfl
     · exact Box.every_leaf _ _
     · exact Box.every_pad.mpr (Form.box_every l slots R h form)
-  | .drawing width height graphics => by
-    simp only [Form.box]
-    split
-    · exact Box.every_leaf _ _
-    · refine Box.every_layers.mpr fun b hb => ?_
-      rcases List.mem_cons.mp hb with rfl | hb
-      · exact Box.every_leaf _ _
-      · obtain ⟨g, _, hg⟩ := List.mem_filterMap.mp hb
-        unfold Look.linkOverlay at hg
-        cases hl : g.linkOf with
-        | none => simp [hl] at hg
-        | some t =>
-          simp only [hl, Option.map_some, Option.some.injEq] at hg
-          subst hg
-          refine Box.every_column.mpr ⟨by simp, Box.every_leaf _ _, fun c hc => ?_⟩
-          rw [List.mem_singleton.mp hc]
-          exact Box.every_pad.mpr (Box.every_marked.mpr (Box.every_leaf _ _))
+  | .drawing .. => by exact Box.every_marked.mpr (Box.every_leaf _ _)
   | .alt flat stacked => by
     simp only [Form.box]
     exact Box.every_either.mpr ⟨fun b hb => by

@@ -467,6 +467,29 @@ def unasked (w : Window) (laid : Unit → Laid) : App.Event → Option Model
   | .close => some (Model.perform w.reading (Model.menuClosed w.m) .quit)
   | _ => none
 
+/-- One wheel movement, including where it was directed. -/
+structure Wheel where
+  x : Float
+  y : Float
+  dx : Float
+  dy : Float
+
+def Wheel.event (e : Wheel) : App.Event := .scroll e.x e.y e.dx e.dy
+
+/-- Round and clamp each movement at its own pane. The caller decides
+when to tell the screen about a change of the active page's position. -/
+def wheel (w : Window) (e : Wheel) (move : Offset → Offset → Window) : Window :=
+  if w.m.prompt.isSome then w
+  else
+    let by_ := Offset.ofDevice (e.dy * (w.d.px 40).count.toFloat).toInt64.toInt
+    let across := if e.dx == 0 then w.across else
+        w.withinWidth (w.across - Offset.ofDevice (e.dx * (w.d.px 40).count.toFloat).toInt64.toInt)
+    if w.inOtherPane (App.pointAt e.x e.y) then
+      match w.other with
+      | some k => w.scrolledOther (w.withinHeight k.height (w.otherScroll - by_))
+      | none => move (w.withinHeight w.layout.height (w.scroll - by_)) across
+    else move (w.withinHeight w.layout.height (w.scroll - by_)) across
+
 /-- An event answered: the window with what's its own done, which is its
 size and density, settled, since the page is laid out again for them;
 where the pointer is; and the wheel, which scrolls the page while no
@@ -476,18 +499,7 @@ def respond (w : Window) : App.Event → Window × Option Model
   | .resize width height => ((w.sized w.d (.ofDevice width.toNat) (.ofDevice height.toNat)).settled, none)
   | .density d => ((w.sized d w.width w.height).settled, none)
   | .leave => (w.pointed none, none)
-  | .scroll x y dx dy =>
-    if w.m.prompt.isSome then (w, none)
-    else
-      let by_ : Offset := .ofDevice (dy * (w.d.px 40).count.toFloat).toInt64.toInt
-      let across := if dx == 0 then w.across else
-          w.withinWidth (w.across - Offset.ofDevice (dx * (w.d.px 40).count.toFloat).toInt64.toInt)
-      if w.inOtherPane (App.pointAt x y) then
-        match w.other with
-        | some k => (w.scrolledOther (w.withinHeight k.height (w.otherScroll - by_)), none)
-        | none => (w.scrolled (w.withinHeight w.layout.height (w.scroll - by_)) across, none)
-      else
-        (w.scrolled (w.withinHeight w.layout.height (w.scroll - by_)) across, none)
+  | .scroll x y dx dy => (w.wheel ⟨x, y, dx, dy⟩ (fun s a => w.scrolled s a), none)
   | .press x y 0 true clicks mods =>
     let p := App.pointAt x y
     let laid (_ : Unit) := w.laid
@@ -520,6 +532,15 @@ def step (w : Window) (e : App.Event) : Window :=
   match w.respond e with
   | (w, some m) => (w.edited m.emitted).settled
   | (w, none) => w
+
+/-- Intermediate wheel positions have no frame of their own. -/
+private def turn (w : Window) (e : Wheel) : Window :=
+  w.wheel e fun scroll across => { w with scroll, across }
+
+/-- Consecutive wheel movements in one frame. Keep all the movements,
+including reversals at the page edges, and draw just the final view. -/
+def wheels (w : Window) (es : List Wheel) : Window :=
+  if es.isEmpty then w else w.noting (es.foldl turn w) []
 
 /-! ## The selection is somewhere drawn -/
 
@@ -701,7 +722,7 @@ theorem respond_grounded (w : Window) (e : App.Event) (g : w.Grounded) : (w.resp
   · exact settled_grounded _
   · exact settled_grounded _
   · exact g
-  · dsimp only
+  · dsimp only [wheel]
     split
     · exact g
     · split
@@ -816,18 +837,22 @@ def paneBelow (w : Window) (page : Page) (v : View) (active : Bool)
       ({ ring := some Editor.accent, halves := 4 } : Outline).shapes w.d at_ room ++ sourceBoxes
     | none => []
   -- Source → Drawing: hovering or selecting a cell/path highlights all linked shapes.
-  let toLinks := shown.flatMap fun (at_, _, rooms) =>
-    rooms.flatMap fun (mark, origin, room) =>
-      match mark.link? with
-      | some (.cell c) =>
-        if activeCell == some c then
-          ({ ring := some Editor.accent, halves := 4 } : Outline).shapes w.d (origin + at_) room
-        else []
-      | some (.path p) =>
-        if activePath == some p then
-          ({ ring := some Editor.accent, halves := 4 } : Outline).shapes w.d (origin + at_) room
-        else []
-      | none => []
+  let toLinks := if activeCell.isNone && activePath.isNone then [] else
+    shown.flatMap fun (at_, _, rooms) =>
+      rooms.flatMap fun (mark, origin, _) =>
+        match mark with
+        | .drawing links =>
+          let corner := origin + at_
+          -- Visit topmost first and prepend, to paint in the drawing's order.
+          links.foldl (fun shapes link =>
+            let matchesSource := match link.target with
+              | .cell c => activeCell == some c
+              | .path p => activePath == some p
+            if matchesSource then
+              ({ ring := some Editor.accent, halves := 4 } : Outline).shapes w.d
+                (link.origin + corner) link.room ++ shapes
+            else shapes) []
+        | _ => []
   let selected := shown.flatMap fun (at_, piece, rooms) =>
     if piece.drawn then
       if active then outlines (selectedOutline caret.isSome) w.d at_ rooms piece.isSelected
@@ -1043,7 +1068,7 @@ theorem respond_follows (w : Window) (e : App.Event) : w.Follows (w.respond e).1
   · exact (sized_follows w _ _ _).trans (settled_follows _)
   · exact (sized_follows w _ _ _).trans (settled_follows _)
   · exact pointed_follows w _
-  · dsimp only
+  · dsimp only [wheel]
     split
     · exact Follows.refl w
     · split
@@ -1080,6 +1105,51 @@ theorem play_follows (es : List App.Event) (w : Window) : w.Follows (es.foldl st
   induction es generalizing w with
   | nil => exact Follows.refl w
   | cons e es ih => exact (step_follows w e).trans (ih _)
+
+private theorem turns (es : List Wheel) (w b : Window) (h : w.sent = b.sent) :
+    (es.foldl turn w).page = w.page ∧
+    (es.foldl turn w).sent = ((es.map Wheel.event).foldl step b).sent := by
+  induction es generalizing w b with
+  | nil => exact ⟨rfl, h⟩
+  | cons e es ih =>
+    have page : (turn w e).page = w.page := by
+      simp only [turn, wheel]
+      split <;> try rfl
+      split <;> try rfl
+      split <;> rfl
+    have one : (turn w e).sent = (b.step e.event).sent := by
+      have eq : w = { b with pending := w.pending } :=
+        congrArg (fun z : Window => { z with pending := w.pending }) h
+      have move (s a : Offset) : { b with scroll := s, across := a, pending := [] } =
+          (b.scrolled s a).sent := by
+        unfold scrolled
+        split
+        · rename_i same
+          rw [same.1, same.2]
+          rfl
+        · rfl
+      rw [eq]
+      have pane : { b with pending := w.pending }.inOtherPane = b.inOtherPane := rfl
+      simp only [turn, Wheel.event, step, respond, wheel, pane]
+      split <;> try rfl
+      split
+      · split
+        · rfl
+        · exact move _ _
+      · exact move _ _
+    exact ⟨(ih _ _ one).1.trans page, (ih _ _ one).2⟩
+
+/-- Drawing once for a run of wheel movements has the very same window
+after sending as stepping through every event. Its edits extend the
+pending ones and take the screen to that window. -/
+theorem wheels_ok (w : Window) (es : List Wheel) :
+    w.Follows (w.wheels es) ∧
+    (w.wheels es).sent = ((es.map Wheel.event).foldl step w).sent := by
+  cases es with
+  | nil => exact ⟨Follows.refl w, rfl⟩
+  | cons e es =>
+    have h := turns (e :: es) w w rfl
+    exact ⟨noting_follows w _ [] (congrArg Page.pieces h.1), h.2⟩
 
 /-- A window's frame takes the scene of a window it follows, with nothing
 pending, to its own. -/

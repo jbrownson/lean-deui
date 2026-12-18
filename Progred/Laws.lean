@@ -1707,7 +1707,7 @@ theorem step_invariants (w : Window) (e : App.Event) (hs : single e) :
   | leave => exact EventOk.refl w.m
   | scroll x y dx dy =>
     unfold Window.step Window.respond
-    dsimp only
+    dsimp only [Window.wheel]
     by_cases hpr : w.m.prompt.isSome = true
     · simp only [hpr, ↓reduceIte]; exact EventOk.refl w.m
     · simp only [hpr, Bool.false_eq_true, ↓reduceIte]

@@ -282,7 +282,7 @@ theorem moving_doc (w : Window) (e : App.Event) (hm : moves e = true) (hns : w.m
   | leave => rfl
   | scroll x y dx dy =>
     unfold Window.step Window.respond
-    dsimp only
+    dsimp only [Window.wheel]
     by_cases hpr : w.m.prompt.isSome = true
     · simp only [hpr, ↓reduceIte]
     · simp only [hpr, Bool.false_eq_true, ↓reduceIte]
@@ -621,7 +621,7 @@ theorem scroll_within (w : Window) (e : App.Event)
   | leave => exact h
   | scroll x y dx dy =>
     unfold Window.step Window.respond
-    dsimp only
+    dsimp only [Window.wheel]
     by_cases hpr : w.m.prompt.isSome = true
     · simp only [hpr, ↓reduceIte]; exact h
     · simp only [hpr, Bool.false_eq_true, ↓reduceIte]

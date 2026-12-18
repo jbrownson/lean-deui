@@ -34,14 +34,21 @@ unsafe def loop (screen : Screen.Window) (give : Model → IO (List Model.Edit))
   let waitMs : UInt32 := if ← async.busy then 16 else 4294967295
   let es ← screen.eventsWithin waitMs
   let mut next := w
+  let mut wheels : List Boxed.Window.Wheel := []
   for e in es do
     if next.m.quitAsked then break
     -- A paste can make the document dirty. An open changes which document
     -- a following keystroke edits, even within one batch of events.
     if next.m.pasteAsked || next.m.openAsked.isSome then
-      next := (← Outside.given give next).1
-    next := next.step e
-  loop screen give async titled next (!es.isEmpty)
+      next := (← Outside.given give (next.wheels wheels.reverse)).1
+      wheels := []
+    match e with
+    | .scroll x y dx dy => wheels := ⟨x, y, dx, dy⟩ :: wheels
+    | _ =>
+      -- A press, for example, must see the page at its new position.
+      next := (next.wheels wheels.reverse).step e
+      wheels := []
+  loop screen give async titled (next.wheels wheels.reverse) (!es.isEmpty)
 
 /-- Parse CLI arguments: `--bench-draw`, repeatable `--lib <file.gid>`, and an
 optional document path. -/
@@ -90,6 +97,9 @@ unsafe def main (args : List String) : IO Unit := do
   let initModel : Model := { doc, extraLib := ⟨extraLib⟩, file }
   let w : Boxed.Window := { m := initModel.taken, d := ← screen.density, width, height }
   if benchDraw then
+    -- Include live projections, with their evaluation outside the timings.
+    let sync := Outside.edits rt memo functions Outside.Files.onDisk .none (← Outside.Clipboard.inMemory)
+    let w := (← Outside.given sync w).1.sent
     let scene := w.scene
     -- Warm up once.
     screen.setScene scene
@@ -106,6 +116,18 @@ unsafe def main (args : List String) : IO Unit := do
       setTotal := setTotal + (t1 - t0)
       drawTotal := drawTotal + (t2 - t1)
     IO.println s!"bench-draw ({file.getD "empty"}): setScene {setTotal / n / 1000} µs, draw {drawTotal / n / 1000} µs, total {(setTotal + drawTotal) / n / 1000} µs (avg of {n})"
+    -- A wheel detent delivered as four smaller movements per frame.
+    let movements := List.replicate 4 (⟨0, 0, 0, -0.25⟩ : Boxed.Window.Wheel)
+    let mut current := w
+    let start ← IO.monoNanosNow
+    for _ in [:n] do
+      let next := current.wheels movements
+      screen.edit next.frame
+      screen.draw Editor.paper
+      current := next.sent
+    let finish ← IO.monoNanosNow
+    let distance := (current.scroll - w.scroll).count
+    IO.println s!"bench-scroll ({distance} px in {n} frames): {(finish - start) / n / 1000} µs per frame"
     screen.close
     return
   -- The scene is set once; from here on the screen is given what changes.

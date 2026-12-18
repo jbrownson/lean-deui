@@ -378,7 +378,11 @@ array-backed bulk piece updates (`applyFastWithHeight`), zero-allocation
 early-exit `Page` queries (`Progred/Page.lean`), and single-pass early-exit
 viewport row updates (`Progred/Shown.lean`), the following sample timings
 were measured with `progred_measure 1000`. The figures cover selected
-events in a notebook split into entries. They exclude native drawing.
+events in a notebook split into entries. They exclude native drawing and
+run before live projections evaluate. To measure the loaded tree, run
+`progred --bench-draw examples/iop-tree.gid`. Its scroll timing includes
+scene edits and drawing, with four wheel movements per frame. Check the
+reported distance since frames at the end of a page can be stationary.
 
 - **1,000 entries** (164,002 boxes): wheel `30 µs` (+ `135 µs` frame), arrow
   key `46–49 µs` (+ `135–151 µs` frame), pointer move `0 µs` (+ `144 µs` frame),
@@ -485,6 +489,7 @@ lake build progred_play && .lake/build/bin/progred_play # plays keys through Pro
 .lake/build/bin/progred_play examples/tour.gid fuzz 300 7 candidates # and how the candidate laws of docs/laws.md fared
 .lake/build/bin/progred examples/projections.gid        # kinds drawn by projections in the document
 .lake/build/bin/progred examples/iop-tree.gid           # live Inventing on Principle tree: 2D number scrubbing + vector drawings + source↔drawing links
+.lake/build/bin/progred --bench-draw examples/iop-tree.gid  # evaluated drawing and wheel frames, including the renderer
 lake build gid_show && .lake/build/bin/gid_show 400 examples/tour.gid  # a file's page as text, at a width
 lake build progred_measure && .lake/build/bin/progred_measure 1000 examples/tour.gid 1000  # the tour and a notebook of 1000 entries
 .lake/build/bin/progred_measure 1000 one examples/tour.gid 1000  # the same entries in one part, including arrows near the end

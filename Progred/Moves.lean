@@ -165,12 +165,24 @@ def textAlong (l : Look) (text : String) (origin p : Point) : Array Nat × Nat :
         build (r + 1) (acc ++ cs) rest
     (build 0 #[] lines, x + 1)
 
+/-- Look inside only the canvases under the pointer. Link rooms returned
+to the caller are relative to the page, just like other marks. -/
+def drawingLink (at_ p : Point) (rooms : List (Mark × Point × Extent)) :
+    Option (LinkTarget × Point × Extent) :=
+  rooms.findSome? fun (mark, origin, _) =>
+    match mark with
+    | .drawing links =>
+      let corner := origin + at_
+      let localPoint := p - corner
+      (links.find? fun link => link.room.holds (localPoint - link.origin)).map fun link =>
+        (link.target, link.origin + corner, link.room)
+    | _ => none
+
 /-- The source link of a drawing graphic under a point, if any, with its room
 from the page's top left. -/
 def linkUnder (page : Page) (p : Point) : Option (LinkTarget × Point × Extent) :=
   (page.pieceAt p).bind fun (at_, piece) =>
-    (piece.fitted.placed.roomsAt (p - at_)).findSome? fun (mark, origin, room) =>
-      mark.link?.map fun target => (target, origin + at_, room)
+    drawingLink at_ p (piece.fitted.placed.roomsAt (p - at_))
 
 /-- Whether an occurrence matches a drawing link target: either its cell
 matches `.cell c`, or its path matches `.path p`. -/
