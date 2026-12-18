@@ -36,6 +36,8 @@ structure View where
   preset : Preset := .all
   /-- The error from this record's kind's projection, if it failed. -/
   projectionError : Option String := none
+  /-- The section sees only whether to hide its body. -/
+  sectionClosed : Bool := false
   deriving DecidableEq
 
 section forms
@@ -267,10 +269,13 @@ def projectionErrorFor (errs : List (CellId × String)) (l : Label) : Option Str
   | some k => (errs.find? (·.1 == k)).map (·.2)
   | none => none
 
+def closedFor (seen : Display.Seen) (l : Label) : Bool :=
+  Display.sectionClosed seen.folds l.path && l.value.kind? == some Kinds.section_
+
 /-- What a node sees of what a part is drawn with. -/
 def view (seen : Display.Seen) (l : Label) : View :=
   ⟨seenBy l seen.selection, failingFor seen.failing l, outcomeFor seen.results l, layoutsFor seen.layouts.val l,
-    seen.preset, projectionErrorFor seen.projectionErrors.val l⟩
+    seen.preset, projectionErrorFor seen.projectionErrors.val l, closedFor seen l⟩
 
 /-- What an edit of what a part is drawn under is, worked out once for a
 walk: the states before and after, how deep each one's selection is,
@@ -303,7 +308,8 @@ near either selection sees neither; one not drawn from its whole value
 sees no result; and where the results and what functions gave are the very
 same, no node sees them differ. -/
 def differs (p : Edited) (l : Label) : Bool :=
-  ((near p.depth p.before.1.selection l || near p.depth' p.edit.1.selection l) &&
+  (p.refolded && decide (closedFor p.edit.1 l ≠ closedFor p.before.1 l)) ||
+    ((near p.depth p.before.1.selection l || near p.depth' p.edit.1.selection l) &&
       decide (seenBy l p.edit.1.selection ≠ seenBy l p.before.1.selection)) ||
     (!p.sameFailing && decide (failingFor p.edit.1.failing l ≠ failingFor p.before.1.failing l)) ||
     !p.samePreset ||
@@ -320,7 +326,13 @@ theorem same_of_decide {α : Type} [DecidableEq α] (a b : α) (h : decide (a �
 theorem view_of_not_differs (c : Under.Value) (d : Under.Edit) (l : Label) (h : differs (edited c d) l = false) :
     view d.1 l = view c.1 l ∧ d.1.extraLib.val = c.1.extraLib.val := by
   simp only [differs, edited, Bool.or_eq_false_iff] at h
-  obtain ⟨⟨⟨⟨⟨hsel, hfail⟩, hpre⟩, hel⟩, hperr⟩, hdeep⟩ := h
+  obtain ⟨⟨⟨⟨⟨⟨hclosed, hsel⟩, hfail⟩, hpre⟩, hel⟩, hperr⟩, hdeep⟩ := h
+  have ec : closedFor d.1 l = closedFor c.1 l := by
+    cases he : equal d.1.folds c.1.folds with
+    | true => simp only [closedFor, equal_sound _ _ he]
+    | false =>
+      simp only [he, Bool.not_false, Bool.true_and] at hclosed
+      exact same_of_decide _ _ hclosed
   have e0 : failingFor d.1.failing l = failingFor c.1.failing l := by
     cases he : equal d.1.failing c.1.failing with
     | true => rw [equal_sound _ _ he]
@@ -364,7 +376,7 @@ theorem view_of_not_differs (c : Under.Value) (d : Under.Edit) (l : Label) (h : 
         have := hdeep
         simp only [hd, he, Option.isSome_some, Bool.not_false, Bool.true_and, Bool.or_eq_false_iff] at this
         exact ⟨same_of_decide _ _ this.1, same_of_decide _ _ this.2⟩
-  exact ⟨by simp only [view, e0, e1, e23.1, e23.2, epre, eperr], eel⟩
+  exact ⟨by simp only [view, e0, e1, e23.1, e23.2, epre, eperr, ec], eel⟩
 
 variable {D : Type} (shape : (CellId → Option Value) → View → Label → D)
 
@@ -472,18 +484,20 @@ theorem folded_off (c : Under.Value) (d : Under.Edit) (l x : Label) (h : l.path 
     rw [before, after]
 
 /-- Where what evaluations and functions gave and what errors are about
-is the same, a node that isn't entered sees what it saw. -/
+is the same, a node off the selection and fold paths sees what it saw. -/
 theorem differs_off (c : Under.Value) (d : Under.Edit) (hs : (edited c d).same = true)
     (hf : (edited c d).sameFailing = true) (hp : (edited c d).samePreset = true)
     (hpe : (edited c d).sameProjErrs = true) (hel : (edited c d).sameExtraLib = true)
-    (x : Label) (h : enters (edited c d) x = false) :
+    (x : Label) (h : enters (edited c d) x = false)
+    (fold : d.1.folds.find? (·.1 == x.path) = c.1.folds.find? (·.1 == x.path)) :
     differs (edited c d) x = false := by
   simp only [enters, Bool.and_eq_false_iff, Bool.or_eq_false_iff] at h
   rcases h with h | h
   · have same : d.1.selection = c.1.selection := by simpa [edited] using h
     simp only [edited, Bool.and_eq_true] at hs hf hp hpe hel
-    simp [differs, edited, same, hs.1, hs.2, hf, hp, hpe, hel]
-  · simp [differs, near_off _ _ x h.1, near_off _ _ x h.2, hs, hf, hp, hpe, hel]
+    simp [differs, closedFor, Display.sectionClosed, edited, same, fold, hs.1, hs.2, hf, hp, hpe, hel]
+  · change (edited c d).edit.1.folds.find? (·.1 == x.path) = (edited c d).before.1.folds.find? (·.1 == x.path) at fold
+    simp [differs, closedFor, Display.sectionClosed, fold, near_off _ _ x h.1, near_off _ _ x h.2, hs, hf, hp, hpe, hel]
 
 /-- Whether an edit could change a node's own doc: it changes what the
 node sees, or writes one of its keys. -/
@@ -806,9 +820,9 @@ theorem missed_node (u : Under.Value) (d : Under.Edit) (l : Label) (h : (wrote u
 
 /-- The tree's edit and what's kept after, for an edit of what a part is
 drawn under and a run of edits of its seed. The nodes the edit makes
-stale are taken again by one walk, which goes two ways at once: along the
-selection's path, where it was and where it is, and wherever a note has
-a definition that's written. Where what evaluations or functions gave
+stale are taken again by one walk along the paths of the old and new
+selections, the folds before and after a change, and wherever a note
+has a definition that's written. Where what evaluations or functions gave
 changed, or what errors are about, every node is asked. The tree's cells
 are hung again by a walk beside the notes too: to the folds, where they
 changed, and wherever a note has a definition that's written; and the
@@ -822,7 +836,7 @@ def owned.df (u : Under.Value) (seed : Seed) (t : Tree Label) (n : Tree Nat) (d 
   let made := treed.df (folded p) w.miss u' u seed t n d es
   let first :=
     if p.same && p.sameFailing && p.samePreset && p.sameProjErrs && p.sameExtraLib then
-      Tree.refreshGuided (own shape u') (stale p) (enters p) w.miss t n
+      Tree.refreshGuided (own shape u') (stale p) (fun l => enters p l || folded p l) w.miss t n
     else Tree.refresh (own shape u') (stale p) t
   (first ++ Tree.Edit.mapRun (own shape u') made.1,
     (u', made.2, run (Tree.edits Label) made.1 t,
@@ -876,8 +890,8 @@ theorem owned_ok : (owned shape).ok := by
   have first : run (Tree.edits D)
       (if (edited u du).same && (edited u du).sameFailing && (edited u du).samePreset &&
           (edited u du).sameProjErrs && (edited u du).sameExtraLib then
-        Tree.refreshGuided (own shape (Under.apply du u)) (stale (edited u du)) (enters (edited u du))
-          (wrote u du).miss t (Tree.notes (note u) join t)
+        Tree.refreshGuided (own shape (Under.apply du u)) (stale (edited u du))
+          (fun l => enters (edited u du) l || folded (edited u du) l) (wrote u du).miss t (Tree.notes (note u) join t)
       else Tree.refresh (own shape (Under.apply du u)) (stale (edited u du)) t)
       (Tree.map (own shape u) t) = Tree.map (own shape (Under.apply du u)) t := by
     have whole := Tree.refresh_ok (own shape u) (own shape (Under.apply du u)) (stale (edited u du)) t
@@ -888,15 +902,19 @@ theorem owned_ok : (owned shape).ok := by
     | true =>
       simp only [Bool.and_eq_true] at hp
       simp only [ite_true]
-      rw [Tree.refreshGuided_eq _ _ (enters (edited u du)) Label.over (note u) join _ (wrote u du).miss_join
+      rw [Tree.refreshGuided_eq _ _ (fun l => enters (edited u du) l || folded (edited u du) l)
+        Label.over (note u) join _ (wrote u du).miss_join
         (fun l x hl hx hm => by
-          have off : enters (edited u du) x = false := by
+          obtain ⟨noSelection, noFold⟩ := Bool.or_eq_false_iff.mp hl
+          have under : l.path <+: x.path := by
             rcases hx with rfl | hx
-            · exact hl
-            · exact enters_under _ l x hx hl
+            · exact List.prefix_refl _
+            · exact hx
+          have off := enters_under _ l x under noSelection
+          have sameFold := folded_off u du l x under noFold
           have quiet := (missed_node u du x hm).1
           simp only [touched] at quiet
-          simp only [stale, differs_off u du hp.1.1.1.1 hp.1.1.1.2 hp.1.1.2 hp.1.2 hp.2 x off,
+          simp only [stale, differs_off u du hp.1.1.1.1 hp.1.1.1.2 hp.1.1.2 hp.1.2 hp.2 x off sameFold,
             Bool.false_or, Bool.and_eq_false_iff]
           exact Or.inr quiet) t nested]
       exact whole

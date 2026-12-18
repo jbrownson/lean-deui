@@ -2,6 +2,8 @@ import Lake
 open Lake DSL
 
 package «lean-deui» where
+  testDriver := "progred_play"
+  testDriverArgs := #["smoke"]
   -- The text's native side opens HarfBuzz with `dlopen`.
   moreLinkArgs := #["-ldl"]
 

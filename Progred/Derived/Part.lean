@@ -147,11 +147,11 @@ theorem find_inside (e : Entry) (path : Path) (h : inside e path = true) : ∀ f
       | true => simp [hin, hf, ih]
       | false => simp [hin, hf, ih]
 
-/-- Every cell of a part's tree is in the part. -/
-theorem cells_inside (e : Entry) (hang : Path → Hint → CellId → List (Tree Label))
+/-- Only the synthetic list around an entry can be outside the part. -/
+private theorem node_inside (e : Entry) (hang : Path → Hint → CellId → List (Tree Label))
     (hh : ∀ p h c, ∀ l ∈ Tree.labelsAll (hang p h c), p <+: l.path) :
-    ∀ l ∈ Tree.labels ((seed e).tree hang), ∀ c, l.value = .cell c → inside e l.path = true := by
-  intro l hl c hv
+    ∀ l ∈ Tree.labels ((seed e).tree hang), (∀ items, l.value ≠ .list items) → inside e l.path = true := by
+  intro l hl hv
   cases e with
   | whole root => rfl
   | end_ =>
@@ -159,14 +159,21 @@ theorem cells_inside (e : Entry) (hang : Path → Hint → CellId → List (Tree
     rw [tree, Tree.labels_node] at hl
     simp only [itemTrees, Tree.labelsAll, List.mem_cons, List.not_mem_nil, or_false] at hl
     subst hl
-    simp [label, labelOf, Display.shallow] at hv
+    exact absurd rfl (hv _)
   | entry p v =>
     simp only [seed, Seed.tree, Value.listOne] at hl
     rw [tree, Tree.labels_node] at hl
     rcases List.mem_cons.mp hl with rfl | hl
-    · simp [label, labelOf, Display.shallow] at hv
+    · exact absurd rfl (hv _)
     · simp only [itemTrees, Tree.labelsAll_cons, Tree.labelsAll, List.append_nil] at hl
       exact List.isPrefixOf_iff_prefix.mpr (tree_under hang hh v _ _ l hl)
+
+/-- Every cell of a part's tree is in the part. -/
+theorem cells_inside (e : Entry) (hang : Path → Hint → CellId → List (Tree Label))
+    (hh : ∀ p h c, ∀ l ∈ Tree.labelsAll (hang p h c), p <+: l.path) :
+    ∀ l ∈ Tree.labels ((seed e).tree hang), ∀ c, l.value = .cell c → inside e l.path = true := by
+  intro l hl c hv
+  exact node_inside e hang hh l hl (by simp [hv])
 
 /-- A part's tree hangs the same by the folds in the part as by all the
 folds: a fold elsewhere isn't one of its cells'. -/
@@ -187,6 +194,15 @@ theorem owned_inside {D : Type} (shape : (CellId → Option Value) → View → 
   show Tree.map _ ((seed e).tree (linked ⟨cells, foldsIn e seen.folds, seen.extraLib.val⟩ follows)) =
     Tree.map _ ((seed e).tree (linked ⟨cells, seen.folds, seen.extraLib.val⟩ follows))
   rw [tree_inside]
+  apply Tree.map_congr
+  intro l hl
+  have closed : closedFor (narrow e seen) l = closedFor { narrow e seen with folds := seen.folds } l := by
+    by_cases h : l.value.kind? = some Kinds.section_
+    · have hin := node_inside e _ (linked_under ⟨cells, seen.folds, seen.extraLib.val⟩ follows) l hl
+        (by intro items eq; rw [eq] at h; contradiction)
+      simp only [closedFor, Display.sectionClosed, narrow, find_inside e _ hin]
+    · simp [closedFor, beq_eq_false_iff_ne.mpr h]
+  simp only [own, ownBy, Tree.reading2, view, closed]
   rfl
 
 /-- A part, as its seed under what it's drawn with. It keeps the part. -/

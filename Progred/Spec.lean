@@ -133,6 +133,77 @@ theorem tab_progress (p : Boxed.Piece) (forward : Bool) (i : Nat) (o : Occ) (sel
       (if forward then i < j else j < i) := by
   cases forward <;> exact Boxed.Piece.seek_progress p _ _ _ _ found atSel
 
+/-- **Space folds a selected section.** Only its visibility changes.
+The document, selection, undo and redo stacks stay as they were. -/
+theorem section_space (m : Model) (path : Path) (fields : Record)
+    (selected : m.selection = some { path }) (all : m.preset = .all)
+    (atPath : m.at? path = some (.record fields))
+    (kind : (Value.record fields).kind? = some Kinds.section_) :
+    let made := m.typed ' '
+    Display.sectionClosed made.seen.folds path = !Display.sectionClosed m.seen.folds path ∧
+      made.doc = m.doc ∧ made.selection = m.selection ∧ made.undo = m.undo ∧ made.redo = m.redo := by
+  have step : m.typed ' ' = m.toggleSection path := by
+    simp [Model.typed, selected, atPath, all, kind]
+  have outside : (path ++ [Step.key Kinds.sectionBody]).isPrefixOf path = false := by
+    apply Bool.eq_false_iff.mpr
+    intro h
+    have := (List.isPrefixOf_iff_prefix.mp h).length_le
+    simp at this
+    omega
+  rw [step]
+  refine ⟨?_, rfl, rfl, rfl, rfl⟩
+  change Display.sectionClosed (Display.visibleFolds ((path, !Display.sectionClosed m.seen.folds path) ::
+    m.folds.filter (·.1 != path)) m.selection) path = _
+  simp [selected, Display.visibleFolds, Display.sectionClosed, outside]
+
+/-- **A selection inside a section always sees its body.** Even a
+resting selection or a text caret reveals the path through every
+folded section on the way to it. -/
+theorem section_revealed (m : Model) (s : Selection) (path : Path)
+    (selected : m.selection = some s)
+    (inside : path ++ [Step.key Kinds.sectionBody] <+: s.path) :
+    Display.sectionClosed m.seen.folds path = false := by
+  change Display.sectionClosed (Display.visibleFolds m.folds m.selection) path = false
+  rw [selected]
+  have absent : (Display.visibleFolds m.folds (some s)).find? (·.1 == path) = none := by
+    rw [List.find?_eq_none]
+    intro f hf equal
+    have h := (List.mem_filter.mp hf).2
+    simp only [eq_of_beq equal, List.isPrefixOf_iff_prefix.mpr inside, Bool.not_true] at h
+    contradiction
+  rw [Display.sectionClosed, absent]
+  rfl
+
+/-- Folding keeps the title's stops and removes the body's, including
+the place for a missing body. The triangle adds no extra keyboard stop. -/
+theorem section_stops (w : Derived.View) (path : Path) (fields : List (CellId × Value)) :
+    stopItems (Boxed.section_ w path fields) =
+      stopItems (Boxed.nameAt w path fields "section") ++
+        if w.sectionClosed then [] else stopItems (Boxed.at_ w path fields Kinds.sectionBody) := by
+  cases h : w.sectionClosed <;>
+    simp [Boxed.section_, h, stopItems, ViewLaws.stopItems, ViewLaws.stopItemsAll]
+
+/-- **The triangle toggles the section it points to.** It selects the
+section even if the click came from inside a temporarily revealed body. -/
+theorem section_press (l : Look) (m : Model) (page : Boxed.Page) (p origin : Point)
+    (piece : Boxed.Piece) (hit : Boxed.PointerHit)
+    (atPiece : page.pieceAt p = some (origin, piece))
+    (found : Boxed.hitAt piece (p - origin) = some hit)
+    (arrow : hit.disclosure = true) :
+    Boxed.pressed l m page p 1 0 = (m.toggleSection hit.target.path).select hit.target := by
+  have plain : (App.Mods.has 0 App.Mods.super || App.Mods.has 0 App.Mods.control) = false := by decide
+  simp [Boxed.pressed, plain, atPiece, found, arrow]
+
+/-- A completion list that fits between the menu bar and the bottom
+of the window stays entirely within those bounds. -/
+theorem offers_visible (bar height card : Pixels) (above below : Offset)
+    (fits : bar + card ≤ height) :
+    let top := Boxed.Window.offerTop bar height above below card
+    bar.count ≤ top.count ∧ (top + card).count ≤ height.count := by
+  simp only [Pixels.le_def, Pixels.count_add] at fits
+  simp only [Boxed.Window.offerTop, Offset.count_add, Offset.count_sub, Offset.count_ofDevice]
+  omega
+
 /-- **A press selects what's under it**: with no menu or prompt open, pressing
 on a non-entryPoint occurrence in the active pane outside overlays selects its
 path whenever that selection is drawn. -/
@@ -243,13 +314,13 @@ theorem scrub_drag_single_undo (m m0 m1 : Model) (o : Occ) (x0 y0 x1 y1 : Int) (
 with Ctrl/Cmd on a linked shape selects its source occurrence, sets
 `reveal = true`, and leaves `doc` untouched. -/
 theorem link_press_selects (l : Look) (m : Model) (page : Boxed.Page) (p : Point) (clicks mods : UInt32)
-    (target : LinkTarget) (at_ : Point) (room : Extent) (linkedOcc : Occ)
+    (sources : Unit → Boxed.Page) (target : LinkTarget) (at_ : Point) (room : Extent) (linkedOcc : Occ)
     (hcmd : (App.Mods.has mods App.Mods.super || App.Mods.has mods App.Mods.control) = true)
     (hlink : Boxed.linkUnder page p = some (target, at_, room))
-    (hfind : Boxed.findLinkOcc m.doc page target = some linkedOcc) :
-    let made := Boxed.pressed l m page p clicks mods
+    (hfind : Boxed.findLinkOcc m.doc (sources ()) target = some linkedOcc) :
+    let made := Boxed.pressed l m page p clicks mods sources
     made = { m.select linkedOcc with reveal := true } ∧ made.doc = m.doc :=
-  Laws.link_press_selects l m page p clicks mods target at_ room linkedOcc hcmd hlink hfind
+  Laws.link_press_selects l m page p clicks mods sources target at_ room linkedOcc hcmd hlink hfind
 
 /-! ## 3. Text & Multi-Line Editing Laws -/
 

@@ -276,9 +276,10 @@ def notebook (path : Path) (fields : List (CellId × Value)) : Form :=
   | some (.list _) => at_ w path fields Kinds.entries
   | _ => .row [t "notebook " .name, (field look w path fields Kinds.entries).stacked]
 
-/-- A section: its name over its body, indented. -/
+/-- The arrow and name remain when the section hides its body. -/
 def section_ (path : Path) (fields : List (CellId × Value)) : Form :=
-  .col [.row [dim "▾ ", nameAt w path fields "section"], .indent (at_ w path fields Kinds.sectionBody)]
+  let header := Form.row [.disclosure w.sectionClosed, nameAt w path fields "section"]
+  if w.sectionClosed then header else .col [header, .indent (at_ w path fields Kinds.sectionBody)]
 
 /-- A record, drawn by a layout: its parts are the record's own, at their
 fields, so they're edited where they're drawn. -/

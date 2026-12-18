@@ -189,9 +189,10 @@ private theorem key_move_doc (r : Model.Reading) (hr : ReadingSilent r) (m : Mod
   simp only [hny, Bool.and_false, Bool.false_eq_true, ↓reduceIte]
   cases hs : m.selection with
   | none =>
-    by_cases hstep : (code == Model.keyDown || code == Model.keyRight || code == Model.keyTab) = true
-    · simp only [hstep, ↓reduceIte]; exact (hr.step m true (code == Model.keyTab) (code == Model.keyRight)).doc
-    · simp only [hstep, Bool.false_eq_true, ↓reduceIte]
+    dsimp only
+    split
+    · exact (hr.step m _ _ _).doc
+    · rfl
   | some sel =>
     dsimp only
     cases he : sel.editing with
@@ -854,7 +855,7 @@ private theorem escape_closes_prompt (w : Window) : (w.step (plainKey Model.keyE
         unfold Model.key
         simp only [hsh, hcm, Bool.false_eq_true, ↓reduceIte, Bool.false_and]
         cases w.m.selection with
-        | none => simp [hnd', hnr', hnt]
+        | none => simp [hnl, hnu, hnd', hnr', hnt]
         | some sel =>
           dsimp only
           cases hed : sel.editing with
@@ -911,7 +912,7 @@ private theorem escape_closes_menu (w : Window) (hp : w.m.prompt = none) :
     unfold Model.key
     simp only [hsh, hcm, Bool.false_eq_true, ↓reduceIte, Bool.false_and]
     cases w.m.selection with
-    | none => simp [hnd', hnr', hnt, hm]
+    | none => simp [hnl, hnu, hnd', hnr', hnt, hm]
     | some sel =>
       dsimp only
       cases hed : sel.editing with
@@ -962,7 +963,7 @@ private theorem escape_readies (w : Window) (hq : quiet w) :
   simp only [hsh, hcm, Bool.false_eq_true, ↓reduceIte, Bool.false_and] at hs
   cases hsel : w.m.selection with
   | none =>
-    simp [hsel, hnd', hnr', hnt] at hs
+    simp [hsel, hnl, hnu, hnd', hnr', hnt] at hs
   | some sel =>
     rw [hsel] at hs
     dsimp only at hs
@@ -1017,7 +1018,7 @@ private theorem escape_clears (w : Window) (hq : quiet w) (hr : EscapeReady w.m)
   unfold Model.key
   simp only [hsh, hcm, Bool.false_eq_true, ↓reduceIte, Bool.false_and]
   cases hsel : w.m.selection with
-  | none => simp [hnd', hnr', hnt, hsel]
+  | none => simp [hnl, hnu, hnd', hnr', hnt, hsel]
   | some sel =>
     dsimp only
     rcases hr sel hsel with henone | ⟨hst, hat, hnp⟩
@@ -1060,7 +1061,7 @@ private theorem unasked_press_left (w : Window) (laid : Unit → Window.Laid) (x
       | some (.prompt _) => none
       | none =>
         some (if w.m.menu.isSome then Model.menuClosed w.m
-          else pressed w.look w.m laid.page (App.pointAt x y - laid.origin) clicks mods) := rfl
+          else pressed w.look w.m laid.page (App.pointAt x y - laid.origin) clicks mods w.linkSources) := rfl
 
 /-- **A press on nothing selects nothing** (Candidate 3.6b): with no menu or
 prompt open, pressing outside the overlay cards, in the active pane, and off
@@ -2247,18 +2248,19 @@ private theorem pressed_selection_and_caretIn (l : Look) (m : Model) (page : Pag
   let along (path : Path) (text : String) : Option (Array Nat × Nat) :=
     (Page.textIn piece path).map fun (origin, _) => textAlong l text origin (p - at_)
   have hp_eq : pressed l m page p 1 0 =
-      (if hit.source.kind == .label then m.select o else (Model.pressedText m along o 1 0).getD (m.select o)) := by
+      (if hit.disclosure then (m.toggleSection o.path).select o
+       else if hit.source.kind == .label then m.select o else (Model.pressedText m along o 1 0).getD (m.select o)) := by
     unfold pressed
     rw [hbind]
     simp only [hcmd, Bool.false_eq_true, ↓reduceIte, along, o]
   change o.kind ≠ .entryPoint at hne
   change Model.selectionOf o = some sel at hsel
-  have hms : m.select o = { m.change (.select (some (m.withCaret sel false))) with typingRun := false } := by
+  have hms (m : Model) : m.select o = { m.change (.select (some (m.withCaret sel false))) with typingRun := false } := by
     unfold Model.select
     cases hk : o.kind with
     | entryPoint => exact absurd hk hne
     | _ => simp [hsel]
-  have hselect_props : (m.select o).selection = some (m.withCaret sel false) ∧
+  have hselect_props (m : Model) : (m.select o).selection = some (m.withCaret sel false) ∧
       (∀ m' : Model, m'.toRead = (m.select o).toRead → Model.caretIn m' = m') ∧
       (m.select o).base = m.base ∧
       (m.select o).split = m.split := by
@@ -2280,6 +2282,12 @@ private theorem pressed_selection_and_caretIn (l : Look) (m : Model) (page : Pag
     rw [hwc_eq, withCaret_idem m sel false]
     rfl
   rw [hp_eq]
+  split
+  · have props := hselect_props (m.toggleSection o.path)
+    refine ⟨?_, props.2.1, props.2.2.1, props.2.2.2⟩
+    rw [props.1]
+    simp [withCaret_path]
+  have hselect_props := hselect_props m
   split
   · refine ⟨?_, hselect_props.2.1, hselect_props.2.2.1, hselect_props.2.2.2⟩
     rw [hselect_props.1]
@@ -2754,11 +2762,11 @@ theorem scrub_drag_single_undo (m m0 m1 : Model) (o : Occ) (x0 y0 x1 y1 : Int) (
 with Ctrl/Cmd on a linked shape whose source occurrence is on the page selects
 that source occurrence, sets `reveal = true`, and leaves `doc` untouched. -/
 theorem link_press_selects (l : Look) (m : Model) (page : Page) (p : Point) (clicks mods : UInt32)
-    (target : LinkTarget) (at_ : Point) (room : Extent) (linkedOcc : Occ)
+    (sources : Unit → Page) (target : LinkTarget) (at_ : Point) (room : Extent) (linkedOcc : Occ)
     (hcmd : (App.Mods.has mods App.Mods.super || App.Mods.has mods App.Mods.control) = true)
     (hlink : linkUnder page p = some (target, at_, room))
-    (hfind : findLinkOcc m.doc page target = some linkedOcc) :
-    let made := pressed l m page p clicks mods
+    (hfind : findLinkOcc m.doc (sources ()) target = some linkedOcc) :
+    let made := pressed l m page p clicks mods sources
     made = { m.select linkedOcc with reveal := true } ∧ made.doc = m.doc := by
   unfold pressed
   simp only [hcmd, ↓reduceIte, hlink, Option.bind_some, hfind]

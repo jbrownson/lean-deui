@@ -338,6 +338,17 @@ def shallow : Value → Value
   | .record fields => .record (fields.mapValues fun _ v => emptied v)
   | v => v
 
+/-- A jump into a folded section reveals the body for as long as the
+selection stays there. The user's folds themselves are unchanged. -/
+def visibleFolds (folds : List (Path × Bool)) (sel : Option Selection) : List (Path × Bool) :=
+  match sel with
+  | none => folds
+  | some s => folds.filter fun f => !(f.1 ++ [Step.key Kinds.sectionBody]).isPrefixOf s.path
+
+/-- Sections start open. -/
+def sectionClosed (folds : List (Path × Bool)) (path : Path) : Bool :=
+  (folds.find? (·.1 == path)).any (·.2)
+
 variable (s : Shown) (errors : List Path)
 
 /-- Whether a cell is drawn open at a path: as the user set it, else open
@@ -439,10 +450,8 @@ def entries (root : Option Value) : List Entry :=
 /-- Whether a selection changes what's drawn: one where there's no value
 yet, which has a hole or a label drawn for it; a query being typed over a
 value; and a line being typed that the document doesn't have as typed. A
-selection that rests on a value is washed over what's drawn, and changes
-none of it; nor does a caret in a line the document has, which is drawn
-over the line: where the caret is, and what's selected of the text, is
-nothing the layout reads. -/
+resting selection and a caret in stored text are drawn over the layout.
+Their paths affect section visibility through `visibleFolds` alone. -/
 def drawnSelection (sel : Selection) : Bool :=
   sel.stage != .edge || sel.editing.any (!·.inLine)
 

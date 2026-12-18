@@ -219,7 +219,7 @@ def edited (w : Window) (es : List Model.Edit) : Window :=
       otherScroll := otherScroll', layout := made.1, other := other' } made.2
 
 /-- The window at another size or density: the page is laid out for it. -/
-def sized (w : Window) (d : Density) (width height : Pixels) : Window :=
+private def fittedSize (w : Window) (d : Density) (width height : Pixels) : Window :=
   let made := w.layout.next (paneSetting d width w.m.split.isSome) []
   let other' := w.other.map fun k => k.moved (paneSetting d width true) []
   w.noting { w with d, width, height, layout := made.1, other := other' } made.2
@@ -274,21 +274,37 @@ def kept (w : Window) (left : Offset) (box : Box Target) : Offset :=
   let most : Offset := (w.width : Offset) - box.natural.width
   if most.count < left.count then (if most.count < 0 then 0 else most) else left
 
+/-- Prefer a completion list below the query. If it would run off the
+bottom, put it above. Keep a short window's list within the document area. -/
+def offerTop (bar height : Pixels) (above below : Offset) (card : Pixels) : Offset :=
+  let last := (height : Offset) - card
+  let top := if below.count ≤ last.count then below else above - card
+  .ofDevice (max (bar.count : Int) (min top.count last.count))
+
+private def fieldVisible (w : Window) (baseline : Offset) (room : Extent) : Bool :=
+  (baseline + room.descent).count > w.bar.count && (baseline - room.ascent).count < w.height.count
+
+/-- Fit whole offers on the roomier side, keeping the chosen offer in
+the list. A query scrolled out of the window takes its card with it. -/
+def completion (w : Window) (page : Page) : Option Over := do
+  guard (w.m.selection.bind (·.editing) |>.any (·.picker))
+  let (f, at_, room) ← typing w.m page
+  let baseline := w.origin.y + at_.y
+  guard (w.fieldVisible baseline room)
+  let above := baseline - room.ascent - w.d.px 4
+  let below := baseline + room.descent + w.d.px 4
+  let space := max (above - w.bar).count ((w.height : Offset) - below).count
+  let row := max (w.d.px Model.lineHeight) (Font.sans.ascent w.look.size + Font.sans.descent w.look.size)
+  let card ← offersCard w.look w.m ((space.toNat - 2 * (w.d.px 1).count) / row.count)
+  let left := w.origin.x + at_.x + caretAlong w.look f.text f.caret
+  return over (kept w left card) (offerTop w.bar w.height above below card.natural.height) card
+
 def laid (w : Window) : Laid :=
   let l := w.look
   let page := w.presented
   let origin := w.origin
   let bar := over 0 0 (menuBar l w.width w.m)
-  -- The offers, under the caret of what's being typed.
-  let offers : List Over :=
-    match offersCard l w.m with
-    | some card =>
-      match typing w.m page with
-      | some (f, at_, room) =>
-        let left : Offset := origin.x + at_.x + caretAlong l f.text f.caret
-        [over (kept w left card) (origin.y + at_.y + room.descent + w.d.px 4) card]
-      | none => []
-    | none => []
+  let offers := (w.completion page).toList
   -- The open menu, under its heading.
   let menu : List Over :=
     match w.m.menu with
@@ -388,6 +404,13 @@ def revealing (w : Window) : Window :=
   | some (at_, room) =>
     w.scrolled (w.withinHeight w.layout.height (w.revealTarget at_ room)) (w.revealAcross at_ room)
 
+/-- Keep a visible text field or query in view through resize and
+density changes. A field the user scrolled past stays out of the way. -/
+def sized (w : Window) (d : Density) (width height : Pixels) : Window :=
+  let next := w.fittedSize d width height
+  if (typing w.m w.presented).any fun (_, at_, room) => w.fieldVisible (w.origin.y + at_.y) room
+  then next.revealing else next
+
 /-- The model a window settles on, and whether the window is to be
 scrolled to its selection: a selection resting on a line has the caret
 in it; a selection that isn't drawn rests on the nearest thing above it
@@ -452,6 +475,15 @@ def asked (w : Window) (laid : Unit → Laid) (p : Prompt) : App.Event → Optio
     | _ => none
   | _ => none
 
+/-- A drawing link can point into a folded section. Resolve it with
+sections open, keeping cell folds and using the current layout's edits.
+Only the resulting selection reveals its ancestors in the actual view. -/
+def linkSources (w : Window) (_ : Unit) : Page :=
+  if w.m.preset != .all || w.m.folds.isEmpty then w.page else
+  let folds := w.m.folds.filter fun (path, closed) =>
+    !closed || (w.m.at? path).bind Value.kind? != some Kinds.section_
+  w.pageFor (w.m.folding folds)
+
 /-- What an event does with no prompt asking. While a menu is open the keys
 and the pointer are its own: a press off it closes it, and does nothing
 else. -/
@@ -474,7 +506,7 @@ def unasked (w : Window) (laid : Unit → Laid) : App.Event → Option Model
     | some (.prompt _) => none
     | none =>
       some (if w.m.menu.isSome then Model.menuClosed w.m
-        else pressed w.look w.m laid.page (App.pointAt x y - laid.origin) clicks mods)
+        else pressed w.look w.m laid.page (App.pointAt x y - laid.origin) clicks mods w.linkSources)
   | .press _ _ 0 false _ _ =>
     if w.m.drag.isSome || w.m.scrub.isSome then
       some { w.m with drag := none, scrub := none, typingRun := if w.m.scrub.isSome then false else w.m.typingRun }
@@ -538,7 +570,7 @@ def respond (w : Window) : App.Event → Window × Option Model
     | none =>
       if w.m.menu.isNone && w.inOtherPane p && ((laid ()).targetAt p).isNone then
         let sw := (w.edited (Model.perform w.reading w.m .switchPane).emitted).settled
-        (sw, some (pressed sw.look sw.m sw.presented (p - sw.origin) clicks mods))
+        (sw, some (pressed sw.look sw.m sw.presented (p - sw.origin) clicks mods sw.linkSources))
       else (w, unasked w laid (.press x y 0 true clicks mods))
   | e =>
     let w := match e with
@@ -1101,9 +1133,6 @@ theorem edited_follows (w : Window) (es : List Model.Edit) : w.Follows (w.edited
     · exact noting_follows w _ _ (Kept.next_pieces w.layout _ es)
   · exact noting_follows w _ _ (Kept.next_pieces w.layout _ es)
 
-theorem sized_follows (w : Window) (d : Density) (width height : Pixels) : w.Follows (w.sized d width height) :=
-  noting_follows w _ _ (Kept.next_pieces w.layout _ [])
-
 theorem scrolled_follows (w : Window) (to across : Offset) : w.Follows (w.scrolled to across) := by
   unfold scrolled
   split
@@ -1122,6 +1151,15 @@ theorem revealing_follows (w : Window) : w.Follows w.revealing := by
   split
   · exact Follows.refl w
   · exact scrolled_follows _ _ _
+
+theorem sized_follows (w : Window) (d : Density) (width height : Pixels) : w.Follows (w.sized d width height) := by
+  have resized : w.Follows (w.fittedSize d width height) :=
+    noting_follows w _ _ (Kept.next_pieces w.layout _ [])
+  unfold sized
+  dsimp only
+  split
+  · exact resized.trans (revealing_follows _)
+  · exact resized
 
 theorem scrolledTo_follows (w : Window) (top reveal : Bool) : w.Follows (w.scrolledTo top reveal) := by
   cases top <;> cases reveal <;> simp only [scrolledTo, Bool.false_eq_true, ↓reduceIte]

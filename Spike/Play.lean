@@ -333,8 +333,82 @@ unsafe def tabsVisit (t : Tally) (w : Boxed.Window) (trail : String) : IO Unit :
     t.note "3.4 Tab goes through every place" all
       (trail ++ s!" ({n} tabs, {stops.length} stops; missed {missed.map fun o => (named (some { path := o.path }), repr o.kind)})")
 
+/-- Exercise the bundled examples at a fixed window size, including
+pointer hits on the text and shapes they actually draw. Fail the run on
+a missed interaction, a stranded selection or a stale page or scene. -/
+unsafe def smoke (give : Model → IO (List Model.Edit)) (start : Boxed.Window) : IO Unit := do
+  let check (ok : Bool) (what : String) : IO Unit := do
+    unless ok do throw (IO.userError what)
+  let play (w : Boxed.Window) (keys : String) : IO Boxed.Window := do
+    let mut w := w
+    for event in script keys do
+      let (next, problems) ← played give w [event]
+      for problem in problems ++ wrong next do
+        throw (IO.userError s!"{keys} — {problem}")
+      w := next
+    return w
+  let text (w : Boxed.Window) :=
+    String.intercalate "\n" (w.presented.pieces.flatMap fun p => plainOf p.fitted.placed)
+  let note ← play start "<c-n> <tab> note <enter> \"hello <enter>"
+  let pasted ← play note "<c-a> <c-c> <end> <c-v>"
+  check ((text pasted).contains "hellohello") "Paste into a text line"
+  let undo ← play pasted "<c-z>"
+  check (sameDocument undo.m.doc note.m.doc) "Undo a paste"
+  let redo ← play undo "<c-s-z>"
+  check (sameDocument redo.m.doc pasted.m.doc) "Redo a paste"
+  let discard ← play redo "<c-n>"
+  check (discard.m.prompt.isSome && sameDocument discard.m.doc pasted.m.doc) "Ask before replacing edits"
+  let saved ← play discard "<esc> <c-s> <enter>"
+  check (!saved.m.dirty && saved.m.file == some "untitled.gid") "Save the notebook"
+  let reopened ← play saved "<c-n> <c-o> untitled.gid <enter>"
+  check (sameDocument reopened.m.doc pasted.m.doc && reopened.m.undo.isEmpty) "Reopen the saved document"
+  let openExample (keys : String) := play start ("%640,450 " ++ keys)
+  let tour ← openExample "<c-4>"
+  check ((text tour).contains "Progred, in Lean") "Open the tour"
+  let menu ← play tour "<f10> <right>"
+  check (menu.m.menu.map Prod.fst == some 1) "Reach Edit from the keyboard"
+  let split ← play menu "<esc> <c-\\> <c-s-\\>"
+  check (split.m.split == some (.all, true) && split.m.preset == .raw) "Switch to the raw pane"
+  let picker ← play tour "<s-tab> <down> <down> <down> <down>"
+  check (picker.m.selection.bind (·.anchor) == some Display.entriesPath) "Shift+Tab starts at the end"
+  let small ← play picker "%550,158"
+  for w in [picker, small] do
+    let some (at_, room) := w.laid.roomOf (.offer 4) | throw (IO.userError "Missing chosen offer")
+    check ((at_.y - room.ascent).count ≥ w.bar.count && (at_.y + room.descent).count ≤ w.height.count)
+      "Chosen offer is outside the window"
+    let x := (at_.x + room.width.half).count
+    let picked ← play w s!"@{x},{at_.y.count}"
+    check (picked.m.dirty && !picked.m.undo.isEmpty) "Click the chosen offer"
+    check (sameDocument (← play picked "<c-z>").m.doc tour.m.doc) "Undo the insertion"
+  let tally ← openExample "<c-5>"
+  check ((← play tally "@39,122").m.selection.isNone) "Count is a caption"
+  let changed ← play tally "@75,122 <c-a> 3"
+  check ((text changed).contains "Count  3  • • •" && !(text changed).contains "• • • •") "Redraw the tally"
+  check (sameDocument (← play changed "<c-z>").m.doc tally.m.doc) "Undo a projected edit"
+  let tree ← openExample "<c-6>"
+  let closed ← play tree "@344,57"
+  check ((text closed).contains "▸ Flowering tree" && !(text closed).contains "trunk length =" &&
+    (text closed).contains "▾ Program" && !closed.m.dirty && closed.m.undo.isEmpty) "Fold only the controls"
+  let opened ← play closed "<space>"
+  check (text opened == text tree && !opened.m.dirty) "Space reopens the section"
+  let program ← play opened "@344,345"
+  check ((text program).contains "▸ Program" && (text program).contains "trunk length =" &&
+    !(text program).contains "tree scene [") "Fold only the program"
+  let title ← play closed "@377,57 <end> !"
+  check ((text title).contains "▸ Flowering tree!") "Edit the folded title"
+  let jumped ← play closed "@c:170,390"
+  let some header := closed.m.selection | throw (IO.userError "Section was not selected")
+  check (jumped.m.selection.any (fun s => (header.path ++ [Step.key Kinds.sectionBody]).isPrefixOf s.path)
+    && (text jumped).contains "▾ Flowering tree") "Follow a branch into the folded controls"
+  check (text (← play jumped "<esc>") == text closed) "Restore the fold on leaving the body"
+  let dragged ← play tree "@ch:476,77 ~496,77 ~516,77 ^"
+  check (dragged.m.undo.length == 1 && !sameDocument dragged.m.doc tree.m.doc) "Scrub a number"
+  check (sameDocument (← play dragged "<c-z>").m.doc tree.m.doc) "Undo the whole drag"
+  IO.println "Editor examples passed"
+
 /-- With arguments, plays each as a step, from an empty document, or from
-the file that's the first argument; with none, plays the walk below. With
+the file that's the first argument; with none, plays the walk below.
+With `smoke`, exercise the editor and its three bundled examples. With
 `fuzz`, a number of runs and a seed, plays forty steps at random each run,
 then takes every step back, and says what went wrong; and with
 `candidates` too, how the candidate laws fared. With `unwind`, plays
@@ -380,6 +454,9 @@ unsafe def main (args : List String) : IO Unit := do
       w := (← played give w (script (if steps < 2 then "<esc>" else "<c-z>"))).1
       steps := steps + 1
     return w
+  if words.head? == some "smoke" then
+    unless args == ["smoke"] do throw (IO.userError "Usage: progred_play smoke")
+    return ← smoke give (← start)
   if words.head? == some "fuzz" then
     let numbers := words.filterMap (·.toNat?)
     let runs := numbers.headD 100

@@ -424,8 +424,9 @@ the new build, undo and redo took 42.6 ms each. The equality proofs
 give no bound on the cost of an edit.
 `docs/boxes.md` says what each stage of the box pipeline is made of.
 
-Keys: Tab and Shift+Tab go to the next and previous place a value can go;
-type to fill it, and Return takes the chosen offer (Up and Down choose).
+Tab and Shift+Tab go to the next and previous place a value can go.
+With nothing selected they start at the first and last place respectively.
+Type to fill it, use Up and Down to choose an offer, and press Return to take it.
 `[`, `{` and `(` in an empty place make a list, a record and a cell; a
 leading `"` makes text. The arrows move over what's drawn. A record, a
 list or a cell is selected whole, and washed. A text, a number or a name
@@ -455,7 +456,11 @@ Return on a value adds a peer after
 it (Shift: before), Ctrl+Return adds within it; in a line where
 something's been typed or the caret moved, Return first ends that. Escape
 lets go of the selection. Backspace deletes a record, a list or a cell,
-leaving a hole, and again removes the hole. Space folds or opens a cell.
+leaving a hole, and again removes the hole. Space folds or opens a selected
+cell or section. Click a section's triangle to toggle its body, or click
+the title to edit it. Following a drawing link into a folded section
+reveals it until the selection leaves. Section folds live in the editor
+and leave the saved document unchanged.
 Ctrl+C, Ctrl+X and Ctrl+V copy, cut and paste a value, as GID text on the
 system clipboard. Ctrl+Z undoes, Ctrl+Shift+Z redoes. Ctrl+N starts a new
 document, Ctrl+O opens a file, Ctrl+S saves and Ctrl+Shift+S saves as
@@ -483,6 +488,7 @@ lake build todo_long && .lake/build/bin/todo_long       # with 10,000 items
 lake build boxes_window && .lake/build/bin/boxes_window # boxes, in pixels
 lake build progred && .lake/build/bin/progred examples/tour.gid # Progred, on a notebook that says what to try
 .lake/build/bin/progred notes.gid                       # or on a file it makes or opens
+lake test                                    # exercise editor interactions in all three examples
 lake build progred_play && .lake/build/bin/progred_play # plays keys through Progred, with no window
 .lake/build/bin/progred_play '<tab> note <enter> eva <enter> add <enter> 1 <enter> <tab> 2 <enter>' # or keys of your own
 .lake/build/bin/progred_play examples/tour.gid fuzz 300 # or keys, the pointer and the window's size picked at random, saying only what went wrong

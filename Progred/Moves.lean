@@ -120,7 +120,7 @@ def reading (laid : Model → Page) : Model.Reading where
 The caller has already checked that the point is inside the box. -/
 def accepts (area : PointerArea) (room : Extent) (p : Point) : Bool :=
   match area with
-  | .whole => true
+  | .whole | .disclosure => true
   | .token before after =>
     before.count ≤ p.x.count && p.x.count + after.count < room.width.count
   | .border thickness =>
@@ -134,6 +134,7 @@ structure PointerHit where
   target : Occ
   origin : Point
   room : Extent
+  disclosure : Bool := false
 
 /-- Resolve a visible part of an occurrence to what a click selects.
 A projection that provides no stop for the field has no label shortcut. -/
@@ -144,8 +145,8 @@ def pointed (piece : Piece) (o : Occ) (origin : Point) (room : Extent) : Option 
     let i ← piece.fitted.find o.path (selected { path := o.path })
     let (mark, at_, extent) ← piece.fitted.placed.roomAt i
     let field ← mark.stop?
-    return ⟨o, field, at_, extent⟩
-  | _ => return ⟨o, o, origin, room⟩
+    return ⟨o, field, at_, extent, false⟩
+  | _ => return ⟨o, o, origin, room, false⟩
 
 /-- Only a pointer target can claim a press. Take its nearest enclosing
 stop, never an enclosing rectangle merely because the point is in it.
@@ -155,7 +156,10 @@ def pointerTarget (piece : Piece) (p : Point) : List (Mark × Point × Extent) �
   | (.target area, origin, room) :: rest =>
     if accepts area room (p - origin) then
       rest.findSome? (fun (mark, at_, extent) => mark.stop?.map (·, at_, extent)) |>.bind
-        fun (o, at_, extent) => pointed piece o at_ extent
+        fun (o, at_, extent) =>
+          match area with
+          | .disclosure => some ⟨o, o, origin, room, true⟩
+          | _ => pointed piece o at_ extent
     else none
   | _ :: rest => pointerTarget piece p rest
 
@@ -316,9 +320,10 @@ the word (`Model.pressedText`). With the command key, the value pressed
 is picked into the place that's open for one, a linked drawing shape
 jumps to its source cell/path, or a writable number starts 2D scrubbing.
 Else what's under the point is selected, and a press on nothing selects nothing. -/
-def pressed (l : Look) (m : Model) (page : Page) (p : Point) (clicks mods : UInt32) : Model :=
+def pressed (l : Look) (m : Model) (page : Page) (p : Point) (clicks mods : UInt32)
+    (sources : Unit → Page := fun _ => page) : Model :=
   let command := App.Mods.has mods App.Mods.super || App.Mods.has mods App.Mods.control
-  match (if command then (linkUnder page p).bind fun (t, _, _) => findLinkOcc m.doc page t else none) with
+  match (if command then (linkUnder page p).bind fun (t, _, _) => findLinkOcc m.doc (sources ()) t else none) with
   | some linkedOcc => { m.select linkedOcc with reveal := true }
   | none =>
     match (page.pieceAt p).bind fun (at_, piece) => (hitAt piece (p - at_)).map fun hit => (at_, piece, hit) with
@@ -331,7 +336,8 @@ def pressed (l : Look) (m : Model) (page : Page) (p : Point) (clicks mods : UInt
         | none =>
           let along (path : Path) (text : String) : Option (Array Nat × Nat) :=
             (Page.textIn piece path).map fun (origin, _) => textAlong l text origin (p - at_)
-          if hit.source.kind == .label then m.select hit.target
+          if hit.disclosure then (m.toggleSection hit.target.path).select hit.target
+          else if hit.source.kind == .label then m.select hit.target
           else (Model.pressedText m along hit.target clicks mods).getD (m.select hit.target)
     | none => m.change (.select none)
 

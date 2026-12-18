@@ -74,14 +74,15 @@ def stack {M : Type} (gap : Pixels) : List (Box M) → Box M
 /-- The card of offers for what's being typed: up to 8, the chosen one
 marked, each with what it is at its right. None, where nothing's
 offered. -/
-def offersCard (l : Look) (m : Model) : Option (Box Target) :=
+def offersCard (l : Look) (m : Model) (capacity : Nat) : Option (Box Target) :=
   match m.selection.bind (·.editing) with
   | some e =>
     let offers := if e.picker then Model.offers m else []
     if offers.isEmpty then none
     else
-      let from_ := if e.choice ≥ 8 then e.choice - 7 else 0
-      let shown := (offers.drop from_).take 8
+      let rows := min 8 (max 1 capacity)
+      let from_ := e.choice + 1 - rows
+      let shown := (offers.drop from_).take rows
       let name (o : Model.Offer) : String := if o.isNew then "new " ++ o.text else o.text
       let width := shown.foldl (fun acc o => max acc (l.wide (name o) + l.wide o.detail + l.density.px 40))
         (l.density.px 220)

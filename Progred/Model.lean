@@ -163,7 +163,7 @@ def seen (m : Model) : Display.Seen :=
         | _ => []
       else []
     | none => []
-  { selection, folds := m.folds, results := m.results, layouts := m.layouts, named,
+  { selection, folds := Display.visibleFolds m.folds m.selection, results := m.results, layouts := m.layouts, named,
     preset := m.preset, projectionErrors := m.projectionErrors, extraLib := m.extraLib }
 
 /-! ## Changes

@@ -270,6 +270,21 @@ or a new axiom. -/
 /-- info: 'Progred.Spec.hover_selects' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.hover_selects
 
+/-- info: 'Progred.Spec.section_space' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.section_space
+
+/-- info: 'Progred.Spec.section_revealed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.section_revealed
+
+/-- info: 'Progred.Spec.section_stops' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.section_stops
+
+/-- info: 'Progred.Spec.section_press' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.section_press
+
+/-- info: 'Progred.Spec.offers_visible' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.offers_visible
+
 /-- info: 'Progred.Spec.caption_no_target' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.caption_no_target
 

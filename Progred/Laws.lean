@@ -784,7 +784,9 @@ theorem typed_valid (m : Model) (c : Char) : ValidStep m (m.typed c) := by
         · split
           · exact (hplace _).toValid
           · exact ValidStep.refl m
-        · exact hfall
+        · split
+          · exact (folding_fold m _).toValid
+          · exact hfall
       · split
         · exact ValidStep.refl m
         · split
@@ -1279,7 +1281,8 @@ theorem scrubTo_valid (m made : Model) (x y : Int) (stepPx : Nat)
             exact Model.enact_typingRun m _ true⟩
 
 theorem pressed_valid (l : Look) (m : Model) (page : Page) (p : Point) (clicks mods : UInt32) :
-    ValidStep m (pressed l m page p clicks mods) := by
+    ∀ sources, ValidStep m (pressed l m page p clicks mods sources) := by
+  intro sources
   unfold pressed
   dsimp only
   split
@@ -1301,6 +1304,8 @@ theorem pressed_valid (l : Look) (m : Model) (page : Page) (p : Point) (clicks m
           · exact (scrubStart_silent m _ _ _ _ h).toValid
           · cases h
         · split
+          · exact ((folding_fold m _).trans (select_silent _ _).toFold).toValid
+          split
           · exact (select_silent m _).toValid
           cases hpt : Model.pressedText m _ _ clicks mods with
           | some made => exact (pressedText_silent m made _ _ clicks mods hpt).toValid
@@ -1532,7 +1537,7 @@ theorem unasked_valid (w : Window) (laid : Unit → Window.Laid) (e : App.Event)
     · simp only [Option.some.injEq] at h; subst h
       split
       · exact menuClosed_valid w.m
-      · exact pressed_valid w.look w.m _ _ clicks mods
+      · exact pressed_valid w.look w.m _ _ clicks mods _
   · split at h
     · simp only [Option.some.injEq] at h; subst h
       refine ⟨rfl, .nothing rfl rfl rfl, ?_, fun _ _ hq => hq, fun ho => ho⟩
@@ -1637,7 +1642,12 @@ theorem edited_settled_ok (w : Window) (m : Model) (hv : ValidStep w.m m) :
   exact EventOk.trans_docSame ⟨hv.accounted, hv.runJoins, hv.askedFirst, hv.oneOpen⟩ hds
 
 /-- `Window.sized` leaves the model unchanged. -/
-theorem sized_m (w : Window) (d : Density) (width height : Pixels) : (w.sized d width height).m = w.m := rfl
+theorem sized_m (w : Window) (d : Density) (width height : Pixels) : (w.sized d width height).m = w.m := by
+  unfold Window.sized
+  dsimp only
+  split
+  · rw [Window.revealing_m]; rfl
+  · rfl
 
 /-- Helper for the default event branch of `Window.respond`. -/
 private theorem step_default_invariants (w w' : Window) (e : App.Event) (hs : single e)
@@ -1673,7 +1683,7 @@ theorem respond_press_left (w : Window) (x y : Float) (clicks mods : UInt32) :
       | none =>
         if w.m.menu.isNone && w.inOtherPane p && ((laid ()).targetAt p).isNone then
           let sw := (w.edited (Model.perform w.reading w.m .switchPane).emitted).settled
-          (sw, some (pressed sw.look sw.m sw.presented (p - sw.origin) clicks mods))
+          (sw, some (pressed sw.look sw.m sw.presented (p - sw.origin) clicks mods sw.linkSources))
         else (w, Window.unasked w laid (.press x y 0 true clicks mods)) := rfl
 
 private theorem perform_switchPane_silent (r : Model.Reading) (m : Model) :
@@ -1743,7 +1753,7 @@ theorem step_invariants (w : Window) (e : App.Event) (hs : single e) :
             exact ⟨hpv.doc, hpv.folds, hpv.undo, hpv.redo, hpv.dirty, hpv.quitAsked, hpv.menu, hpv.prompt, hpv.typingRun⟩
           have hds : DocSame w.m (w.edited (Model.perform w.reading w.m .switchPane).emitted).settled.m :=
             hds0.trans (settled_docSame _)
-          exact EventOk.docSame_trans hds (edited_settled_ok _ _ (pressed_valid _ _ _ _ clicks mods))
+          exact EventOk.docSame_trans hds (edited_settled_ok _ _ (pressed_valid _ _ _ _ clicks mods _))
         · simp only [hcond, Bool.false_eq_true, ↓reduceIte]
           cases hu : Window.unasked w (fun _ => w.laid) (.press x y 0 true clicks mods) with
           | none => exact EventOk.refl w.m

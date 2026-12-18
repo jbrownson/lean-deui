@@ -426,6 +426,12 @@ def toggleFold (m : Model) (path : Path) (c : CellId) : Model :=
   let closed := Display.isOpen m.shown path c plain
   (m.folding ((path, closed) :: m.folds.filter (·.1 != path)))
 
+/-- Toggle the body as it is displayed, including when the selection
+has temporarily revealed a folded section. -/
+def toggleSection (m : Model) (path : Path) : Model :=
+  let closed := Display.sectionClosed m.seen.folds path
+  m.folding ((path, !closed) :: m.folds.filter (·.1 != path))
+
 /-- A character typed. -/
 def typed (m : Model) (c : Char) : Model :=
   match m.selection with
@@ -462,6 +468,7 @@ def typed (m : Model) (c : Char) : Model :=
             place (sel.path.dropLast ++ [.key Kinds.returns])
           else m
         | _, _ =>
+          if c == ' ' && m.preset == .all && v.kind? == some Kinds.section_ then m.toggleSection sel.path else
           if c == ':' && lambdaAt sel.path then place (sel.path ++ [.key Kinds.returns]) else
           if !m.doc.writable m.library sel.path then m
           else if m.preset == .raw then (m.selecting (some { sel with editing := some (picker c.toString) }))
@@ -1284,8 +1291,9 @@ def key (r : Reading) (m : Model) (code mods : UInt32) : Model :=
   else
   match m.selection with
   | none =>
-    if code == keyDown || code == keyRight || code == keyTab then
-      r.step m true (code == keyTab) (code == keyRight)
+    if code == keyDown || code == keyRight || code == keyTab || code == keyLeft || code == keyUp then
+      let forward := if code == keyTab then !shift else code == keyDown || code == keyRight
+      r.step m forward (code == keyTab) (code == keyRight)
     else m
   | some sel =>
     match sel.editing with

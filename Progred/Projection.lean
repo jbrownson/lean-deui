@@ -15,7 +15,7 @@ open Deui Derived
 full lookup. This drawing needs neither dependency lists nor notes. -/
 def projectedForms (m : Model) (e : Display.Entry) : Tree Form :=
   let seen := narrow e m.seen
-  let labels := (seed e).tree (linked ⟨m.doc.cells, m.folds, m.extraLib.val⟩ follows)
+  let labels := (seed e).tree (linked ⟨m.doc.cells, m.seen.folds, m.extraLib.val⟩ follows)
   Tree.map (fun l => shape (m.doc.lookup? m.library) (view seen l) l) labels
 
 private abbrev Lookup := CellId → Option Value
@@ -261,7 +261,7 @@ theorem partForms_eq (m : Model) (e : Display.Entry) :
     partForms m.seen m.doc.cells e = projectedForms m e := by
   let seen := narrow e m.seen
   change Tree.map (own shape (seen, m.doc.cells))
-    ((seed e).tree (linked ⟨m.doc.cells, foldsIn e m.folds, m.extraLib.val⟩ follows)) = _
+    ((seed e).tree (linked ⟨m.doc.cells, foldsIn e m.seen.folds, m.extraLib.val⟩ follows)) = _
   rw [tree_inside, funext (own_shape m.doc seen)]
   rfl
 

@@ -426,23 +426,21 @@ completion, defs' `projection` and `offers`, handlers written in Grap.
   outright with, takes only the changes that aren't to the document
   (`Change.ofDocument`), and what makes any change is private to
   `Model.lean`.
-- **A selection that rests is an outline, not a layout.** Only a
-  selection being typed in, or one with a hole or a label drawn for it,
-  changes a form. One that rests on a value is outlined under the page,
-  round the room of its mark (`outlines`), with a fainter wash on the
-  other places the selected cell is: an arrow key that lands on a record,
-  a list or a cell makes again the forms on the selection's way, finds
-  them the same (`Form.same`), and lays nothing out.
+- **A resting selection is outlined under the page**, round the room of
+  its mark (`outlines`), with a fainter wash on the selected cell's other
+  occurrences. Moving the selection into or out of a folded section
+  changes which folds the layout sees (`Display.visibleFolds`). Only
+  queries, drafts, holes and labels need the selection in the form itself.
 - **The caret is drawn under the text, and isn't in it.** A line with
   the caret in it is the document's own text, laid out as it is with
   nothing selected: where the caret is, and what's selected of the text,
   is nothing the layout reads, so neither is in a form. They're shapes
   drawn over the room of the text's mark (`caretShapes`, `Page.textIn`),
   with the outline of the text's bounds. An arrow key that lands on a
-  text, a caret moved, and the pointer dragged through a text lay nothing
-  out. What's typed is drawn in the document's place only where it isn't
-  the document's: a query, a label, and a number that doesn't read as one
-  yet. A selection is made with its caret in one change (`withCaret`),
+  text already in view, a caret moved, and the pointer dragged through a
+  text leave its layout alone. A query, a label or a number that doesn't
+  read as one yet can appear in place of the document's value. A selection
+  is made with its caret in one change (`withCaret`),
   not made and then given one. And a key in a line asks ICU where the
   caret could go only if it's a key that goes there: asked on every key,
   that was 20 to 40 µs of each, and the 1.4 ms ICU takes to load on the
@@ -674,6 +672,18 @@ driven under Xvfb):
   generic `kind name {fields}` with the kind's fields as places; notebook,
   section, evaluation, lambda, call (a function with a symbol goes between its
   two arguments), value wrapper. Inline where it fits, else stacked.
+- **A section opens and closes at its triangle or with Space.** Folding
+  selects the section and leaves its title editable. Its body and the
+  body's keyboard stops disappear together. A drawing link resolves its
+  target with sections open (`Window.linkSources`), then reveals the path
+  to it while the selection stays inside. This preserves the user's folds,
+  document and history. See `Spec.section_press`, `Spec.section_space`,
+  `Spec.section_stops` and `Spec.section_revealed`.
+- With nothing selected, Shift+Tab starts at the last insertion place,
+  Left and Up at the last value. The offers card opens above the query
+  when it would run off the bottom, with fewer rows where necessary
+  (`Spec.offers_visible`). Resize and density changes keep a visible field
+  in view.
 - Selection as a place; arrows over what's drawn; Tab over holes, list
   insertion points and records' ends; holes answered by offers as you type
   (numbers, text, list, record, cell, a new record of a kind, a cell by name,
@@ -704,6 +714,10 @@ driven under Xvfb):
   on Principle Tree. Each opens in this window after the usual discard
   check, as an untitled copy in All Projections. The next Save asks for a
   path. Opening one needs no files in the working directory.
+  `lake test` runs `progred_play smoke` against all three examples. It
+  checks pointer and keyboard actions, editing and history, menu and pane
+  navigation, completion after resize, and an in-memory save and reopen.
+  Each event is checked against a fresh layout and a full scene.
 - Files: New, Open, Save and Save As, with the file's path held in the
   model. A file is asked for in the platform's dialog, through SDL3,
   as the Rust version asks through its own library: on Linux that's the
@@ -853,9 +867,7 @@ Not here yet:
 - Names made of parts.
 - Of hover: the other places what the pointer is on is are marked for a
   cell only, the Rust version's also for the same place in a cell drawn
-  twice, which one view doesn't do. An offers card that
-  comes up under a pointer left still doesn't hide what's hovered
-  beneath it until the pointer moves.
+  twice, which one view doesn't do.
 - The remaining Rust layout nodes (`at`, `jump`, handlers). A custom
   `either` can still hide a part at some widths. Root notebooks laid out
   as separate entries still show only their entries.
