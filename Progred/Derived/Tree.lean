@@ -74,7 +74,7 @@ field's label, and whether the field holds a list. -/
 def fieldHint (hint : Hint) (kind : Option CellId) (l : CellId) (kid : Value) : Hint :=
   match hint with
   | .name _ => .value false
-  | .paramType => .value false
+  | .paramType => if l == Kinds.name then .name "name" else .value false
   | _ =>
     match kind with
     | none => .value true

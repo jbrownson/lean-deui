@@ -751,7 +751,7 @@ theorem root_search (m : Model) (empty : m.doc.root = none) (projected : m.prese
     split at matchesName <;> simp_all
   have noField (c : CellId) : ((none : Option Step) == some (.key c)) = false := rfl
   simp only [Model.valueOffers, hs, typed, Bool.and_false, Bool.false_eq_true, ↓reduceIte,
-    Model.queriedOffers, unquoted, List.getLast?_nil, List.dropLast_nil, noField, Bool.false_or]
+    Model.queriedOffers, unquoted, List.getLast?_nil, noField]
   apply List.mem_append_left
   apply List.mem_append_left
   apply List.mem_append_right
@@ -781,6 +781,31 @@ theorem exact_offers_first (query : String) (typed : query.isEmpty = false)
   · intro o h
     simp only [List.mem_append, List.mem_filter, typed, Bool.false_or, Bool.and_eq_true, bne_iff_ne] at h
     exact h.elim (fun h => h.2.2) (fun h => h.2.2)
+
+/-- An exact name search in an expression offers a reference to the
+innermost matching binding first, even if another cell has the same name. -/
+theorem local_reference_first (m : Model) (path : Path) (query : String)
+    (typed : query.isEmpty = false) (c : CellId)
+    (found : (m.bindingsAt path).find? (·.2 == query) = some (c, query))
+    (makers kinds : List Model.Offer) :
+    (Model.searchOffers query [] makers kinds (m.cellOffers path)).head? =
+      some (Model.referenceOffer path c query "local") := by
+  have first (names : List (CellId × String))
+      (h : names.find? (·.2 == query) = some (c, query)) (rest : List Model.Offer) :
+      ((names.map (Model.bindingOffer path (m.bindingsAt path)) ++ rest).filter
+        (fun o : Model.Offer => o.text == query)).head? = some (Model.referenceOffer path c query "local") := by
+    induction names with
+    | nil => simp at h
+    | cons pair tail ih =>
+      obtain ⟨id, name⟩ := pair
+      by_cases eq : name = query
+      · simp [List.find?, eq] at h
+        simp [Model.bindingOffer, Model.referenceOffer, eq, h, found]
+      · have miss : (name == query) = false := by simp [eq]
+        simp [List.find?, miss] at h
+        simpa [Model.bindingOffer, Model.referenceOffer, miss] using ih h
+  simp only [Model.searchOffers, typed, Bool.false_eq_true, ↓reduceIte, List.nil_append,
+    Model.cellOffers, List.append_assoc, List.head?_append, first _ found, Option.some_or]
 
 /-- Any offer declared in `Kinds.offers` on a field cell `l` appears in `Model.valueOffers`. -/
 theorem customOffers_included (m : Model) (path : Path) (l : CellId) (def_ : Value)

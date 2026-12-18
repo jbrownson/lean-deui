@@ -359,6 +359,42 @@ unsafe def smoke (give : Model → IO (List Model.Edit)) (start : Boxed.Window) 
   let loaded ← play sum "<c-s> <enter> <c-n> <c-o> untitled.gid <enter>"
   check (sameDocument loaded.m.doc sum.m.doc && text loaded == text sum && !loaded.m.dirty)
     "Reopen the notebook with its evaluated result"
+  -- Build two functions with distinct cells for identical parameter names.
+  let subtotal ← play blank ("%720,470 <tab> <enter> \"Print <space> shop <enter> <enter> lam <enter> subtotal <enter>" ++
+    " <tab> copies <enter> : Nat <enter> <tab> price <enter> : Nat <enter>" ++
+    " : Nat <enter> <tab> mul <enter> copies <enter> <tab> price <enter>")
+  check ((text subtotal).contains "price: Nat] : Nat") "A second colon sets the function's return type"
+  let header ← play subtotal ("<enter> lam <enter> quote <enter> <tab> copies <enter> : Nat <enter>" ++
+    " <tab> price <enter> : Nat <enter> <tab> setup <enter> : Nat <enter> <tab> <tab>")
+  let choosing ← play header "let <enter> base <enter> <tab> subtotal <enter> copies"
+  check (choosing.m.offers.head?.any fun o => o.text == "copies" && o.detail == "local")
+    "Offer the current function's parameter before other cells named copies"
+  let quoteFn ← play choosing ("<enter> <tab> price <enter> <tab> add <enter> setup <enter>" ++
+    " <tab> if <enter> less <enter> copies <enter> <tab> 50 <enter> <tab> base <enter>" ++
+    " <tab> divide <enter> mul <enter> base <enter> <tab> 9 <enter> <tab> 10 <enter>")
+  let order (n : Nat) := s!"<enter> eva <enter> quote <enter> {n} <enter> <tab> 25 <enter> <tab> 300 <enter>"
+  let shop ← play quoteFn (String.intercalate " " ([49, 50, 100].map order))
+  let totals (w : Boxed.Window) (middle : Nat) :=
+    let page := text w
+    [1525, middle, 2550].all fun n => page.contains s!"→ {n} : Nat"
+  check (totals shop 1425) "Apply the discount starting at exactly 50 copies"
+  let threshold ← play shop "@304,183 <c-a> 51"
+  check (totals threshold 1550) "Changing the threshold updates the affected quote"
+  let restoredShop ← play threshold "<c-z>"
+  check (sameDocument restoredShop.m.doc shop.m.doc && totals restoredShop 1425) "Undo the threshold edit"
+  let renamed ← play restoredShop "@98,140 <c-a> quantity"
+  check (totals renamed 1425 && (text renamed).contains "copies: quantity" &&
+    (text renamed).contains "quantity: 49" && (text renamed).contains "quantity < 50")
+    "Rename a parameter in place without replacing its cell or renaming the other function's parameter"
+  let reload ← play renamed "<c-s> <enter> <c-n> <c-o> untitled.gid <enter>"
+  check (sameDocument reload.m.doc renamed.m.doc && totals reload 1425)
+    "Reopen the program with its parameter references intact"
+  let nested ← play header ("let <enter> copies <enter> : Nat <enter> <tab> add <enter> copies <enter>" ++
+    " <tab> 1 <enter> <tab> subtotal <enter> copies")
+  check ((text nested).contains "let copies: Nat" &&
+    (nested.m.offers.take 2).map (·.detail) == ["local", "outer"]) "Distinguish the shadowed parameter"
+  let shadow ← play nested ("<enter> <tab> price <enter> " ++ order 100)
+  check ((text shadow).contains "→ 2525 : Nat") "A let shadows the parameter in its body only"
   let note ← play start "<c-n> <tab> note <enter> \"hello <enter>"
   let pasted ← play note "<c-a> <c-c> <end> <c-v>"
   check ((text pasted).contains "hellohello") "Paste into a text line"
@@ -641,7 +677,7 @@ unsafe def main (args : List String) : IO Unit := do
     ("up to the record, and right to its 12; that cut, and pasted as an entry after the record",
       up ++ key 63235 ++ key 'x'.toNat.toUInt32 2 ++ up ++ enter ++ key 'v'.toNat.toUInt32 2),
     ("a function that calls itself, with its types", script
-      "<enter> lam <enter> fact <enter> <tab> n <enter> : Nat <enter> <left> <left> : Nat <enter> <tab> if <enter> equ <enter> n <enter> <tab> 0 <enter> <tab> 1 <enter> <tab> mul <enter> n <enter> <tab> fact <enter> sub <enter> n <enter> <tab> 1 <enter>"),
+      "<enter> lam <enter> fact <enter> <tab> n <enter> : Nat <enter> : Nat <enter> <tab> if <enter> equ <enter> n <enter> <tab> 0 <enter> <tab> 1 <enter> <tab> mul <enter> n <enter> <tab> fact <enter> sub <enter> n <enter> <tab> 1 <enter>"),
     ("and an evaluation of it", script "<up> <enter> eva <enter> fact <enter> 10 <enter>")]
   for (name, es) in steps do
     w := (← played give w es).1

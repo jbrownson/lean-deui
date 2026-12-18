@@ -454,11 +454,13 @@ def shape (l : Label) : Form :=
   | .param =>
     if w.preset != .all then value look w l
     else
-      -- A parameter: its name, and its definition, hung under it, of which
-      -- its type is drawn.
+      -- Keep the parameter itself selectable for structural edits. Its
+      -- definition draws the editable name and optional type together.
       match l.value, editingAt w l.path .edge with
       | .cell c, none =>
-        occ w l.path .value (.row [t (shown look c) .name, if l.opened then .slot 0 else .row []]) (some c)
+        let declaration := if l.opened && (look c matches some (.record _)) then .slot 0
+          else t (shown look c) .name
+        occ w l.path .value declaration (some c)
       | _, _ => value look w l
   | .entries =>
     if w.preset != .all then value look w l
@@ -498,13 +500,13 @@ def shape (l : Label) : Form :=
   | .paramType =>
     if w.preset != .all then value look w l
     else
-      -- A parameter's definition, as its type: drawn if it has one, or one is being given.
       match l.value with
       | .record record =>
         let fields := record.toList
+        let name := nameAt w l.path fields "name"
         if (slotOf fields Kinds.type_).isSome || pendingAt w (l.path ++ [.key Kinds.type_]) then
-          .row [dim ": ", at_ w l.path fields Kinds.type_]
-        else .row []
+          .row [name, dim ": ", at_ w l.path fields Kinds.type_]
+        else name
       | _ => .row []
 
 end forms

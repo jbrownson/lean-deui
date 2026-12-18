@@ -50,9 +50,7 @@ def fieldsOf (m : Model) (k : CellId) : List CellId :=
 def paramsOf (m : Model) (v : Value) : List CellId :=
   match v.field? Kinds.function with
   | some (.cell c) =>
-    match (m.doc.lookup? m.library c).bind (·.field? Kinds.params) with
-    | some (.list items) => items.toList.filterMap fun (_, p) => match p with | .cell c => some c | _ => none
-    | _ => []
+    Derived.cellsOf ((m.doc.lookup? m.library c).bind (·.field? Kinds.params))
   | _ => []
 
 /-- The fields a record has places for: its kind's, and a call's
@@ -249,13 +247,47 @@ def startOffers (m : Model) : List Offer :=
    ⟨"library", "kind", true, fun m => m.putNew [] Kinds.library⟩] ++
     m.templates ++ basicOffers []
 
-/-- Named values can be referenced directly. Functions also offer a call. -/
+/-- Names in scope at the insertion point, innermost first. As in Skinny,
+a let binds only in its body. Following a named function or value starts
+its own scope, independent of the caller. -/
+def bindingsAt (m : Model) (path : Path) : List (CellId × String) :=
+  (go m.doc.root path []).eraseDups.filterMap fun c =>
+    (m.doc.name? m.library c).map (c, ·)
+where
+  go : Option Value → Path → List CellId → List CellId
+    | some (.cell c), .follow :: rest, bound =>
+      let d := m.doc.lookup? m.library c
+      let k := d.bind Value.kind?
+      go d rest (if k == some Kinds.lambda || k == some Kinds.valueWrapper then [] else bound)
+    | some v, step :: rest, bound =>
+      let next := if step != .key Kinds.body then bound
+        else if v.kind? == some Kinds.lambda then Derived.cellsOf (v.field? Kinds.params) ++ bound
+        else if v.kind? == some Kinds.let_ then
+          match v.field? Kinds.binding with
+          | some (.cell c) => c :: bound
+          | _ => bound
+        else bound
+      go (v.pathStep? step) rest next
+    | _, _, bound => bound
+
+def referenceOffer (path : Path) (c : CellId) (name detail : String) : Offer :=
+  ⟨name, detail, false, fun m => match m.write [.set path (.cell c)] with
+    | some made => (made.unfolded path).rest path
+    | none => m⟩
+
+/-- A shadowed binding remains available by identity. -/
+def bindingOffer (path : Path) (bound : List (CellId × String)) (binding : CellId × String) : Offer :=
+  let nearest := bound.find? (·.2 == binding.2)
+  referenceOffer path binding.1 binding.2 (if nearest == some binding then "local" else "outer")
+
+/-- Local references precede the remaining named cells. Functions also
+offer a call. -/
 def cellOffers (m : Model) (path : Path) : List Offer :=
-  (namedCells m).flatMap fun (c, name, v) =>
-    let reference : Offer := ⟨name, (v.kind?.map (m.doc.shown m.library)).getD "cell", false,
-      fun m => match m.write [.set path (.cell c)] with
-        | some made => (made.unfolded path).rest path
-        | none => m⟩
+  let bound := m.bindingsAt path
+  let others := (namedCells m).filter fun (c, _, _) => !(bound.any (·.1 == c))
+  bound.map (bindingOffer path bound) ++
+  others.flatMap fun (c, name, v) =>
+    let reference := referenceOffer path c name ((v.kind?.map (m.doc.shown m.library)).getD "cell")
     -- A function with no parameters is a type: there's nothing to call.
     let isType := ((Builtin.function? c).map (·.params.isEmpty)).getD false
     if isType then [{ reference with detail := "type" }]
@@ -271,6 +303,10 @@ def searchOffers (query : String) (templates makers kinds cells : List Offer) : 
   let ranked (rank : Nat) := candidates.filter fun o =>
     matchRank query o.text == some rank && (query.isEmpty || o.text != query)
   exact ++ ranked 0 ++ ranked 1
+
+/-- A declaration site, where a new name introduces a variable. -/
+def bindingSite (path : Path) : Bool :=
+  path.dropLast.getLast? == some (.key Kinds.params) || path.getLast? == some (.key Kinds.binding)
 
 /-- The offers for a value at a path, answering a query. -/
 def queriedOffers (m : Model) (path : Path) (query : String) : List Offer :=
@@ -303,8 +339,7 @@ def queriedOffers (m : Model) (path : Path) (query : String) : List Offer :=
         | some made => (made.unfolded path).rest path
         | none => m⟩]
     -- Among a lambda's parameters or a let binding, what's typed is first a new variable cell.
-    let inParams := path.dropLast.getLast? == some (.key Kinds.params) || path.getLast? == some (.key Kinds.binding)
-    (if inParams then named ++ custom ++ choices
+    (if bindingSite path then named ++ custom ++ choices
       else readings ++ custom ++ choices ++ named) ++
       (if query.isEmpty then [] else [text query])
 
@@ -432,6 +467,20 @@ def toggleSection (m : Model) (path : Path) : Model :=
   let closed := Display.sectionClosed m.seen.folds path
   m.folding ((path, !closed) :: m.folds.filter (·.1 != path))
 
+/-- The annotation a colon asks for on a cell. After a parameter's
+type, a second colon reaches the enclosing function's result type. -/
+def annotationAt? (m : Model) (path : Path) : Option Path :=
+  if bindingSite path then some (path ++ [.follow, .key Kinds.type_])
+  else if ((m.at? (path ++ [.follow])).bind Value.kind?) == some Kinds.lambda then
+    some (path ++ [.follow, .key Kinds.returns])
+  else do
+    guard (m.preset == .all)
+    let .key typeKey :: .follow :: .element _ :: .key params :: outer := path.reverse | none
+    guard (typeKey == Kinds.type_ && params == Kinds.params)
+    let owner := outer.reverse
+    guard (((m.at? owner).bind Value.kind?) == some Kinds.lambda)
+    return owner ++ [.key Kinds.returns]
+
 /-- A character typed. -/
 def typed (m : Model) (c : Char) : Model :=
   match m.selection with
@@ -452,17 +501,16 @@ def typed (m : Model) (c : Char) : Model :=
     | none =>
       match m.at? sel.path with
       | some v =>
-        -- A colon on a parameter is its type, and on a lambda, or its
+        -- A colon on a binding is its type, and on a lambda, or its
         -- parameters, what it returns: the place opens, or is selected.
         let place (path : Path) : Model := if (m.at? path).isSome then m.rest path else m.openAt path
         let lambdaAt (path : Path) : Bool := ((m.at? path).bind (·.kind?)) == some Kinds.lambda
-        let isParam := sel.path.dropLast.getLast? == some (.key Kinds.params)
         match v, c with
         | .cell id, ' ' => toggleFold m sel.path id
         | .cell _, ':' =>
-          if isParam then place (sel.path ++ [.follow, .key Kinds.type_])
-          else if lambdaAt (sel.path ++ [.follow]) then place (sel.path ++ [.follow, .key Kinds.returns])
-          else m
+          match m.annotationAt? sel.path with
+          | some path => place path
+          | none => m
         | .list _, ':' =>
           if sel.path.getLast? == some (.key Kinds.params) && lambdaAt sel.path.dropLast then
             place (sel.path.dropLast ++ [.key Kinds.returns])

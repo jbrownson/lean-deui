@@ -480,7 +480,18 @@ the window's title and at the bar's right, marked while there are changes
 that aren't saved, and what would lose those asks first.
 The menu bar has all of these, each with its key: click a heading, or
 press F10 and use the arrows, Return to take an entry, Escape to leave. A
-colon on a parameter gives it a type, and on a lambda what it returns.
+colon on a parameter or let binding gives it a type. With All Projections,
+press colon again after choosing a parameter's type to set the function's
+return type. A colon on the function or its parameter list also works.
+
+Try [the print shop](examples/print-shop.gid). Change the discount
+threshold from 50 to 51. Only the middle quote changes, from 1,425
+to 1,550 cents. Undo, then click `copies` in the parameter list of
+`quote`, press Ctrl+A and type `quantity`. Its uses and the labels on
+all three calls change with it. The parameter of `subtotal` keeps its
+own name. When entering an expression, the picker puts the nearest
+matching parameter or let binding first among cells and marks it
+`local`. A binding it shadows is marked `outer`.
 
 The **Examples** menu opens the Editor Tour (Ctrl+4), Custom Projections
 (Ctrl+5), or the Inventing on Principle Tree (Ctrl+6). Each opens in the
@@ -505,6 +516,7 @@ lake build progred_play && .lake/build/bin/progred_play # plays keys through Pro
 .lake/build/bin/progred_play examples/tour.gid fuzz 300 # or keys, the pointer and the window's size picked at random, saying only what went wrong
 .lake/build/bin/progred_play examples/tour.gid fuzz 300 7 candidates # and how the candidate laws of docs/laws.md fared
 .lake/build/bin/progred examples/projections.gid        # kinds drawn by projections in the document
+.lake/build/bin/progred examples/print-shop.gid         # two functions and three live quotes in cents
 .lake/build/bin/progred examples/iop-tree.gid           # live Inventing on Principle tree: 2D number scrubbing + vector drawings + source↔drawing links
 .lake/build/bin/progred --bench-draw examples/iop-tree.gid  # evaluated drawing and wheel frames, including the renderer
 lake build gid_show && .lake/build/bin/gid_show 400 examples/tour.gid  # a file's page as text, at a width

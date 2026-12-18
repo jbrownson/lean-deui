@@ -92,6 +92,12 @@ def owns : List Form → Bool
   | f :: fs => f.own || owns fs
 end
 
+/-- A cell is selectable as a reference even when its definition draws
+the whole declaration. The arrows can then reach both the parameter
+(for a type annotation or cut) and its name (for a rename). -/
+def stopsAt (f : Form) (o : Occ) : Bool :=
+  f.own || (o.cell.isSome && o.kind == .value)
+
 mutual
 /-- Whether two forms are the same. -/
 def same : Form → Form → Bool
@@ -519,7 +525,7 @@ def Form.box (l : Look) (kids : Array (Box Mark)) : Form → Box Mark
     .marked (.drawing links.reverse) canvas false
   | .alt flat stacked => .either [flat.box l kids] (stacked.box l kids)
   | .around delim form => .row .baseline 0 [l.side delim false, form.box l kids, l.side delim true]
-  | .marked occ form => .marked (.occ occ form.own) (form.box l kids)
+  | .marked occ form => .marked (.occ occ (form.stopsAt occ)) (form.box l kids)
   | .slot i => kids[i]?.getD (l.line 0 fun _ => [])
 
 def Form.boxes (l : Look) (kids : Array (Box Mark)) : List Form → List (Box Mark)

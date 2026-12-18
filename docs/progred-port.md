@@ -801,6 +801,16 @@ driven under Xvfb):
   Home and End stay on the row. With Ctrl they span the field.
   Carets, selections and click/drag hit-testing work across lines
   (`indexOfLineCol_lineColOf`, `shiftReturn_newline`).
+- In a function or let body, the picker offers the nearest binding of a
+  name first among cells (`Spec.local_reference_first`). The expression
+  that supplies a let binding's value still sees the surrounding scope.
+  A named function or value has its own scope even when opened inside a
+  call. In All Projections, click a declared name to rename the existing
+  cell. The parameter itself remains a keyboard stop for structural edits.
+  Colon on a parameter or let binding opens its type. Colon again on the
+  parameter's type cell opens the enclosing function's result type.
+  The smoke test builds the calculator in `examples/print-shop.gid` from scratch,
+  changes the discount, renames a parameter and reopens the result.
 - Custom `offers` on definitions (a field def's `offers` list ranks custom
   offers first when filling that field, `customOffers_included`) and external
   `.gid` document libraries (`--lib <file.gid>` on the command line or a

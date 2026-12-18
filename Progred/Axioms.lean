@@ -231,6 +231,9 @@ or a new axiom. -/
 /-- info: 'Progred.Spec.exact_offers_first' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.exact_offers_first
 
+/-- info: 'Progred.Spec.local_reference_first' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.local_reference_first
+
 /-- info: 'Progred.Spec.customOffers_included' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.customOffers_included
 

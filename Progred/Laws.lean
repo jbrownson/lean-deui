@@ -533,24 +533,24 @@ theorem queriedOffers_valid (m : Model) (path : Path) (query : String) {o : Mode
           exact putNew_valid m path k
         have hcells : ∀ x ∈ Model.cellOffers m path, ValidStep m (x.take m) := by
           intro x hx
-          unfold Model.cellOffers at hx
-          simp only [List.mem_flatMap] at hx
-          obtain ⟨⟨c, name, v⟩, _, hmem⟩ := hx
-          dsimp only at hmem
-          have href : ∀ m : Model, ValidStep m (match m.write [.set path (.cell c)] with
+          have href (c : CellId) : ∀ m : Model, ValidStep m (match m.write [.set path (.cell c)] with
               | some made => (made.unfolded path).rest path | none => m) := by
             intro m
             cases hw : m.write [.set path (.cell c)] with
             | none => exact ValidStep.refl m
             | some made => exact write_false_fold_valid hw ((unfolded_fold made path).trans (rest_silent _ path).toFold)
+          simp only [Model.cellOffers, List.mem_append, List.mem_map, List.mem_flatMap] at hx
+          rcases hx with ⟨⟨c, name⟩, _, rfl⟩ | ⟨⟨c, name, v⟩, _, hmem⟩
+          · exact href c m
+          dsimp only at hmem
           split at hmem
-          · simp only [List.mem_singleton] at hmem; subst hmem; exact href m
+          · simp only [List.mem_singleton] at hmem; subst hmem; exact href c m
           · split at hmem
             · simp only [List.mem_cons, List.not_mem_nil, or_false] at hmem
               rcases hmem with rfl | rfl
               · exact put_valid m path _
-              · exact href m
-            · simp only [List.mem_singleton] at hmem; subst hmem; exact href m
+              · exact href c m
+            · simp only [List.mem_singleton] at hmem; subst hmem; exact href c m
         have hnamed : ∀ x ∈ (if query.isEmpty then [] else [⟨query, "cell", true, fun m =>
             let (id, m) := m.fresh
             match m.write [.define id (Builtin.named query), .set path (.cell id)] with
@@ -791,9 +791,7 @@ theorem typed_valid (m : Model) (c : Char) : ValidStep m (m.typed c) := by
         · exact (toggleFold_fold m sel.path _).toValid
         · split
           · exact (hplace _).toValid
-          · split
-            · exact (hplace _).toValid
-            · exact ValidStep.refl m
+          · exact ValidStep.refl m
         · split
           · exact (hplace _).toValid
           · exact ValidStep.refl m

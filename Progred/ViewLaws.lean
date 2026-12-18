@@ -190,7 +190,7 @@ def stopItems : Form → List (Occ ⊕ Nat)
   | .indent f | .center f | .pad _ f | .border f | .around _ f => stopItems f
   | .panes left right => stopItems left ++ stopItems right
   | .alt flat _ => stopItems flat
-  | .marked o f => if f.own then .inl o :: stopItems f else stopItems f
+  | .marked o f => if f.stopsAt o then .inl o :: stopItems f else stopItems f
   | .slot i => [.inr i]
 
 def stopItemsAll : List Form → List (Occ ⊕ Nat)
@@ -234,7 +234,7 @@ theorem elements_alt_stops (e : Boxed.Elements) :
       simp only [Boxed.Elements.flat, Boxed.Elements.stacked, Boxed.Elements.place,
         Option.map_some, Option.map_none, Option.toList_some, Option.toList_none,
         List.cons_append, List.nil_append, List.append_nil, stopItems, stopItemsAll,
-        stopItemsAll_append, Form.own, ite_true] <;>
+        stopItemsAll_append, Form.stopsAt, Form.own, Bool.true_or, ite_true] <;>
       first
         | exact congrArg (stopItems item ++ ·) (go rest)
         | exact congrArg (fun xs => stopItems item ++ (xs ++ _)) (go rest)

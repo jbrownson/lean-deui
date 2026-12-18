@@ -1,0 +1,206 @@
+{
+  "binders": {
+    "Nat": 8be94c0287981cd16f6d25f77b85e93c,
+    "a": c24095f003029f925b615adc8f66e6b4,
+    "a_2": b0acc6bc69597e0aabffce6d15e72eb0,
+    "a_3": 64965964de931ab59e57d658d7cbb1d2,
+    "a_4": 558b23a7bb86b251e9510f6da7aab770,
+    "add": 6f49af7620696d771b7a9d00550795aa,
+    "b": 42cec7db784ab28ee617b5479bc46b7f,
+    "b_2": 314686a255eec23af4a3c8b912e7b9f4,
+    "b_3": a9f66532b69243e9fd5c9ac80dbac051,
+    "b_4": 8c3a3aa08880dc6fa7e111a73a8af08f,
+    "base": cefc946cf85cc2b9983df271d2c776b9,
+    "binding": db8c95ac5862bbfb4a2e04b1075f6254,
+    "body": 986143866eda2e2fbf9ab8484357a0c9,
+    "bytes": fe06bf0459d2598aa29b30302e3b29b8,
+    "call": 8dd318828a4c42cf9f2d5d1ba9b068fe,
+    "condition": 05c1e64859ace06f98dbd9c21ebc18a6,
+    "copies": 89ec08f995c4c81f25b9c1af7e1d8235,
+    "copies_2": 3084487a5d2f3c705ea3a4608c811d1f,
+    "divide": d4b512c569b9a748aa2abf6c598fe557,
+    "else": dd4b95c3fd1396cd3eca153d02c91008,
+    "entries": 26b6e7f1fc0d482da89e2a4835d2f789,
+    "evaluation": 549dd85073474d6296d773c8df9c0526,
+    "expression": ccc55b0eb63b9f564ea74436094d4014,
+    "function": 751fca4373debdd0b7e6eb73e08d684b,
+    "if": 640c5b08f987c238366e77fee5743ebb,
+    "isa": dbd7e1a38e30425fb1b408b2e446bb1b,
+    "lambda": e4a0653134ca48379cab2e008bed03e7,
+    "less": 52f0e07d1cfc16566cca1312eea62a61,
+    "let": 1334f75321fa8ecbddf07da5247bd66d,
+    "multiply": a5e0524516e0966327d76d7dfee47ee3,
+    "name": 02e562654d6d0828d3a7559e6f75fffe,
+    "notebook": 9111dde9a00f4106a817720187b45645,
+    "params": 195b378d0d31d90ab0d7366c15346b70,
+    "price": 8488e59b0c772f20aa08ad31fd07affe,
+    "price_2": 793372a60b00760951becb15fad1287a,
+    "quote": 5e172a801487b0b22a3f41e43ba33624,
+    "setup": dc3acce1c3a9446ed12d1037ac4c0bea,
+    "subtotal": e0eaed3cc791c84ee83efebbded0bf52,
+    "text": 332529b8ea83a7ba10fd7f6d942e5016,
+    "then": 1bbb65fdb0cd0cf0ca52394fb183c326,
+    "type": c66b9576e877d337b605e9dea35a2c11,
+    "u64": fc77282178c2fa31b80aed2b8b6f7888,
+    "value": 5adde9ececa6ad57c81a3b2907e75e08,
+  },
+  "cells": {
+    base: {
+      name: "base",
+    },
+    copies_2: {
+      name: "copies",
+      type: Nat,
+    },
+    copies: {
+      name: "copies",
+      type: Nat,
+    },
+    price_2: {
+      name: "price",
+      type: Nat,
+    },
+    price: {
+      name: "price",
+      type: Nat,
+    },
+    quote: {
+      name: "quote",
+      params: [
+        0x80: copies,
+        0xc0: price,
+        0xe0: setup,
+      ],
+      body: {
+        value: {
+          copies_2: copies,
+          function: subtotal,
+          price_2: price,
+          isa: call,
+        },
+        body: {
+          b: {
+            condition: {
+              b_2: {
+                isa: u64,
+                bytes: 0x3200000000000000,
+              },
+              function: less,
+              a: copies,
+              isa: call,
+            },
+            then: base,
+            function: if,
+            isa: call,
+            else: {
+              function: divide,
+              b_3: {
+                isa: u64,
+                bytes: 0x0a00000000000000,
+              },
+              a_2: {
+                a_3: base,
+                function: multiply,
+                b_4: {
+                  isa: u64,
+                  bytes: 0x0900000000000000,
+                },
+                isa: call,
+              },
+              isa: call,
+            },
+          },
+          a_4: setup,
+          function: add,
+          isa: call,
+        },
+        binding: base,
+        isa: let,
+      },
+      isa: lambda,
+    },
+    setup: {
+      name: "setup",
+      type: Nat,
+    },
+    subtotal: {
+      name: "subtotal",
+      params: [
+        0x80: copies_2,
+        0xc0: price_2,
+      ],
+      body: {
+        a_3: copies_2,
+        function: multiply,
+        b_4: price_2,
+        isa: call,
+      },
+      isa: lambda,
+    },
+  },
+  "root": {
+    entries: [
+      0x80: "Print shop quotes in cents",
+      0xc0: subtotal,
+      0xe0: quote,
+      0xf0: {
+        expression: {
+          function: quote,
+          price: {
+            isa: u64,
+            bytes: 0x1900000000000000,
+          },
+          copies: {
+            isa: u64,
+            bytes: 0x3100000000000000,
+          },
+          isa: call,
+          setup: {
+            isa: u64,
+            bytes: 0x2c01000000000000,
+          },
+        },
+        isa: evaluation,
+      },
+      0xf8: {
+        expression: {
+          function: quote,
+          price: {
+            isa: u64,
+            bytes: 0x1900000000000000,
+          },
+          copies: {
+            isa: u64,
+            bytes: 0x3200000000000000,
+          },
+          isa: call,
+          setup: {
+            isa: u64,
+            bytes: 0x2c01000000000000,
+          },
+        },
+        isa: evaluation,
+      },
+      0xfc: {
+        expression: {
+          function: quote,
+          price: {
+            isa: u64,
+            bytes: 0x1900000000000000,
+          },
+          copies: {
+            isa: u64,
+            bytes: 0x6400000000000000,
+          },
+          isa: call,
+          setup: {
+            isa: u64,
+            bytes: 0x2c01000000000000,
+          },
+        },
+        isa: evaluation,
+      },
+    ],
+    isa: notebook,
+  },
+}
