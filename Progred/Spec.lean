@@ -397,6 +397,25 @@ theorem pasted_line (m : Model) (sel : Selection) (caret : Nat) (rested : Bool)
       some ((m.typedIn sel (.line caret caret rested)).put s) :=
   Laws.pasted_line m sel caret rested text clip v s hs he hroot hline hnolf
 
+/-- Pasting plain text in a writable text literal replaces the selection
+with the entire clipboard, including line breaks. -/
+theorem paste_text (m : Model) (sel : Selection) (caret anchor : Nat) (rested : Bool)
+    (text : String) (hs : m.selection = some sel)
+    (he : sel.editing = some (.line caret anchor rested))
+    (edge : sel.stage = .edge) (name : sel.path.getLast? ≠ some (.key Kinds.name))
+    (literal : ((m.at? sel.path).bind Value.text?).isSome = true)
+    (writable : m.doc.writable m.library sel.path = true) :
+    let made := Model.pasted m text none
+    (made.selection.bind fun now => now.editing.map (made.typedIn now)) =
+      some ((m.typedIn sel (.line caret anchor rested)).put text) := by
+  have hp : Model.pasted m text none =
+      Model.clipboardEdit m sel ((m.typedIn sel (.line caret anchor rested)).put text) false := by
+    simp [Model.pasted, hs, he, Editing.picker, Model.multiline, edge, name, literal, writable]
+  dsimp only
+  rw [hp]
+  exact Model.retype_typed { m with typingRun := false } sel _ false
+    (Deui.Field.put_ok _ text (Model.typedIn_line_ok m sel caret anchor rested))
+
 /-- **Cut then paste restores the exact document**. -/
 theorem cut_then_paste_restores (r : Model.Reading) (m : Model) (sel : Selection) (v : Value)
     (l : Location)
@@ -435,6 +454,16 @@ theorem save_ok_clears_dirty (m : Model) (path : String) :
     out.doc = m.doc ∧ out.dirty = false ∧ out.file = some path ∧
       out.prompt = none ∧ out.saveAsked = none :=
   Protocol.save_ok_clears_dirty m path
+
+/-- Undoing the first write after a successful save returns to the saved
+document and clears the unsaved indicator, even while typing. -/
+theorem undo_after_save (m : Model) (path : String) (changes : List Change) (typing : Bool) :
+    let saved := Protocol.saved m path (.ok ())
+    let edited := saved.enact changes typing
+    edited.dirty = true ∧ edited.undone.doc = m.doc ∧ edited.undone.dirty = false := by
+  intro saved edited
+  have own : (typing && saved.typingRun) = false := by cases typing <;> rfl
+  refine ⟨?_, (Model.enact_undone saved changes typing own).1.doc, ?_⟩ <;> cases typing <;> rfl
 
 /-- **Failed save leaves `doc` untouched and `dirty` unchanged** and shows the error prompt. -/
 theorem save_err_keeps_dirty (m : Model) (path err : String) :

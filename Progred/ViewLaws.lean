@@ -782,7 +782,7 @@ theorem shiftReturn_newline (r : Model.Reading) (m : Model) (sel : Selection) (e
   have hnn : (sel.path.getLast? != some (.key Kinds.name)) = true := by
     simp [bne_iff_ne, hnotname]
   unfold Model.key
-  simp only [hshift, hcmd, Bool.false_eq_true, ↓reduceIte, Bool.false_and, hsel, hed, hnp, hstage,
+  simp only [hshift, hcmd, Bool.false_eq_true, ↓reduceIte, Bool.false_and, hsel, hed, hnp, Model.multiline, hstage,
     hnn, htxt, hwr, beq_self_eq_true, Bool.not_false, Bool.and_self]
   rw [hfk]
   simp [Model.keyReturn, Model.keyLeft, Model.keyRight, Model.keyBackspace, Model.keyDelete,

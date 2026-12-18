@@ -789,9 +789,18 @@ def plainValue (text : String) : Value :=
     | some x => Value.f64 x
     | none => Value.text text
 
+/-- Cut and paste each make a step of their own, even between keystrokes. -/
+def clipboardEdit (m : Model) (sel : Selection) (f : Deui.Field) (query : Bool) : Model :=
+  { retype { m with typingRun := false } sel f query with typingRun := false }
+
+def multiline (m : Model) (sel : Selection) : Bool :=
+  sel.stage == .edge && sel.path.getLast? != some (.key Kinds.name) &&
+    ((m.at? sel.path).bind Value.text?).isSome && m.doc.writable m.library sel.path
+
 /-- The clipboard's text pasted. Into the line being typed, over what's
-selected of it, as far as the text's first line end; unless the text is a
-document that's more than a line (a record, a list, a cell), which is a
+selected of it, in full in a text literal and up to the first line end
+elsewhere. If the text is a document that's more than a line (a record,
+a list, a cell), it's a
 value, as it is with no line being typed: at the selection, in place of
 what's there, the root of the document the text is, with the definitions
 it brings that the document doesn't have, or the text itself.
@@ -813,8 +822,9 @@ def pasted (m : Model) (text : String) (clip : Option Document) : Model :=
       | none => text
     match (if typing && !built then sel.editing else none) with
     | some e =>
-      retype m sel ((m.typedIn sel e).put (String.ofList (insertText.toList.takeWhile fun c => c != '\n' && c != '\r')))
-        e.picker
+      let inserted := if !e.picker && m.multiline sel then insertText
+        else String.ofList (insertText.toList.takeWhile fun c => c != '\n' && c != '\r')
+      clipboardEdit m sel ((m.typedIn sel e).put inserted) e.picker
     | none =>
     if sel.stage == Stage.label || !m.doc.writable m.library sel.path then m
     else
@@ -1148,7 +1158,7 @@ def perform (r : Reading) (m : Model) : Command → Model
       match sel.editing with
       | some e =>
         let f := m.typedIn sel e
-        if f.selecting then retype { m with copied := some f.selected } sel (f.put "") e.picker
+        if f.selecting then clipboardEdit { m with copied := some f.selected } sel (f.put "") e.picker
         else if !e.picker && sel.stage == .edge && m.doc.writable m.library sel.path then
           delete r { m with copied := clipping m } { sel with editing := none }
         else m
@@ -1303,7 +1313,8 @@ def key (r : Reading) (m : Model) (code mods : UInt32) : Model :=
       | some (f, _) =>
         -- A line's own keys: the caret moved, or the text changed, which
         -- is written through.
-        if f.text == typed.text then (m.selecting (some { sel with editing := some (e.moved f.caret f.anchor) }))
+        if f.text == typed.text then
+          { m.selecting (some { sel with editing := some (e.moved f.caret f.anchor) }) with typingRun := false }
         else retype m sel f e.picker
       | none =>
       -- Not the line's: an arrow that would go off its start or its end
@@ -1322,7 +1333,8 @@ def key (r : Reading) (m : Model) (code mods : UInt32) : Model :=
           let (row, col) := lineColOf typed.text typed.caret
           if row > 0 then
             let i' := indexOfLineCol typed.text (row - 1) col
-            m.selecting (some { sel with editing := some (e.moved i' (if shift then typed.anchor else i')) })
+            { m.selecting (some { sel with editing := some (e.moved i' (if shift then typed.anchor else i')) }) with
+              typingRun := false }
           else r.line (leaving m sel stopTyping) false
         else r.line (leaving m sel stopTyping) false
       else if code == keyDown then
@@ -1333,7 +1345,8 @@ def key (r : Reading) (m : Model) (code mods : UInt32) : Model :=
           let (row, col) := lineColOf typed.text typed.caret
           if row + 1 < lines.length then
             let i' := indexOfLineCol typed.text (row + 1) col
-            m.selecting (some { sel with editing := some (e.moved i' (if shift then typed.anchor else i')) })
+            { m.selecting (some { sel with editing := some (e.moved i' (if shift then typed.anchor else i')) }) with
+              typingRun := false }
           else r.line (leaving m sel stopTyping) true
         else r.line (leaving m sel stopTyping) true
       else if code == keyReturn then
@@ -1342,10 +1355,7 @@ def key (r : Reading) (m : Model) (code mods : UInt32) : Model :=
           else if typed.text.isEmpty && e.choice == 0 && !m.starting sel.path then stopTyping m sel
           else commit m
         -- Shift+Return inside a text literal inserts a newline (except in record names).
-        else if shift && !command && sel.stage == .edge &&
-            sel.path.getLast? != some (.key Kinds.name) &&
-            ((m.at? sel.path).bind Value.text?).isSome &&
-            m.doc.writable m.library sel.path then
+        else if shift && !command && m.multiline sel then
           retype m sel (typed.put "\n") false
         -- On a line with nothing done in it, as on any value: a peer after
         -- it, or within it. After typing or moving in it, Return ends that:

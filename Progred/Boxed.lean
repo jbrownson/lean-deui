@@ -39,7 +39,13 @@ digits; or, in its place, what's typed there that the document hasn't. -/
 def line (path : Path) (v : Value) (typed : Option String) : Form :=
   let content (face : Face) (shown : String) : Form := .line path (typed.getD shown) face
   match v.text? with
-  | some str => .row [t "\"" .string, content .string str, t "\"" .string]
+  | some str =>
+    let shown := typed.getD str
+    let quote := t "\"" .string
+    -- A sibling would sit on the first baseline. Include the closing
+    -- quote in the last displayed row. Carets still use the field's text.
+    if shown.contains '\n' then .row [quote, .line path (shown ++ "\"") .string]
+    else .row [quote, .line path shown .string, quote]
   | none =>
     match v.u64? with
     | some n => content .number (toString n)
@@ -128,13 +134,13 @@ def occ (path : Path) (kind : OccKind) (d : Form) (cell : Option CellId := none)
   .marked ⟨path, kind, kind == .value && w.failing.contains path, cell⟩ d
 
 /-- A hole: a place with no value, or the query being typed into it. -/
-def hole (path : Path) : Form :=
+def hole (path : Path) (empty : Form := .frame) : Form :=
   match editingAt w path .pending with
   | some (typed, _) => occ w path .hole (.line path typed .ink true)
   | none =>
     match editingAt w path .edge with
     | some (typed, _) => occ w path .hole (.line path typed .ink true)
-    | none => occ w path .hole .frame
+    | none => occ w path .hole empty
 
 /-- A record's name where it has none: `missing`, or what's being typed. -/
 def nameHole (path : Path) (missing : String) : Form :=
@@ -487,7 +493,7 @@ def shape (l : Label) : Form :=
     | none => occ w Display.entriesPath .entryPoint .point
   | .label =>
     -- Where there's no value at all: the root of a document with none.
-    hole w l.path
+    hole w l.path (dim "Click or press Tab to start")
   | .params => value look w l
   | .paramType =>
     if w.preset != .all then value look w l

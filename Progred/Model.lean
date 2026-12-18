@@ -84,9 +84,11 @@ structure Model extends Read where
   /-- Fresh cell ids, minted outside and used as new cells are made. -/
   ids : List CellId := []
   /-- The file the document is from, or was last saved to; none, for one
-  that's new. And whether the document differs from it. -/
+  that's new. -/
   file : Option String := none
-  dirty : Bool := false
+  /-- Steps since opening or saving. Negative before that point, and none
+  once a new edit has discarded the redo path to it. -/
+  stepsFromSave : Option Int := some 0
   /-- A file to save to, and a file or bundled example to open. -/
   saveAsked : Option String := none
   openAsked : Option OpenRequest := none
@@ -123,6 +125,8 @@ structure Model extends Read where
   noted : toRead = log.foldr (fun c r => c.read r) base := by rfl
 
 namespace Model
+
+def dirty (m : Model) : Bool := m.stepsFromSave != some 0
 
 /-- How high a row of a card is, in pixels. -/
 def lineHeight : Nat := 22
@@ -320,13 +324,15 @@ both write the one place; and where it doesn't, what takes the keystroke
 back goes before the step. -/
 def enact (m : Model) (changes : List Change) (typing : Bool := false) : Model :=
   let made := m.changing changes
-  let undo :=
+  let (undo, stepsFromSave) :=
     match typing && m.typingRun, m.undo with
     | true, step :: rest =>
-      (if step.head?.any (covers changes) then step else made.2 ++ step) :: rest
+      ((if step.head?.any (covers changes) then step else made.2 ++ step) :: rest,
+       m.stepsFromSave.filter (· > 0))
     | _, steps =>
-      (made.2 ++ [.select (m.selection.map (·.rested)), .folds m.folds]) :: steps
-  { made.1 with redo := [], stale := true, dirty := true, typingRun := typing, undo }
+      ((made.2 ++ [.select (m.selection.map (·.rested)), .folds m.folds]) :: steps,
+       (m.stepsFromSave.filter (· ≥ 0)).map (· + 1))
+  { made.1 with redo := [], stale := true, stepsFromSave, typingRun := typing, undo }
 
 /-- The model with writes made, as a step: each lands in the document
 the ones before it leave (`Write.places?`). None, and nothing made, if
@@ -338,7 +344,7 @@ def write (m : Model) (writes : List Write) (typing : Bool := false) : Option Mo
 does the opposite, which rests the selection where it was. -/
 private def stepped (m : Model) (step : List Change) : Model × List Change :=
   let made := m.changing step
-  ({ made.1 with stale := true, dirty := true, typingRun := false }, made.2.map Change.rested)
+  ({ made.1 with stale := true, typingRun := false }, made.2.map Change.rested)
 
 /-- What a model's edit does to its definitions. -/
 def Edit.cells? : Edit → List CellsEdit
@@ -351,14 +357,18 @@ def undone (m : Model) : Model :=
   match m.undo with
   | step :: rest =>
     let made := m.stepped step
-    { made.1 with undo := rest, redo := made.2 :: m.redo }
+    { made.1 with
+      undo := rest, redo := made.2 :: m.redo,
+      stepsFromSave := m.stepsFromSave.map (· - 1) }
   | [] => m
 
 def redone (m : Model) : Model :=
   match m.redo with
   | step :: rest =>
     let made := m.stepped step
-    { made.1 with redo := rest, undo := made.2 :: m.undo }
+    { made.1 with
+      redo := rest, undo := made.2 :: m.undo,
+      stepsFromSave := m.stepsFromSave.map (· + 1) }
   | [] => m
 
 /-- The model with another document in place of its own: a new one, or one
@@ -367,7 +377,7 @@ to show its top. This isn't a step, and there are none to take back after
 it: the steps there were are of the document that's gone. -/
 def opened (m : Model) (doc : Document) (file : Option String) : Model :=
   let made := [Change.document doc, .select none, .folds []].foldl noting m
-  { made with undo := [], redo := [], typingRun := false, stale := true, dirty := false, file, toTop := true }
+  { made with undo := [], redo := [], typingRun := false, stale := true, stepsFromSave := some 0, file, toTop := true }
 
 /-- A document opened is the model's document, with nothing selected and no
 steps to take back or make again. -/
@@ -546,12 +556,16 @@ theorem changing_back (cs : List Change) : ∀ m : Model,
 
 /-- A model taking a step back is the step's changes made. -/
 theorem undone_step (m : Model) (step : List Change) (rest : List (List Change)) (h : m.undo = step :: rest) :
-    m.undone = { (m.stepped step).1 with undo := rest, redo := (m.stepped step).2 :: m.redo } := by
+    m.undone = { (m.stepped step).1 with
+      undo := rest, redo := (m.stepped step).2 :: m.redo,
+      stepsFromSave := m.stepsFromSave.map (· - 1) } := by
   unfold undone
   rw [h]
 
 theorem redone_step (m : Model) (step : List Change) (rest : List (List Change)) (h : m.redo = step :: rest) :
-    m.redone = { (m.stepped step).1 with redo := rest, undo := (m.stepped step).2 :: m.undo } := by
+    m.redone = { (m.stepped step).1 with
+      redo := rest, undo := (m.stepped step).2 :: m.undo,
+      stepsFromSave := m.stepsFromSave.map (· + 1) } := by
   unfold redone
   rw [h]
 
@@ -717,10 +731,14 @@ theorem undone_redone (m : Model) (step : List Change) (rest : List (List Change
     m.undone.redone.sameDoc m := by
   rw [undone_step m step rest h]
   rw [redone_step _ ((m.stepped step).2) m.redo rfl]
-  show (({ (m.stepped step).1 with undo := rest, redo := (m.stepped step).2 :: m.redo } : Model).changing
+  show (({ (m.stepped step).1 with
+      undo := rest, redo := (m.stepped step).2 :: m.redo,
+      stepsFromSave := m.stepsFromSave.map (· - 1) } : Model).changing
     ((m.changing step).2.map Change.rested)).1.sameDoc m
   have taken : (m.changing step).1.sameDoc
-      ({ (m.stepped step).1 with undo := rest, redo := (m.stepped step).2 :: m.redo } : Model) :=
+      ({ (m.stepped step).1 with
+      undo := rest, redo := (m.stepped step).2 :: m.redo,
+      stepsFromSave := m.stepsFromSave.map (· - 1) } : Model) :=
     ⟨rfl, fun _ => rfl, rfl⟩
   exact (changing_sameDoc (m.changing step).2 taken).symm.trans (changing_back step m)
 
@@ -730,10 +748,14 @@ theorem redone_undone (m : Model) (step : List Change) (rest : List (List Change
     m.redone.undone.sameDoc m := by
   rw [redone_step m step rest h]
   rw [undone_step _ ((m.stepped step).2) m.undo rfl]
-  show (({ (m.stepped step).1 with redo := rest, undo := (m.stepped step).2 :: m.undo } : Model).changing
+  show (({ (m.stepped step).1 with
+      redo := rest, undo := (m.stepped step).2 :: m.undo,
+      stepsFromSave := m.stepsFromSave.map (· + 1) } : Model).changing
     ((m.changing step).2.map Change.rested)).1.sameDoc m
   have made : (m.changing step).1.sameDoc
-      ({ (m.stepped step).1 with redo := rest, undo := (m.stepped step).2 :: m.undo } : Model) :=
+      ({ (m.stepped step).1 with
+      redo := rest, undo := (m.stepped step).2 :: m.undo,
+      stepsFromSave := m.stepsFromSave.map (· + 1) } : Model) :=
     ⟨rfl, fun _ => rfl, rfl⟩
   exact (changing_sameDoc (m.changing step).2 made).symm.trans (changing_back step m)
 

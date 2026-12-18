@@ -338,11 +338,11 @@ and live 2D vector drawings (`drawing`, `line`, `circle`, `rect`,
 `point`, `polygon`, `polyline`, `label`, `linked`) rendered directly in
 evaluation outcomes and projections.
 
-In an empty document, press Tab to choose a starting point. Return makes
-a notebook and opens its first entry. Or type `draw` and press Return for
-an editable drawing. Tab there opens the first shape. Typing searches
-ordinary values too. For instance, `not` finds the function before
-`notebook`. Raw GID keeps the ordinary picker.
+In an empty document, click the prompt or press Tab to choose a starting
+point. Return makes a notebook and opens its first entry. Or type `draw`
+and press Return for an editable drawing. Tab there opens the first shape.
+Typing searches ordinary values too. For instance, `not` finds the
+function before `notebook`. Raw GID keeps the ordinary picker.
 
 A library can contribute a template with a **starting point** cell.
 Give it a name and a value. Choosing it puts that value at the root in
@@ -452,6 +452,10 @@ character, a word with Ctrl or Alt, or the rest of the line with Cmd, and
 on an empty line the value itself. Ctrl+C and Ctrl+X copy and cut what's
 selected of the text, or with none selected the value; Ctrl+V puts text
 into the line, and a copied record, list or cell in the line's place.
+Text literals keep pasted line breaks. Shift+Return inserts one.
+Saving or moving the caret ends a run of typing. Cut and paste each get
+their own undo step. Undo or redo back to the saved version clears the
+unsaved marker.
 Return on a value adds a peer after
 it (Shift: before), Ctrl+Return adds within it; in a line where
 something's been typed or the caret moved, Return first ends that. Escape
@@ -488,7 +492,8 @@ lake build todo_long && .lake/build/bin/todo_long       # with 10,000 items
 lake build boxes_window && .lake/build/bin/boxes_window # boxes, in pixels
 lake build progred && .lake/build/bin/progred examples/tour.gid # Progred, on a notebook that says what to try
 .lake/build/bin/progred notes.gid                       # or on a file it makes or opens
-lake test                                    # exercise editor interactions in all three examples
+lake test                                    # edit, save, reopen and exercise the three examples
+lake build progred && bash Spike/window.sh   # check the native window under Xvfb
 lake build progred_play && .lake/build/bin/progred_play # plays keys through Progred, with no window
 .lake/build/bin/progred_play '<tab> note <enter> eva <enter> add <enter> 1 <enter> <tab> 2 <enter>' # or keys of your own
 .lake/build/bin/progred_play examples/tour.gid fuzz 300 # or keys, the pointer and the window's size picked at random, saying only what went wrong
@@ -529,6 +534,12 @@ Everything that measures text, the window or not, needs
 `harfbuzz/hb.h` to build) and [ICU](https://icu.unicode.org)
 (`libicuuc.so`, the version whose headers, `unicode/ubrk.h`, it was built
 with), which most systems have.
+
+For editor changes, run both `lake test` and `bash Spike/window.sh` after
+building the editor. The second uses `xvfb-run`, `xdotool`, and ImageMagick
+to exercise the real clipboard, file and window title. It compares the
+pixels after paste, undo and reopening in a fresh process. It prints the
+temporary directory with the screenshots for visual review.
 
 The to-do list's view shows what fits the window's height at launch, and
 doesn't follow a resize yet; Progred's does.

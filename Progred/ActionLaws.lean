@@ -463,7 +463,8 @@ theorem close_dirty (w : Window) (hd : w.m.dirty = true) (hp : w.m.prompt = none
   have hs := settled_docSame (w.edited made.emitted)
   dsimp only
   rw [step, hs.doc, hs.dirty, hs.quitAsked, hs.prompt, hm]
-  simp only [made, Model.menuClosed, Model.perform, hd, ite_true, Model.taken, hq, and_self]
+  unfold Model.dirty at hd
+  simp only [made, Model.menuClosed, Model.perform, Model.dirty, hd, ite_true, Model.taken, hq, and_self]
 
 /-! ### 4.2 Undo then Redo as keys restores the document (Candidate 1.3) -/
 
@@ -1540,12 +1541,13 @@ theorem pasted_line (m : Model) (sel : Selection) (caret : Nat) (rested : Bool)
   have hbuilt : (Option.bind (some clip) (·.root)).any (fun v => (Model.lineOf v).isNone) = false := by
     simp [hroot, hline]
   have hp : Model.pasted m text (some clip) =
-      Model.retype m sel ((m.typedIn sel (.line caret caret rested)).put s) false := by
+      Model.clipboardEdit m sel ((m.typedIn sel (.line caret caret rested)).put s) false := by
     unfold Model.pasted
     simp [hs, he, hroot, hline, htw, Editing.picker]
   dsimp only
   rw [hp]
-  exact Model.retype_typed m sel _ false (Deui.Field.put_ok _ s (Model.typedIn_line_ok m sel caret caret rested))
+  exact Model.retype_typed { m with typingRun := false } sel _ false
+    (Deui.Field.put_ok _ s (Model.typedIn_line_ok m sel caret caret rested))
 
 /-- Whether writing at `path` does not alter the prefix leading to its target
 cell: automatically true for any path with no `.follow` (under the root), and

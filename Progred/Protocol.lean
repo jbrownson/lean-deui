@@ -87,7 +87,7 @@ def savePayload (m : Model) : String :=
 /-- Apply the outcome of writing `savePayload` to `path`. -/
 def saved (m : Model) (path : String) (result : Except String Unit) : Model :=
   match result with
-  | .ok () => { m with dirty := false, file := some path, prompt := none, saveAsked := none }
+  | .ok () => { m with stepsFromSave := some 0, typingRun := false, file := some path, prompt := none, saveAsked := none }
   | .error e => { m with prompt := some (.path true (.of path) (some e)), saveAsked := none }
 
 /-- The bytes to send and how to handle the answer belong to one

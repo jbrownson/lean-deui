@@ -727,6 +727,14 @@ theorem retype_valid (m : Model) (sel : Selection) (f : Deui.Field) (query : Boo
   | true => exact (selecting_silent m _).toValid
   | false => exact (writeLine_valid m sel.path f.text).trans_silent (selecting_silent _ _)
 
+private theorem endTyping_silent (m : Model) : SilentStep m { m with typingRun := false } :=
+  ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun h => by cases h⟩
+
+private theorem clipboardEdit_valid (m : Model) (sel : Selection) (f : Deui.Field) (query : Bool) :
+    ValidStep m (Model.clipboardEdit m sel f query) :=
+  ValidStep.silent_trans (endTyping_silent m)
+    ((retype_valid _ sel f query).trans_silent (endTyping_silent _))
+
 theorem toggleFold_fold (m : Model) (path : Path) (c : CellId) :
     FoldStep m (Model.toggleFold m path c) :=
   folding_fold m _
@@ -1004,7 +1012,7 @@ theorem perform_valid (r : Model.Reading) (m : Model) (c : Command) (hmenu : m.m
         split
         · exact ValidStep.silent_trans
             (⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, id⟩ : SilentStep m { m with copied := some (m.typedIn sel e).selected })
-            (retype_valid _ sel _ e.picker)
+            (clipboardEdit_valid _ sel _ e.picker)
         · split
           · exact ValidStep.silent_trans
               (⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, id⟩ : SilentStep m { m with copied := Model.clipping m })
@@ -1134,7 +1142,7 @@ theorem key_valid (r : Model.Reading) (hr : ReadingSilent r) (m : Model) (code m
           cases hfk : Model.fieldKey (m.typedIn sel e) code mods with
           | some fc =>
             dsimp only
-            exact valid_ite (selecting_silent m _).toValid (retype_valid m sel _ e.picker)
+            exact valid_ite ((selecting_silent m _).trans (endTyping_silent _)).toValid (retype_valid m sel _ e.picker)
           | none =>
             dsimp only
             apply valid_ite (valid_ite (ValidStep.refl m) ((leaving_silent m sel).trans (hr.step _ false false false)).toValid)
@@ -1142,11 +1150,13 @@ theorem key_valid (r : Model.Reading) (hr : ReadingSilent r) (m : Model) (code m
             apply valid_ite (delete_valid r m _)
             apply valid_ite
               (valid_ite (selecting_silent m _).toValid
-                (valid_ite (valid_ite (selecting_silent m _).toValid ((leaving_silent m sel).trans (hr.line _ false)).toValid)
+                (valid_ite (valid_ite ((selecting_silent m _).trans (endTyping_silent _)).toValid
+                  ((leaving_silent m sel).trans (hr.line _ false)).toValid)
                   ((leaving_silent m sel).trans (hr.line _ false)).toValid))
             apply valid_ite
               (valid_ite (selecting_silent m _).toValid
-                (valid_ite (valid_ite (selecting_silent m _).toValid ((leaving_silent m sel).trans (hr.line _ true)).toValid)
+                (valid_ite (valid_ite ((selecting_silent m _).trans (endTyping_silent _)).toValid
+                  ((leaving_silent m sel).trans (hr.line _ true)).toValid)
                   ((leaving_silent m sel).trans (hr.line _ true)).toValid))
             apply valid_ite
               (valid_ite

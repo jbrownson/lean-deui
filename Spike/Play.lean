@@ -349,6 +349,16 @@ unsafe def smoke (give : Model → IO (List Model.Edit)) (start : Boxed.Window) 
     return w
   let text (w : Boxed.Window) :=
     String.intercalate "\n" (w.presented.pieces.flatMap fun p => plainOf p.fitted.placed)
+  let blank ← play start "%640,450 <c-n>"
+  check ((text blank).contains "Tab") "Explain how to start an empty document"
+  let clicked ← play blank "@40,55"
+  check ((clicked.laid.roomOf (.offer 0)).isSome && !(text clicked).contains "Tab")
+    "Click the starting prompt to open the picker"
+  let sum ← play clicked "<enter> \"Shopping <enter> <enter> eva <enter> add <enter> 1 <enter> <tab> 2 <enter>"
+  check ((text sum).contains "Shopping" && (text sum).contains "→ 3 : Nat") "Evaluate a new notebook"
+  let loaded ← play sum "<c-s> <enter> <c-n> <c-o> untitled.gid <enter>"
+  check (sameDocument loaded.m.doc sum.m.doc && text loaded == text sum && !loaded.m.dirty)
+    "Reopen the notebook with its evaluated result"
   let note ← play start "<c-n> <tab> note <enter> \"hello <enter>"
   let pasted ← play note "<c-a> <c-c> <end> <c-v>"
   check ((text pasted).contains "hellohello") "Paste into a text line"
@@ -362,6 +372,33 @@ unsafe def smoke (give : Model → IO (List Model.Edit)) (start : Boxed.Window) 
   check (!saved.m.dirty && saved.m.file == some "untitled.gid") "Save the notebook"
   let reopened ← play saved "<c-n> <c-o> untitled.gid <enter>"
   check (sameDocument reopened.m.doc pasted.m.doc && reopened.m.undo.isEmpty) "Reopen the saved document"
+  let checkpoint ← play note "abc <c-s> <enter>"
+  let continued ← play checkpoint "xyz"
+  check (continued.m.dirty && (text continued).contains "helloabcxyz") "Keep typing after Save"
+  let back ← play continued "<c-z>"
+  check (!back.m.dirty && sameDocument back.m.doc checkpoint.m.doc) "Undo stops at Save"
+  check ((← play back "<c-n>").m.prompt.isNone) "No discard prompt at the saved version"
+  let earlier ← play back "<c-z>"
+  check (earlier.m.dirty && sameDocument earlier.m.doc note.m.doc) "Undo past Save"
+  let forward ← play earlier "<c-s-z>"
+  check (!forward.m.dirty && sameDocument forward.m.doc checkpoint.m.doc) "Redo to Save"
+  let branch ← play earlier "xyz"
+  check (branch.m.dirty && branch.m.redo.isEmpty && (← play branch "<c-n>").m.prompt.isSome)
+    "An edit replacing saved history must still ask before discard"
+  let moved ← play note "abc <left> ! <c-z>"
+  check (sameDocument moved.m.doc checkpoint.m.doc) "Moving the caret ends a run of typing"
+  let multiline ← play note "<s-enter> world"
+  check ((text multiline).contains "world\"" && !(text multiline).contains "hello\"")
+    "The closing quote belongs on the last line"
+  let cut ← play multiline "<c-a> <c-x>"
+  check (!(text cut).contains "hello" && !(text cut).contains "world") "Cut all lines"
+  let restored ← play cut "<c-v>"
+  check (sameDocument restored.m.doc multiline.m.doc) "Paste all lines"
+  let untyped ← play restored "! <c-z>"
+  check (sameDocument untyped.m.doc multiline.m.doc) "Typing after paste is separate"
+  let unpasted ← play untyped "<c-z>"
+  check (sameDocument unpasted.m.doc cut.m.doc) "Undo paste without undoing cut"
+  check (sameDocument (← play unpasted "<c-z>").m.doc multiline.m.doc) "Undo cut without undoing typing"
   let openExample (keys : String) := play start ("%640,450 " ++ keys)
   let tour ← openExample "<c-4>"
   check ((text tour).contains "Progred, in Lean") "Open the tour"

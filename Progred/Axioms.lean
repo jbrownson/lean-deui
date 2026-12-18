@@ -324,11 +324,17 @@ or a new axiom. -/
 /-- info: 'Progred.Spec.pasted_line' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.pasted_line
 
+/-- info: 'Progred.Spec.paste_text' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.paste_text
+
 /-- info: 'Progred.Spec.save_then_open_doc' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.save_then_open_doc
 
 /-- info: 'Progred.Spec.save_ok_clears_dirty' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.save_ok_clears_dirty
+
+/-- info: 'Progred.Spec.undo_after_save' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.undo_after_save
 
 /-- info: 'Progred.Spec.save_err_keeps_dirty' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.save_err_keeps_dirty

@@ -699,7 +699,12 @@ driven under Xvfb):
   the entry they're in, not a field on the call. Up and Down go to the
   first stop of the line above or below, as the Rust version's do.
 - Copy, cut and paste (Ctrl+C, Ctrl+X, Ctrl+V), through the system
-  clipboard.
+  clipboard. Pasting into a text literal preserves all the lines
+  (`Spec.paste_text`). Cut and paste each make a separate undo step.
+  Moving the caret or saving ends a run of typing. Undo and redo track
+  the last saved position in history (`Spec.undo_after_save`). If an
+  edit removes the redo path to that position, the document stays
+  marked as changed until saved or replaced.
 - The menu bar, drawn in the window as the Rust version draws its own:
   File, Edit, View and Examples. Each entry shows its key and is dimmed
   when it can't be done. A heading opens its menu
