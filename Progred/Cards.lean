@@ -131,9 +131,19 @@ def menuBar (l : Look) (width : Pixels) (m : Model) : Box Target :=
 /-- An open menu: a row for each command with its key at the right, the
 one the pointer or the keys are on marked, those that can't be done
 dimmed and not to be pressed, and a line between groups. -/
-def menuCard (l : Look) (menu : Menu) (cursor : Option Nat) (enabled : List Bool) : Box Target :=
+def menuCard (l : Look) (m : Model) (menu : Menu) (cursor : Option Nat) (enabled : List Bool) : Box Target :=
   let d := l.density
-  let width := (menu.commands.map fun c => l.wide c.label + l.wide c.shortcutLabel + d.px 52).foldl max (d.px 140)
+  let commands := menu.commands
+  let toggleLabel := if commands.contains .toggleProjection then
+      match m.projectionKind? with
+      | some k =>
+        let name := m.doc.shown m.library k
+        let name := if l.wide name > d.px 160 || name.contains '\n' then k.short else name
+        if m.preset.hiddenKinds.contains k then "Use Projection · " ++ name else "Show Fields · " ++ name
+      | none => Command.toggleProjection.label
+    else Command.toggleProjection.label
+  let label := fun (c : Command) => if c == .toggleProjection then toggleLabel else c.label
+  let width := (commands.map fun c => l.wide (label c) + l.wide c.shortcutLabel + d.px 52).foldl max (d.px 140)
   -- Each entry, with its place among the commands.
   let rows := (menu.entries.foldl (fun (acc : List (Box Target) × Nat) e =>
     match e with
@@ -148,7 +158,7 @@ def menuCard (l : Look) (menu : Menu) (cursor : Option Nat) (enabled : List Bool
             [Shape.fill (rectangle (d.px 2) (-(given.ascent : Offset)) (given.width - d.px 4) given.height)
               Editor.chosen]
           else []) ++
-          [l.words (d.px 10) (if can then .ink else .delimiter) c.label,
+          [l.words (d.px 10) (if can then .ink else .delimiter) (label c),
            l.words (given.width - (l.wide c.shortcutLabel + d.px 10)) (if can then .dim else .delimiter)
              c.shortcutLabel]
       (acc.1 ++ [if can then .marked (.menu (Menu.entryTag + k)) row else row], k + 1)) ([], 0)).1

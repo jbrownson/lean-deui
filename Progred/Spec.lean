@@ -158,7 +158,7 @@ theorem section_space (m : Model) (path : Path) (fields : Record)
     Display.sectionClosed made.seen.folds path = !Display.sectionClosed m.seen.folds path ∧
       made.doc = m.doc ∧ made.selection = m.selection ∧ made.undo = m.undo ∧ made.redo = m.redo := by
   have step : m.typed ' ' = m.toggleSection path := by
-    simp [Model.typed, selected, atPath, all, kind]
+    simp [Model.typed, selected, atPath, all, Preset.projected, kind]
   have outside : (path ++ [Step.key Kinds.sectionBody]).isPrefixOf path = false := by
     apply Bool.eq_false_iff.mpr
     intro h
@@ -601,6 +601,23 @@ theorem example_copy (r : Model.Reading) (m : Model) (doc : Document) :
 theorem example_error (m : Model) (problem : String) :
     Protocol.exampleOpened m (.error problem) = { m with openAsked := none } := rfl
 
+/-- Toggling the selected kind changes just that kind's projection in
+this pane. The document and the other pane's preset stay put. -/
+theorem toggleProjection_perform (r : Model.Reading) (m : Model) (k : CellId)
+    (selected : m.projectionKind? = some k) :
+    let next := m.perform r .toggleProjection
+    next.doc = m.doc ∧ next.split = m.split ∧ next.preset.projected = true ∧
+      ∀ j, next.preset.hiddenKinds.contains j =
+        if j == k then !(m.preset.hiddenKinds.contains j) else m.preset.hiddenKinds.contains j :=
+  ViewLaws.toggleProjection_perform r m k selected
+
+/-- Select Parent rests on the enclosing value when it is drawn,
+leaving the document untouched and ending any text selection. -/
+theorem select_parent (r : Model.Reading) (m : Model) (path : Path)
+    (parent : m.parentPath? = some path) (shown : r.drawn (m.rest path) = true) :
+    m.perform r .selectParent = m.rest path :=
+  ViewLaws.select_parent r m path parent shown
+
 /-- Performing a preset command updates `preset` and leaves the document untouched. -/
 theorem preset_perform (r : Model.Reading) (m : Model) :
     let mAll := Model.perform r m .presetAll
@@ -905,6 +922,21 @@ theorem custom_projection (look : CellId → Option Value) (w : Derived.View) (l
     Boxed.drawn look w l = Boxed.withFields look w l.path held.toList (Boxed.layoutFields node)
       (Boxed.layout w l.path held.toList node) :=
   ViewLaws.custom_projection look w l held k node hv hall hk custom hp
+
+/-- A kind shown as fields uses the ordinary record form at every occurrence.
+Other custom kinds keep their layouts, including their extra fields. -/
+theorem projection_except (look : CellId → Option Value) (w : Derived.View) (l : Derived.Label)
+    (held : Record) (k : CellId) (node : Node) (hv : l.value = .record held)
+    (hidden : List CellId) (filtered : w.preset = .exceptKinds hidden)
+    (hk : l.value.kind? = some k)
+    (custom : k ∉ [Kinds.text, Kinds.u64, Kinds.f64, Kinds.bool, Kinds.notebook, Kinds.section_,
+      Kinds.evaluation, Kinds.lambda, Kinds.let_, Kinds.call, Kinds.valueWrapper])
+    (hp : Derived.projection look w.layouts k = some node) :
+    Boxed.drawn look w l =
+      if hidden.contains k then Boxed.kinded look w l.path k held.toList
+      else Boxed.withFields look w l.path held.toList (Boxed.layoutFields node)
+        (Boxed.layout w l.path held.toList node) :=
+  ViewLaws.projection_except look w l held k node hv hidden filtered hk custom hp
 
 /-- A projection keeps its own stops. Every stored field except
 `isa` and the ones it covers follows once, its label paired with its

@@ -101,6 +101,47 @@ private theorem restIfHidden_keeps (r : Model.Reading) (m : Model) :
       have hk := restDrawn_keeps r (Model.dropRawLine m) sel.path
       exact ⟨hk.1.trans h1.1, hk.2.1.trans h1.2.1, hk.2.2.trans h1.2.2⟩
 
+private theorem hidden_exceptFor (kinds : List CellId) :
+    (Preset.exceptFor kinds).hiddenKinds = kinds := by
+  cases kinds <;> rfl
+
+private theorem toggle_hidden (p : Preset) (k j : CellId) :
+    (p.toggle k).hiddenKinds.contains j =
+      if j == k then !(p.hiddenKinds.contains j) else p.hiddenKinds.contains j := by
+  simp only [Preset.toggle]
+  generalize p.hiddenKinds = kinds
+  apply Bool.eq_iff_iff.mpr
+  by_cases h : k ∈ kinds
+  · by_cases he : j = k <;> simp [h, he, hidden_exceptFor]
+  · by_cases he : j = k <;> simp [h, he, Preset.hiddenKinds]
+
+/-- Toggling the selected kind changes just that kind's projection in
+this pane. The document and the other pane's preset stay put. -/
+theorem toggleProjection_perform (r : Model.Reading) (m : Model) (k : CellId)
+    (selected : m.projectionKind? = some k) :
+    let next := m.perform r .toggleProjection
+    next.doc = m.doc ∧ next.split = m.split ∧ next.preset.projected = true ∧
+      ∀ j, next.preset.hiddenKinds.contains j =
+        if j == k then !(m.preset.hiddenKinds.contains j) else m.preset.hiddenKinds.contains j := by
+  simp only [Model.perform, selected]
+  have h := restIfHidden_keeps r (m.change (.preset (m.preset.toggle k)))
+  rw [h.2.1]
+  refine ⟨h.1, h.2.2, ?_, toggle_hidden m.preset k⟩
+  change (m.preset.toggle k).projected = true
+  simp only [Preset.toggle]
+  split
+  · cases m.preset.hiddenKinds.filter (· != k) <;> rfl
+  · rfl
+
+/-- Select Parent rests on the enclosing value when it is drawn,
+leaving the document untouched and ending any text selection. -/
+theorem select_parent (r : Model.Reading) (m : Model) (path : Path)
+    (parent : m.parentPath? = some path) (shown : r.drawn (m.rest path) = true) :
+    m.perform r .selectParent = m.rest path := by
+  simp only [Model.perform, parent]
+  rw [Model.restDrawn, ite_eq_left shown]
+  rfl
+
 theorem preset_perform (r : Model.Reading) (m : Model) :
     let mAll := Model.perform r m .presetAll
     let mPlain := Model.perform r m .presetPlain
@@ -176,7 +217,7 @@ theorem drawn_plain (look : CellId → Option Value) (w : Derived.View) (l : Der
   have hpr : (Preset.plain == Preset.raw) = false := rfl
   unfold Boxed.drawn
   rw [hval]
-  simp only [hplain, hpr, h1', h2', h3', hk', beq_self_eq_true, Bool.false_eq_true, ite_false, ite_true]
+  simp only [hplain, hpr, h1', h2', h3', hk', Bool.true_or, beq_self_eq_true, Bool.false_eq_true, ite_false, ite_true]
 
 /-! ## 4. Form width consistency (inline vs. stacked alternatives) -/
 
@@ -440,7 +481,26 @@ theorem custom_projection (look : CellId → Option Value) (w : Derived.View) (l
   rw [hv] at hk
   simp at custom
   obtain ⟨a,b,c,d,e,f,g,h,i,j,r⟩ := custom
-  simp [Boxed.drawn, hv, hall, Value.text?, Value.u64?, Value.f64?, Value.literal?, hk,
+  simp [Boxed.drawn, hv, hall, Preset.hiddenKinds, Value.text?, Value.u64?, Value.f64?, Value.literal?, hk,
+    a, b, c, d, e, f, g, h, i, j, r, hp]
+
+/-- A kind shown as fields uses the ordinary record form at every occurrence.
+Other custom kinds keep their layouts, including their extra fields. -/
+theorem projection_except (look : CellId → Option Value) (w : Derived.View) (l : Derived.Label)
+    (held : Record) (k : CellId) (node : Node) (hv : l.value = .record held)
+    (hidden : List CellId) (filtered : w.preset = .exceptKinds hidden)
+    (hk : l.value.kind? = some k)
+    (custom : k ∉ [Kinds.text, Kinds.u64, Kinds.f64, Kinds.bool, Kinds.notebook, Kinds.section_,
+      Kinds.evaluation, Kinds.lambda, Kinds.let_, Kinds.call, Kinds.valueWrapper])
+    (hp : Derived.projection look w.layouts k = some node) :
+    Boxed.drawn look w l =
+      if hidden.contains k then Boxed.kinded look w l.path k held.toList
+      else Boxed.withFields look w l.path held.toList (Boxed.layoutFields node)
+        (Boxed.layout w l.path held.toList node) := by
+  rw [hv] at hk
+  simp at custom
+  obtain ⟨a,b,c,d,e,f,g,h,i,j,r⟩ := custom
+  simp [Boxed.drawn, hv, filtered, Preset.hiddenKinds, Value.text?, Value.u64?, Value.f64?, Value.literal?, hk,
     a, b, c, d, e, f, g, h, i, j, r, hp]
 
 theorem controlReturn_field (r : Model.Reading) (m : Model) (p : Path) (held : Record)

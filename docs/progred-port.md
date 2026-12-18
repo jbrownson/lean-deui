@@ -790,6 +790,16 @@ driven under Xvfb):
   Rust's `libraries/def.rs` lets a custom view hide all other stored
   fields. Here they stay available in All Projections
   (`Spec.custom_projection`, `Spec.projected_fields`).
+- Select Parent (Ctrl+U in Edit) goes from a field or argument to the
+  nearest enclosing value with a visible stop. Selecting a parent ends
+  text selection, so Copy takes the whole value. The root notebook's
+  entries are the top level (`Spec.select_parent`).
+- Rust's `Shown` filters projections by library. Here Ctrl+P in View
+  switches all occurrences of the nearest custom kind between its layout
+  and its fields in this pane. This also works for kinds defined inside
+  the document. The menu names the affected kind. Ctrl+1 clears the
+  exceptions. Plain and Raw GID disable the command
+  (`Spec.toggleProjection_perform`, `Spec.projection_except`).
 - View presets (`All Projections`, `Plain`, `Raw GID`) in the View menu
   (`Ctrl+1`, `Ctrl+2`, `Ctrl+3`) and side-by-side Split Panes (`Ctrl+\` to
   toggle, `Ctrl+Shift+\` or clicking the other pane to switch focus, each pane

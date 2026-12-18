@@ -393,13 +393,10 @@ def drawn (l : Label) : Form :=
     else if (v.text?.isSome || v.u64?.isSome || v.f64?.isSome) && fields.length == 2 then line l.path v none
     else if v.literal? Kinds.bool == some [1] then t "true" .name
     else if v.literal? Kinds.bool == some [0] then t "false" .name
-    else if w.preset == .plain then
-      match v.kind? with
-      | some k => kinded look w l.path k fields
-      | none => record look w l.path fields
     else
       match v.kind? with
       | some k =>
+        if w.preset == .plain || w.preset.hiddenKinds.contains k then kinded look w l.path k fields else
         let project := withFields look w l.path fields
         if k == Kinds.notebook then project [Kinds.entries] (notebook look w l.path fields)
         else if k == Kinds.section_ then project [Kinds.name, Kinds.sectionBody] (section_ w l.path fields)
@@ -456,7 +453,7 @@ def shape (l : Label) : Form :=
         | some n => occ w l.path .value (if n.isEmpty then .row [bare "", dim missing] else bare n)
         | none => value look w l
   | .param =>
-    if w.preset != .all then value look w l
+    if !w.preset.projected then value look w l
     else
       -- Keep the parameter itself selectable for structural edits. Its
       -- definition draws the editable name and optional type together.
@@ -467,7 +464,7 @@ def shape (l : Label) : Form :=
         occ w l.path .value declaration (some c)
       | _, _ => value look w l
   | .entries =>
-    if w.preset != .all then value look w l
+    if !w.preset.projected then value look w l
     else
       -- A notebook's entries, one under another, numbered.
       match l.value with
@@ -478,7 +475,7 @@ def shape (l : Label) : Form :=
         .col (sep (t "") numbered)
       | _ => value look w l
   | .body =>
-    if w.preset != .all then value look w l
+    if !w.preset.projected then value look w l
     else
       -- A section's body, one under another.
       match l.value with
@@ -502,7 +499,7 @@ def shape (l : Label) : Form :=
     hole w l.path (dim "Click or press Tab to start")
   | .params => value look w l
   | .paramType =>
-    if w.preset != .all then value look w l
+    if !w.preset.projected then value look w l
     else
       match l.value with
       | .record record =>

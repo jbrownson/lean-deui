@@ -366,6 +366,14 @@ unsafe def smoke (give : Model → IO (List Model.Edit)) (start : Boxed.Window) 
   check ((text plus).contains "(2 + 3) → 5 : Nat") "Open the first argument of the existing call"
   let byTab ← play blank "<tab> <enter> = <tab> + <tab> 2 <tab> 3 <enter>"
   check (sameDocument byTab.m.doc plus.m.doc) "Tab fills a new call from the first argument"
+  let call ← play byTab "<c-u>"
+  let evaluation ← play call "<c-u>"
+  check (call.m.selection.bind (fun s => (call.m.at? s.path).bind Value.kind?) == some Kinds.call &&
+    evaluation.m.selection.bind (fun s => (evaluation.m.at? s.path).bind Value.kind?) == some Kinds.evaluation &&
+    !(evaluation.m.can .selectParent) && (← play evaluation "<c-u>").m.selection == evaluation.m.selection)
+    "Select the call, then its evaluation, stopping at the top of the notebook"
+  let duplicate ← play call "<c-c> <c-u> <enter> = <tab> <c-v>"
+  check (((text duplicate).splitOn "(2 + 3) → 5 : Nat").length == 3) "Copy a calculation by selecting its parent"
   let explicit ← play callee "<tab> 2 <tab> 3 <enter>"
   check (sameDocument explicit.m.doc plus.m.doc) "Tab after choosing a function also fills its first argument"
   let changing ← play plus "mul"
@@ -544,6 +552,39 @@ unsafe def smoke (give : Model → IO (List Model.Edit)) (start : Boxed.Window) 
     check (sameDocument (← play picked "<c-z>").m.doc tour.m.doc) "Undo the insertion"
   let tally ← openExample "<c-5>"
   check ((← play tally "@39,122").m.selection.isNone) "Count is a caption"
+  let numerator ← play tally "@26,55"
+  let fractions ← play numerator "<c-p>"
+  check ((text fractions).contains "fraction {over: 1, under: 2}" &&
+    (text fractions).contains "fraction {over: 3, under: _}" && (text fractions).contains "Count  7" &&
+    fractions.m.selection == numerator.m.selection && !fractions.m.dirty)
+    "Inspect both fractions without disturbing the tally or moving the caret"
+  let viaMenu ← play numerator "<f10> <right> <right> <down> <down> <enter>"
+  check (text viaMenu == text fractions && viaMenu.m.menu.isNone)
+    "The View menu and Ctrl+P inspect the same kind"
+  let plain ← play numerator "<c-2> <c-p>"
+  check (!(plain.m.can .toggleProjection) && plain.m.preset == .plain)
+    "The kind toggle leaves the Plain preset alone"
+  let label ← play tally "@75,122 <c-u> <c-c> @26,55 <c-u> <c-enter> note <enter>"
+  let nestedTally ← play label "<c-v> <c-p>"
+  check ((text nestedTally).contains "note: tally {amount: 7}" && !(text nestedTally).contains "fraction")
+    "Inspect the nested tally without changing its enclosing fraction"
+  let outer ← play nestedTally "<c-u> <c-p>"
+  check ((text outer).contains "fraction {over: 1, under: 2, note: tally {amount: 7}}")
+    "Select the enclosing fraction and inspect both kinds"
+  let withoutPaste ← play outer "<c-z>"
+  check (sameDocument withoutPaste.m.doc label.m.doc) "Undo the paste back to the new label"
+  let both ← play withoutPaste "<c-z>"
+  check (sameDocument both.m.doc tally.m.doc && both.m.preset == outer.m.preset)
+    "Undo the new label without undoing the view choices"
+  let projected ← play both "<c-\\> <c-s-\\> <c-1>"
+  check (projected.m.split == some (both.m.preset, true) && text projected == text tally)
+    "Show the same document fully projected in the other pane"
+  let justTally ← play projected "<c-s-\\> <c-p>"
+  check ((text justTally).contains "tally {amount: 7}" && !(text justTally).contains "fraction" &&
+    (← play justTally "<c-1>").m.preset == .all) "Restore one kind or reset the whole pane"
+  let live ← play tally "@75,122 <c-p> <c-a> 3 <c-p>"
+  check (live.m.preset == .all && (text live).contains "Count  3  • • •" &&
+    sameDocument (← play live "<c-z>").m.doc tally.m.doc) "Edit the record and restore its live projection"
   let changed ← play tally "@75,122 <c-a> 3"
   check ((text changed).contains "Count  3  • • •" && !(text changed).contains "• • • •") "Redraw the tally"
   check (sameDocument (← play changed "<c-z>").m.doc tally.m.doc) "Undo a projected edit"

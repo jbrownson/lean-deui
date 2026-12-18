@@ -312,7 +312,7 @@ def laid (w : Window) : Laid :=
     | some (i, cursor) =>
       match Menu.all[i]?, bar.placed.rooms.find? fun (mark, _, _) => mark == .menu i with
       | some menu, some (_, at_, _) =>
-        let card := menuCard l menu cursor (Model.menuEnabled w.m i)
+        let card := menuCard l w.m menu cursor (Model.menuEnabled w.m i)
         [over (kept w (bar.at_.x + at_.x) card) w.bar card]
       | _, _ => []
     | none => []
@@ -489,7 +489,7 @@ def asked (w : Window) (laid : Unit → Laid) (p : Prompt) : App.Event → Optio
 sections open, keeping cell folds and using the current layout's edits.
 Only the resulting selection reveals its ancestors in the actual view. -/
 def linkSources (w : Window) (_ : Unit) : Page :=
-  if w.m.preset != .all || w.m.folds.isEmpty then w.page else
+  if !w.m.preset.projected || w.m.folds.isEmpty then w.page else
   let folds := w.m.folds.filter fun (path, closed) =>
     !closed || (w.m.at? path).bind Value.kind? != some Kinds.section_
   w.pageFor (w.m.folding folds)

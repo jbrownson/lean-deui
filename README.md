@@ -319,8 +319,16 @@ with a horizontal rule, and a tally that draws one dot per count.
 Try adding a note to the fraction. Press Ctrl+5 for Custom Projections, then
 Right to select the first fraction, then Ctrl+Return. Type `note`, press
 Return, type `"hello` and press Return. The note appears in braces beside
-the fraction or below it if space is tight. Edit it there or switch to
-Plain with Ctrl+2 to see the same field alongside `over` and `under`.
+the fraction or below it if space is tight. Press Ctrl+P to see the note
+alongside `over` and `under` on the record. Both fractions now show their
+fields and the tally still draws dots. Press Ctrl+P again to restore the
+fractions. The View menu names the nearest custom kind at the selection.
+Each pane keeps its own choices. Ctrl+1 restores all projections in that pane.
+
+To select a whole expression from inside it, use **Edit → Select Parent**
+(Ctrl+U). For example, from the `3` in `(2 + 3)`, press Ctrl+U and Ctrl+C
+to copy the addition. Repeated Ctrl+U walks up through visible values,
+stopping at the notebook entry.
 
 The View menu
 (`Ctrl+1`, `Ctrl+2`, `Ctrl+3`) switches between All Projections, Plain

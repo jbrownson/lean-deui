@@ -564,7 +564,7 @@ def annotationAt? (m : Model) (path : Path) : Option Path :=
   else if ((m.at? (path ++ [.follow])).bind Value.kind?) == some Kinds.lambda then
     some (path ++ [.follow, .key Kinds.returns])
   else do
-    guard (m.preset == .all)
+    guard (m.preset.projected)
     let .key typeKey :: .follow :: .element _ :: .key params :: outer := path.reverse | none
     guard (typeKey == Kinds.type_ && params == Kinds.params)
     let owner := outer.reverse
@@ -606,7 +606,7 @@ def typed (m : Model) (c : Char) : Model :=
             place (sel.path.dropLast ++ [.key Kinds.returns])
           else m
         | _, _ =>
-          if c == ' ' && m.preset == .all && v.kind? == some Kinds.section_ then m.toggleSection sel.path else
+          if c == ' ' && m.preset.projected && v.kind? == some Kinds.section_ then m.toggleSection sel.path else
           if c == ':' && lambdaAt sel.path then place (sel.path ++ [.key Kinds.returns]) else
           if !m.doc.writable m.library sel.path then m
           else if m.preset == .raw then (m.selecting (some { sel with editing := some (picker c.toString) }))
@@ -1213,6 +1213,40 @@ def typedSelected (m : Model) : Option String :=
     let f := m.typedIn sel e
     if f.selecting then some f.selected else none
 
+/-- The nearest kind with a projection definition, including one whose
+projection failed to run. A missing field still has an enclosing record. -/
+def projectionKind? (m : Model) : Option CellId := do
+  guard m.preset.projected
+  let sel ← m.selection
+  go m.library m.doc.root sel.path none
+where
+  go (lib : Library) (value : Option Value) (path : Path) (outer : Option CellId) : Option CellId :=
+    match value with
+    | none => outer
+    | some v =>
+      let here := match v.kind? with
+        | none => outer
+        | some k =>
+          match m.doc.lookup? lib k with
+          | some d => if d.kind? == some Kinds.def_ && (d.field? Kinds.projection).isSome then some k else outer
+          | none => outer
+      match path with
+      | [] => here
+      | s :: rest =>
+        let next := match v, s with
+          | .cell c, .follow => m.doc.lookup? lib c
+          | _, _ => v.pathStep? s
+        go lib next rest here
+
+/-- A new label belongs to the record at the selection itself. The
+notebook at the root and its entries list have no enclosing marks. -/
+def parentPath? (m : Model) : Option Path := do
+  let sel ← m.selection
+  guard (sel.stage == .label || !sel.path.isEmpty)
+  let parent := if sel.stage == .label then sel.path else sel.path.dropLast
+  guard (parent.length ≥ 2 || (Display.notebookEntries? m.doc.root).isNone)
+  return parent
+
 /-- Whether a command would do anything now: a menu shows the ones that
 wouldn't dimmed, and doesn't take them. -/
 def can (m : Model) : Command → Bool
@@ -1230,6 +1264,8 @@ def can (m : Model) : Command → Bool
       | none => sel.stage == .edge && m.doc.writable m.library sel.path && (m.at? sel.path).isSome
     | none => false
   | .paste => m.selection.isSome
+  | .selectParent => m.parentPath?.isSome
+  | .toggleProjection => m.projectionKind?.isSome
   | .presetAll => m.preset != .all
   | .presetPlain => m.preset != .plain
   | .presetRaw => m.preset != .raw
@@ -1306,6 +1342,16 @@ def perform (r : Reading) (m : Model) : Command → Model
   -- cut; else the value at the selection, a line being typed in too.
   | .copy => { m with copied := m.typedSelected <|> clipping m }
   | .paste => { m with pasteAsked := true }
+  | .selectParent =>
+    match m.parentPath? with
+    | none => m
+    | some path =>
+      let parent := restDrawn r m path
+      if parent.selection.isSome then parent else m
+  | .toggleProjection =>
+    match m.projectionKind? with
+    | none => m
+    | some k => restIfHidden r (m.change (.preset (m.preset.toggle k)))
   | .presetAll => restIfHidden r (m.change (.preset .all))
   | .presetPlain => restIfHidden r (m.change (.preset .plain))
   | .presetRaw => restIfHidden r (m.change (.preset .raw))

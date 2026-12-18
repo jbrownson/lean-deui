@@ -128,14 +128,35 @@ inductive Outcome where
   | failed (message : String) (at_ : Option Path := none)
   deriving Inhabited, DecidableEq
 
-/-- How much projection to apply: all projections (user and built-in),
-plain (built-ins and generic kinded records, skipping user-defined
-projections), or raw (plain GID cells, blobs, lists and records). -/
+section
+local instance : Repr CellId := ⟨fun c _ => repr c.hex⟩
+
+/-- A pane can show projections, show selected kinds as records, show
+all kinds as records with literals still readable, or show raw GID. -/
 inductive Preset where
   | all
+  | exceptKinds (kinds : List CellId)
   | plain
   | raw
   deriving DecidableEq, Inhabited, Repr
+end
+
+def Preset.projected : Preset → Bool
+  | .all | .exceptKinds _ => true
+  | .plain | .raw => false
+
+def Preset.hiddenKinds : Preset → List CellId
+  | .exceptKinds kinds => kinds
+  | _ => []
+
+def Preset.exceptFor : List CellId → Preset
+  | [] => .all
+  | kinds => .exceptKinds kinds
+
+def Preset.toggle (p : Preset) (k : CellId) : Preset :=
+  let kinds := p.hiddenKinds
+  if kinds.contains k then exceptFor (kinds.filter (· != k))
+  else .exceptKinds (k :: kinds)
 
 /-- What the projection is of, besides the document. -/
 structure Shown where

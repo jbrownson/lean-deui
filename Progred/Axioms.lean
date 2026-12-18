@@ -108,6 +108,12 @@ or a new axiom. -/
 /-- info: 'Progred.Spec.menuTaken_disabled' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.menuTaken_disabled
 
+/-- info: 'Progred.Spec.toggleProjection_perform' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.toggleProjection_perform
+
+/-- info: 'Progred.Spec.select_parent' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.select_parent
+
 /-- info: 'Progred.Spec.preset_perform' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.preset_perform
 
@@ -128,6 +134,9 @@ or a new axiom. -/
 
 /-- info: 'Progred.Spec.custom_projection' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.custom_projection
+
+/-- info: 'Progred.Spec.projection_except' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.projection_except
 
 /-- info: 'Progred.Spec.projected_fields' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.projected_fields

@@ -1041,6 +1041,19 @@ theorem perform_valid (r : Model.Reading) (m : Model) (c : Command) (hmenu : m.m
   | redo => exact (redone_valid m).trans_silent (restStepped_silent r m.redone)
   | copy => exact ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun ho => ho⟩
   | paste => exact ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun ho => ho⟩
+  | selectParent =>
+    simp only [Model.perform]
+    split
+    · exact ValidStep.refl m
+    · split
+      · exact (restDrawn_silent r m _).toValid
+      · exact ValidStep.refl m
+  | toggleProjection =>
+    simp only [Model.perform]
+    split
+    · exact ValidStep.refl m
+    · exact (SilentStep.trans (change_silent m (.preset _) rfl (fun _ h => by cases h))
+        (restIfHidden_silent r _)).toValid
   | presetAll =>
     exact (SilentStep.trans (change_silent m (.preset .all) rfl (fun _ h => by cases h)) (restIfHidden_silent r _)).toValid
   | presetPlain =>
@@ -1443,7 +1456,7 @@ theorem promptAccepted_valid (m : Model) (p : Prompt) (hp : m.prompt = some p) :
       · intro _ hpn _; rw [hp] at hpn; cases hpn
       · intro _; exact Or.inr rfl
     | save | saveAs | undo | redo | cut | copy | paste
-    | presetAll | presetPlain | presetRaw | splitPane | switchPane =>
+    | selectParent | toggleProjection | presetAll | presetPlain | presetRaw | splitPane | switchPane =>
       refine ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, ?_, ?_⟩
       · intro _ hpn _; rw [hp] at hpn; cases hpn
       · intro _; exact Or.inr rfl
