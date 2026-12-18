@@ -176,6 +176,18 @@ theorem whitespace (piece : Boxed.Piece) (p : Point) (sound : piece.fitted.place
     Boxed.occAt piece p = none :=
   Laws.whitespace piece p sound gap
 
+/-- Text a projection supplies through `words` or `faint` gives the
+pointer no target, even when the enclosing value is selectable. -/
+theorem caption_no_target (w : Derived.View) (path : Path) (fields : List (CellId × Value))
+    (l : Look) (kids : Array (Box Mark)) (owner : Occ) (text : String)
+    (given : Extent) (piece : Boxed.Piece) (p : Point) :
+    let hit (n : Node) :=
+      let form := Form.marked owner (Boxed.layout w path fields n)
+      Boxed.pointerTarget piece p (((form.box l kids).place given).roomsAt p)
+    hit (.words text) = none ∧ hit (.faint text) = none := by
+  simp only [Boxed.layout, Form.box, Box.text, Box.place, Box.natural, Bool.false_eq_true, ↓reduceIte, Placed.roomsAt]
+  split <;> exact ⟨rfl, rfl⟩
+
 /-- **Escape, four times, leaves everything**: from any window state,
 four Escape presses leave nothing selected, no menu open, and no prompt asking. -/
 theorem escape_leaves (w : Boxed.Window) :

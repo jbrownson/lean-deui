@@ -399,6 +399,8 @@ a whole record can surround many gaps. Its braces select the record.
 `Progred.Spec.hover_selects` connects the preview to the path selected by
 an ordinary click when the resulting selection is drawn. For example,
 hovering either the name or colon of a field previews its value or hole.
+`Progred.Spec.caption_no_target` checks that a projection's `words` and
+`faint` give the pointer no target even inside a selectable value.
 Linked graphics use their own hover and command-click rules.
 
 ### 3.7 Escape, four times, leaves everything

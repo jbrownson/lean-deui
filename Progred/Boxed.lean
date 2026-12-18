@@ -291,8 +291,8 @@ def layout (path : Path) (fields : List (CellId × Value)) : Node → Form
     match (children.map (layout path fields)).reverse with
     | [] => .row []
     | last :: before => before.foldl (fun rest d => .alt d rest) last
-  | .words content => t content
-  | .faint content => dim content
+  | .words content => .caption content .ink
+  | .faint content => .caption content .dim
   | .center child => .center (layout path fields child)
   | .rule => .rule
   | .pad amount child => .pad amount (layout path fields child)

@@ -18,6 +18,9 @@ open Deui Deui.Boxes
 
 inductive Form where
   | text (text : String) (face : Face) (mono : Bool := false)
+  /-- Text supplied by a projection. It contributes to the enclosing
+  value's appearance without making the text a pointer target. -/
+  | caption (text : String) (face : Face)
   /-- The text of the line at a path: what the document has there, or
   what's being typed in its place. Its room is the text's, where the
   caret is drawn and a press finds a place in it. A `query` is no
@@ -74,7 +77,7 @@ mutual
 kid's, or a deeper occurrence's. An occurrence that does is where the
 arrow keys stop for it. -/
 def own : Form → Bool
-  | .text .. | .line .. | .frame | .point | .around .. | .rule | .border .. | .drawing .. => true
+  | .text .. | .caption .. | .line .. | .frame | .point | .around .. | .rule | .border .. | .drawing .. => true
   | .space _ | .strip .. => false
   | .row parts | .col parts _ _ => owns parts
   | .indent form | .center form | .pad _ form => form.own
@@ -93,6 +96,10 @@ def same : Form → Form → Bool
   | .text s face mono, b =>
     match b with
     | .text s' face' mono' => decide (s = s' ∧ face = face' ∧ mono = mono')
+    | _ => false
+  | .caption s face, b =>
+    match b with
+    | .caption s' face' => decide (s = s' ∧ face = face')
     | _ => false
   | .line path s face query, b =>
     match b with
@@ -176,7 +183,7 @@ end
 mutual
 /-- Forms that `same` says are the same are. -/
 theorem same_sound : ∀ a b : Form, a.same b = true → a = b
-  | .text .., b, h => by
+  | .text .., b, h | .caption .., b, h => by
     cases b <;> simp_all [same]
   | .line .., b, h => by
     cases b <;> simp_all [same]
@@ -442,6 +449,7 @@ def Form.box (l : Look) (kids : Array (Box Mark)) : Form → Box Mark
   | .text s face mono =>
     let font := fontOf mono
     .marked (.target (Look.tokenArea font l.size s)) (.text font l.size (l.color face) s)
+  | .caption s face => .text .sans l.size (l.color face) s
   | .line path s face query =>
     if s.contains '\n' then
       let boxes := (splitLines s).map (l.textRow face)
@@ -523,7 +531,7 @@ filled. -/
 theorem Form.box_fill (l : Look) (slots fulls : Array (Box Mark)) (kid : Nat → Option (Box Mark))
     (h : ∀ i : Nat, (slots[i]?.getD (l.line 0 fun _ => [])).fill kid = fulls[i]?.getD (l.line 0 fun _ => [])) :
     ∀ f : Form, (f.box l slots).fill kid = f.box l fulls
-  | .text .. => by simp only [Form.box, Box.text, Box.fill]
+  | .text .. | .caption .. => by simp only [Form.box, Box.text, Box.fill]
   | .line path s face query => by
     simp only [Form.box]
     split
@@ -596,6 +604,7 @@ every slot in its boxes: it has no other. -/
 theorem Form.box_every (l : Look) (slots : Array (Box Mark)) (R : Slot → Prop)
     (h : ∀ i : Nat, (slots[i]?.getD (l.line 0 fun _ => [])).Every R) : ∀ f : Form, (f.box l slots).Every R
   | .text .. => by exact Box.every_marked.mpr (Box.every_leaf _ _)
+  | .caption .. => by exact Box.every_leaf _ _
   | .line path s face query => by
     simp only [Form.box]
     split

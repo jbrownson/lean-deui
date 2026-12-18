@@ -270,6 +270,9 @@ or a new axiom. -/
 /-- info: 'Progred.Spec.hover_selects' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.hover_selects
 
+/-- info: 'Progred.Spec.caption_no_target' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.caption_no_target
+
 /-- info: 'Progred.Spec.whitespace' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.whitespace
 

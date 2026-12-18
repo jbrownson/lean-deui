@@ -753,7 +753,11 @@ driven under Xvfb):
   (`row`, `column`, `indent`, `either`, `words`, `faint`, `center`, `rule`,
   `pad`, `border`, `part`), and as a function of the record
   (`examples/projections.gid`), their parts edited in place, with projection
-  errors shown inline on affected records.
+  errors shown inline on affected records. Text supplied by `words` and
+  `faint` is a caption, even when computed from the record. It contributes
+  no pointer target (`Spec.caption_no_target`). Clicking a caption clears
+  the selection just like clicking a gap. The enclosing value keeps its
+  keyboard stop.
 - Ctrl+Return on a projected record opens a label, then a place to
   fill. Fields outside the projection follow in braces, each edited in
   its original slot. This applies to custom layouts, nested notebooks,
