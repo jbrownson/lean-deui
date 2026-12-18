@@ -245,6 +245,8 @@ no proofs (`Spike/Candidates.lean`), and how each fared when looked at.
   nodes its path passes (`owned_ok`, which is for any forms cut this
   way). A part is drawn with the selection, the folds and the errors
   that are in it (`Derived/Part.lean`, `tree_inside`).
+- `Graph.lean` lists cells and their sources, follows stored fields and
+  elements, and finds reachable uses without looping through cycles.
 - `Menu.lean`: the commands, each with its name and its key, and the
   menus they're in. The keys and the menu bar are both read from it.
 - `Model.lean`, `Editing.lean`: the editor: selection, navigation by what's
@@ -342,6 +344,27 @@ pane. On a reference or cell name it opens the definition. Both panes edit
 the same document and share the selection and undo history. Close the split
 with `Ctrl+\` to see the whole document again. Opening a document resets
 both views to the top left.
+
+The **Navigate** menu works across the document and its libraries.
+
+- **Go to Definition** (`Ctrl+G`) follows a selected reference in this pane.
+  **Go Back** (`Ctrl+[` or the Back button) returns to the previous view.
+  Each pane has its own history. Edits survive the trip.
+- **Find References** (`Ctrl+Shift+G`) lists uses of the selected cell,
+  including field keys. Choose one to jump there. A shared definition is
+  searched once, even if several references lead to it.
+- **Browse Cells and Libraries** (`Ctrl+L`) searches by name, abbreviation or
+  cell ID. Choose **Libraries** or press Tab to see imported files and
+  built-ins. Use the wheel or arrow keys, then click a row or press Return
+  to inspect a cell or follow a link. `Ctrl+[` restores the previous search.
+  Escape closes the browser. **Open definition** appears when a path from
+  the document root reaches that cell. Disconnected cells can still be
+  inspected in the browser.
+
+In `examples/print-shop.gid`, try `Ctrl+L`, type `sbttl` and press Return.
+Choose **Find references**, then the call in `quote`. Follow it with
+`Ctrl+G` and use Back to return to the call.
+
 A field's `offers` can supply custom picker suggestions, external `.gid` files
 can be loaded as read-only libraries (`--lib <file.gid>` or a document's
 `libraries` field), and Skinny supports `let` bindings, record and list helpers

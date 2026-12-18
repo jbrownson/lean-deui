@@ -183,16 +183,22 @@ def asked (dialogs : Dialogs) (m : Model) : IO (Option Model) := do
     return some (Protocol.dialog m (.discardAnswered go))
   | _ => return .none
 
+structure LoadedLibraries where
+  cells : Library := []
+  sources : List LibrarySource := []
+
 /-- Load external `.gid` library documents from file paths (resolving relative
 paths against `baseDir`) and merge their cell definitions into one `Library`. -/
-def loadLibraries (files : Files) (baseDir : String) (paths : List String) : IO Library := do
-  let mut acc : Library := []
+def loadLibraries (files : Files) (baseDir : String) (paths : List String) : IO LoadedLibraries := do
+  let mut acc : LoadedLibraries := {}
   for p in paths do
     let resolved := if p.startsWith "/" || baseDir.isEmpty then p else baseDir ++ p
     match ← files.read resolved with
     | .ok text =>
       match ← GidText.parse text with
-      | .ok d => acc := Library.merge (Library.ofDocument d) acc
+      | .ok d =>
+        let cells := Library.ofDocument d
+        acc := ⟨Library.merge cells acc.cells, ⟨resolved, cells.map Prod.fst⟩ :: acc.sources⟩
       | .error e => IO.eprintln s!"library {resolved}: {e}"
     | .error e => IO.eprintln s!"library {resolved}: {e}"
   return acc
@@ -237,8 +243,8 @@ def syncPass (files : Files) (dialogs : Dialogs) (clipboard : Clipboard) (m : Mo
         | .error e => pure (.error e)
       let libraries ← match read with
         | .ok doc => loadLibraries files (Model.folderOf path) doc.libraryPaths
-        | .error _ => pure []
-      m' := Protocol.opened m' path read libraries
+        | .error _ => pure {}
+      m' := Protocol.opened m' path read libraries.cells libraries.sources
     | .example which =>
       let result ← GidText.parse which.source
       if let .error problem := result then IO.eprintln s!"{(Command.example which).label}: {problem}"

@@ -994,6 +994,33 @@ theorem delete_valid (r : Model.Reading) (m : Model) (sel : Selection) :
       exact write_false_fold_valid hw hpost.toFold
   · exact (leave_silent r m sel).toValid
 
+theorem visit_silent (r : Model.Reading) (m : Model) (d : Visit) (trail : List Visit) :
+    SilentStep m (Model.visit r m d trail) := by
+  let moved := { m.change (.focus d.focus) with trail, reveal := true, typingRun := false }
+  have same : SilentStep m moved :=
+    ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, by intro h; cases h⟩
+  unfold Model.visit
+  cases d.selection with
+  | some path => exact same.trans (restDrawn_silent r moved path)
+  | none => exact same.trans (selecting_silent moved none)
+
+theorem browseReply_valid (r : Model.Reading) (m : Model) (answer : Model.BrowseReply) :
+    ValidStep m (Model.browseReply r m answer) := by
+  unfold Model.browseReply
+  split
+  · exact ValidStep.trans_silent
+      (⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun _ => Or.inr rfl⟩ :
+        ValidStep m { m with prompt := none, drag := none })
+      (visit_silent r _ _ _)
+  · exact ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun _ => Or.inl rfl⟩
+
+theorem browseReply_doc (r : Model.Reading) (m : Model) (answer : Model.BrowseReply) :
+    (Model.browseReply r m answer).doc = m.doc := by
+  unfold Model.browseReply
+  split
+  · exact (visit_silent r _ _ _).doc
+  · rfl
+
 theorem perform_valid (r : Model.Reading) (m : Model) (c : Command) (hmenu : m.menu = none) :
     ValidStep m (Model.perform r m c) := by
   cases c with
@@ -1044,6 +1071,25 @@ theorem perform_valid (r : Model.Reading) (m : Model) (c : Command) (hmenu : m.m
     exact (SilentStep.trans (change_silent m (.preset .plain) rfl (fun _ h => by cases h)) (restIfHidden_silent r _)).toValid
   | presetRaw =>
     exact (SilentStep.trans (change_silent m (.preset .raw) rfl (fun _ h => by cases h)) (restIfHidden_silent r _)).toValid
+  | goDefinition =>
+    simp only [Model.perform, Model.goDefinition]
+    split
+    · exact (visit_silent r m _ _).toValid
+    · split
+      · exact ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun _ => Or.inl hmenu⟩
+      · exact ValidStep.refl m
+  | goBack =>
+    simp only [Model.perform, Model.goBack]
+    split
+    · exact ValidStep.refl m
+    · exact (visit_silent r m _ _).toValid
+  | browseCells =>
+    exact ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun _ => Or.inl hmenu⟩
+  | findUses =>
+    unfold Model.perform
+    cases m.referenceCell? with
+    | none => exact ValidStep.refl m
+    | some _ => exact ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun _ => Or.inl hmenu⟩
   | openBeside =>
     unfold Model.perform
     cases m.focusTarget? <;> cases hs : m.split <;> exact ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun ho => ho⟩
@@ -1155,8 +1201,10 @@ theorem menuPressed_valid (r : Model.Reading) (m : Model) (on : Nat) (hp : m.pro
       · exact menuClosed_valid m
       · exact menuOpened_valid m on none hp
     · split
-      · exact ValidStep.refl m
-      · exact menuClosed_valid m
+      · exact perform_closed_valid r m .goBack
+      · split
+        · exact ValidStep.refl m
+        · exact menuClosed_valid m
 
 theorem menuMoved_valid (m : Model) (on : Option Nat) (hp : m.prompt = none) :
     ValidStep m (Model.menuMoved m on) := by
@@ -1405,6 +1453,11 @@ theorem promptTyped_valid (m : Model) (t : String) (hp : m.prompt.isSome) :
   | none => simp [hpr] at hp
   | some p =>
     cases p with
+    | browse _ =>
+      refine ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun ho => ?_⟩
+      rcases ho with hm | hpn
+      · exact Or.inl hm
+      · rw [hpr] at hpn; cases hpn
     | path _ _ _ =>
       dsimp only
       split
@@ -1418,7 +1471,7 @@ theorem promptTyped_valid (m : Model) (t : String) (hp : m.prompt.isSome) :
 theorem promptAccepted_valid (m : Model) (p : Prompt) (hp : m.prompt = some p) :
     ValidStep m (Model.promptAccepted m p) := by
   cases p with
-  | file _ _ _ => exact ValidStep.refl m
+  | browse _ | file _ _ _ => exact ValidStep.refl m
   | path saving typed _ =>
     show ValidStep m (if typed.text.isEmpty then m else if saving then { m with saveAsked := some typed.text } else { m with openAsked := some (.file typed.text) })
     split
@@ -1446,6 +1499,7 @@ theorem promptAccepted_valid (m : Model) (p : Prompt) (hp : m.prompt = some p) :
       · intro _ hpn _; rw [hp] at hpn; cases hpn
       · intro _; exact Or.inr rfl
     | save | saveAs | undo | redo | cut | copy | paste
+    | goBack | goDefinition | findUses | browseCells
     | selectParent | toggleProjection | presetAll | presetPlain | presetRaw | openBeside | splitPane | switchPane =>
       refine ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, ?_, ?_⟩
       · intro _ hpn _; rw [hp] at hpn; cases hpn
@@ -1458,13 +1512,15 @@ theorem promptClosed_valid (m : Model) : ValidStep m (Model.promptClosed m) wher
   askedFirst := fun _ _ hq => hq
   oneOpen := fun _ => Or.inr rfl
 
-theorem promptKey_valid (m : Model) (p : Prompt) (code mods : UInt32) (hp : m.prompt = some p) :
-    ValidStep m (Model.promptKey m p code mods) := by
+theorem promptKey_valid (r : Model.Reading) (m : Model) (p : Prompt) (code mods : UInt32) (hp : m.prompt = some p) :
+    ValidStep m (Model.promptKey r m p code mods) := by
   unfold Model.promptKey
   dsimp only
   split
   · exact promptClosed_valid m
   · split
+    · exact browseReply_valid r m _
+    split
     · exact promptAccepted_valid m p hp
     · cases p with
       | path saving typed _ =>
@@ -1477,16 +1533,18 @@ theorem promptKey_valid (m : Model) (p : Prompt) (code mods : UInt32) (hp : m.pr
             · exact Or.inl hm
             · rw [hp] at hpn; cases hpn
           · exact ValidStep.refl m
-      | discard _ _ | file _ _ _ => exact ValidStep.refl m
+      | browse _ | discard _ _ | file _ _ _ => exact ValidStep.refl m
 
-theorem promptPressed_valid (m : Model) (p : Prompt) (on : Nat) (hp : m.prompt = some p) :
-    ValidStep m (Model.promptPressed m p on) := by
+theorem promptPressed_valid (r : Model.Reading) (m : Model) (p : Prompt) (on : Nat) (hp : m.prompt = some p) :
+    ValidStep m (Model.promptPressed r m p on) := by
   unfold Model.promptPressed
   split
   · exact promptAccepted_valid m p hp
   · split
     · exact promptClosed_valid m
-    · exact ValidStep.refl m
+    · split
+      · exact browseReply_valid r m _
+      · exact ValidStep.refl m
 
 theorem promptFieldPressed_valid (m : Model) (carets : Array Nat) (x : Nat) (clicks mods : UInt32) :
     ValidStep m (Model.promptFieldPressed m carets x clicks mods) := by
@@ -1495,7 +1553,7 @@ theorem promptFieldPressed_valid (m : Model) (carets : Array Nat) (x : Nat) (cli
   | none => exact ValidStep.refl m
   | some p =>
     cases p with
-    | path _ _ _ =>
+    | browse _ | path _ _ _ =>
       refine ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun ho => ?_⟩
       rcases ho with hm | hpn
       · exact Or.inl hm
@@ -1510,7 +1568,7 @@ theorem promptFieldDragged_valid (m made : Model) (carets : Array Nat) (x : Nat)
   | some p =>
     cases p with
     | discard _ _ | file _ _ _ => simp [hpr] at h
-    | path _ _ _ =>
+    | browse _ | path _ _ _ =>
       cases hd : m.drag with
       | none => simp [hpr, hd] at h
       | some _ =>
@@ -1530,7 +1588,7 @@ theorem asked_valid (w : Window) (laid : Unit → Window.Laid) (p : Prompt) (e :
   · simp only [Option.some.injEq] at h; subst h
     exact promptTyped_valid w.m _ (by rw [hp]; rfl)
   · simp only [Option.some.injEq] at h; subst h
-    exact promptKey_valid w.m p _ _ hp
+    exact promptKey_valid w.reading w.m p _ _ hp
   · dsimp only at h
     split at h
     · split at h
@@ -1538,9 +1596,9 @@ theorem asked_valid (w : Window) (laid : Unit → Window.Laid) (p : Prompt) (e :
         obtain ⟨_, _, rfl⟩ := h
         exact promptFieldPressed_valid w.m _ _ _ _
       · simp only [Option.some.injEq] at h; subst h
-        exact promptPressed_valid w.m _ _ hp
+        exact promptPressed_valid w.reading w.m _ _ hp
     · simp only [Option.some.injEq] at h; subst h
-      exact promptPressed_valid w.m _ _ hp
+      exact promptPressed_valid w.reading w.m _ _ hp
     · cases h
   · split at h
     · simp only [Option.some.injEq] at h; subst h
@@ -1791,8 +1849,23 @@ theorem step_invariants (w : Window) (e : App.Event) (hs : single e) :
     unfold Window.step Window.respond
     dsimp only [Window.wheel]
     by_cases hpr : w.m.prompt.isSome = true
-    · simp only [hpr, ↓reduceIte]; exact EventOk.refl w.m
-    · simp only [hpr, Bool.false_eq_true, ↓reduceIte]
+    · simp only [hpr, ↓reduceIte]
+      cases ha : w.wheelAnswer dy with
+      | none => exact EventOk.refl w.m
+      | some made =>
+        unfold Window.wheelAnswer at ha
+        split at ha
+        · split at ha
+          · cases ha
+          · injection ha with eq
+            subst made
+            apply edited_settled_ok
+            refine ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun ho => ?_⟩
+            rcases ho with hm | hn
+            · exact Or.inl hm
+            · simp [hn] at hpr
+        · cases ha
+    · simp only [Window.noWheelAnswer w dy hpr, ite_eq_right hpr]
       by_cases hio : w.inOtherPane (App.pointAt x y) = true
       · simp only [hio, ↓reduceIte]
         cases w.other with

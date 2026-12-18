@@ -136,7 +136,9 @@ def otherModel (m : Model) : Model :=
   match m.split with
   | some (p, right) =>
     let r : Read := { m.toRead with preset := p, focus := m.otherFocus }
-    { m with toRead := r, split := some (m.preset, !right), otherFocus := m.focus, log := [], base := r, noted := rfl }
+    { m with
+      toRead := r, split := some (m.preset, !right), otherFocus := m.focus,
+      trail := m.otherTrail, otherTrail := m.trail, log := [], base := r, noted := rfl }
   | none => m.taken
 
 theorem otherModel_read_with_preset (m : Model) :

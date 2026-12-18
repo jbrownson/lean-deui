@@ -73,11 +73,24 @@ def Change.read : Change → Read → Read
   | .focus f, m => { m with focus := f }
   | .projectionErrors es, m => { m with projectionErrors := es }
 
+/-- A place to return to, without retaining text or an old document. -/
+structure Visit where
+  focus : Option Display.Focus
+  selection : Option Path
+
+/-- The source of a group of imported definitions, in lookup order. The
+browser uses the original path to distinguish files with the same name. -/
+structure LibrarySource where
+  path : String
+  ids : List CellId
+
 /-- The editor's state: what the view reads of it (`Read`), and the rest,
 which is set freely. -/
 structure Model extends Read where
   /-- Libraries supplied with --lib persist across documents. -/
   sessionLib : Library := []
+  sessionSources : List LibrarySource := []
+  documentSources : List LibrarySource := []
   stale : Bool := true
   /-- What takes back each step that was made, latest first: its changes,
   in the order to make them. And what makes again each step taken back. -/
@@ -128,6 +141,8 @@ structure Model extends Read where
   the inactive pane's preset. -/
   split : Option (Preset × Bool) := none
   otherFocus : Option Display.Focus := none
+  trail : List Visit := []
+  otherTrail : List Visit := []
   /-- The changes made since the model was last taken up, latest first:
   what its edits are. -/
   log : List Change := []
@@ -403,10 +418,13 @@ def redone (m : Model) : Model :=
 read from a file. Nothing is selected or folded, and the window is asked
 to show its top. This isn't a step, and there are none to take back after
 it: the steps there were are of the document that's gone. -/
-def opened (m : Model) (doc : Document) (file : Option String) (libraries : Library := []) : Model :=
+def opened (m : Model) (doc : Document) (file : Option String) (libraries : Library := [])
+    (sources : List LibrarySource := []) : Model :=
   let made := [Change.document doc ⟨Library.merge m.sessionLib libraries⟩, .select none,
     .folds {}, .focus none, .results [], .layouts ⟨[]⟩, .projectionErrors ⟨[]⟩].foldl noting m
-  { made with otherFocus := none, undo := [], redo := [], typingRun := false, stale := true, stepsFromSave := some 0, file, toTop := true }
+  { made with
+    documentSources := sources, otherFocus := none, trail := [], otherTrail := [], undo := [], redo := [],
+    typingRun := false, stale := true, stepsFromSave := some 0, file, toTop := true }
 
 /-- A document opened is the model's document, with nothing selected and no
 steps to take back or make again. -/

@@ -132,8 +132,16 @@ changes that aren't saved. -/
 def menuBar (l : Look) (width : Pixels) (m : Model) : Box Target :=
   let d := l.density
   let headings := Menu.all.zipIdx.map fun (menu, i) => heading l i menu (m.menu.map (·.1) == some i)
+  let back := Box.marked (Target.menu Menu.backTag) <|
+    l.band (l.wide "← Back" + d.px 18) Model.bar fun _ => [l.words (d.px 9) .name "← Back"]
+  let headings := if m.trail.isEmpty then headings else back :: headings
   let used := d.px 4 + (Extent.beside .baseline 0 (Box.naturals headings)).width
   let name := (m.file.map Model.nameOf).getD "untitled"
+  let name := match m.focus.map (·.place.start) with
+    | some (.cell c) =>
+      let readOnly := if (m.doc.definition? c).isSome then "" else " (read-only)"
+      m.doc.shown m.library c ++ readOnly ++ "  ·  " ++ name
+    | _ => name
   let nameAt := width - min width (l.wide name + d.px 14)
   .marked (.menu Menu.barTag) <| .layers [
     l.band width Model.bar fun given =>
@@ -248,12 +256,73 @@ def fitting (l : Look) (width : Pixels) (text : String) : String :=
     | n + 1 => if l.wide (text.take (n + 1)).toString ≤ width then (text.take (n + 1)).toString else go n
   if l.wide text ≤ width then text else go text.length
 
+private def shortened (l : Look) (width : Pixels) (s : String) : String :=
+  let text := ((s.take 160).toString.replace "\n" " ").replace "\r" " "
+  if s.length ≤ 160 && l.wide text ≤ width then text else
+  if width < l.wide "…" then "" else fitting l (width - l.wide "…") text ++ "…"
+
+def browserCapacity (l : Look) (height : Pixels) : Nat :=
+  let rowHeight := max (l.density.px 26) (Font.sans.ascent l.size + Font.sans.descent l.size)
+  min 12 (max 1 ((height - l.density.px 130).count / rowHeight.count))
+
+/-- A searchable list and its trail of inspected cells. The row labels,
+keyboard choices and pointer targets come from the same ordered list. -/
+def browserCard (l : Look) (width height : Pixels) (m : Model) (b : Browser) : Box Target :=
+  let d := l.density
+  let pad := d.px 12
+  let inside := min (d.px 640) (width - d.px 16) - pad - pad
+  let rows := m.browseRows b
+  let title := match b.view with
+    | .catalog => "Cells and libraries"
+    | .libraries => "Libraries"
+    | .libraryFile path => Graph.fileName path ++ "  ·  Read-only"
+    | .definition c steps =>
+      let name := m.doc.shown m.library c
+      let origin := Graph.source m c
+      if steps.isEmpty then name ++ "  ·  " ++ origin ++ " " ++ c.short
+      else name ++ "  /  " ++ (((m.doc.lookup? m.library c).bind (·.at? steps)).map (Graph.summary m)).getD "—"
+    | .references c => "References to " ++ m.doc.shown m.library c
+  let back := if b.history.isEmpty && b.view == .catalog then [] else
+    [button l "Back" Model.browserBack false]
+  let close := button l "Close" Prompt.cancelTag false
+  let buttons := if b.view == .catalog then [button l "Libraries" Model.browserLibraries false]
+    else if b.view == .libraries then [button l "All" Model.browserCatalog false] else []
+  let controls := if inside < d.px 335 then back ++ [close] else back ++ buttons ++ [close]
+  let controlsWidth := (Extent.beside .baseline (d.px 6) (Box.naturals controls)).width
+  let available := inside - controlsWidth - d.px 6
+  let header := Box.row .baseline (d.px 6)
+    (l.line available (fun _ => [l.words 0 .ink (shortened l available title)]) :: controls)
+  let capacity := browserCapacity l height
+  let first := b.firstRow capacity rows.length
+  let line (row : Graph.Row) (i : Nat) : Box Target :=
+    let active := i == b.choice
+    let detailWidth := min (max (inside.half - d.px 8) (inside - l.wide (row.name.take 160).toString - d.px 30))
+      (l.wide (row.detail.take 160).toString)
+    let detail := shortened l detailWidth row.detail
+    let room := inside - detailWidth - d.px 28
+    let name := shortened l room row.name
+    .marked (.prompt (Model.browserRow + i)) <| l.band inside 26 fun given =>
+      (if active then [filled given Editor.chosen] else []) ++
+        [l.words (d.px 8) (if active then .name else .ink) name,
+         l.words (inside - d.px 8 - l.wide detail) .dim detail]
+  let entries := if rows.isEmpty then
+      [l.band inside 26 fun _ =>
+        [l.words (d.px 8) .dim (if b.query.text.isEmpty then "No entries" else "No matches")]]
+    else ((rows.drop first).take capacity).zipIdx.map fun (row, i) => line row (first + i)
+  let count := if rows.isEmpty then "0" else s!"{b.choice + 1} / {rows.length}"
+  let hint := "Type to filter   ·   ↑ ↓ select   ·   Return open   ·   Esc close"
+  let footer := l.band inside 20 fun _ =>
+    [l.words 0 .dim (shortened l (inside - l.wide count - d.px 12) hint),
+     l.words (inside - l.wide count) .dim count]
+  l.carded (.pad pad (d.px 10) pad (d.px 8)
+    (stack (d.px 6) [header, pathField l inside b.query, stack 0 entries, footer]))
+
 /-- A prompt's card, in a window `width` wide; none, for what the
 platform is asking in a dialog of its own. A path's has what it's for,
 the path typed so far with the caret in it, what went wrong with the
 last one given, and its two buttons; one that asks whether to lose
 changes has the question and its two. -/
-def promptCard (l : Look) (width : Pixels) (p : Prompt) : Option (Box Target) :=
+def promptCard (l : Look) (width height : Pixels) (m : Model) (p : Prompt) : Option (Box Target) :=
   let d := l.density
   let pad := d.px cardPad
   -- At most 620 wide, and 16 in from each side of the window.
@@ -266,6 +335,7 @@ def promptCard (l : Look) (width : Pixels) (p : Prompt) : Option (Box Target) :=
   let card (rows : List (Box Target)) : Box Target :=
     l.carded (.pad pad (d.px 10) pad pad (stack (d.px 8) rows))
   match p with
+  | .browse b => some (browserCard l width height m b)
   | .path saving typed problem =>
     some (card [
       .text .sans l.size (l.color .ink) (if saving then "Save the document as" else "Open a file"),

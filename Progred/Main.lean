@@ -77,7 +77,7 @@ unsafe def main (args : List String) : IO Unit := do
   let baseDir := (file.map Model.folderOf).getD ""
   let docLibs ← Outside.loadLibraries Outside.Files.onDisk baseDir doc.libraryPaths
   let flagLibs ← Outside.loadLibraries Outside.Files.onDisk "" cliLibs
-  let extraLib : Library := Library.merge flagLibs docLibs
+  let extraLib : Library := Library.merge flagLibs.cells docLibs.cells
   let rt ← Run.Runtime.load
   let memo ← IO.mkRef []
   let functions ← IO.mkRef []
@@ -94,7 +94,9 @@ unsafe def main (args : List String) : IO Unit := do
     ⟨Screen.clipboardSet, Screen.clipboardGet⟩
   let screen ← Screen.Window.open "Progred" 1000 720
   let (width, height) ← screen.size
-  let initModel : Model := { doc, sessionLib := flagLibs, extraLib := ⟨extraLib⟩, file }
+  let initModel : Model := {
+    doc, sessionLib := flagLibs.cells, sessionSources := flagLibs.sources,
+    documentSources := docLibs.sources, extraLib := ⟨extraLib⟩, file }
   let w : Boxed.Window := { m := initModel.taken, d := ← screen.density, width, height }
   if benchDraw then
     -- Include live projections, with their evaluation outside the timings.

@@ -132,18 +132,20 @@ private theorem moveCode_not_special (code : UInt32)
     (code == Model.keyTab) = false := by
   rcases moveCode_mem code hc with rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> decide
 
-private theorem promptKey_move_doc (m : Model) (p : Prompt) (code mods : UInt32)
+private theorem promptKey_move_doc (r : Model.Reading) (m : Model) (p : Prompt) (code mods : UInt32)
     (hc : [Model.keyLeft, Model.keyRight, Model.keyUp, Model.keyDown,
            Model.keyHome, Model.keyEnd, Model.keyEscape].contains code = true) :
-    (Model.promptKey m p code mods).doc = m.doc := by
+    (Model.promptKey r m p code mods).doc = m.doc := by
   unfold Model.promptKey
   dsimp only
   split
   · rfl
-  · rw [moveCode_not_return code hc]
+  · split
+    · exact browseReply_doc r m _
+    rw [moveCode_not_return code hc]
     simp only [Bool.false_eq_true, ↓reduceIte]
     cases p with
-    | discard _ _ | file _ _ _ => rfl
+    | browse _ | discard _ _ | file _ _ _ => rfl
     | path _ _ _ =>
       dsimp only
       split
@@ -286,7 +288,18 @@ theorem moving_doc (w : Window) (e : App.Event) (hm : moves e = true) (hns : w.m
     dsimp only [Window.wheel]
     by_cases hpr : w.m.prompt.isSome = true
     · simp only [hpr, ↓reduceIte]
-    · simp only [hpr, Bool.false_eq_true, ↓reduceIte]
+      cases ha : w.wheelAnswer dy with
+      | none => rfl
+      | some made =>
+        unfold Window.wheelAnswer at ha
+        split at ha
+        · split at ha
+          · cases ha
+          · injection ha with eq
+            subst made
+            exact hedit w _ w.takenUp rfl
+        · cases ha
+    · simp only [Window.noWheelAnswer w dy hpr, ite_eq_right hpr]
       by_cases hio : w.inOtherPane (App.pointAt x y) = true
       · simp only [hio, ↓reduceIte]
         cases w.other with
@@ -311,9 +324,9 @@ theorem moving_doc (w : Window) (e : App.Event) (hm : moves e = true) (hns : w.m
         have hdoc : made.doc = w'.m.doc := by
           unfold Window.asked at ha
           cases p with
-          | discard _ _ | file _ _ _ => simp at ha
-          | path _ _ _ =>
-            simp only [Option.bind_eq_some_iff] at ha
+          | discard _ _ | file _ _ _ => simp [Prompt.field?] at ha
+          | browse _ | path _ _ _ =>
+            simp only [Prompt.field?, Option.bind_eq_some_iff] at ha
             obtain ⟨_, _, hfd⟩ := ha
             unfold Model.promptFieldDragged at hfd
             rw [hp] at hfd
@@ -428,8 +441,8 @@ theorem moving_doc (w : Window) (e : App.Event) (hm : moves e = true) (hns : w.m
       cases hp : w.m.prompt with
       | some p =>
         dsimp only [Window.asked]
-        have hv := promptKey_valid w.m p code mods hp
-        exact hedit w _ (hv.base.trans w.takenUp) (promptKey_move_doc w.m p code mods hc)
+        have hv := promptKey_valid w.reading w.m p code mods hp
+        exact hedit w _ (hv.base.trans w.takenUp) (promptKey_move_doc w.reading w.m p code mods hc)
       | none =>
         dsimp only [Window.unasked]
         cases hmk : Model.menuKey w.reading w.m code with
@@ -627,8 +640,11 @@ theorem scroll_within (w : Window) (e : App.Event)
     unfold Window.step Window.respond
     dsimp only [Window.wheel]
     by_cases hpr : w.m.prompt.isSome = true
-    · simp only [hpr, ↓reduceIte]; exact h
-    · simp only [hpr, Bool.false_eq_true, ↓reduceIte]
+    · simp only [hpr, ↓reduceIte]
+      cases w.wheelAnswer dy
+      · exact h
+      · exact settled_scroll_within _
+    · simp only [Window.noWheelAnswer w dy hpr, ite_eq_right hpr]
       by_cases hio : w.inOtherPane (App.pointAt x y) = true
       · simp only [hio, ↓reduceIte]
         cases w.other with

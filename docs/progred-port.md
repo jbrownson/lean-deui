@@ -823,6 +823,22 @@ driven under Xvfb):
   location until the path resolves to its original storage again
   (`Spec.focused_value`). Closing the split returns to the whole document.
   This is editor state. The `panes` layout in a projection is separate.
+- Navigate includes Go to Definition (`Ctrl+G`), Go Back (`Ctrl+[`),
+  Find References (`Ctrl+Shift+G`) and Browse Cells and Libraries (`Ctrl+L`).
+  The history of each pane records the focus and selection path, leaving
+  the current document and undo history intact (`Spec.definition_back`,
+  `Spec.back_keeps_edits`). Selecting a use first tries the whole document.
+  For hidden uses the editor focuses the containing value.
+- `Graph.lean` walks from the root through stored fields, elements and
+  references. It expands each reachable document definition at most once
+  and counts incoming references separately, including uses as a key.
+  The catalog also includes disconnected cells, loaded files and built-ins.
+  Library definitions can be inspected by following links on the browser
+  card even in a blank document. A jump into the editor requires a real path
+  to the selected cell ID (`Spec.browsed_definition`, `Spec.browse_no_edit`).
+  The browser is a `Prompt` with its own query and history. Its wheel
+  movements are handled individually while document wheel runs still
+  share a frame (`Window.wheels_ok`).
 - Multi-line text literals: `Shift+Return` inserts a newline in writable
   non-name text, `Up`/`Down` navigate lines inside multi-line text before
   leaving. They aim for the original horizontal position across short
@@ -963,7 +979,7 @@ Not here yet:
   neither has), places finer than a pixel, and input methods.
 - More than one window, so New Window and Close; Open here replaces the
   document in the one window, as the Rust version does on the web.
-- The remaining menus are Projections, Libraries and Help. A tap of
+- The remaining menus are Projections and Help. Libraries are in Navigate. A tap of
   Alt to open the bar; the native menu on macOS.
 - CAM, Fidget, the web and macOS targets.
 - What the page still does in proportion to more than the change

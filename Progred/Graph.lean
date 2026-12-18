@@ -1,0 +1,166 @@
+import Progred.Model
+import Std.Data.TreeMap
+
+/-! The browser reads the stored graph. A definition needn't occur under
+the root to be inspected. Only real paths from the root enter the editor. -/
+
+namespace Progred.Graph
+
+/-- One stored use. A key names a field, so its path leads to the field's
+value. Only a value reference can be followed into a definition. -/
+structure Use where
+  cell : CellId
+  path : Path
+  label : String
+  key : Bool := false
+
+mutual
+def uses (d : Document) (lib : Library) (path : Path) (label : String) : Value → List Use
+  | .cell c => [{ cell := c, path, label }]
+  | .blob _ => []
+  | .record fs => fieldUses d lib path label fs
+  | .list xs => itemUses d lib path label 1 xs
+
+def fieldUses (d : Document) (lib : Library) (path : Path) (label : String) {a : CellId → Prop} :
+    Fields a → List Use
+  | .nil => []
+  | .cons k _ v fs =>
+    let p := path ++ [.key k]
+    let name := label ++ " / " ++ d.shown lib k
+    { cell := k, path := p, label := name, key := true } ::
+      (uses d lib p name v ++ fieldUses d lib path label fs)
+
+def itemUses (d : Document) (lib : Library) (path : Path) (label : String) (n : Nat) {a : Position → Prop} :
+    Items a → List Use
+  | .nil => []
+  | .cons i _ v xs =>
+    uses d lib (path ++ [.element i]) (label ++ " [" ++ toString n ++ "]") v ++
+      itemUses d lib path label (n + 1) xs
+end
+
+/-- Visit the root and expand each reachable document definition once.
+Record every incoming edge, even for aliases and cycles. Library internals
+are browsable separately and aren't uses in the current document. -/
+def reachable (m : Model) : List Use := Id.run do
+  let some root := m.doc.root | return []
+  let lib := m.library
+  let mut seen : Std.TreeSet CellId := {}
+  let mut result := #[]
+  let mut next := uses m.doc lib [] "Root" root
+  -- Each nonempty level after the first requires a previously unseen definition.
+  for _ in [:m.doc.cells.size + 1] do
+    if next.isEmpty then break
+    let mut level := #[]
+    for use in next do
+      result := result.push use
+      if !use.key && !seen.contains use.cell then
+        seen := seen.insert use.cell
+        if let some value := m.doc.definition? use.cell then
+          let path := use.path ++ [.follow]
+          let name := m.doc.shown lib use.cell
+          level := level ++ (uses m.doc lib path name value).toArray
+    next := level.toList
+  return result.toList
+
+def definition? (m : Model) (c : CellId) : Option Display.Focus := do
+  let found ← (reachable m).find? fun u => !u.key && u.cell == c
+  let path := found.path ++ [.follow]
+  let place ← m.doc.location? path
+  guard (place.start == .cell c && (m.at? path).isSome)
+  return ⟨path, place⟩
+
+inductive Destination where
+  | inspect (view : BrowseView)
+  | openDefinition (focus : Display.Focus)
+  | showUse (path : Path)
+  | copy (text : String)
+
+structure Row where
+  name : String
+  detail : String
+  target : Destination
+  cell : Option CellId := none
+
+def origin? (m : Model) (c : CellId) : Option String :=
+  ((m.sessionSources ++ m.documentSources).find? fun file => file.ids.contains c).map (·.path)
+
+def fileName (path : String) : String := (path.splitOn "/").getLastD path
+
+def source (m : Model) (c : CellId) : String :=
+  if (m.doc.definition? c).isSome then "Document"
+  else if m.extraLib.val.any (·.1 == c) then ((origin? m c).map fileName).getD "Library"
+  else "Built-in"
+
+def summary (m : Model) (v : Value) : String :=
+  match v with
+  | .cell c => m.doc.shown m.library c
+  | .blob bytes => GidText.hex bytes
+  | .list xs => s!"List [{xs.size}]"
+  | .record fs =>
+    if let some t := v.text? then "“" ++ t ++ "”"
+    else if let some n := v.u64? then toString n
+    else if let some n := v.f64? then Display.number n
+    else if let some k := v.kind? then m.doc.shown m.library k
+    else s!"Record ({fs.size})"
+
+/-- First definition wins, just as it does in document lookup. Identity
+is the full cell id, even when two names or their short ids coincide. -/
+def catalog (m : Model) (librariesOnly : Bool) : List Row := Id.run do
+  let mut seen : Std.TreeSet CellId := {}
+  let mut rows := #[]
+  let mut sources : Std.TreeMap CellId String := {}
+  for file in (m.sessionSources ++ m.documentSources).reverse do
+    let name := fileName file.path
+    for id in file.ids do sources := sources.insert id name
+  for (origin, cells) in [("Document", m.doc.cells.toList), ("Library", m.extraLib.val),
+                           ("Built-in", Builtin.library)] do
+    let mut group := #[]
+    for (id, v) in cells do
+      if seen.contains id then continue
+      seen := seen.insert id
+      if librariesOnly && origin == "Document" then continue
+      let name := ((v.field? Kinds.name).bind Value.text?).filter (!·.isEmpty) |>.getD id.short
+      let kind := (v.kind?.map (m.doc.shown m.library)).getD "cell"
+      let source := if origin == "Library" then sources.getD id origin else origin
+      group := group.push (⟨name, source ++ " · " ++ kind ++ " " ++ id.short,
+        .inspect (.definition id), some id⟩ : Row)
+    rows := rows ++ (group.toList.mergeSort (fun a b => a.name ≤ b.name)).toArray
+  return rows.toList
+
+def part (m : Model) (c : CellId) (steps : TreePath) (title : String) (v : Value) : Row :=
+  let (target, link) := match v with
+    | .cell id => (BrowseView.definition id, some id)
+    | _ => (.definition c steps, none)
+  ⟨title, summary m v, .inspect target, link⟩
+
+def details (m : Model) (c : CellId) (steps : TreePath) : List Row :=
+  let header : List Row := if !steps.isEmpty then [] else
+    let jump := (definition? m c).toList.map fun f =>
+      (⟨"Open definition", "In editor", .openDefinition f, none⟩ : Row)
+    jump ++ [⟨"Find references", "In document", .inspect (.references c), none⟩,
+      ⟨"Copy cell ID", c.hex, .copy c.hex, none⟩]
+  header ++ match (m.doc.lookup? m.library c).bind (·.at? steps) with
+    | none => []
+    | some (.record fs) => fs.toList.map fun (k, v) =>
+      part m c (steps ++ [.key k]) (m.doc.shown m.library k) v
+    | some (.list xs) => xs.toList.zipIdx.map fun ((i, v), n) =>
+      part m c (steps ++ [.element i]) s!"[{n + 1}]" v
+    | some (.cell id) => [part m c steps "Definition" (.cell id)]
+    | some (.blob bytes) =>
+      let hex := GidText.hex bytes
+      [⟨"Copy bytes", hex, .copy hex, none⟩]
+
+def rows (m : Model) : BrowseView → List Row
+  | .catalog => catalog m false
+  | .libraries =>
+    let files := (m.sessionSources ++ m.documentSources).map (·.path) |>.eraseDups
+    (files.map fun path => ⟨fileName path, path, .inspect (.libraryFile path), none⟩) ++ catalog m true
+  | .libraryFile path =>
+    (catalog m true).filter fun row => row.cell.any fun c => origin? m c == some path
+  | .definition c steps => details m c steps
+  | .references c =>
+    (reachable m).filterMap fun u =>
+      if u.cell != c then none else
+        some ⟨u.label, if u.key then "Field" else "Reference", .showUse u.path, none⟩
+
+end Progred.Graph

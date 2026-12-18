@@ -60,6 +60,11 @@ def show_ (w : Boxed.Window) : IO Unit := do
     IO.println s!"  menu: {name}{(on.map (" > " ++ ·)).getD ""}"
   | none => pure ()
   match model.prompt with
+  | some (.browse b) =>
+    let rows := model.browseRows b
+    IO.println s!"  browser: {b.query.text} ({rows.length})"
+    for (row, i) in (rows.drop (b.choice - 3) |>.take 8).zipIdx (b.choice - 3) do
+      IO.println s!"  {if i == b.choice then ">" else " "} {row.name}   {row.detail}"
   | some (.path saving typed problem) =>
     IO.println s!"  prompt: {if saving then "save as" else "open"} \"{(typed.text.take typed.caret).toString}|{(typed.text.drop typed.caret).toString}\"{(problem.map (" (" ++ · ++ ")")).getD ""}"
   | some (.discard then_ _) => IO.println s!"  prompt: discard the changes, for {then_.label}?"
@@ -359,6 +364,9 @@ private def checkOpenLibraries (check : Bool → String → IO Unit)
     check (keptRight current && !current.m.dirty && (text current).contains folder &&
       current.m.doc.name? current.m.library fixed == some "Session")
       "Each opened document resolves libraries relative to its own folder and retains --lib"
+    let rows := Graph.rows current.m (.libraryFile (folder ++ "parts.gid"))
+    check (rows.map (·.cell) == [some shared] && rows.map (·.name) == [folder])
+      "The browser lists the file loaded beside the current document"
   let failed ← load current "missing.gid"
   check (failed.m.doc.name? failed.m.library shared == some "second/") "Failed open retains libraries"
   let cleared := current.m.opened {} none
@@ -430,6 +438,78 @@ private def checkCompletions (check : Bool → String → IO Unit)
     sameDocument (← play abbreviated "<enter>").m.doc (← play blank "<enter> <enter>").m.doc)
     "Choose a notebook by abbreviation at the empty root"
 
+private def browser? (w : Boxed.Window) : Option Browser :=
+  match w.m.prompt with
+  | some (.browse b) => some b
+  | _ => none
+
+private def checkGraph (check : Bool → String → IO Unit)
+    (text : Boxed.Window → String) (play : Boxed.Window → String → IO Boxed.Window)
+    (shop : Boxed.Window) : IO Unit := do
+  let search ← play shop "<c-l> sbttl"
+  let some catalog := browser? search | throw (IO.userError "Open the graph browser")
+  let some row := (search.m.browseRows catalog).head? | throw (IO.userError "Find subtotal")
+  let some subtotal := row.cell | throw (IO.userError "A catalog row identifies a cell")
+  check (row.name == "subtotal") "Browse cells by abbreviated name"
+  let detail ← play search "<enter>"
+  let back ← play detail "<c-[>"
+  check (browser? back == some catalog) "Going back in the browser restores the query and choice"
+  let definition ← play back "<enter> <enter>"
+  check (definition.m.focus.isSome && definition.m.referenceCell? == some subtotal &&
+    !(text definition).contains "quote") "Focus the actual definition"
+  let uses ← play definition "<c-s-g>"
+  let some references := browser? uses | throw (IO.userError "Find the uses of a focused definition")
+  check ((uses.m.browseRows references).length == 2) "One notebook entry and one use inside quote"
+  let call ← play uses "<down> <enter>"
+  check (call.m.focus.isNone && call.m.selectedCell == some subtotal &&
+    call.m.selection.any (fun sel => sel.path.getLast? == some (.key Kinds.function)))
+    "Jump to the function position of the call"
+  let followed ← play call "<c-g>"
+  let again ← play followed "<c-[>"
+  check (followed.m.focus.isSome && again.m.selection == call.m.selection &&
+    sameDocument shop.m.doc again.m.doc && again.m.undo.length == shop.m.undo.length)
+    "Back returns to the exact call without a document edit"
+  let split ← play call "<c-e> <c-s-\\>"
+  let previous ← play split "<c-[>"
+  let other ← play previous "<c-s-\\> <c-[>"
+  check (split.m.focus.isSome && previous.m.focus.isNone && other.m.focus == definition.m.focus)
+    "Each pane follows its own Back history"
+  let renamed ← play definition "@53,52 <c-a> total @35,12"
+  check (renamed.m.focus.isNone && (text renamed).contains "total [" && !(text renamed).contains "subtotal" &&
+    sameDocument (← play renamed "<c-z>").m.doc shop.m.doc)
+    "The Back button preserves a rename and Undo still reverses the edit"
+  let library ← play shop "<c-l> <tab> add <enter> params <enter>"
+  let some params := browser? library | throw (IO.userError "Inspect a library function")
+  check ((library.m.browseRows params).map (·.detail) == ["a", "b"])
+    "Follow a built-in function to its parameters"
+  let closed ← play library "<esc>"
+  check (sameDocument closed.m.doc shop.m.doc && closed.m.selection == shop.m.selection &&
+    closed.m.undo.length == shop.m.undo.length) "Closing the browser keeps the original selection"
+  let scrolled ← play shop "<c-l> <wheel-down>"
+  check ((browser? scrolled).any (fun b => b.start > 0) && scrolled.scroll == shop.scroll)
+    "Scroll the list without scrolling the document"
+  let narrowed ← play scrolled "<c-a> sbttl"
+  check ((browser? narrowed).any (fun b => b.choice == 0 && b.start == 0))
+    "Starting a new search reveals the best match"
+
+private def checkAliases (check : Bool → String → IO Unit) : IO Unit := do
+  let a ← CellId.new
+  let b ← CellId.new
+  let hidden ← CellId.new
+  let cells := ({} : Std.ExtTreeMap CellId Value).insert a (.cell b)
+    |>.insert b (.cell a) |>.insert hidden (Builtin.named "Detached")
+  let m : Model := {
+    doc := { root := some (Value.listOf [.cell a, .cell a]), cells },
+    extraLib := ⟨[(hidden, Builtin.named "Shadowed"), (a, Builtin.named "Shadowed")]⟩ }
+  let reachable := Graph.reachable m
+  check (reachable.length == 4 && (reachable.filter (·.cell == a)).length == 3 &&
+    reachable.all (fun u => m.at? u.path == some (.cell u.cell)))
+    "Two aliases and the two edges in their cycle each occur exactly once"
+  let catalog := Graph.catalog m false
+  check ((catalog.filter (·.cell == some hidden)).map (·.name) == ["Detached"] &&
+    !(catalog.any (·.name == "Shadowed")) && (Graph.definition? m hidden).isNone)
+    "Inspect a disconnected definition without inventing a document path or showing a shadowed library cell"
+
 /-- Exercise the bundled examples at a fixed window size, including
 pointer hits on the text and shapes they actually draw. Fail the run on
 a missed interaction, a stranded selection or a stale page or scene. -/
@@ -447,6 +527,7 @@ unsafe def smoke (give : Model → IO (List Model.Edit)) (start : Boxed.Window) 
   let text (w : Boxed.Window) :=
     String.intercalate "\n" (w.presented.pieces.flatMap fun p => plainOf p.fitted.placed)
   checkOpenLibraries check text
+  checkAliases check
   let blank ← play start "%640,450 <c-n>"
   check ((text blank).contains "Tab") "Explain how to start an empty document"
   checkBlobs check text play blank
@@ -614,6 +695,7 @@ unsafe def smoke (give : Model → IO (List Model.Edit)) (start : Boxed.Window) 
     let page := text w
     [1525, middle, 2550].all fun n => page.contains s!"→ {n} : Nat"
   check (totals shop 1425) "Apply the discount starting at exactly 50 copies"
+  checkGraph check text play shop
   let direct ← play shop "<enter> = <tab> sbttl <tab> 14 <tab> 25 <enter>"
   check ((text direct).contains "subtotal {copies: 14, price: 25} → 350 : Nat")
     "Use an abbreviated function name in a new calculation"
@@ -820,7 +902,7 @@ unsafe def main (args : List String) : IO Unit := do
     let _ :: path :: rest := remaining | throw (IO.userError "--lib needs a .gid file")
     libs := path :: libs
     remaining := rest
-  let sessionLib ← Outside.loadLibraries Outside.Files.onDisk "" libs.reverse
+  let flags ← Outside.loadLibraries Outside.Files.onDisk "" libs.reverse
   -- A file before the keys is the document to start from.
   let (doc, args) ← match remaining with
     | path :: rest =>
@@ -832,7 +914,7 @@ unsafe def main (args : List String) : IO Unit := do
     | [] => pure (({} : Document), remaining)
   let baseDir := (remaining.head?.map Model.folderOf).getD ""
   let libraries ← Outside.loadLibraries Outside.Files.onDisk baseDir doc.libraryPaths
-  let extra := Library.merge sessionLib libraries
+  let extra := Library.merge flags.cells libraries.cells
   let words := args.filter (· != "")
   -- Files that are only in memory. In a fuzz, one that was never written reads as the document begun
   -- from, so that what's opened is a document.
@@ -842,7 +924,11 @@ unsafe def main (args : List String) : IO Unit := do
   let give2 := Outside.edits rt (← IO.mkRef []) (← IO.mkRef []) files .none clipboard
   let tally : Tally ← IO.mkRef []
   let looking := words.contains "candidates"
-  let start : IO Boxed.Window := do return (← Outside.given give (unseen { doc, sessionLib, extraLib := ⟨extra⟩ })).1.sent
+  let start : IO Boxed.Window := do
+    let m : Model := {
+      doc, sessionLib := flags.cells, sessionSources := flags.sources,
+      documentSources := libraries.sources, extraLib := ⟨extra⟩ }
+    return (← Outside.given give (unseen m)).1.sent
   -- Every step taken back: Escape leaves a menu or a prompt, and again leaves what's being typed.
   let unwound (w : Boxed.Window) : IO Boxed.Window := do
     let mut w := w

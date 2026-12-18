@@ -117,6 +117,18 @@ or a new axiom. -/
 /-- info: 'Progred.Spec.preset_perform' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.preset_perform
 
+/-- info: 'Progred.Spec.definition_back' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.definition_back
+
+/-- info: 'Progred.Spec.back_keeps_edits' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.back_keeps_edits
+
+/-- info: 'Progred.Spec.browse_no_edit' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.browse_no_edit
+
+/-- info: 'Progred.Spec.browsed_definition' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.browsed_definition
+
 /-- info: 'Progred.Spec.open_beside' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.open_beside
 

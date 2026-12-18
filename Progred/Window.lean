@@ -321,8 +321,12 @@ def laid (w : Window) : Laid :=
     | none => []
   -- A prompt, under the bar and across the window's middle.
   let prompt : List Over :=
-    match w.m.prompt.bind (promptCard l w.width) with
-    | some card => [over ((w.width - card.natural.width).half) (w.bar + w.d.px 48 : Pixels) card]
+    match w.m.prompt.bind (promptCard l w.width (w.height - w.bar) w.m) with
+    | some card =>
+      let offset := match w.m.prompt with
+        | some (.browse _) => w.d.px 8
+        | _ => w.d.px 48
+      [over ((w.width - card.natural.width).half) (w.bar + offset : Pixels) card]
     | none => []
   ⟨page, origin, bar :: offers ++ menu ++ prompt⟩
 
@@ -464,26 +468,31 @@ def pathAt (w : Window) (laid : Laid) (typed : Deui.Field) (p : Point) : Option 
   (laid.roomOf (.prompt Prompt.fieldTag)).map fun (at_, room) =>
     pathAlong w.look room.width typed (p.x - at_.x).count.toNat
 
+def _root_.Progred.Prompt.field? : Prompt → Option Deui.Field
+  | .path _ field _ => some field
+  | .browse b => some b.query
+  | _ => none
+
 /-- What an event does while a prompt is asking: the keys and what's typed
 are the prompt's, and a press is on one of its buttons, in its path, or
 does nothing. -/
 def asked (w : Window) (laid : Unit → Laid) (p : Prompt) : App.Event → Option Model
   | .text t => some (Model.promptTyped w.m t)
-  | .key code true mods => some (Model.promptKey w.m p code mods)
+  | .key code true mods => some (Model.promptKey w.reading w.m p code mods)
   | .press x y 0 true clicks mods =>
     let laid := laid ()
-    match laid.targetAt (App.pointAt x y), p with
-    | some (.prompt on), .path _ typed _ =>
+    match laid.targetAt (App.pointAt x y), p.field? with
+    | some (.prompt on), some typed =>
       if on == Prompt.fieldTag then
         (pathAt w laid typed (App.pointAt x y)).map fun (carets, along) =>
           Model.promptFieldPressed w.m carets along clicks mods
-      else some (Model.promptPressed w.m p on)
-    | some (.prompt on), _ => some (Model.promptPressed w.m p on)
+      else some (Model.promptPressed w.reading w.m p on)
+    | some (.prompt on), _ => some (Model.promptPressed w.reading w.m p on)
     | _, _ => none
   | .press _ _ 0 false _ _ => if w.m.drag.isSome then some { w.m with drag := none } else none
   | .move x y =>
-    match p with
-    | .path _ typed _ =>
+    match p.field? with
+    | some typed =>
       (pathAt w (laid ()) typed (App.pointAt x y)).bind fun (carets, along) => Model.promptFieldDragged w.m carets along
     | _ => none
   | _ => none
@@ -566,6 +575,21 @@ def wheel (w : Window) (e : Wheel) (move : Offset → Offset → Window) : Windo
       | none => move (w.withinHeight w.layout.height (w.scroll - by_)) (pan w.page w.across)
     else move (w.withinHeight w.layout.height (w.scroll - by_)) (pan w.page w.across)
 
+/-- The browser owns the wheel while it is open. An ordinary dialog
+continues to block scrolling the document behind it. -/
+def wheelAnswer (w : Window) (dy : Float) : Option Model :=
+  match w.m.prompt with
+  | some (.browse b) =>
+    if dy == 0 then none else some (w.m.browseWheel b (browserCapacity w.look (w.height - w.bar)) dy)
+  | _ => none
+
+theorem noWheelAnswer (w : Window) (dy : Float) (h : w.m.prompt.isSome ≠ true) :
+    w.wheelAnswer dy = none := by
+  unfold wheelAnswer
+  cases he : w.m.prompt with
+  | none => rfl
+  | some _ => simp [he] at h
+
 /-- An event answered: the window with what's its own done, which is its
 size and density, settled, since the page is laid out again for them;
 where the pointer is; and the wheel, which scrolls the page while no
@@ -575,7 +599,7 @@ def respond (w : Window) : App.Event → Window × Option Model
   | .resize width height => ((w.sized w.d (.ofDevice width.toNat) (.ofDevice height.toNat)).settled, none)
   | .density d => ((w.sized d w.width w.height).settled, none)
   | .leave => (w.pointed none, none)
-  | .scroll x y dx dy => (w.wheel ⟨x, y, dx, dy⟩ (fun s a => w.scrolled s a), none)
+  | .scroll x y dx dy => (w.wheel ⟨x, y, dx, dy⟩ (fun s a => w.scrolled s a), w.wheelAnswer dy)
   | .press x y 0 true clicks mods =>
     let p := App.pointAt x y
     let laid (_ : Unit) := w.laid
@@ -616,7 +640,8 @@ private def turn (w : Window) (e : Wheel) : Window :=
 /-- Consecutive wheel movements in one frame. Keep all the movements,
 including reversals at the page edges, and draw just the final view. -/
 def wheels (w : Window) (es : List Wheel) : Window :=
-  if es.isEmpty then w else w.noting (es.foldl turn w) []
+  if w.m.prompt.isSome then (es.map Wheel.event).foldl step w
+  else if es.isEmpty then w else w.noting (es.foldl turn w) []
 
 /-! ## The selection is somewhere drawn -/
 
@@ -1231,7 +1256,7 @@ theorem play_follows (es : List App.Event) (w : Window) : w.Follows (es.foldl st
   | nil => exact Follows.refl w
   | cons e es ih => exact (step_follows w e).trans (ih _)
 
-private theorem turns (es : List Wheel) (w b : Window) (h : w.sent = b.sent) :
+private theorem turns (es : List Wheel) (w b : Window) (h : w.sent = b.sent) (free : w.m.prompt.isSome ≠ true) :
     (es.foldl turn w).page = w.page ∧
     (es.foldl turn w).sent = ((es.map Wheel.event).foldl step b).sent := by
   induction es generalizing w b with
@@ -1242,6 +1267,11 @@ private theorem turns (es : List Wheel) (w b : Window) (h : w.sent = b.sent) :
       split <;> try rfl
       split <;> try rfl
       split <;> rfl
+    have stillFree : (turn w e).m.prompt.isSome ≠ true := by
+      simp only [turn, wheel, ite_eq_right free]
+      split
+      · split <;> exact free
+      · exact free
     have one : (turn w e).sent = (b.step e.event).sent := by
       have eq : w = { b with pending := w.pending } :=
         congrArg (fun z : Window => { z with pending := w.pending }) h
@@ -1253,16 +1283,17 @@ private theorem turns (es : List Wheel) (w b : Window) (h : w.sent = b.sent) :
           rw [same.1, same.2]
           rfl
         · rfl
+      have free' : b.m.prompt.isSome ≠ true := by rw [eq] at free; exact free
       rw [eq]
       have pane : { b with pending := w.pending }.inOtherPane = b.inOtherPane := rfl
-      simp only [turn, Wheel.event, step, respond, wheel, pane]
+      simp only [turn, Wheel.event, step, respond, noWheelAnswer b e.dy free', wheel, pane]
       split <;> try rfl
       split
       · split
         · rfl
         · exact move _ _
       · exact move _ _
-    exact ⟨(ih _ _ one).1.trans page, (ih _ _ one).2⟩
+    exact ⟨(ih _ _ one stillFree).1.trans page, (ih _ _ one stillFree).2⟩
 
 /-- Drawing once for a run of wheel movements has the very same window
 after sending as stepping through every event. Its edits extend the
@@ -1270,10 +1301,14 @@ pending ones and take the screen to that window. -/
 theorem wheels_ok (w : Window) (es : List Wheel) :
     w.Follows (w.wheels es) ∧
     (w.wheels es).sent = ((es.map Wheel.event).foldl step w).sent := by
+  unfold wheels
+  split
+  · exact ⟨play_follows _ _, rfl⟩
+  rename_i free
   cases es with
   | nil => exact ⟨Follows.refl w, rfl⟩
   | cons e es =>
-    have h := turns (e :: es) w w rfl
+    have h := turns (e :: es) w w rfl free
     exact ⟨noting_follows w _ [] (congrArg Page.pieces h.1), h.2⟩
 
 /-- A window's frame takes the scene of a window it follows, with nothing

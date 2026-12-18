@@ -1,4 +1,5 @@
 import Deui.Field
+import Progred.Gid
 
 /-!
 What the editor can be asked to do, by a key or from the menu bar: the
@@ -41,6 +42,10 @@ inductive Command where
   | presetRaw
   | splitPane
   | openBeside
+  | goDefinition
+  | findUses
+  | browseCells
+  | goBack
   | switchPane
   | example (which : Example)
   deriving DecidableEq, Repr, Inhabited
@@ -64,6 +69,10 @@ def label : Command → String
   | .presetPlain => "Plain"
   | .presetRaw => "Raw GID"
   | .splitPane => "Split Pane"
+  | .goDefinition => "Go to Definition"
+  | .findUses => "Find References…"
+  | .browseCells => "Browse Cells and Libraries…"
+  | .goBack => "Go Back"
   | .openBeside => "Open Selection Beside"
   | .switchPane => "Switch Pane"
   | .example .tour => "Editor Tour"
@@ -88,6 +97,10 @@ def shortcut : Command → Char × Bool
   | .presetAll => ('1', false)
   | .presetPlain => ('2', false)
   | .presetRaw => ('3', false)
+  | .goDefinition => ('g', false)
+  | .findUses => ('g', true)
+  | .browseCells => ('l', false)
+  | .goBack => ('[', false)
   | .openBeside => ('e', false)
   | .splitPane => ('\\', false)
   | .switchPane => ('\\', true)
@@ -122,6 +135,8 @@ def all : List Menu := [
   ⟨"View", [.command .presetAll, .command .presetPlain, .command .presetRaw,
     .command .toggleProjection, .separator,
     .command .splitPane, .command .switchPane, .command .openBeside]⟩,
+  ⟨"Navigate", [.command .goBack, .command .goDefinition, .command .findUses,
+    .separator, .command .browseCells]⟩,
   ⟨"Examples", [.command (.example .tour), .command (.example .projections), .command (.example .tree)]⟩]
 
 /-- A menu's commands, in order. An entry is counted among these: the
@@ -149,15 +164,53 @@ def step (enabled : List Bool) (from_ : Option Nat) (forward : Bool) : Option Na
 menu's heading is its place, the bar itself and the open menu itself are
 these, and an entry is its place among the menu's commands after
 `entryTag`. -/
+def backTag : Nat := 502
 def barTag : Nat := 500
 def popupTag : Nat := 501
 def entryTag : Nat := 1000
 
 end Menu
 
+/-- The browser follows stored values directly, including definitions that
+have no occurrence in the open document. -/
+inductive BrowseView where
+  | catalog
+  | libraries
+  | libraryFile (path : String)
+  | definition (cell : CellId) (steps : TreePath := [])
+  | references (cell : CellId)
+  deriving DecidableEq
+
+structure BrowsePage where
+  view : BrowseView := .catalog
+  query : Deui.Field := .of ""
+  choice : Nat := 0
+  start : Nat := 0
+  deriving DecidableEq
+
+structure Browser extends BrowsePage where
+  history : List BrowsePage := []
+  deriving DecidableEq
+
+def Browser.typed (b : Browser) (f : Deui.Field) : Browser :=
+  if f.text == b.query.text then { b with query := f }
+  else { b with query := f, choice := 0, start := 0 }
+
+def Browser.firstRow (b : Browser) (capacity count : Nat) : Nat :=
+  min (count - capacity) (min b.choice (max b.start (b.choice + 1 - capacity)))
+
+def Browser.enter (b : Browser) (view : BrowseView) : Browser :=
+  { view, history := b.toBrowsePage :: b.history }
+
+def Browser.back (b : Browser) : Browser :=
+  match b.history with
+  | [] => {}
+  | page :: history => { toBrowsePage := page, history }
+
 /-- What the window asks, over the document, and is answered before
 anything else is done. -/
 inductive Prompt where
+  | browse (browser : Browser)
   /-- A file, to open or to save to, that the platform's dialog is asked
   for, starting from a folder or file; and whether it has been asked yet. -/
   | file (saving : Bool) (from_ : String) (asked : Bool)

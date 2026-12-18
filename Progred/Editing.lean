@@ -1,4 +1,4 @@
-import Progred.Model
+import Progred.Graph
 import Progred.GidText
 import Deui.App
 import Deui.Breaks
@@ -1337,6 +1337,9 @@ def promptFieldPressed (m : Model) (carets : Array Nat) (x : Nat) (clicks mods :
   | some (.path saving typed problem) =>
     let (field, drag) := fieldPressed typed carets x clicks mods
     { m with prompt := some (.path saving field problem), drag := some drag }
+  | some (.browse b) =>
+    let (field, drag) := fieldPressed b.query carets x clicks mods
+    { m with prompt := some (.browse (b.typed field)), drag := some drag }
   | _ => m
 
 def promptFieldDragged (m : Model) (carets : Array Nat) (x : Nat) : Option Model :=
@@ -1344,6 +1347,9 @@ def promptFieldDragged (m : Model) (carets : Array Nat) (x : Nat) : Option Model
   | some (.path saving typed problem), some drag =>
     let field := fieldDragged typed carets x drag
     if field == typed then none else some { m with prompt := some (.path saving field problem) }
+  | some (.browse b), some drag =>
+    let field := fieldDragged b.query carets x drag
+    if field == b.query then none else some { m with prompt := some (.browse (b.typed field)) }
   | _, _ => none
 
 /-! ## Commands -/
@@ -1407,7 +1413,131 @@ def splitting (m : Model) : Model :=
 /-- Change the active view without changing the document or its history. -/
 def switched (m : Model) (other : Preset) (right : Bool) : Model :=
   { (m.change (.preset other)).change (.focus m.otherFocus) with
-    split := some (m.preset, !right), otherFocus := m.focus }
+    split := some (m.preset, !right), otherFocus := m.focus, trail := m.otherTrail, otherTrail := m.trail }
+
+/-- The current view and its selection, for returning without undoing
+anything that happened in the meantime. -/
+def here (m : Model) : Visit := ⟨m.focus, m.selection.map (·.path)⟩
+
+def visit (r : Reading) (m : Model) (dest : Visit) (trail : List Visit) : Model :=
+  let moved := { m.change (.focus dest.focus) with trail, reveal := true, typingRun := false }
+  match dest.selection with
+  | some path => restDrawn r moved path
+  | none => moved.selecting none
+
+def goBack (r : Reading) (m : Model) : Model :=
+  match m.trail with
+  | [] => m
+  | previous :: trail => visit r m previous trail
+
+/-- A focused definition is itself a place to ask for references, even
+when its name is not currently selected. -/
+def referenceCell? (m : Model) : Option CellId :=
+  m.selectedCell <|> do
+    let f ← m.focus
+    let .cell c := f.place.start | none
+    guard (f.place.steps.isEmpty && (f.value? m.doc m.extraLib.val).isSome)
+    return c
+
+def definitionTarget? (m : Model) : Option Display.Focus := do
+  let c ← m.selectedCell
+  let f ← m.focusTarget?
+  guard (f.place.start == .cell c && m.focus != some f)
+  return f
+
+def goDefinition (r : Reading) (m : Model) : Model :=
+  match m.definitionTarget? with
+  | some f => visit r m ⟨some f, some f.path⟩ (m.here :: m.trail)
+  | none =>
+    match m.selectedCell with
+    | some c => { m with prompt := some (.browse { view := .definition c }) }
+    | none => m
+
+/-- A browser response can update the search or visit a real occurrence.
+A jump closes the browser. Nothing here is a document write. -/
+structure BrowseReply where
+  browser : Browser
+  visit : Option Visit := none
+  copy : Option String := none
+  paste : Bool := false
+
+def browseReply (r : Reading) (m : Model) (answer : BrowseReply) : Model :=
+  match answer.visit with
+  | some dest =>
+    visit r { m with prompt := none, drag := none } dest (m.here :: m.trail)
+  | none =>
+    { m with prompt := some (.browse answer.browser), menu := none, drag := none,
+             copied := answer.copy <|> m.copied, pasteAsked := answer.paste || m.pasteAsked }
+
+def browseRows (m : Model) (b : Browser) : List Graph.Row :=
+  let rows := Graph.rows m b.view
+  let query := b.query.text
+  if query.isEmpty then rows else
+    let scores := rows.filterMap fun row => do
+      if row.name == query || row.cell.any (·.hex == query) then return (row, 0)
+      if let some rank := matchRank query row.name then return (row, rank + 1)
+      let q := query.toLower
+      let detail := if row.cell.isSome then (row.detail.splitOn "…").headD "" else row.detail
+      guard (detail.toLower.contains q || (q.length ≥ 5 && row.cell.any (·.hex.contains q)))
+      return (row, 4)
+    (scores.mergeSort (fun a b => a.2 ≤ b.2)).map Prod.fst
+
+/-- Prefer a use in the whole document. If a projection hides it, show
+the containing value in its own view instead. -/
+def useVisit (r : Reading) (m : Model) (path : Path) : Visit :=
+  let whole := (m.change (.focus none)).rest path
+  let holder := path.dropLast
+  let focus := if r.drawn whole then none else
+    (m.doc.location? holder).map fun place => (⟨holder, place⟩ : Display.Focus)
+  ⟨focus, some path⟩
+
+def chooseRow (r : Reading) (m : Model) (b : Browser) (index : Nat) : BrowseReply :=
+  match (m.browseRows b)[index]? with
+  | none => { browser := b }
+  | some row =>
+    let b := { b with choice := index }
+    match row.target with
+    | .inspect view => { browser := b.enter view }
+    | .openDefinition f => { browser := b, visit := some ⟨some f, some f.path⟩ }
+    | .showUse path => { browser := b, visit := some (useVisit r m path) }
+    | .copy text => { browser := b, copy := some text }
+
+def browserBack : Nat := 3
+def browserCatalog : Nat := 4
+def browserLibraries : Nat := 5
+def browserRow : Nat := 10
+
+def browsePressed (r : Reading) (m : Model) (b : Browser) (on : Nat) : BrowseReply :=
+  if on == browserBack then { browser := b.back }
+  else if on == browserCatalog then { browser := b.enter .catalog }
+  else if on == browserLibraries then { browser := b.enter .libraries }
+  else if on >= browserRow then chooseRow r m b (on - browserRow)
+  else { browser := b }
+
+/-- Scrolling moves the visible range, keeping the keyboard choice within it. -/
+def browseWheel (m : Model) (b : Browser) (capacity : Nat) (dy : Float) : Model :=
+  let count := (m.browseRows b).length
+  let first := b.firstRow capacity count
+  let amount := max 1 (dy.abs * 2).toUInt64.toNat
+  let start := if dy > 0 then first - amount else min (count - capacity) (first + amount)
+  let choice := min (start + capacity - 1) (max b.choice start)
+  { m with prompt := some (.browse { b with choice, start }) }
+
+def browseKey (r : Reading) (m : Model) (b : Browser) (code mods : UInt32) : BrowseReply :=
+  let command := Deui.App.Mods.has mods Deui.App.Mods.control || Deui.App.Mods.has mods Deui.App.Mods.super
+  if code == keyReturn then chooseRow r m b b.choice
+  else if code == keyUp || code == keyDown then
+    let last := (m.browseRows b).length - 1
+    let choice := if code == keyUp then b.choice - 1 else min last (b.choice + 1)
+    { browser := { b with choice } }
+  else if code == keyBackspace && b.query.text.isEmpty || command && code == '['.toNat.toUInt32 then
+    { browser := b.back }
+  else if code == keyTab then
+    { browser := b.enter (if b.view == .libraries then .catalog else .libraries) }
+  else if command && code == 'v'.toNat.toUInt32 then { browser := b, paste := true }
+  else match fieldKey b.query code mods with
+    | some (field, copy) => { browser := b.typed field, copy }
+    | none => { browser := b }
 
 /-- Whether a command would do anything now: a menu shows the ones that
 wouldn't dimmed, and doesn't take them. -/
@@ -1432,6 +1562,10 @@ def can (m : Model) : Command → Bool
   | .presetPlain => m.preset != .plain
   | .presetRaw => m.preset != .raw
   | .openBeside => m.focusTarget?.isSome
+  | .goDefinition => m.selectedCell.isSome
+  | .goBack => !m.trail.isEmpty
+  | .findUses => m.referenceCell?.isSome
+  | .browseCells => true
   | .splitPane => true
   | .switchPane => m.split.isSome
 
@@ -1518,16 +1652,26 @@ def perform (r : Reading) (m : Model) : Command → Model
   | .presetAll => restIfHidden r (m.change (.preset .all))
   | .presetPlain => restIfHidden r (m.change (.preset .plain))
   | .presetRaw => restIfHidden r (m.change (.preset .raw))
+  | .goBack => goBack r m
+  | .goDefinition => goDefinition r m
+  | .browseCells => { m with prompt := some (.browse {}) }
+  | .findUses =>
+    match m.referenceCell? with
+    | none => m
+    | some c => { m with prompt := some (.browse { view := .references c }) }
   | .openBeside =>
     match m.focusTarget? with
     | none => m
     | some f =>
       let opened := if m.split.isNone then m.splitting else m
-      { opened with split := some (m.split.getD (m.preset, false)), otherFocus := some f }
+      { opened with
+        split := some (m.split.getD (m.preset, false)), otherFocus := some f,
+        otherTrail := if m.otherFocus == some f then m.otherTrail
+          else ⟨m.otherFocus, m.here.selection⟩ :: m.otherTrail }
   | .splitPane =>
     match m.split with
     | none => { m.splitting with split := some (if m.preset == .raw then .all else .raw, false) }
-    | some _ => { m.change (.focus none) with split := none, otherFocus := none }
+    | some _ => { m.change (.focus none) with split := none, otherFocus := none, trail := [], otherTrail := [] }
   | .switchPane =>
     match m.split with
     | some (other, right) => restIfHidden r (m.switched other right)
@@ -1601,6 +1745,7 @@ def menuPressed (r : Reading) (m : Model) (on : Nat) : Model :=
     | none => m
   else if on < Menu.all.length then
     if m.menu.map (·.1) == some on then menuClosed m else menuOpened m on none
+  else if on == Menu.backTag then perform r (menuClosed m) .goBack
   else if on == Menu.popupTag then m
   else menuClosed m
 
@@ -1625,6 +1770,9 @@ def promptTyped (m : Model) (t : String) : Model :=
   | some (.path saving typed _) =>
     let t := String.ofList (t.toList.takeWhile fun c => c != '\n' && c != '\r')
     if t.isEmpty then m else { m with prompt := some (.path saving (typed.put t) none) }
+  | some (.browse b) =>
+    let t := String.ofList (t.toList.takeWhile fun c => c != '\n' && c != '\r')
+    { m with prompt := some (.browse (b.typed (b.query.put t))) }
   | _ => m
 
 /-- A prompt answered: the path it has is asked to be saved to or opened,
@@ -1632,6 +1780,7 @@ and the prompt stays till that's done, or says what went wrong; or the
 command that loses changes is gone on with. The platform's dialog is
 answered in the dialog, not here. -/
 def promptAccepted (m : Model) : Prompt → Model
+  | .browse _ => m
   | .file _ _ _ => m
   | .path saving typed _ =>
     if typed.text.isEmpty then m
@@ -1650,9 +1799,10 @@ def promptClosed (m : Model) : Model := { m with prompt := none }
 it. A path is a line of text, with a line's keys (`fieldKey`), and Ctrl+V
 pastes. While the platform's dialog is asking, Escape stops waiting for
 it. -/
-def promptKey (m : Model) (p : Prompt) (code mods : UInt32) : Model :=
+def promptKey (r : Reading) (m : Model) (p : Prompt) (code mods : UInt32) : Model :=
   let command := Deui.App.Mods.has mods Deui.App.Mods.control || Deui.App.Mods.has mods Deui.App.Mods.super
   if code == keyEscape then promptClosed m
+  else if let .browse b := p then browseReply r m (browseKey r m b code mods)
   else if code == keyReturn then promptAccepted m p
   else
     match p with
@@ -1661,12 +1811,13 @@ def promptKey (m : Model) (p : Prompt) (code mods : UInt32) : Model :=
       else match fieldKey typed code mods with
         | some (typed, copy) => { m with prompt := some (.path saving typed none), copied := copy <|> m.copied }
         | none => m
-    | .discard _ _ | .file _ _ _ => m
+    | .browse _ | .discard _ _ | .file _ _ _ => m
 
 /-- A press on one of a prompt's buttons. -/
-def promptPressed (m : Model) (p : Prompt) (on : Nat) : Model :=
+def promptPressed (r : Reading) (m : Model) (p : Prompt) (on : Nat) : Model :=
   if on == Prompt.acceptTag then promptAccepted m p
   else if on == Prompt.cancelTag then promptClosed m
+  else if let .browse b := p then browseReply r m (browsePressed r m b on)
   else m
 
 /-- A commit that opened a picker has already moved to the next place.

@@ -761,6 +761,79 @@ theorem drawn_plain (look : CellId → Option Value) (w : Derived.View) (l : Der
     Boxed.drawn look w l = Boxed.kinded look w l.path k held.toList :=
   ViewLaws.drawn_plain look w l held k hval hplain hkind hnonlit
 
+private theorem rested_view (r : Model.Reading) (m : Model) (p : Path) :
+    (Model.restDrawn r m p).focus = m.focus ∧ (Model.restDrawn r m p).trail = m.trail := by
+  rw [Model.restDrawn]
+  split
+  · exact ⟨rfl, rfl⟩
+  split
+  · exact ⟨rfl, rfl⟩
+  · exact rested_view r m p.dropLast
+termination_by p.length
+decreasing_by
+  rename_i h
+  cases p with
+  | nil => simp at h
+  | cons _ _ => simp
+
+private theorem visit_view (r : Model.Reading) (m : Model) (d : Visit) (trail : List Visit) :
+    (Model.visit r m d trail).focus = d.focus ∧ (Model.visit r m d trail).trail = trail := by
+  unfold Model.visit
+  cases d.selection with
+  | some path => exact rested_view r _ path
+  | none => exact ⟨rfl, rfl⟩
+
+/-- Following a definition remembers the source view and selection. Back
+returns to the original focus and consumes just that visit. -/
+theorem definition_back (r : Model.Reading) (m : Model) (f : Display.Focus)
+    (target : m.definitionTarget? = some f) :
+    let next := Model.perform r m .goDefinition
+    let back := Model.perform r next .goBack
+    next.focus = some f ∧ next.trail = m.here :: m.trail ∧
+      back.focus = m.focus ∧ back.trail = m.trail := by
+  have opened := visit_view r m ⟨some f, some f.path⟩ (m.here :: m.trail)
+  simp only [Model.perform, Model.goDefinition, target, Model.goBack, opened.2]
+  exact ⟨opened.1, trivial, visit_view r _ m.here m.trail⟩
+
+/-- Back navigates through the current document. Even when edits have
+intervened, it neither rolls them back nor consumes an undo or redo step. -/
+theorem back_keeps_edits (r : Model.Reading) (m : Model) :
+    let back := Model.perform r m .goBack
+    back.doc = m.doc ∧ back.undo = m.undo ∧ back.redo = m.redo ∧ back.dirty = m.dirty := by
+  simp only [Model.perform, Model.goBack]
+  cases m.trail with
+  | nil => exact ⟨rfl, rfl, rfl, rfl⟩
+  | cons v trail =>
+    have h := Laws.visit_silent r m v trail
+    exact ⟨h.doc, h.undo, h.redo, h.dirty⟩
+
+/-- Inspecting library cells, copying an ID and jumping to a use cannot
+insert a reference, change any definition or mark the document dirty. -/
+theorem browse_no_edit (r : Model.Reading) (m : Model) (answer : Model.BrowseReply) :
+    let next := Model.browseReply r m answer
+    next.doc = m.doc ∧ next.undo = m.undo ∧ next.redo = m.redo ∧ next.dirty = m.dirty := by
+  unfold Model.browseReply
+  cases answer.visit with
+  | none => exact ⟨rfl, rfl, rfl, rfl⟩
+  | some dest =>
+    have h := Laws.visit_silent r { m with prompt := none, drag := none } dest (m.here :: m.trail)
+    exact ⟨h.doc, h.undo, h.redo, h.dirty⟩
+
+/-- A definition opened from the browser has a path to the requested
+cell, even if another cell has the very same displayed name. -/
+theorem browsed_definition (m : Model) (c : CellId) (f : Display.Focus)
+    (found : Graph.definition? m c = some f) :
+    m.doc.location? f.path = some f.place ∧ f.place.start = .cell c ∧ (m.at? f.path).isSome := by
+  unfold Graph.definition? at found
+  simp [Option.bind_eq_some_iff] at found
+  obtain ⟨u, _, place, path, guardOK, rfl⟩ := found
+  refine ⟨path, ?_⟩
+  obtain ⟨_, ok⟩ := guardOK
+  unfold guard at ok
+  split at ok
+  · assumption
+  · cases ok
+
 /-- Opening a selection beside the document changes no stored value,
 history, saved status or selection. The other view starts at that location. -/
 theorem open_beside (r : Model.Reading) (m : Model) (f : Display.Focus)

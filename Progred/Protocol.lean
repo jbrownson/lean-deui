@@ -105,9 +105,9 @@ theorem save_snapshot (m : Model) (path : String) (others : List (String × Cell
 
 /-- Apply the outcome of reading and parsing a document from `path`. -/
 def opened (m : Model) (path : String) (result : Except String Document)
-    (libraries : Library := []) : Model :=
+    (libraries : Library := []) (sources : List LibrarySource := []) : Model :=
   match result with
-  | .ok doc => { m.opened doc (some path) libraries with prompt := none, openAsked := none }
+  | .ok doc => { m.opened doc (some path) libraries sources with prompt := none, openAsked := none }
   | .error e => { m with prompt := some (.path false (.of path) (some e)), openAsked := none }
 
 /-- Start an untitled copy in the full view. Forget answers from the old
