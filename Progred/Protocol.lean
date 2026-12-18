@@ -56,7 +56,8 @@ def parseClip (text : String) (others : List (String × CellId) := []) : Option 
 /-- Apply a clipboard paste answer: into the active path prompt if one is open,
 otherwise into the document via `Model.pasted`. -/
 def paste (m : Model) (text : String) (clip : Option Document) : Model :=
-  if m.prompt.isSome then
+  if clip.isNone && text.isEmpty then { m with pasteAsked := false }
+  else if m.prompt.isSome then
     Model.promptTyped { m with pasteAsked := false } text
   else
     { (Model.pasted { m with pasteAsked := false } text clip).caretIn with reveal := true }
@@ -519,7 +520,7 @@ theorem cut_then_paste_restores (r : Model.Reading) (m : Model) (sel : Selection
           rw [hm1_prompt]; rfl
         show (paste (copyDelivered (Model.perform r m .cut)) text (some clip)).doc = m.doc
         unfold paste
-        simp only [hpn, Bool.false_eq_true, ↓reduceIte]
+        simp only [Option.isNone_some, Bool.false_and, hpn, Bool.false_eq_true, ↓reduceIte]
         rw [(Progred.Laws.caretIn_silent _).doc]
         have hp_eq : Model.pasted m1 text (some clip) = (made2.unfolded sel.path).rest sel.path := by
           unfold Model.pasted

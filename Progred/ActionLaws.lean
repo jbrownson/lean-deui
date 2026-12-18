@@ -1371,10 +1371,16 @@ theorem text_written (m : Model) (sel : Selection) (f : Deui.Field)
         unfold Model.retype
         simp only [Bool.false_eq_true, ↓reduceIte]
         rfl
+      by_cases same : (Value.record fields).text? = some f.text
+      · have noWrite : Model.writeLine m sel.path f.text = m := by
+          simp [Model.writeLine, hfind, same]
+        unfold Model.at?
+        rw [hretype, hretype_lib, noWrite]
+        exact (congrArg (fun v => v.bind Value.text?) hfind).trans same
       have hwl_eq : Model.writeLine m sel.path f.text =
           (m.write [.set (sel.path ++ [.key Kinds.bytes]) (.blob f.text.toUTF8.toList)] (typing := true)).getD m := by
         unfold Model.writeLine
-        simp [hfind, htext]
+        simp [hfind, htext, same]
       -- Show m.doc.set (sel.path ++ [.key Kinds.bytes]) (.blob f.text.toUTF8.toList) succeeds
       have hset_res : ∃ d', m.doc.set (sel.path ++ [.key Kinds.bytes]) (.blob f.text.toUTF8.toList) = some d' ∧
           d'.at? sel.path = some (.record (fields.set Kinds.bytes trivial (.blob f.text.toUTF8.toList))) := by
@@ -1520,6 +1526,28 @@ private theorem list_takeWhile_eq_self {α : Type} (p : α → Bool) :
   | x :: xs, h => by
     have hx : p x = true := h x (by simp)
     simp [List.takeWhile, hx, list_takeWhile_eq_self p xs (fun y hy => h y (by simp [hy]))]
+
+/-- Single-line plain text edits the query, even when it was blank.
+Choosing an offer is a separate action. -/
+theorem paste_query (m : Model) (sel : Selection) (typed : Deui.Field) (choice : Nat)
+    (text : String) (hs : m.selection = some sel) (he : sel.editing = some (.query typed choice))
+    (single : ∀ c ∈ text.toList, c ≠ '\n' ∧ c ≠ '\r') :
+    let next := Model.pasted m text none
+    next.selection = some { sel with editing := some (.query (typed.put text)) } ∧
+      next.doc = m.doc ∧ next.undo = m.undo ∧ next.redo = m.redo :=
+  by
+    have newline : '\n' ∉ text.toList := fun h => (single _ h).1 rfl
+    have carriage : '\r' ∉ text.toList := fun h => (single _ h).2 rfl
+    have first : String.ofList (text.toList.takeWhile fun c => c != '\n' && c != '\r') = text := by
+      rw [list_takeWhile_eq_self, String.ofList_toList]
+      intro c hc
+      simp [(single c hc).1, (single c hc).2]
+    have paste : Model.pasted m text none = Model.clipboardEdit m sel (typed.put text) true := by
+      simp [Model.pasted, hs, he, Editing.picker, Model.typedIn, first, String.contains_char_eq,
+        newline, carriage]
+    dsimp only
+    rw [paste]
+    exact ⟨rfl, rfl, rfl, rfl⟩
 
 /-- **A copied line, pasted in a line, puts its text there** (Candidate 4.4):
 pasting a copied text, number, or name (without line breaks) while editing a

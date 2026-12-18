@@ -469,12 +469,18 @@ character, a word with Ctrl or Alt, or the rest of the line with Cmd, and
 on an empty line the value itself. Ctrl+C and Ctrl+X copy and cut what's
 selected of the text, or with none selected the value; Ctrl+V puts text
 into the line, and a copied record, list or cell in the line's place.
-Text literals keep pasted line breaks. Shift+Return inserts one.
+In the completion list, pasting one line of plain text edits the search.
+Press Return to accept a match. To paste a note, type `"` before pasting
+and press Return. A copied value or a multiline note fills an empty
+value slot directly. Text literals keep pasted line breaks. Shift+Return
+inserts one.
 Home and End move within the current line. Ctrl+Home and Ctrl+End reach
 the ends of the entire field. Up and Down aim for the same horizontal
 position even when passing through a shorter line.
 Saving or moving the caret ends a run of typing. Cut and paste each get
-their own undo step. Undo or redo back to the saved version clears the
+their own undo step when they change the document. Pasting with an empty
+clipboard leaves the selection alone. Pasting the same text over itself
+keeps Redo available. Undo or redo back to the saved version clears the
 unsaved marker.
 Return on a value adds a peer after
 it (Shift: before), Ctrl+Return adds within it; in a line where

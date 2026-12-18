@@ -401,7 +401,9 @@ def bindingSite (path : Path) : Bool :=
 def queriedOffers (m : Model) (path : Path) (query : String) : List Offer :=
   let text (s : String) : Offer := ⟨"\"" ++ s ++ "\"", "text", false, fun m => m.put path (Value.text s)⟩
   if path.getLast? == some (.key Kinds.name) then [text query]
-  else if query.startsWith "\"" then [text ((query.drop 1).toString.replace "\"" "")]
+  else if query.startsWith "\"" then
+    let inner := (query.drop 1).toString
+    [text (if inner.endsWith "\"" then (inner.dropEnd 1).toString else inner)]
   else if path.getLast? == some (.key Kinds.isa) then
     (kindsOffered m).filterMap fun (k, name) =>
       (matchRank query name).map fun _ => ⟨name, "kind", false, fun m => m.put path (.cell k)⟩
@@ -491,10 +493,16 @@ def writeLine (m : Model) (path : Path) (text : String) : Model :=
   let bytes : Option (List UInt8) :=
     match m.at? path with
     | some v =>
-      if v.text?.isSome then some text.toUTF8.toList
-      else if v.u64?.isSome then (parseNat? text).map fun n => Value.bytes8 n.toUInt64
-      else if v.f64?.isSome then
-        ((parseFloat? text).orElse fun _ => (parseNat? text).map (·.toFloat)).map fun x => Value.bytes8 x.toBits
+      let stored := v.text?
+      if stored.isSome then
+        if stored == some text then none else some text.toUTF8.toList
+      else if let some n := v.u64? then
+        ((parseNat? text).filter (· != n)).map fun n => Value.bytes8 n.toUInt64
+      else if let some x := v.f64? then
+        -- Replacing the displayed decimal with itself must keep the original precision.
+        if Display.number x == text then none else
+        let number := (parseFloat? text).orElse fun _ => (parseNat? text).map (·.toFloat)
+        (number.filter (·.toBits != x.toBits)).map fun y => Value.bytes8 y.toBits
       else none
     | none => none
   (bytes.bind fun b => m.write [.set (path ++ [.key Kinds.bytes]) (.blob b)] (typing := true)).getD m
@@ -938,7 +946,9 @@ def multiline (m : Model) (sel : Selection) : Bool :=
 
 /-- The clipboard's text pasted. Into the line being typed, over what's
 selected of it, in full in a text literal and up to the first line end
-elsewhere. If the text is a document that's more than a line (a record,
+elsewhere. Single-line plain text edits even a blank query. A whole
+value copied as GID can fill a blank place directly, as can a multiline
+note. If the text is a document that's more than a line (a record,
 a list, a cell), it's a
 value, as it is with no line being typed: at the selection, in place of
 what's there, the root of the document the text is, with the definitions
@@ -951,7 +961,9 @@ def pasted (m : Model) (text : String) (clip : Option Document) : Model :=
   | none => m
   | some sel =>
     let typing := match sel.editing with
-      | some (.query typed _) => !typed.text.isEmpty || sel.stage == Stage.label
+      | some (.query typed _) =>
+        !typed.text.isEmpty || sel.stage == .label ||
+          (clip.isNone && !text.contains '\n' && !text.contains '\r')
       | some _ => true
       | none => false
     let built := (clip.bind (·.root)).any fun v => (lineOf v).isNone
@@ -963,7 +975,8 @@ def pasted (m : Model) (text : String) (clip : Option Document) : Model :=
     | some e =>
       let inserted := if !e.picker && m.multiline sel then insertText
         else String.ofList (insertText.toList.takeWhile fun c => c != '\n' && c != '\r')
-      clipboardEdit m sel ((m.typedIn sel e).put inserted) e.picker
+      if inserted.isEmpty && !insertText.isEmpty then m
+      else clipboardEdit m sel ((m.typedIn sel e).put inserted) e.picker
     | none =>
     if sel.stage == Stage.label || !m.doc.writable m.library sel.path then m
     else
@@ -974,6 +987,7 @@ def pasted (m : Model) (text : String) (clip : Option Document) : Model :=
       -- The definitions it brings that the document hasn't, then the value.
       let brought : List Write := cells.foldr (init := []) fun c d (acc : List Write) =>
         if m.doc.cells.contains c then acc else .define c d :: acc
+      if sel.stage == Stage.edge && brought.isEmpty && equal (m.at? sel.path) (some v) then m else
       match m.write (brought ++ [Write.set sel.path v]) with
       | some made => (made.unfolded sel.path).rest sel.path
       | none => m
@@ -1455,7 +1469,7 @@ def promptTyped (m : Model) (t : String) : Model :=
   match m.prompt with
   | some (.path saving typed _) =>
     let t := String.ofList (t.toList.takeWhile fun c => c != '\n' && c != '\r')
-    { m with prompt := some (.path saving (typed.put t) none) }
+    if t.isEmpty then m else { m with prompt := some (.path saving (typed.put t) none) }
   | _ => m
 
 /-- A prompt answered: the path it has is asked to be saved to or opened,

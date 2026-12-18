@@ -424,6 +424,48 @@ theorem pasted_value (m : Model) (sel : Selection) (text : String) (clip : Docum
     (Model.pasted m text (some clip)).at? sel.path = some v :=
   Laws.pasted_value m sel text clip v hs hed hstage hroot hwr hset hacyc
 
+/-- Single-line plain text edits the query, even when it was blank.
+Choosing an offer is a separate action. -/
+theorem paste_query (m : Model) (sel : Selection) (typed : Deui.Field) (choice : Nat)
+    (text : String) (hs : m.selection = some sel) (he : sel.editing = some (.query typed choice))
+    (single : ∀ c ∈ text.toList, c ≠ '\n' ∧ c ≠ '\r') :
+    let next := Model.pasted m text none
+    next.selection = some { sel with editing := some (.query (typed.put text)) } ∧
+      next.doc = m.doc ∧ next.undo = m.undo ∧ next.redo = m.redo :=
+  Laws.paste_query m sel typed choice text hs he single
+
+/-- An empty system clipboard only clears the request, even with a
+selection or a file prompt open. -/
+theorem paste_empty (m : Model) :
+    Protocol.paste m "" none = { m with pasteAsked := false } := rfl
+
+/-- Replacing selected text with itself leaves the saved state and both
+directions of history intact. -/
+theorem paste_same_text (m : Model) (sel : Selection) (caret anchor : Nat) (rested : Bool)
+    (hs : m.selection = some sel) (he : sel.editing = some (.line caret anchor rested))
+    (edge : sel.stage = .edge) (name : sel.path.getLast? ≠ some (.key Kinds.name))
+    (literal : (m.at? sel.path).bind Value.text? =
+      some (m.typedIn sel (.line caret anchor rested)).text)
+    (writable : m.doc.writable m.library sel.path = true) :
+    let line := m.typedIn sel (.line caret anchor rested)
+    let next := Model.pasted m line.selected none
+    next.doc = m.doc ∧ next.dirty = m.dirty ∧ next.undo = m.undo ∧ next.redo = m.redo := by
+  let line := m.typedIn sel (.line caret anchor rested)
+  have same : Model.writeLine { m with typingRun := false } sel.path (line.put line.selected).text =
+      { m with typingRun := false } := by
+    rw [Deui.Field.put_selected]
+    obtain ⟨v, hv, ht⟩ := Option.bind_eq_some_iff.mp literal
+    have site : ({ m with typingRun := false } : Model).at? sel.path = some v := hv
+    change v.text? = some line.text at ht
+    simp [Model.writeLine, site, ht]
+  have paste : Model.pasted m line.selected none =
+      Model.clipboardEdit m sel (line.put line.selected) false := by
+    simp [Model.pasted, hs, he, Editing.picker, Model.multiline, edge, name, literal, writable, line]
+  dsimp only
+  rw [paste]
+  simp only [Model.clipboardEdit, Model.retype, Bool.false_eq_true, ↓reduceIte, same]
+  exact ⟨rfl, rfl, rfl, rfl⟩
+
 /-- **A copied line, pasted in a line, puts its text there**. -/
 theorem pasted_line (m : Model) (sel : Selection) (caret : Nat) (rested : Bool)
     (text : String) (clip : Document) (v : Value) (s : String)

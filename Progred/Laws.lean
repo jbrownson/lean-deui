@@ -1419,6 +1419,9 @@ theorem promptTyped_valid (m : Model) (t : String) (hp : m.prompt.isSome) :
   | some p =>
     cases p with
     | path _ _ _ =>
+      dsimp only
+      split
+      · exact ValidStep.refl m
       refine ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun ho => ?_⟩
       rcases ho with hm | hpn
       · exact Or.inl hm

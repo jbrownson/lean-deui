@@ -345,6 +345,15 @@ or a new axiom. -/
 /-- info: 'Progred.Spec.pasted_value' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.pasted_value
 
+/-- info: 'Progred.Spec.paste_query' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.paste_query
+
+/-- info: 'Progred.Spec.paste_empty' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.paste_empty
+
+/-- info: 'Progred.Spec.paste_same_text' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.paste_same_text
+
 /-- info: 'Progred.Spec.pasted_line' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.pasted_line
 

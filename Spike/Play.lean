@@ -366,7 +366,34 @@ unsafe def smoke (give : Model → IO (List Model.Edit)) (start : Boxed.Window) 
   check ((text plus).contains "(2 + 3) → 5 : Nat") "Open the first argument of the existing call"
   let byTab ← play blank "<tab> <enter> = <tab> + <tab> 2 <tab> 3 <enter>"
   check (sameDocument byTab.m.doc plus.m.doc) "Tab fills a new call from the first argument"
+  -- Exercise a fresh clipboard before any copy, including the file prompt.
   let call ← play byTab "<c-u>"
+  let emptyPaste ← play call "<c-v>"
+  check (sameDocument emptyPaste.m.doc call.m.doc && emptyPaste.m.selection == call.m.selection &&
+    emptyPaste.m.undo.length == call.m.undo.length) "An empty clipboard must not replace a calculation"
+  let filePrompt ← play call "<c-s> <c-a>"
+  check ((← play filePrompt "<c-v>").m.prompt == filePrompt.m.prompt) "Keep the selected filename on empty paste"
+  let customer ← play blank "<tab> <enter> \"ACME <space> \"East\" <space> desk\" <enter> <c-s> <enter> <c-a>"
+  let selected ← play customer "<c-v>"
+  check (selected.m.typedSelected == some "ACME \"East\" desk" && !selected.m.dirty)
+    "Preserve interior quotes and keep the text selected on empty paste"
+  let spelling ← play blank "<tab> <enter> = <tab> add"
+  let query ← play spelling "<c-a> <c-x> <c-v>"
+  check (query.m.selection == spelling.m.selection && sameDocument query.m.doc spelling.m.doc &&
+    query.m.offers.head?.any (·.detail == "call")) "Pasting a cut query keeps the completion list open"
+  let receipt ← play query "<tab> 21 <tab> 7 <enter> <c-u> <c-s> <enter>"
+  let identical ← play receipt "<c-c> <c-v>"
+  check ((text identical).contains "→ 28 : Nat" && !identical.m.dirty &&
+    identical.m.undo.length == receipt.m.undo.length) "Pasting the same call makes no edit"
+  let edited ← play customer "<end> !"
+  let unchanged ← play edited "<c-z> <c-a> <c-c> <c-v>"
+  check (!unchanged.m.dirty && unchanged.m.typedSelected.isNone &&
+    sameDocument (← play unchanged "<c-s-z>").m.doc edited.m.doc) "An identical paste keeps redo available"
+  let exact ← play blank "<tab> <enter> 1.123456789 <enter> <c-s> <enter>"
+  let decimal ← play exact "<c-a> <c-c> <c-v>"
+  check (!decimal.m.dirty && sameDocument exact.m.doc decimal.m.doc)
+    "Pasting a displayed decimal over itself preserves the stored precision"
+
   let evaluation ← play call "<c-u>"
   check (call.m.selection.bind (fun s => (call.m.at? s.path).bind Value.kind?) == some Kinds.call &&
     evaluation.m.selection.bind (fun s => (evaluation.m.at? s.path).bind Value.kind?) == some Kinds.evaluation &&
@@ -764,7 +791,7 @@ unsafe def main (args : List String) : IO Unit := do
     IO.println s!"-- {name}"
     show_ w
   clipboard.set "from elsewhere"
-  w := (← played give w (enter ++ key 'v'.toNat.toUInt32 2)).1
+  w := (← played give w (enter ++ type "\"" ++ key 'v'.toNat.toUInt32 2 ++ enter)).1
   IO.println "-- text from elsewhere pasted as a new entry"
   show_ w
   IO.println "-- as a file"

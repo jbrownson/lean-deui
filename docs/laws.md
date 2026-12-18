@@ -50,7 +50,7 @@ Each candidate has one of these:
 
 ## What it found (and fixed)
 
-Two bugs in the editor and one rendering inconsistency — all now **fixed**:
+The first three findings are fixed.
 
 1. **Tab gets stuck at the end of a plain record** (3.3) — **fixed**. In a
    new document, `<tab> note <enter>`, `{`, then Tab forever used to stay
@@ -81,17 +81,19 @@ Two bugs in the editor and one rendering inconsistency — all now **fixed**:
    `Skinny.term` on cyclic non-lambda cell definitions (`c = c`), now
    guarded via `s.defining`.
 
-And three candidates that are false as stated, where the statement (not the
-editor) needs a precondition:
+Two candidates need a precondition.
 
 4. **A character typed, then Backspace** (2.1) is false for a combining
    mark: it joins the letter before it, and Backspace erases both, since
    it erases what ICU says is one character to a reader.
 5. **A new cell's id is new** (1.6) is false with no assumption: a model
    that has run out of ids gives the default one.
-6. **Text cut from a query, pasted back** (4.3c) becomes a value: a
-   query (what's typed to a picker) isn't in the document, so the paste
-   lands as one. Probably right as it is.
+
+6. **Text cut from a query, pasted back** (4.3c) used to become a value
+   when the cut emptied the query. **Fixed** for single-line plain text.
+   `Spec.paste_query` says where the text goes and that the document and
+   both history stacks stay put. A clipboard that parses as GID still
+   carries a value.
 
 ## 1. The document, and undo
 
@@ -479,7 +481,11 @@ def pasted_value : Prop := ∀ (m : Model) (sel : Selection) (text : String) (cl
 
 ### 4.3 Cut, then paste, gives the document back
 
-**Proved**: `Progred.Spec.cut_then_paste_restores` (via the pure outside protocol `Progred/Protocol.lean`: cutting any writable, non-cyclic inner value whose deletion leaves a pending hole copies valid GID text, and pasting it back via `Protocol.paste` restores `doc` identically). Also looked at as events: a value in a hole-preserving slot, 620 of 630 times (the 10 failures are deleting raw fields like `isa:` in Raw mode where no hole is left); text selected in a line, 64 times, 0 failures; text selected in a query, 20 of 28 failed (finding 6).
+**Proved**: `Progred.Spec.cut_then_paste_restores` (via the pure outside protocol `Progred/Protocol.lean`: cutting any writable, non-cyclic inner value whose deletion leaves a pending hole copies valid GID text, and pasting it back via `Protocol.paste` restores `doc` identically). Also looked at as events: a value in a hole-preserving slot, 620 of 630 times (the 10 failures are deleting raw fields like `isa:` in Raw mode where no hole is left); text selected in a line, 64 times, 0 failures; text selected in a query, 20 of 28 failed before the fix in finding 6.
+
+`Spec.paste_empty` covers an empty system clipboard, including in a path
+prompt. `Spec.paste_same_text` covers pasting a text selection over itself.
+The saved state and both undo and redo stacks survive.
 
 ### 4.4 A copied line, pasted in a line, puts its text there
 

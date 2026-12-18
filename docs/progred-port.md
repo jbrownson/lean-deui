@@ -602,8 +602,10 @@ completion, defs' `projection` and `offers`, handlers written in Grap.
 - **The clipboard holds GID text.** A copy is a document of its own: the
   selected value as the root, with the definitions it reaches. A paste puts
   the root at the selection and adds the definitions the document doesn't
-  have, so a reference stays a reference to the same cell. Text that isn't a
-  document pastes as a number or a text; into a line being typed, as typing.
+  have, so a reference stays a reference to the same cell. Rust uses a
+  private clipboard format for structure. Here, text that parses as a
+  GID document counts as a copied document, even from another program.
+  At a value with no caret, plain text pastes as a number or text.
 - **A cell opens one level deep.** A cell with a definition draws open as the
   root, a list's element, an evaluation's expression or a field of a record
   with no kind, and not inside another cell's definition; elsewhere, as a
@@ -703,7 +705,14 @@ driven under Xvfb):
   first stop of the line above or below, as the Rust version's do.
 - Copy, cut and paste (Ctrl+C, Ctrl+X, Ctrl+V), through the system
   clipboard. Pasting into a text literal preserves all the lines
-  (`Spec.paste_text`). Cut and paste each make a separate undo step.
+  (`Spec.paste_text`). A single line of plain text edits the completion
+  query even when blank (`Spec.paste_query`). A copied value or a multiline
+  note can fill a blank value slot directly. An empty clipboard leaves
+  even a selected file name alone (`Spec.paste_empty`). Cut and paste
+  make separate undo steps when they change the document. Pasting
+  selected text over itself preserves both stacks (`Spec.paste_same_text`).
+  Retyping a displayed decimal keeps the original precision when the
+  displayed text is unchanged.
   Moving the caret or saving ends a run of typing. Undo and redo track
   the last saved position in history (`Spec.undo_after_save`). If an
   edit removes the redo path to that position, the document stays

@@ -39,7 +39,13 @@ xdotool type --delay 35 '"Shopping'
 keys Return shift+Return
 xdotool type --delay 35 eggs
 shot typed
-keys Home shift+End
+# This private X server has no clipboard owner yet.
+keys ctrl+a
+shot selected
+keys ctrl+v
+shot emptyPaste
+same selected emptyPaste
+keys ctrl+End Home shift+End
 xdotool type --delay 35 eggs
 shot rowEnd
 same typed rowEnd
@@ -66,6 +72,13 @@ keys ctrl+z
 shot undone
 test "$(xdotool getwindowname "$id")" = 'notes.gid - Progred'
 same saved undone
+keys ctrl+a ctrl+c ctrl+v
+shot identical
+same saved identical
+keys ctrl+shift+z
+shot redone
+same changed redone
+keys ctrl+z
 keys shift+Up shift+Down
 shot backAtAnchor
 same saved backAtAnchor
