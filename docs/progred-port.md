@@ -800,14 +800,13 @@ driven under Xvfb):
   navigation checks where the field is drawn (`Spec.key_shows`,
   `Spec.text_shows`). In text taller than the window it follows the
   caret's row. Both sides stack below 600 logical units between the page
-  margins. Plain and Raw
-  Rust interprets rows and columns at
-  the root of a view in `workspace.rs`. Here a pair works anywhere a
-  layout does, and the GID reader knows nothing of panes. In the full
-  window, horizontal wheel movement pans the page and keyboard navigation
-  reveals the selection across it. Consecutive wheel movements in a frame
-  are rounded and clamped individually. Only the final position needs
-  scene edits (`Window.wheels_ok`).
+  margins. Plain and Raw GID expose the underlying data. Rust interprets
+  rows and columns at the root of a view in `workspace.rs`. Here a pair
+  works anywhere a layout does, and the GID reader knows nothing of
+  panes. In the full window, horizontal wheel movement pans the page and
+  keyboard navigation reveals the selection across it. Consecutive wheel
+  movements in a frame are rounded and clamped individually. Only the
+  final position needs scene edits (`Window.wheels_ok`).
 - Ctrl/Cmd-drag scrubs numbers as one undo step. Live vector drawings
   can link a graphic to a source value. One mark on the canvas holds
   the links. Hover and Ctrl/Cmd-click use the last linked shape hit

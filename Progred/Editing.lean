@@ -653,7 +653,9 @@ def leave (r : Reading) (m : Model) (sel : Selection) : Model :=
         -- A list's hole: on to the element after it, or before.
         let positions := positionsAt m holder
         match (positions.filter (Position.lt p ·)).head? <|> (positions.filter (Position.lt · p)).getLast? with
-        | some q => m.rest (holder ++ [.element q])
+        -- A projection may show only the fields of the neighboring
+        -- element, with no stop for the element itself.
+        | some q => restDrawn r m (holder ++ [.element q])
         | none => restDrawn r m holder
       | _ => restDrawn r m holder
   | none => (m.selecting (none))

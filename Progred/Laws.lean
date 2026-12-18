@@ -921,9 +921,7 @@ theorem leave_silent (r : Model.Reading) (m : Model) (sel : Selection) :
     · exact rest_silent m sel.path
     · split
       · dsimp only
-        split
-        · exact rest_silent m _
-        · exact restDrawn_silent r m _
+        split <;> exact restDrawn_silent r m _
       · exact restDrawn_silent r m _
   · exact selecting_silent m none
 

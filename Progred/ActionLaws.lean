@@ -724,9 +724,7 @@ private theorem leave_selection_no_editing (r : Model.Reading) (m : Model) (sel 
     · intro s hs; rw [rest_selection] at hs; injection hs with hs; subst hs; rfl
     · split
       · dsimp only
-        split
-        · intro s hs; rw [rest_selection] at hs; injection hs with hs; subst hs; rfl
-        · exact restDrawn_selection_no_editing r m _
+        split <;> exact restDrawn_selection_no_editing r m _
       · exact restDrawn_selection_no_editing r m _
   · intro s hs; rw [selecting_selection] at hs; cases hs
 
