@@ -169,16 +169,41 @@ def parseFloat? (s : String) : Option Float := do
 private def readFloat? (s : String) : Option Float :=
   (parseFloat? s).orElse fun _ => (s.toNat?.map (·.toFloat)).filter (·.isFinite)
 
-/-- Whether an offer's text answers a query: 0 for a prefix, 1 for holding
-it, ignoring case, else none. -/
+/-- A contiguous match, or the positions of the letters of an abbreviation.
+Positions index the original name, without the picker's “new ” decoration. -/
+inductive NameMatch where
+  | contiguous (first count : Nat)
+  | scattered (positions : List Nat)
+
+def NameMatch.positions : NameMatch → List Nat
+  | .contiguous first count => List.range' first count
+  | .scattered positions => positions
+
+def NameMatch.rank : NameMatch → Nat
+  | .contiguous 0 _ => 0
+  | .contiguous _ _ => 1
+  | .scattered _ => 2
+
+/-- Consume the earliest possible occurrence of each remaining letter. -/
+def subsequence : List Char → List Char → Nat → List Nat → Option NameMatch
+  | [], _, _, found => some (.scattered found.reverse)
+  | _ :: _, [], _, _ => none
+  | q :: qs, c :: cs, i, found =>
+    if q = c then subsequence qs cs (i + 1) (i :: found)
+    else subsequence (q :: qs) cs (i + 1) found
+
+/-- Prefer adjacent letters even when a scattered match starts earlier. -/
+def nameMatch? (query text : String) : Option NameMatch :=
+  if query.isEmpty then none else
+  let q := query.toLower
+  let t := text.toLower
+  match t.splitOn q with
+  | before :: _ :: _ => some (.contiguous before.length q.length)
+  | _ => subsequence q.toList t.toList 0 []
+
+/-- A blank search leaves every offer in its original order. -/
 def matchRank (query text : String) : Option Nat :=
-  if query.isEmpty then some 1
-  else
-    let q := query.toLower
-    let t := text.toLower
-    if t.startsWith q then some 0
-    else if (t.splitOn q).length > 1 then some 1
-    else none
+  if query.isEmpty then some 1 else (nameMatch? query text).map NameMatch.rank
 
 /-- The document's cells in name order, followed by the library's values,
 lambdas and functions in the order the library supplies them. -/
@@ -386,13 +411,43 @@ def cellOffers (m : Model) (path : Path) : List Offer :=
     else [reference]
 
 /-- Searching still reaches ordinary values. An exact match precedes
-prefixes, which in turn precede matches inside a name. -/
+prefixes, then substrings, then abbreviations. -/
 def searchOffers (query : String) (templates makers kinds cells : List Offer) : List Offer :=
-  let exact := if query.isEmpty then [] else (templates ++ cells ++ kinds ++ makers).filter (·.text == query)
   let candidates := templates ++ makers ++ kinds ++ cells
-  let ranked (rank : Nat) := candidates.filter fun o =>
-    matchRank query o.text == some rank && (query.isEmpty || o.text != query)
-  exact ++ ranked 0 ++ ranked 1
+  if query.isEmpty then candidates else
+  let exact := (templates ++ cells ++ kinds ++ makers).filter (·.text == query)
+  let scored := candidates.map fun o => (o, matchRank query o.text)
+  let ranked (rank : Nat) := scored.filterMap fun (o, score) =>
+    if score == some rank && o.text != query then some o else none
+  exact ++ (ranked 0 ++ ranked 1 ++ ranked 2)
+
+/-- Computing the match once per offer gives the same order as filtering
+the original list separately at each rank. -/
+theorem searchOffers_eq (query : String) (templates makers kinds cells : List Offer) :
+    searchOffers query templates makers kinds cells =
+      let candidates := templates ++ makers ++ kinds ++ cells
+      if query.isEmpty then candidates else
+      let exact := (templates ++ cells ++ kinds ++ makers).filter (·.text == query)
+      let ranked (rank : Nat) := candidates.filter fun o =>
+        matchRank query o.text == some rank && o.text != query
+      exact ++ (ranked 0 ++ ranked 1 ++ ranked 2) := by
+  unfold searchOffers
+  dsimp only
+  split
+  · rfl
+  · simp only [List.filterMap_map, Function.comp_def]
+    have tier (r : Nat) (os : List Offer) :
+        (os.filterMap fun o =>
+          if matchRank query o.text == some r && o.text != query then some o else none) =
+        os.filter (fun o => matchRank query o.text == some r && o.text != query) := by
+      exact congrFun (List.filterMap_eq_filter
+        (p := fun o : Offer => matchRank query o.text == some r && o.text != query)) os
+    rw [tier, tier, tier]
+
+/-- Apply the same ranking within a group of field names, kinds or custom
+values. An empty query preserves the order supplied by the document. -/
+def matchingOffers (query : String) (offers : List Offer) : List Offer :=
+  if query.isEmpty then offers else searchOffers query [] [] [] offers
 
 /-- A notebook entry can start a calculation with '='. Inside an
 expression the same key denotes equality. Operators can be typed as
@@ -448,10 +503,10 @@ def queriedOffers (m : Model) (path : Path) (query : String) : List Offer :=
     let inner := (query.drop 1).toString
     [text (if inner.endsWith "\"" then (inner.dropEnd 1).toString else inner)]
   else if path.getLast? == some (.key Kinds.isa) then
-    (kindsOffered m).filterMap fun (k, name) =>
-      (matchRank query name).map fun _ => ⟨name, "kind", false, fun m => m.put path (.cell k)⟩
+    matchingOffers query <| (kindsOffered m).map fun (k, name) =>
+      ⟨name, "kind", false, fun m => m.put path (.cell k)⟩
   else
-    let custom := (customOffers m path).filter fun o => (matchRank query o.text).isSome
+    let custom := matchingOffers query (customOffers m path)
     let readings : List Offer :=
       (match parseNat? query with
         | some n => [⟨query, "u64", false, fun m => m.put path (Value.u64 n)⟩]
@@ -493,19 +548,18 @@ def labelOffers (m : Model) (path : Path) (query : String) : List Offer :=
   match m.at? path with
   | some v@(.record fields) =>
     let lacks (l : CellId) := (fields.get? l).isNone
-    let offer (l : CellId) (detail : String) : Option Offer :=
-      (matchRank query (m.doc.shown m.library l)).map fun _ =>
-        ⟨m.doc.shown m.library l, detail, false, fun m => m.openAt (path ++ [.key l])⟩
-    let declared := (places m v).filter lacks |>.filterMap (offer · "field")
+    let offer (l : CellId) (detail : String) : Offer :=
+      ⟨m.doc.shown m.library l, detail, false, fun m => m.openAt (path ++ [.key l])⟩
+    let declared := (places m v).filter lacks |>.map (offer · "field")
     let labels := m.doc.cells.toList.filterMap fun (c, d) =>
       match d with
-      | .record (.cons l _ _ .nil) => if l == Kinds.name && lacks c && !(places m v).contains c then offer c "label" else none
+      | .record (.cons l _ _ .nil) => if l == Kinds.name && lacks c && !(places m v).contains c then some (offer c "label") else none
       | _ => none
-    let common := ([Kinds.name, Kinds.isa].filter fun l => lacks l && !(places m v).contains l).filterMap (offer · "field")
+    let common := ([Kinds.name, Kinds.isa].filter fun l => lacks l && !(places m v).contains l).map (offer · "field")
     let new : List Offer :=
       if query.isEmpty then []
       else [⟨query, "label", true, fun m => m.beginField path query⟩]
-    declared ++ labels ++ common ++ new
+    matchingOffers query (declared ++ labels ++ common) ++ new
   | _ => []
 
 /-- The offers for what's being typed, if it's a query. -/

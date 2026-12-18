@@ -71,6 +71,19 @@ def stack {M : Type} (gap : Pixels) : List (Box M) → Box M
 
 /-! ## The offers -/
 
+/-- Underline the matching letters using the carets of the full shaped label. -/
+private def matchesIn (l : Look) (query : String) (o : Model.Offer) (label : String) : List Shape :=
+  match Model.nameMatch? query o.text with
+  | none => []
+  | some hit =>
+    let carets := Font.sans.caretsAt l.size label
+    let start := if o.isNew then "new ".length else 0
+    hit.positions.map fun i =>
+      let left := carets.getD (start + i) 0
+      let right := carets.getD (start + i + 1) left
+      .fill (rectangle (l.density.px 8 + left) (l.density.px 2) (right - left)
+        (l.density.px 1)) (l.color .name)
+
 /-- The card of offers for what's being typed: up to 8, the chosen one
 marked, each with what it is at its right. None, where nothing's
 offered. -/
@@ -89,9 +102,13 @@ def offersCard (l : Look) (m : Model) (capacity : Nat) : Option (Box Target) :=
       let name (o : Model.Offer) : String := if o.isNew then "new " ++ o.text else o.text
       let width := shown.foldl (fun acc o => max acc (l.wide (name o) + l.wide o.detail + l.density.px 40))
         (l.density.px 220)
+      let query := match e with
+        | .query field _ => field.text
+        | _ => ""
       let rows := shown.zipIdx.map fun (o, i) =>
         Box.marked (Target.offer (from_ + i)) <| l.band width Model.lineHeight fun given =>
           (if from_ + i == e.choice then [filled given Editor.chosen] else []) ++
+            matchesIn l query o (name o) ++
             [l.words (l.density.px 8) (if o.isNew then .dim else .ink) (name o),
              l.words (given.width - (l.wide o.detail + l.density.px 8)) .dim o.detail]
       some (l.carded (stack 0 rows))

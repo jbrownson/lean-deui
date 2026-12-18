@@ -830,6 +830,12 @@ driven under Xvfb):
   Home and End stay on the row. With Ctrl they span the field.
   Carets, selections and click/drag hit-testing work across lines
   (`indexOfLineCol_lineColOf`, `shiftReturn_newline`).
+- The picker accepts abbreviations such as `ntbk` for `notebook`
+  (`Spec.abbreviation_found`). Within a group, exact names come first,
+  then prefixes, substrings and scattered letters. Ties keep the order
+  of the candidates at that rank (`Model.searchOffers_eq`). The card
+  underlines the matched letters using the carets of the full label.
+  Field names, kinds and custom suggestions use the same ranking.
 - In a function or let body, the picker offers the nearest binding of a
   name first among cells (`Spec.local_reference_first`). The expression
   that supplies a let binding's value still sees the surrounding scope.

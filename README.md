@@ -358,7 +358,9 @@ If you cancel the entry, click **+ Add entry** or press Tab or Return
 to start again. Or, in the starting point picker, type `draw`
 and press Return for an editable drawing. Tab there opens the first shape.
 Typing searches ordinary values too. For instance, `not` finds the
-function before `notebook`. Raw GID keeps the ordinary picker.
+function before `notebook`. You can also type `ntbk` to find `notebook`.
+The picker underlines matching letters and puts adjacent matches before
+abbreviations. Raw GID keeps the ordinary picker.
 
 A library can contribute a template with a **starting point** cell.
 Give it a name and a value. Choosing it puts that value at the root in

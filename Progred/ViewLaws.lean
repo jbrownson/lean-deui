@@ -863,8 +863,6 @@ theorem customOffers_included (m : Model) (path : Path) (l : CellId) (def_ : Val
   have h2 : (path.getLast? == some (.key Kinds.isa)) = false := by
     rw [hlast]; simp [hnisa]
   have hq : ("".startsWith "\"") = false := by decide
-  have hrank : ∀ t : String, (Model.matchRank "" t).isSome = true := by
-    intro t; simp [Model.matchRank]
   have hmemCustom : Model.customOfferOf m path v ∈ Model.customOffers m path := by
     unfold Model.customOffers
     rw [hlast]
@@ -872,9 +870,6 @@ theorem customOffers_included (m : Model) (path : Path) (l : CellId) (def_ : Val
     rw [hdef]
     simp only [Option.bind_some, hoffs, List.mem_map]
     exact ⟨v, List.mem_append_left _ hmem, rfl⟩
-  have hmemFiltered : Model.customOfferOf m path v ∈
-      (Model.customOffers m path).filter (fun o => (Model.matchRank "" o.text).isSome) :=
-    List.mem_filter.mpr ⟨hmemCustom, hrank _⟩
   have off : m.starting path = false := by
     cases path with
     | nil => cases hlast
@@ -882,9 +877,9 @@ theorem customOffers_included (m : Model) (path : Path) (l : CellId) (def_ : Val
   simp only [Model.valueOffers, off, Bool.false_and, Model.queriedOffers, h1, h2, hq,
     Bool.false_eq_true, ↓reduceIte]
   split
-  · exact List.mem_append_left _ (List.mem_append_left _ (List.mem_append_right _ hmemFiltered))
+  · exact List.mem_append_left _ (List.mem_append_left _ (List.mem_append_right _ hmemCustom))
   · exact List.mem_append_left _ (List.mem_append_left _
-      (List.mem_append_left _ (List.mem_append_right _ hmemFiltered)))
+      (List.mem_append_left _ (List.mem_append_right _ hmemCustom)))
 
 theorem library_merge_lookup (doc : Document) (extra base : Library) (c : CellId) (v : Value)
     (hnone : doc.definition? c = none)

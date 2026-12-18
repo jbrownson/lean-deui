@@ -494,8 +494,16 @@ theorem templates_valid (m : Model) {o : Model.Offer} (h : o ∈ m.templates) :
 
 private theorem mem_searchOffers {o : Model.Offer} {q : String} {ts bs ks cs : List Model.Offer}
     (h : o ∈ Model.searchOffers q ts bs ks cs) : o ∈ ts ∨ o ∈ bs ∨ o ∈ ks ∨ o ∈ cs := by
-  unfold Model.searchOffers at h
-  split at h <;> simp only [List.mem_append, List.mem_filter, List.not_mem_nil] at h <;> grind
+  rw [Model.searchOffers_eq] at h
+  dsimp only at h
+  split at h <;> simp only [List.mem_append, List.mem_filter] at h <;> grind
+
+private theorem mem_matchingOffers {o : Model.Offer} {q : String} {os : List Model.Offer}
+    (h : o ∈ Model.matchingOffers q os) : o ∈ os := by
+  unfold Model.matchingOffers at h
+  split at h
+  · exact h
+  · simpa using mem_searchOffers h
 
 theorem chooseFunction_valid (m : Model) (path : Path) (c : CellId) :
     ValidStep m (m.chooseFunction path c) := by
@@ -555,15 +563,12 @@ theorem queriedOffers_valid (m : Model) (path : Path) (query : String) {o : Mode
   · split at h
     · simp only [List.mem_singleton] at h; subst h; exact put_valid m path _
     · split at h
-      · simp only [List.mem_filterMap] at h
-        obtain ⟨⟨k, _⟩, _, hm⟩ := h
-        simp only [Option.map_eq_some_iff] at hm
-        obtain ⟨_, _, rfl⟩ := hm
+      · obtain ⟨⟨k, _⟩, _, rfl⟩ := List.mem_map.mp (mem_matchingOffers h)
         exact put_valid m path _
-      · have hcustom : ∀ x ∈ (Model.customOffers m path).filter (fun o => (Model.matchRank query o.text).isSome), ValidStep m (x.take m) := by
+      · have hcustom : ∀ x ∈ Model.matchingOffers query (Model.customOffers m path),
+            ValidStep m (x.take m) := by
           intro x hx
-          simp only [List.mem_filter] at hx
-          exact customOffers_valid m path hx.1
+          exact customOffers_valid m path (mem_matchingOffers hx)
         have hkinds : ∀ x ∈ (Model.kindsOffered m).map fun (k, name) =>
             (⟨name, "kind", true, fun m => m.putNew path k⟩ : Model.Offer), ValidStep m (x.take m) := by
           intro x hx
@@ -663,36 +668,22 @@ theorem labelOffers_valid (m : Model) (path : Path) (query : String) {o : Model.
     | cell _ | blob _ | list _ => simp [hm] at h
     | record fields =>
       simp only [hm, List.mem_append] at h
-      have hopen : ∀ (l : CellId) (det : String),
-          ((Model.matchRank query (m.doc.shown m.library l)).map fun _ =>
-            (⟨m.doc.shown m.library l, det, false, fun m => m.openAt (path ++ [.key l])⟩ : Model.Offer)) = some o →
-          ValidStep m (o.take m) := by
-        intro l det heq
-        cases hr : Model.matchRank query (m.doc.shown m.library l) <;> simp [hr] at heq
-        subst heq
-        exact (openAt_silent m _).toValid
-      rcases h with ((h1 | h2) | h3) | h4
-      · simp only [List.mem_filterMap] at h1
-        obtain ⟨l, _, heq⟩ := h1
-        exact hopen l "field" heq
-      · simp only [List.mem_filterMap] at h2
-        obtain ⟨⟨c, d⟩, _, heq⟩ := h2
-        cases d with
-        | cell _ | blob _ | list _ => simp at heq
-        | record r =>
-          cases r with
-          | nil => simp at heq
-          | cons l _ _ rest =>
-            cases rest with
-            | cons _ _ _ _ => simp at heq
-            | nil =>
-              dsimp only at heq
-              split at heq
-              · exact hopen c "label" heq
-              · cases heq
-      · simp only [List.mem_filterMap] at h3
-        obtain ⟨l, _, heq⟩ := h3
-        exact hopen l "field" heq
+      rcases h with known | h4
+      · have entry := mem_matchingOffers known
+        simp only [List.mem_append] at entry
+        rcases entry with (declared | label) | common
+        · obtain ⟨_, _, rfl⟩ := List.mem_map.mp declared
+          exact (openAt_silent m _).toValid
+        · obtain ⟨⟨c, d⟩, _, heq⟩ := List.mem_filterMap.mp label
+          dsimp only at heq
+          split at heq
+          · split at heq
+            · cases heq
+              exact (openAt_silent m _).toValid
+            · cases heq
+          · cases heq
+        · obtain ⟨_, _, rfl⟩ := List.mem_map.mp common
+          exact (openAt_silent m _).toValid
       · split at h4
         · cases h4
         · simp only [List.mem_singleton] at h4

@@ -901,6 +901,35 @@ theorem template_taken (m : Model) (name : String) (value : Value) :
   rw [h.doc, h.undo]
   exact m.enact_past changes false (Or.inl rfl)
 
+private theorem subsequence_found (qs cs : List Char) (ordered : qs.Sublist cs)
+    (i : Nat) (found : List Nat) : (Model.subsequence qs cs i found).isSome = true := by
+  induction cs generalizing qs i found with
+  | nil => cases ordered; rfl
+  | cons c cs ih =>
+    cases qs with
+    | nil => rfl
+    | cons q qs =>
+      rw [Model.subsequence]
+      split
+      · exact ih _ ordered.of_cons_cons _ _
+      · rcases List.sublist_cons_iff.mp ordered with h | ⟨_, h, _⟩
+        · exact ih _ h _ _
+        · cases h; contradiction
+
+/-- Every abbreviation whose letters occur in order in the name is a
+match, ignoring case. Repeated letters must occur separately. -/
+theorem abbreviation_found (query name : String)
+    (ordered : query.toLower.toList.Sublist name.toLower.toList) :
+    (Model.matchRank query name).isSome = true := by
+  unfold Model.matchRank
+  split
+  · rfl
+  · next h =>
+    simp only [Model.nameMatch?, ite_eq_right h, Option.isSome_map]
+    split
+    · rfl
+    · exact subsequence_found _ _ ordered _ _
+
 /-- Typing a name at an empty root still reaches every matching constructor,
 kind and named cell, as well as the matching templates. A leading quote
 enters literal text instead. -/
@@ -912,10 +941,15 @@ theorem root_search (m : Model) (empty : m.doc.root = none) (projected : m.prese
         o = ⟨name, "kind", true, fun m => m.putNew [] k⟩) :
     o ∈ m.valueOffers [] query := by
   have hs : m.starting [] = true := by simp [Model.starting, empty, projected]
-  have rank : Model.matchRank query o.text = some 0 ∨ Model.matchRank query o.text = some 1 := by
+  have rank : Model.matchRank query o.text = some 0 ∨ Model.matchRank query o.text = some 1 ∨
+      Model.matchRank query o.text = some 2 := by
     simp only [Model.matchRank, typed, Bool.false_eq_true, ↓reduceIte] at matchesName ⊢
-    split at matchesName <;> simp_all only [↓reduceIte, true_or]
-    split at matchesName <;> simp_all
+    cases hits : Model.nameMatch? query o.text with
+    | none => simp [hits] at matchesName
+    | some hit =>
+      cases hit with
+      | contiguous i _ => cases i <;> simp [Model.NameMatch.rank]
+      | scattered _ => simp [Model.NameMatch.rank]
   have noField (c : CellId) : ((none : Option Step) == some (.key c)) = false := rfl
   simp only [Model.valueOffers, hs, typed, Bool.and_false, Bool.false_eq_true, ↓reduceIte,
     Model.queriedOffers, unquoted, List.getLast?_nil, noField]
@@ -931,8 +965,8 @@ theorem root_search (m : Model) (empty : m.doc.root = none) (projected : m.prese
     · exact Or.inr (Or.inl h)
     · exact Or.inr (Or.inr (Or.inl h))
     · exact Or.inr (Or.inr (Or.inr (List.mem_map.mpr ⟨(k, name), h, rfl⟩)))
-  simp only [Model.searchOffers, typed, Bool.false_eq_true, ↓reduceIte, List.mem_append,
-    List.mem_filter, Bool.and_eq_true, Bool.false_or, beq_iff_eq, bne_iff_ne]
+  simp only [Model.searchOffers_eq, typed, Bool.false_eq_true, ↓reduceIte, List.mem_append,
+    List.mem_filter, Bool.and_eq_true, beq_iff_eq, bne_iff_ne]
   grind only
 
 /-- In a nonempty name search, all exact matches come before every partial
@@ -942,14 +976,15 @@ theorem exact_offers_first (query : String) (typed : query.isEmpty = false)
     ∃ front rest, Model.searchOffers query templates makers kinds cells = front ++ rest ∧
       (∀ o, o ∈ front ↔ o ∈ (templates ++ cells ++ kinds ++ makers) ∧ o.text = query) ∧
       ∀ o ∈ rest, o.text ≠ query := by
-  unfold Model.searchOffers
-  rw [ite_eq_right (by simp [typed]), List.append_assoc]
+  rw [Model.searchOffers_eq]
+  dsimp only
+  rw [ite_eq_right (by simp [typed])]
   refine ⟨_, _, rfl, ?_, ?_⟩
   · intro o
     simp only [List.mem_filter, beq_iff_eq]
   · intro o h
-    simp only [List.mem_append, List.mem_filter, typed, Bool.false_or, Bool.and_eq_true, bne_iff_ne] at h
-    exact h.elim (fun h => h.2.2) (fun h => h.2.2)
+    simp only [List.mem_append, List.mem_filter, Bool.and_eq_true, bne_iff_ne] at h
+    rcases h with (h | h) | h <;> exact h.2.2
 
 /-- An exact name search in an expression offers a reference to the
 innermost matching binding first, even if another cell has the same name. -/
@@ -973,7 +1008,7 @@ theorem local_reference_first (m : Model) (path : Path) (query : String)
       · have miss : (name == query) = false := by simp [eq]
         simp [List.find?, miss] at h
         simpa [Model.bindingOffer, Model.referenceOffer, miss] using ih h
-  simp only [Model.searchOffers, typed, Bool.false_eq_true, ↓reduceIte, List.nil_append,
+  simp only [Model.searchOffers_eq, typed, Bool.false_eq_true, ↓reduceIte, List.nil_append,
     Model.cellOffers, List.append_assoc, List.head?_append, first _ found, Option.some_or]
 
 /-- Changing a binary operator keeps its left and right operands in

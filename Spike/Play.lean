@@ -415,6 +415,21 @@ private def checkBlobs (check : Bool → String → IO Unit)
   check (sameDocument changed.m.doc reopened.m.doc && text reopened == "0xff0a")
     "Save and reopen a blob"
 
+private def checkCompletions (check : Bool → String → IO Unit)
+    (play : Boxed.Window → String → IO Boxed.Window) (blank : Boxed.Window) : IO Unit := do
+  let targets (query name : String) := (Model.nameMatch? query name).map (·.positions)
+  check (targets "NtBk" "notebook" == some [0, 2, 4, 7] &&
+    targets "ok" "notebook" == some [6, 7] && targets "nnb" "notebook" == none)
+    "Underline the actual match, preferring adjacent letters and consuming each letter once"
+  let offer (name : String) : Model.Offer := ⟨name, "cell", false, id⟩
+  let results := Model.searchOffers "ab" [] [] [] (["arab", "a-b", "abc", "ab"].map offer)
+  check (results.map (·.text) == ["ab", "abc", "arab", "a-b"])
+    "Rank exact, prefix and substring matches ahead of scattered letters"
+  let abbreviated ← play blank "<tab> ntbk"
+  check (abbreviated.m.offers.head?.any (·.text == "notebook") &&
+    sameDocument (← play abbreviated "<enter>").m.doc (← play blank "<enter> <enter>").m.doc)
+    "Choose a notebook by abbreviation at the empty root"
+
 /-- Exercise the bundled examples at a fixed window size, including
 pointer hits on the text and shapes they actually draw. Fail the run on
 a missed interaction, a stranded selection or a stale page or scene. -/
@@ -435,6 +450,7 @@ unsafe def smoke (give : Model → IO (List Model.Edit)) (start : Boxed.Window) 
   let blank ← play start "%640,450 <c-n>"
   check ((text blank).contains "Tab") "Explain how to start an empty document"
   checkBlobs check text play blank
+  checkCompletions check play blank
   let emptyBook ← play blank "<enter> <enter> <esc>"
   check ((text emptyBook).contains "+ Add entry" && emptyBook.m.selection.isNone)
     "Leave a way back into the empty notebook after Escape"
@@ -598,6 +614,9 @@ unsafe def smoke (give : Model → IO (List Model.Edit)) (start : Boxed.Window) 
     let page := text w
     [1525, middle, 2550].all fun n => page.contains s!"→ {n} : Nat"
   check (totals shop 1425) "Apply the discount starting at exactly 50 copies"
+  let direct ← play shop "<enter> = <tab> sbttl <tab> 14 <tab> 25 <enter>"
+  check ((text direct).contains "subtotal {copies: 14, price: 25} → 350 : Nat")
+    "Use an abbreviated function name in a new calculation"
   let threshold ← play shop "@304,183 <c-a> 51"
   check (totals threshold 1550) "Changing the threshold updates the affected quote"
   let restoredShop ← play threshold "<c-z>"
