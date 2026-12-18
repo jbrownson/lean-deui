@@ -564,17 +564,6 @@ theorem queriedOffers_valid (m : Model) (path : Path) (query : String) {o : Mode
           intro x hx
           simp only [List.mem_filter] at hx
           exact customOffers_valid m path hx.1
-        have hread : ∀ x ∈
-            ((match Model.parseNat? query with | some n => [⟨query, "u64", false, fun m => m.put path (Value.u64 n)⟩] | none => []) ++
-            (match Model.parseFloat? query with | some x => [⟨query, "f64", false, fun m => m.put path (Value.f64 x)⟩] | none => []) : List Model.Offer),
-            ValidStep m (x.take m) := by
-          intro x hx
-          simp only [List.mem_append] at hx
-          rcases hx with h1 | h2
-          · cases hp : Model.parseNat? query <;> simp [hp] at h1
-            subst h1; exact put_valid m path _
-          · cases hp : Model.parseFloat? query <;> simp [hp] at h2
-            subst h2; exact put_valid m path _
         have hkinds : ∀ x ∈ (Model.kindsOffered m).map fun (k, name) =>
             (⟨name, "kind", true, fun m => m.putNew path k⟩ : Model.Offer), ValidStep m (x.take m) := by
           intro x hx
@@ -598,7 +587,7 @@ theorem queriedOffers_valid (m : Model) (path : Path) (query : String) {o : Mode
           · split at hmem
             · exact functionOffers_valid m _ path c name hmem
             · simp only [List.mem_singleton] at hmem; subst hmem; exact href c m
-        have hnamed : ∀ x ∈ (if query.isEmpty || Model.oversizedInteger path query then [] else [⟨query, "cell", true, fun m =>
+        have hnamed : ∀ x ∈ (if query.isEmpty || Model.oversizedInteger path query || Model.blobQuery path query then [] else [⟨query, "cell", true, fun m =>
             let (id, m) := m.fresh
             match m.write (m.labelWrites path ++ [.define id (Builtin.named query), .set path (.cell id)]) with
             | some made => (made.unfolded path).rest path
@@ -614,7 +603,7 @@ theorem queriedOffers_valid (m : Model) (path : Path) (query : String) {o : Mode
             | some made =>
               exact ValidStep.silent_trans hf
                 (write_false_fold_valid hw ((unfolded_fold made path).trans (rest_silent _ path).toFold))
-        have htext : ∀ x ∈ (if query.isEmpty || Model.oversizedInteger path query then [] else [⟨"\"" ++ query ++ "\"", "text", false, fun m => m.put path (Value.text query)⟩] : List Model.Offer),
+        have htext : ∀ x ∈ (if query.isEmpty || Model.oversizedInteger path query || Model.blobQuery path query then [] else [⟨"\"" ++ query ++ "\"", "text", false, fun m => m.put path (Value.text query)⟩] : List Model.Offer),
             ValidStep m (x.take m) := by
           intro x hx
           split at hx
@@ -640,7 +629,13 @@ theorem queriedOffers_valid (m : Model) (path : Path) (query : String) {o : Mode
             · exact hcustom o h2
             · exact contextualOffers_valid m path query _ hchoices h3
           · rcases hmain with ((h1 | h2) | h3) | h4
-            · exact hread o (List.mem_append.mpr h1)
+            · rcases h1 with (h | h) | h
+              · cases hp : Model.parseNat? query <;> simp [hp] at h
+                subst h; exact put_valid m path _
+              · cases hp : Model.parseFloat? query <;> simp [hp] at h
+                subst h; exact put_valid m path _
+              · cases hp : Model.parseBlob? query <;> simp [hp] at h
+                subst h; exact put_valid m path _
             · exact hcustom o h2
             · exact contextualOffers_valid m path query _ hchoices h3
             · exact hnamed o h4
@@ -816,7 +811,7 @@ theorem typed_valid (m : Model) (c : Char) : ValidStep m (m.typed c) := by
               (if (m.at? (sel.path ++ [.key Kinds.returns])).isSome then m.rest (sel.path ++ [.key Kinds.returns])
                else m.openAt (sel.path ++ [.key Kinds.returns]))
             else if !m.doc.writable m.library sel.path then m
-            else if m.preset == .raw then m.selecting (some { sel with editing := some (Model.picker c.toString) })
+            else if !m.allowsLine sel.path then m.selecting (some { sel with editing := some (Model.picker c.toString) })
             else match Model.lineOf v with
               | some text => Model.retype m sel (.of (text ++ c.toString))
               | none => m.selecting (some { sel with editing := some (Model.picker c.toString) })) := by

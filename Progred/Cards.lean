@@ -79,7 +79,7 @@ def offersCard (l : Look) (m : Model) (capacity : Nat) : Option (Box Target) :=
   | some e =>
     let offers := if e.picker then Model.offers m else []
     if offers.isEmpty then
-      (m.numberProblem? e).map fun message =>
+      (m.draftProblem? e).map fun message =>
         l.carded (l.band (l.wide message + l.density.px 16) Model.lineHeight fun _ =>
           [l.words (l.density.px 8) .error message])
     else

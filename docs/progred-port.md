@@ -868,6 +868,9 @@ driven under Xvfb):
   written. Starting the field leaves the document, dirty flag and both
   histories untouched (`Spec.begin_field`). The first write defines the
   label in the same step, including when the value comes from a paste.
+- A value query such as `0x00ff` makes a blob. Blobs are edited in hex,
+  including in Raw GID. Incomplete bytes stay in the field as a draft
+  (`Spec.blob_spelling`, `Spec.blob_incomplete`).
 - Integer input must fit an unsigned 64-bit value (`Spec.integer_range`).
   A signed or fractional edit changes the kind and bytes together
   (`Spec.decimal_edit`). An incomplete draft shows the value still in

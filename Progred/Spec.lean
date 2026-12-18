@@ -390,6 +390,19 @@ theorem typed_text (w : Boxed.Window) (sel : Selection) (e : Editing) (c : Char)
         here.apart other → doc.valueAt other = w.m.doc.valueAt other :=
   Laws.typed_text w sel e c hq hs he line ht
 
+/-- Every blob displayed by the editor reads back as exactly those bytes,
+including empty blobs and leading zeros. -/
+theorem blob_spelling (bytes : List UInt8) :
+    Model.parseBlob? (GidText.hex bytes) = some bytes := by
+  simp [Model.parseBlob?, GidText.hex, GidText.Tok.chars, Hex.bytes?_bytesChars]
+
+/-- An incomplete byte cannot replace the stored blob. -/
+theorem blob_incomplete (m : Model) (path : Path) (bytes : List UInt8) (s : String)
+    (atPath : m.at? path = some (.blob bytes)) (bad : Model.parseBlob? s = none) :
+    m.writeLine path s = m := by
+  simp [Model.writeLine, Model.lineWrites, atPath, Value.text?, Value.u64?, Value.f64?, bad]
+  <;> rfl
+
 /-- An integer can be offered as a u64 exactly when it parses and fits.
 In particular, an oversized input never wraps to a smaller integer. -/
 theorem integer_range (s : String) (n : Nat) :

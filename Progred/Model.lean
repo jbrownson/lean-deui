@@ -1090,6 +1090,7 @@ def selectionOf (o : Occ) : Option Selection :=
 /-- Whether a value is drawn as a line that's typed in place, and its text. -/
 def lineOf (v : Value) : Option String :=
   match v with
+  | .blob bytes => some (GidText.hex bytes)
   | .record fields =>
     if fields.size != 2 then none
     else match v.text?, v.u64?, v.f64? with
@@ -1116,6 +1117,12 @@ theorem typedIn_line (m : Model) (sel : Selection) (caret anchor : Nat) (rested 
 theorem typedIn_line_ok (m : Model) (sel : Selection) (caret anchor : Nat) (rested : Bool) :
     (m.typedIn sel (.line caret anchor rested)).ok := ⟨Nat.min_le_right _ _, Nat.min_le_right _ _⟩
 
+/-- Raw records show their structure. A blob is still a line of hex. -/
+def allowsLine (m : Model) (path : Path) : Bool :=
+  m.preset != .raw || (m.at? path).any fun v => match v with
+    | .blob _ => true
+    | _ => false
+
 /-- A selection as it's made: a line that's selected has the caret in it.
 There's no line selected with no caret, as there's a record or a list
 selected whole: a selection resting on a text, a number or a name that can
@@ -1123,7 +1130,7 @@ be written is typing in it, the caret at its end, or at its start, with
 nothing done in it yet (`Editing.rested`). The Rust version's line is so
 too, by the editor it gives a selected line that has none. -/
 def withCaret (m : Model) (sel : Selection) (start : Bool := false) : Selection :=
-  if m.preset != .raw && sel.editing.isNone && sel.stage == .edge && m.doc.writable m.library sel.path then
+  if m.allowsLine sel.path && sel.editing.isNone && sel.stage == .edge && m.doc.writable m.library sel.path then
     match (m.at? sel.path).bind lineOf with
     | some text => { sel with editing := some (.line (if start then 0 else text.length) (rested := true)) }
     | none => sel

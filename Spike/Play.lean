@@ -376,6 +376,21 @@ unsafe def smoke (give : Model → IO (List Model.Edit)) (start : Boxed.Window) 
     "New keeps only the session library"
   let blank ← play start "%640,450 <c-n>"
   check ((text blank).contains "Tab") "Explain how to start an empty document"
+  let odd ← play blank "<c-3> <tab> 0xf <enter>"
+  check (odd.m.doc.root.isNone && odd.m.offers.isEmpty) "Do not create a cell from half a byte"
+  let bytes ← play odd "F00 <enter> <c-s> <enter>"
+  check (equal bytes.m.doc.root (some (.blob [255, 0])) && text bytes == "0xff00")
+    "Read mixed-case hex in Raw GID"
+  let half ← play bytes "<back> <enter>"
+  check (!half.m.dirty && text half == "0xff0" && sameDocument half.m.doc bytes.m.doc)
+    "Half a byte is a draft over the stored bytes"
+  let changed ← play half "a <enter>"
+  check (equal changed.m.doc.root (some (.blob [255, 10])) &&
+    sameDocument (← play changed "<c-z>").m.doc bytes.m.doc)
+    "Correct an incomplete byte and undo it"
+  let reopened ← play changed "<c-s> <c-n> <c-o> untitled.gid <enter>"
+  check (sameDocument changed.m.doc reopened.m.doc && text reopened == "0xff0a")
+    "Save and reopen a blob"
   let emptyBook ← play blank "<enter> <enter> <esc>"
   check ((text emptyBook).contains "+ Add entry" && emptyBook.m.selection.isNone)
     "Leave a way back into the empty notebook after Escape"
@@ -400,7 +415,7 @@ unsafe def smoke (give : Model → IO (List Model.Edit)) (start : Boxed.Window) 
     "Save and reopen a nested list under a new label"
   let tooBig ← play first "18446744073709551616 <enter>"
   check (sameDocument tooBig.m.doc first.m.doc && tooBig.m.offers.isEmpty && tooBig.m.selection.any
-    (fun s => s.editing.any (fun e => (tooBig.m.numberProblem? e).isSome)))
+    (fun s => s.editing.any (fun e => (tooBig.m.draftProblem? e).isSome)))
     "An oversized integer remains editable without wrapping or creating a named cell"
   let maximum ← play tooBig "<back> 5 <enter>"
   check ((text maximum).contains "18446744073709551615") "Accept the largest unsigned integer"
@@ -444,7 +459,7 @@ unsafe def smoke (give : Model → IO (List Model.Edit)) (start : Boxed.Window) 
   check ((text signed).contains "→ -1 : Float") "Change the sign of an integer in place"
   let unfinished ← play byTab "<c-a> . <enter>"
   check (sameDocument unfinished.m.doc byTab.m.doc && unfinished.m.selection.any
-    (fun s => s.editing.any (fun e => (unfinished.m.numberProblem? e).isSome)) &&
+    (fun s => s.editing.any (fun e => (unfinished.m.draftProblem? e).isSome)) &&
     (text (← play unfinished "5 <enter>")).contains "→ 2.5 : Float")
     "A bare decimal point needs a digit and can be corrected after Return"
   -- Exercise a fresh clipboard before any copy, including the file prompt.

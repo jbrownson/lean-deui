@@ -276,6 +276,12 @@ or a new axiom. -/
 /-- info: 'Progred.Spec.asked_first' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.asked_first
 
+/-- info: 'Progred.Spec.blob_spelling' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.blob_spelling
+
+/-- info: 'Progred.Spec.blob_incomplete' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.blob_incomplete
+
 /-- info: 'Progred.Spec.integer_range' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.integer_range
 

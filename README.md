@@ -446,6 +446,10 @@ The first `=` starts a calculation. Inside it, `=` compares two values.
 Select the plus sign and type `*` Return to multiply the same two numbers.
 Escape cancels a pending change and Ctrl+Z undoes a completed one.
 
+Type `0x` followed by two hex digits per byte to make a blob. In Raw GID
+you can edit the bytes directly. An unfinished byte stays in the editor
+until you complete it or leave the field.
+
 An integer fits in 64 unsigned bits. Typing a decimal point or a minus
 sign in an integer changes it to a Float. It stays a Float if you later
 type a whole number. While a number is incomplete, the editor shows the

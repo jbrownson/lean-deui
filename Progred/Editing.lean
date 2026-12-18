@@ -423,6 +423,15 @@ def oversizedInteger (path : Path) (query : String) : Bool :=
   query.length ≥ 20 && path.getLast? != some (.key Kinds.name) && !bindingSite path &&
     query.toNat?.any (· ≥ UInt64.size)
 
+/-- A blob is written as in a GID file, with two hex digits per byte. -/
+def parseBlob? (s : String) : Option (List UInt8) :=
+  match s.toList with
+  | '0' :: 'x' :: digits => Hex.bytes? digits
+  | _ => none
+
+def blobQuery (path : Path) (query : String) : Bool :=
+  query.startsWith "0x" && !bindingSite path && path.getLast? != some (.key Kinds.name)
+
 /-- The offers for a value at a path, answering a query. -/
 def queriedOffers (m : Model) (path : Path) (query : String) : List Offer :=
   let text (s : String) : Offer := ⟨"\"" ++ s ++ "\"", "text", false, fun m => m.put path (Value.text s)⟩
@@ -441,6 +450,9 @@ def queriedOffers (m : Model) (path : Path) (query : String) : List Offer :=
         | none => []) ++
       (match parseFloat? query with
         | some x => [⟨query, "f64", false, fun m => m.put path (Value.f64 x)⟩]
+        | none => []) ++
+      (match parseBlob? query with
+        | some b => [⟨query, "bytes", false, fun m => m.put path (.blob b)⟩]
         | none => [])
     let makers := basicOffers path
     let kinds : List Offer := (kindsOffered m).map fun (k, name) =>
@@ -449,7 +461,7 @@ def queriedOffers (m : Model) (path : Path) (query : String) : List Offer :=
     let choices := m.contextualOffers path query <|
       searchOffers query (if m.starting path then m.templates else []) makers kinds cells
     -- A new cell with the query as its name: how a parameter is made.
-    let noFallback := query.isEmpty || oversizedInteger path query
+    let noFallback := query.isEmpty || oversizedInteger path query || blobQuery path query
     let named : List Offer :=
       if noFallback then []
       else [⟨query, "cell", true, fun m =>
@@ -524,6 +536,8 @@ def lineWrites (path : Path) (v : Value) (text : String) : Option (List Write) :
       [.set (path ++ [.key Kinds.isa]) (.cell Kinds.f64), payload (Value.bytes8 x.toBits)]
   else if let some x := v.f64? then
     ((readFloat? text).filter (·.toBits != x.toBits)).map fun y => [payload (Value.bytes8 y.toBits)]
+  else if let .blob old := v then
+    ((parseBlob? text).filter (· != old)).map fun b => [.set path (.blob b)]
   else none
 
 def writeLine (m : Model) (path : Path) (text : String) : Model :=
@@ -532,13 +546,19 @@ def writeLine (m : Model) (path : Path) (text : String) : Model :=
 
 /-- A draft may be a valid spelling such as 3.00, or it may not yet
 represent a number. In the latter case show what the document still uses. -/
-def numberProblem? (m : Model) (e : Editing) : Option String := do
+def draftProblem? (m : Model) (e : Editing) : Option String := do
   let sel ← m.selection
   if let .query f _ := e then
-    guard (sel.stage != .label && oversizedInteger sel.path f.text)
+    guard (sel.stage != .label)
+    if blobQuery sel.path f.text && (parseBlob? f.text).isNone then
+      return "Use two hex digits per byte after 0x"
+    guard (oversizedInteger sel.path f.text)
     return "Integer too large · use quotes for text"
   let .draft f := e | none
   let v ← m.at? sel.path
+  if let .blob _ := v then
+    guard (parseBlob? f.text).isNone
+    return "Use two hex digits per byte after 0x"
   let stored ← lineOf v
   if v.u64?.isSome then
     guard ((parseNat? f.text).isNone && (parseFloat? f.text).isNone)
@@ -657,7 +677,7 @@ def typed (m : Model) (c : Char) : Model :=
           if c == ' ' && m.preset.projected && v.kind? == some Kinds.section_ then m.toggleSection sel.path else
           if c == ':' && lambdaAt sel.path then place (sel.path ++ [.key Kinds.returns]) else
           if !m.doc.writable m.library sel.path then m
-          else if m.preset == .raw then (m.selecting (some { sel with editing := some (picker c.toString) }))
+          else if !m.allowsLine sel.path then (m.selecting (some { sel with editing := some (picker c.toString) }))
           else match lineOf v with
             | some text =>
               retype m sel (.of (text ++ c.toString))
@@ -1163,7 +1183,7 @@ def pressedText (m : Model) (along : Path → String → Option (Array Nat × Na
       { m.selecting (some { sel with editing := some (e.moved field.caret field.anchor) }) with
         drag := some drag, typingRun := false }
   | none =>
-    if o.kind == .value && m.preset != .raw && m.doc.writable m.library o.path then
+    if o.kind == .value && m.allowsLine o.path && m.doc.writable m.library o.path then
       ((m.at? o.path).bind lineOf).bind fun text =>
         -- Where the text isn't drawn, the caret goes to its end.
         let (field, drag) := match along o.path text with
@@ -1634,7 +1654,7 @@ def key (r : Reading) (m : Model) (code mods : UInt32) : Model :=
         -- On a line with nothing done in it, as on any value: a peer after
         -- it, or within it. After typing or moving in it, Return ends that:
         -- the caret goes to the end, and a number reads as it was written.
-        else if (m.numberProblem? e).isSome then m
+        else if (m.draftProblem? e).isSome then m
         else if (e.rested || command) && sel.stage == .edge && m.doc.writable m.library sel.path then
           placed r m (if command then within m sel.path shift else peer m sel.path shift)
         else stopTyping m sel

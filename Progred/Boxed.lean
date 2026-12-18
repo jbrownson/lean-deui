@@ -387,7 +387,7 @@ def call (path : Path) (fields : List (CellId × Value)) : Form :=
 def drawn (l : Label) : Form :=
   match l.value with
   | .cell c => cell look w l.path l.opened c
-  | .blob b => t (GidText.hex b) .number (mono := true)
+  | .blob b => .line l.path (GidText.hex b) .number
   | .list items => list w l.path items.toList
   | .record held =>
     let v := l.value
@@ -433,6 +433,7 @@ def value (l : Label) : Form :=
   match editingAt w l.path .edge with
   | some (typed, query) =>
     if query then occ w l.path .value (.line l.path typed .ink true) cell
+    else if let .blob _ := l.value then occ w l.path .value (.line l.path typed .number)
     else if w.preset == .raw then occ w l.path .value (drawn look w l) cell
     else occ w l.path .value (line l.path l.value (some typed)) cell
   | none => occ w l.path .value (drawn look w l) cell
