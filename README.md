@@ -430,6 +430,12 @@ give no bound on the cost of an edit.
 Tab and Shift+Tab go to the next and previous place a value can go.
 With nothing selected they start at the first and last place respectively.
 Type to fill it, use Up and Down to choose an offer, and press Return to take it.
+Tab also takes a typed choice. If that opens a new field, typing continues
+there. Try `=` Tab `+` Tab `2` Tab `3` Return in a blank notebook entry.
+The first `=` starts a calculation. Inside it, `=` compares two values.
+Select the plus sign and type `*` Return to multiply the same two numbers.
+Escape cancels a pending change and Ctrl+Z undoes a completed one.
+
 `[`, `{` and `(` in an empty place make a list, a record and a cell; a
 leading `"` makes text. The arrows move over what's drawn. A record, a
 list or a cell is selected whole, and washed. A text, a number or a name
@@ -493,6 +499,11 @@ own name. When entering an expression, the picker puts the nearest
 matching parameter or let binding first among cells and marks it
 `local`. A binding it shadows is marked `outer`.
 
+[Sum of odd squares](examples/odd-squares.gid) passes functions to
+`filter`, `map`, and `fold`. In a function field, typing a function's name
+offers the function itself first. In an expression, the same name starts
+a call. Change the range count from 10 to 12 to include 11² in the sum.
+
 The **Examples** menu opens the Editor Tour (Ctrl+4), Custom Projections
 (Ctrl+5), or the Inventing on Principle Tree (Ctrl+6). Each opens in the
 current window as an untitled copy with All Projections active. If you
@@ -517,6 +528,7 @@ lake build progred_play && .lake/build/bin/progred_play # plays keys through Pro
 .lake/build/bin/progred_play examples/tour.gid fuzz 300 7 candidates # and how the candidate laws of docs/laws.md fared
 .lake/build/bin/progred examples/projections.gid        # kinds drawn by projections in the document
 .lake/build/bin/progred examples/print-shop.gid         # two functions and three live quotes in cents
+.lake/build/bin/progred examples/odd-squares.gid        # filter, map, and fold over a range
 .lake/build/bin/progred examples/iop-tree.gid           # live Inventing on Principle tree: 2D number scrubbing + vector drawings + source↔drawing links
 .lake/build/bin/progred --bench-draw examples/iop-tree.gid  # evaluated drawing and wheel frames, including the renderer
 lake build gid_show && .lake/build/bin/gid_show 400 examples/tour.gid  # a file's page as text, at a width

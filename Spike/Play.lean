@@ -359,6 +359,45 @@ unsafe def smoke (give : Model → IO (List Model.Edit)) (start : Boxed.Window) 
   let loaded ← play sum "<c-s> <enter> <c-n> <c-o> untitled.gid <enter>"
   check (sameDocument loaded.m.doc sum.m.doc && text loaded == text sum && !loaded.m.dirty)
     "Reopen the notebook with its evaluated result"
+  let callee ← play blank "<tab> <enter> = <enter> call <enter> add"
+  check ((text callee).contains "add {}" && !(text callee).contains "function: add" &&
+    callee.m.offers.head?.any (·.detail == "function")) "Pick a function once in an explicit call"
+  let plus ← play callee "<enter> 2 <enter> <tab> 3 <enter> <home> <left>"
+  check ((text plus).contains "(2 + 3) → 5 : Nat") "Open the first argument of the existing call"
+  let byTab ← play blank "<tab> <enter> = <tab> + <tab> 2 <tab> 3 <enter>"
+  check (sameDocument byTab.m.doc plus.m.doc) "Tab fills a new call from the first argument"
+  let explicit ← play callee "<tab> 2 <tab> 3 <enter>"
+  check (sameDocument explicit.m.doc plus.m.doc) "Tab after choosing a function also fills its first argument"
+  let changing ← play plus "mul"
+  check ((text changing).contains "(2 mul 3)" && sameDocument changing.m.doc plus.m.doc)
+    "Show the query at the operator without committing it"
+  let cancelled ← play changing "<esc>"
+  check (text cancelled == text plus && sameDocument cancelled.m.doc plus.m.doc)
+    "Escape restores the operator"
+  let times ← play cancelled "* <enter>"
+  check ((text times).contains "(2 × 3) → 6 : Nat") "Changing the operator keeps both operands"
+  let sumAgain ← play times "<c-z>"
+  check (sameDocument sumAgain.m.doc plus.m.doc && text sumAgain == text plus)
+    "Undo the entire operator replacement in one step"
+  check (sameDocument (← play sumAgain "<c-s-z>").m.doc times.m.doc) "Redo the operator replacement"
+  -- Switch through a non-infix call so both operators have stored operands.
+  let extra ← play plus "range <tab> 4 <enter> <home> <left> * <tab> 5 <tab> 6 <enter> <home> <left>"
+  let occupied ← play extra "+ <enter>"
+  check ((text occupied).contains "(2 + 3)" && (text occupied).contains "a: 5" &&
+    (text occupied).contains "b: 6" && (text occupied).contains "count: 4" &&
+    sameDocument (← play occupied "<c-z>").m.doc extra.m.doc)
+    "Keep existing operands, expose the other values and undo without losing a field"
+  let odd ← play blank ("<tab> <enter> \"Odd <enter> <enter> lam <enter> odd <enter> <tab> n <enter>" ++
+    " : Nat <enter> : Bool <enter> <tab> = <enter> % <enter> n <enter> <tab> 2 <enter> <tab> 1 <enter>")
+  let square ← play odd ("<enter> lam <enter> square <enter> <tab> n <enter> : Nat <enter>" ++
+    " : Nat <enter> <tab> * <enter> n <enter> <tab> n <enter>")
+  let combine ← play square "<enter> = <enter> fold <enter>"
+  check ((combine.m.offers.take 2).map (fun o => (o.text, o.detail)) ==
+    [("odd", "function"), ("square", "function")]) "Suggest the document's functions by name before typing"
+  let squares ← play combine ("+ <enter> <tab> 0 <enter> <tab> map <enter> square <enter>" ++
+    " <tab> filter <enter> odd <enter> <tab> range <enter> 10 <enter>")
+  check ((text squares).contains "→ 165 : Nat") "Pass functions to fold, map and filter"
+  check ((text (← play squares "<c-a> 12")).contains "→ 286 : Nat") "Recompute the sum of odd squares"
   -- Build two functions with distinct cells for identical parameter names.
   let subtotal ← play blank ("%720,470 <tab> <enter> \"Print <space> shop <enter> <enter> lam <enter> subtotal <enter>" ++
     " <tab> copies <enter> : Nat <enter> <tab> price <enter> : Nat <enter>" ++

@@ -173,7 +173,7 @@
         },
         isa: evaluation,
       },
-      0xfff0: "Return adds an entry after this one. Then type eva, lam, or a quote mark, and Return.",
+      0xfff0: "Return adds an entry after this one. Try = Tab + Tab 2 Tab 3 Return to add 2 and 3.",
       0xfff8: "Backspace deletes. Ctrl+Z undoes. Ctrl+C, X and V copy, cut and paste. Ctrl+S saves.",
     ],
     isa: notebook,

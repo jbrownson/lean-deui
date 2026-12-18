@@ -496,6 +496,55 @@ private theorem mem_searchOffers {o : Model.Offer} {q : String} {ts bs ks cs : L
   unfold Model.searchOffers at h
   split at h <;> simp only [List.mem_append, List.mem_filter, List.not_mem_nil] at h <;> grind
 
+theorem chooseFunction_valid (m : Model) (path : Path) (c : CellId) :
+    ValidStep m (m.chooseFunction path c) := by
+  unfold Model.chooseFunction
+  dsimp only
+  split
+  · exact ValidStep.refl m
+  · next made hw =>
+    apply write_false_fold_valid hw
+    split
+    · exact (openAt_silent made _).toFold
+    · exact (rest_silent made _).toFold
+
+theorem functionOffers_valid (m : Model) (site : Model.FunctionSite) (path : Path)
+    (c : CellId) (name : String) {o : Model.Offer}
+    (h : o ∈ Model.functionOffers site path c name) : ValidStep m (o.take m) := by
+  have href : ValidStep m ((Model.referenceOffer path c name "function").take m) := by
+    unfold Model.referenceOffer
+    dsimp only
+    split
+    · next made hw => exact write_false_fold_valid hw ((unfolded_fold made path).trans (rest_silent _ path).toFold)
+    · exact ValidStep.refl m
+  cases site <;> simp only [Model.functionOffers, List.mem_cons, List.not_mem_nil, or_false] at h
+  · subst o; exact chooseFunction_valid m path c
+  · rcases h with rfl | rfl
+    · exact href
+    · exact put_valid m path _
+  · rcases h with rfl | rfl
+    · exact put_valid m path _
+    · exact href
+
+theorem contextualOffers_valid (m : Model) (path : Path) (query : String) (choices : List Model.Offer)
+    (valid : ∀ x ∈ choices, ValidStep m (x.take m)) {o : Model.Offer}
+    (h : o ∈ m.contextualOffers path query choices) : ValidStep m (o.take m) := by
+  unfold Model.contextualOffers at h
+  split at h
+  · rcases List.mem_append.mp h with h | h <;> exact valid o (List.mem_filter.mp h).1
+  rcases List.mem_append.mp h with h | h
+  · exact valid o h
+  unfold Model.symbolOffers at h
+  split at h
+  · cases h
+  split at h
+  · simp only [List.mem_singleton] at h; subst o; exact putNew_valid m path Kinds.evaluation
+  dsimp only at h
+  generalize List.find? _ Builtin.functions = found at h
+  split at h
+  · cases h
+  · exact functionOffers_valid m _ path _ _ h
+
 theorem queriedOffers_valid (m : Model) (path : Path) (query : String) {o : Model.Offer}
     (h : o ∈ Model.queriedOffers m path query) : ValidStep m (o.take m) := by
   unfold Model.queriedOffers at h
@@ -546,10 +595,7 @@ theorem queriedOffers_valid (m : Model) (path : Path) (query : String) {o : Mode
           split at hmem
           · simp only [List.mem_singleton] at hmem; subst hmem; exact href c m
           · split at hmem
-            · simp only [List.mem_cons, List.not_mem_nil, or_false] at hmem
-              rcases hmem with rfl | rfl
-              · exact put_valid m path _
-              · exact href c m
+            · exact functionOffers_valid m _ path c name hmem
             · simp only [List.mem_singleton] at hmem; subst hmem; exact href c m
         have hnamed : ∀ x ∈ (if query.isEmpty then [] else [⟨query, "cell", true, fun m =>
             let (id, m) := m.fresh
@@ -591,11 +637,11 @@ theorem queriedOffers_valid (m : Model) (path : Path) (query : String) {o : Mode
           · rcases hmain with (h1 | h2) | h3
             · exact hnamed o h1
             · exact hcustom o h2
-            · exact hchoices o h3
+            · exact contextualOffers_valid m path query _ hchoices h3
           · rcases hmain with ((h1 | h2) | h3) | h4
             · exact hread o (List.mem_append.mpr h1)
             · exact hcustom o h2
-            · exact hchoices o h3
+            · exact contextualOffers_valid m path query _ hchoices h3
             · exact hnamed o h4
         · exact htext o htail
 
@@ -841,6 +887,16 @@ theorem arrowed_silent (m : Model) (page : Page) (arrow : Arrow) (start : Bool) 
     split
     · exact select_silent m _ start
     · exact SilentStep.refl m
+
+theorem tabAfterCommit_silent (r : Model.Reading) (hr : ReadingSilent r) (m : Model) (forward : Bool) :
+    SilentStep m (Model.tabAfterCommit r m forward) := by
+  unfold Model.tabAfterCommit
+  split
+  · exact SilentStep.refl m
+  · dsimp only
+    split
+    · exact SilentStep.refl m
+    · exact hr.step m forward true false
 
 theorem tabbed_silent (m : Model) (page : Page) (forward : Bool) :
     SilentStep m (tabbed m page forward) := by
@@ -1169,8 +1225,8 @@ theorem key_valid (r : Model.Reading) (hr : ReadingSilent r) (m : Model) (code m
                     (placed_valid r (valid_ite (within_fold m sel.path _ 32).toValid (peer_fold m sel.path _).toValid))
                     (stopTyping_silent m sel).toValid)))
             apply valid_ite
-              ((valid_ite (commit_valid m) (valid_ite (ValidStep.refl m) (stopTyping_silent m sel).toValid)).trans_silent
-                (hr.step _ _ true false))
+              (valid_ite ((commit_valid m).trans_silent (tabAfterCommit_silent r hr _ _))
+                ((valid_ite (ValidStep.refl m) (stopTyping_silent m sel).toValid).trans_silent (hr.step _ _ true false)))
             apply valid_ite
               (valid_ite (valid_ite (stopTyping_silent m sel).toValid (selecting_silent m none).toValid)
                 (leave_silent r m sel).toValid)

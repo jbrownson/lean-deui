@@ -152,15 +152,15 @@ def matchRank (query text : String) : Option Nat :=
     else if (t.splitOn q).length > 1 then some 1
     else none
 
-/-- The cells a value can refer to by name: the document's named cells, and
-the library's values, lambdas, and functions. -/
+/-- The document's cells in name order, followed by the library's values,
+lambdas and functions in the order the library supplies them. -/
 def namedCells (m : Model) : List (CellId × String × Value) :=
   let doc := m.doc.cells.toList.filterMap fun (c, v) => (m.doc.name? m.library c).map (c, ·, v)
   let lib := m.library.filterMap fun (c, v) =>
     if v.kind? == some Kinds.valueWrapper || v.kind? == some Kinds.leanFunction || v.kind? == some Kinds.lambda then
       (m.doc.name? m.library c).map (c, ·, v)
     else none
-  doc ++ lib
+  doc.mergeSort (fun a b => a.2.1 ≤ b.2.1) ++ lib
 
 /-- The kinds a new record can be of: the library's (including external
 library documents) and the document's defs. -/
@@ -280,9 +280,71 @@ def bindingOffer (path : Path) (bound : List (CellId × String)) (binding : Cell
   let nearest := bound.find? (·.2 == binding.2)
   referenceOffer path binding.1 binding.2 (if nearest == some binding then "local" else "outer")
 
+/-- The function of an existing call, an argument that takes a function
+(such as the combining function of fold), or an ordinary value. -/
+inductive FunctionSite where
+  | callee
+  | argument
+  | value
+  deriving DecidableEq
+
+def functionSite (m : Model) (path : Path) : FunctionSite := Id.run do
+  let some (.key key) := path.getLast? | return .value
+  let some parent := m.at? path.dropLast | return .value
+  if parent.kind? != some Kinds.call then return .value
+  if key == Kinds.function then return .callee
+  let some (.cell c) := parent.field? Kinds.function | return .value
+  let some f := Builtin.function? c | return .value
+  -- Use the builtin parameter's identity, independent of displayed names.
+  if f.params.contains (key, "function") then return .argument
+  return .value
+
+/-- An operand follows its side of the operator. A stored field under
+the new key takes precedence and leaves the old field intact. -/
+def moveOperand (path : Path) (call : Value) (src dst : CellId) : List Write :=
+  match call.field? src, call.field? dst with
+  | some value, none => [.delete (path ++ [.key src]), .set (path ++ [.key dst]) value]
+  | _, _ => []
+
+/-- Only the built-in infix notation gives arguments a common meaning
+by position. Other calls keep their arguments by key. -/
+def operatorMoves (path : Path) (call : Value) (to : CellId) : List Write := Id.run do
+  let some (.cell fromId) := call.field? Kinds.function | return []
+  let some old := Builtin.function? fromId | return []
+  let some new := Builtin.function? to | return []
+  if old.symbol.isNone || new.symbol.isNone then return []
+  let [(a, _), (b, _)] := old.params | return []
+  let [(x, _), (y, _)] := new.params | return []
+  return moveOperand path call a x ++ moveOperand path call b y
+
+/-- Fill the existing call in one undo step. Open its first missing
+argument or keep the selected function when all arguments are present. -/
+def chooseFunction (m : Model) (path : Path) (c : CellId) : Model :=
+  let parent := path.dropLast
+  let moves := (m.at? parent).map (fun call => operatorMoves parent call c) |>.getD []
+  match m.write (.set path (.cell c) :: moves) with
+  | none => m
+  | some made =>
+    let missing := (made.at? parent).bind fun call =>
+      (made.paramsOf call).find? fun key => (call.field? key).isNone
+    match missing with
+    | some key => made.openAt (parent ++ [.key key])
+    | none => made.rest path
+
+/-- Offer a function itself where one is expected. Elsewhere its first
+offer starts a new call. -/
+def functionOffers (site : FunctionSite) (path : Path) (c : CellId) (name : String) : List Offer :=
+  let reference := referenceOffer path c name "function"
+  let call : Offer := ⟨name, "call", false, fun m => m.put path (Value.ofKind Kinds.call [(Kinds.function, .cell c)])⟩
+  match site with
+  | .callee => [⟨name, "function", false, fun m => m.chooseFunction path c⟩]
+  | .argument => [reference, call]
+  | .value => [call, reference]
+
 /-- Local references precede the remaining named cells. Functions also
 offer a call. -/
 def cellOffers (m : Model) (path : Path) : List Offer :=
+  let site := m.functionSite path
   let bound := m.bindingsAt path
   let others := (namedCells m).filter fun (c, _, _) => !(bound.any (·.1 == c))
   bound.map (bindingOffer path bound) ++
@@ -292,7 +354,7 @@ def cellOffers (m : Model) (path : Path) : List Offer :=
     let isType := ((Builtin.function? c).map (·.params.isEmpty)).getD false
     if isType then [{ reference with detail := "type" }]
     else if v.kind? == some Kinds.lambda || v.kind? == some Kinds.leanFunction then
-      [⟨name, "call", false, fun m => m.put path (Value.ofKind Kinds.call [(Kinds.function, .cell c)])⟩, reference]
+      functionOffers site path c name
     else [reference]
 
 /-- Searching still reaches ordinary values. An exact match precedes
@@ -303,6 +365,33 @@ def searchOffers (query : String) (templates makers kinds cells : List Offer) : 
   let ranked (rank : Nat) := candidates.filter fun o =>
     matchRank query o.text == some rank && (query.isEmpty || o.text != query)
   exact ++ ranked 0 ++ ranked 1
+
+/-- A notebook entry can start a calculation with '='. Inside an
+expression the same key denotes equality. Operators can be typed as
+drawn or with their keyboard equivalents. -/
+def symbolOffers (m : Model) (path : Path) (query : String) : List Offer :=
+  if query.isEmpty || m.preset == .raw then []
+  else if query == "=" && path.dropLast == Display.entriesPath &&
+      (m.doc.root.bind Value.kind?) == some Kinds.notebook then
+    [⟨"evaluation", "kind", true, fun m => m.putNew path Kinds.evaluation⟩]
+  else
+    let symbol := match query with
+      | "*" => "×"
+      | "<=" => "≤"
+      | "->" => "→"
+      | "==" => "="
+      | s => s
+    match Builtin.functions.find? (fun f => f.symbol == some symbol && f.name != query) with
+    | none => []
+    | some f => functionOffers (m.functionSite path) path f.id f.name
+
+/-- Start a function picker with functions. An explicit name, including
+a local named like a symbol, wins over a keyboard abbreviation. -/
+def contextualOffers (m : Model) (path : Path) (query : String) (matches_ : List Offer) : List Offer :=
+  if query.isEmpty && m.functionSite path != .value then
+    let preferred (o : Offer) := o.detail == "function" || o.detail == "local"
+    matches_.filter preferred ++ matches_.filter (fun o => !(preferred o))
+  else matches_ ++ m.symbolOffers path query
 
 /-- A declaration site, where a new name introduces a variable. -/
 def bindingSite (path : Path) : Bool :=
@@ -329,7 +418,8 @@ def queriedOffers (m : Model) (path : Path) (query : String) : List Offer :=
     let kinds : List Offer := (kindsOffered m).map fun (k, name) =>
       ⟨name, "kind", true, fun m => m.putNew path k⟩
     let cells := cellOffers m path
-    let choices := searchOffers query (if m.starting path then m.templates else []) makers kinds cells
+    let choices := m.contextualOffers path query <|
+      searchOffers query (if m.starting path then m.templates else []) makers kinds cells
     -- A new cell with the query as its name: how a parameter is made.
     let named : List Offer :=
       if query.isEmpty then []
@@ -1364,6 +1454,15 @@ def promptPressed (m : Model) (p : Prompt) (on : Nat) : Model :=
   else if on == Prompt.cancelTag then promptClosed m
   else m
 
+/-- A commit that opened a picker has already moved to the next place.
+Otherwise Tab moves on from the committed value, keeping it selected
+if there is nowhere else to go. -/
+def tabAfterCommit (r : Reading) (made : Model) (forward : Bool) : Model :=
+  if made.selection.any (fun s => s.editing.any (·.picker)) && r.drawn made then made
+  else
+    let next := r.step made forward true false
+    if next.selection.isNone && r.drawn made then made else next
+
 /-- A key pressed. -/
 def key (r : Reading) (m : Model) (code mods : UInt32) : Model :=
   let shift := Deui.App.Mods.has mods Deui.App.Mods.shift
@@ -1435,11 +1534,8 @@ def key (r : Reading) (m : Model) (code mods : UInt32) : Model :=
           placed r m (if command then within m sel.path shift else peer m sel.path shift)
         else stopTyping m sel
       else if code == keyTab then
-        let m :=
-          if e.picker && !typed.text.isEmpty then commit m
-          else if sel.stage == .label then m
-          else stopTyping m sel
-        r.step m (!shift) true false
+        if e.picker && !typed.text.isEmpty then tabAfterCommit r (commit m) (!shift)
+        else r.step (if sel.stage == .label then m else stopTyping m sel) (!shift) true false
       else if code == keyEscape then
         -- A query over a value gives the value back; a line is let go of,
         -- with nothing selected, as any value is.

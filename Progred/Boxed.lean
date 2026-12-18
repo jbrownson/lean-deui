@@ -361,14 +361,18 @@ def call (path : Path) (fields : List (CellId × Value)) : Form :=
     | _ => none
   match symbol, params with
   | some sym, [a, b] =>
-    let op := occ w (path ++ [.key Kinds.function]) .value (dim (" " ++ sym ++ " "))
+    let fnPath := path ++ [.key Kinds.function]
+    let token := match editingAt w fnPath .edge with
+      | some _ => at_ w path fields Kinds.function
+      | none => occ w fnPath .value (dim sym)
+    let op := Form.row [dim " ", token, dim " "]
     withFields look w path fields [Kinds.function, a, b]
       (.around .paren (.row [at_ w path fields a, op, at_ w path fields b]))
   | _, _ =>
     let head := at_ w path fields Kinds.function
     let extra := (ordered look fields).filter fun (l, _) =>
       l != Kinds.isa && l != Kinds.function && !params.contains l
-    let pending := if selectedAmong w path params then [] else pendingField look w path fields
+    let pending := if selectedAmong w path (Kinds.function :: params) then [] else pendingField look w path fields
     let parts := params.map (field look w path fields) ++ (extra.map fun (l, _) => field look w path fields l) ++
       pending ++ newLabel w path
     .row [head, t " ", braced parts]

@@ -694,7 +694,10 @@ driven under Xvfb):
   document, the selection and folds; Space folds a cell; clicks select, and
   take an offer; the wheel scrolls; the window resizes. If a projection
   draws the same place twice, Tab uses its first occurrence in both
-  directions (`Piece.seek_nearest`, `Spec.tab_progress`).
+  directions (`Piece.seek_nearest`, `Spec.tab_progress`). Tab commits a
+  typed choice and stays in a picker that opens as a result
+  (`Spec.tab_opens_picker`). With no further stop it keeps the value
+  just entered selected.
   Return on a call's argument or an evaluation's expression adds a peer of
   the entry they're in, not a field on the call. Up and Down go to the
   first stop of the line above or below, as the Rust version's do.
@@ -811,6 +814,16 @@ driven under Xvfb):
   parameter's type cell opens the enclosing function's result type.
   The smoke test builds the calculator in `examples/print-shop.gid` from scratch,
   changes the discount, renames a parameter and reopens the result.
+- In a root notebook entry, `=` offers an evaluation. Inside an expression
+  it offers equality. Built-in operators accept their displayed symbols
+  and the keyboard spellings `*`, `<=`, `->` and `==`. In an existing call,
+  choosing the function opens its first missing argument. Switching
+  between infix operators carries over the left and right operands
+  (`Spec.change_operator`). A field already occupying a destination stays
+  there, with the original operand still available as an extra field.
+  The function arguments of `map`, `filter` and `fold` offer references
+  before calls, as exercised in `examples/odd-squares.gid`. After local
+  bindings come document functions in name order, then library functions.
 - Custom `offers` on definitions (a field def's `offers` list ranks custom
   offers first when filling that field, `customOffers_included`) and external
   `.gid` document libraries (`--lib <file.gid>` on the command line or a

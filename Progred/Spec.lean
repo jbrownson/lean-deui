@@ -133,6 +133,21 @@ theorem tab_progress (p : Boxed.Piece) (forward : Bool) (i : Nat) (o : Occ) (sel
       (if forward then i < j else j < i) := by
   cases forward <;> exact Boxed.Piece.seek_progress p _ _ _ _ found atSel
 
+/-- If taking the typed choice opens a visible picker, Tab leaves the
+selection there. It cannot skip the first argument of a new call. -/
+theorem tab_opens_picker (r : Model.Reading) (m : Model) (sel : Selection)
+    (f : Deui.Field) (i : Nat) (selected : m.selection = some sel)
+    (query : sel.editing = some (.query f i)) (typed : f.text.isEmpty = false)
+    (opened : m.commit.selection.any (fun s => s.editing.any (·.picker)) = true)
+    (visible : r.drawn m.commit = true) :
+    Model.key r m Model.keyTab 0 = m.commit := by
+  unfold Model.key
+  rw [selected]
+  dsimp only
+  rw [query]
+  change (if true && !f.text.isEmpty then Model.tabAfterCommit r m.commit true else _) = _
+  simp only [typed, Bool.not_false, Bool.and_self, ↓reduceIte, Model.tabAfterCommit, opened, visible]
+
 /-- **Space folds a selected section.** Only its visibility changes.
 The document, selection, undo and redo stacks stay as they were. -/
 theorem section_space (m : Model) (path : Path) (fields : Record)
@@ -755,6 +770,8 @@ theorem root_search (m : Model) (empty : m.doc.root = none) (projected : m.prese
   apply List.mem_append_left
   apply List.mem_append_left
   apply List.mem_append_right
+  simp only [Model.contextualOffers, typed, Bool.false_and, Bool.false_eq_true, ↓reduceIte]
+  apply List.mem_append_left
   have kinds : o ∈ m.templates ∨ o ∈ Model.basicOffers [] ∨ o ∈ m.cellOffers [] ∨
       o ∈ (m.kindsOffered.map fun (k, name) => (⟨name, "kind", true, fun m => m.putNew [] k⟩ : Model.Offer)) := by
     rcases offered with h | h | h | ⟨k, name, h, rfl⟩
@@ -806,6 +823,40 @@ theorem local_reference_first (m : Model) (path : Path) (query : String)
         simpa [Model.bindingOffer, Model.referenceOffer, miss] using ih h
   simp only [Model.searchOffers, typed, Bool.false_eq_true, ↓reduceIte, List.nil_append,
     Model.cellOffers, List.append_assoc, List.head?_append, first _ found, Option.some_or]
+
+/-- Changing a binary operator keeps its left and right operands in
+place. The edit changes the function and moves those two values to the
+new keys, provided neither destination already has a value. -/
+theorem change_operator (m : Model) (path : Path) (call : Value) (old new : CellId)
+    (f g : Builtin.Function) (a b x y : CellId) (left right : Value)
+    (parent : m.at? path.dropLast = some call)
+    (current : call.field? Kinds.function = some (.cell old))
+    (before : Builtin.function? old = some f) (after : Builtin.function? new = some g)
+    (infixBefore : f.symbol.isNone = false) (infixAfter : g.symbol.isNone = false)
+    (src : f.params.map Prod.fst = [a, b]) (dst : g.params.map Prod.fst = [x, y])
+    (lhs : call.field? a = some left) (rhs : call.field? b = some right)
+    (freeLeft : call.field? x = none) (freeRight : call.field? y = none) :
+    let key (k : CellId) := path.dropLast ++ [.key k]
+    (m.chooseFunction path new).doc =
+      (Model.Write.madeAll m.doc [.set path (.cell new), .delete (key a), .set (key x) left,
+        .delete (key b), .set (key y) right]).getD m.doc := by
+  have two (ps : List (CellId × String)) (i j : CellId) (h : ps.map Prod.fst = [i, j]) :
+      ∃ s t, ps = [(i, s), (j, t)] := by
+    match ps with
+    | [(k, s), (l, t)] => simp at h; exact ⟨s, t, by simp [h]⟩
+    | [] | [_] | _ :: _ :: _ :: _ => simp at h
+  obtain ⟨_, _, hf⟩ := two _ _ _ src
+  obtain ⟨_, _, hg⟩ := two _ _ _ dst
+  have moves : Model.operatorMoves path.dropLast call new =
+      [.delete (path.dropLast ++ [.key a]), .set (path.dropLast ++ [.key x]) left,
+       .delete (path.dropLast ++ [.key b]), .set (path.dropLast ++ [.key y]) right] := by
+    simp [Model.operatorMoves, current, before, after, infixBefore, infixAfter, hf, hg,
+      Model.moveOperand, lhs, rhs, freeLeft, freeRight]
+  simp only [Model.chooseFunction, parent, Option.map_some, moves, Option.getD_some,
+    ← Model.write_doc m _ false]
+  split
+  · next hw => rw [hw]; rfl
+  · next made hw => rw [hw]; split <;> rfl
 
 /-- Any offer declared in `Kinds.offers` on a field cell `l` appears in `Model.valueOffers`. -/
 theorem customOffers_included (m : Model) (path : Path) (l : CellId) (def_ : Value)
