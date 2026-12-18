@@ -74,6 +74,9 @@ structure Model extends Read where
   /-- Whether the last write was typing in a line, which the next
   keystroke's write joins rather than adding an undo step. -/
   typingRun : Bool := false
+  /-- Horizontal aim for consecutive vertical arrows. A short row may
+  put the caret well before this position. -/
+  columnGoal : Option Nat := none
   /-- While the pointer, pressed in a line of text, is still down: the
   place in the text it was pressed at, and which press of a row that was.
   Moving it selects, by words after a second press. -/
@@ -188,7 +191,10 @@ def _root_.Progred.Change.apply (c : Change) (m : Model) : Model :=
 /-- The model changed, the change noted. Not for other files: what they
 change is an aside (`change`) or a step (`enact`). -/
 private def noting (m : Model) (c : Change) : Model :=
-  { m with toRead := c.read m.toRead, log := c :: m.log, noted := by rw [List.foldr_cons, ← m.noted] }
+  let columnGoal := match c with
+    | .select _ | .write .. | .document _ => none
+    | _ => m.columnGoal
+  { m with toRead := c.read m.toRead, log := c :: m.log, columnGoal, noted := by rw [List.foldr_cons, ← m.noted] }
 
 /-- Whether a change is to the document. Those are made as steps, which
 can be taken back; the rest, the selection, the folds and what Lean gave,

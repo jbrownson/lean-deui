@@ -104,10 +104,15 @@ def tabbed (m : Model) (page : Page) (forward : Bool) : Model :=
   | some o => m.select o
   | none => m.change (.select none)
 
+/-- Where the carets stand in a line's text as it's drawn, in pixels of
+the screen's from its start. -/
+def carets (l : Look) (text : String) : Array Nat := (Font.sans.caretsAt l.size text).map (·.count)
+
 /-- Reading the page a model is laid out as, for the editor's handlers
 (`Model.Reading`): whether the selection is drawn, and where the keys
 take it. -/
-def reading (laid : Model → Page) : Model.Reading where
+def reading (laid : Model → Page) (l : Look) : Model.Reading where
+  carets := Boxed.carets l
   drawn m := (laid m).drawn
   step m forward tab start :=
     let page := laid m
@@ -168,10 +173,6 @@ def hitAt (piece : Piece) (p : Point) : Option PointerHit :=
 
 /-- The occurrence selected by a plain click, also previewed on hover. -/
 def occAt (piece : Piece) (p : Point) : Option Occ := (hitAt piece p).map (·.target)
-
-/-- Where the carets stand in a line's text as it's drawn, in pixels of
-the screen's from its start. -/
-def carets (l : Look) (text : String) : Array Nat := (Font.sans.caretsAt l.size text).map (·.count)
 
 /-- How far along a text's room a point is, in pixels of the screen's;
 nothing, before it. -/

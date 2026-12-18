@@ -189,6 +189,9 @@ or a new axiom. -/
 /-- info: 'Progred.Spec.reveal_across' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.reveal_across
 
+/-- info: 'Progred.Spec.reveal_wide_caret' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.reveal_wide_caret
+
 /-- info: 'Progred.Boxed.Window.wheels_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Boxed.Window.wheels_ok
 
@@ -299,6 +302,9 @@ or a new axiom. -/
 
 /-- info: 'Progred.Spec.scroll_within' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.scroll_within
+
+/-- info: 'Progred.Spec.reset_panes' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.reset_panes
 
 /-- info: 'Progred.Spec.key_shows' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.key_shows

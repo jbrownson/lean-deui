@@ -35,7 +35,8 @@ module does.
   is one edit. Every place and length in it is pixels, by its type. A group's children are edited by position, and `shift`
   translates every child from a position on, so a column takes a change in
   one edit. `hit` finds the topmost target under a point, as its path
-  through each group's children and its tag.
+  through each group's children and its tag. A clipped group constrains
+  both drawing and hit testing to its rectangle.
 - `Column.lean`: rows stacked from the top, each as tall as it says. Its
   derivative turns an edit to the rows into a few edits to its scene:
   inserting a row inserts it and shifts the rows below down, deleting one
@@ -327,7 +328,9 @@ The View menu
 off), and Raw GID (pure cells by short ID, hex blobs, lists, and records —
 including strings, numbers, and booleans), and Split Pane (`Ctrl+\`, switch with
 `Ctrl+Shift+\` or clicking the other pane) shows two views of the same document
-side by side.
+side by side. Each pane scrolls independently in both directions. Hover
+previews the target under the pointer in either pane. Opening a document
+returns both views to the top left.
 A field's `offers` can supply custom picker suggestions, external `.gid` files
 can be loaded as read-only libraries (`--lib <file.gid>` or a document's
 `libraries` field), and Skinny supports `let` bindings, record and list helpers
@@ -453,6 +456,9 @@ on an empty line the value itself. Ctrl+C and Ctrl+X copy and cut what's
 selected of the text, or with none selected the value; Ctrl+V puts text
 into the line, and a copied record, list or cell in the line's place.
 Text literals keep pasted line breaks. Shift+Return inserts one.
+Home and End move within the current line. Ctrl+Home and Ctrl+End reach
+the ends of the entire field. Up and Down aim for the same horizontal
+position even when passing through a shorter line.
 Saving or moving the caret ends a run of typing. Cut and paste each get
 their own undo step. Undo or redo back to the saved version clears the
 unsaved marker.
@@ -538,7 +544,8 @@ with), which most systems have.
 For editor changes, run both `lake test` and `bash Spike/window.sh` after
 building the editor. The second uses `xvfb-run`, `xdotool`, and ImageMagick
 to exercise the real clipboard, file and window title. It compares the
-pixels after paste, undo and reopening in a fresh process. It prints the
+pixels after paste, undo and reopening in a fresh process. It also checks
+that scrolling one pane leaves the other in place. It prints the
 temporary directory with the screenshots for visual review.
 
 The to-do list's view shows what fits the window's height at launch, and

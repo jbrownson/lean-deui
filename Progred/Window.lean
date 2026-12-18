@@ -59,10 +59,11 @@ structure Window where
   /-- How far down the page, with its margins, the top of the room under
   the menu bar is. -/
   scroll : Offset := 0
-  /-- Horizontal pan of the full page, for expressions wider than the window. -/
+  /-- Horizontal pan of the active page. -/
   across : Offset := 0
   /-- Scroll offset of the inactive pane when split. -/
   otherScroll : Offset := 0
+  otherAcross : Offset := 0
   pointer : Option Point := none
   layout : Kept (paneSetting d width m.split.isSome) m := Kept.of _ _
   other : Option (Kept (paneSetting d width true) (Editor.otherModel m)) := none
@@ -109,7 +110,8 @@ def origin (w : Window) : Point :=
   ⟨((w.activeX + w.margin : Pixels) : Offset) - w.across, ((w.bar + w.margin : Pixels) : Offset) - w.scroll⟩
 
 /-- Where the inactive page's top left is, from the window's. -/
-def otherOrigin (w : Window) : Point := ⟨w.otherX + w.margin, ((w.bar + w.margin : Pixels) : Offset) - w.otherScroll⟩
+def otherOrigin (w : Window) : Point :=
+  ⟨((w.otherX + w.margin : Pixels) : Offset) - w.otherAcross, ((w.bar + w.margin : Pixels) : Offset) - w.otherScroll⟩
 
 /-- What of a page at `orig` the window shows: what's in it, and a little past
 its edges, for an outline of something just out of it. -/
@@ -191,7 +193,7 @@ def edited (w : Window) (es : List Model.Edit) : Window :=
           (w.layout.moved sSplit (Editor.retargetEdits es w.m (Editor.otherModel m')))
       w.notingReset { w with
         m := m', takenUp := Editor.run_base es w.m w.takenUp,
-        scroll := w.otherScroll, otherScroll := w.scroll,
+        scroll := w.otherScroll, otherScroll := w.scroll, across := w.otherAcross, otherAcross := w.across,
         layout := layout', other := some other' }
     | none =>
       let made := w.layout.next s' es
@@ -224,19 +226,18 @@ private def fittedSize (w : Window) (d : Density) (width height : Pixels) : Wind
   let other' := w.other.map fun k => k.moved (paneSetting d width true) []
   w.noting { w with d, width, height, layout := made.1, other := other' } made.2
 
-/-- Keep horizontal movement within the document. The editor's two
-independent views have no horizontal clip at their shared edge. -/
-def withinWidth (w : Window) (x : Offset) : Offset :=
-  if x.count ≤ 0 || w.m.split.isSome then 0
-  else
-    .ofDevice (min x.count (w.page.width - w.setting.room).count)
+/-- Clamp the pan to the part of this page wider than its pane. -/
+def withinWidth (w : Window) (x : Offset) (page : Page := w.page) : Offset :=
+  if x.count ≤ 0 then 0
+  else .ofDevice (min x.count (page.width - w.setting.room).count)
 
 /-- The window scrolled to a point on the active page. -/
 def scrolled (w : Window) (to : Offset) (across : Offset := w.across) : Window :=
   if to = w.scroll ∧ across = w.across then w else w.noting { w with scroll := to, across } []
 
-/-- The inactive split pane scrolled to so far down its page. -/
-def scrolledOther (w : Window) (to : Offset) : Window := { w with otherScroll := to }
+/-- The inactive pane gets its own view of the shared document. -/
+def scrolledOther (w : Window) (to across : Offset) : Window :=
+  { w with otherScroll := to, otherAcross := across }
 
 /-- The window with the pointer somewhere, or nowhere. -/
 def pointed (w : Window) (to : Option Point) : Window := { w with pointer := to }
@@ -247,7 +248,7 @@ and only what they touch is laid out. -/
 def pageFor (w : Window) (m : Model) : Page := ⟨(w.layout.moved w.setting m.emitted).pieces⟩
 
 /-- What the editor's handlers read of what's drawn, in this window. -/
-def reading (w : Window) : Model.Reading := Boxed.reading w.pageFor
+def reading (w : Window) : Model.Reading := Boxed.reading w.pageFor w.look
 
 /-- Something over the document, placed: where its baseline starts from
 the window's top left. -/
@@ -427,13 +428,22 @@ def grounding (w : Window) : Model × Bool :=
       (if r.drawn rested then rested else m.selecting none, true)
   | none => (m, false)
 
+/-- A replacement, edit or resize can shrink the other page as well. -/
+def fitOther (w : Window) (top : Bool) : Window :=
+  let otherScroll := if top then 0 else
+    (w.other.map fun k => w.withinHeight k.height w.otherScroll).getD 0
+  let otherAcross := if top then 0 else
+    (w.other.map fun k => w.withinWidth w.otherAcross ⟨k.pieces⟩).getD 0
+  w.scrolledOther otherScroll otherAcross
+
 /-- A window scrolled as settling asks: to the top, for a document just
 opened; to its selection, where that's to be shown; and no further than
 its page goes. -/
 def scrolledTo (w : Window) (top reveal : Bool) : Window :=
   let w := if top then w.scrolled 0 0 else w
   let w := if reveal then w.revealing else w
-  w.scrolled (w.withinHeight w.layout.height w.scroll) (w.withinWidth w.across)
+  let active := w.scrolled (w.withinHeight w.layout.height w.scroll) (w.withinWidth w.across)
+  active.fitOther top
 
 /-- A window whose model an event or the world outside has edited, or
 whose size has changed, with what follows: the selection is somewhere
@@ -544,13 +554,14 @@ def wheel (w : Window) (e : Wheel) (move : Offset → Offset → Window) : Windo
   if w.m.prompt.isSome then w
   else
     let by_ := Offset.ofDevice (e.dy * (w.d.px 40).count.toFloat).toInt64.toInt
-    let across := if e.dx == 0 then w.across else
-        w.withinWidth (w.across - Offset.ofDevice (e.dx * (w.d.px 40).count.toFloat).toInt64.toInt)
+    let pan (page : Page) (across : Offset) :=
+      if e.dx == 0 then across else
+        w.withinWidth (across - Offset.ofDevice (e.dx * (w.d.px 40).count.toFloat).toInt64.toInt) page
     if w.inOtherPane (App.pointAt e.x e.y) then
       match w.other with
-      | some k => w.scrolledOther (w.withinHeight k.height (w.otherScroll - by_))
-      | none => move (w.withinHeight w.layout.height (w.scroll - by_)) across
-    else move (w.withinHeight w.layout.height (w.scroll - by_)) across
+      | some k => w.scrolledOther (w.withinHeight k.height (w.otherScroll - by_)) (pan ⟨k.pieces⟩ w.otherAcross)
+      | none => move (w.withinHeight w.layout.height (w.scroll - by_)) (pan w.page w.across)
+    else move (w.withinHeight w.layout.height (w.scroll - by_)) (pan w.page w.across)
 
 /-- An event answered: the window with what's its own done, which is its
 size and density, settled, since the page is laid out again for them;
@@ -677,12 +688,16 @@ theorem revealing_page (w : Window) : w.revealing.page = w.page := by
   · rfl
   · exact scrolled_page _ _ _
 
+theorem fitOther_m (w : Window) (top : Bool) : (w.fitOther top).m = w.m := rfl
+
+theorem fitOther_page (w : Window) (top : Bool) : (w.fitOther top).page = w.page := rfl
+
 theorem scrolledTo_m (w : Window) (top reveal : Bool) : (w.scrolledTo top reveal).m = w.m := by
-  cases top <;> cases reveal <;> simp only [scrolledTo, scrolled_m, revealing_m, Bool.false_eq_true, ↓reduceIte]
+  cases top <;> cases reveal <;> simp only [scrolledTo, fitOther_m, scrolled_m, revealing_m, Bool.false_eq_true, ↓reduceIte]
 
 theorem scrolledTo_page (w : Window) (top reveal : Bool) : (w.scrolledTo top reveal).page = w.page := by
   cases top <;> cases reveal <;>
-    simp only [scrolledTo, scrolled_page, revealing_page, Bool.false_eq_true, ↓reduceIte]
+    simp only [scrolledTo, fitOther_page, scrolled_page, revealing_page, Bool.false_eq_true, ↓reduceIte]
 
 theorem edited_m (w : Window) (es : List Model.Edit) : (w.edited es).m = run Editor.edits es w.m := by
   unfold edited
@@ -839,10 +854,10 @@ inductive Hover where
 
 /-- A canvas takes precedence over its enclosing occurrence, including
 in blank areas. A menu, prompt, drag or card suppresses document hover. -/
-def hovered (w : Window) (laid : Laid) : Option Hover := do
+def hovered (w : Window) (laid : Laid) (other : Bool := false) : Option Hover := do
   if w.m.menu.isSome || w.m.prompt.isSome || w.m.drag.isSome || w.m.scrub.isSome then none else
   let p ← w.pointer
-  if (laid.targetAt p).isSome || w.inOtherPane p then none else
+  if (laid.targetAt p).isSome || w.inOtherPane p != other then none else
   let point := p - laid.origin
   let (at_, piece) ← laid.page.pieceAt point
   let rooms := piece.fitted.placed.roomsAt (point - at_)
@@ -985,17 +1000,21 @@ def paneHighlights (w : Window) (page : Page) (v : View) (active : Bool)
   (mistaken ++ same ++ alike ++ pointed ++ fromLink ++ selected ++ carets, graphics)
 
 /-- The inactive split pane's full scene (its washes and visible parts) at `w.otherOrigin`. -/
-def otherPaneScene (w : Window) (k : Kept (paneSetting w.d w.width true) (Editor.otherModel w.m)) : Scene :=
+def otherPaneScene (w : Window) (laid : Laid) (k : Kept (paneSetting w.d w.width true) (Editor.otherModel w.m)) : Scene :=
   let v := w.viewAt w.otherOrigin
   let page : Page := ⟨k.pieces⟩
-  let (back, front) := paneHighlights w (page.presented v) v false none
-  .group w.otherOrigin (.group ⟨0, 0⟩ (back.map .shape) :: parts.f (v, page.pieces) :: front)
-
-/-- Opaque paper mask over the right split half under the menu bar, preventing
-any rightward overflow from the left pane from bleeding across the divider. -/
-def rightMask (w : Window) : Scene :=
-  let half : Pixels := w.width.half
-  .shape (.fill (rectangle half w.bar (w.width - half) (w.height - w.bar)) Editor.paper)
+  let shown := page.presented v
+  let hover := w.hovered ⟨shown, w.otherOrigin, laid.overs⟩ true
+  let (back, front) := paneHighlights w shown v false hover
+  -- The active page is retained underneath. Cover its overflow with
+  -- paper, and confine the other page to that same rectangle.
+  let corner : Point := ⟨w.otherX, w.bar⟩
+  let width := if w.otherX == 0 then w.width.half else w.width - w.width.half
+  let height := w.height - w.bar
+  let paper := Scene.shape (.fill (rectangle 0 0 width height) Editor.paper)
+  let contents := Scene.group (w.otherOrigin - corner)
+    (.group ⟨0, 0⟩ (back.map .shape) :: parts.f (v, page.pieces) :: front)
+  .clip corner [paper, contents] width height
 
 /-- The two layers around the retained page. The lower one is relative
 to the page, the upper one to the window. Keep graphic accents below
@@ -1006,18 +1025,12 @@ def layers (w : Window) (laid : Laid) : Scene × Scene :=
   let accents := if front.isEmpty then [] else [Scene.group w.origin front]
   let overs := laid.overs.map fun o => o.placed.scene.translate o.at_
   match w.other, w.m.split with
-  | some k, some (_, rightActive) =>
+  | some k, some _ =>
     let half : Pixels := w.width.half
     let divider := Scene.shape (.fill (rectangle half w.bar (w.d.px 1) (w.height - w.bar)) (w.look.color .delimiter))
     let activeBar := Scene.shape (.fill (rectangle w.activeX w.bar half (w.d.px 2)) Editor.accent)
-    let other := w.otherPaneScene k
-    let decor := divider :: activeBar :: overs
-    if rightActive then
-      let shift : Point := ⟨0, 0⟩ - w.origin
-      (.group ⟨0, 0⟩ (other.translate shift :: w.rightMask.translate shift :: washes),
-       .group ⟨0, 0⟩ (accents ++ decor))
-    else
-      (.group ⟨0, 0⟩ washes, .group ⟨0, 0⟩ (accents ++ w.rightMask :: other :: decor))
+    let other := w.otherPaneScene laid k
+    (.group ⟨0, 0⟩ washes, .group ⟨0, 0⟩ (accents ++ other :: divider :: activeBar :: overs))
   | _, _ => (.group ⟨0, 0⟩ washes, .group ⟨0, 0⟩ (accents ++ overs))
 
 /-- The window's scene, from nothing. The document, where the window is
@@ -1139,7 +1152,7 @@ theorem scrolled_follows (w : Window) (to across : Offset) : w.Follows (w.scroll
   · exact Follows.refl w
   · exact noting_follows w _ _ rfl
 
-theorem scrolledOther_follows (w : Window) (to : Offset) : w.Follows (w.scrolledOther to) :=
+theorem scrolledOther_follows (w : Window) (to across : Offset) : w.Follows (w.scrolledOther to across) :=
   ⟨[], (List.append_nil _).symm, fun _ _ => rfl⟩
 
 theorem pointed_follows (w : Window) (to : Option Point) : w.Follows (w.pointed to) :=
@@ -1182,7 +1195,7 @@ theorem respond_follows (w : Window) (e : App.Event) : w.Follows (w.respond e).1
     · exact Follows.refl w
     · split
       · split
-        · exact scrolledOther_follows w _
+        · exact scrolledOther_follows w _ _
         · exact scrolled_follows w _ _
       · exact scrolled_follows w _ _
   · dsimp only

@@ -390,6 +390,25 @@ unsafe def smoke (give : Model → IO (List Model.Edit)) (start : Boxed.Window) 
   let multiline ← play note "<s-enter> world"
   check ((text multiline).contains "world\"" && !(text multiline).contains "hello\"")
     "The closing quote belongs on the last line"
+  let fieldText (w : Boxed.Window) :=
+    (Boxed.typing w.m w.presented).map fun (f, _, _) => f.text
+  check (fieldText (← play multiline "<home> X") == some "hello\nXworld") "Home stays on this row"
+  check (fieldText (← play multiline "<s-home> X") == some "hello\nX") "Select back to this row's start"
+  check (fieldText (← play multiline "<c-home> <end> X") == some "helloX\nworld") "End stays on this row"
+  check (fieldText (← play multiline "<c-home> X <c-end> Y") == some "Xhello\nworldY")
+    "Ctrl+Home and Ctrl+End reach the whole field"
+  let accent ← play note "<c-a> éclair <s-enter> z <up> X"
+  check (fieldText accent == some "éXclair\nz") "Up keeps a combining accent with its letter"
+  let narrow ← play note "<c-a> iiiiii <s-enter> W <up> X"
+  check (fieldText narrow == some "iiiiXii\nW")
+    "Up uses the drawn horizontal position in a proportional font"
+  let short ← play note "<s-enter> i <s-enter> hello <up>"
+  check (fieldText (← play short "<up> X") == some "helloX\ni\nhello")
+    "Crossing a short row keeps the original horizontal position"
+  check (fieldText (← play short "<home> <up> X") == some "Xhello\ni\nhello")
+    "Home resets the horizontal position for the next Up"
+  check (fieldText (← play multiline "<s-up> <s-down> X") == some "hello\nworldX")
+    "Reversing a vertical selection returns to its anchor"
   let cut ← play multiline "<c-a> <c-x>"
   check (!(text cut).contains "hello" && !(text cut).contains "world") "Cut all lines"
   let restored ← play cut "<c-v>"
@@ -406,6 +425,37 @@ unsafe def smoke (give : Model → IO (List Model.Edit)) (start : Boxed.Window) 
   check (menu.m.menu.map Prod.fst == some 1) "Reach Edit from the keyboard"
   let split ← play menu "<esc> <c-\\> <c-s-\\>"
   check (split.m.split == some (.all, true) && split.m.preset == .raw) "Switch to the raw pane"
+  let wheeled ← play split "<wheel-down> <wheel-down> <wheel-down>"
+  check (wheeled.otherScroll.count > 0 && wheeled.scroll == split.scroll) "Scroll only the inactive pane"
+  let fresh ← play wheeled "<c-n>"
+  check (fresh.scroll == 0 && fresh.otherScroll == 0 && fresh.m.split.isSome) "New resets both panes"
+  let resized ← play wheeled "%640,2000"
+  check (resized.otherScroll == 0) "A resized pane cannot scroll past the end"
+  let overStart ← play fresh "~40,55"
+  let some k := overStart.other | throw (IO.userError "Missing second pane")
+  let otherPage : Boxed.Page := ⟨k.pieces⟩
+  let inactive := otherPage.presented (overStart.viewAt overStart.otherOrigin)
+  let hover := overStart.hovered ⟨inactive, overStart.otherOrigin, overStart.laid.overs⟩ true
+  check (hover.isSome && (overStart.hovered overStart.laid).isNone) "Preview a click in the inactive pane"
+  let switched ← play overStart "@40,55"
+  check (switched.m.preset == .all && (switched.laid.roomOf (.offer 0)).isSome)
+    "Click a starting prompt in the inactive pane"
+  let wide ← play blank "<c-\\> <c-s-\\> <c-1> <tab> <enter> \"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz <enter>"
+  let caretVisible (w : Boxed.Window) := (Boxed.typing w.m w.presented).any fun (f, at_, _) =>
+    let x := w.origin.x + at_.x + Boxed.caretAlong w.look f.text f.caret
+    w.activeX.count ≤ x.count && x.count < (w.activeX + w.width.half).count
+  check (wide.across.count > 0 && wide.otherAcross == 0 && caretVisible wide) "Keep typing in the right pane"
+  let panned ← play wide "<wheel-right>"
+  check (panned.otherAcross.count > 0 && panned.across == wide.across) "Pan only the inactive pane"
+  let other ← play panned "@45,55 <end>"
+  check (other.activeX == 0 && caretVisible other && other.otherAcross == wide.across)
+    "Keep the previous pane's position when clicking across the divider"
+  let home ← play other "<home>"
+  check (home.across == 0 && home.otherAcross == wide.across && caretVisible home) "Home pans only this pane"
+  let shortened ← play home "<c-a> x"
+  check (shortened.otherAcross == 0 && caretVisible shortened) "Shortening the line brings both panes back"
+  let undone ← play shortened "<c-z>"
+  check (sameDocument undone.m.doc wide.m.doc && caretVisible undone) "Undo shows the caret on the restored line"
   let picker ← play tour "<s-tab> <down> <down> <down> <down>"
   check (picker.m.selection.bind (·.anchor) == some Display.entriesPath) "Shift+Tab starts at the end"
   let small ← play picker "%550,158"

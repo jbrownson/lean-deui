@@ -16,6 +16,9 @@ import Deui.Read
 /-! Every law's axioms, checked by `lake build`: it fails on a `sorry` or a
 new axiom. -/
 
+/-- info: 'Deui.Scene.hit_clip' depends on axioms: [propext] -/
+#guard_msgs in #print axioms Deui.Scene.hit_clip
+
 /-- info: 'Deui.compose_ok' does not depend on any axioms -/
 #guard_msgs in #print axioms Deui.compose_ok
 

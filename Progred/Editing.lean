@@ -566,8 +566,7 @@ def holeDrawn (m : Model) (path : Path) : Bool :=
   | none => true
 
 /-- What the keys read of what's drawn: whether the selection is drawn
-somewhere, and where the arrows and Tab take it. The handlers here ask
-nothing else of what's drawn: `Boxed.reading` answers, from the page. -/
+somewhere, where the arrows and Tab take it, and how text is measured. -/
 structure Reading where
   /-- Whether a model's selection is drawn. -/
   drawn : Model → Bool
@@ -577,6 +576,8 @@ structure Reading where
   step : Model → (forward tab start : Bool) → Model
   /-- The selection moved a line down, or up. -/
   line : Model → (down : Bool) → Model
+  /-- Where the caret stops of a row are drawn, in pixels. -/
+  carets : String → Array Nat
 
 /-- The selection resting on a path, or on the nearest thing above it
 that's drawn. With no such place, as when leaving the only hole in an
@@ -857,6 +858,30 @@ def keyRight : UInt32 := 63235
 def keyHome : UInt32 := 63273
 def keyEnd : UInt32 := 63275
 
+/-- A CR immediately before LF is part of the break. -/
+private def rowText (lines : List String) (row : Nat) : String :=
+  let line := lines.getD row ""
+  if row + 1 < lines.length then (line.dropSuffix "\r").toString else line
+
+def rowBoundary (f : Deui.Field) (last : Bool) : Nat :=
+  if !f.text.contains '\n' then if last then f.text.length else 0
+  else
+    let (row, col) := lineColOf f.text f.caret
+    let start := f.caret - col
+    if last then start + (rowText (splitLines f.text) row).length else start
+
+/-- Aim at the same horizontal position even after crossing a shorter
+row. Choose the closest grapheme boundary on the destination row. -/
+def moveToRow (r : Reading) (m : Model) (sel : Selection) (e : Editing)
+    (f : Deui.Field) (lines : List String) (row col dest : Nat) (shift : Bool) : Model :=
+  let goal := m.columnGoal.getD ((r.carets (rowText lines row)).getD col 0)
+  let line := rowText lines dest
+  let i := Deui.Breaks.nearest line (r.carets line) goal
+  let caret := (lines.take dest).foldl (fun offset s => offset + s.length + 1) i
+  let moved := e.moved caret (if shift then f.anchor else caret)
+  { m.selecting (some { sel with editing := some moved }) with
+    typingRun := false, columnGoal := some goal }
+
 /-- What a key does to a line of text being edited, and what it copies; or
 nothing, for a key that isn't the line's, or that would change nothing,
 which is then whoever holds the line's to take (an arrow at the line's end
@@ -865,9 +890,10 @@ moves on from it). As the Rust version's line does:
 - Left and Right step the caret, by a word with Ctrl (or Alt, which is
   Option on a Mac) and to the line's ends with Cmd; with nothing held and
   something selected, they go to that end of it. Home and End go to the
-  ends. With Shift, what's selected reaches from where it was anchored.
+  ends of this row, or of the whole field with Ctrl. With Shift, what's
+  selected reaches from where it was anchored.
 - Backspace and Delete take away what's selected, or else what's before
-  the caret and after: a character, a word with Ctrl or Alt, or all of it
+  the caret and after: a character, a word with Ctrl or Alt, or to the end of the row
   with Cmd. Neither is the line's when it's empty.
 - Ctrl+A selects all, when that's more than is selected; with Shift it
   selects nothing. Ctrl+C copies what's selected and Ctrl+X takes it away
@@ -884,16 +910,17 @@ def fieldKey (f : Deui.Field) (code mods : UInt32) : Option (Deui.Field × Optio
   -- Where the caret would go back to, and on to: asked of ICU only by a
   -- key that goes there.
   let back (_ : Unit) : Nat :=
-    if line then 0 else if word then Deui.Breaks.wordStart f.text f.caret else Deui.Breaks.prev f.text f.caret
+    if line then rowBoundary f false else if word then Deui.Breaks.wordStart f.text f.caret
+    else Deui.Breaks.prev f.text f.caret
   let on (_ : Unit) : Nat :=
-    if line then f.text.length else if word then Deui.Breaks.wordEnd f.text f.caret
+    if line then rowBoundary f true else if word then Deui.Breaks.wordEnd f.text f.caret
     else Deui.Breaks.next f.text f.caret
   let plain := !shift && !line && !word
   let moved (g : Deui.Field) : Option (Deui.Field × Option String) := if g == f then none else some (g, none)
   if code == keyLeft then moved (if f.selecting && plain then f.to f.lo else f.to (back ()) shift)
   else if code == keyRight then moved (if f.selecting && plain then f.to f.hi else f.to (on ()) shift)
-  else if code == keyHome then some (f.to 0 shift, none)
-  else if code == keyEnd then some (f.to f.text.length shift, none)
+  else if code == keyHome then some (f.to (if action then 0 else rowBoundary f false) shift, none)
+  else if code == keyEnd then some (f.to (if action then f.text.length else rowBoundary f true) shift, none)
   else if code == keyBackspace then (if f.text.isEmpty then none else some (f.erase (back ()), none))
   else if code == keyDelete then (if f.text.isEmpty then none else some (f.erase (on ()), none))
   else if action && code == 'a'.toNat.toUInt32 then (if shift then moved f.collapse else moved f.all)
@@ -1332,9 +1359,7 @@ def key (r : Reading) (m : Model) (code mods : UInt32) : Model :=
         else if !e.picker && typed.text.contains '\n' then
           let (row, col) := lineColOf typed.text typed.caret
           if row > 0 then
-            let i' := indexOfLineCol typed.text (row - 1) col
-            { m.selecting (some { sel with editing := some (e.moved i' (if shift then typed.anchor else i')) }) with
-              typingRun := false }
+            moveToRow r m sel e typed (splitLines typed.text) row col (row - 1) shift
           else r.line (leaving m sel stopTyping) false
         else r.line (leaving m sel stopTyping) false
       else if code == keyDown then
@@ -1344,9 +1369,7 @@ def key (r : Reading) (m : Model) (code mods : UInt32) : Model :=
           let lines := splitLines typed.text
           let (row, col) := lineColOf typed.text typed.caret
           if row + 1 < lines.length then
-            let i' := indexOfLineCol typed.text (row + 1) col
-            { m.selecting (some { sel with editing := some (e.moved i' (if shift then typed.anchor else i')) }) with
-              typingRun := false }
+            moveToRow r m sel e typed lines row col (row + 1) shift
           else r.line (leaving m sel stopTyping) true
         else r.line (leaving m sel stopTyping) true
       else if code == keyReturn then

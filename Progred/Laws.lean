@@ -727,6 +727,11 @@ theorem retype_valid (m : Model) (sel : Selection) (f : Deui.Field) (query : Boo
   | true => exact (selecting_silent m _).toValid
   | false => exact (writeLine_valid m sel.path f.text).trans_silent (selecting_silent _ _)
 
+private theorem moveToRow_silent (r : Model.Reading) (m : Model) (sel : Selection) (e : Editing)
+    (f : Deui.Field) (lines : List String) (row col dest : Nat) (shift : Bool) :
+    SilentStep m (Model.moveToRow r m sel e f lines row col dest shift) :=
+  ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun h => by cases h⟩
+
 private theorem endTyping_silent (m : Model) : SilentStep m { m with typingRun := false } :=
   ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun h => by cases h⟩
 
@@ -847,7 +852,7 @@ theorem tabbed_silent (m : Model) (page : Page) (forward : Bool) :
   · exact select_silent m _
   · exact change_silent m (.select none) rfl (fun _ h => by cases h)
 
-theorem boxed_reading_silent (laid : Model → Page) : ReadingSilent (Boxed.reading laid) where
+theorem boxed_reading_silent (laid : Model → Page) (l : Look) : ReadingSilent (Boxed.reading laid l) where
   step := fun m forward tab start => by
     show SilentStep m (if tab then tabbed m (laid m) forward else arrowed m (laid m) (if forward then .right else .left) start)
     split
@@ -1150,12 +1155,12 @@ theorem key_valid (r : Model.Reading) (hr : ReadingSilent r) (m : Model) (code m
             apply valid_ite (delete_valid r m _)
             apply valid_ite
               (valid_ite (selecting_silent m _).toValid
-                (valid_ite (valid_ite ((selecting_silent m _).trans (endTyping_silent _)).toValid
+                (valid_ite (valid_ite (moveToRow_silent r m sel e _ _ _ _ _ _).toValid
                   ((leaving_silent m sel).trans (hr.line _ false)).toValid)
                   ((leaving_silent m sel).trans (hr.line _ false)).toValid))
             apply valid_ite
               (valid_ite (selecting_silent m _).toValid
-                (valid_ite (valid_ite ((selecting_silent m _).trans (endTyping_silent _)).toValid
+                (valid_ite (valid_ite (moveToRow_silent r m sel e _ _ _ _ _ _).toValid
                   ((leaving_silent m sel).trans (hr.line _ true)).toValid)
                   ((leaving_silent m sel).trans (hr.line _ true)).toValid))
             apply valid_ite
@@ -1494,7 +1499,7 @@ theorem asked_valid (w : Window) (laid : Unit → Window.Laid) (p : Prompt) (e :
 theorem unasked_valid (w : Window) (laid : Unit → Window.Laid) (e : App.Event) (made : Model)
     (hs : single e) (hp : w.m.prompt = none) (h : Window.unasked w laid e = some made) :
     ValidStep w.m made := by
-  have hr : ReadingSilent w.reading := boxed_reading_silent w.pageFor
+  have hr : ReadingSilent w.reading := boxed_reading_silent w.pageFor w.look
   unfold Window.unasked at h
   split at h
   · next t =>

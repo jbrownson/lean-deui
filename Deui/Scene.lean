@@ -21,6 +21,9 @@ inductive Scene where
   | group (at_ : Point) (children : List Scene)
   /-- A shape, its points from the group it's in. -/
   | shape (s : Shape)
+  /-- A group whose drawing and targets are confined to the rectangle
+  from its origin to the given width and height. -/
+  | clip (at_ : Point) (children : List Scene) (width height : Pixels)
   deriving BEq, Repr
 
 /-- A scene's edits. `translate` moves a target, a shape or a group.
@@ -39,6 +42,7 @@ def Scene.translate (by_ : Point) : Scene → Scene
   | .target at_ width height tag => .target (at_ + by_) width height tag
   | .group at_ children => .group (at_ + by_) children
   | .shape s => .shape (s.moved by_)
+  | .clip at_ children w h => .clip (at_ + by_) children w h
 
 /-- The children from position `i` on, translated. -/
 def shifted (by_ : Point) : List Scene → Nat → List Scene
@@ -53,6 +57,10 @@ def SceneEdit.apply : SceneEdit → Scene → Scene
   | .delete i, .group at_ cs => .group at_ (Lists.remove cs i)
   | .update i e, .group at_ cs => .group at_ (cs.modify i e.apply)
   | .shift i by_, .group at_ cs => .group at_ (shifted by_ cs i)
+  | .insert i c, .clip at_ cs w h => .clip at_ (Lists.insert cs i c) w h
+  | .delete i, .clip at_ cs w h => .clip at_ (Lists.remove cs i) w h
+  | .update i e, .clip at_ cs w h => .clip at_ (cs.modify i e.apply) w h
+  | .shift i by_, .clip at_ cs w h => .clip at_ (shifted by_ cs i) w h
   | _, s => s
 
 abbrev sceneEdits : EditStructure := ⟨Scene, SceneEdit, SceneEdit.apply⟩
@@ -79,6 +87,8 @@ group's place moves the point into its children's. -/
 def Scene.hit (p : Point) : Scene → Option Hit
   | .target at_ width height tag => if within at_.x width p.x && within at_.y height p.y then some ⟨[], tag⟩ else .none
   | .group at_ cs => Scene.hitAmong (p - at_) 0 cs
+  | .clip at_ cs w h =>
+    if within at_.x w p.x && within at_.y h p.y then Scene.hitAmong (p - at_) 0 cs else none
   | _ => .none
 
 /-- What the point lands on among children, the first at position `i`:
@@ -90,5 +100,12 @@ def Scene.hitAmong (p : Point) (i : Nat) : List Scene → Option Hit
     | some h => some h
     | .none => (c.hit p).map fun h => ⟨i :: h.path, h.tag⟩
 end
+
+/-- A clipped group has exactly the targets the ordinary group has
+inside its rectangle and none outside, including on the far edges. -/
+theorem Scene.hit_clip (p at_ : Point) (cs : List Scene) (w h : Pixels) :
+    (Scene.clip at_ cs w h).hit p =
+      if within at_.x w p.x && within at_.y h p.y then (Scene.group at_ cs).hit p else none := by
+  simp only [Scene.hit]
 
 end Deui

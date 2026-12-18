@@ -790,12 +790,17 @@ driven under Xvfb):
 - View presets (`All Projections`, `Plain`, `Raw GID`) in the View menu
   (`Ctrl+1`, `Ctrl+2`, `Ctrl+3`) and side-by-side Split Panes (`Ctrl+\` to
   toggle, `Ctrl+Shift+\` or clicking the other pane to switch focus, each pane
-  independently scrollable and holding its own view preset), proved in
-  `Progred/Spec.lean` alongside `Window.play_frame`.
+  holding its own view preset). Both panes respond to hover and scroll
+  independently on both axes. The inactive pane draws over the active
+  page on its own paper inside a `Scene.clip`. Loading a new document
+  resets both views (`Spec.reset_panes`).
 - Multi-line text literals: `Shift+Return` inserts a newline in writable
   non-name text, `Up`/`Down` navigate lines inside multi-line text before
-  leaving, and carets, multi-line selections, and click/drag hit-testing work
-  across lines (`indexOfLineCol_lineColOf`, `shiftReturn_newline`).
+  leaving. They aim for the original horizontal position across short
+  lines and use ICU's grapheme boundaries and HarfBuzz's caret positions.
+  Home and End stay on the row. With Ctrl they span the field.
+  Carets, selections and click/drag hit-testing work across lines
+  (`indexOfLineCol_lineColOf`, `shiftReturn_newline`).
 - Custom `offers` on definitions (a field def's `offers` list ranks custom
   offers first when filling that field, `customOffers_included`) and external
   `.gid` document libraries (`--lib <file.gid>` on the command line or a
@@ -830,10 +835,12 @@ driven under Xvfb):
   margins. Plain and Raw GID expose the underlying data. Rust interprets
   rows and columns at the root of a view in `workspace.rs`. Here a pair
   works anywhere a layout does, and the GID reader knows nothing of
-  panes. In the full window, horizontal wheel movement pans the page and
-  keyboard navigation reveals the selection across it. Consecutive wheel
-  movements in a frame are rounded and clamped individually. Only the
-  final position needs scene edits (`Window.wheels_ok`).
+  panes. Horizontal wheel movement pans the page under the pointer and
+  keyboard navigation reveals the selection in the active view. In text
+  wider than the pane, the caret stays in view (`Spec.reveal_across`,
+  `Spec.reveal_wide_caret`). Consecutive wheel movements in a frame are
+  rounded and clamped individually. Only the final position needs
+  scene edits (`Window.wheels_ok`).
 - Ctrl/Cmd-drag scrubs numbers as one undo step. Live vector drawings
   can link a graphic to a source value. One mark on the canvas holds
   the links. Hover and Ctrl/Cmd-click use the last linked shape hit
@@ -867,8 +874,6 @@ Not here yet:
 
 - Document panes share scrolling and have no draggable divider. Their
   breakpoint uses the width of the page, even for a nested pair.
-  The editor's separate Split Pane command still has two independently
-  scrolled views and presets. Horizontal panning is off in that mode.
 - Names made of parts.
 - Of hover: the other places what the pointer is on is are marked for a
   cell only, the Rust version's also for the same place in a cell drawn

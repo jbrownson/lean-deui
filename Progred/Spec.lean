@@ -272,6 +272,29 @@ theorem scroll_within (w : Boxed.Window) (e : App.Event)
     (w.step e).scroll = (w.step e).within (w.step e).page (w.step e).scroll :=
   Laws.scroll_within w e h
 
+/-- When a replacement document opens at the top, neither pane keeps
+the previous document's horizontal or vertical scroll. -/
+theorem reset_panes (w : Boxed.Window) :
+    let fresh := w.scrolledTo true false
+    fresh.scroll = 0 ∧ fresh.across = 0 ∧ fresh.otherScroll = 0 ∧ fresh.otherAcross = 0 := by
+  let a := w.scrolled 0 0
+  have offsets (b : Boxed.Window) (y x : Offset) :
+      (b.scrolled y x).scroll = y ∧ (b.scrolled y x).across = x := by
+    unfold Boxed.Window.scrolled
+    split
+    · next eq => exact ⟨eq.1.symm, eq.2.symm⟩
+    · exact ⟨rfl, rfl⟩
+  have start : a.scroll = 0 ∧ a.across = 0 := offsets w 0 0
+  refine ⟨(offsets a _ _).1.trans ?_, (offsets a _ _).2.trans ?_, rfl, rfl⟩
+  · change a.withinHeight a.layout.height a.scroll = 0
+    rw [start.1]
+    apply Offset.ext
+    simp [Boxed.Window.withinHeight]
+    omega
+  · change a.withinWidth a.across = 0
+    rw [start.2]
+    rfl
+
 /-- **After a key, the selection shows**: with no menu or prompt open before
 or after a key press, the selection as drawn, including any movement of
 its panes, lies inside the viewport whenever it fits with space around it. -/
@@ -880,10 +903,10 @@ theorem pane_pinned (pin : Offset) (available : Pixels) (frame body : Extent)
     apply Offset.ext
     simp
 
-/-- In the full window, revealing a selection that fits between the
-margins brings both its horizontal edges into view. -/
+/-- Revealing a selection that fits between the active pane's margins
+brings both its horizontal edges into view, including in split view. -/
 theorem reveal_across (w : Boxed.Window) (at_ : Point) (room : Extent)
-    (full : w.m.split = none) (selected : w.page.selectedRoom = some (at_, room))
+    (selected : w.page.selectedRoom = some (at_, room))
     (fits : room.width ≤ w.setting.room)
     (left : 0 ≤ at_.x.count) (right : (at_.x + room.width).count ≤ w.page.width.count) :
     w.revealing.across.count ≤ at_.x.count ∧
@@ -900,7 +923,41 @@ theorem reveal_across (w : Boxed.Window) (at_ : Point) (room : Extent)
     · next hit => exact hit.2.symm
     · rfl
   rw [moved]
-  simp only [Boxed.Window.withinWidth, full, Option.isSome_none, Bool.or_false, decide_eq_true_eq]
+  simp only [Boxed.Window.withinWidth]
+  split <;> simp only [Pixels.count_sub, Offset.count_ofDevice, Offset.count_zero] <;> omega
+
+/-- For a text selection wider than the pane, reveal the caret on its
+own row. The pane must have room for the padding on both sides. -/
+theorem reveal_wide_caret (w : Boxed.Window) (at_ origin : Point) (room fieldRoom : Extent)
+    (f : Field) (selected : w.page.selectedRoom = some (at_, room))
+    (typing : Boxed.typing w.m w.page = some (f, origin, fieldRoom))
+    (wide : w.setting.room < room.width)
+    (space : 2 * (w.d.px 8).count ≤ w.setting.room.count) :
+    let (row, col) := lineColOf f.text f.caret
+    let line := (splitLines f.text).getD row ""
+    let x := origin.x + (Boxed.caretAlong w.look line col : Offset)
+    0 ≤ x.count → x.count ≤ w.page.width.count →
+      w.revealing.across.count ≤ x.count ∧ x.count ≤ w.revealing.across.count + w.setting.room.count := by
+  dsimp only
+  intro left right
+  let pos := lineColOf f.text f.caret
+  let line := (splitLines f.text).getD pos.1 ""
+  let x := origin.x + (Boxed.caretAlong w.look line pos.2 : Offset)
+  let to := revealed w.across w.setting.room (x - w.d.px 8) (x + w.d.px 8)
+  have h : to.count ≤ (x - w.d.px 8).count ∧ (x + w.d.px 8).count ≤ to.count + w.setting.room.count :=
+    revealed_shows _ _ _ _ (by simp; omega)
+  have moved : w.revealing.across = w.withinWidth to := by
+    simp only [Boxed.Window.revealing, selected, Boxed.Window.revealAcross, wide, ↓reduceIte, typing]
+    unfold Boxed.Window.scrolled
+    split
+    · next hit => exact hit.2.symm
+    · rfl
+  rw [moved]
+  change 0 ≤ x.count at left
+  change x.count ≤ w.page.width.count at right
+  change (w.withinWidth to).count ≤ x.count ∧ x.count ≤ (w.withinWidth to).count + w.setting.room.count
+  simp only [Boxed.Window.withinWidth]
+  simp at h
   split <;> simp only [Pixels.count_sub, Offset.count_ofDevice, Offset.count_zero] <;> omega
 
 /-- Even after a scroll, the boxes that answer pointer queries have the

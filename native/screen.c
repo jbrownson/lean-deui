@@ -102,6 +102,8 @@ static __typeof__(tvg_shape_set_fill_color)* ds_tvg_shape_set_fill_color;
 static __typeof__(tvg_shape_set_stroke_width)* ds_tvg_shape_set_stroke_width;
 static __typeof__(tvg_shape_set_stroke_color)* ds_tvg_shape_set_stroke_color;
 static __typeof__(tvg_paint_translate)* ds_tvg_paint_translate;
+static __typeof__(tvg_paint_set_clip)* ds_tvg_paint_set_clip;
+static __typeof__(tvg_paint_get_clip)* ds_tvg_paint_get_clip;
 
 // Opens the libraries and finds every function, once; false if any is
 // missing.
@@ -176,6 +178,8 @@ static bool ds_load(void) {
   ok = ok && (ds_tvg_shape_set_stroke_width = (__typeof__(tvg_shape_set_stroke_width)*)dlsym(libtvg, "tvg_shape_set_stroke_width"));
   ok = ok && (ds_tvg_shape_set_stroke_color = (__typeof__(tvg_shape_set_stroke_color)*)dlsym(libtvg, "tvg_shape_set_stroke_color"));
   ok = ok && (ds_tvg_paint_translate = (__typeof__(tvg_paint_translate)*)dlsym(libtvg, "tvg_paint_translate"));
+  ok = ok && (ds_tvg_paint_set_clip = (__typeof__(tvg_paint_set_clip)*)dlsym(libtvg, "tvg_paint_set_clip"));
+  ok = ok && (ds_tvg_paint_get_clip = (__typeof__(tvg_paint_get_clip)*)dlsym(libtvg, "tvg_paint_get_clip"));
   state = ok ? 1 : 2;
   return ok;
 }
@@ -767,7 +771,7 @@ lean_obj_res deui_window_wait(b_lean_obj_arg w, uint32_t ms, lean_obj_arg world)
 // paint, in its group's; a target has none. A group's paint is a ThorVG
 // scene holding its children's, in order. A shape's points are its own,
 // and its (x, y) is how far it's been moved.
-enum { DS_TARGET = 0, DS_GROUP = 1, DS_SHAPE = 2 };
+enum { DS_TARGET = 0, DS_GROUP = 1, DS_SHAPE = 2, DS_CLIP = 3 };
 
 typedef struct DsNode {
   int             kind;
@@ -792,6 +796,10 @@ static void ds_free(DsNode* n) {
 static void ds_place(DsNode* n) {
   if (n->paint) {
     ds_tvg_paint_translate(n->paint, n->x, n->y);
+    // ThorVG places a clip in the parent's coordinates.
+    if (n->kind == DS_CLIP) {
+      ds_tvg_paint_translate(ds_tvg_paint_get_clip(n->paint), n->x, n->y);
+    }
   }
 }
 
@@ -948,6 +956,8 @@ static void ds_kid_put(DsNode* g, u32 i, DsNode* kid);
 //   group (at : Point) (children : List Scene)
 //                                          tag 1; 2 objects
 //   shape (s : Shape)                      tag 2; 1 object
+//   clip (at : Point) (children : List Scene) (width height : Pixels)
+//                                          tag 3; 4 objects
 // A Point is two objects, each an Int.
 static DsNode* ds_read(b_lean_obj_arg s) {
   DsNode* n = ds_mem(calloc(1, sizeof(DsNode)));
@@ -958,8 +968,15 @@ static DsNode* ds_read(b_lean_obj_arg s) {
     b_lean_obj_arg at = lean_ctor_get(s, 0);
     n->x = ds_int(lean_ctor_get(at, 0));
     n->y = ds_int(lean_ctor_get(at, 1));
-    if (n->kind == DS_GROUP) {
+    if (n->kind == DS_GROUP || n->kind == DS_CLIP) {
       n->paint = ds_tvg_scene_new();
+      if (n->kind == DS_CLIP) {
+        Tvg_Paint box = ds_tvg_shape_new();
+        float width = (float)ds_nat(lean_ctor_get(s, 2));
+        float height = (float)ds_nat(lean_ctor_get(s, 3));
+        ds_tvg_shape_append_rect(box, 0, 0, width, height, 0, 0, true);
+        ds_tvg_paint_set_clip(n->paint, box);
+      }
       for (b_lean_obj_arg cs = lean_ctor_get(s, 1); !lean_is_scalar(cs); cs = lean_ctor_get(cs, 1)) {
         ds_kid_put(n, n->len, ds_read(lean_ctor_get(cs, 0)));
       }
@@ -1012,7 +1029,7 @@ static void ds_apply(DsNode* n, b_lean_obj_arg e) {
     ds_translate(n, ds_int(lean_ctor_get(by, 0)), ds_int(lean_ctor_get(by, 1)));
     return;
   }
-  if (n->kind != DS_GROUP) {
+  if (n->kind != DS_GROUP && n->kind != DS_CLIP) {
     return;
   }
   u32 i = ds_nat(lean_ctor_get(e, 0));
@@ -1169,7 +1186,7 @@ static uint64_t ds_measure_scene(b_lean_obj_arg s) {
       deui_outline_free(&o);
       return n;
     }
-  } else if (kind == DS_GROUP) {
+  } else if (kind == DS_GROUP || kind == DS_CLIP) {
     uint64_t total = 0;
     for (b_lean_obj_arg cs = lean_ctor_get(s, 1); !lean_is_scalar(cs); cs = lean_ctor_get(cs, 1)) {
       total += ds_measure_scene(lean_ctor_get(cs, 0));

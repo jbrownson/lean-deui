@@ -265,7 +265,7 @@ pointer moves (when not scrubbing a number), releases, wheel, leave, resize,
 and density never change `doc`. -/
 theorem moving_doc (w : Window) (e : App.Event) (hm : moves e = true) (hns : w.m.scrub = none) :
     (w.step e).m.doc = w.m.doc := by
-  have hr : ReadingSilent w.reading := boxed_reading_silent w.pageFor
+  have hr : ReadingSilent w.reading := boxed_reading_silent w.pageFor w.look
   have hedit : ∀ (w' : Window) (made : Model), made.base = w'.m.toRead → made.doc = w'.m.doc →
       ((w'.edited made.emitted).settled).m.doc = w'.m.doc := by
     intro w' made hbase hdoc
@@ -593,8 +593,10 @@ theorem scrolled_within_eq (w : Window) (to across : Offset) (p : Page) (s : Off
 theorem settled_scroll_within (w : Window) :
     w.settled.scroll = w.settled.within w.settled.page w.settled.scroll := by
   unfold Window.settled Window.scrolledTo
-  dsimp only
-  rw [Window.withinHeight_layout, scrolled_scroll, scrolled_within_eq, Window.scrolled_page]
+  have same (a : Window) (top : Bool) :
+      (a.fitOther top).scroll = (a.fitOther top).within (a.fitOther top).page (a.fitOther top).scroll ↔
+      a.scroll = a.within a.page a.scroll := Iff.rfl
+  rw [same, Window.withinHeight_layout, scrolled_scroll, scrolled_within_eq, Window.scrolled_page]
   exact (within_idem _ _ _).symm
 
 private theorem scroll_within_of_respond (w w' : Window) (e : App.Event) (om : Option Model)
@@ -842,7 +844,7 @@ private theorem escape_closes_prompt (w : Window) : (w.step (plainKey Model.keyE
         | none => rfl
         | some _ => simp [hm] at hmk
       let m' : Model := { Model.key w.reading w.m Model.keyEscape 0 with reveal := true }
-      have hv := key_valid w.reading (boxed_reading_silent w.pageFor) w.m Model.keyEscape 0 hmenu
+      have hv := key_valid w.reading (boxed_reading_silent w.pageFor w.look) w.m Model.keyEscape 0 hmenu
       have hds := settled_docSame (w.edited m'.emitted)
       rw [hds.prompt, Window.edited_m, Editor.emitted_all w.m m' (hv.base.trans w.takenUp)]
       have hkc : (Model.key w.reading w.m Model.keyEscape 0).prompt = w.m.prompt := by
@@ -899,7 +901,7 @@ private theorem escape_closes_menu (w : Window) (hp : w.m.prompt = none) :
       simp [hm, this]
     rw [hmk]
     let m' : Model := { Model.key w.reading w.m Model.keyEscape 0 with reveal := true }
-    have hv := key_valid w.reading (boxed_reading_silent w.pageFor) w.m Model.keyEscape 0 hm
+    have hv := key_valid w.reading (boxed_reading_silent w.pageFor w.look) w.m Model.keyEscape 0 hm
     have hds := settled_docSame (w.edited m'.emitted)
     rw [hds.menu, Window.edited_m, Editor.emitted_all w.m m' (hv.base.trans w.takenUp)]
     show (Model.key w.reading w.m Model.keyEscape 0).menu = none
@@ -946,7 +948,7 @@ private theorem escape_readies (w : Window) (hq : quiet w) :
     simp [hm, this]
   rw [hmk]
   let m' : Model := { Model.key w.reading w.m Model.keyEscape 0 with reveal := true }
-  have hv := key_valid w.reading (boxed_reading_silent w.pageFor) w.m Model.keyEscape 0 hm
+  have hv := key_valid w.reading (boxed_reading_silent w.pageFor w.look) w.m Model.keyEscape 0 hm
   have hm' : (w.edited m'.emitted).m = m'.taken := by
     rw [Window.edited_m]; exact Editor.emitted_all w.m m' (hv.base.trans w.takenUp)
   apply settled_escapeReady_of_no_editing
@@ -1005,7 +1007,7 @@ private theorem escape_clears (w : Window) (hq : quiet w) (hr : EscapeReady w.m)
     simp [hm, this]
   rw [hmk]
   let m' : Model := { Model.key w.reading w.m Model.keyEscape 0 with reveal := true }
-  have hv := key_valid w.reading (boxed_reading_silent w.pageFor) w.m Model.keyEscape 0 hm
+  have hv := key_valid w.reading (boxed_reading_silent w.pageFor w.look) w.m Model.keyEscape 0 hm
   apply settled_selection_none
   rw [Window.edited_m, Editor.emitted_all w.m m' (hv.base.trans w.takenUp)]
   show (Model.key w.reading w.m Model.keyEscape 0).selection = none
@@ -2163,7 +2165,7 @@ theorem key_shows (w : Window) (code mods : UInt32)
   apply settled_shows
   rw [Window.edited_m]
   have hbase : ({ Model.key w.reading w.m code mods with reveal := true } : Model).base = w.m.toRead :=
-    (key_valid w.reading (boxed_reading_silent w.pageFor) w.m code mods hm).base.trans w.takenUp
+    (key_valid w.reading (boxed_reading_silent w.pageFor w.look) w.m code mods hm).base.trans w.takenUp
   rw [Editor.emitted_all w.m _ hbase]
   rfl
 
