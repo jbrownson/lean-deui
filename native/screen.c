@@ -53,6 +53,7 @@ static __typeof__(SDL_GetWindowSizeInPixels)* ds_SDL_GetWindowSizeInPixels;
 static __typeof__(SDL_GetWindowPixelDensity)* ds_SDL_GetWindowPixelDensity;
 static __typeof__(SDL_GetWindowDisplayScale)* ds_SDL_GetWindowDisplayScale;
 static __typeof__(SDL_GetPrimaryDisplay)* ds_SDL_GetPrimaryDisplay;
+static __typeof__(SDL_GetDisplayUsableBounds)* ds_SDL_GetDisplayUsableBounds;
 static __typeof__(SDL_GetDisplayContentScale)* ds_SDL_GetDisplayContentScale;
 static __typeof__(SDL_StartTextInput)* ds_SDL_StartTextInput;
 static __typeof__(SDL_WaitEventTimeout)* ds_SDL_WaitEventTimeout;
@@ -134,6 +135,7 @@ static bool ds_load(void) {
   ok = ok && (ds_SDL_GetWindowPixelDensity = (__typeof__(SDL_GetWindowPixelDensity)*)dlsym(libsdl, "SDL_GetWindowPixelDensity"));
   ok = ok && (ds_SDL_GetWindowDisplayScale = (__typeof__(SDL_GetWindowDisplayScale)*)dlsym(libsdl, "SDL_GetWindowDisplayScale"));
   ok = ok && (ds_SDL_GetPrimaryDisplay = (__typeof__(SDL_GetPrimaryDisplay)*)dlsym(libsdl, "SDL_GetPrimaryDisplay"));
+  ok = ok && (ds_SDL_GetDisplayUsableBounds = (__typeof__(SDL_GetDisplayUsableBounds)*)dlsym(libsdl, "SDL_GetDisplayUsableBounds"));
   ok = ok && (ds_SDL_GetDisplayContentScale = (__typeof__(SDL_GetDisplayContentScale)*)dlsym(libsdl, "SDL_GetDisplayContentScale"));
   ok = ok && (ds_SDL_StartTextInput = (__typeof__(SDL_StartTextInput)*)dlsym(libsdl, "SDL_StartTextInput"));
   ok = ok && (ds_SDL_WaitEventTimeout = (__typeof__(SDL_WaitEventTimeout)*)dlsym(libsdl, "SDL_WaitEventTimeout"));
@@ -349,10 +351,20 @@ lean_obj_res deui_window_open(b_lean_obj_arg title, uint32_t width, uint32_t hei
   // and a pixel where it hasn't: there the display says how much larger
   // things are to be, and the size asked for is scaled by that, as what's
   // drawn will be.
-  float content = ds_SDL_GetDisplayContentScale(ds_SDL_GetPrimaryDisplay());
+  SDL_DisplayID display = ds_SDL_GetPrimaryDisplay();
+  float content = ds_SDL_GetDisplayContentScale(display);
   content = content > 0.0f ? content : 1.0f;
-  ds.window = ds_SDL_CreateWindow(lean_string_cstr(title), (int)((float)width * content + 0.5f),
-    (int)((float)height * content + 0.5f), SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
+  int w = (int)((float)width * content + 0.5f);
+  int h = (int)((float)height * content + 0.5f);
+  // The scaled request can exceed the desktop on a small HiDPI display.
+  // Leave some height for the title bar when the window needs shrinking.
+  SDL_Rect usable;
+  if (ds_SDL_GetDisplayUsableBounds(display, &usable) && usable.w > 0 && usable.h > 0) {
+    if (w > usable.w) w = usable.w;
+    if (h > usable.h) h = usable.h - usable.h / 20;
+  }
+  ds.window = ds_SDL_CreateWindow(lean_string_cstr(title), w, h,
+    SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
   if (ds.window == NULL) {
     return ds_sdl_fail("SDL_CreateWindow");
   }
