@@ -89,6 +89,7 @@ def supplied (name : String) (args : Array Term) : M Term := do
   | "center", #[c] => `((Progred.Prelude.center $c))
   | "rule", #[] => `(Progred.Prelude.rule)
   | "pad", #[a, c] => `((Progred.Prelude.pad $a $c))
+  | "panes", #[a, b] => `((Progred.Prelude.panes $a $b))
   | "border", #[c] => `((Progred.Prelude.border $c))
   | "part", #[l] => `((Progred.Prelude.part $l))
   | "field", #[v, l] => `((Progred.Prelude.field $v $l))

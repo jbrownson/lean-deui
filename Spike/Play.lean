@@ -45,7 +45,7 @@ def named : Option Selection → String
 
 def show_ (w : Boxed.Window) : IO Unit := do
   let model := w.m
-  for piece in w.page.pieces do
+  for piece in w.presented.pieces do
     for line in plainOf piece.fitted.placed do IO.println ("  | " ++ line)
     for failed in failedIn piece.fitted.placed do IO.println ("  ! " ++ failed)
   for problem in wrong w do IO.println ("  !! " ++ problem)

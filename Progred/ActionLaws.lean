@@ -577,14 +577,14 @@ theorem within_idem (w : Window) (page : Page) (s : Offset) :
   show max 0 (min (max 0 (min s.count _)) _) = max 0 (min s.count _)
   omega
 
-theorem scrolled_scroll (w : Window) (to : Offset) : (w.scrolled to).scroll = to := by
+theorem scrolled_scroll (w : Window) (to across : Offset) : (w.scrolled to across).scroll = to := by
   unfold Window.scrolled
   split
-  · next h => exact h.symm
+  · next h => exact h.1.symm
   · rfl
 
-theorem scrolled_within_eq (w : Window) (to : Offset) (p : Page) (s : Offset) :
-    (w.scrolled to).within p s = w.within p s := by
+theorem scrolled_within_eq (w : Window) (to across : Offset) (p : Page) (s : Offset) :
+    (w.scrolled to across).within p s = w.within p s := by
   unfold Window.scrolled
   split <;> rfl
 
@@ -1071,7 +1071,7 @@ theorem press_nothing (w : Window) (x y : Float)
     (hq : quiet w)
     (hactive : w.inOtherPane (App.pointAt x y) = false)
     (hcard : w.laid.targetAt (App.pointAt x y) = none)
-    (hoff : ((w.page.pieceAt (App.pointAt x y - w.origin)).bind fun (at_, piece) =>
+    (hoff : ((w.presented.pieceAt (App.pointAt x y - w.origin)).bind fun (at_, piece) =>
       occAt piece (App.pointAt x y - w.origin - at_)) = none) :
     (w.step (.press x y 0 true 1 0)).m.selection = none := by
   obtain ⟨hm, hp⟩ := hq
@@ -1089,9 +1089,9 @@ theorem press_nothing (w : Window) (x y : Float)
     rw [hm]
     simp only [Option.isSome_none, Bool.false_eq_true, ↓reduceIte]
     congr 1
-    have hnone : ((w.page.pieceAt (App.pointAt x y - w.origin)).bind fun (at_, piece) =>
+    have hnone : ((w.presented.pieceAt (App.pointAt x y - w.origin)).bind fun (at_, piece) =>
         (occAt piece (App.pointAt x y - w.origin - at_)).map fun o => (at_, piece, o)) = none := by
-      cases hpa : w.page.pieceAt (App.pointAt x y - w.origin) with
+      cases hpa : w.presented.pieceAt (App.pointAt x y - w.origin) with
       | none => rfl
       | some ap =>
         rw [hpa] at hoff
@@ -1099,7 +1099,7 @@ theorem press_nothing (w : Window) (x y : Float)
         rw [hoff]; rfl
     unfold pressed
     have hcmd : (App.Mods.has 0 App.Mods.super || App.Mods.has 0 App.Mods.control) = false := by decide
-    have hlp : w.laid.page = w.page := rfl
+    have hlp : w.laid.page = w.presented := rfl
     have hlo : w.laid.origin = w.origin := rfl
     simp only [hcmd, Bool.false_eq_true, ↓reduceIte, hlp, hlo, hnone]
   rw [hun]
@@ -1849,14 +1849,13 @@ theorem window_selectedRoom_bounds (w : Window) (at_ : Point) (room : Extent)
   rw [hpeq] at h ⊢
   exact Page.pieces_selectedRoom_bounds w.setting w.m.doc w.m.seen w.m.selection at_ room h
 
-private theorem scrolled_fields (w : Window) (to : Offset) :
-    (w.scrolled to).scroll = to ∧ (w.scrolled to).page = w.page ∧
-      (w.scrolled to).d = w.d ∧ (w.scrolled to).height = w.height := by
-  by_cases h : to = w.scroll
-  · simp [Window.scrolled, h]
-  · unfold Window.scrolled
-    simp only [h, ↓reduceIte]
-    exact ⟨rfl, rfl, rfl, rfl⟩
+private theorem scrolled_fields (w : Window) (to across : Offset) :
+    (w.scrolled to across).scroll = to ∧ (w.scrolled to across).page = w.page ∧
+      (w.scrolled to across).d = w.d ∧ (w.scrolled to across).height = w.height := by
+  unfold Window.scrolled
+  split
+  · next h => exact ⟨h.1.symm, rfl, rfl, rfl⟩
+  · exact ⟨rfl, rfl, rfl, rfl⟩
 
 /-- `Window.revealing` always shows the selection when it fits the viewport. -/
 theorem revealing_shows (w : Window) : shows w.revealing := by
@@ -1875,7 +1874,7 @@ theorem revealing_shows (w : Window) : shows w.revealing := by
     let baseline : Offset := (w.margin : Offset) + pr.1.y
     let shown := Deui.Boxes.revealed w.scroll (w.height - w.bar) (baseline - pr.2.ascent - spare)
       (baseline + pr.2.descent + spare)
-    obtain ⟨hscroll, hpage, hd, hh⟩ := scrolled_fields w (w.withinHeight w.layout.height shown)
+    obtain ⟨hscroll, hpage, hd, hh⟩ := scrolled_fields w (w.withinHeight w.layout.height shown) (w.revealAcross pr.1 pr.2)
     rw [hpage, hwr] at hsr
     injection hsr with hpr
     have hat : pr.1 = at_ := congrArg Prod.fst hpr
@@ -1883,9 +1882,9 @@ theorem revealing_shows (w : Window) : shows w.revealing := by
     subst hat hrm
     have hbounds := window_selectedRoom_bounds w pr.1 pr.2 hwr
     have hhl : w.layout.height = w.page.height := Kept.height_eq_page w.layout
-    have hmargin : (w.scrolled (w.withinHeight w.layout.height shown)).margin = w.margin := by
+    have hmargin : (w.scrolled (w.withinHeight w.layout.height shown) (w.revealAcross pr.1 pr.2)).margin = w.margin := by
       unfold Window.margin; rw [hd]
-    have hbar : (w.scrolled (w.withinHeight w.layout.height shown)).bar = w.bar := by
+    have hbar : (w.scrolled (w.withinHeight w.layout.height shown) (w.revealAcross pr.1 pr.2)).bar = w.bar := by
       unfold Window.bar; rw [hd]
     rw [hmargin, hbar, hh] at hfits ⊢
     rw [hd] at hfits
@@ -1925,14 +1924,14 @@ theorem revealing_shows (w : Window) : shows w.revealing := by
 
 /-- `scrolledTo top true` always shows the selection when it fits. -/
 theorem scrolledTo_reveal_shows (w : Window) (top : Bool) : shows (w.scrolledTo top true) := by
-  let w1 := if top then w.scrolled 0 else w
+  let w1 := if top then w.scrolled 0 0 else w
   let w2 := w1.revealing
   have hshow2 : shows w2 := revealing_shows w1
-  show shows (w2.scrolled (w2.withinHeight w2.layout.height w2.scroll))
+  show shows (w2.scrolled (w2.withinHeight w2.layout.height w2.scroll) (w2.withinWidth w2.across))
   intro at_ room hsr
   dsimp only
   intro hfits
-  obtain ⟨hscroll, hpage, hd, hh⟩ := scrolled_fields w2 (w2.withinHeight w2.layout.height w2.scroll)
+  obtain ⟨hscroll, hpage, hd, hh⟩ := scrolled_fields w2 (w2.withinHeight w2.layout.height w2.scroll) (w2.withinWidth w2.across)
   rw [hpage] at hsr
   have hwithin : w2.withinHeight w2.layout.height w2.scroll = w2.scroll := by
     have hwr : w1.page.selectedRoom = some (at_, room) := by
@@ -1941,12 +1940,12 @@ theorem scrolledTo_reveal_shows (w : Window) (top : Bool) : shows (w.scrolledTo 
       (Deui.Boxes.revealed w1.scroll (w1.height - w1.bar)
         ((w1.margin : Offset) + at_.y - room.ascent - (w1.d.px 8 : Offset))
         ((w1.margin : Offset) + at_.y + room.descent + (w1.d.px 8 : Offset)))
-    have hw2_eq : w2 = w1.scrolled target := by
-      show w1.revealing = w1.scrolled target
+    have hw2_eq : w2 = w1.scrolled target (w1.revealAcross at_ room) := by
+      show w1.revealing = w1.scrolled target (w1.revealAcross at_ room)
       unfold Window.revealing
       dsimp only
       rw [hwr]
-    obtain ⟨hs2, _, hd2, hh2⟩ := scrolled_fields w1 target
+    obtain ⟨hs2, _, hd2, hh2⟩ := scrolled_fields w1 target (w1.revealAcross at_ room)
     rw [Window.withinHeight_layout]
     have hsame : w2.within w2.page = w1.within w1.page := by
       funext s
@@ -2300,16 +2299,16 @@ theorem press_selects (w : Window) (x y : Float) (at_ : Point) (piece : Piece) (
     (hq : quiet w)
     (hactive : w.inOtherPane (App.pointAt x y) = false)
     (hcard : w.laid.targetAt (App.pointAt x y) = none)
-    (hpiece : w.page.pieceAt (App.pointAt x y - w.origin) = some (at_, piece))
+    (hpiece : w.presented.pieceAt (App.pointAt x y - w.origin) = some (at_, piece))
     (hocc : occAt piece (App.pointAt x y - w.origin - at_) = some o)
     (hne : o.kind ≠ .entryPoint)
     (hsel : Model.selectionOf o = some sel)
-    (hdrawn : w.reading.drawn (pressed w.look w.m w.page (App.pointAt x y - w.origin) 1 0) = true) :
+    (hdrawn : w.reading.drawn (pressed w.look w.m w.presented (App.pointAt x y - w.origin) 1 0) = true) :
     (w.step (.press x y 0 true 1 0)).m.selection.map (·.path) = some sel.path := by
   obtain ⟨hm, hp⟩ := hq
-  let made := pressed w.look w.m w.page (App.pointAt x y - w.origin) 1 0
+  let made := pressed w.look w.m w.presented (App.pointAt x y - w.origin) 1 0
   obtain ⟨hpath, hcaret, hbase_m, hsplit_m⟩ :=
-    pressed_selection_and_caretIn w.look w.m w.page (App.pointAt x y - w.origin) at_ piece o sel hpiece hocc hne hsel
+    pressed_selection_and_caretIn w.look w.m w.presented (App.pointAt x y - w.origin) at_ piece o sel hpiece hocc hne hsel
   have hbase : made.base = w.m.toRead := hbase_m.trans w.takenUp
   have hstep : w.step (.press x y 0 true 1 0) = (w.edited made.emitted).settled := by
     unfold Window.step

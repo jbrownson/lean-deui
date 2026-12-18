@@ -307,7 +307,7 @@ no proofs (`Spike/Candidates.lean`), and how each fared when looked at.
   whose forms show it.
 
 A kind's records are drawn by its def's `projection`, written in the
-document: a layout (`row`, `column`, `indent`, `either`, `words`, `faint`,
+document: a layout (`row`, `column`, `panes`, `indent`, `either`, `words`, `faint`,
 `center`, `rule`, `pad`, `border`, and `part`, which draws the record's own
 value at a field, where it's edited), or a function of the record that gives
 one. A layout as it stands is read with no code run; a function is run by
@@ -360,8 +360,16 @@ Bret Victor’s *Inventing on Principle*. Ctrl/Cmd-drag **branch length** to
 grow the tree or **blossom radius** to change the flowers. Horizontal motion
 changes the value, vertical motion changes the precision, and one Undo
 reverses the drag. Ctrl/Cmd-click a branch or blossom to select its
-parameter. The **Program** section below the drawing contains the editable
-functions that generate the scene.
+parameter. Scroll down to **Program** to edit the functions that generate
+the scene. Use a horizontal wheel or trackpad to pan across long expressions.
+
+The tree's root is a record whose projection calls `panes` with a drawing
+on the left and a column of editable fields on the right. The pair shares
+one scroll position. A side that fits vertically stays in view until the
+other side ends. Below 600 logical units of page width the two stack in
+reading order. A projection can nest pairs or put one in a notebook entry.
+The arrangement travels with the document. The scroll position, selection
+and View menu settings belong to the window.
 
 With O(log N) binary-search targeted part dispatch and 64-entry chunked
 bloom-mask cell-write skipping (`Deui.Lists.mapUnderAtU` + `Progred/Derived/Own.lean`

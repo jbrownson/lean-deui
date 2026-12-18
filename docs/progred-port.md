@@ -698,7 +698,7 @@ driven under Xvfb):
   (`Progred/Menu.lean`) that the keys and the bar both read. The bar is
   a box of its own (`Progred/Cards.lean`), made from the window's width,
   what's open and what can be done.
-- Examples embeds this port's three notebooks in the executable. Ctrl+4
+- Examples embeds this port's three documents in the executable. Ctrl+4
   opens the Editor Tour, Ctrl+5 Custom Projections and Ctrl+6 the Inventing
   on Principle Tree. Each opens in this window after the usual discard
   check, as an untitled copy in All Projections. The next Save asks for a
@@ -792,10 +792,19 @@ driven under Xvfb):
   errors together (`Spec.current_eval`). For a fixed evaluator, reusing
   raw replies by exact Lean syntax agrees with evaluating afresh
   (`Spec.evaluation_reuse`). Error names and paths are resolved anew.
+- A projection can compose two layouts with `panes`, including another
+  pair or a `part` for an editable field. The pair shares the page's
+  scroll. A side that fits stays visible within the pair. Both sides
+  stack below 600 logical units between the page margins. Plain and Raw
+  GID expose the underlying data. Rust interprets rows and columns at
+  the root of a view in `workspace.rs`. Here a pair works anywhere a
+  layout does, and the GID reader knows nothing of panes. In the full
+  window, horizontal wheel movement pans the page and keyboard navigation
+  reveals the selection across it.
 - Ctrl/Cmd-drag scrubs numbers as one undo step. Live vector drawings
-  can link a graphic to a source value. In `examples/iop-tree.gid`, a
-  projection draws the sky, two ridges and a flowering tree beside the
-  editable parameters, or above them on narrow pages. The program below
+  can link a graphic to a source value. In `examples/iop-tree.gid`, the
+  root's projection puts the sky, two ridges and a flowering tree in
+  one pane and the editable controls and program in the other. The program
   uses the Rust random library’s keys and draws, with 16 translucent
   blossoms per twig by default (capped at 32). `opacity` takes an RGB
   color and an alpha from 0 to 255.
@@ -817,9 +826,12 @@ driven under Xvfb):
 
 Not here yet:
 
-- A document can supply a starting value through a library. It can't
-  yet compose its own panes. Split Pane and its view presets live in
-  the editor.
+- Document panes share scrolling and have no draggable divider. Their
+  breakpoint uses the width of the page, even for a nested pair.
+  Keyboard reveal still uses the selection's original vertical position.
+  Typing in a pinned field can scroll the other side back up. The
+  editor's separate Split Pane command still has two independently
+  scrolled views and presets. Horizontal panning is off in that mode.
 - Names made of parts.
 - Of hover: the other places what the pointer is on is are marked for a
   cell only, the Rust version's also for the same place in a cell drawn

@@ -29,6 +29,8 @@ def center (child : Value) : Value := call Layout.center [(Layout.centerChild, c
 def rule : Value := call Layout.rule []
 def pad (amount : Nat) (child : Value) : Value :=
   call Layout.pad [(Layout.padAmount, Value.u64 amount), (Layout.padChild, child)]
+def panes (left right : Value) : Value :=
+  call Layout.panes [(Layout.panesLeft, left), (Layout.panesRight, right)]
 def border (child : Value) : Value := call Layout.border [(Layout.borderChild, child)]
 
 /-- The part of the record at a field, drawn in place, given the field's id. -/

@@ -160,6 +160,8 @@ function gave it. -/
 inductive Node where
   | row (children : List Node)
   | column (children : List Node)
+  /-- Two views side by side with the shorter kept in view, stacked on narrow pages. -/
+  | panes (left right : Node)
   | indent (child : Node)
   /-- The first of its children that fits. -/
   | either (children : List Node)
@@ -271,6 +273,10 @@ partial def Node.read (v : Value) : Option Node := do
   if function == Builtin.Layout.row then .row <$> children Builtin.Layout.rowChildren
   else if function == Builtin.Layout.column then .column <$> children Builtin.Layout.columnChildren
   else if function == Builtin.Layout.either then .either <$> children Builtin.Layout.eitherChildren
+  else if function == Builtin.Layout.panes then do
+    let left ← (v.field? Builtin.Layout.panesLeft).bind Node.read
+    let right ← (v.field? Builtin.Layout.panesRight).bind Node.read
+    return .panes left right
   else if function == Builtin.Layout.indent then .indent <$> ((v.field? Builtin.Layout.indentChild).bind Node.read)
   else if function == Builtin.Layout.words then .words <$> text Builtin.Layout.wordsContent
   else if function == Builtin.Layout.faint then .faint <$> text Builtin.Layout.faintContent

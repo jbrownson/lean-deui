@@ -140,10 +140,10 @@ theorem press_selects (w : Boxed.Window) (x y : Float) (at_ : Point) (piece : Bo
     (sel : Selection)
     (hq : Laws.quiet w) (hactive : w.inOtherPane (App.pointAt x y) = false)
     (hcard : w.laid.targetAt (App.pointAt x y) = none)
-    (hpiece : w.page.pieceAt (App.pointAt x y - w.origin) = some (at_, piece))
+    (hpiece : w.presented.pieceAt (App.pointAt x y - w.origin) = some (at_, piece))
     (hocc : Boxed.occAt piece (App.pointAt x y - w.origin - at_) = some o)
     (hne : o.kind ≠ .entryPoint) (hsel : Model.selectionOf o = some sel)
-    (hdrawn : w.reading.drawn (Boxed.pressed w.look w.m w.page (App.pointAt x y - w.origin) 1 0) = true) :
+    (hdrawn : w.reading.drawn (Boxed.pressed w.look w.m w.presented (App.pointAt x y - w.origin) 1 0) = true) :
     (w.step (.press x y 0 true 1 0)).m.selection.map (·.path) = some sel.path :=
   Laws.press_selects w x y at_ piece o sel hq hactive hcard hpiece hocc hne hsel hdrawn
 
@@ -151,7 +151,7 @@ theorem press_selects (w : Boxed.Window) (x y : Float) (at_ : Point) (piece : Bo
 theorem press_nothing (w : Boxed.Window) (x y : Float)
     (hq : Laws.quiet w) (hactive : w.inOtherPane (App.pointAt x y) = false)
     (hcard : w.laid.targetAt (App.pointAt x y) = none)
-    (hoff : ((w.page.pieceAt (App.pointAt x y - w.origin)).bind fun (at_, piece) =>
+    (hoff : ((w.presented.pieceAt (App.pointAt x y - w.origin)).bind fun (at_, piece) =>
       Boxed.occAt piece (App.pointAt x y - w.origin - at_)) = none) :
     (w.step (.press x y 0 true 1 0)).m.selection = none :=
   Laws.press_nothing w x y hq hactive hcard hoff
@@ -677,6 +677,89 @@ theorem projected_fields (look : CellId → Option Value) (w : Derived.View) (p 
   ViewLaws.projected_fields look w p fields covered content
 
 /-! ## 6. Stops at the inline and stacked choices made by built-in forms -/
+
+/-- The side-by-side and stacked arrangements expose exactly the same
+stops, left pane then right pane. Neither pane adds an editing stop. -/
+theorem pane_stops (l : Look) (kids : Array (Box Mark)) (left right : Form) :
+    boxStops ((Form.panes left right).box l kids) =
+      boxStops (left.box l kids) ++ boxStops (right.box l kids) := by
+  simp only [Form.box]
+  split <;> simp [boxStops, ViewLaws.boxStops, Box.marks, Box.marksEach, List.filterMap_cons, Mark.stop?]
+
+/-- A pane that fits in the window follows the top margin until its bottom
+meets the row's bottom. It never moves above or out of its row. A pane
+too tall to fit scrolls normally, so all of it can be reached. -/
+theorem pane_position (passed : Offset) (available frame body : Pixels) (fits : body ≤ frame) :
+    let moved := (Boxed.paneShift passed available frame body).count
+    0 ≤ moved ∧ moved + body.count ≤ frame.count ∧
+    (body ≤ available → moved = min (max 0 passed.count) (frame.count - (body.count : Int))) ∧
+    (¬body ≤ available → moved = 0) := by
+  change body.count ≤ frame.count at fits
+  unfold Boxed.paneShift
+  split <;> simp [Pixels.count_sub, *] <;> omega
+
+/-- Once the pane's top reaches the margin, and while its bottom still
+fits in the pair, the body mark is exactly at the margin. This is the
+same mark position the pointer and drawing read. -/
+theorem pane_pinned (pin : Offset) (available : Pixels) (frame body : Extent)
+    (kid : Boxes.Placed Mark) (fits : body.height ≤ available)
+    (reached : 0 ≤ (pin + body.ascent).count)
+    (inside : (pin + body.ascent).count + body.height.count ≤ frame.height.count)
+    (aligned : frame.ascent = body.ascent) :
+    let pane := Placed.mark Mark.pane frame (.mark .paneBody body kid)
+    (Boxed.pinPanes pin available pane).rooms[1]? =
+      some (.paneBody, ⟨0, pin + body.ascent⟩, body) := by
+  have move : Boxed.shiftAt pin available .pane frame (.mark .paneBody body kid) = pin + body.ascent := by
+    apply Offset.ext
+    simp only [Boxed.shiftAt, Boxed.paneShift, fits, aligned, ite_true, Offset.count_ofDevice, Pixels.count_sub]
+    omega
+  dsimp only
+  rw [Boxed.pinPanes, move]
+  split
+  · next h =>
+    rw [eq_of_beq h]
+    simp [Placed.rooms, Boxed.pinPanes]
+  · simp [Placed.rooms, Boxed.pinPanes, Placed.grouped, Placed.roomsAmong]
+    change (⟨0, 0 + (pin + body.ascent)⟩ : Point) = _
+    congr 1
+    apply Offset.ext
+    simp
+
+/-- In the full window, revealing a selection that fits between the
+margins brings both its horizontal edges into view. -/
+theorem reveal_across (w : Boxed.Window) (at_ : Point) (room : Extent)
+    (full : w.m.split = none) (selected : w.page.selectedRoom = some (at_, room))
+    (fits : room.width ≤ w.setting.room)
+    (left : 0 ≤ at_.x.count) (right : (at_.x + room.width).count ≤ w.page.width.count) :
+    w.revealing.across.count ≤ at_.x.count ∧
+      (at_.x + room.width).count ≤ w.revealing.across.count + w.setting.room.count := by
+  let to := revealed w.across w.setting.room at_.x (at_.x + room.width)
+  have fits' : room.width.count ≤ w.setting.room.count := fits
+  have h : to.count ≤ at_.x.count ∧ (at_.x + room.width).count ≤ to.count + w.setting.room.count :=
+    revealed_shows _ _ _ _ (by simp; omega)
+  have moved : w.revealing.across = w.withinWidth to := by
+    simp only [Boxed.Window.revealing, selected, Boxed.Window.revealAcross,
+      show ¬w.setting.room < room.width from Nat.not_lt.mpr fits', ↓reduceIte]
+    unfold Boxed.Window.scrolled
+    split
+    · next hit => exact hit.2.symm
+    · rfl
+  rw [moved]
+  simp only [Boxed.Window.withinWidth, full, Option.isSome_none, Bool.or_false, decide_eq_true_eq]
+  split <;> simp only [Pixels.count_sub, Offset.count_ofDevice, Offset.count_zero] <;> omega
+
+/-- Even after a scroll, the boxes that answer pointer queries have the
+marks of the chosen layout, in order, with accurate hit testing bounds. -/
+theorem pane_marks (s : Boxed.Setting) (t : Tree Form) (pin : Offset) (available : Pixels) :
+    let f := Boxed.Fitted.of s t
+    let shown := Boxed.Fitted.inView f pin available
+    shown.sound = true ∧ shown.rooms.map (·.1) = f.chosen.marks := by
+  obtain ⟨_, _, sound, marks⟩ := Boxed.Fitted.of_true s t
+  dsimp only [Boxed.Fitted.inView]
+  split
+  · have h := Boxed.pinPanes_marks pin available (Boxed.Fitted.of s t).placed
+    exact ⟨h.1, h.2.trans marks⟩
+  · exact ⟨sound, marks⟩
 
 /-- A list's inline and stacked forms expose the exact same stop occurrences and kid slots. -/
 theorem elements_alt_stops (e : Boxed.Elements) :

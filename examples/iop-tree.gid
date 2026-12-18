@@ -7,8 +7,6 @@
     "name": 02e562654d6d0828d3a7559e6f75fffe,
     "def_": a9a53af4187f4715f1eebdf58e0c65c0,
     "fields": 003bb68cfb673326a483cd31b03ba27f,
-    "notebook": 9111dde9a00f4106a817720187b45645,
-    "entries": 26b6e7f1fc0d482da89e2a4835d2f789,
     "section_": 9d30242da6ce9d5736c24e2adbd820ff,
     "sectionBody": ac7cc432940c7cc64b315a5581108930,
     "lambda": e4a0653134ca48379cab2e008bed03e7,
@@ -65,14 +63,12 @@
     "Float": 4cfc5800e5940f5dea841a236f283576,
     "List": c49f205d823111a4b541e0f0063b64d6,
     "List_of": 59295ade0021750cc016eadbaec6ea5b,
-    "row": 87d4e055430f84ab00140f2934f1d77f,
-    "row_children": d23374931e8a0492a265f0a872b515a8,
+    "panes": 8391aa63f7d76acec1091d8ecee5680c,
+    "panes_left": 3af8295bba8d579230456daa1097a516,
+    "panes_right": 4e409906f09257a1670ce3d07ad9b58e,
+    "program": 3bcad965ae164a3fa9b7362d645a5983,
     "column": 2e90a071a682ebdd84ed6593b81538a8,
     "column_children": d887d8d49571e6040a69e35e0e27fd0d,
-    "indent": c0e58ffb89f6e2713e40bff7475e8b73,
-    "indent_child": 402c8c7f1c0d1e103ab3044a7ae93729,
-    "either": e24ae9b61d89db4f2b470dfcf317ffd2,
-    "either_children": c070b8abdd234f8729e424cd01030ef0,
     "faint": 709f8d0e2fbed1e7c95b11adcbebbae3,
     "faint_content": c5888843bed3e0f22edda8c069dee4e5,
     "part": 649d359c0bed68672c1f858fcbead6e6,
@@ -1019,18 +1015,18 @@
     },
     controls: {name: "controls"},
     document: {name: "document"},
-    preview: {name: "preview"},
+    program: {name: "program"},
     studio: {
       isa: def_,
       name: "Tree",
-      fields: [controls],
+      fields: [controls, program],
       projection: {
         isa: lambda,
         params: [document],
         body: {
-          isa: let_,
-          binding: preview,
-          value: {
+          isa: call,
+          function: panes,
+          panes_left: {
             isa: call,
             function: drawing,
             drawing_width: {isa: u64, bytes: 0x2c01000000000000},
@@ -1042,50 +1038,17 @@
               height: {isa: f64, bytes: 0x0000000000708740},
             },
           },
-          body: {
+          panes_right: {
             isa: call,
-            function: either,
-            either_children: [
-              {
-                isa: call,
-                function: row,
-                row_children: [
-                  preview,
-                  {
-                    isa: call,
-                    function: indent,
-                    indent_child: {
-                      isa: call,
-                      function: column,
-                      column_children: [
-                        {isa: call, function: part, part_field: controls},
-                        {isa: call, function: faint, faint_content: " "},
-                        {isa: call, function: faint, faint_content: "Ctrl-drag a number to change it."},
-                        {isa: call, function: faint, faint_content: "Ctrl-click a branch or blossom"},
-                        {isa: call, function: faint, faint_content: "to jump to its source."},
-                      ],
-                    },
-                  },
-                ],
-              },
-              {
-                isa: call,
-                function: column,
-                column_children: [
-                  preview,
-                  {
-                    isa: call,
-                    function: column,
-                    column_children: [
-                      {isa: call, function: part, part_field: controls},
-                      {isa: call, function: faint, faint_content: " "},
-                      {isa: call, function: faint, faint_content: "Ctrl-drag a number to change it."},
-                      {isa: call, function: faint, faint_content: "Ctrl-click a branch or blossom"},
-                      {isa: call, function: faint, faint_content: "to jump to its source."},
-                    ],
-                  },
-                ],
-              },
+            function: column,
+            column_children: [
+              {isa: call, function: part, part_field: controls},
+              {isa: call, function: faint, faint_content: " "},
+              {isa: call, function: faint, faint_content: "Ctrl-drag a number to change it."},
+              {isa: call, function: faint, faint_content: "Ctrl-click a branch or blossom"},
+              {isa: call, function: faint, faint_content: "to jump to its source."},
+              {isa: call, function: faint, faint_content: " "},
+              {isa: call, function: part, part_field: program},
             ],
           },
         },
@@ -1093,21 +1056,16 @@
     },
   },
   "root": {
-    isa: notebook,
-    entries: [
-      {
-        isa: studio,
-        controls: {
-          isa: section_,
-          name: "Flowering tree",
-          sectionBody: [trunk_length, branch_length, branch_width, spread, blossom_radius, petals, horizon, seed],
-        },
-      },
-      {
-        isa: section_,
-        name: "Program",
-        sectionBody: [tree_scene, sky, mountains, mountain, ridge, flowering_tree, branches, blossoms, blossom, lerp],
-      },
-    ],
+    isa: studio,
+    controls: {
+      isa: section_,
+      name: "Flowering tree",
+      sectionBody: [trunk_length, branch_length, branch_width, spread, blossom_radius, petals, horizon, seed],
+    },
+    program: {
+      isa: section_,
+      name: "Program",
+      sectionBody: [tree_scene, sky, mountains, mountain, ridge, flowering_tree, branches, blossoms, blossom, lerp],
+    },
   },
 }

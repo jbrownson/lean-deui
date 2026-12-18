@@ -188,6 +188,7 @@ def stopItems : Form → List (Occ ⊕ Nat)
   | .strip _ none => []
   | .row parts | .col parts _ _ => stopItemsAll parts
   | .indent f | .center f | .pad _ f | .border f | .around _ f => stopItems f
+  | .panes left right => stopItems left ++ stopItems right
   | .alt flat _ => stopItems flat
   | .marked o f => if f.own then .inl o :: stopItems f else stopItems f
   | .slot i => [.inr i]

@@ -34,7 +34,11 @@ structure Setting where
   ribbon : Pixels
   deriving DecidableEq
 
-def Setting.look (s : Setting) : Look := { density := s.density, color := Editor.color }
+/-- A pair stacks when its page has less than 600 logical units between margins. -/
+def Setting.sideBySide (s : Setting) : Bool := decide (s.density.px 600 ≤ s.room)
+
+def Setting.look (s : Setting) : Look :=
+  { density := s.density, color := Editor.color, sideBySide := s.sideBySide }
 
 /-! ## What's noted of marks -/
 
@@ -45,6 +49,8 @@ structure Scope where
   under : Option Path
   /-- Whether any is a place Tab stops at. -/
   tab : Bool
+  /-- Whether a scroll can move a pane within this part. -/
+  panes : Bool
   deriving DecidableEq, Inhabited
 
 /-- What two paths both start with. -/
@@ -78,7 +84,7 @@ def _root_.Progred.Mark.path : Mark → Path
   | .occ o _ => o.path
   | .text path => path
   | .link (.path path) => path
-  | .link (.cell _) => []
+  | .link (.cell _) | .pane | .paneBody => []
 
 /-- Whether an occurrence is what's selected, by a selection if there's
 one. -/
@@ -91,14 +97,14 @@ def arrowStop (selection : Option Selection) (mark : Mark) : Option Occ :=
 instance : Notes Mark Scope where
   Stop := Occ
   stopOf := arrowStop none
-  note m := ⟨some m.path, tabStop m⟩
+  note m := ⟨some m.path, tabStop m, m == .pane⟩
   join a b :=
     ⟨match a.under, b.under with
       | some x, some y => some (shared x y)
       | some x, none => some x
       | none, y => y,
-     a.tab || b.tab⟩
-  none := ⟨none, false⟩
+     a.tab || b.tab, a.panes || b.panes⟩
+  none := ⟨none, false, false⟩
 
 /-- Whether a mark at a path may be among what a scope is of. -/
 def Scope.holds (path : Path) (s : Scope) : Bool := s.under.any (·.isPrefixOf path)
@@ -110,7 +116,7 @@ theorem holds_skips (path : Path) (pred : Mark → Bool) (at_ : ∀ m, pred m = 
     cases h : pred m with
     | false => rfl
     | true =>
-      have : (Notes.note m : Scope) = ⟨some path, tabStop m⟩ := by rw [← at_ m h]; rfl
+      have : (Notes.note m : Scope) = ⟨some path, tabStop m, m == .pane⟩ := by rw [← at_ m h]; rfl
       rw [this] at none
       simp only [Scope.holds, Option.any_some] at none
       rw [List.isPrefixOf_iff_prefix.mpr (List.prefix_refl path)] at none
@@ -132,7 +138,7 @@ theorem holds_skips (path : Path) (pred : Mark → Bool) (at_ : ∀ m, pred m = 
         have := (shared_right x y).trans (List.isPrefixOf_iff_prefix.mp hy)
         rw [List.isPrefixOf_iff_prefix.mpr this] at h
         cases h
-    obtain ⟨_ | x, ta⟩ := a <;> obtain ⟨_ | y, tb⟩ := b <;>
+    obtain ⟨_ | x, ta, pa⟩ := a <;> obtain ⟨_ | y, tb, pb⟩ := b <;>
       simp only [Scope.holds, Notes.join, Option.any_some, Option.any_none] at none ⊢
     · exact ⟨trivial, trivial⟩
     · exact ⟨trivial, none⟩
@@ -264,13 +270,13 @@ theorem selected_at (sel : Selection) (m : Mark) (h : selected sel m = true) : m
       simp only [selected, Mark.stop?, Option.any_some, Model.isSelected, Bool.and_eq_true] at h
       exact eq_of_beq h.1
   | text path => simp [selected, Mark.stop?] at h
-  | link _ => simp [selected, Mark.stop?] at h
+  | link _ | pane | paneBody => simp [selected, Mark.stop?] at h
 
 theorem isText_at (path : Path) (m : Mark) (h : Mark.isText path m = true) : m.path = path := by
   cases m with
   | occ o stop => simp [Mark.isText] at h
   | text p => exact eq_of_beq h
-  | link _ => simp [Mark.isText] at h
+  | link _ | pane | paneBody => simp [Mark.isText] at h
 
 /-- The selection is drawn in a part when one of the occurrences the
 keys stop at in it, whole, is what it selects. -/
@@ -442,6 +448,9 @@ structure Page where
   pieces : List Piece
 
 namespace Page
+
+/-- How far the widest part extends, including unbreakable expressions. -/
+def width (p : Page) : Pixels := p.pieces.foldl (fun n piece => max n piece.fitted.extent.width) 0
 
 def height (p : Page) : Pixels := p.pieces.foldl (fun h piece => h + piece.height) 0
 

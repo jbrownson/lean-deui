@@ -542,6 +542,24 @@ Literal readings and the fallback to creating a new cell are separate.
 .lake/build/bin/progred_play '<tab>' 'not' '<esc>' '<tab> draw <enter>' '<tab>'
 ```
 
+### Panes in a projection
+
+`Spec.pane_stops` gives the same order of stops in the two arrangements.
+`Spec.pane_position` bounds the movement by the free space in the row.
+`Spec.pane_pinned` checks where the body mark lands while pinned.
+`Spec.pane_marks` connects the moved boxes to the chosen layout's marks
+and checks the measures used to find them. `Spec.press_selects` and
+`Spec.press_nothing` now ask about the page with those marks in place.
+`Spec.reveal_across` covers a selection that fits horizontally within
+the full window and lies within the page width.
+
+Try scrolling the program, then jumping from a blossom to its radius.
+Resize to see the stacked arrangement and return to the wide one.
+
+```sh
+.lake/build/bin/progred_play '<c-6> %960 %1280,900' '<wheel-down> <wheel-down> <wheel-down> <wheel-down> <wheel-down> <wheel-down> @c:210,555' '%800,900' '%1280,900'
+```
+
 ### Adding a field to a projected record
 
 `Spec.controlReturn_field` says that Ctrl+Return on a writable record

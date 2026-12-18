@@ -48,6 +48,9 @@ def padAmount := cell! "8149756f2e2ebbab4f242074e6eeca54"
 def padChild := cell! "80cea4ab182d432a26d6dc6ad31c9533"
 def border := cell! "306349a54026143f1a60fb665f5dffe1"
 def borderChild := cell! "0412e3a3d9c9bb6740038768599b3afa"
+def panes := cell! "8391aa63f7d76acec1091d8ecee5680c"
+def panesLeft := cell! "3af8295bba8d579230456daa1097a516"
+def panesRight := cell! "4e409906f09257a1670ce3d07ad9b58e"
 def drawing := cell! "a10000014026143f1a60fb665f5d0001"
 def drawingWidth := cell! "a10000024026143f1a60fb665f5d0002"
 def drawingHeight := cell! "a10000034026143f1a60fb665f5d0003"
@@ -155,6 +158,7 @@ def functions : List Function := [
   ⟨Layout.rule, "rule", [], none⟩,
   ⟨Layout.pad, "pad", [(Layout.padAmount, "amount"), (Layout.padChild, "child")], none⟩,
   ⟨Layout.border, "border", [(Layout.borderChild, "child")], none⟩,
+  ⟨Layout.panes, "panes", [(Layout.panesLeft, "left"), (Layout.panesRight, "right")], none⟩,
   ⟨Layout.part, "part", [(Layout.partField, "field")], none⟩,
   ⟨Layout.field, "field", [(Layout.fieldOf, "of"), (Layout.fieldLabel, "field")], none⟩,
   ⟨cell! "317149e7a11a128fcf663593380515ed", "number", [(cell! "c356e0d7e31a4859fa5b10c9b2cc2675", "of")], none⟩,

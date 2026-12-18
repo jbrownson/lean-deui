@@ -1545,7 +1545,7 @@ theorem unasked_valid (w : Window) (laid : Unit → Window.Laid) (e : App.Event)
     split at h
     · exact scrubTo_valid w.m made _ _ _ h
     · split at h
-      · exact (dragged_silent w.look w.m made w.page _ h).toValid
+      · exact (dragged_silent w.look w.m made w.presented _ h).toValid
       · split at h
         · cases h
         · dsimp only at h
@@ -1673,7 +1673,7 @@ theorem respond_press_left (w : Window) (x y : Float) (clicks mods : UInt32) :
       | none =>
         if w.m.menu.isNone && w.inOtherPane p && ((laid ()).targetAt p).isNone then
           let sw := (w.edited (Model.perform w.reading w.m .switchPane).emitted).settled
-          (sw, some (pressed sw.look sw.m sw.page (p - sw.origin) clicks mods))
+          (sw, some (pressed sw.look sw.m sw.presented (p - sw.origin) clicks mods))
         else (w, Window.unasked w laid (.press x y 0 true clicks mods)) := rfl
 
 private theorem perform_switchPane_silent (r : Model.Reading) (m : Model) :

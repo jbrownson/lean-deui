@@ -733,6 +733,7 @@ structure Setting where          -- what a page is laid out for
 structure Scope where            -- what's noted of some marks
   under : Option Path            -- what every one's path starts with
   tab : Bool                     -- whether any is a place Tab stops at
+  panes : Bool                   -- whether scrolling can move a pane in this part
 
 abbrev Fitted : Type := Laid Mark Scope   -- a part's boxes fitted to the room
 
@@ -829,7 +830,7 @@ line above the piece, that drawing still comes first.
   Its edit says which (`Piece.Edit.laid`, `Piece.Edit.read`), so what's
   made of a part's boxes needn't ask whether they changed.
   Reading is finding the selection's mark and its room, value by value.
-  At another density every box is made again.
+  At another density or across the pane breakpoint every box is made again.
 - For the page, the list of pieces (`Lists.mapUnder`): a part an edit
   doesn't touch is asked whether what it's drawn with, the selection in
   it and the setting are as they were, and nothing else.
@@ -959,10 +960,12 @@ window opens, and after that it's sent edits.
 structure View where             -- what of the page shows: what's between two heights down it
   top : Offset
   bottom : Offset
+  pin : Offset                   -- position of the top margin on the page
+  available : Pixels             -- height left under the margin
 
 inductive Seen where             -- how much of a part shows
   | whole
-  | between (top bottom : Offset)     -- from its baseline
+  | between (top bottom pin : Offset) (available : Pixels)  -- offsets from its baseline
 
 def seen (v : View) (top : Offset) (f : Fitted) : Option Seen      -- none of it, all of it, or what's between the view's edges
 def row (v : View) (top : Offset) (f : Fitted) : Option Scene :=   -- what shows of it, at its baseline
@@ -1048,7 +1051,7 @@ structure Window where
 
 def edited (w : Window) (es : List Model.Edit) : Window
 def sized (w : Window) (d : Density) (width height : Pixels) : Window
-def scrolled (w : Window) (to : Offset) : Window
+def scrolled (w : Window) (to : Offset) (across : Offset := w.across) : Window
 def pointed (w : Window) (to : Option Point) : Window
 
 def frame (w : Window) : List SceneEdit :=
@@ -1063,6 +1066,17 @@ the change (`pointed` adds nothing: the pointer isn't in the parts). A
 frame is what's pending, then `below` and `above` replaced. The program
 (`Progred/Main.lean`) sets the screen to `w.scene` once, and then each
 turn sends `w.frame`, draws, and goes on from `w.sent`.
+
+A `panes` projection uses a top-aligned row on wide pages and a column
+on narrow pages. Crossing that breakpoint changes the look used to make
+boxes. The wide form marks both the row height given to each pane and
+its contents' natural height. `Scope.panes` lets a part without those
+marks skip the work of moving a pane on scroll. The view gives
+`Fitted.inView` the top margin relative to the part's baseline and the
+height left below it. It moves the contents and their marks together
+before cutting the scene to the viewport. `Window.presented` uses the
+same positions for the pointer, caret and overlays. The kept layout
+still describes the whole unscrolled page.
 
 ```lean
 def Follows (a b : Window) : Prop :=

@@ -241,6 +241,7 @@ def record (path : Path) (fields : List (CellId × Value)) : Form :=
 /-- The fields a layout names, across all its alternatives. A change
 of width can choose which of those parts to draw. -/
 def layoutFields : Node → List CellId
+  | .panes left right => layoutFields left ++ layoutFields right
   | .part key => [key]
   | .row children | .column children | .either children => children.flatMap layoutFields
   | .indent child | .center child | .pad _ child | .border child => layoutFields child
@@ -282,6 +283,7 @@ def section_ (path : Path) (fields : List (CellId × Value)) : Form :=
 /-- A record, drawn by a layout: its parts are the record's own, at their
 fields, so they're edited where they're drawn. -/
 def layout (path : Path) (fields : List (CellId × Value)) : Node → Form
+  | .panes left right => .panes (layout path fields left) (layout path fields right)
   | .row children => .row (children.map (layout path fields))
   | .column children => .col (children.map (layout path fields))
   | .indent child => .indent (layout path fields child)

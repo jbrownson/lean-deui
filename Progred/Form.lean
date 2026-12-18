@@ -34,6 +34,8 @@ inductive Form where
   occurrence, the place for it, found across all that width: where
   something goes between two things one under the other. -/
   | strip (height : Nat) (place : Option Occ := none)
+  /-- Two forms sharing a scroll, each staying within the height of the pair. -/
+  | panes (left right : Form)
   | row (parts : List Form)
   /-- One under another, `gap` between; its baseline is that of its part
   at `on`, its first unless said. -/
@@ -76,6 +78,7 @@ def own : Form → Bool
   | .space _ | .strip .. => false
   | .row parts | .col parts _ _ => owns parts
   | .indent form | .center form | .pad _ form => form.own
+  | .panes left right => left.own || right.own
   | .alt flat stacked => flat.own || stacked.own
   | .marked .. | .slot _ => false
 
@@ -143,6 +146,10 @@ def same : Form → Form → Bool
     match b with
     | .drawing w' h' gs' => decide (w = w' ∧ h = h' ∧ gs = gs')
     | _ => false
+  | .panes left right, b =>
+    match b with
+    | .panes a c => left.same a && right.same c
+    | _ => false
   | .alt flat stacked, b =>
     match b with
     | .alt flat' stacked' => flat.same flat' && stacked.same stacked'
@@ -203,6 +210,9 @@ theorem same_sound : ∀ a b : Form, a.same b = true → a = b
     rw [same_sound form _ h]
   | .drawing .., b, h => by
     cases b <;> simp_all [same]
+  | .panes left right, b, h => by
+    cases b <;> simp only [same, Bool.false_eq_true, Bool.and_eq_true] at h
+    rw [same_sound left _ h.1, same_sound right _ h.2]
   | .alt flat stacked, b, h => by
     cases b <;> simp only [same, Bool.false_eq_true, Bool.and_eq_true] at h
     rw [same_sound flat _ h.1, same_sound stacked _ h.2]
@@ -234,6 +244,9 @@ inductive Mark where
   | text (path : Path)
   /-- A source link on a graphic in a 2D drawing. -/
   | link (target : LinkTarget)
+  /-- The full height of a pane and the natural height of its contents. -/
+  | pane
+  | paneBody
   deriving DecidableEq, Inhabited
 
 namespace Mark
@@ -260,6 +273,7 @@ every length here is scaled by, and each face's color. -/
 structure Look where
   density : Density
   color : Face → UInt32
+  sideBySide : Bool := false
 
 namespace Look
 
@@ -410,6 +424,13 @@ def Form.box (l : Look) (kids : Array (Box Mark)) : Form → Box Mark
       [Deui.frame 0 (-(given.ascent : Offset)) given.width given.height (l.density.px 3) (l.density.px 1)
         (l.color .delimiter)]
   | .point => l.line 0 fun _ => []
+  | .panes left right =>
+    let a := left.box l kids
+    let b := right.box l kids
+    if l.sideBySide then
+      let pane (body : Box Mark) := Box.marked .pane (.marked .paneBody (.column 0 [] body [])) true
+      .rowTop l.inset [] (pane a) [pane b]
+    else .column l.inset [] a [b]
   | .row parts => .row .baseline 0 (Form.boxes l kids parts)
   | .space width => l.line (l.density.px width) fun _ => []
   | .strip height place =>
@@ -490,6 +511,10 @@ theorem Form.box_fill (l : Look) (slots fulls : Array (Box Mark)) (kid : Nat →
   | .point => by simp only [Form.box, Look.line, Box.fill]
   | .space _ => by simp only [Form.box, Look.line, Box.fill]
   | .strip _ place => by cases place <;> simp only [Form.box, Box.fill]
+  | .panes left right => by
+    simp only [Form.box]
+    split <;> simp only [Box.fill, Box.fillEach, Form.box_fill l slots fulls kid h left,
+      Form.box_fill l slots fulls kid h right]
   | .row parts => by
     simp only [Form.box, Box.fill]
     rw [Form.boxes_fill l slots fulls kid h parts]
@@ -584,6 +609,11 @@ theorem Form.box_every (l : Look) (slots : Array (Box Mark)) (R : Slot → Prop)
     cases place with
     | none => simp only [Form.box]; exact Box.every_leaf _ _
     | some _ => simp only [Form.box]; exact Box.every_marked.mpr (Box.every_leaf _ _)
+  | .panes left right => by
+    have a := Form.box_every l slots R h left
+    have b := Form.box_every l slots R h right
+    simp only [Form.box]
+    split <;> simp [Box.every_rowTop, Box.every_marked, Box.every_column, a, b]
   | .row parts => by
     simp only [Form.box]
     exact Box.every_row.mpr (Form.boxes_every l slots R h parts)

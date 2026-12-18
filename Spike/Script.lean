@@ -43,7 +43,8 @@ def window (word : String) : Option (List App.Event) :=
   else none
 
 /-- A step written out: words apart by spaces, each typed as it is, or a
-key in angle brackets: `<enter>`, `<tab>`, `<c-z>`, `<s-enter>`; or the
+key in angle brackets: `<enter>`, `<tab>`, `<c-z>`, `<s-enter>`, `<wheel-down>`,
+`<wheel-up>`, `<wheel-left>`, `<wheel-right>`; or the
 pointer (`pointer`); or the window (`window`). -/
 def script (s : String) : List App.Event :=
   (s.splitOn " ").flatMap fun word =>
@@ -58,6 +59,10 @@ def script (s : String) : List App.Event :=
         else if inner.startsWith "s-" then (1, (inner.drop 2).toString)
         else (0, inner)
       match name with
+      | "wheel-left" => [.scroll 0 0 1 0]
+      | "wheel-right" => [.scroll 0 0 (-1) 0]
+      | "wheel-down" => [.scroll 0 0 0 (-1)]
+      | "wheel-up" => [.scroll 0 0 0 1]
       | "close" => [.close]
       | "enter" => key 13 mods
       | "tab" => key 9 mods

@@ -165,6 +165,27 @@ or a new axiom. -/
 /-- info: 'Progred.Spec.choose_stopMarks_eq' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.choose_stopMarks_eq
 
+/-- info: 'Progred.Spec.pane_stops' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.pane_stops
+
+/-- info: 'Progred.Spec.pane_position' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.pane_position
+
+/-- info: 'Progred.Spec.pane_marks' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.pane_marks
+
+/-- info: 'Progred.Boxed.pinPanes_marks' depends on axioms: [propext] -/
+#guard_msgs in #print axioms Progred.Boxed.pinPanes_marks
+
+/-- info: 'Progred.Boxed.pinChildren_marks' depends on axioms: [propext] -/
+#guard_msgs in #print axioms Progred.Boxed.pinChildren_marks
+
+/-- info: 'Progred.Spec.pane_pinned' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.pane_pinned
+
+/-- info: 'Progred.Spec.reveal_across' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.reveal_across
+
 /-- info: 'Progred.Spec.drawing_box_stops' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.drawing_box_stops
 

@@ -27,13 +27,102 @@ open Deui Deui.Rows
 structure View where
   top : Offset
   bottom : Offset
+  /-- Top margin and the height left under it for a pinned pane. -/
+  pin : Offset
+  available : Pixels
   deriving DecidableEq
+
+/-- How far to move a pane down its row. Once the row has scrolled past
+the top margin, a pane that fits stays there until its bottom reaches
+the end of the row. A taller pane scrolls with the document. -/
+def paneShift (passed : Offset) (available frame body : Pixels) : Offset :=
+  if body ≤ available then .ofDevice (min (frame - body).count passed.count.toNat)
+  else 0
+
+/-- The outer mark has the full row's height. The inner mark measures the
+contents before the row gave both sides the same height. -/
+def shiftAt (pin : Offset) (available : Pixels) (mark : Mark) (room : Boxes.Extent)
+    (kid : Boxes.Placed Mark) : Offset :=
+  match mark, kid with
+  | .pane, .mark .paneBody body _ => paneShift (pin + room.ascent) available room.height body.height
+  | _, _ => 0
+
+mutual
+/-- Move pane contents, including their marks, into view. The top margin
+is measured from the current baseline. Nested panes see the movement of
+their parents. -/
+def pinPanes (pin : Offset) (available : Pixels) : Boxes.Placed Mark → Boxes.Placed Mark
+  | .shapes room shapes => .shapes room shapes
+  | .mark mark room kid =>
+    let dy := shiftAt pin available mark room kid
+    let made := pinPanes (pin - dy) available kid
+    .mark mark room (if dy == 0 then made else .grouped [(⟨0, dy⟩, made)])
+  | .group _ kids => .grouped (pinChildren pin available kids)
+
+def pinChildren (pin : Offset) (available : Pixels) :
+    List (Point × Boxes.Placed Mark) → List (Point × Boxes.Placed Mark)
+  | [] => []
+  | (at_, kid) :: rest =>
+    (at_, pinPanes (pin - at_.y) available kid) :: pinChildren pin available rest
+end
+
+mutual
+/-- Pinning moves whole subtrees. Their marks stay in the same order,
+and their new positions still have correct measures for hit testing. -/
+theorem pinPanes_marks (pin : Offset) (available : Pixels) :
+    ∀ p : Boxes.Placed Mark, (pinPanes pin available p).sound = true ∧
+      (pinPanes pin available p).rooms.map (·.1) = p.rooms.map (·.1)
+  | .shapes .. => by simp [pinPanes, Boxes.Placed.sound, Boxes.Placed.rooms]
+  | .mark m room kid => by
+    have h := pinPanes_marks (pin - shiftAt pin available m room kid) available kid
+    simp only [pinPanes]
+    split <;> simp [Boxes.Placed.sound, Boxes.Placed.soundAmong, Boxes.Placed.grouped,
+      Boxes.Placed.rooms, Boxes.Placed.roomsAmong, List.map_map, Function.comp_def, h.1, h.2]
+  | .group _ kids => by
+    have h := pinChildren_marks pin available kids
+    exact ⟨Boxes.Placed.grouped_sound _ h.1, by
+      simpa only [pinPanes, Boxes.Placed.grouped, Boxes.Placed.rooms] using h.2⟩
+
+theorem pinChildren_marks (pin : Offset) (available : Pixels) :
+    ∀ ps : List (Point × Boxes.Placed Mark), Boxes.Placed.soundAmong (pinChildren pin available ps) = true ∧
+      (Boxes.Placed.roomsAmong (pinChildren pin available ps)).map (·.1) =
+        (Boxes.Placed.roomsAmong ps).map (·.1)
+  | [] => by simp [pinChildren, Boxes.Placed.soundAmong, Boxes.Placed.roomsAmong]
+  | (at_, kid) :: rest => by
+    have h := pinPanes_marks (pin - at_.y) available kid
+    have t := pinChildren_marks pin available rest
+    simp [pinChildren, Boxes.Placed.soundAmong, Boxes.Placed.roomsAmong, List.map_map,
+      Function.comp_def, h.1, h.2, t.1, t.2]
+end
+
+/-- Drawing and hit testing use the very same moved boxes. -/
+def Fitted.inView (f : Fitted) (pin : Offset) (available : Pixels) : Boxes.Placed Mark :=
+  if (Tree.top f.chose).note.panes && 0 < (pin + f.extent.ascent).count then
+    pinPanes pin available f.placed
+  else f.placed
+
+/-- The page as seen by presses, overlays, and the caret. Pieces below
+the top margin cannot yet have a pinned pane. -/
+def presentedFrom (v : View) (top : Offset) : List Piece → List Piece
+  | [] => []
+  | p :: ps =>
+    if v.pin.count ≤ top.count then p :: ps
+    else
+      let bottom := top + (p.height : Offset)
+      let here := if v.top.count < bottom.count && (Tree.top p.fitted.chose).note.panes then
+          let pin := v.pin - (top + p.fitted.extent.ascent)
+          let f := { p.fitted with placed := Fitted.inView p.fitted pin v.available }
+          { p with fitted := f, room := p.at_.bind f.roomAt }
+        else p
+      here :: presentedFrom v bottom ps
+
+def Page.presented (page : Page) (v : View) : Page := ⟨presentedFrom v 0 page.pieces⟩
 
 /-- How much of a part shows: all of it, or what's between two heights
 from its baseline. -/
 inductive Seen where
   | whole
-  | between (top bottom : Offset)
+  | between (top bottom pin : Offset) (available : Pixels)
   deriving DecidableEq
 
 /-- How much of a part shows in a view, its top so far down the page: none
@@ -41,16 +130,17 @@ of it, all of it, or what's between the view's edges. -/
 def seen (v : View) (top : Offset) (f : Fitted) : Option Seen :=
   let bottom : Offset := top + f.extent.height
   if v.bottom.count ≤ top.count || bottom.count ≤ v.top.count then none
-  else if v.top.count ≤ top.count && bottom.count ≤ v.bottom.count then some .whole
+  else if v.top.count ≤ top.count && bottom.count ≤ v.bottom.count &&
+      (!(Tree.top f.chose).note.panes || v.pin.count ≤ top.count) then some .whole
   else
     let base : Offset := top + f.extent.ascent
-    some (.between (v.top - base) (v.bottom - base))
+    some (.between (v.top - base) (v.bottom - base) (v.pin - base) v.available)
 
 /-- A part drawn, as much of it as shows, from the left end of its
 baseline. -/
 def Seen.drawn (f : Fitted) : Seen → Scene
   | .whole => f.placed.scene
-  | .between top bottom => (f.placed.cut top bottom).scene
+  | .between top bottom pin available => ((Fitted.inView f pin available).cut top bottom).scene
 
 /-- A part's row in the scene, if any of it shows: what shows of it, at
 its baseline. -/
@@ -415,23 +505,23 @@ theorem runRows_ok (at_ : Point) (v : View) (ps : List Piece) (es : List (Lists.
 /-- The edits that draw the parts afresh: every row that was there goes,
 and every row there is comes. -/
 def afresh (v v' : View) (was now : List Piece) : List SceneEdit :=
-  edits 0 ((reseen v ⟨0, 0⟩ 0 0 was).map (fun r => (r.1, Becomes.drawn none)) ++
+  edits 0 ((reseen v ⟨0, 0, 0, 0⟩ 0 0 was).map (fun r => (r.1, Becomes.drawn none)) ++
     (rows v' 0 now).map fun s => (false, Becomes.drawn (some s)))
 
 theorem afresh_ok (at_ : Point) (v v' : View) (was now : List Piece) :
     run sceneEdits (afresh v v' was now) (.group at_ (rows v 0 was)) = .group at_ (rows v' 0 now) := by
   have law := edits_ok at_ []
-    ((reseenOf v ⟨0, 0⟩ 0 0 was).map (fun r => (r.1, Becomes.drawn none)) ++
+    ((reseenOf v ⟨0, 0, 0, 0⟩ 0 0 was).map (fun r => (r.1, Becomes.drawn none)) ++
       (rows v' 0 now).map fun s => (none, Becomes.drawn (some s)))
-  have there : ((reseenOf v ⟨0, 0⟩ 0 0 was).map (fun r => (r.1, Becomes.drawn none))).map (fun r => (r.1.isSome, r.2)) =
-      (reseen v ⟨0, 0⟩ 0 0 was).map (fun r => (r.1, Becomes.drawn none)) := by
+  have there : ((reseenOf v ⟨0, 0, 0, 0⟩ 0 0 was).map (fun r => (r.1, Becomes.drawn none))).map (fun r => (r.1.isSome, r.2)) =
+      (reseen v ⟨0, 0, 0, 0⟩ 0 0 was).map (fun r => (r.1, Becomes.drawn none)) := by
     rw [← reseenOf_there]
     simp only [List.map_map]
     rfl
-  have old : ((reseenOf v ⟨0, 0⟩ 0 0 was).map (fun r => (r.1, Becomes.drawn none))).filterMap (·.1) = rows v 0 was := by
-    rw [← reseenOf_was v ⟨0, 0⟩ 0 0 was, List.filterMap_map]
+  have old : ((reseenOf v ⟨0, 0, 0, 0⟩ 0 0 was).map (fun r => (r.1, Becomes.drawn none))).filterMap (·.1) = rows v 0 was := by
+    rw [← reseenOf_was v ⟨0, 0, 0, 0⟩ 0 0 was, List.filterMap_map]
     rfl
-  have gone : ((reseenOf v ⟨0, 0⟩ 0 0 was).map (fun r => (r.1, Becomes.drawn none))).filterMap
+  have gone : ((reseenOf v ⟨0, 0, 0, 0⟩ 0 0 was).map (fun r => (r.1, Becomes.drawn none))).filterMap
       (fun r => r.2.of r.1) = [] := by
     rw [List.filterMap_map]
     exact List.filterMap_eq_nil_iff.mpr fun _ _ => rfl

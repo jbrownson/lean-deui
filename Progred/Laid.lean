@@ -104,8 +104,8 @@ the part laid out again, or read again for the selection, or none. Each
 value of the part is asked again
 only if it changed or is asked for other room (`fit`); where no form
 changed and the room is as it was, the part is read again for the
-selection if that changed, and else nothing's done. At another density
-every box is made again. -/
+selection if that changed, and else nothing's done. At another density or when the page crosses the pane
+breakpoint every box is made again. -/
 def laid : Cached (prod (latest Setting) Drawn) (runs Piece.edits) where
   Cache := KeptPart
   f a := laidOf a.1 a.2.1 a.2.2
@@ -113,7 +113,7 @@ def laid : Cached (prod (latest Setting) Drawn) (runs Piece.edits) where
     let was : Setting := k.1
     let now : Setting := d.1
     let selection : Option Selection := d.2.1
-    if now.density = was.density then
+    if now.density = was.density ∧ now.sideBySide = was.sideBySide then
       laidNext now k.2.1 selection k.2.2.1 ((fit was.look).df k.2.2.2 ((now.room, now.ribbon), d.2.2))
     else
       let made := laidOf now selection (run (Tree.edits Form) d.2.2 k.2.2.2.2.1)
@@ -123,8 +123,8 @@ theorem laid_ok : laid.ok := by
   rintro ⟨(s : Setting), (sel : Option Selection), t⟩ ⟨(s' : Setting), (sel' : Option Selection), es⟩
   show (run Piece.edits (laid.df (laidOf s sel t).2 (s', sel', es)).1 (laidOf s sel t).1,
       (laid.df (laidOf s sel t).2 (s', sel', es)).2) = laidOf s' sel' (run (Tree.edits Form) es t)
-  by_cases hd : s'.density = s.density
-  · have look : s'.look = s.look := by simp only [Setting.look, hd]
+  by_cases hd : s'.density = s.density ∧ s'.sideBySide = s.sideBySide
+  · have look : s'.look = s.look := by simp only [Setting.look, hd.1, hd.2]
     have law := fit_ok s.look ((s.room, s.ribbon), t) ((s'.room, s'.ribbon), es)
     have top : ((fit s.look).df ((fit s.look).f ((s.room, s.ribbon), t)).2
         ((s'.room, s'.ribbon), es)).1.getLast?.getD ((fit s.look).f ((s.room, s.ribbon), t)).1 =

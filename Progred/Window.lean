@@ -59,6 +59,8 @@ structure Window where
   /-- How far down the page, with its margins, the top of the room under
   the menu bar is. -/
   scroll : Offset := 0
+  /-- Horizontal pan of the full page, for expressions wider than the window. -/
+  across : Offset := 0
   /-- Scroll offset of the inactive pane when split. -/
   otherScroll : Offset := 0
   pointer : Option Point := none
@@ -103,7 +105,8 @@ def inOtherPane (w : Window) (p : Point) : Bool :=
   | none => false
 
 /-- Where the active page's top left is, from the window's. -/
-def origin (w : Window) : Point := ⟨w.activeX + w.margin, ((w.bar + w.margin : Pixels) : Offset) - w.scroll⟩
+def origin (w : Window) : Point :=
+  ⟨((w.activeX + w.margin : Pixels) : Offset) - w.across, ((w.bar + w.margin : Pixels) : Offset) - w.scroll⟩
 
 /-- Where the inactive page's top left is, from the window's. -/
 def otherOrigin (w : Window) : Point := ⟨w.otherX + w.margin, ((w.bar + w.margin : Pixels) : Offset) - w.otherScroll⟩
@@ -112,10 +115,14 @@ def otherOrigin (w : Window) : Point := ⟨w.otherX + w.margin, ((w.bar + w.marg
 its edges, for an outline of something just out of it. -/
 def viewAt (w : Window) (orig : Point) : View :=
   let spare : Offset := w.d.px 8
-  ⟨0 - orig.y - spare, (w.height : Offset) - orig.y + spare⟩
+  ⟨0 - orig.y - spare, (w.height : Offset) - orig.y + spare,
+    ((w.bar + w.margin : Pixels) : Offset) - orig.y, w.height - w.bar - w.margin⟩
 
 /-- What of the active page the window shows. -/
 def view (w : Window) : View := w.viewAt w.origin
+
+/-- The page with its pane contents where they are on screen. -/
+def presented (w : Window) : Page := w.page.presented w.view
 
 /-- The window's scene but for what's drawn below the parts and above the
 document, which are given: the document where it is, and in it the page's
@@ -217,9 +224,16 @@ def sized (w : Window) (d : Density) (width height : Pixels) : Window :=
   let other' := w.other.map fun k => k.moved (paneSetting d width true) []
   w.noting { w with d, width, height, layout := made.1, other := other' } made.2
 
-/-- The window scrolled to so far down the active page. -/
-def scrolled (w : Window) (to : Offset) : Window :=
-  if to = w.scroll then w else w.noting { w with scroll := to } []
+/-- Keep horizontal movement within the document. The editor's two
+independent views have no horizontal clip at their shared edge. -/
+def withinWidth (w : Window) (x : Offset) : Offset :=
+  if x.count ≤ 0 || w.m.split.isSome then 0
+  else
+    .ofDevice (min x.count (w.page.width - w.setting.room).count)
+
+/-- The window scrolled to a point on the active page. -/
+def scrolled (w : Window) (to : Offset) (across : Offset := w.across) : Window :=
+  if to = w.scroll ∧ across = w.across then w else w.noting { w with scroll := to, across } []
 
 /-- The inactive split pane scrolled to so far down its page. -/
 def scrolledOther (w : Window) (to : Offset) : Window := { w with otherScroll := to }
@@ -262,7 +276,7 @@ def kept (w : Window) (left : Offset) (box : Box Target) : Offset :=
 
 def laid (w : Window) : Laid :=
   let l := w.look
-  let page := w.page
+  let page := w.presented
   let origin := w.origin
   let bar := over 0 0 (menuBar l w.width w.m)
   -- The offers, under the caret of what's being typed.
@@ -316,6 +330,22 @@ theorem withinHeight_layout (w : Window) (scroll : Offset) :
     w.withinHeight w.layout.height scroll = w.within w.page scroll := by
   simp only [within, Kept.height_eq_page, page]
 
+/-- Show the selected room across the page, favoring its start if it
+cannot fit. For a text line wider than the page, follow its caret. -/
+def revealAcross (w : Window) (at_ : Point) (room : Extent) : Offset :=
+  let width := w.setting.room
+  let (left, right) :=
+    if width < room.width then
+      match typing w.m w.page with
+      | some (field, origin, _) =>
+        let (row, col) := lineColOf field.text field.caret
+        let line := (splitLines field.text).getD row ""
+        let x := origin.x + (caretAlong w.look line col : Offset)
+        (x - w.d.px 8, x + w.d.px 8)
+      | none => (at_.x, at_.x + width)
+    else (at_.x, at_.x + room.width)
+  w.withinWidth (revealed w.across width left right)
+
 /-- The window scrolled so the selection shows, with a little room round
 it. -/
 def revealing (w : Window) : Window :=
@@ -326,7 +356,7 @@ def revealing (w : Window) : Window :=
     let spare : Offset := w.d.px 8
     let baseline : Offset := (w.margin : Offset) + at_.y
     let shown := revealed w.scroll (w.height - w.bar) (baseline - room.ascent - spare) (baseline + room.descent + spare)
-    w.scrolled (w.withinHeight w.layout.height shown)
+    w.scrolled (w.withinHeight w.layout.height shown) (w.revealAcross at_ room)
 
 /-- The model a window settles on, and whether the window is to be
 scrolled to its selection: a selection resting on a line has the caret
@@ -348,9 +378,9 @@ def grounding (w : Window) : Model × Bool :=
 opened; to its selection, where that's to be shown; and no further than
 its page goes. -/
 def scrolledTo (w : Window) (top reveal : Bool) : Window :=
-  let w := if top then w.scrolled 0 else w
+  let w := if top then w.scrolled 0 0 else w
   let w := if reveal then w.revealing else w
-  w.scrolled (w.withinHeight w.layout.height w.scroll)
+  w.scrolled (w.withinHeight w.layout.height w.scroll) (w.withinWidth w.across)
 
 /-- A window whose model an event or the world outside has edited, or
 whose size has changed, with what follows: the selection is somewhere
@@ -426,7 +456,7 @@ def unasked (w : Window) (laid : Unit → Laid) : App.Event → Option Model
       Model.scrubTo w.m p.x.count p.y.count (w.d.px 40).count
     -- The pointer held down in the text being typed: what's selected
     -- follows it.
-    else if w.m.drag.isSome then dragged w.look w.m w.page (App.pointAt x y - w.origin)
+    else if w.m.drag.isSome then dragged w.look w.m w.presented (App.pointAt x y - w.origin)
     else if w.m.menu.isNone then none
     else
       let on := match (laid ()).targetAt (App.pointAt x y) with
@@ -446,16 +476,18 @@ def respond (w : Window) : App.Event → Window × Option Model
   | .resize width height => ((w.sized w.d (.ofDevice width.toNat) (.ofDevice height.toNat)).settled, none)
   | .density d => ((w.sized d w.width w.height).settled, none)
   | .leave => (w.pointed none, none)
-  | .scroll x y _ dy =>
+  | .scroll x y dx dy =>
     if w.m.prompt.isSome then (w, none)
     else
       let by_ : Offset := .ofDevice (dy * (w.d.px 40).count.toFloat).toInt64.toInt
+      let across := if dx == 0 then w.across else
+          w.withinWidth (w.across - Offset.ofDevice (dx * (w.d.px 40).count.toFloat).toInt64.toInt)
       if w.inOtherPane (App.pointAt x y) then
         match w.other with
         | some k => (w.scrolledOther (w.withinHeight k.height (w.otherScroll - by_)), none)
-        | none => (w.scrolled (w.withinHeight w.layout.height (w.scroll - by_)), none)
+        | none => (w.scrolled (w.withinHeight w.layout.height (w.scroll - by_)) across, none)
       else
-        (w.scrolled (w.withinHeight w.layout.height (w.scroll - by_)), none)
+        (w.scrolled (w.withinHeight w.layout.height (w.scroll - by_)) across, none)
   | .press x y 0 true clicks mods =>
     let p := App.pointAt x y
     let laid (_ : Unit) := w.laid
@@ -464,7 +496,7 @@ def respond (w : Window) : App.Event → Window × Option Model
     | none =>
       if w.m.menu.isNone && w.inOtherPane p && ((laid ()).targetAt p).isNone then
         let sw := (w.edited (Model.perform w.reading w.m .switchPane).emitted).settled
-        (sw, some (pressed sw.look sw.m sw.page (p - sw.origin) clicks mods))
+        (sw, some (pressed sw.look sw.m sw.presented (p - sw.origin) clicks mods))
       else (w, unasked w laid (.press x y 0 true clicks mods))
   | e =>
     let w := match e with
@@ -539,11 +571,11 @@ theorem grounding_drawn (w : Window) : w.grounding.1.selection.isSome → (w.pag
     cases some
 
 /-- Scrolling a window leaves its model and its page. -/
-theorem scrolled_m (w : Window) (to : Offset) : (w.scrolled to).m = w.m := by
+theorem scrolled_m (w : Window) (to across : Offset) : (w.scrolled to across).m = w.m := by
   unfold scrolled
   split <;> rfl
 
-theorem scrolled_page (w : Window) (to : Offset) : (w.scrolled to).page = w.page := by
+theorem scrolled_page (w : Window) (to across : Offset) : (w.scrolled to across).page = w.page := by
   unfold scrolled
   split <;> rfl
 
@@ -553,14 +585,14 @@ theorem revealing_m (w : Window) : w.revealing.m = w.m := by
   dsimp only
   split
   · rfl
-  · exact scrolled_m _ _
+  · exact scrolled_m _ _ _
 
 theorem revealing_page (w : Window) : w.revealing.page = w.page := by
   unfold revealing
   dsimp only
   split
   · rfl
-  · exact scrolled_page _ _
+  · exact scrolled_page _ _ _
 
 theorem scrolledTo_m (w : Window) (top reveal : Bool) : (w.scrolledTo top reveal).m = w.m := by
   cases top <;> cases reveal <;> simp only [scrolledTo, scrolled_m, revealing_m, Bool.false_eq_true, ↓reduceIte]
@@ -655,7 +687,7 @@ theorem settled_grounded (w : Window) : w.settled.Grounded := by
   rw [scrolledTo_m, scrolledTo_page, model, hpage, page]
   exact grounding_drawn w
 
-theorem scrolled_grounded (w : Window) (to : Offset) (g : w.Grounded) : (w.scrolled to).Grounded := by
+theorem scrolled_grounded (w : Window) (to across : Offset) (g : w.Grounded) : (w.scrolled to across).Grounded := by
   unfold Grounded
   rw [scrolled_m, scrolled_page]
   exact g
@@ -675,8 +707,8 @@ theorem respond_grounded (w : Window) (e : App.Event) (g : w.Grounded) : (w.resp
     · split
       · split
         · exact g
-        · exact scrolled_grounded _ _ g
-      · exact scrolled_grounded _ _ g
+        · exact scrolled_grounded _ _ _ g
+      · exact scrolled_grounded _ _ _ g
   · dsimp only
     split
     · exact g
@@ -811,7 +843,7 @@ def otherPaneScene (w : Window) (k : Kept (paneSetting w.d w.width true) (Editor
   let v := w.viewAt w.otherOrigin
   let page : Page := ⟨k.pieces⟩
   .group w.otherOrigin
-    [.group ⟨0, 0⟩ ((paneBelow w page v false none).map .shape), parts.f (v, page.pieces)]
+    [.group ⟨0, 0⟩ ((paneBelow w (page.presented v) v false none).map .shape), parts.f (v, page.pieces)]
 
 /-- Opaque paper mask over the right split half under the menu bar, preventing
 any rightward overflow from the left pane from bleeding across the divider. -/
@@ -976,7 +1008,7 @@ theorem edited_follows (w : Window) (es : List Model.Edit) : w.Follows (w.edited
 theorem sized_follows (w : Window) (d : Density) (width height : Pixels) : w.Follows (w.sized d width height) :=
   noting_follows w _ _ (Kept.next_pieces w.layout _ [])
 
-theorem scrolled_follows (w : Window) (to : Offset) : w.Follows (w.scrolled to) := by
+theorem scrolled_follows (w : Window) (to across : Offset) : w.Follows (w.scrolled to across) := by
   unfold scrolled
   split
   · exact Follows.refl w
@@ -993,14 +1025,14 @@ theorem revealing_follows (w : Window) : w.Follows w.revealing := by
   dsimp only
   split
   · exact Follows.refl w
-  · exact scrolled_follows _ _
+  · exact scrolled_follows _ _ _
 
 theorem scrolledTo_follows (w : Window) (top reveal : Bool) : w.Follows (w.scrolledTo top reveal) := by
   cases top <;> cases reveal <;> simp only [scrolledTo, Bool.false_eq_true, ↓reduceIte]
-  · exact scrolled_follows _ _
-  · exact (revealing_follows w).trans (scrolled_follows _ _)
-  · exact (scrolled_follows w 0).trans (scrolled_follows _ _)
-  · exact ((scrolled_follows w 0).trans (revealing_follows _)).trans (scrolled_follows _ _)
+  · exact scrolled_follows _ _ _
+  · exact (revealing_follows w).trans (scrolled_follows _ _ _)
+  · exact (scrolled_follows w 0 0).trans (scrolled_follows _ _ _)
+  · exact ((scrolled_follows w 0 0).trans (revealing_follows _)).trans (scrolled_follows _ _ _)
 
 theorem settled_follows (w : Window) : w.Follows w.settled :=
   (edited_follows w _).trans (scrolledTo_follows _ _ _)
@@ -1017,8 +1049,8 @@ theorem respond_follows (w : Window) (e : App.Event) : w.Follows (w.respond e).1
     · split
       · split
         · exact scrolledOther_follows w _
-        · exact scrolled_follows w _
-      · exact scrolled_follows w _
+        · exact scrolled_follows w _ _
+      · exact scrolled_follows w _ _
   · dsimp only
     split
     · exact Follows.refl w
