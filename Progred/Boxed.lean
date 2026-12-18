@@ -500,7 +500,8 @@ def shape (l : Label) : Form :=
     | none => occ w Display.entriesPath .entryPoint (dim "+ Add entry")
   | .label =>
     -- Where there's no value at all: the root of a document with none.
-    hole w l.path (dim "Click or press Tab to start")
+    if l.path.isEmpty then hole w l.path (dim "Click or press Tab to start")
+    else dim "This location is no longer available"
   | .params => value look w l
   | .paramType =>
     if !w.preset.projected then value look w l

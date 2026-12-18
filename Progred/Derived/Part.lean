@@ -20,8 +20,8 @@ add an entry before it. A root with no value is a hole. -/
 def seed : Entry → Seed
   | .entry p v => ⟨Display.entriesPath, .entry p, .listOne p v⟩
   | .end_ => ⟨Display.entriesPath, .end_, .list .nil⟩
-  | .whole (some v) => ⟨[], .value false, v⟩
-  | .whole none => ⟨[], .label, .blob []⟩
+  | .whole (some v) path => ⟨path, .value false, v⟩
+  | .whole none path => ⟨path, .label, .blob []⟩
 
 /-- A part's edit, as its seed's: a write within an entry is a write a
 step further in, in the list that holds it; one that replaces the part's
@@ -32,7 +32,7 @@ def seedEdits (e : Entry) : Entry.Edit → List Seed.Edit
   | .write (r :: rest) w =>
     match e with
     | .entry p _ => [.write (.element p :: r :: rest) w]
-    | .whole (some _) => [.write (r :: rest) w]
+    | .whole (some _) _ => [.write (r :: rest) w]
     | _ => []
 
 /-- A write within the one element of a list is the list of that element
@@ -61,7 +61,7 @@ theorem seedEdits_ok (e : Entry) (d : Entry.Edit) : run Seeds (seedEdits e d) (s
     | cons r rest =>
       cases e with
       | end_ => rfl
-      | whole root => cases root <;> rfl
+      | whole root _ => cases root <;> rfl
       | entry p v =>
         show ({ seed (.entry p v) with value := (Value.listOne p v).written (.element p :: r :: rest) w } : Seed) = _
         rw [written_within]
@@ -120,7 +120,7 @@ the part is the whole root. -/
 def inside (e : Entry) (path : Path) : Bool :=
   match e with
   | .entry p _ => (Display.entryAt p).isPrefixOf path
-  | .whole _ => true
+  | .whole .. => true
   | .end_ => false
 
 /-- The folds in a part. -/
@@ -128,7 +128,7 @@ def foldsIn (e : Entry) (folds : List (Path × Bool)) : List (Path × Bool) := f
 
 /-- What of the editor's state a part is drawn with. -/
 def narrow (e : Entry) (seen : Display.Seen) : Display.Seen :=
-  { seen with selection := seen.selection.filter (within e), named := [],
+  { seen with selection := seen.selection.filter (within e), named := [], focus := none,
               failing := failing seen.results (seed e), folds := foldsIn e seen.folds }
 
 /-- The fold at a path in a part is among the part's. -/
@@ -153,7 +153,7 @@ private theorem node_inside (e : Entry) (hang : Path → Hint → CellId → Lis
     ∀ l ∈ Tree.labels ((seed e).tree hang), (∀ items, l.value ≠ .list items) → inside e l.path = true := by
   intro l hl hv
   cases e with
-  | whole root => rfl
+  | whole root _ => rfl
   | end_ =>
     simp only [seed, Seed.tree] at hl
     rw [tree, Tree.labels_node] at hl

@@ -303,7 +303,32 @@ theorem edits_ok (m : Model) (e : Model.Edit) :
     | folds _ => rfl
     | results _ => rfl
     | layouts _ => rfl
-    | preset _ => rfl
+    | preset _ | focus _ => rfl
     | projectionErrors _ => rfl
+
+
+/-- A focused pane has one part. Writes can reach it through another
+reference, so resolve it again on writes. Selection and fold changes
+still go through the ordinary incremental part layout. -/
+def viewEdits (m : Model) (e : Model.Edit) : List (Lists.Edit.of Parts) :=
+  if m.focus = none ∧ (e.apply m).focus = none then edits m e
+  else match e with
+    | .change (.write ..) | .change (.document ..) | .change (.focus _) =>
+      Lists.diff Parts m.viewEntries (e.apply m).viewEntries
+    | _ => []
+
+theorem viewEdits_ok (m : Model) (e : Model.Edit) :
+    Lists.patch Parts (viewEdits m e) m.viewEntries = (e.apply m).viewEntries := by
+  unfold viewEdits
+  split
+  · next h =>
+    simp only [Model.viewEntries, h.1, h.2, viewEntries]
+    exact edits_ok m e
+  · cases e with
+    | rest _ => rfl
+    | change c =>
+      cases c with
+      | write _ _ | document _ _ | focus _ => exact Lists.diff_ok Parts _ _
+      | _ => rfl
 
 end Progred.Entries

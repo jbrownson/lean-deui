@@ -812,10 +812,17 @@ driven under Xvfb):
 - View presets (`All Projections`, `Plain`, `Raw GID`) in the View menu
   (`Ctrl+1`, `Ctrl+2`, `Ctrl+3`) and side-by-side Split Panes (`Ctrl+\` to
   toggle, `Ctrl+Shift+\` or clicking the other pane to switch focus, each pane
-  holding its own view preset). Both panes respond to hover and scroll
+  holding its own view preset and folds, `Spec.pane_folds`). Both panes respond to hover and scroll
   independently on both axes. The inactive pane draws over the active
   page on its own paper inside a `Scene.clip`. Loading a new document
   resets both views (`Spec.reset_panes`).
+- Open Selection Beside (`Ctrl+E`) shows the selected value or the
+  definition of a selected cell at its original path in the other pane.
+  It keeps the selection and undo history shared (`Spec.open_beside`).
+  If a path disappears or its cell changes, the pane shows an unavailable
+  location until the path resolves to its original storage again
+  (`Spec.focused_value`). Closing the split returns to the whole document.
+  This is editor state. The `panes` layout in a projection is separate.
 - Multi-line text literals: `Shift+Return` inserts a newline in writable
   non-name text, `Up`/`Down` navigate lines inside multi-line text before
   leaving. They aim for the original horizontal position across short

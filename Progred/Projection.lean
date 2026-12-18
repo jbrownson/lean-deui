@@ -267,7 +267,7 @@ theorem partForms_eq (m : Model) (e : Display.Entry) :
 
 /-- Lay out every entry independently, using unrestricted lookup for each form. -/
 def projectedPieces (s : Setting) (m : Model) : List Piece :=
-  (Display.entries m.doc.root).map fun e =>
+  m.viewEntries.map fun e =>
     Piece.of (Fitted.of s (projectedForms m e)) (m.selection.filter (within e))
 
 /-- What the window keeps is the page drawn from the full document. -/

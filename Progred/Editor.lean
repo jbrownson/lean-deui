@@ -76,10 +76,10 @@ abbrev Source : EditStructure := prod (latest Model) (prod Under (runs (Lists.ed
 /-- The parts' edits for a run of the model's, each from the model before it. -/
 def source.parts (m : Model) : List Model.Edit → List (Lists.Edit.of Entries.Parts)
   | [] => []
-  | e :: t => Entries.edits m e ++ source.parts (e.apply m) t
+  | e :: t => Entries.viewEdits m e ++ source.parts (e.apply m) t
 
 def source : Inc (runs edits) Source :=
-  ⟨fun m => (m, (m.seen, m.doc.cells), Display.entries m.doc.root),
+  ⟨fun m => (m, (m.seen, m.doc.cells), m.viewEntries),
    fun m es => (run edits es m, ((run edits es m).seen, es.flatMap Model.Edit.cells?), source.parts m es)⟩
 
 theorem source_ok : source.ok := by
@@ -105,21 +105,21 @@ theorem source_ok : source.ok := by
       rw [step]
       exact ih _
   have parts : ∀ (es : List Model.Edit) (m : Model),
-      Lists.patch Entries.Parts (source.parts m es) (Display.entries m.doc.root) =
-        Display.entries (run edits es m).doc.root := by
+      Lists.patch Entries.Parts (source.parts m es) (m.viewEntries) =
+        (run edits es m).viewEntries := by
     intro es
     induction es with
     | nil => intro m; rfl
     | cons e t ih =>
       intro m
-      have step : run (Lists.editStructure Entries.Parts) (Entries.edits m e) (Display.entries m.doc.root) =
-          Display.entries (e.apply m).doc.root := Entries.edits_ok m e
+      have step : run (Lists.editStructure Entries.Parts) (Entries.viewEdits m e) (m.viewEntries) =
+          (e.apply m).viewEntries := Entries.viewEdits_ok m e
       exact (run_append (Lists.editStructure Entries.Parts) _ _ _).trans
         ((congrArg (run (Lists.editStructure Entries.Parts) _) step).trans (ih _))
   show ((run edits es m, ((run edits es m).seen, run cellsEdits (es.flatMap Model.Edit.cells?) m.doc.cells),
-      Lists.patch Entries.Parts (source.parts m es) (Display.entries m.doc.root)) :
+      Lists.patch Entries.Parts (source.parts m es) (m.viewEntries)) :
         Model × (Display.Seen × Cells) × List Display.Entry) =
-    (run edits es m, ((run edits es m).seen, (run edits es m).doc.cells), Display.entries (run edits es m).doc.root)
+    (run edits es m, ((run edits es m).seen, (run edits es m).doc.cells), (run edits es m).viewEntries)
   rw [cells, parts]
 
 /-- An edit of what the parts are drawn under that changes nothing. -/
@@ -131,16 +131,16 @@ def quiet (u : Display.Seen × Cells) (d : Display.Seen × List Model.CellsEdit)
   Display.still u.1 d.1 && d.2.isEmpty
 
 /-- The model viewed by the inactive split pane: the same document, selection,
-folds, results, layouts, and projection errors, with the inactive preset. -/
+folds, results, layouts, and projection errors, with the inactive preset and focus. -/
 def otherModel (m : Model) : Model :=
   match m.split with
-  | some (p, _) =>
-    let r : Read := { m.toRead with preset := p }
-    { m with toRead := r, log := [], base := r, noted := rfl }
+  | some (p, right) =>
+    let r : Read := { m.toRead with preset := p, focus := m.otherFocus }
+    { m with toRead := r, split := some (m.preset, !right), otherFocus := m.focus, log := [], base := r, noted := rfl }
   | none => m.taken
 
 theorem otherModel_read_with_preset (m : Model) :
-    { (otherModel m).toRead with preset := m.preset } = m.toRead := by
+    { (otherModel m).toRead with preset := m.preset, focus := m.focus } = m.toRead := by
   unfold otherModel
   cases m.split <;> rfl
 
@@ -148,18 +148,20 @@ theorem otherModel_taken (m : Model) : (otherModel m).taken = otherModel m := by
   unfold otherModel
   cases m.split <;> rfl
 
-/-- Remove `.preset` and `.rest` edits from an edit run, keeping only edits
+/-- Remove `.preset`, `.focus` and `.rest` edits from an edit run, keeping only edits
 that update document, selection, folds, results, layouts, or projection errors. -/
 def stripPreset : List Model.Edit → List Model.Edit
   | [] => []
   | .change (.preset _) :: rest => stripPreset rest
+  | .change (.focus _) :: rest => stripPreset rest
   | .rest _ :: rest => stripPreset rest
   | e :: rest => e :: stripPreset rest
 
 /-- Edits that carry `m0` incrementally to `target`, where `m0` and `m` agree
-modulo `preset` and `target` and `run edits es m` agree modulo `preset`. -/
+up to the pane’s preset and focus and `target` and `run edits es m` agree up to the pane’s preset and focus. -/
 def retargetEdits (es : List Model.Edit) (m0 target : Model) : List Model.Edit :=
-  stripPreset es ++ (if m0.preset == target.preset then [] else [.change (.preset target.preset)]) ++ [.rest target]
+  stripPreset es ++ (if m0.focus = target.focus then [] else [.change (.focus target.focus)]) ++
+    (if m0.preset == target.preset then [] else [.change (.preset target.preset)]) ++ [.rest target]
 
 theorem read_change_preset (c : Change) (r : Read) (p : Preset) (hc : ∀ q, c ≠ .preset q) :
     c.read { r with preset := p } = { c.read r with preset := p } := by
@@ -168,59 +170,69 @@ theorem read_change_preset (c : Change) (r : Read) (p : Preset) (hc : ∀ q, c �
   | _ => rfl
 
 theorem stripPreset_read : ∀ (es : List Model.Edit) (m m0 : Model),
-    m0.toRead = { m.toRead with preset := m0.preset } →
-    (run edits (stripPreset es) m0).toRead = { (run edits es m).toRead with preset := m0.preset }
+    m0.toRead = { m.toRead with preset := m0.preset, focus := m0.focus } →
+    (run edits (stripPreset es) m0).toRead = { (run edits es m).toRead with preset := m0.preset, focus := m0.focus }
   | [], m, m0, h => h
   | .rest _ :: rest, m, m0, h => stripPreset_read rest _ m0 h
   | .change (.preset _) :: rest, m, m0, h => stripPreset_read rest _ m0 h
+  | .change (.focus _) :: rest, m, m0, h => stripPreset_read rest _ m0 h
   | .change (.write l w) :: rest, m, m0, h => by
     refine stripPreset_read rest _ _ ?_
-    show Change.read (.write l w) m0.toRead = { Change.read (.write l w) m.toRead with preset := m0.preset }
+    show Change.read (.write l w) m0.toRead = { Change.read (.write l w) m.toRead with preset := m0.preset, focus := m0.focus }
     rw [h]; rfl
   | .change (.document d libs) :: rest, m, m0, h => by
     refine stripPreset_read rest _ _ ?_
-    show Change.read (.document d libs) m0.toRead = { Change.read (.document d libs) m.toRead with preset := m0.preset }
+    show Change.read (.document d libs) m0.toRead = { Change.read (.document d libs) m.toRead with preset := m0.preset, focus := m0.focus }
     rw [h]; rfl
   | .change (.select s) :: rest, m, m0, h => by
     refine stripPreset_read rest _ _ ?_
-    show Change.read (.select s) m0.toRead = { Change.read (.select s) m.toRead with preset := m0.preset }
+    show Change.read (.select s) m0.toRead = { Change.read (.select s) m.toRead with preset := m0.preset, focus := m0.focus }
     rw [h]; rfl
   | .change (.folds fs) :: rest, m, m0, h => by
     refine stripPreset_read rest _ _ ?_
-    show Change.read (.folds fs) m0.toRead = { Change.read (.folds fs) m.toRead with preset := m0.preset }
+    show Change.read (.folds fs) m0.toRead = { Change.read (.folds fs) m.toRead with preset := m0.preset, focus := m0.focus }
     rw [h]; rfl
   | .change (.results rs) :: rest, m, m0, h => by
     refine stripPreset_read rest _ _ ?_
-    show Change.read (.results rs) m0.toRead = { Change.read (.results rs) m.toRead with preset := m0.preset }
+    show Change.read (.results rs) m0.toRead = { Change.read (.results rs) m.toRead with preset := m0.preset, focus := m0.focus }
     rw [h]; rfl
   | .change (.layouts ls) :: rest, m, m0, h => by
     refine stripPreset_read rest _ _ ?_
-    show Change.read (.layouts ls) m0.toRead = { Change.read (.layouts ls) m.toRead with preset := m0.preset }
+    show Change.read (.layouts ls) m0.toRead = { Change.read (.layouts ls) m.toRead with preset := m0.preset, focus := m0.focus }
     rw [h]; rfl
   | .change (.projectionErrors es') :: rest, m, m0, h => by
     refine stripPreset_read rest _ _ ?_
     show Change.read (.projectionErrors es') m0.toRead =
-      { Change.read (.projectionErrors es') m.toRead with preset := m0.preset }
+      { Change.read (.projectionErrors es') m.toRead with preset := m0.preset, focus := m0.focus }
     rw [h]; rfl
 
 theorem retargetEdits_run (es : List Model.Edit) (m m0 target : Model)
-    (h0 : m0.toRead = { m.toRead with preset := m0.preset })
-    (ht : target.toRead = { (run edits es m).toRead with preset := target.preset })
+    (h0 : m0.toRead = { m.toRead with preset := m0.preset, focus := m0.focus })
+    (ht : target.toRead = { (run edits es m).toRead with preset := target.preset, focus := target.focus })
     (htaken : target.taken = target) :
     run edits (retargetEdits es m0 target) m0 = target := by
   unfold retargetEdits
-  rw [run_append, run_append]
+  rw [run_append, run_append, run_append]
   have h1 := stripPreset_read es m m0 h0
+  let before := run edits (stripPreset es) m0
+  let next := run edits (if m0.focus = target.focus then [] else [.change (.focus target.focus)]) before
+  have h2 : next.toRead = { (run edits es m).toRead with preset := m0.preset, focus := target.focus } := by
+    unfold next
+    split
+    · next he => rw [← he]; exact h1
+    · show Change.read (.focus target.focus) before.toRead = _
+      unfold before
+      rw [h1]; rfl
   have hread : (run edits (if m0.preset == target.preset then [] else [.change (.preset target.preset)])
-      (run edits (stripPreset es) m0)).toRead = target.toRead := by
-    by_cases hp : m0.preset = target.preset
-    · simp only [beq_iff_eq, hp, ↓reduceIte]
-      show (run edits (stripPreset es) m0).toRead = target.toRead
-      rw [h1, hp, ht]
-    · simp only [beq_iff_eq, hp, ↓reduceIte]
-      show Change.read (.preset target.preset) (run edits (stripPreset es) m0).toRead = target.toRead
-      rw [h1, ht]; rfl
+      next).toRead = target.toRead := by
+    split
+    · next hp =>
+      show next.toRead = target.toRead
+      rw [h2, beq_iff_eq.mp hp, ht]
+    · show Change.read (.preset target.preset) next.toRead = target.toRead
+      rw [h2, ht]; rfl
   show ({ target with toRead := _, log := [], base := _, noted := rfl } : Model) = target
+  unfold next before at hread
   simp only [hread]
   exact htaken
 

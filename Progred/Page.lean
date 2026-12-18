@@ -440,7 +440,7 @@ end Piece
 the editor's state is drawn, and read for the selection if it's in the
 part. -/
 def pieces (s : Setting) (d : Document) (seen : Display.Seen) (selection : Option Selection) : List Piece :=
-  (Display.entries d.root).map fun e =>
+  (Display.viewEntries d seen.extraLib.val seen.focus).map fun e =>
     Piece.of (Fitted.of s (partForms seen d.cells e)) (selection.filter (Derived.within e))
 
 /-- A page: its parts laid out, one under another from its top. -/

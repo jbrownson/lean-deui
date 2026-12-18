@@ -29,7 +29,15 @@ def picker (text : String := "") : Editing := .query (.of text)
 /-- The model with a selection, and with folds: changes the view reads. -/
 def selecting (m : Model) (s : Option Selection) : Model := m.change (.select s)
 
-def folding (m : Model) (fs : List (Path × Bool)) : Model := m.change (.folds fs)
+def folding (m : Model) (fs : List (Path × Bool)) : Model :=
+  let folds := if m.onRight then { m.folds with right := fs } else { m.folds with left := fs }
+  m.change (.folds folds)
+
+theorem folding_current (m : Model) (fs : List (Path × Bool)) : (m.folding fs).paneFolds = fs := by
+  let folds := if m.onRight then { m.folds with right := fs } else { m.folds with left := fs }
+  change (if m.onRight then folds.right else folds.left) = fs
+  unfold folds
+  cases m.onRight <;> rfl
 
 /-- The model resting on the value at a path. -/
 def rest (m : Model) (path : Path) : Model :=
@@ -85,7 +93,7 @@ def settle (m : Model) (path : Path) (fuel : Nat := 32) : Model :=
   | fuel + 1 =>
     match m.at? path with
     | some (.cell c) =>
-      if (m.doc.definition? c).isSome then settle (m.folding ((path, false) :: m.folds)) (path ++ [.follow]) fuel
+      if (m.doc.definition? c).isSome then settle (m.folding ((path, false) :: m.paneFolds)) (path ++ [.follow]) fuel
       else m.rest path
     | some (.list .nil) => m.openAt (path ++ [.element (Position.between none none)])
     | some v@(.record fields) =>
@@ -111,7 +119,7 @@ definition just given is shown, wherever its cell is drawn. For any
 other path, the model as it is. -/
 def unfolded (m : Model) (path : Path) : Model :=
   if path.getLast? == some .follow then
-    m.folding ((path.dropLast, false) :: m.folds.filter (·.1 != path.dropLast))
+    m.folding ((path.dropLast, false) :: m.paneFolds.filter (·.1 != path.dropLast))
   else m
 
 /-- The model with a value written at a path, the selection settled in it.
@@ -617,13 +625,13 @@ def leaving (m : Model) (sel : Selection) (stop : Model → Selection → Model)
 def toggleFold (m : Model) (path : Path) (c : CellId) : Model :=
   let plain := ((m.at? path.dropLast).bind (·.kind?)).isNone
   let closed := Display.isOpen m.shown path c plain
-  (m.folding ((path, closed) :: m.folds.filter (·.1 != path)))
+  (m.folding ((path, closed) :: m.paneFolds.filter (·.1 != path)))
 
 /-- Toggle the body as it is displayed, including when the selection
 has temporarily revealed a folded section. -/
 def toggleSection (m : Model) (path : Path) : Model :=
   let closed := Display.sectionClosed m.seen.folds path
-  m.folding ((path, !closed) :: m.folds.filter (·.1 != path))
+  m.folding ((path, !closed) :: m.paneFolds.filter (·.1 != path))
 
 /-- The annotation a colon asks for on a cell. After a parameter's
 type, a second colon reaches the enclosing function's result type. -/
@@ -715,7 +723,7 @@ def within (m : Model) (path : Path) (first : Bool) (fuel : Nat := 32) : Model :
         else Position.between (items.toList.getLast?.map (·.1)) none
       m.openAt (path ++ [.element p])
     | some (.cell c) =>
-      if (m.doc.lookup? m.library c).isSome then within (m.folding ((path, false) :: m.folds)) (path ++ [.follow]) first fuel
+      if (m.doc.lookup? m.library c).isSome then within (m.folding ((path, false) :: m.paneFolds)) (path ++ [.follow]) first fuel
       else m.openAt (path ++ [.follow])
     | _ => m
 
@@ -762,6 +770,8 @@ termination_by path.length
 /-- Whether a hole is drawn at a path with no value: a kind's field, a
 list's element being added, or the definition of a cell that has none. -/
 def holeDrawn (m : Model) (path : Path) : Bool :=
+  -- The focused value has no container here to draw its missing siblings.
+  if m.focus.any (fun f => f.path == path || !f.path.isPrefixOf path) then false else
   match parent? path with
   | some (holder, .key l) => ((m.at? holder).map fun v => (places m v).contains l || l == Kinds.name).getD false
   | some (_, .element _) => true
@@ -836,7 +846,8 @@ that was open, where there's a value again, rests on the value. -/
 def restStepped (r : Reading) (m : Model) : Model :=
   match m.selection with
   | some sel =>
-    if (m.at? sel.path).isSome then (if sel.stage == .pending then m.rest sel.path else m)
+    if m.focus.isSome && !r.drawn m then restDrawn r m sel.path
+    else if (m.at? sel.path).isSome then (if sel.stage == .pending then m.rest sel.path else m)
     else if sel.stage == .pending && holeDrawn m sel.path then m
     else restDrawn r m sel.path.dropLast
   | none => m
@@ -1323,6 +1334,27 @@ def parentPath? (m : Model) : Option Path := do
   guard (parent.length ≥ 2 || (Display.notebookEntries? m.doc.root).isNone)
   return parent
 
+/-- Inspect a selected value at its original path. On a cell or its name
+the interesting part is the definition, even if the cell is folded. -/
+def focusTarget? (m : Model) : Option Display.Focus := do
+  let sel ← m.selection
+  guard (sel.stage == .edge && !(sel.editing.any (·.picker)))
+  let v ← m.at? sel.path
+  let path := match v with
+    | .cell c => if (m.doc.lookup? m.library c).isSome then sel.path ++ [.follow] else sel.path
+    | _ => if m.selectedCell.isSome then sel.path.dropLast else sel.path
+  guard (!path.isEmpty)
+  return ⟨path, ← m.doc.location? path⟩
+
+/-- A newly opened split starts with the same folds on both sides. -/
+def splitting (m : Model) : Model :=
+  m.change (.folds ⟨m.folds.left, m.folds.left⟩)
+
+/-- Change the active view without changing the document or its history. -/
+def switched (m : Model) (other : Preset) (right : Bool) : Model :=
+  { (m.change (.preset other)).change (.focus m.otherFocus) with
+    split := some (m.preset, !right), otherFocus := m.focus }
+
 /-- Whether a command would do anything now: a menu shows the ones that
 wouldn't dimmed, and doesn't take them. -/
 def can (m : Model) : Command → Bool
@@ -1345,6 +1377,7 @@ def can (m : Model) : Command → Bool
   | .presetAll => m.preset != .all
   | .presetPlain => m.preset != .plain
   | .presetRaw => m.preset != .raw
+  | .openBeside => m.focusTarget?.isSome
   | .splitPane => true
   | .switchPane => m.split.isSome
 
@@ -1431,13 +1464,19 @@ def perform (r : Reading) (m : Model) : Command → Model
   | .presetAll => restIfHidden r (m.change (.preset .all))
   | .presetPlain => restIfHidden r (m.change (.preset .plain))
   | .presetRaw => restIfHidden r (m.change (.preset .raw))
+  | .openBeside =>
+    match m.focusTarget? with
+    | none => m
+    | some f =>
+      let opened := if m.split.isNone then m.splitting else m
+      { opened with split := some (m.split.getD (m.preset, false)), otherFocus := some f }
   | .splitPane =>
     match m.split with
-    | none => { m with split := some (if m.preset == .raw then .all else .raw, false) }
-    | some _ => { m with split := none }
+    | none => { m.splitting with split := some (if m.preset == .raw then .all else .raw, false) }
+    | some _ => { m.change (.focus none) with split := none, otherFocus := none }
   | .switchPane =>
     match m.split with
-    | some (other, right) => restIfHidden r { m.change (.preset other) with split := some (m.preset, !right) }
+    | some (other, right) => restIfHidden r (m.switched other right)
     | none => m
   | .cut =>
     match m.selection with

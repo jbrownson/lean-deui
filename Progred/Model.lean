@@ -12,6 +12,13 @@ a selection is, are here; where things are drawn isn't the model's.
 
 namespace Progred
 
+/-- Both sets are part of an undo snapshot. Switching panes changes only
+which set is read. -/
+structure PaneFolds where
+  left : List (Path × Bool) := []
+  right : List (Path × Bool) := []
+  deriving DecidableEq
+
 /-- A change to what the view reads of the editor's state. Each says what
 changed, so what's drawn can ask whether it matters to it: the document
 written at a location, which is the root or a cell's definition and steps
@@ -23,10 +30,11 @@ inductive Change where
   | write (place : Location) (value : Option Value)
   | document (d : Document) (libraries : Shared Library)
   | select (s : Option Selection)
-  | folds (fs : List (Path × Bool))
+  | folds (fs : PaneFolds)
   | results (rs : List (Value × Outcome))
   | layouts (ls : Shared (List (Value × Value × Value)))
   | preset (p : Preset)
+  | focus (where_ : Option Display.Focus)
   | projectionErrors (es : Shared (List (CellId × String)))
 
 /-- What the view reads of the editor's state. A `Change` changes it, and
@@ -34,7 +42,7 @@ nothing else does. -/
 structure Read where
   doc : Document := {}
   selection : Option Selection := none
-  folds : List (Path × Bool) := []
+  folds : PaneFolds := {}
   /-- What evaluations gave, by expression; `stale` when the document has
   changed since they ran. -/
   results : List (Value × Outcome) := []
@@ -43,6 +51,7 @@ structure Read where
   layouts : Shared (List (Value × Value × Value)) := ⟨[]⟩
   /-- Which level of projection is active (`all`, `plain`, `raw`). -/
   preset : Preset := .all
+  focus : Option Display.Focus := none
   /-- Projection errors, by kind cell. -/
   projectionErrors : Shared (List (CellId × String)) := ⟨[]⟩
   /-- Extra read-only library cells loaded from external `.gid` library
@@ -61,6 +70,7 @@ def Change.read : Change → Read → Read
   | .results rs, m => { m with results := rs }
   | .layouts ls, m => { m with layouts := ls }
   | .preset p, m => { m with preset := p }
+  | .focus f, m => { m with focus := f }
   | .projectionErrors es, m => { m with projectionErrors := es }
 
 /-- The editor's state: what the view reads of it (`Read`), and the rest,
@@ -117,6 +127,7 @@ structure Model extends Read where
   side, where `preset` is always the active pane's preset and `otherPreset` is
   the inactive pane's preset. -/
   split : Option (Preset × Bool) := none
+  otherFocus : Option Display.Focus := none
   /-- The changes made since the model was last taken up, latest first:
   what its edits are. -/
   log : List Change := []
@@ -131,6 +142,8 @@ structure Model extends Read where
 
 namespace Model
 
+def viewEntries (m : Model) := Display.viewEntries m.doc m.extraLib.val m.focus
+
 def dirty (m : Model) : Bool := m.stepsFromSave != some 0
 
 /-- How high a row of a card is, in pixels. -/
@@ -138,8 +151,13 @@ def lineHeight : Nat := 22
 /-- The menu bar's height, at the window's top; the document is under it. -/
 def bar : Nat := 26
 
+def onRight (m : Model) : Bool := m.split.any (·.2)
+
+def paneFolds (m : Model) : List (Path × Bool) :=
+  if m.onRight then m.folds.right else m.folds.left
+
 def shown (m : Model) : Shown :=
-  { doc := m.doc, library := m.library, selection := m.selection, folds := m.folds, results := m.results,
+  { doc := m.doc, library := m.library, selection := m.selection, folds := m.paneFolds, results := m.results,
     layouts := m.layouts.val, preset := m.preset, projectionErrors := m.projectionErrors.val }
 
 /-- The value at a path. -/
@@ -172,8 +190,8 @@ def seen (m : Model) : Display.Seen :=
         | _ => []
       else []
     | none => []
-  { selection, folds := Display.visibleFolds m.folds m.selection, results := m.results, layouts := m.layouts, named,
-    preset := m.preset, projectionErrors := m.projectionErrors, extraLib := m.extraLib }
+  { selection, folds := Display.visibleFolds m.paneFolds m.selection, results := m.results, layouts := m.layouts, named,
+    preset := m.preset, projectionErrors := m.projectionErrors, extraLib := m.extraLib, focus := m.focus }
 
 /-! ## Changes
 
@@ -202,7 +220,7 @@ private def noting (m : Model) (c : Change) : Model :=
 can be taken back; the rest, the selection, the folds and what Lean gave,
 are made outright. -/
 def _root_.Progred.Change.ofDocument : Change → Bool
-  | .select _ | .folds _ | .results _ | .layouts _ | .preset _ | .projectionErrors _ => false
+  | .select _ | .folds _ | .results _ | .layouts _ | .preset _ | .focus _ | .projectionErrors _ => false
   | _ => true
 
 /-- The model with a change that isn't to the document, the change noted.
@@ -296,6 +314,7 @@ def back (m : Model) (c : Change) : Change :=
   | .results _ => .results m.results
   | .layouts _ => .layouts m.layouts
   | .preset _ => .preset m.preset
+  | .focus _ => .focus m.focus
   | .projectionErrors _ => .projectionErrors m.projectionErrors
 
 /-- Changes made one after another, with what takes them back, the latest
@@ -386,8 +405,8 @@ to show its top. This isn't a step, and there are none to take back after
 it: the steps there were are of the document that's gone. -/
 def opened (m : Model) (doc : Document) (file : Option String) (libraries : Library := []) : Model :=
   let made := [Change.document doc ⟨Library.merge m.sessionLib libraries⟩, .select none,
-    .folds [], .results [], .layouts ⟨[]⟩, .projectionErrors ⟨[]⟩].foldl noting m
-  { made with undo := [], redo := [], typingRun := false, stale := true, stepsFromSave := some 0, file, toTop := true }
+    .folds {}, .focus none, .results [], .layouts ⟨[]⟩, .projectionErrors ⟨[]⟩].foldl noting m
+  { made with otherFocus := none, undo := [], redo := [], typingRun := false, stale := true, stepsFromSave := some 0, file, toTop := true }
 
 /-- A document opened is the model's document, with nothing selected and no
 steps to take back or make again. -/
@@ -414,7 +433,7 @@ theorem back_ok (m : Model) (c : Change) :
   | folds fs => exact ⟨rfl, rfl, rfl⟩
   | results rs => exact ⟨rfl, rfl, rfl⟩
   | layouts ls => exact ⟨rfl, rfl, rfl⟩
-  | preset _ => exact ⟨rfl, rfl, rfl⟩
+  | preset _ | focus _ => exact ⟨rfl, rfl, rfl⟩
   | projectionErrors _ => exact ⟨rfl, rfl, rfl⟩
 
 /-- And every cell's definition as it was. -/
@@ -429,7 +448,7 @@ theorem back_cells (m : Model) (c : Change) (x : CellId) :
   | folds fs => rfl
   | results rs => rfl
   | layouts ls => rfl
-  | preset _ => rfl
+  | preset _ | focus _ => rfl
   | projectionErrors _ => rfl
 
 /-! ### Steps taken back, and made again -/
@@ -472,7 +491,7 @@ theorem apply_sameDoc (c : Change) {a b : Model} (h : a.sameDoc b) : (c.apply a)
   | folds fs => exact ⟨root, cells, rfl⟩
   | results rs => exact ⟨root, cells, folds⟩
   | layouts ls => exact ⟨root, cells, folds⟩
-  | preset _ => exact ⟨root, cells, folds⟩
+  | preset _ | focus _ => exact ⟨root, cells, folds⟩
   | projectionErrors _ => exact ⟨root, cells, folds⟩
 
 /-- Whatever selection it makes. -/
@@ -786,7 +805,7 @@ theorem changing_doc_eq (cs : List Change) : ∀ {a b : Model}, a.doc = b.doc �
     cases c with
     | write l v => show a.doc.written l v = b.doc.written l v; rw [h]
     | document d _ => rfl
-    | select _ | folds _ | results _ | layouts _ | preset _ | projectionErrors _ => exact h
+    | select _ | folds _ | results _ | layouts _ | preset _ | focus _ | projectionErrors _ => exact h
 
 theorem changing_menu (cs : List Change) (m : Model) : (m.changing cs).1.menu = m.menu := by
   rw [changing_model]
@@ -1123,20 +1142,6 @@ def allowsLine (m : Model) (path : Path) : Bool :=
     | .blob _ => true
     | _ => false
 
-/-- A selection as it's made: a line that's selected has the caret in it.
-There's no line selected with no caret, as there's a record or a list
-selected whole: a selection resting on a text, a number or a name that can
-be written is typing in it, the caret at its end, or at its start, with
-nothing done in it yet (`Editing.rested`). The Rust version's line is so
-too, by the editor it gives a selected line that has none. -/
-def withCaret (m : Model) (sel : Selection) (start : Bool := false) : Selection :=
-  if m.allowsLine sel.path && sel.editing.isNone && sel.stage == .edge && m.doc.writable m.library sel.path then
-    match (m.at? sel.path).bind lineOf with
-    | some text => { sel with editing := some (.line (if start then 0 else text.length) (rested := true)) }
-    | none => sel
-  else
-    { sel with newLabel := if sel.stage == .pending then m.selection.bind (·.labelAt sel.path) else none }
-
 /-- The positions of the root notebook's entries, in order. -/
 def entryPositions (m : Model) : List Position :=
   ((Display.notebookEntries? m.doc.root).map (·.toList.map (·.1))).getD []
@@ -1150,6 +1155,22 @@ def anchorFor (m : Model) (path : Path) : Option Path :=
       some (((m.entryPositions.find? fun q => Position.lt p q).map Display.entryAt).getD Display.entriesPath)
     | _ => none
   else none
+
+/-- A selection as it's made: a line that's selected has the caret in it.
+There's no line selected with no caret, as there's a record or a list
+selected whole: a selection resting on a text, a number or a name that can
+be written is typing in it, the caret at its end, or at its start, with
+nothing done in it yet (`Editing.rested`). The Rust version's line is so
+too, by the editor it gives a selected line that has none. -/
+def withCaret (m : Model) (sel : Selection) (start : Bool := false) : Selection :=
+  if m.allowsLine sel.path && sel.editing.isNone && sel.stage == .edge && m.doc.writable m.library sel.path then
+    match (m.at? sel.path).bind lineOf with
+    | some text => { sel with editing := some (.line (if start then 0 else text.length) (rested := true)) }
+    | none => sel
+  else
+    { sel with
+      anchor := if sel.stage == .pending then m.anchorFor sel.path else sel.anchor
+      newLabel := if sel.stage == .pending then m.selection.bind (·.labelAt sel.path) else none }
 
 def select (m : Model) (o : Occ) (start : Bool := false) : Model :=
   match o.kind with

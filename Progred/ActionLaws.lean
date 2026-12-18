@@ -2082,7 +2082,7 @@ private theorem selectedRoom_none_of_selection_none (w : Window) (h : w.m.select
     | cons e rest ih =>
       simp only [List.map_cons, Page.selectedRoomFrom, Option.filter_none, Piece.of, Option.bind_none]
       exact ih _
-  exact go 0 (Display.entries w.m.doc.root)
+  exact go 0 w.m.viewEntries
 
 private theorem caretIn_reveal (m : Model) : (Model.caretIn m).reveal = m.reveal := by
   unfold Model.caretIn
@@ -2459,10 +2459,7 @@ theorem press_selects (w : Window) (x y : Float) (at_ : Point) (piece : Piece) (
     have htr_doc : w1.m.doc = made.doc := congrArg Read.doc hw1_tr
     have htr_sel : w1.m.selection = made.selection := congrArg Read.selection hw1_tr
     have htr_seen : w1.m.seen = made.seen := by
-      unfold Model.seen
-      rw [htr_doc, htr_sel, congrArg Read.folds hw1_tr, congrArg Read.results hw1_tr,
-        congrArg Read.layouts hw1_tr, congrArg Read.preset hw1_tr, congrArg Read.projectionErrors hw1_tr,
-        congrArg Read.extraLib hw1_tr]
+      rw [hw1_m]; rfl
     rw [htr_doc, htr_sel, htr_seen, ← hpage_eq]
     exact hdrawn
   have hgr : w1.grounding.1 = w1.m := by

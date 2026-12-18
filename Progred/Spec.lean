@@ -167,8 +167,9 @@ theorem section_space (m : Model) (path : Path) (fields : Record)
     omega
   rw [step]
   refine ⟨?_, rfl, rfl, rfl, rfl⟩
-  change Display.sectionClosed (Display.visibleFolds ((path, !Display.sectionClosed m.seen.folds path) ::
-    m.folds.filter (·.1 != path)) m.selection) path = _
+  change Display.sectionClosed (Display.visibleFolds (m.toggleSection path).paneFolds m.selection) path = _
+  unfold Model.toggleSection
+  rw [Model.folding_current]
   simp [selected, Display.visibleFolds, Display.sectionClosed, outside]
 
 /-- **A selection inside a section always sees its body.** Even a
@@ -178,9 +179,9 @@ theorem section_revealed (m : Model) (s : Selection) (path : Path)
     (selected : m.selection = some s)
     (inside : path ++ [Step.key Kinds.sectionBody] <+: s.path) :
     Display.sectionClosed m.seen.folds path = false := by
-  change Display.sectionClosed (Display.visibleFolds m.folds m.selection) path = false
+  change Display.sectionClosed (Display.visibleFolds m.paneFolds m.selection) path = false
   rw [selected]
-  have absent : (Display.visibleFolds m.folds (some s)).find? (·.1 == path) = none := by
+  have absent : (Display.visibleFolds m.paneFolds (some s)).find? (·.1 == path) = none := by
     rw [List.find?_eq_none]
     intro f hf equal
     have h := (List.mem_filter.mp hf).2
@@ -760,6 +761,34 @@ theorem drawn_plain (look : CellId → Option Value) (w : Derived.View) (l : Der
     Boxed.drawn look w l = Boxed.kinded look w l.path k held.toList :=
   ViewLaws.drawn_plain look w l held k hval hplain hkind hnonlit
 
+/-- Opening a selection beside the document changes no stored value,
+history, saved status or selection. The other view starts at that location. -/
+theorem open_beside (r : Model.Reading) (m : Model) (f : Display.Focus)
+    (target : m.focusTarget? = some f) :
+    let next := m.perform r .openBeside
+    next.doc = m.doc ∧ next.undo = m.undo ∧ next.redo = m.redo ∧ next.dirty = m.dirty ∧
+      next.selection = m.selection ∧ (Editor.otherModel next).focus = some f := by
+  cases h : m.split <;> simp [Model.perform, target, Editor.otherModel, Model.dirty, h] <;> exact ⟨rfl,rfl,rfl,rfl,rfl⟩
+
+/-- A focused pane reads the current value through its original path.
+If an intervening cell reference changes where edits would land, the
+pane has no value to edit. -/
+theorem focused_value (m : Model) (f : Display.Focus) (focused : m.focus = some f) :
+    m.viewEntries = [.whole (if m.doc.location? f.path = some f.place then m.at? f.path else none) f.path] := by
+  rw [Model.viewEntries, focused]
+  rfl
+
+/-- Folding in either pane leaves the folds of the opposite pane alone. -/
+theorem pane_folds (m : Model) (fs : List (Path × Bool)) (preset : Preset) (right : Bool)
+    (hsplit : m.split = some (preset, right)) :
+    (m.folding fs).paneFolds = fs ∧
+      (Editor.otherModel (m.folding fs)).paneFolds = (Editor.otherModel m).paneFolds := by
+  refine ⟨Model.folding_current m fs, ?_⟩
+  have hs : (m.folding fs).split = some (preset, right) := hsplit
+  have hf : (m.folding fs).folds =
+      (if m.onRight then {m.folds with right := fs} else {m.folds with left := fs}) := rfl
+  cases right <;> simp [Editor.otherModel, hs, hsplit, Model.paneFolds, Model.onRight, hf]
+
 /-- Toggling split view flips `split.isSome` and leaves doc, selection, and preset untouched. -/
 theorem splitPane_perform (r : Model.Reading) (m : Model) :
     let m' := Model.perform r m .splitPane
@@ -775,7 +804,7 @@ theorem switchPane_perform (r : Model.Reading) (m : Model) :
     | none => Model.perform r m .switchPane = m :=
   ViewLaws.switchPane_perform r m
 
-/-- The inactive split pane's kept layout equals laying out the document from nothing under the other preset. -/
+/-- The inactive split pane's kept layout equals laying out the document from nothing under the other preset and at its current focus. -/
 theorem split_other_eq (w : Boxed.Window) (k : Boxed.Kept (Boxed.paneSetting w.d w.width true) (Editor.otherModel w.m))
     (h : w.other = some k) :
     k.pieces = Boxed.pieces (Boxed.paneSetting w.d w.width true) w.m.doc (Editor.otherModel w.m).seen w.m.selection :=

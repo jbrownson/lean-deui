@@ -459,7 +459,7 @@ end of its entries, where one is added after the last; or the whole root. -/
 inductive Entry where
   | entry (position : Position) (value : Value)
   | end_
-  | whole (root : Option Value)
+  | whole (root : Option Value) (path : Path := [])
   deriving DecidableEq, Inhabited
 
 /-- The root notebook's entries, if the root is one. -/
@@ -481,7 +481,7 @@ inductive Entry.Edit where
 def Entry.Edit.apply : Entry.Edit → Entry → Entry
   | .replace e, _ => e
   | .write rel w, .entry p v => .entry p (v.written rel w)
-  | .write rel w, .whole root => .whole (root.map fun v => v.written rel w)
+  | .write rel w, .whole root path => .whole (root.map fun v => v.written rel w) path
   | .write _ _, .end_ => .end_
 
 abbrev Entry.edits : Deui.EditStructure := ⟨Entry, Entry.Edit, Entry.Edit.apply⟩
@@ -492,6 +492,21 @@ def entries (root : Option Value) : List Entry :=
   match notebookEntries? root with
   | some items => items.toList.map (fun (p, w) => Entry.entry p w) ++ [.end_]
   | none => [.whole root]
+
+/-- A pane follows an occurrence only while it still leads to the same
+stored location. Paths are absolute, so ordinary edits work inside a pane. -/
+structure Focus where
+  path : Path
+  place : Location
+  deriving DecidableEq
+
+def Focus.value? (f : Focus) (d : Document) (extra : Library) : Option Value :=
+  if d.location? f.path = some f.place then d.find? (Library.merge extra Builtin.library) f.path
+  else none
+
+def viewEntries (d : Document) (extra : Library) : Option Focus → List Entry
+  | none => entries d.root
+  | some f => [.whole (f.value? d extra) f.path]
 
 /-- Whether a selection changes what's drawn: one where there's no value
 yet, which has a hole or a label drawn for it; a query being typed over a
@@ -522,6 +537,7 @@ structure Seen where
   /-- Extra read-only library cells loaded from external `.gid` library
   documents, held as one object for O(1) pointer comparison. -/
   extraLib : Shared Library := ⟨[]⟩
+  focus : Option Focus := none
   deriving DecidableEq
 
 namespace Entry
@@ -542,7 +558,7 @@ def over (p : Position) : Path → Bool
 entry being added that the part draws. -/
 def touches (e : Entry) (sel : Selection) : Bool :=
   match e with
-  | .whole _ => true
+  | .whole .. => true
   | .entry p _ =>
     under p sel.path || over p sel.path ||
       match sel.anchor with
@@ -565,18 +581,18 @@ def still (c c' : Seen) : Bool :=
   equal c.selection c'.selection && equal c.folds c'.folds &&
     equal c.results c'.results && equal c.layouts c'.layouts && equal c.named c'.named &&
     equal c.failing c'.failing && decide (c.preset = c'.preset) &&
-    equal c.projectionErrors c'.projectionErrors && equal c.extraLib c'.extraLib
+    equal c.projectionErrors c'.projectionErrors && equal c.extraLib c'.extraLib && decide (c.focus = c'.focus)
 
 /-- A change that's still leaves the state the parts are drawn with as it
 was. -/
 theorem eq_of_still (c c' : Seen) (h : still c c' = true) : c' = c := by
   simp only [still, Bool.and_eq_true, decide_eq_true_eq] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨hs, hf⟩, hres⟩, hl⟩, hn⟩, hfl⟩, hp⟩, hpe⟩, hel⟩ := h
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨hs, hf⟩, hres⟩, hl⟩, hn⟩, hfl⟩, hp⟩, hpe⟩, hel⟩, focus⟩ := h
   cases c; cases c'
   simp only [Seen.mk.injEq]
   exact ⟨(equal_sound _ _ hs).symm, (equal_sound _ _ hf).symm, (equal_sound _ _ hres).symm,
     (equal_sound _ _ hl).symm, (equal_sound _ _ hn).symm, (equal_sound _ _ hfl).symm,
-    hp.symm, (equal_sound _ _ hpe).symm, (equal_sound _ _ hel).symm⟩
+    hp.symm, (equal_sound _ _ hpe).symm, (equal_sound _ _ hel).symm, focus.symm⟩
 
 end Display
 

@@ -301,7 +301,7 @@ theorem new_valid (m : Model) (clean : m.dirty = false) : ValidStep m (m.opened 
 theorem change_silent (m : Model) (c : Change) (h : c.ofDocument = false) (hf : ∀ fs, c ≠ .folds fs) :
     SilentStep m (m.change c h) := by
   cases c with
-  | select _ | results _ | layouts _ | preset _ | projectionErrors _ =>
+  | select _ | results _ | layouts _ | preset _ | focus _ | projectionErrors _ =>
     exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, id⟩
   | folds fs => exact absurd rfl (hf fs)
   | write _ _ | document _ _ => simp [Change.ofDocument] at h
@@ -943,6 +943,8 @@ theorem restStepped_silent (r : Model.Reading) (m : Model) : SilentStep m (Model
   unfold Model.restStepped
   split
   · split
+    · exact restDrawn_silent r m _
+    split
     · split
       · exact rest_silent m _
       · exact SilentStep.refl m
@@ -1051,6 +1053,9 @@ theorem perform_valid (r : Model.Reading) (m : Model) (c : Command) (hmenu : m.m
     exact (SilentStep.trans (change_silent m (.preset .plain) rfl (fun _ h => by cases h)) (restIfHidden_silent r _)).toValid
   | presetRaw =>
     exact (SilentStep.trans (change_silent m (.preset .raw) rfl (fun _ h => by cases h)) (restIfHidden_silent r _)).toValid
+  | openBeside =>
+    unfold Model.perform
+    cases m.focusTarget? <;> cases hs : m.split <;> exact ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun ho => ho⟩
   | splitPane =>
     unfold Model.perform
     cases m.split <;> exact ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun ho => ho⟩
@@ -1061,7 +1066,7 @@ theorem perform_valid (r : Model.Reading) (m : Model) (c : Command) (hmenu : m.m
     | some p =>
       exact (SilentStep.trans
         (⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, id⟩ :
-          SilentStep m { m.change (.preset p.1) with split := some (m.preset, !p.2) })
+          SilentStep m (m.switched p.1 p.2))
         (restIfHidden_silent r _)).toValid
   | cut =>
     unfold Model.perform
@@ -1450,7 +1455,7 @@ theorem promptAccepted_valid (m : Model) (p : Prompt) (hp : m.prompt = some p) :
       · intro _ hpn _; rw [hp] at hpn; cases hpn
       · intro _; exact Or.inr rfl
     | save | saveAs | undo | redo | cut | copy | paste
-    | selectParent | toggleProjection | presetAll | presetPlain | presetRaw | splitPane | switchPane =>
+    | selectParent | toggleProjection | presetAll | presetPlain | presetRaw | openBeside | splitPane | switchPane =>
       refine ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, ?_, ?_⟩
       · intro _ hpn _; rw [hp] at hpn; cases hpn
       · intro _; exact Or.inr rfl
@@ -1765,14 +1770,14 @@ theorem respond_press_left (w : Window) (x y : Float) (clicks mods : UInt32) :
 private theorem perform_switchPane_silent (r : Model.Reading) (m : Model) :
     SilentStep m (Model.perform r m .switchPane) := by
   show SilentStep m (match m.split with
-    | some (other, right) => Model.restIfHidden r { m.change (.preset other) with split := some (m.preset, !right) }
+    | some (other, right) => Model.restIfHidden r (m.switched other right)
     | none => m)
   cases m.split with
   | none => exact SilentStep.refl m
   | some p =>
     exact SilentStep.trans
       (⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, id⟩ :
-        SilentStep m { m.change (.preset p.1) with split := some (m.preset, !p.2) })
+        SilentStep m (m.switched p.1 p.2))
       (restIfHidden_silent r _)
 
 /-- **Master whole-event theorem**: every atomic `Window.step` event satisfies

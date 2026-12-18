@@ -17,12 +17,16 @@ def unseen (m : Model) (width : Nat := 1000) : Boxed.Window :=
 nothing for its model: the laws say it's that one (`Boxed.paged_pieces`),
 and this looks. -/
 def keptRight (w : Boxed.Window) : Bool :=
-  let fresh := Boxed.pieces w.setting w.m.doc w.m.seen w.m.selection
-  w.page.pieces.length == fresh.length &&
-    (w.page.pieces.zip fresh).all fun (a, b) =>
-      a.fitted.extent == b.fitted.extent && a.fitted.occs == b.fitted.occs && a.lines == b.lines &&
-        a.selection == b.selection && a.at_ == b.at_ && a.room == b.room &&
-        plainOf a.fitted.placed == plainOf b.fitted.placed
+  let agrees := fun (page : Boxed.Page) (m : Model) =>
+    let fresh := Boxed.pieces w.setting m.doc m.seen m.selection
+    page.pieces.length == fresh.length &&
+      (page.pieces.zip fresh).all fun (a, b) =>
+        a.fitted.extent == b.fitted.extent && a.fitted.occs == b.fitted.occs && a.lines == b.lines &&
+          a.selection == b.selection && a.at_ == b.at_ && a.room == b.room &&
+          plainOf a.fitted.placed == plainOf b.fitted.placed
+  agrees w.page w.m && match w.other with
+    | some k => agrees ⟨k.pieces⟩ (Editor.otherModel w.m)
+    | none => w.m.split.isNone
 
 /-- What's wrong with a window as it stands, if anything. The page kept
 is what laying the model out again gives. The edits said every change
@@ -333,22 +337,8 @@ unsafe def tabsVisit (t : Tally) (w : Boxed.Window) (trail : String) : IO Unit :
     t.note "3.4 Tab goes through every place" all
       (trail ++ s!" ({n} tabs, {stops.length} stops; missed {missed.map fun o => (named (some { path := o.path }), repr o.kind)})")
 
-/-- Exercise the bundled examples at a fixed window size, including
-pointer hits on the text and shapes they actually draw. Fail the run on
-a missed interaction, a stranded selection or a stale page or scene. -/
-unsafe def smoke (give : Model → IO (List Model.Edit)) (start : Boxed.Window) : IO Unit := do
-  let check (ok : Bool) (what : String) : IO Unit := do
-    unless ok do throw (IO.userError what)
-  let play (w : Boxed.Window) (keys : String) : IO Boxed.Window := do
-    let mut w := w
-    for event in script keys do
-      let (next, problems) ← played give w [event]
-      for problem in problems ++ wrong next do
-        throw (IO.userError s!"{keys} — {problem}")
-      w := next
-    return w
-  let text (w : Boxed.Window) :=
-    String.intercalate "\n" (w.presented.pieces.flatMap fun p => plainOf p.fitted.placed)
+private def checkOpenLibraries (check : Bool → String → IO Unit)
+    (text : Boxed.Window → String)  : IO Unit := do
   let files ← Outside.Files.inMemory
   let clipboard ← Outside.Clipboard.inMemory
   let shared ← CellId.new
@@ -374,8 +364,41 @@ unsafe def smoke (give : Model → IO (List Model.Edit)) (start : Boxed.Window) 
   let cleared := current.m.opened {} none
   check ((cleared.doc.name? cleared.library shared).isNone && cleared.doc.name? cleared.library fixed == some "Session")
     "New keeps only the session library"
-  let blank ← play start "%640,450 <c-n>"
-  check ((text blank).contains "Tab") "Explain how to start an empty document"
+
+private def checkFocusedPane (check : Bool → String → IO Unit)
+    (text : Boxed.Window → String) (play : Boxed.Window → String → IO Boxed.Window)
+    (blank byTab : Boxed.Window) : IO Unit := do
+  let side ← play byTab "<c-e>"
+  check (side.m.otherFocus.isSome && sameDocument side.m.doc byTab.m.doc &&
+    side.m.undo.length == byTab.m.undo.length) "Inspect the second operand without an edit"
+  let zoomed ← play side "@345,53 <c-a> 36 <enter> <enter>"
+  check (text zoomed == "36" && zoomed.m.selection.isSome)
+    "Edit the focused operand without opening a sibling outside its pane"
+  let updated ← play zoomed "<c-s-\\>"
+  check ((text updated).contains "(2 + 36) → 38 : Nat") "Read the edit through the original expression"
+  let original ← play updated "<c-z> <c-s-\\>"
+  check (text original == "3" && sameDocument original.m.doc byTab.m.doc)
+    "Undo in the document updates the other pane"
+  let gone ← play original "<c-z>"
+  check ((text gone).contains "no longer available" && gone.m.selection.isNone)
+    "Undoing the insertion leaves the focused pane explicitly empty"
+  let returnedValue ← play gone "<c-s-z>"
+  check (text returnedValue == "3" && sameDocument returnedValue.m.doc byTab.m.doc)
+    "Redo restores the same location"
+  let unsplit ← play returnedValue "<c-\\>"
+  check (unsplit.m.focus.isNone && unsplit.m.split.isNone && text unsplit == text byTab)
+    "Closing a focused split returns to the document"
+  let fruit ← play blank "%1200,600 <enter> <enter> section <enter> Fruit <enter>"
+  let folded ← play fruit "<c-\\> <c-s-\\> <c-1> <c-s-\\> @23,53"
+  let expanded ← play folded "<c-s-\\>"
+  let again ← play expanded "<c-s-\\>"
+  check ((text folded).contains "▸ Fruit" && (text expanded).contains "▾ Fruit" &&
+    text again == text folded) "Folding a section in one pane leaves the other pane open"
+
+
+private def checkBlobs (check : Bool → String → IO Unit)
+    (text : Boxed.Window → String) (play : Boxed.Window → String → IO Boxed.Window)
+    (blank : Boxed.Window) : IO Unit := do
   let odd ← play blank "<c-3> <tab> 0xf <enter>"
   check (odd.m.doc.root.isNone && odd.m.offers.isEmpty) "Do not create a cell from half a byte"
   let bytes ← play odd "F00 <enter> <c-s> <enter>"
@@ -391,6 +414,27 @@ unsafe def smoke (give : Model → IO (List Model.Edit)) (start : Boxed.Window) 
   let reopened ← play changed "<c-s> <c-n> <c-o> untitled.gid <enter>"
   check (sameDocument changed.m.doc reopened.m.doc && text reopened == "0xff0a")
     "Save and reopen a blob"
+
+/-- Exercise the bundled examples at a fixed window size, including
+pointer hits on the text and shapes they actually draw. Fail the run on
+a missed interaction, a stranded selection or a stale page or scene. -/
+unsafe def smoke (give : Model → IO (List Model.Edit)) (start : Boxed.Window) : IO Unit := do
+  let check (ok : Bool) (what : String) : IO Unit := do
+    unless ok do throw (IO.userError what)
+  let play (w : Boxed.Window) (keys : String) : IO Boxed.Window := do
+    let mut w := w
+    for event in script keys do
+      let (next, problems) ← played give w [event]
+      for problem in problems ++ wrong next do
+        throw (IO.userError s!"{keys} — {problem}")
+      w := next
+    return w
+  let text (w : Boxed.Window) :=
+    String.intercalate "\n" (w.presented.pieces.flatMap fun p => plainOf p.fitted.placed)
+  checkOpenLibraries check text
+  let blank ← play start "%640,450 <c-n>"
+  check ((text blank).contains "Tab") "Explain how to start an empty document"
+  checkBlobs check text play blank
   let emptyBook ← play blank "<enter> <enter> <esc>"
   check ((text emptyBook).contains "+ Add entry" && emptyBook.m.selection.isNone)
     "Leave a way back into the empty notebook after Escape"
@@ -434,6 +478,7 @@ unsafe def smoke (give : Model → IO (List Model.Edit)) (start : Boxed.Window) 
   check ((text plus).contains "(2 + 3) → 5 : Nat") "Open the first argument of the existing call"
   let byTab ← play blank "<tab> <enter> = <tab> + <tab> 2 <tab> 3 <enter>"
   check (sameDocument byTab.m.doc plus.m.doc) "Tab fills a new call from the first argument"
+  checkFocusedPane check text play blank byTab
   let decimalSum ← play byTab "<c-a> 4.5 <enter>"
   check ((text decimalSum).contains "→ 6.5 : Float" &&
     sameDocument (← play decimalSum "<c-z>").m.doc byTab.m.doc)
@@ -474,6 +519,11 @@ unsafe def smoke (give : Model → IO (List Model.Edit)) (start : Boxed.Window) 
   check (selected.m.typedSelected == some "ACME \"East\" desk" && !selected.m.dirty)
     "Preserve interior quotes and keep the text selected on empty paste"
   let spelling ← play blank "<tab> <enter> = <tab> add"
+  let slot ← play blank "<enter> <enter> \"hello <enter> <c-x> @35,53"
+  check (!slot.m.offers.isEmpty && slot.m.selection.any (·.anchor.isSome))
+    "Click the hole left by cutting a notebook entry to reopen its picker"
+  let replaced ← play slot "\"world <enter>"
+  check ((text replaced).contains "world") "Fill the reopened notebook slot"
   let query ← play spelling "<c-a> <c-x> <c-v>"
   check (query.m.selection == spelling.m.selection && sameDocument query.m.doc spelling.m.doc &&
     query.m.offers.head?.any (·.detail == "call")) "Pasting a cut query keeps the completion list open"

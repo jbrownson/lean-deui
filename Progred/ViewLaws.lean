@@ -172,7 +172,7 @@ theorem switchPane_perform (r : Model.Reading) (m : Model) :
     obtain ⟨other, right⟩ := p
     dsimp only [Model.perform]
     rw [h]
-    have hk := restIfHidden_keeps r { m.change (.preset other) with split := some (m.preset, !right) }
+    have hk := restIfHidden_keeps r (m.switched other right)
     exact ⟨hk.2.1, hk.2.2, hk.1⟩
 
 theorem split_other_eq (w : Boxed.Window) (k : Boxed.Kept (Boxed.paneSetting w.d w.width true) (Editor.otherModel w.m))

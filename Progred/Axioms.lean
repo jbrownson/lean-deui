@@ -117,6 +117,15 @@ or a new axiom. -/
 /-- info: 'Progred.Spec.preset_perform' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.preset_perform
 
+/-- info: 'Progred.Spec.open_beside' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.open_beside
+
+/-- info: 'Progred.Spec.focused_value' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.focused_value
+
+/-- info: 'Progred.Spec.pane_folds' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.pane_folds
+
 /-- info: 'Progred.Spec.splitPane_perform' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.splitPane_perform
 

@@ -336,9 +336,12 @@ The View menu
 off), and Raw GID (pure cells by short ID, hex blobs, lists, and records —
 including strings, numbers, and booleans), and Split Pane (`Ctrl+\`, switch with
 `Ctrl+Shift+\` or clicking the other pane) shows two views of the same document
-side by side. Each pane scrolls independently in both directions. Hover
-previews the target under the pointer in either pane. Opening a document
-returns both views to the top left.
+side by side. Each pane has its own folds, preset and scroll position.
+Use **Open Selection Beside** (`Ctrl+E`) on a value to work on it in the other
+pane. On a reference or cell name it opens the definition. Both panes edit
+the same document and share the selection and undo history. Close the split
+with `Ctrl+\` to see the whole document again. Opening a document resets
+both views to the top left.
 A field's `offers` can supply custom picker suggestions, external `.gid` files
 can be loaded as read-only libraries (`--lib <file.gid>` or a document's
 `libraries` field), and Skinny supports `let` bindings, record and list helpers

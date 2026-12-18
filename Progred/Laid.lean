@@ -310,7 +310,7 @@ inductive EntryKind where
 def entryKind : Display.Entry → EntryKind
   | .entry p _ => .entry p
   | .end_ => .end_
-  | .whole _ => .whole
+  | .whole .. => .whole
 
 def pieceKind (k : pieceU.Cache) : EntryKind := entryKind k.1.2.1
 
@@ -625,7 +625,7 @@ private theorem selTargets_not_touches (c : Context.Value) (xs : List Display.En
           cases hx : xs[i] with
           | end_ => rfl
           | entry _ _ => simp [hx, entryKind] at hk
-          | whole _ => simp [hx, entryKind] at hk
+          | whole _ _ => simp [hx, entryKind] at hk
         rw [he]
         simp only [Display.Entry.touches, Bool.or_eq_false_iff]
         constructor
@@ -668,7 +668,7 @@ private theorem selTargets_not_touches (c : Context.Value) (xs : List Display.En
             simp only [hx, entryKind, EntryKind.entry.injEq] at hp_kind
             exact ⟨v, by rw [hp_kind]⟩
           | end_ => simp [hx, entryKind] at hp_kind
-          | whole _ => simp [hx, entryKind] at hp_kind
+          | whole _ _ => simp [hx, entryKind] at hp_kind
         obtain ⟨v, hv⟩ := he
         rw [hv]
         have hfind : findEntry ks p = some i := by
@@ -796,7 +796,7 @@ private theorem foldTargets_same (c : Context.Value) (xs : List Display.Entry)
             cases hxi : xs[i] with
             | end_ => rfl
             | entry _ _ => simp [hxi, entryKind] at hk
-            | whole _ => simp [hxi, entryKind] at hk
+            | whole _ _ => simp [hxi, entryKind] at hk
           rw [he]; simp [Derived.inside]
         · have hilt : i < xs.length - 1 := by omega
           obtain ⟨p, hp_kind⟩ := h1 i hilt
@@ -806,7 +806,7 @@ private theorem foldTargets_same (c : Context.Value) (xs : List Display.Entry)
               simp only [hxi, entryKind, EntryKind.entry.injEq] at hp_kind
               exact ⟨v, by rw [hp_kind]⟩
             | end_ => simp [hxi, entryKind] at hp_kind
-            | whole _ => simp [hxi, entryKind] at hp_kind
+            | whole _ _ => simp [hxi, entryKind] at hp_kind
           obtain ⟨v, hv⟩ := he
           rw [hv]
           have hfind : findEntry ks p = some i := by
@@ -1075,7 +1075,7 @@ theorem paged_ok : paged.ok :=
 /-- What the layout gives from nothing is the document's parts, each laid
 out from nothing. -/
 theorem paged_pieces (s : Setting) (m : Model) : (paged.f (s, m)).1 = pieces s m.doc m.seen m.selection := by
-  show (Display.entries m.doc.root).map (fun e => (pieceU.f ((s, m.selection, (m.seen, m.doc.cells)), e)).1) = _
+  show (m.viewEntries).map (fun e => (pieceU.f ((s, m.selection, (m.seen, m.doc.cells)), e)).1) = _
   exact List.map_congr_left fun e _ => pieceU_of s m.selection m.seen m.doc.cells e
 
 /-! ## Incremental page height maintenance (O(1) per edit) -/

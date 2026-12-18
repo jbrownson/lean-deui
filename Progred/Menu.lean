@@ -40,6 +40,7 @@ inductive Command where
   | presetPlain
   | presetRaw
   | splitPane
+  | openBeside
   | switchPane
   | example (which : Example)
   deriving DecidableEq, Repr, Inhabited
@@ -63,6 +64,7 @@ def label : Command → String
   | .presetPlain => "Plain"
   | .presetRaw => "Raw GID"
   | .splitPane => "Split Pane"
+  | .openBeside => "Open Selection Beside"
   | .switchPane => "Switch Pane"
   | .example .tour => "Editor Tour"
   | .example .projections => "Custom Projections"
@@ -86,6 +88,7 @@ def shortcut : Command → Char × Bool
   | .presetAll => ('1', false)
   | .presetPlain => ('2', false)
   | .presetRaw => ('3', false)
+  | .openBeside => ('e', false)
   | .splitPane => ('\\', false)
   | .switchPane => ('\\', true)
   | .example .tour => ('4', false)
@@ -118,7 +121,7 @@ def all : List Menu := [
     .separator, .command .selectParent]⟩,
   ⟨"View", [.command .presetAll, .command .presetPlain, .command .presetRaw,
     .command .toggleProjection, .separator,
-    .command .splitPane, .command .switchPane]⟩,
+    .command .splitPane, .command .switchPane, .command .openBeside]⟩,
   ⟨"Examples", [.command (.example .tour), .command (.example .projections), .command (.example .tree)]⟩]
 
 /-- A menu's commands, in order. An entry is counted among these: the

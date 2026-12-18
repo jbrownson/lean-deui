@@ -215,10 +215,13 @@ def edited (w : Window) (es : List Model.Edit) : Window :=
             (k.moved sSplit (Editor.retargetEdits es (Editor.otherModel w.m) (Editor.otherModel m'))))
         | none => some (Kept.of sSplit (Editor.otherModel m'))
       else none
-    let otherScroll' := if w.m.split.isNone && m'.split.isSome then w.scroll else w.otherScroll
+    let refocused := decide (m'.otherFocus ≠ w.m.otherFocus)
+    let otherScroll' := if refocused then 0 else
+      if w.m.split.isNone && m'.split.isSome then w.scroll else w.otherScroll
     w.noting { w with
       m := m', takenUp := Editor.run_base es w.m w.takenUp,
-      otherScroll := otherScroll', layout := made.1, other := other' } made.2
+      otherScroll := otherScroll', otherAcross := if refocused then 0 else w.otherAcross,
+      layout := made.1, other := other' } made.2
 
 /-- The window at another size or density: the page is laid out for it. -/
 private def fittedSize (w : Window) (d : Density) (width height : Pixels) : Window :=
@@ -489,8 +492,8 @@ def asked (w : Window) (laid : Unit → Laid) (p : Prompt) : App.Event → Optio
 sections open, keeping cell folds and using the current layout's edits.
 Only the resulting selection reveals its ancestors in the actual view. -/
 def linkSources (w : Window) (_ : Unit) : Page :=
-  if !w.m.preset.projected || w.m.folds.isEmpty then w.page else
-  let folds := w.m.folds.filter fun (path, closed) =>
+  if !w.m.preset.projected || w.m.paneFolds.isEmpty then w.page else
+  let folds := w.m.paneFolds.filter fun (path, closed) =>
     !closed || (w.m.at? path).bind Value.kind? != some Kinds.section_
   w.pageFor (w.m.folding folds)
 
