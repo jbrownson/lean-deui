@@ -846,7 +846,9 @@ driven under Xvfb):
 - Custom `offers` on definitions (a field def's `offers` list ranks custom
   offers first when filling that field, `customOffers_included`) and external
   `.gid` document libraries (`--lib <file.gid>` on the command line or a
-  document's `libraries` field at startup). The document takes precedence
+  document’s `libraries` field on startup and Open). Relative paths resolve beside
+  the file. New and examples drop file-specific libraries. Command-line
+  libraries persist (`Spec.open_libraries`). The document takes precedence
   over external libraries, which take precedence over built-ins. This
   order applies to editing, forms, and definitions opened by a fold
   (`Derived.lookup_eq`, `Derived.target_fold`, `Spec.projected_page`).

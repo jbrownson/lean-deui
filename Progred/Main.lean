@@ -94,7 +94,7 @@ unsafe def main (args : List String) : IO Unit := do
     ⟨Screen.clipboardSet, Screen.clipboardGet⟩
   let screen ← Screen.Window.open "Progred" 1000 720
   let (width, height) ← screen.size
-  let initModel : Model := { doc, extraLib := ⟨extraLib⟩, file }
+  let initModel : Model := { doc, sessionLib := flagLibs, extraLib := ⟨extraLib⟩, file }
   let w : Boxed.Window := { m := initModel.taken, d := ← screen.density, width, height }
   if benchDraw then
     -- Include live projections, with their evaluation outside the timings.

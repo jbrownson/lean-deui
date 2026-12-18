@@ -21,7 +21,7 @@ inductive Change where
   /-- The document written at a location: a value there, or none
   (`Document.written`). -/
   | write (place : Location) (value : Option Value)
-  | document (d : Document)
+  | document (d : Document) (libraries : Shared Library)
   | select (s : Option Selection)
   | folds (fs : List (Path × Bool))
   | results (rs : List (Value × Outcome))
@@ -55,7 +55,7 @@ def Read.library (r : Read) : Library := Library.merge r.extraLib.val Builtin.li
 /-- What the view reads, with a change made to it. -/
 def Change.read : Change → Read → Read
   | .write l w, m => { m with doc := m.doc.written l w }
-  | .document d, m => { m with doc := d }
+  | .document d libs, m => { m with doc := d, extraLib := libs }
   | .select s, m => { m with selection := s }
   | .folds fs, m => { m with folds := fs }
   | .results rs, m => { m with results := rs }
@@ -66,6 +66,8 @@ def Change.read : Change → Read → Read
 /-- The editor's state: what the view reads of it (`Read`), and the rest,
 which is set freely. -/
 structure Model extends Read where
+  /-- Libraries supplied with --lib persist across documents. -/
+  sessionLib : Library := []
   stale : Bool := true
   /-- What takes back each step that was made, latest first: its changes,
   in the order to make them. And what makes again each step taken back. -/
@@ -192,7 +194,7 @@ def _root_.Progred.Change.apply (c : Change) (m : Model) : Model :=
 change is an aside (`change`) or a step (`enact`). -/
 private def noting (m : Model) (c : Change) : Model :=
   let columnGoal := match c with
-    | .select _ | .write .. | .document _ => none
+    | .select _ | .write .. | .document .. => none
     | _ => m.columnGoal
   { m with toRead := c.read m.toRead, log := c :: m.log, columnGoal, noted := by rw [List.foldr_cons, ← m.noted] }
 
@@ -288,7 +290,7 @@ back: `back_ok` says it does. -/
 def back (m : Model) (c : Change) : Change :=
   match c with
   | .write l _ => .write l (m.doc.valueAt l)
-  | .document _ => .document m.doc
+  | .document .. => .document m.doc m.extraLib
   | .select _ => .select m.selection
   | .folds _ => .folds m.folds
   | .results _ => .results m.results
@@ -357,7 +359,7 @@ private def stepped (m : Model) (step : List Change) : Model × List Change :=
 def Edit.cells? : Edit → List CellsEdit
   | .change (.write ⟨.cell c, []⟩ v) => [.set c v]
   | .change (.write ⟨.cell c, s :: more⟩ w) => [.within c (s :: more) w]
-  | .change (.document d) => [.all d.cells]
+  | .change (.document d _) => [.all d.cells]
   | _ => []
 
 def undone (m : Model) : Model :=
@@ -382,8 +384,9 @@ def redone (m : Model) : Model :=
 read from a file. Nothing is selected or folded, and the window is asked
 to show its top. This isn't a step, and there are none to take back after
 it: the steps there were are of the document that's gone. -/
-def opened (m : Model) (doc : Document) (file : Option String) : Model :=
-  let made := [Change.document doc, .select none, .folds []].foldl noting m
+def opened (m : Model) (doc : Document) (file : Option String) (libraries : Library := []) : Model :=
+  let made := [Change.document doc ⟨Library.merge m.sessionLib libraries⟩, .select none,
+    .folds [], .results [], .layouts ⟨[]⟩, .projectionErrors ⟨[]⟩].foldl noting m
   { made with undo := [], redo := [], typingRun := false, stale := true, stepsFromSave := some 0, file, toTop := true }
 
 /-- A document opened is the model's document, with nothing selected and no
@@ -406,7 +409,7 @@ theorem back_ok (m : Model) (c : Change) :
     refine ⟨?_, rfl, rfl⟩
     show ((m.doc.written l w).written l (m.doc.valueAt l)).root = m.doc.root
     rw [Document.written_back]
-  | document d => exact ⟨rfl, rfl, rfl⟩
+  | document d _ => exact ⟨rfl, rfl, rfl⟩
   | select sel => exact ⟨rfl, rfl, rfl⟩
   | folds fs => exact ⟨rfl, rfl, rfl⟩
   | results rs => exact ⟨rfl, rfl, rfl⟩
@@ -421,7 +424,7 @@ theorem back_cells (m : Model) (c : Change) (x : CellId) :
   | write l w =>
     show ((m.doc.written l w).written l (m.doc.valueAt l)).cells[x]? = m.doc.cells[x]?
     rw [Document.written_back]
-  | document d => rfl
+  | document d _ => rfl
   | select sel => rfl
   | folds fs => rfl
   | results rs => rfl
@@ -464,7 +467,7 @@ theorem apply_sameDoc (c : Change) {a b : Model} (h : a.sameDoc b) : (c.apply a)
       show a.doc.written l w = b.doc.written l w
       rw [same]
     exact ⟨congrArg (·.root) made, fun x => congrArg (·.cells[x]?) made, folds⟩
-  | document d => exact ⟨rfl, fun _ => rfl, folds⟩
+  | document d _ => exact ⟨rfl, fun _ => rfl, folds⟩
   | select sel => exact ⟨root, cells, folds⟩
   | folds fs => exact ⟨root, cells, rfl⟩
   | results rs => exact ⟨root, cells, folds⟩
@@ -782,7 +785,7 @@ theorem changing_doc_eq (cs : List Change) : ∀ {a b : Model}, a.doc = b.doc �
     apply ih
     cases c with
     | write l v => show a.doc.written l v = b.doc.written l v; rw [h]
-    | document d => rfl
+    | document d _ => rfl
     | select _ | folds _ | results _ | layouts _ | preset _ | projectionErrors _ => exact h
 
 theorem changing_menu (cs : List Change) (m : Model) : (m.changing cs).1.menu = m.menu := by
@@ -815,11 +818,13 @@ theorem changing_redo (cs : List Change) (m : Model) : (m.changing cs).1.redo = 
   | nil => rfl
   | cons c rest ih => exact ih (m.noting c)
 
-theorem changing_library (cs : List Change) (m : Model) : (m.changing cs).1.library = m.library := by
+/-- Writes leave the loaded libraries alone. Only opening a document replaces them. -/
+theorem changing_library (places : List (Location × Option Value)) (m : Model) :
+    (m.changing (places.map fun (l, v) => .write l v)).1.library = m.library := by
   rw [changing_model]
-  induction cs generalizing m with
+  induction places generalizing m with
   | nil => rfl
-  | cons c rest ih => exact (ih (m.noting c)).trans (by cases c <;> rfl)
+  | cons entry rest ih => exact ih (m.noting (.write entry.1 entry.2))
 
 theorem changing_copied (cs : List Change) (m : Model) : (m.changing cs).1.copied = m.copied := by
   rw [changing_model]

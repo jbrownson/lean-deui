@@ -349,6 +349,31 @@ unsafe def smoke (give : Model → IO (List Model.Edit)) (start : Boxed.Window) 
     return w
   let text (w : Boxed.Window) :=
     String.intercalate "\n" (w.presented.pieces.flatMap fun p => plainOf p.fitted.placed)
+  let files ← Outside.Files.inMemory
+  let clipboard ← Outside.Clipboard.inMemory
+  let shared ← CellId.new
+  let fixed ← CellId.new
+  let sessionLib := [(fixed, Builtin.named "Session")]
+  let book : Document := { root := some (Value.ofKind Kinds.notebook
+    [(Kinds.libraries, Value.listOf [Value.text "parts.gid"]), (Kinds.entries, Value.listOf [.cell shared])]) }
+  let load := fun (w : Boxed.Window) (path : String) => do
+    let (opened, _) ← Outside.syncPass files .none clipboard { w.m with openAsked := some (.file path) }
+    pure (w.edited opened.emitted).settled
+  let initial := unseen { sessionLib, extraLib := ⟨sessionLib⟩ }
+  let mut current := initial
+  for folder in ["first/", "second/"] do
+    let lib : Document := { cells := ({} : Std.ExtTreeMap CellId Value).insert shared (Builtin.named folder) }
+    discard <| files.write (folder ++ "parts.gid") (GidText.write lib Builtin.library)
+    discard <| files.write (folder ++ "book.gid") (GidText.write book Builtin.library)
+    current ← load current (folder ++ "book.gid")
+    check (keptRight current && !current.m.dirty && (text current).contains folder &&
+      current.m.doc.name? current.m.library fixed == some "Session")
+      "Each opened document resolves libraries relative to its own folder and retains --lib"
+  let failed ← load current "missing.gid"
+  check (failed.m.doc.name? failed.m.library shared == some "second/") "Failed open retains libraries"
+  let cleared := current.m.opened {} none
+  check ((cleared.doc.name? cleared.library shared).isNone && cleared.doc.name? cleared.library fixed == some "Session")
+    "New keeps only the session library"
   let blank ← play start "%640,450 <c-n>"
   check ((text blank).contains "Tab") "Explain how to start an empty document"
   let emptyBook ← play blank "<enter> <enter> <esc>"
@@ -711,7 +736,7 @@ unsafe def main (args : List String) : IO Unit := do
     let _ :: path :: rest := remaining | throw (IO.userError "--lib needs a .gid file")
     libs := path :: libs
     remaining := rest
-  let extra ← Outside.loadLibraries Outside.Files.onDisk "" libs.reverse
+  let sessionLib ← Outside.loadLibraries Outside.Files.onDisk "" libs.reverse
   -- A file before the keys is the document to start from.
   let (doc, args) ← match remaining with
     | path :: rest =>
@@ -721,6 +746,9 @@ unsafe def main (args : List String) : IO Unit := do
         | .error e => throw (IO.userError s!"{path}: {e}")
       else pure (({} : Document), remaining)
     | [] => pure (({} : Document), remaining)
+  let baseDir := (remaining.head?.map Model.folderOf).getD ""
+  let libraries ← Outside.loadLibraries Outside.Files.onDisk baseDir doc.libraryPaths
+  let extra := Library.merge sessionLib libraries
   let words := args.filter (· != "")
   -- Files that are only in memory. In a fuzz, one that was never written reads as the document begun
   -- from, so that what's opened is a document.
@@ -730,7 +758,7 @@ unsafe def main (args : List String) : IO Unit := do
   let give2 := Outside.edits rt (← IO.mkRef []) (← IO.mkRef []) files .none clipboard
   let tally : Tally ← IO.mkRef []
   let looking := words.contains "candidates"
-  let start : IO Boxed.Window := do return (← Outside.given give (unseen { doc, extraLib := ⟨extra⟩ })).1.sent
+  let start : IO Boxed.Window := do return (← Outside.given give (unseen { doc, sessionLib, extraLib := ⟨extra⟩ })).1.sent
   -- Every step taken back: Escape leaves a menu or a prompt, and again leaves what's being typed.
   let unwound (w : Boxed.Window) : IO Boxed.Window := do
     let mut w := w

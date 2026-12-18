@@ -235,7 +235,10 @@ def syncPass (files : Files) (dialogs : Dialogs) (clipboard : Clipboard) (m : Mo
       let read ← match ← files.read path with
         | .ok text => GidText.parse text
         | .error e => pure (.error e)
-      m' := Protocol.opened m' path read
+      let libraries ← match read with
+        | .ok doc => loadLibraries files (Model.folderOf path) doc.libraryPaths
+        | .error _ => pure []
+      m' := Protocol.opened m' path read libraries
     | .example which =>
       let result ← GidText.parse which.source
       if let .error problem := result then IO.eprintln s!"{(Command.example which).label}: {problem}"

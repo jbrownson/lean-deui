@@ -252,6 +252,9 @@ or a new axiom. -/
 /-- info: 'Progred.Spec.customOffers_included' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.customOffers_included
 
+/-- info: 'Progred.Spec.open_libraries' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.open_libraries
+
 /-- info: 'Progred.Spec.library_merge_lookup' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.library_merge_lookup
 

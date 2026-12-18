@@ -194,7 +194,7 @@ def edits (m : Model) : Model.Edit → List (Lists.Edit.of Parts)
       | none => [.update 0 [.write steps w]]
       | some _ => whole m.doc.root (after ())
     | _, _ => whole m.doc.root (after ())
-  | .change (.document d) => Lists.diff Parts (entries m.doc.root) (entries d.root)
+  | .change (.document d _) => Lists.diff Parts (entries m.doc.root) (entries d.root)
   | _ => []
 
 /-- A write at an entry's position, or beneath it, is its part's edit. -/
@@ -298,7 +298,7 @@ theorem edits_ok (m : Model) (e : Model.Edit) :
             · simp only [edits, hn, entriesKey]; exact other _
           | .key _ :: .key _ :: _ => simp only [edits, hn]; exact other _
           | .element _ :: _ :: _ => simp only [edits, hn]; exact other _
-    | document d => exact Lists.diff_ok Parts _ _
+    | document d _ => exact Lists.diff_ok Parts _ _
     | select _ => rfl
     | folds _ => rfl
     | results _ => rfl

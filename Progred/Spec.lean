@@ -979,6 +979,15 @@ theorem customOffers_included (m : Model) (path : Path) (l : CellId) (def_ : Val
     Model.customOfferOf m path v ∈ Model.valueOffers m path "" :=
   ViewLaws.customOffers_included m path l def_ items v hlast hnname hnisa hdef hoffs hmem
 
+/-- Opening a file replaces the previous document's libraries and answers.
+Definitions supplied on the command line remain ahead of the new libraries. -/
+theorem open_libraries (m : Model) (path : String) (doc : Document) (libs : Library) :
+    let after := Protocol.opened m path (.ok doc) libs
+    after.doc = doc ∧ after.library = (m.sessionLib ++ libs) ++ Builtin.library ∧
+      after.results = [] ∧ after.layouts.val = [] ∧ after.projectionErrors.val = [] ∧
+      after.dirty = false := by
+  exact ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
+
 /-- Merging an external library resolves its cells without shadowing document definitions. -/
 theorem library_merge_lookup (doc : Document) (extra base : Library) (c : CellId) (v : Value)
     (hnone : doc.definition? c = none)

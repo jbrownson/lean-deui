@@ -304,7 +304,7 @@ theorem change_silent (m : Model) (c : Change) (h : c.ofDocument = false) (hf : 
   | select _ | results _ | layouts _ | preset _ | projectionErrors _ =>
     exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, id⟩
   | folds fs => exact absurd rfl (hf fs)
-  | write _ _ | document _ => simp [Change.ofDocument] at h
+  | write _ _ | document _ _ => simp [Change.ofDocument] at h
 
 theorem selecting_silent (m : Model) (sel : Option Selection) : SilentStep m (m.selecting sel) :=
   ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, id⟩

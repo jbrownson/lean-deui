@@ -177,9 +177,9 @@ theorem stripPreset_read : ∀ (es : List Model.Edit) (m m0 : Model),
     refine stripPreset_read rest _ _ ?_
     show Change.read (.write l w) m0.toRead = { Change.read (.write l w) m.toRead with preset := m0.preset }
     rw [h]; rfl
-  | .change (.document d) :: rest, m, m0, h => by
+  | .change (.document d libs) :: rest, m, m0, h => by
     refine stripPreset_read rest _ _ ?_
-    show Change.read (.document d) m0.toRead = { Change.read (.document d) m.toRead with preset := m0.preset }
+    show Change.read (.document d libs) m0.toRead = { Change.read (.document d libs) m.toRead with preset := m0.preset }
     rw [h]; rfl
   | .change (.select s) :: rest, m, m0, h => by
     refine stripPreset_read rest _ _ ?_

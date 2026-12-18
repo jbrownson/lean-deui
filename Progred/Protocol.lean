@@ -104,9 +104,10 @@ theorem save_snapshot (m : Model) (path : String) (others : List (String × Cell
   ⟨rfl, rfl, GidText.load_write m.doc m.library others⟩
 
 /-- Apply the outcome of reading and parsing a document from `path`. -/
-def opened (m : Model) (path : String) (result : Except String Document) : Model :=
+def opened (m : Model) (path : String) (result : Except String Document)
+    (libraries : Library := []) : Model :=
   match result with
-  | .ok doc => { m.opened doc (some path) with prompt := none, openAsked := none }
+  | .ok doc => { m.opened doc (some path) libraries with prompt := none, openAsked := none }
   | .error e => { m with prompt := some (.path false (.of path) (some e)), openAsked := none }
 
 /-- Start an untitled copy in the full view. Forget answers from the old
@@ -116,7 +117,6 @@ def exampleOpened (m : Model) (result : Except String Document) : Model :=
   | .error _ => { m with openAsked := none }
   | .ok doc =>
     let fresh := (m.opened doc none).change (.preset .all)
-    let fresh := ((fresh.change (.results [])).change (.layouts ⟨[]⟩)).change (.projectionErrors ⟨[]⟩)
     { fresh with prompt := none, openAsked := none, saveAsked := none, drag := none, scrub := none }
 
 /-- Apply the outcome of reading raw `.gid` text from `path`, parsing it purely

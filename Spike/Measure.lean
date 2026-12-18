@@ -165,7 +165,7 @@ def time (path : String) (width : Nat) (one : Bool := false) : IO Unit := do
         timedEdits "every definition written at once" w
           ((List.range 5).map fun j => [Model.Edit.change (.document
             { w.m.doc with cells :=
-                (List.range 10).foldl (fun cells k => cells.insert shared[k]! (sharedValue k (100 + j))) {} })])
+                (List.range 10).foldl (fun cells k => cells.insert shared[k]! (sharedValue k (100 + j))) {} } w.m.extraLib)])
       else pure w
     let t4 ← IO.monoNanosNow
     say s!"  the scene has {sceneSize w.scene} parts"
