@@ -33,19 +33,45 @@ open Deui Deui.Boxes
 
 /-! ## A part -/
 
+/-- When only a descendant changes, replace the slots in the parent's
+boxes. In particular, changing a program in one pane leaves the other
+pane's drawing shapes and hit regions intact. -/
+def resizeSlots (l : Look) : Tree.Refold (Sized.of (boxed l)) where
+  update form previous before after :=
+    if before.length == after.length then
+      let slots := (slotsOf after).toArray
+      let box := previous.box.fill (fun i => slots[i]?)
+      ⟨box, box.natural, box.least, box.margin⟩
+    else Sized.of (boxed l) form after
+  ok form before after := by
+    dsimp only
+    split
+    · next same =>
+      have len := beq_iff_eq.mp same
+      have refill : (boxed l form (slotsOf before)).fill (fun i => (slotsOf after).toArray[i]?) =
+          boxed l form (slotsOf after) := by
+        refine Form.box_fill l _ _ _ (fun i => ?_) form
+        simp only [List.getElem?_toArray, slotsOf, List.getElem?_mapIdx]
+        by_cases h : i < before.length
+        · simp [List.getElem?_eq_getElem h, List.getElem?_eq_getElem (len ▸ h : i < after.length), Box.fill]
+        · simp [List.getElem?_eq_none (Nat.le_of_not_gt h),
+            List.getElem?_eq_none (len ▸ Nat.le_of_not_gt h : after.length ≤ i), Look.line, Box.fill]
+      simp only [Sized.of, refill]
+    · rfl
+
 /-- A part's boxes fitted to a room and a ribbon, value by value, kept:
 each value's own boxes, what it chose and where it was put
 (`Deui/Nested.lean`). A form that comes out as it was changes nothing. -/
 def fit (l : Look) : Cached (prod (latest (Pixels × Pixels)) (runs (Tree.edits Form))) (runs (latest (Fitted))) :=
-  fitted (boxed l) Form.same give
+  fitted (boxed l) Form.same give (resizeSlots l)
 
-theorem fit_ok (l : Look) : (fit l).ok := fitted_ok _ _ _ Form.same_sound
+theorem fit_ok (l : Look) : (fit l).ok := fitted_ok _ _ _ Form.same_sound (resizeSlots l)
 
 /-- What `fit` gives from nothing is the forms' boxes, whole, chosen and
 placed. -/
 theorem fit_of (l : Look) (room ribbon : Pixels) (t : Tree Form) :
     ((fit l).f ((room, ribbon), t)).1 = Laid.of give (boxed l) t room ribbon :=
-  fitted_of (boxed_plain l) Form.same give room ribbon t
+  fitted_of (boxed_plain l) Form.same give room ribbon t (resizeSlots l)
 
 /-- A part's forms, with what of the selection is the part's own. -/
 abbrev Drawn : EditStructure := prod (latest (Option Selection)) (runs (Tree.edits Form))

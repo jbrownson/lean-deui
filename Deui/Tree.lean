@@ -603,44 +603,54 @@ def Source.fold (alg : L → List B → B) (bs : List (Tree B)) : Source L → O
   | .kept j => bs[j]?
   | .fresh t => some (folds alg t)
 
+/-- How to update a node whose label stayed the same. Its old answer
+and its children's old and new answers suffice. The result must agree
+with applying the original function to the new children. -/
+structure Refold (alg : L → List B → B) where
+  update : L → B → List B → List B → B
+  ok : ∀ l before after, update l (alg l before) before after = alg l after
+
+def Refold.fresh (alg : L → List B → B) : Refold alg :=
+  ⟨fun l _ _ after => alg l after, fun _ _ _ => rfl⟩
+
 mutual
 /-- A tree's fold after an edit, from the tree and its fold before: the
 fold of what's new, and each node above it worked out again from its
 kids' results, kept and new. -/
-def Edit.fold (alg : L → List B → B) : Edit L → Tree L → Tree B → Tree B
+def Edit.refold (alg : L → List B → B) (again : Refold alg) : Edit L → Tree L → Tree B → Tree B
   | .replace t, _, _ => Tree.folds alg t
   | .kid i e, .node l kids, .node b bs =>
     match kids[i]? with
     | some k =>
-      let bs' := bs.modify i (Edit.fold alg e k)
-      .node (alg l (bs'.map top)) bs'
+      let bs' := bs.modify i (Edit.refold alg again e k)
+      .node (again.update l b (bs.map top) (bs'.map top)) bs'
     | none => .node b bs
   | .reshape l sources, .node _ _, .node _ bs =>
     let bs' := sources.filterMap (Source.fold alg bs)
     .node (alg l (bs'.map top)) bs'
-  | .each runs, .node l kids, .node _ bs =>
-    let bs' := Edit.foldEach alg runs kids bs
-    .node (alg l (bs'.map top)) bs'
+  | .each runs, .node l kids, .node b bs =>
+    let bs' := Edit.refoldEach alg again runs kids bs
+    .node (again.update l b (bs.map top) (bs'.map top)) bs'
 
-def Edit.foldRun (alg : L → List B → B) : List (Edit L) → Tree L → Tree B → Tree B
+def Edit.refoldRun (alg : L → List B → B) (again : Refold alg) : List (Edit L) → Tree L → Tree B → Tree B
   | [], _, b => b
-  | e :: es, t, b => Edit.foldRun alg es (Edit.apply e t) (Edit.fold alg e t b)
+  | e :: es, t, b => Edit.refoldRun alg again es (Edit.apply e t) (Edit.refold alg again e t b)
 
-def Edit.foldEach (alg : L → List B → B) : List (List (Edit L)) → List (Tree L) → List (Tree B) → List (Tree B)
-  | es :: runs, k :: ks, b :: bs => Edit.foldRun alg es k b :: Edit.foldEach alg runs ks bs
+def Edit.refoldEach (alg : L → List B → B) (again : Refold alg) : List (List (Edit L)) → List (Tree L) → List (Tree B) → List (Tree B)
+  | es :: runs, k :: ks, b :: bs => Edit.refoldRun alg again es k b :: Edit.refoldEach alg again runs ks bs
   | _, _, bs => bs
 end
 
 mutual
 /-- The fold after an edit is the fold of the tree after it. -/
-theorem Edit.fold_ok (alg : L → List B → B) : ∀ (e : Edit L) (t : Tree L),
-    Edit.fold alg e t (folds alg t) = folds alg (e.apply t)
+theorem Edit.refold_ok (alg : L → List B → B) (again : Refold alg) : ∀ (e : Edit L) (t : Tree L),
+    Edit.refold alg again e t (folds alg t) = folds alg (e.apply t)
   | .replace _, .node _ _ => by
     rw [folds_node]
     rfl
   | .kid i e, .node l kids => by
     rw [folds_node]
-    simp only [Edit.apply, Edit.fold]
+    simp only [Edit.apply, Edit.refold]
     cases hk : kids[i]? with
     | none =>
       have out : kids.length ≤ i := by
@@ -650,14 +660,14 @@ theorem Edit.fold_ok (alg : L → List B → B) : ∀ (e : Edit L) (t : Tree L),
       simp only [List.modify_eq_self out]
       rw [folds_node]
     | some k =>
-      simp only
+      simp only [Refold.ok]
       rw [folds_node, modify_map (folds alg) _ (Edit.apply e) kids i fun x hx => by
         rw [hk] at hx
         cases hx
-        exact Edit.fold_ok alg e k]
+        exact Edit.refold_ok alg again e k]
   | .reshape l' sources, .node l kids => by
     rw [folds_node]
-    simp only [Edit.apply, Edit.fold]
+    simp only [Edit.apply, Edit.refold]
     rw [folds_node]
     have same : sources.filterMap (Source.fold alg (kids.map (folds alg))) =
         (sources.filterMap (Source.tree? kids)).map (folds alg) := by
@@ -671,30 +681,51 @@ theorem Edit.fold_ok (alg : L → List B → B) : ∀ (e : Edit L) (t : Tree L),
   | .each runs, .node l kids => by
     simp only [Edit.apply]
     rw [folds, folds]
-    simp only [Edit.fold, Edit.foldEach_ok alg runs kids]
+    simp only [Edit.refold, Refold.ok, Edit.refoldEach_ok alg again runs kids]
 
-theorem Edit.foldRun_ok (alg : L → List B → B) : ∀ (es : List (Edit L)) (t : Tree L),
-    Edit.foldRun alg es t (folds alg t) = folds alg (Edit.applyRun es t)
+theorem Edit.refoldRun_ok (alg : L → List B → B) (again : Refold alg) : ∀ (es : List (Edit L)) (t : Tree L),
+    Edit.refoldRun alg again es t (folds alg t) = folds alg (Edit.applyRun es t)
   | [], _ => rfl
   | e :: es, t => by
-    simp only [Edit.foldRun, Edit.applyRun]
-    rw [Edit.fold_ok alg e t]
-    exact Edit.foldRun_ok alg es (Edit.apply e t)
+    simp only [Edit.refoldRun, Edit.applyRun]
+    rw [Edit.refold_ok alg again e t]
+    exact Edit.refoldRun_ok alg again es (Edit.apply e t)
 
-theorem Edit.foldEach_ok (alg : L → List B → B) : ∀ (runs : List (List (Edit L))) (ks : List (Tree L)),
-    Edit.foldEach alg runs ks (foldsAll alg ks) = foldsAll alg (Edit.applyEach runs ks)
+theorem Edit.refoldEach_ok (alg : L → List B → B) (again : Refold alg) : ∀ (runs : List (List (Edit L))) (ks : List (Tree L)),
+    Edit.refoldEach alg again runs ks (foldsAll alg ks) = foldsAll alg (Edit.applyEach runs ks)
   | [], ks => by
-    cases ks <;> simp [Edit.foldEach, Edit.applyEach, foldsAll]
-  | es :: runs, [] => by simp [Edit.foldEach, Edit.applyEach, foldsAll]
+    cases ks <;> simp [Edit.refoldEach, Edit.applyEach, foldsAll]
+  | es :: runs, [] => by simp [Edit.refoldEach, Edit.applyEach, foldsAll]
   | es :: runs, k :: ks => by
-    simp only [Edit.foldEach, Edit.applyEach, foldsAll]
-    rw [Edit.foldRun_ok alg es k, Edit.foldEach_ok alg runs ks]
+    simp only [Edit.refoldEach, Edit.applyEach, foldsAll]
+    rw [Edit.refoldRun_ok alg again es k, Edit.refoldEach_ok alg again runs ks]
 end
 
 /-- A run of edits' fold is the fold of the tree after the run. -/
+theorem Edit.refoldRun_run (alg : L → List B → B) (again : Refold alg) (es : List (Edit L)) (t : Tree L) :
+    Edit.refoldRun alg again es t (folds alg t) = folds alg (run (edits L) es t) := by
+  rw [Edit.refoldRun_ok, Edit.applyRun_eq]
+
+/-- The ordinary fold rebuilds each ancestor from its children's answers. -/
+def Edit.fold (alg : L → List B → B) := Edit.refold alg (.fresh alg)
+def Edit.foldRun (alg : L → List B → B) := Edit.refoldRun alg (.fresh alg)
+def Edit.foldEach (alg : L → List B → B) := Edit.refoldEach alg (.fresh alg)
+
+theorem Edit.fold_ok (alg : L → List B → B) (e : Edit L) (t : Tree L) :
+    Edit.fold alg e t (folds alg t) = folds alg (e.apply t) :=
+  Edit.refold_ok alg (.fresh alg) e t
+
+theorem Edit.foldRun_ok (alg : L → List B → B) (es : List (Edit L)) (t : Tree L) :
+    Edit.foldRun alg es t (folds alg t) = folds alg (Edit.applyRun es t) :=
+  Edit.refoldRun_ok alg (.fresh alg) es t
+
+theorem Edit.foldEach_ok (alg : L → List B → B) (runs : List (List (Edit L))) (ks : List (Tree L)) :
+    Edit.foldEach alg runs ks (foldsAll alg ks) = foldsAll alg (Edit.applyEach runs ks) :=
+  Edit.refoldEach_ok alg (.fresh alg) runs ks
+
 theorem Edit.foldRun_run (alg : L → List B → B) (es : List (Edit L)) (t : Tree L) :
-    Edit.foldRun alg es t (folds alg t) = folds alg (run (edits L) es t) := by
-  rw [Edit.foldRun_ok, Edit.applyRun_eq]
+    Edit.foldRun alg es t (folds alg t) = folds alg (run (edits L) es t) :=
+  Edit.refoldRun_run alg (.fresh alg) es t
 
 /-! ## Edits that change nothing
 

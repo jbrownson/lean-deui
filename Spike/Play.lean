@@ -577,6 +577,49 @@ private unsafe def checkLayers (rt : Run.Runtime) (check : Bool → String → I
     Boxed.drawingLayers final.layouts width height layers == sky ++ [rect, rect])
     "The synchronous layer arrives first, then all layers paint in document order"
 
+private unsafe def checkScrubbing (give : Model → IO (List Model.Edit))
+    (check : Bool → String → IO Unit) (text : Boxed.Window → String)
+    (play : Boxed.Window → String → IO Boxed.Window) (tree : Boxed.Window) : IO Unit := do
+  -- The y divisor in the sky function. One frame's worth of motion
+  -- should do one layout and leave the last point before release in effect.
+  let pressed := tree.step (.press 849 485 0 true 1 App.Mods.control)
+  check (pressed.m.scrub.isSome) "Start scrubbing the sky's y divisor"
+  let burst := (List.range 40).map fun i => App.Event.move (850 + i.toFloat) 485
+  let release := App.Event.press 889 485 0 false
+  let single := (pressed.step (.move 889 485)).step release
+  let batch ← Outside.batch give pressed (burst ++ [release, .move 910 490])
+  check (batch.m.scrub.isNone && batch.m.undo.length == 1 && batch.m.dirty &&
+    sameDocument batch.m.doc single.m.doc && batch.pending.length == single.pending.length &&
+    (text batch).contains "117.6 f64" && wrong batch == [] &&
+    run sceneEdits batch.frame tree.scene == batch.scene)
+    "Sample a scrub at its final motion, preserving release, the scene and one undo step"
+  let updated := (← Outside.given give batch).1
+  check (updated.m.layouts.val != tree.m.layouts.val && wrong updated == [] &&
+    run sceneEdits updated.frame tree.scene == updated.scene &&
+    sameDocument (← play updated.sent "<c-z>").m.doc tree.m.doc)
+    "Refresh the sky and undo the entire burst"
+  -- A worker finishing between two samples can publish the previous
+  -- picture without losing the new number. Use a controlled reply to
+  -- exercise the order independently of worker and paint timings.
+  let async ← Outside.AsyncEval.new
+  let prior := pressed.step (.move 889 485)
+  let waiting := (prior.edited [.rest { prior.m with stale := false }]).sent
+  let reply : Protocol.EvalOutput :=
+    ⟨updated.m.results, updated.m.layouts.val, updated.m.projectionErrors.val⟩
+  async.task.set (some ⟨0, none, Task.pure (.ok reply)⟩)
+  let (next, collected) ← async.sample (fun _ => pure []) (fun _ => throw (IO.userError "unexpected wait"))
+    waiting [.move 875 485, .move 869 485]
+  check (collected && next.m.layouts.val == updated.m.layouts.val && next.m.stale &&
+    sameDocument next.m.doc (waiting.step (.move 869 485)).m.doc &&
+    next.m.undo.length == 1 && wrong next == [] && run sceneEdits next.frame waiting.scene == next.scene)
+    "Show the last completed picture while the next sample is pending"
+  let pending ← IO.Promise.new
+  async.task.set (some ⟨(← IO.monoMsNow) + 10000, none, pending.result!⟩)
+  let (released, collected) ← async.sample give (fun _ => pure [release]) pressed burst
+  pending.resolve (.ok reply)
+  check (!collected && released.m.scrub.isNone && sameDocument released.m.doc single.m.doc)
+    "Release interrupts a pending picture and commits the last motion"
+
 /-- Exercise the bundled examples at a fixed window size, including
 pointer hits on the text and shapes they actually draw. Fail the run on
 a missed interaction, a stranded selection or a stale page or scene. -/
@@ -948,6 +991,7 @@ unsafe def smoke (rt : Run.Runtime) (give : Model → IO (List Model.Edit)) (sta
   let dragged ← play tree "@ch:476,77 ~496,77 ~516,77 ^"
   check (dragged.m.undo.length == 1 && !sameDocument dragged.m.doc tree.m.doc) "Scrub a number"
   check (sameDocument (← play dragged "<c-z>").m.doc tree.m.doc) "Undo the whole drag"
+  checkScrubbing give check text play tree
   IO.println "Editor examples passed"
 
 /-- With arguments, plays each as a step, from an empty document, or from

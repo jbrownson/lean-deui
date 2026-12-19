@@ -340,6 +340,34 @@ unsafe def given (give : Model → IO (List Model.Edit)) (w : Boxed.Window) : IO
   let edited := w.edited edits
   return (edited.settled, edited.strands)
 
+/-- The input collected between two frames. Keep the wheel deltas and
+sample active number scrubs at the last motion before any other event.
+Text drags, presses, releases and all other events stay in order. -/
+unsafe def batch (give : Model → IO (List Model.Edit)) (w : Boxed.Window) (es : List App.Event) :
+    IO Boxed.Window := do
+  let mut next := w
+  let mut wheels : List Boxed.Window.Wheel := []
+  let mut remaining := es
+  while let e :: rest := remaining do
+    remaining := rest
+    if next.m.quitAsked then break
+    -- A paste can make the document dirty. An open changes which document
+    -- a following keystroke edits, even within one batch of events.
+    if next.m.pasteAsked || next.m.openAsked.isSome then
+      next := (← Outside.given give (next.wheels wheels.reverse)).1
+      wheels := []
+    -- Scrubbing is relative to the press, so only the last position of
+    -- a continuous run determines the value displayed in this frame.
+    if next.m.scrub.isSome && next.m.prompt.isNone then
+      if let (.move .., .move .. :: _) := (e, rest) then continue
+    match e with
+    | .scroll x y dx dy => wheels := ⟨x, y, dx, dy⟩ :: wheels
+    | _ =>
+      -- A press, for example, must see the page at its new position.
+      next := (next.wheels wheels.reverse).step e
+      wheels := []
+  return next.wheels wheels.reverse
+
 /-! ## Scheduling projections
 
 Only one worker owns the Lean runtime and its answers at a time. Ordinary
@@ -348,6 +376,7 @@ bounded so even a diverging partial definition leaves the window usable.
 Explicit async work and notebook evaluations never delay that frame. -/
 
 structure Running where
+  sampleUntil : Nat
   first : Option (Task (Option Protocol.EvalOutput))
   final : Task (Except IO.Error Protocol.EvalOutput)
 
@@ -379,6 +408,39 @@ def AsyncEval.poll (a : AsyncEval) (m : Model) : IO (Model × Bool) := do
         return Protocol.finished m (← a.queued.get) out
   return (m, false)
 
+/-- Collect motion while the current picture finishes. Always break for
+a release, key, or any other input. A superseded pass gets no extra time.
+Take the current reply before applying the next sample, so continuous
+movement needn't starve every picture until release. The flag says the
+outside pass for this frame has already run. Polling twice can lay out
+two consecutive pictures before painting either one. -/
+unsafe def AsyncEval.sample (a : AsyncEval) (give : Model → IO (List Model.Edit))
+    (read : UInt32 → IO (List App.Event)) (w : Boxed.Window) (events : List App.Event) :
+    IO (Boxed.Window × Bool) := do
+  let ordinary (es : List App.Event) : IO (Boxed.Window × Bool) := do
+    return (← batch give w es, false)
+  if w.m.scrub.isNone || w.m.prompt.isSome || events.isEmpty ||
+      !events.all (· matches .move ..) then return ← ordinary events
+  let some running ← a.task.get | return ← ordinary events
+  if (← a.queued.get).isSome then return ← ordinary events
+  let mut latest := events
+  while !(← IO.hasFinished running.final) do
+    if (← IO.monoMsNow) >= running.sampleUntil then return ← ordinary latest
+    let more ← read 2
+    if more.isEmpty then continue
+    if !more.all (· matches .move ..) then return ← ordinary (latest ++ more)
+    latest := more
+  let some (.move x y) := latest.getLast? | return ← ordinary latest
+  -- Accept the picture while it is still current. Start evaluation of
+  -- the next number before laying out both changes together.
+  let (m, changed) ← a.poll w.m
+  let point := App.pointAt x y
+  let w := w.pointed (some point)
+  let some moved := w.scrubAt m point |
+    return ((if changed then (w.edited m.emitted).settled else w), false)
+  let outside ← give moved
+  return ((w.edited (moved.emitted ++ outside)).settled, true)
+
 /-- Preserve the last picture of a deferred job while its new inputs
 are being evaluated. Opening another document clears these answers. -/
 def interim (m : Model) (layouts : List ProjectionAnswer) (errors : List (CellId × String)) :
@@ -391,17 +453,22 @@ def interim (m : Model) (layouts : List ProjectionAnswer) (errors : List (CellId
 unsafe def startPass (rt : Run.Runtime) (memo : Memo) (cache : IO.Ref Projections)
     (m : Model) : IO Running := do
   let (now, later) := (jobs m).partition (!·.deferred)
+  -- During a number drag give a deferred picture a chance to land.
+  -- The budget belongs to the pass, even if it spans several frames.
+  let sampleUntil ← if m.scrub.isSome && later.any (· matches .layer ..) then
+      pure ((← IO.monoMsNow) + 55)
+    else pure 0
   let first ← IO.Promise.new
   let final ← IO.asTask do
     let (layouts, errors) ← project rt (runLayer rt) cache m now later fun layouts errors =>
       first.resolve (interim m layouts errors)
     let results ← evaluate rt memo m
     return (⟨results, layouts, errors⟩ : Protocol.EvalOutput)
-  if now.isEmpty then return ⟨none, final⟩
+  if now.isEmpty then return ⟨sampleUntil, none, final⟩
   let untilMs := (← IO.monoMsNow) + 32
   while !(← first.isResolved) && !(← IO.hasFinished final) && (← IO.monoMsNow) < untilMs do
     IO.sleep 1
-  return ⟨some first.result?, final⟩
+  return ⟨sampleUntil, some first.result?, final⟩
 
 /-- Coalesce edits while a pass is running. Both its first and its final
 reply cross the same supersession check. -/

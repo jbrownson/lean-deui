@@ -216,6 +216,9 @@ new axiom. -/
 /-- info: 'Deui.Tree.mapped_ok' depends on axioms: [propext] -/
 #guard_msgs in #print axioms Deui.Tree.mapped_ok
 
+/-- info: 'Deui.Tree.Edit.refoldRun_run' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Deui.Tree.Edit.refoldRun_run
+
 /-- info: 'Deui.Tree.Edit.fold_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Deui.Tree.Edit.fold_ok
 

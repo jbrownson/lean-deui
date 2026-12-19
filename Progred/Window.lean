@@ -506,6 +506,12 @@ def linkSources (w : Window) (_ : Unit) : Page :=
     !closed || (w.m.at? path).bind Value.kind? != some Kinds.section_
   w.pageFor (w.m.folding folds)
 
+/-- A number drag uses the origin of the displayed frame, even when a
+projection has just arrived for the next frame. -/
+def scrubAt (w : Window) (m : Model) (point : Point) : Option Model :=
+  let p := point - w.origin
+  Model.scrubTo m p.x.count p.y.count (w.d.px 40).count
+
 /-- What an event does with no prompt asking. While a menu is open the keys
 and the pointer are its own: a press off it closes it, and does nothing
 else. -/
@@ -536,8 +542,7 @@ def unasked (w : Window) (laid : Unit → Laid) : App.Event → Option Model
   | .move x y =>
     -- Active 2D number scrub: live-adjust the number as the pointer moves.
     if w.m.scrub.isSome then
-      let p := App.pointAt x y - w.origin
-      Model.scrubTo w.m p.x.count p.y.count (w.d.px 40).count
+      w.scrubAt w.m (App.pointAt x y)
     -- The pointer held down in the text being typed: what's selected
     -- follows it.
     else if w.m.drag.isSome then dragged w.look w.m w.presented (App.pointAt x y - w.origin)

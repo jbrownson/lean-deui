@@ -941,11 +941,20 @@ driven under Xvfb):
   `Spec.reveal_wide_caret`). Consecutive wheel movements in a frame are
   rounded and clamped individually. Only the final position needs
   scene edits (`Window.wheels_ok`).
-- Ctrl/Cmd-drag scrubs numbers as one undo step. Vertical movement alone
-  makes no edit. Moving back to the original column restores the exact
+- Ctrl/Cmd-drag scrubs numbers as one undo step. A frame uses the last
+  position of each uninterrupted run of drag motions. Each position is
+  relative to the press. Vertical movement alone makes no edit.
+  Moving back to the original column restores the exact
   number (`Spec.scrub_origin`, `Spec.scrub_drag_single_undo`). Once the
   value changes, the drag counts as a step even if it ends where it
   started. The unsaved marker tracks steps since the last save.
+- During a scrub with deferred drawing layers, the editor collects
+  further motions until the current picture finishes or its pass is
+  55 ms old. A release, keystroke or other input ends that wait
+  immediately. A current reply can land before the next sample, so
+  continuous motion doesn't discard every picture. The next evaluation
+  starts while the editor lays out those changes together. Slower passes
+  can still be superseded until the drag pauses.
 - Live vector drawings can link a graphic to a source value. One mark on the canvas holds
   the links. Hover and Ctrl/Cmd-click use the last linked shape hit
   (`Spec.drawing_link_at`, `Spec.drawing_link_overlap`). Thin strokes
@@ -1000,8 +1009,10 @@ Not here yet:
 - What the page still does in proportion to more than the change
   (`docs/boxes.md` has the layout's own):
   - A document edit still scans for jobs and generates their Lean syntax.
-    Reuse skips elaboration and execution of unchanged layers. A changed
-    layer rebuilds the canvas shapes and links together. A function that
+    Reuse skips elaboration and execution of unchanged layers. Editing a
+    child retains the enclosing form's shapes and links when only its
+    slots change. A new layer result still rebuilds the canvas shapes
+    and links together. A function that
     computes a whole layout still runs on each distinct record of its kind.
   - Its lists are linked lists, so an edit at a position costs the
     position: finding a part among the parts, a kid among a value's

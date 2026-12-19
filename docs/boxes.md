@@ -823,7 +823,10 @@ line above the piece, that drawing still comes first.
   the editor's forms: "Value by value", above). A form that comes out
   as it was changes nothing (`Tree.Edit.trim`, by `Form.same`): most
   forms don't depend on where the selection is, and are taken again
-  when it moves.
+  when it moves. When only descendants change, `Boxed.resizeSlots`
+  fills the existing boxes with the new child sizes. `Form.box_fill`
+  proves this gives the same boxes as rebuilding the parent, the
+  obligation for `Tree.Edit.refoldRun_run`.
 - For each part, its `Fitted` and its `Piece` (`laid`): the part is
   fitted again, by `fit`, when a form in it changes or the room does,
   and only read again when what of the selection is its own changes.

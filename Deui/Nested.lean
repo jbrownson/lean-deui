@@ -1018,7 +1018,8 @@ whose kids' sizes it changes, and asks again the values on the way to
 what it changed; every other value answers what it answered. Another
 room asks again the values that don't fit in it. A run that changes no
 value, for the room as it was, gives no edit. -/
-def fitted (own : L → List (Box M) → Box M) (same : L → L → Bool) (give : Pixels → Extent → Extent) :
+def fitted (own : L → List (Box M) → Box M) (same : L → L → Bool) (give : Pixels → Extent → Extent)
+    (again : Tree.Refold (Sized.of own) := .fresh _) :
     Cached (prod (latest (Pixels × Pixels)) (runs (Tree.edits L))) (runs (latest (Laid M N))) where
   Cache := (Pixels × Pixels) × Tree L × Tree (Sized M) × Chose M N × Put M
   f a := fittedOf own give a.1 a.2
@@ -1033,20 +1034,21 @@ def fitted (own : L → List (Box M) → Box M) (same : L → L → Bool) (give 
       let put := Put.again k.2.2.2.2 k.2.2.2.1 (give across.1 (Tree.top k.2.2.2.1).extent)
       ([], (across, k.2.1, k.2.2.1, k.2.2.2.1, put))
     else
-      let sized := Tree.Edit.foldRun (Sized.of own) left k.2.1 k.2.2.1
+      let sized := Tree.Edit.refoldRun (Sized.of own) again left k.2.1 k.2.2.1
       let fit := Fit.top (some ⟨k.2.2.1, k.2.2.2.1, some k.2.2.2.2, left⟩) sized across.1 across.2
       let put := fit.2 (give across.1 (Tree.top fit.1).extent)
       ([Laid.fromChoice fit.1 put],
         (across, Deui.run (Tree.edits L) left k.2.1, sized, fit.1, put))
 
 theorem fitted_ok (own : L → List (Box M) → Box M) (same : L → L → Bool) (give : Pixels → Extent → Extent)
-    (sound : ∀ a b, same a b = true → a = b) : (fitted own same give).ok := by
+    (sound : ∀ a b, same a b = true → a = b)
+    (again : Tree.Refold (Sized.of own) := .fresh _) : (fitted own same give again).ok := by
   rintro ⟨across, t⟩ ⟨across', es⟩
   have took := Tree.Edit.trimRun_run same sound es t
-  have made := Tree.Edit.foldRun_run (Sized.of own) (Tree.Edit.trimRun same es t) t
+  have made := Tree.Edit.refoldRun_run (Sized.of own) again (Tree.Edit.trimRun same es t) t
   rw [took] at made
-  show ((runs (latest (Laid M N))).apply ((fitted own same give).df (fittedOf own give across t).2 (across', es)).1
-      (fittedOf own give across t).1, ((fitted own same give).df (fittedOf own give across t).2 (across', es)).2) =
+  show ((runs (latest (Laid M N))).apply ((fitted own same give again).df (fittedOf own give across t).2 (across', es)).1
+      (fittedOf own give across t).1, ((fitted own same give again).df (fittedOf own give across t).2 (across', es)).2) =
     fittedOf own give across' (Deui.run (Tree.edits L) es t)
   simp only [fitted, fittedOf]
   split
@@ -1093,7 +1095,7 @@ theorem fitted_ok (own : L → List (Box M) → Box M) (same : L → L → Bool)
         ⟨t, _, _, rfl, chose, fun p hp => ⟨_, (Option.some.inj hp).symm⟩, by
           show _ = sizes own (Tree.Edit.applyRun (Tree.Edit.trimRun same es t) t)
           rw [Tree.Edit.applyRun_eq, took]⟩
-      have sized : Tree.Edit.foldRun (Sized.of own) (Tree.Edit.trimRun same es t) t (sizes own t) =
+      have sized : Tree.Edit.refoldRun (Sized.of own) again (Tree.Edit.trimRun same es t) t (sizes own t) =
           sizes own (Deui.run (Tree.edits L) es t) := made
       rw [sized, took, Fit.top_of own _ _ known, Fit.top_put]
       rfl
@@ -1101,8 +1103,9 @@ theorem fitted_ok (own : L → List (Box M) → Box M) (same : L → L → Bool)
 /-- What `fitted` gives from nothing is the tree's boxes, whole, chosen
 and placed. -/
 theorem fitted_of {own : L → List (Box M) → Box M} (plain : Plain own) (same : L → L → Bool)
-    (give : Pixels → Extent → Extent) (room ribbon : Pixels) (t : Tree L) :
-    ((fitted own same give).f ((room, ribbon), t)).1 = Laid.of give own t room ribbon := by
+    (give : Pixels → Extent → Extent) (room ribbon : Pixels) (t : Tree L)
+    (again : Tree.Refold (Sized.of own) := .fresh _) :
+    ((fitted own same give again).f ((room, ribbon), t)).1 = Laid.of give own t room ribbon := by
   obtain ⟨r, rb, chose, choice⟩ := Fit.top_whole plain t room ribbon
   show (fittedOf own give (room, ribbon) t).1 = _
   simp only [fittedOf, Laid.fromChoice, Laid.of]

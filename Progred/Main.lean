@@ -13,10 +13,11 @@ answered. The screen holds the scene of the window given, as it was sent.
 While background Skinny evaluation is in flight, events wait up to 16 ms
 so results land promptly without burning CPU when idle. -/
 unsafe def loop (screen : Screen.Window) (give : Model → IO (List Model.Edit)) (async : Outside.AsyncEval)
-    (titled : IO.Ref String) (w : Boxed.Window) (redraw : Bool := true) : IO Unit := do
+    (titled : IO.Ref String) (w : Boxed.Window) (redraw : Bool := true)
+    (collected : Bool := false) : IO Unit := do
   -- The command or a confirmed discard ends the program.
   if w.m.quitAsked then IO.Process.exit 0
-  let edits ← give w.m
+  let edits ← if collected then pure [] else give w.m
   let (w, outsideChanged) :=
     if edits.isEmpty then (w, false) else ((w.edited edits).settled, true)
   if w.m.quitAsked then IO.Process.exit 0
@@ -33,22 +34,8 @@ unsafe def loop (screen : Screen.Window) (give : Model → IO (List Model.Edit))
     else pure w
   let waitMs : UInt32 := if ← async.busy then 16 else 4294967295
   let es ← screen.eventsWithin waitMs
-  let mut next := w
-  let mut wheels : List Boxed.Window.Wheel := []
-  for e in es do
-    if next.m.quitAsked then break
-    -- A paste can make the document dirty. An open changes which document
-    -- a following keystroke edits, even within one batch of events.
-    if next.m.pasteAsked || next.m.openAsked.isSome then
-      next := (← Outside.given give (next.wheels wheels.reverse)).1
-      wheels := []
-    match e with
-    | .scroll x y dx dy => wheels := ⟨x, y, dx, dy⟩ :: wheels
-    | _ =>
-      -- A press, for example, must see the page at its new position.
-      next := (next.wheels wheels.reverse).step e
-      wheels := []
-  loop screen give async titled (next.wheels wheels.reverse) (!es.isEmpty)
+  let (next, collected) ← async.sample give screen.eventsWithin w es
+  loop screen give async titled next (!es.isEmpty) collected
 
 /-- Parse CLI arguments: `--bench-draw`, repeatable `--lib <file.gid>`, and an
 optional document path. -/
