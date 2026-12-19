@@ -19,7 +19,7 @@ abbrev Parts : EditStructure := runs Entry.edits
 def part (x : Position × Value) : Entry := .entry x.1 x.2
 
 theorem entries_some (root : Option Value) (items : Elements)
-    (h : notebookEntries? root = some items) : entries root = items.toList.map part ++ [.end_] := by
+    (h : notebookEntries? root = some items) : entries root = items.toList.map part ++ [.end_ (notebookFields root)] := by
   have e : (fun x : Position × Value => match x with | (p, w) => Entry.entry p w) = part := by
     funext x; cases x; rfl
   simp only [entries, h]
@@ -110,6 +110,17 @@ theorem notebook_written (root : Option Value) (items : Elements) (h : notebookE
   rw [Value.written_step _ _ _ _ _ _ step, list_written]
   exact others _
 
+/-- Editing any entry leaves the final part of the notebook unchanged. -/
+theorem fields_after_entry (root : Option Value) (items : Elements) (h : notebookEntries? root = some items)
+    (p : Position) (rel : TreePath) (w : Option Value) :
+    notebookFields (root.map fun v => v.written (.key Kinds.entries :: .element p :: rel) w) =
+      notebookFields root := by
+  obtain ⟨fields, rfl, field, _⟩ := notebook_record root items h
+  have step : (Value.record fields).step? (.key Kinds.entries) = some (.list items) := field
+  simp only [Option.map_some]
+  rw [Value.written_step _ _ _ _ _ _ step]
+  simp [Value.setStep, notebookFields, Ordered.erase_of_set]
+
 /-- A part put in where an entry lands. -/
 theorem insert_take (xs : List (Position × Value)) (i : Nat) (y : Position × Value) (h : i ≤ xs.length)
     (tail : List Entry) :
@@ -171,6 +182,46 @@ theorem write_take (xs : List (Position × Value)) (i : Nat) (x : Position × Va
 within one entry. -/
 def whole (old new : Option Value) : List (Lists.Edit.of Parts) := Lists.diff Parts (entries old) (entries new)
 
+/-- A write to another notebook field replaces only the last part. The
+kind and entries themselves can change how the whole notebook is split. -/
+def fieldEdit (items : Elements) (key : CellId) (old new : Option Value) : List (Lists.Edit.of Parts) :=
+  if key = Kinds.isa ∨ key = Kinds.entries then whole old new
+  else [.update items.size [.replace (.end_ (notebookFields new))]]
+
+private theorem replaceEnd (xs : List Entry) (before after : Record) :
+    Lists.update Parts (xs ++ [.end_ before]) xs.length [.replace (.end_ after)] =
+      xs ++ [.end_ after] := by
+  induction xs with
+  | nil => rfl
+  | cons a xs ih => exact congrArg (a :: ·) ih
+
+theorem fieldEdit_ok (root : Option Value) (items : Elements) (h : notebookEntries? root = some items)
+    (k : CellId) (rel : TreePath) (w : Option Value) :
+    let new := root.map fun v => v.written (.key k :: rel) w
+    Lists.patch Parts (fieldEdit items k root new) (entries root) = entries new := by
+  dsimp only
+  unfold fieldEdit
+  split
+  · exact Lists.diff_ok Parts _ _
+  next different =>
+    obtain ⟨fields, rfl, field, _⟩ := notebook_record root items h
+    let v := Value.record fields
+    have same : notebookEntries? (some (v.written (.key k :: rel) w)) = some items := by
+      unfold Value.written
+      cases put : v.put (.key k :: rel) w with
+      | none => exact h
+      | some x =>
+        obtain ⟨kind, values⟩ := (notebook_iff v _).mp h
+        have other := (Value.put_other v _ _ _ _ put).1
+        have isa : x.field? Kinds.isa = v.field? Kinds.isa :=
+          other (.key Kinds.isa) (fun e => (not_or.mp different).1 (by cases e; rfl))
+        have keep : x.field? Kinds.entries = v.field? Kinds.entries :=
+          other (.key Kinds.entries) (fun e => (not_or.mp different).2 (by cases e; rfl))
+        apply (notebook_iff x _).mpr
+        exact ⟨by simpa only [Value.kind?, isa] using kind, keep.trans values⟩
+    rw [entries_some _ _ h, Option.map_some, entries_some _ _ same, Ordered.size_eq, ← List.length_map (f := part)]
+    exact replaceEnd _ _ _
+
 /-- The edits one edit of the model makes to the parts, from the model
 before it. A write under the root says which part it's of by where it is:
 at an entry's position, that entry put in, replaced or taken away; beneath
@@ -187,7 +238,8 @@ def edits (m : Model) : Model.Edit → List (Lists.Edit.of Parts)
         | [], some v => if land.2 then [.update land.1 [.replace (.entry p v)]] else [.insert land.1 (.entry p v)]
         | [], none => if land.2 then [.delete land.1] else []
         | r :: rest, _ => if land.2 then [.update land.1 [.write (r :: rest) w]] else []
-      else whole m.doc.root (after ())
+      else fieldEdit items k m.doc.root (after ())
+    | some items, .key k :: _ => fieldEdit items k m.doc.root (after ())
     | none, _ :: _ =>
       -- A root that isn't a notebook, before or after, is the one part written.
       match notebookEntries? (after ()) with
@@ -198,15 +250,15 @@ def edits (m : Model) : Model.Edit → List (Lists.Edit.of Parts)
   | _ => []
 
 /-- A write at an entry's position, or beneath it, is its part's edit. -/
-theorem entry_edits (items : Elements) (p : Position) (rel : TreePath) (w : Option Value) :
+theorem entry_edits (fields : Record) (items : Elements) (p : Position) (rel : TreePath) (w : Option Value) :
     Lists.patch Parts
         (let land := items.landing p
          match rel, w with
          | [], some v => if land.2 then [.update land.1 [.replace (.entry p v)]] else [.insert land.1 (.entry p v)]
          | [], none => if land.2 then [.delete land.1] else []
          | r :: rest, _ => if land.2 then [.update land.1 [.write (r :: rest) w]] else [])
-        (items.toList.map part ++ [.end_]) =
-      (itemsWritten items p rel w).toList.map part ++ [.end_] := by
+        (items.toList.map part ++ [.end_ fields]) =
+      (itemsWritten items p rel w).toList.map part ++ [.end_ fields] := by
   cases taken : (items.landing p).2 with
   | false =>
     have absent := Ordered.get?_of_landing_false items p taken
@@ -223,7 +275,7 @@ theorem entry_edits (items : Elements) (p : Position) (rel : TreePath) (w : Opti
         rw [← Ordered.landing_eq] at h1
         simp only [Bool.false_eq_true, ite_false, Nat.add_zero] at h2 ⊢
         rw [h2]
-        exact insert_take items.toList _ (p, v) h1 [.end_]
+        exact insert_take items.toList _ (p, v) h1 [.end_ fields]
     | cons r rest =>
       simp only [taken, itemsWritten, absent]
       rfl
@@ -244,14 +296,14 @@ theorem entry_edits (items : Elements) (p : Position) (rel : TreePath) (w : Opti
           rcases Nat.lt_or_ge (items.landing p).1 items.toList.length with lt | ge
           · exact lt
           · rw [List.getElem?_eq_none ge] at here; cases here
-        show Lists.remove (items.toList.map part ++ [.end_]) (items.landing p).1 = _
+        show Lists.remove (items.toList.map part ++ [.end_ fields]) (items.landing p).1 = _
         rw [Lists.Scrolled.remove_append_of_lt _ _ _ (by simpa using within), Lists.map_remove]
       | some v =>
         simp only [taken, itemsWritten, ite_true, placed]
-        exact replace_take items.toList _ (p, c) (p, v) here [.end_]
+        exact replace_take items.toList _ (p, c) (p, v) here [.end_ fields]
     | cons r rest =>
       simp only [taken, itemsWritten, got, ite_true, placed]
-      exact write_take items.toList _ (p, c) here (r :: rest) w [.end_]
+      exact write_take items.toList _ (p, c) here (r :: rest) w [.end_ fields]
 
 /-- They take the parts to the parts of the edited model. -/
 theorem edits_ok (m : Model) (e : Model.Edit) :
@@ -285,7 +337,8 @@ theorem edits_ok (m : Model) (e : Model.Edit) :
                 entries (m.doc.written ⟨.root, steps⟩ w).root := fun _ => Lists.diff_ok Parts _ _
           match steps with
           | [] => simp only [edits, hn]; exact other _
-          | [_] => simp only [edits, hn]; exact other _
+          | [.key k] => simp only [edits, hn]; exact fieldEdit_ok _ _ hn k [] w
+          | [.element _] => simp only [edits, hn]; exact other _
           | .key k :: .element p :: rel =>
             by_cases entriesKey : (k == Kinds.entries) = true
             · have same : k = Kinds.entries := eq_of_beq entriesKey
@@ -294,9 +347,10 @@ theorem edits_ok (m : Model) (e : Model.Edit) :
               have after : (m.doc.written ⟨.root, .key Kinds.entries :: .element p :: rel⟩ w).root =
                   m.doc.root.map fun v => v.written (.key Kinds.entries :: .element p :: rel) w := rfl
               rw [after, entries_some _ _ hn, entries_some _ _ (notebook_written _ items hn p rel w)]
-              exact entry_edits items p rel w
-            · simp only [edits, hn, entriesKey]; exact other _
-          | .key _ :: .key _ :: _ => simp only [edits, hn]; exact other _
+              rw [fields_after_entry _ items hn]
+              exact entry_edits _ items p rel w
+            · simp only [edits, hn, entriesKey]; exact fieldEdit_ok _ _ hn k (.element p :: rel) w
+          | .key k :: .key l :: rel => simp only [edits, hn]; exact fieldEdit_ok _ _ hn k (.key l :: rel) w
           | .element _ :: _ :: _ => simp only [edits, hn]; exact other _
     | document d _ => exact Lists.diff_ok Parts _ _
     | select _ => rfl

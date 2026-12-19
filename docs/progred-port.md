@@ -830,11 +830,21 @@ driven under Xvfb):
   its original slot. This applies to custom layouts, nested notebooks,
   sections, evaluations (including layouts returned as results), lambdas,
   local bindings, infix calls and value wrappers. In a custom layout,
-  every `part` in any alternative counts as covered, so switching widths
-  never adds another copy. The kind (`isa`) stays implicit.
+  each branch of an `either` gets the stored fields named only by its
+  siblings, in braces, before choosing what fits. This also works for
+  choices nested inside rows, columns and borders. The kind (`isa`) stays
+  implicit. A stop the child supplies at every width survives every
+  alternative (`Spec.custom_field_visible`).
   Rust's `libraries/def.rs` lets a custom view hide all other stored
   fields. Here they stay available in All Projections
   (`Spec.custom_projection`, `Spec.projected_fields`).
+- A root notebook keeps one part per entry. The final part draws
+  **+ Add entry** and any other stored fields in braces, at their
+  original paths. Changing those fields updates just the final part.
+  Changing an entry leaves those fields alone (`Spec.notebook_fields`,
+  `Spec.notebook_field_edit`, `Entries.fields_after_entry`). Undo can
+  return to a notebook with no selectable root, so it checks the layout
+  before resting there.
 - Select Parent (Ctrl+U in Edit) goes from a field or argument to the
   nearest enclosing value with a visible stop. Selecting a parent ends
   text selection, so Copy takes the whole value. The root notebook's
@@ -1039,9 +1049,7 @@ Not here yet:
 - Of hover: the other places what the pointer is on is are marked for a
   cell only, the Rust version's also for the same place in a cell drawn
   twice, which one view doesn't do.
-- The remaining Rust layout nodes (`at`, `jump`, handlers). A custom
-  `either` can still hide a part at some widths. Root notebooks laid out
-  as separate entries still show only their entries.
+- The remaining Rust layout nodes (`at`, `jump`, handlers).
 - Definitions that refer to each other in a circle; `match`, structures:
   Skinny is expressions, `let` bindings, lambdas, calls and types.
 - Of text: scripts that run right to
@@ -1115,8 +1123,9 @@ Not here yet:
   individual commands open.
 - Tab's progress within a fixed piece leaves open how to reason about
   the full walk when selecting a place changes the page or creates an
-  entry point. A custom projection may show different fields at different
-  widths. The built-in choice laws in `Spec` cover the outer alternatives.
+  entry point. Custom alternatives can reorder fields or draw one
+  more than once. The preservation law covers the presence of a stop
+  across widths, with no promise about order or uniqueness.
 - `Window.play_frame` covers the edits sent to the screen. The native
   renderer is checked separately against redrawing the scene. Likewise
   the file, clipboard and evaluation laws cover the pure protocol. File

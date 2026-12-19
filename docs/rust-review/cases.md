@@ -8,8 +8,8 @@ I ran the list, focus and trajectory probes against Lean at `3d9cf43`. The other
 
 * [Position](../../Progred/Position.lean), [Gid](../../Progred/Gid.lean) and [Spec](../../Progred/Spec.lean) prove strict allocation, preservation of values during construction and import, and insertion without displacing an existing key. [Storage tests](../../Spike/Play.lean) cover the old boundary through 70,000 elements and a save followed by typing in the same frame.
 * [File tests](../../Spike/integrity.sh) exercise a short write, failed file sync, failed rename and failed directory sync. [Window tests](../../Spike/window.sh) check the system clipboard and compare pixels across edits.
-* [Navigation](../../Spike/Walk.lean) checks both Tab directions and arrow exits on chosen layouts at two widths. [Editor tests](../../Spike/Play.lean) also cover a lost release during a scrub, wheel input over offers, composition in a document and prompts, a projected record's extra label at four widths, library shadowing, superseded errors and a successful retry. A real input method still needs a desktop check.
-* A custom layout that names a field in only one alternative can hide it at other widths. Root notebooks split into entries can also hide extra metadata. Raw view remains available. The original review cases below describe the earlier versions and include follow-up work.
+* [Navigation](../../Spike/Walk.lean) checks both Tab directions and arrow exits on all five examples in All, Plain and Raw at 360, 640 and 1100 pixels. [Editor tests](../../Spike/Play.lean) also cover a lost release during a scrub, wheel input over offers, composition in a document and prompts, a projected record's extra label at four widths, library shadowing, superseded errors and a successful retry. A real input method still needs a desktop check.
+* A nested custom choice now exercises a field omitted by the narrow layout. The test clicks its fallback label, edits, resizes and undoes. Root notebooks keep extra fields with the entry control and exercise edits to both. The original review cases below describe the earlier versions and include follow-up work.
 
 ## List positions
 

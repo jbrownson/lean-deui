@@ -827,7 +827,11 @@ def holeDrawn (m : Model) (path : Path) : Bool :=
   -- The focused value has no container here to draw its missing siblings.
   if m.focus.any (fun f => f.path == path || !f.path.isPrefixOf path) then false else
   match parent? path with
-  | some (holder, .key l) => ((m.at? holder).map fun v => (places m v).contains l || l == Kinds.name).getD false
+  | some (holder, .key l) =>
+    -- Removing the final extra field leaves only the entry control.
+    if holder.isEmpty && m.focus.isNone && (Display.notebookEntries? m.doc.root).isSome &&
+        (Display.notebookFields m.doc.root matches .nil) then false
+    else ((m.at? holder).map fun v => (places m v).contains l || l == Kinds.name).getD false
   | some (_, .element _) => true
   | some (holder, .follow) =>
     match m.at? holder with
@@ -900,7 +904,10 @@ that was open, where there's a value again, rests on the value. -/
 def restStepped (r : Reading) (m : Model) : Model :=
   match m.selection with
   | some sel =>
-    if m.focus.isSome && !r.drawn m then restDrawn r m sel.path
+    -- A split notebook draws the entries individually. Neither container
+    -- necessarily has a stop, even though its path still exists.
+    if (m.focus.isSome || sel.path.isEmpty || sel.path == Display.entriesPath) && !r.drawn m then
+      restDrawn r m sel.path
     else if (m.at? sel.path).isSome then (if sel.stage == .pending then m.rest sel.path else m)
     else if sel.stage == .pending && holeDrawn m sel.path then m
     else restDrawn r m sel.path.dropLast

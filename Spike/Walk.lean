@@ -22,7 +22,7 @@ private def tabs (w : Boxed.Window) (stops : List Occ) (backward : Bool) : IO (L
   let mut current := w
   let mut seen := []
   for _ in [:stops.length + 1] do
-    current := current.step (.key Model.keyTab true (if backward then App.Mods.shift else 0))
+    current := (current.step (.key Model.keyTab true (if backward then App.Mods.shift else 0))).sent
     let some sel := current.m.selection | return seen.reverse
     require current.page.drawn "Tab reached an invisible selection"
     require (current.m.undo.length == w.m.undo.length && current.m.dirty == w.m.dirty) "Tab edited the document"
@@ -42,8 +42,8 @@ private def arrowExit (w : Boxed.Window) : Bool := Id.run do
 
 /-- Compare both independent Tab walks and exercise every arrow target
 from the same starting layout, including paths through shared cells. -/
-def navigation (start : Boxed.Window) : IO Unit := do
-  for width in [480, 1000] do
+def navigation (start : Boxed.Window) (widths : List UInt32 := [360, 640, 1100]) : IO Unit := do
+  for width in widths do
     let mut w := start.step (.resize width 640)
     for _ in [:4] do w := w.step (.key Model.keyEscape true 0)
     require w.m.selection.isNone "Could not clear the selection"
@@ -66,5 +66,14 @@ def navigation (start : Boxed.Window) : IO Unit := do
         if path != o.path && (path.isPrefixOf o.path || o.path.isPrefixOf path) then
           require (highlight != other) s!"Parent and child have the same highlight {fullPath path}, {fullPath o.path}"
       rooms := (o.path, highlight) :: rooms
+
+/-- Exercise each named preset with the page and cached edits used in the editor. -/
+def presets (start : Boxed.Window) : IO Unit := do
+  for (key, name, preset) in [('1', "All", Preset.all), ('2', "Plain", .plain), ('3', "Raw", .raw)] do
+    let w := start.step (.key key.toNat.toUInt32 true App.Mods.control)
+    require (w.m.preset == preset) s!"Could not switch to {name}"
+    for width in [360, 640, 1100] do
+      try navigation w [width]
+      catch e => throw (IO.userError s!"{name} at {width}: {e}")
 
 end Walk

@@ -3,7 +3,7 @@ import Progred.Projection
 import Progred.Protocol
 import Progred.Storage
 import Progred.Evaluation
-import Progred.ViewLaws
+import Progred.ProjectionFields
 
 /-!
 # Progred's Specification Surface
@@ -331,11 +331,11 @@ theorem whitespace (piece : Boxed.Piece) (p : Point) (sound : piece.fitted.place
 
 /-- Text a projection supplies through `words` or `faint` gives the
 pointer no target, even when the enclosing value is selectable. -/
-theorem caption_no_target (w : Derived.View) (path : Path) (fields : List (CellId × Value))
+theorem caption_no_target (look : CellId → Option Value) (w : Derived.View) (path : Path) (fields : List (CellId × Value))
     (l : Look) (kids : Array (Box Mark)) (owner : Occ) (text : String)
     (given : Extent) (piece : Boxed.Piece) (p : Point) :
     let hit (n : Node) :=
-      let form := Form.marked owner (Boxed.layout w path fields n)
+      let form := Form.marked owner (Boxed.layout look w path fields n)
       Boxed.pointerTarget piece p (((form.box l kids).place given).roomsAt p)
     hit (.words text) = none ∧ hit (.faint text) = none := by
   simp only [Boxed.layout, Form.box, Box.text, Box.place, Box.natural, Bool.false_eq_true, ↓reduceIte, Placed.roomsAt]
@@ -1230,8 +1230,8 @@ theorem controlReturn_field (r : Model.Reading) (m : Model) (p : Path) (held : R
   ViewLaws.controlReturn_field r m p held hs hr hw hd
 
 /-- In All Projections a custom layout draws the record. Fields
-named by `part` anywhere in that layout belong to it, even when only
-one alternative mentions them. -/
+absent from all alternatives follow it. Each alternative supplies
+the fields mentioned only by its siblings. -/
 theorem custom_projection (look : CellId → Option Value) (w : Derived.View) (l : Derived.Label)
     (held : Record) (k : CellId) (node : Node) (hv : l.value = .record held) (hall : w.preset = .all)
     (hk : l.value.kind? = some k)
@@ -1239,8 +1239,58 @@ theorem custom_projection (look : CellId → Option Value) (w : Derived.View) (l
       Kinds.evaluation, Kinds.lambda, Kinds.let_, Kinds.call, Kinds.valueWrapper])
     (hp : Derived.projection look w.layouts k = some node) :
     Boxed.drawn look w l = Boxed.withFields look w l.path held.toList (Boxed.layoutFields node)
-      (Boxed.layout w l.path held.toList node) :=
+      (Boxed.layout look w l.path held.toList node) :=
   ViewLaws.custom_projection look w l held k node hv hall hk custom hp
+
+/-- A stored field of a custom record keeps its child's editing stop at
+every width, even when the alternatives put different fields first. Only
+the kind may be implicit. -/
+theorem custom_field_visible (look : CellId → Option Value) (w : Derived.View) (l : Derived.Label)
+    (held : Record) (k : CellId) (node : Node) (hv : l.value = .record held) (hall : w.preset = .all)
+    (hk : l.value.kind? = some k)
+    (custom : k ∉ [Kinds.text, Kinds.u64, Kinds.f64, Kinds.bool, Kinds.notebook, Kinds.section_,
+      Kinds.evaluation, Kinds.lambda, Kinds.let_, Kinds.call, Kinds.valueWrapper])
+    (hp : Derived.projection look w.layouts k = some node)
+    (key : CellId) (v : Value) (stored : (key, v) ∈ held.toList) (explicit : key ≠ Kinds.isa)
+    (style : Look) (kids : Array (Box Mark)) :
+    ∃ i, Derived.slotOf held.toList key = some i ∧
+      ∀ child o, kids[i]? = some child → ProjectionFields.Visible o child →
+        ProjectionFields.Visible o ((Boxed.drawn look w l).box style kids) := by
+  rw [custom_projection look w l held k node hv hall hk custom hp]
+  exact ProjectionFields.projected look w l.path held.toList node key v stored explicit style kids
+
+/-- Splitting a root notebook keeps its entries as separate parts. The
+last part has each other stored field at its original path and value. -/
+theorem notebook_fields (root : Option Value) (items : Elements)
+    (book : Display.notebookEntries? root = some items) (key : CellId) (v : Value)
+    (stored : root.bind (·.field? key) = some v) (extra : key ≠ Kinds.entries) (explicit : key ≠ Kinds.isa) :
+    let last := Display.Entry.end_ (Display.notebookFields root)
+    Display.entries root = items.toList.map Entries.part ++ [last] ∧
+      (Derived.seed last).path = [] ∧ (Derived.seed last).value.field? key = some v := by
+  refine ⟨Entries.entries_some _ _ book, ?_⟩
+  have keep : (Display.notebookFields root).get? key = some v := by
+    obtain ⟨fields, rfl, _, _⟩ := Entries.notebook_record root items book
+    rw [Display.notebookFields, Ordered.get?_erase_other _ _ _ _ explicit,
+      Ordered.get?_erase_other _ _ _ _ extra]
+    exact stored
+  cases fields : Display.notebookFields root with
+  | nil => rw [fields] at keep; contradiction
+  | cons k h x xs =>
+    rw [fields] at keep
+    simp only [Derived.seed, Value.field?, Ordered.get?_set_other _ _ _ _ _ extra, keep, and_self]
+
+/-- Writing anywhere in another field of a root notebook updates just
+the final part, leaving every entry in place. -/
+theorem notebook_field_edit (m : Model) (items : Elements)
+    (book : Display.notebookEntries? m.doc.root = some items)
+    (key : CellId) (extra : key ≠ Kinds.entries) (explicit : key ≠ Kinds.isa)
+    (rest : TreePath) (w : Option Value) :
+    let place : Location := ⟨.root, .key key :: rest⟩
+    Entries.edits m (.change (.write place w)) =
+      [.update items.size [.replace (.end_ (Display.notebookFields (m.doc.written place w).root))]] := by
+  cases rest with
+  | nil => simp [Entries.edits, book, Entries.fieldEdit, extra, explicit]
+  | cons s _ => cases s <;> simp [Entries.edits, book, Entries.fieldEdit, extra, explicit]
 
 /-- A kind shown as fields uses the ordinary record form at every occurrence.
 Other custom kinds keep their layouts, including their extra fields. -/
@@ -1254,7 +1304,7 @@ theorem projection_except (look : CellId → Option Value) (w : Derived.View) (l
     Boxed.drawn look w l =
       if hidden.contains k then Boxed.kinded look w l.path k held.toList
       else Boxed.withFields look w l.path held.toList (Boxed.layoutFields node)
-        (Boxed.layout w l.path held.toList node) :=
+        (Boxed.layout look w l.path held.toList node) :=
   ViewLaws.projection_except look w l held k node hv hidden filtered hk custom hp
 
 /-- A projection keeps its own stops. Every stored field except
@@ -1410,9 +1460,9 @@ theorem hug_alt_stops (head body : Form) : ViewLaws.sameStops (Boxed.hug head bo
   ViewLaws.hug_alt_stops head body
 
 /-- Stacking the expression and its result preserves their stops and slots. -/
-theorem evaluation_alt_stops (w : Derived.View) (path : Path) (fields : List (CellId × Value))
-    (outcome : Option Outcome) : ViewLaws.sameStops (Boxed.evaluation w path fields outcome) :=
-  ViewLaws.evaluation_alt_stops w path fields outcome
+theorem evaluation_alt_stops (look : CellId → Option Value) (w : Derived.View) (path : Path) (fields : List (CellId × Value))
+    (outcome : Option Outcome) : ViewLaws.sameStops (Boxed.evaluation look w path fields outcome) :=
+  ViewLaws.evaluation_alt_stops look w path fields outcome
 
 /-- Stacking a lambda preserves its stops and slots, including its body. -/
 theorem lambda_alt_stops (w : Derived.View) (path : Path) (fields : List (CellId × Value)) :
@@ -1438,10 +1488,10 @@ theorem choose_stopMarks_eq (b : Box Mark) (hc : StopsConsistent b) (room ribbon
 /-- Before a layer arrives, after it arrives, and on failure, the canvas
 asks for the declared space at every width. Neither the answers nor the
 space available to the page can move the next field by resizing it. -/
-theorem drawing_room (w : Derived.View) (path : Path) (fields : List (CellId × Value))
+theorem drawing_room (look : CellId → Option Value) (w : Derived.View) (path : Path) (fields : List (CellId × Value))
     (l : Look) (kids : Array (Box Mark)) (width height : Nat) (layers : List DrawingLayer)
     (room ribbon : Pixels) :
-    let form := Boxed.layout w path fields (.drawing width height layers)
+    let form := Boxed.layout look w path fields (.drawing width height layers)
     let canvas := form.box l kids
     let size : Extent := ⟨l.density.px width, 0, l.density.px height⟩
     canvas.least = size.width ∧ canvas.natural = size ∧

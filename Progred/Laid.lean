@@ -335,7 +335,7 @@ inductive EntryKind where
 
 def entryKind : Display.Entry → EntryKind
   | .entry p _ => .entry p
-  | .end_ => .end_
+  | .end_ _ => .end_
   | .whole .. => .whole
 
 def pieceKind (k : pieceU.Cache) : EntryKind := entryKind k.1.2.1
@@ -376,9 +376,9 @@ def selTargets (ks : Array pieceU.Cache) : Option Selection → Option (List Nat
     let pathIdxs : Option (List Nat) :=
       match s.path with
       | [] => none
-      | [.key k] => if k == Kinds.entries then none else some []
-      | .key k :: .element p :: _ => if k == Kinds.entries then some (findEntry ks p).toList else some []
-      | _ => some []
+      | [.key k] => if k == Kinds.entries then none else some [ks.size - 1]
+      | .key k :: .element p :: _ => if k == Kinds.entries then some (findEntry ks p).toList else some [ks.size - 1]
+      | _ => some [ks.size - 1]
     pathIdxs.map fun ps =>
       let anchorIdxs : List Nat :=
         match s.anchor with
@@ -395,7 +395,7 @@ def foldTargets (ks : Array pieceU.Cache) (f1 f2 : List (Path × Bool)) : Option
       match path with
       | .key k :: .element p :: _ => if k == Kinds.entries then (findEntry ks p).toList else []
       | _ => []
-    some ((f1.flatMap fun x => ofPath x.1) ++ (f2.flatMap fun x => ofPath x.1))
+    some ((ks.size - 1) :: ((f1.flatMap fun x => ofPath x.1) ++ (f2.flatMap fun x => ofPath x.1)))
   else none
 
 /-- Collect indices in `[lo, min hi ks.size)` whose cell bloom mask overlaps `w`. -/
@@ -632,9 +632,9 @@ private theorem selTargets_not_touches (c : Context.Value) (xs : List Display.En
     dsimp only at hres
     cases hpi : (match s.path with
       | [] => none
-      | [.key k] => if k == Kinds.entries then none else some []
-      | .key k :: .element p :: _ => if k == Kinds.entries then some (findEntry ks p).toList else some []
-      | _ => some []) with
+      | [.key k] => if k == Kinds.entries then none else some [ks.size - 1]
+      | .key k :: .element p :: _ => if k == Kinds.entries then some (findEntry ks p).toList else some [ks.size - 1]
+      | _ => some [ks.size - 1]) with
     | none => rw [hpi] at hres; cases hres
     | some ps =>
       rw [hpi] at hres
@@ -646,46 +646,24 @@ private theorem selTargets_not_touches (c : Context.Value) (xs : List Display.En
         | some [.key k] => if k == Kinds.entries then [ks.size - 1] else []
         | _ => []) := fun h => hni (List.mem_append_right _ h)
       by_cases hlast : i = xs.length - 1
-      · have he : xs[i] = .end_ := by
-          have hk : entryKind xs[i] = .end_ := by simpa [hlast] using hend
-          cases hx : xs[i] with
-          | end_ => rfl
-          | entry _ _ => simp [hx, entryKind] at hk
-          | whole _ _ => simp [hx, entryKind] at hk
-        rw [he]
-        simp only [Display.Entry.touches, Bool.or_eq_false_iff]
-        constructor
-        · cases hanc : s.anchor with
-          | none => rfl
-          | some ap =>
-            cases ap with
-            | nil => rfl
-            | cons a1 as1 =>
-              cases a1 with
-              | key k =>
-                cases as1 with
-                | nil =>
-                  by_cases hk : (k == Kinds.entries) = true
-                  · simp only [hanc, hk, ite_true] at hni_anc
-                    have : i = ks.size - 1 := by simp [ks, hlast]
-                    exact absurd (by simp [this]) hni_anc
-                  · simp [hk]
-                | cons _ _ => rfl
-              | element _ => rfl
-              | follow => rfl
-        · cases hp : s.path with
-          | nil => simp [hp] at hpi
-          | cons a1 as1 =>
-            cases a1 with
-            | key k =>
-              cases as1 with
-              | nil =>
-                by_cases hk : (k == Kinds.entries) = true
-                · simp [hp, hk] at hpi
-                · simp [hk]
-              | cons _ _ => rfl
-            | element _ => rfl
-            | follow => rfl
+      · have hk : entryKind xs[i] = .end_ := by simpa [hlast] using hend
+        have last : i = ks.size - 1 := by simp [ks, hlast]
+        have missed : ps ≠ [ks.size - 1] := fun h => hni_ps (by rw [h, last]; simp)
+        cases hx : xs[i] with
+        | entry _ _ | whole _ _ => simp [hx, entryKind] at hk
+        | end_ fields =>
+          have anc : s.anchor ≠ some Display.entriesPath := by
+            intro h
+            apply hni_anc
+            simp [h, Display.entriesPath, last]
+          rw [Display.Entry.touches]
+          split <;> rename_i he
+          · simp only [he] at hpi
+            split at hpi
+            · rename_i h
+              simp [eq_of_beq h, anc]
+            · exact absurd (Option.some.inj hpi.symm) missed
+          · split at hpi <;> simp_all
       · have hilt : i < xs.length - 1 := by omega
         obtain ⟨p, hp_kind⟩ := h1 i hilt
         have he : ∃ v, xs[i] = .entry p v := by
@@ -792,7 +770,7 @@ private theorem foldTargets_same (c : Context.Value) (xs : List Display.Entry)
     (h1 : ∀ (i : Nat) (hi : i < xs.length - 1), ∃ p, entryKind (xs[i]'(by omega)) = .entry p)
     (h2 : ∀ (i j : Nat) (hij : i < j) (hj : j < xs.length - 1) (p q : Position),
       entryKind (xs[i]'(by omega)) = .entry p → entryKind (xs[j]'(by omega)) = .entry q → compare p q = .lt)
-    (hne : 0 < xs.length) (hend : entryKind (xs[xs.length - 1]'(Nat.sub_lt hne Nat.one_pos)) = .end_)
+    (hne : 0 < xs.length) (_hend : entryKind (xs[xs.length - 1]'(Nat.sub_lt hne Nat.one_pos)) = .end_)
     (f1 f2 : List (Path × Bool)) (idxs : List Nat)
     (hres : foldTargets ((xs.map fun x => (pieceU.f (c, x)).2).toArray) f1 f2 = some idxs)
     (i : Nat) (hi : i < xs.length) (hni : i ∉ idxs) :
@@ -807,6 +785,11 @@ private theorem foldTargets_same (c : Context.Value) (xs : List Display.Entry)
     · rw [ite_eq_left (by simp [hlen])] at hres
       injection hres with hres
       subst hres
+      have notLast : i ≠ xs.length - 1 := by
+        intro heq
+        exact hni (List.mem_cons.mpr (.inl (by simp [ks, heq])))
+      simp only [List.mem_cons, not_or] at hni
+      have miss := hni.2
       have hnone : ∀ (fs : List (Path × Bool)),
           (∀ x ∈ fs, i ∉ (match x.1 with
             | .key k :: .element p :: _ => if k == Kinds.entries then (findEntry ks p).toList else []
@@ -817,13 +800,7 @@ private theorem foldTargets_same (c : Context.Value) (xs : List Display.Entry)
         intro x hx
         have hnot := hfs x hx
         by_cases hlast : i = xs.length - 1
-        · have he : xs[i] = .end_ := by
-            have hk : entryKind xs[i] = .end_ := by simpa [hlast] using hend
-            cases hxi : xs[i] with
-            | end_ => rfl
-            | entry _ _ => simp [hxi, entryKind] at hk
-            | whole _ _ => simp [hxi, entryKind] at hk
-          rw [he]; simp [Derived.inside]
+        · exact absurd hlast notLast
         · have hilt : i < xs.length - 1 := by omega
           obtain ⟨p, hp_kind⟩ := h1 i hilt
           have he : ∃ v, xs[i] = .entry p v := by
@@ -863,9 +840,9 @@ private theorem foldTargets_same (c : Context.Value) (xs : List Display.Entry)
             | element _ => simp [hxp] at hin
             | follow => simp [hxp] at hin
       have hf1 : Derived.foldsIn xs[i] f1 = [] :=
-        hnone f1 fun x hx hmem => hni (List.mem_append_left _ (List.mem_flatMap.mpr ⟨x, hx, hmem⟩))
+        hnone f1 fun x hx hmem => miss (List.mem_append_left _ (List.mem_flatMap.mpr ⟨x, hx, hmem⟩))
       have hf2 : Derived.foldsIn xs[i] f2 = [] :=
-        hnone f2 fun x hx hmem => hni (List.mem_append_right _ (List.mem_flatMap.mpr ⟨x, hx, hmem⟩))
+        hnone f2 fun x hx hmem => miss (List.mem_append_right _ (List.mem_flatMap.mpr ⟨x, hx, hmem⟩))
       rw [hf1, hf2]
     · simp [hlen] at hres
 

@@ -384,6 +384,74 @@ private def checkOpenLibraries (check : Bool → String → IO Unit)
     check (keptRight current && current.m.doc.name? current.m.library shared == expected &&
       expected.all (fun name => (text current).contains name)) "Recompute a missing, shadowed or restored definition"
 
+/-- Click a field by the label the chosen layout actually placed. -/
+private def labelPoint (w : Boxed.Window) (path : Path) : IO Point := do
+  for (base, piece) in w.presented.placed do
+    for (mark, at_, room) in piece.fitted.placed.rooms do
+      if let some o := mark.stop? then
+        if o.kind == .label && o.path == path then
+          let point : Point := ⟨at_.x + room.width.half, at_.y⟩
+          if (Boxed.hitAt piece point).any (fun h => h.target.path == path && h.target.kind == .value) then
+            return w.origin + base + point
+  throw (IO.userError s!"No clickable label at {fullPath path}")
+
+private def checkFields (check : Bool → String → IO Unit) (text : Boxed.Window → String)
+    (play : Boxed.Window → String → IO Boxed.Window) : IO Unit := do
+  let kind ← CellId.new
+  let part := fun k => Progred.Prelude.call Builtin.Layout.part [(Builtin.Layout.partField, .cell k)]
+  let wide := Progred.Prelude.row [Progred.Prelude.words "Wide presentation of the two supplied values   ",
+    part Kinds.name, part Kinds.value]
+  let small := Progred.Prelude.row [Progred.Prelude.words "Small ", part Kinds.name]
+  let layout := Progred.Prelude.border (Progred.Prelude.column [
+    Progred.Prelude.either [wide, small], Progred.Prelude.words "End"])
+  let definition := Value.ofKind Kinds.def_ [(Kinds.projection, layout)]
+  let cells := ({} : Std.ExtTreeMap CellId Value).insert kind definition
+  let record := Value.ofKind kind [(Kinds.name, Value.text "A"), (Kinds.value, Value.u64 17),
+    (Kinds.body, Value.text "extra")]
+  let w := unseen {doc := {root := some record, cells}} 1200
+  let one (w : Boxed.Window) (key : CellId) :=
+    (w.page.pieces.flatMap (·.fitted.occs)).countP (fun o => o.path == [.key key] && o.kind == .value) == 1
+  let small := w.step (.resize 300 720)
+  check ((text w).contains "Wide" && (text small).contains "Small") "The fixture must switch alternatives"
+  for window in [w, small] do
+    check ([Kinds.name, Kinds.value, Kinds.body].all (one window) && wrong window == [])
+      "Keep each field once through a nested choice"
+  let p ← labelPoint small [.key Kinds.value]
+  let edited ← play small s!"@{p.x.count},{p.y.count} <c-a> 23 %1200,720"
+  check (edited.m.at? [.key Kinds.value] == some (Value.u64 23) && one edited Kinds.value &&
+    (text edited).contains "Wide" && sameDocument (← play edited "<c-z>").m.doc w.m.doc)
+    "Edit a fallback field through its label, resize and undo"
+  let book := Value.ofKind Kinds.notebook [(Kinds.entries, Value.listOf [Value.text "first"]),
+    (Kinds.name, Value.text "Project"), (Kinds.body, record)]
+  let notebook := unseen {doc := {root := some book, cells}}
+  check (notebook.page.pieces.length == 2 && (text notebook).contains "Project" &&
+    (text notebook).contains "+ Add entry") "Keep extra notebook fields beside the entry control"
+  let label ← labelPoint notebook [.key Kinds.name]
+  let changed ← play notebook s!"@{label.x.count},{label.y.count} <c-a> Renamed"
+  check (changed.m.at? [.key Kinds.name] == some (Value.text "Renamed") &&
+    changed.m.at? Display.entriesPath == notebook.m.at? Display.entriesPath &&
+    sameDocument (← play changed "<c-z>").m.doc notebook.m.doc) "Edit and undo a notebook field"
+  let inserted ← play notebook "<tab> \"second <enter>"
+  check (inserted.page.pieces.length == 3 && (text inserted).contains "second" &&
+    inserted.m.at? [.key Kinds.body] == some record &&
+    sameDocument (← play inserted "<c-z>").m.doc notebook.m.doc) "Append an entry without changing notebook fields"
+  let more ← play notebook "<s-tab> priority <enter> 9 <enter>"
+  check ((text more).contains "priority: 9" && sameDocument (← play more "<c-z>").m.doc notebook.m.doc)
+    "Add a field to the notebook and undo its definition"
+  let restored ← play more "<c-z> <c-s-z>"
+  check (sameDocument restored.m.doc more.m.doc) "Redo the notebook field and its definition"
+  let only := Value.ofKind Kinds.notebook [(Kinds.entries, .list .nil), (Kinds.name, Value.text "Only")]
+  let empty := unseen {doc := {root := some only}}
+  let name ← labelPoint empty [.key Kinds.name]
+  let removed ← play empty s!"@{name.x.count},{name.y.count} <home> <c-x>"
+  check (removed.m.selection.isNone && text removed == "+ Add entry" &&
+    sameDocument (← play removed "<c-z>").m.doc empty.m.doc)
+    "Remove the last extra field and undo with the entry control intact"
+  Walk.presets notebook
+  let flagged := Value.ofKind Kinds.bool [(Kinds.bytes, .blob [1]), (Kinds.name, Value.text "detail")]
+  check ((text (unseen {doc := {root := some flagged}})).contains "detail")
+    "A boolean with additional fields cannot collapse to a single word"
+
 private def checkFocusedPane (check : Bool → String → IO Unit)
     (text : Boxed.Window → String) (play : Boxed.Window → String → IO Boxed.Window)
     (blank byTab : Boxed.Window) : IO Unit := do
@@ -762,6 +830,9 @@ unsafe def smoke (rt : Run.Runtime) (give : Model → IO (List Model.Edit)) (sta
   checkStorage check
   checkOpenLibraries check text
   checkAliases check
+  for src in [include_str "../examples/odd-squares.gid", include_str "../examples/print-shop.gid"] do
+    let .ok doc ← GidText.parse src | throw (IO.userError "Navigation example did not parse")
+    Walk.presets (← Outside.given give (unseen {doc})).1
   let blank ← play start "%640,450 <c-n>"
   check ((text blank).contains "Tab") "Explain how to start an empty document"
   checkBlobs check text play blank
@@ -1014,7 +1085,7 @@ unsafe def smoke (rt : Run.Runtime) (give : Model → IO (List Model.Edit)) (sta
   let openExample (keys : String) := play start ("%640,450 " ++ keys)
   let tour ← openExample "<c-4>"
   check ((text tour).contains "Progred, in Lean") "Open the tour"
-  Walk.navigation tour
+  Walk.presets tour
   let menu ← play tour "<f10> <right>"
   check (menu.m.menu.map Prod.fst == some 1) "Reach Edit from the keyboard"
   let split ← play menu "<esc> <c-\\> <c-s-\\>"
@@ -1062,7 +1133,7 @@ unsafe def smoke (rt : Run.Runtime) (give : Model → IO (List Model.Edit)) (sta
     check (picked.m.dirty && !picked.m.undo.isEmpty) "Click the chosen offer"
     check (sameDocument (← play picked "<c-z>").m.doc tour.m.doc) "Undo the insertion"
   let tally ← openExample "<c-5>"
-  Walk.navigation tally
+  Walk.presets tally
   check ((← play tally "@39,122").m.selection.isNone) "Count is a caption"
   let numerator ← play tally "@26,55"
   let fractions ← play numerator "<c-p>"
@@ -1111,6 +1182,7 @@ unsafe def smoke (rt : Run.Runtime) (give : Model → IO (List Model.Edit)) (sta
   check ((text changed).contains "Count  3  • • •" && !(text changed).contains "• • • •") "Redraw the tally"
   check (sameDocument (← play changed "<c-z>").m.doc tally.m.doc) "Undo a projected edit"
   let tree ← openExample "<c-6>"
+  Walk.presets tree
   checkLayers rt check text tree
   let closed ← play tree "@344,57"
   check ((text closed).contains "▸ Flowering tree" && !(text closed).contains "trunk length =" &&
@@ -1131,11 +1203,13 @@ unsafe def smoke (rt : Run.Runtime) (give : Model → IO (List Model.Edit)) (sta
   check (dragged.m.undo.length == 1 && !sameDocument dragged.m.doc tree.m.doc) "Scrub a number"
   check (sameDocument (← play dragged "<c-z>").m.doc tree.m.doc) "Undo the whole drag"
   checkScrubbing give check text play tree
+  checkFields check text play
   IO.println "Editor examples passed"
 
 /-- With arguments, plays each as a step, from an empty document, or from
 the file that's the first argument; with none, plays the walk below.
-With `smoke`, exercise the editor and its three bundled examples. With
+With `walk`, try Tab and arrows at three widths in every preset.
+With `smoke`, exercise the editor and all five examples. With
 `fuzz`, a number of runs and a seed, plays forty steps at random each run,
 then takes every step back, and says what went wrong; and with
 `candidates` too, how the candidate laws fared. With `unwind`, plays
@@ -1188,6 +1262,8 @@ unsafe def main (args : List String) : IO Unit := do
       w := (← played give w (script (if steps < 2 then "<esc>" else "<c-z>"))).1
       steps := steps + 1
     return w
+  if words.head? == some "walk" then
+    return ← Walk.presets (← start)
   if words.head? == some "smoke" then
     unless args == ["smoke"] do throw (IO.userError "Usage: progred_play smoke")
     return ← smoke rt give (← start)

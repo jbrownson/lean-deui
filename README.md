@@ -596,10 +596,11 @@ lake build todo_long && .lake/build/bin/todo_long       # with 10,000 items
 lake build boxes_window && .lake/build/bin/boxes_window # boxes, in pixels
 lake build progred && .lake/build/bin/progred examples/tour.gid # Progred, on a notebook that says what to try
 .lake/build/bin/progred notes.gid                       # or on a file it makes or opens
-lake test                                    # edit, save, reopen and exercise the three examples
+lake test                                    # edit, save, reopen and exercise all five examples
 lake build progred progred_integrity && bash Spike/window.sh   # check the native window under Xvfb
 lake build progred_play && .lake/build/bin/progred_play # plays keys through Progred, with no window
 .lake/build/bin/progred_play '<tab> note <enter> eva <enter> add <enter> 1 <enter> <tab> 2 <enter>' # or keys of your own
+.lake/build/bin/progred_play examples/projections.gid walk # Tab and arrows in all three presets at three widths
 .lake/build/bin/progred_play examples/tour.gid fuzz 300 # or keys, the pointer and the window's size picked at random, saying only what went wrong
 .lake/build/bin/progred_play examples/tour.gid fuzz 300 7 candidates # and how the candidate laws of docs/laws.md fared
 .lake/build/bin/progred examples/projections.gid        # kinds drawn by projections in the document

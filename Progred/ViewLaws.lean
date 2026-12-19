@@ -217,7 +217,7 @@ theorem drawn_plain (look : CellId → Option Value) (w : Derived.View) (l : Der
   have hpr : (Preset.plain == Preset.raw) = false := rfl
   unfold Boxed.drawn
   rw [hval]
-  simp only [hplain, hpr, h1', h2', h3', hk', Bool.true_or, beq_self_eq_true, Bool.false_eq_true, ite_false, ite_true]
+  simp only [hplain, hpr, h1', h2', h3', hk', Bool.false_and, Bool.true_or, beq_self_eq_true, Bool.false_eq_true, ite_false, ite_true]
 
 /-! ## 4. Form width consistency (inline vs. stacked alternatives) -/
 
@@ -292,8 +292,8 @@ def sameStops : Form → Prop
 theorem hug_alt_stops (head body : Form) : sameStops (Boxed.hug head body) := by
   simp [Boxed.hug, sameStops, stopItems, stopItemsAll]
 
-theorem evaluation_alt_stops (w : Derived.View) (path : Path) (fields : List (CellId × Value))
-    (outcome : Option Outcome) : sameStops (Boxed.evaluation w path fields outcome) := by
+theorem evaluation_alt_stops (look : CellId → Option Value) (w : Derived.View) (path : Path) (fields : List (CellId × Value))
+    (outcome : Option Outcome) : sameStops (Boxed.evaluation look w path fields outcome) := by
   simp [Boxed.evaluation, Boxed.evaluationWithFields, sameStops, stopItems, stopItemsAll, Boxed.dim]
 
 theorem lambda_alt_stops (w : Derived.View) (path : Path) (fields : List (CellId × Value)) :
@@ -477,7 +477,7 @@ theorem custom_projection (look : CellId → Option Value) (w : Derived.View) (l
       Kinds.evaluation, Kinds.lambda, Kinds.let_, Kinds.call, Kinds.valueWrapper])
     (hp : Derived.projection look w.layouts k = some node) :
     Boxed.drawn look w l = Boxed.withFields look w l.path held.toList (Boxed.layoutFields node)
-      (Boxed.layout w l.path held.toList node) := by
+      (Boxed.layout look w l.path held.toList node) := by
   rw [hv] at hk
   simp at custom
   obtain ⟨a,b,c,d,e,f,g,h,i,j,r⟩ := custom
@@ -496,7 +496,7 @@ theorem projection_except (look : CellId → Option Value) (w : Derived.View) (l
     Boxed.drawn look w l =
       if hidden.contains k then Boxed.kinded look w l.path k held.toList
       else Boxed.withFields look w l.path held.toList (Boxed.layoutFields node)
-        (Boxed.layout w l.path held.toList node) := by
+        (Boxed.layout look w l.path held.toList node) := by
   rw [hv] at hk
   simp at custom
   obtain ⟨a,b,c,d,e,f,g,h,i,j,r⟩ := custom

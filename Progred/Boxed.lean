@@ -247,8 +247,8 @@ def record (path : Path) (fields : List (CellId × Value)) : Form :=
   let end_ := if adding.isEmpty then [occ w path .fieldEnd .point] else []
   braced (shown ++ adding) end_
 
-/-- The fields a layout names, across all its alternatives. A change
-of width can choose which of those parts to draw. -/
+/-- The fields a layout names, across all its alternatives. Each alternative
+supplies its own missing parts, so the enclosing form can reserve these keys. -/
 def layoutFields : Node → List CellId
   | .panes left right => layoutFields left ++ layoutFields right
   | .part key => [key]
@@ -325,6 +325,24 @@ def drawingLayers (answers : List ProjectionAnswer) (width height : Nat)
       graphics ++ [.rect 0 0 (width * 16) (26 * 16) 0 0xf7f7f7,
         .label (8 * 16) (18 * 16) notice 13 (if problem.isSome then 0xa22b19 else 0x565962)]
 
+/-- Complete a single alternative before fitting it. Fields named only in
+other alternatives still use their original child slots. An absent field
+needs a label here only while its value is being entered. -/
+def completeBranch (path : Path) (fields : List (CellId × Value)) (keys present : List CellId)
+    (body : Form) : Form :=
+  let missing := fun k => k != Kinds.isa && keys.contains k && !present.contains k
+  let rest := (ordered look fields).filter fun x => missing x.1
+  let pending := if selectedAmong w path keys && !selectedAmong w path present
+    then pendingField look w path fields else []
+  let extra := rest.map (fun x => field look w path fields x.1) ++ pending
+  if extra.isEmpty then body else hug body (braced extra)
+
+/-- The first alternative that fits, falling back to the last one. -/
+def alternatives : List Form → Form
+  | [] => .row []
+  | [f] => f
+  | f :: g :: fs => .alt f (alternatives (g :: fs))
+
 /-- A record, drawn by a layout: its parts are the record's own, at their
 fields, so they're edited where they're drawn. -/
 def layout (path : Path) (fields : List (CellId × Value)) : Node → Form
@@ -333,9 +351,9 @@ def layout (path : Path) (fields : List (CellId × Value)) : Node → Form
   | .column children => .col (children.map (layout path fields))
   | .indent child => .indent (layout path fields child)
   | .either children =>
-    match (children.map (layout path fields)).reverse with
-    | [] => .row []
-    | last :: before => before.foldl (fun rest d => .alt d rest) last
+    let keys := children.flatMap layoutFields
+    alternatives (children.map fun child =>
+      completeBranch look w path fields keys (layoutFields child) (layout path fields child))
   | .words content => .caption content .ink
   | .faint content => .caption content .dim
   | .center child => .center (layout path fields child)
@@ -357,7 +375,7 @@ def evaluationWithFields (path : Path) (fields : List (CellId × Value)) (outcom
       (text, [])
     | some (.layout val _) =>
       match Node.read val with
-      | some node => (layout w path fields node, layoutFields node)
+      | some node => (layout look w path fields node, layoutFields node)
       | none => (dim "…", [])
     | some (.failed message _) => (t (Display.brief message) .error, [])
     | none => (dim "…", [])
@@ -367,7 +385,7 @@ def evaluationWithFields (path : Path) (fields : List (CellId × Value)) (outcom
 
 /-- An evaluation: its expression, then what it gives. -/
 def evaluation (path : Path) (fields : List (CellId × Value)) (outcome : Option Outcome) : Form :=
-  (evaluationWithFields w path fields outcome).1
+  (evaluationWithFields look w path fields outcome).1
 
 /-- A lambda: `name [params] → body`, with what it returns after the
 parameters if it says, or is being told. -/
@@ -429,8 +447,8 @@ def drawn (l : Label) : Form :=
     let fields := held.toList
     if w.preset == .raw then record look w l.path fields
     else if (v.text?.isSome || v.u64?.isSome || v.f64?.isSome) && fields.length == 2 then line l.path v none
-    else if v.literal? Kinds.bool == some [1] then t "true" .name
-    else if v.literal? Kinds.bool == some [0] then t "false" .name
+    else if v.literal? Kinds.bool == some [1] && fields.length == 2 then t "true" .name
+    else if v.literal? Kinds.bool == some [0] && fields.length == 2 then t "false" .name
     else
       match v.kind? with
       | some k =>
@@ -439,7 +457,7 @@ def drawn (l : Label) : Form :=
         if k == Kinds.notebook then project [Kinds.entries] (notebook look w l.path fields)
         else if k == Kinds.section_ then project [Kinds.name, Kinds.sectionBody] (section_ w l.path fields)
         else if k == Kinds.evaluation then
-          let made := evaluationWithFields w l.path fields w.outcome
+          let made := evaluationWithFields look w l.path fields w.outcome
           project made.2 made.1
         else if k == Kinds.lambda then
           project [Kinds.name, Kinds.params, Kinds.returns, Kinds.body] (lambda w l.path fields)
@@ -451,7 +469,7 @@ def drawn (l : Label) : Form :=
             (.row [nameAt w l.path fields "name", t " = ", at_ w l.path fields Kinds.value])
         else
           match projection look w.layouts k with
-          | some node => project (layoutFields node) (layout w l.path fields node)
+          | some node => project (layoutFields node) (layout look w l.path fields node)
           | none =>
             let base := kinded look w l.path k fields
             match w.projectionError with
@@ -528,11 +546,18 @@ def shape (l : Label) : Form :=
     | some at_ => .col [hole w at_, t "", .slot 0, t ""]
     | none => .col [.row [occ w (Display.entryAt p) .entryPoint .point, .slot 0], t ""]
   | .end_ =>
-    -- The end of the root notebook's entries: the place to add one after
-    -- the last, or the one being added there.
-    match adding w Display.entriesPath with
-    | some at_ => hole w at_
-    | none => occ w Display.entriesPath .entryPoint (dim "+ Add entry")
+    match l.value with
+    | .record fields =>
+      let values := fields.toList
+      let extras := (ordered look values).filter (·.1 != Kinds.entries)
+      let shown := extras.map (fun x => field look w l.path values x.1)
+      let adding := pendingField look w l.path values ++ newLabel w l.path
+      let last := if adding.isEmpty then [occ w l.path .fieldEnd .point] else []
+      .col [at_ w l.path values Kinds.entries, braced (shown ++ adding) last]
+    | _ =>
+      match adding w Display.entriesPath with
+      | some at_ => hole w at_
+      | none => occ w Display.entriesPath .entryPoint (dim "+ Add entry")
   | .label =>
     -- Where there's no value at all: the root of a document with none.
     if l.path.isEmpty then hole w l.path (dim "Click or press Tab to start")

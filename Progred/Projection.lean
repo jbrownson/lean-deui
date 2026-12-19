@@ -192,6 +192,37 @@ private theorem call_eq (h : Agrees a b w l) (hv : l.value = .record fs) :
 private theorem Agrees.cell (h : Agrees a b w l) (hv : l.value = .cell c) : ReadsThrough a b c :=
   h.further c (by simp [through, hv])
 
+private theorem Agrees.rest (h : Agrees a b w l) (hv : l.value = .record fs)
+    (test : CellId × Value → Bool) :
+    let xs := (ordered b fs.toList).filter test
+    xs.map (fun x => field a w l.path fs.toList x.1) = xs.map (fun x => field b w l.path fs.toList x.1) :=
+  fields_eq _ _ _ _ (fun x hx => h.fields hv x (ordered_mem _ _ x (List.mem_filter.mp hx).1))
+
+private theorem layout_eq (h : Agrees a b w l) (hv : l.value = .record fs) (node : Node) :
+    layout a w l.path fs.toList node = layout b w l.path fs.toList node := by
+  induction node using Node.rec (motive_2 := fun ns => ∀ n ∈ ns,
+      layout a w l.path fs.toList n = layout b w l.path fs.toList n) with
+  | nil => contradiction
+  | cons n ns ih rest x hx =>
+    rcases List.mem_cons.mp hx with rfl | mem
+    · exact ih
+    · exact rest x mem
+  | row ns ih | column ns ih => simp only [layout, List.map_congr_left ih]
+  | either ns ih =>
+    rw [layout, layout]
+    apply congrArg alternatives
+    apply List.map_congr_left
+    intro child mem
+    simp only [completeBranch, ih child mem, ordered_eq _ (h.fields hv), h.adding hv, h.rest hv]
+  | panes x y hx hy => simp only [layout, hx, hy]
+  | indent _ ih | center _ ih | pad _ _ ih | border _ ih => simp only [layout, ih]
+  | words | faint | rule | part | drawing => simp only [layout]
+
+private theorem evaluation_eq (h : Agrees a b w l) (hv : l.value = .record fs) :
+    evaluationWithFields a w l.path fs.toList w.outcome =
+      evaluationWithFields b w l.path fs.toList w.outcome := by
+  simp only [evaluationWithFields, funext (layout_eq h hv)]
+
 private theorem drawn_eq (h : Agrees a b w l) : drawn a w l = drawn b w l := by
   unfold drawn
   cases hv : l.value with
@@ -217,7 +248,7 @@ private theorem drawn_eq (h : Agrees a b w l) : drawn a w l = drawn b w l := by
         simp only [notebook, field_eq eq]
       cases he : k == Kinds.notebook with
       | true => simp only [hk, he, record_eq h hv, kinded_eq h hv ht, withFields_eq h hv, hn he, ite_true]
-      | false => simp only [hk, he, record_eq h hv, kinded_eq h hv ht, withFields_eq h hv, projection_eq ht, call_eq h hv,
+      | false => simp only [hk, he, record_eq h hv, kinded_eq h hv ht, withFields_eq h hv, projection_eq ht, call_eq h hv, evaluation_eq h hv, layout_eq h hv,
           Bool.false_eq_true, ite_false]
   | _ => rfl
 
@@ -228,6 +259,7 @@ private theorem shape_eq (h : Agrees a b w l) : shape a w l = shape b w l := by
   simp only [shape, value_eq h]
   cases hv : l.value with
   | cell c => cases editingAt w l.path .edge <;> simp only [shown, name?, (h.cell hv).1] <;> rfl
+  | record fs => simp only [ordered_eq _ (h.fields hv), h.adding hv, h.rest hv]
   | _ => rfl
 
 /-- The keys of a node suffice for its actual form. Giving the form unrestricted

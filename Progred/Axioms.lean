@@ -230,6 +230,27 @@ or a new axiom. -/
 /-- info: 'Progred.Spec.controlReturn_field' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.controlReturn_field
 
+/-- info: 'Progred.ProjectionFields.projected' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.ProjectionFields.projected
+
+/-- info: 'Progred.ProjectionFields.notebook' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.ProjectionFields.notebook
+
+/-- info: 'Progred.Spec.custom_field_visible' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.custom_field_visible
+
+/-- info: 'Progred.Spec.notebook_field_edit' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.notebook_field_edit
+
+/-- info: 'Progred.Spec.notebook_fields' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.notebook_fields
+
+/-- info: 'Progred.Entries.fields_after_entry' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Entries.fields_after_entry
+
+/-- info: 'Progred.Entries.fieldEdit_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Entries.fieldEdit_ok
+
 /-- info: 'Progred.Spec.custom_projection' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.custom_projection
 

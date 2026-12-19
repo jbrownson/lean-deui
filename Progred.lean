@@ -25,6 +25,7 @@ import Progred.Storage
 import Progred.Evaluation
 import Progred.Protocol
 import Progred.ViewLaws
+import Progred.ProjectionFields
 import Progred.Spec
 import Progred.Derived.Tree
 import Progred.Derived.Links

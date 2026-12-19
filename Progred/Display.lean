@@ -504,11 +504,14 @@ partial def expressionsInto (found : Array Value) : Value → Array Value
 /-- Every evaluation's expression in a value. -/
 def expressionsIn (v : Value) : List Value := (expressionsInto #[] v).toList
 
+private instance : DecidableEq Record := fun a b =>
+  decidable_of_iff (Value.record a = Value.record b) (Value.record.injEq a b).to_iff
+
 /-- What a part of the document is of: an entry of the root notebook; the
 end of its entries, where one is added after the last; or the whole root. -/
 inductive Entry where
   | entry (position : Position) (value : Value)
-  | end_
+  | end_ (fields : Record)
   | whole (root : Option Value) (path : Path := [])
   deriving DecidableEq, Inhabited
 
@@ -532,15 +535,22 @@ def Entry.Edit.apply : Entry.Edit → Entry → Entry
   | .replace e, _ => e
   | .write rel w, .entry p v => .entry p (v.written rel w)
   | .write rel w, .whole root path => .whole (root.map fun v => v.written rel w) path
-  | .write _ _, .end_ => .end_
+  | .write _ _, .end_ fields => .end_ fields
 
 abbrev Entry.edits : Deui.EditStructure := ⟨Entry, Entry.Edit, Entry.Edit.apply⟩
+
+/-- Fields that belong to the notebook itself. The entries have their
+own parts and the notebook kind is implicit. -/
+def notebookFields : Option Value → Record
+  | some (.record fields) =>
+    (fields.erase (fun _ _ _ _ => trivial) Kinds.entries).erase (fun _ _ _ _ => trivial) Kinds.isa
+  | _ => .nil
 
 /-- The document's parts: the root notebook's entries and their end, or the
 whole root. -/
 def entries (root : Option Value) : List Entry :=
   match notebookEntries? root with
-  | some items => items.toList.map (fun (p, w) => Entry.entry p w) ++ [.end_]
+  | some items => items.toList.map (fun (p, w) => Entry.entry p w) ++ [.end_ (notebookFields root)]
   | none => [.whole root]
 
 /-- A pane follows an occurrence only while it still leads to the same
@@ -614,14 +624,11 @@ def touches (e : Entry) (sel : Selection) : Bool :=
       match sel.anchor with
       | some [.key k, .element q] => k == Kinds.entries && q == p
       | _ => false
-  | .end_ =>
-    (match sel.anchor with
-      | some [.key k] => k == Kinds.entries
-      | _ => false) ||
+  | .end_ _ =>
     match sel.path with
-    | [] => true
-    | [.key k] => k == Kinds.entries
-    | _ => false
+    | .key k :: .element _ :: _ =>
+      k != Kinds.entries || sel.anchor == some entriesPath
+    | _ => true
 
 end Entry
 

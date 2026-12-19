@@ -19,7 +19,11 @@ its node is the list's element, and the part's own node draws the place to
 add an entry before it. A root with no value is a hole. -/
 def seed : Entry → Seed
   | .entry p v => ⟨Display.entriesPath, .entry p, .listOne p v⟩
-  | .end_ => ⟨Display.entriesPath, .end_, .list .nil⟩
+  | .end_ .nil => ⟨Display.entriesPath, .end_, .list .nil⟩
+  | .end_ fields =>
+    -- The empty list owns only the insertion point. Its immediate parent
+    -- can then render the other fields at their real document paths.
+    ⟨[], .end_, .record (fields.set Kinds.entries trivial (.list .nil))⟩
   | .whole (some v) path => ⟨path, .value false, v⟩
   | .whole none path => ⟨path, .label, .blob []⟩
 
@@ -121,7 +125,7 @@ def inside (e : Entry) (path : Path) : Bool :=
   match e with
   | .entry p _ => (Display.entryAt p).isPrefixOf path
   | .whole .. => true
-  | .end_ => false
+  | .end_ _ => true
 
 /-- The folds in a part. -/
 def foldsIn (e : Entry) (folds : List (Path × Bool)) : List (Path × Bool) := folds.filter fun f => inside e f.1
@@ -154,12 +158,7 @@ private theorem node_inside (e : Entry) (hang : Path → Hint → CellId → Lis
   intro l hl hv
   cases e with
   | whole root _ => rfl
-  | end_ =>
-    simp only [seed, Seed.tree] at hl
-    rw [tree, Tree.labels_node] at hl
-    simp only [itemTrees, Tree.labelsAll, List.mem_cons, List.not_mem_nil, or_false] at hl
-    subst hl
-    exact absurd rfl (hv _)
+  | end_ _ => rfl
   | entry p v =>
     simp only [seed, Seed.tree, Value.listOne] at hl
     rw [tree, Tree.labels_node] at hl

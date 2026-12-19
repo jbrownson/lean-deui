@@ -558,7 +558,8 @@ These equalities compare the incremental computation with its reference.
 The width laws for `hug`, `evaluation`, `lambda`, `let_` and `braced` now
 refer to the actual constructors. They compare the stops and slots at
 the outer choice. `Spec.choose_stopMarks_eq` assumes matching alternatives
-recursively. A custom `either` can show different fields at different widths.
+recursively. The field preservation laws below allow different orders
+and different sets of explicit parts.
 
 ### Starting a document
 
@@ -609,9 +610,17 @@ original child slot. `Derived.ordered_perm` keeps even same-named fields
 distinct. A new label or a pending field comes last. A pending field
 already covered by the projection gets no second hole.
 
-These laws concern key handling and the form's stops. The existing
-width laws cover the outer choices of `hug` and `braced`. The layout
-can mention a field in only one branch of an `either`.
+When one branch of an `either` leaves out a field named by another,
+the first gets the field in braces before fitting. `Spec.custom_field_visible`
+follows a stored field through nested choices and `Box.choose`. Any
+stop present in the child at all widths survives in the result. This
+allows the author to reorder or repeat parts.
+
+`Spec.notebook_fields` locates the root notebook's other stored fields
+in the last part, beside the entry control. `ProjectionFields.notebook`
+preserves their stops through fitting. `Spec.notebook_field_edit` limits
+writes under such a field to the last part. `Entries.fields_after_entry`
+keeps those fields unchanged on writes inside the entries.
 
 ```sh
 .lake/build/bin/progred_play examples/projections.gid '<right> <c-enter>' 'note <enter>' '"hello <enter>' '<c-2>' '<c-1>' '<c-z>' '<c-s-z>'
