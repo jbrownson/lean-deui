@@ -1,10 +1,13 @@
 # Rust editor review
 
-Start with **list integrity, interrupted drags and safe saves**. Each can affect someone’s work. Then make the editor find its own interaction failures by walking the places it actually draws. A new pane system or a faster evaluator would leave all four problems open.
+The first pass after the review fixed list allocation, drag cancellation,
+file replacement, completion scrolling and clipboard formats. It added
+composition previews, a navigation sweep and projection tests. See the
+[current checks and remaining gaps](cases.md#current-checks).
 
 The comparison uses [Rust 2e97eef](https://github.com/jbrownson/progred/tree/2e97eef1010a72ec3d2ce7da807cfd6497fc40e7) and [Lean 3d9cf43](https://github.com/jbrownson/lean-deui/tree/3d9cf43d467cccaebfd7c24b321d73070aa66ce0), including the explicit input batches. The [port notes](../progred-port.md) describe what shipped. This review records recommendations and differences at those revisions.
 
-## What to take first
+## Priorities at review time
 
 The [acceptance cases](cases.md) give reproductions, source references and proposed checks. “Take” can mean taking a regression test for behavior Lean already intends to provide.
 

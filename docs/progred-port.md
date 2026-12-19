@@ -214,9 +214,8 @@ completion, defs' `projection` and `offers`, handlers written in Grap.
   arrow at the line's end moves on from it. Cut with nothing of the
   text selected takes the value. What's pasted goes into the line,
   unless it's a document that's more than a line, which goes in the
-  line's place: the Rust version tells the two apart by a clipboard
-  format of its own, and here the clipboard is text, so text that
-  spells a record is taken for one. The play harness presses and moves
+  line's place. Selected text stays text even when it spells a record.
+  Both editors tag copied structures with a private clipboard format. The play harness presses and moves
   the pointer too (`@x,y`, `@2h:x,y`, `~x,y`, `^`), and resizes the
   window (`%w,h`) or changes its density (`%n`), and the fuzz mixes
   those in. As in the Rust version, a line that's selected is always
@@ -595,8 +594,7 @@ completion, defs' `projection` and `offers`, handlers written in Grap.
     proof, on the examples, the Rust version's files and 1,500 runs of
     the fuzz.
   - Read differently from before: binders bind their names through the
-    whole file, the first binding of a name winning, where they bound
-    from where they were written, the last winning. A mistake is said
+    whole file. A repeated name is an error (`Spec.duplicate_binder`). A mistake is said
     with the tokens it's at, or for a character or a text with none,
     where it was said with a character's number.
   - It costs memory: a file is read and written through lists of
@@ -604,13 +602,46 @@ completion, defs' `projection` and `offers`, handlers written in Grap.
     (180 MB for a text of a million characters). A list of 200,000 elements is
     read and written in a second and a half; the reader before took six
     seconds for 20,000, being quadratic in a list's length.
+- Positions carry a proof that their last byte is nonzero. Allocation
+  adds digits as the list grows. `Position.between_strict`,
+  `Value.listOf_values` and `Spec.insert_preserves` cover fresh addresses,
+  bulk construction and insertion at any gap. Explicit valid positions
+  survive a round trip. A file with no explicit positions gets one
+  ordered address per element (`Spec.position_import`). The reader
+  rejects empty or zero-ending positions,
+  duplicate binder names, repeated roots and trailing tokens. Only eight-byte
+  payloads are editable as numbers (`Value.literal_sizes`). Other byte
+  lengths remain available as raw data.
+- Files written with the old allocator can have a leading `0x00:` at
+  65,536 elements. The reader reports this invalid key. To recover the
+  surviving elements, work on a copy and remove all position prefixes
+  in that list, leaving the values in order. The new addresses will
+  differ. Only an earlier source can restore already discarded values.
+- Fresh cells consume supplied IDs (`Model.withFresh_supply`). The window
+  replenishes them during long batches. With no ID the creation request
+  leaves the model alone. Save, copy, open and paste requests are delivered
+  before the next input in the same frame.
+- Saving writes a private sibling, syncs and closes it, replaces the
+  destination with one rename, then syncs the directory. Failure before
+  rename keeps the old file. Failure after rename reports that the new
+  file is already visible and keeps the document dirty. Existing symlinks
+  are followed. Dangling ones and special files are refused. New files
+  are private. Replacement carries over ordinary permission bits, creates
+  a new inode and does not copy ACLs or extended attributes. See
+  `Spike/integrity.sh` for the failure tests.
 - **The clipboard holds GID text.** A copy is a document of its own: the
   selected value as the root, with the definitions it reaches. A paste puts
   the root at the selection and adds the definitions the document doesn't
-  have, so a reference stays a reference to the same cell. Rust uses a
-  private clipboard format for structure. Here, text that parses as a
-  GID document counts as a copied document, even from another program.
-  At a value with no caret, plain text pastes as a number or text.
+  have, so a reference stays a reference to the same cell. SDL offers
+  a value as both GID and plain text. Only the GID format imports a
+  structure. At a value with no caret, plain text pastes as a number
+  or text. GID escapes NUL (`GidText.write_no_null`), and a private
+  UTF-8 format preserves NUL in text selections between editor windows.
+- The input method gets the caret position. A preedit draws a temporary
+  field at that position in a line, query or prompt. A commit replaces
+  selected text through the usual typing path. A cancelled preview
+  changes no history (`Window.preedit_model`, `Window.composing_key`,
+  `Window.commit_text`).
 - **A cell opens one level deep.** A cell with a definition draws open as the
   root, a list's element, an evaluation's expression or a field of a record
   with no kind, and not inside another cell's definition; elsewhere, as a
@@ -946,6 +977,10 @@ driven under Xvfb):
   `Spec.reveal_wide_caret`). Consecutive wheel movements in a frame are
   rounded and clamped individually. Only the final position needs
   scene edits (`Window.wheels_ok`).
+- The wheel over a long list of offers scrolls its visible rows without
+  changing the keyboard choice. Keyboard input reveals the choice again.
+  Focus loss ends text drags and number scrubs, including in a prompt.
+  Pointer departure alone keeps capture.
 - The window receives ordered lists of consecutive pointer positions
   and wheel movements. Expanding them gives every original event
   (`App.batches_events`). Hover reads the last point. Text selection,
@@ -1011,7 +1046,7 @@ Not here yet:
   Skinny is expressions, `let` bindings, lambdas, calls and types.
 - Of text: scripts that run right to
   left, fonts beyond the two built in (the system's, for a character
-  neither has), places finer than a pixel, and input methods.
+  neither has) and places finer than a pixel.
 - More than one window, so New Window and Close; Open here replaces the
   document in the one window, as the Rust version does on the web.
 - The remaining menus are Projections and Help. Libraries are in Navigate. A tap of

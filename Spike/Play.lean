@@ -1,3 +1,4 @@
+import Spike.Walk
 import Progred.Outside
 import Spike.Script
 import Spike.Shown
@@ -161,12 +162,6 @@ def accounted (a b : Model) : Bool :=
 
 /-- Where a window's selection is: its path and stage. -/
 def whereAt (w : Boxed.Window) : Option (Path × Stage) := w.m.selection.map fun s => (s.path, s.stage)
-
-/-- A path, said in full. -/
-def fullPath (path : Path) : String := " ".intercalate (path.map fun
-  | .key c => c.short
-  | .element p => s!"#{p}"
-  | .follow => "→")
 
 /-- A window's selection, said in full. -/
 def full (w : Boxed.Window) : String :=
@@ -373,6 +368,22 @@ private def checkOpenLibraries (check : Bool → String → IO Unit)
   check ((cleared.doc.name? cleared.library shared).isNone && cleared.doc.name? cleared.library fixed == some "Session")
     "New keeps only the session library"
 
+  for (paths, localName, expected) in [
+      ([], none, none),
+      (["first/parts.gid", "second/parts.gid"], none, some "second/"),
+      (["second/parts.gid", "first/parts.gid"], none, some "first/"),
+      (["second/parts.gid", "first/parts.gid"], some "Here", some "Here"),
+      (["second/parts.gid", "first/parts.gid"], none, some "first/")] do
+    let cells := match localName with
+      | some name => book.cells.insert shared (Builtin.named name)
+      | none => book.cells
+    let doc := {book with cells, root := some (Value.ofKind Kinds.notebook
+      [(Kinds.libraries, Value.listOf (paths.map Value.text)), (Kinds.entries, Value.listOf [.cell shared])])}
+    discard <| files.write "order.gid" (GidText.write doc Builtin.library)
+    current ← load current "order.gid"
+    check (keptRight current && current.m.doc.name? current.m.library shared == expected &&
+      expected.all (fun name => (text current).contains name)) "Recompute a missing, shadowed or restored definition"
+
 private def checkFocusedPane (check : Bool → String → IO Unit)
     (text : Boxed.Window → String) (play : Boxed.Window → String → IO Boxed.Window)
     (blank byTab : Boxed.Window) : IO Unit := do
@@ -398,11 +409,92 @@ private def checkFocusedPane (check : Bool → String → IO Unit)
     "Closing a focused split returns to the document"
   let fruit ← play blank "%1200,600 <enter> <enter> section <enter> Fruit <enter>"
   let folded ← play fruit "<c-\\> <c-s-\\> <c-1> <c-s-\\> @23,53"
+  Walk.navigation folded
   let expanded ← play folded "<c-s-\\>"
   let again ← play expanded "<c-s-\\>"
   check ((text folded).contains "▸ Fruit" && (text expanded).contains "▾ Fruit" &&
     text again == text folded) "Folding a section in one pane leaves the other pane open"
 
+
+private unsafe def checkStorage (check : Bool → String → IO Unit) : IO Unit := do
+  for n in [0, 1, 255, 256, 65535, 65536, 65537, 70000] do
+    let vs := (List.range n).map (fun i => Value.blob (Value.bytes8 i.toUInt64))
+    let v := Value.listOf vs
+    let .list xs := v | throw (IO.userError "List construction")
+    check (xs.size == n && xs.toList.map Prod.snd == vs) s!"Preserve all {n} values in order"
+    let m : Model := {doc := {root := some v}}
+    let opened := m.within [] true
+    let some sel := opened.selection | throw (IO.userError "Missing insertion")
+    check ((opened.at? sel.path).isNone) s!"An insertion must be fresh at {n}"
+    let added := opened.put sel.path (.blob [42])
+    let some (.list ys) := added.doc.root | throw (IO.userError "Insertion lost list")
+    check (ys.size == n+1 && ys.toList.drop 1 == xs.toList &&
+      sameDocument added.undone.doc m.doc) s!"Insert first without replacement at {n}"
+  for input in ["{} {}", "{\"root\":\"A\",\"root\":\"B\"}", "{\"root\":[0x00:\"A\",0x0080:\"B\"]}",
+      "{\"root\":[0x:\"A\"]}", "{\"root\":[0x01:\"A\",0x01:\"B\"]}",
+      s!"\{\"binders\":\{\"a\":{Kinds.isa.hex},\"a\":{Kinds.bytes.hex}}}"] do
+    check (!(← GidText.parse input).isOk) s!"Reject ambiguous input {input}"
+  for length in [0, 1, 7, 8, 9, 16] do
+    let bytes := List.replicate length 255
+    let u := Value.literal Kinds.u64 bytes
+    let f := Value.literal Kinds.f64 bytes
+    check (u.u64?.isSome == (length == 8) && f.f64?.isSome == (length == 8)) "Require exact numeric size"
+    if length != 8 then
+      check ((Model.lineWrites [] u "2").isNone && (Model.lineWrites [] f "2").isNone)
+        "A numeric edit cannot truncate a malformed payload"
+  let raw := "before\x00after"
+  let doc : Document := {root := some (Value.text raw)}
+  let gid := GidText.write doc []
+  let m := ({} : Model).openAt []
+  let c ← Outside.Clipboard.inMemory
+  let files ← Outside.Files.inMemory
+  for (clip, expected) in [(Clip.plain gid, some gid), (.gid gid, some raw), (.gid (gid ++ gid), none)] do
+    c.set clip
+    let (pasted, _) ← Outside.syncPass files .none c {m with pasteAsked := true}
+    check (pasted.doc.root.bind Value.text? == expected) "Paste according to format and reject broken copies"
+
+  let give := fun (m : Model) => do
+    let (made, changed) ← Outside.syncPass files .none c m
+    pure (if changed then made.emitted else [])
+  let base : Model := {doc := {root := some (Value.text "before")}, file := some "batch.gid"}
+  let w := unseen (base.select {path := [], kind := .value})
+  let batch ← Outside.batch give w (App.batches [.key 's'.toNat.toUInt32 true App.Mods.control, .text "!"])
+  let .ok saved ← files.read "batch.gid" | throw (IO.userError "Missing save in batch")
+  check (saved == Protocol.savePayload w.m && batch.m.dirty &&
+    batch.m.doc.root.bind Value.text? == some "before!") "Save the snapshot at Ctrl+S before the next edit"
+  let selected := w.input (.key 'a'.toNat.toUInt32 true App.Mods.control)
+  let one := selected.input (.preedit "ni" 0 2)
+  let two := (one.input (.key 8 true 0)).input (.preedit "日本" 0 2)
+  check (one.compositionScene.isSome && two.compositionScene.isSome &&
+    sameDocument two.m.doc w.m.doc && two.m.selection == selected.m.selection &&
+    (two.input (.preedit "" 0 0)).composition.isNone && (two.input (.focus false)).composition.isNone)
+    "Composition previews, cancellation and focus loss preserve the selected text"
+  let committed := two.input (.text "日本")
+  check (committed.composition.isNone && committed.m.doc.root.bind Value.text? == some "日本" &&
+    committed.m.undo.length == 1 && sameDocument committed.m.undone.doc w.m.doc)
+    "Commit composed text exactly once"
+  let path := unseen {prompt := some (.path true (.of "x") none)}
+  for target in [path, unseen m] do
+    let preview := target.input (.preedit "日" 1 0)
+    check (preview.inputAt.isSome && preview.compositionScene.isSome &&
+      (preview.input (.text "日")).composition.isNone) "Compose in a prompt and a query"
+
+private def checkOfferScroll (check : Bool → String → IO Unit) (first : Boxed.Window) : IO Unit := do
+  let some (at_, _) := first.laid.roomOf (.offer 0) | throw (IO.userError "Missing completion")
+  let x := at_.x.count.toFloat + 2
+  let y := at_.y.count.toFloat
+  let moved := first.wheels [⟨x,y,0,1⟩, ⟨x,y,0,-1⟩]
+  check (moved.scroll == first.scroll && moved.m.selection == first.m.selection &&
+    (moved.laid.roomOf (.offer 0)).isNone && (moved.laid.roomOf (.offer 2)).isSome)
+    "Clamp each wheel delta in the card without moving the choice or document"
+  let chosen := moved.step (.press x y 0 true 1 0)
+  let byKey := ((first.step (.key Model.keyDown true 0)).step (.key Model.keyDown true 0)).step (.key 13 true 0)
+  check (sameDocument chosen.m.doc byKey.m.doc && chosen.m.selection == byKey.m.selection)
+    "Click the scrolled row by its displayed index"
+  let resized := moved.step (.resize 540 165)
+  let key := resized.step (.key Model.keyDown true 0)
+  check ((key.laid.roomOf (.offer 1)).isSome && ((moved.step (.text "ntbk")).laid.roomOf (.offer 0)).isSome)
+    "Keyboard choice and changed query reveal their offer"
 
 private def checkBlobs (check : Bool → String → IO Unit)
     (text : Boxed.Window → String) (play : Boxed.Window → String → IO Boxed.Window)
@@ -501,6 +593,7 @@ private def checkAliases (check : Bool → String → IO Unit) : IO Unit := do
   let m : Model := {
     doc := { root := some (Value.listOf [.cell a, .cell a]), cells },
     extraLib := ⟨[(hidden, Builtin.named "Shadowed"), (a, Builtin.named "Shadowed")]⟩ }
+  Walk.navigation (unseen m)
   let reachable := Graph.reachable m
   check (reachable.length == 4 && (reachable.filter (·.cell == a)).length == 3 &&
     reachable.all (fun u => m.at? u.path == some (.cell u.cell)))
@@ -586,6 +679,16 @@ private unsafe def checkScrubbing (give : Model → IO (List Model.Edit))
   check (pressed.m.scrub.isSome) "Start scrubbing the sky's y divisor"
   let burst := (List.range 40).map fun i => App.Event.move (850 + i.toFloat) 485
   let release := App.Event.press 889 485 0 false
+  let interrupted ← Outside.batch give pressed (App.batches [.focus false, .focus true, .move 889 485])
+  check (interrupted.m.scrub.isNone && !interrupted.m.dirty && sameDocument interrupted.m.doc tree.m.doc)
+    "Returning without a button-up cannot change the sky"
+  let ended ← Outside.batch give pressed
+    (App.batches (burst ++ [.focus false, .focus true, .move 920 485, release]))
+  check (ended.m.scrub.isNone && !ended.m.typingRun && ended.m.undo.length == 1 &&
+    sameDocument ended.m.doc (pressed.step (.move 889 485)).m.doc &&
+    sameDocument (← play ended "<c-z>").m.doc tree.m.doc)
+    "Focus loss commits only earlier samples, with one undo"
+  check ((pressed.step .leave).m.scrub.isSome) "Leaving the client area retains capture"
   let single := (pressed.step (.move 889 485)).step release
   let inputs := App.batches (burst ++ [release, .move 910 490])
   let [.moves positions, .single (.press _ _ 0 false ..), .moves [_]] := inputs |
@@ -618,6 +721,21 @@ private unsafe def checkScrubbing (give : Model → IO (List Model.Edit))
     sameDocument next.m.doc (waiting.step (.move 869 485)).m.doc &&
     next.m.undo.length == 1 && wrong next == [] && run sceneEdits next.frame waiting.scene == next.scene)
     "Show the last completed picture while the next sample is pending"
+  let failed := {reply with projErrs := [(Kinds.name, "projection failed")]}
+  async.queued.set (some updated.m)
+  async.task.set (some ⟨0, none, Task.pure (.ok failed)⟩)
+  let (ignored, changed) ← async.poll waiting.m
+  check (!changed && ignored.projectionErrors.val == waiting.m.projectionErrors.val &&
+    ignored.layouts.val == waiting.m.layouts.val) "A superseded worker cannot publish an error or layout"
+  async.queued.set none
+  async.task.set (some ⟨0, none, Task.pure (.ok failed)⟩)
+  let (broken, changed) ← async.poll ignored
+  check (changed && broken.projectionErrors.val == failed.projErrs) "Show the current projection error"
+  async.task.set (some ⟨0, none, Task.pure (.ok reply)⟩)
+  let (recovered, changed) ← async.poll broken
+  check (changed && recovered.projectionErrors.val == reply.projErrs &&
+    recovered.layouts.val == reply.layouts && sameDocument recovered.doc waiting.m.doc)
+    "A successful retry clears errors without altering the document"
   let pending ← IO.Promise.new
   async.task.set (some ⟨(← IO.monoMsNow) + 10000, none, pending.result!⟩)
   let (released, collected) ← async.sample give (fun _ => pure [release]) pressed burst
@@ -641,6 +759,7 @@ unsafe def smoke (rt : Run.Runtime) (give : Model → IO (List Model.Edit)) (sta
     return w
   let text (w : Boxed.Window) :=
     String.intercalate "\n" (w.presented.pieces.flatMap fun p => plainOf p.fitted.placed)
+  checkStorage check
   checkOpenLibraries check text
   checkAliases check
   let blank ← play start "%640,450 <c-n>"
@@ -653,6 +772,7 @@ unsafe def smoke (rt : Run.Runtime) (give : Model → IO (List Model.Edit)) (sta
   let first ← play emptyBook "@43,53"
   check ((first.laid.roomOf (.offer 0)).isSome && (← play emptyBook "<enter>").m.selection == first.m.selection)
     "Click or press Return to resume the notebook"
+  checkOfferScroll check first
   let stock ← play first "{ sku <enter> \"Red <enter> <c-s> <enter>"
   let field ← play stock "<enter> qty <enter>"
   check (!field.m.dirty && sameDocument field.m.doc stock.m.doc && (text field).contains "qty:")
@@ -669,6 +789,7 @@ unsafe def smoke (rt : Run.Runtime) (give : Model → IO (List Model.Edit)) (sta
   let loadedStock ← play tags "<c-s> <c-n> <c-o> untitled.gid <enter>"
   check (sameDocument tags.m.doc loadedStock.m.doc && (text loadedStock).contains "tags: [\"sale\", \"ABC\"]")
     "Save and reopen a nested list under a new label"
+  Walk.navigation loadedStock
   let tooBig ← play first "18446744073709551616 <enter>"
   check (sameDocument tooBig.m.doc first.m.doc && tooBig.m.offers.isEmpty && tooBig.m.selection.any
     (fun s => s.editing.any (fun e => (tooBig.m.draftProblem? e).isSome)))
@@ -893,6 +1014,7 @@ unsafe def smoke (rt : Run.Runtime) (give : Model → IO (List Model.Edit)) (sta
   let openExample (keys : String) := play start ("%640,450 " ++ keys)
   let tour ← openExample "<c-4>"
   check ((text tour).contains "Progred, in Lean") "Open the tour"
+  Walk.navigation tour
   let menu ← play tour "<f10> <right>"
   check (menu.m.menu.map Prod.fst == some 1) "Reach Edit from the keyboard"
   let split ← play menu "<esc> <c-\\> <c-s-\\>"
@@ -940,6 +1062,7 @@ unsafe def smoke (rt : Run.Runtime) (give : Model → IO (List Model.Edit)) (sta
     check (picked.m.dirty && !picked.m.undo.isEmpty) "Click the chosen offer"
     check (sameDocument (← play picked "<c-z>").m.doc tour.m.doc) "Undo the insertion"
   let tally ← openExample "<c-5>"
+  Walk.navigation tally
   check ((← play tally "@39,122").m.selection.isNone) "Count is a caption"
   let numerator ← play tally "@26,55"
   let fractions ← play numerator "<c-p>"
@@ -957,6 +1080,17 @@ unsafe def smoke (rt : Run.Runtime) (give : Model → IO (List Model.Edit)) (sta
   let nestedTally ← play label "<c-v> <c-p>"
   check ((text nestedTally).contains "note: tally {amount: 7}" && !(text nestedTally).contains "fraction")
     "Inspect the nested tally without changing its enclosing fraction"
+  for width in [320, 480, 1000, 1600] do
+    let sized := nestedTally.step (.resize width 720)
+    let hit := sized.page.pieces.any fun piece =>
+      piece.fitted.placed.rooms.any fun (mark, at_, room) => Id.run do
+        let some o := mark.stop? | return false
+        unless o.kind == .label do return false
+        let some (.key key) := o.path.getLast? | return false
+        unless sized.m.doc.name? sized.m.library key == some "note" do return false
+        let point : Point := ⟨at_.x + room.width.half, at_.y⟩
+        return (Boxed.hitAt piece point).any fun h => h.target.path == o.path && h.target.kind == .value
+    check (hit && (text sized).contains "note:" && wrong sized == []) s!"Expose the extra field at {width}"
   let outer ← play nestedTally "<c-u> <c-p>"
   check ((text outer).contains "fraction {over: 1, under: 2, note: tally {amount: 7}}")
     "Select the enclosing fraction and inspect both kinds"
@@ -1160,7 +1294,7 @@ unsafe def main (args : List String) : IO Unit := do
     w := (← played give w es).1
     IO.println s!"-- {name}"
     show_ w
-  clipboard.set "from elsewhere"
+  clipboard.set (.plain "from elsewhere")
   w := (← played give w (enter ++ type "\"" ++ key 'v'.toNat.toUInt32 2 ++ enter)).1
   IO.println "-- text from elsewhere pasted as a new entry"
   show_ w

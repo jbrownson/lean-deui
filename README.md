@@ -552,8 +552,9 @@ cell or section. Click a section's triangle to toggle its body, or click
 the title to edit it. Following a drawing link into a folded section
 reveals it until the selection leaves. Section folds live in the editor
 and leave the saved document unchanged.
-Ctrl+C, Ctrl+X and Ctrl+V copy, cut and paste a value, as GID text on the
-system clipboard. Ctrl+Z undoes, Ctrl+Shift+Z redoes. Ctrl+N starts a new
+Ctrl+C, Ctrl+X and Ctrl+V copy, cut and paste values. The clipboard offers
+a copied value as both a tagged structure and GID text. Text copied from
+a line stays plain text even if it spells a GID file. Ctrl+Z undoes, Ctrl+Shift+Z redoes. Ctrl+N starts a new
 document, Ctrl+O opens a file, Ctrl+S saves and Ctrl+Shift+S saves as
 another, Ctrl+Q quits. A file is asked for in the platform's dialog, or
 where there's none by its path, typed in the window; the file's name is in
@@ -596,7 +597,7 @@ lake build boxes_window && .lake/build/bin/boxes_window # boxes, in pixels
 lake build progred && .lake/build/bin/progred examples/tour.gid # Progred, on a notebook that says what to try
 .lake/build/bin/progred notes.gid                       # or on a file it makes or opens
 lake test                                    # edit, save, reopen and exercise the three examples
-lake build progred && bash Spike/window.sh   # check the native window under Xvfb
+lake build progred progred_integrity && bash Spike/window.sh   # check the native window under Xvfb
 lake build progred_play && .lake/build/bin/progred_play # plays keys through Progred, with no window
 .lake/build/bin/progred_play '<tab> note <enter> eva <enter> add <enter> 1 <enter> <tab> 2 <enter>' # or keys of your own
 .lake/build/bin/progred_play examples/tour.gid fuzz 300 # or keys, the pointer and the window's size picked at random, saying only what went wrong
@@ -640,8 +641,9 @@ Everything that measures text, the window or not, needs
 (`libicuuc.so`, the version whose headers, `unicode/ubrk.h`, it was built
 with), which most systems have.
 
-For editor changes, run both `lake test` and `bash Spike/window.sh` after
-building the editor. The second uses `xvfb-run`, `xdotool`, and ImageMagick
+For editor changes, run `lake test`, `bash Spike/integrity.sh` and
+`bash Spike/window.sh` after building the editor. The integrity script builds
+the native probes and injects file failures. The window script uses `xvfb-run`, `xdotool`, and ImageMagick
 to exercise the real clipboard, file and window title. It compares the
 pixels after paste, undo and reopening in a fresh process. It also checks
 that scrolling one pane leaves the other in place. It prints the

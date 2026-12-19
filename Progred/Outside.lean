@@ -170,12 +170,12 @@ unsafe def project (rt : Run.Runtime) (run : Evaluation.Request → IO LayerAnsw
 
 /-- A clipboard: the window's, or one that stands in for it. -/
 structure Clipboard where
-  set : String → IO Unit
-  get : IO String
+  set : Clip → IO Unit
+  get : IO Clip
 
 /-- A clipboard that's only a place in memory, for running with no window. -/
 def Clipboard.inMemory : IO Clipboard := do
-  let held ← IO.mkRef ""
+  let held ← IO.mkRef (Clip.plain "")
   return ⟨held.set, held.get⟩
 
 /-- Files, by their paths: the disk's, or ones that stand in for them. What
@@ -187,9 +187,13 @@ structure Files where
 /-- An error, as the line a prompt shows. -/
 def problemOf (e : IO.Error) : String := ((toString e).splitOn "\n").headD ""
 
+/-- Write and sync a private sibling, replace the destination, then sync its directory. -/
+@[extern "progred_replace_file"]
+private opaque replaceFile (path text : @& String) : IO Unit
+
 def Files.onDisk : Files where
   read path := try return .ok (← IO.FS.readFile path) catch e => return .error (problemOf e)
-  write path text := try return .ok (← IO.FS.writeFile path text) catch e => return .error (problemOf e)
+  write path text := try return .ok (← replaceFile path text) catch e => return .error (problemOf e)
 
 /-- Files that are only a place in memory, for running with no disk to
 write on. One that was never written reads as `else_`, if that's given. -/
@@ -276,14 +280,7 @@ def syncPass (files : Files) (dialogs : Dialogs) (clipboard : Clipboard) (m : Mo
     m' := Protocol.copyDelivered m'
     changed := true
   if m.pasteAsked then
-    let text ← clipboard.get
-    let clip ←
-      if !m'.prompt.isSome && text.trimAscii.startsWith "{" then
-        match ← GidText.parse text with
-        | .ok d => pure (some d)
-        | .error _ => pure none
-      else pure none
-    m' := Protocol.paste m' text clip
+    m' := Protocol.pasteClip m' (← clipboard.get)
     changed := true
   if let some answered ← asked dialogs m' then
     m' := answered
@@ -349,12 +346,22 @@ unsafe def batch (give : Model → IO (List Model.Edit)) (w : Boxed.Window) (inp
     if next.m.quitAsked then break
     -- A paste can make the document dirty. An open changes which document
     -- a following keystroke edits, even within one frame.
-    if next.m.pasteAsked || next.m.openAsked.isSome then
+    -- Save and copy belong to this snapshot as well. A later event can
+    -- change the document or replace an undelivered clipboard request.
+    if next.m.pasteAsked || next.m.openAsked.isSome || next.m.saveAsked.isSome || next.m.copied.isSome then
       next := (← given give next).1
+    -- A single text event can contain several constructor shortcuts.
+    let needed := match input with
+      | .single (.text s) => s.toList.count '('
+      | .single _ => 1
+      | _ => 0
+    if needed > 0 && next.m.ids.length < needed then
+      let more ← (List.range (max 64 needed)).mapM fun _ => CellId.new
+      next := next.edited (Protocol.addIds next.m more).emitted
     next := match input with
       | .moves samples => next.moves samples
       | .wheels samples => next.wheels samples
-      | .single e => next.step e
+      | .single e => next.input e
   return next
 
 /-! ## Scheduling projections

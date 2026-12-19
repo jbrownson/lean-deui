@@ -49,10 +49,6 @@ def addIds (m : Model) (more : List CellId) : Model :=
 def copyDelivered (m : Model) : Model :=
   { m with copied := none }
 
-/-- Parse clipboard text as a GID document if it looks like one. -/
-def parseClip (text : String) (others : List (String × CellId) := []) : Option Document :=
-  if text.trimAscii.startsWith "{" then (GidText.load others text).toOption else none
-
 /-- Apply a clipboard paste answer: into the active path prompt if one is open,
 otherwise into the document via `Model.pasted`. -/
 def paste (m : Model) (text : String) (clip : Option Document) : Model :=
@@ -61,6 +57,28 @@ def paste (m : Model) (text : String) (clip : Option Document) : Model :=
     Model.promptTyped { m with pasteAsked := false } text
   else
     { (Model.pasted { m with pasteAsked := false } text clip).caretIn with reveal := true }
+
+/-- The clipboard format chooses the reader. A malformed structural
+payload must never be pasted over a selection as its raw serialization. -/
+def pasteClip (m : Model) : Clip → Model
+  | .plain text => paste m text none
+  | .gid text =>
+    match GidText.load [] text with
+    | .ok doc => if doc.root.isSome then paste m text (some doc) else { m with pasteAsked := false }
+    | .error _ => { m with pasteAsked := false }
+
+/-- Ordinary text stays text even when it spells a GID file. -/
+theorem paste_plain (m : Model) (text : String) : pasteClip m (.plain text) = paste m text none := rfl
+
+/-- A damaged structural copy leaves the document, selection and undo history intact. -/
+theorem paste_invalid (m : Model) (text : String) (problem : String)
+    (bad : GidText.load [] text = .error problem) :
+    pasteClip m (.gid text) = { m with pasteAsked := false } := by simp [pasteClip, bad]
+
+/-- A tagged value reaches the paste handler with the exact root and definitions copied. -/
+theorem paste_structure (m : Model) (d : Document) (lib : Library) (root : d.root.isSome) :
+    pasteClip m (.gid (GidText.write d lib)) = paste m (GidText.write d lib) (some d) := by
+  simp [pasteClip, GidText.load_write, root]
 
 /-- Apply a platform dialog answer to the model's current prompt. -/
 def dialog (m : Model) (answer : DialogAnswer) : Model :=
@@ -359,7 +377,7 @@ theorem cut_then_paste_restores (r : Model.Reading) (m : Model) (sel : Selection
       Model.holeDrawn made sel.path = true) :
     let cut := Model.perform r m .cut
     ∃ text clip,
-      cut.copied = some text ∧
+      cut.copied = some (.gid text) ∧
       GidText.load [] text = .ok clip ∧
       (paste (copyDelivered cut) text (some clip)).doc = m.doc := by
   have hfind : m.at? sel.path = some v := Progred.Laws.Document.find?_of_at? m.doc m.library sel.path v hat
@@ -367,7 +385,7 @@ theorem cut_then_paste_restores (r : Model.Reading) (m : Model) (sel : Selection
   let clip : Document := { root := some v, cells := Model.reach m.doc (GidText.mentions v) }
   have hclip : Model.clipping m = some text := by simp [Model.clipping, hs, hfind, text]
   have hload : GidText.load [] text = .ok clip := GidText.load_write clip m.library []
-  let m0 : Model := { m with copied := some text }
+  let m0 : Model := { m with copied := some (.gid text) }
   have hdel_doc : m0.doc.delete sel.path = some (m.doc.written l none) := by
     show m.doc.delete sel.path = _
     simp [Document.delete, hloc, Document.deleteAt_eq, hlands]
@@ -382,7 +400,7 @@ theorem cut_then_paste_restores (r : Model.Reading) (m : Model) (sel : Selection
       simp only [Model.write, Option.map_eq_some_iff] at hw
       obtain ⟨_, _, rfl⟩ := hw
       exact Model.changing_library _ m0
-    have hmade_copied : made.copied = some text := by
+    have hmade_copied : made.copied = some (.gid text) := by
       simp only [Model.write, Option.map_eq_some_iff] at hw
       obtain ⟨_, _, rfl⟩ := hw
       exact Model.enact_copied m0 _ false

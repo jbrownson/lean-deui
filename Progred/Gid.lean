@@ -1,4 +1,4 @@
-import Std.Data.ExtTreeMap
+import Progred.Position
 
 /-!
 GID: the data Progred edits. A document is one optional root value and a
@@ -90,49 +90,6 @@ def new : IO CellId := do
 instance : ToString CellId := ⟨hex⟩
 
 end CellId
-
-/-- Where an element is in a list: a non-empty byte string whose last byte
-isn't zero, read as a binary fraction, so there is always one between any
-two. Ordered byte by byte. -/
-abbrev Position := List UInt8
-
-namespace Position
-
-/-- Whether one position is before another. -/
-def lt (a b : Position) : Bool := compare a b == .lt
-
-/-- A position after `low`, with no upper bound: `low`'s bytes while they
-are 255, then one halfway from the next byte to the top. -/
-def above : Position → Position
-  | [] => [128]
-  | a :: as => if a = 255 then 255 :: above as else [((a.toNat + 256) / 2).toUInt8]
-
-/-- A position strictly between `low` and `high`, taken as the least and
-the greatest when absent. -/
-def between : Option Position → Option Position → Position
-  | low, none => above (low.getD [])
-  | low, some high => go (low.getD []) high
-where
-  go : Position → Position → Position
-    | _, [] => [128]  -- no room: `high` should be greater than `low`
-    | [], b :: bs =>
-      if b ≥ 2 then [b / 2]
-      else if b = 1 then 0 :: above []
-      else 0 :: go [] bs
-    | a :: as, b :: bs =>
-      if b.toNat ≥ a.toNat + 2 then [((a.toNat + b.toNat) / 2).toUInt8]
-      else if b.toNat = a.toNat + 1 then a :: above as
-      else a :: go as bs
-
-/-- `n` positions, evenly spread, in order. -/
-def spread (n : Nat) : List Position :=
-  (List.range n).map fun i =>
-    let v := 65536 * (i + 1) / (n + 1)
-    let hi := (v / 256).toUInt8
-    let lo := (v % 256).toUInt8
-    if lo = 0 then [hi] else [hi, lo]
-
-end Position
 
 /-- The rule a first key must pass: any key does. -/
 abbrev Any {κ : Type} : κ → Prop := fun _ => True
@@ -582,6 +539,25 @@ theorem toList_set [Std.LawfulEqCmp (compare : κ → κ → Ordering)] {allows 
     · rw [Std.LawfulEqCmp.eq_of_compare order]
     · rw [toList_set key v rest]
 
+/-- Bulk construction preserves every pair in order when supplied with
+strictly increasing keys. No key can take another entry's place. -/
+theorem toList_ofList [Std.LawfulEqCmp (compare : κ → κ → Ordering)]
+    (xs : List (κ × α)) (sorted : xs.Pairwise (fun a b => compare a.1 b.1 = .lt)) :
+    (ofList xs).toList = xs := by
+  induction xs with
+  | nil => rfl
+  | cons x xs ih =>
+    obtain ⟨k, v⟩ := x
+    obtain ⟨first, rest⟩ := List.pairwise_cons.mp sorted
+    change ((ofList xs).set k trivial v).toList = _
+    rw [toList_set, ih rest]
+    cases xs with
+    | nil => rfl
+    | cons y ys =>
+      obtain ⟨q, w⟩ := y
+      have lt : compare k q = .lt := first (q, w) (by simp)
+      simp [Sorted.set, lt]
+
 /-- An entry set before all the entries there are is put first. -/
 theorem set_first {allows : κ → Prop} {key : κ} (passes : ∀ k, After key k → allows k)
     (allowed : allows key) (v : α) :
@@ -702,10 +678,21 @@ def without (v : Value) : TreePath → Option Value
 /-- A list of one element. -/
 def listOne (p : Position) (v : Value) : Value := .list (.cons p trivial v .nil)
 
-/-- A list of the values given, in the order given, at positions spread
-evenly. (Up to 65,534 values: past that `Position.spread` gives a position
-twice, and a value at a position already taken is left out.) -/
-def listOf (vs : List Value) : Value := .list (Ordered.ofList ((Position.spread vs.length).zip vs))
+/-- A list with one address for every value. -/
+def elementsOf (vs : List Value) : Elements := Ordered.ofList ((Position.spread vs.length).zip vs)
+
+def listOf (vs : List Value) : Value := .list (elementsOf vs)
+
+/-- Constructing a list and reading its elements returns the complete
+input, including repeated values, in order, for every length. -/
+theorem listOf_values (vs : List Value) :
+    (match listOf vs with | .list xs => xs.toList.map Prod.snd | _ => []) = vs := by
+  change (elementsOf vs).toList.map Prod.snd = _
+  unfold elementsOf
+  rw [Ordered.toList_ofList, List.map_snd_zip (by simp)]
+  rw [← List.pairwise_map (f := Prod.fst) (R := fun p q : Position => compare p q = .lt),
+      List.map_fst_zip (by simp)]
+  exact Position.spread_ordered _
 
 end Value
 

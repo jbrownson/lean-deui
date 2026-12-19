@@ -29,13 +29,14 @@ inductive Tok where
 /-! ## Writing -/
 
 /-- A character of a text as it's written between quotes: a quote, a
-backslash, a new line and a tab each after a backslash, any other as it
+backslash, a new line, a tab and NUL each after a backslash, any other as it
 is. -/
 def escapeChar (c : Char) : List Char :=
   if c = '"' then ['\\', '"']
   else if c = '\\' then ['\\', '\\']
   else if c = '\n' then ['\\', 'n']
   else if c = '\t' then ['\\', 't']
+  else if c = '\x00' then ['\\', '0']
   else [c]
 
 /-- A token's characters. -/
@@ -93,6 +94,7 @@ def unescape? (c : Char) : Option Char :=
   else if c = '\\' then some '\\'
   else if c = 'n' then some '\n'
   else if c = 't' then some '\t'
+  else if c = '0' then some '\x00'
   else none
 
 /-- A bare word as a token: a blob if it starts `0x`, a cell's id if it's
@@ -152,7 +154,7 @@ def scan : Mode → List Tok → List Char → Except String (List Tok)
   | .escape sofar, out, c :: cs =>
     match unescape? c with
     | some d => scan (.text (d :: sofar)) out cs
-    | none => .error s!"after a backslash comes one of \" \\ n t, not '{c}'"
+    | none => .error s!"after a backslash comes one of \" \\ n t 0, not '{c}'"
 
 /-- The tokens of a file's characters. -/
 def lex (cs : List Char) : Except String (List Tok) := scan .between [] cs
@@ -245,7 +247,12 @@ theorem scan_text (s : List Char) (sofar : List Char) (out : List Tok) (cs : Lis
       show scan (.text sofar) out ('\\' :: 't' :: _) = _
       rw [scan, ite_eq_right (by decide), ite_eq_left rfl, scan, next]
       exact ih _
-    · have plain : escapeChar c = [c] := by simp [escapeChar, q, b, n, t]
+    by_cases z : c = '\x00'
+    · subst z
+      show scan (.text sofar) out ('\\' :: '0' :: _) = _
+      rw [scan, ite_eq_right (by decide), ite_eq_left rfl, scan, next]
+      exact ih _
+    · have plain : escapeChar c = [c] := by simp [escapeChar, q, b, n, t, z]
       rw [plain]
       show scan (.text sofar) out (c :: _) = _
       rw [scan, ite_eq_right q, ite_eq_right b, ite_eq_right n, next]

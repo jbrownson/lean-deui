@@ -87,7 +87,7 @@ private def matchesIn (l : Look) (query : String) (o : Model.Offer) (label : Str
 /-- The card of offers for what's being typed: up to 8, the chosen one
 marked, each with what it is at its right. None, where nothing's
 offered. -/
-def offersCard (l : Look) (m : Model) (capacity : Nat) : Option (Box Target) :=
+def offersCard (l : Look) (m : Model) (capacity : Nat) (start : Option Nat) : Option (Box Target) :=
   match m.selection.bind (·.editing) with
   | some e =>
     let offers := if e.picker then Model.offers m else []
@@ -97,7 +97,7 @@ def offersCard (l : Look) (m : Model) (capacity : Nat) : Option (Box Target) :=
           [l.words (l.density.px 8) .error message])
     else
       let rows := min 8 (max 1 capacity)
-      let from_ := e.choice + 1 - rows
+      let from_ := min (offers.length - rows) (start.getD (e.choice + 1 - rows))
       let shown := (offers.drop from_).take rows
       let name (o : Model.Offer) : String := if o.isNew then "new " ++ o.text else o.text
       let width := shown.foldl (fun acc o => max acc (l.wide (name o) + l.wide o.detail + l.density.px 40))

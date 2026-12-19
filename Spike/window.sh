@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run from the repository root after lake build progred.
+# Run from the repository root after lake build progred progred_integrity.
 set -eu
 
 # All input and clipboard operations belong to the private X server.
@@ -9,6 +9,7 @@ export SDL_VIDEODRIVER=x11
 exec xvfb-run -a -s '-screen 0 1440x960x24' timeout 90 bash -eu <<'TEST'
 test -n "$DISPLAY" && test "$DISPLAY" != "$original_display" || exit 1
 test -n "$XAUTHORITY"
+.lake/build/bin/progred_integrity private-display
 dir=$(mktemp -d)
 echo "Window test files in $dir"
 

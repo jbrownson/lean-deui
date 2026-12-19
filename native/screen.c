@@ -56,11 +56,16 @@ static __typeof__(SDL_GetPrimaryDisplay)* ds_SDL_GetPrimaryDisplay;
 static __typeof__(SDL_GetDisplayUsableBounds)* ds_SDL_GetDisplayUsableBounds;
 static __typeof__(SDL_GetDisplayContentScale)* ds_SDL_GetDisplayContentScale;
 static __typeof__(SDL_StartTextInput)* ds_SDL_StartTextInput;
+static __typeof__(SDL_SetTextInputArea)* ds_SDL_SetTextInputArea;
+static __typeof__(SDL_SetHint)* ds_SDL_SetHint;
 static __typeof__(SDL_WaitEventTimeout)* ds_SDL_WaitEventTimeout;
 static __typeof__(SDL_PollEvent)* ds_SDL_PollEvent;
 static __typeof__(SDL_free)* ds_SDL_free;
 static __typeof__(SDL_SetClipboardText)* ds_SDL_SetClipboardText;
 static __typeof__(SDL_GetClipboardText)* ds_SDL_GetClipboardText;
+static __typeof__(SDL_HasClipboardData)* ds_SDL_HasClipboardData;
+static __typeof__(SDL_GetClipboardData)* ds_SDL_GetClipboardData;
+static __typeof__(SDL_SetClipboardData)* ds_SDL_SetClipboardData;
 // These five may be missing from an older SDL3: the dialogs then say they
 // can't be asked, and the title stays as it was.
 static __typeof__(SDL_ShowOpenFileDialog)* ds_SDL_ShowOpenFileDialog;
@@ -140,11 +145,16 @@ static bool ds_load(void) {
   ok = ok && (ds_SDL_GetDisplayUsableBounds = (__typeof__(SDL_GetDisplayUsableBounds)*)dlsym(libsdl, "SDL_GetDisplayUsableBounds"));
   ok = ok && (ds_SDL_GetDisplayContentScale = (__typeof__(SDL_GetDisplayContentScale)*)dlsym(libsdl, "SDL_GetDisplayContentScale"));
   ok = ok && (ds_SDL_StartTextInput = (__typeof__(SDL_StartTextInput)*)dlsym(libsdl, "SDL_StartTextInput"));
+  ok = ok && (ds_SDL_SetTextInputArea = (__typeof__(SDL_SetTextInputArea)*)dlsym(libsdl, "SDL_SetTextInputArea"));
+  ok = ok && (ds_SDL_SetHint = (__typeof__(SDL_SetHint)*)dlsym(libsdl, "SDL_SetHint"));
   ok = ok && (ds_SDL_WaitEventTimeout = (__typeof__(SDL_WaitEventTimeout)*)dlsym(libsdl, "SDL_WaitEventTimeout"));
   ok = ok && (ds_SDL_PollEvent = (__typeof__(SDL_PollEvent)*)dlsym(libsdl, "SDL_PollEvent"));
   ok = ok && (ds_SDL_free = (__typeof__(SDL_free)*)dlsym(libsdl, "SDL_free"));
   ok = ok && (ds_SDL_SetClipboardText = (__typeof__(SDL_SetClipboardText)*)dlsym(libsdl, "SDL_SetClipboardText"));
   ok = ok && (ds_SDL_GetClipboardText = (__typeof__(SDL_GetClipboardText)*)dlsym(libsdl, "SDL_GetClipboardText"));
+  ok = ok && (ds_SDL_HasClipboardData = (__typeof__(SDL_HasClipboardData)*)dlsym(libsdl, "SDL_HasClipboardData"));
+  ok = ok && (ds_SDL_GetClipboardData = (__typeof__(SDL_GetClipboardData)*)dlsym(libsdl, "SDL_GetClipboardData"));
+  ok = ok && (ds_SDL_SetClipboardData = (__typeof__(SDL_SetClipboardData)*)dlsym(libsdl, "SDL_SetClipboardData"));
   ok = ok && (ds_wgpuCreateInstance = (__typeof__(wgpuCreateInstance)*)dlsym(libwgpu, "wgpuCreateInstance"));
   ok = ok && (ds_wgpuInstanceCreateSurface = (__typeof__(wgpuInstanceCreateSurface)*)dlsym(libwgpu, "wgpuInstanceCreateSurface"));
   ok = ok && (ds_wgpuInstanceRequestAdapter = (__typeof__(wgpuInstanceRequestAdapter)*)dlsym(libwgpu, "wgpuInstanceRequestAdapter"));
@@ -341,13 +351,14 @@ static u32 ds_density(void) {
 // A window of the given size in the system's units, taking text input,
 // with a WebGPU device for its surface and a ThorVG canvas drawing onto
 // it.
-lean_obj_res deui_window_open(b_lean_obj_arg title, uint32_t width, uint32_t height, lean_obj_arg world) {
+lean_obj_res deui_window_open(b_lean_obj_arg title, uint32_t width, uint32_t height, uint8_t composition) {
   if (!ds_load()) {
     return ds_fail("screen: SDL3, wgpu-native and ThorVG (libSDL3.so.0, libwgpu_native.so, libthorvg-1.so.1) not all found");
   }
   if (ds.open || width < 1 || height < 1 || width > 16384 || height > 16384) {
     return ds_fail("screen: one window at a time, and of a sensible size");
   }
+  if (composition) ds_SDL_SetHint(SDL_HINT_IME_IMPLEMENTED_UI, "composition");
   if (!ds_SDL_Init(SDL_INIT_VIDEO)) {
     return ds_sdl_fail("SDL_Init");
   }
@@ -401,14 +412,70 @@ lean_obj_res deui_window_open(b_lean_obj_arg title, uint32_t width, uint32_t hei
   return lean_io_result_mk_ok(lean_alloc_external(ds_window_class, NULL));
 }
 
+lean_obj_res deui_input_area(b_lean_obj_arg w, uint32_t x, uint32_t y, uint32_t height) {
+  if (ds.open) {
+    float scale = ds_pixel_density();
+    SDL_Rect rect = {(int)(x/scale), (int)(y/scale), 1, (int)(height/scale)};
+    ds_SDL_SetTextInputArea(ds.window, &rect, 0);
+  }
+  return ds_unit();
+}
+
 // The clipboard
 // -------------
+
+// SDL owns this copy until another program takes the clipboard.
+// The private format is length-delimited, even for embedded NUL bytes.
+typedef struct {
+  size_t size;
+  char bytes[];
+} ClipboardData;
+
+static const void* SDLCALL provide_clip(void* data, const char* type, size_t* size) {
+  if (!type) return NULL;
+  ClipboardData* clip = data;
+  *size = clip->size;
+  return clip->bytes;
+}
+
+static void SDLCALL release_clip(void* data) {
+  free(data);
+}
+
+lean_obj_res deui_clipboard_offer(b_lean_obj_arg type, b_lean_obj_arg text) {
+  if (!ds.open) return ds_fail("screen: the window is closed");
+  const char* types[] = {lean_string_cstr(type), "text/plain;charset=utf-8", "text/plain", "UTF8_STRING"};
+  size_t size = lean_string_size(text);
+  ClipboardData* data = ds_mem(malloc(sizeof(ClipboardData) + size));
+  data->size = size - 1;
+  memcpy(data->bytes, lean_string_cstr(text), size);
+  if (!ds_SDL_SetClipboardData(provide_clip, release_clip, data, types, 4))
+    return ds_sdl_fail("the clipboard");
+  return ds_unit();
+}
+
+lean_obj_res deui_clipboard_data(b_lean_obj_arg type) {
+  if (!ds.open) return ds_fail("screen: the window is closed");
+  const char* mime = lean_string_cstr(type);
+  if (!ds_SDL_HasClipboardData(mime)) return lean_io_result_mk_ok(lean_box(0));
+  size_t size = 0;
+  void* data = ds_SDL_GetClipboardData(mime, &size);
+  if (!data) return ds_sdl_fail("reading the clipboard");
+  lean_object* bytes = lean_alloc_sarray(1, size, size);
+  memcpy(lean_sarray_cptr(bytes), data, size);
+  ds_SDL_free(data);
+  lean_object* some = lean_alloc_ctor(1, 1, 0);
+  lean_ctor_set(some, 0, bytes);
+  return lean_io_result_mk_ok(some);
+}
 
 // Puts text on the clipboard.
 lean_obj_res deui_clipboard_set(b_lean_obj_arg text, lean_obj_arg world) {
   if (!ds.open) {
     return ds_fail("screen: the window is closed");
   }
+  if (strlen(lean_string_cstr(text)) != lean_string_size(text) - 1)
+    return ds_fail("screen: embedded NUL requires a length-delimited clipboard format");
   if (!ds_SDL_SetClipboardText(lean_string_cstr(text))) {
     return ds_sdl_fail("the clipboard");
   }
@@ -694,6 +761,12 @@ static void ds_event(DsWords* b, SDL_Event* ev, u32 mods) {
       ds_put(b, ds_key(ev->key.key, ev->key.scancode));
       ds_put(b, ev->key.down ? 1 : 0);
       ds_put(b, mods);
+      break;
+    case SDL_EVENT_TEXT_EDITING:
+      ds_put(b, 11);
+      ds_put(b, ev->edit.start < 0 ? 0 : (u32)ev->edit.start);
+      ds_put(b, ev->edit.length < 0 ? 0 : (u32)ev->edit.length);
+      ds_text(b, ev->edit.text ? ev->edit.text : "");
       break;
     case SDL_EVENT_TEXT_INPUT:
       ds_put(b, 4);

@@ -61,7 +61,7 @@ def Syn.pieces (indent : Nat) : Syn → List Piece
 def Syn.itemsPieces (indent : Nat) : List (Position × Syn) → List Piece
   | [] => []
   | (p, v) :: rest =>
-    [.line indent, .tok (.blob p), .tok .colon, .space] ++ v.pieces indent ++ [.tok .comma] ++
+    [.line indent, .tok (.blob p.val), .tok .colon, .space] ++ v.pieces indent ++ [.tok .comma] ++
       Syn.itemsPieces indent rest
 
 /-- A record's fields, each on a line: its label, a colon, and its value. -/
@@ -184,13 +184,15 @@ position and a colon, or not. -/
 def items : (ts : List Tok) → Except String (List (Option Position × Syn) × Left ts)
   | .rbracket :: rest => .ok ([], ⟨rest, by simp⟩)
   | .blob p :: .colon :: rest =>
-    match value rest with
-    | .error e => .error e
-    | .ok (v, ⟨rest', h⟩) =>
-      have fewer := comma_le rest'
-      match items (comma rest') with
+    if valid : p.getLast?.getD 0 ≠ 0 then
+      match value rest with
       | .error e => .error e
-      | .ok (is, ⟨rest'', h'⟩) => .ok ((some p, v) :: is, ⟨rest'', by simp; omega⟩)
+      | .ok (v, ⟨rest', h⟩) =>
+        have fewer := comma_le rest'
+        match items (comma rest') with
+        | .error e => .error e
+        | .ok (is, ⟨rest'', h'⟩) => .ok ((some ⟨p, valid⟩, v) :: is, ⟨rest'', by simp; omega⟩)
+    else .error "a position must have at least one byte and end in a nonzero byte"
   | t :: ts =>
     match value (t :: ts) with
     | .error e => .error e
@@ -223,7 +225,8 @@ decreasing_by simp_wf; omega
 /-- The envelope's parts, up to its closing brace, onto the file read so
 far: `binders`, `cells` and `root`, each named in quotes. -/
 def envelope (f : File) : (ts : List Tok) → Except String File
-  | .rbrace :: _ => .ok f
+  | [.rbrace] => .ok f
+  | .rbrace :: _ :: _ => .error "unexpected tokens after the document"
   | .text key :: .colon :: rest =>
     if key = "binders" then
       match rest with
@@ -244,6 +247,7 @@ def envelope (f : File) : (ts : List Tok) → Except String File
           envelope { f with cells := f.cells ++ cs } (comma rest')
       | _ => .error s!"cells are in braces, {near rest}"
     else if key = "root" then
+      if f.root.isSome then .error "a document has two roots" else
       match value rest with
       | .error e => .error e
       | .ok (v, ⟨rest', _h⟩) =>
@@ -253,6 +257,16 @@ def envelope (f : File) : (ts : List Tok) → Except String File
   | ts => .error s!"expected binders, cells or root, or the closing brace, {near ts}"
 termination_by ts => ts.length
 decreasing_by all_goals (simp_wf; omega)
+
+/-- A document must consume its entire input. Even another well-formed
+document after the closing brace is an error. -/
+theorem no_trailing (f : File) (t : Tok) (ts : List Tok) :
+    (envelope f (.rbrace :: t :: ts)).isOk = false := by rw [envelope]; rfl
+
+/-- A second root cannot silently replace the first. -/
+theorem one_root (f : File) (v : Syn) (rest : List Tok) :
+    (envelope { f with root := some v } (.text "root" :: .colon :: rest)).isOk = false := by
+  rw [envelope.eq_def]; rfl
 
 /-- A file, from its tokens. -/
 def File.read : List Tok → Except String File
@@ -329,12 +343,12 @@ theorem items_pieces (items : List (Position × Syn)) (indent : Nat) (rest : Lis
   | cons x items =>
     obtain ⟨p, v⟩ := x
     have shape : toks (Syn.itemsPieces indent ((p, v) :: items)) ++ .rbracket :: rest =
-        .blob p :: .colon :: (toks (v.pieces indent) ++
+        .blob p.val :: .colon :: (toks (v.pieces indent) ++
           .comma :: (toks (Syn.itemsPieces indent items) ++ .rbracket :: rest)) := by simp [Syn.itemsPieces]
     obtain ⟨_, first⟩ := value_pieces v indent (.comma :: (toks (Syn.itemsPieces indent items) ++ .rbracket :: rest))
     obtain ⟨_, others⟩ := items_pieces items indent rest
     rw [shape]
-    exact ⟨by simp; omega, by rw [GidText.items, first]; simp only [comma]; rw [others]; rfl⟩
+    exact ⟨by simp; omega, by rw [GidText.items, dite_eq_left p.property, first]; simp only [comma]; rw [others]; rfl⟩
 
 /-- **A record's fields, written, read back as the fields**, up to and
 past the closing brace. -/
@@ -390,7 +404,7 @@ theorem envelope_root (f : File) (root : Option Syn) :
     show envelope _ (toks (([.line 2, .tok (.text "root"), .tok .colon, .space] ++ r.pieces 2 ++ [.tok .comma]) ++
         [.line 0, .tok .rbrace, .line 0])) = _
     rw [shape, envelope.eq_def]
-    simp only [String.reduceEq, ↓reduceIte]
+    simp only [String.reduceEq, Option.isSome_none, Bool.false_eq_true, ↓reduceIte]
     rw [read]
     simp [comma, envelope]
 

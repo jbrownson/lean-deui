@@ -38,7 +38,7 @@ def addItem (items : Elements) (p : Position) (v : Value) : Except String Elemen
   | .cons next _ w rest =>
     if before : compare p next = .lt then .ok (.cons p trivial v (.cons next before w rest))
     else
-      .error s!"a list's positions must increase, without repeats: {String.ofList (Hex.bytesChars p)} is followed by {String.ofList (Hex.bytesChars next)}"
+      .error s!"a list's positions must increase, without repeats: {String.ofList (Hex.bytesChars p.val)} is followed by {String.ofList (Hex.bytesChars next.val)}"
 
 mutual
 /-- The value a written one stands for, given the cell each reference
@@ -93,6 +93,7 @@ def cellOf (binders others : List (String × CellId)) : Ref → Except String Ce
 /-- The document a file stands for, `others` giving cells to the names its
 binders leave out. -/
 def File.document (f : File) (others : List (String × CellId)) : Except String Document := do
+  if ¬ (f.binders.map Prod.fst).Nodup then throw "a binder name occurs twice"
   let cell := cellOf f.binders others
   let cells ← definitions cell f.cells
   match f.root with
@@ -465,6 +466,7 @@ theorem definitions_written (ref : CellId → Ref) (cell : Ref → Except String
 /-- **A document, as a file's tree, is read back as the document.** -/
 theorem File.document_of (d : Document) (lib : Library) (others : List (String × CellId)) :
     (File.of d lib).document others = .ok d := by
+  have unique := bindersOf_distinct (namesFor_usable d lib)
   have perm := cellOrder_perm d lib
   -- Each cell's reference is read back as the cell.
   have back := cellOf_refFor (namesFor d lib) (namesFor_usable d lib) others
@@ -483,13 +485,13 @@ theorem File.document_of (d : Document) (lib : Library) (others : List (String �
   cases root : d.root with
   | none =>
     have whole : d = { cells := d.cells } := by cases d; cases root; rfl
-    simp only [File.document, File.of, read, root, Option.map_none]
+    simp only [File.document, File.of, unique, not_true_eq_false, ↓reduceIte, read, root, Option.map_none]
     rw [whole]
     rfl
   | some r =>
     have value := Value.syn_value (refFor (namesFor d lib)) _ back r
     have whole : d = { root := some r, cells := d.cells } := by cases d; cases root; rfl
-    simp only [File.document, File.of, read, root, Option.map_some, value]
+    simp only [File.document, File.of, unique, not_true_eq_false, ↓reduceIte, read, root, Option.map_some, value]
     rw [whole]
     rfl
 

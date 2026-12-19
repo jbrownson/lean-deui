@@ -320,11 +320,14 @@ theorem openAt_silent (m : Model) (path : Path) (stage : Stage := .pending) (tex
     SilentStep m (m.openAt path stage text label) :=
   ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun h => by simp [Model.openAt] at h⟩
 
-theorem fresh_silent (m : Model) : SilentStep m m.fresh.2 := by
-  unfold Model.fresh
+private theorem withFresh_valid (m : Model) (make : CellId → Model → Model)
+    (ok : ∀ id next, ValidStep next (make id next)) : ValidStep m (m.withFresh make) := by
+  unfold Model.withFresh
   cases m.ids with
-  | nil => exact SilentStep.refl m
-  | cons _ _ => exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, id⟩
+  | nil => exact ValidStep.refl m
+  | cons id rest =>
+    have silent : SilentStep m {m with ids := rest} := ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun h => h⟩
+    exact ValidStep.silent_trans silent (ok id _)
 
 theorem select_silent (m : Model) (o : Occ) (start : Bool := false) : SilentStep m (m.select o start) := by
   unfold Model.select
@@ -448,12 +451,12 @@ theorem putNew_valid (m : Model) (path : Path) (kind : CellId) : ValidStep m (m.
   unfold Model.putNew
   dsimp only
   split
-  · have hf : SilentStep m m.fresh.2 := fresh_silent m
-    cases hw : m.fresh.2.write (m.fresh.2.labelWrites path ++ [.define m.fresh.1 _, .set path (.cell m.fresh.1)]) with
-    | none => exact hf.toValid
-    | some made =>
-      exact ValidStep.silent_trans hf
-        (write_false_fold_valid hw ((unfolded_fold made path).trans (settle_fold _ _ 32)))
+  · apply withFresh_valid
+    intro id next
+    split
+    · rename_i made hw
+      exact write_false_fold_valid hw ((unfolded_fold made path).trans (settle_fold _ _ 32))
+    · exact ValidStep.refl next
   · exact put_valid m path _
 
 theorem customOfferOf_valid (m : Model) (path : Path) (v : Value) :
@@ -485,7 +488,7 @@ theorem basicOffers_valid (m : Model) (path : Path) {o : Model.Offer}
   rcases h with rfl | rfl | rfl
   · exact put_valid m path _
   · exact put_valid m path _
-  · exact ValidStep.silent_trans (fresh_silent m) (put_valid m.fresh.2 path _)
+  · exact withFresh_valid m _ (fun id next => put_valid next path (.cell id))
 
 theorem templates_valid (m : Model) {o : Model.Offer} (h : o ∈ m.templates) :
     ValidStep m (o.take m) := by
@@ -593,7 +596,7 @@ theorem queriedOffers_valid (m : Model) (path : Path) (query : String) {o : Mode
             · exact functionOffers_valid m _ path c name hmem
             · simp only [List.mem_singleton] at hmem; subst hmem; exact href c m
         have hnamed : ∀ x ∈ (if query.isEmpty || Model.oversizedInteger path query || Model.blobQuery path query then [] else [⟨query, "cell", true, fun m =>
-            let (id, m) := m.fresh
+            m.withFresh fun id m =>
             match m.write (m.labelWrites path ++ [.define id (Builtin.named query), .set path (.cell id)]) with
             | some made => (made.unfolded path).rest path
             | none => m⟩] : List Model.Offer), ValidStep m (x.take m) := by
@@ -602,12 +605,12 @@ theorem queriedOffers_valid (m : Model) (path : Path) (query : String) {o : Mode
           · cases hx
           · simp only [List.mem_singleton] at hx; subst hx
             dsimp only
-            have hf := fresh_silent m
-            cases hw : m.fresh.2.write (m.fresh.2.labelWrites path ++ [.define m.fresh.1 (Builtin.named query), .set path (.cell m.fresh.1)]) with
-            | none => exact hf.toValid
+            apply withFresh_valid
+            intro id next
+            cases hw : next.write (next.labelWrites path ++ [.define id (Builtin.named query), .set path (.cell id)]) with
+            | none => exact ValidStep.refl next
             | some made =>
-              exact ValidStep.silent_trans hf
-                (write_false_fold_valid hw ((unfolded_fold made path).trans (rest_silent _ path).toFold))
+              exact write_false_fold_valid hw ((unfolded_fold made path).trans (rest_silent _ path).toFold)
         have htext : ∀ x ∈ (if query.isEmpty || Model.oversizedInteger path query || Model.blobQuery path query then [] else [⟨"\"" ++ query ++ "\"", "text", false, fun m => m.put path (Value.text query)⟩] : List Model.Offer),
             ValidStep m (x.take m) := by
           intro x hx
@@ -688,7 +691,10 @@ theorem labelOffers_valid (m : Model) (path : Path) (query : String) {o : Model.
         · cases h4
         · simp only [List.mem_singleton] at h4
           subst h4
-          exact ((fresh_silent m).trans (openAt_silent _ _ (label := some query))).toValid
+          dsimp only [Model.beginField]
+          apply withFresh_valid
+          intro id next
+          exact (openAt_silent next _ (label := some query)).toValid
 
 theorem offers_valid (m : Model) {o : Model.Offer} (h : o ∈ Model.offers m) : ValidStep m (o.take m) := by
   unfold Model.offers at h
@@ -1116,19 +1122,19 @@ theorem perform_valid (r : Model.Reading) (m : Model) (c : Command) (hmenu : m.m
         dsimp only
         split
         · exact ValidStep.silent_trans
-            (⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, id⟩ : SilentStep m { m with copied := some (m.typedIn sel e).selected })
+            (⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, id⟩ : SilentStep m { m with copied := some (.plain (m.typedIn sel e).selected) })
             (clipboardEdit_valid _ sel _ e.picker)
         · split
           · exact ValidStep.silent_trans
-              (⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, id⟩ : SilentStep m { m with copied := Model.clipping m })
-              (delete_valid r { m with copied := Model.clipping m } { sel with editing := none })
+              (⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, id⟩ : SilentStep m { m with copied := (Model.clipping m).map Clip.gid })
+              (delete_valid r { m with copied := (Model.clipping m).map Clip.gid } { sel with editing := none })
           · exact ValidStep.refl m
       | none =>
         dsimp only
         split
         · exact ValidStep.silent_trans
-            (⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, id⟩ : SilentStep m { m with copied := Model.clipping m })
-            (delete_valid r { m with copied := Model.clipping m } sel)
+            (⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, id⟩ : SilentStep m { m with copied := (Model.clipping m).map Clip.gid })
+            (delete_valid r { m with copied := (Model.clipping m).map Clip.gid } sel)
         · exact ValidStep.refl m
 
 theorem menuClosed_valid (m : Model) : ValidStep m (Model.menuClosed m) where
@@ -1581,6 +1587,19 @@ theorem promptFieldDragged_valid (m made : Model) (carets : Array Nat) (x : Nat)
           · exact Or.inl hm
           · rw [hpr] at hpn; cases hpn
 
+private theorem interrupted_valid (w : Window) (made : Model)
+    (h : w.interrupted = some made) : ValidStep w.m made := by
+  unfold Window.interrupted at h
+  split at h
+  · injection h with h
+    subst made
+    refine ⟨rfl, .nothing rfl rfl rfl, ?_, fun _ _ hq => hq, fun ho => ho⟩
+    intro hr ht
+    cases hsc : w.m.scrub.isSome with
+    | true => simp [hsc] at ht
+    | false => simp [hsc] at ht; exact hr ht
+  · cases h
+
 theorem asked_valid (w : Window) (laid : Unit → Window.Laid) (p : Prompt) (e : App.Event) (made : Model)
     (hp : w.m.prompt = some p) (h : Window.asked w laid p e = some made) : ValidStep w.m made := by
   unfold Window.asked at h
@@ -1609,6 +1628,7 @@ theorem asked_valid (w : Window) (laid : Unit → Window.Laid) (p : Prompt) (e :
       obtain ⟨_, _, hfd⟩ := h
       exact promptFieldDragged_valid w.m made _ _ hfd
     · cases h
+  · exact interrupted_valid w made h
   · cases h
 
 theorem unasked_valid (w : Window) (laid : Unit → Window.Laid) (e : App.Event) (made : Model)
@@ -1695,6 +1715,7 @@ theorem unasked_valid (w : Window) (laid : Unit → Window.Laid) (e : App.Event)
   · injection h with h
     subst made
     exact perform_closed_valid w.reading w.m .quit
+  · exact interrupted_valid w made h
   · cases h
 
 /-! ## 3. Window Lifting (`settled`, `respond`, `step`) -/
@@ -1844,7 +1865,7 @@ theorem step_invariants (w : Window) (e : App.Event) (hs : single e) :
     dsimp only
     rw [← sized_m w d w.width w.height]
     exact EventOk.of_docSame (settled_docSame _)
-  | leave => exact EventOk.refl w.m
+  | leave | preedit _ _ _ => exact EventOk.refl w.m
   | scroll x y dx dy =>
     unfold Window.step Window.respond
     dsimp only [Window.wheel]
@@ -1866,6 +1887,8 @@ theorem step_invariants (w : Window) (e : App.Event) (hs : single e) :
             · simp [hn] at hpr
         · cases ha
     · simp only [Window.noWheelAnswer w dy hpr, ite_eq_right hpr]
+      split
+      · exact EventOk.refl w.m
       by_cases hio : w.inOtherPane (App.pointAt x y) = true
       · simp only [hio, ↓reduceIte]
         cases w.other with
@@ -1913,11 +1936,13 @@ theorem step_invariants (w : Window) (e : App.Event) (hs : single e) :
         · contradiction
         · contradiction
         · contradiction
+        · contradiction
         · next _ _ _ _ heq => cases heq
         · rfl
       | true =>
         have hbn : btn ≠ 0 := fun h => hbd ⟨h, rfl⟩
         split
+        · contradiction
         · contradiction
         · contradiction
         · contradiction

@@ -65,6 +65,11 @@ structure Window where
   otherScroll : Offset := 0
   otherAcross : Offset := 0
   pointer : Option Point := none
+  /-- A manual scroll in the completion card. Keyboard navigation resumes
+  following the selected offer. -/
+  offerStart : Option Nat := none
+  /-- A transient input-method preview, outside the document and history. -/
+  composition : Option Deui.Field := none
   layout : Kept (paneSetting d width m.split.isSome) m := Kept.of _ _
   other : Option (Kept (paneSetting d width true) (Editor.otherModel m)) := none
   /-- What the screen hasn't been told: the edits that take the parts it
@@ -160,6 +165,9 @@ if open) are moved by the layout's derivative, and the parts on the screen by
 theirs. Switching panes swaps the two kept layouts without re-laying them out. -/
 def edited (w : Window) (es : List Model.Edit) : Window :=
   let m' := run Editor.edits es w.m
+  let offerStart := if m'.reveal || es.any (fun
+    | .change (.select _) | .change (.document ..) => true
+    | _ => false) then none else w.offerStart
   let sSplit := paneSetting w.d w.width true
   let s' := paneSetting w.d w.width m'.split.isSome
   let switched : Bool :=
@@ -192,13 +200,13 @@ def edited (w : Window) (es : List Model.Edit) : Window :=
         castKept rfl hEq2
           (w.layout.moved sSplit (Editor.retargetEdits es w.m (Editor.otherModel m')))
       w.notingReset { w with
-        m := m', takenUp := Editor.run_base es w.m w.takenUp,
+        m := m', offerStart, takenUp := Editor.run_base es w.m w.takenUp,
         scroll := w.otherScroll, otherScroll := w.scroll, across := w.otherAcross, otherAcross := w.across,
         layout := layout', other := some other' }
     | none =>
       let made := w.layout.next s' es
       let other' := if m'.split.isSome then some (Kept.of sSplit (Editor.otherModel m')) else none
-      w.noting { w with m := m', takenUp := Editor.run_base es w.m w.takenUp, layout := made.1, other := other' } made.2
+      w.noting { w with m := m', offerStart, takenUp := Editor.run_base es w.m w.takenUp, layout := made.1, other := other' } made.2
   else
     let made := w.layout.next s' es
     let other' : Option (Kept sSplit (Editor.otherModel m')) :=
@@ -219,7 +227,7 @@ def edited (w : Window) (es : List Model.Edit) : Window :=
     let otherScroll' := if refocused then 0 else
       if w.m.split.isNone && m'.split.isSome then w.scroll else w.otherScroll
     w.noting { w with
-      m := m', takenUp := Editor.run_base es w.m w.takenUp,
+      m := m', offerStart, takenUp := Editor.run_base es w.m w.takenUp,
       otherScroll := otherScroll', otherAcross := if refocused then 0 else w.otherAcross,
       layout := made.1, other := other' } made.2
 
@@ -227,7 +235,7 @@ def edited (w : Window) (es : List Model.Edit) : Window :=
 private def fittedSize (w : Window) (d : Density) (width height : Pixels) : Window :=
   let made := w.layout.next (paneSetting d width w.m.split.isSome) []
   let other' := w.other.map fun k => k.moved (paneSetting d width true) []
-  w.noting { w with d, width, height, layout := made.1, other := other' } made.2
+  w.noting { w with d, width, height, offerStart := none, layout := made.1, other := other' } made.2
 
 /-- Clamp the pan to the part of this page wider than its pane. -/
 def withinWidth (w : Window) (x : Offset) (page : Page := w.page) : Offset :=
@@ -299,7 +307,7 @@ def completion (w : Window) (page : Page) : Option Over := do
   let below := baseline + room.descent + w.d.px 4
   let space := max (above - w.bar).count ((w.height : Offset) - below).count
   let row := max (w.d.px Model.lineHeight) (Font.sans.ascent w.look.size + Font.sans.descent w.look.size)
-  let card ← offersCard w.look w.m ((space.toNat - 2 * (w.d.px 1).count) / row.count)
+  let card ← offersCard w.look w.m ((space.toNat - 2 * (w.d.px 1).count) / row.count) w.offerStart
   let left := w.origin.x + at_.x + caretAlong w.look f.text f.caret
   return over (kept w left card) (offerTop w.bar w.height above below card.natural.height) card
 
@@ -473,6 +481,49 @@ def _root_.Progred.Prompt.field? : Prompt → Option Deui.Field
   | .browse b => some b.query
   | _ => none
 
+/-- The visible caret used for both composition and the platform's
+candidate window, after scrolling, clipping and pane positioning. -/
+def inputAt (w : Window) : Option Point := do
+  guard w.m.menu.isNone
+  if let some prompt := w.m.prompt then
+    let f ← prompt.field?
+    let (at_, room) ← w.laid.roomOf (.prompt Prompt.fieldTag)
+    let (carets, start) := pathStretch w.look room.width f
+    let x := carets.getD f.caret 0 - carets.getD start 0
+    return ⟨at_.x + w.d.px fieldPad + x, at_.y⟩
+  let (f, at_, _) ← typing w.m w.presented
+  let (row, col) := lineColOf f.text f.caret
+  let line := (splitLines f.text).getD row ""
+  let x := w.origin.x + at_.x + caretAlong w.look line col
+  let y := w.origin.y + at_.y + Offset.ofDevice (row * (textRows w.look at_).step.count)
+  let left := w.activeX.count
+  let right := (w.activeX + paneWidth w.width w.m.split.isSome).count
+  return ⟨.ofDevice (max (left : Int) (min x.count ((right : Int) - 1))),
+    .ofDevice (max (w.bar.count : Int) (min y.count (w.height.count : Int)))⟩
+
+private def preview (w : Window) (s : String) (start length : Nat) : Window :=
+  let field := ((Deui.Field.of s).span start (start + length))
+  {w with composition := if s.isEmpty || w.inputAt.isNone then none else some field}
+
+/-- The input method owns a temporary field. Its changes cannot modify
+the typed line or the selection being replaced. -/
+def compositionScene (w : Window) : Option Scene := do
+  let field ← w.composition
+  let at_ ← w.inputAt
+  let width := min w.width (w.look.wide field.text + w.d.px 20)
+  let card := pathField w.look width field
+  let left := kept w (at_.x - w.d.px fieldPad) card
+  let top := min (at_.y - card.natural.ascent).count ((w.height : Offset) - card.natural.height).count
+  let shown := over left (.ofDevice (max 0 top)) card
+  return shown.placed.scene.translate shown.at_
+
+/-- Losing focus can swallow the eventual button-up, even while a menu
+or a prompt is open. Keep any edit already made and end its gesture. -/
+def interrupted (w : Window) : Option Model :=
+  if w.m.drag.isSome || w.m.scrub.isSome then
+    some { w.m with drag := none, scrub := none, typingRun := if w.m.scrub.isSome then false else w.m.typingRun }
+  else none
+
 /-- What an event does while a prompt is asking: the keys and what's typed
 are the prompt's, and a press is on one of its buttons, in its path, or
 does nothing. -/
@@ -495,6 +546,7 @@ def asked (w : Window) (laid : Unit → Laid) (p : Prompt) : App.Event → Optio
     | some typed =>
       (pathAt w (laid ()) typed (App.pointAt x y)).bind fun (carets, along) => Model.promptFieldDragged w.m carets along
     | _ => none
+  | .focus false => w.interrupted
   | _ => none
 
 /-- A drawing link can point into a folded section. Resolve it with
@@ -554,12 +606,29 @@ def unasked (w : Window) (laid : Unit → Laid) : App.Event → Option Model
       let moved := Model.menuMoved w.m on
       if moved.menu == w.m.menu then none else some moved
   | .close => some (Model.perform w.reading (Model.menuClosed w.m) .quit)
+  | .focus false => w.interrupted
   | _ => none
+
+/-- Scroll only the offers when the pointer is over an actual row.
+Use the range that fit on screen, including after clamping or a resize. -/
+def offerWheel (w : Window) (e : App.Wheel) : Option Nat := do
+  guard (w.m.menu.isNone && e.dy != 0 && (w.m.selection.bind (·.editing)).any (·.picker))
+  let card ← w.completion w.presented
+  let some (.offer _) := (card.placed.marksAt (App.pointAt e.x e.y - card.at_)).head? | none
+  let rows := card.placed.rooms.filterMap fun
+    | (.offer i, _, _) => some i
+    | _ => none
+  let first ← rows.min?
+  let amount := max 1 (e.dy.abs * 2).toUInt64.toNat
+  let last := w.m.offers.length - rows.length
+  guard (last > 0)
+  return if e.dy > 0 then first - amount else min last (first + amount)
 
 /-- Round and clamp each movement at its own pane. The caller decides
 when to tell the screen about a change of the active page's position. -/
 def wheel (w : Window) (e : App.Wheel) (move : Offset → Offset → Window) : Window :=
   if w.m.prompt.isSome then w
+  else if let some top := w.offerWheel e then { w with offerStart := some top }
   else
     let by_ := Offset.ofDevice (e.dy * (w.d.px 40).count.toFloat).toInt64.toInt
     let pan (page : Page) (across : Offset) :=
@@ -570,6 +639,12 @@ def wheel (w : Window) (e : App.Wheel) (move : Offset → Offset → Window) : W
       | some k => w.scrolledOther (w.withinHeight k.height (w.otherScroll - by_)) (pan ⟨k.pieces⟩ w.otherAcross)
       | none => move (w.withinHeight w.layout.height (w.scroll - by_)) (pan w.page w.across)
     else move (w.withinHeight w.layout.height (w.scroll - by_)) (pan w.page w.across)
+
+/-- Scrolling a card changes no selection or document scroll position,
+even when the menu of offers is above the typing line. -/
+theorem wheel_over_offers (w : Window) (e : App.Wheel) (top : Nat)
+    (free : w.m.prompt = none) (hit : w.offerWheel e = some top) (move : Offset → Offset → Window) :
+    w.wheel e move = { w with offerStart := some top } := by simp [wheel, free, hit]
 
 /-- The browser owns the wheel while it is open. An ordinary dialog
 continues to block scrolling the document behind it. -/
@@ -595,6 +670,7 @@ def respond (w : Window) : App.Event → Window × Option Model
   | .resize width height => ((w.sized w.d (.ofDevice width.toNat) (.ofDevice height.toNat)).settled, none)
   | .density d => ((w.sized d w.width w.height).settled, none)
   | .leave => (w.pointed none, none)
+  | .preedit s start length => (w.preview s start length, none)
   | .scroll x y dx dy => (w.wheel ⟨x, y, dx, dy⟩ (fun s a => w.scrolled s a), w.wheelAnswer dy)
   | .press x y 0 true clicks mods =>
     let p := App.pointAt x y
@@ -615,6 +691,15 @@ def respond (w : Window) : App.Event → Window × Option Model
       | some p => asked w laid p e
       | none => unasked w laid e)
 
+/-- On focus loss a pointer cannot keep selecting text or writing
+numbers. Neither the selection, the prompt nor the document is discarded. -/
+theorem focus_lost (w : Window) :
+    let m := (w.respond (.focus false)).2.getD w.m
+    m.drag = none ∧ m.scrub = none ∧ (w.m.scrub.isSome → m.typingRun = false) ∧
+      m.doc = w.m.doc ∧ m.selection = w.m.selection ∧ m.prompt = w.m.prompt := by
+  cases hp : w.m.prompt <;>
+    simp only [respond, hp, asked, unasked, interrupted] <;> split <;> simp_all
+
 /-- Whether a window's model has its selection where the window doesn't
 draw it, for settling to land. A handler does better to leave it
 somewhere itself. -/
@@ -628,6 +713,27 @@ def step (w : Window) (e : App.Event) : Window :=
   match w.respond e with
   | (w, some m) => (w.edited m.emitted).settled
   | (w, none) => w
+
+/-- A composing key belongs to the input method. A commit goes through
+ordinary text input once, replacing the original selection. -/
+def input (w : Window) (event : App.Event) : Window :=
+  match event with
+  | .key .. => if w.composition.isSome then w else w.step event
+  | .focus false | .press _ _ _ true .. | .text _ => { (w.step event) with composition := none }
+  | _ => w.step event
+
+/-- Even a sequence of composition updates leaves the entire editor
+model unchanged, including prompts, drafts and history. -/
+theorem preedit_model (w : Window) (s : String) (start length : Nat) :
+    (w.input (.preedit s start length)).m = w.m := rfl
+
+/-- Shortcuts during composition cannot act on the selected value. -/
+theorem composing_key (w : Window) (code mods : UInt32) (active : w.composition.isSome) :
+    w.input (.key code true mods) = w := by simp [input, active]
+
+/-- A commit acts exactly like typing its text and clears the preview. -/
+theorem commit_text (w : Window) (s : String) :
+    w.input (.text s) = { (w.step (.text s)) with composition := none } := rfl
 
 /-- Scrub positions are relative to the press. Only the endpoint is
 needed for the next picture, including when a prior reply just arrived. -/
@@ -870,14 +976,17 @@ theorem respond_grounded (w : Window) (e : App.Event) (g : w.Grounded) : (w.resp
   · exact settled_grounded _
   · exact settled_grounded _
   · exact g
+  · exact g
   · dsimp only [wheel]
     split
     · exact g
     · split
+      · exact g
       · split
-        · exact g
+        · split
+          · exact g
+          · exact scrolled_grounded _ _ _ g
         · exact scrolled_grounded _ _ _ g
-      · exact scrolled_grounded _ _ _ g
   · dsimp only
     split
     · exact g
@@ -1094,7 +1203,7 @@ def layers (w : Window) (laid : Laid) : Scene × Scene :=
   let (back, front) := paneHighlights w laid.page w.view true (hovered w laid)
   let washes := back.map .shape
   let accents := if front.isEmpty then [] else [Scene.group w.origin front]
-  let overs := laid.overs.map fun o => o.placed.scene.translate o.at_
+  let overs := (laid.overs.map fun o => o.placed.scene.translate o.at_) ++ w.compositionScene.toList
   match w.other, w.m.split with
   | some k, some _ =>
     let half : Pixels := w.width.half
@@ -1261,14 +1370,17 @@ theorem respond_follows (w : Window) (e : App.Event) : w.Follows (w.respond e).1
   · exact (sized_follows w _ _ _).trans (settled_follows _)
   · exact (sized_follows w _ _ _).trans (settled_follows _)
   · exact pointed_follows w _
+  · exact ⟨[], (List.append_nil _).symm, fun _ _ => rfl⟩
   · dsimp only [wheel]
     split
     · exact Follows.refl w
     · split
+      · exact ⟨[], (List.append_nil _).symm, fun _ _ => rfl⟩
       · split
-        · exact scrolledOther_follows w _ _
+        · split
+          · exact scrolledOther_follows w _ _
+          · exact scrolled_follows w _ _
         · exact scrolled_follows w _ _
-      · exact scrolled_follows w _ _
   · dsimp only
     split
     · exact Follows.refl w
@@ -1309,9 +1421,11 @@ private theorem turns (es : List App.Wheel) (w b : Window) (h : w.sent = b.sent)
       simp only [turn, wheel]
       split <;> try rfl
       split <;> try rfl
+      split <;> try rfl
       split <;> rfl
     have stillFree : (turn w e).m.prompt.isSome ≠ true := by
       simp only [turn, wheel, ite_eq_right free]
+      split <;> try exact free
       split
       · split <;> exact free
       · exact free
@@ -1329,7 +1443,9 @@ private theorem turns (es : List App.Wheel) (w b : Window) (h : w.sent = b.sent)
       have free' : b.m.prompt.isSome ≠ true := by rw [eq] at free; exact free
       rw [eq]
       have pane : { b with pending := w.pending }.inOtherPane = b.inOtherPane := rfl
-      simp only [turn, App.Wheel.event, step, respond, noWheelAnswer b e.dy free', wheel, pane]
+      have card : { b with pending := w.pending }.offerWheel e = b.offerWheel ⟨e.x, e.y, e.dx, e.dy⟩ := rfl
+      simp only [turn, App.Wheel.event, step, respond, noWheelAnswer b e.dy free', wheel, pane, card]
+      split <;> try rfl
       split <;> try rfl
       split
       · split

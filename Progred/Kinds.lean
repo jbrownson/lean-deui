@@ -99,16 +99,45 @@ def text? (v : Value) : Option String :=
 
 def bytes8 (n : UInt64) : List UInt8 := (List.range 8).map fun i => (n >>> (8 * i).toUInt64).toUInt8
 
-def word8 (b : List UInt8) : UInt64 :=
-  ((b.take 8).reverse).foldl (fun acc x => acc <<< 8 ||| x.toUInt64) 0
+/-- Both kinds of machine number require the entire eight-byte payload. -/
+def word8 (b : List UInt8) : Option UInt64 :=
+  if b.length == 8 then some (b.reverse.foldl (fun acc x => acc * 256 + x.toUInt64) 0)
+  else none
 
-def u64 (n : Nat) : Value := literal Kinds.u64 (bytes8 n.toUInt64)
+def u64 (n : UInt64) : Value := literal Kinds.u64 (bytes8 n)
 
-def u64? (v : Value) : Option Nat := (v.literal? Kinds.u64).map fun b => (word8 b).toNat
+def u64? (v : Value) : Option Nat := ((v.literal? Kinds.u64).bind word8).map UInt64.toNat
 
 def f64 (x : Float) : Value := literal Kinds.f64 (bytes8 x.toBits)
 
-def f64? (v : Value) : Option Float := (v.literal? Kinds.f64).map fun b => Float.ofBits (word8 b)
+def f64? (v : Value) : Option Float := ((v.literal? Kinds.f64).bind word8).map Float.ofBits
+
+set_option maxHeartbeats 800000 in
+/-- Reading a freshly encoded payload preserves every bit, including the
+high byte and floating-point sign and exponent bits. -/
+theorem word8_bytes8 (x : UInt64) : word8 (bytes8 x) = some x := by
+  unfold bytes8
+  rw [show List.range 8 = [0,1,2,3,4,5,6,7] by rfl]
+  simp only [word8, List.length_map]
+  apply congrArg some
+  apply UInt64.toNat_inj.mp
+  have bound := x.toNat_lt
+  simp [UInt64.toNat_add, UInt64.toNat_mul, UInt64.toNat_shiftRight, Nat.shiftRight_eq_div_pow]
+  omega
+
+/-- No short payload is padded and no long payload is truncated, even
+when its first eight bytes would be a valid number. -/
+theorem word8_size (bytes : List UInt8) : (word8 bytes).isSome ↔ bytes.length = 8 := by
+  unfold word8
+  split <;> simp_all
+
+/-- Only well-sized literals can be treated as numbers by the editor. -/
+theorem literal_sizes (v : Value) :
+    (v.u64?.isSome ↔ ∃ b, v.literal? Kinds.u64 = some b ∧ b.length = 8) ∧
+    (v.f64?.isSome ↔ ∃ b, v.literal? Kinds.f64 = some b ∧ b.length = 8) := by
+  constructor
+  · cases h : v.literal? Kinds.u64 <;> simp [u64?, h, word8_size]
+  · cases h : v.literal? Kinds.f64 <;> simp [f64?, h, word8_size]
 
 end Value
 

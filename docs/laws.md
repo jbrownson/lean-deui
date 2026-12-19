@@ -101,6 +101,11 @@ Proved already, of the parts:
 
 | law | says |
 | --- | --- |
+| `Position.spread_length`, `Position.spread_ordered` | every length gets exactly that many distinct addresses in increasing order |
+| `Value.listOf_values` | reading the constructed list yields every original value, in order, including repeats |
+| `Position.between_strict`, `Spec.insert_preserves` | insertion at any gap adds one entry there, preserving every previous key and value |
+| `Model.withFresh_supply` | creation uses a supplied cell ID or leaves the model alone when the supply is empty |
+| `Value.word8_bytes8`, `Value.literal_sizes` | every machine word comes back intact and numeric decoding requires exactly eight bytes |
 | `Model.write_doc` | writes give the document the plain definition of each write gives |
 | `Model.write_undone` | a write, undone, gives the document, the folds and the selection (at rest) there were, and the undo steps there were |
 | `Model.enact_joined` | a keystroke in a run of typing joins the run's step: one undo takes the whole run back |
@@ -458,6 +463,11 @@ clipboard gets or gives. These are of the model's two halves: what's put
 on the clipboard (`Model.clipping`) and what a text from it does
 (`Model.pasted`).
 
+`Protocol.paste_plain`, `Protocol.paste_structure` and `Protocol.paste_invalid`
+specify which reader the clipboard tag selects and what happens if a
+structural copy is damaged. `GidText.write_no_null` ensures a serialized
+document survives a NUL-terminated text channel.
+
 ### 4.1 What's copied reads back
 
 ```lean
@@ -510,6 +520,8 @@ in `Progred/Protocol.lean` and re-exported in `Progred/Spec.lean`:
 
 | law | says |
 | --- | --- |
+| `Spec.position_import` | every element of an unnumbered list receives an increasing key and survives in order |
+| `Spec.duplicate_binder`, `GidText.one_root`, `GidText.no_trailing` | duplicate binder names, a second root and tokens after the document are rejected |
 | `GidText.load_write` | a document written as text, and read, is that document |
 | `Spec.save_snapshot` | the bytes sent to the file load as exactly the document marked clean on success, after any paste in the same batch |
 | `Spec.save_then_open_doc` | saving via `Protocol.savePayload` and opening via `Protocol.openText` gives the exact same document, clears `dirty`, `prompt`, and `openAsked`, and records the file path |
@@ -525,8 +537,10 @@ and Save asks for a path. `Spec.example_error` says a parse failure only
 clears the request. The default build also parses each example in the menu.
 
 The save laws describe the request and the answer. Whether the file
-system writes those bytes is an assumption. The in-memory runner was
-also checked with a simultaneous paste and save.
+system writes those bytes is an assumption. `Spike/integrity.sh` tests
+that boundary with a file-size limit and injected sync and rename
+failures. The in-memory runner also checks a simultaneous paste and save,
+and a save followed by another edit within one batch.
 
 ## 6. The view (refinement laws)
 

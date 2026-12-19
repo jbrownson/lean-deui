@@ -23,6 +23,14 @@ target text.o pkg : System.FilePath := do
       s!"-DDEUI_FONT_SANS={font "NotoSans-Regular.ttf"}", s!"-DDEUI_FONT_MONO={font "NotoSansMono-Regular.ttf"}"]
     #["-fPIC", "-O2"] "cc"
 
+target save.o pkg : System.FilePath := do
+  let src ← inputTextFile (pkg.dir / "native" / "save.c")
+  buildO (pkg.buildDir / "native" / "save.o") src
+    #["-I", (← getLeanIncludeDir).toString] #["-fPIC", "-O2"] "cc"
+
+extern_lib libsave pkg := do
+  buildStaticLib (pkg.staticLibDir / nameToStaticLib "save") #[← save.o.fetch]
+
 extern_lib libtext pkg := do
   buildStaticLib (pkg.staticLibDir / nameToStaticLib "text") #[← text.o.fetch]
 
@@ -113,8 +121,13 @@ lean_exe progred_measure where
 candidate laws (`Spike/Candidates.lean`): statements with no proofs, built
 so that each still means something of the code as it is. -/
 lean_lib Spike where
-  roots := #[`Spike.Script, `Spike.Notebook, `Spike.Shown, `Spike.Candidates]
+  roots := #[`Spike.Walk, `Spike.Script, `Spike.Notebook, `Spike.Shown, `Spike.Candidates]
 
 /-- Prints how wide some texts are in each font. -/
 lean_exe text_widths where
   root := `Spike.Widths
+
+/-- File replacement and clipboard checks at the native boundary. -/
+lean_exe progred_integrity where
+  root := `Spike.Integrity
+  moreLinkObjs := #[libscreen]

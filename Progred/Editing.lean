@@ -52,7 +52,7 @@ def openAt (m : Model) (path : Path) (stage : Stage := .pending) (text : String 
 
 /-- Accepting a fresh label only opens the value slot. -/
 def beginField (m : Model) (path : Path) (name : String) : Model :=
-  let (id, m) := m.fresh
+  m.withFresh fun id m =>
   m.openAt (path ++ [.key id]) (label := some name)
 
 /-- A label definition is part of the write that supplies its first value. -/
@@ -144,7 +144,7 @@ def putNew (m : Model) (path : Path) (kind : CellId) : Model :=
   let record := Value.ofKind kind extra
   if kind == Kinds.lambda || kind == Kinds.valueWrapper || kind == Kinds.def_ ||
       kind == Kinds.startingPoint then
-    let (id, m) := m.fresh
+    m.withFresh fun id m =>
     match m.write (m.labelWrites path ++ [.define id record, .set path (.cell id)]) with
     | some made => (made.unfolded path).settle path
     | none => m
@@ -265,7 +265,7 @@ def customOffers (m : Model) (path : Path) : List Offer :=
 def basicOffers (path : Path) : List Offer := [
   ⟨"list", "[", true, fun m => m.put path (.list .nil)⟩,
   ⟨"record", "{", true, fun m => m.put path (.record .nil)⟩,
-  ⟨"cell", "(", true, fun m => let (id, m) := m.fresh; m.put path (.cell id)⟩]
+  ⟨"cell", "(", true, fun m => m.withFresh fun id m => m.put path (.cell id)⟩]
 
 /-- A library contributes a named starting point by declaring an ordinary
 cell with `name` and `value`. Ignore incomplete or shadowed declarations. -/
@@ -509,7 +509,7 @@ def queriedOffers (m : Model) (path : Path) (query : String) : List Offer :=
     let custom := matchingOffers query (customOffers m path)
     let readings : List Offer :=
       (match parseNat? query with
-        | some n => [⟨query, "u64", false, fun m => m.put path (Value.u64 n)⟩]
+        | some n => [⟨query, "u64", false, fun m => m.put path (Value.u64 n.toUInt64)⟩]
         | none => []) ++
       (match parseFloat? query with
         | some x => [⟨query, "f64", false, fun m => m.put path (Value.f64 x)⟩]
@@ -528,7 +528,7 @@ def queriedOffers (m : Model) (path : Path) (query : String) : List Offer :=
     let named : List Offer :=
       if noFallback then []
       else [⟨query, "cell", true, fun m =>
-        let (id, m) := m.fresh
+        m.withFresh fun id m =>
         match m.write (m.labelWrites path ++ [.define id (Builtin.named query), .set path (.cell id)]) with
         | some made => (made.unfolded path).rest path
         | none => m⟩]
@@ -1056,7 +1056,7 @@ as one, or a text. -/
 def plainValue (text : String) : Value :=
   let trimmed := text.trimAscii.toString
   match parseNat? trimmed with
-  | some n => Value.u64 n
+  | some n => Value.u64 n.toUInt64
   | none => match parseFloat? trimmed with
     | some x => Value.f64 x
     | none => Value.text text
@@ -1079,8 +1079,7 @@ value, as it is with no line being typed: at the selection, in place of
 what's there, the root of the document the text is, with the definitions
 it brings that the document doesn't have, or the text itself.
 
-The Rust version tells a copied structure from text by a clipboard format
-of its own; here the clipboard is text, and what it reads as decides. -/
+Only a tagged structure supplies a document. -/
 def pasted (m : Model) (text : String) (clip : Option Document) : Model :=
   match m.selection with
   | none => m
@@ -1467,7 +1466,7 @@ def browseReply (r : Reading) (m : Model) (answer : BrowseReply) : Model :=
     visit r { m with prompt := none, drag := none } dest (m.here :: m.trail)
   | none =>
     { m with prompt := some (.browse answer.browser), menu := none, drag := none,
-             copied := answer.copy <|> m.copied, pasteAsked := answer.paste || m.pasteAsked }
+             copied := answer.copy.map Clip.plain <|> m.copied, pasteAsked := answer.paste || m.pasteAsked }
 
 def browseRows (m : Model) (b : Browser) : List Graph.Row :=
   let rows := Graph.rows m b.view
@@ -1637,7 +1636,7 @@ def perform (r : Reading) (m : Model) : Command → Model
   | .redo => restStepped r m.redone
   -- With some of the text being typed selected, that's what's copied or
   -- cut; else the value at the selection, a line being typed in too.
-  | .copy => { m with copied := m.typedSelected <|> clipping m }
+  | .copy => { m with copied := m.typedSelected.map Clip.plain <|> (clipping m).map Clip.gid }
   | .paste => { m with pasteAsked := true }
   | .selectParent =>
     match m.parentPath? with
@@ -1682,13 +1681,13 @@ def perform (r : Reading) (m : Model) : Command → Model
       match sel.editing with
       | some e =>
         let f := m.typedIn sel e
-        if f.selecting then clipboardEdit { m with copied := some f.selected } sel (f.put "") e.picker
+        if f.selecting then clipboardEdit { m with copied := some (.plain f.selected) } sel (f.put "") e.picker
         else if !e.picker && sel.stage == .edge && m.doc.writable m.library sel.path then
-          delete r { m with copied := clipping m } { sel with editing := none }
+          delete r { m with copied := (clipping m).map Clip.gid } { sel with editing := none }
         else m
       | none =>
         if sel.stage == .edge && m.doc.writable m.library sel.path then
-          delete r { m with copied := clipping m } sel
+          delete r { m with copied := (clipping m).map Clip.gid } sel
         else m
     | none => m
 
@@ -1809,7 +1808,7 @@ def promptKey (r : Reading) (m : Model) (p : Prompt) (code mods : UInt32) : Mode
     | .path saving typed _ =>
       if command && code == 'v'.toNat.toUInt32 then { m with pasteAsked := true }
       else match fieldKey typed code mods with
-        | some (typed, copy) => { m with prompt := some (.path saving typed none), copied := copy <|> m.copied }
+        | some (typed, copy) => { m with prompt := some (.path saving typed none), copied := copy.map Clip.plain <|> m.copied }
         | none => m
     | .browse _ | .discard _ _ | .file _ _ _ => m
 

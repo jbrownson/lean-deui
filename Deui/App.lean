@@ -29,6 +29,9 @@ inductive Event where
   | move (x y : Float)
   | key (code : UInt32) (down : Bool) (mods : UInt32)
   | text (t : String)
+  /-- A composition preview and the input method's selection. Only
+  a later text event commits it. Empty previews cancel composition. -/
+  | preedit (text : String) (start length : Nat)
   | scroll (x y dx dy : Float)
   | close
   | leave

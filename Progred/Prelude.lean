@@ -27,8 +27,13 @@ def words (content : String) : Value := call Layout.words [(Layout.wordsContent,
 def faint (content : String) : Value := call Layout.faint [(Layout.faintContent, Value.text content)]
 def center (child : Value) : Value := call Layout.center [(Layout.centerChild, child)]
 def rule : Value := call Layout.rule []
+/-- Layout functions take Lean naturals. Leave an out-of-range argument
+visible in the returned call instead of wrapping to an unrelated size or color. -/
+private def layoutNumber (n : Nat) : Value :=
+  if n < UInt64.size then Value.u64 n.toUInt64 else Value.text s!"{n} exceeds u64"
+
 def pad (amount : Nat) (child : Value) : Value :=
-  call Layout.pad [(Layout.padAmount, Value.u64 amount), (Layout.padChild, child)]
+  call Layout.pad [(Layout.padAmount, layoutNumber amount), (Layout.padChild, child)]
 def panes (left right : Value) : Value :=
   call Layout.panes [(Layout.panesLeft, left), (Layout.panesRight, right)]
 def border (child : Value) : Value := call Layout.border [(Layout.borderChild, child)]
@@ -97,43 +102,43 @@ def toNat (x : Float) : Nat :=
 /-- A 2D drawing canvas of `width × height` logical units containing `shapes`. -/
 def drawing (width height : Nat) (shapes : List Value) : Value :=
   call Layout.drawing
-    [(Layout.drawingWidth, Value.u64 width),
-     (Layout.drawingHeight, Value.u64 height),
+    [(Layout.drawingWidth, layoutNumber width),
+     (Layout.drawingHeight, layoutNumber height),
      (Layout.drawingShapes, items shapes)]
 
 def line (x1 y1 x2 y2 thick : Float) (color : Nat) : Value :=
   call Layout.line
     [(Layout.lineX1, Value.f64 x1), (Layout.lineY1, Value.f64 y1),
      (Layout.lineX2, Value.f64 x2), (Layout.lineY2, Value.f64 y2),
-     (Layout.lineThick, Value.f64 thick), (Layout.lineColor, Value.u64 color)]
+     (Layout.lineThick, Value.f64 thick), (Layout.lineColor, layoutNumber color)]
 
 def circle (x y r : Float) (color : Nat) : Value :=
   call Layout.circle
     [(Layout.circleX, Value.f64 x), (Layout.circleY, Value.f64 y),
-     (Layout.circleRadius, Value.f64 r), (Layout.circleColor, Value.u64 color)]
+     (Layout.circleRadius, Value.f64 r), (Layout.circleColor, layoutNumber color)]
 
 def rect (x y width height : Float) (color : Nat) : Value :=
   call Layout.rect
     [(Layout.rectX, Value.f64 x), (Layout.rectY, Value.f64 y),
      (Layout.rectW, Value.f64 width), (Layout.rectH, Value.f64 height),
-     (Layout.rectColor, Value.u64 color)]
+     (Layout.rectColor, layoutNumber color)]
 
 def point (x y : Float) : Value :=
   call Layout.point [(Layout.pointX, Value.f64 x), (Layout.pointY, Value.f64 y)]
 
 def polygon (points : List Value) (color : Nat) : Value :=
-  call Layout.polygon [(Layout.polygonPoints, items points), (Layout.polygonColor, Value.u64 color)]
+  call Layout.polygon [(Layout.polygonPoints, items points), (Layout.polygonColor, layoutNumber color)]
 
 def polyline (points : List Value) (thick : Float) (color : Nat) : Value :=
   call Layout.polyline
     [(Layout.polylinePoints, items points), (Layout.polylineThick, Value.f64 thick),
-     (Layout.polylineColor, Value.u64 color)]
+     (Layout.polylineColor, layoutNumber color)]
 
 def label (x y : Float) (text : String) (size color : Nat) : Value :=
   call Layout.label
     [(Layout.labelX, Value.f64 x), (Layout.labelY, Value.f64 y),
-     (Layout.labelText, Value.text text), (Layout.labelSize, Value.u64 size),
-     (Layout.labelColor, Value.u64 color)]
+     (Layout.labelText, Value.text text), (Layout.labelSize, layoutNumber size),
+     (Layout.labelColor, layoutNumber color)]
 
 /-- Attach a source cell link to a 2D drawing shape so hovering/Command-clicking
 links between the drawing and the cell in the document. -/

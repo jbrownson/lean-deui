@@ -7,6 +7,77 @@ import Progred.Spec
 /-! Progred's laws' axioms, checked by `lake build`: it fails on a `sorry`
 or a new axiom. -/
 
+/-! ## Integrity at construction, import and input boundaries -/
+
+/-- info: 'Progred.Value.listOf_values' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Value.listOf_values
+
+/-- info: 'Progred.Spec.insert_preserves' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.insert_preserves
+
+/-- info: 'Progred.Ordered.toList_ofList' depends on axioms: [propext] -/
+#guard_msgs in #print axioms Progred.Ordered.toList_ofList
+
+/-- info: 'Progred.Position.between_strict' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Position.between_strict
+
+/-- info: 'Progred.Position.spread_ordered' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Position.spread_ordered
+
+/-- info: 'Progred.Position.spread_length' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Position.spread_length
+
+/-- info: 'Progred.Value.word8_size' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Value.word8_size
+
+/-- info: 'Progred.Value.literal_sizes' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Value.literal_sizes
+
+/-- info: 'Progred.Value.word8_bytes8' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Value.word8_bytes8
+
+/-- info: 'Progred.GidText.no_trailing' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.GidText.no_trailing
+
+/-- info: 'Progred.GidText.one_root' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.GidText.one_root
+
+/-- info: 'Progred.GidText.write_no_null' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.GidText.write_no_null
+
+/-- info: 'Progred.Protocol.paste_plain' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Protocol.paste_plain
+
+/-- info: 'Progred.Protocol.paste_invalid' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Protocol.paste_invalid
+
+/-- info: 'Progred.Protocol.paste_structure' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Protocol.paste_structure
+
+/-- info: 'Progred.Boxed.Window.focus_lost' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Boxed.Window.focus_lost
+
+/-- info: 'Progred.Boxed.Window.wheel_over_offers' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Boxed.Window.wheel_over_offers
+
+/-- info: 'Progred.Model.withFresh_supply' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Model.withFresh_supply
+
+/-- info: 'Progred.Boxed.Window.preedit_model' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Boxed.Window.preedit_model
+
+/-- info: 'Progred.Boxed.Window.composing_key' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Boxed.Window.composing_key
+
+/-- info: 'Progred.Boxed.Window.commit_text' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Boxed.Window.commit_text
+
+/-- info: 'Progred.Spec.position_import' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.position_import
+
+/-- info: 'Progred.Spec.duplicate_binder' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.duplicate_binder
+
 /-! ## Product Specification Laws (`Progred/Spec.lean`) -/
 
 /-- info: 'Progred.Spec.undo_history' depends on axioms: [propext, Classical.choice, Quot.sound] -/

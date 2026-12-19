@@ -84,6 +84,13 @@ structure LibrarySource where
   path : String
   ids : List CellId
 
+/-- Only a copied value carries the document format. Selected text is
+literal even if it happens to spell a complete document. -/
+inductive Clip where
+  | plain (text : String)
+  | gid (text : String)
+  deriving DecidableEq, Inhabited
+
 /-- The editor's state: what the view reads of it (`Read`), and the rest,
 which is set freely. -/
 structure Model extends Read where
@@ -123,7 +130,7 @@ structure Model extends Read where
   /-- What the window is asking, if anything. -/
   prompt : Option Prompt := none
   /-- Text waiting to go to the clipboard, and whether a paste was asked. -/
-  copied : Option String := none
+  copied : Option Clip := none
   pasteAsked : Bool := false
   /-- Whether the selection is to be scrolled into the window, once it's
   laid out. -/
@@ -1099,11 +1106,21 @@ theorem joined_past (m : Model) (cs : List Change) (step : List Change) (rest : 
   rw [past_undo _ (enact_undo_ne_nil _ _ _), past_undo m (by simp [h])]
   simp only [past, hb.doc, hu]
 
-/-- A fresh cell id, and the model without it. -/
-def fresh (m : Model) : CellId × Model :=
+/-- Only the system supplies new identities. An exhausted pool must never
+turn two independent insertions into writes to the same fallback cell. -/
+def withFresh (m : Model) (make : CellId → Model → Model) : Model :=
   match m.ids with
-  | id :: rest => (id, { m with ids := rest })
-  | [] => (default, m)
+  | id :: rest => make id { m with ids := rest }
+  | [] => m
+
+/-- A creation request either receives the next supplied id, consuming it
+once, or leaves the entire model unchanged. -/
+theorem withFresh_supply (m : Model) (make : CellId → Model → Model) :
+    (m.ids = [] → m.withFresh make = m) ∧
+    (∀ id rest, m.ids = id :: rest → m.withFresh make = make id {m with ids := rest}) := by
+  constructor
+  · intro h; simp [withFresh, h]
+  · intro id rest h; simp [withFresh, h]
 
 /-! ## The selection -/
 

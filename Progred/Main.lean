@@ -1,5 +1,5 @@
 import Progred.Outside
-import Deui.Screen
+import Progred.Clipboard
 
 /-! Progred, in a window: `progred [file.gid]`. The File menu opens another
 file, saves to this one or another, and quits. -/
@@ -28,6 +28,9 @@ unsafe def loop (screen : Screen.Window) (give : Model → IO (List Model.Edit))
     titled.set title
   let w ←
     if redraw || outsideChanged then do
+      if let some at_ := w.inputAt then
+        let rows := Boxed.textRows w.look at_
+        screen.inputArea at_.x.count.toNat.toUInt32 rows.top.count.toNat.toUInt32 rows.height.count.toUInt32
       screen.edit w.frame
       screen.draw Editor.paper
       pure w.sent
@@ -77,9 +80,8 @@ unsafe def main (args : List String) : IO Unit := do
       Screen.askFile saving "GID" "gid" start
     answer := Screen.fileAnswer
     ask := fun question accept => Screen.ask "Progred" question accept "Cancel" }
-  let give := Outside.editsAsync rt memo projections async Outside.Files.onDisk dialogs
-    ⟨Screen.clipboardSet, Screen.clipboardGet⟩
-  let screen ← Screen.Window.open "Progred" 1000 720
+  let give := Outside.editsAsync rt memo projections async Outside.Files.onDisk dialogs systemClipboard
+  let screen ← Screen.Window.open "Progred" 1000 720 true
   let (width, height) ← screen.size
   let initModel : Model := {
     doc, sessionLib := flagLibs.cells, sessionSources := flagLibs.sources,

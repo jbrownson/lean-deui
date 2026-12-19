@@ -21,6 +21,72 @@ abbrev stopItems := ViewLaws.stopItems
 abbrev boxStops := ViewLaws.boxStops
 abbrev StopsConsistent := ViewLaws.StopsConsistent
 
+/-- Giving positions to an unnumbered list in a file preserves all its
+elements in order and produces strictly increasing keys. -/
+theorem position_import (vs : List GidText.Syn) :
+    ∃ ps, GidText.positioned (vs.map fun v => (none, v)) = .ok ps ∧
+      ps.map Prod.snd = vs ∧ (ps.map Prod.fst).Pairwise (fun a b => compare a b = .lt) := by
+  refine ⟨(Position.spread vs.length).zip vs, ?_, List.map_snd_zip (by simp), ?_⟩
+  · cases vs <;> simp [GidText.positioned, GidText.positions?, List.map_map, Function.comp_def]
+  · rw [List.map_fst_zip (by simp)]
+    exact Position.spread_ordered _
+
+/-- A file that binds a name twice must fail before any reference can be
+resolved against the wrong cell. -/
+theorem duplicate_binder (f : GidText.File) (others : List (String × CellId))
+    (duplicate : ¬ (f.binders.map Prod.fst).Nodup) : (f.document others).isOk = false := by
+  simp [GidText.File.document, duplicate]
+  rfl
+
+private theorem set_in_gap (before after : List (Position × Value)) (p : Position) (v : Value)
+    (left : ∀ x ∈ before, compare x.1 p = .lt)
+    (right : ∀ x ∈ after, compare p x.1 = .lt) :
+    Sorted.set (before ++ after) p v = before ++ (p, v) :: after := by
+  induction before with
+  | nil => exact Sorted.set_before after p v right
+  | cons x xs ih =>
+    obtain ⟨k, w⟩ := x
+    have gt : compare p k = .gt := Std.OrientedCmp.gt_of_lt (left _ (List.mem_cons_self ..))
+    simp [Sorted.set, gt, ih (fun x h => left x (List.mem_cons_of_mem _ h))]
+
+/-- Inserting at any gap adds exactly one element there. All previous
+values and their addresses survive, including the ones on either side. -/
+theorem insert_preserves (items : Elements) (before after : List (Position × Value))
+    (atGap : items.toList = before ++ after) (v : Value) :
+    let p := Position.between (before.getLast?.map Prod.fst) (after.head?.map Prod.fst)
+    (items.set p trivial v).toList = before ++ (p, v) :: after := by
+  have sorted := items.ascending
+  rw [atGap, List.pairwise_append] at sorted
+  obtain ⟨earlier, later, across⟩ := sorted
+  have gap := Position.between_strict (before.getLast?.map Prod.fst) (after.head?.map Prod.fst) (by
+    intro a ha b hb
+    obtain ⟨x, hx, rfl⟩ := Option.map_eq_some_iff.mp ha
+    obtain ⟨y, hy, rfl⟩ := Option.map_eq_some_iff.mp hb
+    exact across x (List.mem_of_mem_getLast? hx) y (List.mem_of_mem_head? hy))
+  dsimp only
+  rw [Ordered.toList_set, atGap]
+  apply set_in_gap
+  · intro x hx
+    cases h : before.getLast? with
+    | none => simp [List.getLast?_eq_none_iff.mp h] at hx
+    | some y =>
+      have lt := gap.1 y.1 (by simp [h])
+      rw [h] at lt
+      obtain ⟨ys, e⟩ := List.getLast?_eq_some_iff.mp h
+      rw [e, List.pairwise_append] at earlier
+      simp only [e, List.mem_append, List.mem_singleton] at hx
+      rcases hx with mem | rfl
+      · exact Std.TransCmp.lt_trans (earlier.2.2 x mem y (by simp)) lt
+      · exact lt
+  · intro x hx
+    cases after with
+    | nil => cases hx
+    | cons y ys =>
+      have lt := gap.2 y.1 rfl
+      rcases List.mem_cons.mp hx with rfl | mem
+      · exact lt
+      · exact Std.TransCmp.lt_trans lt ((List.pairwise_cons.mp later).1 x mem)
+
 /-! ## 1. Whole-Event Document, Undo & Safety Laws (`Window.step`) -/
 
 /-- An atomic event preserves the document and both stacks, pushes a
@@ -438,13 +504,14 @@ theorem decimal_edit (m : Model) (path : Path) (v : Value) (n : Nat) (s : String
   rw [← result]
   cases m.write ws true <;> rfl
 
-/-- A new field name is only a proposed label until the value is supplied.
-It neither dirties a saved document nor consumes undo or redo history. -/
+/-- A proposed field name leaves the document and both history stacks
+alone. With a supplied ID the name awaits a value. Without one the
+whole model stays unchanged. -/
 theorem begin_field (m : Model) (path : Path) (name : String) :
     let next := m.beginField path name
     next.doc = m.doc ∧ next.dirty = m.dirty ∧ next.undo = m.undo ∧ next.redo = m.redo ∧
-      (next.selection.bind (·.newLabel)) = some name := by
-  unfold Model.beginField Model.fresh
+      (if m.ids.isEmpty then next = m else (next.selection.bind (·.newLabel)) = some name) := by
+  unfold Model.beginField Model.withFresh
   cases m.ids <;> exact ⟨rfl, rfl, rfl, rfl, rfl⟩
 
 /-- Mapping any character index `i ≤ s.length` to `(row, col)` and back
@@ -573,7 +640,7 @@ theorem cut_then_paste_restores (r : Model.Reading) (m : Model) (sel : Selection
       Model.holeDrawn made sel.path = true) :
     let cut := Model.perform r m .cut
     ∃ text clip,
-      cut.copied = some text ∧
+      cut.copied = some (.gid text) ∧
       GidText.load [] text = .ok clip ∧
       (Protocol.paste (Protocol.copyDelivered cut) text (some clip)).doc = m.doc :=
   Protocol.cut_then_paste_restores r m sel v l hs hed hstage hprompt hwr hat hloc hsteps hlands hacyc hhole

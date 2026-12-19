@@ -300,6 +300,8 @@ theorem moving_doc (w : Window) (e : App.Event) (hm : moves e = true) (hns : w.m
             exact hedit w _ w.takenUp rfl
         · cases ha
     · simp only [Window.noWheelAnswer w dy hpr, ite_eq_right hpr]
+      split
+      · rfl
       by_cases hio : w.inOtherPane (App.pointAt x y) = true
       · simp only [hio, ↓reduceIte]
         cases w.other with
@@ -380,6 +382,7 @@ theorem moving_doc (w : Window) (e : App.Event) (hm : moves e = true) (hns : w.m
         · contradiction
         · contradiction
         · contradiction
+        · contradiction
         · next _ _ _ _ heq => cases heq
         · rfl
       unfold Window.step
@@ -405,6 +408,7 @@ theorem moving_doc (w : Window) (e : App.Event) (hm : moves e = true) (hns : w.m
               · next _ _ _ _ heq => cases heq
               · next _ _ _ _ heq => injection heq with _ _ h0; exact absurd h0 hb
               · contradiction
+              · contradiction
               · cases ha
           exact hedit w made (hv.base.trans w.takenUp) hdoc
       | none =>
@@ -426,6 +430,7 @@ theorem moving_doc (w : Window) (e : App.Event) (hm : moves e = true) (hns : w.m
               · contradiction
               · next _ _ _ _ heq => cases heq
               · next _ _ _ _ heq => injection heq with _ _ h0; exact absurd h0 hb
+              · contradiction
               · contradiction
               · contradiction
               · cases hu
@@ -459,7 +464,7 @@ theorem moving_doc (w : Window) (e : App.Event) (hm : moves e = true) (hns : w.m
           exact hedit w _ (hv.base.trans w.takenUp) (key_move_doc w.reading hr w.m code mods hc)
   | text _ => simp [moves] at hm
   | close => simp [moves] at hm
-  | focus _ => simp [moves] at hm
+  | focus _ | preedit _ _ _ => simp [moves] at hm
 
 /-- A close request goes through Quit. With changes outstanding it
 leaves the document open and asks before losing them. -/
@@ -635,7 +640,7 @@ theorem scroll_within (w : Window) (e : App.Event)
     unfold Window.step Window.respond
     dsimp only
     exact settled_scroll_within _
-  | leave => exact h
+  | leave | preedit _ _ _ => exact h
   | scroll x y dx dy =>
     unfold Window.step Window.respond
     dsimp only [Window.wheel]
@@ -645,6 +650,8 @@ theorem scroll_within (w : Window) (e : App.Event)
       · exact h
       · exact settled_scroll_within _
     · simp only [Window.noWheelAnswer w dy hpr, ite_eq_right hpr]
+      split
+      · exact h
       by_cases hio : w.inOtherPane (App.pointAt x y) = true
       · simp only [hio, ↓reduceIte]
         cases w.other with
@@ -687,11 +694,13 @@ theorem scroll_within (w : Window) (e : App.Event)
           · contradiction
           · contradiction
           · contradiction
+          · contradiction
           · next _ _ _ _ heq => cases heq
           · rfl
         | true =>
           have hbn : btn ≠ 0 := fun h' => hbd ⟨h', rfl⟩
           split
+          · contradiction
           · contradiction
           · contradiction
           · contradiction

@@ -27,7 +27,11 @@ pointer's place and the window's size are pixels (`Pixels`, `Offset`),
 nothing is scaled, and a program scales the lengths it states by the
 window's density (`Density.px`). -/
 @[extern "deui_window_open"]
-opaque Window.open (title : @& String) (width height : UInt32) : IO Window
+opaque Window.open (title : @& String) (width height : UInt32) (composition : Bool := false) : IO Window
+
+/-- Where the input method should put its candidate UI, in device pixels. -/
+@[extern "deui_input_area"]
+opaque Window.inputArea (w : @& Window) (x y height : UInt32) : IO Unit
 
 @[extern "deui_window_density"]
 private opaque Window.density480 (w : @& Window) : IO UInt32
@@ -70,6 +74,14 @@ opaque Window.close (w : @& Window) : IO Unit
 and delimiter outlines without opening a window, returning total path commands. -/
 @[extern "deui_scene_measure"]
 opaque measureScene (s : @& Scene) : IO UInt64
+
+/-- Offer the same bytes as UTF-8 text and with a private MIME type. -/
+@[extern "deui_clipboard_offer"]
+opaque clipboardOffer (mime text : @& String) : IO Unit
+
+/-- Read a specific format with its byte length, including any NULs. -/
+@[extern "deui_clipboard_data"]
+opaque clipboardData (mime : @& String) : IO (Option ByteArray)
 
 /-- Puts text on the clipboard. A window must be open. -/
 @[extern "deui_clipboard_set"]
@@ -133,6 +145,7 @@ coordinate as a Float's 64 bits in two words, high first.
   8 on                the window gained (1) or lost (0) the focus
   9 width height      the window's new size, in pixels
   10 pixels           how many pixels the system's unit is now, in 480ths
+  11 start length c ...  composition selection and text
 A coordinate is in pixels. -/
 
 def float (ws : Array UInt32) (i : Nat) : Float :=
@@ -151,6 +164,8 @@ def event (ws : Array UInt32) : Option Event :=
   | 8 => some (.focus (w 1 0 != 0))
   | 9 => some (.resize (w 1 0) (w 2 0))
   | 10 => some (.density ⟨(w 1 480).toNat, 480⟩)
+  | 11 => some (.preedit (String.ofList ((ws.extract 3 ws.size).toList.map fun c => Char.ofNat c.toNat))
+      (w 1 0).toNat (w 2 0).toNat)
   | _ => .none
 
 /-- The events, from their words. -/

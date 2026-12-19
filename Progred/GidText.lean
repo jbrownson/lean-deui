@@ -85,4 +85,50 @@ theorem load_write (d : Document) (lib : Library) (others : List (String × Cell
   simp only [load, asTree]
   exact File.document_of d lib others
 
+
+private theorem no_null_piece (p : Piece)
+    (names : ∀ s, Piece.tok (.name s) = p → nameOk s = true) : '\x00' ∉ p.chars := by
+  have bad : Hex.wordChar '\x00' ≠ true := by decide
+  cases p with
+  | space => decide
+  | line n => simp [Piece.chars]
+  | tok t =>
+    cases t with
+    | id c => exact fun h => bad (Hex.hex_chars c _ h).1
+    | blob bytes =>
+      simp only [Piece.chars, Tok.chars, List.mem_cons]
+      rintro (h | h | h)
+      · contradiction
+      · contradiction
+      · exact bad (Hex.bytesChars_word bytes _ h)
+    | name s =>
+      have h := names s rfl
+      simp only [nameOk, Bool.and_eq_true, List.all_eq_true] at h
+      exact fun mem => bad (h.1.2 _ mem)
+    | text s =>
+      simp only [Piece.chars, Tok.chars, List.mem_cons, List.mem_append, List.mem_flatMap]
+      rintro ((h | ⟨ch, _, h⟩) | h)
+      · contradiction
+      · unfold escapeChar at h
+        repeat' split at h
+        all_goals simp_all <;> subst ch <;> contradiction
+      · simp at h
+    | _ => decide
+
+private theorem no_null_spell (ps : List Piece)
+    (names : ∀ s, Piece.tok (.name s) ∈ ps → nameOk s = true) : '\x00' ∉ spell ps := by
+  induction ps with
+  | nil => simp [spell]
+  | cons p ps ih =>
+    have a := no_null_piece p (fun s h => names s (List.mem_cons.mpr (.inl h)))
+    have b := ih (fun s h => names s (List.mem_cons.mpr (.inr h)))
+    rw [spell]
+    split <;> simp [a, b]
+
+/-- Sending a serialized document as NUL-terminated text never cuts off
+a suffix, including for text values with embedded NUL characters. -/
+theorem write_no_null (d : Document) (lib : Library) : '\x00' ∉ (write d lib).toList := by
+  rw [write, String.toList_ofList]
+  exact no_null_spell _ (File.of_names d lib)
+
 end Progred.GidText
