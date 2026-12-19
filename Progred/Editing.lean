@@ -1749,6 +1749,11 @@ def menuPressed (r : Reading) (m : Model) (on : Nat) : Model :=
     match m.menu with
     | some (menu, _) => menuTaken r m menu (on - Menu.entryTag)
     | none => m
+  else if on ≥ Menu.pageTag then
+    match m.menu with
+    | some (menu, _) => menuOpened m menu (some (on - Menu.pageTag))
+    | none => m
+  else if on ≥ Menu.switchTag then menuOpened m (on - Menu.switchTag) none
   else if on < Menu.all.length then
     if m.menu.map (·.1) == some on then menuClosed m else menuOpened m on none
   else if on == Menu.backTag then perform r (menuClosed m) .goBack

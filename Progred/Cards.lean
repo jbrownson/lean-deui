@@ -69,6 +69,21 @@ def stack {M : Type} (gap : Pixels) : List (Box M) → Box M
   | [] => .leaf ⟨0, 0, 0⟩ fun _ => []
   | first :: rest => .column gap [] first rest
 
+/-- As much of the start of a text as fits a width. -/
+def fitting (l : Look) (width : Pixels) (text : String) : String :=
+  let rec go : Nat → String
+    | 0 => ""
+    | n + 1 => if l.wide (text.take (n + 1)).toString ≤ width then (text.take (n + 1)).toString else go n
+  if l.wide text ≤ width then text else go text.length
+
+private def shortened (l : Look) (width : Pixels) (s : String) : String :=
+  let text := ((s.take 160).toString.replace "\n" " ").replace "\r" " "
+  if s.length ≤ 160 && l.wide text ≤ width then text else
+  if width < l.wide "…" then "" else fitting l (width - l.wide "…") text ++ "…"
+
+private def bandHeight (l : Look) (high : Nat) : Pixels :=
+  max (l.density.px high) (Font.sans.ascent l.size + Font.sans.descent l.size)
+
 /-! ## The offers -/
 
 /-- Underline the matching letters using the carets of the full shaped label. -/
@@ -78,7 +93,7 @@ private def matchesIn (l : Look) (query : String) (o : Model.Offer) (label : Str
   | some hit =>
     let carets := Font.sans.caretsAt l.size label
     let start := if o.isNew then "new ".length else 0
-    hit.positions.map fun i =>
+    (hit.positions.filter fun i => start + i < label.length).map fun i =>
       let left := carets.getD (start + i) 0
       let right := carets.getD (start + i + 1) left
       .fill (rectangle (l.density.px 8 + left) (l.density.px 2) (right - left)
@@ -87,30 +102,35 @@ private def matchesIn (l : Look) (query : String) (o : Model.Offer) (label : Str
 /-- The card of offers for what's being typed: up to 8, the chosen one
 marked, each with what it is at its right. None, where nothing's
 offered. -/
-def offersCard (l : Look) (m : Model) (capacity : Nat) (start : Option Nat) : Option (Box Target) :=
+def offersCard (l : Look) (width : Pixels) (m : Model) (capacity : Nat) (start : Option Nat) : Option (Box Target) :=
+  let inside := width - l.density.px 1 - l.density.px 1
+  let pad := l.density.px 8
   match m.selection.bind (·.editing) with
   | some e =>
     let offers := if e.picker then Model.offers m else []
     if offers.isEmpty then
       (m.draftProblem? e).map fun message =>
-        l.carded (l.band (l.wide message + l.density.px 16) Model.lineHeight fun _ =>
-          [l.words (l.density.px 8) .error message])
+        l.carded (l.band (min inside (l.wide message + pad + pad)) Model.lineHeight fun given =>
+          [l.words pad .error (shortened l (given.width - pad - pad) message)])
     else
       let rows := min 8 (max 1 capacity)
       let from_ := min (offers.length - rows) (start.getD (e.choice + 1 - rows))
       let shown := (offers.drop from_).take rows
       let name (o : Model.Offer) : String := if o.isNew then "new " ++ o.text else o.text
-      let width := shown.foldl (fun acc o => max acc (l.wide (name o) + l.wide o.detail + l.density.px 40))
+      let width := min inside <| shown.foldl (fun acc o => max acc (l.wide (name o) + l.wide o.detail + l.density.px 40))
         (l.density.px 220)
       let query := match e with
         | .query field _ => field.text
         | _ => ""
       let rows := shown.zipIdx.map fun (o, i) =>
         Box.marked (Target.offer (from_ + i)) <| l.band width Model.lineHeight fun given =>
+          let room := given.width - pad - pad
+          let label := shortened l room (name o)
+          let detail := shortened l (room - l.wide label - pad) o.detail
           (if from_ + i == e.choice then [filled given Editor.chosen] else []) ++
-            matchesIn l query o (name o) ++
-            [l.words (l.density.px 8) (if o.isNew then .dim else .ink) (name o),
-             l.words (given.width - (l.wide o.detail + l.density.px 8)) .dim o.detail]
+            matchesIn l query o label ++
+            [l.words pad (if o.isNew then .dim else .ink) label,
+             l.words (given.width - l.wide detail - pad) .dim detail]
       some (l.carded (stack 0 rows))
   | none => none
 
@@ -126,40 +146,92 @@ def heading (l : Look) (i : Nat) (menu : Menu) (opened : Bool) : Box Target :=
       else []) ++
       [l.words (l.density.px 9) .ink menu.label]
 
-/-- The menu bar, `width` wide: a heading for each menu, and at the
-right the file's name, with a dot before it when the document has
-changes that aren't saved. -/
+/-- When the full bar cannot fit, Menu opens File. While open, the
+arrows on either side of the title visit the same menus as Left and Right. -/
+private def compactHeadings (l : Look) (room : Pixels) (m : Model) (back : Box Target) : List (Box Target) :=
+  let d := l.density
+  let control (tag : Nat) (width : Pixels) (text : String) (active := false) : Box Target :=
+    .marked (.menu tag) <| l.band width Model.bar fun given =>
+      let label := shortened l width text
+      (if active then [filled given Editor.chosen] else []) ++
+        [l.words (width - l.wide label).half .ink label]
+  match m.menu with
+  | none =>
+    let button := control 0 (min room (l.wide "Menu" + d.px 18)) "Menu"
+    if !m.trail.isEmpty && button.natural.width + back.natural.width ≤ room then [button, back] else [button]
+  | some (i, _) =>
+    let n := Menu.all.length
+    let arrow := min (d.px 32) room.half.half
+    let title := (Menu.all[i]?.map (·.label)).getD "Menu"
+    let width := min (room - arrow - arrow) (d.px 96)
+    [control (Menu.switchTag + (i + n - 1) % n) arrow "←",
+     control i width title true, control (Menu.switchTag + (i + 1) % n) arrow "→"]
+
+/-- Keep full headings where they fit. The file name yields space to
+the controls, with the unsaved indicator visible whenever it fits. -/
 def menuBar (l : Look) (width : Pixels) (m : Model) : Box Target :=
   let d := l.density
   let headings := Menu.all.zipIdx.map fun (menu, i) => heading l i menu (m.menu.map (·.1) == some i)
   let back := Box.marked (Target.menu Menu.backTag) <|
     l.band (l.wide "← Back" + d.px 18) Model.bar fun _ => [l.words (d.px 9) .name "← Back"]
   let headings := if m.trail.isEmpty then headings else back :: headings
-  let used := d.px 4 + (Extent.beside .baseline 0 (Box.naturals headings)).width
+  let inset := min width (d.px 4)
+  let room := width - inset
+  let full := Box.row .baseline 0 headings
+  let row := if full.natural.width ≤ room then full else
+    .row .baseline 0 (compactHeadings l room m back)
+  let used := inset + row.natural.width
   let name := (m.file.map Model.nameOf).getD "untitled"
   let name := match m.focus.map (·.place.start) with
     | some (.cell c) =>
       let readOnly := if (m.doc.definition? c).isSome then "" else " (read-only)"
       m.doc.shown m.library c ++ readOnly ++ "  ·  " ++ name
     | _ => name
-  let nameAt := width - min width (l.wide name + d.px 14)
+  let nameRoom := width - used - d.px 42
+  let name := if nameRoom < d.px 48 then "" else shortened l nameRoom name
+  let nameAt := width - l.wide name - d.px 14
   .marked (.menu Menu.barTag) <| .layers [
     l.band width Model.bar fun given =>
       let top : Offset := -(given.ascent : Offset)
       [filled given Editor.barColor,
        .fill (rectangle 0 (top + given.height - d.px 1) given.width (d.px 1)) (l.color .delimiter)] ++
-        (if nameAt < used + d.px 28 then []
+        (if nameAt < used + d.px 14 then []
           else
             (if m.dirty then
                 [Shape.fill (rectangle ((nameAt : Offset) - d.px 14) (top + d.px 10) (d.px 7) (d.px 7)) (l.color .dim)]
               else []) ++
               [l.words nameAt .dim name]),
-    .pad (d.px 4) 0 0 0 (.row .baseline 0 headings)]
+    .pad inset 0 0 0 row]
 
-/-- An open menu: a row for each command with its key at the right, the
-one the pointer or the keys are on marked, those that can't be done
-dimmed and not to be pressed, and a line between groups. -/
-def menuCard (l : Look) (m : Model) (menu : Menu) (cursor : Option Nat) (enabled : List Bool) : Box Target :=
+/-- The page starts at a multiple of its capacity. Hovering another
+command on this page cannot move the menu out from under the pointer. -/
+def menuFirst (capacity choice : Nat) := choice - choice % capacity
+
+/-- The selected command falls within the current page. -/
+theorem menu_choice_visible (capacity choice : Nat) (room : 0 < capacity) :
+    menuFirst capacity choice ≤ choice ∧ choice < menuFirst capacity choice + capacity := by
+  unfold menuFirst
+  have := Nat.mod_lt choice room
+  omega
+
+def menuRows (commands : List Command) (capacity choice : Nat) : List (Command × Nat) :=
+  let first := menuFirst capacity choice
+  ((commands.drop first).take capacity).zipIdx first
+
+/-- Paging to a keyboard choice shows that same command with its
+original index for the pointer, even on a short last page. -/
+theorem menu_choice_kept (commands : List Command) (capacity choice : Nat) (room : 0 < capacity)
+    (c : Command) (selected : commands[choice]? = some c) :
+    (menuRows commands capacity choice)[choice - menuFirst capacity choice]? = some (c, choice) := by
+  obtain ⟨before, after⟩ := menu_choice_visible capacity choice room
+  have index : choice - menuFirst capacity choice < capacity := by omega
+  simp only [menuRows, List.getElem?_zipIdx, List.getElem?_take_of_lt index, List.getElem?_drop,
+    Nat.add_sub_of_le before, selected, Option.map_some]
+
+/-- Drop shortcut hints before shortening commands. In a short window
+keep the command indices and page through whole rows, omitting separators. -/
+def menuCard (l : Look) (available height : Pixels) (m : Model) (menu : Menu)
+    (cursor : Option Nat) (enabled : List Bool) : Box Target :=
   let d := l.density
   let commands := menu.commands
   let toggleLabel := if commands.contains .toggleProjection then
@@ -171,38 +243,67 @@ def menuCard (l : Look) (m : Model) (menu : Menu) (cursor : Option Nat) (enabled
       | none => Command.toggleProjection.label
     else Command.toggleProjection.label
   let label := fun (c : Command) => if c == .toggleProjection then toggleLabel else c.label
-  let width := (commands.map fun c => l.wide (label c) + l.wide c.shortcutLabel + d.px 52).foldl max (d.px 140)
-  -- Each entry, with its place among the commands.
-  let rows := (menu.entries.foldl (fun (acc : List (Box Target) × Nat) e =>
-    match e with
-    | .separator =>
-      (acc.1 ++ [.leaf ⟨width, 0, d.px 9⟩ fun given =>
-        [.fill (rectangle (d.px 6) (d.px 4) (given.width - d.px 12) (d.px 1)) (l.color .delimiter)]], acc.2)
-    | .command c =>
-      let k := acc.2
-      let can := enabled.getD k false
-      let row : Box Target := l.band width Model.lineHeight fun given =>
-        (if cursor == some k && can then
-            [Shape.fill (rectangle (d.px 2) (-(given.ascent : Offset)) (given.width - d.px 4) given.height)
-              Editor.chosen]
-          else []) ++
-          [l.words (d.px 10) (if can then .ink else .delimiter) (label c),
-           l.words (given.width - (l.wide c.shortcutLabel + d.px 10)) (if can then .dim else .delimiter)
-             c.shortcutLabel]
-      (acc.1 ++ [if can then .marked (.menu (Menu.entryTag + k)) row else row], k + 1)) ([], 0)).1
-  .marked (.menu Menu.popupTag) (l.carded (.pad 0 (d.px 4) 0 (d.px 4) (stack 0 rows)))
+  let wide := (commands.map fun c => l.wide (label c) + l.wide c.shortcutLabel + d.px 52).foldl max (d.px 140)
+  let border := d.px 1 + d.px 1
+  let inside := min wide (available - border)
+  let high := bandHeight l Model.lineHeight
+  let capacity := max 1 ((height - border).count / high.count)
+  let rows := min capacity commands.length
+  let spare := height - border - Pixels.ofDevice (rows * high.count)
+  let pad := min (d.px 4) spare.half
+  let room := height - border - pad - pad
+  let pages := capacity < commands.length
+  let first := menuFirst capacity (cursor.getD 0)
+  let arrows := if pages then min (d.px 24) inside.half.half else 0
+  let width := inside - arrows - arrows
+  let row (c : Command) (k : Nat) : Box Target :=
+    let can := enabled.getD k false
+    let band : Box Target := l.band width Model.lineHeight fun given =>
+      let gap := d.px 10
+      let space := given.width - gap - gap
+      let text := shortened l space (label c)
+      let hint := if l.wide text + l.wide c.shortcutLabel + gap ≤ space then
+          [l.words (given.width - l.wide c.shortcutLabel - gap) (if can then .dim else .delimiter) c.shortcutLabel]
+        else []
+      (if cursor == some k && can then
+          [Shape.fill (rectangle (d.px 2) (-(given.ascent : Offset)) (given.width - d.px 4) given.height)
+            Editor.chosen]
+        else []) ++ [l.words gap (if can then .ink else .delimiter) text] ++ hint
+    if can then .marked (.menu (Menu.entryTag + k)) band else band
+  let body : Box Target := if pages then
+      let arrow (text : String) (index : Nat) (active : Bool) : Box Target :=
+        let button : Box Target := l.band arrows Model.lineHeight fun _ =>
+          [l.words (arrows - l.wide text).half (if active then .name else .delimiter) text]
+        if active then .marked (.menu (Menu.pageTag + index)) button else button
+      let rows := (menuRows commands capacity (cursor.getD 0)).map fun (c, i) => row c i
+      .row .baseline 0 [arrow "↑" (first - capacity) (first > 0), stack 0 rows,
+        arrow "↓" (first + capacity) (first + capacity < commands.length)]
+    else
+      let separators := commands.length * high.count + (menu.entries.length - commands.length) * (d.px 9).count ≤ room.count
+      let rows := (menu.entries.foldl (fun (acc : List (Box Target) × Nat) e =>
+        match e with
+        | .separator =>
+          if separators then
+            (acc.1 ++ [.leaf ⟨width, 0, d.px 9⟩ fun given =>
+              [.fill (rectangle (d.px 6) (d.px 4) (given.width - d.px 12) (d.px 1)) (l.color .delimiter)]], acc.2)
+          else acc
+        | .command c => (acc.1 ++ [row c acc.2], acc.2 + 1)) ([], 0)).1
+      stack 0 rows
+  .marked (.menu Menu.popupTag) (l.carded (.pad 0 pad 0 pad body))
 
 /-! ## A prompt -/
 
 /-- A button: its name on a card. The one that Return takes is marked. -/
-def button (l : Look) (label : String) (on : Nat) (main : Bool) : Box Target :=
+def button (l : Look) (label : String) (on : Nat) (main : Bool) (limit : Pixels) : Box Target :=
   let d := l.density
-  .marked (.prompt on) <| l.band (l.wide label + d.px 24) (Model.lineHeight + 4) fun given =>
+  let width := min limit (l.wide label + d.px 24)
+  let text := shortened l (width - d.px 4) label
+  .marked (.prompt on) <| l.band width (Model.lineHeight + 4) fun given =>
     let top : Offset := -(given.ascent : Offset)
     [filled given (l.color .delimiter),
      .fill (rectangle (d.px 1) (top + d.px 1) (given.width - d.px 2) (given.height - d.px 2))
        (if main then Editor.chosen else Editor.paper),
-     l.words (d.px 12) .ink label]
+     l.words (width - l.wide text).half .ink text]
 
 /-- What's inside a prompt's card stands in from its sides by this. -/
 def cardPad : Nat := 14
@@ -249,28 +350,24 @@ def pathField (l : Look) (width : Pixels) (typed : Deui.Field) : Box Target :=
      .fill (rectangle (left + within typed.caret - d.px 1) (-(line : Offset)) (d.px 2)
        (line + Font.sans.descent l.size)) Editor.accent]
 
-/-- As much of the start of a text as fits a width. -/
-def fitting (l : Look) (width : Pixels) (text : String) : String :=
-  let rec go : Nat → String
-    | 0 => ""
-    | n + 1 => if l.wide (text.take (n + 1)).toString ≤ width then (text.take (n + 1)).toString else go n
-  if l.wide text ≤ width then text else go text.length
-
-private def shortened (l : Look) (width : Pixels) (s : String) : String :=
-  let text := ((s.take 160).toString.replace "\n" " ").replace "\r" " "
-  if s.length ≤ 160 && l.wide text ≤ width then text else
-  if width < l.wide "…" then "" else fitting l (width - l.wide "…") text ++ "…"
-
+/-- Room for the search field and controls first, then as many complete
+rows as fit. The footer and extra padding yield to the first result. -/
 def browserCapacity (l : Look) (height : Pixels) : Nat :=
-  let rowHeight := max (l.density.px 26) (Font.sans.ascent l.size + Font.sans.descent l.size)
-  min 12 (max 1 ((height - l.density.px 130).count / rowHeight.count))
+  let d := l.density
+  let row := bandHeight l 26
+  let fixed := d.px 1 + d.px 1 + bandHeight l (Model.lineHeight + 4) + bandHeight l (Model.lineHeight + 6)
+  let extra := if height < d.px 150 then d.px 2 + d.px 2 else
+    d.px 10 + d.px 8 + d.px 6 + d.px 6 + d.px 6 + bandHeight l 20
+  min 12 (max 1 ((height - fixed - extra).count / row.count))
 
 /-- A searchable list and its trail of inspected cells. The row labels,
 keyboard choices and pointer targets come from the same ordered list. -/
 def browserCard (l : Look) (width height : Pixels) (m : Model) (b : Browser) : Box Target :=
   let d := l.density
-  let pad := d.px 12
-  let inside := min (d.px 640) (width - d.px 16) - pad - pad
+  let short := height < d.px 150
+  let narrow := width < d.px 260
+  let pad := if narrow then d.px 4 else d.px 12
+  let inside := min (d.px 640) (width - (if narrow then d.px 4 else d.px 16)) - pad - pad - d.px 1 - d.px 1
   let rows := m.browseRows b
   let title := match b.view with
     | .catalog => "Cells and libraries"
@@ -282,16 +379,17 @@ def browserCard (l : Look) (width height : Pixels) (m : Model) (b : Browser) : B
       if steps.isEmpty then name ++ "  ·  " ++ origin ++ " " ++ c.short
       else name ++ "  /  " ++ (((m.doc.lookup? m.library c).bind (·.at? steps)).map (Graph.summary m)).getD "—"
     | .references c => "References to " ++ m.doc.shown m.library c
-  let back := if b.history.isEmpty && b.view == .catalog then [] else
-    [button l "Back" Model.browserBack false]
-  let close := button l "Close" Prompt.cancelTag false
-  let buttons := if b.view == .catalog then [button l "Libraries" Model.browserLibraries false]
-    else if b.view == .libraries then [button l "All" Model.browserCatalog false] else []
-  let controls := if inside < d.px 335 then back ++ [close] else back ++ buttons ++ [close]
-  let controlsWidth := (Extent.beside .baseline (d.px 6) (Box.naturals controls)).width
-  let available := inside - controlsWidth - d.px 6
-  let header := Box.row .baseline (d.px 6)
-    (l.line available (fun _ => [l.words 0 .ink (shortened l available title)]) :: controls)
+  let gap := d.px 4
+  let back := if b.history.isEmpty && b.view == .catalog then [] else [("Back", Model.browserBack)]
+  let buttons := if b.view == .catalog then [("Libraries", Model.browserLibraries)]
+    else if b.view == .libraries then [("All", Model.browserCatalog)] else []
+  let actions := back ++ buttons ++ [("Close", Prompt.cancelTag)]
+  let limit := Pixels.ofDevice ((inside.count - (actions.length - 1) * gap.count) / actions.length)
+  let controls := actions.map fun (text, tag) => button l text tag false limit
+  let controlsWidth := (Extent.beside .baseline gap (Box.naturals controls)).width
+  let available := inside - controlsWidth - gap
+  let header := if available < l.wide "Cells" then Box.row .baseline gap controls else
+    Box.row .baseline gap (l.line available (fun _ => [l.words 0 .ink (shortened l available title)]) :: controls)
   let capacity := browserCapacity l height
   let first := b.firstRow capacity rows.length
   let line (row : Graph.Row) (i : Nat) : Box Target :=
@@ -314,8 +412,9 @@ def browserCard (l : Look) (width height : Pixels) (m : Model) (b : Browser) : B
   let footer := l.band inside 20 fun _ =>
     [l.words 0 .dim (shortened l (inside - l.wide count - d.px 12) hint),
      l.words (inside - l.wide count) .dim count]
-  l.carded (.pad pad (d.px 10) pad (d.px 8)
-    (stack (d.px 6) [header, pathField l inside b.query, stack 0 entries, footer]))
+  let content := [header, pathField l inside b.query, stack 0 entries]
+  if short then l.carded (.pad pad 0 pad 0 (stack (d.px 2) content))
+  else l.carded (.pad pad (d.px 10) pad (d.px 8) (stack (d.px 6) (content ++ [footer])))
 
 /-- A prompt's card, in a window `width` wide; none, for what the
 platform is asking in a dialog of its own. A path's has what it's for,
@@ -324,28 +423,32 @@ last one given, and its two buttons; one that asks whether to lose
 changes has the question and its two. -/
 def promptCard (l : Look) (width height : Pixels) (m : Model) (p : Prompt) : Option (Box Target) :=
   let d := l.density
-  let pad := d.px cardPad
-  -- At most 620 wide, and 16 in from each side of the window.
-  let inside := min (d.px 620) (width - d.px 32) - pad - pad
-  -- The two buttons, at the card's right: the one that goes on, then Cancel.
+  let narrow := width < d.px 260
+  let pad := if narrow then d.px 4 else d.px cardPad
+  let outside := if narrow then d.px 4 else d.px 32
+  let inside := min (d.px 620) (width - outside) - pad - pad - d.px 1 - d.px 1
+  let short := height < d.px 148
   let buttons (accept : String) : Box Target :=
-    let made := [button l accept Prompt.acceptTag true, button l "Cancel" Prompt.cancelTag false]
-    let taken := (Extent.beside .baseline (d.px 10) (Box.naturals made)).width
-    .row .baseline (d.px 10) (l.line (inside - taken - d.px 10) (fun _ => []) :: made)
+    let gap := if narrow then d.px 4 else d.px 10
+    let limit := (inside - gap).half
+    let made := [button l accept Prompt.acceptTag true limit, button l "Cancel" Prompt.cancelTag false limit]
+    let taken := (Extent.beside .baseline gap (Box.naturals made)).width
+    .pad (inside - taken) 0 0 0 (.row .baseline gap made)
   let card (rows : List (Box Target)) : Box Target :=
-    l.carded (.pad pad (d.px 10) pad pad (stack (d.px 8) rows))
+    if short then l.carded (.pad pad 0 pad 0 (stack (d.px 2) rows))
+    else l.carded (.pad pad (d.px 10) pad pad (stack (d.px 8) rows))
+  let message (text : String) (face : Face) : Box Target :=
+    l.line inside fun _ => [l.words 0 face (shortened l inside text)]
   match p with
   | .browse b => some (browserCard l width height m b)
   | .path saving typed problem =>
-    some (card [
-      .text .sans l.size (l.color .ink) (if saving then "Save the document as" else "Open a file"),
-      pathField l inside typed,
-      l.line inside fun given => [l.words 0 .error (fitting l given.width (problem.getD ""))],
-      buttons (if saving then "Save" else "Open")])
+    let title := if saving then (if narrow then "Save as" else "Save the document as") else "Open a file"
+    let header := if short && problem.isSome then message (problem.getD "") .error else message title .ink
+    let errors := if short then [] else [message (problem.getD "") .error]
+    some (card ([header, pathField l inside typed] ++ errors ++ [buttons (if saving then "Save" else "Open")]))
   | .discard _ true =>
-    some (card [
-      l.line inside fun _ => [l.words 0 .ink "Discard the changes that aren't saved?"],
-      buttons "Discard"])
+    let question := "Discard the changes that aren't saved?"
+    some (card [message (if l.wide question ≤ inside then question else "Discard changes?") .ink, buttons "Discard"])
   -- Asked by the platform, in its own box or dialog: nothing's drawn here.
   | .discard _ false | .file _ _ _ => none
 

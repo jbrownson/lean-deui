@@ -547,6 +547,79 @@ private unsafe def checkStorage (check : Bool → String → IO Unit) : IO Unit 
     check (preview.inputAt.isSome && preview.compositionScene.isSome &&
       (preview.input (.text "日")).composition.isNone) "Compose in a prompt and a query"
 
+/-- Check the actual targets after placement, including scaled windows.
+Click by the room of a control, independently of its text or padding. -/
+private def checkCards (check : Bool → String → IO Unit)
+    (play : Boxed.Window → String → IO Boxed.Window) (blank tour : Boxed.Window) : IO Unit := do
+  let visible (w : Boxed.Window) := do
+    let placed := w.laid
+    for over in placed.overs do
+      for (t, localPoint, room) in over.placed.rooms do
+        let p := over.at_ + localPoint
+        let bar := match t with
+          | .menu tag => tag < Menu.entryTag && tag != Menu.popupTag && tag < Menu.pageTag
+          | _ => false
+        let top := if bar then 0 else w.bar.count
+        check (p.x.count ≥ 0 && (p.x + room.width).count ≤ w.width.count &&
+          (p.y - room.ascent).count ≥ top && (p.y + room.descent).count ≤ w.height.count)
+          s!"Target at {p.x.count},{p.y.count} outside {w.width.count} by {w.height.count}"
+  let click (w : Boxed.Window) (t : Boxed.Target) := do
+    let some (p, room) := w.laid.roomOf t | throw (IO.userError "Missing card target")
+    let x := (p.x + room.width.half).count
+    let y := p.y.count
+    let moved ← play w s!"~{x},{y}"
+    check (moved.laid.targetAt ⟨.ofDevice x, .ofDevice y⟩ == some t)
+      "Hover shifted the control before the press"
+    play moved s!"@{x},{y}"
+  for size in ["%180,120", "%360,240 %960", "%250,190 %720", "%480,280", "%980,540"] do
+    let start ← play blank size
+    visible start
+    let mut w ← play start "<f10>"
+    for i in [:Menu.all.length] do
+      let some menu := Menu.all[i]? | throw (IO.userError "Missing menu")
+      for _ in [:menu.commands.length] do
+        visible w
+        let some (index, cursor) := w.m.menu | throw (IO.userError "Menu closed")
+        check (index == i && (w.laid.roomOf (.menu i)).isSome &&
+          (w.laid.roomOf (.menu Menu.popupTag)).isSome &&
+          cursor.all fun k => (w.laid.roomOf (.menu (Menu.entryTag + k))).isSome)
+          s!"{menu.label} lost its active command at {size}"
+        w ← play w "<down>"
+      w ← play w "<right>"
+    let prompt ← play start "<c-o>"
+    visible prompt
+    check ((← click prompt (.prompt Prompt.cancelTag)).m.prompt.isNone) "Cancel the file prompt"
+    let browser ← play start "<c-l> <down> <down> <down>"
+    visible browser
+    check ((browser.laid.roomOf (.prompt (Model.browserRow + 3))).isSome) "Browser selection scrolled away"
+    let libraries ← click browser (.prompt Model.browserLibraries)
+    visible libraries
+    check ((← click libraries (.prompt Prompt.cancelTag)).m.prompt.isNone) "Close the library browser"
+    let offered ← play start "<tab> <down>"
+    visible offered
+    check ((offered.laid.roomOf (.offer 1)).isSome) "Keep the active completion in a narrow window"
+    let dirty ← play start "<tab> 7 <enter> <c-n>"
+    visible dirty
+    check (dirty.m.prompt.isSome && (← click dirty (.prompt Prompt.cancelTag)).m.dirty)
+      "Cancel discard in a narrow window"
+  let small ← play tour "%180,120"
+  let file ← click small (.menu 0)
+  let edit ← click file (.menu (Menu.switchTag + 1))
+  let view ← click edit (.menu (Menu.switchTag + 2))
+  check (view.m.menu.map Prod.fst == some 2 && (← play view "<wheel-down>").scroll == small.scroll)
+    "Menu arrows stay put and wheel input cannot scroll the page behind them"
+  let some page := view.laid.overs.findSome? (fun over => over.placed.rooms.findSome? fun
+    | (.menu tag, _, _) => if Menu.pageTag ≤ tag && tag < Menu.entryTag then some tag else none
+    | _ => none) | throw (IO.userError "No way to reach the later commands")
+  let more ← click view (.menu page)
+  visible more
+  let split ← click more (.menu (Menu.entryTag + 4))
+  check (split.m.menu.isNone && split.m.split.isSome && sameDocument split.m.doc tour.m.doc)
+    "The second page of View executes Split Pane by its original command index"
+  let wide ← play more "%1050,600"
+  check ((wide.laid.roomOf (.menu 4)).isSome && (wide.laid.roomOf (.menu (Menu.entryTag + 4))).isSome)
+    "Restore all headings without closing the active menu"
+
 private def checkOfferScroll (check : Bool → String → IO Unit) (first : Boxed.Window) : IO Unit := do
   let some (at_, _) := first.laid.roomOf (.offer 0) | throw (IO.userError "Missing completion")
   let x := at_.x.count.toFloat + 2
@@ -1085,6 +1158,7 @@ unsafe def smoke (rt : Run.Runtime) (give : Model → IO (List Model.Edit)) (sta
   let openExample (keys : String) := play start ("%640,450 " ++ keys)
   let tour ← openExample "<c-4>"
   check ((text tour).contains "Progred, in Lean") "Open the tour"
+  checkCards check play blank tour
   Walk.presets tour
   let menu ← play tour "<f10> <right>"
   check (menu.m.menu.map Prod.fst == some 1) "Reach Edit from the keyboard"

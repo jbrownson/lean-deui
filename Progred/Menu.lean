@@ -167,6 +167,10 @@ these, and an entry is its place among the menu's commands after
 def backTag : Nat := 502
 def barTag : Nat := 500
 def popupTag : Nat := 501
+/-- Compact controls change the open menu or its visible commands on a
+press. Hovering an arrow must leave the menu still. -/
+def switchTag : Nat := 600
+def pageTag : Nat := 700
 def entryTag : Nat := 1000
 
 end Menu

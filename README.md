@@ -560,9 +560,12 @@ another, Ctrl+Q quits. A file is asked for in the platform's dialog, or
 where there's none by its path, typed in the window; the file's name is in
 the window's title and at the bar's right, marked while there are changes
 that aren't saved, and what would lose those asks first.
-The menu bar has all of these, each with its key: click a heading, or
-press F10 and use the arrows, Return to take an entry, Escape to leave. A
-colon on a parameter or let binding gives it a type. With All Projections,
+Click a menu heading, or press F10 and use the arrows, Return to take
+an entry, Escape to leave. In a narrow window, click **Menu** and use
+the arrows beside the title to switch menus. In a short window, the up
+and down arrows on the menu turn pages. Shortcuts appear where they fit.
+
+A colon on a parameter or let binding gives it a type. With All Projections,
 press colon again after choosing a parameter's type to set the function's
 return type. A colon on the function or its parameter list also works.
 

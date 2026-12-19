@@ -280,11 +280,29 @@ structure Laid where
   /-- The menu bar, then what's over the document, the topmost last. -/
   overs : List Over
 
-/-- How far `box`, with its left at `left`, is to move left to be all in
-the window, if it can be. -/
+/-- A card anchored at `left`, brought inside both window edges. -/
 def kept (w : Window) (left : Offset) (box : Box Target) : Offset :=
-  let most : Offset := (w.width : Offset) - box.natural.width
-  if most.count < left.count then (if most.count < 0 then 0 else most) else left
+  .ofDevice (max 0 (min left.count (w.width - box.natural.width).count))
+
+/-- An anchor outside either side of the viewport cannot pull a menu,
+completion or input-method card past the edge if the card fits. -/
+theorem kept_visible (w : Window) (left : Offset) (card : Box Target) (fits : card.natural.width ≤ w.width) :
+    0 ≤ (kept w left card).count ∧ (kept w left card + card.natural.width).count ≤ w.width.count := by
+  simp only [Pixels.le_def] at fits
+  simp only [kept, Offset.count_add, Offset.count_ofDevice, Pixels.count_sub]
+  omega
+
+/-- Give a prompt its preferred clearance below the bar if there is room. -/
+def promptTop (bar height clearance card : Pixels) : Pixels :=
+  bar + min clearance (height - bar - card)
+
+/-- Prompt buttons stay above the window bottom when the prompt fits
+in the document area, including when only the clearance needs to shrink. -/
+theorem prompt_visible (bar height clearance card : Pixels) (fits : bar + card ≤ height) :
+    bar ≤ promptTop bar height clearance card ∧ promptTop bar height clearance card + card ≤ height := by
+  simp only [Pixels.le_def, Pixels.count_add] at fits
+  simp only [promptTop, Pixels.le_def, Pixels.count_add, Pixels.count_min, Pixels.count_sub]
+  omega
 
 /-- Prefer a completion list below the query. If it would run off the
 bottom, put it above. Keep a short window's list within the document area. -/
@@ -307,7 +325,8 @@ def completion (w : Window) (page : Page) : Option Over := do
   let below := baseline + room.descent + w.d.px 4
   let space := max (above - w.bar).count ((w.height : Offset) - below).count
   let row := max (w.d.px Model.lineHeight) (Font.sans.ascent w.look.size + Font.sans.descent w.look.size)
-  let card ← offersCard w.look w.m ((space.toNat - 2 * (w.d.px 1).count) / row.count) w.offerStart
+  guard (space.toNat ≥ row.count + 2 * (w.d.px 1).count)
+  let card ← offersCard w.look w.width w.m ((space.toNat - 2 * (w.d.px 1).count) / row.count) w.offerStart
   let left := w.origin.x + at_.x + caretAlong w.look f.text f.caret
   return over (kept w left card) (offerTop w.bar w.height above below card.natural.height) card
 
@@ -316,14 +335,14 @@ def laid (w : Window) : Laid :=
   let page := w.presented
   let origin := w.origin
   let bar := over 0 0 (menuBar l w.width w.m)
-  let offers := (w.completion page).toList
+  let offers := if w.m.menu.isSome || w.m.prompt.isSome then [] else (w.completion page).toList
   -- The open menu, under its heading.
   let menu : List Over :=
     match w.m.menu with
     | some (i, cursor) =>
       match Menu.all[i]?, bar.placed.rooms.find? fun (mark, _, _) => mark == .menu i with
       | some menu, some (_, at_, _) =>
-        let card := menuCard l w.m menu cursor (Model.menuEnabled w.m i)
+        let card := menuCard l w.width (w.height - w.bar) w.m menu cursor (Model.menuEnabled w.m i)
         [over (kept w (bar.at_.x + at_.x) card) w.bar card]
       | _, _ => []
     | none => []
@@ -334,7 +353,7 @@ def laid (w : Window) : Laid :=
       let offset := match w.m.prompt with
         | some (.browse _) => w.d.px 8
         | _ => w.d.px 48
-      [over ((w.width - card.natural.width).half) (w.bar + offset : Pixels) card]
+      [over ((w.width - card.natural.width).half) (promptTop w.bar w.height offset card.natural.height) card]
     | none => []
   ⟨page, origin, bar :: offers ++ menu ++ prompt⟩
 
@@ -629,6 +648,7 @@ when to tell the screen about a change of the active page's position. -/
 def wheel (w : Window) (e : App.Wheel) (move : Offset → Offset → Window) : Window :=
   if w.m.prompt.isSome then w
   else if let some top := w.offerWheel e then { w with offerStart := some top }
+  else if w.m.menu.isSome then w
   else
     let by_ := Offset.ofDevice (e.dy * (w.d.px 40).count.toFloat).toInt64.toInt
     let pan (page : Page) (across : Offset) :=
@@ -978,6 +998,8 @@ theorem respond_grounded (w : Window) (e : App.Event) (g : w.Grounded) : (w.resp
   · exact g
   · exact g
   · dsimp only [wheel]
+    split
+    · exact g
     split
     · exact g
     · split
@@ -1374,6 +1396,8 @@ theorem respond_follows (w : Window) (e : App.Event) : w.Follows (w.respond e).1
   · dsimp only [wheel]
     split
     · exact Follows.refl w
+    split
+    · exact Follows.refl w
     · split
       · exact ⟨[], (List.append_nil _).symm, fun _ _ => rfl⟩
       · split
@@ -1422,9 +1446,11 @@ private theorem turns (es : List App.Wheel) (w b : Window) (h : w.sent = b.sent)
       split <;> try rfl
       split <;> try rfl
       split <;> try rfl
+      split <;> try rfl
       split <;> rfl
     have stillFree : (turn w e).m.prompt.isSome ≠ true := by
       simp only [turn, wheel, ite_eq_right free]
+      split <;> try exact free
       split <;> try exact free
       split
       · split <;> exact free
@@ -1445,6 +1471,7 @@ private theorem turns (es : List App.Wheel) (w b : Window) (h : w.sent = b.sent)
       have pane : { b with pending := w.pending }.inOtherPane = b.inOtherPane := rfl
       have card : { b with pending := w.pending }.offerWheel e = b.offerWheel ⟨e.x, e.y, e.dx, e.dy⟩ := rfl
       simp only [turn, App.Wheel.event, step, respond, noWheelAnswer b e.dy free', wheel, pane, card]
+      split <;> try rfl
       split <;> try rfl
       split <;> try rfl
       split

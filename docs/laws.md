@@ -561,6 +561,16 @@ the outer choice. `Spec.choose_stopMarks_eq` assumes matching alternatives
 recursively. The field preservation laws below allow different orders
 and different sets of explicit parts.
 
+### Menus and prompts in small windows
+
+`Boxed.menu_choice_visible` bounds the keyboard choice within its page.
+`Boxed.menu_choice_kept` follows that choice into the displayed list
+with the same command and index the pointer uses. `Window.kept_visible`
+bounds horizontal placement even for anchors outside the window.
+`Window.prompt_visible` bounds the top and bottom of a prompt.
+The placement laws assume the card can fit. The replay checks the actual
+rooms and clicks at multiple sizes and densities.
+
 ### Starting a document
 
 `Spec.start_offers` gives the order in an empty projected document

@@ -753,21 +753,30 @@ driven under Xvfb):
   the last saved position in history (`Spec.undo_after_save`). If an
   edit removes the redo path to that position, the document stays
   marked as changed until saved or replaced.
-- The menu bar, drawn in the window as the Rust version draws its own:
-  File, Edit, View and Examples. Each entry shows its key and is dimmed
-  when it can't be done. A heading opens its menu
-  and the pointer over another opens that one instead; F10 opens the
-  first, the arrows move, Return or Space takes an entry, Escape or Tab
-  leaves. The commands, their names and keys are one list
-  (`Progred/Menu.lean`) that the keys and the bar both read. The bar is
-  a box of its own (`Progred/Cards.lean`), made from the window's width,
-  what's open and what can be done.
+- The editor draws File, Edit, View, Navigate and Examples. The keys
+  and menu read the same list of commands (`Progred/Menu.lean`). F10
+  opens File, the arrows move, Return or Space takes an entry and
+  Escape or Tab leaves. Disabled entries are dimmed. Shortcuts show
+  when they fit. With a menu open, hovering another heading opens it.
+- When the headings would overflow, **Menu** opens File. Click the
+  arrows beside the title to change menus. In a short window, the
+  up and down controls page by whole commands. The keyboard choice
+  stays on screen with its original command index
+  (`Boxed.menu_choice_kept`). The wheel leaves the underlying page
+  still. Completion lists yield to an open menu or prompt.
+- Menus and completion cards fit their text to the window. File and
+  discard prompts give up clearance below the bar before running
+  past the bottom. The library browser drops its footer in a short
+  window. The same capacity determines the displayed rows and the
+  wheel movement. The smoke test checks targets and clicks in narrow,
+  short and scaled windows.
 - Examples embeds this port's three documents in the executable. Ctrl+4
   opens the Editor Tour, Ctrl+5 Custom Projections and Ctrl+6 the Inventing
   on Principle Tree. Each opens in this window after the usual discard
   check, as an untitled copy in All Projections. The next Save asks for a
   path. Opening one needs no files in the working directory.
-  `lake test` runs `progred_play smoke` against all three examples. It
+  `lake test` runs `progred_play smoke` against all three menu examples
+  plus the print shop and sum of odd squares. It
   checks pointer and keyboard actions, editing and history, menu and pane
   navigation, completion after resize, and an in-memory save and reopen.
   Each event is checked against a fresh layout and a full scene.

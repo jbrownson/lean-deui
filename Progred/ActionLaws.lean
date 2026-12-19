@@ -302,6 +302,8 @@ theorem moving_doc (w : Window) (e : App.Event) (hm : moves e = true) (hns : w.m
     · simp only [Window.noWheelAnswer w dy hpr, ite_eq_right hpr]
       split
       · rfl
+      split
+      · rfl
       by_cases hio : w.inOtherPane (App.pointAt x y) = true
       · simp only [hio, ↓reduceIte]
         cases w.other with
@@ -650,6 +652,8 @@ theorem scroll_within (w : Window) (e : App.Event)
       · exact h
       · exact settled_scroll_within _
     · simp only [Window.noWheelAnswer w dy hpr, ite_eq_right hpr]
+      split
+      · exact h
       split
       · exact h
       by_cases hio : w.inOtherPane (App.pointAt x y) = true

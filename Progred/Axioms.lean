@@ -57,6 +57,18 @@ or a new axiom. -/
 /-- info: 'Progred.Boxed.Window.focus_lost' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Boxed.Window.focus_lost
 
+/-- info: 'Progred.Boxed.menu_choice_visible' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Boxed.menu_choice_visible
+
+/-- info: 'Progred.Boxed.menu_choice_kept' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Boxed.menu_choice_kept
+
+/-- info: 'Progred.Boxed.Window.prompt_visible' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Boxed.Window.prompt_visible
+
+/-- info: 'Progred.Boxed.Window.kept_visible' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Boxed.Window.kept_visible
+
 /-- info: 'Progred.Boxed.Window.wheel_over_offers' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Boxed.Window.wheel_over_offers
 

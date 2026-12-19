@@ -1202,15 +1202,21 @@ theorem menuPressed_valid (r : Model.Reading) (m : Model) (on : Nat) (hp : m.pro
   · split
     · exact menuTaken_valid r m _ _
     · exact ValidStep.refl m
+  split
   · split
-    · split
-      · exact menuClosed_valid m
-      · exact menuOpened_valid m on none hp
-    · split
-      · exact perform_closed_valid r m .goBack
-      · split
-        · exact ValidStep.refl m
-        · exact menuClosed_valid m
+    · exact menuOpened_valid m _ _ hp
+    · exact ValidStep.refl m
+  split
+  · exact menuOpened_valid m _ _ hp
+  split
+  · split
+    · exact menuClosed_valid m
+    · exact menuOpened_valid m on none hp
+  split
+  · exact perform_closed_valid r m .goBack
+  split
+  · exact ValidStep.refl m
+  · exact menuClosed_valid m
 
 theorem menuMoved_valid (m : Model) (on : Option Nat) (hp : m.prompt = none) :
     ValidStep m (Model.menuMoved m on) := by
@@ -1887,6 +1893,8 @@ theorem step_invariants (w : Window) (e : App.Event) (hs : single e) :
             · simp [hn] at hpr
         · cases ha
     · simp only [Window.noWheelAnswer w dy hpr, ite_eq_right hpr]
+      split
+      · exact EventOk.refl w.m
       split
       · exact EventOk.refl w.m
       by_cases hio : w.inOtherPane (App.pointAt x y) = true
