@@ -6,6 +6,11 @@ of Lean, in place of its language Grap. This file records what the Rust version 
 (surveyed from its docs and code, November 2026) and what this port decides.
 The Rust paths are under `progred/` in that repository.
 
+For the later source comparison, see the [Rust review](rust-review/README.md).
+It separates behaviors to take, decisions to discuss, existing counterparts
+and code outside this port. Its [acceptance cases](rust-review/cases.md)
+include reproduced differences and proposed regression tests.
+
 ## What the Rust version does
 
 ### Data (GID), `gid/src/`
