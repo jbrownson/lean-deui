@@ -18,6 +18,12 @@ or a new axiom. -/
 /-- info: 'Progred.Spec.current_eval' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.current_eval
 
+/-- info: 'Progred.Spec.drawing_room' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.drawing_room
+
+/-- info: 'Progred.Spec.drawing_order' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.drawing_order
+
 /-- info: 'Progred.Spec.evaluation_reuse' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.evaluation_reuse
 

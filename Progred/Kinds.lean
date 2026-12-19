@@ -40,6 +40,7 @@ def call := cell! "8dd318828a4c42cf9f2d5d1ba9b068fe"
 def function := cell! "751fca4373debdd0b7e6eb73e08d684b"
 def valueWrapper := cell! "f615f8d777294ffd9e5296faf34edd9d"
 def value := cell! "5adde9ececa6ad57c81a3b2907e75e08"
+def async := cell! "4b5ff6f08fa1a1d1772803478dad3db8"
 def evaluation := cell! "549dd85073474d6296d773c8df9c0526"
 def expression := cell! "ccc55b0eb63b9f564ea74436094d4014"
 

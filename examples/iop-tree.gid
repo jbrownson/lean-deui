@@ -16,6 +16,8 @@
     "function": 751fca4373debdd0b7e6eb73e08d684b,
     "valueWrapper": f615f8d777294ffd9e5296faf34edd9d,
     "value": 5adde9ececa6ad57c81a3b2907e75e08,
+    "async": 4b5ff6f08fa1a1d1772803478dad3db8,
+    "expression": ccc55b0eb63b9f564ea74436094d4014,
     "projection": 873503e2e37a1722a0dd21399be9ee7f,
     "type_": c66b9576e877d337b605e9dea35a2c11,
     "returns": 6f67b36c0228799e333f2ec9e075a555,
@@ -999,58 +1001,50 @@
         },
       },
     },
-    tree_scene: {
-      name: "tree scene",
-      isa: lambda,
-      params: [width, height],
-      body: {
-        isa: call,
-        function: concat,
-        concat_lists: [
-          {isa: call, function: sky, width: width, height: height},
-          {isa: call, function: mountains, width: width, height: height},
-          {isa: call, function: flowering_tree, width: width, height: height},
-        ],
-      },
-    },
     controls: {name: "controls"},
-    document: {name: "document"},
     program: {name: "program"},
     studio: {
       isa: def_,
       name: "Tree",
       fields: [controls, program],
       projection: {
-        isa: lambda,
-        params: [document],
-        body: {
+        isa: call,
+        function: panes,
+        panes_left: {
           isa: call,
-          function: panes,
-          panes_left: {
-            isa: call,
-            function: drawing,
-            drawing_width: {isa: u64, bytes: 0x2c01000000000000},
-            drawing_height: {isa: u64, bytes: 0x7701000000000000},
-            drawing_shapes: {
-              isa: call,
-              function: tree_scene,
+          function: drawing,
+          drawing_width: {isa: u64, bytes: 0x2c01000000000000},
+          drawing_height: {isa: u64, bytes: 0x7701000000000000},
+          drawing_shapes: [
+            {isa: async, expression: {
+              isa: call, function: sky,
               width: {isa: f64, bytes: 0x0000000000c08240},
               height: {isa: f64, bytes: 0x0000000000708740},
-            },
-          },
-          panes_right: {
-            isa: call,
-            function: column,
-            column_children: [
-              {isa: call, function: part, part_field: controls},
-              {isa: call, function: faint, faint_content: " "},
-              {isa: call, function: faint, faint_content: "Ctrl-drag a number to change it."},
-              {isa: call, function: faint, faint_content: "Ctrl-click a branch or blossom"},
-              {isa: call, function: faint, faint_content: "to jump to its source."},
-              {isa: call, function: faint, faint_content: " "},
-              {isa: call, function: part, part_field: program},
-            ],
-          },
+            }},
+            {isa: async, expression: {
+              isa: call, function: mountains,
+              width: {isa: f64, bytes: 0x0000000000c08240},
+              height: {isa: f64, bytes: 0x0000000000708740},
+            }},
+            {isa: async, expression: {
+              isa: call, function: flowering_tree,
+              width: {isa: f64, bytes: 0x0000000000c08240},
+              height: {isa: f64, bytes: 0x0000000000708740},
+            }},
+          ],
+        },
+        panes_right: {
+          isa: call,
+          function: column,
+          column_children: [
+            {isa: call, function: part, part_field: controls},
+            {isa: call, function: faint, faint_content: " "},
+            {isa: call, function: faint, faint_content: "Ctrl-drag a number to change it."},
+            {isa: call, function: faint, faint_content: "Ctrl-click a branch or blossom"},
+            {isa: call, function: faint, faint_content: "to jump to its source."},
+            {isa: call, function: faint, faint_content: " "},
+            {isa: call, function: part, part_field: program},
+          ],
         },
       },
     },
@@ -1065,7 +1059,7 @@
     program: {
       isa: section_,
       name: "Program",
-      sectionBody: [tree_scene, sky, mountains, mountain, ridge, flowering_tree, branches, blossoms, blossom, lerp],
+      sectionBody: [sky, mountains, mountain, ridge, flowering_tree, branches, blossoms, blossom, lerp],
     },
   },
 }

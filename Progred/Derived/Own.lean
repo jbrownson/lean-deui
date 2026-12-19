@@ -30,8 +30,8 @@ structure View where
   those a step in. -/
   failing : List Path := []
   outcome : Option Outcome := none
-  /-- The function, the record, and its layout. -/
-  layouts : List (Value × Value × Value) := []
+  /-- The record's computed layout or its kind's drawing layers. -/
+  layouts : List ProjectionAnswer := []
   /-- Which level of projection is active. -/
   preset : Preset := .all
   /-- The error from this record's kind's projection, if it failed. -/
@@ -107,7 +107,7 @@ def fieldsOf (k : CellId) : List CellId := cellsOf ((look k).bind (·.field? Kin
 /-- The layout a kind's records are drawn with, for a record: its def's
 projection, if that's a layout, or a function that has given this record
 one; `layouts` are what functions gave for the record. -/
-def projection (layouts : List (Value × Value × Value)) (k : CellId) : Option Node :=
+def projection (layouts : List ProjectionAnswer) (k : CellId) : Option Node :=
   match look k with
   | some d =>
     if d.kind? != some Kinds.def_ then none
@@ -116,8 +116,10 @@ def projection (layouts : List (Value × Value × Value)) (k : CellId) : Option 
         let source := match p with
           | .cell c => (look c).getD p
           | _ => p
-        (Node.read source).orElse fun _ =>
-          (layouts.find? fun l => l.1 == source).bind fun l => Node.read l.2.2
+        (Node.readProjection source).orElse fun _ =>
+          layouts.findSome? fun
+            | .computed f _ result => if f == source then Node.read result else none
+            | .layer .. => none
   | none => none
 
 /-- The hole of an entry being added before the entry at a path, or at the
@@ -251,11 +253,15 @@ def outcomeFor (results : List (Value × Outcome)) (l : Label) : Option Outcome 
     else none
   | none => none
 
-/-- What functions gave for a record, for the node of a record of a kind
-a function may draw. -/
-def layoutsFor (layouts : List (Value × Value × Value)) (l : Label) : List (Value × Value × Value) :=
+/-- A node sees the layout computed for its own record and closed
+drawing layers for its kind. -/
+def layoutsFor (layouts : List ProjectionAnswer) (l : Label) : List ProjectionAnswer :=
   match l.deep with
-  | some v => if v.kind? == some Kinds.evaluation then [] else layouts.filter (·.2.1 == v)
+  | some v =>
+    let k := v.kind?
+    if k == some Kinds.evaluation then [] else layouts.filter fun
+      | .computed _ record _ => record == v
+      | .layer kind _ _ => k == some kind
   | none => []
 
 /-- The values errors are about, as a node sees them: its own, and those a

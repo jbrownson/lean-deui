@@ -314,6 +314,16 @@ def convert (expression : Value) : Except Failure (Array Syntax × Syntax × Arr
   | .ok (t, s) => .ok (s.commands, t.raw, s.nodes)
   | .error f => .error f
 
+/-- A drawing layer is a Lean list of shapes. Pack the result as one
+GID value using the same prelude as an ordinary drawing. -/
+def layer (expression : Value) : Except Failure (Array Syntax × Syntax) :=
+  let made : M Term := do
+    let shapes ← term doc lib [] none expression
+    `(Progred.Prelude.items $shapes)
+  match Unhygienic.run (made.run {}).run with
+  | .ok (t, s) => .ok (s.commands, t.raw)
+  | .error f => .error f
+
 /-- A projection that's a function, as Lean: the definitions it needs, and
 its term, a function from a record to its layout. -/
 def function (projection : Value) : Except Failure (Array Syntax × Syntax) :=

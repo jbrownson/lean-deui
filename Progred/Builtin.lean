@@ -252,7 +252,8 @@ def kinds : List (CellId × Value) := [
   (Kinds.notebook, kind "notebook" [Kinds.entries]),
   (Kinds.def_, kind "def" [Kinds.name, Kinds.fields, Kinds.projection, Kinds.offers]),
   (Kinds.library, kind "library" [Kinds.name, Kinds.defs, Kinds.functions]),
-  (Kinds.startingPoint, kind "starting point" [Kinds.name, Kinds.value])]
+  (Kinds.startingPoint, kind "starting point" [Kinds.name, Kinds.value]),
+  (Kinds.async, kind "async" [Kinds.expression])]
 
 /-- A small editable drawing program, offered by the built-in library. -/
 def drawingStart : Value :=

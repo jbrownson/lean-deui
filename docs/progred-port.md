@@ -782,7 +782,7 @@ driven under Xvfb):
   function that calls itself (`fact {n: 10} → 3628800 : Nat`).
 - Projections defined in the document: a def's `projection` as a layout
   (`row`, `column`, `indent`, `either`, `words`, `faint`, `center`, `rule`,
-  `pad`, `border`, `part`), and as a function of the record
+  `pad`, `border`, `panes`, `drawing`, `part`), and as a function of the record
   (`examples/projections.gid`), their parts edited in place, with projection
   errors shown inline on affected records. Text supplied by `words` and
   `faint` is a caption, even when computed from the record. It contributes
@@ -905,12 +905,25 @@ driven under Xvfb):
   (`Spec.decimal_edit`). An incomplete draft shows the value still in
   use. Float fields and individual Float results use the same decimal
   spelling, with enough places to read the value back.
-- The interactive window runs Skinny evaluation on a single worker.
-  A pending edit or a newer queued model supersedes the worker's reply
-  (`Spec.superseded_eval`). A current reply updates results, layouts and
-  errors together (`Spec.current_eval`). For a fixed evaluator, reusing
-  raw replies by exact Lean syntax agrees with evaluating afresh
-  (`Spec.evaluation_reuse`). Error names and paths are resolved anew.
+- The editor reads the layout directly. A drawing's shapes can be
+  graphics, a closed expression returning a list of graphics, or a list
+  mixing graphics and such expressions. A layer or a whole projection
+  function can be wrapped in `{isa: async, expression: …}`. This is a
+  projection record. The expression itself is ordinary Skinny.
+- One worker runs unmarked projection code first. The window waits up
+  to 32 ms for that first reply to keep slow or diverging code from
+  blocking input. Explicit async jobs and notebook evaluations run after
+  it without holding up paint. They share a final reply. A pending edit
+  or a newer queued model supersedes either reply (`Spec.superseded_eval`).
+  Current results, layouts and errors land together (`Spec.current_eval`).
+- Each drawing layer gets its own Lean request containing only the
+  definitions its expression uses. For a fixed evaluator, reusing
+  answers by exact Lean syntax agrees with evaluating afresh
+  (`Spec.evaluation_reuse`). Diagnostics use the current names.
+  A canvas reserves its declared size through loading, success and failure
+  (`Spec.drawing_room`). Completed layers draw in document order
+  (`Spec.drawing_order`). While refreshing the same expression, the last
+  picture remains. If a layer fails, its siblings still draw.
 - A projection can compose two layouts with `panes`, including another
   pair or a `part` for an editable field. The pair shares the page's
   scroll. A side that fits stays visible within the pair. Revealing a
@@ -941,7 +954,9 @@ driven under Xvfb):
   above the canvas, and the corresponding source is outlined in the text.
   In `examples/iop-tree.gid`, the
   root's projection puts the sky, two ridges and a flowering tree in
-  one pane and the editable controls and program in the other. The program
+  three async layers in one pane and the editable controls and program
+  in the other. The smoke test counts Lean calls when changing petals
+  and compares reused layers with a fresh evaluation. The program
   uses the Rust random library’s keys and draws, with 16 translucent
   blossoms per twig by default (capped at 32). `opacity` takes an RGB
   color and an alpha from 0 to 255.
@@ -984,6 +999,10 @@ Not here yet:
 - CAM, Fidget, the web and macOS targets.
 - What the page still does in proportion to more than the change
   (`docs/boxes.md` has the layout's own):
+  - A document edit still scans for jobs and generates their Lean syntax.
+    Reuse skips elaboration and execution of unchanged layers. A changed
+    layer rebuilds the canvas shapes and links together. A function that
+    computes a whole layout still runs on each distinct record of its kind.
   - Its lists are linked lists, so an edit at a position costs the
     position: finding a part among the parts, a kid among a value's
     kids. A value on the way to a change is chosen and placed again with

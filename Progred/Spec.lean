@@ -1368,6 +1368,31 @@ theorem choose_stopMarks_eq (b : Box Mark) (hc : StopsConsistent b) (room ribbon
     boxStops (b.choose room ribbon) = boxStops b :=
   ViewLaws.choose_stopMarks_eq b hc room ribbon
 
+/-- Before a layer arrives, after it arrives, and on failure, the canvas
+asks for the declared space at every width. Neither the answers nor the
+space available to the page can move the next field by resizing it. -/
+theorem drawing_room (w : Derived.View) (path : Path) (fields : List (CellId × Value))
+    (l : Look) (kids : Array (Box Mark)) (width height : Nat) (layers : List DrawingLayer)
+    (room ribbon : Pixels) :
+    let form := Boxed.layout w path fields (.drawing width height layers)
+    let canvas := form.box l kids
+    let size : Extent := ⟨l.density.px width, 0, l.density.px height⟩
+    canvas.least = size.width ∧ canvas.natural = size ∧
+      (canvas.choose room ribbon).natural = size := by
+  simp only [Boxed.layout, Form.box, Box.least, Box.natural, Box.choose, and_self]
+
+/-- When every layer has an answer, flattening the lists of shapes in
+document order gives exactly what the canvas draws, regardless of how
+the answers were scheduled. -/
+theorem drawing_order (answers : List ProjectionAnswer) (width height : Nat)
+    (layers : List DrawingLayer) (shapes : List (List Graphic))
+    (ready : layers.map (Boxed.layerResult answers) = shapes.map fun gs => some (.ready gs)) :
+    Boxed.drawingLayers answers width height layers = shapes.flatten := by
+  unfold Boxed.drawingLayers
+  rw [ready]
+  clear ready
+  simp [List.flatMap_def, Function.comp_def]
+
 /-- Hover and command-click pick the last linked graphic hit by the
 pointer in canvas coordinates. Outside the canvas there is no link. -/
 theorem drawing_link_at (l : Look) (kids : Array (Box Mark)) (width height : Nat)

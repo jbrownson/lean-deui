@@ -32,7 +32,7 @@ inductive Change where
   | select (s : Option Selection)
   | folds (fs : PaneFolds)
   | results (rs : List (Value × Outcome))
-  | layouts (ls : Shared (List (Value × Value × Value)))
+  | layouts (ls : Shared (List ProjectionAnswer))
   | preset (p : Preset)
   | focus (where_ : Option Display.Focus)
   | projectionErrors (es : Shared (List (CellId × String)))
@@ -46,9 +46,9 @@ structure Read where
   /-- What evaluations gave, by expression; `stale` when the document has
   changed since they ran. -/
   results : List (Value × Outcome) := []
-  /-- What projections that are functions gave, held as one object so
+  /-- Computed layouts and drawing layers, held as one object so
   parts compare it at once. -/
-  layouts : Shared (List (Value × Value × Value)) := ⟨[]⟩
+  layouts : Shared (List ProjectionAnswer) := ⟨[]⟩
   /-- Which level of projection is active (`all`, `plain`, `raw`). -/
   preset : Preset := .all
   focus : Option Display.Focus := none

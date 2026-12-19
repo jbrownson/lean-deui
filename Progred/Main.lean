@@ -80,7 +80,7 @@ unsafe def main (args : List String) : IO Unit := do
   let extraLib : Library := Library.merge flagLibs.cells docLibs.cells
   let rt ← Run.Runtime.load
   let memo ← IO.mkRef []
-  let functions ← IO.mkRef []
+  let projections ← IO.mkRef ({} : Outside.Projections)
   let async ← Outside.AsyncEval.new
   -- The platform's dialogs, for files of the document's kind. A dialog starts from a whole path.
   let dialogs : Outside.Dialogs := {
@@ -90,7 +90,7 @@ unsafe def main (args : List String) : IO Unit := do
       Screen.askFile saving "GID" "gid" start
     answer := Screen.fileAnswer
     ask := fun question accept => Screen.ask "Progred" question accept "Cancel" }
-  let give := Outside.editsAsync rt memo functions async Outside.Files.onDisk dialogs
+  let give := Outside.editsAsync rt memo projections async Outside.Files.onDisk dialogs
     ⟨Screen.clipboardSet, Screen.clipboardGet⟩
   let screen ← Screen.Window.open "Progred" 1000 720
   let (width, height) ← screen.size
@@ -100,7 +100,7 @@ unsafe def main (args : List String) : IO Unit := do
   let w : Boxed.Window := { m := initModel.taken, d := ← screen.density, width, height }
   if benchDraw then
     -- Include live projections, with their evaluation outside the timings.
-    let sync := Outside.edits rt memo functions Outside.Files.onDisk .none (← Outside.Clipboard.inMemory)
+    let sync := Outside.edits rt memo projections Outside.Files.onDisk .none (← Outside.Clipboard.inMemory)
     let w := (← Outside.given sync w).1.sent
     let scene := w.scene
     -- Warm up once.

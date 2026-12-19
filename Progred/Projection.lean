@@ -67,7 +67,7 @@ private theorem ReadsThrough.list (h : ReadsThrough a b k) (field : CellId)
       | list xs => exact h.2 d hd i (mentioned _ _ _ hv i hi)
       | _ => simp [cellsOf] at hi
 
-private theorem projection_eq (h : ReadsThrough a b k) (layouts : List (Value × Value × Value)) :
+private theorem projection_eq (h : ReadsThrough a b k) (layouts : List ProjectionAnswer) :
     projection a layouts k = projection b layouts k := by
   unfold projection
   rw [h.1]

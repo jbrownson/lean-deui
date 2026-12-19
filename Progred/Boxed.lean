@@ -290,6 +290,41 @@ def section_ (path : Path) (fields : List (CellId × Value)) : Form :=
   let header := Form.row [.disclosure w.sectionClosed, nameAt w path fields "section"]
   if w.sectionClosed then header else .col [header, .indent (at_ w path fields Kinds.sectionBody)]
 
+/-- A literal shape is available immediately. A request uses only its
+own answer in the layouts already narrowed to this kind. -/
+def layerResult (answers : List ProjectionAnswer) : DrawingLayer → Option LayerResult
+  | .graphic g => some (.ready [g])
+  | .request job => answers.findSome? fun
+    | .layer _ key result => if key == job then some result else none
+    | .computed .. => none
+
+/-- Draw successful layers in document order. A pending or failed layer
+leaves the others visible, with one notice inside the canvas. -/
+def drawingLayers (answers : List ProjectionAnswer) (width height : Nat)
+    (layers : List DrawingLayer) : List Graphic :=
+  let results := layers.map (layerResult answers)
+  let graphics := results.flatMap fun
+    | some (.ready gs) => gs
+    | _ => []
+  let problem := results.findSome? fun
+    | some (.failed message) => some (Display.brief message)
+    | _ => none
+  if height < 28 || width < 30 || (problem.isNone && results.all Option.isSome) then graphics
+  else
+    let text := problem.getD "Drawing…"
+    let rec fit : Nat → String
+      | 0 => "…"
+      | n + 1 =>
+        let s := (text.take (n + 1)).toString ++ "…"
+        if Font.sans.width 13 s + 16 ≤ width then s else fit n
+    let notice := if Font.sans.width 13 text + 16 ≤ width then text else fit text.length
+    if graphics.isEmpty && problem.isNone then
+      let x := (width - Font.sans.width 13 notice) / 2
+      [.label (x * 16) ((height / 2 + 5) * 16) notice 13 0x565962]
+    else
+      graphics ++ [.rect 0 0 (width * 16) (26 * 16) 0 0xf7f7f7,
+        .label (8 * 16) (18 * 16) notice 13 (if problem.isSome then 0xa22b19 else 0x565962)]
+
 /-- A record, drawn by a layout: its parts are the record's own, at their
 fields, so they're edited where they're drawn. -/
 def layout (path : Path) (fields : List (CellId × Value)) : Node → Form
@@ -307,7 +342,7 @@ def layout (path : Path) (fields : List (CellId × Value)) : Node → Form
   | .rule => .rule
   | .pad amount child => .pad amount (layout path fields child)
   | .border child => .border (layout path fields child)
-  | .drawing width height graphics => .drawing width height graphics
+  | .drawing width height layers => .drawing width height (drawingLayers w.layouts width height layers)
   | .part field => at_ w path fields field
 
 /-- An evaluation and the fields it draws. A computed layout can

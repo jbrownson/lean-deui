@@ -164,6 +164,30 @@ def Preset.toggle (p : Preset) (k : CellId) : Preset :=
   if kinds.contains k then exceptFor (kinds.filter (· != k))
   else .exceptKinds (k :: kinds)
 
+/-- A closed Lean expression giving a drawing layer. Scheduling belongs to
+the projection, not to the type of the Lean expression. -/
+structure LayerRequest where
+  expression : Value
+  deferred : Bool
+  deriving DecidableEq, Inhabited
+
+inductive DrawingLayer where
+  | graphic (shape : Graphic)
+  | request (job : LayerRequest)
+  deriving Inhabited
+
+inductive LayerResult where
+  | ready (shapes : List Graphic)
+  | failed (message : String)
+  deriving DecidableEq, Inhabited
+
+/-- A function draws a particular record. A closed layer expression is
+shared by every occurrence of the kind containing that drawing. -/
+inductive ProjectionAnswer where
+  | computed (source record layout : Value)
+  | layer (kind : CellId) (job : LayerRequest) (result : LayerResult)
+  deriving DecidableEq, Inhabited
+
 /-- What the projection is of, besides the document. -/
 structure Shown where
   doc : Document
@@ -173,9 +197,8 @@ structure Shown where
   folds : List (Path × Bool) := []
   /-- Evaluations' outcomes, by expression. -/
   results : List (Value × Outcome) := []
-  /-- What projections that are functions gave: the function, the record,
-  and its layout. -/
-  layouts : List (Value × Value × Value) := []
+  /-- Computed projections and drawing layers. -/
+  layouts : List ProjectionAnswer := []
   /-- Which level of projection is active. -/
   preset : Preset := .all
   /-- Projection errors, by kind cell. -/
@@ -203,7 +226,7 @@ inductive Node where
   /-- A rounded border round its child. -/
   | border (child : Node)
   /-- A 2D vector drawing canvas of `width × height` logical units. -/
-  | drawing (width height : Nat) (graphics : List Graphic)
+  | drawing (width height : Nat) (layers : List DrawingLayer)
   /-- The record's part at a field, drawn in place, where it's edited. -/
   | part (field : CellId)
   deriving Inhabited
@@ -286,46 +309,73 @@ partial def Graphic.read (v : Value) : Option Graphic := do
     return .label x y text size color
   else none
 
-/-- A layout, read from a value; none if the value isn't one all through. -/
-partial def Node.read (v : Value) : Option Node := do
+/-- Literal graphics need no runtime. A layer can also be a closed expression
+returning a list of shapes, optionally wrapped in an explicit async record. -/
+def DrawingLayer.read (v : Value) : DrawingLayer :=
+  if v.kind? == some Kinds.async then
+    .request ⟨(v.field? Kinds.expression).getD v, true⟩
+  else match Graphic.read v with
+    | some g => .graphic g
+    | none => .request ⟨v, false⟩
+
+/-- Jobs in painter's order, including drawings nested in panes. -/
+def Node.requests : Node → List LayerRequest
+  | .drawing _ _ layers => layers.filterMap fun
+    | .request j => some j
+    | .graphic _ => none
+  | .panes left right => left.requests ++ right.requests
+  | .row children | .column children | .either children => children.flatMap Node.requests
+  | .indent child | .center child | .pad _ child | .border child => child.requests
+  | .part _ | .words _ | .faint _ | .rule => []
+
+/-- A layout as written in a projection, with any drawing jobs still pending. -/
+partial def Node.readProjection (v : Value) : Option Node := do
   guard (v.kind? == some Kinds.call)
   let function ← match v.field? Kinds.function with
     | some (.cell c) => some c
     | _ => none
   let children (label : CellId) : Option (List Node) :=
     match v.field? label with
-    | some (.list items) => items.toList.mapM fun (_, w) => Node.read w
+    | some (.list items) => items.toList.mapM fun (_, w) => Node.readProjection w
     | _ => none
   let text (label : CellId) : Option String := (v.field? label).bind Value.text?
   if function == Builtin.Layout.row then .row <$> children Builtin.Layout.rowChildren
   else if function == Builtin.Layout.column then .column <$> children Builtin.Layout.columnChildren
   else if function == Builtin.Layout.either then .either <$> children Builtin.Layout.eitherChildren
   else if function == Builtin.Layout.panes then do
-    let left ← (v.field? Builtin.Layout.panesLeft).bind Node.read
-    let right ← (v.field? Builtin.Layout.panesRight).bind Node.read
+    let left ← (v.field? Builtin.Layout.panesLeft).bind Node.readProjection
+    let right ← (v.field? Builtin.Layout.panesRight).bind Node.readProjection
     return .panes left right
-  else if function == Builtin.Layout.indent then .indent <$> ((v.field? Builtin.Layout.indentChild).bind Node.read)
+  else if function == Builtin.Layout.indent then .indent <$> ((v.field? Builtin.Layout.indentChild).bind Node.readProjection)
   else if function == Builtin.Layout.words then .words <$> text Builtin.Layout.wordsContent
   else if function == Builtin.Layout.faint then .faint <$> text Builtin.Layout.faintContent
-  else if function == Builtin.Layout.center then .center <$> ((v.field? Builtin.Layout.centerChild).bind Node.read)
+  else if function == Builtin.Layout.center then .center <$> ((v.field? Builtin.Layout.centerChild).bind Node.readProjection)
   else if function == Builtin.Layout.rule then some .rule
   else if function == Builtin.Layout.pad then do
     let amount ← (v.field? Builtin.Layout.padAmount).bind Value.u64?
-    let child ← (v.field? Builtin.Layout.padChild).bind Node.read
+    let child ← (v.field? Builtin.Layout.padChild).bind Node.readProjection
     return .pad amount child
-  else if function == Builtin.Layout.border then .border <$> ((v.field? Builtin.Layout.borderChild).bind Node.read)
+  else if function == Builtin.Layout.border then .border <$> ((v.field? Builtin.Layout.borderChild).bind Node.readProjection)
   else if function == Builtin.Layout.drawing then do
     let w ← (v.field? Builtin.Layout.drawingWidth).bind Value.u64?
     let h ← (v.field? Builtin.Layout.drawingHeight).bind Value.u64?
-    let shapes ← match v.field? Builtin.Layout.drawingShapes with
-      | some (.list items) => items.toList.mapM fun (_, w) => Graphic.read w
-      | _ => none
-    return .drawing w h shapes
+    let shapes ← v.field? Builtin.Layout.drawingShapes
+    let layers := match shapes with
+      | .list items => items.toList.map fun (_, shape) => DrawingLayer.read shape
+      | other => [DrawingLayer.read other]
+    return .drawing w h layers
   else if function == Builtin.Layout.part then
     match v.field? Builtin.Layout.partField with
     | some (.cell c) => some (.part c)
     | _ => none
   else none
+
+/-- A layout returned by Lean must already contain its shapes. Only
+projections in the document can introduce new work. -/
+def Node.read (v : Value) : Option Node := do
+  let layout ← Node.readProjection v
+  guard layout.requests.isEmpty
+  return layout
 
 namespace Display
 
@@ -522,7 +572,7 @@ structure Seen where
   selection : Option Selection := none
   folds : List (Path × Bool) := []
   results : List (Value × Outcome) := []
-  layouts : Shared (List (Value × Value × Value)) := ⟨[]⟩
+  layouts : Shared (List ProjectionAnswer) := ⟨[]⟩
   /-- The definition of the label of a field the selection is giving a
   value. -/
   named : List (CellId × Value) := []

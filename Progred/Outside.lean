@@ -64,9 +64,6 @@ unsafe def evaluate (rt : Run.Runtime) (memo : Memo) (m : Model) : IO (List (Val
   memo.set (Evaluation.keep known count)
   return results.toList
 
-/-- A projection function or its raw diagnostic, by the exact syntax elaborated. -/
-abbrev Functions := IO.Ref (Evaluation.Answers (Except (List Run.Problem) (Value → Value)))
-
 /-- Every record of a kind in a value, after those found. -/
 partial def recordsOf (k : CellId) (found : Array Value) : Value → Array Value
   | .cell _ | .blob _ => found
@@ -75,39 +72,100 @@ partial def recordsOf (k : CellId) (found : Array Value) : Value → Array Value
     let found := if v.kind? == some k && !found.contains v then found.push v else found
     fields.foldl (fun found _ w => recordsOf k found w) found
 
-/-- What the projections that are functions give: for each def whose
-projection isn't a layout as it stands, its function run on every record of
-the kind in the document, together with any errors by kind cell so the UI
-can show them on affected records. -/
-unsafe def project (rt : Run.Runtime) (functions : Functions) (m : Model) :
-    IO (List (Value × Value × Value) × List (CellId × String)) := do
-  let mut known ← functions.get
-  let mut count := 0
-  let mut out := #[]
+/-- A projection function needs the record. A drawing layer is an ordinary
+closed Lean expression, independent of the other layers and the record. -/
+inductive Job where
+  | function (kind : CellId) (source expression : Value)
+  | layer (kind : CellId) (request : LayerRequest)
+
+def Job.deferred : Job → Bool
+  | .function _ source _ => source.kind? == some Kinds.async
+  | .layer _ job => job.deferred
+
+/-- Read the layout without running the program. A projection that is a
+function can itself be wrapped in async. -/
+def jobs (m : Model) : List Job := Id.run do
+  let mut work : Array Job := #[]
+  for (kind, d) in m.doc.cells.toList ++ m.extraLib.val do
+    unless d.kind? == some Kinds.def_ do continue
+    unless m.doc.lookup? m.library kind == some d do continue
+    let some p := d.field? Kinds.projection | continue
+    let source := match p with
+      | .cell x => (m.doc.lookup? m.library x).getD p
+      | _ => p
+    if let some node := Node.readProjection source then
+      for job in node.requests.eraseDups do
+        work := work.push (.layer kind job)
+    else
+      let expression := if source.kind? == some Kinds.async then
+          (source.field? Kinds.expression).getD source else p
+      work := work.push (.function kind source expression)
+  return work.toList
+
+abbrev LayerAnswer := Except (List Run.Problem) (List Graphic)
+
+/-- Decode once, on the worker. A malformed result fails just this layer. -/
+unsafe def runLayer (rt : Run.Runtime) (q : Evaluation.Request) : IO LayerAnswer := do
+  match ← rt.eval q.commands q.term with
+  | .error ps => return .error ps
+  | .ok shown =>
+    if let some (.list items) := shown.layout then
+      if let some graphics := items.toList.mapM fun (_, v) => Graphic.read v then
+        return .ok graphics
+    return .error [⟨0, "Expected a list of drawing shapes"⟩]
+
+/-- Raw answers for the preceding pass, each under the exact commands and
+term that produced it (Evaluation.answers_ok). -/
+structure Projections where
+  functions : Evaluation.Answers (Except (List Run.Problem) (Value → Value)) := []
+  layers : Evaluation.Answers LayerAnswer := []
+
+/-- Run one projection pass. The first group can be published before any
+deferred work starts. Both groups use the same answers and pruning rule. -/
+unsafe def project (rt : Run.Runtime) (run : Evaluation.Request → IO LayerAnswer)
+    (cache : IO.Ref Projections) (m : Model) (now later : List Job)
+    (publish : List ProjectionAnswer → List (CellId × String) → IO Unit) :
+    IO (List ProjectionAnswer × List (CellId × String)) := do
+  let known ← cache.get
+  let mut functions := known.functions
+  let mut layers := known.layers
+  let mut functionCount := 0
+  let mut layerCount := 0
+  let mut out : Array ProjectionAnswer := #[]
   let mut errs := #[]
-  for (c, d) in m.doc.cells.toList do
-    if d.kind? == some Kinds.def_ then
-      if let some p := d.field? Kinds.projection then
-        let source := match p with
-          | .cell x => (m.doc.lookup? m.library x).getD p
-          | _ => p
-        if (Node.read source).isNone then
-          match Skinny.function m.doc m.library p with
-          | .error f => errs := errs.push (c, f.message)
-          | .ok (commands, term) =>
-            let (answer, next) ← Evaluation.ask (fun q => rt.function q.commands q.term)
-              known ⟨commands, term⟩
-            known := next
-            count := count + 1
-            match answer with
-            | .error ps =>
-              errs := errs.push (c, named m ((ps.head?.map (·.message)).getD "it failed"))
-            | .ok f =>
-              let records := m.doc.cells.toList.foldl (fun found (_, v) => recordsOf c found v)
-                ((m.doc.root.map (recordsOf c #[])).getD #[])
-              for v in records do
-                out := out.push (source, v, f v)
-  functions.set (Evaluation.keep known count)
+  for (immediate, group) in [(true, now), (false, later)] do
+    for job in group do
+      match job with
+      | .layer kind request =>
+        match Skinny.layer m.doc m.library request.expression with
+        | .error f => out := out.push (.layer kind request (.failed f.message))
+        | .ok (commands, term) =>
+          let (answer, next) ← Evaluation.ask run layers ⟨commands, term⟩
+          layers := next
+          layerCount := layerCount + 1
+          let result : LayerResult := match answer with
+            | .ok gs => .ready gs
+            | .error ps => .failed (named m ((ps.head?.map (·.message)).getD "Layer failed"))
+          out := out.push (.layer kind request result)
+      | .function c source expression =>
+        match Skinny.function m.doc m.library expression with
+        | .error f => errs := errs.push (c, f.message)
+        | .ok (commands, term) =>
+          let (answer, next) ← Evaluation.ask (fun q => rt.function q.commands q.term)
+            functions ⟨commands, term⟩
+          functions := next
+          functionCount := functionCount + 1
+          match answer with
+          | .error ps =>
+            errs := errs.push (c, named m ((ps.head?.map (·.message)).getD "it failed"))
+          | .ok f =>
+            let records := m.doc.cells.toList.foldl (fun found (_, v) => recordsOf c found v)
+              ((m.doc.root.map (recordsOf c #[])).getD #[])
+            for v in records do
+              out := out.push (.computed source v (f v))
+    if immediate && !group.isEmpty then
+      publish out.toList errs.toList
+  cache.set ⟨Evaluation.keep functions functionCount, Evaluation.keep layers layerCount⟩
   return (out.toList, errs.toList)
 
 /-- A clipboard: the window's, or one that stands in for it. -/
@@ -259,13 +317,14 @@ to be opened, or a bundled example parsed, and evaluations run if the
 document changed. A file that
 can't be written, read or made sense of leaves the document as it is, and
 the window says why. -/
-unsafe def edits (rt : Run.Runtime) (memo : Memo) (functions : Functions) (files : Files)
+unsafe def edits (rt : Run.Runtime) (memo : Memo) (cache : IO.Ref Projections) (files : Files)
     (dialogs : Dialogs) (clipboard : Clipboard) (m : Model) : IO (List Model.Edit) := do
   let (m', changed) ← syncPass files dialogs clipboard m
   let mut m' := m'
   let mut changed := changed
   if m'.stale then
-    let (layouts, projErrs) ← project rt functions m'
+    let (now, later) := (jobs m').partition (!·.deferred)
+    let (layouts, projErrs) ← project rt (runLayer rt) cache m' now later (fun _ _ => pure ())
     let results ← evaluate rt memo m'
     let (m'', _) := Protocol.applyEval m' results layouts projErrs
     m' := { m'' with stale := false }
@@ -281,17 +340,19 @@ unsafe def given (give : Model → IO (List Model.Edit)) (w : Boxed.Window) : IO
   let edited := w.edited edits
   return (edited.settled, edited.strands)
 
-/-! ## Asynchronous evaluation
+/-! ## Scheduling projections
 
-For the interactive window (`Progred/Main.lean`), Skinny elaboration and
-evaluation run on a background `Task` so typing, scrolling and quitting
-never stall — even on a slow or diverging `partial def`. Only one worker
-task runs at a time, owned exclusively between launch and completion, so
-`memo` and `functions` need no locks; rapid edits coalesce in `queued`. -/
+Only one worker owns the Lean runtime and its answers at a time. Ordinary
+projection work gets the first frame. Waiting for arbitrary Lean code is
+bounded so even a diverging partial definition leaves the window usable.
+Explicit async work and notebook evaluations never delay that frame. -/
 
-/-- Single-worker background evaluator state, touched only on the UI thread. -/
+structure Running where
+  first : Option (Task (Option Protocol.EvalOutput))
+  final : Task (Except IO.Error Protocol.EvalOutput)
+
 structure AsyncEval where
-  task : IO.Ref (Option (Task (Except IO.Error Protocol.EvalOutput)))
+  task : IO.Ref (Option Running)
   queued : IO.Ref (Option Model)
 
 def AsyncEval.new : IO AsyncEval := do
@@ -300,36 +361,65 @@ def AsyncEval.new : IO AsyncEval := do
 def AsyncEval.busy (a : AsyncEval) : IO Bool := do
   return (← a.task.get).isSome || (← a.queued.get).isSome
 
-/-- Interactive outside edits: ids, clipboard, dialogs and file I/O run
-synchronously via `syncPass`; Skinny evaluations and function projections
-run on a background task and land as ordinary model edits when finished. -/
-unsafe def editsAsync (rt : Run.Runtime) (memo : Memo) (functions : Functions) (async : AsyncEval)
+/-- Take a reply at most once. A final reply also retires any unconsumed
+first frame for that pass. -/
+def AsyncEval.poll (a : AsyncEval) (m : Model) : IO (Model × Bool) := do
+  let some running ← a.task.get | return (m, false)
+  if ← IO.hasFinished running.final then
+    a.task.set none
+    match running.final.get with
+    | .ok out => return Protocol.finished m (← a.queued.get) out
+    | .error e =>
+      IO.eprintln s!"Evaluation failed: {e}"
+      return (m, false)
+  if let some first := running.first then
+    if ← IO.hasFinished first then
+      a.task.set (some { running with first := none })
+      if let some out := first.get then
+        return Protocol.finished m (← a.queued.get) out
+  return (m, false)
+
+/-- Preserve the last picture of a deferred job while its new inputs
+are being evaluated. Opening another document clears these answers. -/
+def interim (m : Model) (layouts : List ProjectionAnswer) (errors : List (CellId × String)) :
+    Protocol.EvalOutput :=
+  let previous := m.layouts.val.filter fun
+    | .layer _ job _ => job.deferred
+    | .computed source .. => source.kind? == some Kinds.async
+  ⟨m.results, layouts ++ previous, errors⟩
+
+unsafe def startPass (rt : Run.Runtime) (memo : Memo) (cache : IO.Ref Projections)
+    (m : Model) : IO Running := do
+  let (now, later) := (jobs m).partition (!·.deferred)
+  let first ← IO.Promise.new
+  let final ← IO.asTask do
+    let (layouts, errors) ← project rt (runLayer rt) cache m now later fun layouts errors =>
+      first.resolve (interim m layouts errors)
+    let results ← evaluate rt memo m
+    return (⟨results, layouts, errors⟩ : Protocol.EvalOutput)
+  if now.isEmpty then return ⟨none, final⟩
+  let untilMs := (← IO.monoMsNow) + 32
+  while !(← first.isResolved) && !(← IO.hasFinished final) && (← IO.monoMsNow) < untilMs do
+    IO.sleep 1
+  return ⟨some first.result?, final⟩
+
+/-- Coalesce edits while a pass is running. Both its first and its final
+reply cross the same supersession check. -/
+unsafe def editsAsync (rt : Run.Runtime) (memo : Memo) (cache : IO.Ref Projections) (async : AsyncEval)
     (files : Files) (dialogs : Dialogs) (clipboard : Clipboard) (m : Model) : IO (List Model.Edit) := do
-  let (m', changed) ← syncPass files dialogs clipboard m
-  let mut m' := m'
-  let mut changed := changed
-  -- Harvest any finished background evaluation before launching the next.
-  if let some t ← async.task.get then
-    if ← IO.hasFinished t then
-      async.task.set none
-      match t.get with
-      | .ok out =>
-        let (m'', evalChanged) := Protocol.finished m' (← async.queued.get) out
-        m' := m''
-        if evalChanged then changed := true
-      | .error _ => pure ()
-  if m'.stale then
-    async.queued.set (some m')
-    m' := { m' with stale := false }
-    changed := true
+  let (m, changed) ← syncPass files dialogs clipboard m
+  let (m, received) ← async.poll m
+  if m.stale then async.queued.set (some m)
+  let changed := changed || received || m.stale
+  let m := { m with stale := false }
   if (← async.task.get).isNone then
     if let some qm ← async.queued.get then
       async.queued.set none
-      let t ← IO.asTask do
-        let (layouts, projErrs) ← project rt functions qm
-        let results ← evaluate rt memo qm
-        return ⟨results, layouts, projErrs⟩
-      async.task.set (some t)
-  return if changed then m'.emitted else []
+      let running ← startPass rt memo cache qm
+      async.task.set (some running)
+      if running.first.isSome then
+        let (m, ready) ← async.poll m
+        return if changed || ready then m.emitted else []
+  return if changed then m.emitted else []
 
 end Progred.Outside

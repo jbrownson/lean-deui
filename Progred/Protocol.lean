@@ -129,7 +129,7 @@ def openText (m : Model) (path : String) (read : Except String String)
 only changes that actually differ from the current state. Returns the updated
 model and whether anything changed. -/
 def applyEval (m : Model) (results : List (Value × Outcome))
-    (layouts : List (Value × Value × Value)) (projErrs : List (CellId × String)) : Model × Bool :=
+    (layouts : List ProjectionAnswer) (projErrs : List (CellId × String)) : Model × Bool :=
   let (m, c1) := if results != m.results then (m.change (.results results), true) else (m, false)
   let (m, c2) := if layouts != m.layouts.val then (m.change (.layouts ⟨layouts⟩), true) else (m, false)
   let (m, c3) := if projErrs != m.projectionErrors.val then (m.change (.projectionErrors ⟨projErrs⟩), true) else (m, false)
@@ -138,8 +138,9 @@ def applyEval (m : Model) (results : List (Value × Outcome))
 /-- The result of one background evaluation and projection pass. -/
 structure EvalOutput where
   results : List (Value × Outcome)
-  layouts : List (Value × Value × Value)
+  layouts : List ProjectionAnswer
   projErrs : List (CellId × String)
+  deriving Inhabited
 
 /-- Only one task can be running. A queued model supersedes its answers,
 as does an edit in the current batch that has yet to be queued. -/

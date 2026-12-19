@@ -311,12 +311,12 @@ no proofs (`Spike/Candidates.lean`), and how each fared when looked at.
 
 A kind's records are drawn by its def's `projection`, written in the
 document: a layout (`row`, `column`, `panes`, `indent`, `either`, `words`, `faint`,
-`center`, `rule`, `pad`, `border`, and `part`, which draws the record's own
-value at a field, where it's edited), or a function of the record that gives
-one. A layout as it stands is read with no code run; a function is run by
-Lean on each record of the kind, with any failure shown inline on affected
-records. `examples/projections.gid` has one of each: a centered fraction
-with a horizontal rule, and a tally that draws one dot per count.
+`center`, `rule`, `pad`, `border`, `drawing`, and `part`, which draws a field
+where it's edited), or a function of the record that gives one. The editor
+can read a layout before its drawing layers run. For a projection function,
+Lean computes the layout for each distinct record of the kind. A failure
+appears on the affected records. `examples/projections.gid` shows both
+with a centered fraction and a tally that draws one dot per count.
 
 Try adding a note to the fraction. Press Ctrl+5 for Custom Projections, then
 Right to select the first fraction, then Ctrl+Return. Type `note`, press
@@ -411,6 +411,19 @@ other side ends. Below 600 logical units of page width the two stack in
 reading order. A projection can nest pairs or put one in a notebook entry.
 The arrangement travels with the document. The scroll position, selection
 and View menu settings belong to the window.
+
+The canvas and controls are available as soon as the document opens.
+In a projection's `drawing`, the shapes can include literal graphics and
+expressions returning lists of graphics. Wrap a layer in
+`{isa: async, expression: …}` to display the rest of the layout without
+waiting for it. The tree uses three such layers. Change **petals** and
+Lean runs only the tree again. The sky and mountains keep their answers.
+A failed layer leaves the others and the editable program in place.
+
+A whole projection function can also be wrapped in `async`. Ordinary
+projection code runs first. The window waits up to 32 ms for it, then
+remains usable even if the function never returns. Notebook evaluations
+run in the background as before.
 
 With O(log N) binary-search targeted part dispatch and 64-entry chunked
 bloom-mask cell-write skipping (`Deui.Lists.mapUnderAtU` + `Progred/Derived/Own.lean`

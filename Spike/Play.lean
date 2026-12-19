@@ -510,10 +510,77 @@ private def checkAliases (check : Bool → String → IO Unit) : IO Unit := do
     !(catalog.any (·.name == "Shadowed")) && (Graph.definition? m hidden).isNone)
     "Inspect a disconnected definition without inventing a document path or showing a shadowed library cell"
 
+/-- Count actual Lean calls for the three independent IoP layers. Keep
+this on the editor path so reopening, edits and errors use real GID. -/
+private unsafe def checkLayers (rt : Run.Runtime) (check : Bool → String → IO Unit)
+    (text : Boxed.Window → String) (tree : Boxed.Window) : IO Unit := do
+  let pending := unseen { doc := tree.m.doc }
+  check ((text pending).contains "Drawing…" && (text pending).contains "trunk length =" &&
+    (text pending).contains "▾ Program" &&
+    pending.page.pieces.map (·.fitted.extent) == tree.page.pieces.map (·.fitted.extent) &&
+    pending.page.pieces.map (·.fitted.occs) == tree.page.pieces.map (·.fitted.occs))
+    "IoP reserves the canvas and places all controls before the first reply"
+  let cache ← IO.mkRef ({} : Outside.Projections)
+  let calls ← IO.mkRef (0 : Nat)
+  let run := fun q => do
+    calls.modify (· + 1)
+    Outside.runLayer rt q
+  let render (m : Model) : IO (List LayerResult) := do
+    calls.set 0
+    let (now, later) := (Outside.jobs m).partition (!·.deferred)
+    check (now.isEmpty && later.length == 3) "Defer only the three drawing layers"
+    let (answers, _) ← Outside.project rt run cache m now later (fun _ _ => pure ())
+    return answers.map fun
+      | .layer _ _ r => r
+      | .computed .. => LayerResult.failed "Unexpected whole projection"
+  let initial ← render tree.m
+  check ((← calls.get) == 3 && initial.all (fun
+    | .ready (_ :: _) => true
+    | _ => false)) "Render all three IoP layers"
+  check ((← render tree.m) == initial && (← calls.get) == 0) "Reuse all three unchanged layers"
+  let some (id, value) := tree.m.doc.cells.toList.find? (fun (c, _) =>
+    tree.m.doc.name? tree.m.library c == some "petals") | throw (IO.userError "No petals control")
+  let replace (v : Value) : IO Model := do
+    let some d := value.set [.key Kinds.value] v | throw (IO.userError "No petals value")
+    let some m := tree.m.write [.define id d] | throw (IO.userError "Cannot set petals")
+    return m
+  let changed ← replace (Value.u64 3)
+  let edited ← render changed
+  check ((← calls.get) == 1 && edited.take 2 == initial.take 2 && edited[2]? != initial[2]?)
+    "Changing petals reruns only the tree, preserving sky and mountains"
+  cache.set {}
+  check ((← render changed) == edited && (← calls.get) == 3)
+    "Reused layers agree with fresh evaluation"
+  let broken ← render (← replace (Value.text "oops"))
+  check ((← calls.get) == 1 && broken.take 2 == initial.take 2 &&
+    broken[2]?.any (fun result => result matches .failed _)) "A broken tree leaves two working layers"
+
+  let some (.layer kind firstLayer _) := tree.m.layouts.val.head?
+    | throw (IO.userError "Missing sky")
+  let some defn := tree.m.doc.definition? kind | throw (IO.userError "Missing studio")
+  let fill := Progred.Prelude.rect 1 2 3 4 0
+  let deferred := Value.ofKind Kinds.async [(Kinds.expression, firstLayer.expression)]
+  let drawing := Progred.Prelude.drawing 300 375 [deferred, fill, Value.listOf [fill]]
+  let some d := defn.set [.key Kinds.projection] drawing | throw (IO.userError "Cannot set projection")
+  let some mixed := pending.m.write [.define kind d] | throw (IO.userError "Cannot write projection")
+  let pass ← Outside.startPass rt (← IO.mkRef []) (← IO.mkRef {}) mixed
+  let some first := pass.first | throw (IO.userError "Missing synchronous projection pass")
+  let some early := first.get | throw (IO.userError "No first reply")
+  let .ok final := pass.final.get | throw (IO.userError "No final reply")
+  let some (.drawing width height layers) := Node.readProjection drawing
+    | throw (IO.userError "Malformed mixed drawing")
+  let some rect := Graphic.read fill | throw (IO.userError "Missing rectangle")
+  let some (LayerResult.ready sky) := initial.head? | throw (IO.userError "Missing sky shapes")
+  check (early.layouts.length == 1 &&
+    Boxed.layerResult early.layouts (.request firstLayer) == none &&
+    Boxed.layerResult early.layouts (.request ⟨Value.listOf [fill], false⟩) == some (.ready [rect]) &&
+    Boxed.drawingLayers final.layouts width height layers == sky ++ [rect, rect])
+    "The synchronous layer arrives first, then all layers paint in document order"
+
 /-- Exercise the bundled examples at a fixed window size, including
 pointer hits on the text and shapes they actually draw. Fail the run on
 a missed interaction, a stranded selection or a stale page or scene. -/
-unsafe def smoke (give : Model → IO (List Model.Edit)) (start : Boxed.Window) : IO Unit := do
+unsafe def smoke (rt : Run.Runtime) (give : Model → IO (List Model.Edit)) (start : Boxed.Window) : IO Unit := do
   let check (ok : Bool) (what : String) : IO Unit := do
     unless ok do throw (IO.userError what)
   let play (w : Boxed.Window) (keys : String) : IO Boxed.Window := do
@@ -862,6 +929,7 @@ unsafe def smoke (give : Model → IO (List Model.Edit)) (start : Boxed.Window) 
   check ((text changed).contains "Count  3  • • •" && !(text changed).contains "• • • •") "Redraw the tally"
   check (sameDocument (← play changed "<c-z>").m.doc tally.m.doc) "Undo a projected edit"
   let tree ← openExample "<c-6>"
+  checkLayers rt check text tree
   let closed ← play tree "@344,57"
   check ((text closed).contains "▸ Flowering tree" && !(text closed).contains "trunk length =" &&
     (text closed).contains "▾ Program" && !closed.m.dirty && closed.m.undo.isEmpty) "Fold only the controls"
@@ -869,7 +937,7 @@ unsafe def smoke (give : Model → IO (List Model.Edit)) (start : Boxed.Window) 
   check (text opened == text tree && !opened.m.dirty) "Space reopens the section"
   let program ← play opened "@344,345"
   check ((text program).contains "▸ Program" && (text program).contains "trunk length =" &&
-    !(text program).contains "tree scene [") "Fold only the program"
+    !(text program).contains "sky [") "Fold only the program"
   let title ← play closed "@377,57 <end> !"
   check ((text title).contains "▸ Flowering tree!") "Edit the folded title"
   let jumped ← play closed "@c:170,390"
@@ -893,7 +961,7 @@ document it began from. -/
 unsafe def main (args : List String) : IO Unit := do
   let rt ← Run.Runtime.load
   let memo ← IO.mkRef []
-  let functions ← IO.mkRef []
+  let projections ← IO.mkRef ({} : Outside.Projections)
   let clipboard ← Outside.Clipboard.inMemory
   -- As in the window, explicit libraries are read once before play starts.
   let mut remaining := args
@@ -920,8 +988,8 @@ unsafe def main (args : List String) : IO Unit := do
   -- from, so that what's opened is a document.
   let files ← Outside.Files.inMemory
     (if words.head? == some "fuzz" then some (GidText.write doc Builtin.library) else none)
-  let give := Outside.edits rt memo functions files .none clipboard
-  let give2 := Outside.edits rt (← IO.mkRef []) (← IO.mkRef []) files .none clipboard
+  let give := Outside.edits rt memo projections files .none clipboard
+  let give2 := Outside.edits rt (← IO.mkRef []) (← IO.mkRef {}) files .none clipboard
   let tally : Tally ← IO.mkRef []
   let looking := words.contains "candidates"
   let start : IO Boxed.Window := do
@@ -939,7 +1007,7 @@ unsafe def main (args : List String) : IO Unit := do
     return w
   if words.head? == some "smoke" then
     unless args == ["smoke"] do throw (IO.userError "Usage: progred_play smoke")
-    return ← smoke give (← start)
+    return ← smoke rt give (← start)
   if words.head? == some "fuzz" then
     let numbers := words.filterMap (·.toNat?)
     let runs := numbers.headD 100
