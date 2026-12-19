@@ -102,7 +102,10 @@ module does.
   settling makes true of any state is true of the state after every
   event: an app has one place to see to it, and its handlers needn't. `turns` gives the scene edits a
   batch of events made, and `turns_edits` says they take the scene on
-  screen before the events to the one after.
+  screen before the events to the one after. A handler that wants runs of
+  motion or scroll samples can use `App.batches`. Each list keeps every
+  sample in order, and expanding the batches gives the original input
+  (`batches_events`).
 - `Screen.lean`, `native/screen.c`: a window. The screen keeps a copy of
   the scene, set at launch and then changed only by the edits `turns`
   gives, which `screen.c` applies as `SceneEdit.apply` does, reading them

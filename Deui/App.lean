@@ -36,6 +36,58 @@ inductive Event where
   | resize (width height : UInt32)
   | density (d : Density)
 
+/-- One position reported by the host, before rounding to a device pixel. -/
+structure Motion where
+  x : Float
+  y : Float
+
+def Motion.event (p : Motion) : Event := .move p.x p.y
+
+/-- One wheel movement, including where it was directed. -/
+structure Wheel where
+  x : Float
+  y : Float
+  dx : Float
+  dy : Float
+
+def Wheel.event (e : Wheel) : Event := .scroll e.x e.y e.dx e.dy
+
+/-- A handler can opt into a whole run of like samples, in arrival order.
+The handler decides which samples it needs. -/
+inductive Batch where
+  | moves (samples : List Motion)
+  | wheels (samples : List Wheel)
+  | single (event : Event)
+
+def Batch.events : Batch → List Event
+  | .moves ps => ps.map Motion.event
+  | .wheels ws => ws.map Wheel.event
+  | .single e => [e]
+
+private def group : Event → List Batch → List Batch
+  | .move x y, .moves ps :: rest => .moves (⟨x, y⟩ :: ps) :: rest
+  | .move x y, rest => .moves [⟨x, y⟩] :: rest
+  | .scroll x y dx dy, .wheels ws :: rest => .wheels (⟨x, y, dx, dy⟩ :: ws) :: rest
+  | .scroll x y dx dy, rest => .wheels [⟨x, y, dx, dy⟩] :: rest
+  | e, rest => .single e :: rest
+
+/-- Only consecutive movements of the same kind share a batch. Every
+other event, including a release, resize or modifier change, separates them. -/
+def batches (events : List Event) : List Batch := events.foldr group []
+
+/-- Expanding the batches recovers every event in order, including all
+intermediate coordinates and individual wheel deltas. -/
+theorem batches_events (events : List Event) :
+    (batches events).flatMap Batch.events = events := by
+  have one (e : Event) (bs : List Batch) :
+      (group e bs).flatMap Batch.events = e :: bs.flatMap Batch.events := by
+    cases e <;> first | rfl | (cases bs with
+      | nil => rfl
+      | cons b rest => cases b <;> rfl)
+  induction events with
+  | nil => rfl
+  | cons e es ih => exact (one e (batches es)).trans (congrArg (e :: ·) ih)
+
 /-! A key event's modifiers, as bits of its `mods`. -/
 namespace Mods
 def shift : UInt32 := 1

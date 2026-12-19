@@ -106,7 +106,7 @@ unsafe def main (args : List String) : IO Unit := do
       drawTotal := drawTotal + (t2 - t1)
     IO.println s!"bench-draw ({file.getD "empty"}): setScene {setTotal / n / 1000} µs, draw {drawTotal / n / 1000} µs, total {(setTotal + drawTotal) / n / 1000} µs (avg of {n})"
     -- A wheel detent delivered as four smaller movements per frame.
-    let movements := List.replicate 4 (⟨0, 0, 0, -0.25⟩ : Boxed.Window.Wheel)
+    let movements := List.replicate 4 (⟨0, 0, 0, -0.25⟩ : App.Wheel)
     let mut current := w
     let start ← IO.monoNanosNow
     for _ in [:n] do

@@ -587,7 +587,12 @@ private unsafe def checkScrubbing (give : Model → IO (List Model.Edit))
   let burst := (List.range 40).map fun i => App.Event.move (850 + i.toFloat) 485
   let release := App.Event.press 889 485 0 false
   let single := (pressed.step (.move 889 485)).step release
-  let batch ← Outside.batch give pressed (burst ++ [release, .move 910 490])
+  let inputs := App.batches (burst ++ [release, .move 910 490])
+  let [.moves positions, .single (.press _ _ 0 false ..), .moves [_]] := inputs |
+    throw (IO.userError "Release must split motion batches")
+  check (positions.length == 40 && positions.map (·.x) == (List.range 40).map (fun i => 850 + i.toFloat))
+    "Keep every position in order up to the release"
+  let batch ← Outside.batch give pressed inputs
   check (batch.m.scrub.isNone && batch.m.undo.length == 1 && batch.m.dirty &&
     sameDocument batch.m.doc single.m.doc && batch.pending.length == single.pending.length &&
     (text batch).contains "117.6 f64" && wrong batch == [] &&

@@ -556,18 +556,9 @@ def unasked (w : Window) (laid : Unit → Laid) : App.Event → Option Model
   | .close => some (Model.perform w.reading (Model.menuClosed w.m) .quit)
   | _ => none
 
-/-- One wheel movement, including where it was directed. -/
-structure Wheel where
-  x : Float
-  y : Float
-  dx : Float
-  dy : Float
-
-def Wheel.event (e : Wheel) : App.Event := .scroll e.x e.y e.dx e.dy
-
 /-- Round and clamp each movement at its own pane. The caller decides
 when to tell the screen about a change of the active page's position. -/
-def wheel (w : Window) (e : Wheel) (move : Offset → Offset → Window) : Window :=
+def wheel (w : Window) (e : App.Wheel) (move : Offset → Offset → Window) : Window :=
   if w.m.prompt.isSome then w
   else
     let by_ := Offset.ofDevice (e.dy * (w.d.px 40).count.toFloat).toInt64.toInt
@@ -638,14 +629,61 @@ def step (w : Window) (e : App.Event) : Window :=
   | (w, some m) => (w.edited m.emitted).settled
   | (w, none) => w
 
+/-- Scrub positions are relative to the press. Only the endpoint is
+needed for the next picture, including when a prior reply just arrived. -/
+def scrubMoves (w : Window) (m : Model) (samples : List App.Motion) : Window × Option Model :=
+  match samples.getLast? with
+  | none => (w, none)
+  | some p =>
+    let point := App.pointAt p.x p.y
+    (w.pointed (some point), w.scrubAt m point)
+
+/-- Text selection, menus and prompts receive the whole path. Free
+hover only sets the pointer. Number scrubs use their own sampling rule. -/
+def moves (w : Window) (samples : List App.Motion) : Window :=
+  if w.m.prompt.isNone && w.m.scrub.isSome then
+    match w.scrubMoves w.m samples with
+    | (next, some m) => (next.edited m.emitted).settled
+    | (next, none) => next
+  else if w.m.prompt.isNone && w.m.drag.isNone && w.m.menu.isNone then
+    match samples.getLast? with
+    | none => w
+    | some p => w.pointed (some (App.pointAt p.x p.y))
+  else (samples.map App.Motion.event).foldl step w
+
+/-- Outside a number scrub, receiving all motion samples together
+produces exactly the window that handling them one by one does. -/
+theorem moves_ok (w : Window) (samples : List App.Motion) (free : w.m.scrub = none) :
+    w.moves samples = (samples.map App.Motion.event).foldl step w := by
+  by_cases h : w.m.prompt.isNone && w.m.drag.isNone && w.m.menu.isNone
+  · obtain ⟨⟨hp, hd⟩, hm⟩ := by simpa only [Bool.and_eq_true, Option.isNone_iff_eq_none] using h
+    induction samples generalizing w with
+    | nil => simp [moves, free]
+    | cons p ps ih =>
+      have one : w.step p.event = w.pointed (some (App.pointAt p.x p.y)) := by
+        simp [App.Motion.event, step, respond, unasked, pointed, hp, free, hd, hm]
+      rw [List.map_cons, List.foldl_cons, one, ← ih (w.pointed (some (App.pointAt p.x p.y))) free h hm hp hd]
+      cases ps <;> simp [moves, pointed, free, hp, hd, hm]
+      split <;> first | rfl | simp_all
+  · simp [moves, free, h]
+
+/-- A number drag samples once per batch. Its document, history and
+pending scene edits are exactly those of the final position alone. -/
+theorem scrub_moves (w : Window) (samples : List App.Motion) (last : App.Motion)
+    (active : w.m.scrub.isSome) (free : w.m.prompt = none) (endpoint : samples.getLast? = some last) :
+    w.moves samples = w.step last.event := by
+  simp only [moves, free, Option.isNone_none, active, Bool.and_self, ↓reduceIte, scrubMoves,
+    endpoint, App.Motion.event, step, respond, unasked, pointed]
+  rfl
+
 /-- Intermediate wheel positions have no frame of their own. -/
-private def turn (w : Window) (e : Wheel) : Window :=
+private def turn (w : Window) (e : App.Wheel) : Window :=
   w.wheel e fun scroll across => { w with scroll, across }
 
 /-- Consecutive wheel movements in one frame. Keep all the movements,
 including reversals at the page edges, and draw just the final view. -/
-def wheels (w : Window) (es : List Wheel) : Window :=
-  if w.m.prompt.isSome then (es.map Wheel.event).foldl step w
+def wheels (w : Window) (es : List App.Wheel) : Window :=
+  if w.m.prompt.isSome then (es.map App.Wheel.event).foldl step w
   else if es.isEmpty then w else w.noting (es.foldl turn w) []
 
 /-! ## The selection is somewhere drawn -/
@@ -1261,9 +1299,9 @@ theorem play_follows (es : List App.Event) (w : Window) : w.Follows (es.foldl st
   | nil => exact Follows.refl w
   | cons e es ih => exact (step_follows w e).trans (ih _)
 
-private theorem turns (es : List Wheel) (w b : Window) (h : w.sent = b.sent) (free : w.m.prompt.isSome ≠ true) :
+private theorem turns (es : List App.Wheel) (w b : Window) (h : w.sent = b.sent) (free : w.m.prompt.isSome ≠ true) :
     (es.foldl turn w).page = w.page ∧
-    (es.foldl turn w).sent = ((es.map Wheel.event).foldl step b).sent := by
+    (es.foldl turn w).sent = ((es.map App.Wheel.event).foldl step b).sent := by
   induction es generalizing w b with
   | nil => exact ⟨rfl, h⟩
   | cons e es ih =>
@@ -1291,7 +1329,7 @@ private theorem turns (es : List Wheel) (w b : Window) (h : w.sent = b.sent) (fr
       have free' : b.m.prompt.isSome ≠ true := by rw [eq] at free; exact free
       rw [eq]
       have pane : { b with pending := w.pending }.inOtherPane = b.inOtherPane := rfl
-      simp only [turn, Wheel.event, step, respond, noWheelAnswer b e.dy free', wheel, pane]
+      simp only [turn, App.Wheel.event, step, respond, noWheelAnswer b e.dy free', wheel, pane]
       split <;> try rfl
       split
       · split
@@ -1303,9 +1341,9 @@ private theorem turns (es : List Wheel) (w b : Window) (h : w.sent = b.sent) (fr
 /-- Drawing once for a run of wheel movements has the very same window
 after sending as stepping through every event. Its edits extend the
 pending ones and take the screen to that window. -/
-theorem wheels_ok (w : Window) (es : List Wheel) :
+theorem wheels_ok (w : Window) (es : List App.Wheel) :
     w.Follows (w.wheels es) ∧
-    (w.wheels es).sent = ((es.map Wheel.event).foldl step w).sent := by
+    (w.wheels es).sent = ((es.map App.Wheel.event).foldl step w).sent := by
   unfold wheels
   split
   · exact ⟨play_follows _ _, rfl⟩

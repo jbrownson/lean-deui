@@ -941,8 +941,14 @@ driven under Xvfb):
   `Spec.reveal_wide_caret`). Consecutive wheel movements in a frame are
   rounded and clamped individually. Only the final position needs
   scene edits (`Window.wheels_ok`).
-- Ctrl/Cmd-drag scrubs numbers as one undo step. A frame uses the last
-  position of each uninterrupted run of drag motions. Each position is
+- The window receives ordered lists of consecutive pointer positions
+  and wheel movements. Expanding them gives every original event
+  (`App.batches_events`). Hover reads the last point. Text selection,
+  menus and prompts step through each point. Outside scrubbing the
+  resulting window equals handling the positions singly (`Window.moves_ok`).
+- Ctrl/Cmd-drag scrubs numbers as one undo step. The scrub handler uses
+  the last position of each uninterrupted run of drag motions, including
+  for history and scene edits (`Window.scrub_moves`). Each position is
   relative to the press. Vertical movement alone makes no edit.
   Moving back to the original column restores the exact
   number (`Spec.scrub_origin`, `Spec.scrub_drag_single_undo`). Once the

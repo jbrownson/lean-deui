@@ -34,6 +34,9 @@ new axiom. -/
 /-- info: 'Deui.App.play_shows' depends on axioms: [propext] -/
 #guard_msgs in #print axioms Deui.App.play_shows
 
+/-- info: 'Deui.App.batches_events' depends on axioms: [propext] -/
+#guard_msgs in #print axioms Deui.App.batches_events
+
 /-- info: 'Deui.App.turns_edits' depends on axioms: [propext] -/
 #guard_msgs in #print axioms Deui.App.turns_edits
 
