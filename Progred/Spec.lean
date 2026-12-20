@@ -457,25 +457,40 @@ theorem reveal_stays (w : Boxed.Window) (at_ here : Point) (room : Extent)
     (within : w.scroll = w.within w.page w.scroll) : w.revealing.scroll = w.scroll :=
   Laws.reveal_stays w at_ here room selected drawn moved inside within
 
-/-- Vertical movement alone changes no number and takes no undo step.
-Returning to the original column after a drag gives the exact starting bytes. -/
-theorem scrub_origin (m : Model) (sc : Scrub) (y : Int) (stepPx : Nat)
-    (active : m.scrub = some sc) :
-    Model.scrubBytes sc sc.originX y stepPx = Value.bytes8 sc.startBits ∧
-    (sc.started = false → Model.scrubTo m sc.originX y stepPx = none) := by
-  have same : Model.scrubBytes sc sc.originX y stepPx = Value.bytes8 sc.startBits := by
-    simp [Model.scrubBytes]
-  exact ⟨same, fun initial => by simp [Model.scrubTo, active, same, initial]⟩
+/-- Moving vertically at the last counted column leaves the displayed
+number and accumulated offset intact, without a write or an undo step. -/
+theorem scrub_vertical (m : Model) (sc : Scrub) (y : Float) (active : m.scrub = some sc) :
+    let next := sc.travel [⟨sc.motion.previousX, y⟩]
+    let after := (m.scrubTo [⟨sc.motion.previousX, y⟩]).getD m
+    next.bits = sc.motion.bits ∧ next.offset = sc.motion.offset ∧
+      after.doc = m.doc ∧ after.undo = m.undo ∧ after.dirty = m.dirty := by
+  have same : ∀ t : ScrubMotion, t = sc.travel [⟨sc.motion.previousX, y⟩] →
+      t.bits = sc.motion.bits ∧ t.offset = sc.motion.offset ∧ t.changed = sc.motion.changed := by
+    intro t ht
+    subst t
+    simp [Scrub.travel, Scrub.advance]
+    split <;> exact ⟨rfl, rfl, rfl⟩
+  obtain ⟨hb, ho, hc⟩ := same _ rfl
+  refine ⟨hb, ho, ?_⟩
+  simp only [Model.scrubTo, active, Option.bind_some, Model.scrubCommit, hb, hc, beq_self_eq_true,
+    Bool.and_self, ↓reduceIte]
+  split <;> exact ⟨rfl, rfl, rfl⟩
 
-/-- Once a drag changes the number, the first write and any subsequent
-moves push one undo step that restores the exact original document. -/
-theorem scrub_drag_single_undo (m m0 m1 : Model) (o : Occ) (x0 y0 x1 y1 : Int) (stepPx : Nat)
-    (more : List (Int × Int))
-    (hstart : Model.scrubStart m o x0 y0 = some m0)
-    (hfirst : Model.scrubTo m0 x1 y1 stepPx = some m1) :
-    let final := more.foldl (fun cur pt => (Model.scrubTo cur pt.1 pt.2 stepPx).getD cur) m1
-    final.undo.length = m.undo.length + 1 ∧ final.undone.sameDoc m :=
-  Laws.scrub_drag_single_undo m m0 m1 o x0 y0 x1 y1 stepPx more hstart hfirst
+/-- Batch boundaries do not change the value, precision or unused
+fraction of a step carried into the next motion. -/
+theorem scrub_batches (sc : Scrub) (first rest : List Deui.App.Motion) :
+    sc.travel (first ++ rest) = ({ sc with motion := sc.travel first } : Scrub).travel rest := by
+  simp only [Scrub.travel, List.foldl_append]
+  rfl
+
+/-- After any batches of a drag, either there was no write at all or
+one Undo restores the exact pre-press document and folds. -/
+theorem scrub_drag_single_undo (m pressed : Model) (o : Occ) (x y : Float) (d : Density)
+    (batches : List (List Deui.App.Motion)) (start : m.scrubStart o x y d = some pressed) :
+    let final := batches.foldl (fun cur pts => (cur.scrubTo pts).getD cur) pressed
+    if final.typingRun then final.undo.length = m.undo.length + 1 ∧ final.undone.sameDoc m
+    else final.undo = m.undo ∧ final.sameDoc m :=
+  Laws.scrub_drag_single_undo m pressed o x y d batches start
 
 /-- **Command-clicking a linked drawing graphic jumps to its source**: pressing
 with Ctrl/Cmd on a linked shape selects its source occurrence, sets

@@ -1353,71 +1353,43 @@ theorem draggedTo_silent (m made : Model) (carets : Array Nat) (x : Nat)
   · cases h
   · simp only [Option.some.injEq] at h; subst h; exact selecting_silent m _
 
-theorem scrubStart_silent (m made : Model) (o : Occ) (x y : Int)
-    (h : Model.scrubStart m o x y = some made) : SilentStep m made := by
-  unfold Model.scrubStart at h
+theorem scrubStart_info (m made : Model) (o : Occ) (x y : Float) (d : Density)
+    (h : Model.scrubStart m o x y d = some made) : SilentStep m made ∧ made.typingRun = false := by
+  simp only [Model.scrubStart] at h
   split at h
-  · cases ha : m.at? o.path with
-    | none => simp [ha] at h
-    | some v =>
-      simp only [ha] at h
-      cases hf : v.f64? with
-      | some f =>
-        simp only [hf, Option.some.injEq] at h; subst h
-        exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun ht => by cases ht⟩
-      | none =>
-        simp only [hf] at h
-        cases hu : v.u64? with
-        | some n =>
-          simp only [hu, Option.some.injEq] at h; subst h
-          exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun ht => by cases ht⟩
-        | none => simp [hu] at h
+  · split at h
+    · split at h
+      · split at h
+        · injection h with h; subst made
+          exact ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun ht => by cases ht⟩, rfl⟩
+        · cases h
+      · injection h with h; subst made
+        exact ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun ht => by cases ht⟩, rfl⟩
+      · cases h
+    · cases h
   · cases h
 
-theorem scrubTo_valid (m made : Model) (x y : Int) (stepPx : Nat)
-    (h : Model.scrubTo m x y stepPx = some made) : ValidStep m made := by
-  unfold Model.scrubTo at h
-  cases hs : m.scrub with
-  | none => rw [hs] at h; cases h
-  | some sc =>
-    rw [hs] at h
-    simp only [Option.bind_some] at h
-    split at h
-    · cases h
-    · cases hw : m.write [.set (sc.path ++ [.key Kinds.bytes]) (.blob (Model.scrubBytes sc x y stepPx))]
-          (typing := sc.started && m.typingRun) with
-      | none => rw [hw] at h; cases h
-      | some m1 =>
-        rw [hw] at h
-        simp only [Option.some.injEq] at h; subst h
-        cases hjoin : (sc.started && m.typingRun) with
-        | false =>
-          rw [hjoin] at hw
-          simp only [Model.write, Option.map_eq_some_iff] at hw
-          obtain ⟨places, _, rfl⟩ := hw
-          let cs := places.map fun (l, v) => Change.write l v
-          let m1 := m.enact cs false
-          let out : Model := { m1 with typingRun := true, scrub := some { sc with started := true } }
-          have hlen : out.undo.length = m.undo.length + 1 := Model.enact_undo_len_step m cs false (Or.inl rfl)
-          refine ⟨Model.enact_base m cs false,
-            .step (Model.enact_past m cs false (Or.inl rfl)) (Model.enact_redo m cs false)
-              (Model.enact_undone_of_doc m out cs false (Or.inl rfl) rfl rfl),
-            fun _ _ hnil => by rw [hnil] at hlen; simp at hlen,
-            fun _ _ hq => (Model.enact_quitAsked m cs false).trans hq,
-            fun ho => by
-              change m1.menu = none ∨ m1.prompt = none
-              rw [Model.enact_menu, Model.enact_prompt]; exact ho⟩
-        | true =>
-          rw [hjoin] at hw
-          have hv := write_true_valid hw
-          exact hv.trans_silent ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ => by
-            simp only [Model.write, Option.map_eq_some_iff] at hw
-            obtain ⟨places, _, rfl⟩ := hw
-            exact Model.enact_typingRun m _ true⟩
+theorem scrubPreview_silent (m : Model) (sc : Scrub) (motion : ScrubMotion) :
+    SilentStep m (m.scrubPreview sc motion) :=
+  ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, id⟩
+
+theorem scrubTo_valid (m made : Model) (points : List Deui.App.Motion)
+    (h : m.scrubTo points = some made) : ValidStep m made := by
+  simp only [Model.scrubTo, Option.bind_eq_some_iff] at h
+  obtain ⟨sc, _, h⟩ := h
+  unfold Model.scrubCommit at h
+  split at h
+  · cases h
+  split at h
+  · injection h with h; subst made
+    exact (scrubPreview_silent ..).toValid
+  · simp only [Option.map_eq_some_iff] at h
+    obtain ⟨_, hw, rfl⟩ := h
+    exact (write_true_valid hw).trans_silent (scrubPreview_silent ..)
 
 theorem pressed_valid (l : Look) (m : Model) (page : Page) (p : Point) (clicks mods : UInt32) :
-    ∀ sources, ValidStep m (pressed l m page p clicks mods sources) := by
-  intro sources
+    ∀ sources device, ValidStep m (pressed l m page p clicks mods sources device) := by
+  intro sources device
   unfold pressed
   dsimp only
   split
@@ -1436,7 +1408,7 @@ theorem pressed_valid (l : Look) (m : Model) (page : Page) (p : Point) (clicks m
       · split
         · rename_i h
           split at h
-          · exact (scrubStart_silent m _ _ _ _ h).toValid
+          · exact (scrubStart_info m _ _ _ _ _ h).1.toValid
           · cases h
         · split
           · exact ((folding_fold m _).trans (select_silent _ _).toFold).toValid
@@ -1724,18 +1696,17 @@ theorem unasked_valid (w : Window) (laid : Unit → Window.Laid) (e : App.Event)
     · simp only [Option.some.injEq] at h; subst h
       split
       · exact menuClosed_valid w.m
-      · exact pressed_valid w.look w.m _ _ clicks mods _
+      · exact pressed_valid w.look w.m _ _ clicks mods _ _
   · split at h
-    · simp only [Option.some.injEq] at h; subst h
-      refine ⟨rfl, .nothing rfl rfl rfl, ?_, fun _ _ hq => hq, fun ho => ho⟩
-      intro hr ht
-      cases hsc : w.m.scrub.isSome with
-      | true => simp [hsc] at ht
-      | false => simp [hsc] at ht; exact hr ht
+    · split at h
+      · injection h with h; subst made
+        exact SilentStep.toValid ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun ht => by cases ht⟩
+      · injection h with h; subst made
+        exact SilentStep.toValid ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, id⟩
     · cases h
   · next x y =>
     split at h
-    · exact scrubTo_valid w.m made _ _ _ h
+    · exact scrubTo_valid w.m made _ h
     · split at h
       · exact (dragged_silent w.look w.m made w.presented _ h).toValid
       · split at h
@@ -1871,7 +1842,7 @@ theorem respond_press_left (w : Window) (x y : Float) (clicks mods : UInt32) :
       | none =>
         if w.m.menu.isNone && w.inOtherPane p && ((laid ()).targetAt p).isNone then
           let sw := (w.edited (Model.perform w.reading w.m .switchPane).emitted).settled
-          (sw, some (pressed sw.look sw.m sw.presented (p - sw.origin) clicks mods sw.linkSources))
+          (sw, some (pressed sw.look sw.m sw.presented (p - sw.origin) clicks mods sw.linkSources ⟨x, y⟩))
         else (w, Window.unasked w laid (.press x y 0 true clicks mods)) := rfl
 
 private theorem perform_switchPane_silent (r : Model.Reading) (m : Model) :
@@ -1960,7 +1931,7 @@ theorem step_invariants (w : Window) (e : App.Event) (hs : single e) :
             exact ⟨hpv.doc, hpv.folds, hpv.undo, hpv.redo, hpv.dirty, hpv.quitAsked, hpv.menu, hpv.prompt, hpv.typingRun⟩
           have hds : DocSame w.m (w.edited (Model.perform w.reading w.m .switchPane).emitted).settled.m :=
             hds0.trans (settled_docSame _)
-          exact EventOk.docSame_trans hds (edited_settled_ok _ _ (pressed_valid _ _ _ _ clicks mods _))
+          exact EventOk.docSame_trans hds (edited_settled_ok _ _ (pressed_valid _ _ _ _ clicks mods _ _))
         · simp only [hcond, Bool.false_eq_true, ↓reduceIte]
           cases hu : Window.unasked w (fun _ => w.laid) (.press x y 0 true clicks mods) with
           | none => exact EventOk.refl w.m

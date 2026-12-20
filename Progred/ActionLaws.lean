@@ -425,7 +425,7 @@ theorem moving_doc (w : Window) (e : App.Event) (hm : moves e = true) (hns : w.m
             · subst hb
               unfold Window.unasked at hu
               by_cases hdr : (w.m.drag.isSome || w.m.scrub.isSome) = true
-              · simp only [hdr, ↓reduceIte, Option.some.injEq] at hu; subst hu; rfl
+              · simp only [hdr, ↓reduceIte] at hu; split at hu <;> injection hu with hu <;> subst made <;> rfl
               · simp only [hdr, Bool.false_eq_true, ↓reduceIte] at hu; cases hu
             · unfold Window.unasked at hu
               split at hu
@@ -1094,7 +1094,7 @@ private theorem unasked_press_left (w : Window) (laid : Unit → Window.Laid) (x
       | some (.prompt _) => none
       | none =>
         some (if w.m.menu.isSome then Model.menuClosed w.m
-          else pressed w.look w.m laid.page (App.pointAt x y - laid.origin) clicks mods w.linkSources) := rfl
+          else pressed w.look w.m laid.page (App.pointAt x y - laid.origin) clicks mods w.linkSources ⟨x, y⟩) := rfl
 
 /-- **A press on nothing selects nothing** (Candidate 3.6b): with no menu or
 prompt open, pressing outside the overlay cards, in the active pane, and off
@@ -2768,124 +2768,74 @@ theorem writable_delete_library (d d' : Document) (lib : Library) (path : Path) 
 
 /-! ### 4.11 2D Number Scrubbing & Drawing Source-Link Laws -/
 
-/-- A first `Model.scrubTo` right after `Model.scrubStart` pushes exactly one
-undo step, whose undo restores the exact pre-scrub document, and arms
-`typingRun = true` and `started = true` for subsequent drag moves. -/
-theorem scrubStart_scrubTo_step (m m0 m1 : Model) (o : Occ) (x0 y0 x1 y1 : Int) (stepPx : Nat)
-    (hstart : Model.scrubStart m o x0 y0 = some m0)
-    (hstep : Model.scrubTo m0 x1 y1 stepPx = some m1) :
-    m1.undo.length = m.undo.length + 1 ∧
-      m1.undone.sameDoc m ∧
-      m1.typingRun = true ∧
-      ∃ sc, m1.scrub = some sc ∧ sc.started = true := by
-  have hs0 := scrubStart_silent m m0 o x0 y0 hstart
-  have htr0 : m0.typingRun = false := by
-    unfold Model.scrubStart at hstart
-    split at hstart
-    · cases ha : m.at? o.path with
-      | none => simp [ha] at hstart
-      | some v =>
-        simp only [ha] at hstart
-        cases hf : v.f64? with
-        | some f => simp only [hf, Option.some.injEq] at hstart; subst hstart; rfl
-        | none =>
-          simp only [hf] at hstart
-          cases hu : v.u64? with
-          | some n => simp only [hu, Option.some.injEq] at hstart; subst hstart; rfl
-          | none => simp [hu] at hstart
-    · cases hstart
-  unfold Model.scrubTo at hstep
-  cases hsc0 : m0.scrub with
-  | none => rw [hsc0] at hstep; cases hstep
-  | some sc =>
-    rw [hsc0] at hstep
-    simp only [Option.bind_some] at hstep
-    split at hstep
-    · cases hstep
-    · have hjoin : (sc.started && m0.typingRun) = false := by rw [htr0]; simp
-      rw [hjoin] at hstep
-      cases hw : m0.write [.set (sc.path ++ [.key Kinds.bytes]) (.blob (Model.scrubBytes sc x1 y1 stepPx))] false with
-      | none => rw [hw] at hstep; cases hstep
-      | some made =>
-        rw [hw] at hstep
-        simp only [Option.some.injEq] at hstep; subst hstep
-        simp only [Model.write, Option.map_eq_some_iff] at hw
-        obtain ⟨places, _, rfl⟩ := hw
-        let cs := places.map fun (l, v) => Change.write l v
-        have hlen : (m0.enact cs false).undo.length = m0.undo.length + 1 :=
-          Model.enact_undo_len_step m0 cs false (Or.inl rfl)
-        have hund : ({ m0.enact cs false with typingRun := true, scrub := some { sc with started := true } } : Model).undone.sameDoc m0 :=
-          Model.enact_undone_of_doc m0 _ cs false (Or.inl rfl) rfl rfl
-        refine ⟨by rw [← hs0.undo]; exact hlen, ?_, rfl, { sc with started := true }, rfl, rfl⟩
-        exact hund.trans ⟨congrArg Document.root hs0.doc, fun k => by rw [hs0.doc], hs0.folds⟩
+private def scrubHistory (original cur : Model) : Prop :=
+  if cur.typingRun then
+    cur.undo.length = original.undo.length + 1 ∧ cur.undone.sameDoc original
+  else cur.undo = original.undo ∧ cur.sameDoc original
 
-/-- Any subsequent `Model.scrubTo` during an active scrub (`started = true` and
-`typingRun = true`) joins the existing undo step without growing the undo stack
-and keeps `undone.sameDoc` pointed at the original pre-scrub document. -/
-theorem scrubTo_joins (m m' : Model) (sc : Scrub) (x y : Int) (stepPx : Nat)
-    (hsc : m.scrub = some sc) (hst : sc.started = true) (htr : m.typingRun = true)
-    (hne : m.undo ≠ [])
-    (hstep : Model.scrubTo m x y stepPx = some m') :
-    m'.undo.length = m.undo.length ∧
-      m'.undone.sameDoc m.undone ∧
-      m'.typingRun = true ∧
-      ∃ sc', m'.scrub = some sc' ∧ sc'.started = true := by
-  unfold Model.scrubTo at hstep
-  rw [hsc] at hstep
-  simp only [Option.bind_some] at hstep
-  split at hstep
-  · cases hstep
-  · have hjoin : (sc.started && m.typingRun) = true := by rw [hst, htr]; rfl
-    rw [hjoin] at hstep
-    cases hw : m.write [.set (sc.path ++ [.key Kinds.bytes]) (.blob (Model.scrubBytes sc x y stepPx))] true with
-    | none => rw [hw] at hstep; cases hstep
-    | some made =>
-      rw [hw] at hstep
-      simp only [Option.some.injEq] at hstep; subst hstep
-      simp only [Model.write, Option.map_eq_some_iff] at hw
-      obtain ⟨places, _, rfl⟩ := hw
-      let cs := places.map fun (l, v) => Change.write l v
-      cases hu : m.undo with
-      | nil => exact absurd hu hne
-      | cons step rest =>
-        have hlen := Model.enact_undo_len_joined m cs step rest htr hu
-        have hj := Model.enact_joined m cs step rest htr hu
-        have hsame : ({ m.enact cs true with typingRun := true, scrub := some { sc with started := true } } : Model).sameDoc (m.enact cs true) :=
-          ⟨rfl, fun _ => rfl, rfl⟩
-        have hund : ({ m.enact cs true with typingRun := true, scrub := some { sc with started := true } } : Model).undone.sameDoc m.undone :=
-          (Model.undone_sameDoc hsame rfl).trans hj.1
-        exact ⟨by simpa [hu] using hlen, hund, rfl, { sc with started := true }, rfl, rfl⟩
+private theorem scrubHistory_preview (original cur : Model) (sc : Scrub) (motion : ScrubMotion)
+    (h : scrubHistory original cur) :
+    scrubHistory original (cur.scrubPreview sc motion) := by
+  have silent := scrubPreview_silent cur sc motion
+  unfold scrubHistory at *
+  rw [show (cur.scrubPreview sc motion).typingRun = cur.typingRun from rfl]
+  split
+  · next ht =>
+    simp only [ht, ↓reduceIte] at h
+    exact ⟨h.1, (Model.undone_sameDoc silent.sameDoc silent.undo).trans h.2⟩
+  · next ht =>
+    simp only [ht] at h
+    exact ⟨h.1, silent.sameDoc.trans h.2⟩
 
-/-- **A full 2D scrub drag collapses into a single undo step**: starting a
-scrub and advancing through any sequence of pointer positions produces exactly
-one undo step whose undo restores the exact original document. -/
-theorem scrub_drag_single_undo (m m0 m1 : Model) (o : Occ) (x0 y0 x1 y1 : Int) (stepPx : Nat)
-    (more : List (Int × Int))
-    (hstart : Model.scrubStart m o x0 y0 = some m0)
-    (hfirst : Model.scrubTo m0 x1 y1 stepPx = some m1) :
-    let final := more.foldl (fun cur pt => (Model.scrubTo cur pt.1 pt.2 stepPx).getD cur) m1
-    final.undo.length = m.undo.length + 1 ∧ final.undone.sameDoc m := by
-  obtain ⟨hlen1, hund1, htr1, sc1, hsc1, hst1⟩ := scrubStart_scrubTo_step m m0 m1 o x0 y0 x1 y1 stepPx hstart hfirst
-  have go : ∀ (pts : List (Int × Int)) (cur : Model),
-      cur.undo.length = m.undo.length + 1 →
-      cur.undone.sameDoc m →
-      cur.typingRun = true →
-      (∃ sc, cur.scrub = some sc ∧ sc.started = true) →
-      let out := pts.foldl (fun c pt => (Model.scrubTo c pt.1 pt.2 stepPx).getD c) cur
-      out.undo.length = m.undo.length + 1 ∧ out.undone.sameDoc m := by
-    intro pts
-    induction pts with
-    | nil => intro cur hl hu _ _; exact ⟨hl, hu⟩
-    | cons pt rest ih =>
-      intro cur hl hu htr ⟨sc, hsc, hst⟩
-      simp only [List.foldl_cons]
-      cases hnext : Model.scrubTo cur pt.1 pt.2 stepPx with
-      | none => exact ih cur hl hu htr ⟨sc, hsc, hst⟩
-      | some nxt =>
-        have hne : cur.undo ≠ [] := by intro hn; rw [hn] at hl; simp at hl
-        obtain ⟨hl', hu', htr', sc', hsc', hst'⟩ := scrubTo_joins cur nxt sc pt.1 pt.2 stepPx hsc hst htr hne hnext
-        exact ih nxt (hl'.trans hl) (hu'.trans hu) htr' ⟨sc', hsc', hst'⟩
-  exact go more m1 hlen1 hund1 htr1 ⟨sc1, hsc1, hst1⟩
+private theorem scrubHistory_write (original cur : Model) (cs : List Change)
+    (h : scrubHistory original cur) : scrubHistory original (cur.enact cs true) := by
+  simp only [scrubHistory, Model.enact_typingRun, ↓reduceIte] at *
+  split at h
+  · next ht =>
+    cases hu : cur.undo with
+    | nil => have len := h.1; simp [hu] at len
+    | cons step rest =>
+      have len := Model.enact_undo_len_joined cur cs step rest ht hu
+      exact ⟨len.trans (by simpa only [hu] using h.1), (Model.enact_joined cur cs step rest ht hu).1.trans h.2⟩
+  · next ht =>
+    have own : (true && cur.typingRun) = false ∨ cur.undo = [] := Or.inl (by simp [ht])
+    exact ⟨(Model.enact_undo_len_step cur cs true own).trans (by rw [h.1]),
+      (Model.enact_undone_of_doc cur _ cs true own rfl rfl).trans h.2⟩
+
+private theorem scrubHistory_batch (original cur : Model) (points : List Deui.App.Motion)
+    (h : scrubHistory original cur) :
+    scrubHistory original ((cur.scrubTo points).getD cur) := by
+  cases he : cur.scrubTo points with
+  | none => exact h
+  | some made =>
+    simp only [Model.scrubTo, Option.bind_eq_some_iff] at he
+    obtain ⟨sc, _, he⟩ := he
+    unfold Model.scrubCommit at he
+    split at he
+    · cases he
+    split at he
+    · injection he with he; subst made
+      exact scrubHistory_preview _ _ _ _ h
+    · simp only [Model.write, Option.map_eq_some_iff] at he
+      obtain ⟨_, ⟨_, _, rfl⟩, rfl⟩ := he
+      exact scrubHistory_preview _ _ _ _ (scrubHistory_write _ _ _ h)
+
+/-- After any batches of a drag, either there was no write at all or
+one Undo restores the exact pre-press document and folds. -/
+theorem scrub_drag_single_undo (m pressed : Model) (o : Occ) (x y : Float) (d : Density)
+    (batches : List (List Deui.App.Motion)) (start : m.scrubStart o x y d = some pressed) :
+    let final := batches.foldl (fun cur pts => (cur.scrubTo pts).getD cur) pressed
+    if final.typingRun then final.undo.length = m.undo.length + 1 ∧ final.undone.sameDoc m
+    else final.undo = m.undo ∧ final.sameDoc m := by
+  obtain ⟨silent, fresh⟩ := scrubStart_info m pressed o x y d start
+  have initial : scrubHistory m pressed := by
+    simp only [scrubHistory, fresh, Bool.false_eq_true, ↓reduceIte]
+    exact ⟨silent.undo, silent.sameDoc⟩
+  change scrubHistory m (batches.foldl (fun cur pts => (cur.scrubTo pts).getD cur) pressed)
+  clear start fresh silent
+  induction batches generalizing pressed with
+  | nil => exact initial
+  | cons points rest ih => exact ih _ (scrubHistory_batch _ _ points initial)
 
 /-- **Command-clicking a linked drawing graphic jumps to its source**: pressing
 with Ctrl/Cmd on a linked shape whose source occurrence is on the page selects

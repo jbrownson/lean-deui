@@ -1,10 +1,10 @@
 # Rust editor review
 
 Start with the [current decisions](decisions.md). All 141 **Discuss** rows
-and 79 **Present** rows now link to a decision. Three questions remain
-for the next round of editing work. How should a paste handle conflicting
-definitions? Should moving vertically during a scrub affect the value
-already reached? Should Undo reverse a fold?
+and 79 **Present** rows now link to a decision. The [scrub gesture](decisions.md#scrub-motion)
+now uses each motion sample. [Pasted references](decisions.md#clipboard-conflicts)
+keep their IDs. The remaining immediate question is whether
+[Undo should reverse a fold](decisions.md#fold-history).
 
 The first pass after the review fixed list allocation, drag cancellation,
 file replacement, completion scrolling and clipboard formats. It added

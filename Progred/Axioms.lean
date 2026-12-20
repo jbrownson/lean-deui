@@ -503,8 +503,11 @@ or a new axiom. -/
 /-- info: 'Progred.Spec.reveal_stays' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.reveal_stays
 
-/-- info: 'Progred.Spec.scrub_origin' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms Progred.Spec.scrub_origin
+/-- info: 'Progred.Spec.scrub_vertical' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.scrub_vertical
+
+/-- info: 'Progred.Spec.scrub_batches' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.scrub_batches
 
 /-- info: 'Progred.Spec.scrub_drag_single_undo' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.scrub_drag_single_undo

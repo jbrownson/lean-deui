@@ -632,7 +632,9 @@ completion, defs' `projection` and `offers`, handlers written in Grap.
 - **The clipboard holds GID text.** A copy is a document of its own: the
   selected value as the root, with the definitions it reaches. A paste puts
   the root at the selection and adds the definitions the document doesn't
-  have, so a reference stays a reference to the same cell. SDL offers
+  have. References keep their IDs and resolve against the destination.
+  An existing local definition wins. A carried definition can shadow an
+  imported one because paste checks the local cell table. SDL offers
   a value as both GID and plain text. Only the GID format imports a
   structure. At a value with no caret, plain text pastes as a number
   or text. GID escapes NUL (`GidText.write_no_null`), and a private
@@ -1025,14 +1027,22 @@ driven under Xvfb):
   (`App.batches_events`). Hover reads the last point. Text selection,
   menus and prompts step through each point. Outside scrubbing the
   resulting window equals handling the positions singly (`Window.moves_ok`).
-- Ctrl/Cmd-drag scrubs numbers as one undo step. The scrub handler uses
-  the last position of each uninterrupted run of drag motions, including
-  for history and scene edits (`Window.scrub_moves`). Each position is
-  relative to the press. Vertical movement alone makes no edit.
-  Moving back to the original column restores the exact
-  number (`Spec.scrub_origin`, `Spec.scrub_drag_single_undo`). Once the
-  value changes, the drag counts as a step even if it ends where it
-  started. The unsaved marker tracks steps since the last save.
+- Ctrl/Cmd-drag follows the Rust number gesture in `Progred/Scrub.lean`.
+  A drag starts at three logical pixels of travel. Four horizontal pixels
+  move a step at the starting scale, the second significant digit up to
+  one for floats and one for integers. Each sample contributes its own
+  horizontal movement at its current height. Moving down 24 logical
+  pixels makes float steps ten times finer, 60 makes them a hundred
+  times finer. Whole-number steps stop at one. Vertical movement changes
+  precision without changing the value (`Spec.scrub_vertical`).
+  The editor shows the active decimal places and keeps significant digits
+  already displayed when switching to a coarser step.
+- Window coordinates retain fractional pixels. Each batch uses the full
+  path, carrying unrounded motion into the next batch (`Spec.scrub_batches`).
+  Commit at most one write and lay out once per batch (`Window.scrub_moves`).
+  A change and return within one batch still counts as an edit. Returning
+  at a different sensitivity can end at a different value. Undo restores
+  the original document in one step (`Spec.scrub_drag_single_undo`).
 - During a scrub with deferred drawing layers, the editor collects
   further motions until the current picture finishes or its pass is
   55 ms old. A release, keystroke or other input ends that wait

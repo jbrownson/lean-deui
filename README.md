@@ -527,9 +527,10 @@ those selects, as does Shift with a press, and the pointer held and moved.
 A second press selects a word, and held and moved, by words; a third
 selects the line. What the pointer is on is outlined, faintly; with a hole open, a press with
 Ctrl or Cmd on any value puts that value in it; on a number with no hole open,
-Ctrl/Cmd-drag scrubs the number in 2D (horizontal adjusts the value, up is
-coarser, down is finer, collapsing into a single undo step); and hovering or
-Ctrl/Cmd-clicking a linked graphic in a live 2D drawing highlights or jumps to
+Ctrl/Cmd-drag adjusts the number. Drag left or right to change it. Move
+down for finer steps or up for coarser ones. Changing height leaves the
+value already reached alone. One Undo restores the number you started
+with. Hovering or Ctrl/Cmd-clicking a linked graphic in a live 2D drawing highlights or jumps to
 its source expression (and vice versa). Ctrl+A selects all of it, and with Shift none. Typing
 replaces what's selected; Backspace and Delete take it away, or a
 character, a word with Ctrl or Alt, or the rest of the line with Cmd, and

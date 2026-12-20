@@ -1297,62 +1297,50 @@ def draggedTo (m : Model) (carets : Array Nat) (x : Nat) : Option Model :=
 
 /-- Start a 2D number scrub on a writable `u64` or `f64` value occurrence at
 device coordinates `(x, y)`. -/
-def scrubStart (m : Model) (o : Occ) (x y : Int) : Option Model :=
+def scrubStart (m : Model) (o : Occ) (x y : Float) (d : Deui.Density) : Option Model :=
+  let start (bits : UInt64) (isFloat : Bool) : Model :=
+    { m.selecting (some { path := o.path }) with
+      scrub := some (Scrub.beginAt o.path x y d bits isFloat), drag := none, typingRun := false }
   if o.kind == .value && m.preset != .raw && m.doc.writable m.library o.path then
     match m.at? o.path with
     | some v =>
       match v.f64?, v.u64? with
-      | some f, _ =>
-        some { m.selecting (some { path := o.path }) with
-          scrub := some ⟨o.path, x, y, f.toBits, true, false⟩, drag := none, typingRun := false }
-      | none, some n =>
-        some { m.selecting (some { path := o.path }) with
-          scrub := some ⟨o.path, x, y, n.toUInt64, false, false⟩, drag := none, typingRun := false }
+      | some f, _ => if f.isFinite then some (start f.toBits true) else none
+      | none, some n => some (start n.toUInt64 false)
       | none, none => none
     | none => none
   else none
 
-/-- Compute the new 8-byte literal payload for a 2D scrub at `(x, y)` where
-`stepPx` is the vertical distance (in device pixels) that doubles or halves
-scrubbing sensitivity. Horizontal movement changes the value; upward movement
-(`y < originY`) makes adjustments coarser, downward finer. -/
-def scrubBytes (sc : Scrub) (x y : Int) (stepPx : Nat) : List UInt8 :=
-  if x == sc.originX then Value.bytes8 sc.startBits else
-  let unitY : Float := (max 1 stepPx).toFloat
-  let unitX : Float := max 1.0 (unitY / 40.0)
-  let dx : Float := (x - sc.originX).toFloat / unitX
-  let dy : Float := (sc.originY - y).toFloat
-  let exp : Float := max (-4.0) (min 4.0 (dy / unitY))
-  let factor : Float := Float.pow 2.0 exp
-  if sc.isFloat then
-    let start := Float.ofBits sc.startBits
-    let base : Float := max 0.05 (Float.abs start * 0.005)
-    let raw : Float := start + dx * base * factor
-    let prec : Float := if factor >= 1.0 then 100.0 else 10000.0
-    let rounded : Float := Float.round (raw * prec) / prec
-    let clean : Float := if rounded == 0.0 then 0.0 else rounded
-    Value.bytes8 (if clean.isFinite then clean.toBits else sc.startBits)
-  else
-    -- Round only the displacement. A Float cannot hold every starting integer.
-    let delta := (Float.floor (dx * 0.25 * factor + 0.5)).toInt64.toInt
-    let n := (Int.ofNat sc.startBits.toNat + delta).toNat
-    Value.bytes8 (min n (UInt64.size - 1)).toUInt64
+/-- Show the active decimal places while dragging. Keep significant
+digits already present when a vertical move makes the next step coarser. -/
+private def scrubEditing (sc : Scrub) (motion : ScrubMotion) : Editing :=
+  if !sc.isFloat then .line (toString motion.bits).length (rested := true) else
+  let digits := Display.number (Float.ofBits motion.bits)
+  let fraction := (digits.splitOn ".")[1]?
+  let missing := motion.places - (fraction.getD "").length
+  if missing == 0 then .line digits.length (rested := true)
+  else .draft (.of (digits ++ (if fraction.isNone then "." else "") ++
+    String.ofList (List.replicate missing '0')))
 
-/-- Advance an active 2D number scrub to device coordinates `(x, y)`. The first
-write creates one undo step; every subsequent move in the same drag joins that
-exact step so a single undo restores the pre-scrub value. -/
-def scrubTo (m : Model) (x y : Int) (stepPx : Nat) : Option Model :=
-  m.scrub.bind fun sc =>
-    let bytes := scrubBytes sc x y stepPx
-    if !m.doc.writable m.library sc.path || (!sc.started && bytes == Value.bytes8 sc.startBits) then none
-    else
-      let join := sc.started && m.typingRun
-      match m.write [.set (sc.path ++ [.key Kinds.bytes]) (.blob bytes)] (typing := join) with
-      | some made =>
-        some { made with
-          typingRun := true
-          scrub := some { sc with started := true } }
-      | none => none
+def scrubPreview (m : Model) (sc : Scrub) (motion : ScrubMotion) : Model :=
+  let sel : Selection := { path := sc.path, editing := some (scrubEditing sc motion) }
+  { m.selecting (some sel) with scrub := some { sc with motion } }
+
+/-- A whole path can cross the threshold, change the number, then
+return to it. Record that first change even if it happened within a
+frame. Further movements that only adjust precision need no write. -/
+def scrubCommit (m : Model) (sc : Scrub) (motion : ScrubMotion) : Option Model :=
+  if !motion.dragging || !m.doc.writable m.library sc.path then none
+  else if motion.bits == sc.motion.bits && motion.changed == sc.motion.changed then
+    some (m.scrubPreview sc motion)
+  else
+    (m.write [.set (sc.path ++ [.key Kinds.bytes]) (.blob (Value.bytes8 motion.bits))]
+      (typing := true)).map (·.scrubPreview sc motion)
+
+/-- A batch makes at most one write. The press ended the previous
+typing run, so the first write starts a new undo step. -/
+def scrubTo (m : Model) (points : List Deui.App.Motion) : Option Model :=
+  m.scrub.bind fun sc => m.scrubCommit sc (sc.travel points)
 
 /-- A press in the path a prompt is asking for, `x` pixels along it, and
 the pointer moved there while it's held down: as in a line of the

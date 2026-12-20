@@ -976,6 +976,46 @@ private def firstTextPoint (w : Boxed.Window) (value : Value) : IO Point := do
           return w.origin + base + origin + (⟨room.width.half, 0⟩ : Point)
   throw (IO.userError "Missing editable value")
 
+private def checkScrubMotion (check : Bool → String → IO Unit) (text : Boxed.Window → String)
+    (play : Boxed.Window → String → IO Boxed.Window) (blank : Boxed.Window) : IO Unit := do
+  let drag (start : Float) (points : List App.Motion) (d : Density := ⟨1, 1⟩) :=
+    Float.ofBits ((Scrub.beginAt [] 0 0 d start.toBits true).travel points).bits
+  check (drag 100 [⟨2, 2⟩] == 100 && drag 100 [⟨1, 1⟩, ⟨3, 0⟩] == 101 &&
+      drag 100 [⟨4, 0⟩] == 101 && drag 0.5 [⟨4, 0⟩] == 0.51 && drag 0 [⟨4, 0⟩] == 0.1)
+    "Start after three logical pixels and use the second significant digit up to one"
+  check (drag 100 [⟨4, 24⟩] == 100.1 && drag 100 [⟨4, 24⟩, ⟨20, -24⟩] == 120 &&
+      drag 100 [⟨4, 60⟩] == 100.01 && drag 100 [⟨4, 114⟩] == 100.001)
+    "Integrate horizontal motion at the current precision, one decade at 24, two at 60, three at 114"
+  check (drag 100 [⟨16, 0⟩, ⟨16, -24⟩, ⟨16.1, -24⟩] == 104 &&
+      drag 100 [⟨-16, 0⟩, ⟨-16, -24⟩, ⟨-16.1, -24⟩] == 96)
+    "Coarser rounding cannot reverse the drag"
+  check (drag 100 [⟨6, 36⟩] ⟨3, 2⟩ == 100.1 && drag 100 [⟨8, 48⟩] ⟨2, 1⟩ == 100.1)
+    "Scrub in logical pixels at fractional and double density"
+  let integer (n : UInt64) (x y : Float) :=
+    ((Scrub.beginAt [] 0 0 ⟨1, 1⟩ n false).travel [⟨x, y⟩]).bits
+  let top := (UInt64.size - 1).toUInt64
+  check (integer 42 4 100 == 43 && integer 0 (-100) 0 == 0 &&
+    integer top 100 0 == top && integer top (-4) 0 == top - 1)
+    "Retain integer precision and saturate at both unsigned limits"
+  let tiny ← play blank "<enter> <enter> = <tab> 0.0000001 <enter>"
+  check ((text tiny).contains "0.0000001 f64 → 0.0000001 : Float" &&
+    (text (← play tiny "<c-a> 1.23456789 <enter>")).contains "1.23456789 f64 → 1.23456789 : Float")
+    "Keep the significant digits in the editable value and its result"
+  let savedTiny ← play tiny "<c-s> <enter>"
+  let vertical ← play savedTiny "@ch:34,54 ~34,70 ^"
+  check (!vertical.m.dirty && sameDocument vertical.m.doc savedTiny.m.doc &&
+    vertical.m.undo.length == savedTiny.m.undo.length)
+    "Moving straight down to adjust sensitivity leaves the saved number alone"
+  let returned ← play savedTiny "@ch:34,54 ~50,54 ~34,70 ^"
+  check (!sameDocument returned.m.doc savedTiny.m.doc && returned.m.undo.length == savedTiny.m.undo.length + 1 &&
+    sameDocument (← play returned "<c-z>").m.doc savedTiny.m.doc)
+    "Returning at a finer scale keeps the accumulated change and Undo restores every digit"
+  let large ← play blank "<enter> <enter> = <tab> 9007199254740993 <enter>"
+  let adjusted ← play large "@ch:34,54 ~38,54 ^"
+  check ((text adjusted).contains "9007199254740994 → 9007199254740994 : Nat" &&
+    sameDocument (← play adjusted "<c-z>").m.doc large.m.doc)
+    "Scrub an integer beyond Float precision by one and undo"
+
 private unsafe def checkScrubbing (give : Model → IO (List Model.Edit))
     (check : Bool → String → IO Unit) (text : Boxed.Window → String)
     (play : Boxed.Window → String → IO Boxed.Window) (tree : Boxed.Window) : IO Unit := do
@@ -986,6 +1026,22 @@ private unsafe def checkScrubbing (give : Model → IO (List Model.Edit))
   let y := divisor.y.count.toFloat
   let pressed := tree.step (.press x y 0 true 1 App.Mods.control)
   check (pressed.m.scrub.isSome) "Start scrubbing the sky's y divisor"
+  let atPoint (dx dy : Float) : App.Motion := ⟨x + dx, y + dy⟩
+  let path := [atPoint 40 0, atPoint 40 24, atPoint 0 24]
+  let turn := pressed.moves (path.take 2)
+  let together := pressed.moves path
+  let separately := path.foldl (fun w p => w.step p.event) pressed
+  let released := together.step (.press x (y + 24) 0 false)
+  check ((text turn).contains "108.0 f64" && sameDocument turn.m.doc (pressed.moves [atPoint 40 0]).m.doc &&
+    (text together).contains "107.0 f64" && (text released).contains "107 f64" &&
+    together.m.scrub == separately.m.scrub && sameDocument together.m.doc separately.m.doc &&
+    together.m.undo.length == 1 && separately.m.undo.length == 1 && wrong together == [] &&
+    run sceneEdits together.frame tree.scene == together.scene &&
+    sameDocument (← play released "<c-z>").m.doc tree.m.doc)
+    "The sky divisor follows the same bent path in one frame or three, with one undo"
+  let loop := pressed.moves [atPoint 4 0, atPoint 0 0]
+  check (sameDocument loop.m.doc tree.m.doc && loop.m.undo.length == 1 && loop.m.dirty)
+    "A complete out-and-back drag in one batch still counts as one edit"
   let burst := (List.range 40).map fun i => App.Event.move (x + 1 + i.toFloat) y
   let release := App.Event.press (x + 40) y 0 false
   let interrupted ← Outside.batch give pressed (App.batches [.focus false, .focus true, .move (x + 40) y])
@@ -1007,9 +1063,9 @@ private unsafe def checkScrubbing (give : Model → IO (List Model.Edit))
   let batch ← Outside.batch give pressed inputs
   check (batch.m.scrub.isNone && batch.m.undo.length == 1 && batch.m.dirty &&
     sameDocument batch.m.doc single.m.doc && batch.pending.length == single.pending.length &&
-    (text batch).contains "117.6 f64" && wrong batch == [] &&
+    (text batch).contains "108 f64" && wrong batch == [] &&
     run sceneEdits batch.frame tree.scene == batch.scene)
-    "Sample a scrub at its final motion, preserving release, the scene and one undo step"
+    "Integrate forty positions with one layout, release and undo step"
   let updated := (← Outside.given give batch).1
   check (updated.m.layouts.val != tree.m.layouts.val && wrong updated == [] &&
     run sceneEdits updated.frame tree.scene == updated.scene &&
@@ -1129,23 +1185,7 @@ unsafe def smoke (rt : Run.Runtime) (give : Model → IO (List Model.Edit)) (sta
   check ((text decimalSum).contains "→ 6.5 : Float" &&
     sameDocument (← play decimalSum "<c-z>").m.doc byTab.m.doc)
     "Change an integer to a decimal live and undo the kind and value together"
-  let tiny ← play blank "<enter> <enter> = <tab> 0.0000001 <enter>"
-  check ((text tiny).contains "0.0000001 f64 → 0.0000001 : Float" &&
-    (text (← play tiny "<c-a> 1.23456789 <enter>")).contains "1.23456789 f64 → 1.23456789 : Float")
-    "Keep the significant digits in the editable value and its result"
-  let savedTiny ← play tiny "<c-s> <enter>"
-  let vertical ← play savedTiny "@ch:34,54 ~34,70 ^"
-  check (!vertical.m.dirty && sameDocument vertical.m.doc savedTiny.m.doc &&
-    vertical.m.undo.length == savedTiny.m.undo.length)
-    "Moving straight down to adjust sensitivity leaves the saved number alone"
-  let returned ← play savedTiny "@ch:34,54 ~50,54 ~34,70 ^"
-  check (sameDocument returned.m.doc savedTiny.m.doc && returned.m.undo.length == savedTiny.m.undo.length + 1)
-    "Dragging back to the starting column restores every digit"
-  let large ← play blank "<enter> <enter> = <tab> 9007199254740993 <enter>"
-  let adjusted ← play large "@ch:34,54 ~38,54 ^"
-  check ((text adjusted).contains "9007199254740994 → 9007199254740994 : Nat" &&
-    sameDocument (← play adjusted "<c-z>").m.doc large.m.doc)
-    "Scrub an integer beyond Float precision by one and undo"
+  checkScrubMotion check text play blank
   let signed ← play byTab "<c-a> -3 <enter>"
   check ((text signed).contains "→ -1 : Float") "Change the sign of an integer in place"
   let unfinished ← play byTab "<c-a> . <enter>"

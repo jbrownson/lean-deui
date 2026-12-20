@@ -577,12 +577,6 @@ def linkSources (w : Window) (_ : Unit) : Page :=
     !closed || (w.m.at? path).bind Value.kind? != some Kinds.section_
   w.pageFor (w.m.folding folds)
 
-/-- A number drag uses the origin of the displayed frame, even when a
-projection has just arrived for the next frame. -/
-def scrubAt (w : Window) (m : Model) (point : Point) : Option Model :=
-  let p := point - w.origin
-  Model.scrubTo m p.x.count p.y.count (w.d.px 40).count
-
 /-- What an event does with no prompt asking. While a menu is open the keys
 and the pointer are its own: a press off it closes it, and does nothing
 else. -/
@@ -605,15 +599,17 @@ def unasked (w : Window) (laid : Unit → Laid) : App.Event → Option Model
     | some (.prompt _) => none
     | none =>
       some (if w.m.menu.isSome then Model.menuClosed w.m
-        else pressed w.look w.m laid.page (App.pointAt x y - laid.origin) clicks mods w.linkSources)
+        else pressed w.look w.m laid.page (App.pointAt x y - laid.origin) clicks mods w.linkSources ⟨x, y⟩)
   | .press _ _ 0 false _ _ =>
     if w.m.drag.isSome || w.m.scrub.isSome then
-      some { w.m with drag := none, scrub := none, typingRun := if w.m.scrub.isSome then false else w.m.typingRun }
+      if w.m.scrub.isSome then
+        some { w.m.selecting (w.m.selection.map (·.rested)) with drag := none, scrub := none, typingRun := false }
+      else some { w.m with drag := none }
     else none
   | .move x y =>
     -- Active 2D number scrub: live-adjust the number as the pointer moves.
     if w.m.scrub.isSome then
-      w.scrubAt w.m (App.pointAt x y)
+      w.m.scrubTo [⟨x, y⟩]
     -- The pointer held down in the text being typed: what's selected
     -- follows it.
     else if w.m.drag.isSome then dragged w.look w.m w.presented (App.pointAt x y - w.origin)
@@ -700,7 +696,7 @@ def respond (w : Window) : App.Event → Window × Option Model
     | none =>
       if w.m.menu.isNone && w.inOtherPane p && ((laid ()).targetAt p).isNone then
         let sw := (w.edited (Model.perform w.reading w.m .switchPane).emitted).settled
-        (sw, some (pressed sw.look sw.m sw.presented (p - sw.origin) clicks mods sw.linkSources))
+        (sw, some (pressed sw.look sw.m sw.presented (p - sw.origin) clicks mods sw.linkSources ⟨x, y⟩))
       else (w, unasked w laid (.press x y 0 true clicks mods))
   | e =>
     let w := match e with
@@ -755,14 +751,14 @@ theorem composing_key (w : Window) (code mods : UInt32) (active : w.composition.
 theorem commit_text (w : Window) (s : String) :
     w.input (.text s) = { (w.step (.text s)) with composition := none } := rfl
 
-/-- Scrub positions are relative to the press. Only the endpoint is
-needed for the next picture, including when a prior reply just arrived. -/
+/-- The pointer ends at the last sample. The number follows the whole
+path, including when a prior drawing reply has just arrived. -/
 def scrubMoves (w : Window) (m : Model) (samples : List App.Motion) : Window × Option Model :=
   match samples.getLast? with
   | none => (w, none)
   | some p =>
     let point := App.pointAt p.x p.y
-    (w.pointed (some point), w.scrubAt m point)
+    (w.pointed (some point), m.scrubTo samples)
 
 /-- Text selection, menus and prompts receive the whole path. Free
 hover only sets the pointer. Number scrubs use their own sampling rule. -/
@@ -793,14 +789,18 @@ theorem moves_ok (w : Window) (samples : List App.Motion) (free : w.m.scrub = no
       split <;> first | rfl | simp_all
   · simp [moves, free, h]
 
-/-- A number drag samples once per batch. Its document, history and
-pending scene edits are exactly those of the final position alone. -/
-theorem scrub_moves (w : Window) (samples : List App.Motion) (last : App.Motion)
-    (active : w.m.scrub.isSome) (free : w.m.prompt = none) (endpoint : samples.getLast? = some last) :
-    w.moves samples = w.step last.event := by
-  simp only [moves, free, Option.isNone_none, active, Bool.and_self, ↓reduceIte, scrubMoves,
-    endpoint, App.Motion.event, step, respond, unasked, pointed]
-  rfl
+/-- Integrate every sample in order, then commit just once and draw
+the final pointer. Intermediate positions need no layouts of their own. -/
+theorem scrub_moves (w : Window) (samples : List App.Motion) (last : App.Motion) (sc : Scrub)
+    (active : w.m.scrub = some sc) (free : w.m.prompt = none) (endpoint : samples.getLast? = some last) :
+    let final := w.pointed (some (App.pointAt last.x last.y))
+    let motion := samples.foldl sc.advance sc.motion
+    w.moves samples = match w.m.scrubCommit sc motion with
+      | some m => (final.edited m.emitted).settled
+      | none => final := by
+  simp only [moves, free, Option.isNone_none, active, Option.isSome_some, Bool.and_self,
+    ↓reduceIte, scrubMoves, endpoint, Model.scrubTo, Option.bind_some, Scrub.travel]
+  cases w.m.scrubCommit sc (samples.foldl sc.advance sc.motion) <;> rfl
 
 /-- Intermediate wheel positions have no frame of their own. -/
 private def turn (w : Window) (e : App.Wheel) : Window :=

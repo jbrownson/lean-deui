@@ -322,7 +322,7 @@ is picked into the place that's open for one, a linked drawing shape
 jumps to its source cell/path, or a writable number starts 2D scrubbing.
 Else what's under the point is selected, and a press on nothing selects nothing. -/
 def pressed (l : Look) (m : Model) (page : Page) (p : Point) (clicks mods : UInt32)
-    (sources : Unit → Page := fun _ => page) : Model :=
+    (sources : Unit → Page := fun _ => page) (device : App.Motion := ⟨p.x.count.toFloat, p.y.count.toFloat⟩) : Model :=
   let command := App.Mods.has mods App.Mods.super || App.Mods.has mods App.Mods.control
   match (if command then (linkUnder page p).bind fun (t, _, _) => findLinkOcc m.doc (sources ()) t else none) with
   | some linkedOcc => { m.select linkedOcc with reveal := true }
@@ -332,7 +332,7 @@ def pressed (l : Look) (m : Model) (page : Page) (p : Point) (clicks mods : UInt
       match (if command then (Model.pickAt m hit.source).bind (Model.picked m) else none) with
       | some made => made
       | none =>
-        match (if command then Model.scrubStart m hit.source p.x.count p.y.count else none) with
+        match (if command then Model.scrubStart m hit.source device.x device.y l.density else none) with
         | some made => made
         | none =>
           let along (path : Path) (text : String) : Option (Array Nat × Nat) :=

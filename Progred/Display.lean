@@ -1,3 +1,4 @@
+import Progred.Scrub
 import Std.Data.TreeSet
 import Progred.Writes
 import Progred.Builtin
@@ -109,22 +110,6 @@ structure Selection where
 
 def Selection.labelAt (s : Selection) (path : Path) : Option String :=
   s.newLabel.filter fun _ => s.stage == .pending && s.path == path
-
-/-- Active 2D number scrubbing gesture: dragging horizontally adjusts the
-value, dragging upward makes steps coarser, and dragging downward makes steps
-finer. The whole drag collapses into a single undo step. -/
-structure Scrub where
-  path : Path
-  originX : Int
-  originY : Int
-  /-- The original eight bytes, either an unsigned integer or IEEE-754 bits. -/
-  startBits : UInt64
-  /-- True for `f64`, false for `u64`. -/
-  isFloat : Bool
-  /-- Whether at least one scrubbed write has landed (so subsequent moves join
-  the same undo step instead of pushing new ones). -/
-  started : Bool := false
-  deriving DecidableEq, Inhabited
 
 /-- What an evaluation gave: a value and its type as text, a live layout
 value (such as a 2D drawing), or what went wrong and the value it's about. -/

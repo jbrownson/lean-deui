@@ -4,26 +4,12 @@ The [source tables](README.md#source-map) retain the original review notes. Each
 
 Original | Adopted | Keep | Decide | Defer
 --- | ---: | ---: | ---: | ---:
-Discuss | 6 | 43 | 9 | 83
+Discuss | 12 | 44 | 2 | 83
 Present | 3 | 76 | 0 | 0
 
 **Adopted** includes regression tests and the earlier numeric display fix. **Keep** records the intended behavior, including deliberate differences. **Decide** needs a product choice before implementation. **Defer** records what would make the work worth revisiting. The comparisons combine source inspection with selected reproductions. The [editor laws](../../Progred/Spec.lean) and [replays](../../Spike/Play.lean) cover narrower claims than the topic headings.
 
 ## Decide
-
-### Clipboard conflicts
-
-Copy a calculation referring to a rate of 5% into a document where the same cell ID already means 10%. Rust copies a link. Lean carries reachable definitions, but [pasted](../../Progred/Editing.lean#L1109) skips any already in the document. The existing definition stays intact and the calculation can silently change meaning.
-
-A replay through `clipping`, `GidText.parse` and `pasted` confirmed this with one reference. Its definition was 5 in the clipboard and in a fresh destination. In a destination that already defined the same ID as 10, pasting made one undo step and the reference resolved to 10.
-
-**Recommendation** Keep portable copies. If a carried definition differs from the destination's definition of that ID, show the conflicts once before writing. Offer **Use destination definitions** and **Cancel**. Leave identical definitions quiet. Cancel should leave the entire document and history alone. Confirming should make one undoable paste. Creating independent copies would require remapping references throughout the graph.
-
-### Scrub motion
-
-In the [drag replay](cases.md#scrub-trajectory), moving right raises 98 to 117.6. Moving straight down then changes it to 107.8. [Window.scrubMoves](../../Progred/Window.lean#L760) receives every sample but uses the last position to scale the entire distance from the press. This makes returning to the starting column restore the original bits (`scrub_origin`).
-
-**Recommendation** Apply each horizontal delta at the sensitivity of that sample. A vertical move should affect only future changes. Carry unrounded movement across batches, write at most once per batch and keep one undo per drag. Test that splitting the same samples into frames preserves the value. Returning to the starting column at a different sensitivity would lose its reset guarantee. Provide explicit cancellation before changing that law.
 
 ### Fold history
 
@@ -32,6 +18,12 @@ Rust can undo a fold while keeping the file clean. Lean restores selection and f
 **Recommendation** Keep Undo for edits. If restoring a previous view matters, give that to navigation history separately. This avoids making the number of undo presses depend on how much of the document the reader inspected.
 
 ## Adopted
+
+### Scrub motion
+
+[Scrub.advance](../../Progred/Scrub.lean) follows Rust's threshold, precision and directional rounding. The starting value fixes the scale. Each horizontal movement uses the sensitivity at that sample. Pure vertical motion can change the displayed precision without a write. Preserve fractional movement across frames and process the full path before one commit.
+
+In the [sky divisor replay](cases.md#scrub-trajectory), drag right 40, down 24, then left 40. The value goes from 98 to 108, stays at 108, then ends at 107. Undo restores 98. The old return-to-column law has been replaced by `scrub_vertical` and `scrub_batches`. The [editor tests](../../Spike/Play.lean#L979) cover those numbers, reversal, density, unsigned bounds, redraw and undo.
 
 ### Operator search
 
@@ -54,6 +46,12 @@ Rust's bulk constructor keeps the last duplicate. Lean's `Ordered.ofList` keeps 
 Rust uses smaller, lowered numeric type tags. Lean now draws `f64` as a subscript outside the editable digits. [checkSubscripts](../../Spike/Play.lean#L938) covers three densities. Keep ordinary integer literals untagged. Their Lean meaning and the storage width are separate concerns.
 
 ## Keep
+
+### Clipboard conflicts
+
+A reference stores a cell ID. The destination supplies its meaning. Keep local definitions when pasting without asking about different values. In a replay, a copied reference to 5 resolved to 10 where the destination defined that ID as 10.
+
+Copying definitions is a separate choice. Rust copies a bare link. Lean's [structural clipboard](../../Progred/Editing.lean#L1076) also carries reachable local definitions. A fresh destination therefore got 5. The current paste checks the document's cell table only. An imported definition can be shadowed by the incoming local definition. Revisit that boundary separately from the meaning of a reference.
 
 ### Stored identity
 
