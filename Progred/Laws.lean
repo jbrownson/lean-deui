@@ -1027,6 +1027,9 @@ theorem browseReply_doc (r : Model.Reading) (m : Model) (answer : Model.BrowseRe
   · exact (visit_silent r _ _ _).doc
   · rfl
 
+private theorem inspectField_valid (m : Model) (c : CellId) : ValidStep m (m.inspectField c) :=
+  ⟨rfl, .nothing rfl rfl rfl, (fun _ ht => by cases ht), fun _ _ hq => hq, fun _ => Or.inl rfl⟩
+
 theorem perform_valid (r : Model.Reading) (m : Model) (c : Command) (hmenu : m.menu = none) :
     ValidStep m (Model.perform r m c) := by
   cases c with
@@ -1077,6 +1080,11 @@ theorem perform_valid (r : Model.Reading) (m : Model) (c : Command) (hmenu : m.m
     exact (SilentStep.trans (change_silent m (.preset .plain) rfl (fun _ h => by cases h)) (restIfHidden_silent r _)).toValid
   | presetRaw =>
     exact (SilentStep.trans (change_silent m (.preset .raw) rfl (fun _ h => by cases h)) (restIfHidden_silent r _)).toValid
+  | fieldDefinition =>
+    simp only [Model.perform]
+    split
+    · exact inspectField_valid m _
+    · exact ValidStep.refl m
   | goDefinition =>
     simp only [Model.perform, Model.goDefinition]
     split
@@ -1435,7 +1443,9 @@ theorem pressed_valid (l : Look) (m : Model) (page : Page) (p : Point) (clicks m
         · split
           · exact ((folding_fold m _).trans (select_silent _ _).toFold).toValid
           split
-          · exact (select_silent m _).toValid
+          · split
+            · exact inspectField_valid m _
+            · exact (select_silent m _).toValid
           cases hpt : Model.pressedText m _ _ clicks mods with
           | some made => exact (pressedText_silent m made _ _ clicks mods hpt).toValid
           | none => exact (select_silent m _).toValid
@@ -1480,10 +1490,33 @@ theorem promptTyped_valid (m : Model) (t : String) (hp : m.prompt.isSome) :
       · rw [hpr] at hpn; cases hpn
     | discard _ _ | file _ _ _ => exact ValidStep.refl m
 
+private theorem renameDefinition_valid (m : Model) (c : CellId) (name : String) :
+    ValidStep m (m.renameDefinition c name) := by
+  unfold Model.renameDefinition
+  split
+  · exact ValidStep.refl m
+  · let made := ((m.renamed? c name).bind fun d => m.write [.define c d]).getD m
+    have hv : ValidStep m made := by
+      unfold made
+      cases m.renamed? c name with
+      | none => exact ValidStep.refl m
+      | some d =>
+        simp only [Option.bind_some]
+        cases hw : m.write [.define c d] false with
+        | none => exact ValidStep.refl m
+        | some result => exact write_false_fold_valid hw (FoldStep.refl result)
+    exact ⟨hv.base, hv.accounted.after ⟨rfl, fun _ => rfl, rfl⟩ rfl rfl, (fun _ ht => by cases ht),
+      hv.askedFirst, fun _ => Or.inr rfl⟩
+
 theorem promptAccepted_valid (m : Model) (p : Prompt) (hp : m.prompt = some p) :
     ValidStep m (Model.promptAccepted m p) := by
   cases p with
-  | browse _ | file _ _ _ => exact ValidStep.refl m
+  | browse b =>
+    simp only [Model.promptAccepted]
+    split
+    · exact renameDefinition_valid m _ _
+    · exact ValidStep.refl m
+  | file _ _ _ => exact ValidStep.refl m
   | path saving typed _ =>
     show ValidStep m (if typed.text.isEmpty then m else if saving then { m with saveAsked := some typed.text } else { m with openAsked := some (.file typed.text) })
     split
@@ -1511,7 +1544,7 @@ theorem promptAccepted_valid (m : Model) (p : Prompt) (hp : m.prompt = some p) :
       · intro _ hpn _; rw [hp] at hpn; cases hpn
       · intro _; exact Or.inr rfl
     | save | saveAs | undo | redo | cut | copy | paste
-    | goBack | goDefinition | findUses | browseCells
+    | goBack | goDefinition | fieldDefinition | findUses | browseCells
     | selectParent | toggleProjection | presetAll | presetPlain | presetRaw | openBeside | splitPane | switchPane =>
       refine ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, ?_, ?_⟩
       · intro _ hpn _; rw [hp] at hpn; cases hpn
@@ -1531,7 +1564,7 @@ theorem promptKey_valid (r : Model.Reading) (m : Model) (p : Prompt) (code mods 
   split
   · exact promptClosed_valid m
   · split
-    · exact browseReply_valid r m _
+    · split <;> split <;> first | exact promptAccepted_valid m _ hp | exact browseReply_valid r m _
     split
     · exact promptAccepted_valid m p hp
     · cases p with

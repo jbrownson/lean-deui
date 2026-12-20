@@ -378,6 +378,7 @@ def browserCard (l : Look) (width height : Pixels) (m : Model) (b : Browser) : B
       let origin := Graph.source m c
       if steps.isEmpty then name ++ "  ·  " ++ origin ++ " " ++ c.short
       else name ++ "  /  " ++ (((m.doc.lookup? m.library c).bind (·.at? steps)).map (Graph.summary m)).getD "—"
+    | .rename _ => "Rename"
     | .references c => "References to " ++ m.doc.shown m.library c
   let gap := d.px 4
   let back := if b.history.isEmpty && b.view == .catalog then [] else [("Back", Model.browserBack)]
@@ -440,7 +441,13 @@ def promptCard (l : Look) (width height : Pixels) (m : Model) (p : Prompt) : Opt
   let message (text : String) (face : Face) : Box Target :=
     l.line inside fun _ => [l.words 0 face (shortened l inside text)]
   match p with
-  | .browse b => some (browserCard l width height m b)
+  | .browse b =>
+    match b.view with
+    | .rename c =>
+      let title := "Rename everywhere · " ++ m.doc.shown m.library c
+      let header := if b.query.text.trimAscii.isEmpty then message "Enter a name" .error else message title .ink
+      some (card [header, pathField l inside b.query, buttons "Rename"])
+    | _ => some (browserCard l width height m b)
   | .path saving typed problem =>
     let title := if saving then (if narrow then "Save as" else "Save the document as") else "Open a file"
     let header := if short && problem.isSome then message (problem.getD "") .error else message title .ink

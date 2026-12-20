@@ -353,6 +353,11 @@ The **Navigate** menu works across the document and its libraries.
 - **Go to Definition** (`Ctrl+G`) follows a selected reference in this pane.
   **Go Back** (`Ctrl+[` or the Back button) returns to the previous view.
   Each pane has its own history. Edits survive the trip.
+- **Field Definition** (`Ctrl+Shift+L`) opens the definition of the selected
+  field's key. You can also Ctrl-click its label. A plain click selects the
+  value. For a local definition with a text name, choose **Rename…** to
+  change the name everywhere in one undo step. Escape cancels. When filling
+  a slot, Ctrl-click still picks the label into that slot.
 - **Find References** (`Ctrl+Shift+G`) lists uses of the selected cell,
   including field keys. Choose one to jump there. A shared definition is
   searched once, even if several references lead to it.

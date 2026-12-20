@@ -817,7 +817,9 @@ driven under Xvfb):
   into the place that's open for one: a hole being filled takes any
   value, a label's cell too; a new field's label takes a cell, opening
   the field for its value, or selecting it if the record has it. With no
-  place open it's a press.
+  place open, Ctrl-click on a label inspects the key's definition. A
+  plain click still selects its value. Selecting a cell reference gives
+  no caret in its name (`Spec.reference_no_caret`).
 - The language: literals, lists, lambdas, `let` bindings (`let x = e in body`),
   calls, named values, references, the supplied functions (arithmetic,
   comparisons `=`, `<`, `>`, `≤`, booleans, strings, record/list helpers
@@ -879,7 +881,10 @@ driven under Xvfb):
   (`Spec.focused_value`). Closing the split returns to the whole document.
   This is editor state. The `panes` layout in a projection is separate.
 - Navigate includes Go to Definition (`Ctrl+G`), Go Back (`Ctrl+[`),
-  Find References (`Ctrl+Shift+G`) and Browse Cells and Libraries (`Ctrl+L`).
+  Find References (`Ctrl+Shift+G`), Field Definition (`Ctrl+Shift+L`) and
+  Browse Cells and Libraries (`Ctrl+L`). Field Definition inspects the key
+  even when the value is itself a reference. Go to Definition follows the
+  value in that case.
   The history of each pane records the focus and selection path, leaving
   the current document and undo history intact (`Spec.definition_back`,
   `Spec.back_keeps_edits`). Selecting a use first tries the whole document.
@@ -891,6 +896,11 @@ driven under Xvfb):
   Library definitions can be inspected by following links on the browser
   card even in a blank document. A jump into the editor requires a real path
   to the selected cell ID (`Spec.browsed_definition`, `Spec.browse_no_edit`).
+  The definition card offers Rename for writable local cells with a text
+  name, including keys with no path to their definition from the root.
+  Accepting a changed name writes that definition once. All references
+  keep their identities (`Spec.rename_preserves_references`). Replacing a
+  field's value keeps its key (`Spec.field_value_keeps_key`).
   The browser is a `Prompt` with its own query and history. Its wheel
   movements are handled individually while document wheel runs still
   share a frame (`Window.wheels_ok`).

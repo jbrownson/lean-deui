@@ -1451,6 +1451,19 @@ def definitionTarget? (m : Model) : Option Display.Focus := do
   guard (f.place.start == .cell c && m.focus != some f)
   return f
 
+/-- The key of the selected field, independent of any cell its value names. -/
+def selectedField? (m : Model) : Option CellId := do
+  let sel ← m.selection
+  guard (sel.stage != .label)
+  let some (.key c) := sel.path.getLast? | none
+  let some (.record _) := m.at? sel.path.dropLast | none
+  guard (m.doc.lookup? m.library c).isSome
+  return c
+
+def inspectField (m : Model) (c : CellId) : Model :=
+  { m with prompt := some (.browse { view := .definition c }), menu := none,
+           drag := none, scrub := none, typingRun := false }
+
 def goDefinition (r : Reading) (m : Model) : Model :=
   match m.definitionTarget? with
   | some f => visit r m ⟨some f, some f.path⟩ (m.here :: m.trail)
@@ -1503,6 +1516,9 @@ def chooseRow (r : Reading) (m : Model) (b : Browser) (index : Nat) : BrowseRepl
   | some row =>
     let b := { b with choice := index }
     match row.target with
+    | .inspect (.rename c) =>
+      let field := (Deui.Field.of ((Graph.editableName? m c).getD "")).all
+      { browser := { b.enter (.rename c) with query := field } }
     | .inspect view => { browser := b.enter view }
     | .openDefinition f => { browser := b, visit := some ⟨some f, some f.path⟩ }
     | .showUse path => { browser := b, visit := some (useVisit r m path) }
@@ -1531,7 +1547,13 @@ def browseWheel (m : Model) (b : Browser) (capacity : Nat) (dy : Float) : Model 
 
 def browseKey (r : Reading) (m : Model) (b : Browser) (code mods : UInt32) : BrowseReply :=
   let command := Deui.App.Mods.has mods Deui.App.Mods.control || Deui.App.Mods.has mods Deui.App.Mods.super
-  if code == keyReturn then chooseRow r m b b.choice
+  let edit (_ : Unit) : BrowseReply :=
+    if command && code == 'v'.toNat.toUInt32 then { browser := b, paste := true }
+    else match fieldKey b.query code mods with
+      | some (field, copy) => { browser := b.typed field, copy }
+      | none => { browser := b }
+  if b.view matches .rename _ then edit ()
+  else if code == keyReturn then chooseRow r m b b.choice
   else if code == keyUp || code == keyDown then
     let last := (m.browseRows b).length - 1
     let choice := if code == keyUp then b.choice - 1 else min last (b.choice + 1)
@@ -1540,10 +1562,7 @@ def browseKey (r : Reading) (m : Model) (b : Browser) (code mods : UInt32) : Bro
     { browser := b.back }
   else if code == keyTab then
     { browser := b.enter (if b.view == .libraries then .catalog else .libraries) }
-  else if command && code == 'v'.toNat.toUInt32 then { browser := b, paste := true }
-  else match fieldKey b.query code mods with
-    | some (field, copy) => { browser := b.typed field, copy }
-    | none => { browser := b }
+  else edit ()
 
 /-- Whether a command would do anything now: a menu shows the ones that
 wouldn't dimmed, and doesn't take them. -/
@@ -1569,6 +1588,7 @@ def can (m : Model) : Command → Bool
   | .presetRaw => m.preset != .raw
   | .openBeside => m.focusTarget?.isSome
   | .goDefinition => m.selectedCell.isSome
+  | .fieldDefinition => m.selectedField?.isSome
   | .goBack => !m.trail.isEmpty
   | .findUses => m.referenceCell?.isSome
   | .browseCells => true
@@ -1660,6 +1680,10 @@ def perform (r : Reading) (m : Model) : Command → Model
   | .presetRaw => restIfHidden r (m.change (.preset .raw))
   | .goBack => goBack r m
   | .goDefinition => goDefinition r m
+  | .fieldDefinition =>
+    match m.selectedField? with
+    | some c => m.inspectField c
+    | none => m
   | .browseCells => { m with prompt := some (.browse {}) }
   | .findUses =>
     match m.referenceCell? with
@@ -1786,12 +1810,27 @@ def promptTyped (m : Model) (t : String) : Model :=
     { m with prompt := some (.browse (b.typed (b.query.put t))) }
   | _ => m
 
+/-- Replace only the bytes of the definition's existing name. -/
+def renamed? (m : Model) (c : CellId) (name : String) : Option Value := do
+  let old ← Graph.editableName? m c
+  guard (name != old && !name.trimAscii.isEmpty)
+  let definition ← m.doc.definition? c
+  definition.set [.key Kinds.name, .key Kinds.bytes] (.blob name.toUTF8.toList)
+
+def renameDefinition (m : Model) (c : CellId) (name : String) : Model :=
+  if name.trimAscii.isEmpty then m else
+    let made := ((m.renamed? c name).bind fun d => m.write [.define c d]).getD m
+    { made with prompt := none, drag := none, typingRun := false }
+
 /-- A prompt answered: the path it has is asked to be saved to or opened,
 and the prompt stays till that's done, or says what went wrong; or the
 command that loses changes is gone on with. The platform's dialog is
 answered in the dialog, not here. -/
 def promptAccepted (m : Model) : Prompt → Model
-  | .browse _ => m
+  | .browse b =>
+    match b.view with
+    | .rename c => m.renameDefinition c b.query.text
+    | _ => m
   | .file _ _ _ => m
   | .path saving typed _ =>
     if typed.text.isEmpty then m
@@ -1813,7 +1852,9 @@ it. -/
 def promptKey (r : Reading) (m : Model) (p : Prompt) (code mods : UInt32) : Model :=
   let command := Deui.App.Mods.has mods Deui.App.Mods.control || Deui.App.Mods.has mods Deui.App.Mods.super
   if code == keyEscape then promptClosed m
-  else if let .browse b := p then browseReply r m (browseKey r m b code mods)
+  else if let .browse b := p then
+    if code == keyReturn && (b.view matches .rename _) then promptAccepted m p
+    else browseReply r m (browseKey r m b code mods)
   else if code == keyReturn then promptAccepted m p
   else
     match p with

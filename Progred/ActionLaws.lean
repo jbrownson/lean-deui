@@ -141,7 +141,8 @@ private theorem promptKey_move_doc (r : Model.Reading) (m : Model) (p : Prompt) 
   split
   · rfl
   · split
-    · exact browseReply_doc r m _
+    · rw [moveCode_not_return code hc]
+      exact browseReply_doc r m _
     rw [moveCode_not_return code hc]
     simp only [Bool.false_eq_true, ↓reduceIte]
     cases p with
@@ -1359,6 +1360,64 @@ private theorem document_sameCells_at? (d d' : Document)
           rw [htc']
           simp only [Document.at?.go, Document.at_inner] at hp ⊢
           exact hcells id steps c hp
+
+/-- A rename changes only the UTF-8 payload of the name in the selected
+definition. Every reference along a path from the root still reaches the
+same cell, even when the path goes through the renamed definition. -/
+theorem rename_preserves_references (m : Model) (c : CellId) (old name : String)
+    (editable : Graph.editableName? m c = some old) (different : name ≠ old)
+    (nonempty : name.trimAscii.isEmpty = false) :
+    let after := (m.renameDefinition c name).doc
+    (∃ v changed, m.doc.definition? c = some v ∧
+      v.set [.key Kinds.name, .key Kinds.bytes] (.blob name.toUTF8.toList) = some changed ∧
+      after = { m.doc with cells := m.doc.cells.insert c changed }) ∧
+    ∀ path id, m.doc.at? path = some (.cell id) → after.at? path = some (.cell id) := by
+  have found := editable
+  simp only [Graph.editableName?, Bind.bind, Option.bind_eq_some_iff] at found
+  obtain ⟨_, _, v, hv, label, hlabel, ht⟩ := found
+  cases v with
+  | blob _ | list _ | cell _ => cases hlabel
+  | record fields =>
+    cases label with
+    | blob _ | list _ | cell _ => simp [Value.text?, Value.literal?, Value.kind?, Value.field?] at ht
+    | record text =>
+      have payload : ∃ bytes, text.get? Kinds.bytes = some (.blob bytes) := by
+        unfold Value.text? Value.literal? at ht
+        split at ht
+        · simp only [Value.field?] at ht
+          cases hb : text.get? Kinds.bytes with
+          | none => simp [hb] at ht
+          | some u => cases u <;> first | exact ⟨_, rfl⟩ | simp [hb] at ht
+        · cases ht
+      obtain ⟨bytes, hb⟩ := payload
+      let changed := Value.record (fields.set Kinds.name trivial
+        (.record (text.set Kinds.bytes trivial (.blob name.toUTF8.toList))))
+      have hs : (Value.record fields).set [.key Kinds.name, .key Kinds.bytes]
+          (.blob name.toUTF8.toList) = some changed := by
+        simp [Value.set, Value.step?, hlabel, Value.setStep, changed]
+      have rename : m.renamed? c name = some changed := by
+        simp [Model.renamed?, editable, different, nonempty, hv, guard]
+        exact hs
+      have written := Model.write_doc m [.define c changed] false
+      simp only [Model.Write.madeAll, Model.Write.made, Option.bind_some] at written
+      have result : (m.renameDefinition c name).doc = { m.doc with cells := m.doc.cells.insert c changed } := by
+        simp only [Model.renameDefinition, nonempty, Bool.false_eq_true, ↓reduceIte, rename, Option.bind_some]
+        cases hw : m.write [.define c changed] false <;> rw [hw] at written
+        · cases written
+        · exact Option.some.inj written
+      refine ⟨⟨_, _, hv, hs, result⟩, ?_⟩
+      rw [result]
+      apply document_sameCells_at? m.doc { m.doc with cells := m.doc.cells.insert c changed } (fun _ _ h => h)
+      intro id steps ref h
+      by_cases same : id = c
+      · subst id
+        simp only [hv, Option.bind_some] at h
+        simp only [Document.definition?, Std.ExtTreeMap.get?_eq_getElem?,
+          Std.ExtTreeMap.getElem?_insert, Std.ReflCmp.compare_self, ↓reduceIte, Option.bind_some]
+        exact value_set_blob_preserves_cells _ _ [.key Kinds.name] text _ _ _
+          (by simp [Value.at?, Value.step?, hlabel]) hb hs steps ref h
+      · have ne : compare c id ≠ .eq := fun eq => same (Std.LawfulEqCmp.eq_of_compare eq).symm
+        simpa [Document.definition?, Std.ExtTreeMap.get?_eq_getElem?, Std.ExtTreeMap.getElem?_insert, ne] using h
 
 /-- **A text is written as typed** (Candidate 2.2): retyping a text literal
 in the document writes its exact UTF-8 bytes so reading `text?` back recovers

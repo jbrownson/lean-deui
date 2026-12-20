@@ -133,11 +133,20 @@ def part (m : Model) (c : CellId) (steps : TreePath) (title : String) (v : Value
     | _ => (.definition c steps, none)
   ⟨title, summary m v, .inspect target, link⟩
 
+/-- Only a local definition with a text name can be renamed. -/
+def editableName? (m : Model) (c : CellId) : Option String := do
+  guard (!(m.library.any (·.1 == c)))
+  let definition ← m.doc.definition? c
+  let name ← definition.field? Kinds.name
+  name.text?
+
 def details (m : Model) (c : CellId) (steps : TreePath) : List Row :=
   let header : List Row := if !steps.isEmpty then [] else
     let jump := (definition? m c).toList.map fun f =>
       (⟨"Open definition", "In editor", .openDefinition f, none⟩ : Row)
-    jump ++ [⟨"Find references", "In document", .inspect (.references c), none⟩,
+    let rename := (editableName? m c).toList.map fun _ =>
+      (⟨"Rename…", "All uses", .inspect (.rename c), none⟩ : Row)
+    jump ++ rename ++ [⟨"Find references", "In document", .inspect (.references c), none⟩,
       ⟨"Copy cell ID", c.hex, .copy c.hex, none⟩]
   header ++ match (m.doc.lookup? m.library c).bind (·.at? steps) with
     | none => []
@@ -158,6 +167,7 @@ def rows (m : Model) : BrowseView → List Row
   | .libraryFile path =>
     (catalog m true).filter fun row => row.cell.any fun c => origin? m c == some path
   | .definition c steps => details m c steps
+  | .rename _ => []
   | .references c =>
     (reachable m).filterMap fun u =>
       if u.cell != c then none else

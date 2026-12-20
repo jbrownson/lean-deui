@@ -43,6 +43,7 @@ inductive Command where
   | splitPane
   | openBeside
   | goDefinition
+  | fieldDefinition
   | findUses
   | browseCells
   | goBack
@@ -70,6 +71,7 @@ def label : Command → String
   | .presetRaw => "Raw GID"
   | .splitPane => "Split Pane"
   | .goDefinition => "Go to Definition"
+  | .fieldDefinition => "Field Definition…"
   | .findUses => "Find References…"
   | .browseCells => "Browse Cells and Libraries…"
   | .goBack => "Go Back"
@@ -98,6 +100,7 @@ def shortcut : Command → Char × Bool
   | .presetPlain => ('2', false)
   | .presetRaw => ('3', false)
   | .goDefinition => ('g', false)
+  | .fieldDefinition => ('l', true)
   | .findUses => ('g', true)
   | .browseCells => ('l', false)
   | .goBack => ('[', false)
@@ -136,7 +139,7 @@ def all : List Menu := [
     .command .toggleProjection, .separator,
     .command .splitPane, .command .switchPane, .command .openBeside]⟩,
   ⟨"Navigate", [.command .goBack, .command .goDefinition, .command .findUses,
-    .separator, .command .browseCells]⟩,
+    .command .fieldDefinition, .separator, .command .browseCells]⟩,
   ⟨"Examples", [.command (.example .tour), .command (.example .projections), .command (.example .tree)]⟩]
 
 /-- A menu's commands, in order. An entry is counted among these: the
@@ -183,6 +186,7 @@ inductive BrowseView where
   | libraryFile (path : String)
   | definition (cell : CellId) (steps : TreePath := [])
   | references (cell : CellId)
+  | rename (cell : CellId)
   deriving DecidableEq
 
 structure BrowsePage where

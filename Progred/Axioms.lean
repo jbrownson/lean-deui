@@ -122,6 +122,15 @@ or a new axiom. -/
 /-- info: 'Progred.Spec.save_snapshot' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.save_snapshot
 
+/-- info: 'Progred.Spec.field_value_keeps_key' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.field_value_keeps_key
+
+/-- info: 'Progred.Spec.reference_no_caret' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.reference_no_caret
+
+/-- info: 'Progred.Spec.rename_preserves_references' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.rename_preserves_references
+
 /-- info: 'Progred.Spec.write_here' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.write_here
 

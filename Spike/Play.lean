@@ -63,7 +63,8 @@ def show_ (w : Boxed.Window) : IO Unit := do
   match model.prompt with
   | some (.browse b) =>
     let rows := model.browseRows b
-    IO.println s!"  browser: {b.query.text} ({rows.length})"
+    if let .rename c := b.view then IO.println s!"  rename {model.doc.shown model.library c} to {b.query.text}"
+    else IO.println s!"  browser: {b.query.text} ({rows.length})"
     for (row, i) in (rows.drop (b.choice - 3) |>.take 8).zipIdx (b.choice - 3) do
       IO.println s!"  {if i == b.choice then ">" else " "} {row.name}   {row.detail}"
   | some (.path saving typed problem) =>
@@ -676,6 +677,59 @@ private def browser? (w : Boxed.Window) : Option Browser :=
   | some (.browse b) => some b
   | _ => none
 
+private def checkLabels (check : Bool → String → IO Unit) (text : Boxed.Window → String)
+    (play : Boxed.Window → String → IO Boxed.Window) : IO Unit := do
+  let age ← CellId.new
+  let other ← CellId.new
+  let field (v : Value) := Value.record (.cons age trivial v .nil)
+  let cells := ({} : Std.ExtTreeMap CellId Value).insert age (Builtin.named "age")
+    |>.insert other (Builtin.named "years")
+  let root := Value.listOf [field (.u64 35), field (.u64 40)]
+  let w := unseen {doc := {root := some root, cells}}
+  let some first := (Position.spread 2).head? | throw (IO.userError "Missing first position")
+  let path : Path := [.element first, .key age]
+  let p ← labelPoint w path
+  let selected ← play w s!"@{p.x.count},{p.y.count}"
+  let edited ← play selected "<c-a> 36"
+  check (edited.m.at? path == some (Value.u64 36) && edited.m.doc.cells == cells &&
+    (text edited).contains "age: 40") "A press on a label edits just that field's value"
+  let mouse ← play w s!"@c:{p.x.count},{p.y.count}"
+  let keyboard ← play selected "<c-s-l>"
+  check ((browser? mouse).any (·.view == .definition age) && browser? mouse == browser? keyboard &&
+    (Graph.definition? w.m age).isNone) "Inspect a key with no value path by pointer or keyboard"
+  let empty ← play keyboard "<enter> <back> <enter>"
+  check ((browser? empty).any (fun b => b.view == .rename age && b.query.text.isEmpty) &&
+    empty.m.undo.isEmpty) "Keep an empty rename open for correction"
+  let draft ← play keyboard "<enter> years"
+  check ((browser? draft).any (fun b => b.view == .rename age && b.query.text == "years") &&
+    sameDocument draft.m.doc w.m.doc) "Type a new name without changing the definition yet"
+  let cancelled ← play draft "<esc>"
+  let same ← play keyboard "<enter> <enter>"
+  check (cancelled.m.selection == selected.m.selection && cancelled.m.undo.isEmpty &&
+    same.m.undo.isEmpty && same.m.prompt.isNone) "Cancel or accept an unchanged name without an edit"
+  let renamed ← play draft "<enter>"
+  check (renamed.m.doc.root == some root && renamed.m.doc.cells == cells.insert age (Builtin.named "years") &&
+    renamed.m.selection == selected.m.selection && (text renamed).contains "years: 35" &&
+    (text renamed).contains "years: 40") "Rename both uses without merging identically named cells"
+  let undone ← play renamed "<c-z>"
+  let redone ← play undone "<c-s-z>"
+  check (sameDocument undone.m.doc w.m.doc && sameDocument redone.m.doc renamed.m.doc)
+    "Undo and redo the whole rename in one step"
+  let adding ← play (unseen {doc := {root := some (field (.u64 35)), cells}}) "<tab>"
+  let label ← labelPoint adding [.key age]
+  let chosen ← play adding s!"@c:{label.x.count},{label.y.count}"
+  check (adding.m.selection.any (·.stage == .label) && chosen.m.prompt.isNone &&
+    chosen.m.selection.any (fun sel => sel.stage == .edge && sel.path == [.key age]) &&
+    chosen.m.undo.isEmpty) "Ctrl-click picks a key while adding a field"
+  let refs := unseen {doc := {root := some (field (.cell other)), cells}}
+  let q ← labelPoint refs [.key age]
+  let picked ← play refs s!"@{q.x.count},{q.y.count}"
+  check (picked.m.selectedCell == some other && picked.m.selectedField? == some age &&
+    picked.m.selection.any (·.editing.isNone)) "Selecting a reference gives no caret in the shared name"
+  let lib := unseen {doc := {root := some (field (.u64 1))}, extraLib := ⟨[(age, Builtin.named "age")]⟩}
+  check (!(Graph.details lib.m age []).any (·.name == "Rename…") &&
+    sameDocument (lib.m.renameDefinition age "years").doc lib.m.doc) "Keep library definitions read-only"
+
 private def checkGraph (check : Bool → String → IO Unit)
     (text : Boxed.Window → String) (play : Boxed.Window → String → IO Boxed.Window)
     (shop : Boxed.Window) : IO Unit := do
@@ -1278,6 +1332,7 @@ unsafe def smoke (rt : Run.Runtime) (give : Model → IO (List Model.Edit)) (sta
   check (sameDocument (← play dragged "<c-z>").m.doc tree.m.doc) "Undo the whole drag"
   checkScrubbing give check text play tree
   checkFields check text play
+  checkLabels check text play
   IO.println "Editor examples passed"
 
 /-- With arguments, plays each as a step, from an empty document, or from

@@ -208,6 +208,16 @@ paths through different references can reach the same cell. In one
 stored tree the changed place, its ancestors and its descendants can
 change. Sibling subtrees cannot.
 
+### Labels and their definitions
+
+`Spec.reference_no_caret` proves a newly selected reference has no caret
+in the name it displays. `Spec.field_value_keeps_key` proves that putting
+a value in a field keeps the key and preserves its definition when the
+field lies outside that definition. This qualification matters for a
+cell used as a key inside its own definition. `Spec.rename_preserves_references`
+proves that an explicit rename changes only the name bytes in that one
+definition and every reference path still leads to the same cell.
+
 ### 1.6 A new cell's id is new
 
 ```lean

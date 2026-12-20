@@ -187,6 +187,60 @@ theorem write_apart (m made : Model) (ws : List Model.Write) (typing : Bool)
     (ha : ∀ p ∈ places, p.1.apart other) : made.doc.valueAt other = m.doc.valueAt other :=
   Model.write_apart m made ws typing places other h hp ha
 
+/-- Replacing a field value leaves it under the same key and preserves
+that key's definition. The field must be outside the definition itself,
+since a graph can have a field keyed by its own enclosing cell. -/
+theorem field_value_keeps_key (m : Model) (parent : Path) (key : CellId) (v : Value)
+    (start : Start) (steps : TreePath)
+    (existing : m.selection.bind (·.labelAt (parent ++ [.key key])) = none)
+    (field : m.doc.location? (parent ++ [.key key]) = some ⟨start, steps ++ [.key key]⟩)
+    (lands : m.doc.lands ⟨start, steps ++ [.key key]⟩ = true) (outside : start ≠ .cell key) :
+    let after := (m.put (parent ++ [.key key]) v).doc
+    after.valueAt ⟨start, steps ++ [.key key]⟩ = some v ∧
+    after.definition? key = m.doc.definition? key := by
+  let path := parent ++ [Step.key key]
+  let here : Location := ⟨start, steps ++ [.key key]⟩
+  have label : m.labelWrites path = [] := by simp [Model.labelWrites, path, existing]
+  have place : (Model.Write.set path v).place? m.doc = some (here, some v) := by
+    simp [Model.Write.place?, Model.Write.along, path, field, lands, here]
+  have places : Model.Write.places? m.doc [.set path v] = some [(here, some v)] := by
+    simp [Model.Write.places?, place]
+  obtain ⟨made, written⟩ : ∃ made, m.write [.set path v] = some made := by
+    simp [Model.write, places]
+  have result : (m.put path v).doc = made.doc := by
+    rw [Model.put, label, List.nil_append, written]
+    exact ((Laws.unfolded_fold made path).trans (Laws.settle_fold _ _ _)).doc
+  rw [show (m.put (parent ++ [.key key]) v).doc = made.doc from result]
+  refine ⟨Model.write_here _ _ _ _ _ _ written place, ?_⟩
+  have kept := Model.write_apart m made _ _ _ ⟨.cell key, []⟩ written places (by
+    intro p hp
+    obtain rfl := List.mem_singleton.mp hp
+    exact Or.inl outside)
+  have whole (d : Document) : d.valueAt ⟨.cell key, []⟩ = d.definition? key := by
+    simp only [Document.valueAt, Document.startValue?]
+    cases d.definition? key <;> rfl
+  rwa [whole, whole] at kept
+
+/-- Selecting a cell reference gives no text caret in its displayed name.
+This holds at either end of the selection and for any projection. -/
+theorem reference_no_caret (m : Model) (path : Path) (c : CellId) (start : Bool)
+    (ref : m.at? path = some (.cell c)) :
+    (m.withCaret {path} start).editing = none := by
+  unfold Model.withCaret
+  split <;> simp [ref, Model.lineOf]
+
+/-- An explicit rename updates only the name bytes of one definition.
+References keep their identities through any number of hops. -/
+theorem rename_preserves_references (m : Model) (c : CellId) (old name : String)
+    (editable : Graph.editableName? m c = some old) (different : name ≠ old)
+    (nonempty : name.trimAscii.isEmpty = false) :
+    let after := (m.renameDefinition c name).doc
+    (∃ v changed, m.doc.definition? c = some v ∧
+      v.set [.key Kinds.name, .key Kinds.bytes] (.blob name.toUTF8.toList) = some changed ∧
+      after = { m.doc with cells := m.doc.cells.insert c changed }) ∧
+    ∀ path id, m.doc.at? path = some (.cell id) → after.at? path = some (.cell id) :=
+  Laws.rename_preserves_references m c old name editable different nonempty
+
 /-! ## 2. Selection, Escape & Scroll Laws -/
 
 /-- Within a fixed layout, Tab advances past the current mark and
