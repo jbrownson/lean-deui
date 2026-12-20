@@ -2,14 +2,6 @@
 
 ## Basics
 
-These three gaps affect existing workflows, in priority order.
-
-### Error navigation
-
-**Show the full Lean error first.** Entering `not "no"` shows only `Application type mismatch: The argument "no"`. Lean supplied both `String` and the expected `Bool`. [The editor shortens the message](../../Progred/Display.lean#L462-L470) and offers no way to read the rest.
-
-Keep the short inline message. Make the full message available from the failed evaluation, including at narrow widths. Use Lean's wording. A jump can come later, limited to the occurrence [already marked by the editor](../../Progred/Derived/Part.lean#L92-L100) when one exists. [Reproduction](cases.md#reading-a-type-error)
-
 ### Library imports
 
 **Make an import possible to create and check in the editor.** Typing `libraries` on a fresh root record offers only a new label. Its ID differs from the one the loader reads. Even a correctly keyed import that fails to load is reported only on stderr.
@@ -24,12 +16,12 @@ Check that the preview and committed text draw distinct, correct glyphs and that
 
 ## Review counts
 
-The [source tables](README.md#source-map) retain the original classification. Several Rust ranges can describe one topic. The review split one of the original 22 deferred topics into library imports and layout authoring. Three topics need work now and 20 can wait.
+The [source tables](README.md#source-map) retain the original classification. Several Rust ranges can describe one topic. The review split one of the original 22 deferred topics into library imports and layout authoring. Two topics need work now and 21 can wait.
 
 Count | Basics | Adopted | Keep | Decide | Defer
 --- | ---: | ---: | ---: | ---: | ---:
-Topics | 3 | 6 | 28 | 0 | 20
-Discuss rows | 5 | 12 | 46 | 0 | 78
+Topics | 2 | 6 | 28 | 0 | 21
+Discuss rows | 4 | 12 | 46 | 0 | 79
 Present rows | 0 | 3 | 76 | 0 | 0
 
 **Basics** are unfinished parts of existing editor workflows. **Adopted** means the review led to an implementation change or a regression test. **Keep** means retain the existing behavior, including deliberate differences. **Decide** needs a product choice now. **[Defer](#defer)** covers optional additions and work that needs evidence of a problem. The [laws](../../Progred/Spec.lean) and [replays](../../Spike/Play.lean) cover narrower claims than the topic headings.
@@ -211,6 +203,10 @@ Rust's tree sliders track endpoints across leaves. Wait for a control that actua
 Add a distinct literal type only for a Lean use case needing that precision. It needs storage, spelling, completion and scrub coverage together.
 
 **Optional editing and layout features**
+
+### Error navigation
+
+The [Rust tests](https://github.com/jbrownson/progred/blob/2e97eef1010a72ec3d2ce7da807cfd6497fc40e7/progred/src/libraries/tests/presentation/rendered.rs#L61-L172) show a missing argument filled directly from an error. The hole in the error and the one in the program share a location. Revisit interactive errors when an explicit link to a stored occurrence would help. A computed result alone gives no permission to edit its inputs.
 
 ### Related occurrences
 

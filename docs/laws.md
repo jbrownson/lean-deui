@@ -657,6 +657,11 @@ including source positions, and keeps the raw answer. Paths and names
 in diagnostics are resolved against the current document. The proof
 assumes a fixed environment and deterministic runtime.
 
+`Spec.diagnostic_complete` proves that joining the diagnostic form's
+lines recovers the exact message supplied to it. The editor replay
+compares the text drawn for a failed evaluation with that message
+at two widths and checks that fixing the argument clears it.
+
 For the single worker, a queued model or an edit awaiting dispatch makes
 a completion obsolete. `Spec.superseded_eval` rejects the whole reply.
 `Spec.current_eval` proves that a current reply supplies all results,

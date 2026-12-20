@@ -829,7 +829,10 @@ driven under Xvfb):
   comparisons `=`, `<`, `>`, `≤`, booleans, strings, record/list helpers
   `hasField`, `isKind`, `elements`, `head`, `tail`, `isEmpty`, `nth`), evaluated
   by Lean, with the value and its type shown, or Lean's error, in the document's
-  names, and the value it's about on red. Types on parameters and results, and a
+  names, and the value it's about on red. Evaluations and failed projection
+  functions display the first diagnostic in full, preserving indentation
+  and blank lines (`Spec.diagnostic_complete`). Drawing layers keep a short
+  notice inside the fixed canvas. Types on parameters and results, and a
   function that calls itself (`fact {n: 10} → 3628800 : Nat`).
 - Projections defined in the document: a def's `projection` as a layout
   (`row`, `column`, `indent`, `either`, `words`, `faint`, `center`, `rule`,

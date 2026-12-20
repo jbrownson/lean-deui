@@ -22,9 +22,9 @@ These checks used Lean at `4f52616`. The [current priorities](decisions.md#basic
 .lake/build/bin/progred_play '<tab> <enter> = <tab> not <tab> "no <enter>' '%360,420'
 ```
 
-The editor marks `"no"` and displays `Application type mismatch: The argument "no"`. Inspecting the same evaluation's [Outcome.failed](../../Progred/Outside.lean#L54-L63) showed that Lean supplied `has type String` and `but is expected to have type Bool`. Replacing `not` with `sqrt` produced the same visible message even though the expected type changed to `Float`. The loss occurs when [formatting the inline result](../../Progred/Boxed.lean#L380).
+**Fixed in the Lean editor.** The original display stopped at `Application type mismatch: The argument "no"`. The [evaluation result](../../Progred/Outside.lean#L54-L63) contained both the actual and expected types. The editor now shows the whole message. Try `sqrt` in place of `not` to see the expected type change from `Bool` to `Float`.
 
-Check that both full messages can be read, including after resize, and that fixing the argument clears the previous error. An error without a mapped occurrence must still be readable.
+[checkDiagnostics](../../Spike/Play.lean#L962) compares the displayed lines with the message before and after resize and checks that correcting the argument clears it. [Spec.diagnostic_complete](../../Progred/Spec.lean#L1551) covers the text of the diagnostic form. Rust's [interactive errors](decisions.md#error-navigation) remain a separate question.
 
 ### Creating an import
 

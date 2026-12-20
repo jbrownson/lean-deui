@@ -1548,6 +1548,18 @@ theorem elements_alt_stops (e : Boxed.Elements) :
 theorem hug_alt_stops (head body : Form) : ViewLaws.sameStops (Boxed.hug head body) :=
   ViewLaws.hug_alt_stops head body
 
+/-- Joining the displayed diagnostic lines recovers the whole message,
+including indentation, blank lines and any trailing newline. -/
+theorem diagnostic_complete (message : String) :
+    ∃ lines : List String, Boxed.diagnostic message =
+      .col (lines.map fun s => Form.text s .error) 2 ∧
+      String.intercalate "\n" lines = message := by
+  refine ⟨(message.split '\n').toList.map String.Slice.copy, ?_, ?_⟩
+  · simp [Boxed.diagnostic, Boxed.t, List.map_map, Function.comp_def]
+  · apply String.toList_inj.mp
+    rw [String.toList_split_char, String.toList_intercalate]
+    simp [List.map_map, Function.comp_def, List.intercalate_splitOn]
+
 /-- Stacking the expression and its result preserves their stops and slots. -/
 theorem evaluation_alt_stops (look : CellId → Option Value) (w : Derived.View) (path : Path) (fields : List (CellId × Value))
     (outcome : Option Outcome) : ViewLaws.sameStops (Boxed.evaluation look w path fields outcome) :=

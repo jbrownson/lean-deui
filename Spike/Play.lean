@@ -959,6 +959,32 @@ private unsafe def checkLayers (rt : Run.Runtime) (check : Bool → String → I
     Boxed.drawingLayers final.layouts width height layers == sky ++ [rect, rect])
     "The synchronous layer arrives first, then all layers paint in document order"
 
+private def checkDiagnostics (check : Bool → String → IO Unit)
+    (play : Boxed.Window → String → IO Boxed.Window) (blank : Boxed.Window) : IO Unit := do
+  let lines (w : Boxed.Window) := w.presented.pieces.flatMap fun piece =>
+    piece.fitted.placed.leaves.flatMap fun (_, _, shapes) =>
+      shapes.filterMap fun
+        | .text _ _ _ color s => if color == w.look.color .error then some s else none
+        | _ => none
+  let bad ← play blank "<tab> <enter> = <tab> not <tab> \"no <enter>"
+  let [(_, .failed message (some _))] := bad.m.results
+    | throw (IO.userError "Expected an error at the text argument")
+  let narrow ← play bad "%360,420"
+  check (message.contains "String" && message.contains "Bool" &&
+    [bad, narrow].all (fun w => String.intercalate "\n" (lines w) == message))
+    "Wide and narrow evaluations show every line of Lean's type mismatch"
+  let fixed ← play narrow "<c-z> false <enter>"
+  check ((lines fixed).isEmpty && fixed.m.results.any (fun r => r.2 matches .value "true" "Bool"))
+    "Correcting the argument removes the diagnostic"
+  let kind ← CellId.new
+  let long := "".pushn 'x' 160
+  let problem := "Projection failed\n  " ++ long ++ "\n\nremaining detail"
+  let projected := unseen {
+    doc := {root := some (.ofKind kind [])},
+    projectionErrors := ⟨[(kind, problem)]⟩ }
+  check (lines projected == ["! ", "Projection failed", "  " ++ long, "", "remaining detail"])
+    "A failed projection keeps long lines, indentation and blank lines"
+
 private def checkSubscripts (check : Bool → String → IO Unit) : IO Unit := do
   let base := unseen {doc := {root := some (.f64 1.25)}}
   for density in [480, 720, 960] do
@@ -1203,6 +1229,7 @@ unsafe def smoke (rt : Run.Runtime) (give : Model → IO (List Model.Edit)) (sta
   let plus ← play callee "<enter> 2 <enter> <tab> 3 <enter> <home> <left>"
   check ((text plus).contains "(2 + 3) → 5 : Nat") "Open the first argument of the existing call"
   let byTab ← play blank "<tab> <enter> = <tab> + <tab> 2 <tab> 3 <enter>"
+  checkDiagnostics check play blank
   check (sameDocument byTab.m.doc plus.m.doc) "Tab fills a new call from the first argument"
   checkFocusedPane check text play blank byTab
   let decimalSum ← play byTab "<c-a> 4.5 <enter>"

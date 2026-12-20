@@ -34,6 +34,11 @@ open Form (sep)
 def t (s : String) (face : Face := .ink) (mono : Bool := false) : Form := .text s face mono
 def dim (s : String) : Form := .text s .dim
 
+/-- Each line of the diagnostic keeps its own indentation, including
+lines after a blank line. The first line shares the arrow's baseline. -/
+def diagnostic (message : String) : Form :=
+  .col ((message.split '\n').toList.map fun line => t line.copy .error) 2
+
 /-- The value at a path drawn as a line: text in quotes, a number as its
 digits; or, in its place, what's typed there that the document hasn't. -/
 def line (path : Path) (v : Value) (typed : Option String) : Form :=
@@ -377,7 +382,7 @@ def evaluationWithFields (path : Path) (fields : List (CellId × Value)) (outcom
       match Node.read val with
       | some node => (layout look w path fields node, layoutFields node)
       | none => (dim "…", [])
-    | some (.failed message _) => (t (Display.brief message) .error, [])
+    | some (.failed message _) => (diagnostic message, [])
     | none => (dim "…", [])
   let marked := occ w (path ++ [.key Kinds.evaluation]) .computed result.1
   (.alt (.row [expression, dim " → ", marked]) (.col [expression, .indent (.row [dim "→ ", marked])]),
@@ -473,7 +478,7 @@ def drawn (l : Label) : Form :=
           | none =>
             let base := kinded look w l.path k fields
             match w.projectionError with
-            | some err => .row [base, t (" ! " ++ Display.brief err) .error]
+            | some err => hug base (.row [t "! " .error, diagnostic err])
             | none => base
       | none => record look w l.path fields
 
