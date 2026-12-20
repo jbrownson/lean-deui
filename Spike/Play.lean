@@ -967,12 +967,38 @@ private def checkDiagnostics (check : Bool → String → IO Unit)
         | .text _ _ _ color s => if color == w.look.color .error then some s else none
         | _ => none
   let bad ← play blank "<tab> <enter> = <tab> not <tab> \"no <enter>"
-  let [(_, .failed message (some _))] := bad.m.results
+  let [(expression, .failed message (some _))] := bad.m.results
     | throw (IO.userError "Expected an error at the text argument")
   let narrow ← play bad "%360,420"
-  check (message.contains "String" && message.contains "Bool" &&
+  check (message.contains "has type String" && message.contains "type Bool" &&
     [bad, narrow].all (fun w => String.intercalate "\n" (lines w) == message))
     "Wide and narrow evaluations show every line of Lean's type mismatch"
+  let messagePoint (w : Boxed.Window) := w.presented.placed.reverse.findSome? fun (base, piece) =>
+    piece.fitted.placed.leaves.findSome? fun (origin, _, shapes) =>
+      shapes.findSome? fun
+        | .text start _ _ color _ =>
+          if color == w.look.color .error then some (w.origin + base + origin + start + (⟨w.d.px 4, 0⟩ : Point))
+          else none
+        | _ => none
+  let twice ← play bad "<c-u> <c-u> <enter> = <tab> not <tab> \"no <enter>"
+  for window in [narrow, twice] do
+    let some argument := window.m.selection | throw (IO.userError "Missing text argument")
+    let free ← play window "<esc>"
+    let some p := messagePoint free | throw (IO.userError "Missing diagnostic text")
+    let over ← play free s!"~{p.x.count},{p.y.count}"
+    let some (.occurrence target _ _) := over.hovered over.laid
+      | throw (IO.userError "Missing diagnostic hover")
+    let clicked ← play over s!"@{p.x.count},{p.y.count}"
+    check (target.failed && target.path == argument.path &&
+      clicked.m.selection.map (·.path) == some argument.path && clicked.m.drag.isNone &&
+      sameDocument clicked.m.doc free.m.doc && clicked.m.undo.length == free.m.undo.length)
+      "Each diagnostic previews and selects the argument of its own call"
+  let unmapped := unseen {doc := bad.m.doc, results := [(expression, .failed message)], stale := false}
+  let some p := messagePoint unmapped | throw (IO.userError "Missing unmapped error")
+  let over ← play unmapped s!"~{p.x.count},{p.y.count}"
+  check ((over.hovered over.laid).isNone &&
+    (← play over s!"@{p.x.count},{p.y.count}").m.selection.isNone)
+    "An error with no source never guesses one from the text"
   let fixed ← play narrow "<c-z> false <enter>"
   check ((lines fixed).isEmpty && fixed.m.results.any (fun r => r.2 matches .value "true" "Bool"))
     "Correcting the argument removes the diagnostic"

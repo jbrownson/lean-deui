@@ -830,10 +830,23 @@ driven under Xvfb):
   `hasField`, `isKind`, `elements`, `head`, `tail`, `isEmpty`, `nth`), evaluated
   by Lean, with the value and its type shown, or Lean's error, in the document's
   names, and the value it's about on red. Evaluations and failed projection
-  functions display the first diagnostic in full, preserving indentation
-  and blank lines (`Spec.diagnostic_complete`). Drawing layers keep a short
-  notice inside the fixed canvas. Types on parameters and results, and a
-  function that calls itself (`fact {n: 10} → 3628800 : Nat`).
+  functions display the first diagnostic in full (`Spec.diagnostic_complete`).
+  Hovering an evaluation error previews the marked value in that occurrence
+  of the expression. Clicking selects and reveals it (`Spec.diagnostic_press`).
+  Only an explicit node mapping with a visible marked value gives a link.
+  Drawing layers keep a short notice inside the fixed canvas. Types on
+  parameters and results, and a function that calls itself
+  (`fact {n: 10} → 3628800 : Nat`).
+- **Temporary diagnostic width.** [Run.diagnostic](../Progred/Run.lean#L70-L73)
+  asks Lean's `Format.fill.pretty` for 40 columns. This target keeps the
+  type mismatch examples readable in a narrow pane. It is independent of
+  window width and density. Long unbreakable lines can still require
+  horizontal scrolling. When the editor supports word wrapping, give Lean
+  an effectively unlimited width and wrap to the measured space in the
+  current pane, preserving explicit line breaks. [Box.flow](../Deui/Box.lean#L292-L308)
+  already breaks measured boxes into rows during layout choice. The text
+  layer still needs to supply legal line breaks. Resizing should only
+  change layout, without rerunning the evaluation.
 - Projections defined in the document: a def's `projection` as a layout
   (`row`, `column`, `indent`, `either`, `words`, `faint`, `center`, `rule`,
   `pad`, `border`, `panes`, `drawing`, `part`), and as a function of the record

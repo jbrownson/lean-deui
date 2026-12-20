@@ -1139,7 +1139,7 @@ def selectionOf (o : Occ) : Option Selection :=
   | .value | .label => some { path := o.path }
   | .hole | .insertion => some { path := o.path, stage := .pending, editing := some picker }
   | .fieldEnd => some { path := o.path, stage := .label, editing := some picker }
-  | .computed | .entryPoint => none
+  | .computed | .diagnostic | .entryPoint => none
 
 /-- Whether a value is drawn as a line that's typed in place, and its text. -/
 def lineOf (v : Value) : Option String :=

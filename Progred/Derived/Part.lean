@@ -89,13 +89,18 @@ theorem seedRun_ok : ∀ (ds : List Entry.Edit) (e : Entry),
 entry being added that the part draws. -/
 def within (e : Entry) (sel : Selection) : Bool := e.touches sel
 
+/-- Resolve the diagnostic relative to this occurrence of the evaluation.
+The same expression may be displayed in several places. -/
+def diagnosticPath (evaluation relative : Path) : Path :=
+  evaluation ++ [.key Kinds.expression] ++ relative
+
 mutual
 /-- The values the errors of a value's evaluations are about, by path. -/
 def failingIn (results : List (Value × Outcome)) (path : Path) : Value → List Path
   | .record fields =>
     (if (Value.record fields).kind? == some Kinds.evaluation then
       match ((Value.record fields).field? Kinds.expression).bind fun e => (results.find? (·.1 == e)).map (·.2) with
-      | some (.failed _ (some rel)) => [path ++ [.key Kinds.expression] ++ rel]
+      | some (.failed _ (some rel)) => [diagnosticPath path rel]
       | _ => []
     else []) ++ failingFields results path fields
   | .list items => failingItems results path items

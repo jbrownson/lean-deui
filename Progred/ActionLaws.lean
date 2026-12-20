@@ -2378,6 +2378,7 @@ private theorem pressed_selection_and_caretIn (l : Look) (m : Model) (page : Pag
     (Page.textIn piece path).map fun (origin, _) => textAlong l text origin (p - at_)
   have hp_eq : pressed l m page p 1 0 =
       (if hit.disclosure then (m.toggleSection o.path).select o
+       else if hit.source.kind == .diagnostic then { m.select o with reveal := true }
        else if hit.source.kind == .label then m.select o else (Model.pressedText m along o 1 0).getD (m.select o)) := by
     unfold pressed
     rw [hbind]
@@ -2420,6 +2421,11 @@ private theorem pressed_selection_and_caretIn (l : Look) (m : Model) (page : Pag
     rw [props.1]
     simp [withCaret_path]
   have hselect_props := hselect_props m
+  split
+  · refine ⟨?_, hselect_props.2.1, hselect_props.2.2.1, hselect_props.2.2.2⟩
+    change (m.select o).selection.map (·.path) = _
+    rw [hselect_props.1]
+    simp [withCaret_path]
   split
   · refine ⟨?_, hselect_props.2.1, hselect_props.2.2.1, hselect_props.2.2.2⟩
     rw [hselect_props.1]

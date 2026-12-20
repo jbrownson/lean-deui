@@ -330,6 +330,20 @@ theorem section_press (l : Look) (m : Model) (page : Boxed.Page) (p origin : Poi
   have plain : (App.Mods.has 0 App.Mods.super || App.Mods.has 0 App.Mods.control) = false := by decide
   simp [Boxed.pressed, plain, atPiece, found, arrow]
 
+/-- Clicking a linked diagnostic selects and reveals its source without
+editing the document or consuming an undo or redo step. -/
+theorem diagnostic_press (l : Look) (m : Model) (page : Boxed.Page) (p origin : Point)
+    (piece : Boxed.Piece) (hit : Boxed.PointerHit)
+    (atPiece : page.pieceAt p = some (origin, piece))
+    (found : Boxed.hitAt piece (p - origin) = some hit)
+    (message : hit.source.kind = .diagnostic) (text : hit.disclosure = false) :
+    let made := Boxed.pressed l m page p 1 0
+    made = { m.select hit.target with reveal := true } ∧ made.doc = m.doc ∧
+      made.undo = m.undo ∧ made.redo = m.redo := by
+  have plain : (App.Mods.has 0 App.Mods.super || App.Mods.has 0 App.Mods.control) = false := by decide
+  have unchanged := Laws.select_silent m hit.target
+  simp [Boxed.pressed, plain, atPiece, found, text, message, unchanged.doc, unchanged.undo, unchanged.redo]
+
 /-- A completion list that fits between the menu bar and the bottom
 of the window stays entirely within those bounds. -/
 theorem offers_visible (bar height card : Pixels) (above below : Offset)

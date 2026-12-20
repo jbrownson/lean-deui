@@ -141,15 +141,16 @@ structure PointerHit where
   room : Extent
   disclosure : Bool := false
 
-/-- Resolve a visible part of an occurrence to what a click selects.
-A projection that provides no stop for the field has no label shortcut. -/
+/-- Labels and diagnostics point to a value in this piece. Only link a
+diagnostic when its source is actually drawn and marked as failing. -/
 def pointed (piece : Piece) (o : Occ) (origin : Point) (room : Extent) : Option PointerHit := do
   match o.kind with
   | .computed => none
-  | .label =>
+  | .label | .diagnostic =>
     let i ← piece.fitted.find o.path (selected { path := o.path })
     let (mark, at_, extent) ← piece.fitted.placed.roomAt i
     let field ← mark.stop?
+    guard (o.kind != .diagnostic || (field.kind == .value && field.failed))
     return ⟨o, field, at_, extent, false⟩
   | _ => return ⟨o, o, origin, room, false⟩
 
@@ -304,7 +305,7 @@ present, falling back to any occurrence of the cell itself. -/
 def findLinkOcc (doc : Document) (page : Page) (target : LinkTarget) : Option Occ :=
   match target with
   | .path p =>
-    page.pieces.findSome? fun piece => piece.fitted.occs.find? fun o => o.path == p
+    page.pieces.findSome? fun piece => piece.fitted.occs.find? fun o => o.path == p && o.kind != .diagnostic
   | .cell c =>
     let inDef := page.pieces.findSome? fun piece =>
       piece.fitted.occs.find? fun o =>
@@ -338,6 +339,7 @@ def pressed (l : Look) (m : Model) (page : Page) (p : Point) (clicks mods : UInt
           let along (path : Path) (text : String) : Option (Array Nat × Nat) :=
             (Page.textIn piece path).map fun (origin, _) => textAlong l text origin (p - at_)
           if hit.disclosure then (m.toggleSection hit.target.path).select hit.target
+          else if hit.source.kind == .diagnostic then { m.select hit.target with reveal := true }
           else if hit.source.kind == .label then
             match (if command then hit.source.cell else none) with
             | some c => m.inspectField c

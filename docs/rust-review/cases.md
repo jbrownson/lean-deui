@@ -24,7 +24,7 @@ These checks used Lean at `4f52616`. The [current priorities](decisions.md#basic
 
 **Fixed in the Lean editor.** The original display stopped at `Application type mismatch: The argument "no"`. The [evaluation result](../../Progred/Outside.lean#L54-L63) contained both the actual and expected types. The editor now shows the whole message. Try `sqrt` in place of `not` to see the expected type change from `Bool` to `Float`.
 
-[checkDiagnostics](../../Spike/Play.lean#L962) compares the displayed lines with the message before and after resize and checks that correcting the argument clears it. [Spec.diagnostic_complete](../../Progred/Spec.lean#L1551) covers the text of the diagnostic form. Rust's [interactive errors](decisions.md#error-navigation) remain a separate question.
+[checkDiagnostics](../../Spike/Play.lean#L962) compares the displayed lines with the message before and after resize and checks that correcting the argument clears it. [Spec.diagnostic_complete](../../Progred/Spec.lean#L1567) covers the text of the diagnostic form. The [source link](decisions.md#error-navigation) uses the node Lean reported. Hover over the second of two identical errors, then click. Only the second argument should be selected. The replay also checks that the same text without a mapped source has no link.
 
 ### Creating an import
 

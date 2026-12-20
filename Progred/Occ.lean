@@ -29,6 +29,8 @@ inductive OccKind where
   | label
   /-- A result: computed, not stored. -/
   | computed
+  /-- A diagnostic whose path names the value Lean marked in the expression. -/
+  | diagnostic
   /-- A place to add an entry of the root notebook: before the entry at its
   path, or at the entries' end for their path. -/
   | entryPoint

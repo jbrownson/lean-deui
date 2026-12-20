@@ -1390,13 +1390,14 @@ theorem scrubTo_valid (m made : Model) (points : List Deui.App.Motion)
 theorem pressed_valid (l : Look) (m : Model) (page : Page) (p : Point) (clicks mods : UInt32) :
     ∀ sources device, ValidStep m (pressed l m page p clicks mods sources device) := by
   intro sources device
+  have jump (o : Occ) : ValidStep m { m.select o with reveal := true } :=
+    ((select_silent m o).trans
+      (⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, id⟩ :
+        SilentStep (m.select o) { m.select o with reveal := true })).toValid
   unfold pressed
   dsimp only
   split
-  · next linkedOcc _ =>
-    exact ((select_silent m linkedOcc).trans
-      (⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, id⟩ :
-        SilentStep (m.select linkedOcc) { m.select linkedOcc with reveal := true })).toValid
+  · exact jump _
   · split
     · split
       · rename_i h
@@ -1412,6 +1413,8 @@ theorem pressed_valid (l : Look) (m : Model) (page : Page) (p : Point) (clicks m
           · cases h
         · split
           · exact ((folding_fold m _).trans (select_silent _ _).toFold).toValid
+          split
+          · exact jump _
           split
           · split
             · exact inspectField_valid m _

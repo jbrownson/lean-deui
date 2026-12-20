@@ -384,7 +384,9 @@ def evaluationWithFields (path : Path) (fields : List (CellId × Value)) (outcom
       | none => (dim "…", [])
     | some (.failed message _) => (diagnostic message, [])
     | none => (dim "…", [])
-  let marked := occ w (path ++ [.key Kinds.evaluation]) .computed result.1
+  let marked := match outcome with
+    | some (.failed _ (some rel)) => occ w (Derived.diagnosticPath path rel) .diagnostic result.1
+    | _ => occ w (path ++ [.key Kinds.evaluation]) .computed result.1
   (.alt (.row [expression, dim " → ", marked]) (.col [expression, .indent (.row [dim "→ ", marked])]),
     Kinds.expression :: result.2)
 

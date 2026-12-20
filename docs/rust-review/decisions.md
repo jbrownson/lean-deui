@@ -16,17 +16,23 @@ Check that the preview and committed text draw distinct, correct glyphs and that
 
 ## Review counts
 
-The [source tables](README.md#source-map) retain the original classification. Several Rust ranges can describe one topic. The review split one of the original 22 deferred topics into library imports and layout authoring. Two topics need work now and 21 can wait.
+The [source tables](README.md#source-map) retain the original classification. Several Rust ranges can describe one topic. The review split one of the original 22 deferred topics into library imports and layout authoring. Two topics need work now, one has been adopted and 20 can wait.
 
 Count | Basics | Adopted | Keep | Decide | Defer
 --- | ---: | ---: | ---: | ---: | ---:
-Topics | 2 | 6 | 28 | 0 | 21
-Discuss rows | 4 | 12 | 46 | 0 | 79
+Topics | 2 | 7 | 28 | 0 | 20
+Discuss rows | 4 | 13 | 46 | 0 | 78
 Present rows | 0 | 3 | 76 | 0 | 0
 
 **Basics** are unfinished parts of existing editor workflows. **Adopted** means the review led to an implementation change or a regression test. **Keep** means retain the existing behavior, including deliberate differences. **Decide** needs a product choice now. **[Defer](#defer)** covers optional additions and work that needs evidence of a problem. The [laws](../../Progred/Spec.lean) and [replays](../../Spike/Play.lean) cover narrower claims than the topic headings.
 
 ## Adopted
+
+### Error navigation
+
+The [Rust tests](https://github.com/jbrownson/progred/blob/2e97eef1010a72ec3d2ce7da807cfd6497fc40e7/progred/src/libraries/tests/presentation/rendered.rs#L61-L172) show a missing argument filled directly from an error. The hole in the error and the one in the program share a location.
+
+Lean adopts the source link. Hover over a mapped evaluation error to preview the value and click to select it in the document. The message itself stays read-only. [The replay](cases.md#reading-a-type-error) checks that identical calls lead to their own arguments. The [temporary formatting width](../progred-port.md#where-it-stands-against-the-rust-version) is a separate Lean editor choice.
 
 ### Scrub motion
 
@@ -203,10 +209,6 @@ Rust's tree sliders track endpoints across leaves. Wait for a control that actua
 Add a distinct literal type only for a Lean use case needing that precision. It needs storage, spelling, completion and scrub coverage together.
 
 **Optional editing and layout features**
-
-### Error navigation
-
-The [Rust tests](https://github.com/jbrownson/progred/blob/2e97eef1010a72ec3d2ce7da807cfd6497fc40e7/progred/src/libraries/tests/presentation/rendered.rs#L61-L172) show a missing argument filled directly from an error. The hole in the error and the one in the program share a location. Revisit interactive errors when an explicit link to a stored occurrence would help. A computed result alone gives no permission to edit its inputs.
 
 ### Related occurrences
 

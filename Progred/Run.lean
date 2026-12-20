@@ -67,10 +67,15 @@ node id it was tagged with. -/
 def context : Command.Context :=
   { fileName := "<progred>", fileMap := FileMap.ofString ("".pushn ' ' 1000000), snap? := none, cancelTk? := none }
 
+/-- Use a 40-column target until the editor can wrap diagnostics to the
+measured pane width. Then give Lean an effectively unlimited width. -/
+private def diagnostic (data : MessageData) : BaseIO String := do
+  return (← data.format).fill.pretty 40
+
 def problems (msgs : List Message) : IO (List Problem) :=
   msgs.filterMapM fun m => do
     if m.severity matches .error then
-      return some ⟨m.pos.column, ← m.data.toString⟩
+      return some ⟨m.pos.column, ← diagnostic m.data⟩
     else return none
 
 /-- Runs a command action in an environment: its result, or the problems it
@@ -83,7 +88,7 @@ def run (env : Environment) (x : CommandElabM α) : IO (Except (List Problem) α
     return (if ps.isEmpty then .ok a else .error ps, st.env)
   | .error e =>
     let pos := (e.getRef.getPos?.map (·.byteIdx)).getD 0
-    return (.error [⟨pos, ← e.toMessageData.toString⟩], env)
+    return (.error [⟨pos, ← diagnostic e.toMessageData⟩], env)
 
 /-- A value and its type, as text, plus the raw `Progred.Value` when the
 expression evaluates to one (so live layouts and 2D drawings render inline). -/

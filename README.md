@@ -436,6 +436,10 @@ projection code runs first. The window waits up to 32 ms for it, then
 remains usable even if the function never returns. Notebook evaluations
 run in the background as before.
 
+When Lean marks a value in red, hover over the evaluation error to
+highlight that value. Click the error to select it and bring it into
+view. A message without a visible source has no link.
+
 With O(log N) binary-search targeted part dispatch and 64-entry chunked
 bloom-mask cell-write skipping (`Deui.Lists.mapUnderAtU` + `Progred/Derived/Own.lean`
 + `Progred/Laid.lean`), O(1) incrementally cached page height (`Kept.height`),

@@ -302,6 +302,9 @@ or a new axiom. -/
 /-- info: 'Progred.Spec.hug_alt_stops' depends on axioms: [propext] -/
 #guard_msgs in #print axioms Progred.Spec.hug_alt_stops
 
+/-- info: 'Progred.Spec.diagnostic_press' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.diagnostic_press
+
 /-- info: 'Progred.Spec.diagnostic_complete' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.diagnostic_complete
 

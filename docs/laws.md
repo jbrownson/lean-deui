@@ -661,6 +661,9 @@ assumes a fixed environment and deterministic runtime.
 lines recovers the exact message supplied to it. The editor replay
 compares the text drawn for a failed evaluation with that message
 at two widths and checks that fixing the argument clears it.
+`Spec.diagnostic_press` proves that clicking a linked diagnostic selects
+and reveals its target and preserves the document, Undo and Redo.
+The replay checks two identical calls and a message with no source.
 
 For the single worker, a queued model or an edit awaiting dispatch makes
 a completion obsolete. `Spec.superseded_eval` rejects the whole reply.
