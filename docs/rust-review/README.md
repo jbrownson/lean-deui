@@ -1,8 +1,7 @@
 # Rust editor review
 
-Start with the [two unfinished basics](decisions.md#basics). The editor
-offers a lookalike label for library imports and cannot draw the Japanese
-text in its composition test.
+[Font fallback](decisions.md#font-coverage) is the remaining priority. The Lean editor
+cannot draw the Japanese text in its composition test.
 The [remaining deferrals](decisions.md#defer) include the reasons to wait.
 All 141 **Discuss** rows and 79 **Present** rows link to a decision.
 

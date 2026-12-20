@@ -2,13 +2,9 @@
 
 ## Basics
 
-### Library imports
-
-**Make an import possible to create and check in the editor.** Typing `libraries` on a fresh root record offers only a new label. Its ID differs from the one the loader reads. Even a correctly keyed import that fails to load is reported only on stderr.
-
-Offer the existing field at the root. Save, reopen and verify the imported cell's origin in the browser. A missing or malformed file should be visible there with its path and the loader's error. Leave unrelated imports usable. A [layout designer](#library-authoring) can wait. [Reproduction and import order](cases.md#creating-an-import)
-
 ### Font coverage
+
+Rust's [native editor](https://github.com/jbrownson/progred/blob/2e97eef1010a72ec3d2ce7da807cfd6497fc40e7/progred/src/fonts.rs#L5-L10) can use installed fonts for fallback. Its web build bundles the same two families as Lean. Native coverage depends on the machine.
 
 **Make the composition example readable.** The editor test commits `日本` and undoes it correctly. Both bundled fonts shape both characters as missing glyphs. A successful text round trip says nothing about what the user saw.
 
@@ -16,12 +12,12 @@ Check that the preview and committed text draw distinct, correct glyphs and that
 
 ## Review counts
 
-The [source tables](README.md#source-map) retain the original classification. Several Rust ranges can describe one topic. The review split one of the original 22 deferred topics into library imports and layout authoring. Two topics need work now, one has been adopted and 20 can wait.
+The [source tables](README.md#source-map) retain the original classification. Several Rust ranges can describe one topic. Of the original 22 deferred topics, one needs work now, one has been adopted and 20 can wait.
 
 Count | Basics | Adopted | Keep | Decide | Defer
 --- | ---: | ---: | ---: | ---: | ---:
-Topics | 2 | 7 | 28 | 0 | 20
-Discuss rows | 4 | 13 | 46 | 0 | 78
+Topics | 1 | 7 | 28 | 0 | 20
+Discuss rows | 3 | 13 | 46 | 0 | 79
 Present rows | 0 | 3 | 76 | 0 | 0
 
 **Basics** are unfinished parts of existing editor workflows. **Adopted** means the review led to an implementation change or a regression test. **Keep** means retain the existing behavior, including deliberate differences. **Decide** needs a product choice now. **[Defer](#defer)** covers optional additions and work that needs evidence of a problem. The [laws](../../Progred/Spec.lean) and [replays](../../Spike/Play.lean) cover narrower claims than the topic headings.
@@ -46,7 +42,7 @@ Try Ctrl+L then `*`, `×`, `<=`, `==` or `->`. The browser and expression picker
 
 ### Library precedence
 
-Resolve by ID before asking whether a cell is a kind, a function or an ordinary value. [lookup_eq](../../Progred/Derived/Links.lean) takes the document definition, then the first match in the merged library. [File loading order](#library-imports) determines which import that is. A local replacement for multiply no longer leaves a phantom built-in call or `*` shortcut. A plain cell replacing `Nat` no longer appears as a type. Two IDs named alike remain separate choices. [checkSearch](../../Spike/Play.lean#L693) covers these cases.
+Resolve by ID before asking whether a cell is a kind, a function or an ordinary value. [lookup_eq](../../Progred/Derived/Links.lean) takes the document definition, then the first match in the merged library. [File loading order](cases.md#creating-an-import) determines which import that is. A local replacement for multiply no longer leaves a phantom built-in call or `*` shortcut. A plain cell replacing `Nat` no longer appears as a type. Two IDs named alike remain separate choices. [checkSearch](../../Spike/Play.lean#L693) covers these cases.
 
 ### Insertion gaps
 
@@ -220,7 +216,9 @@ Operator aliases cover a concrete search gap. Before adding multipart names or a
 
 ### Library authoring
 
-An authored layout can already refer to fields. Consider a dedicated template editor when building a specific layout through ordinary fields proves awkward. [Importing a file](#library-imports) is a separate gap.
+[Rust](https://github.com/jbrownson/progred/blob/2e97eef1010a72ec3d2ce7da807cfd6497fc40e7/progred/src/libraries/def.rs#L210-L344) offers a new library with typed lists of definitions inside the document. It [defers external imports](https://github.com/jbrownson/progred/blob/2e97eef1010a72ec3d2ce7da807cfd6497fc40e7/docs/deferred.md#L154-L164).
+
+An authored layout can already refer to fields. Consider a dedicated template editor when building a specific layout through ordinary fields proves awkward.
 
 ### Dividers
 

@@ -978,6 +978,9 @@ driven under Xvfb):
   over command-line libraries, then document imports, then built-ins. This
   order applies to editing, forms, and definitions opened by a fold
   (`Derived.lookup_eq`, `Derived.target_fold`, `Spec.projected_page`).
+  [Open issue in Lean](rust-review/cases.md#creating-an-import). Typing
+  `libraries` on a fresh root creates a different key, and load failures
+  only appear on stderr.
 - At an empty root, All Projections and Plain offer Notebook, Library,
   loaded starting points, then List, Record and Cell. Drawing is a
   starting point in the built-in library. A starting point is an ordinary

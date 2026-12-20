@@ -28,6 +28,8 @@ These checks used Lean at `4f52616`. The [current priorities](decisions.md#basic
 
 ### Creating an import
 
+**Lean-only follow-up.** Rust [defers external imports](https://github.com/jbrownson/progred/blob/2e97eef1010a72ec3d2ce7da807cfd6497fc40e7/docs/deferred.md#L154-L164). Lean already loads files. Offer the real field at the root, verify the imported cell's origin after reopening, and show a missing or malformed file's path and error in the browser while leaving other imports usable.
+
 ```sh
 dir=$(mktemp -d)
 play=.lake/build/bin/progred_play
