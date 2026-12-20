@@ -131,6 +131,9 @@ new axiom. -/
 #guard_msgs in #print axioms Deui.Field.dragged_reach
 
 
+/-- info: 'Deui.Breaks.linePieces_complete' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Deui.Breaks.linePieces_complete
+
 /-- info: 'Deui.Breaks.prev_lt' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Deui.Breaks.prev_lt
 
@@ -143,6 +146,9 @@ new axiom. -/
 
 /-- info: 'Deui.Boxes.Box.choose_first' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Deui.Boxes.Box.choose_first
+
+/-- info: 'Deui.Boxes.Box.broken_flatten' depends on axioms: [propext] -/
+#guard_msgs in #print axioms Deui.Boxes.Box.broken_flatten
 
 /-- info: 'Deui.Boxes.Box.choose_fits' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Deui.Boxes.Box.choose_fits

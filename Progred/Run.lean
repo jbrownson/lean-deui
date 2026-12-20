@@ -67,10 +67,10 @@ node id it was tagged with. -/
 def context : Command.Context :=
   { fileName := "<progred>", fileMap := FileMap.ofString ("".pushn ' ' 1000000), snap? := none, cancelTk? := none }
 
-/-- Use a 40-column target until the editor can wrap diagnostics to the
-measured pane width. Then give Lean an effectively unlimited width. -/
+/-- Leave soft breaks to the measured layout. Literal newlines in the
+message remain hard breaks. -/
 private def diagnostic (data : MessageData) : BaseIO String := do
-  return (← data.format).fill.pretty 40
+  return (← data.format).fill.pretty UInt32.size
 
 def problems (msgs : List Message) : IO (List Problem) :=
   msgs.filterMapM fun m => do

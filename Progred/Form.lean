@@ -1,3 +1,4 @@
+import Deui.Breaks
 import Progred.Occ
 import Deui.Slots
 
@@ -18,6 +19,8 @@ open Deui Deui.Boxes
 
 inductive Form where
   | text (text : String) (face : Face) (mono : Bool := false)
+  /-- One read-only line allowed to wrap at Unicode line breaks. -/
+  | wrapped (text : String) (face : Face)
   /-- A smaller, lowered tag beside a value, outside the editable text. -/
   | subscript (text : String)
   /-- Text supplied by a projection. It contributes to the enclosing
@@ -81,7 +84,7 @@ mutual
 kid's, or a deeper occurrence's. An occurrence that does is where the
 arrow keys stop for it. -/
 def own : Form → Bool
-  | .text .. | .subscript .. | .caption .. | .disclosure .. | .line .. | .frame | .point | .around .. | .rule | .border .. | .drawing .. => true
+  | .text .. | .wrapped .. | .subscript .. | .caption .. | .disclosure .. | .line .. | .frame | .point | .around .. | .rule | .border .. | .drawing .. => true
   | .space _ | .strip .. => false
   | .row parts | .col parts _ _ => owns parts
   | .indent form | .center form | .pad _ form => form.own
@@ -106,6 +109,10 @@ def same : Form → Form → Bool
   | .text s face mono, b =>
     match b with
     | .text s' face' mono' => decide (s = s' ∧ face = face' ∧ mono = mono')
+    | _ => false
+  | .wrapped s face, b =>
+    match b with
+    | .wrapped s' face' => decide (s = s' ∧ face = face')
     | _ => false
   | .subscript s, b =>
     match b with
@@ -201,7 +208,7 @@ end
 mutual
 /-- Forms that `same` says are the same are. -/
 theorem same_sound : ∀ a b : Form, a.same b = true → a = b
-  | .text .., b, h | .subscript .., b, h | .caption .., b, h | .disclosure .., b, h => by
+  | .text .., b, h | .wrapped .., b, h | .subscript .., b, h | .caption .., b, h | .disclosure .., b, h => by
     cases b <;> simp_all [same]
   | .line .., b, h => by
     cases b <;> simp_all [same]
@@ -332,6 +339,9 @@ Editable text keeps all its spaces, including leading and trailing ones. -/
 def tokenArea (font : Font) (size : Pixels) (s : String) : PointerArea :=
   let width (spaces : String.Slice) := if spaces.isEmpty then 0 else font.advance size spaces.toString
   .token (width (s.takeWhile Char.isWhitespace)) (width (s.takeEndWhile Char.isWhitespace))
+
+def token (l : Look) (font : Font) (face : Face) (s : String) : Box Mark :=
+  .marked (.target (tokenArea font l.size s)) (.text font l.size (l.color face) s)
 
 def textRow (l : Look) (face : Face) (s : String) : Box Mark :=
   .marked (.target .whole) (l.line (Font.sans.advance l.size s)
@@ -465,9 +475,8 @@ end Look
 mutual
 /-- A form's boxes, its kids' in their places. -/
 def Form.box (l : Look) (kids : Array (Box Mark)) : Form → Box Mark
-  | .text s face mono =>
-    let font := fontOf mono
-    .marked (.target (Look.tokenArea font l.size s)) (.text font l.size (l.color face) s)
+  | .text s face mono => l.token (fontOf mono) face s
+  | .wrapped s face => .flow 0 (l.density.px 2) ((Breaks.linePieces s).map (l.token .sans face))
   | .subscript s =>
     let size := l.size.part 70 100
     let drop := l.size.part 23 100
@@ -557,7 +566,10 @@ filled. -/
 theorem Form.box_fill (l : Look) (slots fulls : Array (Box Mark)) (kid : Nat → Option (Box Mark))
     (h : ∀ i : Nat, (slots[i]?.getD (l.line 0 fun _ => [])).fill kid = fulls[i]?.getD (l.line 0 fun _ => [])) :
     ∀ f : Form, (f.box l slots).fill kid = f.box l fulls
-  | .text .. | .subscript .. | .caption .. | .disclosure .. => by simp only [Form.box, Box.text, Box.fill]
+  | .text .. | .subscript .. | .caption .. | .disclosure .. => by simp only [Form.box, Look.token, Box.text, Box.fill]
+  | .wrapped .. => by
+    simp only [Form.box, Box.fill, Box.fillEach_eq, List.map_map]
+    rfl
   | .line path s face query => by
     simp only [Form.box]
     split
@@ -630,6 +642,10 @@ every slot in its boxes: it has no other. -/
 theorem Form.box_every (l : Look) (slots : Array (Box Mark)) (R : Slot → Prop)
     (h : ∀ i : Nat, (slots[i]?.getD (l.line 0 fun _ => [])).Every R) : ∀ f : Form, (f.box l slots).Every R
   | .text .. | .subscript .. | .disclosure .. => by exact Box.every_marked.mpr (Box.every_leaf _ _)
+  | .wrapped .. => by
+    refine Box.every_flow.mpr fun b hb => ?_
+    obtain ⟨_, _, rfl⟩ := List.mem_map.mp hb
+    exact Box.every_marked.mpr (Box.every_leaf _ _)
   | .caption .. => by exact Box.every_leaf _ _
   | .line path s face query => by
     simp only [Form.box]

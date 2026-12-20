@@ -37,7 +37,7 @@ def dim (s : String) : Form := .text s .dim
 /-- Each line of the diagnostic keeps its own indentation, including
 lines after a blank line. The first line shares the arrow's baseline. -/
 def diagnostic (message : String) : Form :=
-  .col ((message.split '\n').toList.map fun line => t line.copy .error) 2
+  .col ((message.split '\n').toList.map fun line => Form.wrapped line.copy .error) 2
 
 /-- The value at a path drawn as a line: text in quotes, a number as its
 digits; or, in its place, what's typed there that the document hasn't. -/

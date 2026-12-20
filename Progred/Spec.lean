@@ -1562,17 +1562,42 @@ theorem elements_alt_stops (e : Boxed.Elements) :
 theorem hug_alt_stops (head body : Form) : ViewLaws.sameStops (Boxed.hug head body) :=
   ViewLaws.hug_alt_stops head body
 
-/-- Joining the displayed diagnostic lines recovers the whole message,
+/-- Joining the diagnostic's hard lines recovers the whole message,
 including indentation, blank lines and any trailing newline. -/
 theorem diagnostic_complete (message : String) :
     ∃ lines : List String, Boxed.diagnostic message =
-      .col (lines.map fun s => Form.text s .error) 2 ∧
+      .col (lines.map fun s => Form.wrapped s .error) 2 ∧
       String.intercalate "\n" lines = message := by
   refine ⟨(message.split '\n').toList.map String.Slice.copy, ?_, ?_⟩
-  · simp [Boxed.diagnostic, Boxed.t, List.map_map, Function.comp_def]
+  · simp [Boxed.diagnostic, List.map_map, Function.comp_def]
   · apply String.toList_inj.mp
     rw [String.toList_split_char, String.toList_intercalate]
     simp [List.map_map, Function.comp_def, List.intercalate_splitOn]
+
+/-- A wrapped line places every piece in order. It fits its allotted
+width whenever each piece fits, even if the ribbon is narrower. -/
+theorem wrapped_line (look : Look) (kids : Array (Box Mark)) (text : String) (face : Face)
+    (room ribbon : Pixels) :
+    let pieces := Breaks.linePieces text
+    let chosen := ((Form.wrapped text face).box look kids).choose room ribbon
+    (∃ rows, chosen = Box.lines 0 (look.density.px 2) rows ∧
+      rows.flatten = pieces.map (look.token .sans face)) ∧
+    ((∀ s ∈ pieces, Font.sans.advance look.size s ≤ room) → chosen.natural.width ≤ room) := by
+  let boxes := (Breaks.linePieces text).map (look.token .sans face)
+  have same : Box.chooseEach room ribbon boxes = boxes := by
+    apply Box.chooseEach_same room ribbon _ (fun b _ => b.choose_same)
+    unfold boxes
+    induction Breaks.linePieces text with
+    | nil => rfl
+    | cons s rest ih => simp only [List.map_cons, Box.allSettled, ih, Bool.and_true]; rfl
+  simp only [Form.box, Box.choose, show (Breaks.linePieces text).map (look.token .sans face) = boxes from rfl, same]
+  refine ⟨⟨_, rfl, Box.broken_flatten _ _ _⟩, fun fits => ?_⟩
+  apply Box.lines_width
+  apply Box.broken_within _ _ _ (by px_omega)
+  · intro b hb
+    obtain ⟨s, hs, rfl⟩ := List.mem_map.mp hb
+    exact fits s hs
+  · simp
 
 /-- Stacking the expression and its result preserves their stops and slots. -/
 theorem evaluation_alt_stops (look : CellId → Option Value) (w : Derived.View) (path : Path) (fields : List (CellId × Value))

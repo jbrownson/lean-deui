@@ -28,7 +28,7 @@ Present rows | 0 | 3 | 76 | 0 | 0
 
 The [Rust tests](https://github.com/jbrownson/progred/blob/2e97eef1010a72ec3d2ce7da807cfd6497fc40e7/progred/src/libraries/tests/presentation/rendered.rs#L61-L172) show a missing argument filled directly from an error. The hole in the error and the one in the program share a location.
 
-Lean adopts the source link. Hover over a mapped evaluation error to preview the value and click to select it in the document. The message itself stays read-only. [The replay](cases.md#reading-a-type-error) checks that identical calls lead to their own arguments. The [temporary formatting width](../progred-port.md#where-it-stands-against-the-rust-version) is a separate Lean editor choice.
+Lean adopts the source link. Hover over a mapped evaluation error to preview the value and click to select it in the document. The message itself stays read-only. [The replay](cases.md#reading-a-type-error) checks that identical calls lead to their own arguments. The [diagnostic wrapping](../progred-port.md#where-it-stands-against-the-rust-version) is a separate Lean editor choice.
 
 ### Scrub motion
 

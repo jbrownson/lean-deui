@@ -658,9 +658,13 @@ in diagnostics are resolved against the current document. The proof
 assumes a fixed environment and deterministic runtime.
 
 `Spec.diagnostic_complete` proves that joining the diagnostic form's
-lines recovers the exact message supplied to it. The editor replay
-compares the text drawn for a failed evaluation with that message
-at two widths and checks that fixing the argument clears it.
+hard lines recovers the exact message supplied to it.
+`Breaks.linePieces_complete` preserves the characters across ICU breaks.
+`Spec.wrapped_line` proves that the rows retain the measured pieces in
+order and fit the allotted width whenever each piece does. The replay
+checks the drawn text across resizing, split panes and density changes.
+It checks the horizontal scroll limit at the width of a long token and
+one pixel below it, and that fixing the argument clears the message.
 `Spec.diagnostic_press` proves that clicking a linked diagnostic selects
 and reveals its target and preserves the document, Undo and Redo.
 The replay checks two identical calls and a message with no source.

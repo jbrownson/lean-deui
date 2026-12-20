@@ -14,8 +14,8 @@
 // A character one font lacks is set in the other, if it has it: Noto Sans
 // has no arrows, and Noto Sans Mono does.
 //
-// Where a caret can stand in a text, and where its words are, is ICU's to
-// say (its break iterators, which follow Unicode's rules for both), in the
+// Where a caret can stand, where words are and where lines may break is
+// ICU's to say (its break iterators follow Unicode's rules), in the
 // root locale, so that too is a function of the text. ICU is opened with
 // dlopen on first use, the version whose headers this was built with.
 //
@@ -512,8 +512,8 @@ static void dt_icu_ready(void) {
 // an emoji made of several): every place a caret can stand, the start and
 // the end among them, in order. Of kind 1, its words: each word's start,
 // then its end, in order, with what's between words (spaces, punctuation)
-// left out. If ICU can't say, a text breaks between all its characters and
-// has no words.
+// left out. Kind 2 gives possible line breaks. On failure allow caret
+// stops between characters but infer no words or line breaks.
 lean_obj_res deui_text_breaks(uint8_t kind, b_lean_obj_arg text) {
   const char* utf8 = lean_string_cstr(text);
   size_t len = lean_string_size(text) - 1;
@@ -522,12 +522,13 @@ lean_obj_res deui_text_breaks(uint8_t kind, b_lean_obj_arg text) {
   dt_icu_ready();
   UErrorCode err = U_ZERO_ERROR;
   UText* ut = dt_utext_openUTF8(NULL, utf8, (int64_t)len, &err);
-  UBreakIterator* it = U_FAILURE(err) ? NULL : dt_ubrk_open(kind == 1 ? UBRK_WORD : UBRK_CHARACTER, "", NULL, 0, &err);
+  UBreakIteratorType type = kind == 2 ? UBRK_LINE : kind == 1 ? UBRK_WORD : UBRK_CHARACTER;
+  UBreakIterator* it = U_FAILURE(err) ? NULL : dt_ubrk_open(type, "", NULL, 0, &err);
   if (it != NULL && !U_FAILURE(err)) {
     dt_ubrk_setUText(it, ut, &err);
   }
   if (it == NULL || U_FAILURE(err)) {
-    if (kind != 1) {
+    if (kind == 0) {
       size_t took, chars = 0;
       for (size_t b = 0; b < len; b += took) {
         dt_code((const unsigned char*)utf8 + b, len - b, &took);

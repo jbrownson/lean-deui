@@ -961,25 +961,31 @@ private unsafe def checkLayers (rt : Run.Runtime) (check : Bool → String → I
 
 private def checkDiagnostics (check : Bool → String → IO Unit)
     (play : Boxed.Window → String → IO Boxed.Window) (blank : Boxed.Window) : IO Unit := do
-  let lines (w : Boxed.Window) := w.presented.pieces.flatMap fun piece =>
-    piece.fitted.placed.leaves.flatMap fun (_, _, shapes) =>
+  let spans (w : Boxed.Window) := w.presented.placed.flatMap fun (base, piece) =>
+    piece.fitted.placed.leaves.flatMap fun (origin, _, shapes) =>
       shapes.filterMap fun
-        | .text _ _ _ color s => if color == w.look.color .error then some s else none
+        | .text start _ _ color s =>
+          if color == w.look.color .error then some (base + origin + start, s) else none
         | _ => none
+  let content (w : Boxed.Window) := String.join ((spans w).map Prod.snd)
+  let rows (w : Boxed.Window) := ((spans w).map fun (p, _) => p.y.count).eraseDups.length
   let bad ← play blank "<tab> <enter> = <tab> not <tab> \"no <enter>"
   let [(expression, .failed message (some _))] := bad.m.results
     | throw (IO.userError "Expected an error at the text argument")
   let narrow ← play bad "%360,420"
+  let split ← play bad "%720,420 <c-\\>"
+  let dense := bad.step (.density ⟨2, 1⟩)
+  let wide ← play narrow s!"%{bad.width.count},{bad.height.count}"
   check (message.contains "has type String" && message.contains "type Bool" &&
-    [bad, narrow].all (fun w => String.intercalate "\n" (lines w) == message))
-    "Wide and narrow evaluations show every line of Lean's type mismatch"
-  let messagePoint (w : Boxed.Window) := w.presented.placed.reverse.findSome? fun (base, piece) =>
-    piece.fitted.placed.leaves.findSome? fun (origin, _, shapes) =>
-      shapes.findSome? fun
-        | .text start _ _ color _ =>
-          if color == w.look.color .error then some (w.origin + base + origin + start + (⟨w.d.px 4, 0⟩ : Point))
-          else none
-        | _ => none
+    [bad, narrow, split, dense, wide].all (fun w =>
+      content w == message && w.page.width ≤ w.setting.room && wrong w == []) &&
+    rows bad < rows narrow && rows bad < rows dense && rows split == rows narrow && spans wide == spans bad)
+    "A type mismatch reflows to the pane at each density and restores its layout when widened"
+  check (Breaks.linePieces "  a\u00a0b e\u0301   x" == ["  a\u00a0b ", "e\u0301   ", "x"] &&
+    Breaks.linePieces "日本" == ["日", "本"] && Breaks.linePieces "" == [""])
+    "Unicode line breaks keep indentation, nonbreaking spaces, combining marks and blank rows"
+  let messagePoint (w : Boxed.Window) := (spans w).getLast?.map fun (p, _) =>
+    w.origin + p + (⟨w.d.px 4, 0⟩ : Point)
   let twice ← play bad "<c-u> <c-u> <enter> = <tab> not <tab> \"no <enter>"
   for window in [narrow, twice] do
     let some argument := window.m.selection | throw (IO.userError "Missing text argument")
@@ -1000,7 +1006,7 @@ private def checkDiagnostics (check : Bool → String → IO Unit)
     (← play over s!"@{p.x.count},{p.y.count}").m.selection.isNone)
     "An error with no source never guesses one from the text"
   let fixed ← play narrow "<c-z> false <enter>"
-  check ((lines fixed).isEmpty && fixed.m.results.any (fun r => r.2 matches .value "true" "Bool"))
+  check ((spans fixed).isEmpty && fixed.m.results.any (fun r => r.2 matches .value "true" "Bool"))
     "Correcting the argument removes the diagnostic"
   let kind ← CellId.new
   let long := "".pushn 'x' 160
@@ -1008,8 +1014,16 @@ private def checkDiagnostics (check : Bool → String → IO Unit)
   let projected := unseen {
     doc := {root := some (.ofKind kind [])},
     projectionErrors := ⟨[(kind, problem)]⟩ }
-  check (lines projected == ["! ", "Projection failed", "  " ++ long, "", "remaining detail"])
-    "A failed projection keeps long lines, indentation and blank lines"
+  let margin := Boxed.marginAt projected.d
+  let exactWidth := margin + projected.page.width + margin
+  let atLimit := projected.sized projected.d exactWidth projected.height
+  let below := atLimit.sized projected.d (.ofDevice (exactWidth.count - 1)) projected.height
+  check (content projected == "! Projection failed  " ++ long ++ "remaining detail" &&
+    rows projected == 4 && projected.page.width > projected.setting.room &&
+    (spans projected).any (fun (_, s) => s == "  " ++ long) &&
+    (atLimit.withinWidth exactWidth).count == 0 && (below.withinWidth exactWidth).count == 1 &&
+    wrong atLimit == [] && wrong below == [])
+    "A failed projection preserves blank lines and scrolls for an indivisible indented token"
 
 private def checkSubscripts (check : Bool → String → IO Unit) : IO Unit := do
   let base := unseen {doc := {root := some (.f64 1.25)}}

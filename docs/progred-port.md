@@ -837,16 +837,16 @@ driven under Xvfb):
   Drawing layers keep a short notice inside the fixed canvas. Types on
   parameters and results, and a function that calls itself
   (`fact {n: 10} → 3628800 : Nat`).
-- **Temporary diagnostic width.** [Run.diagnostic](../Progred/Run.lean#L70-L73)
-  asks Lean's `Format.fill.pretty` for 40 columns. This target keeps the
-  type mismatch examples readable in a narrow pane. It is independent of
-  window width and density. Long unbreakable lines can still require
-  horizontal scrolling. When the editor supports word wrapping, give Lean
-  an effectively unlimited width and wrap to the measured space in the
-  current pane, preserving explicit line breaks. [Box.flow](../Deui/Box.lean#L292-L308)
-  already breaks measured boxes into rows during layout choice. The text
-  layer still needs to supply legal line breaks. Resizing should only
-  change layout, without rerunning the evaluation.
+- **Diagnostic wrapping.** [Run.diagnostic](../Progred/Run.lean#L70-L73)
+  gives Lean's `Format.fill.pretty` an effectively unlimited width.
+  Explicit newlines stay. ICU supplies line breaks within each line
+  (`Breaks.linePieces_complete`). The pane lays out measured pieces up to
+  the available width or the 720-unit ribbon, whichever is smaller.
+  Even a piece wider than the ribbon fits if the pane has room for it.
+  Horizontal scrolling is needed only if a piece exceeds the allotted
+  width (`Spec.wrapped_line`), or another part of the page overflows.
+  Resizing reflows the message without rerunning Lean. Editable fields
+  still break only at explicit newlines.
 - Projections defined in the document: a def's `projection` as a layout
   (`row`, `column`, `indent`, `either`, `words`, `faint`, `center`, `rule`,
   `pad`, `border`, `panes`, `drawing`, `part`), and as a function of the record

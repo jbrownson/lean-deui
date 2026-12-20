@@ -135,10 +135,11 @@ module does.
   text after.
 - `Breaks.lean`: where a caret can stand in a text (a letter with its
   accents is one place to a reader, and so is an emoji made of several
-  characters) and where its words are. [ICU](https://icu.unicode.org)
-  says, by Unicode's rules; what's built on its answers is clamped, so a
-  step back never goes forward whatever it says. `Font.carets` says where
-  each of those places is drawn.
+  characters), where its words are and where a line can wrap.
+  [ICU](https://icu.unicode.org) supplies the boundaries. A step back
+  never goes forward and joining the pieces of a line always recovers
+  the text, whatever ICU returns. `Font.carets` says where each caret
+  position is drawn.
 - `Pixels.lean`, `Shape.lean`, `Box.lean`, `Stops.lean`, `Placed.lean`,
   `Slots.lean`, `Items.lean`, `Nested.lean`, `Read.lean`:
   boxes, the layout the editor is moving to (`docs/boxes.md`). Sizes are

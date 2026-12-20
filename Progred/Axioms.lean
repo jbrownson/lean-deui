@@ -308,6 +308,9 @@ or a new axiom. -/
 /-- info: 'Progred.Spec.diagnostic_complete' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.diagnostic_complete
 
+/-- info: 'Progred.Spec.wrapped_line' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.wrapped_line
+
 /-- info: 'Progred.Spec.evaluation_alt_stops' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.evaluation_alt_stops
 

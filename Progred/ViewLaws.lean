@@ -224,7 +224,7 @@ theorem drawn_plain (look : CellId → Option Value) (w : Derived.View) (l : Der
 mutual
 /-- The stop occurrences and child slots exposed by a `Form`, in reading order. -/
 def stopItems : Form → List (Occ ⊕ Nat)
-  | .text .. | .subscript .. | .caption .. | .disclosure .. | .line .. | .frame | .point | .space _ | .rule | .drawing .. => []
+  | .text .. | .wrapped .. | .subscript .. | .caption .. | .disclosure .. | .line .. | .frame | .point | .space _ | .rule | .drawing .. => []
   | .strip _ (some o) => [.inl o]
   | .strip _ none => []
   | .row parts | .col parts _ _ => stopItemsAll parts

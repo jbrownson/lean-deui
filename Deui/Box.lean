@@ -270,6 +270,24 @@ def Box.broken (gap across : Pixels) : List (Box M) → List (Box M) → Pixels 
       Box.broken gap across rest (b :: line) (used + gap + b.natural.width)
     else line.reverse :: Box.broken gap across rest [b] b.natural.width
 
+/-- Reading a flow row by row gives exactly the original boxes, even
+when a box is wider than the available room. -/
+theorem Box.broken_flatten (gap across : Pixels) (kids : List (Box M)) :
+    (Box.broken gap across kids [] 0).flatten = kids := by
+  have go : ∀ (rest line : List (Box M)) (used : Pixels),
+      (Box.broken gap across rest line used).flatten = line.reverse ++ rest := by
+    intro rest
+    induction rest with
+    | nil => intro line used; cases line <;> simp [Box.broken]
+    | cons b rest ih =>
+      intro line used
+      cases line with
+      | nil => simp [Box.broken, ih]
+      | cons x xs =>
+        simp only [Box.broken]
+        split <;> simp [ih]
+  simpa using go kids [] 0
+
 /-- A flow's lines as boxes: a row, or rows in a column whose baseline is
 its first line's. -/
 def Box.lines (gap lineGap : Pixels) : List (List (Box M)) → Box M

@@ -1,8 +1,8 @@
 import Deui.Font
 
 /-!
-Where a caret can stand in a text, and where its words are. Unicode has
-rules for both (a letter and its accents are one place to a reader, and so
+Where a caret can stand, where words are and where a line can break.
+Unicode has rules for these (a letter and its accents are one place to a reader, and so
 is an emoji made of several characters), and ICU, which the native side
 asks (native/text.c), follows them. Places are counted in characters from
 the text's start.
@@ -27,6 +27,31 @@ def words (text : String) : List (Nat × Nat) :=
     | a :: b :: rest => (a, b) :: pairs rest
     | _ => []
   pairs (textBreaks 1 text).toList
+
+private def cutLine : List Nat → Nat → List Char → List String
+  | [], _, rest => [String.ofList rest]
+  | stop :: stops, start, rest =>
+    let n := stop - start
+    String.ofList (rest.take n) :: cutLine stops stop (rest.drop n)
+
+/-- The pieces of one hard line between Unicode line breaks. Keep spaces
+with the preceding word and indentation with the first word. Even a
+blank line has a piece, so it keeps its height. -/
+def linePieces (text : String) : List String :=
+  let indent := (text.takeWhile Char.isWhitespace).positions.length
+  let cuts := (textBreaks 2 text).toList.filter fun i => indent < i && i < text.length
+  cutLine cuts 0 text.toList
+
+/-- Wrapping can use any breaks ICU supplies without losing, duplicating
+or reordering the text. -/
+theorem linePieces_complete (text : String) :
+    (linePieces text).flatMap String.toList = text.toList := by
+  have split : ∀ cuts start rest, (cutLine cuts start rest).flatMap String.toList = rest := by
+    intro cuts
+    induction cuts with
+    | nil => simp [cutLine]
+    | cons i cuts ih => simp [cutLine, ih]
+  exact split _ _ _
 
 /-- The next place a caret can stand after `i`: the text's end, if none. -/
 def next (text : String) (i : Nat) : Nat :=
