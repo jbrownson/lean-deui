@@ -1,5 +1,11 @@
 # Rust editor review
 
+Start with the [current decisions](decisions.md). All 141 **Discuss** rows
+and 79 **Present** rows now link to a decision. Three questions remain
+for the next round of editing work. How should a paste handle conflicting
+definitions? Should moving vertically during a scrub affect the value
+already reached? Should Undo reverse a fold?
+
 The first pass after the review fixed list allocation, drag cancellation,
 file replacement, completion scrolling and clipboard formats. It added
 composition previews, a navigation sweep and projection tests. See the
@@ -21,7 +27,9 @@ Order | Evidence | Change and completion condition
 6 | **Code difference** · [clipboard and composition](cases.md#clipboard-and-composition) | Preserve a structural clipboard type when available. Exercise paste into a query and a line. Add input-method composition once for all text fields.
 7 | **Test gap** · [projection and worker boundaries](cases.md#projection-and-worker-boundaries) | Exercise omitted fields at every width, changing library precedence, stale errors, rapid replacement and failure recovery. Check the final hit targets as well as the picture.
 
-## Decisions to discuss
+## Questions at review time
+
+This table preserves the initial recommendations. See the [follow-up](decisions.md) for what changed and what is still open.
 
 Topic | Why the choice matters | Recommendation
 --- | --- | ---
@@ -43,7 +51,7 @@ Rich data and host support | Multipart names, aliases, numeric subscripts, color
 
 ## Source map
 
-Each link in the first column of a source table opens that exact range at the Rust revision. Rows group related ranges where the same decision applies. **Present** identifies an existing counterpart, without asserting identical behavior. **Take** recommends a behavior or test. **Discuss** records an open choice. **Skip** excludes an implementation or feature from the current port.
+Each link in the first column of a source table opens that exact range at the Rust revision. Rows group related ranges where the same decision applies. The original classification comes first. **Present** identifies an existing counterpart, without asserting identical behavior. **Take** recommends a behavior or test. **Discuss** records a choice that was open at review time. **Skip** excludes an implementation or feature from the current port. Follow the link after the arrow for the current decision and its rationale.
 
 Area | What to look for
 --- | ---
@@ -60,4 +68,4 @@ All 568 tracked `.rs` files at the pin were parsed locally with `syn` for declar
 
 The other 282 tracked files are outside that line count. Useful inputs include the [navigation example](https://github.com/jbrownson/progred/blob/2e97eef1010a72ec3d2ce7da807cfd6497fc40e7/examples/README.md#L15-L50), the [lesson documents](https://github.com/jbrownson/progred/tree/2e97eef1010a72ec3d2ce7da807cfd6497fc40e7/website/public/lessons) and the [performance comparison tool](https://github.com/jbrownson/progred/blob/2e97eef1010a72ec3d2ce7da807cfd6497fc40e7/tools/perf.py). Use their editing sequences and measurement discipline. Cargo metadata, packaging, site code, fonts, binaries, artwork and historical notes do not define parity requirements.
 
-Run `python3 docs/rust-review/check.py ~/git/progred` from the Lean checkout. It reads the pinned Rust Git objects, checks that every source line belongs to exactly one range and reports tracked Rust changes since that snapshot. It checks coverage only. When revisiting a file, update its decision, link the Lean regression or law, and keep any unresolved design choice visible here.
+Run `python3 docs/rust-review/check.py ~/git/progred` from the Lean checkout. It checks that every pinned source line belongs to exactly one range and reports tracked Rust changes since that snapshot. It also checks that every Discuss and Present row links to a topic under the right heading and that every topic is referenced. When a decision changes, update the topic and its links together and include the Lean regression or law.

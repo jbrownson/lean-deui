@@ -1,4 +1,4 @@
-"""Check the line ranges against the pinned Rust tree and report later changes."""
+"""Check the pinned Rust ranges and the decisions linked from the review."""
 from collections import Counter, defaultdict
 from pathlib import Path
 import re
@@ -30,16 +30,42 @@ def source():
         offset = end + 1
 
 
+def decisions():
+    topics = {}
+    status = None
+    for line in (HERE / "decisions.md").read_text().splitlines():
+        if line.startswith("## "):
+            status = line[3:]
+        if line.startswith("### "):
+            slug = "-".join(line[4:].lower().split())
+            if slug in topics or status not in {"Adopted", "Keep", "Decide", "Defer"}:
+                sys.exit(f"Check topic in decisions.md: {line}")
+            topics[slug] = status
+    return topics
+
+
 def check():
     ranges = defaultdict(list)
     counts = Counter()
+    topics = decisions()
+    used = set()
+    rows = defaultdict(Counter)
     for file in sorted(HERE.glob("*.md")):
         for row in file.read_text().splitlines():
             if not row.startswith("[`"):
                 continue
-            links, decision, note = row.split(" | ")
+            links, label, note = row.split(" | ")
+            decision, arrow, current = label.partition(" → ")
             if decision not in {"Take", "Discuss", "Present", "Skip"} or not note.strip():
                 sys.exit(f"Missing decision or note in {file.name}: {row}")
+            if decision in {"Discuss", "Present"}:
+                match = re.fullmatch(r"\[(\w+)\]\(decisions\.md#([a-z0-9-]+)\)", current)
+                if not match or topics.get(match[2]) != match[1]:
+                    sys.exit(f"Check decision in {file.name}: {label}")
+                used.add(match[2])
+                rows[decision][match[1]] += 1
+            elif arrow:
+                sys.exit(f"Unexpected decision in {file.name}: {label}")
             for link in links.split("<br>"):
                 match = LINK.fullmatch(link)
                 if not match or match.groups()[:2] != match.groups()[-2:]:
@@ -47,6 +73,8 @@ def check():
                 first, last, name, _, _ = match.groups()
                 ranges[name].append((int(first), int(last)))
                 counts[decision] += int(last) - int(first) + 1
+    if topics.keys() - used:
+        sys.exit(f"Unreferenced topics: {sorted(topics.keys() - used)}")
     sizes = dict(source())
     if set(sizes) != set(ranges):
         sys.exit(f"Files missing or unexpected: {sorted(set(sizes) ^ set(ranges))}")
@@ -60,6 +88,8 @@ def check():
             sys.exit(f"{name} stops at {expected - 1} of {size} lines")
     print(f"{len(sizes)} files, {sum(map(len, ranges.values()))} ranges, {sum(sizes.values())} lines")
     print(dict(counts))
+    for decision, statuses in rows.items():
+        print(f"{decision}: {sum(statuses.values())} rows {dict(statuses)}")
     changes = git("diff", "--name-status", PIN, "--", "*.rs").decode()
     if changes:
         print("Tracked Rust changes since review")
