@@ -865,30 +865,74 @@ private unsafe def checkLayers (rt : Run.Runtime) (check : Bool → String → I
     Boxed.drawingLayers final.layouts width height layers == sky ++ [rect, rect])
     "The synchronous layer arrives first, then all layers paint in document order"
 
+private def checkSubscripts (check : Bool → String → IO Unit) : IO Unit := do
+  let base := unseen {doc := {root := some (.f64 1.25)}}
+  for density in [480, 720, 960] do
+    let w := base.step (.density ⟨density, 480⟩)
+    let [(offset, piece)] := w.presented.placed | throw (IO.userError "Missing decimal")
+    let some (digits, field) := Boxed.Page.textIn piece [] | throw (IO.userError "Missing digit field")
+    let some (at_, room, [.text start .sans size face "f64"]) :=
+        piece.fitted.placed.leaves.find? fun (_, _, shapes) => shapes.any fun
+          | .text _ _ _ _ "f64" => true
+          | _ => false
+      | throw (IO.userError "Missing f64 tag")
+    let tag := at_ + start
+    check (size == w.look.size.part 70 100 && face == w.look.color .dim &&
+      tag.y == digits.y + w.look.size.part 23 100 &&
+      tag.x == digits.x + field.width + w.d.px 2 &&
+      room.width == Font.sans.advance size "f64" &&
+      room.descent == Font.sans.descent size + w.look.size.part 23 100)
+      "The tag sits below the digits with room for the smaller font"
+    let point := w.origin + offset + tag + (⟨room.width.half, 0⟩ : Point)
+    let press (mods : UInt32) := w.step (.press point.x.count.toFloat point.y.count.toFloat 0 true 1 mods)
+    check ((press 0).m.selection.any (fun sel => sel.path == [] && sel.editing.isSome) &&
+      (press App.Mods.control).m.scrub.any (·.isFloat)) "The tag selects and scrubs the number"
+
+private def sectionArrow (w : Boxed.Window) (title : String) : IO Point := do
+  for (base, piece) in w.presented.placed do
+    for (mark, origin, room) in piece.fitted.placed.rooms do
+      if let .target .disclosure := mark then
+        let point := origin + (⟨room.width.half, 0⟩ : Point)
+        if let some hit := Boxed.hitAt piece point then
+          if w.m.at? (hit.target.path ++ [.key Kinds.name]) == some (.text title) then
+            return w.origin + base + point
+  throw (IO.userError s!"Missing arrow for {title}")
+
+private def firstTextPoint (w : Boxed.Window) (value : Value) : IO Point := do
+  for (base, piece) in w.presented.placed do
+    for (mark, origin, room) in piece.fitted.placed.rooms do
+      if let .text path := mark then
+        if w.m.at? path == some value then
+          return w.origin + base + origin + (⟨room.width.half, 0⟩ : Point)
+  throw (IO.userError "Missing editable value")
+
 private unsafe def checkScrubbing (give : Model → IO (List Model.Edit))
     (check : Bool → String → IO Unit) (text : Boxed.Window → String)
     (play : Boxed.Window → String → IO Boxed.Window) (tree : Boxed.Window) : IO Unit := do
   -- The y divisor in the sky function. One frame's worth of motion
   -- should do one layout and leave the last point before release in effect.
-  let pressed := tree.step (.press 849 485 0 true 1 App.Mods.control)
+  let divisor ← firstTextPoint tree (.f64 98)
+  let x := divisor.x.count.toFloat
+  let y := divisor.y.count.toFloat
+  let pressed := tree.step (.press x y 0 true 1 App.Mods.control)
   check (pressed.m.scrub.isSome) "Start scrubbing the sky's y divisor"
-  let burst := (List.range 40).map fun i => App.Event.move (850 + i.toFloat) 485
-  let release := App.Event.press 889 485 0 false
-  let interrupted ← Outside.batch give pressed (App.batches [.focus false, .focus true, .move 889 485])
+  let burst := (List.range 40).map fun i => App.Event.move (x + 1 + i.toFloat) y
+  let release := App.Event.press (x + 40) y 0 false
+  let interrupted ← Outside.batch give pressed (App.batches [.focus false, .focus true, .move (x + 40) y])
   check (interrupted.m.scrub.isNone && !interrupted.m.dirty && sameDocument interrupted.m.doc tree.m.doc)
     "Returning without a button-up cannot change the sky"
   let ended ← Outside.batch give pressed
-    (App.batches (burst ++ [.focus false, .focus true, .move 920 485, release]))
+    (App.batches (burst ++ [.focus false, .focus true, .move (x + 71) y, release]))
   check (ended.m.scrub.isNone && !ended.m.typingRun && ended.m.undo.length == 1 &&
-    sameDocument ended.m.doc (pressed.step (.move 889 485)).m.doc &&
+    sameDocument ended.m.doc (pressed.step (.move (x + 40) y)).m.doc &&
     sameDocument (← play ended "<c-z>").m.doc tree.m.doc)
     "Focus loss commits only earlier samples, with one undo"
   check ((pressed.step .leave).m.scrub.isSome) "Leaving the client area retains capture"
-  let single := (pressed.step (.move 889 485)).step release
-  let inputs := App.batches (burst ++ [release, .move 910 490])
+  let single := (pressed.step (.move (x + 40) y)).step release
+  let inputs := App.batches (burst ++ [release, .move (x + 61) (y + 5)])
   let [.moves positions, .single (.press _ _ 0 false ..), .moves [_]] := inputs |
     throw (IO.userError "Release must split motion batches")
-  check (positions.length == 40 && positions.map (·.x) == (List.range 40).map (fun i => 850 + i.toFloat))
+  check (positions.length == 40 && positions.map (·.x) == (List.range 40).map (fun i => x + 1 + i.toFloat))
     "Keep every position in order up to the release"
   let batch ← Outside.batch give pressed inputs
   check (batch.m.scrub.isNone && batch.m.undo.length == 1 && batch.m.dirty &&
@@ -905,15 +949,15 @@ private unsafe def checkScrubbing (give : Model → IO (List Model.Edit))
   -- picture without losing the new number. Use a controlled reply to
   -- exercise the order independently of worker and paint timings.
   let async ← Outside.AsyncEval.new
-  let prior := pressed.step (.move 889 485)
+  let prior := pressed.step (.move (x + 40) y)
   let waiting := (prior.edited [.rest { prior.m with stale := false }]).sent
   let reply : Protocol.EvalOutput :=
     ⟨updated.m.results, updated.m.layouts.val, updated.m.projectionErrors.val⟩
   async.task.set (some ⟨0, none, Task.pure (.ok reply)⟩)
   let (next, collected) ← async.sample (fun _ => pure []) (fun _ => throw (IO.userError "unexpected wait"))
-    waiting [.move 875 485, .move 869 485]
+    waiting [.move (x + 26) y, .move (x + 20) y]
   check (collected && next.m.layouts.val == updated.m.layouts.val && next.m.stale &&
-    sameDocument next.m.doc (waiting.step (.move 869 485)).m.doc &&
+    sameDocument next.m.doc (waiting.step (.move (x + 20) y)).m.doc &&
     next.m.undo.length == 1 && wrong next == [] && run sceneEdits next.frame waiting.scene == next.scene)
     "Show the last completed picture while the next sample is pending"
   let failed := {reply with projErrs := [(Kinds.name, "projection failed")]}
@@ -955,6 +999,7 @@ unsafe def smoke (rt : Run.Runtime) (give : Model → IO (List Model.Edit)) (sta
   let text (w : Boxed.Window) :=
     String.intercalate "\n" (w.presented.pieces.flatMap fun p => plainOf p.fitted.placed)
   checkStorage check
+  checkSubscripts check
   checkOpenLibraries check text
   checkAliases check
   for src in [include_str "../examples/odd-squares.gid", include_str "../examples/print-shop.gid"] do
@@ -1312,22 +1357,27 @@ unsafe def smoke (rt : Run.Runtime) (give : Model → IO (List Model.Edit)) (sta
   let tree ← openExample "<c-6>"
   Walk.presets tree
   checkLayers rt check text tree
-  let closed ← play tree "@344,57"
+  let controls ← sectionArrow tree "Flowering tree"
+  let closed ← play tree s!"@{controls.x.count},{controls.y.count}"
   check ((text closed).contains "▸ Flowering tree" && !(text closed).contains "trunk length =" &&
     (text closed).contains "▾ Program" && !closed.m.dirty && closed.m.undo.isEmpty) "Fold only the controls"
   let opened ← play closed "<space>"
   check (text opened == text tree && !opened.m.dirty) "Space reopens the section"
-  let program ← play opened "@344,345"
+  let arrow ← sectionArrow opened "Program"
+  let program ← play opened s!"@{arrow.x.count},{arrow.y.count}"
   check ((text program).contains "▸ Program" && (text program).contains "trunk length =" &&
     !(text program).contains "sky [") "Fold only the program"
-  let title ← play closed "@377,57 <end> !"
+  let heading ← firstTextPoint closed (.text "Flowering tree")
+  let title ← play closed s!"@{heading.x.count},{heading.y.count} <end> !"
   check ((text title).contains "▸ Flowering tree!") "Edit the folded title"
   let jumped ← play closed "@c:170,390"
   let some header := closed.m.selection | throw (IO.userError "Section was not selected")
   check (jumped.m.selection.any (fun s => (header.path ++ [Step.key Kinds.sectionBody]).isPrefixOf s.path)
     && (text jumped).contains "▾ Flowering tree") "Follow a branch into the folded controls"
   check (text (← play jumped "<esc>") == text closed) "Restore the fold on leaving the body"
-  let dragged ← play tree "@ch:476,77 ~496,77 ~516,77 ^"
+  let trunk ← firstTextPoint tree (.f64 97)
+  let (x, y) := (trunk.x.count, trunk.y.count)
+  let dragged ← play tree s!"@ch:{x},{y} ~{x+20},{y} ~{x+40},{y} ^"
   check (dragged.m.undo.length == 1 && !sameDocument dragged.m.doc tree.m.doc) "Scrub a number"
   check (sameDocument (← play dragged "<c-z>").m.doc tree.m.doc) "Undo the whole drag"
   checkScrubbing give check text play tree

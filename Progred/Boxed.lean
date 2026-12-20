@@ -51,7 +51,7 @@ def line (path : Path) (v : Value) (typed : Option String) : Form :=
     | some n => content .number (toString n)
     | none =>
       match v.f64? with
-      | some x => .row [content .number (Display.number x), dim " f64"]
+      | some x => .row [content .number (Display.number x), .space 2, .subscript "f64"]
       | none => content .ink ""
 
 /-- A list's elements as they're drawn: each with the place to insert

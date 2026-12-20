@@ -969,7 +969,9 @@ driven under Xvfb):
   A signed or fractional edit changes the kind and bytes together
   (`Spec.decimal_edit`). An incomplete draft shows the value still in
   use. Float fields and individual Float results use the same decimal
-  spelling, with enough places to read the value back.
+  spelling, with enough places to read the value back. A float literal's
+  `f64` subscript sits outside the editable digits. Clicking or scrubbing
+  the subscript acts on the same number.
 - The editor reads the layout directly. A drawing's shapes can be
   graphics, a closed expression returning a list of graphics, or a list
   mixing graphics and such expressions. A layer or a whole projection

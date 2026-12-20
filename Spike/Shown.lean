@@ -11,7 +11,12 @@ draws an outline and no text, which is an empty frame. -/
 def bitsOf (placed : Boxes.Placed Mark) : List (Point × String) :=
   placed.leaves.flatMap fun (origin, _, shapes) =>
     let said := shapes.filterMap fun
-      | .text start _ _ _ text => if text.isEmpty then none else some (origin + start, text)
+      | .text start _ _ _ text =>
+        if text.isEmpty then none
+        -- A subscript shares its box's baseline in plain text. A drawing
+        -- contains other shapes and keeps its labels' own coordinates.
+        else if start.y.count > 0 && shapes.tail.isEmpty then some (origin, " " ++ text)
+        else some (origin + start, text)
       | .delimiter start delim closing .. =>
         some (origin + start, match delim, closing with
           | .paren, false => "(" | .paren, true => ")"
