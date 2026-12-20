@@ -1,23 +1,13 @@
 # What to bring over from Rust
 
-## Basics
-
-### Font coverage
-
-Rust's [native editor](https://github.com/jbrownson/progred/blob/2e97eef1010a72ec3d2ce7da807cfd6497fc40e7/progred/src/fonts.rs#L5-L10) can use installed fonts for fallback. Its web build bundles the same two families as Lean. Native coverage depends on the machine.
-
-**Make the composition example readable.** The editor test commits `日本` and undoes it correctly. Both bundled fonts shape both characters as missing glyphs. A successful text round trip says nothing about what the user saw.
-
-Check that the preview and committed text draw distinct, correct glyphs and that clicking, selecting and moving the caret agree with those glyphs. Use the same font choice for measurement and drawing. This case can be fixed independently of general right-to-left editing or system font discovery. [Font check](cases.md#checking-composed-text)
-
 ## Review counts
 
-The [source tables](README.md#source-map) retain the original classification. Several Rust ranges can describe one topic. Of the original 22 deferred topics, one needs work now, one has been adopted and 20 can wait.
+The [source tables](README.md#source-map) retain the original classification. Several Rust ranges can describe one topic. Of the original 22 deferred topics, one has been adopted and 21 can wait.
 
 Count | Basics | Adopted | Keep | Decide | Defer
 --- | ---: | ---: | ---: | ---: | ---:
-Topics | 1 | 7 | 28 | 0 | 20
-Discuss rows | 3 | 13 | 46 | 0 | 79
+Topics | 0 | 7 | 28 | 0 | 21
+Discuss rows | 0 | 13 | 46 | 0 | 82
 Present rows | 0 | 3 | 76 | 0 | 0
 
 **Basics** are unfinished parts of existing editor workflows. **Adopted** means the review led to an implementation change or a regression test. **Keep** means retain the existing behavior, including deliberate differences. **Decide** needs a product choice now. **[Defer](#defer)** covers optional additions and work that needs evidence of a problem. The [laws](../../Progred/Spec.lean) and [replays](../../Spike/Play.lean) cover narrower claims than the topic headings.
@@ -175,6 +165,12 @@ Keep synchronous layout and incremental scene edits. Check the native result aga
 ## Defer
 
 **Work that needs a measured problem or a concrete consumer**
+
+### Font coverage
+
+[Rust on desktop](https://github.com/jbrownson/progred/blob/2e97eef1010a72ec3d2ce7da807cfd6497fc40e7/progred/src/fonts.rs#L1-L10) uses Parley's default system font collection. Coverage depends on the machine. Its web build bundles the same two font families as Lean.
+
+Lean's [composition test](cases.md#checking-composed-text) commits and undoes `日本`, but the bundled fonts lack both glyphs. Revisit fallback when a document needs that coverage. Measurement, caret placement and drawing should use the same fonts.
 
 ### Scheduling
 

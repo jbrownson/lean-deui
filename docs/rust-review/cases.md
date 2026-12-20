@@ -14,7 +14,7 @@ I ran the list, focus and trajectory probes against Lean at `3d9cf43`. The other
 
 ## Checks from the second pass
 
-These checks used Lean at `4f52616`. The [current priorities](decisions.md#basics) distinguish the gaps from optional extensions.
+These checks used Lean at `4f52616`. See the [review decisions](decisions.md#review-counts) for what changed and what can wait.
 
 ### Reading a type error
 

@@ -1,8 +1,8 @@
 # Rust editor review
 
-[Font fallback](decisions.md#font-coverage) is the remaining priority. The Lean editor
-cannot draw the Japanese text in its composition test.
-The [remaining deferrals](decisions.md#defer) include the reasons to wait.
+The [review](decisions.md#review-counts) has no remaining items marked
+**Basics** or **Decide**. The [deferred topics](decisions.md#defer)
+include the reasons to wait.
 All 141 **Discuss** rows and 79 **Present** rows link to a decision.
 
 The first pass after the review fixed list allocation, drag cancellation,
