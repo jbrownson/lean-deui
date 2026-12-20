@@ -3,8 +3,8 @@
 Start with the [current decisions](decisions.md). All 141 **Discuss** rows
 and 79 **Present** rows now link to a decision. The [scrub gesture](decisions.md#scrub-motion)
 now uses each motion sample. [Pasted references](decisions.md#clipboard-conflicts)
-keep their IDs. The remaining immediate question is whether
-[Undo should reverse a fold](decisions.md#fold-history).
+keep their IDs. [Folding](decisions.md#fold-history) adds no undo step.
+Back skips deleted destinations.
 
 The first pass after the review fixed list allocation, drag cancellation,
 file replacement, completion scrolling and clipboard formats. It added
@@ -36,7 +36,7 @@ Topic | Why the choice matters | Recommendation
 [Scrub trajectory](cases.md#scrub-trajectory) | Lean computes from the press and final point. Rust integrates the whole path. Moving down **after** moving right can change the number in Lean. | Keep lists of samples. Try integrating the path with a single final write, then decide whether returning to the starting column must always restore the original value. This changes a law.
 [Pane ownership](cases.md#pane-ownership) | Rust distinguishes document parts from a transient view of a place. Closing one can delete data, closing the other cannot. | Keep the document root as the graph entry and panes as ordinary projection data. Treat inspection as local state. Prefer an explicit removal command for stored parts.
 [Clipboard reach](cases.md#clipboard-and-composition) | Rust links keep only identity. Lean includes reachable definitions. | Keep Lean’s portable copies while deciding how to present a conflict between two definitions of one identity. This is independent of clipboard format.
-[History and focus](cases.md#focus-loss) | Rust can undo a fold without dirtying the file and clears selections and drafts on blur. | Cancel the gesture promptly. Preserve selection and uncommitted text on ordinary focus switches. Decide separately whether view changes belong on the undo stack.
+[History and focus](cases.md#focus-loss) | Rust can undo a fold without dirtying the file and clears selections and drafts on blur. | Cancel the gesture promptly. Preserve selection and uncommitted text on ordinary focus switches. Keep Undo for document edits.
 [Responsive drawings](cases.md#projection-and-worker-boundaries) | Rust can pass logical dimensions to a view. Lean drawings reserve a declared room and refresh the contents. | Consider a size input only where the containing layout can determine that size without asking the worker.
 [Controls and source links](cases.md#projection-and-worker-boundaries) | A stored occurrence, a computed result and the site that produced it have different editing rights. | Keep explicit source links. Any future output control needs a named writable target and an atomic handler. Do not infer an inverse.
 Rich data and host support | Multipart names, aliases, numeric subscripts, color, PNG, picture copy, zoom, themes and multiple windows have different costs. | Start with alias matching and richer display only if search or readability warrants it. Plan images together with clipping and resource ownership. Defer multi-window behavior until shared history and discard are defined.

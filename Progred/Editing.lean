@@ -1438,8 +1438,23 @@ def visit (r : Reading) (m : Model) (dest : Visit) (trail : List Visit) : Model 
   | some path => restDrawn r moved path
   | none => moved.selecting none
 
+/-- Check a return address against today's document. A focused path
+must still lead to its original storage. A selection can survive a
+change of value, but its path must still exist. -/
+def _root_.Progred.Visit.available (v : Visit) (doc : Document) (extra : Library) : Bool :=
+  v.focus.all (fun f => (f.value? doc extra).isSome) &&
+    v.selection.all (fun path => (doc.find? (Library.merge extra Builtin.library) path).isSome)
+
+/-- Skip deleted places when going back. Until the jump, undoing a
+deletion can make a place available again. A focused pane always
+has a way back to the whole document. -/
+def backTrail (m : Model) : List Visit :=
+  match m.trail.dropWhile (fun v => !v.available m.doc m.extraLib.val) with
+  | [] => if m.focus.isSome then [⟨none, none⟩] else []
+  | live => live
+
 def goBack (r : Reading) (m : Model) : Model :=
-  match m.trail with
+  match m.backTrail with
   | [] => m
   | previous :: trail => visit r m previous trail
 
@@ -1598,7 +1613,7 @@ def can (m : Model) : Command → Bool
   | .openBeside => m.focusTarget?.isSome
   | .goDefinition => m.selectedCell.isSome
   | .fieldDefinition => m.selectedField?.isSome
-  | .goBack => !m.trail.isEmpty
+  | .goBack => !m.backTrail.isEmpty
   | .findUses => m.referenceCell?.isSome
   | .browseCells => true
   | .splitPane => true

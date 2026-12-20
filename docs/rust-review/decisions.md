@@ -4,18 +4,10 @@ The [source tables](README.md#source-map) retain the original review notes. Each
 
 Original | Adopted | Keep | Decide | Defer
 --- | ---: | ---: | ---: | ---:
-Discuss | 12 | 44 | 2 | 83
+Discuss | 12 | 46 | 0 | 83
 Present | 3 | 76 | 0 | 0
 
 **Adopted** includes regression tests and the earlier numeric display fix. **Keep** records the intended behavior, including deliberate differences. **Decide** needs a product choice before implementation. **Defer** records what would make the work worth revisiting. The comparisons combine source inspection with selected reproductions. The [editor laws](../../Progred/Spec.lean) and [replays](../../Spike/Play.lean) cover narrower claims than the topic headings.
-
-## Decide
-
-### Fold history
-
-Rust can undo a fold while keeping the file clean. Lean restores selection and folds with an edit, but a fold alone adds no undo step. After typing and folding, Undo goes straight to the typing.
-
-**Recommendation** Keep Undo for edits. If restoring a previous view matters, give that to navigation history separately. This avoids making the number of undo presses depend on how much of the document the reader inspected.
 
 ## Adopted
 
@@ -135,11 +127,15 @@ Keep ordered shapes, clipping and source hits tied to the drawing actually place
 
 ### Navigation
 
-Follow visible stops in the chosen layout and reveal the destination in its own pane. [Walk](../../Spike/Walk.lean) checks exits and Tab in both directions across widths and presets.
+Follow visible stops in the chosen layout and reveal the destination in its own pane. Back records explicit jumps and skips deleted places when returning (`Spec.back_skips_missing`). [Walk](../../Spike/Walk.lean) checks exits and Tab in both directions across widths and presets.
 
 ### Undo
 
-Restore document edits, including the associated selection and folds. Keep typing runs and a continuous number drag grouped. See `undo_redo` and `scrub_drag_single_undo`. Independent folds are the open question above.
+Restore document edits, including the associated selection and folds. Keep typing runs and a continuous number drag grouped. See `undo_redo` and `scrub_drag_single_undo`. See [Fold history](#fold-history).
+
+### Fold history
+
+Rust can undo a fold while keeping the file clean. Keep Undo for edits in Lean. After typing and folding, Undo goes straight to the typing and restores the folds from before the edit. Folding, selecting and scrolling add no steps to either Undo or Back.
 
 ### Scrub bounds
 

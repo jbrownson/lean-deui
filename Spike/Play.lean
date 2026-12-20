@@ -470,6 +470,10 @@ private def checkFocusedPane (check : Bool → String → IO Unit)
   let gone ← play original "<c-z>"
   check ((text gone).contains "no longer available" && gone.m.selection.isNone)
     "Undoing the insertion leaves the focused pane explicitly empty"
+  let whole ← play gone "<c-[>"
+  check (whole.m.focus.isNone && !whole.m.can .goBack &&
+    sameDocument whole.m.doc gone.m.doc && whole.m.can .redo)
+    "A focused pane can return to the document after its only destination disappears"
   let returnedValue ← play gone "<c-s-z>"
   check (text returnedValue == "3" && sameDocument returnedValue.m.doc byTab.m.doc)
     "Redo restores the same location"
@@ -826,6 +830,26 @@ private def checkGraph (check : Bool → String → IO Unit)
   check (followed.m.focus.isSome && again.m.selection == call.m.selection &&
     sameDocument shop.m.doc again.m.doc && again.m.undo.length == shop.m.undo.length)
     "Back returns to the exact call without a document edit"
+  -- The trail leads through a use and a definition to the original order.
+  let some use := call.m.selection | throw (IO.userError "Missing call site")
+  let some removed := followed.m.write [.delete use.path]
+    | throw (IO.userError "Cannot remove the call's function")
+  let missing := (followed.edited removed.emitted).settled.sent
+  let skipped ← play missing "%360,420 <c-[>"
+  check (skipped.m.focus == definition.m.focus && skipped.m.trail.length == definition.m.trail.length &&
+    skipped.m.undo.length == missing.m.undo.length && sameDocument skipped.m.doc missing.m.doc)
+    "Back skips the deleted call site while keeping the edit"
+  let recovered ← play missing "<c-z> <c-[>"
+  check (recovered.m.focus.isNone && recovered.m.selection == call.m.selection &&
+    recovered.m.can .redo && sameDocument recovered.m.doc call.m.doc)
+    "Undo before Back makes the call site available again and preserves Redo"
+  let some source := definition.m.focus | throw (IO.userError "Missing focused definition")
+  let some removed := call.m.write [.delete source.path.dropLast]
+    | throw (IO.userError "Cannot remove the notebook entry")
+  let original ← play (call.edited removed.emitted).settled.sent "<c-[>"
+  check (original.m.focus.isNone && original.m.selection.map (·.path) == shop.m.selection.map (·.path) &&
+    !original.m.can .goBack && sameDocument original.m.doc removed.doc)
+    "Back skips a missing focused view and returns to the previous order"
   let split ← play call "<c-e> <c-s-\\>"
   let previous ← play split "<c-[>"
   let other ← play previous "<c-s-\\> <c-[>"

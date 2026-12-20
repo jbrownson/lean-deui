@@ -215,6 +215,9 @@ or a new axiom. -/
 /-- info: 'Progred.Spec.preset_perform' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.preset_perform
 
+/-- info: 'Progred.Spec.back_skips_missing' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.back_skips_missing
+
 /-- info: 'Progred.Spec.definition_back' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.definition_back
 

@@ -148,7 +148,7 @@ def heading (l : Look) (i : Nat) (menu : Menu) (opened : Bool) : Box Target :=
 
 /-- When the full bar cannot fit, Menu opens File. While open, the
 arrows on either side of the title visit the same menus as Left and Right. -/
-private def compactHeadings (l : Look) (room : Pixels) (m : Model) (back : Box Target) : List (Box Target) :=
+private def compactHeadings (l : Look) (room : Pixels) (m : Model) (back : Box Target) (canBack : Bool) : List (Box Target) :=
   let d := l.density
   let control (tag : Nat) (width : Pixels) (text : String) (active := false) : Box Target :=
     .marked (.menu tag) <| l.band width Model.bar fun given =>
@@ -158,7 +158,7 @@ private def compactHeadings (l : Look) (room : Pixels) (m : Model) (back : Box T
   match m.menu with
   | none =>
     let button := control 0 (min room (l.wide "Menu" + d.px 18)) "Menu"
-    if !m.trail.isEmpty && button.natural.width + back.natural.width ≤ room then [button, back] else [button]
+    if canBack && button.natural.width + back.natural.width ≤ room then [button, back] else [button]
   | some (i, _) =>
     let n := Menu.all.length
     let arrow := min (d.px 32) room.half.half
@@ -174,12 +174,13 @@ def menuBar (l : Look) (width : Pixels) (m : Model) : Box Target :=
   let headings := Menu.all.zipIdx.map fun (menu, i) => heading l i menu (m.menu.map (·.1) == some i)
   let back := Box.marked (Target.menu Menu.backTag) <|
     l.band (l.wide "← Back" + d.px 18) Model.bar fun _ => [l.words (d.px 9) .name "← Back"]
-  let headings := if m.trail.isEmpty then headings else back :: headings
+  let canBack := m.can .goBack
+  let headings := if canBack then back :: headings else headings
   let inset := min width (d.px 4)
   let room := width - inset
   let full := Box.row .baseline 0 headings
   let row := if full.natural.width ≤ room then full else
-    .row .baseline 0 (compactHeadings l room m back)
+    .row .baseline 0 (compactHeadings l room m back canBack)
   let used := inset + row.natural.width
   let name := (m.file.map Model.nameOf).getD "untitled"
   let name := match m.focus.map (·.place.start) with

@@ -889,10 +889,15 @@ driven under Xvfb):
   Browse Cells and Libraries (`Ctrl+L`). Field Definition inspects the key
   even when the value is itself a reference. Go to Definition follows the
   value in that case.
-  The history of each pane records the focus and selection path, leaving
-  the current document and undo history intact (`Spec.definition_back`,
-  `Spec.back_keeps_edits`). Selecting a use first tries the whole document.
-  For hidden uses the editor focuses the containing value.
+  Each jump records the pane's focus and selection path. Back checks those
+  paths against the current document, skipping missing destinations in
+  one jump. Undo can restore a destination before Back skips it. If none
+  remain, a focused pane returns to the whole document. Back leaves edits
+  and their history intact (`Spec.definition_back`, `Spec.back_skips_missing`,
+  `Spec.back_keeps_edits`). The current layout reveals the selection or
+  its nearest visible ancestor. Visits store no pixel offsets.
+  Selecting a use first tries the whole document. For hidden uses the
+  editor focuses the containing value.
 - `Graph.lean` walks from the root through stored fields, elements and
   references. It expands each reachable document definition at most once
   and counts incoming references separately, including uses as a key.

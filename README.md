@@ -351,8 +351,10 @@ both views to the top left.
 The **Navigate** menu works across the document and its libraries.
 
 - **Go to Definition** (`Ctrl+G`) follows a selected reference in this pane.
-  **Go Back** (`Ctrl+[` or the Back button) returns to the previous view.
-  Each pane has its own history. Edits survive the trip.
+  **Go Back** (`Ctrl+[` or the Back button) returns to the last place you
+  jumped from in this pane, skipping deleted places. Undo a deletion before
+  going back and you can return there again. Back reveals the destination
+  in the current layout. Selecting and scrolling add no history entries.
 - **Field Definition** (`Ctrl+Shift+L`) opens the definition of the selected
   field's key. You can also Ctrl-click its label. A plain click selects the
   value. For a local definition with a text name, choose **Rename…** to

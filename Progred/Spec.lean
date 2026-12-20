@@ -898,12 +898,13 @@ theorem drawn_plain (look : CellId → Option Value) (w : Derived.View) (l : Der
   ViewLaws.drawn_plain look w l held k hval hplain hkind hnonlit
 
 private theorem rested_view (r : Model.Reading) (m : Model) (p : Path) :
-    (Model.restDrawn r m p).focus = m.focus ∧ (Model.restDrawn r m p).trail = m.trail := by
+    let next := Model.restDrawn r m p
+    next.focus = m.focus ∧ next.trail = m.trail ∧ next.doc = m.doc ∧ next.extraLib = m.extraLib := by
   rw [Model.restDrawn]
   split
-  · exact ⟨rfl, rfl⟩
+  · exact ⟨rfl, rfl, rfl, rfl⟩
   split
-  · exact ⟨rfl, rfl⟩
+  · exact ⟨rfl, rfl, rfl, rfl⟩
   · exact rested_view r m p.dropLast
 termination_by p.length
 decreasing_by
@@ -913,23 +914,42 @@ decreasing_by
   | cons _ _ => simp
 
 private theorem visit_view (r : Model.Reading) (m : Model) (d : Visit) (trail : List Visit) :
-    (Model.visit r m d trail).focus = d.focus ∧ (Model.visit r m d trail).trail = trail := by
+    let next := Model.visit r m d trail
+    next.focus = d.focus ∧ next.trail = trail ∧ next.doc = m.doc ∧ next.extraLib = m.extraLib := by
   unfold Model.visit
   cases d.selection with
   | some path => exact rested_view r _ path
-  | none => exact ⟨rfl, rfl⟩
+  | none => exact ⟨rfl, rfl, rfl, rfl⟩
 
-/-- Following a definition remembers the source view and selection. Back
-returns to the original focus and consumes just that visit. -/
+/-- Back skips any number of missing places in a single jump, stops at
+the first available one and keeps the older visits. -/
+theorem back_skips_missing (r : Model.Reading) (m : Model) (missing : List Visit)
+    (dest : Visit) (older : List Visit) (trail : m.trail = missing ++ dest :: older)
+    (gone : ∀ v ∈ missing, v.available m.doc m.extraLib.val = false)
+    (live : dest.available m.doc m.extraLib.val) :
+    Model.perform r m .goBack = Model.visit r m dest older := by
+  simp only [Model.perform, Model.goBack, Model.backTrail, trail]
+  rw [List.dropWhile_append_of_pos (by intro v hv; simp [gone v hv])]
+  simp [live]
+
+/-- Following a definition remembers the source view and selection.
+Back returns to that source when it exists, consuming just one visit. -/
 theorem definition_back (r : Model.Reading) (m : Model) (f : Display.Focus)
-    (target : m.definitionTarget? = some f) :
+    (target : m.definitionTarget? = some f) (source : m.here.available m.doc m.extraLib.val) :
     let next := Model.perform r m .goDefinition
     let back := Model.perform r next .goBack
     next.focus = some f ∧ next.trail = m.here :: m.trail ∧
       back.focus = m.focus ∧ back.trail = m.trail := by
-  have opened := visit_view r m ⟨some f, some f.path⟩ (m.here :: m.trail)
-  simp only [Model.perform, Model.goDefinition, target, Model.goBack, opened.2]
-  exact ⟨opened.1, trivial, visit_view r _ m.here m.trail⟩
+  let next := Model.perform r m .goDefinition
+  have opened : next.focus = some f ∧ next.trail = m.here :: m.trail ∧
+      next.doc = m.doc ∧ next.extraLib = m.extraLib := by
+    simp only [next, Model.perform, Model.goDefinition, target]
+    exact visit_view r m _ _
+  refine ⟨opened.1, opened.2.1, ?_⟩
+  rw [back_skips_missing r next [] m.here m.trail opened.2.1 (by simp)
+      (by rw [opened.2.2.1, opened.2.2.2]; exact source)]
+  have returned := visit_view r next m.here m.trail
+  exact ⟨returned.1, returned.2.1⟩
 
 /-- Back navigates through the current document. Even when edits have
 intervened, it neither rolls them back nor consumes an undo or redo step. -/
@@ -937,7 +957,7 @@ theorem back_keeps_edits (r : Model.Reading) (m : Model) :
     let back := Model.perform r m .goBack
     back.doc = m.doc ∧ back.undo = m.undo ∧ back.redo = m.redo ∧ back.dirty = m.dirty := by
   simp only [Model.perform, Model.goBack]
-  cases m.trail with
+  cases m.backTrail with
   | nil => exact ⟨rfl, rfl, rfl, rfl⟩
   | cons v trail =>
     have h := Laws.visit_silent r m v trail
