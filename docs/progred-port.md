@@ -1107,13 +1107,17 @@ driven under Xvfb):
 
 Not here yet:
 
+- Safe structural Cut in two cases. [Replays](rust-review/history.md)
+  show an ordinary field losing its paste target and a refused clipboard
+  write leaving the deletion in place. The same review covers picker
+  activation, folding lists and records, and navigation after cancellation.
 - Document panes share scrolling and have no draggable divider. Their
   breakpoint uses the width of the page, even for a nested pair.
 - Names made of parts.
 - Of hover: the other places what the pointer is on is are marked for a
   cell only, the Rust version's also for the same place in a cell drawn
   twice, which one view doesn't do.
-- The remaining Rust layout nodes (`at`, `jump`, handlers).
+- The remaining Rust layout nodes (`flow`, `at`, `jump`, handlers).
 - Definitions that refer to each other in a circle; `match`, structures:
   Skinny is expressions, `let` bindings, lambdas, calls and types.
 - Of text: scripts that run right to

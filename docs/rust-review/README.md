@@ -1,9 +1,15 @@
 # Rust editor review
 
-The [review](decisions.md#review-counts) has no remaining items marked
-**Basics** or **Decide**. The [deferred topics](decisions.md#defer)
-include the reasons to wait.
-All 141 **Discuss** rows and 79 **Present** rows link to a decision.
+**Open issues from the [history and replay pass](history.md)**
+
+Cutting an ordinary field and pasting can replace its parent. A failed
+clipboard write can leave a deletion behind. Fix those first, then check
+[completion, folding and navigation](history.md#other-basics-to-take).
+
+The [original counts](decisions.md#review-counts) track decisions for
+141 **Discuss** rows and 79 **Present** rows. They omit 192 **Take**
+rows, which include recommendations for tests. The [deferred
+topics](decisions.md#defer) include the reasons to wait.
 
 The first pass after the review fixed list allocation, drag cancellation,
 file replacement, completion scrolling and clipboard formats. It added

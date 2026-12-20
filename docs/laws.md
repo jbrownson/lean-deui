@@ -501,7 +501,21 @@ def pasted_value : Prop := ∀ (m : Model) (sel : Selection) (text : String) (cl
 
 ### 4.3 Cut, then paste, gives the document back
 
-**Proved**: `Progred.Spec.cut_then_paste_restores` (via the pure outside protocol `Progred/Protocol.lean`: cutting any writable, non-cyclic inner value whose deletion leaves a pending hole copies valid GID text, and pasting it back via `Protocol.paste` restores `doc` identically). Also looked at as events: a value in a hole-preserving slot, 620 of 630 times (the 10 failures are deleting raw fields like `isa:` in Raw mode where no hole is left); text selected in a line, 64 times, 0 failures; text selected in a query, 20 of 28 failed before the fix in finding 6.
+**Proved under conditions.** [Progred.Spec.cut_then_paste_restores](../Progred/Spec.lean#L715-L728)
+starts with a writable, non-cyclic inner value selected outside text editing.
+It **assumes** that deletion leaves a hole. It proves that Cut copies valid
+GID text and that delivering the copy and pasting through the pure protocol
+restores the exact document.
+
+In the earlier event run, 620 of 630 value cases passed. The 10 failures
+involved fields like `isa:` in Raw where no hole was left. [Targeted
+replays](rust-review/history.md#how-far-it-reaches) also found ordinary
+fields in All, Plain and Raw where immediate Paste replaces the parent.
+The theorem doesn't establish that a field keeps its place or that the
+host clipboard accepted the copy.
+
+In the earlier text runs, all 64 line selections passed. Of 28 query
+selections, 20 failed before the fix in finding 6.
 
 `Spec.paste_empty` covers an empty system clipboard, including in a path
 prompt. `Spec.paste_same_text` covers pasting a text selection over itself.

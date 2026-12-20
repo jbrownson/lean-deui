@@ -1,5 +1,10 @@
 # What to bring over from Rust
 
+**Open basics from the [second pass](history.md)** include two unsafe
+Cut paths, conflicting completion inputs, missing container folds and
+navigation that loses the user's place. The counts below track the
+original decision list only. They do not measure behavior coverage.
+
 ## Review counts
 
 The [source tables](README.md#source-map) retain the original classification. Several Rust ranges can describe one topic. Of the original 22 deferred topics, one has been adopted and 21 can wait.
