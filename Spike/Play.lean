@@ -503,6 +503,19 @@ private unsafe def checkStorage (check : Bool → String → IO Unit) : IO Unit 
       "{\"root\":[0x:\"A\"]}", "{\"root\":[0x01:\"A\",0x01:\"B\"]}",
       s!"\{\"binders\":\{\"a\":{Kinds.isa.hex},\"a\":{Kinds.bytes.hex}}}"] do
     check (!(← GidText.parse input).isOk) s!"Reject ambiguous input {input}"
+  let pair := [(Kinds.name, Value.text "first"), (Kinds.name, Value.text "last")]
+  let fields : Record := Ordered.ofList pair
+  check (fields.get? Kinds.name == some (.text "first")) "Bulk construction retains the first duplicate"
+  let a := Position.between none none
+  let b := Position.between (some a) none
+  check (!sameDocument {root := some (.listOne a (.text "same"))} {root := some (.listOne b (.text "same"))})
+    "Stored list positions distinguish equal contents"
+  let binders := s!"\"binders\":\{\"a\":{Kinds.name.hex},\"b\":{Kinds.name.hex}}"
+  for key in ["root", "cells"] do
+    let single := "{" ++ binders ++ ",\"" ++ key ++ "\":{a:0x01}}"
+    check (← GidText.parse single).isOk "Two binders may name the same identity"
+    let input := "{" ++ binders ++ ",\"" ++ key ++ "\":{a:0x01,b:0x02}}"
+    check (!(← GidText.parse input).isOk) "Reject two spellings of a duplicate identity"
   for length in [0, 1, 7, 8, 9, 16] do
     let bytes := List.replicate length 255
     let u := Value.literal Kinds.u64 bytes
@@ -676,6 +689,63 @@ private def browser? (w : Boxed.Window) : Option Browser :=
   match w.m.prompt with
   | some (.browse b) => some b
   | _ => none
+
+private def checkSearch (check : Bool → String → IO Unit)
+    (play : Boxed.Window → String → IO Boxed.Window) (blank : Boxed.Window) : IO Unit := do
+  for (query, spelling) in [("*", "×"), ("×", "×"), ("<=", "≤"), ("==", "="), ("->", "→")] do
+    let some op := Builtin.functions.find? (·.symbol == some spelling)
+      | throw (IO.userError s!"Missing operator {spelling}")
+    let found ← play blank s!"<c-l> {query} <enter>"
+    let called ← play blank s!"<tab> {query} <enter>"
+    check ((browser? found).any (·.view == .definition op.id) &&
+      called.m.at? [.key Kinds.function] == some (.cell op.id))
+      s!"Find the same operator by {query} in the browser and picker"
+  let some times := Builtin.functions.find? (·.symbol == some "×")
+    | throw (IO.userError "Missing multiplication")
+  let some nat := Builtin.functions.find? (·.name == "Nat")
+    | throw (IO.userError "Missing Nat")
+  let other ← CellId.new
+  let kind ← CellId.new
+  let hidden := Builtin.kind "Hidden" []
+  let localCells := ({} : Std.ExtTreeMap CellId Value).insert times.id (Builtin.named "mine")
+    |>.insert other (Builtin.named "mine")
+    |>.insert nat.id (Builtin.named "renamed")
+  let extra := [(other, hidden), (kind, Builtin.kind "Visible" []), (kind, hidden)]
+  let w := unseen {doc := {cells := localCells}, extraLib := ⟨extra⟩}
+  let offers ← play w "<tab> mine"
+  check ((offers.m.offers.filter (fun o => o.text == "mine" && !o.isNew)).map (·.detail) == ["cell", "cell"] &&
+    (w.m.kindsOffered.filter (fun x => x.1 == kind || x.1 == other)) == [(kind, "Visible")])
+    "Offer each visible identity once, even when two names match or an earlier definition changes kind"
+  let renamed ← play w "<tab> renamed"
+  check ((renamed.m.offers.filter (fun o => o.text == "renamed" && !o.isNew)).map (·.detail) == ["cell"])
+    "A replacement for a built-in type uses its own kind"
+  let star ← play w "<c-l> *"
+  check ((browser? star).any (fun b => (star.m.browseRows b).isEmpty) &&
+    (w.m.symbolOffers [] "*").isEmpty) "A shadowed operator has no stale keyboard alias"
+
+private def checkListGaps (check : Bool → String → IO Unit)
+    (play : Boxed.Window → String → IO Boxed.Window) : IO Unit := do
+  let items := [Value.text "a long first item", Value.text "a long second item"]
+  let w := unseen {doc := {root := some (.listOf items)}} 215
+  let mut tested := 0
+  for (base, piece) in w.presented.placed do
+    for (mark, origin, room) in piece.fitted.placed.rooms do
+      let some o := mark.stop? | continue
+      unless o.kind == .insertion && room.ascent == 0 && room.width.count > 0 do continue
+      let point := w.origin + base + origin + (⟨room.width.half, room.descent.half⟩ : Point)
+      let over ← play w s!"~{point.x.count},{point.y.count}"
+      let hover := over.hovered over.laid
+      let some (.occurrence target at_ extent) := hover | throw (IO.userError "Missing list gap")
+      let line := w.d.px 1
+      let y := at_.y + (extent.descent - line).half
+      check (target == o && (over.paneHighlights over.presented over.view true hover).1 ==
+        [.fill (rectangle at_.x y extent.width line) Editor.hoverRing])
+        "A stacked insertion previews one line inside the gap"
+      let picked ← play over s!"@{point.x.count},{point.y.count}"
+      check (picked.m.selection.any (fun sel => sel.path == o.path && sel.stage == .pending) &&
+        sameDocument picked.m.doc w.m.doc) "Pressing a list gap opens its own empty slot"
+      tested := tested + 1
+  check (tested == 3) "Check insertion before, between and after stacked elements"
 
 private def checkLabels (check : Bool → String → IO Unit) (text : Boxed.Window → String)
     (play : Boxed.Window → String → IO Boxed.Window) : IO Unit := do
@@ -1383,6 +1453,8 @@ unsafe def smoke (rt : Run.Runtime) (give : Model → IO (List Model.Edit)) (sta
   checkScrubbing give check text play tree
   checkFields check text play
   checkLabels check text play
+  checkSearch check play blank
+  checkListGaps check play
   IO.println "Editor examples passed"
 
 /-- With arguments, plays each as a step, from an empty document, or from

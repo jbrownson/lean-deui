@@ -811,7 +811,9 @@ driven under Xvfb):
   alone. Brackets point to the enclosing value. Ordinary gaps clear the
   selection on click (`Spec.whitespace`, `Spec.press_nothing`). Spaces
   in editable text and the insertion strips between list elements are
-  intentional targets. A cell's other occurrences get a fainter wash.
+  intentional targets. Hovering a stacked list's insertion strip draws a
+  thin line. Press anywhere in the strip to open that slot.
+  A cell's other occurrences get a fainter wash.
   There is no preview during a menu, prompt or drag, or on the selection.
 - A press with the command key (Ctrl or Cmd) picks the value pressed
   into the place that's open for one: a hole being filled takes any
@@ -893,6 +895,12 @@ driven under Xvfb):
   references. It expands each reachable document definition at most once
   and counts incoming references separately, including uses as a key.
   The catalog also includes disconnected cells, loaded files and built-ins.
+  The browser and expression picker accept printed operators and their
+  keyboard spellings (`×` or `*`, `≤` or `<=`, `→` or `->`, `=` or `==`).
+  Completion resolves each ID before offering kinds, names and operator
+  shortcuts. A document definition wins over an import, and the first
+  import wins over later imports and built-ins. Distinct IDs with the
+  same name remain available.
   Library definitions can be inspected by following links on the browser
   card even in a blank document. A jump into the editor requires a real path
   to the selected cell ID (`Spec.browsed_definition`, `Spec.browse_no_edit`).

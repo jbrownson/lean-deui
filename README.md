@@ -361,8 +361,9 @@ The **Navigate** menu works across the document and its libraries.
 - **Find References** (`Ctrl+Shift+G`) lists uses of the selected cell,
   including field keys. Choose one to jump there. A shared definition is
   searched once, even if several references lead to it.
-- **Browse Cells and Libraries** (`Ctrl+L`) searches by name, abbreviation or
-  cell ID. Choose **Libraries** or press Tab to see imported files and
+- **Browse Cells and Libraries** (`Ctrl+L`) searches by name, abbreviation,
+  cell ID or operator. Try `*` or `×` to find `multiply`.
+  Choose **Libraries** or press Tab to see imported files and
   built-ins. Use the wheel or arrow keys, then click a row or press Return
   to inspect a cell or follow a link. `Ctrl+[` restores the previous search.
   Escape closes the browser. **Open definition** appears when a path from

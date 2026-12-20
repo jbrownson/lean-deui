@@ -1165,7 +1165,14 @@ def paneHighlights (w : Window) (page : Page) (v : View) (active : Bool)
           h.cell.isSome && cellOf o == h.cell && h.cell != chosen && o != h && !piece.isSelected o
     | none => []
   let pointed := match hover with
-    | some (_, at_, room) => hoverOutline.shapes w.d at_ room
+    | some (o, at_, room) =>
+      -- The blank strip between stacked items has its baseline at the
+      -- top. An inline comma has an ascent and keeps its token outline.
+      if o.kind == .insertion && room.ascent == 0 then
+        let height := min room.descent (w.d.px 1)
+        let top := at_.y + (room.descent - height).half
+        [.fill (rectangle at_.x top room.width height) Editor.hoverRing]
+      else hoverOutline.shapes w.d at_ room
     | none => []
   -- Drawing → Source: hovering a linked graphic highlights its source cell/path.
   let fromLink := match pointedAt with

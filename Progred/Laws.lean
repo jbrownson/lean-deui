@@ -551,8 +551,6 @@ theorem contextualOffers_valid (m : Model) (path : Path) (query : String) (choic
   · cases h
   split at h
   · simp only [List.mem_singleton] at h; subst o; exact putNew_valid m path Kinds.evaluation
-  dsimp only at h
-  generalize List.find? _ Builtin.functions = found at h
   split at h
   · cases h
   · exact functionOffers_valid m _ path _ _ h

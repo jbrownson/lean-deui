@@ -205,27 +205,41 @@ def nameMatch? (query text : String) : Option NameMatch :=
 def matchRank (query text : String) : Option Nat :=
   if query.isEmpty then some 1 else (nameMatch? query text).map NameMatch.rank
 
+/-- Visit only the definitions that win lookup, before filtering by kind.
+Two different cells with the same name are both candidates. -/
+private def visibleCells (m : Model) (lib : Library) : Library := Id.run do
+  let mut seen : Std.TreeSet CellId := {}
+  let mut visible := #[]
+  for (c, v) in lib do
+    if m.doc.cells.contains c || seen.contains c then continue
+    seen := seen.insert c
+    visible := visible.push (c, v)
+  return visible.toList
+
+private def builtinVisible (m : Model) (c : CellId) : Bool :=
+  !m.doc.cells.contains c && !m.extraLib.val.any (·.1 == c)
+
 /-- The document's cells in name order, followed by the library's values,
 lambdas and functions in the order the library supplies them. -/
 def namedCells (m : Model) : List (CellId × String × Value) :=
-  let doc := m.doc.cells.toList.filterMap fun (c, v) => (m.doc.name? m.library c).map (c, ·, v)
-  let lib := m.library.filterMap fun (c, v) =>
+  let named (entry : CellId × Value) := do
+    let name ← (entry.2.field? Kinds.name).bind Value.text?
+    guard (!name.isEmpty)
+    return (entry.1, name, entry.2)
+  let doc := m.doc.cells.toList.filterMap named
+  let lib := (m.visibleCells m.library).filterMap fun (c, v) =>
     if v.kind? == some Kinds.valueWrapper || v.kind? == some Kinds.leanFunction || v.kind? == some Kinds.lambda then
-      (m.doc.name? m.library c).map (c, ·, v)
+      named (c, v)
     else none
   doc.mergeSort (fun a b => a.2.1 ≤ b.2.1) ++ lib
 
-/-- The kinds a new record can be of: the library's (including external
-library documents) and the document's defs. -/
+/-- The kinds a new record can be of, in built-in, imported and document
+order after resolving shadowed definitions. -/
 def kindsOffered (m : Model) : List (CellId × String) :=
-  let builtin := Builtin.kinds.map fun (k, _) => (k, m.doc.shown m.library k)
-  let libExtra := m.library.filterMap fun (c, v) =>
-    if v.kind? == some Kinds.def_ && !(Builtin.kinds.any (·.1 == c)) then
-      some (c, m.doc.shown m.library c)
-    else none
-  let doc := m.doc.cells.toList.filterMap fun (c, v) =>
+  let builtin := Builtin.kinds.filter (m.builtinVisible ·.1)
+  let kinds (cells : Library) := cells.filterMap fun (c, v) =>
     if v.kind? == some Kinds.def_ then some (c, m.doc.shown m.library c) else none
-  builtin ++ libExtra ++ doc
+  kinds builtin ++ kinds (m.visibleCells m.extraLib.val) ++ kinds m.doc.cells.toList
 
 /-- Turn a single declared custom offer value (from a field or kind def's
 `offers` list) into a picker `Offer` at `path`. -/
@@ -404,7 +418,8 @@ def cellOffers (m : Model) (path : Path) : List Offer :=
   others.flatMap fun (c, name, v) =>
     let reference := referenceOffer path c name ((v.kind?.map (m.doc.shown m.library)).getD "cell")
     -- A function with no parameters is a type: there's nothing to call.
-    let isType := ((Builtin.function? c).map (·.params.isEmpty)).getD false
+    let isType := v.kind? == some Kinds.leanFunction &&
+      ((Builtin.function? c).map (·.params.isEmpty)).getD false
     if isType then [{ reference with detail := "type" }]
     else if v.kind? == some Kinds.lambda || v.kind? == some Kinds.leanFunction then
       functionOffers site path c name
@@ -449,6 +464,16 @@ values. An empty query preserves the order supplied by the document. -/
 def matchingOffers (query : String) (offers : List Offer) : List Offer :=
   if query.isEmpty then offers else searchOffers query [] [] [] offers
 
+/-- The browser and picker accept the same printed and keyboard spellings. -/
+private def operatorFor? (m : Model) (query : String) : Option Builtin.Function :=
+  let symbol := match query with
+    | "*" => "×"
+    | "<=" => "≤"
+    | "->" => "→"
+    | "==" => "="
+    | s => s
+  Builtin.functions.find? fun f => f.symbol == some symbol && f.name != query && m.builtinVisible f.id
+
 /-- A notebook entry can start a calculation with '='. Inside an
 expression the same key denotes equality. Operators can be typed as
 drawn or with their keyboard equivalents. -/
@@ -458,13 +483,7 @@ def symbolOffers (m : Model) (path : Path) (query : String) : List Offer :=
       (m.doc.root.bind Value.kind?) == some Kinds.notebook then
     [⟨"evaluation", "kind", true, fun m => m.putNew path Kinds.evaluation⟩]
   else
-    let symbol := match query with
-      | "*" => "×"
-      | "<=" => "≤"
-      | "->" => "→"
-      | "==" => "="
-      | s => s
-    match Builtin.functions.find? (fun f => f.symbol == some symbol && f.name != query) with
+    match m.operatorFor? query with
     | none => []
     | some f => functionOffers (m.functionSite path) path f.id f.name
 
@@ -1492,13 +1511,15 @@ def browseRows (m : Model) (b : Browser) : List Graph.Row :=
   let rows := Graph.rows m b.view
   let query := b.query.text
   if query.isEmpty then rows else
+    let operator := (m.operatorFor? query).map (·.id)
     let scores := rows.filterMap fun row => do
       if row.name == query || row.cell.any (·.hex == query) then return (row, 0)
-      if let some rank := matchRank query row.name then return (row, rank + 1)
+      if operator.isSome && row.cell == operator then return (row, 1)
+      if let some rank := matchRank query row.name then return (row, rank + 2)
       let q := query.toLower
       let detail := if row.cell.isSome then (row.detail.splitOn "…").headD "" else row.detail
       guard (detail.toLower.contains q || (q.length ≥ 5 && row.cell.any (·.hex.contains q)))
-      return (row, 4)
+      return (row, 5)
     (scores.mergeSort (fun a b => a.2 ≤ b.2)).map Prod.fst
 
 /-- Prefer a use in the whole document. If a projection hides it, show
