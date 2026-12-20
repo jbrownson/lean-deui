@@ -1,10 +1,10 @@
 # Rust editor review
 
-Start with the [current decisions](decisions.md). All 141 **Discuss** rows
-and 79 **Present** rows now link to a decision. The [scrub gesture](decisions.md#scrub-motion)
-now uses each motion sample. [Pasted references](decisions.md#clipboard-conflicts)
-keep their IDs. [Folding](decisions.md#fold-history) adds no undo step.
-Back skips deleted destinations.
+Start with the [three unfinished basics](decisions.md#basics). The editor
+drops the expected type from a Lean error, offers a lookalike label for
+library imports and cannot draw the Japanese text in its composition test.
+The [remaining deferrals](decisions.md#defer) include the reasons to wait.
+All 141 **Discuss** rows and 79 **Present** rows link to a decision.
 
 The first pass after the review fixed list allocation, drag cancellation,
 file replacement, completion scrolling and clipboard formats. It added

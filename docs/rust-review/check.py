@@ -38,7 +38,7 @@ def decisions():
             status = line[3:]
         if line.startswith("### "):
             slug = "-".join(line[4:].lower().split())
-            if slug in topics or status not in {"Adopted", "Keep", "Decide", "Defer"}:
+            if slug in topics or status not in {"Basics", "Adopted", "Keep", "Decide", "Defer"}:
                 sys.exit(f"Check topic in decisions.md: {line}")
             topics[slug] = status
     return topics
@@ -88,6 +88,7 @@ def check():
             sys.exit(f"{name} stops at {expected - 1} of {size} lines")
     print(f"{len(sizes)} files, {sum(map(len, ranges.values()))} ranges, {sum(sizes.values())} lines")
     print(dict(counts))
+    print(f"Topics: {dict(Counter(topics.values()))}")
     for decision, statuses in rows.items():
         print(f"{decision}: {sum(statuses.values())} rows {dict(statuses)}")
     changes = git("diff", "--name-status", PIN, "--", "*.rs").decode()

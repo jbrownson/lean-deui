@@ -12,6 +12,52 @@ I ran the list, focus and trajectory probes against Lean at `3d9cf43`. The other
 * [Navigation](../../Spike/Walk.lean) checks both Tab directions and arrow exits on all five examples in All, Plain and Raw at 360, 640 and 1100 pixels. [Editor tests](../../Spike/Play.lean) also cover a lost release during a scrub, wheel input over offers, composition in a document and prompts, a projected record's extra label at four widths, library shadowing, superseded errors and a successful retry. A real input method still needs a desktop check.
 * A nested custom choice now exercises a field omitted by the narrow layout. The test clicks its fallback label, edits, resizes and undoes. Root notebooks keep extra fields with the entry control and exercise edits to both. The original review cases below describe the earlier versions and include follow-up work.
 
+## Checks from the second pass
+
+These checks used Lean at `4f52616`. The [current priorities](decisions.md#basics) distinguish the gaps from optional extensions.
+
+### Reading a type error
+
+```sh
+.lake/build/bin/progred_play '<tab> <enter> = <tab> not <tab> "no <enter>' '%360,420'
+```
+
+The editor marks `"no"` and displays `Application type mismatch: The argument "no"`. Inspecting the same evaluation's [Outcome.failed](../../Progred/Outside.lean#L54-L63) showed that Lean supplied `has type String` and `but is expected to have type Bool`. Replacing `not` with `sqrt` produced the same visible message even though the expected type changed to `Float`. The loss occurs when [formatting the inline result](../../Progred/Boxed.lean#L380).
+
+Check that both full messages can be read, including after resize, and that fixing the argument clears the previous error. An error without a mapped occurrence must still be readable.
+
+### Creating an import
+
+```sh
+dir=$(mktemp -d)
+play=.lake/build/bin/progred_play
+"$play" '<tab> { libraries' '<enter> [ "missing.gid <enter>' ">$dir/book.gid"
+"$play" "$dir/book.gid" '<c-l> <tab> missing.gid'
+"$play" --lib "$dir/missing.gid" "$dir/book.gid" '<c-l> <tab> missing.gid'
+```
+
+The first command offers `new libraries (label)`. Inspect the saved binder and compare it to [Kinds.libraries](../../Progred/Kinds.lean#L64). The two IDs differ. [Label completion](../../Progred/Editing.lean#L566-L583) offers no built-in match here, so [libraryPaths](../../Progred/Kinds.lean#L161-L164) sees no import on reopen. The explicit flag does try the file. Its error goes to stderr and the browser shows zero results.
+
+For precedence, create a file with a named cell, copy it and change just the name in the copy, preserving the ID. Supply both files with repeated `--lib` flags, then try the same order in a root list keyed by `Kinds.libraries`. In both trials the browser showed the later file's name and origin. [loadLibraries](../../Progred/Outside.lean#L254-L267) prepends each file. [lookup_eq](../../Progred/Derived/Links.lean#L51) describes the merged order. The command-line group precedes the document's imports, as [open_libraries](../../Progred/Spec.lean#L1288-L1295) requires.
+
+### Checking composed text
+
+The [composition test](../../Spike/Play.lean#L551-L562) checks preview, cancellation, commit and undo. Shaping `日本` with HarfBuzz returned glyph IDs `0 0` for each of `assets/NotoSans-Regular.ttf` and `assets/NotoSansMono-Regular.ttf`. [Native text](../../native/text.c#L203-L214) tries those two fonts. This is a glyph check, independent of whether a desktop input method delivers the events.
+
+Extend the [Rust glyph check](https://github.com/jbrownson/progred/blob/2e97eef1010a72ec3d2ce7da807cfd6497fc40e7/progred/src/tests/fonts.rs#L1-L59) to the text in this test. Check glyph IDs as well as advances. A missing glyph can occupy space.
+
+### Editing a list
+
+```sh
+dir=$(mktemp -d)
+.lake/build/bin/progred_play '<tab> [ 1 <enter> <enter> 3 <enter>' ">$dir/before.gid" \
+  '<s-enter> 2 <enter>' ">$dir/during.gid" '<c-x> <back>' ">$dir/after.gid" \
+  '<c-z>' '<c-s-z>'
+cmp "$dir/before.gid" "$dir/after.gid"
+```
+
+The middle entry got position `0xa0`. The neighbors kept `0x80` and `0xc0`. After cutting the inserted entry and removing its hole, the files matched byte for byte. Undo restored the middle entry and Redo removed it again. This exercises one stored-list edit. [Computed slices](decisions.md#list-operations) are a separate feature.
+
 ## List positions
 
 **Reproduced.** [Position.spread](../../Progred/Gid.lean#L127-L135) scales into 65,536 slots regardless of length. [Value.listOf](../../Progred/Gid.lean#L705-L708) gives the resulting pairs to an ordered map. This is a silent loss **during construction**. A later save and reload can faithfully preserve that already-shortened document.

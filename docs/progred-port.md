@@ -905,8 +905,9 @@ driven under Xvfb):
   The browser and expression picker accept printed operators and their
   keyboard spellings (`×` or `*`, `≤` or `<=`, `→` or `->`, `=` or `==`).
   Completion resolves each ID before offering kinds, names and operator
-  shortcuts. A document definition wins over an import, and the first
-  import wins over later imports and built-ins. Distinct IDs with the
+  shortcuts. The first matching definition in the merged library wins.
+  [File loading](rust-review/cases.md#creating-an-import) puts later files
+  first within each group of imports. Distinct IDs with the
   same name remain available.
   Library definitions can be inspected by following links on the browser
   card even in a blank document. A jump into the editor requires a real path
@@ -958,7 +959,7 @@ driven under Xvfb):
   document’s `libraries` field on startup and Open). Relative paths resolve beside
   the file. New and examples drop file-specific libraries. Command-line
   libraries persist (`Spec.open_libraries`). The document takes precedence
-  over external libraries, which take precedence over built-ins. This
+  over command-line libraries, then document imports, then built-ins. This
   order applies to editing, forms, and definitions opened by a fold
   (`Derived.lookup_eq`, `Derived.target_fold`, `Spec.projected_page`).
 - At an empty root, All Projections and Plain offer Notebook, Library,

@@ -1,13 +1,38 @@
 # What to bring over from Rust
 
-The [source tables](README.md#source-map) retain the original review notes. Each **Discuss** and **Present** row links here. Several rows can describe one choice. The counts below are rows, including rows that cover several files.
+## Basics
 
-Original | Adopted | Keep | Decide | Defer
---- | ---: | ---: | ---: | ---:
-Discuss | 12 | 46 | 0 | 83
-Present | 3 | 76 | 0 | 0
+These three gaps affect existing workflows, in priority order.
 
-**Adopted** includes regression tests and the earlier numeric display fix. **Keep** records the intended behavior, including deliberate differences. **Decide** needs a product choice before implementation. **Defer** records what would make the work worth revisiting. The comparisons combine source inspection with selected reproductions. The [editor laws](../../Progred/Spec.lean) and [replays](../../Spike/Play.lean) cover narrower claims than the topic headings.
+### Error navigation
+
+**Show the full Lean error first.** Entering `not "no"` shows only `Application type mismatch: The argument "no"`. Lean supplied both `String` and the expected `Bool`. [The editor shortens the message](../../Progred/Display.lean#L462-L470) and offers no way to read the rest.
+
+Keep the short inline message. Make the full message available from the failed evaluation, including at narrow widths. Use Lean's wording. A jump can come later, limited to the occurrence [already marked by the editor](../../Progred/Derived/Part.lean#L92-L100) when one exists. [Reproduction](cases.md#reading-a-type-error)
+
+### Library imports
+
+**Make an import possible to create and check in the editor.** Typing `libraries` on a fresh root record offers only a new label. Its ID differs from the one the loader reads. Even a correctly keyed import that fails to load is reported only on stderr.
+
+Offer the existing field at the root. Save, reopen and verify the imported cell's origin in the browser. A missing or malformed file should be visible there with its path and the loader's error. Leave unrelated imports usable. A [layout designer](#library-authoring) can wait. [Reproduction and import order](cases.md#creating-an-import)
+
+### Font coverage
+
+**Make the composition example readable.** The editor test commits `日本` and undoes it correctly. Both bundled fonts shape both characters as missing glyphs. A successful text round trip says nothing about what the user saw.
+
+Check that the preview and committed text draw distinct, correct glyphs and that clicking, selecting and moving the caret agree with those glyphs. Use the same font choice for measurement and drawing. This case can be fixed independently of general right-to-left editing or system font discovery. [Font check](cases.md#checking-composed-text)
+
+## Review counts
+
+The [source tables](README.md#source-map) retain the original classification. Several Rust ranges can describe one topic. The review split one of the original 22 deferred topics into library imports and layout authoring. Three topics need work now and 20 can wait.
+
+Count | Basics | Adopted | Keep | Decide | Defer
+--- | ---: | ---: | ---: | ---: | ---:
+Topics | 3 | 6 | 28 | 0 | 20
+Discuss rows | 5 | 12 | 46 | 0 | 78
+Present rows | 0 | 3 | 76 | 0 | 0
+
+**Basics** are unfinished parts of existing editor workflows. **Adopted** means the review led to an implementation change or a regression test. **Keep** means retain the existing behavior, including deliberate differences. **Decide** needs a product choice now. **[Defer](#defer)** covers optional additions and work that needs evidence of a problem. The [laws](../../Progred/Spec.lean) and [replays](../../Spike/Play.lean) cover narrower claims than the topic headings.
 
 ## Adopted
 
@@ -23,7 +48,7 @@ Try Ctrl+L then `*`, `×`, `<=`, `==` or `->`. The browser and expression picker
 
 ### Library precedence
 
-Resolve by ID before asking whether a cell is a kind, a function or an ordinary value. Document definitions win, then the first imported definition, then built-ins, as in [lookup_eq](../../Progred/Derived/Links.lean). A local replacement for multiply no longer leaves a phantom built-in call or `*` shortcut. A plain cell replacing `Nat` no longer appears as a type. Two IDs named alike remain separate choices. [checkSearch](../../Spike/Play.lean#L693) covers these cases.
+Resolve by ID before asking whether a cell is a kind, a function or an ordinary value. [lookup_eq](../../Progred/Derived/Links.lean) takes the document definition, then the first match in the merged library. [File loading order](#library-imports) determines which import that is. A local replacement for multiply no longer leaves a phantom built-in call or `*` shortcut. A plain cell replacing `Nat` no longer appears as a type. Two IDs named alike remain separate choices. [checkSearch](../../Spike/Play.lean#L693) covers these cases.
 
 ### Insertion gaps
 
@@ -155,41 +180,49 @@ Keep synchronous layout and incremental scene edits. Check the native result aga
 
 ## Defer
 
+**Work that needs a measured problem or a concrete consumer**
+
 ### Scheduling
 
-Revisit explicit wakeups, timers and cancellation when measured idle work or delayed responses warrant them. Specify which results may remain visible during a refresh before adding progress previews.
+The [main loop](../../Progred/Main.lean) checks for answers every 16 ms while busy and waits for events when idle. Revisit explicit wakeups, timers and cancellation when measured idle work or delayed responses warrant them. Specify which results may remain visible during a refresh before adding progress previews.
 
 ### More dependencies
 
-Measure actual invalidation on a representative edit first. Finer tracking needs a law for absent keys becoming present, including lookups that start succeeding in a higher-priority library. Existing correctness laws say little about cost.
+Start from the [known costs](../progred-port.md#what-the-page-costs) and measure a representative slow edit first. Finer tracking needs a law for absent keys becoming present, including lookups that start succeeding in a higher-priority library. Existing correctness laws say little about cost.
 
-### Multiple windows
+### Handler routing
 
-Define who owns edits, history and discard when two windows share a file before adding New Window or a second owner.
+The editor already routes wheel input to the browser, offers or the pane under the pointer. Wait for an actual nested control that must return unconsumed samples to its parent. Then specify ordering, clipping and capture across the boundary.
 
-### Pictures
+### Projection chains
 
-Plan raster data, decoded image lifetime and clipped copy together. Establish what to export when a selection extends beyond the viewport. Existing vector drawings can continue independently.
+Wait for a use case requiring two providers for the same value. Define priority, decline and fallback before composing them. Every stored field still needs an editing path.
 
-### Appearance
+### List operations
 
-Revisit themes, zoom and persistent preferences with contrast and readability checks across densities. A system palette change needs defined behavior for an open document.
+The [Rust test](https://github.com/jbrownson/progred/blob/2e97eef1010a72ec3d2ce7da807cfd6497fc40e7/progred/src/libraries/tests/list.rs#L35-L66) concerns positions in the results of evaluated prepend and tail operations. In the editor, [inserting and cutting a middle element](cases.md#editing-a-list) preserved both neighbors' positions. Revisit slicing when a command needs to move a range or a computed list needs stable source addresses.
 
-### Rich names
+### Tree ranges
 
-Operator aliases cover a concrete search gap. Before adding multipart names or aliases authored in a document, specify how a user searches, edits and disambiguates each part.
+Rust's tree sliders track endpoints across leaves. Wait for a control that actually needs a hierarchical range before specifying how it behaves when leaves move or disappear.
+
+### Float32
+
+Add a distinct literal type only for a Lean use case needing that precision. It needs storage, spelling, completion and scrub coverage together.
+
+**Optional editing and layout features**
 
 ### Related occurrences
 
 Keep highlighting identical cell IDs. Extending this to corresponding descendants under several references needs an unambiguous rule for hidden and repeated paths.
 
-### Handler routing
+### Rich names
 
-Wait for an actual nested control that must return unconsumed samples to its parent. Then specify ordering, clipping and capture across the boundary.
+Operator aliases cover a concrete search gap. Before adding multipart names or aliases authored in a document, specify how a user searches, edits and disambiguates each part.
 
-### Touch
+### Library authoring
 
-The host would need contact identity, gesture phase and units for pinch, rotation or simultaneous pointers. A mouse replay alone cannot validate them.
+An authored layout can already refer to fields. Consider a dedicated template editor when building a specific layout through ordinary fields proves awkward. [Importing a file](#library-imports) is a separate gap.
 
 ### Dividers
 
@@ -197,35 +230,21 @@ Before enabling drag handles, decide which sizes are saved with the document and
 
 ### More pane layouts
 
-Try nested rows, columns and sized parts when a document needs more than the existing arrangement. Preserve a visible selection and independent scrolling under resize.
-
-### Projection chains
-
-Wait for a use case requiring two providers for the same value. Define priority, decline and fallback before composing them. Every stored field still needs an editing path.
-
-### Font coverage
-
-Collect examples of missing glyphs and script-specific caret failures. Any fallback must agree between measurement, drawing and caret placement in [native text](../../native/text.c).
+[Authored panes](../../Progred/Display.lean) can already nest pairs. Add explicit rows, columns or size requests when a document needs more control over the arrangement. Preserve a visible selection and independent scrolling under resize.
 
 ### Controls
 
 Start with a concrete writable target and an explicit handler. Require atomic writes, undo, read-only behavior and cancellation. Do not derive inverse edits from arbitrary Lean output.
 
-### Tree ranges
-
-Define stable endpoints under insertion, deletion, collapse and temporary disappearance before adding selection across several leaves.
-
 ### Colors
 
-A swatch can be useful on its own. A picker also needs keyboard access, clipping and a single reversible edit. Revisit with a real color authoring workflow.
+Drawings already accept numeric colors, `rgb` and `opacity`. A swatch can be useful on its own. A picker also needs keyboard access, clipping and a single reversible edit. Revisit with a real color authoring workflow.
 
-### Library authoring
+**Additional graphics and platform support**
 
-Opening, browsing and importing are separate from designing a library. Add authoring tools when a concrete definition or projection proves awkward to build with ordinary fields.
+### Pictures
 
-### Float32
-
-Add a distinct literal type only for a Lean use case needing that precision. It needs storage, spelling, completion and scrub coverage together.
+Plan raster data, decoded image lifetime and clipped copy together. Establish what to export when a selection extends beyond the viewport. Existing vector drawings can continue independently.
 
 ### More graphics
 
@@ -235,10 +254,14 @@ Add individual paths, gradients, transforms or layout primitives when a drawing 
 
 A size-aware view needs dimensions the containing layout can determine before invoking the worker. Avoid making measurement depend on the asynchronous answer.
 
-### List operations
+### Appearance
 
-Position-preserving slices become useful for structural range commands. Decide how to handle collisions at the destination before adding those commands.
+Revisit themes, zoom and persistent preferences with contrast and readability checks across densities. A system palette change needs defined behavior for an open document.
 
-### Error navigation
+### Touch
 
-Jump to a stored cause when Lean supplies a reliable mapping to an occurrence. Repeated references and computed results make guessing the target risky.
+The host would need contact identity, gesture phase and units for pinch, rotation or simultaneous pointers. A mouse replay alone cannot validate them.
+
+### Multiple windows
+
+Define who owns edits, history and discard when two windows share a file before adding New Window or a second owner.
