@@ -35,8 +35,8 @@ has isn't kept here: there's the one text, the document's, and the caret
 is somewhere in it. Only what's typed that the document hasn't is kept as
 text: a query, or a line that can't be written as typed. -/
 inductive Editing where
-  /-- A query a picker answers, and which of its offers is chosen. -/
-  | query (typed : Deui.Field) (choice : Nat := 0)
+  /-- A query a picker answers, and which row was explicitly chosen, if any. -/
+  | query (typed : Deui.Field) (choice : Option Nat := none)
   /-- The caret in a line of the document's (text, a number, a name):
   where it is, and where what's selected of the text is anchored. `rested`
   is whether nothing's been done in the line since the selection came to
@@ -55,9 +55,11 @@ def picker : Editing → Bool
   | .query .. => true
   | _ => false
 
-def choice : Editing → Nat
+def chosen : Editing → Option Nat
   | .query _ choice => choice
-  | _ => 0
+  | _ => none
+
+def choice (e : Editing) : Nat := e.chosen.getD 0
 
 def rested : Editing → Bool
   | .line _ _ rested => rested
@@ -84,7 +86,7 @@ def moved : Editing → (caret anchor : Nat) → Editing
 
 /-- A query with another of its offers chosen. -/
 def choosing : Editing → Nat → Editing
-  | .query typed _, choice => .query typed choice
+  | .query typed _, choice => .query typed (some choice)
   | e, _ => e
 
 /-- With none of what's typed: that something is being typed, and what

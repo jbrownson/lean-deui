@@ -127,7 +127,7 @@ def offersCard (l : Look) (width : Pixels) (m : Model) (capacity : Nat) (start :
           let room := given.width - pad - pad
           let label := shortened l room (name o)
           let detail := shortened l (room - l.wide label - pad) o.detail
-          (if from_ + i == e.choice then [filled given Editor.chosen] else []) ++
+          (if m.highlighted e && from_ + i == e.choice then [filled given Editor.chosen] else []) ++
             matchesIn l query o label ++
             [l.words pad (if o.isNew then .dim else .ink) label,
              l.words (given.width - l.wide detail - pad) .dim detail]

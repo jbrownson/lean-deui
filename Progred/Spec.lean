@@ -256,7 +256,7 @@ theorem tab_progress (p : Boxed.Piece) (forward : Bool) (i : Nat) (o : Occ) (sel
 /-- If taking the typed choice opens a visible picker, Tab leaves the
 selection there. It cannot skip the first argument of a new call. -/
 theorem tab_opens_picker (r : Model.Reading) (m : Model) (sel : Selection)
-    (f : Deui.Field) (i : Nat) (selected : m.selection = some sel)
+    (f : Deui.Field) (i : Option Nat) (selected : m.selection = some sel)
     (query : sel.editing = some (.query f i)) (typed : f.text.isEmpty = false)
     (opened : m.commit.selection.any (fun s => s.editing.any (·.picker)) = true)
     (visible : r.drawn m.commit = true) :
@@ -641,7 +641,7 @@ theorem pasted_value (m : Model) (sel : Selection) (text : String) (clip : Docum
 
 /-- Single-line plain text edits the query, even when it was blank.
 Choosing an offer is a separate action. -/
-theorem paste_query (m : Model) (sel : Selection) (typed : Deui.Field) (choice : Nat)
+theorem paste_query (m : Model) (sel : Selection) (typed : Deui.Field) (choice : Option Nat)
     (text : String) (hs : m.selection = some sel) (he : sel.editing = some (.query typed choice))
     (single : ∀ c ∈ text.toList, c ≠ '\n' ∧ c ≠ '\r') :
     let next := Model.pasted m text none

@@ -591,6 +591,13 @@ def offers (m : Model) : List Offer :=
     | _ => []
   | none => []
 
+/-- An empty query outside the starting picker has no implicit choice.
+Once a row is chosen, even row zero, Return takes it. -/
+def highlighted (m : Model) (e : Editing) : Bool :=
+  match e with
+  | .query typed choice => choice.isSome || !typed.text.isEmpty || m.selection.any (m.starting ·.path)
+  | _ => false
+
 /-- The chosen offer taken. -/
 def commit (m : Model) : Model :=
   match m.selection with
@@ -1955,7 +1962,7 @@ def key (r : Reading) (m : Model) (code mods : UInt32) : Model :=
         else r.line (leaving m sel stopTyping) false
       else if code == keyDown then
         if e.picker && !(offers m).isEmpty then
-          (m.selecting (some { sel with editing := some (e.choosing (min (e.choice + 1) ((offers m).length - 1))) }))
+          (m.selecting (some { sel with editing := some (e.choosing (min (if m.highlighted e then e.choice + 1 else 0) ((offers m).length - 1))) }))
         else if !e.picker && typed.text.contains '\n' then
           let lines := splitLines typed.text
           let (row, col) := lineColOf typed.text typed.caret
@@ -1966,7 +1973,7 @@ def key (r : Reading) (m : Model) (code mods : UInt32) : Model :=
       else if code == keyReturn then
         if e.picker then
           if command then m
-          else if typed.text.isEmpty && e.choice == 0 && !m.starting sel.path then stopTyping m sel
+          else if !m.highlighted e then stopTyping m sel
           else commit m
         -- Shift+Return inside a text literal inserts a newline (except in record names).
         else if shift && !command && m.multiline sel then

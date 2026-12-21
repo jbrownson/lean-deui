@@ -1617,7 +1617,7 @@ private theorem list_takeWhile_eq_self {α : Type} (p : α → Bool) :
 
 /-- Single-line plain text edits the query, even when it was blank.
 Choosing an offer is a separate action. -/
-theorem paste_query (m : Model) (sel : Selection) (typed : Deui.Field) (choice : Nat)
+theorem paste_query (m : Model) (sel : Selection) (typed : Deui.Field) (choice : Option Nat)
     (text : String) (hs : m.selection = some sel) (he : sel.editing = some (.query typed choice))
     (single : ∀ c ∈ text.toList, c ≠ '\n' ∧ c ≠ '\r') :
     let next := Model.pasted m text none

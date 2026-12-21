@@ -697,7 +697,8 @@ private def checkOfferScroll (check : Bool → String → IO Unit) (first : Boxe
     (moved.laid.roomOf (.offer 0)).isNone && (moved.laid.roomOf (.offer 2)).isSome)
     "Clamp each wheel delta in the card without moving the choice or document"
   let chosen := moved.step (.press x y 0 true 1 0)
-  let byKey := ((first.step (.key Model.keyDown true 0)).step (.key Model.keyDown true 0)).step (.key 13 true 0)
+  let down (w : Boxed.Window) := w.step (.key Model.keyDown true 0)
+  let byKey := (down (down (down first))).step (.key 13 true 0)
   check (sameDocument chosen.m.doc byKey.m.doc && chosen.m.selection == byKey.m.selection)
     "Click the scrolled row by its displayed index"
   let resized := moved.step (.resize 540 165)
@@ -734,6 +735,12 @@ private def checkCompletions (check : Bool → String → IO Unit)
   let results := Model.searchOffers "ab" [] [] [] (["arab", "a-b", "abc", "ab"].map offer)
   check (results.map (·.text) == ["ab", "abc", "arab", "a-b"])
     "Rank exact, prefix and substring matches ahead of scattered letters"
+  let first ← play blank "<enter> <enter> <down> <down> <up>"
+  let some row := first.laid.roomOf (.offer 0) | throw (IO.userError "Missing first offer")
+  let keyboard ← play first "<enter>"
+  let pointer ← play first s!"@{row.1.x.count + 2},{row.1.y.count}"
+  check (sameDocument keyboard.m.doc pointer.m.doc && !sameDocument first.m.doc keyboard.m.doc)
+    "Return takes the highlighted first offer even on a blank query"
   let abbreviated ← play blank "<tab> ntbk"
   check (abbreviated.m.offers.head?.any (·.text == "notebook") &&
     sameDocument (← play abbreviated "<enter>").m.doc (← play blank "<enter> <enter>").m.doc)
@@ -1545,7 +1552,7 @@ unsafe def smoke (rt : Run.Runtime) (give : Outside.Effects) (start : Boxed.Wind
   check (shortened.otherAcross == 0 && caretVisible shortened) "Shortening the line brings both panes back"
   let undone ← play shortened "<c-z>"
   check (sameDocument undone.m.doc wide.m.doc && caretVisible undone) "Undo shows the caret on the restored line"
-  let picker ← play tour "<s-tab> <down> <down> <down> <down>"
+  let picker ← play tour "<s-tab> <down> <down> <down> <down> <down>"
   check (picker.m.selection.bind (·.anchor) == some Display.entriesPath) "Shift+Tab starts at the end"
   let small ← play picker "%550,158"
   for w in [picker, small] do

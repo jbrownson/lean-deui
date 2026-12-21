@@ -92,13 +92,13 @@ Cut still deleted the list. Paste read the old clipboard and did not restore the
 [Rust unified mouse and keyboard choice](https://github.com/jbrownson/progred/commit/461de352644e88d34cf6b50b388a4e887cd689cf). Its [tests](https://github.com/jbrownson/progred/blob/2e97eef1010a72ec3d2ce7da807cfd6497fc40e7/progred/src/display/widget/tests/completion.rs#L608-L653) cover an actual mouse move choosing a row, an arrow taking over under a stationary pointer and Return activating the current row. Drag and touch don't change the choice that way.
 
 ```sh
-"$P" '<tab> <enter>' '<down> <up>' '<enter>'
+"$P" '<tab> <enter>' '<down> <down> <up>' '<enter>'
 "$P" '<tab> <enter> @54,88'
 "$P" '<tab> ~55,121' '<enter>'
 "$P" '<tab> @55,121'
 ```
 
-* On the first notebook entry, Down then Up highlights **new list**. Return closes the picker leaving `_`. Clicking that row inserts `[]`. [Lean's Return branch](../../Progred/Editing.lean#L1965-L1970) special-cases row zero of an empty query away from a starting point. Even if an untouched query should dismiss, an explicit choice should work the same by either input.
+* Done. Down twice then Up highlights **new list** on the first notebook entry. Return and a click on that row both insert `[]`, checked against the actual row in `progred_play smoke`.
 * At the empty root, moving to Drawing then pressing Return creates a Notebook. Clicking there creates a Drawing. [Movement](../../Progred/Window.lean#L597-L622) leaves [the chosen row](../../Progred/Cards.lean#L105-L134) alone. Keep one choice and change it on actual input. A redraw under a stationary pointer shouldn't steal keyboard navigation.
 
 Coordinates use the player's default window at the reviewed revision. A regression test should find the rows by their laid-out boxes.
