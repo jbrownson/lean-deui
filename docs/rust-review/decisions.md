@@ -1,7 +1,7 @@
 # What to bring over from Rust
 
-**Open basics from the [second pass](history.md)** include two unsafe
-Cut paths, conflicting completion inputs, missing container folds and
+**Open basics from the [second pass](history.md)** include a refused
+clipboard write leaving the value deleted, conflicting completion inputs, missing container folds and
 navigation that loses the user's place. The counts below track the
 original decision list only. They do not measure behavior coverage.
 

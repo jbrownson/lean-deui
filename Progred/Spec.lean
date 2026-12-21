@@ -711,22 +711,29 @@ theorem paste_text (m : Model) (sel : Selection) (caret anchor : Nat) (rested : 
   exact Model.retype_typed { m with typingRun := false } sel _ false
     (Deui.Field.put_ok _ text (Model.typedIn_line_ok m sel caret anchor rested))
 
-/-- **Cut then paste restores the exact document**. -/
+/-- Cutting a writable acyclic inner value copies it and deletes exactly
+that value. Immediate paste restores the exact document at the same key
+or position. If the projection hides the hole, no selection remains and
+paste leaves the cut document untouched. -/
 theorem cut_then_paste_restores (r : Model.Reading) (m : Model) (sel : Selection) (v : Value)
     (l : Location)
     (hs : m.selection = some sel) (hed : sel.editing = none) (hstage : sel.stage = .edge)
     (hprompt : m.prompt = none) (hwr : m.doc.writable m.library sel.path = true)
     (hat : m.doc.at? sel.path = some v) (hloc : m.doc.location? sel.path = some l)
     (hsteps : l.steps ≠ []) (hlands : m.doc.lands l = true)
-    (hacyc : Laws.AcyclicAt m.doc sel.path)
-    (hhole : ∀ made : Model, made.doc = m.doc.written l none → made.library = m.library →
-      Model.holeDrawn made sel.path = true) :
+    (hacyc : Laws.AcyclicAt m.doc sel.path) :
     let cut := Model.perform r m .cut
-    ∃ text clip,
+    ∃ text clip made,
       cut.copied = some (.gid text) ∧
       GidText.load [] text = .ok clip ∧
-      (Protocol.paste (Protocol.copyDelivered cut) text (some clip)).doc = m.doc :=
-  Protocol.cut_then_paste_restores r m sel v l hs hed hstage hprompt hwr hat hloc hsteps hlands hacyc hhole
+      ({ m with copied := some (.gid text) } : Model).write [.delete sel.path] = some made ∧
+      cut.doc = m.doc.written l none ∧
+      let pasted := Protocol.paste (Protocol.copyDelivered cut) text (some clip)
+      ((r.drawn (made.vacated sel.path) = false ∧ cut.selection = none ∧ pasted.doc = cut.doc) ∨
+        (r.drawn (made.vacated sel.path) = true ∧
+          cut.selection.map (fun s => (s.path, s.stage)) = some (sel.path, .pending) ∧
+          pasted.doc = m.doc)) :=
+  Protocol.cut_then_paste_restores r m sel v l hs hed hstage hprompt hwr hat hloc hsteps hlands hacyc
 
 /-- A successful save marks exactly the document sent to the file clean. -/
 theorem save_snapshot (m : Model) (path : String) (others : List (String × CellId)) :

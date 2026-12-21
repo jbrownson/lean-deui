@@ -501,18 +501,18 @@ def pasted_value : Prop := ∀ (m : Model) (sel : Selection) (text : String) (cl
 
 ### 4.3 Cut, then paste, gives the document back
 
-**Proved under conditions.** [Progred.Spec.cut_then_paste_restores](../Progred/Spec.lean#L715-L728)
+[Progred.Spec.cut_then_paste_restores](../Progred/Spec.lean#L714)
 starts with a writable, non-cyclic inner value selected outside text editing.
-It **assumes** that deletion leaves a hole. It proves that Cut copies valid
-GID text and that delivering the copy and pasting through the pure protocol
-restores the exact document.
+It proves that Cut copies valid GID text and deletes exactly that value.
+When the layout draws the pending place, Cut selects it and immediate Paste
+restores the exact document. Otherwise Cut clears the selection and Paste
+leaves the document as it was after Cut. Neither path can replace a parent.
 
-In the earlier event run, 620 of 630 value cases passed. The 10 failures
-involved fields like `isa:` in Raw where no hole was left. [Targeted
-replays](rust-review/history.md#how-far-it-reaches) also found ordinary
-fields in All, Plain and Raw where immediate Paste replaces the parent.
-The theorem doesn't establish that a field keeps its place or that the
-host clipboard accepted the copy.
+The earlier run passed 620 of 630 value cases. Besides the Raw fields in
+that run, [targeted replays](rust-review/history.md#how-far-it-reaches)
+exposed ordinary fields in all three presets. The [regression test](../Spike/Play.lean#L399)
+checks the path and full document in all 36 cases, including text and
+number carets. The pure protocol assumes delivery of the copied data.
 
 In the earlier text runs, all 64 line selections passed. Of 28 query
 selections, 20 failed before the fix in finding 6.
@@ -695,8 +695,7 @@ In `progred_play examples/tour.gid fuzz 300 7 candidates`, all 300
 walks passed the page, scene and undo checks. Three stronger proposed
 laws still have counterexamples. Returning to a stop that disappeared
 failed 14 of 14 times, restoring an arbitrary cut value failed 19 of
-386 times, and restoring query text failed 10 of 13 times. The proved
-cut-and-paste law requires a writable place whose hole survives deletion.
+386 times, and restoring query text failed 10 of 13 times. The cut-and-paste law has since been strengthened as described in §4.3.
 
 ## Status of the top picks
 

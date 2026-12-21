@@ -2,8 +2,8 @@
 
 **Open issues from the [history and replay pass](history.md)**
 
-Cutting an ordinary field and pasting can replace its parent. A failed
-clipboard write can leave a deletion behind. Fix those first, then check
+The paste target after Cut is fixed. A failed clipboard write can still
+leave a deletion behind. Fix that first, then check
 [completion, folding and navigation](history.md#other-basics-to-take).
 
 The [original counts](decisions.md#review-counts) track decisions for

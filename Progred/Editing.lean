@@ -965,15 +965,19 @@ def leave (r : Reading) (m : Model) (sel : Selection) : Model :=
       | _ => restDrawn r m holder
   | none => (m.selecting (none))
 
-/-- The selected value deleted, its place left selected as a hole; on a
-hole, the hole removed. -/
+/-- Offer the deleted value's exact place to the layout. Even an undeclared
+field can be drawn while pending. -/
+def vacated (m : Model) (path : Path) : Model :=
+  m.selecting (some { path, stage := .pending, anchor := m.anchorFor path })
+
+/-- Keep the hole when visible. If it disappeared, leave no target for
+a subsequent paste or replacement. Deleting an existing hole leaves it. -/
 def delete (r : Reading) (m : Model) (sel : Selection) : Model :=
   if (m.at? sel.path).isSome && sel.stage == .edge then
     match m.write [.delete sel.path] with
     | some m =>
-      if holeDrawn m sel.path then
-        (m.selecting (some { path := sel.path, stage := .pending, anchor := m.anchorFor sel.path }))
-      else restDrawn r m sel.path.dropLast
+      let pending := m.vacated sel.path
+      if r.drawn pending then pending else m.selecting none
     | none => m
   else leave r m sel
 

@@ -1,6 +1,12 @@
 # What the Rust history adds
 
-**Fix structural Cut first.** In Lean, cutting a field and immediately pasting can replace its entire record. A refused clipboard write can also leave the value deleted. These are independent failures. The first occurs with a working clipboard, the second even in a list where the paste target is correct.
+**Update.** [Deletion](../../Progred/Editing.lean#L968) now keeps the exact
+pending place when drawn and clears the selection otherwise.
+[All 36 cases](../../Spike/Play.lean#L399) now restore the exact document.
+The [law](../laws.md#43-cut-then-paste-gives-the-document-back) covers both outcomes.
+The observations below describe the reviewed revisions.
+
+At review time, cutting a field and immediately pasting can replace its entire record. A refused clipboard write can also leave the value deleted. These are independent failures. The first occurs with a working clipboard, the second even in a list where the paste target is correct.
 
 I compared [Rust 2e97eef](https://github.com/jbrownson/progred/tree/2e97eef1010a72ec3d2ce7da807cfd6497fc40e7) with [Lean 2b8eea9](https://github.com/jbrownson/lean-deui/tree/2b8eea9bef0f4855a888aca901b170dd58fb39f2). I searched Rust's 2,367 reachable commits for editing decisions and reversals, checked the relevant implementations and tests at that revision, and replayed the Lean cases in memory. I didn't run the Rust application. This is a targeted second pass. Proposed checks below describe behavior to establish, not existing guarantees.
 

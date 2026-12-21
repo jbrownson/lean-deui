@@ -747,7 +747,10 @@ driven under Xvfb):
   query even when blank (`Spec.paste_query`). A copied value or a multiline
   note can fill a blank value slot directly. An empty clipboard leaves
   even a selected file name alone (`Spec.paste_empty`). Cut and paste
-  make separate undo steps when they change the document. Pasting
+  make separate undo steps when they change the document. After deletion
+  the exact missing place is selected if drawn. If it disappears, the
+  selection clears so Paste cannot replace a parent
+  (`Spec.cut_then_paste_restores`). Pasting
   selected text over itself preserves both stacks (`Spec.paste_same_text`).
   Retyping a displayed decimal keeps the original precision when the
   displayed text is unchanged.
@@ -1107,9 +1110,8 @@ driven under Xvfb):
 
 Not here yet:
 
-- Safe structural Cut in two cases. [Replays](rust-review/history.md)
-  show an ordinary field losing its paste target and a refused clipboard
-  write leaving the deletion in place. The same review covers picker
+- A refused clipboard write can leave the deletion in place.
+  The [second review](rust-review/history.md) also covers picker
   activation, folding lists and records, and navigation after cancellation.
 - Document panes share scrolling and have no draggable divider. Their
   breakpoint uses the width of the page, even for a nested pair.

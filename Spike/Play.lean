@@ -396,6 +396,26 @@ private def labelPoint (w : Boxed.Window) (path : Path) : IO Point := do
             return w.origin + base + point
   throw (IO.userError s!"No clickable label at {fullPath path}")
 
+private def checkCutTargets (check : Bool → String → IO Unit)
+    (play : Boxed.Window → String → IO Boxed.Window) (blank : Boxed.Window) : IO Unit := do
+  for start in ["<tab> { other <enter> 42 <enter> <enter> width <enter> ",
+                "<tab> <enter> { other <enter> 42 <enter> <enter> width <enter> ",
+                "<tab> [ 42 <tab> ", "<tab> "] do
+    for value in ["5 <enter>", "\"wide <enter>", "[ 1 <enter> <c-u>"] do
+      for preset in ["", " <c-2>", " <c-3>"] do
+        let keys := start ++ value ++ preset
+        let original ← play blank keys
+        let some target := original.m.selection | throw (IO.userError keys)
+        let cut ← play original "<c-x>"
+        check (cut.m.selection.any (fun s => s.path == target.path && s.stage == .pending) &&
+          cut.m.at? target.path == none) s!"Keep the cut target after {keys}"
+        let pasted ← play cut "<c-v>"
+        check (sameDocument original.m.doc pasted.m.doc) s!"Restore the entire document after {keys}"
+        if value.startsWith "[" then
+          let some expected := original.m.doc.set target.path (Value.u64 7) | throw (IO.userError keys)
+          let replaced ← play original "<back> 7 <enter>"
+          check (sameDocument expected replaced.m.doc) s!"Replace only the deleted value after {keys}"
+
 private def checkFields (check : Bool → String → IO Unit) (text : Boxed.Window → String)
     (play : Boxed.Window → String → IO Boxed.Window) : IO Unit := do
   let kind ← CellId.new
@@ -448,6 +468,7 @@ private def checkFields (check : Bool → String → IO Unit) (text : Boxed.Wind
   check (removed.m.selection.isNone && text removed == "+ Add entry" &&
     sameDocument (← play removed "<c-z>").m.doc empty.m.doc)
     "Remove the last extra field and undo with the entry control intact"
+  check (sameDocument removed.m.doc (← play removed "<c-v>").m.doc) "No paste onto a hidden field’s parent"
   Walk.presets notebook
   let flagged := Value.ofKind Kinds.bool [(Kinds.bytes, .blob [1]), (Kinds.name, Value.text "detail")]
   check ((text (unseen {doc := {root := some flagged}})).contains "detail")
@@ -1582,6 +1603,7 @@ unsafe def smoke (rt : Run.Runtime) (give : Model → IO (List Model.Edit)) (sta
   check (dragged.m.undo.length == 1 && !sameDocument dragged.m.doc tree.m.doc) "Scrub a number"
   check (sameDocument (← play dragged "<c-z>").m.doc tree.m.doc) "Undo the whole drag"
   checkScrubbing give check text play tree
+  checkCutTargets check play blank
   checkFields check text play
   checkLabels check text play
   checkSearch check play blank

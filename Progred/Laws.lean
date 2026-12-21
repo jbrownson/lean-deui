@@ -989,12 +989,11 @@ theorem delete_valid (r : Model.Reading) (m : Model) (sel : Selection) :
   · cases hw : m.write [.delete sel.path] with
     | none => exact ValidStep.refl m
     | some made =>
-      have hpost : SilentStep made (if Model.holeDrawn made sel.path then
-          made.selecting (some { path := sel.path, stage := .pending, anchor := made.anchorFor sel.path })
-          else Model.restDrawn r made sel.path.dropLast) := by
+      have hpost : SilentStep made (if r.drawn (made.vacated sel.path) then
+          made.vacated sel.path else made.selecting none) := by
         split
         · exact selecting_silent made _
-        · exact restDrawn_silent r made sel.path.dropLast
+        · exact selecting_silent made none
       exact write_false_fold_valid hw hpost.toFold
   · exact (leave_silent r m sel).toValid
 

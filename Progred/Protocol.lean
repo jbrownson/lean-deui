@@ -357,10 +357,10 @@ private theorem written_lands_same (d : Document) (l : Location) (w : Option Val
         simp only [Option.any_some] at hlands
         simp [Document.written, Model.definedWithin, hr, Std.ReflCmp.compare_self, hval_lands r hlands]
 
-/-- **Cut then paste restores the exact document**: cutting a selected value at
-a writable, non-cyclic inner path (whose deletion leaves a pending hole) copies
-its GID text to `copied`, and pasting that parsed GID text back via
-`Protocol.paste` restores `doc` identically. -/
+/-- Cutting a writable acyclic inner value copies it and deletes exactly
+that value. Immediate paste restores the exact document at the same key
+or position. If the projection hides the hole, no selection remains and
+paste leaves the cut document untouched. -/
 theorem cut_then_paste_restores (r : Model.Reading) (m : Model) (sel : Selection) (v : Value)
     (l : Location)
     (hs : m.selection = some sel)
@@ -372,14 +372,18 @@ theorem cut_then_paste_restores (r : Model.Reading) (m : Model) (sel : Selection
     (hloc : m.doc.location? sel.path = some l)
     (hsteps : l.steps ≠ [])
     (hlands : m.doc.lands l = true)
-    (hacyc : Progred.Laws.AcyclicAt m.doc sel.path)
-    (hhole : ∀ made : Model, made.doc = m.doc.written l none → made.library = m.library →
-      Model.holeDrawn made sel.path = true) :
+    (hacyc : Progred.Laws.AcyclicAt m.doc sel.path) :
     let cut := Model.perform r m .cut
-    ∃ text clip,
+    ∃ text clip made,
       cut.copied = some (.gid text) ∧
       GidText.load [] text = .ok clip ∧
-      (paste (copyDelivered cut) text (some clip)).doc = m.doc := by
+      ({ m with copied := some (.gid text) } : Model).write [.delete sel.path] = some made ∧
+      cut.doc = m.doc.written l none ∧
+      let pasted := paste (copyDelivered cut) text (some clip)
+      ((r.drawn (made.vacated sel.path) = false ∧ cut.selection = none ∧ pasted.doc = cut.doc) ∨
+        (r.drawn (made.vacated sel.path) = true ∧
+          cut.selection.map (fun s => (s.path, s.stage)) = some (sel.path, .pending) ∧
+          pasted.doc = m.doc)) := by
   have hfind : m.at? sel.path = some v := Progred.Laws.Document.find?_of_at? m.doc m.library sel.path v hat
   let text := GidText.write { root := some v, cells := Model.reach m.doc (GidText.mentions v) } m.library
   let clip : Document := { root := some v, cells := Model.reach m.doc (GidText.mentions v) }
@@ -408,9 +412,8 @@ theorem cut_then_paste_restores (r : Model.Reading) (m : Model) (sel : Selection
       simp only [Model.write, Option.map_eq_some_iff] at hw
       obtain ⟨_, _, rfl⟩ := hw
       exact (Model.enact_prompt m0 _ false).trans hprompt
-    have hhd : Model.holeDrawn made sel.path = true := hhole made hwd hmade_lib
-    have hcut_eq : Model.perform r m .cut =
-        made.selecting (some { path := sel.path, stage := .pending, anchor := made.anchorFor sel.path }) := by
+    have hcut : Model.perform r m .cut =
+        if r.drawn (made.vacated sel.path) then made.vacated sel.path else made.selecting none := by
       unfold Model.perform
       simp only [hs, hed, hstage, hwr, beq_self_eq_true, Bool.and_self, ↓reduceIte, hclip]
       show Model.delete r m0 sel = _
@@ -418,9 +421,31 @@ theorem cut_then_paste_restores (r : Model.Reading) (m : Model) (sel : Selection
       have hfind0 : m0.at? sel.path = some v := hfind
       simp only [hfind0, Option.isSome_some, hstage, beq_self_eq_true, Bool.and_self, ↓reduceIte]
       rw [hw]
-      simp only [hhd, ↓reduceIte]
-    refine ⟨text, clip, ?_, hload, ?_⟩
+    by_cases hidden : r.drawn (made.vacated sel.path) ≠ true
+    · simp only [hidden] at hcut
+      refine ⟨text, clip, made, ?_, hload, hw, ?_, Or.inl ⟨by simpa using hidden, ?_, ?_⟩⟩
+      · rw [hcut]; exact hmade_copied
+      · rw [hcut]; exact hwd
+      · rw [hcut]; rfl
+      · rw [hcut]
+        let cut := copyDelivered (made.selecting none)
+        have hp : cut.prompt.isSome = false := by
+          change made.prompt.isSome = false
+          rw [hmade_prompt]; rfl
+        change (paste cut text (some clip)).doc = cut.doc
+        unfold paste
+        simp only [Option.isNone_some, Bool.false_and, hp, Bool.false_eq_true, ↓reduceIte]
+        rw [(Progred.Laws.caretIn_silent _).doc]
+        rfl
+    simp at hidden
+    have hcut_eq : Model.perform r m .cut =
+        made.selecting (some { path := sel.path, stage := .pending, anchor := made.anchorFor sel.path }) := by
+      simp only [hidden, ↓reduceIte] at hcut
+      exact hcut
+    refine ⟨text, clip, made, ?_, hload, hw, ?_, Or.inr ⟨hidden, ?_, ?_⟩⟩
     · rw [hcut_eq]; exact hmade_copied
+    · rw [hcut_eq]; exact hwd
+    · rw [hcut_eq]; rfl
     · let m1 : Model := { copyDelivered (Model.perform r m .cut) with pasteAsked := false }
       have hm1_prompt : (copyDelivered (Model.perform r m .cut)).prompt = none := by
         show (Model.perform r m .cut).prompt = none
