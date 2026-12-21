@@ -73,6 +73,74 @@ def Change.read : Change → Read → Read
   | .focus f, m => { m with focus := f }
   | .projectionErrors es, m => { m with projectionErrors := es }
 
+/-- A reference's type as printed by Lean. A direct match means Lean
+found it definitionally equal to the expected type. A miss says nothing
+about coercions or what Lean might infer after insertion. -/
+structure ReferenceType where
+  text : String
+  direct : Bool
+
+/-- The answer belongs to a place, independent of the search string.
+Keys are cell identities, including for shadowed parameters. -/
+structure PickerTypes where
+  expected : String
+  references : List (CellId × ReferenceType)
+
+namespace PickerTypes
+
+def site (s : Option Selection) : Option Path := do
+  let sel ← s
+  guard (sel.stage != .label && sel.editing.any (·.picker))
+  return sel.path
+
+/-- Nothing requested yet, or Lean has answered, possibly without a
+usable type. Leaving the picker ends the lifetime of either answer. -/
+inductive Reply where
+  | waiting
+  | answered (types : Option PickerTypes)
+
+def Reply.types : Reply → Option PickerTypes
+  | .waiting => none
+  | .answered t => t
+
+def advance (old : Option Selection) (a : Reply) (c : Change) : Reply :=
+  match c with
+  | .write .. | .document .. => .waiting
+  | .select s => if site old == site s then a else .waiting
+  | _ => a
+
+abbrev Ask := Document → Library → Path → Option PickerTypes
+
+private def fresh (ask : Ask) (r : Read) : Option PickerTypes :=
+  (site r.selection).bind (ask r.doc r.library)
+
+/-- Changing the query, caret or highlighted row reuses the same answer.
+A change to the document, libraries or place requires a new request. -/
+def answers (ask : Ask) : Deui.Cached ⟨Read, Change, Change.read⟩
+    ⟨Option PickerTypes, Option PickerTypes, fun a _ => a⟩ where
+  Cache := Read × Reply
+  f r := let a := fresh ask r; (a, r, .answered a)
+  df state c :=
+    let next := c.read state.1
+    let a := match advance state.1.selection state.2 c with
+      | .waiting => fresh ask next
+      | .answered a => a
+    (a, next, .answered a)
+
+/-- For any fixed compiler answer per document, library and path, a
+retained answer agrees with asking afresh after the edit. -/
+theorem answers_ok (ask : Ask) : (answers ask).ok := by
+  intro r c
+  change Read at r
+  change Change at c
+  cases c with
+  | select s =>
+    by_cases h : site r.selection = site s <;>
+      simp [answers, advance, Change.read, fresh, h, Read.library]
+  | _ => rfl
+
+end PickerTypes
+
 /-- A place to return to, without retaining text or an old document. -/
 structure Visit where
   focus : Option Display.Focus
@@ -99,6 +167,7 @@ structure Model extends Read where
   sessionSources : List LibrarySource := []
   documentSources : List LibrarySource := []
   stale : Bool := true
+  pickerReply : PickerTypes.Reply := .waiting
   /-- What takes back each step that was made, latest first: its changes,
   in the order to make them. And what makes again each step taken back. -/
   undo : List (List Change) := []
@@ -236,7 +305,9 @@ private def noting (m : Model) (c : Change) : Model :=
   let columnGoal := match c with
     | .select _ | .write .. | .document .. => none
     | _ => m.columnGoal
-  { m with toRead := c.read m.toRead, log := c :: m.log, columnGoal, noted := by rw [List.foldr_cons, ← m.noted] }
+  { m with
+    toRead := c.read m.toRead, log := c :: m.log, columnGoal,
+    pickerReply := PickerTypes.advance m.selection m.pickerReply c, noted := by rw [List.foldr_cons, ← m.noted] }
 
 /-- Whether a change is to the document. Those are made as steps, which
 can be taken back; the rest, the selection, the folds and what Lean gave,

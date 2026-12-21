@@ -31,6 +31,9 @@ expression and not in a definition it uses. -/
 abbrev Where := Option Path
 
 structure State where
+  /-- Only the picker asks for a hole in the expression. Definitions
+  are translated without paths, so cannot be mistaken for that site. -/
+  focus : Where := none
   /-- Where each numbered node's value is: node `n` is at `nodes[n - 1]`. -/
   nodes : Array Where := #[]
   /-- The definitions needed, in the order they're elaborated. -/
@@ -136,10 +139,22 @@ def cellsOf : Option Value → List CellId
   | some (.list items) => items.toList.filterMap fun (_, v) => match v with | .cell c => some c | _ => none
   | _ => []
 
+private def selected (at_ : Where) : M Bool := do
+  let some path := (← get).focus | return false
+  return at_ == some path
+
+/-- A missing sibling can still leave the selected argument constrained.
+Ordinary evaluation and referenced definitions require all arguments. -/
+private def missing (at_ : Where) (n : Nat) (message : String) : M Term := do
+  if ← selected at_ then return ← `(?$(mkIdent `focus))
+  if at_.isSome && (← get).focus.isSome then return ← `(?_)
+  fail n message
+
 mutual
 
 /-- A value as a Lean term. `bound` are the parameters in scope. -/
 partial def term (bound : List CellId) (at_ : Where) (v : Value) : M Term := do
+  if ← selected at_ then return ← `(?$(mkIdent `focus))
   let n ← node at_
   let tagged (t : Term) : Term := ⟨Run.tagOuter n t.raw⟩
   match v with
@@ -198,21 +213,21 @@ partial def term (bound : List CellId) (at_ : Where) (v : Value) : M Term := do
     | some k =>
       if k == Kinds.lambda then
         let params := cellsOf (v.field? Kinds.params)
-        match v.field? Kinds.body with
-        | none => fail n "a lambda needs a body"
-        | some b =>
-          let body ← term (params ++ bound) (into at_ [.key Kinds.body]) b
-          let body ← match v.field? Kinds.returns with
-            | some r => do
-              let type ← term bound (into at_ [.key Kinds.returns]) r
-              `(($body : $type))
-            | none => pure body
-          if params.isEmpty then return tagged body
-          let binders ← params.mapM fun p => do
-            match ← paramType bound p with
-            | some type => `(Lean.Parser.Term.funBinder| ($(ident "p_" p) : $type))
-            | none => `(Lean.Parser.Term.funBinder| $(ident "p_" p):ident)
-          return tagged (← `(fun $(binders.toArray)* => $body))
+        let bodyAt := into at_ [.key Kinds.body]
+        let body ← match v.field? Kinds.body with
+          | none => missing bodyAt n "a lambda needs a body"
+          | some b => term (params ++ bound) bodyAt b
+        let body ← match v.field? Kinds.returns with
+          | some r => do
+            let type ← term bound (into at_ [.key Kinds.returns]) r
+            `(($body : $type))
+          | none => pure body
+        if params.isEmpty then return tagged body
+        let binders ← params.mapM fun p => do
+          match ← paramType bound p with
+          | some type => `(Lean.Parser.Term.funBinder| ($(ident "p_" p) : $type))
+          | none => `(Lean.Parser.Term.funBinder| $(ident "p_" p):ident)
+        return tagged (← `(fun $(binders.toArray)* => $body))
       else if k == Kinds.let_ then
         match v.field? Kinds.binding, v.field? Kinds.value, v.field? Kinds.body with
         | some (.cell b), some val, some bod =>
@@ -259,7 +274,7 @@ partial def call (bound : List CellId) (at_ : Where) (n : Nat) (v : Value) : M T
           | .cell c => pure (⟨Syntax.mkStrLit c.hex⟩ : Term)
           | _ => fail n s!"{doc.shown lib p} takes a field's label"
         else term bound (into at_ [.key p]) a
-      | none => fail n s!"no {doc.shown lib p} given"
+      | none => missing (into at_ [.key p]) n s!"no {doc.shown lib p} given"
     match target with
     | some (c, d) =>
       if d.kind? == some Kinds.leanFunction then

@@ -661,10 +661,50 @@ completion, defs' `projection` and `offers`, handlers written in Grap.
   or inside another's definition would otherwise close on what was just
   made. The cell's id isn't shown, as it isn't there.
 
-## Experiment with type-directed completion
+## Type-directed completion
 
-Run `lake exe completion_probe`. [The experiment](../Spike/Completion.lean)
-uses the editor's Lean runtime and leaves the live picker unchanged.
+In [odd squares](../examples/odd-squares.gid), select the reference to
+`square` in `map`, press Backspace, then Return. The picker shows
+`Expected Nat → Nat` and puts `square` first. Try the reference to `odd`
+in `filter` and the expected type is `Nat → Bool`. Down selects the
+first row of a blank argument picker. Return takes a selection. Escape
+dismisses the query. To try a replacement without deleting first, type
+over the reference and erase the query. Escape restores the reference.
+
+[Completion](../Progred/Completion.lean) asks [Skinny](../Progred/Skinny.lean)
+for the enclosing expression with a named Lean hole at the selected path.
+Ordinary evaluation still rejects missing arguments. For completion,
+other missing arguments can be anonymous holes. Lean provides the
+expected type and the local context. A definition can still be a
+candidate even if its last reference was just deleted.
+
+Green means that Lean's `isDefEq` found a direct type match for that
+reference. The picker uses cell IDs, so two identical display names can
+have different types. A call to a function and a reference to it are
+different choices. The picker skips built-ins represented by lambdas
+and makes no attempt to reproduce coercion or overload resolution.
+Even a failed trial against the expected type is inconclusive. For
+example, Lean can infer `Nat` for the literals in `List.filter ?focus [1, 2]`
+and `Int` after inserting an `Int → Bool` predicate. Type errors remain
+ordinary editable and saveable document states.
+
+A blank query promotes direct matches, retaining the order within each
+group. Typing restores ordinary name search. The laws cover the exact
+order and preservation of every offer and its edit (`Model.rankedOffers_blank`,
+`rankedOffers_typed`, `rankedOffers_unknown`, `rankedOffers_perm`).
+`Spec.picker_edits` relates the live list to ordinary value search and
+`Spec.return_chosen` connects the selected row to its edit.
+The answer lasts only for that picker, document and path
+(`PickerTypes.answers_ok`, for any fixed compiler answer).
+The window gives the request a 32 ms wait budget on opening. It can use
+just the in-scope results or show the ordinary list. Late work cannot
+reorder it. The player waits for the full answer. Timing and the
+compiler's response are outside the proof.
+
+### Compiler probe
+
+Run `lake exe completion_probe` for [the separate comparison](../Spike/Completion.lean)
+of direct matching and elaborating each candidate.
 
 Take [odd squares](../examples/odd-squares.gid), keep both definitions,
 and remove the reference to `odd` from the converted syntax tree. Lean
@@ -702,19 +742,6 @@ Odd squares with just its two functions | 2 | 3.66 | 0.09 | 3.05
 Odd squares with built-ins too | 75 | 3.31 | 0.37 | 190.26
 `List.filter ?focus [1, 2]` | 10 | 1.76 | 0.11 | 28.09
 `List.filter ?focus [true, false]` | 75 | 0.81 | 0.34 | 247.86
-
-**Recommendation.** Start with the expected type and direct matches.
-Keep the existing order within each group and retain every choice.
-A missed match can still be a valid expression. Avoid checking every
-expression on a keystroke or moving the highlighted row under the user.
-
-**Remaining work.** The experiment inserts the hole after conversion.
-[Normal conversion](../Progred/Skinny.lean#L253) rejects a missing
-argument earlier. A completion request would need to emit the named
-hole at the selected path and make candidate definitions available even
-when the incomplete expression no longer references them. Keep ordinary
-evaluation strict. Check that the answer still belongs to the same
-expression and place before displaying it.
 
 ## What the page costs
 
@@ -1010,7 +1037,11 @@ driven under Xvfb):
   of the candidates at that rank (`Model.searchOffers_eq`). The card
   underlines the matched letters using the carets of the full label.
   Field names, kinds and custom suggestions use the same ranking.
-- In a function or let body, the picker offers the nearest binding of a
+- [Type-directed completion](#type-directed-completion) promotes direct
+  reference matches on a blank query. Program errors never exclude a choice.
+  Return takes the chosen row even at index zero. An untouched blank
+  query away from the starting picker has no highlighted row.
+- In a function or let body, a name search offers the nearest binding of a
   name first among cells (`Spec.local_reference_first`). The expression
   that supplies a let binding's value still sees the surrounding scope.
   A named function or value has its own scope even when opened inside a

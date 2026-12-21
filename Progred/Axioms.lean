@@ -377,6 +377,27 @@ or a new axiom. -/
 /-- info: 'Progred.Spec.shiftReturn_newline' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.shiftReturn_newline
 
+/-- info: 'Progred.Spec.picker_edits' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.picker_edits
+
+/-- info: 'Progred.Spec.return_chosen' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.return_chosen
+
+/-- info: 'Progred.PickerTypes.answers_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.PickerTypes.answers_ok
+
+/-- info: 'Progred.Model.rankedOffers_perm' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Model.rankedOffers_perm
+
+/-- info: 'Progred.Model.rankedOffers_typed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Model.rankedOffers_typed
+
+/-- info: 'Progred.Model.rankedOffers_unknown' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Model.rankedOffers_unknown
+
+/-- info: 'Progred.Model.rankedOffers_blank' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Model.rankedOffers_blank
+
 /-- info: 'Progred.Spec.start_offers' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.start_offers
 

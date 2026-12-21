@@ -113,25 +113,35 @@ def offersCard (l : Look) (width : Pixels) (m : Model) (capacity : Nat) (start :
         l.carded (l.band (min inside (l.wide message + pad + pad)) Model.lineHeight fun given =>
           [l.words pad .error (shortened l (given.width - pad - pad) message)])
     else
-      let rows := min 8 (max 1 capacity)
+      let types := m.pickerTypes
+      let heading := if capacity > 1 then types.map ("Expected   " ++ ·.expected) else none
+      let rows := min 8 (max 1 (capacity - (if heading.isSome then 1 else 0)))
       let from_ := min (offers.length - rows) (start.getD (e.choice + 1 - rows))
       let shown := (offers.drop from_).take rows
       let name (o : Model.Offer) : String := if o.isNew then "new " ++ o.text else o.text
-      let width := min inside <| shown.foldl (fun acc o => max acc (l.wide (name o) + l.wide o.detail + l.density.px 40))
-        (l.density.px 220)
+      let annotated := shown.map fun o =>
+        let info := types.bind o.type?
+        let detail := (info.map (·.text)).getD o.detail
+        (o, detail, info.any (·.direct))
+      let minimum := max (l.density.px 220) ((heading.map l.wide).getD 0 + pad + pad)
+      let width := min inside <| annotated.foldl (fun acc (o, detail, _) =>
+        max acc (l.wide (name o) + l.wide detail + l.density.px 40)) minimum
+      let header : List (Box Target) := heading.toList.map fun s =>
+        l.band width Model.lineHeight fun given =>
+          [l.words pad .name (shortened l (given.width - pad - pad) s)]
       let query := match e with
         | .query field _ => field.text
         | _ => ""
-      let rows := shown.zipIdx.map fun (o, i) =>
+      let rows := annotated.zipIdx.map fun ((o, description, direct), i) =>
         Box.marked (Target.offer (from_ + i)) <| l.band width Model.lineHeight fun given =>
           let room := given.width - pad - pad
           let label := shortened l room (name o)
-          let detail := shortened l (room - l.wide label - pad) o.detail
+          let detail := shortened l (room - l.wide label - pad) description
           (if m.highlighted e && from_ + i == e.choice then [filled given Editor.chosen] else []) ++
             matchesIn l query o label ++
             [l.words pad (if o.isNew then .dim else .ink) label,
-             l.words (given.width - l.wide detail - pad) .dim detail]
-      some (l.carded (stack 0 rows))
+             l.words (given.width - l.wide detail - pad) (if direct then .result else .dim) detail]
+      some (l.carded (stack 0 (header ++ rows)))
   | none => none
 
 /-! ## The menu bar -/

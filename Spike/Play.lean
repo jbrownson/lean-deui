@@ -86,7 +86,13 @@ def show_ (w : Boxed.Window) : IO Unit := do
     IO.println s!"  selection: {named model.selection}{typing.getD ""}"
     let offers := Model.offers model
     if !offers.isEmpty then
-      IO.println ("  offers: " ++ ", ".intercalate ((offers.take 6).map fun o => (if o.isNew then "new " else "") ++ o.text ++ " (" ++ o.detail ++ ")"))
+      if let some ts := model.pickerTypes then IO.println s!"  expected: {ts.expected}"
+      let labels := (offers.take 6).map fun o =>
+        let detail := match model.pickerTypes.bind o.type? with
+          | some info => (if info.direct then "✓ " else "") ++ info.text
+          | none => o.detail
+        (if o.isNew then "new " else "") ++ o.text ++ " (" ++ detail ++ ")"
+      IO.println ("  offers: " ++ ", ".intercalate labels)
   | none => IO.println "  selection: none"
 
 /-- A window after events, and what went wrong on the way. A handler or
@@ -731,7 +737,7 @@ private def checkCompletions (check : Bool → String → IO Unit)
   check (targets "NtBk" "notebook" == some [0, 2, 4, 7] &&
     targets "ok" "notebook" == some [6, 7] && targets "nnb" "notebook" == none)
     "Underline the actual match, preferring adjacent letters and consuming each letter once"
-  let offer (name : String) : Model.Offer := ⟨name, "cell", false, id⟩
+  let offer (name : String) : Model.Offer := ⟨name, "cell", false, none, id⟩
   let results := Model.searchOffers "ab" [] [] [] (["arab", "a-b", "abc", "ab"].map offer)
   check (results.map (·.text) == ["ab", "abc", "arab", "a-b"])
     "Rank exact, prefix and substring matches ahead of scattered letters"
@@ -745,6 +751,48 @@ private def checkCompletions (check : Bool → String → IO Unit)
   check (abbreviated.m.offers.head?.any (·.text == "notebook") &&
     sameDocument (← play abbreviated "<enter>").m.doc (← play blank "<enter> <enter>").m.doc)
     "Choose a notebook by abbreviation at the empty root"
+
+private def checkTypeHints (check : Bool → String → IO Unit)
+    (play : Boxed.Window → String → IO Boxed.Window) : IO Unit := do
+  let .ok doc ← GidText.parse (include_str "../examples/odd-squares.gid")
+    | throw (IO.userError "Missing odd squares")
+  let original := unseen { doc } 810
+  let first (w : Boxed.Window) (expected name : String) : Bool := Id.run do
+    let some ts := w.m.pickerTypes | return false
+    let some o := w.m.offers.head? | return false
+    return ts.expected == expected && o.text == name && Model.Offer.direct ts o
+  let map ← play original "@405,179 <back> <enter>"
+  check (first map "Nat → Nat" "square" && map.m.offers[1]?.any (·.text == "odd"))
+    "Map wants a number. Keep the predicate available below square"
+  let some (p, _) := map.laid.roomOf (.offer 0) | throw (IO.userError "Missing ranked offer")
+  let clicked ← play map s!"@{p.x.count + 2},{p.y.count}"
+  let keyboard ← play map "<down> <enter>"
+  check (sameDocument clicked.m.doc doc && sameDocument keyboard.m.doc doc &&
+    keyboard.m.pickerTypes.isNone) "Click or accept the first ranked row and clear the hint"
+  let .ok twins ← GidText.parse ((include_str "../examples/odd-squares.gid").replace "name: \"square\"" "name: \"odd\"")
+    | throw (IO.userError "Missing duplicate-name example")
+  let sameName ← play (unseen { doc := twins, selection := keyboard.m.selection } 810) "<back> <enter>"
+  check (first sameName "Nat → Nat" "odd" && sameName.m.offers[1]?.any (·.text == "odd") &&
+    sameDocument (← play sameName "<down> <enter>").m.doc twins)
+    "Use the actual cell when two candidates have identical names"
+  let filter ← play keyboard "@570,179 <back> <enter>"
+  check (first filter "Nat → Bool" "odd") "Changing holes changes the expected type"
+  let typed ← play filter "square"
+  check (typed.m.offers.head?.any (·.text == "square") &&
+    typed.m.pickerTypes.any (·.expected == "Nat → Bool")) "An explicit name beats a type match"
+  let rejected ← play typed "<enter>"
+  let .ok saved ← GidText.parse (Protocol.savePayload rejected.m)
+    | throw (IO.userError "Could not read ill-typed document")
+  check (rejected.m.results.any (·.2 matches .failed ..) &&
+    sameDocument saved rejected.m.doc && !sameDocument saved doc &&
+    sameDocument (← play rejected "<c-z>").m.doc filter.m.doc)
+    "Keep a type error editable, serializable and undoable"
+  let over ← play original "@405,179 o <back>"
+  check (first over "Nat → Nat" "square" && sameDocument (← play over "<esc>").m.doc doc)
+    "Replacing a reference asks at its own path. Escape restores it"
+  let parameter ← play original "@205,139 <back> <enter>"
+  check (first parameter "Nat" "n" && sameDocument (← play parameter "<down> <enter>").m.doc doc)
+    "Resolve the parameter in square, even though both functions have an n"
 
 private def browser? (w : Boxed.Window) : Option Browser :=
   match w.m.prompt with
@@ -1282,6 +1330,7 @@ unsafe def smoke (rt : Run.Runtime) (give : Outside.Effects) (start : Boxed.Wind
   check ((text blank).contains "Tab") "Explain how to start an empty document"
   checkBlobs check text play blank
   checkCompletions check play blank
+  checkTypeHints check play
   let emptyBook ← play blank "<enter> <enter> <esc>"
   check ((text emptyBook).contains "+ Add entry" && emptyBook.m.selection.isNone)
     "Leave a way back into the empty notebook after Escape"

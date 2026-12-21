@@ -1,5 +1,5 @@
 import Progred.Window
-import Progred.Skinny
+import Progred.Completion
 import Progred.Protocol
 import Progred.Evaluation
 
@@ -314,6 +314,18 @@ def Effects.input (effects : Effects) (w : Boxed.Window) (event : App.Event) : I
   let some clip := proposed.m.copied | return proposed
   return Protocol.finishInput w proposed (← effects.copy clip)
 
+/-- Answer the open picker once, before showing its choices. Async
+evaluation can update the page but never rearrange an open menu. -/
+private def withPicker (rt : Run.Runtime) (interactive : Bool) (pass : Model × Bool) : IO (Model × Bool) := do
+  let (m, _) := pass
+  let .waiting := m.pickerReply | return pass
+  let some path := PickerTypes.site m.selection | return pass
+  let types ← Completion.ask rt m path interactive
+  let shown := types.map fun ts =>
+    { expected := named m ts.expected
+      references := ts.references.map fun (id, t) => (id, { t with text := named m t.text }) : PickerTypes }
+  return ({ m with pickerReply := .answered shown }, true)
+
 /-- The edits from outside, for a model: ids topped up, a paste asked for
 read from the clipboard, the platform asked what
 a prompt asks, a file written if a save was asked, one read if it was asked
@@ -323,7 +335,7 @@ can't be written, read or made sense of leaves the document as it is, and
 the window says why. -/
 unsafe def edits (rt : Run.Runtime) (memo : Memo) (cache : IO.Ref Projections) (files : Files)
     (dialogs : Dialogs) (clipboard : Clipboard) : Effects := ⟨clipboard.set, fun m => do
-  let (m', changed) ← syncPass files dialogs clipboard m
+  let (m', changed) ← withPicker rt false (← syncPass files dialogs clipboard m)
   let mut m' := m'
   let mut changed := changed
   if m'.stale then
@@ -476,7 +488,7 @@ unsafe def startPass (rt : Run.Runtime) (memo : Memo) (cache : IO.Ref Projection
 reply cross the same supersession check. -/
 unsafe def editsAsync (rt : Run.Runtime) (memo : Memo) (cache : IO.Ref Projections) (async : AsyncEval)
     (files : Files) (dialogs : Dialogs) (clipboard : Clipboard) : Effects := ⟨clipboard.set, fun m => do
-  let (m, changed) ← syncPass files dialogs clipboard m
+  let (m, changed) ← withPicker rt true (← syncPass files dialogs clipboard m)
   let (m, received) ← async.poll m
   if m.stale then async.queued.set (some m)
   let changed := changed || received || m.stale

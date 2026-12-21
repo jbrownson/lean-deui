@@ -33,3 +33,4 @@ import Progred.Derived.Part
 import Progred.Axioms
 import Progred.Run
 import Progred.Skinny
+import Progred.Completion

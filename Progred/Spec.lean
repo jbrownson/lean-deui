@@ -253,6 +253,33 @@ theorem tab_progress (p : Boxed.Piece) (forward : Bool) (i : Nat) (o : Occ) (sel
       (if forward then i < j else j < i) := by
   cases forward <;> exact Boxed.Piece.seek_progress p _ _ _ _ found atSel
 
+/-- Every value offer remains reachable with its original edit, including
+offers which would introduce a type error. As soon as a search is typed,
+even the order is exactly the one given by the ordinary name search. -/
+theorem picker_edits (m : Model) (sel : Selection) (f : Deui.Field) (i : Option Nat)
+    (selected : m.selection = some sel) (query : sel.editing = some (.query f i))
+    (value : sel.stage ≠ .label) :
+    let ordinary := m.valueOffers sel.path f.text
+    m.offers.Perm ordinary ∧ (f.text.isEmpty = false → m.offers = ordinary) := by
+  simp only [Model.offers, selected, query, beq_iff_eq, value, ↓reduceIte]
+  exact ⟨Model.rankedOffers_perm .., Model.rankedOffers_typed _ _ _⟩
+
+/-- Return takes the explicitly selected offer, even row zero on a blank
+query. The action belongs to the row the picker actually shows. -/
+theorem return_chosen (r : Model.Reading) (m : Model) (sel : Selection)
+    (f : Deui.Field) (i : Nat) (o : Model.Offer) (selected : m.selection = some sel)
+    (query : sel.editing = some (.query f (some i))) (row : m.offers[i]? = some o) :
+    m.key r Model.keyReturn 0 = o.take m := by
+  unfold Model.key
+  rw [selected]
+  dsimp only
+  rw [query]
+  change m.commit = o.take m
+  obtain ⟨path, stage, editing, anchor, newLabel⟩ := sel
+  change editing = _ at query
+  subst editing
+  simp only [Model.commit, selected, Editing.choice, Editing.chosen, Option.getD_some, row]
+
 /-- If taking the typed choice opens a visible picker, Tab leaves the
 selection there. It cannot skip the first argument of a new call. -/
 theorem tab_opens_picker (r : Model.Reading) (m : Model) (sel : Selection)
@@ -1204,7 +1231,7 @@ theorem root_search (m : Model) (empty : m.doc.root = none) (projected : m.prese
     (o : Model.Offer) (matchesName : (Model.matchRank query o.text).isSome = true)
     (offered : o ∈ m.templates ∨ o ∈ Model.basicOffers [] ∨ o ∈ m.cellOffers [] ∨
       ∃ k name, (k, name) ∈ m.kindsOffered ∧
-        o = ⟨name, "kind", true, fun m => m.putNew [] k⟩) :
+        o = ⟨name, "kind", true, none, fun m => m.putNew [] k⟩) :
     o ∈ m.valueOffers [] query := by
   have hs : m.starting [] = true := by simp [Model.starting, empty, projected]
   have rank : Model.matchRank query o.text = some 0 ∨ Model.matchRank query o.text = some 1 ∨
@@ -1225,7 +1252,7 @@ theorem root_search (m : Model) (empty : m.doc.root = none) (projected : m.prese
   simp only [Model.contextualOffers, typed, Bool.false_and, Bool.false_eq_true, ↓reduceIte]
   apply List.mem_append_left
   have kinds : o ∈ m.templates ∨ o ∈ Model.basicOffers [] ∨ o ∈ m.cellOffers [] ∨
-      o ∈ (m.kindsOffered.map fun (k, name) => (⟨name, "kind", true, fun m => m.putNew [] k⟩ : Model.Offer)) := by
+      o ∈ (m.kindsOffered.map fun (k, name) => (⟨name, "kind", true, none, fun m => m.putNew [] k⟩ : Model.Offer)) := by
     rcases offered with h | h | h | ⟨k, name, h, rfl⟩
     · exact Or.inl h
     · exact Or.inr (Or.inl h)

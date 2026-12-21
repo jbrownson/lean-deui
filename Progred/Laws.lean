@@ -571,7 +571,7 @@ theorem queriedOffers_valid (m : Model) (path : Path) (query : String) {o : Mode
           intro x hx
           exact customOffers_valid m path (mem_matchingOffers hx)
         have hkinds : ∀ x ∈ (Model.kindsOffered m).map fun (k, name) =>
-            (⟨name, "kind", true, fun m => m.putNew path k⟩ : Model.Offer), ValidStep m (x.take m) := by
+            (⟨name, "kind", true, none, fun m => m.putNew path k⟩ : Model.Offer), ValidStep m (x.take m) := by
           intro x hx
           simp only [List.mem_map] at hx
           obtain ⟨⟨k, _⟩, _, rfl⟩ := hx
@@ -593,7 +593,7 @@ theorem queriedOffers_valid (m : Model) (path : Path) (query : String) {o : Mode
           · split at hmem
             · exact functionOffers_valid m _ path c name hmem
             · simp only [List.mem_singleton] at hmem; subst hmem; exact href c m
-        have hnamed : ∀ x ∈ (if query.isEmpty || Model.oversizedInteger path query || Model.blobQuery path query then [] else [⟨query, "cell", true, fun m =>
+        have hnamed : ∀ x ∈ (if query.isEmpty || Model.oversizedInteger path query || Model.blobQuery path query then [] else [⟨query, "cell", true, none, fun m =>
             m.withFresh fun id m =>
             match m.write (m.labelWrites path ++ [.define id (Builtin.named query), .set path (.cell id)]) with
             | some made => (made.unfolded path).rest path
@@ -609,7 +609,7 @@ theorem queriedOffers_valid (m : Model) (path : Path) (query : String) {o : Mode
             | none => exact ValidStep.refl next
             | some made =>
               exact write_false_fold_valid hw ((unfolded_fold made path).trans (rest_silent _ path).toFold)
-        have htext : ∀ x ∈ (if query.isEmpty || Model.oversizedInteger path query || Model.blobQuery path query then [] else [⟨"\"" ++ query ++ "\"", "text", false, fun m => m.put path (Value.text query)⟩] : List Model.Offer),
+        have htext : ∀ x ∈ (if query.isEmpty || Model.oversizedInteger path query || Model.blobQuery path query then [] else [⟨"\"" ++ query ++ "\"", "text", false, none, fun m => m.put path (Value.text query)⟩] : List Model.Offer),
             ValidStep m (x.take m) := by
           intro x hx
           split at hx
@@ -617,7 +617,7 @@ theorem queriedOffers_valid (m : Model) (path : Path) (query : String) {o : Mode
           · simp only [List.mem_singleton] at hx; subst hx; exact put_valid m path _
         have hchoices : ∀ x ∈ Model.searchOffers query (if m.starting path then m.templates else [])
             (Model.basicOffers path) ((Model.kindsOffered m).map fun (k, name) =>
-              ⟨name, "kind", true, fun m => m.putNew path k⟩) (Model.cellOffers m path),
+              ⟨name, "kind", true, none, fun m => m.putNew path k⟩) (Model.cellOffers m path),
             ValidStep m (x.take m) := by
           intro x hx
           rcases mem_searchOffers hx with ht | hb | hk | hc
@@ -709,7 +709,7 @@ theorem offers_valid (m : Model) {o : Model.Offer} (h : o ∈ Model.offers m) : 
         simp only [he] at h
         split at h
         · exact labelOffers_valid m sel.path typed.text h
-        · exact valueOffers_valid m sel.path typed.text h
+        · exact valueOffers_valid m sel.path typed.text ((Model.rankedOffers_perm _ _ _).mem_iff.mp h)
 
 theorem commit_valid (m : Model) : ValidStep m (Model.commit m) := by
   unfold Model.commit

@@ -21,6 +21,7 @@ structure Offer where
   text : String
   detail : String := ""
   isNew : Bool := false
+  reference : Option CellId := none
   /-- The model with the offer taken at the selection. -/
   take : Model → Model
 
@@ -246,9 +247,9 @@ def kindsOffered (m : Model) : List (CellId × String) :=
 def customOfferOf (m : Model) (path : Path) : Value → Offer
   | .cell c =>
     if (m.doc.lookup? m.library c).bind Value.kind? == some Kinds.def_ then
-      ⟨m.doc.shown m.library c, "kind", true, fun m => m.putNew path c⟩
+      ⟨m.doc.shown m.library c, "kind", true, none, fun m => m.putNew path c⟩
     else
-      ⟨m.doc.shown m.library c, "offer", false, fun m =>
+      ⟨m.doc.shown m.library c, "offer", false, some c, fun m =>
         match m.write (m.labelWrites path ++ [.set path (.cell c)]) with
         | some made => (made.unfolded path).rest path
         | none => m⟩
@@ -256,7 +257,7 @@ def customOfferOf (m : Model) (path : Path) : Value → Offer
     let label :=
       v.text?.getD ((v.u64?.map toString).getD ((v.f64?.map Display.number).getD
         ((v.kind?.map (m.doc.shown m.library)).getD "value")))
-    ⟨label, "offer", false, fun m => m.put path v⟩
+    ⟨label, "offer", false, none, fun m => m.put path v⟩
 
 /-- Custom offers declared via `Kinds.offers` on the field label's cell or the
 enclosing record's kind definition. -/
@@ -277,9 +278,9 @@ def customOffers (m : Model) (path : Path) : List Offer :=
 
 /-- Constructors available even without a library. -/
 def basicOffers (path : Path) : List Offer := [
-  ⟨"list", "[", true, fun m => m.put path (.list .nil)⟩,
-  ⟨"record", "{", true, fun m => m.put path (.record .nil)⟩,
-  ⟨"cell", "(", true, fun m => m.withFresh fun id m => m.put path (.cell id)⟩]
+  ⟨"list", "[", true, none, fun m => m.put path (.list .nil)⟩,
+  ⟨"record", "{", true, none, fun m => m.put path (.record .nil)⟩,
+  ⟨"cell", "(", true, none, fun m => m.withFresh fun id m => m.put path (.cell id)⟩]
 
 /-- A library contributes a named starting point by declaring an ordinary
 cell with `name` and `value`. Ignore incomplete or shadowed declarations. -/
@@ -298,7 +299,7 @@ def startingPoints (m : Model) : List (String × Value) :=
 /-- A template inserts its value into the document, leaving the library
 declaration alone. -/
 def templateOffer (name : String) (value : Value) : Offer :=
-  ⟨name, "template", true, fun m => m.put [] value⟩
+  ⟨name, "template", true, none, fun m => m.put [] value⟩
 
 def templates (m : Model) : List Offer :=
   m.startingPoints.map fun (name, value) => templateOffer name value
@@ -310,8 +311,8 @@ def starting (m : Model) (path : Path) : Bool :=
 /-- The short list before typing. A notebook and a library are ordinary
 kind constructors. A library can also provide a whole initial value. -/
 def startOffers (m : Model) : List Offer :=
-  [⟨"notebook", "kind", true, fun m => m.putNew [] Kinds.notebook⟩,
-   ⟨"library", "kind", true, fun m => m.putNew [] Kinds.library⟩] ++
+  [⟨"notebook", "kind", true, none, fun m => m.putNew [] Kinds.notebook⟩,
+   ⟨"library", "kind", true, none, fun m => m.putNew [] Kinds.library⟩] ++
     m.templates ++ basicOffers []
 
 /-- Names in scope at the insertion point, innermost first. As in Skinny,
@@ -338,7 +339,7 @@ where
     | _, _, bound => bound
 
 def referenceOffer (path : Path) (c : CellId) (name detail : String) : Offer :=
-  ⟨name, detail, false, fun m => match m.write (m.labelWrites path ++ [.set path (.cell c)]) with
+  ⟨name, detail, false, some c, fun m => match m.write (m.labelWrites path ++ [.set path (.cell c)]) with
     | some made => (made.unfolded path).rest path
     | none => m⟩
 
@@ -402,9 +403,9 @@ def chooseFunction (m : Model) (path : Path) (c : CellId) : Model :=
 offer starts a new call. -/
 def functionOffers (site : FunctionSite) (path : Path) (c : CellId) (name : String) : List Offer :=
   let reference := referenceOffer path c name "function"
-  let call : Offer := ⟨name, "call", false, fun m => m.put path (Value.ofKind Kinds.call [(Kinds.function, .cell c)])⟩
+  let call : Offer := ⟨name, "call", false, none, fun m => m.put path (Value.ofKind Kinds.call [(Kinds.function, .cell c)])⟩
   match site with
-  | .callee => [⟨name, "function", false, fun m => m.chooseFunction path c⟩]
+  | .callee => [⟨name, "function", false, none, fun m => m.chooseFunction path c⟩]
   | .argument => [reference, call]
   | .value => [call, reference]
 
@@ -481,7 +482,7 @@ def symbolOffers (m : Model) (path : Path) (query : String) : List Offer :=
   if query.isEmpty || m.preset == .raw then []
   else if query == "=" && path.dropLast == Display.entriesPath &&
       (m.doc.root.bind Value.kind?) == some Kinds.notebook then
-    [⟨"evaluation", "kind", true, fun m => m.putNew path Kinds.evaluation⟩]
+    [⟨"evaluation", "kind", true, none, fun m => m.putNew path Kinds.evaluation⟩]
   else
     match m.operatorFor? query with
     | none => []
@@ -516,29 +517,29 @@ def blobQuery (path : Path) (query : String) : Bool :=
 
 /-- The offers for a value at a path, answering a query. -/
 def queriedOffers (m : Model) (path : Path) (query : String) : List Offer :=
-  let text (s : String) : Offer := ⟨"\"" ++ s ++ "\"", "text", false, fun m => m.put path (Value.text s)⟩
+  let text (s : String) : Offer := ⟨"\"" ++ s ++ "\"", "text", false, none, fun m => m.put path (Value.text s)⟩
   if path.getLast? == some (.key Kinds.name) then [text query]
   else if query.startsWith "\"" then
     let inner := (query.drop 1).toString
     [text (if inner.endsWith "\"" then (inner.dropEnd 1).toString else inner)]
   else if path.getLast? == some (.key Kinds.isa) then
     matchingOffers query <| (kindsOffered m).map fun (k, name) =>
-      ⟨name, "kind", false, fun m => m.put path (.cell k)⟩
+      ⟨name, "kind", false, none, fun m => m.put path (.cell k)⟩
   else
     let custom := matchingOffers query (customOffers m path)
     let readings : List Offer :=
       (match parseNat? query with
-        | some n => [⟨query, "u64", false, fun m => m.put path (Value.u64 n.toUInt64)⟩]
+        | some n => [⟨query, "u64", false, none, fun m => m.put path (Value.u64 n.toUInt64)⟩]
         | none => []) ++
       (match parseFloat? query with
-        | some x => [⟨query, "f64", false, fun m => m.put path (Value.f64 x)⟩]
+        | some x => [⟨query, "f64", false, none, fun m => m.put path (Value.f64 x)⟩]
         | none => []) ++
       (match parseBlob? query with
-        | some b => [⟨query, "bytes", false, fun m => m.put path (.blob b)⟩]
+        | some b => [⟨query, "bytes", false, none, fun m => m.put path (.blob b)⟩]
         | none => [])
     let makers := basicOffers path
     let kinds : List Offer := (kindsOffered m).map fun (k, name) =>
-      ⟨name, "kind", true, fun m => m.putNew path k⟩
+      ⟨name, "kind", true, none, fun m => m.putNew path k⟩
     let cells := cellOffers m path
     let choices := m.contextualOffers path query <|
       searchOffers query (if m.starting path then m.templates else []) makers kinds cells
@@ -546,7 +547,7 @@ def queriedOffers (m : Model) (path : Path) (query : String) : List Offer :=
     let noFallback := query.isEmpty || oversizedInteger path query || blobQuery path query
     let named : List Offer :=
       if noFallback then []
-      else [⟨query, "cell", true, fun m =>
+      else [⟨query, "cell", true, none, fun m =>
         m.withFresh fun id m =>
         match m.write (m.labelWrites path ++ [.define id (Builtin.named query), .set path (.cell id)]) with
         | some made => (made.unfolded path).rest path
@@ -568,7 +569,7 @@ def labelOffers (m : Model) (path : Path) (query : String) : List Offer :=
   | some v@(.record fields) =>
     let lacks (l : CellId) := (fields.get? l).isNone
     let offer (l : CellId) (detail : String) : Offer :=
-      ⟨m.doc.shown m.library l, detail, false, fun m => m.openAt (path ++ [.key l])⟩
+      ⟨m.doc.shown m.library l, detail, false, none, fun m => m.openAt (path ++ [.key l])⟩
     let declared := (places m v).filter lacks |>.map (offer · "field")
     let labels := m.doc.cells.toList.filterMap fun (c, d) =>
       match d with
@@ -577,9 +578,59 @@ def labelOffers (m : Model) (path : Path) (query : String) : List Offer :=
     let common := ([Kinds.name, Kinds.isa].filter fun l => lacks l && !(places m v).contains l).map (offer · "field")
     let new : List Offer :=
       if query.isEmpty then []
-      else [⟨query, "label", true, fun m => m.beginField path query⟩]
+      else [⟨query, "label", true, none, fun m => m.beginField path query⟩]
     matchingOffers query (declared ++ labels ++ common) ++ new
   | _ => []
+
+/-- Only an offer inserting a reference gets the type of that reference.
+Making a call to the very same function is a different offer. -/
+def Offer.type? (o : Offer) (types : PickerTypes) : Option ReferenceType :=
+  o.reference.bind fun c => types.references.lookup c
+
+def Offer.direct (types : PickerTypes) (o : Offer) : Bool :=
+  (o.type? types).any (·.direct)
+
+/-- At a blank query put direct matches first, preserving the order of
+both groups. As soon as the user types, the name search takes precedence. -/
+def rankedOffers (types : Option PickerTypes) (query : String) (os : List Offer) : List Offer :=
+  match types with
+  | none => os
+  | some ts =>
+    if query.isEmpty then os.filter (Offer.direct ts) ++ os.filter (!Offer.direct ts ·)
+    else os
+
+/-- The same offers, including their edit actions, are available however
+Lean answered. Even an incorrect type hint cannot rule out an edit. -/
+theorem rankedOffers_perm (types : Option PickerTypes) (query : String) (os : List Offer) :
+    (rankedOffers types query os).Perm os := by
+  cases types with
+  | none => exact .refl _
+  | some ts =>
+    simp only [rankedOffers]
+    split
+    · exact List.filter_append_perm _ _
+    · exact .refl _
+
+/-- Typing even one character restores the entire name search order,
+including exact matches and the precedence of local bindings. -/
+theorem rankedOffers_typed (types : Option PickerTypes) (query : String) (os : List Offer)
+    (typed : query.isEmpty = false) : rankedOffers types query os = os := by
+  cases types <;> simp [rankedOffers, typed]
+
+/-- Without an answer, even a blank list keeps its ordinary order. -/
+theorem rankedOffers_unknown (query : String) (os : List Offer) :
+    rankedOffers none query os = os := rfl
+
+/-- Both groups retain their previous order and every direct match
+precedes every other offer on an empty search. -/
+theorem rankedOffers_blank (ts : PickerTypes) (os : List Offer) :
+    rankedOffers (some ts) "" os =
+      os.filter (Offer.direct ts) ++ os.filter (!Offer.direct ts ·) := rfl
+
+def pickerTypes (m : Model) : Option PickerTypes := do
+  let sel ← m.selection
+  guard (!sel.path.isEmpty && sel.stage != .label)
+  return ← m.pickerReply.types
 
 /-- The offers for what's being typed, if it's a query. -/
 def offers (m : Model) : List Offer :=
@@ -587,7 +638,8 @@ def offers (m : Model) : List Offer :=
   | some sel =>
     match sel.editing with
     | some (.query typed _) =>
-      if sel.stage == .label then labelOffers m sel.path typed.text else valueOffers m sel.path typed.text
+      if sel.stage == .label then labelOffers m sel.path typed.text
+      else rankedOffers m.pickerTypes typed.text (valueOffers m sel.path typed.text)
     | _ => []
   | none => []
 
