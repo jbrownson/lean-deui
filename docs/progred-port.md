@@ -696,10 +696,50 @@ order and preservation of every offer and its edit (`Model.rankedOffers_blank`,
 `Spec.return_chosen` connects the selected row to its edit.
 The answer lasts only for that picker, document and path
 (`PickerTypes.answers_ok`, for any fixed compiler answer).
-The window gives the request a 32 ms wait budget on opening. It can use
-just the in-scope results or show the ordinary list. Late work cannot
-reorder it. The player waits for the full answer. Timing and the
-compiler's response are outside the proof.
+
+### Reusing Lean declarations
+
+The window starts a worker on opening a document. It prepares Lean
+environments and inferred types for named definitions. Opening an
+expression picker requests the index for the current document, then
+elaborates the term with the hole and asks Lean to compare types. This
+worker is independent of evaluation and drawing. The player runs the
+same requests synchronously.
+
+* A root edit, including deleting the last reference to a definition,
+  leaves the definition table and libraries alone. The worker reuses
+  the entire index (`Completion.indexed_ok`).
+* When those inputs change, Skinny translates each named definition
+  with its dependencies, omitting the source positions used only for
+  ordinary diagnostics. Cell IDs locate previous answers. The exact
+  command syntax and identifier decide reuse (`Evaluation.answers_ok`).
+  This also applies to failures. Deleted declarations drop out.
+* Shorter dependency chains go first. Where the prefix is identical,
+  the next command runs in the persistent Lean environment at its end
+  (`Completion.resume_ok`). Different prefixes may repeat shared work.
+  The picker also reuses an environment for the enclosing commands.
+  A reference type mentioning a constant unavailable in that environment
+  can be displayed but gets no promotion.
+* A blank picker shows “Checking types…” while waiting. Typing searches
+  immediately. Navigating before the answer arrives chooses from the
+  ordinary list and a late answer cannot reorder that choice. There is
+  no deadline for admitting matches. Leaving the picker, changing the
+  document or changing libraries invalidates a pending reply
+  (`PickerTypes.checking_site`). Only one completion worker runs at once.
+
+The compiler laws assume fixed answers for fixed inputs. The smoke test
+counts actual elaborations on edits and compares a reused answer with
+a cold one. No proof covers compiler internals or elapsed time. A changed
+definition table still costs a translation pass. Long dependency chains
+can repeat a large amount of syntax. Ordinary evaluation and projection
+jobs still have their own caches.
+
+Run `lake exe completion_probe --scale` to check the matches and measure
+cold, repeated and edited requests with `square` removed from `map`.
+The independent cases add copies of `square`. The chain makes each
+reference depend on the preceding one. The edit changes `square` to a
+string, so the chain loses every match while the independent copies keep
+theirs. Timings exclude window drawing and loading the Lean runtime.
 
 ### Compiler probe
 

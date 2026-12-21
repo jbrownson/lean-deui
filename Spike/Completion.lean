@@ -1,4 +1,5 @@
-import Progred.Skinny
+import Progred.Completion
+import Progred.Graph
 import Progred.GidText
 
 /-! Experiment only. Ask the same Lean runtime as the editor about one
@@ -134,6 +135,54 @@ unsafe def run : IO Unit := do
     | .ok answer => IO.println s!"{trial.label}   {answer}"
     | .error ps => throw (IO.userError s!"{trial.label} {ps.map (·.message)}")
 
+
+/-- Time the shipping completion path, including translation and checking
+the hole. Check the suggestions, independently of machine speed. -/
+unsafe def scale : IO Unit := do
+  let rt ← Run.Runtime.load
+  let .ok doc ← GidText.parse (include_str "../examples/odd-squares.gid")
+    | throw (IO.userError "Missing odd squares")
+  let m : Model := {doc}
+  let some (square, _, body) := m.namedCells.find? (fun (_, name, _) => name == "square")
+    | throw (IO.userError "Missing square")
+  let some site := (Graph.reachable m).find? (fun u =>
+      !u.key && (m.at? u.path.dropLast).bind Value.kind? == some Kinds.call &&
+      m.at? u.path == some (.cell square)) | throw (IO.userError "Missing map argument")
+  let some blank := doc.delete site.path | throw (IO.userError "Could not delete square")
+  for (chain, count) in [(false, 0), (false, 5), (false, 100), (false, 500), (true, 60)] do
+    let mut cells := blank.cells
+    let mut last := square
+    for i in [:count] do
+      let name := Value.text s!"alternative{i}"
+      let some d := body.set [.key Kinds.name] name | throw (IO.userError "Missing name")
+      let next := if chain then
+          Value.ofKind Kinds.valueWrapper [(Kinds.name, name), (Kinds.value, .cell last)]
+        else d
+      last ← CellId.new
+      cells := cells.insert last next
+    let cache ← IO.mkRef ({} : Progred.Completion.Index)
+    let time (doc : Document) (matches_ : Nat) := do
+      let start ← IO.monoNanosNow
+      let answer ← Progred.Completion.ask rt cache {doc} site.path
+      let elapsed := ((← IO.monoNanosNow) - start) / 1000
+      let some types := answer | throw (IO.userError "Missing completion answer")
+      let hits := types.references.toList.filter (·.2.direct)
+      unless types.expected == "Nat → Nat" && hits.length == matches_ do
+        throw (IO.userError s!"Expected {matches_} matches, found {hits.length}")
+      return elapsed
+    let sample := {blank with cells}
+    let cold ← time sample (count + 1)
+    let warm ← time sample (count + 1)
+    let replacement := Value.ofKind Kinds.valueWrapper
+      [(Kinds.name, Value.text "square"), (Kinds.value, Value.text "changed")]
+    let edited ← time {blank with cells := cells.insert square replacement} (if chain then 0 else count)
+    let label := if chain then "chain" else "independent"
+    IO.println s!"{count} {label}, {count + 1} matches. Cold {cold} µs, warm {warm} µs, edit {edited} µs"
+
 end Completion
 
-unsafe def main : IO Unit := Completion.run
+unsafe def main (args : List String) : IO Unit := do
+  match args with
+  | [] => Completion.run
+  | ["--scale"] => Completion.scale
+  | _ => throw (IO.userError "Usage: completion_probe [--scale]")
