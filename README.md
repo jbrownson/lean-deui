@@ -614,6 +614,7 @@ lake build boxes_window && .lake/build/bin/boxes_window # boxes, in pixels
 lake build progred && .lake/build/bin/progred examples/tour.gid # Progred, on a notebook that says what to try
 .lake/build/bin/progred notes.gid                       # or on a file it makes or opens
 lake test                                    # edit, save, reopen and exercise all five examples
+lake exe completion_probe                    # experiment with Lean's expected types and candidate checking
 lake build progred progred_integrity && bash Spike/window.sh   # check the native window under Xvfb
 lake build progred_play && .lake/build/bin/progred_play # plays keys through Progred, with no window
 .lake/build/bin/progred_play '<tab> note <enter> eva <enter> add <enter> 1 <enter> <tab> 2 <enter>' # or keys of your own

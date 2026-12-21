@@ -131,3 +131,8 @@ lean_exe text_widths where
 lean_exe progred_integrity where
   root := `Spike.Integrity
   moreLinkObjs := #[libscreen]
+
+/-- An isolated experiment in compiler-assisted completion. -/
+lean_exe completion_probe where
+  root := `Spike.Completion
+  supportInterpreter := true

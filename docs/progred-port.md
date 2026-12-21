@@ -661,6 +661,61 @@ completion, defs' `projection` and `offers`, handlers written in Grap.
   or inside another's definition would otherwise close on what was just
   made. The cell's id isn't shown, as it isn't there.
 
+## Experiment with type-directed completion
+
+Run `lake exe completion_probe`. [The experiment](../Spike/Completion.lean)
+uses the editor's Lean runtime and leaves the live picker unchanged.
+
+Take [odd squares](../examples/odd-squares.gid), keep both definitions,
+and remove the reference to `odd` from the converted syntax tree. Lean
+then sees the equivalent of `List.filter ?focus (List.range 10)` inside
+the map and fold. The syntax goes directly to the elaborator. After
+elaboration, the named hole's type is `Nat → Bool`. Lean accepts `odd`
+and rejects `square`. The hole also supplies the local context, so in a
+lambda the editor can try the parameter as a candidate.
+
+The probe tries two ways to ask Lean about the same list.
+
+* **Direct** resolves identifiers and asks `isDefEq` about their types.
+  This can promote local variables and definitions already in scope.
+  It skips expressions, including built-ins translated as lambdas.
+* **Full** asks `elabTermEnsuringType` to elaborate each candidate in the
+  hole's context. It also recognizes the built-in `not` for `Bool → Bool`
+  and accepts a `Nat` variable in an `Int` position by coercion. Each
+  trial restores the compiler state, even on failure.
+
+In both cases the surrounding expression is elaborated once. The checks
+include reversed candidate order, another missing argument, and a type
+error in a sibling expression. Lean still identified the predicate in
+those examples. With the whole list missing, the element type remained
+unknown and the probe declined to rank anything.
+
+Median milliseconds over five runs of the compiled probe while editor
+fuzzing ran on this machine, using Lean 4.34. The context column measures
+term elaboration and synthesis. Timings exclude startup, conversion,
+elaborating definitions, display and UI work. Direct skips candidates it
+can't check, so these columns represent different amounts of work.
+
+Expression | Candidates | Context | Direct | Full
+--- | ---: | ---: | ---: | ---:
+Odd squares with just its two functions | 2 | 3.66 | 0.09 | 3.05
+Odd squares with built-ins too | 75 | 3.31 | 0.37 | 190.26
+`List.filter ?focus [1, 2]` | 10 | 1.76 | 0.11 | 28.09
+`List.filter ?focus [true, false]` | 75 | 0.81 | 0.34 | 247.86
+
+**Recommendation.** Start with the expected type and direct matches.
+Keep the existing order within each group and retain every choice.
+A missed match can still be a valid expression. Avoid checking every
+expression on a keystroke or moving the highlighted row under the user.
+
+**Remaining work.** The experiment inserts the hole after conversion.
+[Normal conversion](../Progred/Skinny.lean#L253) rejects a missing
+argument earlier. A completion request would need to emit the named
+hole at the selected path and make candidate definitions available even
+when the incomplete expression no longer references them. Keep ordinary
+evaluation strict. Check that the answer still belongs to the same
+expression and place before displaying it.
+
 ## What the page costs
 
 The view was first made by growing a part's frames and asking afterwards

@@ -501,7 +501,7 @@ def pasted_value : Prop := ∀ (m : Model) (sel : Selection) (text : String) (cl
 
 ### 4.3 Cut, then paste, gives the document back
 
-[Progred.Spec.cut_then_paste_restores](../Progred/Spec.lean#L714)
+[Progred.Spec.cut_then_paste_restores](../Progred/Spec.lean#L721)
 starts with a writable, non-cyclic inner value selected outside text editing.
 It proves that Cut copies valid GID text and deletes exactly that value.
 When the layout draws the pending place, Cut selects it and immediate Paste
