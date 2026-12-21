@@ -84,7 +84,7 @@ structure ReferenceType where
 Keys are cell identities, including for shadowed parameters. -/
 structure PickerTypes where
   expected : String
-  references : List (CellId × ReferenceType)
+  references : Std.TreeMap CellId ReferenceType
 
 namespace PickerTypes
 
@@ -93,14 +93,15 @@ def site (s : Option Selection) : Option Path := do
   guard (sel.stage != .label && sel.editing.any (·.picker))
   return sel.path
 
-/-- Nothing requested yet, or Lean has answered, possibly without a
-usable type. Leaving the picker ends the lifetime of either answer. -/
+/-- A background answer can land only while checking this site. Leaving
+the picker or changing a compiler input resets it to waiting. -/
 inductive Reply where
   | waiting
+  | checking
   | answered (types : Option PickerTypes)
 
 def Reply.types : Reply → Option PickerTypes
-  | .waiting => none
+  | .waiting | .checking => none
   | .answered t => t
 
 def advance (old : Option Selection) (a : Reply) (c : Change) : Reply :=
@@ -108,6 +109,15 @@ def advance (old : Option Selection) (a : Reply) (c : Change) : Reply :=
   | .write .. | .document .. => .waiting
   | .select s => if site old == site s then a else .waiting
   | _ => a
+
+/-- A reply in flight cannot survive a document or library change, or
+a move to a different picker. Moving within the same query is harmless. -/
+theorem checking_site (s : Option Selection) (c : Change)
+    (kept : advance s .checking c = .checking) (r : Read) (atSite : r.selection = s) :
+    (c.read r).doc = r.doc ∧ (c.read r).library = r.library ∧
+    site (c.read r).selection = site s := by
+  cases c <;> simp [advance, Change.read, Read.library, atSite] at *
+  exact kept.symm
 
 abbrev Ask := Document → Library → Path → Option PickerTypes
 
@@ -123,7 +133,7 @@ def answers (ask : Ask) : Deui.Cached ⟨Read, Change, Change.read⟩
   df state c :=
     let next := c.read state.1
     let a := match advance state.1.selection state.2 c with
-      | .waiting => fresh ask next
+      | .waiting | .checking => fresh ask next
       | .answered a => a
     (a, next, .answered a)
 

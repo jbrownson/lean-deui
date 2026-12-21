@@ -752,7 +752,71 @@ private def checkCompletions (check : Bool → String → IO Unit)
     sameDocument (← play abbreviated "<enter>").m.doc (← play blank "<enter> <enter>").m.doc)
     "Choose a notebook by abbreviation at the empty root"
 
-private def checkTypeHints (check : Bool → String → IO Unit)
+/-- Count actual Lean command elaborations. A chain of references,
+an edit in one of its leaves, and a broken declaration all exercise
+whether the next picker really has the right compiler inputs. -/
+private def checkCompletionIndex (rt : Run.Runtime) (check : Bool → String → IO Unit)
+    (doc : Document) (path : Path) : IO Unit := do
+  let some (square, _, body) := (Model.namedCells {doc}).find? (fun (_, n, _) => n == "square")
+    | throw (IO.userError "Missing square")
+  let alias ← CellId.new
+  let second ← CellId.new
+  let wrapper (name : String) (id : CellId) :=
+    Value.ofKind Kinds.valueWrapper [(Kinds.name, Value.text name), (Kinds.value, Value.cell id)]
+  let cells := (doc.cells.insert alias (wrapper "alias" square)).insert second (wrapper "second" alias)
+  let m : Model := {doc := {doc with cells}}
+  let runs ← IO.mkRef 0
+  let count : Completion.Elaborate := fun env command => do
+    runs.modify (· + 1)
+    Completion.elaborate env command
+  let build (m : Model) (previous : Completion.Index) (n : Nat) := do
+    runs.set 0
+    let index ← Completion.definitions rt m previous count
+    let actual ← runs.get
+    check (actual == n) s!"Expected {n} declaration elaborations, saw {actual}"
+    return index
+  let baseline ← Completion.definitions rt {doc} {}
+  let baseCount := baseline.available.map (·.2.size) |>.getD 0
+  let cold ← build m {} (baseCount + 2)
+  let some blank := m.doc.delete path | throw (IO.userError "Missing reference")
+  let warm ← build {doc := blank} cold 0
+  let some renamed := body.set [.key Kinds.name] (.text "renamed") | throw (IO.userError "Missing name")
+  let changedName ← build {doc := {doc with cells := cells.insert square renamed}} warm 0
+  let broken := Value.ofKind Kinds.valueWrapper [(Kinds.name, Value.text "square"), (Kinds.value, .cell Kinds.name)]
+  let bad ← build {doc := {doc with cells := cells.insert square broken}} changedName 0
+  let recovered ← build m bad 3
+  let some (_, snapshots) := recovered.available | throw (IO.userError "Missing index")
+  check (snapshots.size == baseCount + 2) "Recover the full index after a broken definition"
+  let alternative := Value.ofKind Kinds.valueWrapper [(Kinds.name, Value.text "square"), (Kinds.value, .text "changed")]
+  let other : Model := {doc := {blank with cells := cells.insert square alternative}}
+  let updated ← build other recovered 3
+  let some types ← Completion.ask rt (← IO.mkRef updated) other path | throw (IO.userError "Missing types")
+  check (types.references.get? second |>.any fun t => t.text == "String" && !t.direct)
+    "A changed dependency must invalidate its transitive users"
+  let fresh ← Completion.ask rt (← IO.mkRef {}) other path
+  check (fresh.any fun t => t.expected == types.expected &&
+    t.references.toList.map (fun (c, r) => (c, r.text, r.direct)) ==
+    types.references.toList.map (fun (c, r) => (c, r.text, r.direct)))
+    "Incremental answers agree with a cold picker"
+  let removed ← build {doc} updated 1
+  check (removed.available.any (·.2.size == baseCount)) "Discard deleted definitions"
+  let imported : Model := {doc, extraLib := ⟨[(alias, wrapper "import" square)]⟩}
+  let added ← build imported removed 1
+  let _ ← build {doc, extraLib := ⟨[(alias, alternative)]⟩} added 1
+  let async ← Outside.AsyncEval.new
+  let selection : Selection := {path, editing := some (.query (.of ""))}
+  let openPicker : Model := {doc := blank, selection := some selection, pickerReply := .checking}
+  let late := some (⟨Task.pure (.ok (some types)), true⟩ : Outside.PickerWork)
+  async.picker.set late
+  let (closed, _) ← async.withPicker rt (openPicker.selecting none, false)
+  check (closed.pickerTypes.isNone && !(← async.busy)) "An answer cannot reopen a closed picker"
+  async.picker.set late
+  let chosen := openPicker.selecting (some {selection with editing := some (.query (.of "") (some 0))})
+  let (held, _) ← async.withPicker rt (chosen, false)
+  check (held.offers.map (·.text) == chosen.offers.map (·.text) && held.pickerTypes.isNone)
+    "Never move the selected row under a late result"
+
+private def checkTypeHints (rt : Run.Runtime) (check : Bool → String → IO Unit)
     (play : Boxed.Window → String → IO Boxed.Window) : IO Unit := do
   let .ok doc ← GidText.parse (include_str "../examples/odd-squares.gid")
     | throw (IO.userError "Missing odd squares")
@@ -764,6 +828,8 @@ private def checkTypeHints (check : Bool → String → IO Unit)
   let map ← play original "@405,179 <back> <enter>"
   check (first map "Nat → Nat" "square" && map.m.offers[1]?.any (·.text == "odd"))
     "Map wants a number. Keep the predicate available below square"
+  let some sel := map.m.selection | throw (IO.userError "Missing picker")
+  checkCompletionIndex rt check doc sel.path
   let some (p, _) := map.laid.roomOf (.offer 0) | throw (IO.userError "Missing ranked offer")
   let clicked ← play map s!"@{p.x.count + 2},{p.y.count}"
   let keyboard ← play map "<down> <enter>"
@@ -1330,7 +1396,7 @@ unsafe def smoke (rt : Run.Runtime) (give : Outside.Effects) (start : Boxed.Wind
   check ((text blank).contains "Tab") "Explain how to start an empty document"
   checkBlobs check text play blank
   checkCompletions check play blank
-  checkTypeHints check play
+  checkTypeHints rt check play
   let emptyBook ← play blank "<enter> <enter> <esc>"
   check ((text emptyBook).contains "+ Add entry" && emptyBook.m.selection.isNone)
     "Leave a way back into the empty notebook after Escape"
@@ -1735,8 +1801,8 @@ unsafe def main (args : List String) : IO Unit := do
   -- from, so that what's opened is a document.
   let files ← Outside.Files.inMemory
     (if words.head? == some "fuzz" then some (GidText.write doc Builtin.library) else none)
-  let give := Outside.edits rt memo projections files .none clipboard
-  let give2 := Outside.edits rt (← IO.mkRef []) (← IO.mkRef {}) files .none clipboard
+  let give := Outside.edits rt (← IO.mkRef {}) memo projections files .none clipboard
+  let give2 := Outside.edits rt (← IO.mkRef {}) (← IO.mkRef []) (← IO.mkRef {}) files .none clipboard
   let tally : Tally ← IO.mkRef []
   let looking := words.contains "candidates"
   let start : IO Boxed.Window := do

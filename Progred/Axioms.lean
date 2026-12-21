@@ -1,3 +1,4 @@
+import Progred.Completion
 import Progred.Editor
 import Progred.Derived.Part
 import Progred.Laid
@@ -383,8 +384,17 @@ or a new axiom. -/
 /-- info: 'Progred.Spec.return_chosen' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.return_chosen
 
+/-- info: 'Progred.Completion.resume_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Completion.resume_ok
+
+/-- info: 'Progred.Completion.indexed_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Completion.indexed_ok
+
 /-- info: 'Progred.PickerTypes.answers_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.PickerTypes.answers_ok
+
+/-- info: 'Progred.PickerTypes.checking_site' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.PickerTypes.checking_site
 
 /-- info: 'Progred.Model.rankedOffers_perm' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Model.rankedOffers_perm

@@ -34,6 +34,9 @@ structure State where
   /-- Only the picker asks for a hole in the expression. Definitions
   are translated without paths, so cannot be mistaken for that site. -/
   focus : Where := none
+  /-- Only ordinary diagnostics need node positions. For completion a
+  shared definition has the same syntax wherever it is used. -/
+  numberNodes : Bool := true
   /-- Where each numbered node's value is: node `n` is at `nodes[n - 1]`. -/
   nodes : Array Where := #[]
   /-- The definitions needed, in the order they're elaborated. -/
@@ -48,7 +51,8 @@ abbrev M := StateT State (ExceptT Failure Unhygienic)
 
 def fail {α : Type} (node : Nat) (message : String) : M α := throw ⟨node, message⟩
 
-def node (at_ : Where) : M Nat := modifyGet fun s => (s.nodes.size + 1, { s with nodes := s.nodes.push at_ })
+def node (at_ : Where) : M Nat := modifyGet fun s =>
+  if s.numberNodes then (s.nodes.size + 1, { s with nodes := s.nodes.push at_ }) else (0, s)
 
 /-- A step further in, where there's a path. -/
 def into (at_ : Where) (steps : List Step) : Where := at_.map (· ++ steps)

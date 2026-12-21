@@ -106,7 +106,19 @@ def offersCard (l : Look) (width : Pixels) (m : Model) (capacity : Nat) (start :
   let inside := width - l.density.px 1 - l.density.px 1
   let pad := l.density.px 8
   match m.selection.bind (·.editing) with
-  | some e =>
+  | some (.query field none) =>
+    -- Leave name search available while the compiler works. A blank
+    -- picker has no moving pointer targets before its first ranking.
+    if field.text.isEmpty && (m.pickerReply matches .checking) then
+      some (l.carded (l.band (min inside (l.density.px 220)) Model.lineHeight fun given =>
+        [l.words pad .dim (shortened l (given.width - pad - pad) "Checking types…")]))
+    else card (.query field none)
+  | some e => card e
+  | none => none
+where
+  card (e : Editing) : Option (Box Target) :=
+    let inside := width - l.density.px 1 - l.density.px 1
+    let pad := l.density.px 8
     let offers := if e.picker then Model.offers m else []
     if offers.isEmpty then
       (m.draftProblem? e).map fun message =>
@@ -142,7 +154,6 @@ def offersCard (l : Look) (width : Pixels) (m : Model) (capacity : Nat) (start :
             [l.words pad (if o.isNew then .dim else .ink) label,
              l.words (given.width - l.wide detail - pad) (if direct then .result else .dim) detail]
       some (l.carded (stack 0 (header ++ rows)))
-  | none => none
 
 /-! ## The menu bar -/
 

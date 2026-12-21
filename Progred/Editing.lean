@@ -585,7 +585,7 @@ def labelOffers (m : Model) (path : Path) (query : String) : List Offer :=
 /-- Only an offer inserting a reference gets the type of that reference.
 Making a call to the very same function is a different offer. -/
 def Offer.type? (o : Offer) (types : PickerTypes) : Option ReferenceType :=
-  o.reference.bind fun c => types.references.lookup c
+  o.reference.bind fun c => types.references.get? c
 
 def Offer.direct (types : PickerTypes) (o : Offer) : Bool :=
   (o.type? types).any (·.direct)

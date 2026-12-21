@@ -89,7 +89,7 @@ unsafe def main (args : List String) : IO Unit := do
   let w : Boxed.Window := { m := initModel.taken, d := ← screen.density, width, height }
   if benchDraw then
     -- Include live projections, with their evaluation outside the timings.
-    let sync := Outside.edits rt memo projections Outside.Files.onDisk .none (← Outside.Clipboard.inMemory)
+    let sync := Outside.edits rt async.index memo projections Outside.Files.onDisk .none (← Outside.Clipboard.inMemory)
     let w := (← Outside.given sync w).1.sent
     let scene := w.scene
     -- Warm up once.
@@ -123,5 +123,6 @@ unsafe def main (args : List String) : IO Unit := do
     return
   -- The scene is set once; from here on the screen is given what changes.
   screen.setScene w.scene
+  async.prepare rt initModel
   loop screen give async (← IO.mkRef "Progred") w
   screen.close

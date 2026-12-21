@@ -314,16 +314,19 @@ def Effects.input (effects : Effects) (w : Boxed.Window) (event : App.Event) : I
   let some clip := proposed.m.copied | return proposed
   return Protocol.finishInput w proposed (← effects.copy clip)
 
-/-- Answer the open picker once, before showing its choices. Async
-evaluation can update the page but never rearrange an open menu. -/
-private def withPicker (rt : Run.Runtime) (interactive : Bool) (pass : Model × Bool) : IO (Model × Bool) := do
+private def pickerAnswer (rt : Run.Runtime) (index : IO.Ref Completion.Index)
+    (m : Model) (path : Path) : IO (Option PickerTypes) := do
+  let types ← Completion.ask rt index m path
+  return types.map fun ts =>
+    { expected := named m ts.expected
+      references := ts.references.map fun _ t => { t with text := named m t.text } }
+
+private def withPicker (rt : Run.Runtime) (index : IO.Ref Completion.Index)
+    (pass : Model × Bool) : IO (Model × Bool) := do
   let (m, _) := pass
   let .waiting := m.pickerReply | return pass
   let some path := PickerTypes.site m.selection | return pass
-  let types ← Completion.ask rt m path interactive
-  let shown := types.map fun ts =>
-    { expected := named m ts.expected
-      references := ts.references.map fun (id, t) => (id, { t with text := named m t.text }) : PickerTypes }
+  let shown ← pickerAnswer rt index m path
   return ({ m with pickerReply := .answered shown }, true)
 
 /-- The edits from outside, for a model: ids topped up, a paste asked for
@@ -333,9 +336,9 @@ to be opened, or a bundled example parsed, and evaluations run if the
 document changed. A file that
 can't be written, read or made sense of leaves the document as it is, and
 the window says why. -/
-unsafe def edits (rt : Run.Runtime) (memo : Memo) (cache : IO.Ref Projections) (files : Files)
+unsafe def edits (rt : Run.Runtime) (index : IO.Ref Completion.Index) (memo : Memo) (cache : IO.Ref Projections) (files : Files)
     (dialogs : Dialogs) (clipboard : Clipboard) : Effects := ⟨clipboard.set, fun m => do
-  let (m', changed) ← withPicker rt false (← syncPass files dialogs clipboard m)
+  let (m', changed) ← withPicker rt index (← syncPass files dialogs clipboard m)
   let mut m' := m'
   let mut changed := changed
   if m'.stale then
@@ -394,15 +397,66 @@ structure Running where
   first : Option (Task (Option Protocol.EvalOutput))
   final : Task (Except IO.Error Protocol.EvalOutput)
 
+/-- Only one worker writes the definition index. An obsolete worker can
+still finish indexing. Its picker answer is discarded. -/
+structure PickerWork where
+  task : Task (Except IO.Error (Option PickerTypes))
+  current : Bool
+
 structure AsyncEval where
   task : IO.Ref (Option Running)
   queued : IO.Ref (Option Model)
+  index : IO.Ref Completion.Index
+  picker : IO.Ref (Option PickerWork)
 
 def AsyncEval.new : IO AsyncEval := do
-  return ⟨← IO.mkRef none, ← IO.mkRef none⟩
+  return ⟨← IO.mkRef none, ← IO.mkRef none, ← IO.mkRef {}, ← IO.mkRef none⟩
 
 def AsyncEval.busy (a : AsyncEval) : IO Bool := do
-  return (← a.task.get).isSome || (← a.queued.get).isSome
+  return (← a.task.get).isSome || (← a.queued.get).isSome || (← a.picker.get).isSome
+
+/-- Prepare signatures on opening a document, independently of its
+projections and evaluations. A picker requested in the meantime waits
+only for this worker, without blocking the event loop. -/
+def AsyncEval.prepare (a : AsyncEval) (rt : Run.Runtime) (m : Model) : IO Unit := do
+  if (← a.picker.get).isSome then return
+  let task ← IO.asTask do
+    let index ← Completion.definitions rt m {}
+    a.index.set index
+    return none
+  a.picker.set (some ⟨task, false⟩)
+
+/-- Changing the document or leaving the site resets checking. If a
+second picker opens before the old worker finishes, only the latest
+site runs next. Never change an already selected blank row. -/
+def AsyncEval.withPicker (a : AsyncEval) (rt : Run.Runtime) (pass : Model × Bool) :
+    IO (Model × Bool) := do
+  let (m, changed) := pass
+  let mut running ← a.picker.get
+  if let some work := running then
+    let current := work.current && (m.pickerReply matches .checking)
+    if ← IO.hasFinished work.task then
+      running := none
+      a.picker.set none
+      let answer ← match work.task.get with
+        | .ok answer => pure answer
+        | .error e => do IO.eprintln s!"Completion failed: {e}"; pure none
+      if current then
+        let chosen := match m.selection.bind (·.editing) with
+          | some (.query f (some _)) => f.text.isEmpty
+          | _ => false
+        return ({ m with pickerReply := .answered (if chosen then none else answer) }, true)
+    else if work.current && !current then
+      a.picker.set (some { work with current := false })
+  if m.pickerReply matches .answered _ then return pass
+  let some path := PickerTypes.site m.selection | return pass
+  if m.pickerReply matches .waiting then
+    if (Completion.context? m path).isNone then
+      return ({ m with pickerReply := .answered none }, true)
+  if running.isNone then
+    let task ← IO.asTask (pickerAnswer rt a.index m path)
+    a.picker.set (some ⟨task, true⟩)
+  return ({ m with pickerReply := .checking }, changed || (m.pickerReply matches .waiting))
 
 /-- Take a reply at most once. A final reply also retires any unconsumed
 first frame for that pass. -/
@@ -488,7 +542,10 @@ unsafe def startPass (rt : Run.Runtime) (memo : Memo) (cache : IO.Ref Projection
 reply cross the same supersession check. -/
 unsafe def editsAsync (rt : Run.Runtime) (memo : Memo) (cache : IO.Ref Projections) (async : AsyncEval)
     (files : Files) (dialogs : Dialogs) (clipboard : Clipboard) : Effects := ⟨clipboard.set, fun m => do
-  let (m, changed) ← withPicker rt true (← syncPass files dialogs clipboard m)
+  let opening := m.openAsked.isSome
+  let pass ← syncPass files dialogs clipboard m
+  if opening then async.prepare rt pass.1
+  let (m, changed) ← async.withPicker rt pass
   let (m, received) ← async.poll m
   if m.stale then async.queued.set (some m)
   let changed := changed || received || m.stale
