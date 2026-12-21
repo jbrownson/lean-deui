@@ -170,13 +170,13 @@ unsafe def project (rt : Run.Runtime) (run : Evaluation.Request → IO LayerAnsw
 
 /-- A clipboard: the window's, or one that stands in for it. -/
 structure Clipboard where
-  set : Clip → IO Unit
+  set : Clip → IO Bool
   get : IO Clip
 
 /-- A clipboard that's only a place in memory, for running with no window. -/
 def Clipboard.inMemory : IO Clipboard := do
   let held ← IO.mkRef (Clip.plain "")
-  return ⟨held.set, held.get⟩
+  return ⟨fun clip => do held.set clip; return true, held.get⟩
 
 /-- Files, by their paths: the disk's, or ones that stand in for them. What
 goes wrong reading or writing one is said, in a line. -/
@@ -275,10 +275,6 @@ def syncPass (files : Files) (dialogs : Dialogs) (clipboard : Clipboard) (m : Mo
     let more ← (List.range 64).mapM fun _ => CellId.new
     m' := Protocol.addIds m' more
     changed := true
-  if let some text := m.copied then
-    clipboard.set text
-    m' := Protocol.copyDelivered m'
-    changed := true
   if m.pasteAsked then
     m' := Protocol.pasteClip m' (← clipboard.get)
     changed := true
@@ -307,15 +303,26 @@ def syncPass (files : Files) (dialogs : Dialogs) (clipboard : Clipboard) (m : Mo
     changed := true
   return (m', changed)
 
-/-- The edits from outside, for a model: ids topped up, what was copied put
-on the clipboard, a paste asked for read from it, the platform asked what
+/-- An input that copies must finish delivery before the next input or
+any other outside work, even if it is the last event of the frame. -/
+structure Effects where
+  copy : Clip → IO Bool
+  respond : Model → IO (List Model.Edit)
+
+def Effects.input (effects : Effects) (w : Boxed.Window) (event : App.Event) : IO Boxed.Window := do
+  let proposed := w.input event
+  let some clip := proposed.m.copied | return proposed
+  return Protocol.finishInput w proposed (← effects.copy clip)
+
+/-- The edits from outside, for a model: ids topped up, a paste asked for
+read from the clipboard, the platform asked what
 a prompt asks, a file written if a save was asked, one read if it was asked
 to be opened, or a bundled example parsed, and evaluations run if the
 document changed. A file that
 can't be written, read or made sense of leaves the document as it is, and
 the window says why. -/
 unsafe def edits (rt : Run.Runtime) (memo : Memo) (cache : IO.Ref Projections) (files : Files)
-    (dialogs : Dialogs) (clipboard : Clipboard) (m : Model) : IO (List Model.Edit) := do
+    (dialogs : Dialogs) (clipboard : Clipboard) : Effects := ⟨clipboard.set, fun m => do
   let (m', changed) ← syncPass files dialogs clipboard m
   let mut m' := m'
   let mut changed := changed
@@ -326,29 +333,28 @@ unsafe def edits (rt : Run.Runtime) (memo : Memo) (cache : IO.Ref Projections) (
     let (m'', _) := Protocol.applyEval m' results layouts projErrs
     m' := { m'' with stale := false }
     changed := true
-  return if changed then m'.emitted else []
+  return if changed then m'.emitted else []⟩
 
 /-- What the world outside gives a window's model: the edits it makes
 (`edits`), applied and settled; and whether they left the selection where
 nothing's drawn, for settling to land. -/
-unsafe def given (give : Model → IO (List Model.Edit)) (w : Boxed.Window) : IO (Boxed.Window × Bool) := do
-  let edits ← give w.m
+unsafe def given (give : Effects) (w : Boxed.Window) : IO (Boxed.Window × Bool) := do
+  let edits ← give.respond w.m
   if edits.isEmpty then return (w, false)
   let edited := w.edited edits
   return (edited.settled, edited.strands)
 
 /-- Dispatch consecutive samples together. The window decides how to
 use the samples. A discrete event always gets its own turn. -/
-unsafe def batch (give : Model → IO (List Model.Edit)) (w : Boxed.Window) (inputs : List App.Batch) :
+unsafe def batch (give : Effects) (w : Boxed.Window) (inputs : List App.Batch) :
     IO Boxed.Window := do
   let mut next := w
   for input in inputs do
     if next.m.quitAsked then break
     -- A paste can make the document dirty. An open changes which document
     -- a following keystroke edits, even within one frame.
-    -- Save and copy belong to this snapshot as well. A later event can
-    -- change the document or replace an undelivered clipboard request.
-    if next.m.pasteAsked || next.m.openAsked.isSome || next.m.saveAsked.isSome || next.m.copied.isSome then
+    -- Save also belongs to this snapshot.
+    if next.m.pasteAsked || next.m.openAsked.isSome || next.m.saveAsked.isSome then
       next := (← given give next).1
     -- A single text event can contain several constructor shortcuts.
     let needed := match input with
@@ -358,10 +364,10 @@ unsafe def batch (give : Model → IO (List Model.Edit)) (w : Boxed.Window) (inp
     if needed > 0 && next.m.ids.length < needed then
       let more ← (List.range (max 64 needed)).mapM fun _ => CellId.new
       next := next.edited (Protocol.addIds next.m more).emitted
-    next := match input with
-      | .moves samples => next.moves samples
-      | .wheels samples => next.wheels samples
-      | .single e => next.input e
+    match input with
+    | .moves samples => next := next.moves samples
+    | .wheels samples => next := next.wheels samples
+    | .single e => next ← give.input next e
   return next
 
 /-! ## Scheduling projections
@@ -410,7 +416,7 @@ Take the current reply before applying the next sample, so continuous
 movement needn't starve every picture until release. The flag says the
 outside pass for this frame has already run. Polling twice can lay out
 two consecutive pictures before painting either one. -/
-unsafe def AsyncEval.sample (a : AsyncEval) (give : Model → IO (List Model.Edit))
+unsafe def AsyncEval.sample (a : AsyncEval) (give : Effects)
     (read : UInt32 → IO (List App.Event)) (w : Boxed.Window) (events : List App.Event) :
     IO (Boxed.Window × Bool) := do
   let ordinary (es : List App.Event) : IO (Boxed.Window × Bool) := do
@@ -434,7 +440,7 @@ unsafe def AsyncEval.sample (a : AsyncEval) (give : Model → IO (List Model.Edi
   let (w, moved) := w.scrubMoves m samples
   let some moved := moved |
     return ((if changed then (w.edited m.emitted).settled else w), false)
-  let outside ← give moved
+  let outside ← give.respond moved
   return ((w.edited (moved.emitted ++ outside)).settled, true)
 
 /-- Preserve the last picture of a deferred job while its new inputs
@@ -469,7 +475,7 @@ unsafe def startPass (rt : Run.Runtime) (memo : Memo) (cache : IO.Ref Projection
 /-- Coalesce edits while a pass is running. Both its first and its final
 reply cross the same supersession check. -/
 unsafe def editsAsync (rt : Run.Runtime) (memo : Memo) (cache : IO.Ref Projections) (async : AsyncEval)
-    (files : Files) (dialogs : Dialogs) (clipboard : Clipboard) (m : Model) : IO (List Model.Edit) := do
+    (files : Files) (dialogs : Dialogs) (clipboard : Clipboard) : Effects := ⟨clipboard.set, fun m => do
   let (m, changed) ← syncPass files dialogs clipboard m
   let (m, received) ← async.poll m
   if m.stale then async.queued.set (some m)
@@ -483,6 +489,6 @@ unsafe def editsAsync (rt : Run.Runtime) (memo : Memo) (cache : IO.Ref Projectio
       if running.first.isSome then
         let (m, ready) ← async.poll m
         return if changed || ready then m.emitted else []
-  return if changed then m.emitted else []
+  return if changed then m.emitted else []⟩
 
 end Progred.Outside

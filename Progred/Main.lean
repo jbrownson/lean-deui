@@ -12,12 +12,12 @@ noted (`Boxed.Window.frame`), it's drawn, and the events that came are
 answered. The screen holds the scene of the window given, as it was sent.
 While background Skinny evaluation is in flight, events wait up to 16 ms
 so results land promptly without burning CPU when idle. -/
-unsafe def loop (screen : Screen.Window) (give : Model → IO (List Model.Edit)) (async : Outside.AsyncEval)
+unsafe def loop (screen : Screen.Window) (give : Outside.Effects) (async : Outside.AsyncEval)
     (titled : IO.Ref String) (w : Boxed.Window) (redraw : Bool := true)
     (collected : Bool := false) : IO Unit := do
   -- The command or a confirmed discard ends the program.
   if w.m.quitAsked then IO.Process.exit 0
-  let edits ← if collected then pure [] else give w.m
+  let edits ← if collected then pure [] else give.respond w.m
   let (w, outsideChanged) :=
     if edits.isEmpty then (w, false) else ((w.edited edits).settled, true)
   if w.m.quitAsked then IO.Process.exit 0

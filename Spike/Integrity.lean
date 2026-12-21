@@ -36,7 +36,7 @@ private def testClipboard : IO Unit := do
     let nul := "before\x00after"
     let gid := GidText.write {root := some (.listOne default (Value.text nul))} []
     for clip in [Clip.plain nul, .gid gid, .plain gid, .plain "plain text"] do
-      systemClipboard.set clip
+      check (← systemClipboard.set clip) "System refused clipboard write"
       check ((← systemClipboard.get) == clip) "Clipboard changed contents or format"
       if let .gid text := clip then
         check ((← Screen.clipboardGet) == text) "Missing plain text fallback"

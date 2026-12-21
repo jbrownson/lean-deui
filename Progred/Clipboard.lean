@@ -8,7 +8,7 @@ private def gidMime := "application/x-progred-gid"
 private def literalMime := "application/x-progred-utf8"
 
 private def reportClipboard (error : IO.Error) : IO Unit := do
-  let message := s!"Clipboard operation failed. A cut can be undone. {error}"
+  let message := s!"Clipboard operation failed. {error}"
   IO.eprintln message
   discard <| Screen.ask "Progred" message "OK" "Close"
 
@@ -20,7 +20,10 @@ def systemClipboard : Outside.Clipboard where
       | .plain text =>
         if text.contains '\x00' then Screen.clipboardOffer literalMime text
         else Screen.clipboardSet text
-    catch e => reportClipboard e
+      return true
+    catch e =>
+      reportClipboard e
+      return false
   get := do
     try
       for (mime, make) in [(gidMime, Clip.gid), (literalMime, Clip.plain)] do

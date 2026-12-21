@@ -2,9 +2,11 @@
 
 **Update.** [Deletion](../../Progred/Editing.lean#L968) now keeps the exact
 pending place when drawn and clears the selection otherwise.
-[All 36 cases](../../Spike/Play.lean#L399) now restore the exact document.
-The [law](../laws.md#43-cut-then-paste-gives-the-document-back) covers both outcomes.
-The observations below describe the reviewed revisions.
+[All 36 cases](../../Spike/Play.lean#L420) now restore the exact document.
+[The laws](../laws.md#43-cut-then-paste-gives-the-document-back) cover both
+outcomes and the separate case of a clipboard refusing a write.
+[Input handling](../../Progred/Outside.lean#L308) now waits for delivery
+before committing a Cut. The observations below describe the reviewed revisions.
 
 At review time, cutting a field and immediately pasting can replace its entire record. A refused clipboard write can also leave the value deleted. These are independent failures. The first occurs with a working clipboard, the second even in a list where the paste target is correct.
 

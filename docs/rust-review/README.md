@@ -2,9 +2,9 @@
 
 **Open issues from the [history and replay pass](history.md)**
 
-The paste target after Cut is fixed. A failed clipboard write can still
-leave a deletion behind. Fix that first, then check
-[completion, folding and navigation](history.md#other-basics-to-take).
+Both Cut problems have [regression checks and laws](../laws.md#43-cut-then-paste-gives-the-document-back).
+[Completion and navigation](history.md#other-basics-to-take) still differ.
+The review's folding suggestions depend on what each projection supports.
 
 The [original counts](decisions.md#review-counts) track decisions for
 141 **Discuss** rows and 79 **Present** rows. They omit 192 **Take**

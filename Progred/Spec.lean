@@ -711,6 +711,13 @@ theorem paste_text (m : Model) (sel : Selection) (caret anchor : Nat) (rested : 
   exact Model.retype_typed { m with typingRun := false } sel _ false
     (Deui.Field.put_ok _ text (Model.typedIn_line_ok m sel caret anchor rested))
 
+/-- If the clipboard refuses an input's copy, the entire window stays
+as it was, including selection, document, prompts and both history stacks. -/
+theorem copy_refused (w : Boxed.Window) (event : Deui.App.Event) (clip : Clip)
+    (requested : (w.input event).m.copied = some clip) :
+    Protocol.finishInput w (w.input event) false = w := by
+  simp [Protocol.finishInput, requested]
+
 /-- Cutting a writable acyclic inner value copies it and deletes exactly
 that value. Immediate paste restores the exact document at the same key
 or position. If the projection hides the hole, no selection remains and

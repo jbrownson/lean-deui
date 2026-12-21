@@ -510,9 +510,16 @@ leaves the document as it was after Cut. Neither path can replace a parent.
 
 The earlier run passed 620 of 630 value cases. Besides the Raw fields in
 that run, [targeted replays](rust-review/history.md#how-far-it-reaches)
-exposed ordinary fields in all three presets. The [regression test](../Spike/Play.lean#L399)
+exposed ordinary fields in all three presets. The [regression test](../Spike/Play.lean#L420)
 checks the path and full document in all 36 cases, including text and
-number carets. The pure protocol assumes delivery of the copied data.
+number carets. The restoration law assumes delivery of the copied data.
+
+[Spec.copy_refused](../Progred/Spec.lean#L714) covers the other case.
+When the host refuses a copy, the input leaves the entire prior window
+intact. This includes the document, selection, undo and redo stacks,
+prompts and queries. [Batch tests](../Spike/Play.lean#L399) force refusal
+for each kind of Cut. The host reports whether the clipboard accepted
+the write. The editor cannot guarantee later clipboard ownership.
 
 In the earlier text runs, all 64 line selections passed. Of 28 query
 selections, 20 failed before the fix in finding 6.

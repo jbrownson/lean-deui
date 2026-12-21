@@ -49,6 +49,13 @@ def addIds (m : Model) (more : List CellId) : Model :=
 def copyDelivered (m : Model) : Model :=
   { m with copied := none }
 
+/-- A copy and its edit form one input. A refused write discards the
+entire proposed window before it can reach the screen or evaluator. -/
+def finishInput (previous proposed : Boxed.Window) (accepted : Bool) : Boxed.Window :=
+  if proposed.m.copied.isNone then proposed
+  else if accepted then proposed.edited (copyDelivered proposed.m).emitted
+  else previous
+
 /-- Apply a clipboard paste answer: into the active path prompt if one is open,
 otherwise into the document via `Model.pasted`. -/
 def paste (m : Model) (text : String) (clip : Option Document) : Model :=

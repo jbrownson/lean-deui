@@ -620,7 +620,10 @@ completion, defs' `projection` and `offers`, handlers written in Grap.
 - Fresh cells consume supplied IDs (`Model.withFresh_supply`). The window
   replenishes them during long batches. With no ID the creation request
   leaves the model alone. Save, copy, open and paste requests are delivered
-  before the next input in the same frame.
+  before the next input in the same frame. Copy delivery is part of the
+  input that requested it, even at the end of a frame. On refusal the
+  whole window stays as it was before that input (`Spec.copy_refused`).
+  The proposed deletion never reaches evaluation or the screen.
 - Saving writes a private sibling, syncs and closes it, replaces the
   destination with one rename, then syncs the directory. Failure before
   rename keeps the old file. Failure after rename reports that the new
@@ -1110,9 +1113,9 @@ driven under Xvfb):
 
 Not here yet:
 
-- A refused clipboard write can leave the deletion in place.
-  The [second review](rust-review/history.md) also covers picker
-  activation, folding lists and records, and navigation after cancellation.
+- The [second review](rust-review/history.md#other-basics-to-take) covers
+  picker activation and navigation after cancellation. Folding is up to
+  each projection. A general fold for every container is undecided.
 - Document panes share scrolling and have no draggable divider. Their
   breakpoint uses the width of the page, even for a nested pair.
 - Names made of parts.

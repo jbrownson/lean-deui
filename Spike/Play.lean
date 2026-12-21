@@ -96,7 +96,7 @@ it somewhere itself. Or the scene a screen would hold, taken along by
 each frame's edits, isn't the window's: the laws say it is
 (`Boxed.Window.play_frame`), and this looks. The window given is one
 that was sent, and so is the one given back. -/
-unsafe def played (give : Model → IO (List Model.Edit)) (w : Boxed.Window) (es : List App.Event) :
+unsafe def played (give : Outside.Effects) (w : Boxed.Window) (es : List App.Event) :
     IO (Boxed.Window × List String) := do
   let mut w := w
   let mut stranded := false
@@ -104,7 +104,7 @@ unsafe def played (give : Model → IO (List Model.Edit)) (w : Boxed.Window) (es
   for e in es do
     let (answered, made) := w.respond e
     stranded := stranded || made.any fun m => (answered.edited m.emitted).strands
-    let (next, left) ← Outside.given give (w.step e)
+    let (next, left) ← Outside.given give (← give.input w e)
     stranded := stranded || left
     unsent := unsent || run sceneEdits next.frame w.scene != next.scene
     w := next.sent
@@ -178,7 +178,7 @@ def tabStops (w : Boxed.Window) : List Occ :=
 the window after. Some are of a step or two tried from the window before,
 which is left as it was. The clipboard's are tried one time in six, with
 evaluations kept apart from the run's own (`give2`). -/
-unsafe def candidates (t : Tally) (give2 : Model → IO (List Model.Edit)) (clipboard : Outside.Clipboard)
+unsafe def candidates (t : Tally) (give2 : Outside.Effects) (clipboard : Outside.Clipboard)
     (w : Boxed.Window) (e : App.Event) (next : Boxed.Window) (trail : String) : IO Unit := do
   let quiet := w.m.menu.isNone && w.m.prompt.isNone
   let stepped := w.step e
@@ -310,7 +310,7 @@ unsafe def candidates (t : Tally) (give2 : Model → IO (List Model.Edit)) (clip
             if hole.stage == .pending && hole.path != sel.path && w2.m.doc.writable w2.m.library hole.path then
               let (w3, _) ← played give2 w2 [ctrl 'v']
               t.note "4.2 copy, then paste in an empty place" (equal (w3.m.at? hole.path) (some v)) trail
-    clipboard.set held
+    discard <| clipboard.set held
 
 /-- Tab, from nothing selected, goes through every place it stops at, and ends with nothing selected. -/
 unsafe def tabsVisit (t : Tally) (w : Boxed.Window) (trail : String) : IO Unit := do
@@ -395,6 +395,27 @@ private def labelPoint (w : Boxed.Window) (path : Path) : IO Point := do
           if (Boxed.hitAt piece point).any (fun h => h.target.path == path && h.target.kind == .value) then
             return w.origin + base + point
   throw (IO.userError s!"No clickable label at {fullPath path}")
+
+private unsafe def checkRefusedCut (give : Outside.Effects) (check : Bool → String → IO Unit)
+    (play : Boxed.Window → String → IO Boxed.Window) (blank : Boxed.Window) : IO Unit := do
+  let attempts ← IO.mkRef 0
+  let refuse : Outside.Effects := { give with copy := fun _ => do
+    attempts.modify (· + 1)
+    return false }
+  for keys in ["<tab> [ 42 <tab> [ 1 <enter> <c-u>",
+               "<tab> \"hello <enter> ! <c-z> <c-a>",
+               "<tab> <enter> add <c-a>", "<tab> 1 <enter> <c-s> <c-a>"] do
+    let w ← play blank keys
+    attempts.set 0
+    let cut ← Outside.batch refuse w (App.batches (script "<c-x>"))
+    check ((← attempts.get) == 1 && cut.m.copied.isNone &&
+      sameDocument cut.m.doc w.m.doc && cut.m.selection == w.m.selection &&
+      cut.m.prompt == w.m.prompt && cut.m.dirty == w.m.dirty &&
+      sameHistory cut.m.past w.m.past && sameHistory cut.m.future w.m.future &&
+      cut.scene == w.scene && wrong cut == []) s!"A refused cut preserves the window after {keys}"
+  let both ← Outside.batch refuse blank (App.batches (script "<tab> [ 42 <enter> <c-u> <c-x> <c-c>"))
+  check ((← attempts.get) == 3 && both.m.copied.isNone && both.m.doc.root.any
+    (fun v => v matches .list _)) "Deliver each copy before the next event in a batch"
 
 private def checkCutTargets (check : Bool → String → IO Unit)
     (play : Boxed.Window → String → IO Boxed.Window) (blank : Boxed.Window) : IO Unit := do
@@ -556,7 +577,7 @@ private unsafe def checkStorage (check : Bool → String → IO Unit) : IO Unit 
   let c ← Outside.Clipboard.inMemory
   let files ← Outside.Files.inMemory
   for (clip, expected) in [(Clip.plain gid, some gid), (.gid gid, some raw), (.gid (gid ++ gid), none)] do
-    c.set clip
+    discard <| c.set clip
     let (pasted, _) ← Outside.syncPass files .none c {m with pasteAsked := true}
     check (pasted.doc.root.bind Value.text? == expected) "Paste according to format and reject broken copies"
 
@@ -565,7 +586,7 @@ private unsafe def checkStorage (check : Bool → String → IO Unit) : IO Unit 
     pure (if changed then made.emitted else [])
   let base : Model := {doc := {root := some (Value.text "before")}, file := some "batch.gid"}
   let w := unseen (base.select {path := [], kind := .value})
-  let batch ← Outside.batch give w (App.batches [.key 's'.toNat.toUInt32 true App.Mods.control, .text "!"])
+  let batch ← Outside.batch ⟨c.set, give⟩ w (App.batches [.key 's'.toNat.toUInt32 true App.Mods.control, .text "!"])
   let .ok saved ← files.read "batch.gid" | throw (IO.userError "Missing save in batch")
   check (saved == Protocol.savePayload w.m && batch.m.dirty &&
     batch.m.doc.root.bind Value.text? == some "before!") "Save the snapshot at Ctrl+S before the next edit"
@@ -1127,7 +1148,7 @@ private def checkScrubMotion (check : Bool → String → IO Unit) (text : Boxed
     sameDocument (← play adjusted "<c-z>").m.doc large.m.doc)
     "Scrub an integer beyond Float precision by one and undo"
 
-private unsafe def checkScrubbing (give : Model → IO (List Model.Edit))
+private unsafe def checkScrubbing (give : Outside.Effects)
     (check : Bool → String → IO Unit) (text : Boxed.Window → String)
     (play : Boxed.Window → String → IO Boxed.Window) (tree : Boxed.Window) : IO Unit := do
   -- The y divisor in the sky function. One frame's worth of motion
@@ -1191,7 +1212,7 @@ private unsafe def checkScrubbing (give : Model → IO (List Model.Edit))
   let reply : Protocol.EvalOutput :=
     ⟨updated.m.results, updated.m.layouts.val, updated.m.projectionErrors.val⟩
   async.task.set (some ⟨0, none, Task.pure (.ok reply)⟩)
-  let (next, collected) ← async.sample (fun _ => pure []) (fun _ => throw (IO.userError "unexpected wait"))
+  let (next, collected) ← async.sample { give with respond := fun _ => pure [] } (fun _ => throw (IO.userError "unexpected wait"))
     waiting [.move (x + 26) y, .move (x + 20) y]
   check (collected && next.m.layouts.val == updated.m.layouts.val && next.m.stale &&
     sameDocument next.m.doc (waiting.step (.move (x + 20) y)).m.doc &&
@@ -1222,7 +1243,7 @@ private unsafe def checkScrubbing (give : Model → IO (List Model.Edit))
 /-- Exercise the bundled examples at a fixed window size, including
 pointer hits on the text and shapes they actually draw. Fail the run on
 a missed interaction, a stranded selection or a stale page or scene. -/
-unsafe def smoke (rt : Run.Runtime) (give : Model → IO (List Model.Edit)) (start : Boxed.Window) : IO Unit := do
+unsafe def smoke (rt : Run.Runtime) (give : Outside.Effects) (start : Boxed.Window) : IO Unit := do
   let check (ok : Bool) (what : String) : IO Unit := do
     unless ok do throw (IO.userError what)
   let play (w : Boxed.Window) (keys : String) : IO Boxed.Window := do
@@ -1603,6 +1624,7 @@ unsafe def smoke (rt : Run.Runtime) (give : Model → IO (List Model.Edit)) (sta
   check (dragged.m.undo.length == 1 && !sameDocument dragged.m.doc tree.m.doc) "Scrub a number"
   check (sameDocument (← play dragged "<c-z>").m.doc tree.m.doc) "Undo the whole drag"
   checkScrubbing give check text play tree
+  checkRefusedCut give check play blank
   checkCutTargets check play blank
   checkFields check text play
   checkLabels check text play
@@ -1774,7 +1796,7 @@ unsafe def main (args : List String) : IO Unit := do
     w := (← played give w es).1
     IO.println s!"-- {name}"
     show_ w
-  clipboard.set (.plain "from elsewhere")
+  discard <| clipboard.set (.plain "from elsewhere")
   w := (← played give w (enter ++ type "\"" ++ key 'v'.toNat.toUInt32 2 ++ enter)).1
   IO.println "-- text from elsewhere pasted as a new entry"
   show_ w
