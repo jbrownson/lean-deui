@@ -566,7 +566,10 @@ cell or section. Click a section's triangle to toggle its body, or click
 the title to edit it. Following a drawing link into a folded section
 reveals it until the selection leaves. Section folds live in the editor
 and leave the saved document unchanged.
-Ctrl+C, Ctrl+X and Ctrl+V copy, cut and paste values. The clipboard offers
+Ctrl+C, Ctrl+X and Ctrl+V copy, cut and paste values. After a cut, Paste
+fills the same hole, including when Undo or Redo brings that hole back.
+If the projection hides it, the selection clears and Paste has no target.
+If the clipboard refuses the copy, the value stays in place. The clipboard offers
 a copied value as both a tagged structure and GID text. Text copied from
 a line stays plain text even if it spells a GID file. Ctrl+Z undoes, Ctrl+Shift+Z redoes. Ctrl+N starts a new
 document, Ctrl+O opens a file, Ctrl+S saves and Ctrl+Shift+S saves as

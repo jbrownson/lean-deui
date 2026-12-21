@@ -520,10 +520,10 @@ completion, defs' `projection` and `offers`, handlers written in Grap.
   a place with Escape is leaving it with Backspace: on to the element
   after or before, or to what held it (`leave`). A definition deleted
   leaves the selection in its cell's hole, as a value deleted leaves it
-  in the value's. A step taken
-  back or made again keeps a place open that was (`Selection.rested`),
-  and rests on the nearest thing drawn where the value it was at is gone
-  (`restStepped`). A record given its kind is drawn as that kind, which
+  in the value's when drawn. Undo and Redo restore a pending place
+  (`Selection.rested`). Where the value is still missing, the selection
+  stays at that exact place if visible and clears otherwise
+  (`Spec.history_hole`). A record given its kind is drawn as that kind, which
   may not draw the kind as a field: the selection settles in the record
   (`put`). That's what the handlers do, and nothing proves it of
   them. What's proved is the net under them: after an event's edits,

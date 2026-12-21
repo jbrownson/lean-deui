@@ -514,6 +514,12 @@ exposed ordinary fields in all three presets. The [regression test](../Spike/Pla
 checks the path and full document in all 36 cases, including text and
 number carets. The restoration law assumes delivery of the copied data.
 
+[Spec.history_hole](../Progred/Spec.lean#L745) covers the pending place
+that Undo or Redo can bring back. If it is visible, the selection stays
+there. Otherwise the selection clears. The same 36 cases exercise Paste
+after undoing a paste and after redoing a cut. For list values the test
+also types a replacement, undoes it and pastes the original.
+
 [Spec.copy_refused](../Progred/Spec.lean#L714) covers the other case.
 When the host refuses a copy, the input leaves the entire prior window
 intact. This includes the document, selection, undo and redo stacks,
@@ -702,7 +708,23 @@ In `progred_play examples/tour.gid fuzz 300 7 candidates`, all 300
 walks passed the page, scene and undo checks. Three stronger proposed
 laws still have counterexamples. Returning to a stop that disappeared
 failed 14 of 14 times, restoring an arbitrary cut value failed 19 of
-386 times, and restoring query text failed 10 of 13 times. The cut-and-paste law has since been strengthened as described in §4.3.
+386 times, and restoring query text failed 10 of 13 times. The cut-and-paste
+law has since been strengthened as described in §4.3.
+
+After the Cut fixes, a repeat of the command above passed all 300
+standard walks. The stronger candidate that immediate Paste always
+restores a cut value failed 4 of 309 times. Replaying the clipboard
+cases after the history fix found the same four exceptions, twice each
+on seeds 75 and 145. Each Cut removed a focused value and cleared the
+selection. Paste did nothing and one Undo restored the exact document.
+All 19 line and 4 query text trials passed in the candidate run.
+
+The same candidate run found three Tab walks that reached the test's
+400-step limit (the first had 572 stops), twelve attempts to return to
+a stop that had disappeared, and one click where the selected path
+differed from the hover path (seed 196). That click opened an entry
+picker. Check the insertion anchor as well as the new entry's path
+before drawing conclusions about its hit target.
 
 ## Status of the top picks
 

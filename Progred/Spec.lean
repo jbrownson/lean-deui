@@ -742,6 +742,15 @@ theorem cut_then_paste_restores (r : Model.Reading) (m : Model) (sel : Selection
           pasted.doc = m.doc)) :=
   Protocol.cut_then_paste_restores r m sel v l hs hed hstage hprompt hwr hat hloc hsteps hlands hacyc
 
+/-- A pending hole restored by Undo or Redo keeps its exact selection
+if visible. Otherwise nothing is selected for the next edit. -/
+theorem history_hole (r : Model.Reading) (m : Model) (sel : Selection)
+    (selected : m.selection = some sel) (pending : sel.stage = .pending)
+    (missing : m.at? sel.path = none) :
+    (Model.restStepped r m).selection = if r.drawn m then some sel else none := by
+  cases drawn : r.drawn m <;> simp [Model.restStepped, selected, pending, missing, drawn]
+  rfl
+
 /-- A successful save marks exactly the document sent to the file clean. -/
 theorem save_snapshot (m : Model) (path : String) (others : List (String × CellId)) :
     let request := Protocol.save m path

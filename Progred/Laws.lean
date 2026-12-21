@@ -938,11 +938,11 @@ theorem restStepped_silent (r : Model.Reading) (m : Model) : SilentStep m (Model
   unfold Model.restStepped
   split
   · split
-    · exact restDrawn_silent r m _
-    split
     · split
-      · exact rest_silent m _
-      · exact SilentStep.refl m
+      · exact restDrawn_silent r m _
+      · split
+        · exact SilentStep.refl m
+        · exact selecting_silent m none
     · split
       · exact SilentStep.refl m
       · exact restDrawn_silent r m _

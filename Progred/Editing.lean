@@ -916,20 +916,16 @@ theorem restDrawn_base (r : Reading) (m : Model) (path : Path) : (restDrawn r m 
       | nil => simp at more
       | cons step rest => exact ih _ (by subst h; simp) _ rfl
 
-/-- A model whose selection a step taken back, or made again, may have
-left where nothing's drawn: at a value that's gone, or a place no hole is
-drawn for. It rests on the nearest thing above that's drawn; and a place
-that was open, where there's a value again, rests on the value. -/
+/-- Undo and Redo can reopen a missing place. Keep it if drawn and
+clear it otherwise, so Paste can never be redirected from a hole to
+its parent. Where a value has returned, rest on the value. -/
 def restStepped (r : Reading) (m : Model) : Model :=
   match m.selection with
   | some sel =>
-    -- A split notebook draws the entries individually. Neither container
-    -- necessarily has a stop, even though its path still exists.
-    if (m.focus.isSome || sel.path.isEmpty || sel.path == Display.entriesPath) && !r.drawn m then
-      restDrawn r m sel.path
-    else if (m.at? sel.path).isSome then (if sel.stage == .pending then m.rest sel.path else m)
-    else if sel.stage == .pending && holeDrawn m sel.path then m
-    else restDrawn r m sel.path.dropLast
+    if sel.stage == .pending then
+      if (m.at? sel.path).isSome then restDrawn r m sel.path
+      else if r.drawn m then m else m.selecting none
+    else if r.drawn m then m else restDrawn r m sel.path
   | none => m
 
 /-- A model with a place opened, if the place is drawn. A selection that

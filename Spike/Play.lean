@@ -432,8 +432,16 @@ private def checkCutTargets (check : Bool → String → IO Unit)
           cut.m.at? target.path == none) s!"Keep the cut target after {keys}"
         let pasted ← play cut "<c-v>"
         check (sameDocument original.m.doc pasted.m.doc) s!"Restore the entire document after {keys}"
+        for history in ["<c-z>", "<c-z> <c-z> <c-s-z>"] do
+          let reopened ← play pasted history
+          check (sameDocument cut.m.doc reopened.m.doc &&
+            reopened.m.selection.any (fun s => s.path == target.path && s.stage == .pending) &&
+            sameDocument original.m.doc (← play reopened "<c-v>").m.doc)
+            s!"Preserve the paste target after {keys} and {history}"
         if value.startsWith "[" then
           let some expected := original.m.doc.set target.path (Value.u64 7) | throw (IO.userError keys)
+          let restored ← play cut "7 <enter> <c-z> <c-v>"
+          check (sameDocument original.m.doc restored.m.doc) s!"Undo replacement then paste after {keys}"
           let replaced ← play original "<back> 7 <enter>"
           check (sameDocument expected replaced.m.doc) s!"Replace only the deleted value after {keys}"
 

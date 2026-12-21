@@ -563,6 +563,9 @@ or a new axiom. -/
 /-- info: 'Progred.Spec.open_err_keeps_doc' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.open_err_keeps_doc
 
+/-- info: 'Progred.Spec.history_hole' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.history_hole
+
 /-- info: 'Progred.Spec.copy_refused' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.copy_refused
 
