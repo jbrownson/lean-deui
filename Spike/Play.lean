@@ -759,6 +759,12 @@ private def checkContainers (check : Bool → String → IO Unit)
   let focused ← play blank "<tab> [ [ 22 <enter> <c-u> <c-e> <c-s-\\> <right> <c-a> <c-a>"
   check (focused.m.selection.map (·.path) == focused.m.focus.map (·.path) && focused.m.focus.isSome)
     "Select the root of the active pane"
+  let released := numbers.input (.key 65595 false 0)
+  let held := released.input (.key 65595 true App.Mods.control)
+  let layers (w : Boxed.Window) := (w.paneHighlights w.presented w.view true none).1.length
+  check (layers held == layers released + 3 && layers (held.input (.key 65595 false 0)) == layers released &&
+    !(held.input (.focus false)).commandHeld && held.scroll == numbers.scroll)
+    "Ctrl reveals all three draggable numbers and release clears the preview"
 
 private def checkBlobs (check : Bool → String → IO Unit)
     (text : Boxed.Window → String) (play : Boxed.Window → String → IO Boxed.Window)

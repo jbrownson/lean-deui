@@ -65,6 +65,7 @@ structure Window where
   otherScroll : Offset := 0
   otherAcross : Offset := 0
   pointer : Option Point := none
+  commandHeld : Bool := false
   /-- A manual scroll in the completion card. Keyboard navigation resumes
   following the selected offer. -/
   offerStart : Option Nat := none
@@ -734,8 +735,13 @@ def step (w : Window) (e : App.Event) : Window :=
 ordinary text input once, replacing the original selection. -/
 def input (w : Window) (event : App.Event) : Window :=
   match event with
-  | .key .. => if w.composition.isSome then w else w.step event
-  | .focus false | .press _ _ _ true .. | .text _ => { (w.step event) with composition := none }
+  | .key code _ mods =>
+    if w.composition.isSome then w else
+    -- Modifier keys alone must not scroll a distant selection into view.
+    let next := if 65590 ≤ code && code ≤ 65598 then w else w.step event
+    { next with commandHeld := App.Mods.has mods App.Mods.control || App.Mods.has mods App.Mods.super }
+  | .focus false => { (w.step event) with composition := none, commandHeld := false }
+  | .press _ _ _ true .. | .text _ => { (w.step event) with composition := none }
   | _ => w.step event
 
 /-- Even a sequence of composition updates leaves the entire editor
@@ -1198,6 +1204,13 @@ def paneHighlights (w : Window) (page : Page) (v : View) (active : Bool)
               if matchesSource then highlightGraphic l link false ++ shapes else shapes) []
             if highlights.isEmpty then none else some (.group (origin + at_) highlights)
           | _ => none
+  let scrubTargets :=
+    if active && w.commandHeld && w.m.menu.isNone && w.m.prompt.isNone && w.m.scrub.isNone &&
+        !w.m.selection.any (·.stage == .pending) then
+      shown.flatMap fun (at_, _, rooms) =>
+        outlines { ring := some Editor.hoverRing, halves := 3 } w.d at_ rooms fun o =>
+          (w.m.scrubNumber o).isSome
+    else []
   let whole := page.notebookSelected
   let selected := shown.flatMap fun (at_, piece, rooms) =>
     if whole then
@@ -1211,7 +1224,7 @@ def paneHighlights (w : Window) (page : Page) (v : View) (active : Bool)
   let carets := match caret with
     | some (f, at_, room) => caretShapes l Editor.picked Editor.accent f at_ room
     | none => []
-  (mistaken ++ same ++ alike ++ pointed ++ fromLink ++ selected ++ carets, graphics)
+  (mistaken ++ same ++ alike ++ scrubTargets ++ pointed ++ fromLink ++ selected ++ carets, graphics)
 
 /-- The inactive split pane's full scene (its washes and visible parts) at `w.otherOrigin`. -/
 def otherPaneScene (w : Window) (laid : Laid) (k : Kept (paneSetting w.d w.width true) (Editor.otherModel w.m)) : Scene :=

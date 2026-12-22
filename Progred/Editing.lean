@@ -1368,21 +1368,23 @@ def draggedTo (m : Model) (carets : Array Nat) (x : Nat) : Option Model :=
     if field == f then none
     else some (m.selecting (some { sel with editing := some (e.moved field.caret field.anchor) }))
 
-/-- Start a 2D number scrub on a writable `u64` or `f64` value occurrence at
-device coordinates `(x, y)`. -/
+/-- The digits that can be dragged. The preview and the press read
+the same value and exclude read-only, raw and nonfinite numbers. -/
+def scrubNumber (m : Model) (o : Occ) : Option (UInt64 × Bool) := do
+  guard (o.kind == .value && m.preset != .raw)
+  let v ← m.at? o.path
+  let number ← match v.f64?, v.u64? with
+    | some f, _ => if f.isFinite then some (f.toBits, true) else none
+    | none, some n => some (n.toUInt64, false)
+    | none, none => none
+  guard (m.doc.writable m.library o.path)
+  return number
+
+/-- Start a 2D number scrub at device coordinates. -/
 def scrubStart (m : Model) (o : Occ) (x y : Float) (d : Deui.Density) : Option Model :=
-  let start (bits : UInt64) (isFloat : Bool) : Model :=
+  (m.scrubNumber o).map fun number =>
     { m.selecting (some { path := o.path }) with
-      scrub := some (Scrub.beginAt o.path x y d bits isFloat), drag := none, typingRun := false }
-  if o.kind == .value && m.preset != .raw && m.doc.writable m.library o.path then
-    match m.at? o.path with
-    | some v =>
-      match v.f64?, v.u64? with
-      | some f, _ => if f.isFinite then some (start f.toBits true) else none
-      | none, some n => some (start n.toUInt64 false)
-      | none, none => none
-    | none => none
-  else none
+      scrub := some (Scrub.beginAt o.path x y d number.1 number.2), drag := none, typingRun := false }
 
 /-- Show the active decimal places while dragging. Keep significant
 digits already present when a vertical move makes the next step coarser. -/

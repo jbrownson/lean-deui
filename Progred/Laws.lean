@@ -1366,19 +1366,9 @@ theorem draggedTo_silent (m made : Model) (carets : Array Nat) (x : Nat)
 
 theorem scrubStart_info (m made : Model) (o : Occ) (x y : Float) (d : Density)
     (h : Model.scrubStart m o x y d = some made) : SilentStep m made ∧ made.typingRun = false := by
-  simp only [Model.scrubStart] at h
-  split at h
-  · split at h
-    · split at h
-      · split at h
-        · injection h with h; subst made
-          exact ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun ht => by cases ht⟩, rfl⟩
-        · cases h
-      · injection h with h; subst made
-        exact ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun ht => by cases ht⟩, rfl⟩
-      · cases h
-    · cases h
-  · cases h
+  simp only [Model.scrubStart, Option.map_eq_some_iff] at h
+  obtain ⟨_, _, rfl⟩ := h
+  exact ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun ht => by cases ht⟩, rfl⟩
 
 theorem scrubPreview_silent (m : Model) (sc : Scrub) (motion : ScrubMotion) :
     SilentStep m (m.scrubPreview sc motion) :=
