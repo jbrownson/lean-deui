@@ -46,10 +46,10 @@ def rest (m : Model) (path : Path) : Model :=
 
 /-- The model with a hole open at a path, to be typed into. -/
 def openAt (m : Model) (path : Path) (stage : Stage := .pending) (text : String := "")
-    (label : Option String := none) : Model :=
+    (label : Option String := none) (insertedBefore := false) : Model :=
   let anchor := if stage == .pending then m.anchorFor path else none
   let newLabel := if stage == .pending then label <|> m.selection.bind (·.labelAt path) else none
-  { m.selecting (some { path, stage, editing := some (picker text), anchor, newLabel }) with typingRun := false }
+  { m.selecting (some { path, stage, editing := some (picker text), anchor, newLabel, insertedBefore }) with typingRun := false }
 
 /-- Accepting a fresh label only opens the value slot. -/
 def beginField (m : Model) (path : Path) (name : String) : Model :=
@@ -758,10 +758,19 @@ def toggleFold (m : Model) (path : Path) (c : CellId) : Model :=
   let closed := Display.isOpen m.shown path c plain
   (m.folding ((path, closed) :: m.paneFolds.filter (·.1 != path)))
 
-/-- Toggle the body as it is displayed, including when the selection
-has temporarily revealed a folded section. -/
-def toggleSection (m : Model) (path : Path) : Model :=
-  let closed := Display.sectionClosed m.seen.folds path
+/-- Space folds the standard containers and the section projection.
+Other kinds decide their own presentation. -/
+def foldable (preset : Preset) : Value → Bool
+  | .list _ => true
+  | .record fields =>
+    let kind := (Value.record fields).kind?
+    preset == .raw || kind.isNone || (preset.projected && kind == some Kinds.section_ &&
+      !preset.hiddenKinds.contains Kinds.section_)
+  | _ => false
+
+/-- Toggle the contents as displayed, including a temporarily revealed fold. -/
+def toggleContainer (m : Model) (path : Path) : Model :=
+  let closed := Display.containerClosed m.seen.folds path
   m.folding ((path, !closed) :: m.paneFolds.filter (·.1 != path))
 
 /-- The annotation a colon asks for on a cell. After a parameter's
@@ -813,7 +822,8 @@ def typed (m : Model) (c : Char) : Model :=
             place (sel.path.dropLast ++ [.key Kinds.returns])
           else m
         | _, _ =>
-          if c == ' ' && m.preset.projected && v.kind? == some Kinds.section_ then m.toggleSection sel.path else
+          if c == ' ' && foldable m.preset v then m.toggleContainer sel.path else
+          if c == ' ' && (lineOf v).isNone then m else
           if c == ':' && lambdaAt sel.path then place (sel.path ++ [.key Kinds.returns]) else
           if !m.doc.writable m.library sel.path then m
           else if !m.allowsLine sel.path then (m.selecting (some { sel with editing := some (picker c.toString) }))
@@ -869,7 +879,7 @@ def peer (m : Model) (path : Path) (before : Bool) : Model :=
     let earlier := (positions.filter (Position.lt · p)).getLast?
     let later := (positions.filter (Position.lt p ·)).head?
     let new := if before then Position.between earlier (some p) else Position.between (some p) later
-    m.openAt (holder ++ [.element new])
+    m.openAt (holder ++ [.element new]) (insertedBefore := before)
   | some (holder, .key _) =>
     have : holder.length < path.length := by
       unfold parent? at h
@@ -999,23 +1009,28 @@ def placed (r : Reading) (m opened : Model) : Model :=
     else m
   | none => opened
 
-/-- The selection off a place with no value: the hole or the label that
-was open for it goes, and the selection rests on the element after it or
-before, or on what held it. -/
-def leave (r : Reading) (m : Model) (sel : Selection) : Model :=
+/-- Prefer the requested side of a gap, falling back at either end. -/
+def neighbor (positions : List Position) (p : Position) (backward : Bool) : Option Position :=
+  let earlier := fun _ : Unit => (positions.filter (Position.lt · p)).getLast?
+  let later := fun _ : Unit => (positions.filter (Position.lt p ·)).head?
+  if backward then earlier () <|> later () else later () <|> earlier ()
+
+/-- Escape returns to the element that opened the gap. Backspace
+and Delete leave a gap towards the previous and next element. -/
+def leave (r : Reading) (m : Model) (sel : Selection) (backward := !sel.insertedBefore) : Model :=
   match parent? sel.path with
   | some (holder, step) =>
     if sel.stage == .label then m.rest sel.path
     else
       match step with
       | .element p =>
-        -- A list's hole: on to the element after it, or before.
-        let positions := positionsAt m holder
-        match (positions.filter (Position.lt p ·)).head? <|> (positions.filter (Position.lt · p)).getLast? with
+        match neighbor (positionsAt m holder) p backward with
         -- A projection may show only the fields of the neighboring
         -- element, with no stop for the element itself.
         | some q => restDrawn r m (holder ++ [.element q])
-        | none => restDrawn r m holder
+        | none =>
+          if holder == Display.entriesPath && !r.drawn (m.rest holder) then m.selecting none
+          else restDrawn r m holder
       | _ => restDrawn r m holder
   | none => (m.selecting (none))
 
@@ -1026,14 +1041,14 @@ def vacated (m : Model) (path : Path) : Model :=
 
 /-- Keep the hole when visible. If it disappeared, leave no target for
 a subsequent paste or replacement. Deleting an existing hole leaves it. -/
-def delete (r : Reading) (m : Model) (sel : Selection) : Model :=
+def delete (r : Reading) (m : Model) (sel : Selection) (backward := false) : Model :=
   if (m.at? sel.path).isSome && sel.stage == .edge then
     match m.write [.delete sel.path] with
     | some m =>
       let pending := m.vacated sel.path
       if r.drawn pending then pending else m.selecting none
     | none => m
-  else leave r m sel
+  else leave r m sel backward
 
 /-! ## The clipboard -/
 
@@ -1646,6 +1661,18 @@ def browseKey (r : Reading) (m : Model) (b : Browser) (code mods : UInt32) : Bro
     { browser := b.enter (if b.view == .libraries then .catalog else .libraries) }
   else edit ()
 
+/-- Select a field first, unless its entire contents are already selected.
+An empty field has no text to select. -/
+def selectText? (m : Model) : Option Selection := do
+  let sel ← m.selection
+  let e ← sel.editing
+  let field := m.typedIn sel e
+  guard (field.lo != 0 || field.hi != field.text.length)
+  let all := field.all
+  return { sel with editing := some (e.moved all.caret all.anchor) }
+
+def paneRoot (m : Model) : Path := (m.focus.map (·.path)).getD []
+
 /-- Whether a command would do anything now: a menu shows the ones that
 wouldn't dimmed, and doesn't take them. -/
 def can (m : Model) : Command → Bool
@@ -1664,6 +1691,7 @@ def can (m : Model) : Command → Bool
     | none => false
   | .paste => m.selection.isSome
   | .selectParent => m.parentPath?.isSome
+  | .selectAll => m.selectText?.isSome || (m.at? m.paneRoot).isSome
   | .toggleProjection => m.projectionKind?.isSome
   | .presetAll => m.preset != .all
   | .presetPlain => m.preset != .plain
@@ -1747,6 +1775,12 @@ def perform (r : Reading) (m : Model) : Command → Model
   -- cut; else the value at the selection, a line being typed in too.
   | .copy => { m with copied := m.typedSelected.map Clip.plain <|> (clipping m).map Clip.gid }
   | .paste => { m with pasteAsked := true }
+  | .selectAll =>
+    match m.selectText? with
+    | some sel => { m.selecting (some sel) with typingRun := false }
+    | none =>
+      let root := m.rest m.paneRoot
+      if (m.at? m.paneRoot).isSome && r.drawn root then root else m
   | .selectParent =>
     match m.parentPath? with
     | none => m
@@ -2001,7 +2035,7 @@ def key (r : Reading) (m : Model) (code mods : UInt32) : Model :=
       if code == keyLeft then (if shift then m else r.step (leaving m sel stopTyping) false false false)
       else if code == keyRight then (if shift then m else r.step (leaving m sel stopTyping) true false true)
       else if (code == keyBackspace || code == keyDelete) && typed.text.isEmpty then
-        delete r m { sel with editing := none }
+        delete r m { sel with editing := none } (code == keyBackspace)
       else if code == keyUp then
         if e.picker && !(offers m).isEmpty then
           (m.selecting (some { sel with editing := some (e.choosing (e.choice - 1)) }))
@@ -2054,7 +2088,7 @@ def key (r : Reading) (m : Model) (code mods : UInt32) : Model :=
       else if code == keyTab then r.step m (!shift) true false
       else if code == keyEscape then (m.selecting (none))
       else if code == keyBackspace || code == keyDelete then
-        if m.doc.writable m.library sel.path then delete r m sel else m
+        if m.doc.writable m.library sel.path then delete r m sel (code == keyBackspace) else m
       else if code == keyReturn then
         if !m.doc.writable m.library sel.path then m
         else if sel.stage == .pending then m.openAt sel.path

@@ -36,6 +36,7 @@ inductive Command where
   | copy
   | paste
   | selectParent
+  | selectAll
   | toggleProjection
   | presetAll
   | presetPlain
@@ -65,6 +66,7 @@ def label : Command → String
   | .copy => "Copy"
   | .paste => "Paste"
   | .selectParent => "Select Parent"
+  | .selectAll => "Select All"
   | .toggleProjection => "Toggle Kind Projection"
   | .presetAll => "All Projections"
   | .presetPlain => "Plain"
@@ -95,6 +97,7 @@ def shortcut : Command → Char × Bool
   | .copy => ('c', false)
   | .paste => ('v', false)
   | .selectParent => ('u', false)
+  | .selectAll => ('a', false)
   | .toggleProjection => ('p', false)
   | .presetAll => ('1', false)
   | .presetPlain => ('2', false)
@@ -134,7 +137,7 @@ def all : List Menu := [
   ⟨"File", [.command .new, .command .open_, .separator, .command .save, .command .saveAs, .separator,
     .command .quit]⟩,
   ⟨"Edit", [.command .undo, .command .redo, .separator, .command .cut, .command .copy, .command .paste,
-    .separator, .command .selectParent]⟩,
+    .separator, .command .selectParent, .command .selectAll]⟩,
   ⟨"View", [.command .presetAll, .command .presetPlain, .command .presetRaw,
     .command .toggleProjection, .separator,
     .command .splitPane, .command .switchPane, .command .openBeside]⟩,

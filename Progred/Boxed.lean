@@ -219,7 +219,8 @@ def elements (path : Path) (items : List (Position × Value)) : Elements :=
   ⟨elementsFrom w path none places 0, last⟩
 
 def list (path : Path) (items : List (Position × Value)) : Form :=
-  container .bracket (elements w path items)
+  if w.containerClosed then .row [.disclosure true, dim "[…]"]
+  else container .bracket (elements w path items)
 
 /-- A field: its label, and its value. In `Raw`, labels show short IDs instead of names. -/
 def field (path : Path) (fields : List (CellId × Value)) (l : CellId) : Field :=
@@ -246,6 +247,7 @@ def pendingField (path : Path) (fields : List (CellId × Value)) : List Field :=
 /-- A raw record: `{label: value, …}`, with a place at its end to add a
 field. In `Raw`, fields stay in cell-ID order rather than sorting by name. -/
 def record (path : Path) (fields : List (CellId × Value)) : Form :=
+  if w.containerClosed then .row [.disclosure true, dim "{…}"] else
   let adding := pendingField look w path fields ++ newLabel w path
   let items := if w.preset == .raw then fields else ordered look fields
   let shown := items.map fun (l, _) => field look w path fields l
@@ -287,13 +289,16 @@ def kinded (path : Path) (k : CellId) (fields : List (CellId × Value)) : Form :
 /-- A notebook: its entries; one with no list of them, as a field. -/
 def notebook (path : Path) (fields : List (CellId × Value)) : Form :=
   match valueOf fields Kinds.entries with
-  | some (.list _) => at_ w path fields Kinds.entries
+  | some (.list _) =>
+    -- The root has separate entry parts. An embedded notebook needs
+    -- its own selectable mark, including when its entries are empty.
+    .col [dim "notebook", .indent (at_ w path fields Kinds.entries)]
   | _ => .row [t "notebook " .name, (field look w path fields Kinds.entries).stacked]
 
 /-- The arrow and name remain when the section hides its body. -/
 def section_ (path : Path) (fields : List (CellId × Value)) : Form :=
-  let header := Form.row [.disclosure w.sectionClosed, nameAt w path fields "section"]
-  if w.sectionClosed then header else .col [header, .indent (at_ w path fields Kinds.sectionBody)]
+  let header := Form.row [.disclosure w.containerClosed, nameAt w path fields "section"]
+  if w.containerClosed then header else .col [header, .indent (at_ w path fields Kinds.sectionBody)]
 
 /-- A literal shape is available immediately. A request uses only its
 own answer in the layouts already narrowed to this kind. -/

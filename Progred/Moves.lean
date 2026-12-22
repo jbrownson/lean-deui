@@ -338,7 +338,7 @@ def pressed (l : Look) (m : Model) (page : Page) (p : Point) (clicks mods : UInt
         | none =>
           let along (path : Path) (text : String) : Option (Array Nat × Nat) :=
             (Page.textIn piece path).map fun (origin, _) => textAlong l text origin (p - at_)
-          if hit.disclosure then (m.toggleSection hit.target.path).select hit.target
+          if hit.disclosure then (m.toggleContainer hit.target.path).select hit.target
           else if hit.source.kind == .diagnostic then { m.select hit.target with reveal := true }
           else if hit.source.kind == .label then
             match (if command then hit.source.cell else none) with

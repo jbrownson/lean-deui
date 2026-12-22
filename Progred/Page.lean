@@ -440,7 +440,7 @@ end Piece
 the editor's state is drawn, and read for the selection if it's in the
 part. -/
 def pieces (s : Setting) (d : Document) (seen : Display.Seen) (selection : Option Selection) : List Piece :=
-  (Display.viewEntries d seen.extraLib.val seen.focus).map fun e =>
+  (Display.viewEntries d seen.extraLib.val selection seen.focus).map fun e =>
     Piece.of (Fitted.of s (partForms seen d.cells e)) (selection.filter (Derived.within e))
 
 /-- A page: its parts laid out, one under another from its top. -/
@@ -498,8 +498,15 @@ all the page's width, from its top down to the next one's. -/
 def pieceAt (p : Page) (at_ : Point) : Option (Point × Piece) :=
   pieceAtFrom at_ 0 p.pieces
 
+/-- A notebook has no enclosing box. Its entry points identify the
+projection, even in an empty notebook. Select its pieces together. -/
+def notebookSelected (p : Page) : Bool :=
+  p.pieces.head?.any fun piece =>
+    piece.selection.any (fun s => s.path.isEmpty && s.stage == .edge && s.editing.isNone) &&
+    piece.fitted.occs.any (·.kind == .entryPoint)
+
 /-- Whether the selection is drawn. -/
-def drawn (p : Page) : Bool := p.pieces.any (·.drawn)
+def drawn (p : Page) : Bool := p.notebookSelected || p.pieces.any (·.drawn)
 
 /-- Direct scan for the first piece with a selection room (no intermediate list). -/
 def selectedRoomFrom (cur : Offset) : List Piece → Option (Point × Extent)

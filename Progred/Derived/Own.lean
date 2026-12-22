@@ -36,8 +36,8 @@ structure View where
   preset : Preset := .all
   /-- The error from this record's kind's projection, if it failed. -/
   projectionError : Option String := none
-  /-- The section sees only whether to hide its body. -/
-  sectionClosed : Bool := false
+  /-- A projection can hide its contents at this path. -/
+  containerClosed : Bool := false
   deriving DecidableEq
 
 section forms
@@ -276,7 +276,7 @@ def projectionErrorFor (errs : List (CellId × String)) (l : Label) : Option Str
   | none => none
 
 def closedFor (seen : Display.Seen) (l : Label) : Bool :=
-  Display.sectionClosed seen.folds l.path && l.value.kind? == some Kinds.section_
+  !(l.hint matches .entry _) && Display.containerClosed seen.folds l.path
 
 /-- What a node sees of what a part is drawn with. -/
 def view (seen : Display.Seen) (l : Label) : View :=
@@ -501,9 +501,9 @@ theorem differs_off (c : Under.Value) (d : Under.Edit) (hs : (edited c d).same =
   rcases h with h | h
   · have same : d.1.selection = c.1.selection := by simpa [edited] using h
     simp only [edited, Bool.and_eq_true] at hs hf hp hpe hel
-    simp [differs, closedFor, Display.sectionClosed, edited, same, fold, hs.1, hs.2, hf, hp, hpe, hel]
+    simp [differs, closedFor, Display.containerClosed, edited, same, fold, hs.1, hs.2, hf, hp, hpe, hel]
   · change (edited c d).edit.1.folds.find? (·.1 == x.path) = (edited c d).before.1.folds.find? (·.1 == x.path) at fold
-    simp [differs, closedFor, Display.sectionClosed, fold, near_off _ _ x h.1, near_off _ _ x h.2, hs, hf, hp, hpe, hel]
+    simp [differs, closedFor, Display.containerClosed, fold, near_off _ _ x h.1, near_off _ _ x h.2, hs, hf, hp, hpe, hel]
 
 /-- Whether an edit could change a node's own doc: it changes what the
 node sees, or writes one of its keys. -/

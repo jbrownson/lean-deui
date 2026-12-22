@@ -108,6 +108,8 @@ structure Selection where
   /-- A new field name waiting for its first value. Its fresh key is
   the last step of the path. Leaving the hole discards the name. -/
   newLabel : Option String := none
+  /-- Escape from a list insertion returns to the side it came from. -/
+  insertedBefore : Bool := false
   deriving DecidableEq, Inhabited
 
 def Selection.labelAt (s : Selection) (path : Path) : Option String :=
@@ -402,15 +404,23 @@ def shallow : Value → Value
   | .record fields => .record (fields.mapValues fun _ v => emptied v)
   | v => v
 
-/-- A jump into a folded section reveals the body for as long as the
-selection stays there. The user's folds themselves are unchanged. -/
-def visibleFolds (folds : List (Path × Bool)) (sel : Option Selection) : List (Path × Bool) :=
+/-- A selection within a folded container reveals its contents without
+changing the saved fold. Following a cell uses the cell's own open rule. -/
+def reveals (s : Selection) (path : Path) (sectionAt : Path → Bool) : Bool :=
+  path.isPrefixOf s.path && match s.path.drop path.length with
+    | [] => s.stage == .label
+    | .follow :: _ => false
+    | .key k :: _ => k == Kinds.sectionBody || !sectionAt path
+    | .element _ :: _ => true
+
+def visibleFolds (folds : List (Path × Bool)) (sel : Option Selection)
+    (sectionAt : Path → Bool) : List (Path × Bool) :=
   match sel with
   | none => folds
-  | some s => folds.filter fun f => !(f.1 ++ [Step.key Kinds.sectionBody]).isPrefixOf s.path
+  | some s => folds.filter fun f => !reveals s f.1 sectionAt
 
-/-- Sections start open. -/
-def sectionClosed (folds : List (Path × Bool)) (path : Path) : Bool :=
+/-- Lists, records and sections start open. -/
+def containerClosed (folds : List (Path × Bool)) (path : Path) : Bool :=
   (folds.find? (·.1 == path)).any (·.2)
 
 variable (s : Shown) (errors : List Path)
@@ -551,15 +561,20 @@ def Focus.value? (f : Focus) (d : Document) (extra : Library) : Option Value :=
   if d.location? f.path = some f.place then d.find? (Library.merge extra Builtin.library) f.path
   else none
 
-def viewEntries (d : Document) (extra : Library) : Option Focus → List Entry
-  | none => entries d.root
+/-- A replacement query covers the notebook as a whole. For its
+duration there is one input slot in place of all the entry parts. -/
+def replacingRoot (selection : Option Selection) : Bool :=
+  selection.any fun s => s.path.isEmpty && s.stage == .edge && s.editing.any (·.picker)
+
+def viewEntries (d : Document) (extra : Library) (selection : Option Selection) : Option Focus → List Entry
+  | none => if replacingRoot selection && (notebookEntries? d.root).isSome then [.whole none] else entries d.root
   | some f => [.whole (f.value? d extra) f.path]
 
 /-- Whether a selection changes what's drawn: one where there's no value
 yet, which has a hole or a label drawn for it; a query being typed over a
 value; and a line being typed that the document doesn't have as typed. A
 resting selection and a caret in stored text are drawn over the layout.
-Their paths affect section visibility through `visibleFolds` alone. -/
+Their paths affect container visibility through `visibleFolds` alone. -/
 def drawnSelection (sel : Selection) : Bool :=
   sel.stage != .edge || sel.editing.any (!·.inLine)
 

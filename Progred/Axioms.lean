@@ -504,6 +504,15 @@ or a new axiom. -/
 /-- info: 'Progred.Spec.hover_selects' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.hover_selects
 
+/-- info: 'Progred.Spec.container_space' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.container_space
+
+/-- info: 'Progred.Spec.select_all_text' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.select_all_text
+
+/-- info: 'Progred.Spec.select_all_root' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.select_all_root
+
 /-- info: 'Progred.Spec.section_space' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.section_space
 

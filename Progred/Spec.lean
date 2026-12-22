@@ -295,6 +295,28 @@ theorem tab_opens_picker (r : Model.Reading) (m : Model) (sel : Selection)
   change (if true && !f.text.isEmpty then Model.tabAfterCommit r m.commit true else _) = _
   simp only [typed, Bool.not_false, Bool.and_self, ↓reduceIte, Model.tabAfterCommit, opened, visible]
 
+/-- **Space folds the standard containers.** It never begins a replacement
+query, edits the contents or makes an undo step. A record in Raw has
+the same controls even when its kind normally projects differently. -/
+theorem container_space (m : Model) (path : Path) (v : Value)
+    (selected : m.selection = some { path }) (atPath : m.at? path = some v)
+    (standard : (∃ items, v = .list items) ∨
+      ∃ fields, v = .record fields ∧ (v.kind? = none ∨ m.preset = .raw)) :
+    let made := m.typed ' '
+    Display.containerClosed made.seen.folds path = !Display.containerClosed m.seen.folds path ∧
+      made.doc = m.doc ∧ made.selection = m.selection ∧ made.undo = m.undo ∧ made.redo = m.redo := by
+  have step : m.typed ' ' = m.toggleContainer path := by
+    rcases standard with ⟨_, rfl⟩ | ⟨_, rfl, h | h⟩
+    · simp [Model.typed, selected, atPath, Model.foldable]
+    · simp [Model.typed, selected, atPath, Model.foldable, h]
+    · simp [Model.typed, selected, atPath, Model.foldable, h]
+  rw [step]
+  refine ⟨?_, rfl, rfl, rfl, rfl⟩
+  change Display.containerClosed (Display.visibleFolds (m.toggleContainer path).paneFolds m.selection (m.toggleContainer path).sectionAt) path = _
+  unfold Model.toggleContainer
+  rw [Model.folding_current]
+  simp [selected, Display.visibleFolds, Display.containerClosed, Display.reveals]
+
 /-- **Space folds a selected section.** Only its visibility changes.
 The document, selection, undo and redo stacks stay as they were. -/
 theorem section_space (m : Model) (path : Path) (fields : Record)
@@ -302,22 +324,16 @@ theorem section_space (m : Model) (path : Path) (fields : Record)
     (atPath : m.at? path = some (.record fields))
     (kind : (Value.record fields).kind? = some Kinds.section_) :
     let made := m.typed ' '
-    Display.sectionClosed made.seen.folds path = !Display.sectionClosed m.seen.folds path ∧
+    Display.containerClosed made.seen.folds path = !Display.containerClosed m.seen.folds path ∧
       made.doc = m.doc ∧ made.selection = m.selection ∧ made.undo = m.undo ∧ made.redo = m.redo := by
-  have step : m.typed ' ' = m.toggleSection path := by
-    simp [Model.typed, selected, atPath, all, Preset.projected, kind]
-  have outside : (path ++ [Step.key Kinds.sectionBody]).isPrefixOf path = false := by
-    apply Bool.eq_false_iff.mpr
-    intro h
-    have := (List.isPrefixOf_iff_prefix.mp h).length_le
-    simp at this
-    omega
+  have step : m.typed ' ' = m.toggleContainer path := by
+    simp [Model.typed, selected, atPath, all, Model.foldable, Preset.projected, Preset.hiddenKinds, kind]
   rw [step]
   refine ⟨?_, rfl, rfl, rfl, rfl⟩
-  change Display.sectionClosed (Display.visibleFolds (m.toggleSection path).paneFolds m.selection) path = _
-  unfold Model.toggleSection
+  change Display.containerClosed (Display.visibleFolds (m.toggleContainer path).paneFolds m.selection (m.toggleContainer path).sectionAt) path = _
+  unfold Model.toggleContainer
   rw [Model.folding_current]
-  simp [selected, Display.visibleFolds, Display.sectionClosed, outside]
+  simp [selected, Display.visibleFolds, Display.containerClosed, Display.reveals]
 
 /-- **A selection inside a section always sees its body.** Even a
 resting selection or a text caret reveals the path through every
@@ -325,16 +341,20 @@ folded section on the way to it. -/
 theorem section_revealed (m : Model) (s : Selection) (path : Path)
     (selected : m.selection = some s)
     (inside : path ++ [Step.key Kinds.sectionBody] <+: s.path) :
-    Display.sectionClosed m.seen.folds path = false := by
-  change Display.sectionClosed (Display.visibleFolds m.paneFolds m.selection) path = false
+    Display.containerClosed m.seen.folds path = false := by
+  change Display.containerClosed (Display.visibleFolds m.paneFolds m.selection m.sectionAt) path = false
   rw [selected]
-  have absent : (Display.visibleFolds m.paneFolds (some s)).find? (·.1 == path) = none := by
+  have absent : (Display.visibleFolds m.paneFolds (some s) m.sectionAt).find? (·.1 == path) = none := by
     rw [List.find?_eq_none]
     intro f hf equal
     have h := (List.mem_filter.mp hf).2
-    simp only [eq_of_beq equal, List.isPrefixOf_iff_prefix.mpr inside, Bool.not_true] at h
-    contradiction
-  rw [Display.sectionClosed, absent]
+    obtain ⟨suffix, hs⟩ := inside
+    have starts : path <+: s.path := ⟨[Step.key Kinds.sectionBody] ++ suffix, by simp [← hs]⟩
+    have reveal : Display.reveals s path m.sectionAt = true := by
+      rw [Display.reveals, List.isPrefixOf_iff_prefix.mpr starts, ← hs, List.append_assoc, List.drop_left]
+      simp
+    simp [eq_of_beq equal, reveal] at h
+  rw [Display.containerClosed, absent]
   rfl
 
 /-- Folding keeps the title's stops and removes the body's, including
@@ -342,8 +362,8 @@ the place for a missing body. The triangle adds no extra keyboard stop. -/
 theorem section_stops (w : Derived.View) (path : Path) (fields : List (CellId × Value)) :
     stopItems (Boxed.section_ w path fields) =
       stopItems (Boxed.nameAt w path fields "section") ++
-        if w.sectionClosed then [] else stopItems (Boxed.at_ w path fields Kinds.sectionBody) := by
-  cases h : w.sectionClosed <;>
+        if w.containerClosed then [] else stopItems (Boxed.at_ w path fields Kinds.sectionBody) := by
+  cases h : w.containerClosed <;>
     simp [Boxed.section_, h, stopItems, ViewLaws.stopItems, ViewLaws.stopItemsAll]
 
 /-- **The triangle toggles the section it points to.** It selects the
@@ -353,7 +373,7 @@ theorem section_press (l : Look) (m : Model) (page : Boxed.Page) (p origin : Poi
     (atPiece : page.pieceAt p = some (origin, piece))
     (found : Boxed.hitAt piece (p - origin) = some hit)
     (arrow : hit.disclosure = true) :
-    Boxed.pressed l m page p 1 0 = (m.toggleSection hit.target.path).select hit.target := by
+    Boxed.pressed l m page p 1 0 = (m.toggleContainer hit.target.path).select hit.target := by
   have plain : (App.Mods.has 0 App.Mods.super || App.Mods.has 0 App.Mods.control) = false := by decide
   simp [Boxed.pressed, plain, atPiece, found, arrow]
 
@@ -918,6 +938,34 @@ theorem toggleProjection_perform (r : Model.Reading) (m : Model) (k : CellId)
         if j == k then !(m.preset.hiddenKinds.contains j) else m.preset.hiddenKinds.contains j :=
   ViewLaws.toggleProjection_perform r m k selected
 
+/-- Select All expands a partial text selection in either direction.
+The next Select All reaches the active pane's root, even from a query. -/
+theorem select_all_text (r : Model.Reading) (m : Model) (s : Selection) (e : Editing)
+    (selected : m.selection = some s) (editing : s.editing = some e)
+    (partialRange : (m.typedIn s e).lo ≠ 0 ∨ (m.typedIn s e).hi ≠ (m.typedIn s e).text.length) :
+    (m.perform r .selectAll).selection =
+      some { s with editing := some (e.moved (m.typedIn s e).text.length 0) } := by
+  simp [Model.perform, Model.selectText?, selected, editing, guard, partialRange, Field.all]
+  rfl
+
+/-- Select All outside a field or with all its text selected takes
+the value at the root of this pane. -/
+theorem select_all_root (r : Model.Reading) (m : Model)
+    (full : ∀ s e, m.selection = some s → s.editing = some e →
+      (m.typedIn s e).lo = 0 ∧ (m.typedIn s e).hi = (m.typedIn s e).text.length)
+    (existsRoot : (m.at? m.paneRoot).isSome) (visible : r.drawn (m.rest m.paneRoot)) :
+    m.perform r .selectAll = m.rest m.paneRoot := by
+  have done : m.selectText? = none := by
+    cases hs : m.selection with
+    | none => simp [Model.selectText?, hs]
+    | some s =>
+      cases he : s.editing with
+      | none => simp [Model.selectText?, hs, he]
+      | some e =>
+        obtain ⟨lo, hi⟩ := full s e hs he
+        simp [Model.selectText?, hs, he, lo, hi, guard]
+  simp [Model.perform, done, existsRoot, visible]
+
 /-- Select Parent rests on the enclosing value when it is drawn,
 leaving the document untouched and ending any text selection. -/
 theorem select_parent (r : Model.Reading) (m : Model) (path : Path)
@@ -1134,11 +1182,11 @@ theorem start_return (r : Model.Reading) (m : Model) (empty : m.doc.root = none)
   rfl
 
 /-- Leaving the only hole of an empty notebook clears the selection when
-neither the entries list nor the book itself has a mark on the page. -/
+the entries list has no mark, even when Select All can select the book. -/
 theorem leave_empty_notebook (r : Model.Reading) (m : Model) (p : Position)
     (sel : Selection) (entry : sel.path = Display.entryAt p) (pending : sel.stage = .pending)
     (empty : m.at? Display.entriesPath = some (.list .nil))
-    (entries : r.drawn (m.rest Display.entriesPath) = false) (book : r.drawn (m.rest []) = false) :
+    (entries : r.drawn (m.rest Display.entriesPath) = false) :
     m.leave r sel = m.selecting none := by
   have parent : Model.parent? (Display.entryAt p) = some (Display.entriesPath, .element p) := rfl
   have positions : m.positionsAt Display.entriesPath = [] := by rw [Model.positionsAt, empty]; rfl
@@ -1146,12 +1194,8 @@ theorem leave_empty_notebook (r : Model.Reading) (m : Model) (p : Position)
   rw [entry, parent]
   simp only [pending, show (Stage.pending == Stage.label) = false from rfl, Bool.false_eq_true,
     ↓reduceIte, positions]
-  change Model.restDrawn r m Display.entriesPath = _
-  rw [Model.restDrawn]
-  simp only [entries, Bool.false_eq_true, ↓reduceIte]
-  change Model.restDrawn r m [] = _
-  rw [Model.restDrawn]
-  simp [book]
+  rw [show Model.neighbor [] p (!sel.insertedBefore) = none by cases sel.insertedBefore <;> rfl]
+  simp [entries]
 
 /-- Every visible library cell declaring a nonempty name and a starting
 value contributes that template to an empty projected document. -/

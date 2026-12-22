@@ -242,7 +242,7 @@ structure Model extends Read where
 
 namespace Model
 
-def viewEntries (m : Model) := Display.viewEntries m.doc m.extraLib.val m.focus
+def viewEntries (m : Model) := Display.viewEntries m.doc m.extraLib.val m.selection m.focus
 
 def dirty (m : Model) : Bool := m.stepsFromSave != some 0
 
@@ -278,6 +278,11 @@ def selectedCell (m : Model) : Option CellId :=
           cellAt (sel.path.take (sel.path.length - 2))
         else none
 
+/-- A section leaves its title and extra fields outside its folded body. -/
+def sectionAt (m : Model) (path : Path) : Bool :=
+  m.preset.projected && !m.preset.hiddenKinds.contains Kinds.section_ &&
+    (m.at? path).bind Value.kind? == some Kinds.section_
+
 /-- What of the state the parts are drawn with. -/
 def seen (m : Model) : Display.Seen :=
   let selection := m.selection.filter Display.drawnSelection
@@ -290,7 +295,7 @@ def seen (m : Model) : Display.Seen :=
         | _ => []
       else []
     | none => []
-  { selection, folds := Display.visibleFolds m.paneFolds m.selection, results := m.results, layouts := m.layouts, named,
+  { selection, folds := Display.visibleFolds m.paneFolds m.selection m.sectionAt, results := m.results, layouts := m.layouts, named,
     preset := m.preset, projectionErrors := m.projectionErrors, extraLib := m.extraLib, focus := m.focus }
 
 /-! ## Changes

@@ -362,11 +362,15 @@ theorem edits_ok (m : Model) (e : Model.Edit) :
 
 
 /-- A focused pane has one part. Writes can reach it through another
-reference, so resolve it again on writes. Selection and fold changes
-still go through the ordinary incremental part layout. -/
+reference, so resolve it again on writes. Only entering or leaving
+a whole-notebook query can change the parts on a selection change. -/
 def viewEdits (m : Model) (e : Model.Edit) : List (Lists.Edit.of Parts) :=
-  if m.focus = none ∧ (e.apply m).focus = none then edits m e
+  if m.focus = none ∧ (e.apply m).focus = none ∧
+      replacingRoot m.selection = false ∧ replacingRoot (e.apply m).selection = false then edits m e
   else match e with
+    | .change (.select s) =>
+      if replacingRoot m.selection = replacingRoot s then []
+      else Lists.diff Parts m.viewEntries (e.apply m).viewEntries
     | .change (.write ..) | .change (.document ..) | .change (.focus _) =>
       Lists.diff Parts m.viewEntries (e.apply m).viewEntries
     | _ => []
@@ -376,12 +380,20 @@ theorem viewEdits_ok (m : Model) (e : Model.Edit) :
   unfold viewEdits
   split
   · next h =>
-    simp only [Model.viewEntries, h.1, h.2, viewEntries]
+    simp only [Model.viewEntries, h.1, h.2.1, viewEntries, h.2.2.1, h.2.2.2, Bool.false_and, Bool.false_eq_true, ↓reduceIte]
     exact edits_ok m e
   · cases e with
     | rest _ => rfl
     | change c =>
       cases c with
+      | select s =>
+        dsimp only
+        split
+        · next same =>
+          change viewEntries m.doc m.extraLib.val m.selection m.focus =
+            viewEntries m.doc m.extraLib.val s m.focus
+          cases m.focus <;> simp [viewEntries, same]
+        · exact Lists.diff_ok Parts _ _
       | write _ _ | document _ _ | focus _ => exact Lists.diff_ok Parts _ _
       | _ => rfl
 

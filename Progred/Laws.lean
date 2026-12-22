@@ -316,8 +316,8 @@ theorem rest_silent (m : Model) (path : Path) : SilentStep m (m.rest path) :=
   ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun h => by simp [Model.rest] at h⟩
 
 theorem openAt_silent (m : Model) (path : Path) (stage : Stage := .pending) (text : String := "")
-    (label : Option String := none) :
-    SilentStep m (m.openAt path stage text label) :=
+    (label : Option String := none) (insertedBefore := false) :
+    SilentStep m (m.openAt path stage text label insertedBefore) :=
   ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun h => by simp [Model.openAt] at h⟩
 
 private theorem withFresh_valid (m : Model) (make : CellId → Model → Model)
@@ -409,7 +409,7 @@ theorem peer_fold (m : Model) (path : Path) (before : Bool) : FoldStep m (Model.
   | _ n ih =>
     unfold Model.peer
     split
-    · exact (openAt_silent m _).toFold
+    · exact (openAt_silent m _ (insertedBefore := before)).toFold
     · next holder _ h =>
       have hlt : holder.length < n := by
         subst hlen
@@ -829,7 +829,9 @@ theorem typed_valid (m : Model) (c : Char) : ValidStep m (m.typed c) := by
           · exact ValidStep.refl m
         · split
           · exact (folding_fold m _).toValid
-          · exact hfall
+          · split
+            · exact ValidStep.refl m
+            · exact hfall
       · split
         · exact ValidStep.refl m
         · split
@@ -970,20 +972,23 @@ theorem leaving_silent (m : Model) (sel : Selection) :
   · exact SilentStep.refl m
   · exact stopTyping_silent m sel
 
-theorem leave_silent (r : Model.Reading) (m : Model) (sel : Selection) :
-    SilentStep m (Model.leave r m sel) := by
+theorem leave_silent (r : Model.Reading) (m : Model) (sel : Selection) (backward := !sel.insertedBefore) :
+    SilentStep m (Model.leave r m sel backward) := by
   unfold Model.leave
   split
   · split
     · exact rest_silent m sel.path
     · split
-      · dsimp only
-        split <;> exact restDrawn_silent r m _
+      · split
+        · exact restDrawn_silent r m _
+        · split
+          · exact selecting_silent m none
+          · exact restDrawn_silent r m _
       · exact restDrawn_silent r m _
   · exact selecting_silent m none
 
-theorem delete_valid (r : Model.Reading) (m : Model) (sel : Selection) :
-    ValidStep m (Model.delete r m sel) := by
+theorem delete_valid (r : Model.Reading) (m : Model) (sel : Selection) (backward := false) :
+    ValidStep m (Model.delete r m sel backward) := by
   unfold Model.delete
   split
   · cases hw : m.write [.delete sel.path] with
@@ -995,7 +1000,7 @@ theorem delete_valid (r : Model.Reading) (m : Model) (sel : Selection) :
         · exact selecting_silent made _
         · exact selecting_silent made none
       exact write_false_fold_valid hw hpost.toFold
-  · exact (leave_silent r m sel).toValid
+  · exact (leave_silent r m sel backward).toValid
 
 theorem visit_silent (r : Model.Reading) (m : Model) (d : Visit) (trail : List Visit) :
     SilentStep m (Model.visit r m d trail) := by
@@ -1058,6 +1063,13 @@ theorem perform_valid (r : Model.Reading) (m : Model) (c : Command) (hmenu : m.m
   | redo => exact (redone_valid m).trans_silent (restStepped_silent r m.redone)
   | copy => exact ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun ho => ho⟩
   | paste => exact ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun ho => ho⟩
+  | selectAll =>
+    simp only [Model.perform]
+    split
+    · exact SilentStep.toValid ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun ht => by cases ht⟩
+    · split
+      · exact (rest_silent m _).toValid
+      · exact ValidStep.refl m
   | selectParent =>
     simp only [Model.perform]
     split
@@ -1271,7 +1283,7 @@ theorem key_valid (r : Model.Reading) (hr : ReadingSilent r) (m : Model) (code m
             dsimp only
             apply valid_ite (valid_ite (ValidStep.refl m) ((leaving_silent m sel).trans (hr.step _ false false false)).toValid)
             apply valid_ite (valid_ite (ValidStep.refl m) ((leaving_silent m sel).trans (hr.step _ true false true)).toValid)
-            apply valid_ite (delete_valid r m _)
+            apply valid_ite (delete_valid r m _ (code == Model.keyBackspace))
             apply valid_ite
               (valid_ite (selecting_silent m _).toValid
                 (valid_ite (valid_ite (moveToRow_silent r m sel e _ _ _ _ _ _).toValid
@@ -1304,7 +1316,7 @@ theorem key_valid (r : Model.Reading) (hr : ReadingSilent r) (m : Model) (code m
           apply valid_ite (hr.line m true).toValid
           apply valid_ite (hr.step m _ true false).toValid
           apply valid_ite (selecting_silent m none).toValid
-          apply valid_ite (valid_ite (delete_valid r m sel) (ValidStep.refl m))
+          apply valid_ite (valid_ite (delete_valid r m sel (code == Model.keyBackspace)) (ValidStep.refl m))
           apply valid_ite
             (valid_ite (ValidStep.refl m)
               (valid_ite (openAt_silent m sel.path).toValid
@@ -1517,7 +1529,7 @@ theorem promptAccepted_valid (m : Model) (p : Prompt) (hp : m.prompt = some p) :
       · intro _; exact Or.inr rfl
     | save | saveAs | undo | redo | cut | copy | paste
     | goBack | goDefinition | fieldDefinition | findUses | browseCells
-    | selectParent | toggleProjection | presetAll | presetPlain | presetRaw | openBeside | splitPane | switchPane =>
+    | selectParent | selectAll | toggleProjection | presetAll | presetPlain | presetRaw | openBeside | splitPane | switchPane =>
       refine ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, ?_, ?_⟩
       · intro _ hpn _; rw [hp] at hpn; cases hpn
       · intro _; exact Or.inr rfl

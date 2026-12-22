@@ -159,7 +159,7 @@ theorem find_inside (e : Entry) (path : Path) (h : inside e path = true) : ∀ f
 /-- Only the synthetic list around an entry can be outside the part. -/
 private theorem node_inside (e : Entry) (hang : Path → Hint → CellId → List (Tree Label))
     (hh : ∀ p h c, ∀ l ∈ Tree.labelsAll (hang p h c), p <+: l.path) :
-    ∀ l ∈ Tree.labels ((seed e).tree hang), (∀ items, l.value ≠ .list items) → inside e l.path = true := by
+    ∀ l ∈ Tree.labels ((seed e).tree hang), ((l.hint matches .entry _) = false ∨ ∀ items, l.value ≠ .list items) → inside e l.path = true := by
   intro l hl hv
   cases e with
   | whole root _ => rfl
@@ -168,7 +168,9 @@ private theorem node_inside (e : Entry) (hang : Path → Hint → CellId → Lis
     simp only [seed, Seed.tree, Value.listOne] at hl
     rw [tree, Tree.labels_node] at hl
     rcases List.mem_cons.mp hl with rfl | hl
-    · exact absurd rfl (hv _)
+    · rcases hv with h | h
+      · contradiction
+      · exact absurd rfl (h _)
     · simp only [itemTrees, Tree.labelsAll_cons, Tree.labelsAll, List.append_nil] at hl
       exact List.isPrefixOf_iff_prefix.mpr (tree_under hang hh v _ _ l hl)
 
@@ -177,7 +179,7 @@ theorem cells_inside (e : Entry) (hang : Path → Hint → CellId → List (Tree
     (hh : ∀ p h c, ∀ l ∈ Tree.labelsAll (hang p h c), p <+: l.path) :
     ∀ l ∈ Tree.labels ((seed e).tree hang), ∀ c, l.value = .cell c → inside e l.path = true := by
   intro l hl c hv
-  exact node_inside e hang hh l hl (by simp [hv])
+  exact node_inside e hang hh l hl (Or.inr (by simp [hv]))
 
 /-- A part's tree hangs the same by the folds in the part as by all the
 folds: a fold elsewhere isn't one of its cells'. -/
@@ -201,11 +203,12 @@ theorem owned_inside {D : Type} (shape : (CellId → Option Value) → View → 
   apply Tree.map_congr
   intro l hl
   have closed : closedFor (narrow e seen) l = closedFor { narrow e seen with folds := seen.folds } l := by
-    by_cases h : l.value.kind? = some Kinds.section_
+    by_cases h : (l.hint matches .entry _) = false
     · have hin := node_inside e _ (linked_under ⟨cells, seen.folds, seen.extraLib.val⟩ follows) l hl
-        (by intro items eq; rw [eq] at h; contradiction)
-      simp only [closedFor, Display.sectionClosed, narrow, find_inside e _ hin]
-    · simp [closedFor, beq_eq_false_iff_ne.mpr h]
+        (Or.inl h)
+      simp only [closedFor, Display.containerClosed, narrow, find_inside e _ hin]
+    · simp only [Bool.not_eq_false] at h
+      cases hh : l.hint <;> simp [closedFor, hh] at h ⊢
   simp only [own, ownBy, Tree.reading2, view, closed]
   rfl
 

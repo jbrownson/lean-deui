@@ -568,13 +568,13 @@ def asked (w : Window) (laid : Unit → Laid) (p : Prompt) : App.Event → Optio
   | .focus false => w.interrupted
   | _ => none
 
-/-- A drawing link can point into a folded section. Resolve it with
-sections open, keeping cell folds and using the current layout's edits.
+/-- A drawing link can point into a folded container. Resolve it with
+containers open, keeping cell folds and using the current layout's edits.
 Only the resulting selection reveals its ancestors in the actual view. -/
 def linkSources (w : Window) (_ : Unit) : Page :=
   if !w.m.preset.projected || w.m.paneFolds.isEmpty then w.page else
   let folds := w.m.paneFolds.filter fun (path, closed) =>
-    !closed || (w.m.at? path).bind Value.kind? != some Kinds.section_
+    !closed || !(w.m.at? path).any (Model.foldable w.m.preset)
   w.pageFor (w.m.folding folds)
 
 /-- What an event does with no prompt asking. While a menu is open the keys
@@ -1198,8 +1198,13 @@ def paneHighlights (w : Window) (page : Page) (v : View) (active : Bool)
               if matchesSource then highlightGraphic l link false ++ shapes else shapes) []
             if highlights.isEmpty then none else some (.group (origin + at_) highlights)
           | _ => none
+  let whole := page.notebookSelected
   let selected := shown.flatMap fun (at_, piece, rooms) =>
-    if piece.drawn then
+    if whole then
+      let room := piece.fitted.extent
+      [Shape.fill (rectangle at_.x (at_.y - room.ascent) room.width room.height)
+        (if active then Editor.wash else Editor.same)]
+    else if piece.drawn then
       if active then outlines (selectedOutline caret.isSome) w.d at_ rooms piece.isSelected
       else outlines { wash := some Editor.same } w.d at_ rooms piece.isSelected
     else []

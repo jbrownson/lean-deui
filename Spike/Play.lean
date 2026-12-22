@@ -712,6 +712,54 @@ private def checkOfferScroll (check : Bool → String → IO Unit) (first : Boxe
   check ((key.laid.roomOf (.offer 1)).isSome && ((moved.step (.text "ntbk")).laid.roomOf (.offer 0)).isSome)
     "Keyboard choice and changed query reveal their offer"
 
+private def checkContainers (check : Bool → String → IO Unit)
+    (text : Boxed.Window → String) (play : Boxed.Window → String → IO Boxed.Window)
+    (blank : Boxed.Window) : IO Unit := do
+  let middle ← play blank "<tab> [ 11 <tab> 22 <tab> 33 <enter> <home> <left>"
+  let value (w : Boxed.Window) := w.m.selection.bind fun s => w.m.at? s.path
+  for keys in ["<enter> <esc>", "<s-enter> <esc>", "<enter> xyz <esc>"] do
+    let back ← play middle keys
+    check (value back == some (.u64 22) && sameDocument back.m.doc middle.m.doc)
+      s!"Return to the element that opened the insertion with {keys}"
+  let gap ← play middle "<c-x>"
+  check (value (← play gap "<back>") == some (.u64 11) && value (← play gap "<del>") == some (.u64 33))
+    "Leave a gap towards the key that dismissed it"
+  let numbers ← play middle "<c-u>"
+  let record ← play blank "<tab> { width <enter> 3 <enter> <c-u>"
+  for w in [numbers, record, ← play record "<c-3>"] do
+    let closed ← play w "<space>"
+    check ((text closed).contains "▸" && !(text closed).contains "3" && sameDocument closed.m.doc w.m.doc &&
+      closed.m.selection == w.m.selection && closed.m.undo.length == w.m.undo.length &&
+      text (← play closed "<space>") == text w)
+      "Space toggles the selected container and never starts a replacement"
+    let some (at_, room) := closed.page.selectedRoom | throw (IO.userError "No closed container")
+    let point := closed.origin + at_
+    let opened ← play closed s!"@{point.x.count + min 3 room.width.count},{point.y.count}"
+    check (text opened == text w) "Click the collapsed container's disclosure to reopen it"
+  let adding ← play numbers "<space> <enter>"
+  check ((text adding).contains "11" && sameDocument adding.m.doc numbers.m.doc)
+    "Enter after folding reveals the insertion without replacing the list"
+  let notebook ← play blank "<enter> <enter> \"hello <enter> <enter> 42 <enter>"
+  let range ← play notebook "<c-a>"
+  let all ← play range "<c-a>"
+  check (range.m.typedSelected == some "42" && all.page.notebookSelected &&
+    all.m.selection == some { path := [] }) "Select the text, then the entire notebook"
+  let query ← play all "123"
+  check ((text query).contains "123" && sameDocument query.m.doc all.m.doc &&
+    text (← play query "<esc>") == text all &&
+    sameDocument (← play query "<enter> <c-z>").m.doc all.m.doc)
+    "Replacing a notebook shows the query, supports Escape and undoes in one step"
+  let nested ← play all "<c-c> <down> <c-v>"
+  check (value nested == all.m.doc.root && nested.m.selection.any (!·.path.isEmpty) &&
+    sameDocument (← play nested "<c-z>").m.doc all.m.doc)
+    "Pasting a whole notebook into an entry selects the embedded notebook"
+  let cut ← play all "<c-x>"
+  check (cut.m.doc.root.isNone && sameDocument (← play cut "<c-v>").m.doc all.m.doc)
+    "Cut and paste a notebook as one value"
+  let focused ← play blank "<tab> [ [ 22 <enter> <c-u> <c-e> <c-s-\\> <right> <c-a> <c-a>"
+  check (focused.m.selection.map (·.path) == focused.m.focus.map (·.path) && focused.m.focus.isSome)
+    "Select the root of the active pane"
+
 private def checkBlobs (check : Bool → String → IO Unit)
     (text : Boxed.Window → String) (play : Boxed.Window → String → IO Boxed.Window)
     (blank : Boxed.Window) : IO Unit := do
@@ -1414,6 +1462,7 @@ unsafe def smoke (rt : Run.Runtime) (give : Outside.Effects) (start : Boxed.Wind
     Walk.presets (← Outside.given give (unseen {doc})).1
   let blank ← play start "%640,450 <c-n>"
   check ((text blank).contains "Tab") "Explain how to start an empty document"
+  checkContainers check text play blank
   checkBlobs check text play blank
   checkCompletions check play blank
   checkTypeHints rt check play
@@ -1478,6 +1527,7 @@ unsafe def smoke (rt : Run.Runtime) (give : Outside.Effects) (start : Boxed.Wind
     "A bare decimal point needs a digit and can be corrected after Return"
   -- Exercise a fresh clipboard before any copy, including the file prompt.
   let call ← play byTab "<c-u>"
+  discard <| give.copy (.plain "")
   let emptyPaste ← play call "<c-v>"
   check (sameDocument emptyPaste.m.doc call.m.doc && emptyPaste.m.selection == call.m.selection &&
     emptyPaste.m.undo.length == call.m.undo.length) "An empty clipboard must not replace a calculation"

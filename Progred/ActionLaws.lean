@@ -757,8 +757,11 @@ private theorem leave_selection_no_editing (r : Model.Reading) (m : Model) (sel 
   · split
     · intro s hs; rw [rest_selection] at hs; injection hs with hs; subst hs; rfl
     · split
-      · dsimp only
-        split <;> exact restDrawn_selection_no_editing r m _
+      · split
+        · exact restDrawn_selection_no_editing r m _
+        · split
+          · intro s hs; rw [selecting_selection] at hs; cases hs
+          · exact restDrawn_selection_no_editing r m _
       · exact restDrawn_selection_no_editing r m _
   · intro s hs; rw [selecting_selection] at hs; cases hs
 
@@ -2170,7 +2173,7 @@ private theorem selectedRoom_none_of_selection_none (w : Window) (h : w.m.select
     | cons e rest ih =>
       simp only [List.map_cons, Page.selectedRoomFrom, Option.filter_none, Piece.of, Option.bind_none]
       exact ih _
-  exact go 0 w.m.viewEntries
+  exact go 0 (Display.viewEntries w.m.doc w.m.extraLib.val none w.m.focus)
 
 private theorem caretIn_reveal (m : Model) : (Model.caretIn m).reveal = m.reveal := by
   unfold Model.caretIn
@@ -2377,7 +2380,7 @@ private theorem pressed_selection_and_caretIn (l : Look) (m : Model) (page : Pag
   let along (path : Path) (text : String) : Option (Array Nat × Nat) :=
     (Page.textIn piece path).map fun (origin, _) => textAlong l text origin (p - at_)
   have hp_eq : pressed l m page p 1 0 =
-      (if hit.disclosure then (m.toggleSection o.path).select o
+      (if hit.disclosure then (m.toggleContainer o.path).select o
        else if hit.source.kind == .diagnostic then { m.select o with reveal := true }
        else if hit.source.kind == .label then m.select o else (Model.pressedText m along o 1 0).getD (m.select o)) := by
     unfold pressed
@@ -2416,7 +2419,7 @@ private theorem pressed_selection_and_caretIn (l : Look) (m : Model) (page : Pag
     rfl
   rw [hp_eq]
   split
-  · have props := hselect_props (m.toggleSection o.path)
+  · have props := hselect_props (m.toggleContainer o.path)
     refine ⟨?_, props.2.1, props.2.2.1, props.2.2.2⟩
     rw [props.1]
     simp [withCaret_path]
