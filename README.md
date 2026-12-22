@@ -532,20 +532,27 @@ line's ends with Cmd, and Home and End take it to the ends; an arrow that
 has nowhere left to go in the line moves on from it. Shift with any of
 those selects, as does Shift with a press, and the pointer held and moved.
 A second press selects a word, and held and moved, by words; a third
-selects the line. What the pointer is on is outlined, faintly; with a hole open, a press with
-Ctrl or Cmd on any value puts that value in it; on a number with no hole open,
-Ctrl/Cmd-drag adjusts the number. Drag left or right to change it. Move
+selects the line.
+
+With a hole open, Ctrl/Cmd-click a value to put it in the hole. Otherwise,
+hold Ctrl or Cmd to outline draggable numbers. Keep the key down and drag
+left or right to adjust a number. Move
 down for finer steps or up for coarser ones. Changing height leaves the
 value already reached alone. One Undo restores the number you started
 with. Hovering or Ctrl/Cmd-clicking a linked graphic in a live 2D drawing highlights or jumps to
-its source expression (and vice versa). Ctrl+A selects all of it, and with Shift none. Typing
-replaces what's selected; Backspace and Delete take it away, or a
+its source expression (and vice versa).
+
+Ctrl+A selects the text of the current field. Press it again to select
+the root of the active pane. Outside a field, or in an empty field,
+Ctrl+A goes straight to that root. Ctrl+Shift+A clears a text selection.
+Typing replaces what's selected. Backspace and Delete take it away, or a
 character, a word with Ctrl or Alt, or the rest of the line with Cmd, and
 on an empty line the value itself. Ctrl+C and Ctrl+X copy and cut what's
 selected of the text, or with none selected the value; Ctrl+V puts text
 into the line, and a copied record, list or cell in the line's place.
 In the completion list, pasting one line of plain text edits the search.
-Press Return to accept a match. To paste a note, type `"` before pasting
+Move the pointer over a match or use the arrows to choose it. Return
+takes the highlighted row. To paste a note, type `"` before pasting
 and press Return. A copied value or a multiline note fills an empty
 value slot directly. Text literals keep pasted line breaks. Shift+Return
 inserts one.
@@ -557,15 +564,21 @@ their own undo step when they change the document. Pasting with an empty
 clipboard leaves the selection alone. Pasting the same text over itself
 keeps Redo available. Undo or redo back to the saved version clears the
 unsaved marker.
-Return on a value adds a peer after
-it (Shift: before), Ctrl+Return adds within it; in a line where
-something's been typed or the caret moved, Return first ends that. Escape
-lets go of the selection. Backspace deletes a record, a list or a cell,
-leaving a hole, and again removes the hole. Space folds or opens a selected
-cell or section. Click a section's triangle to toggle its body, or click
-the title to edit it. Following a drawing link into a folded section
-reveals it until the selection leaves. Section folds live in the editor
-and leave the saved document unchanged.
+
+Return on a value adds a peer after it. Shift+Return adds one before it,
+and Ctrl+Return adds within it. After typing or moving the caret in a line,
+Return first ends that edit. Escape cancels a list insertion and returns
+to the element you started from. Backspace on a selected value deletes it,
+leaving a hole where the projection allows one. In a list, Backspace leaves
+the hole towards the previous element and Delete towards the next.
+
+Space folds or opens a selected cell, section, ordinary list or record
+without a kind. In Raw it works on all records. Click the triangle on a collapsed
+list or record to reopen it. A section's triangle toggles its body and its
+title stays editable. Following a drawing link into a folded container
+reveals it until the selection leaves. Each pane keeps its own folds.
+Folding leaves the saved document and undo history unchanged.
+
 Ctrl+C, Ctrl+X and Ctrl+V copy, cut and paste values. After a cut, Paste
 fills the same hole, including when Undo or Redo brings that hole back.
 If the projection hides it, the selection clears and Paste has no target.
@@ -581,6 +594,14 @@ Click a menu heading, or press F10 and use the arrows, Return to take
 an entry, Escape to leave. In a narrow window, click **Menu** and use
 the arrows beside the title to switch menus. In a short window, the up
 and down arrows on the menu turn pages. Shortcuts appear where they fit.
+
+Try [the observatory tracker](examples/observatory.gid) for a graph made
+entirely in the editor. Click Ravi on a task and press Ctrl+Shift+G.
+Two tasks and one milestone refer to the same person. Press Escape,
+then Ctrl+G to visit the definition. Edit the name, then use Navigate
+→ Go Back to see all three references change. Ctrl+Z undoes the rename.
+The Task and Milestone definitions at the top supply the fields for new
+records. In a new entry, type `Task` and choose **new Task** to make one.
 
 A colon on a parameter or let binding gives it a type. With All Projections,
 press colon again after choosing a parameter's type to set the function's

@@ -432,7 +432,7 @@ completion, defs' `projection` and `offers`, handlers written in Grap.
   `Model.lean`.
 - **A resting selection is outlined under the page**, round the room of
   its mark (`outlines`), with a fainter wash on the selected cell's other
-  occurrences. Moving the selection into or out of a folded section
+  occurrences. Moving the selection into or out of a folded container
   changes which folds the layout sees (`Display.visibleFolds`). Only
   queries, drafts, holes and labels need the selection in the form itself.
 - **The caret is drawn under the text, and isn't in it.** A line with
@@ -517,8 +517,9 @@ completion, defs' `projection` and `offers`, handlers written in Grap.
   whether a record draws a label being typed, or a cell its definition,
   is its form's to say, so there the layout of the model with the place
   open is asked, and the key does nothing if it isn't (`placed`). Leaving
-  a place with Escape is leaving it with Backspace: on to the element
-  after or before, or to what held it (`leave`). A definition deleted
+  a list insertion with Escape returns to the side it was opened from.
+  Backspace prefers the preceding element and Delete the following one,
+  falling back at either end (`leave`). A definition deleted
   leaves the selection in its cell's hole, as a value deleted leaves it
   in the value's when drawn. Undo and Redo restore a pending place
   (`Selection.rested`). Where the value is still missing, the selection
@@ -842,6 +843,24 @@ driven under Xvfb):
   generic `kind name {fields}` with the kind's fields as places; notebook,
   section, evaluation, lambda, call (a function with a symbol goes between its
   two arguments), value wrapper. Inline where it fits, else stacked.
+- **Space folds a standard list or record.** This includes Raw records
+  and records with no kind. Folded containers offer a disclosure to
+  reopen them. Custom projections keep control of their own contents.
+  Space on a selected container never starts a replacement query
+  (`Spec.container_space`). Text fields still accept a literal space.
+- **Select All expands from text to the active pane's root.** See
+  `Spec.select_all_text` and `Spec.select_all_root`. For a notebook this
+  selects the entries together. A replacement query temporarily occupies
+  one part, and Escape restores the existing entries (`Entries.viewEdits_ok`).
+  An embedded notebook has a selectable heading, so pasting a notebook
+  into another leaves the selection on the value just pasted.
+- **Mouse and keyboard share one picker choice.** Moving onto a row
+  changes the choice. An arrow takes over until the pointer moves again,
+  even when the card scrolls. Free movement outside pickers, menus and
+  drags still needs only the last sample (`Window.moves_ok`).
+- **Holding Ctrl or Cmd outlines draggable numbers.** Both the preview
+  and the press use `Model.scrubNumber`. A pending value slot takes
+  precedence because a modified click then picks a value.
 - **A section opens and closes at its triangle or with Space.** Folding
   selects the section and leaves its title editable. Its body and the
   body's keyboard stops disappear together. A drawing link resolves its
@@ -861,8 +880,8 @@ driven under Xvfb):
   document's labels, a new label); Return, Shift+Return and Ctrl+Return;
   Backspace to a hole and then away; text, numbers and names typed in place and
   written through, a run of typing one undo step; undo and redo of the
-  document, the selection and folds; Space folds a cell; clicks select, and
-  take an offer; the wheel scrolls; the window resizes. If a projection
+  document, the selection and folds. Clicks select a value or
+  accept an offer. The wheel scrolls and the window resizes. If a projection
   draws the same place twice, Tab uses its first occurrence in both
   directions (`Piece.seek_nearest`, `Spec.tab_progress`). Tab commits a
   typed choice and stays in a picker that opens as a result
@@ -1244,9 +1263,10 @@ driven under Xvfb):
 
 Not here yet:
 
-- The [second review](rust-review/history.md#other-basics-to-take) covers
-  picker activation and navigation after cancellation. Folding is up to
-  each projection. A general fold for every container is undecided.
+- Of the [second review](rust-review/history.md#other-basics-to-take),
+  directional fold shortcuts, Home and End in menus, shortcuts while
+  menus are open and the drag cursor remain open. Projections decide
+  whether to support folding.
 - Document panes share scrolling and have no draggable divider. Their
   breakpoint uses the width of the page, even for a nested pair.
 - Names made of parts.

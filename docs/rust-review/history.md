@@ -6,13 +6,22 @@ pending place when drawn and clears the selection otherwise.
 [The laws](../laws.md#43-cut-then-paste-gives-the-document-back) cover both
 outcomes and the separate case of a clipboard refusing a write.
 [Input handling](../../Progred/Outside.lean#L308) now waits for delivery
-before committing a Cut. The observations below describe the reviewed revisions.
+before committing a Cut.
+
+**Editing follow-up.** [The player](../../Spike/Play.lean) now checks
+Return after mouse and keyboard choice, escaping insertions on either
+side, directional deletion, Ctrl+A in fields and panes, folding standard
+lists and records with Space, and the Ctrl/Cmd preview for number dragging.
+[The port notes](../progred-port.md#where-it-stands-against-the-rust-version)
+describe the current behavior. Directional fold shortcuts, changes to
+menu keys and a special drag cursor remain separate. The observations
+below describe the reviewed revisions.
 
 At review time, cutting a field and immediately pasting can replace its entire record. A refused clipboard write can also leave the value deleted. These are independent failures. The first occurs with a working clipboard, the second even in a list where the paste target is correct.
 
 I compared [Rust 2e97eef](https://github.com/jbrownson/progred/tree/2e97eef1010a72ec3d2ce7da807cfd6497fc40e7) with [Lean 2b8eea9](https://github.com/jbrownson/lean-deui/tree/2b8eea9bef0f4855a888aca901b170dd58fb39f2). I searched Rust's 2,367 reachable commits for editing decisions and reversals, checked the relevant implementations and tests at that revision, and replayed the Lean cases in memory. I didn't run the Rust application. This is a targeted second pass. Proposed checks below describe behavior to establish, not existing guarantees.
 
-The [original counts](decisions.md#review-counts) answer which **Discuss** and **Present** rows got decisions. [The checker](check.py#L55-L68) checks source coverage and links. It doesn't exercise **Take** recommendations such as [Select All](scenarios.md#L61) or [fold keys](scenarios.md#L86). Both still differ in use.
+The [original counts](decisions.md#review-counts) answer which **Discuss** and **Present** rows got decisions. [The checker](check.py#L55-L68) checks source coverage and links. It doesn't exercise **Take** recommendations such as [Select All](scenarios.md#L61) or [fold keys](scenarios.md#L86). The follow-up above records the checks added since that review.
 
 ## Cut and paste can replace the parent
 
