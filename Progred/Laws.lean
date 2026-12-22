@@ -1644,6 +1644,17 @@ theorem asked_valid (w : Window) (laid : Unit → Window.Laid) (p : Prompt) (e :
   · exact interrupted_valid w made h
   · cases h
 
+theorem pointOffer_silent (w : Window) (laid : Unit → Window.Laid) (p : Point) (made : Model)
+    (h : w.pointOffer laid p = some made) : SilentStep w.m made := by
+  unfold Window.pointOffer at h
+  split at h <;> try contradiction
+  split at h <;> try contradiction
+  split at h <;> try contradiction
+  split at h <;> try contradiction
+  injection h with h
+  subst h
+  exact selecting_silent _ _
+
 theorem unasked_valid (w : Window) (laid : Unit → Window.Laid) (e : App.Event) (made : Model)
     (hs : single e) (hp : w.m.prompt = none) (h : Window.unasked w laid e = some made) :
     ValidStep w.m made := by
@@ -1714,7 +1725,7 @@ theorem unasked_valid (w : Window) (laid : Unit → Window.Laid) (e : App.Event)
     · split at h
       · exact (dragged_silent w.look w.m made w.presented _ h).toValid
       · split at h
-        · cases h
+        · exact (pointOffer_silent w laid _ made h).toValid
         · dsimp only at h
           let on : Option Nat := match (laid ()).targetAt (App.pointAt x y) with | some (.menu on) => some on | _ => none
           change (if ((Model.menuMoved w.m on).menu == w.m.menu) = true then none else some (Model.menuMoved w.m on)) = some made at h
@@ -1815,26 +1826,30 @@ theorem sized_m (w : Window) (d : Density) (width height : Pixels) : (w.sized d 
 /-- Helper for the default event branch of `Window.respond`. -/
 private theorem step_default_invariants (w w' : Window) (e : App.Event) (hs : single e)
     (hw'm : w'.m = w.m)
-    (hres : w.respond e = (w', match w'.m.prompt with
-      | some p => Window.asked w' (fun _ => w'.laid) p e
-      | none => Window.unasked w' (fun _ => w'.laid) e)) :
+    (hres : w.respond e = (w', match w.m.prompt with
+      | some p => Window.asked w (fun _ => w.laid) p e
+      | none => Window.unasked w (fun _ => w.laid) e)) :
     EventOk w.m (w.step e).m := by
   unfold Window.step
   rw [hres]
-  cases hp : w'.m.prompt with
+  cases hp : w.m.prompt with
   | some pr =>
     dsimp only
-    cases ha : Window.asked w' (fun _ => w'.laid) pr e with
+    cases ha : Window.asked w (fun _ => w.laid) pr e with
     | none => rw [hw'm]; exact EventOk.refl w.m
     | some made =>
-      have hok := edited_settled_ok w' made (asked_valid w' _ pr e made hp ha)
+      have valid := asked_valid w _ pr e made hp ha
+      rw [← hw'm] at valid
+      have hok := edited_settled_ok w' made valid
       simpa [hw'm] using hok
   | none =>
     dsimp only
-    cases hu : Window.unasked w' (fun _ => w'.laid) e with
+    cases hu : Window.unasked w (fun _ => w.laid) e with
     | none => rw [hw'm]; exact EventOk.refl w.m
     | some made =>
-      have hok := edited_settled_ok w' made (unasked_valid w' _ e made hs hp hu)
+      have valid := unasked_valid w _ e made hs hp hu
+      rw [← hw'm] at valid
+      have hok := edited_settled_ok w' made valid
       simpa [hw'm] using hok
 
 theorem respond_press_left (w : Window) (x y : Float) (clicks mods : UInt32) :
@@ -1963,7 +1978,7 @@ theorem step_invariants (w : Window) (e : App.Event) (hs : single e) :
         · contradiction
         · next _ _ _ _ heq => injection heq with _ _ hb; exact absurd hb hbn
         · rfl
-  | move x y => exact step_default_invariants w (w.pointed (some (App.pointAt x y))) (.move x y) hs rfl rfl
+  | move x y => exact step_default_invariants w (w.moving (App.pointAt x y)) (.move x y) hs rfl rfl
   | key code down mods => exact step_default_invariants w w (.key code down mods) hs rfl rfl
   | text t => exact step_default_invariants w w (.text t) hs rfl rfl
   | close => exact step_default_invariants w w .close hs rfl rfl

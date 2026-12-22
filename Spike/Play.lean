@@ -703,6 +703,10 @@ private def checkOfferScroll (check : Bool → String → IO Unit) (first : Boxe
     (moved.laid.roomOf (.offer 0)).isNone && (moved.laid.roomOf (.offer 2)).isSome)
     "Clamp each wheel delta in the card without moving the choice or document"
   let chosen := moved.step (.press x y 0 true 1 0)
+  let pointed := moved.moves [⟨x + 1, y⟩, ⟨x, y⟩]
+  check (pointed.offerStart == moved.offerStart &&
+    sameDocument (pointed.step (.key 13 true 0)).m.doc chosen.m.doc)
+    "Moving to a scrolled offer keeps the same row under the pointer"
   let down (w : Boxed.Window) := w.step (.key Model.keyDown true 0)
   let byKey := (down (down (down first))).step (.key 13 true 0)
   check (sameDocument chosen.m.doc byKey.m.doc && chosen.m.selection == byKey.m.selection)
@@ -801,6 +805,17 @@ private def checkCompletions (check : Bool → String → IO Unit)
   let pointer ← play first s!"@{row.1.x.count + 2},{row.1.y.count}"
   check (sameDocument keyboard.m.doc pointer.m.doc && !sameDocument first.m.doc keyboard.m.doc)
     "Return takes the highlighted first offer even on a blank query"
+  let root ← play blank "<tab>"
+  let some (at_, _) := root.laid.roomOf (.offer 2) | throw (IO.userError "Missing drawing")
+  let p : App.Motion := ⟨at_.x.count.toFloat + 2, at_.y.count.toFloat⟩
+  let pointed := root.moves [p, ⟨0, 0⟩]
+  let clicked := root.step (.press p.x p.y 0 true 1 0)
+  check (sameDocument (← play pointed "<enter>").m.doc clicked.m.doc)
+    "Return follows the last row crossed, even when the pointer ends outside the picker"
+  let up ← play (root.moves [p]) "<up>"
+  check ((up.moves [p]).m.selection == up.m.selection &&
+    (up.m.selection.bind (·.editing)).bind Editing.chosen == some 1)
+    "An arrow keeps its choice under a stationary pointer"
   let abbreviated ← play blank "<tab> ntbk"
   check (abbreviated.m.offers.head?.any (·.text == "notebook") &&
     sameDocument (← play abbreviated "<enter>").m.doc (← play blank "<enter> <enter>").m.doc)

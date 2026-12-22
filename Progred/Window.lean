@@ -167,6 +167,7 @@ theirs. Switching panes swaps the two kept layouts without re-laying them out. -
 def edited (w : Window) (es : List Model.Edit) : Window :=
   let m' := run Editor.edits es w.m
   let offerStart := if m'.reveal || es.any (fun
+    | .change (.select (some { editing := some (.query _ (some _)), .. })) => false
     | .change (.select _) | .change (.document ..) => true
     | _ => false) then none else w.offerStart
   let sSplit := paneSetting w.d w.width true
@@ -578,6 +579,32 @@ def linkSources (w : Window) (_ : Unit) : Page :=
     !closed || !(w.m.at? path).any (Model.foldable w.m.preset)
   w.pageFor (w.m.folding folds)
 
+def picking (w : Window) : Bool := (w.m.selection.bind (·.editing)).any (·.picker)
+
+/-- Once the pointer takes over a keyboard-scrolled card, keep the
+first visible row in place. Choosing an earlier row must not move it. -/
+def moving (w : Window) (p : Point) : Window :=
+  let first := w.offerStart <|> do
+    guard (w.picking && w.m.menu.isNone && w.m.prompt.isNone && w.pointer != some p)
+    let card ← w.completion w.presented
+    (card.placed.rooms.filterMap fun
+      | (.offer i, _, _) => some i
+      | _ => none).min?
+  { w with pointer := some p, offerStart := first }
+
+/-- Only a move over an offer changes the choice. Repeating the same
+pointer coordinates leaves a keyboard choice alone. -/
+def pointOffer (w : Window) (laid : Unit → Laid) (p : Point) : Option Model :=
+  if !w.picking || w.pointer == some p then none else
+  match w.m.selection, (laid ()).targetAt p with
+  | some sel, some (.offer index) =>
+    match sel.editing with
+    | some (.query field choice) =>
+      if choice == some index then none
+      else some (w.m.selecting (some { sel with editing := some (.query field (some index)) }))
+    | _ => none
+  | _, _ => none
+
 /-- What an event does with no prompt asking. While a menu is open the keys
 and the pointer are its own: a press off it closes it, and does nothing
 else. -/
@@ -614,7 +641,7 @@ def unasked (w : Window) (laid : Unit → Laid) : App.Event → Option Model
     -- The pointer held down in the text being typed: what's selected
     -- follows it.
     else if w.m.drag.isSome then dragged w.look w.m w.presented (App.pointAt x y - w.origin)
-    else if w.m.menu.isNone then none
+    else if w.m.menu.isNone then w.pointOffer laid (App.pointAt x y)
     else
       let on := match (laid ()).targetAt (App.pointAt x y) with
         | some (.menu on) => some on
@@ -700,11 +727,11 @@ def respond (w : Window) : App.Event → Window × Option Model
         (sw, some (pressed sw.look sw.m sw.presented (p - sw.origin) clicks mods sw.linkSources ⟨x, y⟩))
       else (w, unasked w laid (.press x y 0 true clicks mods))
   | e =>
-    let w := match e with
-      | .move x y => w.pointed (some (App.pointAt x y))
+    let next := match e with
+      | .move x y => w.moving (App.pointAt x y)
       | _ => w
     let laid (_ : Unit) := w.laid
-    (w, match w.m.prompt with
+    (next, match w.m.prompt with
       | some p => asked w laid p e
       | none => unasked w laid e)
 
@@ -767,13 +794,13 @@ def scrubMoves (w : Window) (m : Model) (samples : List App.Motion) : Window × 
     (w.pointed (some point), m.scrubTo samples)
 
 /-- Text selection, menus and prompts receive the whole path. Free
-hover only sets the pointer. Number scrubs use their own sampling rule. -/
+hover only sets the pointer when there is no picker. Number scrubs use their own sampling rule. -/
 def moves (w : Window) (samples : List App.Motion) : Window :=
   if w.m.prompt.isNone && w.m.scrub.isSome then
     match w.scrubMoves w.m samples with
     | (next, some m) => (next.edited m.emitted).settled
     | (next, none) => next
-  else if w.m.prompt.isNone && w.m.drag.isNone && w.m.menu.isNone then
+  else if w.m.prompt.isNone && w.m.drag.isNone && w.m.menu.isNone && !w.picking then
     match samples.getLast? with
     | none => w
     | some p => w.pointed (some (App.pointAt p.x p.y))
@@ -783,15 +810,18 @@ def moves (w : Window) (samples : List App.Motion) : Window :=
 produces exactly the window that handling them one by one does. -/
 theorem moves_ok (w : Window) (samples : List App.Motion) (free : w.m.scrub = none) :
     w.moves samples = (samples.map App.Motion.event).foldl step w := by
-  by_cases h : w.m.prompt.isNone && w.m.drag.isNone && w.m.menu.isNone
-  · obtain ⟨⟨hp, hd⟩, hm⟩ := by simpa only [Bool.and_eq_true, Option.isNone_iff_eq_none] using h
+  by_cases h : w.m.prompt.isNone && w.m.drag.isNone && w.m.menu.isNone && !w.picking
+  · obtain ⟨⟨⟨hp, hd⟩, hm⟩, hk⟩ := by simpa only [Bool.and_eq_true, Option.isNone_iff_eq_none, Bool.not_eq_true] using h
     induction samples generalizing w with
     | nil => simp [moves, free]
     | cons p ps ih =>
       have one : w.step p.event = w.pointed (some (App.pointAt p.x p.y)) := by
-        simp [App.Motion.event, step, respond, unasked, pointed, hp, free, hd, hm]
-      rw [List.map_cons, List.foldl_cons, one, ← ih (w.pointed (some (App.pointAt p.x p.y))) free h hm hp hd]
-      cases ps <;> simp [moves, pointed, free, hp, hd, hm]
+        have no : w.picking = false := by simpa using hk
+        cases ho : w.offerStart <;>
+          simp [App.Motion.event, step, respond, unasked, pointOffer, hp, free, hd, hm, no, moving, pointed, ho, guard]
+      rw [List.map_cons, List.foldl_cons, one, ← ih (w.pointed (some (App.pointAt p.x p.y))) free h hk hm hp hd]
+      simp [picking] at hk
+      cases ps <;> simp [moves, pointed, free, hp, hd, hm, picking, hk]
       split <;> first | rfl | simp_all
   · simp [moves, free, h]
 
@@ -1438,7 +1468,7 @@ theorem respond_follows (w : Window) (e : App.Event) : w.Follows (w.respond e).1
       · exact Follows.refl w
   · dsimp only
     split
-    · exact pointed_follows w _
+    · exact ⟨[], (List.append_nil _).symm, fun _ _ => rfl⟩
     · exact Follows.refl w
 
 /-- **An event is followed on the screen**: what the window notes for it

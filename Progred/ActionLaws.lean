@@ -312,21 +312,21 @@ theorem moving_doc (w : Window) (e : App.Event) (hm : moves e = true) (hns : w.m
         | none => rw [Window.scrolled_m]
       · simp only [hio, Bool.false_eq_true, ↓reduceIte]; rw [Window.scrolled_m]
   | move x y =>
-    let w' := w.pointed (some (App.pointAt x y))
+    let w' := w.moving (App.pointAt x y)
     have hres : w.respond (.move x y) =
-        (w', match w'.m.prompt with
-          | some p => Window.asked w' (fun _ => w'.laid) p (.move x y)
-          | none => Window.unasked w' (fun _ => w'.laid) (.move x y)) := rfl
+        (w', match w.m.prompt with
+          | some p => Window.asked w (fun _ => w.laid) p (.move x y)
+          | none => Window.unasked w (fun _ => w.laid) (.move x y)) := rfl
     unfold Window.step
     rw [hres]
-    cases hp : w'.m.prompt with
+    cases hp : w.m.prompt with
     | some p =>
       dsimp only
-      cases ha : Window.asked w' (fun _ => w'.laid) p (.move x y) with
+      cases ha : Window.asked w (fun _ => w.laid) p (.move x y) with
       | none => rfl
       | some made =>
-        have hv := asked_valid w' _ p (.move x y) made hp ha
-        have hdoc : made.doc = w'.m.doc := by
+        have hv := asked_valid w _ p (.move x y) made hp ha
+        have hdoc : made.doc = w.m.doc := by
           unfold Window.asked at ha
           cases p with
           | discard _ _ | file _ _ _ => simp [Prompt.field?] at ha
@@ -335,32 +335,32 @@ theorem moving_doc (w : Window) (e : App.Event) (hm : moves e = true) (hns : w.m
             obtain ⟨_, _, hfd⟩ := ha
             unfold Model.promptFieldDragged at hfd
             rw [hp] at hfd
-            cases hd : w'.m.drag with
+            cases hd : w.m.drag with
             | none => simp [hd] at hfd
             | some _ =>
               simp only [hd] at hfd
               split at hfd
               · cases hfd
               · simp only [Option.some.injEq] at hfd; subst hfd; rfl
-        exact hedit w' made (hv.base.trans w'.takenUp) hdoc
+        exact hedit w' made (hv.base.trans w.takenUp) hdoc
     | none =>
       dsimp only
-      cases hu : Window.unasked w' (fun _ => w'.laid) (.move x y) with
+      cases hu : Window.unasked w (fun _ => w.laid) (.move x y) with
       | none => rfl
       | some made =>
-        have hv := unasked_valid w' _ (.move x y) made trivial hp hu
-        have hdoc : made.doc = w'.m.doc := by
+        have hv := unasked_valid w _ (.move x y) made trivial hp hu
+        have hdoc : made.doc = w.m.doc := by
           unfold Window.unasked at hu
           dsimp only at hu
-          have hns' : w'.m.scrub = none := hns
+          have hns' : w.m.scrub = none := hns
           simp only [hns', Option.isSome_none, Bool.false_eq_true, ↓reduceIte] at hu
           split at hu
           · exact (dragged_silent _ _ made _ _ hu).doc
           · split at hu
-            · cases hu
-            · let on : Option Nat := match w'.laid.targetAt (App.pointAt x y) with | some (.menu on) => some on | _ => none
-              change (if ((Model.menuMoved w'.m on).menu == w'.m.menu) = true then none else some (Model.menuMoved w'.m on)) = some made at hu
-              by_cases hmv : ((Model.menuMoved w'.m on).menu == w'.m.menu) = true
+            · exact (pointOffer_silent w _ _ made hu).doc
+            · let on : Option Nat := match w.laid.targetAt (App.pointAt x y) with | some (.menu on) => some on | _ => none
+              change (if ((Model.menuMoved w.m on).menu == w.m.menu) = true then none else some (Model.menuMoved w.m on)) = some made at hu
+              by_cases hmv : ((Model.menuMoved w.m on).menu == w.m.menu) = true
               · simp only [hmv, ↓reduceIte] at hu; cases hu
               · simp only [hmv, Bool.false_eq_true, ↓reduceIte] at hu
                 injection hu with hu; subst hu
@@ -370,7 +370,7 @@ theorem moving_doc (w : Window) (e : App.Event) (hm : moves e = true) (hns : w.m
                   · split <;> rfl
                   · split <;> rfl
                 · rfl
-        exact hedit w' made (hv.base.trans w'.takenUp) hdoc
+        exact hedit w' made (hv.base.trans w.takenUp) hdoc
   | press x y btn down clicks mods =>
     cases down with
     | true => simp [moves] at hm
@@ -713,7 +713,7 @@ theorem scroll_within (w : Window) (e : App.Event)
           · next _ _ _ _ heq => injection heq with _ _ hb; exact absurd hb hbn
           · rfl
       exact scroll_within_of_respond w w (.press x y btn down clicks mods) _ hres h
-  | move x y => exact scroll_within_of_respond w (w.pointed (some (App.pointAt x y))) (.move x y) _ rfl h
+  | move x y => exact scroll_within_of_respond w (w.moving (App.pointAt x y)) (.move x y) _ rfl h
   | key code down mods => exact scroll_within_of_respond w w (.key code down mods) _ rfl h
   | text t => exact scroll_within_of_respond w w (.text t) _ rfl h
   | close => exact scroll_within_of_respond w w .close _ rfl h
