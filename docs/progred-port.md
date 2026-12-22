@@ -688,23 +688,28 @@ example, Lean can infer `Nat` for the literals in `List.filter ?focus [1, 2]`
 and `Int` after inserting an `Int → Bool` predicate. Type errors remain
 ordinary editable and saveable document states.
 
-A blank query promotes direct matches, retaining the order within each
-group. Typing restores ordinary name search. The laws cover the exact
+The graph picker receives a heading and a hint for each annotated
+reference, keyed by cell ID. Each hint supplies text and says whether
+the reference is preferred. Lean supplies the expected type as the
+heading and marks direct matches as preferred. A blank query puts
+preferred references first and preserves the order within each group.
+Typing restores ordinary name search. The laws cover the exact
 order and preservation of every offer and its edit (`Model.rankedOffers_blank`,
 `rankedOffers_typed`, `rankedOffers_unknown`, `rankedOffers_perm`).
 `Spec.picker_edits` relates the live list to ordinary value search and
 `Spec.return_chosen` connects the selected row to its edit.
 The answer lasts only for that picker, document and path
-(`PickerTypes.answers_ok`, for any fixed compiler answer).
+(`PickerHints.answers_ok`, for any fixed answer).
 
 ### Reusing Lean declarations
 
-The window starts a worker on opening a document. It prepares Lean
-environments and inferred types for named definitions. Opening an
-expression picker requests the index for the current document, then
-elaborates the term with the hole and asks Lean to compare types. This
-worker is independent of evaluation and drawing. The player runs the
-same requests synchronously.
+The editor skips completion indexing when opening a document or
+browsing ordinary graph offers. The first eligible expression picker
+starts the worker on demand. It prepares Lean environments and inferred
+types for the named definitions, elaborates the term with the hole and
+asks Lean to compare types. The first request can take longer in a large
+library. The player runs the same requests synchronously. The application
+still loads Lean at startup for evaluation and projections.
 
 * A root edit, including deleting the last reference to a definition,
   leaves the definition table and libraries alone. The worker reuses
@@ -720,12 +725,12 @@ same requests synchronously.
   The picker also reuses an environment for the enclosing commands.
   A reference type mentioning a constant unavailable in that environment
   can be displayed but gets no promotion.
-* A blank picker shows “Checking types…” while waiting. Typing searches
+* A blank picker shows “Loading suggestions…” while waiting. Typing searches
   immediately. Navigating before the answer arrives chooses from the
   ordinary list and a late answer cannot reorder that choice. There is
   no deadline for admitting matches. Leaving the picker, changing the
   document or changing libraries invalidates a pending reply
-  (`PickerTypes.checking_site`). Only one completion worker runs at once.
+  (`PickerHints.checking_site`). Only one completion worker runs at once.
 
 The compiler laws assume fixed answers for fixed inputs. The smoke test
 counts actual elaborations on edits and compares a reused answer with

@@ -390,11 +390,11 @@ or a new axiom. -/
 /-- info: 'Progred.Completion.indexed_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Completion.indexed_ok
 
-/-- info: 'Progred.PickerTypes.answers_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms Progred.PickerTypes.answers_ok
+/-- info: 'Progred.PickerHints.answers_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.PickerHints.answers_ok
 
-/-- info: 'Progred.PickerTypes.checking_site' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms Progred.PickerTypes.checking_site
+/-- info: 'Progred.PickerHints.checking_site' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.PickerHints.checking_site
 
 /-- info: 'Progred.Model.rankedOffers_perm' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Model.rankedOffers_perm

@@ -166,8 +166,8 @@ unsafe def scale : IO Unit := do
       let answer ← Progred.Completion.ask rt cache {doc} site.path
       let elapsed := ((← IO.monoNanosNow) - start) / 1000
       let some types := answer | throw (IO.userError "Missing completion answer")
-      let hits := types.references.toList.filter (·.2.direct)
-      unless types.expected == "Nat → Nat" && hits.length == matches_ do
+      let hits := types.references.toList.filter (·.2.preferred)
+      unless types.heading == "Expected   Nat → Nat" && hits.length == matches_ do
         throw (IO.userError s!"Expected {matches_} matches, found {hits.length}")
       return elapsed
     let sample := {blank with cells}

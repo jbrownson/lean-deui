@@ -315,17 +315,17 @@ def Effects.input (effects : Effects) (w : Boxed.Window) (event : App.Event) : I
   return Protocol.finishInput w proposed (← effects.copy clip)
 
 private def pickerAnswer (rt : Run.Runtime) (index : IO.Ref Completion.Index)
-    (m : Model) (path : Path) : IO (Option PickerTypes) := do
-  let types ← Completion.ask rt index m path
-  return types.map fun ts =>
-    { expected := named m ts.expected
-      references := ts.references.map fun _ t => { t with text := named m t.text } }
+    (m : Model) (path : Path) : IO (Option PickerHints) := do
+  let hints ← Completion.ask rt index m path
+  return hints.map fun answer =>
+    { heading := named m answer.heading
+      references := answer.references.map fun _ t => { t with text := named m t.text } }
 
 private def withPicker (rt : Run.Runtime) (index : IO.Ref Completion.Index)
     (pass : Model × Bool) : IO (Model × Bool) := do
   let (m, _) := pass
   let .waiting := m.pickerReply | return pass
-  let some path := PickerTypes.site m.selection | return pass
+  let some path := PickerHints.site m.selection | return pass
   let shown ← pickerAnswer rt index m path
   return ({ m with pickerReply := .answered shown }, true)
 
@@ -387,7 +387,7 @@ unsafe def batch (give : Effects) (w : Boxed.Window) (inputs : List App.Batch) :
 
 /-! ## Scheduling projections
 
-Only one worker owns the Lean runtime and its answers at a time. Ordinary
+One worker owns the projection and evaluation answers. Ordinary
 projection work gets the first frame. Waiting for arbitrary Lean code is
 bounded so even a diverging partial definition leaves the window usable.
 Explicit async work and notebook evaluations never delay that frame. -/
@@ -400,7 +400,7 @@ structure Running where
 /-- Only one worker writes the definition index. An obsolete worker can
 still finish indexing. Its picker answer is discarded. -/
 structure PickerWork where
-  task : Task (Except IO.Error (Option PickerTypes))
+  task : Task (Except IO.Error (Option PickerHints))
   current : Bool
 
 structure AsyncEval where
@@ -414,17 +414,6 @@ def AsyncEval.new : IO AsyncEval := do
 
 def AsyncEval.busy (a : AsyncEval) : IO Bool := do
   return (← a.task.get).isSome || (← a.queued.get).isSome || (← a.picker.get).isSome
-
-/-- Prepare signatures on opening a document, independently of its
-projections and evaluations. A picker requested in the meantime waits
-only for this worker, without blocking the event loop. -/
-def AsyncEval.prepare (a : AsyncEval) (rt : Run.Runtime) (m : Model) : IO Unit := do
-  if (← a.picker.get).isSome then return
-  let task ← IO.asTask do
-    let index ← Completion.definitions rt m {}
-    a.index.set index
-    return none
-  a.picker.set (some ⟨task, false⟩)
 
 /-- Changing the document or leaving the site resets checking. If a
 second picker opens before the old worker finishes, only the latest
@@ -449,7 +438,7 @@ def AsyncEval.withPicker (a : AsyncEval) (rt : Run.Runtime) (pass : Model × Boo
     else if work.current && !current then
       a.picker.set (some { work with current := false })
   if m.pickerReply matches .answered _ then return pass
-  let some path := PickerTypes.site m.selection | return pass
+  let some path := PickerHints.site m.selection | return pass
   if m.pickerReply matches .waiting then
     if (Completion.context? m path).isNone then
       return ({ m with pickerReply := .answered none }, true)
@@ -542,9 +531,7 @@ unsafe def startPass (rt : Run.Runtime) (memo : Memo) (cache : IO.Ref Projection
 reply cross the same supersession check. -/
 unsafe def editsAsync (rt : Run.Runtime) (memo : Memo) (cache : IO.Ref Projections) (async : AsyncEval)
     (files : Files) (dialogs : Dialogs) (clipboard : Clipboard) : Effects := ⟨clipboard.set, fun m => do
-  let opening := m.openAsked.isSome
   let pass ← syncPass files dialogs clipboard m
-  if opening then async.prepare rt pass.1
   let (m, changed) ← async.withPicker rt pass
   let (m, received) ← async.poll m
   if m.stale then async.queued.set (some m)

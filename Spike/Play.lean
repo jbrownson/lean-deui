@@ -86,10 +86,10 @@ def show_ (w : Boxed.Window) : IO Unit := do
     IO.println s!"  selection: {named model.selection}{typing.getD ""}"
     let offers := Model.offers model
     if !offers.isEmpty then
-      if let some ts := model.pickerTypes then IO.println s!"  expected: {ts.expected}"
+      if let some hints := model.pickerHints then IO.println s!"  {hints.heading}"
       let labels := (offers.take 6).map fun o =>
-        let detail := match model.pickerTypes.bind o.type? with
-          | some info => (if info.direct then "✓ " else "") ++ info.text
+        let detail := match model.pickerHints.bind o.hint? with
+          | some info => (if info.preferred then "✓ " else "") ++ info.text
           | none => o.detail
         (if o.isNew then "new " else "") ++ o.text ++ " (" ++ detail ++ ")"
       IO.println ("  offers: " ++ ", ".intercalate labels)
@@ -791,12 +791,12 @@ private def checkCompletionIndex (rt : Run.Runtime) (check : Bool → String →
   let other : Model := {doc := {blank with cells := cells.insert square alternative}}
   let updated ← build other recovered 3
   let some types ← Completion.ask rt (← IO.mkRef updated) other path | throw (IO.userError "Missing types")
-  check (types.references.get? second |>.any fun t => t.text == "String" && !t.direct)
+  check (types.references.get? second |>.any fun t => t.text == "String" && !t.preferred)
     "A changed dependency must invalidate its transitive users"
   let fresh ← Completion.ask rt (← IO.mkRef {}) other path
-  check (fresh.any fun t => t.expected == types.expected &&
-    t.references.toList.map (fun (c, r) => (c, r.text, r.direct)) ==
-    types.references.toList.map (fun (c, r) => (c, r.text, r.direct)))
+  check (fresh.any fun t => t.heading == types.heading &&
+    t.references.toList.map (fun (c, r) => (c, r.text, r.preferred)) ==
+    types.references.toList.map (fun (c, r) => (c, r.text, r.preferred)))
     "Incremental answers agree with a cold picker"
   let removed ← build {doc} updated 1
   check (removed.available.any (·.2.size == baseCount)) "Discard deleted definitions"
@@ -804,16 +804,36 @@ private def checkCompletionIndex (rt : Run.Runtime) (check : Bool → String →
   let added ← build imported removed 1
   let _ ← build {doc, extraLib := ⟨[(alias, alternative)]⟩} added 1
   let async ← Outside.AsyncEval.new
+  -- The very same definitions are available in an ordinary record.
+  -- Browsing its offers must not start the compiler or wait for the index.
+  let graph : Model := {doc := {doc with root := some (.record .nil)}}
+  let (plain, _) ← async.withPicker rt (graph.openAt [.key Kinds.value], false)
+  check ((← async.picker.get).isNone && (← async.index.get).available.isNone &&
+    (plain.pickerReply matches .answered none) && plain.offers.any (·.reference == some square))
+    "Ordinary graph offers are immediate, even with functions in the document"
+  let hints : PickerHints := ⟨"Related entries", (∅ : Std.TreeMap CellId ReferenceHint).insert square
+    ⟨"recently visited", true⟩⟩
+  let suggested := {plain with pickerReply := .answered (some hints)}
+  check (suggested.offers.head?.any fun o => o.reference == some square &&
+    (o.hint? hints).any (·.text == "recently visited"))
+    "An ordinary picker can promote a reference by identity without type information"
+  let (pending, _) ← async.withPicker rt (({doc := blank} : Model).openAt path, false)
+  let some worker ← async.picker.get | throw (IO.userError "Missing completion worker")
+  let .ok _ := worker.task.get | throw (IO.userError "Completion worker failed")
+  let (answered, _) ← async.withPicker rt (pending, false)
+  check ((pending.pickerReply matches .checking) && (← async.index.get).available.isSome &&
+    answered.offers.head?.any (·.reference == some square))
+    "The first expression picker builds the index and ranks references"
   let selection : Selection := {path, editing := some (.query (.of ""))}
   let openPicker : Model := {doc := blank, selection := some selection, pickerReply := .checking}
   let late := some (⟨Task.pure (.ok (some types)), true⟩ : Outside.PickerWork)
   async.picker.set late
   let (closed, _) ← async.withPicker rt (openPicker.selecting none, false)
-  check (closed.pickerTypes.isNone && !(← async.busy)) "An answer cannot reopen a closed picker"
+  check (closed.pickerHints.isNone && !(← async.busy)) "An answer cannot reopen a closed picker"
   async.picker.set late
   let chosen := openPicker.selecting (some {selection with editing := some (.query (.of "") (some 0))})
   let (held, _) ← async.withPicker rt (chosen, false)
-  check (held.offers.map (·.text) == chosen.offers.map (·.text) && held.pickerTypes.isNone)
+  check (held.offers.map (·.text) == chosen.offers.map (·.text) && held.pickerHints.isNone)
     "Never move the selected row under a late result"
 
 private def checkTypeHints (rt : Run.Runtime) (check : Bool → String → IO Unit)
@@ -822,9 +842,9 @@ private def checkTypeHints (rt : Run.Runtime) (check : Bool → String → IO Un
     | throw (IO.userError "Missing odd squares")
   let original := unseen { doc } 810
   let first (w : Boxed.Window) (expected name : String) : Bool := Id.run do
-    let some ts := w.m.pickerTypes | return false
+    let some ts := w.m.pickerHints | return false
     let some o := w.m.offers.head? | return false
-    return ts.expected == expected && o.text == name && Model.Offer.direct ts o
+    return ts.heading == "Expected   " ++ expected && o.text == name && Model.Offer.preferred ts o
   let map ← play original "@405,179 <back> <enter>"
   check (first map "Nat → Nat" "square" && map.m.offers[1]?.any (·.text == "odd"))
     "Map wants a number. Keep the predicate available below square"
@@ -834,7 +854,7 @@ private def checkTypeHints (rt : Run.Runtime) (check : Bool → String → IO Un
   let clicked ← play map s!"@{p.x.count + 2},{p.y.count}"
   let keyboard ← play map "<down> <enter>"
   check (sameDocument clicked.m.doc doc && sameDocument keyboard.m.doc doc &&
-    keyboard.m.pickerTypes.isNone) "Click or accept the first ranked row and clear the hint"
+    keyboard.m.pickerHints.isNone) "Click or accept the first ranked row and clear the hint"
   let .ok twins ← GidText.parse ((include_str "../examples/odd-squares.gid").replace "name: \"square\"" "name: \"odd\"")
     | throw (IO.userError "Missing duplicate-name example")
   let sameName ← play (unseen { doc := twins, selection := keyboard.m.selection } 810) "<back> <enter>"
@@ -845,7 +865,7 @@ private def checkTypeHints (rt : Run.Runtime) (check : Bool → String → IO Un
   check (first filter "Nat → Bool" "odd") "Changing holes changes the expected type"
   let typed ← play filter "square"
   check (typed.m.offers.head?.any (·.text == "square") &&
-    typed.m.pickerTypes.any (·.expected == "Nat → Bool")) "An explicit name beats a type match"
+    typed.m.pickerHints.any (·.heading == "Expected   Nat → Bool")) "An explicit name beats a type match"
   let rejected ← play typed "<enter>"
   let .ok saved ← GidText.parse (Protocol.savePayload rejected.m)
     | throw (IO.userError "Could not read ill-typed document")

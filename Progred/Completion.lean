@@ -182,9 +182,11 @@ def definitions (rt : Run.Runtime) (m : Model) (previous : Index) (run : Elabora
   let next ← reuse build previous.available source
   return { previous with available := some (source, next) }
 
-/-- A comparison cannot affect the following one. A type referring to a
+/-- Prefer only references whose types Lean finds definitionally equal.
+A miss is inconclusive, for example when Lean could insert a coercion.
+A comparison cannot affect the following one. A type referring to a
 document constant can only be compared where that constant is available. -/
-private def compareType (expected : Expr) (s : Signature) : TermElabM ReferenceType := do
+private def compareType (expected : Expr) (s : Signature) : TermElabM ReferenceHint := do
   let env ← getEnv
   let direct ← if s.type.getUsedConstants.all env.contains then
       try withoutModifyingState (isDefEq s.type expected)
@@ -193,7 +195,7 @@ private def compareType (expected : Expr) (s : Signature) : TermElabM ReferenceT
   return ⟨s.display, direct⟩
 
 private def inspect (m : Model) (path : Path) (t : Term) (snapshots : Snapshots) :
-    TermElabM (Option PickerTypes) := do
+    TermElabM (Option PickerHints) := do
   let _ ← elabTerm t none
   synthesizeSyntheticMVarsNoPostponing
   -- A sibling's error need not prevent Lean from typing the hole.
@@ -204,7 +206,7 @@ private def inspect (m : Model) (path : Path) (t : Term) (snapshots : Snapshots)
     if expected.hasMVar || expected.hasSorry then return none
     let display := (← ppExpr expected).pretty
     let locals := m.bindingsAt path
-    let mut references : Std.TreeMap CellId ReferenceType := {}
+    let mut references : Std.TreeMap CellId ReferenceHint := {}
     for (id, _) in locals do
       if let some s ← signature (Skinny.ident "p_" id).raw then
         references := references.insert id (← compareType expected s)
@@ -212,7 +214,7 @@ private def inspect (m : Model) (path : Path) (t : Term) (snapshots : Snapshots)
       if locals.any (·.1 == id) then continue
       if let some (_, some ⟨_, some s⟩) := answers.head? then
         references := references.insert id (← compareType expected s)
-    return some ⟨display, references⟩
+    return some ⟨"Expected   " ++ display, references⟩
 
 def context? (m : Model) (path : Path) : Option (Value × Path) := do
   if path.getLast? == some (.key Kinds.isa) || path.getLast? == some (.key Kinds.function) ||
@@ -223,7 +225,7 @@ def context? (m : Model) (path : Path) : Option (Value × Path) := do
 Its declarations are separate from the candidates, so an ill-typed
 candidate never prevents the rest of the list from being checked. -/
 def ask (rt : Run.Runtime) (cache : IO.Ref Index) (m : Model) (path : Path) :
-    IO (Option PickerTypes) := do
+    IO (Option PickerHints) := do
   let some (expression, relative) := context? m path | return none
   let make := Skinny.term m.doc m.library [] (some []) expression
   let .ok (t, s) := Unhygienic.run (make.run { focus := some relative, numberNodes := false }).run | return none

@@ -582,30 +582,29 @@ def labelOffers (m : Model) (path : Path) (query : String) : List Offer :=
     matchingOffers query (declared ++ labels ++ common) ++ new
   | _ => []
 
-/-- Only an offer inserting a reference gets the type of that reference.
+/-- Only an offer inserting a reference receives its hint.
 Making a call to the very same function is a different offer. -/
-def Offer.type? (o : Offer) (types : PickerTypes) : Option ReferenceType :=
-  o.reference.bind fun c => types.references.get? c
+def Offer.hint? (o : Offer) (hints : PickerHints) : Option ReferenceHint :=
+  o.reference.bind fun c => hints.references.get? c
 
-def Offer.direct (types : PickerTypes) (o : Offer) : Bool :=
-  (o.type? types).any (·.direct)
+def Offer.preferred (hints : PickerHints) (o : Offer) : Bool :=
+  (o.hint? hints).any (·.preferred)
 
-/-- At a blank query put direct matches first, preserving the order of
+/-- At a blank query put preferred offers first, preserving the order of
 both groups. As soon as the user types, the name search takes precedence. -/
-def rankedOffers (types : Option PickerTypes) (query : String) (os : List Offer) : List Offer :=
-  match types with
+def rankedOffers (hints : Option PickerHints) (query : String) (os : List Offer) : List Offer :=
+  match hints with
   | none => os
-  | some ts =>
-    if query.isEmpty then os.filter (Offer.direct ts) ++ os.filter (!Offer.direct ts ·)
+  | some answer =>
+    if query.isEmpty then os.filter (Offer.preferred answer) ++ os.filter (!Offer.preferred answer ·)
     else os
 
-/-- The same offers, including their edit actions, are available however
-Lean answered. Even an incorrect type hint cannot rule out an edit. -/
-theorem rankedOffers_perm (types : Option PickerTypes) (query : String) (os : List Offer) :
-    (rankedOffers types query os).Perm os := by
-  cases types with
+/-- Every offer keeps its original edit. Hints can never rule one out. -/
+theorem rankedOffers_perm (hints : Option PickerHints) (query : String) (os : List Offer) :
+    (rankedOffers hints query os).Perm os := by
+  cases hints with
   | none => exact .refl _
-  | some ts =>
+  | some answer =>
     simp only [rankedOffers]
     split
     · exact List.filter_append_perm _ _
@@ -613,24 +612,24 @@ theorem rankedOffers_perm (types : Option PickerTypes) (query : String) (os : Li
 
 /-- Typing even one character restores the entire name search order,
 including exact matches and the precedence of local bindings. -/
-theorem rankedOffers_typed (types : Option PickerTypes) (query : String) (os : List Offer)
-    (typed : query.isEmpty = false) : rankedOffers types query os = os := by
-  cases types <;> simp [rankedOffers, typed]
+theorem rankedOffers_typed (hints : Option PickerHints) (query : String) (os : List Offer)
+    (typed : query.isEmpty = false) : rankedOffers hints query os = os := by
+  cases hints <;> simp [rankedOffers, typed]
 
 /-- Without an answer, even a blank list keeps its ordinary order. -/
 theorem rankedOffers_unknown (query : String) (os : List Offer) :
     rankedOffers none query os = os := rfl
 
-/-- Both groups retain their previous order and every direct match
+/-- Both groups retain their previous order and every preferred offer
 precedes every other offer on an empty search. -/
-theorem rankedOffers_blank (ts : PickerTypes) (os : List Offer) :
-    rankedOffers (some ts) "" os =
-      os.filter (Offer.direct ts) ++ os.filter (!Offer.direct ts ·) := rfl
+theorem rankedOffers_blank (answer : PickerHints) (os : List Offer) :
+    rankedOffers (some answer) "" os =
+      os.filter (Offer.preferred answer) ++ os.filter (!Offer.preferred answer ·) := rfl
 
-def pickerTypes (m : Model) : Option PickerTypes := do
+def pickerHints (m : Model) : Option PickerHints := do
   let sel ← m.selection
   guard (!sel.path.isEmpty && sel.stage != .label)
-  return ← m.pickerReply.types
+  return ← m.pickerReply.hints
 
 /-- The offers for what's being typed, if it's a query. -/
 def offers (m : Model) : List Offer :=
@@ -639,7 +638,7 @@ def offers (m : Model) : List Offer :=
     match sel.editing with
     | some (.query typed _) =>
       if sel.stage == .label then labelOffers m sel.path typed.text
-      else rankedOffers m.pickerTypes typed.text (valueOffers m sel.path typed.text)
+      else rankedOffers m.pickerHints typed.text (valueOffers m sel.path typed.text)
     | _ => []
   | none => []
 

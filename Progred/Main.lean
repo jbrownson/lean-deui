@@ -123,6 +123,5 @@ unsafe def main (args : List String) : IO Unit := do
     return
   -- The scene is set once; from here on the screen is given what changes.
   screen.setScene w.scene
-  async.prepare rt initModel
   loop screen give async (← IO.mkRef "Progred") w
   screen.close

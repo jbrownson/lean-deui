@@ -107,11 +107,11 @@ def offersCard (l : Look) (width : Pixels) (m : Model) (capacity : Nat) (start :
   let pad := l.density.px 8
   match m.selection.bind (·.editing) with
   | some (.query field none) =>
-    -- Leave name search available while the compiler works. A blank
+    -- Leave name search available while hints are pending. A blank
     -- picker has no moving pointer targets before its first ranking.
     if field.text.isEmpty && (m.pickerReply matches .checking) then
       some (l.carded (l.band (min inside (l.density.px 220)) Model.lineHeight fun given =>
-        [l.words pad .dim (shortened l (given.width - pad - pad) "Checking types…")]))
+        [l.words pad .dim (shortened l (given.width - pad - pad) "Loading suggestions…")]))
     else card (.query field none)
   | some e => card e
   | none => none
@@ -125,16 +125,16 @@ where
         l.carded (l.band (min inside (l.wide message + pad + pad)) Model.lineHeight fun given =>
           [l.words pad .error (shortened l (given.width - pad - pad) message)])
     else
-      let types := m.pickerTypes
-      let heading := if capacity > 1 then types.map ("Expected   " ++ ·.expected) else none
+      let hints := m.pickerHints
+      let heading := if capacity > 1 then hints.map (·.heading) else none
       let rows := min 8 (max 1 (capacity - (if heading.isSome then 1 else 0)))
       let from_ := min (offers.length - rows) (start.getD (e.choice + 1 - rows))
       let shown := (offers.drop from_).take rows
       let name (o : Model.Offer) : String := if o.isNew then "new " ++ o.text else o.text
       let annotated := shown.map fun o =>
-        let info := types.bind o.type?
+        let info := hints.bind o.hint?
         let detail := (info.map (·.text)).getD o.detail
-        (o, detail, info.any (·.direct))
+        (o, detail, info.any (·.preferred))
       let minimum := max (l.density.px 220) ((heading.map l.wide).getD 0 + pad + pad)
       let width := min inside <| annotated.foldl (fun acc (o, detail, _) =>
         max acc (l.wide (name o) + l.wide detail + l.density.px 40)) minimum
@@ -144,7 +144,7 @@ where
       let query := match e with
         | .query field _ => field.text
         | _ => ""
-      let rows := annotated.zipIdx.map fun ((o, description, direct), i) =>
+      let rows := annotated.zipIdx.map fun ((o, description, preferred), i) =>
         Box.marked (Target.offer (from_ + i)) <| l.band width Model.lineHeight fun given =>
           let room := given.width - pad - pad
           let label := shortened l room (name o)
@@ -152,7 +152,7 @@ where
           (if m.highlighted e && from_ + i == e.choice then [filled given Editor.chosen] else []) ++
             matchesIn l query o label ++
             [l.words pad (if o.isNew then .dim else .ink) label,
-             l.words (given.width - l.wide detail - pad) (if direct then .result else .dim) detail]
+             l.words (given.width - l.wide detail - pad) (if preferred then .result else .dim) detail]
       some (l.carded (stack 0 (header ++ rows)))
 
 /-! ## The menu bar -/

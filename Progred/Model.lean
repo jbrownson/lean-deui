@@ -73,20 +73,19 @@ def Change.read : Change → Read → Read
   | .focus f, m => { m with focus := f }
   | .projectionErrors es, m => { m with projectionErrors := es }
 
-/-- A reference's type as printed by Lean. A direct match means Lean
-found it definitionally equal to the expected type. A miss says nothing
-about coercions or what Lean might infer after insertion. -/
-structure ReferenceType where
+/-- A hint can describe a reference and move it up in a blank picker.
+It cannot change the edit the offer makes. -/
+structure ReferenceHint where
   text : String
-  direct : Bool
+  preferred : Bool
 
-/-- The answer belongs to a place, independent of the search string.
-Keys are cell identities, including for shadowed parameters. -/
-structure PickerTypes where
-  expected : String
-  references : Std.TreeMap CellId ReferenceType
+/-- A heading and hints for references at one place in the graph.
+References are distinguished by cell identity, even when names coincide. -/
+structure PickerHints where
+  heading : String
+  references : Std.TreeMap CellId ReferenceHint
 
-namespace PickerTypes
+namespace PickerHints
 
 def site (s : Option Selection) : Option Path := do
   let sel ← s
@@ -94,13 +93,13 @@ def site (s : Option Selection) : Option Path := do
   return sel.path
 
 /-- A background answer can land only while checking this site. Leaving
-the picker or changing a compiler input resets it to waiting. -/
+the picker or changing the document resets it to waiting. -/
 inductive Reply where
   | waiting
   | checking
-  | answered (types : Option PickerTypes)
+  | answered (hints : Option PickerHints)
 
-def Reply.types : Reply → Option PickerTypes
+def Reply.hints : Reply → Option PickerHints
   | .waiting | .checking => none
   | .answered t => t
 
@@ -119,15 +118,15 @@ theorem checking_site (s : Option Selection) (c : Change)
   cases c <;> simp [advance, Change.read, Read.library, atSite] at *
   exact kept.symm
 
-abbrev Ask := Document → Library → Path → Option PickerTypes
+abbrev Ask := Document → Library → Path → Option PickerHints
 
-private def fresh (ask : Ask) (r : Read) : Option PickerTypes :=
+private def fresh (ask : Ask) (r : Read) : Option PickerHints :=
   (site r.selection).bind (ask r.doc r.library)
 
 /-- Changing the query, caret or highlighted row reuses the same answer.
 A change to the document, libraries or place requires a new request. -/
 def answers (ask : Ask) : Deui.Cached ⟨Read, Change, Change.read⟩
-    ⟨Option PickerTypes, Option PickerTypes, fun a _ => a⟩ where
+    ⟨Option PickerHints, Option PickerHints, fun a _ => a⟩ where
   Cache := Read × Reply
   f r := let a := fresh ask r; (a, r, .answered a)
   df state c :=
@@ -137,7 +136,7 @@ def answers (ask : Ask) : Deui.Cached ⟨Read, Change, Change.read⟩
       | .answered a => a
     (a, next, .answered a)
 
-/-- For any fixed compiler answer per document, library and path, a
+/-- For any fixed answer per document, library and path, a
 retained answer agrees with asking afresh after the edit. -/
 theorem answers_ok (ask : Ask) : (answers ask).ok := by
   intro r c
@@ -149,7 +148,7 @@ theorem answers_ok (ask : Ask) : (answers ask).ok := by
       simp [answers, advance, Change.read, fresh, h, Read.library]
   | _ => rfl
 
-end PickerTypes
+end PickerHints
 
 /-- A place to return to, without retaining text or an old document. -/
 structure Visit where
@@ -177,7 +176,7 @@ structure Model extends Read where
   sessionSources : List LibrarySource := []
   documentSources : List LibrarySource := []
   stale : Bool := true
-  pickerReply : PickerTypes.Reply := .waiting
+  pickerReply : PickerHints.Reply := .waiting
   /-- What takes back each step that was made, latest first: its changes,
   in the order to make them. And what makes again each step taken back. -/
   undo : List (List Change) := []
@@ -317,7 +316,7 @@ private def noting (m : Model) (c : Change) : Model :=
     | _ => m.columnGoal
   { m with
     toRead := c.read m.toRead, log := c :: m.log, columnGoal,
-    pickerReply := PickerTypes.advance m.selection m.pickerReply c, noted := by rw [List.foldr_cons, ← m.noted] }
+    pickerReply := PickerHints.advance m.selection m.pickerReply c, noted := by rw [List.foldr_cons, ← m.noted] }
 
 /-- Whether a change is to the document. Those are made as steps, which
 can be taken back; the rest, the selection, the folds and what Lean gave,
