@@ -1458,6 +1458,21 @@ private unsafe def checkScrubbing (give : Outside.Effects)
   check (!collected && released.m.scrub.isNone && sameDocument released.m.doc single.m.doc)
     "Release interrupts a pending picture and commits the last motion"
 
+private unsafe def checkTracker (give : Outside.Effects) (check : Bool → String → IO Unit)
+    (text : Boxed.Window → String) (play : Boxed.Window → String → IO Boxed.Window) : IO Unit := do
+  let .ok tracker ← GidText.parse (include_str "../examples/observatory.gid")
+    | throw (IO.userError "Observatory tracker did not parse")
+  let board := (← Outside.given give (unseen {doc := tracker})).1
+  Walk.presets board
+  let title ← firstTextPoint board (.text "Align telescope")
+  let uses ← play board s!"@{title.x.count},{title.y.count} <end> <right> <c-s-g>"
+  let some (.browse rows) := uses.m.prompt | throw (IO.userError "Missing owner references")
+  check ((uses.m.browseRows rows).length == 3) "Two tasks and a milestone share one person"
+  let renamed ← play uses "<esc> <c-g> <right> <c-a> Robin <enter> <c-[>"
+  check (((text renamed).splitOn "Robin").length == 4 && !(text renamed).contains "Ravi" &&
+    sameDocument (← play renamed "<c-z>").m.doc tracker)
+    "Renaming the person updates all three references and undoes in one step"
+
 /-- Exercise the bundled examples at a fixed window size, including
 pointer hits on the text and shapes they actually draw. Fail the run on
 a missed interaction, a stranded selection or a stale page or scene. -/
@@ -1851,12 +1866,13 @@ unsafe def smoke (rt : Run.Runtime) (give : Outside.Effects) (start : Boxed.Wind
   checkLabels check text play
   checkSearch check play blank
   checkListGaps check play
+  checkTracker give check text play
   IO.println "Editor examples passed"
 
 /-- With arguments, plays each as a step, from an empty document, or from
 the file that's the first argument; with none, plays the walk below.
 With `walk`, try Tab and arrows at three widths in every preset.
-With `smoke`, exercise the editor and all five examples. With
+With `smoke`, exercise the editor and the example documents. With
 `fuzz`, a number of runs and a seed, plays forty steps at random each run,
 then takes every step back, and says what went wrong; and with
 `candidates` too, how the candidate laws fared. With `unwind`, plays

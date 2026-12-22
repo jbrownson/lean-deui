@@ -1,0 +1,136 @@
+{
+  "binders": {
+    "Elena": 721c937a57eb210155502e566082ddd9,
+    "Milestone": e2f8f56c87e27014384070c1c50624f5,
+    "Opening": 4e929cd4a1f5833e7d15ce1fece54f24,
+    "Ravi": 547404c3e7242db93db41d188cd9c994,
+    "Rehearsal": f4f76253f69cbbcf1c87c351da7499ec,
+    "Task": d3f4f88e5ee1dff518388be9078274b1,
+    "bytes": fe06bf0459d2598aa29b30302e3b29b8,
+    "days": 79017aefd71692a01a2f623a865992d8,
+    "def": a9a53af4187f4715f1eebdf58e0c65c0,
+    "entries": 26b6e7f1fc0d482da89e2a4835d2f789,
+    "fields": 003bb68cfb673326a483cd31b03ba27f,
+    "isa": dbd7e1a38e30425fb1b408b2e446bb1b,
+    "lead": f22c616f3b4392f60d0638376799d806,
+    "name": 02e562654d6d0828d3a7559e6f75fffe,
+    "notebook": 9111dde9a00f4106a817720187b45645,
+    "owner": 077b09d1f31cf413fabf2c9991b26ffe,
+    "phase": 7621d57bcd77f779d61ccfd20257133a,
+    "target": 0068161051cffe61c2995ccb0e0439fd,
+    "text": 332529b8ea83a7ba10fd7f6d942e5016,
+    "title": 0764391ea5831485eb4a4ddbf91880ba,
+    "u64": fc77282178c2fa31b80aed2b8b6f7888,
+  },
+  "cells": {
+    Elena: {
+      name: "Elena",
+    },
+    Milestone: {
+      fields: [
+        0x80: phase,
+        0xc0: target,
+        0xe0: lead,
+      ],
+      name: "Milestone",
+      isa: def,
+    },
+    Opening: {
+      name: "Opening",
+    },
+    Ravi: {
+      name: "Ravi",
+    },
+    Rehearsal: {
+      name: "Rehearsal",
+    },
+    Task: {
+      fields: [
+        0x80: title,
+        0xc0: owner,
+        0xe0: days,
+        0xf0: phase,
+      ],
+      name: "Task",
+      isa: def,
+    },
+    days: {
+      name: "days",
+    },
+    lead: {
+      name: "lead",
+    },
+    owner: {
+      name: "owner",
+    },
+    phase: {
+      name: "phase",
+    },
+    target: {
+      name: "target",
+    },
+    title: {
+      name: "title",
+    },
+  },
+  "root": {
+    entries: [
+      0x80: "Observatory opening",
+      0xc0: Milestone,
+      0xe0: Task,
+      0xf0: {
+        target: "12 May",
+        phase: Rehearsal,
+        isa: Milestone,
+        lead: Elena,
+      },
+      0xf8: {
+        title: "Align telescope",
+        owner: Ravi,
+        phase: Rehearsal,
+        days: {
+          isa: u64,
+          bytes: 0x0200000000000000,
+        },
+        isa: Task,
+      },
+      0xfc: {
+        title: "Train guides",
+        owner: Elena,
+        phase: Rehearsal,
+        days: {
+          isa: u64,
+          bytes: 0x0300000000000000,
+        },
+        isa: Task,
+      },
+      0xfe: {
+        target: "19 May",
+        phase: Opening,
+        isa: Milestone,
+        lead: Ravi,
+      },
+      0xff: {
+        title: "Print star charts",
+        owner: Elena,
+        phase: Opening,
+        days: {
+          isa: u64,
+          bytes: 0x0100000000000000,
+        },
+        isa: Task,
+      },
+      0xff80: {
+        title: "Test dome controls",
+        owner: Ravi,
+        phase: Opening,
+        days: {
+          isa: u64,
+          bytes: 0x0200000000000000,
+        },
+        isa: Task,
+      },
+    ],
+    isa: notebook,
+  },
+}
