@@ -268,7 +268,7 @@ def _root_.Progred.GraphicLink.hits (link : GraphicLink) (p : Point) : Bool :=
     let ps := pts.map fun (x, y) => point x y
     let edges := ps.zip (ps.tail ++ ps.take 1)
     edges.foldl (fun n (a, b) => n + crossing p a b) (0 : Int) != 0
-  | .label .. => true
+  | .label .. | .raster .. => true
 
 /-- The topmost linked shape at the pointer and its canvas's corner
 in page coordinates. Hover and command-click share this lookup. -/

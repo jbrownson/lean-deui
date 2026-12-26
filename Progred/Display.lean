@@ -130,6 +130,7 @@ local instance : Repr CellId := ⟨fun c _ => repr c.hex⟩
 all kinds as records with literals still readable, or show raw GID. -/
 inductive Preset where
   | all
+  | slim
   | exceptKinds (kinds : List CellId)
   | plain
   | raw
@@ -137,7 +138,7 @@ inductive Preset where
 end
 
 def Preset.projected : Preset → Bool
-  | .all | .exceptKinds _ => true
+  | .all | .slim | .exceptKinds _ => true
   | .plain | .raw => false
 
 def Preset.hiddenKinds : Preset → List CellId
@@ -289,6 +290,18 @@ partial def Graphic.read (v : Value) : Option Graphic := do
     let thick ← (v.field? Builtin.Layout.polylineThick).bind readCoordNat
     let color ← (v.field? Builtin.Layout.polylineColor).bind readUInt32
     return .polyline pts thick color
+  else if fn == Builtin.Layout.raster then
+    let x ← (v.field? Builtin.Layout.rasterX).bind readCoord
+    let y ← (v.field? Builtin.Layout.rasterY).bind readCoord
+    let w ← (v.field? Builtin.Layout.rasterW).bind readCoordNat
+    let h ← (v.field? Builtin.Layout.rasterH).bind readCoordNat
+    let columns ← (v.field? Builtin.Layout.rasterColumns).bind Value.u64?
+    let rows ← (v.field? Builtin.Layout.rasterRows).bind Value.u64?
+    let bytes ← match v.field? Builtin.Layout.rasterBytes with
+      | some (.blob bytes) => some bytes
+      | _ => none
+    let image ← Deui.RasterSource.make? columns rows bytes
+    return .raster x y w h image
   else if fn == Builtin.Layout.label then
     let x ← (v.field? Builtin.Layout.labelX).bind readCoord
     let y ← (v.field? Builtin.Layout.labelY).bind readCoord

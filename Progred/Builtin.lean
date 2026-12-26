@@ -92,6 +92,14 @@ def labelColor := cell! "a10000264026143f1a60fb665f5d0026"
 def linked := cell! "a10000274026143f1a60fb665f5d0027"
 def linkedTarget := cell! "a10000284026143f1a60fb665f5d0028"
 def linkedShape := cell! "a10000294026143f1a60fb665f5d0029"
+def raster := cell! "a239f41f1b7a18abd8ed4d9f11936895"
+def rasterX := cell! "ebd2f7b1a9e51702285899299eacaea7"
+def rasterY := cell! "4c87feb42bb83b0ac6cbef46c972274d"
+def rasterW := cell! "0134dee116b296e01ccd59fe97857882"
+def rasterH := cell! "d64300e3ef357cf2e8bdb2d348d1da68"
+def rasterColumns := cell! "19723e155d713ac3b67b87036eeb41bc"
+def rasterRows := cell! "0c3bdf006606fbe528202de602978b48"
+def rasterBytes := cell! "d5f0abd86ebaf068862e9547c77950cf"
 end Layout
 
 /-- The parameters that take a field's label or kind cell itself, and not a
@@ -203,6 +211,10 @@ def functions : List Function := [
   ⟨Layout.label, "label",
     [(Layout.labelX, "x"), (Layout.labelY, "y"), (Layout.labelText, "text"),
      (Layout.labelSize, "size"), (Layout.labelColor, "color")], none⟩,
+  ⟨Layout.raster, "raster",
+    [(Layout.rasterX, "x"), (Layout.rasterY, "y"), (Layout.rasterW, "width"),
+     (Layout.rasterH, "height"), (Layout.rasterColumns, "columns"), (Layout.rasterRows, "rows"),
+     (Layout.rasterBytes, "rgba")], none⟩,
   ⟨Layout.linked, "linked", [(Layout.linkedTarget, "target"), (Layout.linkedShape, "shape")], none⟩,
   -- The random library's cells in progred/src/libraries/random.rs.
   ⟨cell! "f623f74deb375d0c1476ed4baed4bd3c", "random key",
@@ -225,7 +237,26 @@ def functions : List Function := [
   ⟨cell! "b100000e4026143f1a60fb665f5d000e", "toFloat", [(cell! "b100000f4026143f1a60fb665f5d000f", "n")], none⟩,
   ⟨cell! "b10000104026143f1a60fb665f5d0010", "toNat", [(cell! "b10000114026143f1a60fb665f5d0011", "x")], none⟩,
   ⟨cell! "b10000124026143f1a60fb665f5d0012", "concat", [(cell! "b10000134026143f1a60fb665f5d0013", "lists")], none⟩,
-  ⟨cell! "b10000144026143f1a60fb665f5d0014", "Value", [], none⟩]
+  ⟨cell! "b10000144026143f1a60fb665f5d0014", "Value", [], none⟩,
+  ⟨cell! "60c2947550c7bc6d4db0ad71bbe06951", "absolute", [(cell! "3a47b1bd8d028d173a89497d9c3a074d", "x")], none⟩,
+  ⟨cell! "4d50c4f79e727832b184c2e204f9161b", "minimum", [(cell! "4ef69d18dd225f4708d1c9443ef23081", "a"), (cell! "2444cf6c3f175aefa9ab49e1db8d86df", "b")], none⟩,
+  ⟨cell! "35738e7d32c2e4a5ae3eaf3ad265b820", "maximum", [(cell! "dc6bebbe832a0dd73db15a192cfba114", "a"), (cell! "c63e2cea0ebd21c449e4eed81859af9c", "b")], none⟩,
+  ⟨cell! "a8b4aac0f33cb440e7fa017473be1438", "implicit sphere", [(cell! "6d7bd012abbcf9ac6d3a9f533f0821c9", "radius")], none⟩,
+  ⟨cell! "942faa01eea105199b677edb4bdf5b2f", "implicit box", [(cell! "088c17282b92853eae13d8d26b1b7e14", "width"), (cell! "07837fe702277cb47fb75bb1ab6c8859", "height"), (cell! "c94aa90bd720168b254ef483fe03fb4b", "depth")], none⟩,
+  ⟨cell! "8380263980a3024ef0a5c6fe2376ac45", "implicit union", [(cell! "34709b639927c25b34495ce0c95c7fa4", "a"), (cell! "bfe7280cac1e415b5d83330bb2302a34", "b")], none⟩,
+  ⟨cell! "f51aa297e6b1ce780fd21bdce5b2a25b", "implicit intersection", [(cell! "ae712cfcf487a345ed20b7aa7146dcf5", "a"), (cell! "b8fab2cd268818c1e46413e3db1ca71a", "b")], none⟩,
+  ⟨cell! "458020b76692e81b258f95d023632edf", "implicit difference", [(cell! "8c364cd16bae60a069f46e9c261bb0bc", "a"), (cell! "3d5ceafc5e7b4354c6e7597c62aa2451", "b")], none⟩,
+  ⟨cell! "1a3638a2339e800c56dab91a70acef5a", "implicit translate", [(cell! "d9a60d83d76c84c9b869c89b07b9652c", "solid"), (cell! "4310369a60cb82091678f9cfa88b804a", "x"), (cell! "a225426a8f7c1acecaf0c7cf6fb1dd87", "y"), (cell! "7a11fac9931b4119a79660258eefe079", "z")], none⟩,
+  ⟨cell! "4582e9fac1e63d108552f602047e6e75", "implicit preview", [(cell! "20dd7ea1ef9e76c679e44552838a4c14", "solid"), (cell! "37fc02f1b057ea7a6d7712a79e742b17", "size"), (cell! "bf99aec93b5932333a3b4bf831673e65", "material"), (cell! "b107b29f6a20043cfbab348c8f1bd3c2", "resolution")], none⟩,
+  ⟨cell! "797e5130b5d51782a474df27c8f2ff54", "machining preview", [(cell! "121e7cb7c242b6df44cb66e53e0e47c4", "solid"), (cell! "6e920afff2132489cc8766930916c9cd", "stock"), (cell! "06fcae9aa9e999f6f6b5e530c4950628", "radius"), (cell! "4264df85a06dba6feb71cc5a63fa1d65", "stepover"), (cell! "9184d8c6e8e1930713af50de9462e89f", "stepdown"), (cell! "8856d3a4dc8b76e1358a8e0e661e3d5f", "floor"), (cell! "aa48a83ad3cf99419c3ba6b420c0366b", "allowance"), (cell! "4b74d8569a3a553cf2b4fd5bb3049c5f", "clearance"), (cell! "f1b1084fc9100ed2900815ab96680487", "face")], none⟩,
+  ⟨cell! "e7dd77c42582099a3608d1ca087c7363", "machining code", [(cell! "73571cc52b7ce5642bdb718b00362f6a", "solid"), (cell! "3c0e6f43ef7905a59d6e4d295ae9dfa5", "stock"), (cell! "57fbc515d1dadafa08cc346f190fd679", "radius"), (cell! "a958f085bb6019c88e58f3cd5ea45580", "stepover"), (cell! "1a97e00a5e94264f278c3639d8339002", "stepdown"), (cell! "c09a39ff5d82eeb8bbb5fbc4b2dd984d", "floor"), (cell! "84f159a584c5d08623fc865440e7e813", "allowance"), (cell! "8e750c6461f1fdaab7da5a59e5cb5769", "clearance"), (cell! "31f4469307b03f6cee2b89df95d4af30", "face"), (cell! "5190031043ca1fc3207fdc38ae464987", "feed"), (cell! "51838cf931040e32d8d653c88015e297", "plunge"), (cell! "30094e3c9305383a18fbf94d2a6d432b", "rpm")], none⟩,
+  ⟨cell! "74e347b8834595fdc1251e8371db4a1a", "maximum of", [(cell! "37285e41ac80732b3e7fd23fd3ba6f5f", "values")], none⟩,
+  ⟨cell! "da67a10109018d6b5fba8f8b26a96ba5", "point 3d", [(cell! "d7554d04a050e694d10e305513f91034", "x"), (cell! "59fe8b4ed16ce1d64a71b42aba214e67", "y"), (cell! "6ecb8c91e1ccb850b20a08a518c143d5", "z")], none⟩,
+  ⟨cell! "4c995e5aff02e342b1bee6b4822556d0", "unit vector", [(cell! "4464ba5d4067961ea308c26ec63c7d0a", "point")], none⟩,
+  ⟨cell! "95ad0b6ea7fd23716e7e90c27a315c21", "diagonal paths", [(cell! "8aef0164573336d2d2b73edc2b823f1e", "surface"), (cell! "bc481fe315128550959d11fc03add87a", "normal"), (cell! "f94521fca983c319f96bbc5fa7ef4f59", "density"), (cell! "c3662bc06527080dbbc934a8c4a634c7", "samples"), (cell! "39b382c1230af1856c117de28713abc0", "radius"), (cell! "b86c1e624ee1b89d4e904a32d0bf5c3f", "engagement")], none⟩,
+  ⟨cell! "3e21729081444bb83d37a353c98fc9c9", "knurl preview", [(cell! "a444aade1c51eea8460c0cd2970f1a47", "solid"), (cell! "f2b0bf90056eabe47b6f862b9d239577", "size"), (cell! "dad715a351f5bf4573c9cb35158bd070", "radius"), (cell! "0743437b906a4d76148c98d8fbededa9", "material"), (cell! "63ef5f5d7df230e36dc178e06b478ba1", "paths")], none⟩,
+  ⟨cell! "c9e218f28be35e2577d0e4c700df4549", "machining code with knurl", [(cell! "28438603cfb2c3b42fafc18f2e6aca11", "solid"), (cell! "638dfd980873a44fbeedf82c8901ed15", "stock"), (cell! "ab23043b2cd48ee1746d3e08d7cae3da", "radius"), (cell! "858701d22b2cedea03cedfb805bc2909", "stepover"), (cell! "8bd7110227b82f3f98cf6cbf28180031", "stepdown"), (cell! "c25efc280a7a255fd5cb4ca0e21caaa9", "floor"), (cell! "2c14a5ebf1d9e003721b2a5c5c3311a7", "allowance"), (cell! "6f23d9289d81f09fbdd88ae76939b797", "clearance"), (cell! "0fe3d69da759d99ab95add83c48df075", "face"), (cell! "a508b7f24e00ac2e31014365cbdceab3", "feed"), (cell! "224a066a3c5c98e68b8b2a400a6e717d", "plunge"), (cell! "f9d02d8e34203c72df6e0901ba694b2c", "rpm"), (cell! "70b9750e60c63e4c3eb8ee6f4e318b29", "paths")], none⟩,
+  ⟨cell! "7d8274213c7c55eee291f2a5cade273f", "knurled stock preview", [(cell! "fe3aa45d414eb86ea892c8a839ea58eb", "solid"), (cell! "7105873fd9c3545faafae6754d12431d", "size"), (cell! "874f45e1ac7672ee9068189964139888", "radius"), (cell! "41ec567ae98e9276a0c10e52b868bc5b", "material"), (cell! "07483bcfb6d7f36306e74c1fd8af772c", "paths"), (cell! "33b515b67dbb1c790b240eba359ce306", "resolution")], none⟩]
 
 /-- Whether a function is a type, or makes one. -/
 def Function.isType (f : Function) : Bool :=

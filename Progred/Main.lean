@@ -45,6 +45,7 @@ unsafe def loop (screen : Screen.Window) (give : Outside.Effects) (async : Outsi
 optional document path. -/
 def parseArgs : List String → Bool × List String × Option String
   | [] => (false, [], none)
+  | "--slim" :: rest => parseArgs rest
   | "--bench-draw" :: rest =>
     let (_, libs, file) := parseArgs rest
     (true, libs, file)
@@ -85,7 +86,7 @@ unsafe def main (args : List String) : IO Unit := do
   let screen ← Screen.Window.open "Progred" 1000 720 true
   let (width, height) ← screen.size
   let initModel : Model := {
-    doc, sessionLib := flagLibs.cells, sessionSources := flagLibs.sources,
+    doc, preset := (if args.contains "--slim" then .slim else .all), sessionLib := flagLibs.cells, sessionSources := flagLibs.sources,
     documentSources := docLibs.sources, extraLib := ⟨extraLib⟩, file }
   let w : Boxed.Window := { m := initModel.taken, d := ← screen.density, width, height }
   if benchDraw then

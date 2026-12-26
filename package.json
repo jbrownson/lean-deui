@@ -1,0 +1,6 @@
+{
+  "name": "progred-native-canvas-bridge",
+  "private": true,
+  "type": "module",
+  "scripts": {"dev": "node web/server.mjs", "test:canvas": "node web/test-scene.mjs", "test:bridge": "node web/test-bridge.mjs"}
+}

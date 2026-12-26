@@ -1,3 +1,4 @@
+import Progred.CAD
 import Progred.Completion
 import Progred.Editor
 import Progred.Derived.Part
@@ -921,3 +922,32 @@ open Progred in
 
 /-- info: 'Progred.Spec.projection_field_offer' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.projection_field_offer
+
+/-! ## Implicit CAD and sampled CAM movement laws -/
+
+/-- info: 'Progred.CAD.meet_inside' depends on axioms: [propext] -/
+#guard_msgs in #print axioms Progred.CAD.meet_inside
+
+/-- info: 'Progred.CAD.cut_subset' depends on axioms: [propext] -/
+#guard_msgs in #print axioms Progred.CAD.cut_subset
+
+/-- info: 'Progred.CAD.cut_disjoint' depends on axioms: [propext] -/
+#guard_msgs in #print axioms Progred.CAD.cut_disjoint
+
+/-- info: 'Progred.CAD.row_starts_retracted' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.CAD.row_starts_retracted
+
+/-- info: 'Progred.CAD.row_ends_retracted' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.CAD.row_ends_retracted
+
+/-- info: 'Progred.CAD.row_length' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.CAD.row_length
+
+/-- info: 'Progred.CAD.diagonal_count' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.CAD.diagonal_count
+
+/-- info: 'Progred.CAD.consecutive_count' depends on axioms: [propext] -/
+#guard_msgs in #print axioms Progred.CAD.consecutive_count
+
+/-- info: 'Progred.CAD.paths_append' depends on axioms: [propext] -/
+#guard_msgs in #print axioms Progred.CAD.paths_append

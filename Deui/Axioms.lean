@@ -359,3 +359,12 @@ new axiom. -/
 
 /-- info: 'Deui.Boxes.Box.place_rooms_vertical' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Deui.Boxes.Box.place_rooms_vertical
+
+/-- info: 'Deui.Raster.byte_count' does not depend on any axioms -/
+#guard_msgs in #print axioms Deui.Raster.byte_count
+
+/-- info: 'Deui.Raster.grid_bounded' does not depend on any axioms -/
+#guard_msgs in #print axioms Deui.Raster.grid_bounded
+
+/-- info: 'Deui.RasterSource.toRaster_size' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Deui.RasterSource.toRaster_size

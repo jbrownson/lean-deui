@@ -302,7 +302,7 @@ theorem lambda_alt_stops (w : Derived.View) (path : Path) (fields : List (CellId
 
 theorem let_alt_stops (w : Derived.View) (path : Path) (fields : List (CellId × Value)) :
     sameStops (Boxed.let_ w path fields) := by
-  simp [Boxed.let_, sameStops, stopItems, stopItemsAll, Boxed.t]
+  by_cases h : w.preset = .slim <;> simp [Boxed.let_, sameStops, stopItems, stopItemsAll, Boxed.t, h]
 
 theorem field_alt_stops (f : Boxed.Field) :
     stopItems f.flat = stopItems f.stacked := by

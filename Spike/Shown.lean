@@ -23,7 +23,7 @@ def bitsOf (placed : Boxes.Placed Mark) : List (Point × String) :=
           | .bracket, false => "[" | .bracket, true => "]"
           | .brace, false => "{" | .brace, true => "}")
       | _ => none
-    let outlined := shapes.any fun | .fill .. | .stroke .. => true | _ => false
+    let outlined := shapes.any fun | .fill .. | .stroke .. | .raster .. => true | _ => false
     if said.isEmpty && outlined then [(origin, "_")] else said
 
 /-- Pieces of text as lines: those on a baseline are a line, left to

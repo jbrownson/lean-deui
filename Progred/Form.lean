@@ -402,6 +402,9 @@ def graphicShapes (l : Look) : Graphic → List Shape
     let out := Deui.polyline ps false
     if out.isEmpty then []
     else [.stroke out (max (l.density.px 1) (coordPixels l.density thick)) color]
+  | .raster x y w h image _ =>
+    [.raster ⟨coordOffset l.density x, coordOffset l.density y⟩
+      (coordPixels l.density w) (coordPixels l.density h) image.toRaster]
   | .label x y text size color _ =>
     let sz := l.density.px (max 6 size)
     [.text ⟨coordOffset l.density x, coordOffset l.density y⟩ .sans sz color text]
@@ -431,7 +434,7 @@ def graphicBounds (l : Look) (cw ch : Pixels) (g : Graphic) : Pixels × Pixels �
       let oy := (coordOffset l.density cy).count
       let pr := hitRadius l.density (coordPixels l.density r).count + 1
       (ox - pr, oy - pr, ox + pr, oy + pr)
-    | .rect x y w h _ _ _ _ =>
+    | .rect x y w h _ _ _ _ | .raster x y w h _ _ =>
       let ox := (coordOffset l.density x).count
       let oy := (coordOffset l.density y).count
       (ox, oy, ox + (coordPixels l.density w).count, oy + (coordPixels l.density h).count)

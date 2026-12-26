@@ -15,6 +15,7 @@ inductive Example where
   | tour
   | projections
   | tree
+  | fidgetCube
   deriving DecidableEq, Repr, Inhabited
 
 /-- A file keeps its path when opened. A bundled example opens as a copy. -/
@@ -46,6 +47,7 @@ inductive Command where
   | presetAll
   | presetPlain
   | presetRaw
+  | presetSlim
   | splitPane
   | openBeside
   | goDefinition
@@ -78,6 +80,7 @@ def label : Command → String
   | .presetAll => "All Projections"
   | .presetPlain => "Plain"
   | .presetRaw => "Raw GID"
+  | .presetSlim => "Slim code"
   | .splitPane => "Split Pane"
   | .goDefinition => "Go to Definition"
   | .fieldDefinition => "Field Definition…"
@@ -89,6 +92,7 @@ def label : Command → String
   | .example .tour => "Editor Tour"
   | .example .projections => "Custom Projections"
   | .example .tree => "Inventing on Principle Tree"
+  | .example .fidgetCube => "Fidget Cube CAD/CAM"
 
 /-- The key that asks for a command, with Ctrl or Cmd held, and whether
 Shift is held too. -/
@@ -111,6 +115,7 @@ def shortcut : Command → Char × Bool
   | .presetAll => ('1', false)
   | .presetPlain => ('2', false)
   | .presetRaw => ('3', false)
+  | .presetSlim => ('8', false)
   | .goDefinition => ('g', false)
   | .fieldDefinition => ('l', true)
   | .findUses => ('g', true)
@@ -122,6 +127,7 @@ def shortcut : Command → Char × Bool
   | .example .tour => ('4', false)
   | .example .projections => ('5', false)
   | .example .tree => ('6', false)
+  | .example .fidgetCube => ('7', false)
 
 /-- The key, as a menu shows it. -/
 def shortcutLabel (c : Command) : String :=
@@ -153,10 +159,10 @@ def all : List Menu := [
     .separator, .command .selectParent, .command .selectAll]⟩,
   ⟨"View", [.command .presetAll, .command .presetPlain, .command .presetRaw,
     .command .toggleProjection, .separator,
-    .command .splitPane, .command .switchPane, .command .openBeside, .separator, .command .collapse, .command .expand]⟩,
+    .command .splitPane, .command .switchPane, .command .openBeside, .separator, .command .collapse, .command .expand, .separator, .command .presetSlim]⟩,
   ⟨"Navigate", [.command .goBack, .command .goDefinition, .command .findUses,
     .command .fieldDefinition, .separator, .command .browseCells]⟩,
-  ⟨"Examples", [.command (.example .tour), .command (.example .projections), .command (.example .tree)]⟩]
+  ⟨"Examples", [.command (.example .tour), .command (.example .projections), .command (.example .tree), .command (.example .fidgetCube)]⟩]
 
 /-- A menu's commands, in order. An entry is counted among these: the
 lines between aren't entries to be on. -/

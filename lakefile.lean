@@ -136,3 +136,23 @@ lean_exe progred_integrity where
 lean_exe completion_probe where
   root := `Spike.Completion
   supportInterpreter := true
+
+/-- Export offline sampled CAM from the document's own Skinny function. -/
+lean_exe progred_cam where
+  root := `Progred.CamMain
+  supportInterpreter := true
+
+/-- Tests run actual structured CAD and CAM functions, not a duplicate model. -/
+lean_exe cad_check where
+  root := `Spike.CADCheck
+  supportInterpreter := true
+
+/-- Native editor process with JSON/Canvas screen transport. -/
+lean_exe progred_web where
+  root := `Progred.WebMain
+  supportInterpreter := true
+
+lean_exe raster_window where
+  root := `Spike.RasterWindow
+  moreLinkObjs := #[libscreen]
+  moreLinkArgs := #["-ldl"]

@@ -1,4 +1,5 @@
 import Deui.Font
+import Deui.Raster
 import Progred.Gid
 
 /-!
@@ -116,6 +117,7 @@ inductive Graphic where
       (link : Option LinkTarget := none)
   | polyline (pts : List (Int × Int)) (thick : Nat) (color : UInt32) (link : Option LinkTarget := none)
   | label (x y : Int) (text : String) (size : Nat) (color : UInt32) (link : Option LinkTarget := none)
+  | raster (x y : Int) (w h : Nat) (image : Deui.RasterSource) (link : Option LinkTarget := none)
   deriving DecidableEq, Inhabited
 
 namespace Graphic
@@ -127,6 +129,7 @@ def linkOf : Graphic → Option LinkTarget
   | .polygon _ _ _ l => l
   | .polyline _ _ _ l => l
   | .label _ _ _ _ _ l => l
+  | .raster _ _ _ _ _ l => l
 
 def withLink (t : LinkTarget) : Graphic → Graphic
   | .line x1 y1 x2 y2 thick color _ => .line x1 y1 x2 y2 thick color (some t)
@@ -135,6 +138,7 @@ def withLink (t : LinkTarget) : Graphic → Graphic
   | .polygon pts color stroke _ => .polygon pts color stroke (some t)
   | .polyline pts thick color _ => .polyline pts thick color (some t)
   | .label x y text size color _ => .label x y text size color (some t)
+  | .raster x y w h image _ => .raster x y w h image (some t)
 
 end Graphic
 

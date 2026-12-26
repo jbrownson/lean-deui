@@ -22,6 +22,7 @@ def Progred.Example.source : Progred.Example → String
   | .tour => include_str "../examples/tour.gid"
   | .projections => include_str "../examples/projections.gid"
   | .tree => include_str "../examples/iop-tree.gid"
+  | .fidgetCube => include_str "../examples/fidget-cube.gid"
 
 namespace Progred.Protocol
 

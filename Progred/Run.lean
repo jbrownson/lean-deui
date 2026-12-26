@@ -166,4 +166,25 @@ unsafe def Runtime.function (rt : Runtime) (commands : Array Syntax) (term : Syn
     evalExpr (Value → Value) type e
   return r
 
+/-- Evaluate a closed document expression to a specified Lean runtime type.
+Used by external consumers of a value, rather than scraping its display text. -/
+unsafe def Runtime.typed (rt : Runtime) (α : Type) (type : Expr)
+    (commands : Array Syntax) (term : Syntax) : IO (Except (List Problem) α) := do
+  if !rt.prelude then return .error [⟨0, "Skinny's prelude was not found"⟩]
+  let mut env := rt.env
+  for c in commands do
+    let (r, env') ← run env (elabCommand c)
+    match r with
+    | .ok () => env := env'
+    | .error ps => return .error ps
+  let (r, _) ← run env <| liftTermElabM <| withoutErrToSorry do
+    let t : TSyntax `term := ⟨term⟩
+    let e ← elabTerm t (some type)
+    synthesizeSyntheticMVarsNoPostponing
+    let e ← instantiateMVars e
+    if e.hasExprMVar then throwErrorAt term "Expression has no definite type"
+    if (← MonadLog.hasErrors) then throwErrorAt term "Expression did not elaborate"
+    evalExpr α type e
+  return r
+
 end Progred.Run

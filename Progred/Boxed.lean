@@ -409,14 +409,18 @@ def lambda (path : Path) (fields : List (CellId × Value)) : Form :=
       [dim " : ", at_ w path fields Kinds.returns]
     else []
   let body := at_ w path fields Kinds.body
-  let head := [nameAt w path fields "λ", t " ", at_ w path fields Kinds.params] ++ returns
-  .alt (.row (head ++ [dim " → ", body])) (.col [.row (head ++ [dim " →"]), .indent body])
+  let slim := w.preset == .slim
+  let named := slim && (slotOf fields Kinds.name).isSome
+  let head := (if named then [t "def " .label] else []) ++
+    [nameAt w path fields "λ", t " ", at_ w path fields Kinds.params] ++ returns
+  let arrow := if named then " :=" else " →"
+  .alt (.row (head ++ [dim (arrow ++ " "), body])) (.col [.row (head ++ [dim arrow]), .indent body])
 
 /-- A local binding: `let x = val in body`, or stacked with `body` indented under it. -/
 def let_ (path : Path) (fields : List (CellId × Value)) : Form :=
   let head := .row [t "let " .name, at_ w path fields Kinds.binding, dim " = ", at_ w path fields Kinds.value]
   let body := at_ w path fields Kinds.body
-  .alt (.row [head, t " in " .name, body]) (.col [head, .indent body] 2)
+  .alt (.row [head, t " in " .name, body]) (.col [head, if w.preset == .slim then body else .indent body] 2)
 
 /-- A call: the function, then its arguments by parameter; a function
 written between two arguments goes between them. -/
@@ -440,12 +444,28 @@ def call (path : Path) (fields : List (CellId × Value)) : Form :=
       (.around .paren (.row [at_ w path fields a, op, at_ w path fields b]))
   | _, _ =>
     let head := at_ w path fields Kinds.function
-    let extra := (ordered look fields).filter fun (l, _) =>
-      l != Kinds.isa && l != Kinds.function && !params.contains l
-    let pending := if selectedAmong w path (Kinds.function :: params) then [] else pendingField look w path fields
-    let parts := params.map (field look w path fields) ++ (extra.map fun (l, _) => field look w path fields l) ++
-      pending ++ newLabel w path
-    .row [head, t " ", braced parts]
+    let known := match fn with
+      | some (.cell c) => ((look c).bind (·.field? Kinds.params)).isSome
+      | _ => false
+    let complete := params.all fun l => (slotOf fields l).isSome
+    let labelSelected := params.any fun l => w.selection.any fun sel =>
+      sel.path == path ++ [.key l] && sel.stage == .label
+    if w.preset == .slim && known && complete && !labelSelected then
+      -- The argument identities and order are already known. Do not print
+      -- a duplicate record label for each argument. The Plain/Raw views
+      -- and incomplete calls still expose the labelled fields.
+      let args := params.map (at_ w path fields)
+      let shown := if args.isEmpty then .row [head, dim ""]
+        else .row [head, dim " ", .around .paren
+          (.alt (.row (sep (dim ", ") args)) (.col args 2))]
+      withFields look w path fields (Kinds.function :: params) shown
+    else
+      let extra := (ordered look fields).filter fun (l, _) =>
+        l != Kinds.isa && l != Kinds.function && !params.contains l
+      let pending := if selectedAmong w path (Kinds.function :: params) then [] else pendingField look w path fields
+      let parts := params.map (field look w path fields) ++ (extra.map fun (l, _) => field look w path fields l) ++
+        pending ++ newLabel w path
+      .row [head, t " ", braced parts]
 
 /-- A value, by the first form that takes it, honoring the active view preset:
 - `Raw`: pure GID primitives only (cells by short ID, blobs as hex, lists, and records — including literals).

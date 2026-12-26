@@ -1836,6 +1836,7 @@ def can (m : Model) : Command → Bool
   | .presetAll => m.preset != .all
   | .presetPlain => m.preset != .plain
   | .presetRaw => m.preset != .raw
+  | .presetSlim => m.preset != .slim
   | .openBeside => m.focusTarget?.isSome
   | .goDefinition => m.selectedCell.isSome
   | .fieldDefinition => m.selectedField?.isSome
@@ -1936,6 +1937,7 @@ def perform (r : Reading) (m : Model) : Command → Model
   | .presetAll => restIfHidden r (m.change (.preset .all))
   | .presetPlain => restIfHidden r (m.change (.preset .plain))
   | .presetRaw => restIfHidden r (m.change (.preset .raw))
+  | .presetSlim => restIfHidden r (m.change (.preset .slim))
   | .goBack => goBack r m
   | .goDefinition => goDefinition r m
   | .fieldDefinition =>
