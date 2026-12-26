@@ -11,7 +11,7 @@ while True:
  count=0
  # Only consume producer-confirmed complete C/olean pair, not a file being written.
  done=set()
- for log in root.glob('build-recovered*.log'):
+ for log in sorted(root.glob('build-recovered*.log'),key=lambda p:p.stat().st_mtime,reverse=True)[:1]:
   for line in log.read_text().splitlines():
    if line.startswith(('OK ','CACHED ')):done.add(line.split()[1])
  for f in sorted(src.glob('*.c')):

@@ -898,14 +898,6 @@ or a new axiom. -/
 /-- info: 'Progred.Boxed.Window.play_frame' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Boxed.Window.play_frame
 
--- Parse every bundled example with the same reader as the editor.
-open Progred in
-#eval show IO Unit from do
-  for command in Menu.all.flatMap Menu.commands do
-    if let .example which := command then
-      if let .error problem ← GidText.parse which.source then
-        throw (IO.userError s!"{command.label}: {problem}")
-
 /-- info: 'Progred.Spec.container_direction' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.container_direction
 

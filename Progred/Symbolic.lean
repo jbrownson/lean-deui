@@ -1,5 +1,5 @@
 import Progred.CAD
-import Std
+import Std.Data.HashMap
 
 /-! A pure symbolic scalar algebra for implicit fields. The field is authored
 with ordinary functions; symbolic X/Y/Z inputs reify it once. The interpreted

@@ -1,3 +1,4 @@
+import Embedded.OddSquares
 import Progred.Completion
 import Progred.Graph
 import Progred.GidText
@@ -78,7 +79,7 @@ private def hole : Term := Unhygienic.run `(?$(mkIdent `focus))
 from the syntax tree. Both definitions remain available to try. This
 bypasses the normal rejection of incomplete calls only in this experiment. -/
 private def exampleTrial : IO (Array Syntax × Term × List Candidate) := do
-  let .ok doc ← GidText.parse (include_str "../examples/odd-squares.gid")
+  let .ok doc ← GidText.parse (Progred.Embedded.oddSquares)
     | throw (IO.userError "Cannot read odd squares")
   let [expression] := Skinny.expressions doc | throw (IO.userError "Expected one evaluation")
   let .ok (commands, term, _) := Skinny.convert doc Builtin.library expression
@@ -140,7 +141,7 @@ unsafe def run : IO Unit := do
 the hole. Check the suggestions, independently of machine speed. -/
 unsafe def scale : IO Unit := do
   let rt ← Run.Runtime.load
-  let .ok doc ← GidText.parse (include_str "../examples/odd-squares.gid")
+  let .ok doc ← GidText.parse (Progred.Embedded.oddSquares)
     | throw (IO.userError "Missing odd squares")
   let m : Model := {doc}
   let some (square, _, body) := m.namedCells.find? (fun (_, name, _) => name == "square")

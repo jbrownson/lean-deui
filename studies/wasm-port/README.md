@@ -31,9 +31,9 @@ The cold CAD/Init cases are not directly comparable: different import closures, 
 
 ## Reproduce
 
-Linux x86_64, Python 3, fontTools, Node, CMake, curl/git/tar/zstd, GNU binutils, Playwright for the optional headless browser test. Scripts isolate all output under the study, not desktop source. CI binaries are public **temporary artifacts** (expiry possible); if unavailable rebuild exact fork or forward-port the narrow one-line patch to a pinned current version. Do not mix 64-bit oleans or different Wasm/native ABI.
+Linux x86_64, Python 3, fontTools, Node, CMake, curl/git/tar/zstd, GNU binutils, patch, Playwright for the optional headless browser test. Scripts isolate all output under the study, not desktop source. CI binaries are public **temporary artifacts** (expiry possible); if unavailable rebuild exact fork or forward-port the narrow one-line patch to a pinned current version. Do not mix 64-bit oleans or different Wasm/native ABI.
 
-1. `bash recovery/prepare-project.sh /path/to/lean-deui` reconstructs 2139c6b and applies exact old-Lean compatibility edits, adds actual session boundaries. Review compatibility.py and temporary text backend; both isolated.
+1. `bash recovery/prepare-project.sh /path/to/lean-deui` reconstructs 2139c6b and applies exact old-Lean compatibility edits, adds actual session boundaries. Review compatibility.py and temporary text backend; both isolated. The default applies a verified CAD import-only reduction from Lean to Init; set WASM_NARROW_CAD=0 to reconstruct the original import closure.
 2. `bash recovery/fetch-toolchains.sh both`, `bash recovery/fetch-i386.sh`, `bash recovery/fetch-emsdk.sh`. The exact fork is cauli/lean4 `5d697411f611214daee70d86b50613b25370d187`, v4.33.0-pre, CI run `40356593359`, matching native 32-bit and Wasm artifacts. Emscripten release 4.0.22 / hash `bebaf7e50e31865b0724f17eaa52e161e2dfef5a`. Desktop uses 4.34.0; this spike explicitly pins both host and Wasm to the same older compiler. Native wrapper uses QEMU when the host can't directly execute i386.
 3. `bash recovery/fix-runtime.sh` applies patch and replaces only object.cpp.o in a copied libleanrt.a. `bash recovery/build-libuv.sh` builds fork's patched v1.48.0 libuv using same SDK/thread/EH flags. Verify native runtime with `bash recovery/verify-i386-runtime.sh` and Wasm with `bash recovery/verify-wasm-runtime.sh`.
 4. `python3 recovery/measured.py bash recovery/relink-fixed-shell.sh` links corrected slim compiler. **Do not run multiple memory-heavy links concurrently.** Script caps Node heap and compiler cores.
@@ -51,12 +51,28 @@ Linux x86_64, Python 3, fontTools, Node, CMake, curl/git/tar/zstd, GNU binutils,
      python3 recovery/measured.py python3 browser-spike/run.py
    ```
    Cold CAD sample results are 2, -5, 1; warm changed declaration returns 3, -5, 1. The 188MB gzip library expands to ~447MB in 6,927 files.
-   
+
    This serves COOP/COEP for SharedArrayBuffer, streams gzip/USTAR into Emscripten FS, uses actual browser Worker. Check changed source and exact verified diagnostics, not just IO return tag. Browser assets have 25MiB deployment limits on some static hosts; split archive by compressed bytes and expose a ReadableStream to stream-archive.js rather than buffering the full uncompressed library.
+
+## Narrower runtime import (verified proof compilation)
+
+The CAD module only requires Init. Changing `import Lean` to `import Init` compiled with the pinned 32-bit compiler without any edits to theorem statements or bodies, including the later expanded CAD implementation. The complete dynamic Prelude dependency chain then uses roughly 665 project and standard-library modules rather than the ~2,309 full Lean modules. A preliminary source DAG manifest contains ~325MiB of private metadata and IR files (versus ~1.28GiB for full editor). The same actual CAD browser control was verified on both full and narrowed import closures:
+
+| CAD cold/warm test | Full Lean import | Narrow Init import |
+|---|---:|---:|
+| Streamed gzip bundle | 188 MB | 35.3 MB |
+| Imported modules | 2,309 | 630 |
+| Runtime ready | 6.87s | 3.26s |
+| Cold import and dynamic compile | 14.04s | 7.17s |
+| Changed declaration (warm) | 22.51ms | 68.50ms |
+| Page-to-both verified results | 20.95s | 10.55s |
+| Peak sampled browser aggregate RSS | 2001.11 MiB | 1269.55 MiB |
+
+Both evaluate exactly 2, -5 and 1, then 3, -5 and 1. Same corrected slim compiler, single runs under comparable concurrent host workload, not a statistical speed benchmark. Reproduce via `WASM_PAGE='probe.html?kind=cadnarrow&assetBase=/aot-spike/fixed-shell'` after prepare-cad-control. First usable browser editor frame remains unverified. `recovery/cad-narrow-import.patch` records the exact one-line change.
 
 ## Actual editor route (still being verified)
 
-`python3 recovery/measured.py python3 build32.py -j 2 --emit-c Progred.WasmExecutable` compiles the existing proof closure and C code; no theorem statements weakened or sorry introduced. Native source legacy non-module imports require a private environment: the fork's ordinary raw compiler forces public exported level. HostBootstrap caches actual private legacy editor environment for experiment; production AOT host starts the genuine narrower Prelude runtime. Invoke `python3 browser-spike/prepare-manifests.py; python3 browser-spike/pack.py editor`. Browser editor harness uses original scene/event packet decoder and actual GID notebook. It attempts click value 10 → 14, eval 165 → 455, export actual GID, and undo back to original state. **These editor operations are not yet verified in Wasm.**
+`python3 recovery/measured.py python3 build32.py -j 2 --emit-c Progred.WasmExecutable` compiles the existing proof closure and C code; no theorem statements weakened or sorry introduced. Native source legacy non-module imports require a private environment: the fork's ordinary raw compiler forces public exported level. HostBootstrap caches actual private legacy editor environment for experiment; production AOT host starts the genuine narrower Prelude runtime. Invoke `python3 browser-spike/prepare-manifests.py; python3 browser-spike/pack.py editor` for raw compiler mode or `python3 browser-spike/pack.py aot` for the exact dynamic Prelude metadata of the AOT editor. Browser editor harness uses original scene/event packet decoder and actual GID notebook. It attempts click value 10 → 14, eval 165 → 455, export actual GID, and undo back to original state. **These editor operations are not yet verified in Wasm.**
 
 AOT candidate: `python3 aot-spike/compile-objects.py`, then serialized `python3 recovery/measured.py bash recovery/link-aot-app.sh`; it selects slim core stems and adds real compiled application symbols. AOT app entrypoints are original Lean editor session start/step, not a reimplemented UI/model in JS. Run browser harness `WASM_PAGE='editor.html?aot=1' python3 browser-spike/run.py` once app + archive exist. Native disk replace effect stub fails if invoked; actual browser uses only in-memory files. Production must use exact HarfBuzz/ICU shaping (see text-port) and match application/runtime ABI/module artifacts. The temporary pure Lean glyph and break adapter is explicitly not text parity.
 

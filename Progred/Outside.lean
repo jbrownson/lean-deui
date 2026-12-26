@@ -3,6 +3,7 @@ import Progred.LeanData
 import Progred.Window
 import Progred.Completion
 import Progred.Protocol
+import Progred.ExampleSources
 import Progred.Evaluation
 
 /-!

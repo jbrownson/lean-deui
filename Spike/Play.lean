@@ -1,3 +1,6 @@
+import Embedded.Examples
+import Embedded.OddSquares
+import Embedded.PlayFixtures
 import Spike.Walk
 import Progred.Outside
 import Spike.Script
@@ -982,7 +985,7 @@ private def checkCompletionIndex (rt : Run.Runtime) (check : Bool → String →
 
 private def checkTypeHints (rt : Run.Runtime) (check : Bool → String → IO Unit)
     (play : Boxed.Window → String → IO Boxed.Window) : IO Unit := do
-  let .ok doc ← GidText.parse (include_str "../examples/odd-squares.gid")
+  let .ok doc ← GidText.parse (Progred.Embedded.oddSquares)
     | throw (IO.userError "Missing odd squares")
   let original := unseen { doc } 810
   let first (w : Boxed.Window) (expected name : String) : Bool := Id.run do
@@ -999,7 +1002,7 @@ private def checkTypeHints (rt : Run.Runtime) (check : Bool → String → IO Un
   let keyboard ← play map "<down> <enter>"
   check (sameDocument clicked.m.doc doc && sameDocument keyboard.m.doc doc &&
     keyboard.m.pickerHints.isNone) "Click or accept the first ranked row and clear the hint"
-  let .ok twins ← GidText.parse ((include_str "../examples/odd-squares.gid").replace "name: \"square\"" "name: \"odd\"")
+  let .ok twins ← GidText.parse ((Progred.Embedded.oddSquares).replace "name: \"square\"" "name: \"odd\"")
     | throw (IO.userError "Missing duplicate-name example")
   let sameName ← play (unseen { doc := twins, selection := keyboard.m.selection } 810) "<back> <enter>"
   check (first sameName "Nat → Nat" "odd" && sameName.m.offers[1]?.any (·.text == "odd") &&
@@ -1573,7 +1576,7 @@ private def checkReferencePreviews (check : Bool → String → IO Unit)
     "Wheel and keyboard agree on how many previews fit"
 
 private def checkProjectedUses (check : Bool → String → IO Unit) : IO Unit := do
-  let .ok source ← GidText.parse (include_str "../examples/projections.gid")
+  let .ok source ← GidText.parse (Progred.Embedded.projections)
     | throw (IO.userError "Cannot read the custom projections")
   let find (name : String) := do
     let some (id, _) := source.cells.toList.find? fun (id, _) => source.name? [] id == some name
@@ -1600,7 +1603,7 @@ private def checkProjectedUses (check : Bool → String → IO Unit) : IO Unit :
 
 private unsafe def checkTracker (give : Outside.Effects) (check : Bool → String → IO Unit)
     (text : Boxed.Window → String) (play : Boxed.Window → String → IO Boxed.Window) : IO Unit := do
-  let .ok tracker ← GidText.parse (include_str "../examples/observatory.gid")
+  let .ok tracker ← GidText.parse (Progred.Embedded.observatory)
     | throw (IO.userError "Observatory tracker did not parse")
   let board := (← Outside.given give (unseen {doc := tracker})).1
   Walk.presets board
@@ -1706,7 +1709,7 @@ unsafe def smoke (rt : Run.Runtime) (give : Outside.Effects) (start : Boxed.Wind
   checkSubscripts check
   checkOpenLibraries check text
   checkAliases check
-  for src in [include_str "../examples/odd-squares.gid", include_str "../examples/print-shop.gid"] do
+  for src in [Progred.Embedded.oddSquares, Progred.Embedded.printShop] do
     let .ok doc ← GidText.parse src | throw (IO.userError "Navigation example did not parse")
     Walk.presets (← Outside.given give (unseen {doc})).1
   let blank ← play start "%640,450 <c-n>"

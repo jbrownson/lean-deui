@@ -84,16 +84,43 @@ lean_exe boxes_window where
   moreLinkObjs := #[libscreen]
   moreLinkArgs := #["-ldl"]
 
-/-- The GID sources bundled in the Examples menu. -/
-input_dir exampleFiles where
+/-- Embedded inputs belong only to the leaf modules that read them with
+`include_str`. Trace the actual bytes, including line endings, because
+the embedded string is the document's exact source. -/
+input_dir menuExampleFiles where
   path := "examples"
-  text := true
-  filter := .extension "gid"
+  text := false
+  filter := .fileName #[
+    "tour.gid", "projections.gid", "iop-tree.gid", "fidget-cube.gid",
+    "nonogram.gid", "evidence.gid", "editor-source.gid",
+    "programmable-slice.gid", "woven-orb.gid"]
+
+input_file oddSquaresFile where
+  path := "examples/odd-squares.gid"
+  text := false
+
+input_dir playFixtureFiles where
+  path := "examples"
+  text := false
+  filter := .fileName #["observatory.gid", "print-shop.gid"]
+
+/-- Separate roots avoid assigning the rest of Progred's modules the
+embedded input's dependency trace. -/
+lean_lib EmbeddedExamples where
+  roots := #[`Embedded.Examples]
+  needs := #[menuExampleFiles]
+
+lean_lib EmbeddedOddSquares where
+  roots := #[`Embedded.OddSquares]
+  needs := #[oddSquaresFile]
+
+lean_lib EmbeddedPlayFixtures where
+  roots := #[`Embedded.PlayFixtures]
+  needs := #[playFixtureFiles]
 
 /-- Progred: a projectional editor, on deui. -/
 @[default_target]
-lean_lib Progred where
-  needs := #[exampleFiles]
+lean_lib Progred
 
 /-- A spike: Lean built as data and run at run time. -/
 lean_exe spike where

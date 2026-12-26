@@ -1,4 +1,5 @@
 import Progred.Toolpaths
+import Std.Data.HashMap
 
 /-! A small, explicit 2½D path algebra for implicit geometry. Every layer
 is a geometric sample plane, not a hardware instruction. A sampled field

@@ -1,4 +1,4 @@
-import Lean
+import Init
 
 /-! Functional implicit geometry and sampled three-axis machining.
 Coordinates and all manufacturing dimensions are millimetres. A field's

@@ -17,6 +17,8 @@ git -C "$repo" archive "$base" Deui Progred Deui.lean Progred.lean examples asse
 mkdir -p legacy-text-original
 cp project/Deui/{Font,Pixels,Breaks}.lean legacy-text-original/
 python3 recovery/compatibility.py
+# Proven equivalent import closure for CAD; use WASM_NARROW_CAD=0 for original baseline.
+if [ "${WASM_NARROW_CAD:-1}" = 1 ]; then patch -d project -p1 < recovery/cad-narrow-import.patch; fi
 python3 recovery/prepare-fallback-text.py
 cp recovery/WasmSession.lean project/Progred/WasmSession.lean
 cp recovery/WasmExecutable.lean project/Progred/WasmExecutable.lean

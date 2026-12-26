@@ -64,3 +64,33 @@ resident set measure.
 The browser-resident Lean study is pinned to matching 32-bit artifacts,
 with its own build and runtime measurements under `studies/wasm-port`.
 It must not be confused with the native Canvas transport.
+
+## Narrow import and build-input follow-up
+
+The native CAD module now imports `Init` rather than the whole compiler;
+the modules that actually use a standard-library hash map explicitly import
+`Std.Data.HashMap`. All axiom guards, completion checks, editor smoke,
+49-region choice checks, and authored CAD/stock tests passed in the grouped
+204-job rebuild. A subsequent native Canvas run on the same host reported
+odd-squares start response 457ms, first evaluated 644ms, 45ms median edit
+and 38ms median undo. CAD start response 401ms, first settled result 5.26s,
+density edits 4.06 and 3.51s; the pure Lean fallback was used. The startup
+work is smaller, but cold timings vary with host contention and caches.
+
+Bundled GID sources are tracked by three leaf libraries; pure protocol,
+layout and proof modules no longer depend on those bytes. In an actual
+root build, inserting one newline into the Fidget example (then restoring
+its exact original bytes) produced:
+
+- editor web executable rebuilt in 8.781s, restore build 5.405s;
+- only menu-source leaf, mapping, outside boundary and web executable
+  consumers rebuilt, rather than the prior dozens of unrelated modules;
+- normal library's example parse checker directly rebuilt and passed;
+- all 12 embedded source strings exactly matched the actual input files
+  before/after restoration. Proof/layout modules remained cached.
+
+The isolated Lake harness additionally verified a stale-test correctness
+problem in the original broad dependency: editing a fixture could rebuild
+the library but not the test executable containing the literal. The
+separate fixture leaf and raw byte tracking correct that. See
+[build input dependencies](build-input-dependencies.md).

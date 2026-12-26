@@ -31,6 +31,7 @@ import Progred.Derived.Tree
 import Progred.Derived.Links
 import Progred.Derived.Part
 import Progred.Axioms
+import Progred.ExamplesCheck
 import Progred.Run
 import Progred.Skinny
 import Progred.Completion

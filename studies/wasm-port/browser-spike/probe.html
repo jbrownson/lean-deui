@@ -1,7 +1,7 @@
 <!doctype html><meta charset="utf-8"><title>Progred Lean/Wasm runtime probe</title><style>body{max-width:900px;margin:54px auto;background:#101722;color:#e7eef5;font:18px system-ui}pre{padding:20px;background:#1c2835;white-space:pre-wrap}#status{color:#a7d6b4}</style><h1>Progred CAD in WebAssembly</h1><p id="status">Starting matched runtime…</p><pre id="code"></pre><pre id="out"></pre><script>
-const began=performance.now(),qp=new URLSearchParams(location.search),kind=qp.get('kind')||'cad',base=qp.get('assetBase')||'/toolchain-wasm/bin';let readyMs=0,cold=null;
-const code=kind==='cad'?`module
-public meta import CAD
+const began=performance.now(),qp=new URLSearchParams(location.search),kind=qp.get('kind')||'cad',base=qp.get('assetBase')||'/toolchain-wasm/bin';let readyMs=0,cold=null;const cad=kind.startsWith('cad');
+const code=cad?`module
+public meta import ${kind==='cadnarrow'?'CADNarrowPublic':'CAD'}
 meta def sample (x : Float) := Progred.CAD.sphere 5 x 0 0
 #eval sample 7
 #eval sample 0
@@ -22,9 +22,9 @@ w.onmessage=({data:m})=>{
  else if(m.type==='error'){window.testResult={success:false,error:m.data};status.textContent=m.data}
  else if(m.type==='result'){
  const actual=(m.diagnostics||[]).filter(x=>x.severity==='information').map(x=>x.data);
- const expected=kind==='cad'?(m.id===1?['2.000000','-5.000000','1.000000']:['3.000000','-5.000000','1.000000']):(m.id===1?['["abc"]','["one ", "two ", "three"]']:['["xyz"]','["one ", "two ", "three"]']);
+ const expected=cad?(m.id===1?['2.000000','-5.000000','1.000000']:['3.000000','-5.000000','1.000000']):(m.id===1?['["abc"]','["one ", "two ", "three"]']:['["xyz"]','["one ", "two ", "three"]']);
  m.verified=m.success&&!(m.diagnostics||[]).some(x=>x.severity==='error')&&JSON.stringify(actual)===JSON.stringify(expected);
- if(m.id===1&&m.verified){cold=m;status.textContent='Cached import; recompiling changed declaration…';w.postMessage({id:2,code:kind==='cad'?code.replace('sample 7','sample 8'):code.replace('f "abc"','f "xyz"'),path:'probe.lean'});return;}
+ if(m.id===1&&m.verified){cold=m;status.textContent='Cached import; recompiling changed declaration…';w.postMessage({id:2,code:cad?code.replace('sample 7','sample 8'):code.replace('f "abc"','f "xyz"'),path:'probe.lean'});return;}
  window.testResult={verified:m.verified&&!!cold,readyMs,cold:cold||m,warm:cold?m:null,totalMs:performance.now()-began};
  status.textContent=window.testResult.verified?'Verified cold and warm actual Lean evaluation':'Unexpected result';out.textContent=JSON.stringify(window.testResult,null,2)
 }

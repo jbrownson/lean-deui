@@ -1,0 +1,8 @@
+--- a/Progred/CAD.lean
++++ b/Progred/CAD.lean
+@@ -1,4 +1,4 @@
+-import Lean
++import Init
+ 
+ /-! Functional implicit geometry and sampled three-axis machining.
+ Coordinates and all manufacturing dimensions are millimetres. A field's
