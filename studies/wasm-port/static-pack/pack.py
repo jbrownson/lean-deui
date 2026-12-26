@@ -1,0 +1,137 @@
+#!/usr/bin/env python3
+"""Repack an existing verified Progred AOT ZIP into a new isolated static route.
+No network, compiler invocation, source-tree mutation or deployment. Usage:
+  python pack.py artifact.zip dist --version ci-52019441748-17940580606
+Optional --ci-harness preserves pre-existing window.editor.probe only for local CI.
+"""
+import argparse, gzip, hashlib, json, os, re, shutil, struct, tempfile, zipfile
+from pathlib import Path
+from profiles import fixture_ids, validate_artifact_profile, transform_editor
+
+PART=16*1024*1024
+CAP=25*1024*1024
+HERE=Path(__file__).resolve().parent
+
+class Parts:
+    def __init__(self,root,stem):
+        self.root,self.stem=root,stem
+        self.h=hashlib.sha256();self.total=0;self.parts=[];self.buf=bytearray()
+    def write(self,data):
+        self.h.update(data);self.total+=len(data)
+        view=memoryview(data)
+        while view:
+            n=min(len(view),PART-len(self.buf));self.buf.extend(view[:n]);view=view[n:]
+            if len(self.buf)==PART:self.flush()
+    def flush(self):
+        if not self.buf:return
+        digest=hashlib.sha256(self.buf).hexdigest()
+        rel=f'runtime/{self.stem}-{len(self.parts):03d}-{digest[:24]}.bin'
+        p=self.root/rel;p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(self.buf)
+        self.parts.append({'path':rel,'bytes':len(self.buf),'sha256':digest});self.buf.clear()
+    def result(self):
+        self.flush();return {'bytes':self.total,'sha256':self.h.hexdigest(),'parts':self.parts}
+
+def stream_hash(stream):
+    h=hashlib.sha256();n=0
+    while data:=stream.read(1024*1024):h.update(data);n+=len(data)
+    return {'bytes':n,'sha256':h.hexdigest()}
+
+def copy_entry(z,name,output):
+    with z.open(name) as src, output.open('wb') as dst:shutil.copyfileobj(src,dst,1024*1024)
+
+def read_decompressed_parts(root,desc):
+    # Verify the actual gzip bytes on disk, not just original ZIP metadata.
+    # gzip.GzipFile validates CRC/ISIZE; stream concatenation avoids a whole-Wasm buffer.
+    class Reader:
+        def __init__(self):self.parts=iter(desc['parts']);self.f=None
+        def read(self,n=-1):
+            if n<0:raise ValueError('bufferless reader requires bounded reads')
+            out=bytearray()
+            while len(out)<n:
+                if self.f is None:
+                    p=next(self.parts,None)
+                    if p is None:break
+                    self.f=(root/p['path']).open('rb')
+                chunk=self.f.read(n-len(out))
+                if chunk:out.extend(chunk)
+                else:self.f.close();self.f=None
+            return bytes(out)
+    return gzip.GzipFile(fileobj=Reader(),mode='rb')
+
+def gzip_wasm(zip_path,z,root,name):
+    f=z.getinfo(name)
+    if f.compress_type!=zipfile.ZIP_DEFLATED or f.flag_bits&1:raise ValueError('expected unencrypted deflated Wasm ZIP entry')
+    with z.open(f) as src:raw=stream_hash(src)
+    if raw['bytes']!=f.file_size:raise ValueError('raw Wasm length mismatch')
+    parts=Parts(root,'lean-wasm-gzip')
+    # Exact RFC1952 member: deterministic header, original raw ZIP DEFLATE bytes, CRC32 and ISIZE.
+    parts.write(bytes.fromhex('1f8b08000000000000ff'))
+    with zip_path.open('rb') as src:
+        src.seek(f.header_offset);header=src.read(30)
+        if len(header)!=30 or header[:4]!=b'PK\x03\x04':raise ValueError('invalid ZIP local header')
+        name_len,extra_len=struct.unpack_from('<HH',header,26)
+        src.seek(name_len+extra_len,os.SEEK_CUR);left=f.compress_size
+        while left:
+            b=src.read(min(left,1024*1024))
+            if not b:raise ValueError('truncated compressed Wasm entry')
+            parts.write(b);left-=len(b)
+    parts.write(struct.pack('<II',f.CRC,f.file_size&0xffffffff));packed=parts.result()
+    if packed['bytes']!=f.compress_size+18:raise ValueError('gzip member length mismatch')
+    with read_decompressed_parts(root,packed) as stream:
+        if stream_hash(stream)!=raw:raise ValueError('gzip repack changed Wasm')
+    return raw,packed
+
+def replace_once(s,old,new):
+    if s.count(old)!=1:raise ValueError('source drift: expected one match for '+old[:140])
+    return s.replace(old,new,1)
+
+def main():
+    a=argparse.ArgumentParser();a.add_argument('artifact',type=Path);a.add_argument('out',type=Path);a.add_argument('--version',required=True);a.add_argument('--profile',choices=('baseline','current'),default='baseline');a.add_argument('--ci-harness',action='store_true');args=a.parse_args()
+    if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,79}',args.version):raise ValueError('unsafe version')
+    if args.out.exists():raise FileExistsError('output must be new (do not overwrite previous release)')
+    args.out.parent.mkdir(parents=True,exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix='.static-pack-',dir=args.out.parent) as td:
+        out=Path(td)/'dist';root=out/'wasm-v1';(root/'browser-spike').mkdir(parents=True)
+        with zipfile.ZipFile(args.artifact) as z:
+            if len({i.filename for i in z.infolist()})!=len(z.infolist()):raise ValueError('duplicate ZIP paths')
+            validate_artifact_profile(z,args.profile)
+            names=('browser-spike/scene.mjs','browser-spike/events.mjs','project/assets/NotoSans-Regular.ttf','project/assets/NotoSansMono-Regular.ttf')
+            for name in names:
+                dst=root/name;dst.parent.mkdir(parents=True,exist_ok=True);copy_entry(z,name,dst)
+            page=z.read('browser-spike/editor.html').decode();page=replace_once(page,"url('/project/assets/NotoSans-Regular.ttf')","url('../project/assets/NotoSans-Regular.ttf')");page=replace_once(page,"url('/project/assets/NotoSansMono-Regular.ttf')","url('../project/assets/NotoSansMono-Regular.ttf')")
+            (root/'browser-spike/editor.html').write_text(page,encoding='utf-8')
+            (root/'browser-spike/editor.mjs').write_text(transform_editor(z.read('browser-spike/editor.mjs').decode(),args.ci_harness,args.profile),encoding='utf-8')
+            old_archive=z.read('browser-spike/stream-archive.js').decode()
+            old_archive=replace_once(old_archive,'progress(files,bytes);await reader.cancel();return {files,bytes}',"progress(files,bytes);if(chunk.subarray(at).some(x=>x!==0))throw Error('unexpected non-zero tar trailer');for(;;){const tail=await reader.read();if(tail.done)break;if(tail.value.some(x=>x!==0))throw Error('unexpected non-zero tar trailer');}return {files,bytes}")
+            (root/'browser-spike/stream-archive.js').write_text(old_archive,encoding='utf-8')
+            for name in ('worker.js','chunk-stream.js'):
+                shutil.copyfile(HERE/name,root/'browser-spike'/name)
+            src=z.getinfo('aot-spike/app/lean.js')
+            if src.file_size>=CAP:raise ValueError('direct Emscripten glue exceeds static cap')
+            with z.open(src) as fp:js=stream_hash(fp)
+            js['path']='runtime/lean-'+js['sha256'][:24]+'.js';(root/'runtime').mkdir(exist_ok=True);copy_entry(z,src.filename,root/js['path'])
+            fixtures=[]
+            for slug in fixture_ids(args.profile):
+                fname='project/examples/'+slug+'.gid'
+                with z.open(fname) as fp:item=stream_hash(fp)
+                if item['bytes']>PART or item['bytes']<=0:raise ValueError('fixture exceeds bound')
+                item['id']=slug;item['path']='runtime/fixture-'+slug+'-'+item['sha256'][:24]+'.gid'
+                copy_entry(z,fname,root/item['path']);fixtures.append(item)
+            raw,packed=gzip_wasm(args.artifact,z,root,'aot-spike/app/lean.wasm')
+            p=Parts(root,'library-gzip')
+            with z.open('browser-spike/library-aot.tar.gz') as src:
+                while data:=src.read(1024*1024):p.write(data)
+            modules=p.result()
+        desc={'format':2,'version':args.version,'profile':args.profile,'ciHarness':args.ci_harness,'fixtures':fixtures,'script':js,'wasmRaw':raw,'wasmGzip':packed,'modules':modules}
+        # Pin the exact version + hash in direct worker config. Hash covers all runtime paths and bytes.
+        manifest=json.dumps(desc,sort_keys=True,separators=(',',':'),ensure_ascii=True).encode()+b'\n';digest=hashlib.sha256(manifest).hexdigest()
+        manifest_name='runtime/manifest-'+digest[:24]+'.json';(root/manifest_name).write_bytes(manifest)
+        config={'version':args.version,'profile':args.profile,'ciHarness':args.ci_harness,'fixtures':list(fixture_ids(args.profile)),'path':manifest_name,'sha256':digest}
+        (root/'browser-spike/release-config.js').write_text('self.PROGRED_RELEASE='+json.dumps(config,sort_keys=True,separators=(',',':'))+';\n',encoding='utf-8')
+        (out/'_headers').write_text('/wasm-v1\n  Cross-Origin-Opener-Policy: same-origin\n  Cross-Origin-Embedder-Policy: require-corp\n  Cross-Origin-Resource-Policy: same-origin\n/wasm-v1/*\n  Cross-Origin-Opener-Policy: same-origin\n  Cross-Origin-Embedder-Policy: require-corp\n  Cross-Origin-Resource-Policy: same-origin\n',encoding='utf-8')
+        (out/'index.html').write_text('<!doctype html><meta charset="utf-8"><title>Progred static test release</title><a href="wasm-v1/browser-spike/editor.html">Open experimental editor</a>\n',encoding='utf-8')
+        if any(p.stat().st_size>CAP for p in out.rglob('*') if p.is_file()):raise ValueError('static file exceeds cap')
+        # Do not enable production deployment; CI harness remains opt-in and no site identity exists here.
+        os.rename(out,args.out)
+        print(json.dumps({'version':args.version,'manifestSha256':digest,'wasmRaw':raw['bytes'],'wasmGzip':packed['bytes'],'wasmParts':len(packed['parts']),'moduleBytes':modules['bytes'],'moduleParts':len(modules['parts']),'totalBytes':sum(f.stat().st_size for f in args.out.rglob('*') if f.is_file()),'ciHarness':args.ci_harness,'profile':args.profile,'fixtures':list(fixture_ids(args.profile))},indent=2))
+if __name__=='__main__':main()

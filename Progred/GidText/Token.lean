@@ -108,6 +108,11 @@ private theorem spellFast_go_eq (ps : List Piece) (acc : List Char) :
 theorem spellFast_eq (ps : List Piece) : spellFast ps = spell ps := by
   simp [spellFast, spellFast_go_eq]
 
+/-- Use the proved stack-safe algorithm in compiled code, retaining the original
+specification for kernel reduction and existing proofs. -/
+@[csimp] theorem spell_eq_spellFast : @spell = @spellFast :=
+  funext (fun ps => (spellFast_eq ps).symm)
+
 /-! ## Reading -/
 
 /-- The character a backslash and this one stand for, in a text. -/

@@ -43,7 +43,7 @@ def hex (bytes : List UInt8) : String := String.ofList (Tok.blob bytes).chars
 
 /-- A document, as text: binders by name, cells named first, by name. -/
 def write (d : Document) (lib : Library) : String :=
-  String.ofList (spellFast (File.of d lib).pieces)
+  String.ofList (spell (File.of d lib).pieces)
 
 /-- The file a text is: its characters as tokens, the tokens as a tree. -/
 def read (text : String) : Except String File := do
@@ -75,7 +75,7 @@ theorem load_write (d : Document) (lib : Library) (others : List (String × Cell
     load others (write d lib) = .ok d := by
   -- Step 1: the characters written are read back as the tree's tokens.
   have asTokens : lex (write d lib).toList = .ok (toks (File.of d lib).pieces) := by
-    rw [write, String.toList_ofList, spellFast_eq]
+    rw [write, String.toList_ofList]
     exact lex_spell _ (fun n here => File.of_names d lib n here)
   -- Step 2: the tokens are read back as the tree.
   have asTree : read (write d lib) = .ok (File.of d lib) := by
@@ -128,7 +128,7 @@ private theorem no_null_spell (ps : List Piece)
 /-- Sending a serialized document as NUL-terminated text never cuts off
 a suffix, including for text values with embedded NUL characters. -/
 theorem write_no_null (d : Document) (lib : Library) : '\x00' ∉ (write d lib).toList := by
-  rw [write, String.toList_ofList, spellFast_eq]
+  rw [write, String.toList_ofList]
   exact no_null_spell _ (File.of_names d lib)
 
 end Progred.GidText

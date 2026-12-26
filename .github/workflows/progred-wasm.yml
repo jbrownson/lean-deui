@@ -238,3 +238,33 @@ jobs:
             studies/wasm-port/project/wasm-profile
             studies/wasm-port/project/assets/NotoSans-Regular.ttf
             studies/wasm-port/project/assets/NotoSansMono-Regular.ttf
+      - name: Repack and verify real static browser editor
+        run: |
+          set -o pipefail
+          sha_short="${GITHUB_SHA:0:12}"
+          version="ci-${GITHUB_RUN_ID}-${sha_short}"
+          python3 static-pack/create-archive.py static-input.zip
+          python3 static-pack/pack.py static-input.zip static-ci-dist --version "$version" --profile "$PROGRED_WASM_PROFILE" --ci-harness | tee recovery/ci-static-pack.log
+          node static-pack/test-loader.mjs static-ci-dist | tee recovery/ci-static-bytes.log
+          python3 -u recovery/measured.py python3 -u static-pack/run-static.py static-ci-dist static-evidence 2>&1 | tee recovery/ci-static-browser.log
+          python3 -c 'import json; assert json.load(open("static-evidence/static-pack-evidence.json"))["verified"]'
+          python3 static-pack/pack.py static-input.zip static-release --version "$version" --profile "$PROGRED_WASM_PROFILE" | tee recovery/ci-static-release.log
+          node static-pack/test-loader.mjs static-release | tee recovery/ci-static-release-bytes.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: progred-static-evidence
+          retention-days: 3
+          compression-level: 3
+          if-no-files-found: warn
+          path: |
+            studies/wasm-port/static-evidence
+            studies/wasm-port/recovery/ci-static-*.log
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: progred-static-release
+          retention-days: 3
+          compression-level: 3
+          if-no-files-found: error
+          path: studies/wasm-port/static-release
