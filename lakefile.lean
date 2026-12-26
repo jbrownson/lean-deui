@@ -17,6 +17,11 @@ text is first measured; only its header is needed to build. The two fonts
 (assets/) are assembled into it, so they're part of every program. -/
 target text.o pkg : System.FilePath := do
   let src ← inputTextFile (pkg.dir / "native" / "text.c")
+  let header ← inputTextFile (pkg.dir / "native" / "text.h")
+  -- .incbin reads the raw font bytes, not merely these filenames.
+  let sans ← inputFile (pkg.dir / "assets" / "NotoSans-Regular.ttf") false
+  let mono ← inputFile (pkg.dir / "assets" / "NotoSansMono-Regular.ttf") false
+  let src := src.zipWith (fun path _ => path) (Job.mixArray #[header, sans, mono])
   let font (name : String) : String := "\"" ++ (pkg.dir / "assets" / name).toString ++ "\""
   buildO (pkg.buildDir / "native" / "text.o") src
     #["-I", (← getLeanIncludeDir).toString,
@@ -55,12 +60,18 @@ are opened with `dlopen` when a window opens; only their headers are needed
 to build. -/
 target screen.o pkg : System.FilePath := do
   let src ← inputTextFile (pkg.dir / "native" / "screen.c")
+  let textHeader ← inputTextFile (pkg.dir / "native" / "text.h")
+  let delimHeader ← inputTextFile (pkg.dir / "native" / "delim.h")
+  let src := src.zipWith (fun path _ => path) (Job.mixArray #[textHeader, delimHeader])
   buildO (pkg.buildDir / "native" / "screen.o") src
     #["-I", (← getLeanIncludeDir).toString] #["-fPIC", "-O2"] "cc"
 
 /-- The delimiters the screen draws (native/delim.c). -/
 target delim.o pkg : System.FilePath := do
   let src ← inputTextFile (pkg.dir / "native" / "delim.c")
+  let textHeader ← inputTextFile (pkg.dir / "native" / "text.h")
+  let delimHeader ← inputTextFile (pkg.dir / "native" / "delim.h")
+  let src := src.zipWith (fun path _ => path) (Job.mixArray #[textHeader, delimHeader])
   buildO (pkg.buildDir / "native" / "delim.o") src #[] #["-fPIC", "-O2"] "cc"
 
 target libscreen pkg : System.FilePath := do
