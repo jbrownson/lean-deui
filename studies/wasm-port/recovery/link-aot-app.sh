@@ -12,16 +12,17 @@ python3 - <<'PY'
 from pathlib import Path
 import subprocess
 p=Path('.');ex=set((p/'lean4-cauli/src/emscripten-exports-slim.txt').read_text().splitlines())
+ex.discard('_main')
 for f in (p/'aot-spike/obj').glob('*.o'):
  s=subprocess.check_output([str(p/'emsdk/upstream/bin/llvm-nm'),'--defined-only','--extern-only',str(f)],text=True)
  for l in s.splitlines():
   a=l.split()
   if len(a)>=3 and a[-1].startswith(('l_','initialize_','runtime_initialize_','progred_')):ex.add('_'+a[-1])
-ex.update(['_progred_start','_progred_step','_initialize_Progred_WasmExecutable','_lean_init_task_manager_using','_lean_initialize_runtime_module','_lean_init_search_path','_lean_enable_initializer_execution','_lean_io_mark_end_initialization','_lean_io_result_show_error','_lean_mk_string','_free','_malloc','_emscripten_runtime_keepalive_push'])
+ex.update(['_progred_release_result','_progred_start','_progred_step','_initialize_Progred_WasmExecutable','_lean_init_task_manager_using','_lean_initialize_runtime_module','_lean_init_search_path','_lean_enable_initializer_execution','_lean_io_mark_end_initialization','_lean_io_result_show_error','_lean_mk_string','_free','_malloc','_emscripten_runtime_keepalive_push'])
 (p/'aot-spike/app/exports.txt').write_text('\n'.join(sorted(ex))+'\n')
 print('export symbol count',len(ex))
 PY
-"$cpp" aot-spike/obj/*.o aot-spike/save-stub.o aot-spike/fixed-shell/shell.o \
+"$cpp" --no-entry aot-spike/obj/*.o aot-spike/save-stub.o aot-spike/fixed-shell/shell.o \
  -Wl,--start-group "$libs/libleancpp.a" "$libs/libInit.a" "$libs/libStd.a" "$libs/libLean.a" aot-spike/runtime-fixed/libleanrt.a aot-spike/libuv-build/libuv.a -Wl,--end-group \
  -pthread -fwasm-exceptions -O1 --profiling-funcs -lnodefs.js -sEXIT_RUNTIME=1 -sMAIN_MODULE=2 -sERROR_ON_UNDEFINED_SYMBOLS=0 \
  "-sEXPORTED_FUNCTIONS=@$PWD/aot-spike/app/exports.txt" \

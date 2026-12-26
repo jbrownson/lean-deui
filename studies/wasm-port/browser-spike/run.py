@@ -1,34 +1,65 @@
+"""Real Chromium regression; failed assertions/timeouts/JS errors fail CI."""
 from http.server import SimpleHTTPRequestHandler,ThreadingHTTPServer
 from threading import Thread
 from pathlib import Path
 from playwright.sync_api import sync_playwright
-import os,json,time
+import os,json,time,sys
 os.chdir(Path(__file__).resolve().parent.parent)
 class H(SimpleHTTPRequestHandler):
- protocol_version='HTTP/1.1'
- def end_headers(self):
-  self.send_header('Cross-Origin-Opener-Policy','same-origin');self.send_header('Cross-Origin-Embedder-Policy','require-corp');super().end_headers()
- def log_message(self,*args):pass
-s=ThreadingHTTPServer(('127.0.0.1',0),H);Thread(target=s.serve_forever,daemon=True).start()
+    protocol_version='HTTP/1.1'
+    def end_headers(self):
+        self.send_header('Cross-Origin-Opener-Policy','same-origin')
+        self.send_header('Cross-Origin-Embedder-Policy','require-corp')
+        super().end_headers()
+    def log_message(self,*args):pass
+s=ThreadingHTTPServer(('127.0.0.1',0),H)
+Thread(target=s.serve_forever,daemon=True).start()
+verified=False
 with sync_playwright() as p:
- exe=os.getenv('CHROMIUM',str(Path.cwd()/'browser-deb/root/usr/lib/chromium/chromium-headless-shell'))
- b=p.chromium.launch(executable_path=exe,headless=True,args=['--no-sandbox','--disable-dev-shm-usage'])
- page=b.new_page(viewport={'width':1200,'height':850});page.on('console',lambda m:print('console',m.type,m.text[:700],flush=True));page.on('pageerror',lambda e:print('pageerror',e,flush=True))
- target=os.getenv('WASM_PAGE','probe.html');page.goto(f'http://127.0.0.1:{s.server_port}/browser-spike/{target}');print('isolated',page.evaluate('crossOriginIsolated'),flush=True)
- start=time.monotonic();old='';editor=target.startswith('editor.html')
- while time.monotonic()-start<1200:
-  page.wait_for_timeout(1000);stat=page.locator('#status').inner_text()
-  if stat!=old:print('status',stat,flush=True);old=stat
-  if editor:
-   st=page.evaluate('({ready:window.editor?.ready,busy:window.editor?.frame?.busy,failed:window.editor?.failed})')
-   if st.get('failed'):print('FAILED',st['failed'],flush=True);break
-   if st.get('ready') and not st.get('busy'):
-    print('READY',time.monotonic()-start,flush=True);page.screenshot(path='browser-spike/editor-before.png')
-    try:r=page.evaluate('window.editor.probe()');print(json.dumps(r),flush=True);Path('browser-spike/editor-evidence.json').write_text(json.dumps(r,indent=2));page.screenshot(path='browser-spike/editor-undo.png')
-    except Exception as e: print('PROBE_FAILED',e,flush=True);page.screenshot(path='browser-spike/editor-probe-failed.png')
-    break
-  else:
-   r=page.evaluate('window.testResult')
-   if r is not None:print(json.dumps(r),flush=True);page.screenshot(path='browser-spike/probe-result.png');break
- else:print('TIMEOUT',flush=True);page.screenshot(path='browser-spike/timeout.png')
- b.close()
+    local=Path.cwd()/'browser-deb/root/usr/lib/chromium/chromium-headless-shell'
+    exe=os.getenv('CHROMIUM',str(local) if local.exists() else p.chromium.executable_path)
+    b=p.chromium.launch(executable_path=exe,headless=True,args=['--no-sandbox','--disable-dev-shm-usage'])
+    page=b.new_page(viewport={'width':1200,'height':850});errors=[]
+    page.on('console',lambda m:print('console',m.type,m.text[:700],flush=True))
+    page.on('pageerror',lambda e:(errors.append(str(e)),print('pageerror',e,flush=True)))
+    try:
+        target=os.getenv('WASM_PAGE','probe.html')
+        page.goto(f'http://127.0.0.1:{s.server_port}/browser-spike/{target}')
+        isolated=page.evaluate('crossOriginIsolated');print('isolated',isolated,flush=True)
+        if not isolated:raise RuntimeError('SharedArrayBuffer requires cross-origin isolation')
+        start=time.monotonic();old='';editor=target.startswith('editor.html')
+        while time.monotonic()-start<1200:
+            page.wait_for_timeout(1000);stat=page.locator('#status').inner_text()
+            if stat!=old:print('status',stat,flush=True);old=stat
+            if errors:raise RuntimeError(errors[-1])
+            if editor:
+                st=page.evaluate('({ready:window.editor?.ready,busy:window.editor?.frame?.busy,failed:window.editor?.failed})')
+                if st.get('failed'):raise RuntimeError(st['failed'])
+                if not st.get('ready') or st.get('busy'):continue
+                print('READY',time.monotonic()-start,flush=True);page.screenshot(path='browser-spike/editor-before.png')
+                page.evaluate('''() => {window.editor.harnessPause=true;window.probeResult=null;window.editor.probe().then(r=>window.probeResult=r,e=>window.probeResult={verified:false,error:String(e)});}''')
+                deadline=time.monotonic()+480
+                while time.monotonic()<deadline:
+                    state=page.evaluate('({stage:window.editor.testStage,result:window.probeResult})')
+                    if state.get('stage')=='after-edit':
+                        page.screenshot(path='browser-spike/editor-after-edit.png')
+                        page.evaluate('()=>{window.editor.testStage=null;window.editor.resumeProbe()}')
+                    if state.get('result') is not None:r=state['result'];break
+                    if errors:raise RuntimeError(errors[-1])
+                    page.wait_for_timeout(150)
+                else:r={'verified':False,'error':'edit/undo probe timeout'}
+                print(json.dumps(r),flush=True);verified=bool(r.get('verified'))
+                Path('browser-spike/editor-evidence.json').write_text(json.dumps(r,indent=2))
+                page.screenshot(path='browser-spike/editor-undo.png' if verified else 'browser-spike/editor-probe-failed.png');break
+            else:
+                r=page.evaluate('window.testResult')
+                if r is not None:
+                    print(json.dumps(r),flush=True);verified=bool(r.get('verified'))
+                    Path('browser-spike/probe-evidence.json').write_text(json.dumps(r,indent=2))
+                    page.screenshot(path='browser-spike/probe-result.png');break
+        else:raise RuntimeError('Startup timeout')
+    except Exception as e:
+        print('FAILED:',e,flush=True);page.screenshot(path='browser-spike/browser-failed.png')
+    finally:b.close()
+s.shutdown();s.server_close()
+sys.exit(0 if verified and not errors else 1)

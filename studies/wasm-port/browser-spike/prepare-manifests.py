@@ -1,5 +1,5 @@
 from pathlib import Path
-import shutil,json,re
+import shutil,json,re,sys
 p=Path(__file__).resolve().parent.parent;root=p/'toolchain-wasm/lib/lean'
 for d in ('Deui','Progred'):
  if (p/'project/out'/d).exists():shutil.copytree(p/'project/out'/d,root/d,dirs_exist_ok=True)
@@ -35,7 +35,7 @@ def visit(m):
             # Source import lines never require comments as module names.
             visit(dep)
 visit('Init'); visit('Progred.Prelude')
-files=[]
+files=[];missing=[]
 for m in sorted(seen):
     for suffix in ('.olean','.olean.private','.olean.server','.ir','.ir.sig'):
         f=root.joinpath(*m.split('.')).with_suffix(suffix)
@@ -43,6 +43,7 @@ for m in sorted(seen):
         # module components here do not contain.
         if f.is_file(): files.append(str(f.relative_to(root)))
     if not root.joinpath(*m.split('.')).with_suffix('.olean').exists():
-        print('AOT pending metadata:',m)
+        missing.append(m);print('AOT pending metadata:',m)
 (p/'browser-spike/manifest-aot.json').write_text(json.dumps(files))
 print('aot',len(seen),'modules,',len(files),'files',sum((root/f).stat().st_size for f in files))
+if '--require-aot' in sys.argv and missing: raise SystemExit(f"Missing AOT metadata for {len(missing)} modules")

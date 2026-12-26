@@ -12,7 +12,7 @@ function onLine(text){
   }else{console.log(text);post('progress',{data:text})}
 }
 function mk(s){const p=Module.stringToNewUTF8(s);const o=Module._lean_mk_string(p);Module._free(p);return o;}
-function check(res,label='IO'){const tag=Module.getValue(res+7,'i8')&0xff;console.log(label+' result '+res+' tag '+tag);if(tag){try{Module._lean_io_result_show_error(res)}catch(e){console.error(e)}throw Error(label+' result error, tag '+tag)}}
+function check(res,label='IO'){const tag=Module.getValue(res+7,'i8')&0xff;console.log(label+' result '+res+' tag '+tag);try{if(tag){try{Module._lean_io_result_show_error(res)}catch(e){console.error(e)}throw Error(label+' result error, tag '+tag)}}finally{Module._progred_release_result?.(res)}}
 self.Module={
  noInitialRun:true, INITIAL_MEMORY:2048*1024*1024,
  locateFile:p=>base+'/'+p,
@@ -24,7 +24,8 @@ self.Module={
    Module._emscripten_runtime_keepalive_push?.();
    if(bundle)await loadLibraryArchive(Module.FS,bundle,(files,bytes)=>post('progress',{data:`Loaded ${files} files / ${Math.round(bytes/1048576)} MiB`}));
    Module._lean_initialize_runtime_module();
-   if(aot)check(Module._initialize_Progred_WasmExecutable(1),'app init');else Module._lean_initialize();
+   Module._lean_initialize();
+   if(aot)check(Module._initialize_Progred_WasmExecutable(1),'app init');
    Module._lean_io_mark_end_initialization();
    if(Module._lean_init_task_manager_using)Module._lean_init_task_manager_using(2);else Module._lean_init_task_manager?.();
    Module._lean_enable_initializer_execution?.();check(Module._lean_init_search_path(),'search path');
