@@ -695,7 +695,7 @@ continues to block scrolling the document behind it. -/
 def wheelAnswer (w : Window) (dy : Float) : Option Model :=
   match w.m.prompt with
   | some (.browse b) =>
-    if dy == 0 then none else some (w.m.browseWheel b (browserCapacity w.look (w.height - w.bar)) dy)
+    if dy == 0 then none else some (w.m.browseWheel b (browserCapacity w.look (w.height - w.bar) b.view) dy)
   | _ => none
 
 theorem noWheelAnswer (w : Window) (dy : Float) (h : w.m.prompt.isSome ≠ true) :

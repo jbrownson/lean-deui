@@ -70,16 +70,16 @@ def stack {M : Type} (gap : Pixels) : List (Box M) → Box M
   | first :: rest => .column gap [] first rest
 
 /-- As much of the start of a text as fits a width. -/
-def fitting (l : Look) (width : Pixels) (text : String) : String :=
+def fitting (l : Look) (width : Pixels) (text : String) (size : Pixels := l.size) : String :=
   let rec go : Nat → String
     | 0 => ""
-    | n + 1 => if l.wide (text.take (n + 1)).toString ≤ width then (text.take (n + 1)).toString else go n
-  if l.wide text ≤ width then text else go text.length
+    | n + 1 => if Font.sans.advance size (text.take (n + 1)).toString ≤ width then (text.take (n + 1)).toString else go n
+  if Font.sans.advance size text ≤ width then text else go text.length
 
-private def shortened (l : Look) (width : Pixels) (s : String) : String :=
+private def shortened (l : Look) (width : Pixels) (s : String) (size : Pixels := l.size) : String :=
   let text := ((s.take 160).toString.replace "\n" " ").replace "\r" " "
-  if s.length ≤ 160 && l.wide text ≤ width then text else
-  if width < l.wide "…" then "" else fitting l (width - l.wide "…") text ++ "…"
+  if s.length ≤ 160 && Font.sans.advance size text ≤ width then text else
+  if width < Font.sans.advance size "…" then "" else fitting l (width - Font.sans.advance size "…") text size ++ "…"
 
 private def bandHeight (l : Look) (high : Nat) : Pixels :=
   max (l.density.px high) (Font.sans.ascent l.size + Font.sans.descent l.size)
@@ -371,15 +371,53 @@ def pathField (l : Look) (width : Pixels) (typed : Deui.Field) : Box Target :=
      .fill (rectangle (left + within typed.caret - d.px 1) (-(line : Offset)) (d.px 2)
        (line + Font.sans.descent l.size)) Editor.accent]
 
-/-- Room for the search field and controls first, then as many complete
-rows as fit. The footer and extra padding yield to the first result. -/
-def browserCapacity (l : Look) (height : Pixels) : Nat :=
+/-- Reserve the header, search field and (on taller windows) footer. -/
+private def browserRoom (l : Look) (height : Pixels) : Pixels :=
   let d := l.density
-  let row := bandHeight l 26
   let fixed := d.px 1 + d.px 1 + bandHeight l (Model.lineHeight + 4) + bandHeight l (Model.lineHeight + 6)
   let extra := if height < d.px 150 then d.px 2 + d.px 2 else
     d.px 10 + d.px 8 + d.px 6 + d.px 6 + d.px 6 + bandHeight l 20
-  min 12 (max 1 ((height - fixed - extra).count / row.count))
+  height - fixed - extra
+
+/-- Short windows spend their one result line on the match itself. -/
+private def showLocation (l : Look) (height : Pixels) (view : BrowseView) : Bool :=
+  (view matches .references _) && decide (bandHeight l 26 + bandHeight l 20 ≤ browserRoom l height)
+
+/-- Give the match its room first. A long introduction can lose its end
+without pushing the reference out of the card. -/
+private def referenceLine (l : Look) (inside : Pixels) (m : Model) (u : Graph.Use)
+    (active location : Bool) : Box Target :=
+  let d := l.density
+  let preview := u.preview m
+  let inset := d.px 8
+  let room := inside - inset - inset
+  let hit := shortened l room preview.hit
+  let hitWidth := l.wide hit
+  let beforeRoom := room - hitWidth
+  let clipped := preview.before.length > 160 || l.wide preview.before > beforeRoom
+  let gap := if clipped then min beforeRoom (d.px 4) else 0
+  let before := shortened l (beforeRoom - gap) preview.before
+  let start := inset + l.wide before + gap
+  let finish := start + hitWidth
+  let after := shortened l (inside - inset - finish) preview.after
+  let band := fun (given : Extent) => if active then [filled given Editor.chosen] else []
+  let main : Box Target := l.band inside 26 fun given =>
+    band given ++
+      [.fill (rectangle start (-(Font.sans.ascent l.size : Offset)) hitWidth
+        (Font.sans.ascent l.size + Font.sans.descent l.size)) Editor.picked,
+       l.words inset .ink before, l.words start .name hit, l.words finish .ink after]
+  if !location then main else
+    let path := (if u.key then "Field name  ·  " else "") ++ u.label
+    let size := d.px 12
+    let label := shortened l room path size
+    stack 0 [main, l.band inside 20 fun given =>
+      band given ++ [.text ⟨inset, -(d.px 3 : Offset)⟩ .sans size (l.color .dim) label]]
+
+/-- Room for the search field and controls first, then as many complete
+rows as fit. The footer and extra padding yield to the first result. -/
+def browserCapacity (l : Look) (height : Pixels) (view : BrowseView) : Nat :=
+  let row := bandHeight l 26 + (if showLocation l height view then bandHeight l 20 else 0)
+  min 12 (max 1 ((browserRoom l height).count / row.count))
 
 /-- A searchable list and its trail of inspected cells. The row labels,
 keyboard choices and pointer targets come from the same ordered list. -/
@@ -412,19 +450,22 @@ def browserCard (l : Look) (width height : Pixels) (m : Model) (b : Browser) : B
   let available := inside - controlsWidth - gap
   let header := if available < l.wide "Cells" then Box.row .baseline gap controls else
     Box.row .baseline gap (l.line available (fun _ => [l.words 0 .ink (shortened l available title)]) :: controls)
-  let capacity := browserCapacity l height
+  let capacity := browserCapacity l height b.view
   let first := b.firstRow capacity rows.length
   let line (row : Graph.Row) (i : Nat) : Box Target :=
     let active := i == b.choice
-    let detailWidth := min (max (inside.half - d.px 8) (inside - l.wide (row.name.take 160).toString - d.px 30))
-      (l.wide (row.detail.take 160).toString)
-    let detail := shortened l detailWidth row.detail
-    let room := inside - detailWidth - d.px 28
-    let name := shortened l room row.name
-    .marked (.prompt (Model.browserRow + i)) <| l.band inside 26 fun given =>
-      (if active then [filled given Editor.chosen] else []) ++
-        [l.words (d.px 8) (if active then .name else .ink) name,
-         l.words (inside - d.px 8 - l.wide detail) .dim detail]
+    if let .showUse u := row.target then
+      .marked (.prompt (Model.browserRow + i)) (referenceLine l inside m u active (showLocation l height b.view))
+    else
+      let detailWidth := min (max (inside.half - d.px 8) (inside - l.wide (row.name.take 160).toString - d.px 30))
+        (l.wide (row.detail.take 160).toString)
+      let detail := shortened l detailWidth row.detail
+      let room := inside - detailWidth - d.px 28
+      let name := shortened l room row.name
+      .marked (.prompt (Model.browserRow + i)) <| l.band inside 26 fun given =>
+        (if active then [filled given Editor.chosen] else []) ++
+          [l.words (d.px 8) (if active then .name else .ink) name,
+           l.words (inside - d.px 8 - l.wide detail) .dim detail]
   let entries := if rows.isEmpty then
       [l.band inside 26 fun _ =>
         [l.words (d.px 8) .dim (if b.query.text.isEmpty then "No entries" else "No matches")]]

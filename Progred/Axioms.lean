@@ -228,6 +228,15 @@ or a new axiom. -/
 /-- info: 'Progred.Spec.browse_no_edit' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.browse_no_edit
 
+/-- info: 'Progred.Spec.browser_choice_visible' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.browser_choice_visible
+
+/-- info: 'Progred.Spec.reference_choice' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.reference_choice
+
+/-- info: 'Progred.Spec.reference_targets' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.reference_targets
+
 /-- info: 'Progred.Spec.browsed_definition' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.browsed_definition
 

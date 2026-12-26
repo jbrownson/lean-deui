@@ -1087,6 +1087,34 @@ theorem browse_no_edit (r : Model.Reading) (m : Model) (answer : Model.BrowseRep
     have h := Laws.visit_silent r { m with prompt := none, drag := none } dest (m.here :: m.trail)
     exact ⟨h.doc, h.undo, h.redo, h.dirty⟩
 
+/-- The reference list preserves the order and multiplicity of all
+reachable uses of this cell, including field keys and repeated names. -/
+theorem reference_targets (m : Model) (c : CellId) :
+    (Graph.rows m (.references c)).map (·.target) =
+      ((Graph.reachable m).filter (·.cell == c)).map Graph.Destination.showUse := by
+  simp only [Graph.rows]
+  induction Graph.reachable m with
+  | nil => rfl
+  | cons u rest ih =>
+    by_cases same : u.cell = c <;> simp [same] <;> simpa using ih
+
+/-- Opening a result, even after filtering or reordering, requests the
+precise path of the use shown in that row. Its text need not be unique. -/
+theorem reference_choice (r : Model.Reading) (m : Model) (b : Browser) (i : Nat)
+    (row : Graph.Row) (u : Graph.Use) (found : (m.browseRows b)[i]? = some row)
+    (target : row.target = .showUse u) :
+    (Model.chooseRow r m b i).visit.bind (·.selection) = some u.path := by
+  simp only [Model.chooseRow, found, target]
+  rfl
+
+/-- A selected result stays in the visible range at any positive row
+capacity, including after a resize or a change of row height. -/
+theorem browser_choice_visible (b : Browser) (capacity count : Nat)
+    (room : 0 < capacity) (valid : b.choice < count) :
+    b.firstRow capacity count ≤ b.choice ∧ b.choice < b.firstRow capacity count + capacity := by
+  unfold Browser.firstRow
+  omega
+
 /-- A definition opened from the browser has a path to the requested
 cell, even if another cell has the very same displayed name. -/
 theorem browsed_definition (m : Model) (c : CellId) (f : Display.Focus)

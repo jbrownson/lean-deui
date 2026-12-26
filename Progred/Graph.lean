@@ -13,22 +13,28 @@ structure Use where
   path : Path
   label : String
   key : Bool := false
+  /-- The record being visited, shared by its direct uses. Filtering a
+  notebook can read each record here without walking back from the root. -/
+  parent : Option Record := none
 
 mutual
-def uses (d : Document) (lib : Library) (path : Path) (label : String) : Value → List Use
-  | .cell c => [{ cell := c, path, label }]
+def uses (d : Document) (lib : Library) (path : Path) (label : String) (v : Value)
+    (parent : Option Record := none) : List Use :=
+  match v with
+  | .cell c => [{ cell := c, path, label, parent }]
   | .blob _ => []
-  | .record fs => fieldUses d lib path label fs
+  | .record fs => fieldUses d lib path label fs fs
   | .list xs => itemUses d lib path label 1 xs
 
-def fieldUses (d : Document) (lib : Library) (path : Path) (label : String) {a : CellId → Prop} :
+def fieldUses (d : Document) (lib : Library) (path : Path) (label : String) (record : Record)
+    {a : CellId → Prop} :
     Fields a → List Use
   | .nil => []
   | .cons k _ v fs =>
     let p := path ++ [.key k]
     let name := label ++ " / " ++ d.shown lib k
-    { cell := k, path := p, label := name, key := true } ::
-      (uses d lib p name v ++ fieldUses d lib path label fs)
+    { cell := k, path := p, label := name, key := true, parent := some record } ::
+      (uses d lib p name v (some record) ++ fieldUses d lib path label record fs)
 
 def itemUses (d : Document) (lib : Library) (path : Path) (label : String) (n : Nat) {a : Position → Prop} :
     Items a → List Use
@@ -72,7 +78,7 @@ def definition? (m : Model) (c : CellId) : Option Display.Focus := do
 inductive Destination where
   | inspect (view : BrowseView)
   | openDefinition (focus : Display.Focus)
-  | showUse (path : Path)
+  | showUse (occurrence : Use)
   | copy (text : String)
 
 structure Row where
@@ -171,6 +177,6 @@ def rows (m : Model) : BrowseView → List Row
   | .references c =>
     (reachable m).filterMap fun u =>
       if u.cell != c then none else
-        some ⟨u.label, if u.key then "Field" else "Reference", .showUse u.path, none⟩
+        some ⟨u.label, if u.key then "Field" else "Reference", .showUse u, none⟩
 
 end Progred.Graph

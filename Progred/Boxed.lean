@@ -273,8 +273,10 @@ def withFields (path : Path) (fields : List (CellId × Value)) (covered : List C
   if extra.isEmpty then content else hug content (braced extra)
 
 /-- A record of a kind: `kind name {fields}`, its kind's fields first, each
-a hole where missing, then the rest. -/
-def kinded (path : Path) (k : CellId) (fields : List (CellId × Value)) : Form :=
+a hole where missing, then the rest. A reference preview can use the
+kind's slot as its heading to retain the identity of that use. -/
+def kinded (path : Path) (k : CellId) (fields : List (CellId × Value))
+    (heading : Option Form := none) : Form :=
   let declared := (fieldsOf look k).filter (· != Kinds.name)
   let hasName := (fieldsOf look k).contains Kinds.name || (slotOf fields Kinds.name).isSome
   let rest := (ordered look fields).filter fun (l, _) =>
@@ -283,7 +285,7 @@ def kinded (path : Path) (k : CellId) (fields : List (CellId × Value)) : Form :
   let parts := declared.map (field look w path fields) ++ (rest.map fun (l, _) => field look w path fields l) ++
     pending ++ newLabel w path
   let name := if hasName then [t " ", nameAt w path fields "name"] else []
-  let head := [t (shown look k) .name] ++ name
+  let head := [heading.getD (t (shown look k) .name)] ++ name
   if parts.isEmpty then .row head else .row (head ++ [t " ", braced parts])
 
 /-- A notebook: its entries; one with no list of them, as a field. -/
@@ -449,7 +451,7 @@ def call (path : Path) (fields : List (CellId × Value)) : Form :=
 - `Raw`: pure GID primitives only (cells by short ID, blobs as hex, lists, and records — including literals).
 - `Plain`: names, kinds (`kinded`), and literals (`text`, numbers, `bool`), with all domain/custom projections off.
 - `All`: full domain projections and user-defined projections. -/
-def drawn (l : Label) : Form :=
+def drawn (l : Label) (heading : Option Form := none) : Form :=
   match l.value with
   | .cell c => cell look w l.path l.opened c
   | .blob b => .line l.path (GidText.hex b) .number
@@ -464,7 +466,7 @@ def drawn (l : Label) : Form :=
     else
       match v.kind? with
       | some k =>
-        if w.preset == .plain || w.preset.hiddenKinds.contains k then kinded look w l.path k fields else
+        if w.preset == .plain || w.preset.hiddenKinds.contains k then kinded look w l.path k fields heading else
         let project := withFields look w l.path fields
         if k == Kinds.notebook then project [Kinds.entries] (notebook look w l.path fields)
         else if k == Kinds.section_ then project [Kinds.name, Kinds.sectionBody] (section_ w l.path fields)
@@ -483,7 +485,7 @@ def drawn (l : Label) : Form :=
           match projection look w.layouts k with
           | some node => project (layoutFields node) (layout look w l.path fields node)
           | none =>
-            let base := kinded look w l.path k fields
+            let base := kinded look w l.path k fields heading
             match w.projectionError with
             | some err => hug base (.row [t "! " .error, diagnostic err])
             | none => base

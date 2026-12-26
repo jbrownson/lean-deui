@@ -1,4 +1,4 @@
-import Progred.Graph
+import Progred.Reference
 import Progred.GidText
 import Deui.App
 import Deui.Breaks
@@ -1639,6 +1639,9 @@ def browseRows (m : Model) (b : Browser) : List Graph.Row :=
       if let some rank := matchRank query row.name then return (row, rank + 2)
       let q := query.toLower
       let detail := if row.cell.isSome then (row.detail.splitOn "…").headD "" else row.detail
+      if let .showUse u := row.target then
+        guard ((u.key && "field name".contains q) || (u.preview m).text.toLower.contains q)
+        return (row, 5)
       guard (detail.toLower.contains q || (q.length ≥ 5 && row.cell.any (·.hex.contains q)))
       return (row, 5)
     (scores.mergeSort (fun a b => a.2 ≤ b.2)).map Prod.fst
@@ -1663,7 +1666,7 @@ def chooseRow (r : Reading) (m : Model) (b : Browser) (index : Nat) : BrowseRepl
       { browser := { b.enter (.rename c) with query := field } }
     | .inspect view => { browser := b.enter view }
     | .openDefinition f => { browser := b, visit := some ⟨some f, some f.path⟩ }
-    | .showUse path => { browser := b, visit := some (useVisit r m path) }
+    | .showUse u => { browser := b, visit := some (useVisit r m u.path) }
     | .copy text => { browser := b, copy := some text }
 
 def browserBack : Nat := 3
