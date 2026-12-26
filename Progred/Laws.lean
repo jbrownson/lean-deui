@@ -571,7 +571,7 @@ theorem queriedOffers_valid (m : Model) (path : Path) (query : String) {o : Mode
           intro x hx
           exact customOffers_valid m path (mem_matchingOffers hx)
         have hkinds : ∀ x ∈ (Model.kindsOffered m).map fun (k, name) =>
-            (⟨name, "record", .create, none, fun m => m.putNew path k⟩ : Model.Offer), ValidStep m (x.take m) := by
+            (⟨name, "record", .construct k, none, fun m => m.putNew path k⟩ : Model.Offer), ValidStep m (x.take m) := by
           intro x hx
           simp only [List.mem_map] at hx
           obtain ⟨⟨k, _⟩, _, rfl⟩ := hx
@@ -585,7 +585,8 @@ theorem queriedOffers_valid (m : Model) (path : Path) (query : String) {o : Mode
             | none => exact ValidStep.refl m
             | some made => exact write_false_fold_valid hw ((unfolded_fold made path).trans (rest_silent _ path).toFold)
           simp only [Model.cellOffers, List.mem_append, List.mem_map, List.mem_flatMap] at hx
-          rcases hx with ⟨⟨c, name⟩, _, rfl⟩ | ⟨⟨c, name, v⟩, _, hmem⟩
+          rcases hx with (⟨⟨c, name⟩, _, rfl⟩ | ⟨c, _, rfl⟩) | ⟨⟨c, name, v⟩, _, hmem⟩
+          · exact href c m
           · exact href c m
           dsimp only at hmem
           split at hmem
@@ -617,7 +618,7 @@ theorem queriedOffers_valid (m : Model) (path : Path) (query : String) {o : Mode
           · simp only [List.mem_singleton] at hx; subst hx; exact put_valid m path _
         have hchoices : ∀ x ∈ Model.searchOffers query (if m.starting path then m.templates else [])
             (Model.basicOffers path) ((Model.kindsOffered m).map fun (k, name) =>
-              ⟨name, "record", .create, none, fun m => m.putNew path k⟩) (Model.cellOffers m path),
+              ⟨name, "record", .construct k, none, fun m => m.putNew path k⟩) (Model.cellOffers m path),
             ValidStep m (x.take m) := by
           intro x hx
           rcases mem_searchOffers hx with ht | hb | hk | hc

@@ -505,10 +505,12 @@ private def checkFields (check : Bool → String → IO Unit) (text : Boxed.Wind
   let empty := unseen {doc := {root := some only}}
   let name ← labelPoint empty [.key Kinds.name]
   let removed ← play empty s!"@{name.x.count},{name.y.count} <home> <c-x>"
-  check (removed.m.selection.isNone && text removed == "+ Add entry" &&
+  check (removed.m.selection.any (fun sel => sel.stage == .pending && sel.path == [.key Kinds.name]) &&
+    (text removed).contains "name: _" && text (← play removed "<esc>") == "+ Add entry" &&
     sameDocument (← play removed "<c-z>").m.doc empty.m.doc)
-    "Remove the last extra field and undo with the entry control intact"
-  check (sameDocument removed.m.doc (← play removed "<c-v>").m.doc) "No paste onto a hidden field’s parent"
+    "Keep a visible hole for the last cut field and hide it on Escape"
+  check (sameDocument empty.m.doc (← play removed "<c-v>").m.doc)
+    "Paste into that exact field without replacing the notebook"
   Walk.presets notebook
   let flagged := Value.ofKind Kinds.bool [(Kinds.bytes, .blob [1]), (Kinds.name, Value.text "detail")]
   check ((text (unseen {doc := {root := some flagged}})).contains "detail")
@@ -1582,6 +1584,58 @@ private unsafe def checkTracker (give : Outside.Effects) (check : Bool → Strin
     sameDocument (← play renamed "<c-z>").m.doc tracker)
     "Renaming the person updates all three references and undoes in one step"
 
+/-- Author an ordinary library, import it by its path in a new notebook,
+then change the projection and reopen the unchanged instances. -/
+private def checkAuthoring (check : Bool → String → IO Unit) (text : Boxed.Window → String)
+    (play : Boxed.Window → String → IO Boxed.Window) (blank : Boxed.Window) : IO Unit := do
+  let defs ← play blank "<tab> library <enter> Planning <tab>"
+  check (defs.m.offers.head?.any (·.action == .construct Kinds.def_) &&
+    defs.m.at? [.key Kinds.functions] == some (.list .nil)) "Start at the first definition in a library"
+  let fields ← play defs "def <enter> Task <tab>"
+  let name ← play fields "title"
+  check (name.m.offers.head?.any (·.action == .namedCell)) "Declare a field by typing its name"
+  let projection ← play name "<tab> owner <tab> <tab>"
+  check (projection.m.offers.head?.any (·.action == .call Builtin.Layout.row) &&
+    projection.m.offers.any (fun o => o.text == "rule" && o.detail == "value"))
+    "Offer layout constructors and distinguish a rule from a type"
+  let part ← play projection "row <enter> part <enter>"
+  let some (task, _) := part.m.kindsOffered.find? (·.2 == "Task")
+    | throw (IO.userError "Task was not declared")
+  let declared := part.m.fieldsOf task
+  check (declared.length == 2 && (part.m.offers.take 2).map (·.text) == ["title", "owner"] &&
+    (part.m.offers.take 2).filterMap (·.reference) == declared && part.m.pickerHints.isNone)
+    "A nested part offers this definition's actual fields in order, with no String hint"
+  let functions ← play part ("title <enter> <c-u> <enter> faint <enter> \"→ <enter> " ++
+    "<c-u> <enter> part <enter> owner <enter> <tab> <tab> <tab> <tab>")
+  check (functions.m.offers.head?.any (·.action == .construct Kinds.lambda))
+    "Start the functions list with a lambda"
+  let library ← play functions ("lambda <enter> double <enter> <tab> n <enter> : Nat <enter> " ++
+    ": Nat <enter> <tab> mul <enter> n <tab> 2 <enter>")
+  let book ← play library "<c-s> <c-a> tasks.gid <enter> <c-n> <enter> <enter> <esc> <c-a>"
+  let label ← play book "<c-enter> libraries"
+  check (label.m.selection.any (·.stage == .label) && sameDocument book.m.doc (← play label "<esc>").m.doc)
+    "Start or cancel the very first extra notebook field"
+  let imported ← play label "<enter> [ \"tasks.gid <enter>"
+  check (imported.m.doc.libraryPaths == ["tasks.gid"] && (← play imported "<c-z>").m.doc.libraryPaths.isEmpty)
+    "Use the actual import key and undo its path"
+  let loaded ← play imported "<c-s> <c-a> work.gid <enter> <c-n> <c-o> work.gid <enter>"
+  let one ← play loaded "<tab> Task <enter> \"Design <tab> \"Ravi <enter> <c-u>"
+  let both ← play one ("<enter> Task <enter> \"Implement <tab> \"Jo <enter> <c-u> " ++
+    "<enter> = <enter> double <enter> 11 <enter>")
+  check ((text both).contains "\"Design\"→\"Ravi\"" && (text both).contains "\"Implement\"→\"Jo\"" &&
+    (text both).contains "→ 22 : Nat") "Reuse a projection and a Lean function from a separate file"
+  let reopened ← play both "<c-s> <c-n> <c-o> work.gid <enter>"
+  let title ← firstTextPoint reopened (.text "Design")
+  let edited ← play reopened s!"@{title.x.count},{title.y.count} <c-a> Plan"
+  check ((text edited).contains "\"Plan\"→\"Ravi\"" && sameDocument (← play edited "<c-z>").m.doc both.m.doc)
+    "The projected part edits its original field and undoes cleanly after reopening"
+  let source ← play reopened "<c-o> tasks.gid <enter>"
+  check (sameDocument source.m.doc library.m.doc) "Save and reopen the library, including field identities"
+  let arrow ← firstTextPoint source (.text "→")
+  let changed ← play source s!"@{arrow.x.count},{arrow.y.count} <c-a> ⇒ <enter> <c-s> <c-o> work.gid <enter>"
+  check (sameDocument both.m.doc changed.m.doc && (text changed).contains "\"Design\"⇒\"Ravi\"" &&
+    (text changed).contains "\"Implement\"⇒\"Jo\"") "Reopening picks up a new layout without editing the instances"
+
 /-- Exercise the bundled examples at a fixed window size, including
 pointer hits on the text and shapes they actually draw. Fail the run on
 a missed interaction, a stranded selection or a stale page or scene. -/
@@ -1607,6 +1661,7 @@ unsafe def smoke (rt : Run.Runtime) (give : Outside.Effects) (start : Boxed.Wind
     Walk.presets (← Outside.given give (unseen {doc})).1
   let blank ← play start "%640,450 <c-n>"
   check ((text blank).contains "Tab") "Explain how to start an empty document"
+  checkAuthoring check text play blank
   checkContainers check text play blank
   checkBlobs check text play blank
   checkCompletions check play blank

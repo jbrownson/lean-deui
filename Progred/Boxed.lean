@@ -567,7 +567,9 @@ def shape (l : Label) : Form :=
       let shown := extras.map (fun x => field look w l.path values x.1)
       let adding := pendingField look w l.path values ++ newLabel w l.path
       let last := if adding.isEmpty then [occ w l.path .fieldEnd .point] else []
-      .col [at_ w l.path values Kinds.entries, braced (shown ++ adding) last]
+      let entries := at_ w l.path values Kinds.entries
+      if extras.isEmpty && adding.isEmpty then entries
+      else .col [entries, braced (shown ++ adding) last]
     | _ =>
       match adding w Display.entriesPath with
       | some at_ => hole w at_

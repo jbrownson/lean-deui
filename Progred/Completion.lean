@@ -216,9 +216,13 @@ private def inspect (m : Model) (path : Path) (t : Term) (snapshots : Snapshots)
         references := references.insert id (← compareType expected s)
     return some ⟨"Expected   " ++ display, references⟩
 
+/-- A label argument takes a cell identity. The string passed across to
+Lean encodes that identity and is never an expected type for the editor. -/
 def context? (m : Model) (path : Path) : Option (Value × Path) := do
   if path.getLast? == some (.key Kinds.isa) || path.getLast? == some (.key Kinds.function) ||
-      Model.bindingSite path then none
+      Model.bindingSite path || path.getLast?.any (fun
+        | .key k => Builtin.labelParams.contains k
+        | _ => false) then none
   else enclosing m path
 
 /-- The enclosing term is elaborated in a persistent Lean environment.

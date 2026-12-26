@@ -1231,6 +1231,39 @@ theorem split_other_eq (w : Boxed.Window) (k : Boxed.Kept (Boxed.paneSetting w.d
     k.pieces = Boxed.pieces (Boxed.paneSetting w.d w.width true) w.m.doc (Editor.otherModel w.m).seen w.m.selection :=
   ViewLaws.split_other_eq w k h
 
+/-- A new library has two empty lists and a new definition has its own
+empty field list. Its projection is initially absent. -/
+theorem authoring_lists :
+    (Model.initialRecord Kinds.library).field? Kinds.defs = some (.list .nil) ∧
+    (Model.initialRecord Kinds.library).field? Kinds.functions = some (.list .nil) ∧
+    (Model.initialRecord Kinds.def_).field? Kinds.fields = some (.list .nil) ∧
+    (Model.initialRecord Kinds.def_).field? Kinds.projection = none := by
+  exact ⟨rfl, rfl, rfl, rfl⟩
+
+/-- Prioritizing library constructors, layouts or fields on a blank query
+preserves every choice with its original edit, including duplicate names. -/
+theorem authoring_choices (m : Model) (path : Path) (choices : List Model.Offer) :
+    (m.contextualOffers path "" choices).Perm choices := by
+  exact List.filter_append_perm _ _
+
+/-- A field declared by the enclosing definition is offered by identity
+in its projection, even if another cell has the same name. A field already
+in scope as a local keeps its binding offer. -/
+theorem projection_field_offer (m : Model) (path : Path) (c : CellId)
+    (part : path.getLast? = some (.key Builtin.Layout.partField))
+    (projected : m.preset ≠ .raw) (owner : Value) (definition : m.projectionOwner? path = some owner)
+    (declared : c ∈ Derived.cellsOf (owner.field? Kinds.fields))
+    (unbound : (m.bindingsAt path).any (·.1 == c) = false) :
+    { Model.referenceOffer path c (m.doc.shown m.library c) "field" with action := .field } ∈
+      m.cellOffers path := by
+  unfold Model.cellOffers
+  apply List.mem_append_left
+  apply List.mem_append_right
+  apply List.mem_map_of_mem
+  have inFields : c ∈ m.projectionFields path := by
+    simp [Model.projectionFields, projected, part, definition, declared]
+  exact List.mem_filter.mpr ⟨List.mem_eraseDups.mpr inFields, by simp [unbound]⟩
+
 /-- Before anything is typed in an empty projected document, the picker
 offers the two built-in kinds, the library templates in order, and the
 three basic constructors. -/
@@ -1355,7 +1388,7 @@ theorem root_search (m : Model) (empty : m.doc.root = none) (projected : m.prese
     (o : Model.Offer) (matchesName : (Model.matchRank query o.text).isSome = true)
     (offered : o ∈ m.templates ∨ o ∈ Model.basicOffers [] ∨ o ∈ m.cellOffers [] ∨
       ∃ k name, (k, name) ∈ m.kindsOffered ∧
-        o = ⟨name, "record", .create, none, fun m => m.putNew [] k⟩) :
+        o = ⟨name, "record", .construct k, none, fun m => m.putNew [] k⟩) :
     o ∈ m.valueOffers [] query := by
   have hs : m.starting [] = true := by simp [Model.starting, empty, projected]
   have rank : Model.matchRank query o.text = some 0 ∨ Model.matchRank query o.text = some 1 ∨
@@ -1369,14 +1402,14 @@ theorem root_search (m : Model) (empty : m.doc.root = none) (projected : m.prese
       | scattered _ => simp [Model.NameMatch.rank]
   have noField (c : CellId) : ((none : Option Step) == some (.key c)) = false := rfl
   simp only [Model.valueOffers, hs, typed, Bool.and_false, Bool.false_eq_true, ↓reduceIte,
-    Model.queriedOffers, unquoted, List.getLast?_nil, noField]
+    Model.queriedOffers, unquoted, List.getLast?_nil, noField, show m.listSlot [] Kinds.def_ Kinds.fields = false from rfl]
   apply List.mem_append_left
   apply List.mem_append_left
   apply List.mem_append_right
-  simp only [Model.contextualOffers, typed, Bool.false_and, Bool.false_eq_true, ↓reduceIte]
+  simp only [Model.contextualOffers, typed, Bool.false_eq_true, ↓reduceIte]
   apply List.mem_append_left
   have kinds : o ∈ m.templates ∨ o ∈ Model.basicOffers [] ∨ o ∈ m.cellOffers [] ∨
-      o ∈ (m.kindsOffered.map fun (k, name) => (⟨name, "record", .create, none, fun m => m.putNew [] k⟩ : Model.Offer)) := by
+      o ∈ (m.kindsOffered.map fun (k, name) => (⟨name, "record", .construct k, none, fun m => m.putNew [] k⟩ : Model.Offer)) := by
     rcases offered with h | h | h | ⟨k, name, h, rfl⟩
     · exact Or.inl h
     · exact Or.inr (Or.inl h)
@@ -1564,11 +1597,7 @@ theorem notebook_fields (root : Option Value) (items : Elements)
     rw [Display.notebookFields, Ordered.get?_erase_other _ _ _ _ explicit,
       Ordered.get?_erase_other _ _ _ _ extra]
     exact stored
-  cases fields : Display.notebookFields root with
-  | nil => rw [fields] at keep; contradiction
-  | cons k h x xs =>
-    rw [fields] at keep
-    simp only [Derived.seed, Value.field?, Ordered.get?_set_other _ _ _ _ _ extra, keep, and_self]
+  simp only [Derived.seed, Value.field?, Ordered.get?_set_other _ _ _ _ _ extra, keep, and_self]
 
 /-- Writing anywhere in another field of a root notebook updates just
 the final part, leaving every entry in place. -/

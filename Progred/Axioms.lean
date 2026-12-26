@@ -912,3 +912,12 @@ open Progred in
 
 /-- info: 'Progred.Spec.menu_shortcut' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.menu_shortcut
+
+/-- info: 'Progred.Spec.authoring_lists' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.authoring_lists
+
+/-- info: 'Progred.Spec.authoring_choices' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.authoring_choices
+
+/-- info: 'Progred.Spec.projection_field_offer' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.projection_field_offer

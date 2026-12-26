@@ -19,10 +19,9 @@ its node is the list's element, and the part's own node draws the place to
 add an entry before it. A root with no value is a hole. -/
 def seed : Entry → Seed
   | .entry p v => ⟨Display.entriesPath, .entry p, .listOne p v⟩
-  | .end_ .nil => ⟨Display.entriesPath, .end_, .list .nil⟩
   | .end_ fields =>
     -- The empty list owns only the insertion point. Its immediate parent
-    -- can then render the other fields at their real document paths.
+    -- draws the other fields, including the very first pending label.
     ⟨[], .end_, .record (fields.set Kinds.entries trivial (.list .nil))⟩
   | .whole (some v) path => ⟨path, .value false, v⟩
   | .whole none path => ⟨path, .label, .blob []⟩

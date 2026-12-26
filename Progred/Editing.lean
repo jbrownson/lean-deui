@@ -21,6 +21,9 @@ and a record made from it share a spelling but have distinct actions. -/
 inductive OfferAction where
   | insert
   | create
+  | construct (kind : CellId)
+  | call (function : CellId)
+  | field
   | namedCell
   | definition
   deriving DecidableEq, BEq
@@ -35,13 +38,13 @@ structure Offer where
   take : Model → Model
 
 def Offer.isNew (o : Offer) : Bool :=
-  o.action == .create || o.action == .namedCell
+  o.action matches .create | .construct _ | .namedCell
 
 /-- Keep the query separate from what surrounds it on screen. The same
 prefix positions the underline in the shaped label. -/
 def Offer.labelPrefix (o : Offer) : String :=
   match o.action with
-  | .create => "new "
+  | .create | .construct _ => "new "
   | .namedCell => "new cell “"
   | _ => ""
 
@@ -156,16 +159,23 @@ def put (m : Model) (path : Path) (v : Value) : Model :=
     (made.unfolded path).settle (if path.getLast? == some (.key Kinds.isa) then path.dropLast else path)
   | none => m
 
-/-- A new record of a kind at a path. A kind that's referred to by name, a
-lambda, a value wrapper, a def or a starting point, is a new cell with the record as its
-definition. -/
-def putNew (m : Model) (path : Path) (kind : CellId) : Model :=
+/-- The list slots of a new container are ready to receive their first
+item. An existing record is never filled in by this constructor. -/
+def initialRecord (kind : CellId) : Value :=
   let extra : List (CellId × Value) :=
     if kind == Kinds.notebook then [(Kinds.entries, .list .nil)]
     else if kind == Kinds.section_ then [(Kinds.sectionBody, .list .nil)]
     else if kind == Kinds.lambda then [(Kinds.params, .list .nil)]
+    else if kind == Kinds.library then [(Kinds.defs, .list .nil), (Kinds.functions, .list .nil)]
+    else if kind == Kinds.def_ then [(Kinds.fields, .list .nil)]
     else []
-  let record := Value.ofKind kind extra
+  Value.ofKind kind extra
+
+/-- A new record of a kind at a path. A kind that's referred to by name, a
+lambda, a value wrapper, a def or a starting point, is a new cell with the record as its
+definition. -/
+def putNew (m : Model) (path : Path) (kind : CellId) : Model :=
+  let record := initialRecord kind
   if kind == Kinds.lambda || kind == Kinds.valueWrapper || kind == Kinds.def_ ||
       kind == Kinds.startingPoint then
     m.withFresh fun id m =>
@@ -270,7 +280,7 @@ def kindsOffered (m : Model) : List (CellId × String) :=
 def customOfferOf (m : Model) (path : Path) : Value → Offer
   | .cell c =>
     if (m.doc.lookup? m.library c).bind Value.kind? == some Kinds.def_ then
-      ⟨m.doc.shown m.library c, "record", .create, none, fun m => m.putNew path c⟩
+      ⟨m.doc.shown m.library c, "record", .construct c, none, fun m => m.putNew path c⟩
     else
       ⟨m.doc.shown m.library c, "offer", .insert, some c, fun m =>
         match m.write (m.labelWrites path ++ [.set path (.cell c)]) with
@@ -334,8 +344,8 @@ def starting (m : Model) (path : Path) : Bool :=
 /-- The short list before typing. A notebook and a library are ordinary
 kind constructors. A library can also provide a whole initial value. -/
 def startOffers (m : Model) : List Offer :=
-  [⟨"notebook", "record", .create, none, fun m => m.putNew [] Kinds.notebook⟩,
-   ⟨"library", "record", .create, none, fun m => m.putNew [] Kinds.library⟩] ++
+  [⟨"notebook", "record", .construct Kinds.notebook, none, fun m => m.putNew [] Kinds.notebook⟩,
+   ⟨"library", "record", .construct Kinds.library, none, fun m => m.putNew [] Kinds.library⟩] ++
     m.templates ++ basicOffers []
 
 /-- Names in scope at the insertion point, innermost first. As in Skinny,
@@ -422,32 +432,65 @@ def chooseFunction (m : Model) (path : Path) (c : CellId) : Model :=
     | some key => made.openAt (parent ++ [.key key])
     | none => made.rest path
 
+/-- The definition whose projection contains this slot, including nested
+layout calls. A field called "projection" with a different key is unrelated. -/
+def projectionOwner? (m : Model) (path : Path) : Option Value := do
+  let _ :: parent := path.reverse.dropWhile (· != .key Kinds.projection) | none
+  let owner ← m.at? parent.reverse
+  guard (owner.kind? == some Kinds.def_)
+  return owner
+
+open Builtin.Layout in
+/-- A row, column or choice created in a projection starts with an editable
+list. Other calls keep an ordinary argument hole for an expression. -/
+def newCall (m : Model) (path : Path) (c : CellId) : Value :=
+  let children := if c == row then some rowChildren else if c == column then some columnChildren
+    else if c == either then some eitherChildren else none
+  let extra := match children with
+    | some key => if m.preset != .raw && m.builtinVisible c && (m.projectionOwner? path).isSome then
+        [(key, Value.list .nil)] else []
+    | none => []
+  Value.ofKind Kinds.call ((Kinds.function, .cell c) :: extra)
+
 /-- Offer a function itself where one is expected. Elsewhere its first
 offer starts a new call. -/
 def functionOffers (site : FunctionSite) (path : Path) (c : CellId) (name : String) : List Offer :=
   let reference := referenceOffer path c name "function"
-  let call : Offer := ⟨name, "call", .insert, none, fun m => m.put path (Value.ofKind Kinds.call [(Kinds.function, .cell c)])⟩
+  let call : Offer := ⟨name, "call", .call c, none, fun m => m.put path (m.newCall path c)⟩
   match site with
   | .callee => [⟨name, "function", .insert, none, fun m => m.chooseFunction path c⟩]
   | .argument => [reference, call]
   | .value => [call, reference]
+
+/-- A part needs the identity of a field of this particular definition.
+Offer the declared fields even if the library supplies only their names. -/
+def projectionFields (m : Model) (path : Path) : List CellId :=
+  if m.preset != .raw && (path.getLast? == some (.key Builtin.Layout.partField) ||
+      path.getLast? == some (.key Builtin.Layout.fieldLabel)) then
+    Derived.cellsOf ((m.projectionOwner? path).bind (·.field? Kinds.fields))
+  else []
+
+private def suppliedFunction? (v : Value) (c : CellId) : Option Builtin.Function :=
+  if v.kind? == some Kinds.leanFunction then Builtin.function? c else none
 
 /-- Local references precede the remaining named cells. Functions also
 offer a call. -/
 def cellOffers (m : Model) (path : Path) : List Offer :=
   let site := m.functionSite path
   let bound := m.bindingsAt path
-  let others := (namedCells m).filter fun (c, _, _) => !(bound.any (·.1 == c))
+  let fields := (m.projectionFields path).eraseDups.filter fun c => !bound.any (·.1 == c)
+  let others := (namedCells m).filter fun (c, _, v) =>
+    !bound.any (·.1 == c) && (!fields.contains c || v.kind?.isSome)
   bound.map (bindingOffer path bound) ++
+  fields.map (fun c => { referenceOffer path c (m.doc.shown m.library c) "field" with action := .field }) ++
   others.flatMap fun (c, name, v) =>
     let definition := v.kind? == some Kinds.def_
     let detail := if definition then "definition" else (v.kind?.map (m.doc.shown m.library)).getD "cell"
     let reference := { referenceOffer path c name detail with
       action := if definition then .definition else .insert }
-    -- A function with no parameters is a type: there's nothing to call.
-    let isType := v.kind? == some Kinds.leanFunction &&
-      ((Builtin.function? c).map (·.params.isEmpty)).getD false
-    if isType then [{ reference with detail := "type" }]
+    let supplied := suppliedFunction? v c
+    if supplied.any (·.params.isEmpty) then
+      [{ reference with detail := if supplied.any (·.isType) then "type" else "value" }]
     else if v.kind? == some Kinds.lambda || v.kind? == some Kinds.leanFunction then
       functionOffers site path c name
     else [reference]
@@ -525,17 +568,42 @@ def symbolOffers (m : Model) (path : Path) (query : String) : List Offer :=
   if query.isEmpty || m.preset == .raw then []
   else if query == "=" && path.dropLast == Display.entriesPath &&
       (m.doc.root.bind Value.kind?) == some Kinds.notebook then
-    [⟨"evaluation", "record", .create, none, fun m => m.putNew path Kinds.evaluation⟩]
+    [⟨"evaluation", "record", .construct Kinds.evaluation, none, fun m => m.putNew path Kinds.evaluation⟩]
   else
     match m.operatorFor? query with
     | none => []
     | some f => functionOffers (m.functionSite path) path f.id f.name
 
-/-- Start a function picker with functions. An explicit name, including
+/-- Which list is receiving an item? Check its owner as well as its key. -/
+def listSlot (m : Model) (path : Path) (kind key : CellId) : Bool :=
+  (path.getLast? matches some (.element _)) && path.dropLast.getLast? == some (.key key) &&
+    (m.at? path.dropLast.dropLast).bind Value.kind? == some kind
+
+open Builtin.Layout in
+/-- Give the common constructors priority at their authoring sites.
+Choices are identified by cell, independently of what their names say. -/
+def preferredAt (m : Model) (path : Path) : Offer → Bool :=
+  if m.functionSite path != .value then fun o => o.detail == "function" || o.detail == "local"
+  else if m.preset == .raw then fun _ => false
+  else if m.listSlot path Kinds.library Kinds.defs then fun o => o.action == .construct Kinds.def_
+  else if m.listSlot path Kinds.library Kinds.functions then fun o => o.action == .construct Kinds.lambda
+  else if m.listSlot path Kinds.def_ Kinds.fields then fun o => o.reference.isSome && o.detail == "cell"
+  else if path.getLast? == some (.key partField) || path.getLast? == some (.key fieldLabel) then
+    fun o => o.action == .field
+  else if (path.getLast? == some (.key Kinds.projection) ||
+      (path.getLast? matches some (.element _)) &&
+        [rowChildren, columnChildren, eitherChildren].any (fun k => path.dropLast.getLast? == some (.key k))) &&
+      (m.projectionOwner? path).isSome then
+    fun o => match o.action with
+      | .call c => [row, column, part, words, faint].contains c
+      | _ => o.reference == some rule
+  else fun _ => false
+
+/-- Give context priority on a blank query. An explicit name, including
 a local named like a symbol, wins over a keyboard abbreviation. -/
 def contextualOffers (m : Model) (path : Path) (query : String) (matches_ : List Offer) : List Offer :=
-  if query.isEmpty && m.functionSite path != .value then
-    let preferred (o : Offer) := o.detail == "function" || o.detail == "local"
+  if query.isEmpty then
+    let preferred := m.preferredAt path
     matches_.filter preferred ++ matches_.filter (fun o => !(preferred o))
   else matches_ ++ m.symbolOffers path query
 
@@ -582,7 +650,7 @@ def queriedOffers (m : Model) (path : Path) (query : String) : List Offer :=
         | none => [])
     let makers := basicOffers path
     let kinds : List Offer := (kindsOffered m).map fun (k, name) =>
-      ⟨name, "record", .create, none, fun m => m.putNew path k⟩
+      ⟨name, "record", .construct k, none, fun m => m.putNew path k⟩
     let cells := cellOffers m path
     let choices := m.contextualOffers path query <|
       searchOffers query (if m.starting path then m.templates else []) makers kinds cells
@@ -595,8 +663,8 @@ def queriedOffers (m : Model) (path : Path) (query : String) : List Offer :=
         match m.write (m.labelWrites path ++ [.define id (Builtin.named query), .set path (.cell id)]) with
         | some made => (made.unfolded path).rest path
         | none => m⟩]
-    -- Among a lambda's parameters or a let binding, what's typed is first a new variable cell.
-    (if bindingSite path then named ++ custom ++ choices
+    -- A declaration starts a fresh identity. Existing names remain available.
+    (if bindingSite path || (m.preset != .raw && m.listSlot path Kinds.def_ Kinds.fields) then named ++ custom ++ choices
       else readings ++ custom ++ choices ++ named) ++
       (if noFallback then [] else [text query])
 
@@ -618,7 +686,9 @@ def labelOffers (m : Model) (path : Path) (query : String) : List Offer :=
       match d with
       | .record (.cons l _ _ .nil) => if l == Kinds.name && lacks c && !(places m v).contains c then some (offer c "label") else none
       | _ => none
-    let common := ([Kinds.name, Kinds.isa].filter fun l => lacks l && !(places m v).contains l).map (offer · "field")
+    let keys := if path.isEmpty then [Kinds.name, Kinds.isa, Kinds.libraries] else [Kinds.name, Kinds.isa]
+    let common := (keys.filter fun l => lacks l && !(places m v).contains l).map fun l =>
+      offer l (if l == Kinds.libraries then "paths · reopen to load" else "field")
     let new : List Offer :=
       if query.isEmpty then []
       else [⟨query, "label", .create, none, fun m => m.beginField path query⟩]
