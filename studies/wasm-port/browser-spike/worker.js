@@ -1,3 +1,4 @@
+Error.stackTraceLimit=60;
 importScripts('/browser-spike/stream-archive.js');
 const qp=new URLSearchParams(location.search),base=qp.get('assetBase')||'/toolchain-wasm/bin',bundle=qp.get('bundle'),aot=qp.get('aot')==='1';
 let capture=null,ready=false,busy=false;
@@ -7,7 +8,8 @@ function onLine(text){
   if(capture){
     if(text.startsWith('@@PROGRED@@')){try{capture.packets.push(JSON.parse(text.slice(11)))}catch(e){}}
     else if(text.startsWith('{')){try{const d=JSON.parse(text);if(d.severity)capture.diagnostics.push(d)}catch(e){}}
-    else if(/DEBUG:PROGRESS|WASM DEBUG/.test(text))post('progress',{data:text});
+    else if(/WASM DEBUG/.test(text)){capture.lines.push(text);console.log(text);post('progress',{data:text});}
+    else if(/DEBUG:PROGRESS/.test(text))post('progress',{data:text});
     else capture.lines.push(text);
   }else{console.log(text);post('progress',{data:text})}
 }
@@ -41,7 +43,7 @@ self.onmessage=({data:m})=>{
   if(aot){const fn=m.op==='start'?Module._progred_start:Module._progred_step;check(fn(mk(m.arg)));}
   else check(Module._lean_wasm_compile(mk(m.code),mk(m.path||'editor.lean')));
   post('result',{id:m.id,success:true,ms:performance.now()-start,...capture});
- }catch(e){post('result',{id:m.id,success:false,error:String(e?.message||e),...capture});}
+ }catch(e){const stack=String(e?.stack||'');console.error(stack);post('result',{id:m.id,success:false,error:String(e?.message||e),stack,...capture});}
  finally{capture=null;busy=false}
 };
 try{importScripts(base+'/lean.js')}catch(e){post('error',{data:String(e?.message||e)})}
