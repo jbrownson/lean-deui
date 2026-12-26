@@ -4,6 +4,7 @@ addToLibrary({
   decode:function(p,n){p=p>>>0;return new TextDecoder('utf-8',{fatal:true}).decode(HEAPU8.slice(p,p+n));},
   copy:function(a,p,cap){if(a.length>cap)throw Error('Browser text output capacity');let j=(p>>>0)/4;for(const x of a)HEAPU32[j++]=x>>>0;return a.length;}
  },
+ db_trace:function(phase,who){globalThis.__progredTextTrace?.('c-phase',{phase,who});},
  db_fonts_ready:function(){return globalThis.ProgredBrowserText.fontsReady()?1:0;},
  db_thread_role:function(){return self.name?.startsWith('em-pthread')?1:0;},
  db_width__deps:['$DeuiBrowserABI'],

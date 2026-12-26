@@ -15,26 +15,41 @@ const open=/[\p{Ps}\p{Pi}]$/u;
 const glue=/[\u00a0\u202f\u2060\u2007\u2011]/u;
 let loaded=false,faces=[],ctx=null;
 const hash=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),x=>x.toString(16).padStart(2,'0')).join('');
-async function loadFonts(fonts){
+function deadline(p,label,ms=15000){
+ let timer;return Promise.race([p,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error(label+' timeout')),ms);})]).finally(()=>clearTimeout(timer));
+}
+function makeTrace(channel,scope){
+ const bc=channel?new BroadcastChannel(channel):null,id=crypto.randomUUID();
+ return (phase,details={})=>{const info={scope,id,name:g.name||'',phase,details,t:performance.now()};console.log('[browser-text]',JSON.stringify(info));bc?.postMessage(info);};
+}
+async function loadFonts(fonts,trace=()=>{}){
  requireOk(!loaded&&Array.isArray(fonts)&&fonts.length===2,'Expected two pinned font assets');
  const set=typeof document!=='undefined'?document.fonts:g.fonts;
+ trace('font-set',{isDocument:typeof document!=='undefined',status:set?.status,origin:location.origin});
  requireOk(set&&typeof FontFace==='function','Browser FontFace unavailable');
  faces=await Promise.all(fonts.map(async(f,i)=>{
   const u=new URL(f.url,location.href);requireOk(u.origin===location.origin,'Nonlocal font');
   requireOk(Number.isSafeInteger(f.bytes)&&f.bytes>0&&f.bytes<=4*1024*1024&&/^[0-9a-f]{64}$/.test(f.sha256),'Invalid font descriptor');
-  const r=await fetch(u,{credentials:'same-origin',redirect:'error'});
+  trace('font-fetch',{i,url:u.href});
+  const r=await deadline(fetch(u,{credentials:'same-origin',redirect:'error'}),'font fetch '+i);
   requireOk(r.ok&&r.body,'Font fetch '+r.status);
   const bytes=new Uint8Array(f.bytes),reader=r.body.getReader();let n=0;
   try{for(;;){const {done,value}=await reader.read();if(done)break;requireOk(n+value.byteLength<=bytes.length,'Oversize font');bytes.set(value,n);n+=value.byteLength;}}
   finally{await reader.cancel().catch(()=>{});}
-  requireOk(n===bytes.length&&await hash(bytes)===f.sha256,'Font SHA-256 mismatch');
+  requireOk(n===bytes.length&&await deadline(hash(bytes),'font digest '+i)===f.sha256,'Font SHA-256 mismatch');
+  trace('font-verified',{i,bytes:n});
   const face=new FontFace(families[i],bytes.buffer,{style:'normal',weight:'400'});
-  await face.load();requireOk(face.status==='loaded','FontFace failed');
-  set.add(face);return face;
+  trace('font-face-created',{i,status:face.status});
+  await deadline(face.load(),'FontFace.load '+i);requireOk(face.status==='loaded','FontFace failed');
+  trace('font-face-loaded',{i,status:face.status});
+  set.add(face);trace('font-face-added',{i,status:set.status,member:set.has(face)});return face;
  }));
- await set.ready;
- requireOk(faces.every(f=>f.status==='loaded'&&set.has(f)),'Font not registered');
- loaded=true;
+ // Every face has completed load() and is registered. Worker font sets do
+ // not need a document/layout-wide ready barrier for these explicit faces.
+ // On the DOM page, also wait for its existing font/layout readiness.
+ if(typeof document!=='undefined')await deadline(set.ready,'document.fonts.ready');
+ requireOk(faces.every((f,i)=>f.status==='loaded'&&set.has(f)&&set.check('16px "'+families[i]+'"','Hg')),'Font not registered');
+ loaded=true;trace('fonts-ready',{status:set.status,faces:faces.map(f=>f.status)});
 }
 function fontsReady(){return loaded&&faces.length===2&&faces.every(f=>f.status==='loaded');}
 function style(c,f,z){
@@ -141,15 +156,21 @@ function wrapReference(f,z,s,budget){
  * Queue original MessageEvents, including its "load" message; after glue
  * installs onmessage replay them into the current handler in order.
  */
-function pthreadBootstrap({core,glue,fonts}){
+function pthreadBootstrap({core,glue,fonts,traceChannel=null}){
  const absolute=s=>new URL(s,location.href).href;
- const args=JSON.stringify({core:absolute(core),glue:absolute(glue),fonts:fonts.map(f=>({...f,url:absolute(f.url)}))});
+ const args=JSON.stringify({core:absolute(core),glue:absolute(glue),traceChannel,fonts:fonts.map(f=>({...f,url:absolute(f.url)}))});
  const js='const spec='+args+';'+
- 'const q=[];self.onmessage=e=>q.push(e);'+
- '(async()=>{importScripts(spec.core);await ProgredBrowserText.loadFonts(spec.fonts);importScripts(spec.glue);'+
- 'for(const e of q.splice(0)){if(typeof self.onmessage!=="function")throw Error("Emscripten pthread handler missing");self.onmessage(e);}})()'+
- '.catch(e=>setTimeout(()=>{throw e},0));';
+ 'const bc=spec.traceChannel?new BroadcastChannel(spec.traceChannel):null,id=crypto.randomUUID();'+
+ 'const trace=(phase,details={})=>{const info={scope:"pthread",id,name:self.name,phase,details,t:performance.now()};console.log("[browser-text]",JSON.stringify(info));bc?.postMessage(info);};self.__progredTextTrace=trace;'+
+ 'const q=[],queue=e=>{trace("queued",{cmd:e.data?.cmd});q.push(e);};self.onmessage=queue;'+
+ 'trace("bootstrap",{origin:location.origin,href:location.href});'+
+ '(async()=>{if(!self.name?.startsWith("em-pthread"))throw Error("Wrong Emscripten pthread worker name");'+
+ 'importScripts(spec.core);trace("core-imported");await ProgredBrowserText.loadFonts(spec.fonts,trace);'+
+ 'trace("glue-import-begin");importScripts(spec.glue);trace("glue-import-complete",{queued:q.length,handlerChanged:self.onmessage!==queue});'+
+ 'if(typeof self.onmessage!=="function"||self.onmessage===queue)throw Error("Emscripten pthread handler missing");'+
+ 'for(const e of q.splice(0)){trace("replay",{cmd:e.data?.cmd});self.onmessage(e);}trace("replay-complete");})()'+
+ '.catch(e=>{trace("bootstrap-error",{error:String(e?.stack||e)});setTimeout(()=>{throw e},0);});';
  return URL.createObjectURL(new Blob([js],{type:'text/javascript'}));
 }
-g.ProgredBrowserText={loadFonts,fontsReady,style,width,metrics,carets,breaks,wrapReference,pthreadBootstrap};
+g.ProgredBrowserText={loadFonts,fontsReady,style,width,metrics,carets,breaks,wrapReference,pthreadBootstrap,makeTrace};
 })(globalThis);

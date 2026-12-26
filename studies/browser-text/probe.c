@@ -1,9 +1,11 @@
 #include <pthread.h>
 #include <stdint.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
 #include <emscripten.h>
 extern uint32_t db_fonts_ready(void),db_thread_role(void);
+extern void db_trace(uint32_t,uint32_t);
 extern uint32_t db_width(uint32_t,uint32_t,const char*,uint32_t);
 extern uint32_t db_height(uint32_t,uint32_t),db_rise(uint32_t,uint32_t);
 extern uint32_t db_carets(uint32_t,uint32_t,const char*,uint32_t,uint32_t*,uint32_t);
@@ -21,9 +23,12 @@ typedef struct {uint32_t n,a[CAP];} Vec;
 typedef struct {uint32_t w,h,r;Vec c;} Shape;
 typedef struct {uint32_t fonts,role;Vec breaks[NS][3];Shape shape[NS][2][NZ];uint32_t kern,unKern;} Result;
 static Result result[3]; // main runtime worker and two genuine pthreads
+static pthread_t t[2];
+static _Atomic uint32_t finished;
 static void *measure(void *arg){
- Result *r=arg;r->fonts=db_fonts_ready();r->role=db_thread_role();
- if(!r->fonts)return NULL;
+ Result *r=arg;uint32_t who=(uint32_t)(r-result);db_trace(10,who);
+ r->fonts=db_fonts_ready();r->role=db_thread_role();db_trace(11,who);
+ if(!r->fonts){atomic_fetch_add_explicit(&finished,1,memory_order_release);return NULL;}
  for(uint32_t i=0;i<NS;i++){
   const char *s=samples[i];uint32_t n=(uint32_t)strlen(s);
   for(uint32_t k=0;k<3;k++){Vec *v=&r->breaks[i][k];v->n=db_breaks(k,s,n,v->a,CAP);}
@@ -34,14 +39,21 @@ static void *measure(void *arg){
   }
  }
  r->kern=db_width(0,96,"AV",2);r->unKern=db_width(0,96,"A",1)+db_width(0,96,"V",1);
+ db_trace(12,who);atomic_fetch_add_explicit(&finished,1,memory_order_release);
  return NULL;
 }
 static void vec(const Vec *v){printf("[");for(uint32_t i=0;i<v->n;i++)printf("%s%u",i?",":"",v->a[i]);printf("]");}
-EMSCRIPTEN_KEEPALIVE int deui_browser_probe(void){
- pthread_t t[2];
+EMSCRIPTEN_KEEPALIVE int deui_browser_probe_start(void){
+ atomic_store_explicit(&finished,0,memory_order_relaxed);db_trace(1,0);
  if(pthread_create(&t[0],NULL,measure,&result[1]))return 1;
- if(pthread_create(&t[1],NULL,measure,&result[2])){pthread_join(t[0],NULL);return 2;}
- measure(&result[0]);pthread_join(t[0],NULL);pthread_join(t[1],NULL);
+ db_trace(2,0);
+ if(pthread_create(&t[1],NULL,measure,&result[2]))return 2;
+ db_trace(3,0);measure(&result[0]);db_trace(4,0);return 0;
+}
+static int finish(int blocking){
+ if(!blocking&&atomic_load_explicit(&finished,memory_order_acquire)!=3)return -1;
+ db_trace(5,0);pthread_join(t[0],NULL);db_trace(6,0);
+ pthread_join(t[1],NULL);db_trace(7,0);
  // No print/proxy calls in children while main worker joins. Shared results.
  for(uint32_t thread=0;thread<3;thread++){
   Result *r=&result[thread];
@@ -58,4 +70,8 @@ EMSCRIPTEN_KEEPALIVE int deui_browser_probe(void){
   }
  }
  return 0;
+}
+EMSCRIPTEN_KEEPALIVE int deui_browser_probe_poll(void){return finish(0);}
+EMSCRIPTEN_KEEPALIVE int deui_browser_probe(void){
+ int code=deui_browser_probe_start();return code?code:finish(1);
 }

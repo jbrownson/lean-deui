@@ -22,14 +22,20 @@ class H(SimpleHTTPRequestHandler):
         self.send_header('Cross-Origin-Embedder-Policy','require-corp')
         self.send_header('Cross-Origin-Resource-Policy','same-origin')
         super().end_headers()
-    def log_message(self,*a):pass
+    def log_message(self,*a):print('HTTP',self.path,flush=True)
 s=ThreadingHTTPServer(('127.0.0.1',0),H);Thread(target=s.serve_forever,daemon=True).start()
 samples=["","AV","office ffi","e\u0301","é","👩‍💻","🇺🇸","a\r\nb","lambda λ → ∀ ℕ ≤ ∑",
     "words, spaces\u00a0and wrap","中文漢字かな","ภาษาไทย","עברית العربية","a verylongunbrokenword","⟨ x, y ⟩"]
 sizes=[15,25,96]
 WORKER=r"""async path=>await new Promise(resolve=>{
- const w=new Worker(path);const timer=setTimeout(()=>finish({ok:false,error:'timeout'}),180000);
- function finish(r){clearTimeout(timer);w.terminate();resolve(r);}
+ const trace=[],name='progred-browser-text-'+crypto.randomUUID(),bc=new BroadcastChannel(name);
+ bc.onmessage=e=>{trace.push(e.data);console.log('BOOTTRACE',JSON.stringify(e.data));};
+ const u=new URL(path,location.href);u.searchParams.set('trace',name);
+ const w=new Worker(u),timer=setTimeout(()=>finish({ok:false,error:'timeout'}),60000);let answered=false;
+ function finish(r){
+  if(answered)return;answered=true;clearTimeout(timer);
+  setTimeout(()=>{w.terminate();bc.close();resolve({...r,trace});},100);
+ }
  w.onmessage=e=>finish(e.data);w.onerror=e=>finish({ok:false,error:e.message});
 })"""
 PAGE=r"""async ({samples,sizes,fonts})=>{
@@ -101,32 +107,51 @@ try:
  with sync_playwright() as pw:
     browser=pw.chromium.launch(headless=True,args=['--no-sandbox','--disable-dev-shm-usage'])
     page=browser.new_page();errors=[]
-    page.on('pageerror',lambda e:errors.append(str(e)))
+    page.on('pageerror',lambda e:(errors.append(str(e)),print('PAGE ERROR',str(e),flush=True)))
+    page.on('console',lambda m:print('CONSOLE',m.type,m.text[:1600],flush=True))
+    page.on('worker',lambda w:print('WORKER',w.url,flush=True))
     page.goto(f'http://127.0.0.1:{s.server_port}/')
     assert page.evaluate('crossOriginIsolated && typeof SharedArrayBuffer==="function"')
-    worker=page.evaluate(WORKER,'/host.js')
-    (ev/'worker.json').write_text(json.dumps(worker,ensure_ascii=False,indent=2))
-    assert worker.get('ok') and worker.get('code')==0,worker
+    workers={}
+    # First permit the host Worker to service errors while real pthreads run.
+    # Then separately run the original blocking-join model in a fresh engine,
+    # with fresh font sets/caches. Reject unless both independently pass.
+    for mode in ('poll','blocking'):
+        print('PROBE MODE',mode,flush=True)
+        worker=page.evaluate(WORKER,'/host.js?mode='+mode)
+        (ev/('worker-'+mode+'.json')).write_text(json.dumps(worker,ensure_ascii=False,indent=2))
+        if mode=='poll':(ev/'worker.json').write_text(json.dumps(worker,ensure_ascii=False,indent=2))
+        if not worker.get('ok') or worker.get('code')!=0:
+            print('PROBE FAILURE',json.dumps(worker,ensure_ascii=False),flush=True)
+            raise RuntimeError(mode+' browser probe failed; see phase trace')
+        workers[mode]=worker
     page_result=page.evaluate(PAGE,{'samples':samples,'sizes':sizes,'fonts':fonts})
     (ev/'page.json').write_text(json.dumps(page_result,ensure_ascii=False,indent=2))
     page.screenshot(path=str(ev/'ink.png'))
     validate_rows(page_result['rows'])
-    groups=[[] for _ in range(3)];headers=[]
-    for line in worker['lines']:
-        r=json.loads(line);thread=r.pop('thread');assert thread in range(3)
-        if 'fonts' in r:headers.append((thread,r))
-        else:groups[thread].append(r)
-    assert len(headers)==3
-    for thread,h in headers:assert h['fonts']==1 and h['role']==(thread!=0) and h['kern']<h['unKern']
-    for group in groups:
-        validate_rows(group)
-        assert group==page_result['rows'],'DOM Canvas vs real Wasm thread measurement mismatch'
+    for mode,worker in workers.items():
+        groups=[[] for _ in range(3)];headers=[]
+        for line in worker['lines']:
+            r=json.loads(line);thread=r.pop('thread');assert thread in range(3)
+            if 'fonts' in r:headers.append((thread,r))
+            else:groups[thread].append(r)
+        assert len(headers)==3
+        for thread,h in headers:assert h['fonts']==1 and h['role']==(thread!=0) and h['kern']<h['unKern']
+        for group in groups:
+            validate_rows(group)
+            assert group==page_result['rows'],mode+' DOM Canvas vs real Wasm thread measurement mismatch'
+        traces=worker['trace']
+        pthread_ids={x['id'] for x in traces if x['scope']=='pthread' and x['phase']=='fonts-ready'}
+        assert len(pthread_ids)==2,(mode,pthread_ids,traces)
+        assert all(any(x['id']==i and x['phase']=='glue-import-complete' and x['details']['handlerChanged'] for x in traces) for i in pthread_ids)
+        assert all(any(x['id']==i and x['phase']=='c-phase' and x['details']['phase']==12 for x in traces) for i in pthread_ids)
     bad=page.evaluate(WORKER,'/host.js?bad=1')
+    (ev/'worker-bad-font.json').write_text(json.dumps(bad,ensure_ascii=False,indent=2))
     assert not bad.get('ok') and 'Font SHA-256 mismatch' in bad.get('error',''),bad
     assert not errors,errors
     summary={'verified':True,'threadCount':3,'actualPthreads':2,'fontsPerThread':2,'samples':len(samples),
       'shapesPerThread':len(samples)*2*len(sizes),'exactSameBrowserMetrics':True,'badFontRejected':True,
-      'workerBootMs':worker['bootMs'],'workerMeasurementMs':worker['probeMs'],
+      'modesVerified':list(workers),'workerTimings':{mode:{'bootMs':r['bootMs'],'measurementMs':r['probeMs']} for mode,r in workers.items()},
       'pageMs':page_result['pageMs'],'coldCaretMs':page_result['coldCaretMs'],'warm1000CaretMs':page_result['warm1000CaretMs'],
       'kerning':page_result['kerning'],'ligature':page_result['ligature'],
       'rtlVisualCaretMapping':'not claimed','lineBreaks':'conservative word/grapheme strategy'}
