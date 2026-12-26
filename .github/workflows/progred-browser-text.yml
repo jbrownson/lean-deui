@@ -1,0 +1,56 @@
+name: Progred browser-native text probe
+on:
+  push:
+    branches: [dot/complete-progred]
+    paths:
+      - '.github/workflows/progred-browser-text.yml'
+      - 'studies/browser-text/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: progred-browser-text-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  browser-text:
+    if: github.ref == 'refs/heads/dot/complete-progred'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - name: Host tools and Chromium
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends xz-utils python3-venv
+          python3 -m venv "$RUNNER_TEMP/progred-browser-venv"
+          "$RUNNER_TEMP/progred-browser-venv/bin/pip" install 'playwright==1.55.0'
+          "$RUNNER_TEMP/progred-browser-venv/bin/playwright" install --with-deps chromium
+          echo "$RUNNER_TEMP/progred-browser-venv/bin" >> "$GITHUB_PATH"
+      - uses: actions/cache@v4
+        id: sdk
+        with:
+          path: studies/wasm-port/emsdk/upstream
+          key: browser-native-sdk-em4022-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('studies/wasm-port/recovery/fetch-emsdk.sh') }}
+      - name: Pinned SDK and checkout-local config
+        working-directory: studies/wasm-port
+        run: |
+          if [ '${{ steps.sdk.outputs.cache-hit }}' != 'true' ]; then bash recovery/fetch-emsdk.sh; fi
+          cat > emsdk/local-config.py <<CONFIG
+          LLVM_ROOT = '$PWD/emsdk/upstream/bin'
+          BINARYEN_ROOT = '$PWD/emsdk/upstream'
+          EMSCRIPTEN_ROOT = '$PWD/emsdk/upstream/emscripten'
+          NODE_JS = ['$(command -v node)']
+          CACHE = '$PWD/emsdk/upstream/emscripten/cache'
+          CONFIG
+          EM_CONFIG="$PWD/emsdk/local-config.py" emsdk/upstream/emscripten/emcc --version
+      - name: Actual Wasm C import and pthread probe
+        run: bash studies/browser-text/build.sh
+      - name: Actual DOM Canvas, OffscreenCanvas and font-loaded pthreads
+        run: python3 -u studies/browser-text/run.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: progred-browser-text-evidence
+          retention-days: 3
+          path: studies/browser-text/evidence/**
