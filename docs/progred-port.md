@@ -1097,9 +1097,12 @@ driven under Xvfb):
   (`indexOfLineCol_lineColOf`, `shiftReturn_newline`).
 - The picker accepts abbreviations such as `ntbk` for `notebook`
   (`Spec.abbreviation_found`). Within a group, exact names come first,
-  then prefixes, substrings and scattered letters. Ties keep the order
-  of the candidates at that rank (`Model.searchOffers_eq`). The card
-  underlines the matched letters using the carets of the full label.
+  then prefixes, substrings and scattered letters (`Model.searchOffers_eq`).
+  For an exact name shared by a record constructor and its definition,
+  the constructor stays first among those two (`Spec.records_before_definitions`).
+  In the observatory tracker, **new Task** makes a record, **Task** refers
+  to its definition and **new cell “Task”** gives a fresh cell that name.
+  The card underlines the matched letters using the carets of the full label.
   Field names, kinds and custom suggestions use the same ranking.
 - [Type-directed completion](#type-directed-completion) promotes direct
   reference matches on a blank query. Program errors never exclude a choice.

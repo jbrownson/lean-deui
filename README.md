@@ -601,7 +601,10 @@ Two tasks and one milestone refer to the same person. Press Escape,
 then Ctrl+G to visit the definition. Edit the name, then use Navigate
 → Go Back to see all three references change. Ctrl+Z undoes the rename.
 The Task and Milestone definitions at the top supply the fields for new
-records. In a new entry, type `Task` and choose **new Task** to make one.
+records. In a new entry, both `Tas` and `Task` highlight **new Task**,
+which creates a record and opens its title. **Task** refers to the
+existing definition. **new cell “Task”** creates a separate cell with
+that name, and **"Task"** inserts plain text.
 
 A colon on a parameter or let binding gives it a type. With All Projections,
 press colon again after choosing a parameter's type to set the function's
