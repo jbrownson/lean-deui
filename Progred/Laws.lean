@@ -1032,6 +1032,12 @@ theorem browseReply_doc (r : Model.Reading) (m : Model) (answer : Model.BrowseRe
 private theorem inspectField_valid (m : Model) (c : CellId) : ValidStep m (m.inspectField c) :=
   ⟨rfl, .nothing rfl rfl rfl, (fun _ ht => by cases ht), fun _ _ hq => hq, fun _ => Or.inl rfl⟩
 
+theorem setFold_fold (m : Model) (closed : Bool) : FoldStep m (m.setFold closed) := by
+  unfold Model.setFold
+  split
+  · exact FoldStep.refl m
+  · exact folding_fold m _
+
 theorem perform_valid (r : Model.Reading) (m : Model) (c : Command) (hmenu : m.menu = none) :
     ValidStep m (Model.perform r m c) := by
   cases c with
@@ -1077,6 +1083,8 @@ theorem perform_valid (r : Model.Reading) (m : Model) (c : Command) (hmenu : m.m
     · split
       · exact (restDrawn_silent r m _).toValid
       · exact ValidStep.refl m
+  | collapse => exact (setFold_fold m true).toValid
+  | expand => exact (setFold_fold m false).toValid
   | toggleProjection =>
     simp only [Model.perform]
     split
@@ -1175,19 +1183,22 @@ theorem perform_closed_valid (r : Model.Reading) (m : Model) (c : Command) :
   exact ⟨h.base, h.accounted.before ⟨rfl, fun _ => rfl, rfl⟩ rfl rfl id rfl rfl,
     h.runJoins, h.askedFirst, fun _ => h.oneOpen (Or.inl rfl)⟩
 
+theorem menuCommand_valid (r : Model.Reading) (m : Model) (c : Command) :
+    ValidStep m (Model.menuCommand r m c) := by
+  unfold Model.menuCommand
+  split
+  · exact (perform_closed_valid r m c).trans_silent ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, id⟩
+  · exact ValidStep.refl m
+
 theorem menuTaken_valid (r : Model.Reading) (m : Model) (menu entry : Nat) :
     ValidStep m (Model.menuTaken r m menu entry) := by
   unfold Model.menuTaken
   cases hc : (Menu.all[menu]?).bind fun x => x.commands[entry]? with
   | none => exact ValidStep.refl m
-  | some c =>
-    dsimp only
-    split
-    · exact (perform_closed_valid r m c).trans_silent ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, id⟩
-    · exact ValidStep.refl m
+  | some c => exact menuCommand_valid r m c
 
-theorem menuKey_valid (r : Model.Reading) (m made : Model) (code : UInt32) (hp : m.prompt = none)
-    (h : Model.menuKey r m code = some made) : ValidStep m made := by
+theorem menuKey_valid (r : Model.Reading) (m made : Model) (code mods : UInt32) (hp : m.prompt = none)
+    (h : Model.menuKey r m code mods = some made) : ValidStep m made := by
   unfold Model.menuKey at h
   cases hm : m.menu with
   | none =>
@@ -1201,16 +1212,18 @@ theorem menuKey_valid (r : Model.Reading) (m made : Model) (code : UInt32) (hp :
     split
     · exact menuClosed_valid m
     · split
-      · exact menuOpened_valid m _ _ hp
+      · exact menuCommand_valid r m _
       · split
         · exact menuOpened_valid m _ _ hp
         · split
           · exact menuOpened_valid m _ _ hp
           · split
-            · cases mc.2 with
-              | some entry => exact menuTaken_valid r m mc.1 entry
-              | none => exact ValidStep.refl m
-            · exact ValidStep.refl m
+            · exact menuOpened_valid m _ _ hp
+            · split
+              · cases mc.2 with
+                | some entry => exact menuTaken_valid r m mc.1 entry
+                | none => exact ValidStep.refl m
+              · exact ValidStep.refl m
 
 theorem menuPressed_valid (r : Model.Reading) (m : Model) (on : Nat) (hp : m.prompt = none) :
     ValidStep m (Model.menuPressed r m on) := by
@@ -1258,70 +1271,65 @@ theorem key_valid (r : Model.Reading) (hr : ReadingSilent r) (m : Model) (code m
     (hmenu : m.menu = none) : ValidStep m (Model.key r m code mods) := by
   unfold Model.key
   dsimp only
-  generalize (if (Deui.App.Mods.has mods Deui.App.Mods.control || Deui.App.Mods.has mods Deui.App.Mods.super) = true then Menu.keyed? code (Deui.App.Mods.has mods Deui.App.Mods.shift) else none) = keyed
+  generalize Model.shortcut? code mods = keyed
   cases keyed with
   | some c => exact perform_valid r m c hmenu
   | none =>
-    generalize ((Deui.App.Mods.has mods Deui.App.Mods.control || Deui.App.Mods.has mods Deui.App.Mods.super) && code == 'y'.toNat.toUInt32) = isY
-    cases isY with
-    | true => exact perform_valid r m .redo hmenu
-    | false =>
-      simp only [Bool.false_eq_true, ↓reduceIte]
-      cases hs : m.selection with
-      | none =>
-        exact valid_ite (hr.step m _ _ _).toValid (ValidStep.refl m)
-      | some sel =>
+    cases hs : m.selection with
+    | none =>
+      exact valid_ite (hr.step m _ _ _).toValid (ValidStep.refl m)
+    | some sel =>
+      dsimp only
+      cases he : sel.editing with
+      | some e =>
         dsimp only
-        cases he : sel.editing with
-        | some e =>
+        cases hfk : Model.fieldKey (m.typedIn sel e) code mods with
+        | some fc =>
           dsimp only
-          cases hfk : Model.fieldKey (m.typedIn sel e) code mods with
-          | some fc =>
-            dsimp only
-            exact valid_ite ((selecting_silent m _).trans (endTyping_silent _)).toValid (retype_valid m sel _ e.picker)
-          | none =>
-            dsimp only
-            apply valid_ite (valid_ite (ValidStep.refl m) ((leaving_silent m sel).trans (hr.step _ false false false)).toValid)
-            apply valid_ite (valid_ite (ValidStep.refl m) ((leaving_silent m sel).trans (hr.step _ true false true)).toValid)
-            apply valid_ite (delete_valid r m _ (code == Model.keyBackspace))
-            apply valid_ite
-              (valid_ite (selecting_silent m _).toValid
-                (valid_ite (valid_ite (moveToRow_silent r m sel e _ _ _ _ _ _).toValid
-                  ((leaving_silent m sel).trans (hr.line _ false)).toValid)
-                  ((leaving_silent m sel).trans (hr.line _ false)).toValid))
-            apply valid_ite
-              (valid_ite (selecting_silent m _).toValid
-                (valid_ite (valid_ite (moveToRow_silent r m sel e _ _ _ _ _ _).toValid
-                  ((leaving_silent m sel).trans (hr.line _ true)).toValid)
-                  ((leaving_silent m sel).trans (hr.line _ true)).toValid))
-            apply valid_ite
-              (valid_ite
-                (valid_ite (ValidStep.refl m) (valid_ite (stopTyping_silent m sel).toValid (commit_valid m)))
-                (valid_ite (retype_valid m sel _ false)
-                  (valid_ite (ValidStep.refl m) (valid_ite
-                    (placed_valid r (valid_ite (within_fold m sel.path _ 32).toValid (peer_fold m sel.path _).toValid))
-                    (stopTyping_silent m sel).toValid))))
-            apply valid_ite
-              (valid_ite ((commit_valid m).trans_silent (tabAfterCommit_silent r hr _ _))
-                ((valid_ite (ValidStep.refl m) (stopTyping_silent m sel).toValid).trans_silent (hr.step _ _ true false)))
-            apply valid_ite
-              (valid_ite (valid_ite (stopTyping_silent m sel).toValid (selecting_silent m none).toValid)
-                (leave_silent r m sel).toValid)
-            exact ValidStep.refl m
+          exact valid_ite ((selecting_silent m _).trans (endTyping_silent _)).toValid (retype_valid m sel _ e.picker)
         | none =>
           dsimp only
-          apply valid_ite (hr.step m false false false).toValid
-          apply valid_ite (hr.step m true false true).toValid
-          apply valid_ite (hr.line m false).toValid
-          apply valid_ite (hr.line m true).toValid
-          apply valid_ite (hr.step m _ true false).toValid
-          apply valid_ite (selecting_silent m none).toValid
-          apply valid_ite (valid_ite (delete_valid r m sel (code == Model.keyBackspace)) (ValidStep.refl m))
+          apply valid_ite (valid_ite (ValidStep.refl m) ((leaving_silent m sel).trans (hr.step _ false false false)).toValid)
+          apply valid_ite (valid_ite (ValidStep.refl m) ((leaving_silent m sel).trans (hr.step _ true false true)).toValid)
+          apply valid_ite (delete_valid r m _ (code == Model.keyBackspace))
           apply valid_ite
-            (valid_ite (ValidStep.refl m)
-              (valid_ite (openAt_silent m sel.path).toValid
-                (placed_valid r (valid_ite (within_fold m sel.path _ 32).toValid (peer_fold m sel.path _).toValid))))
+            (valid_ite (selecting_silent m _).toValid
+              (valid_ite (valid_ite (moveToRow_silent r m sel e _ _ _ _ _ _).toValid
+                ((leaving_silent m sel).trans (hr.line _ false)).toValid)
+                ((leaving_silent m sel).trans (hr.line _ false)).toValid))
+          apply valid_ite
+            (valid_ite (selecting_silent m _).toValid
+              (valid_ite (valid_ite (moveToRow_silent r m sel e _ _ _ _ _ _).toValid
+                ((leaving_silent m sel).trans (hr.line _ true)).toValid)
+                ((leaving_silent m sel).trans (hr.line _ true)).toValid))
+          apply valid_ite
+            (valid_ite
+              (valid_ite (ValidStep.refl m) (valid_ite (stopTyping_silent m sel).toValid (commit_valid m)))
+              (valid_ite (retype_valid m sel _ false)
+                (valid_ite (ValidStep.refl m) (valid_ite
+                  (placed_valid r (valid_ite (within_fold m sel.path _ 32).toValid (peer_fold m sel.path _).toValid))
+                  (stopTyping_silent m sel).toValid))))
+          apply valid_ite
+            (valid_ite ((commit_valid m).trans_silent (tabAfterCommit_silent r hr _ _))
+              ((valid_ite (ValidStep.refl m) (stopTyping_silent m sel).toValid).trans_silent (hr.step _ _ true false)))
+          apply valid_ite
+            (valid_ite (valid_ite (stopTyping_silent m sel).toValid (selecting_silent m none).toValid)
+              (leave_silent r m sel).toValid)
           exact ValidStep.refl m
+      | none =>
+        dsimp only
+        apply valid_ite (hr.step m false false false).toValid
+        apply valid_ite (hr.step m true false true).toValid
+        apply valid_ite (hr.line m false).toValid
+        apply valid_ite (hr.line m true).toValid
+        apply valid_ite (hr.step m _ true false).toValid
+        apply valid_ite (selecting_silent m none).toValid
+        apply valid_ite (valid_ite (delete_valid r m sel (code == Model.keyBackspace)) (ValidStep.refl m))
+        apply valid_ite
+          (valid_ite (ValidStep.refl m)
+            (valid_ite (openAt_silent m sel.path).toValid
+              (placed_valid r (valid_ite (within_fold m sel.path _ 32).toValid (peer_fold m sel.path _).toValid))))
+        exact ValidStep.refl m
 
 theorem picked_valid (m made : Model) (v : Value) (h : Model.picked m v = some made) :
     ValidStep m made := by
@@ -1519,7 +1527,7 @@ theorem promptAccepted_valid (m : Model) (p : Prompt) (hp : m.prompt = some p) :
       · intro _; exact Or.inr rfl
     | save | saveAs | undo | redo | cut | copy | paste
     | goBack | goDefinition | fieldDefinition | findUses | browseCells
-    | selectParent | selectAll | toggleProjection | presetAll | presetPlain | presetRaw | openBeside | splitPane | switchPane =>
+    | selectParent | selectAll | collapse | expand | toggleProjection | presetAll | presetPlain | presetRaw | openBeside | splitPane | switchPane =>
       refine ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, ?_, ?_⟩
       · intro _ hpn _; rw [hp] at hpn; cases hpn
       · intro _; exact Or.inr rfl
@@ -1685,10 +1693,10 @@ theorem unasked_valid (w : Window) (laid : Unit → Window.Laid) (e : App.Event)
           | cons _ _ => rw [hl] at hlen; simp at hlen
       exact hfold.trans_silent ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, id⟩
   · next code mods =>
-    cases hmk : Model.menuKey w.reading w.m code with
+    cases hmk : Model.menuKey w.reading w.m code mods with
     | some m' =>
       simp only [hmk, Option.some.injEq] at h; subst h
-      exact menuKey_valid w.reading w.m m' code hp hmk
+      exact menuKey_valid w.reading w.m m' code mods hp hmk
     | none =>
       simp only [hmk, Option.some.injEq] at h; subst h
       have hmenu : w.m.menu = none := by

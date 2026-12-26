@@ -270,7 +270,7 @@ theorem return_chosen (r : Model.Reading) (m : Model) (sel : Selection)
     (f : Deui.Field) (i : Nat) (o : Model.Offer) (selected : m.selection = some sel)
     (query : sel.editing = some (.query f (some i))) (row : m.offers[i]? = some o) :
     m.key r Model.keyReturn 0 = o.take m := by
-  unfold Model.key
+  unfold Model.key Model.shortcut?
   rw [selected]
   dsimp only
   rw [query]
@@ -288,7 +288,7 @@ theorem tab_opens_picker (r : Model.Reading) (m : Model) (sel : Selection)
     (opened : m.commit.selection.any (fun s => s.editing.any (·.picker)) = true)
     (visible : r.drawn m.commit = true) :
     Model.key r m Model.keyTab 0 = m.commit := by
-  unfold Model.key
+  unfold Model.key Model.shortcut?
   rw [selected]
   dsimp only
   rw [query]
@@ -316,6 +316,33 @@ theorem container_space (m : Model) (path : Path) (v : Value)
   unfold Model.toggleContainer
   rw [Model.folding_current]
   simp [selected, Display.visibleFolds, Display.containerClosed, Display.reveals]
+
+/-- Ctrl+Up closes a foldable container and Ctrl+Down opens it. Asking
+again leaves the model alone. Neither direction edits the document. -/
+theorem container_direction (r : Model.Reading) (m : Model) (path : Path) (v : Value) (closed : Bool)
+    (selected : m.selection = some { path }) (atPath : m.at? path = some v)
+    (supported : Model.foldable m.preset v = true) :
+    let made := Model.key r m (if closed then Model.keyUp else Model.keyDown) App.Mods.control
+    Display.containerClosed made.seen.folds path = closed ∧ made.doc = m.doc ∧
+      made.selection = m.selection ∧ made.undo = m.undo ∧ made.redo = m.redo ∧
+      (Display.containerClosed m.seen.folds path = closed → made = m) := by
+  have dispatch : Model.key r m (if closed then Model.keyUp else Model.keyDown) App.Mods.control =
+      m.setFold closed := by cases closed <;> rfl
+  have target : m.foldTarget? closed =
+      (if Display.containerClosed m.seen.folds path = closed then none else some path) := by
+    cases v <;> simp [Model.foldTarget?, selected, atPath, Model.foldable] at supported ⊢
+    all_goals by_cases h : Display.containerClosed m.seen.folds path = closed <;> simp [supported, guard, h, Option.bind] <;> rfl
+  dsimp only
+  rw [dispatch, Model.setFold, target]
+  by_cases h : Display.containerClosed m.seen.folds path = closed
+  · rw [ite_eq_left h]
+    exact ⟨h, rfl, rfl, rfl, rfl, fun _ => rfl⟩
+  · rw [ite_eq_right h]
+    refine ⟨?_, rfl, rfl, rfl, rfl, fun eq => (h eq).elim⟩
+    change Display.containerClosed (Display.visibleFolds (m.folding _).paneFolds m.selection
+      (m.folding _).sectionAt) path = _
+    rw [Model.folding_current]
+    simp [selected, Display.visibleFolds, Display.containerClosed, Display.reveals]
 
 /-- **Space folds a selected section.** Only its visibility changes.
 The document, selection, undo and redo stacks stay as they were. -/
@@ -873,6 +900,31 @@ theorem current_eval (m : Model) (out : Protocol.EvalOutput) (h : m.stale = fals
 /-- Every `Command` appears in the menu bar (`Menu.all`). -/
 theorem all_covers_commands (c : Command) : c ∈ Menu.all.flatMap Menu.commands :=
   ViewLaws.all_covers_commands c
+
+/-- Home and End restart the search at opposite ends of the open menu,
+skipping disabled entries even when the menu is paged. -/
+theorem menu_ends (r : Model.Reading) (m : Model) (menu : Nat) (cursor : Option Nat)
+    (opened : m.menu = some (menu, cursor)) (first : Bool) :
+    Model.menuKey r m (if first then Model.keyHome else Model.keyEnd) 0 =
+      some (m.menuOpened menu (Menu.step (m.menuEnabled menu) none first)) := by
+  unfold Model.menuKey
+  rw [opened]
+  cases first <;> rfl
+
+/-- Every enabled command has the same effect from its shortcut while
+any menu is open as it does from the corresponding menu entry. -/
+theorem menu_shortcut (r : Model.Reading) (m : Model) (menu : Nat) (cursor : Option Nat)
+    (opened : m.menu = some (menu, cursor)) (c : Command) (enabled : m.can c = true) :
+    Model.menuKey r m c.shortcut.1.toNat.toUInt32
+        (App.Mods.control ||| (if c.shortcut.2 then App.Mods.shift else 0)) =
+      some { Model.perform r m.menuClosed c with reveal := true } := by
+  have key : Model.shortcut? c.shortcut.1.toNat.toUInt32
+      (App.Mods.control ||| (if c.shortcut.2 then App.Mods.shift else 0)) = some c := by
+    cases c <;> (try cases ‹Example›) <;> decide
+  have stays : (c.shortcut.1.toNat.toUInt32 == Model.keyF10 ||
+      c.shortcut.1.toNat.toUInt32 == Model.keyEscape || c.shortcut.1.toNat.toUInt32 == Model.keyTab) = false := by
+    cases c <;> (try cases ‹Example›) <;> decide
+  simp only [Model.menuKey, opened, stays, Bool.false_eq_true, ↓reduceIte, key, Model.menuCommand, enabled]
 
 /-- Every command's shortcut maps uniquely back to that command via `Menu.keyed?`. -/
 theorem keyed_shortcut (c : Command) :

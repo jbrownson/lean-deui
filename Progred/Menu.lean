@@ -23,6 +23,9 @@ inductive OpenRequest where
   | example (which : Example)
   deriving DecidableEq, Repr
 
+def Model.keyUp : UInt32 := 63232
+def Model.keyDown : UInt32 := 63233
+
 /-- What the menus and their keys ask for. -/
 inductive Command where
   | new
@@ -37,6 +40,8 @@ inductive Command where
   | paste
   | selectParent
   | selectAll
+  | collapse
+  | expand
   | toggleProjection
   | presetAll
   | presetPlain
@@ -67,6 +72,8 @@ def label : Command → String
   | .paste => "Paste"
   | .selectParent => "Select Parent"
   | .selectAll => "Select All"
+  | .collapse => "Collapse"
+  | .expand => "Expand"
   | .toggleProjection => "Toggle Kind Projection"
   | .presetAll => "All Projections"
   | .presetPlain => "Plain"
@@ -98,6 +105,8 @@ def shortcut : Command → Char × Bool
   | .paste => ('v', false)
   | .selectParent => ('u', false)
   | .selectAll => ('a', false)
+  | .collapse => (Char.ofNat Model.keyUp.toNat, false)
+  | .expand => (Char.ofNat Model.keyDown.toNat, false)
   | .toggleProjection => ('p', false)
   | .presetAll => ('1', false)
   | .presetPlain => ('2', false)
@@ -116,7 +125,11 @@ def shortcut : Command → Char × Bool
 
 /-- The key, as a menu shows it. -/
 def shortcutLabel (c : Command) : String :=
-  "Ctrl+" ++ (if c.shortcut.2 then "Shift+" else "") ++ c.shortcut.1.toUpper.toString
+  let name := match c with
+    | .collapse => "Up"
+    | .expand => "Down"
+    | _ => c.shortcut.1.toUpper.toString
+  "Ctrl+" ++ (if c.shortcut.2 then "Shift+" else "") ++ name
 
 end Command
 
@@ -140,7 +153,7 @@ def all : List Menu := [
     .separator, .command .selectParent, .command .selectAll]⟩,
   ⟨"View", [.command .presetAll, .command .presetPlain, .command .presetRaw,
     .command .toggleProjection, .separator,
-    .command .splitPane, .command .switchPane, .command .openBeside]⟩,
+    .command .splitPane, .command .switchPane, .command .openBeside, .separator, .command .collapse, .command .expand]⟩,
   ⟨"Navigate", [.command .goBack, .command .goDefinition, .command .findUses,
     .command .fieldDefinition, .separator, .command .browseCells]⟩,
   ⟨"Examples", [.command (.example .tour), .command (.example .projections), .command (.example .tree)]⟩]
@@ -154,6 +167,7 @@ def commands (m : Menu) : List Command :=
 
 /-- The command a key asks for, with Ctrl or Cmd held. -/
 def keyed? (code : UInt32) (shift : Bool) : Option Command :=
+  if code == 'y'.toNat.toUInt32 then some .redo else
   (all.flatMap commands).find? fun c => c.shortcut.1.toNat.toUInt32 == code && c.shortcut.2 == shift
 
 /-- The entry `by_` away from one, among those that can be done, going

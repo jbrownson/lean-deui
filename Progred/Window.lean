@@ -616,7 +616,7 @@ def unasked (w : Window) (laid : Unit → Laid) : App.Event → Option Model
       if t == " " then cursor.map fun entry => Model.menuTaken w.reading w.m menu entry else none
     | none => some { t.foldl (fun m c => Model.placed w.reading m (m.typed c)) w.m with reveal := true }
   | .key code true mods =>
-    match Model.menuKey w.reading w.m code with
+    match Model.menuKey w.reading w.m code mods with
     | some made => some made
     | none => some { Model.key w.reading w.m code mods with reveal := true }
   | .press x y 0 true clicks mods =>

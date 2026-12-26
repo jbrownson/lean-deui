@@ -846,7 +846,9 @@ driven under Xvfb):
 - **Space folds a standard list or record.** This includes Raw records
   and records with no kind. Folded containers offer a disclosure to
   reopen them. Custom projections keep control of their own contents.
-  Space on a selected container never starts a replacement query
+  View → Collapse (Ctrl+Up) and Expand (Ctrl+Down) set the fold in
+  the active pane. Repeating a direction has no effect
+  (`Spec.container_direction`). Space on a selected container never starts a replacement query
   (`Spec.container_space`). Text fields still accept a literal space.
 - **Select All expands from text to the active pane's root.** See
   `Spec.select_all_text` and `Spec.select_all_root`. For a notebook this
@@ -911,7 +913,9 @@ driven under Xvfb):
 - The editor draws File, Edit, View, Navigate and Examples. The keys
   and menu read the same list of commands (`Progred/Menu.lean`). F10
   opens File, the arrows move, Return or Space takes an entry and
-  Escape or Tab leaves. Disabled entries are dimmed. Shortcuts show
+  Escape or Tab leaves. Home and End skip disabled entries. An enabled
+  shortcut dismisses the menu and executes its own command
+  (`Spec.menu_ends`, `Spec.menu_shortcut`). Shortcuts show
   when they fit. With a menu open, hovering another heading opens it.
 - When the headings would overflow, **Menu** opens File. Click the
   arrows beside the title to change menus. In a short window, the
@@ -1277,10 +1281,6 @@ driven under Xvfb):
 
 Not here yet:
 
-- Of the [second review](rust-review/history.md#other-basics-to-take),
-  directional fold shortcuts, Home and End in menus and shortcuts while
-  menus are open remain to be done. Projections decide
-  whether to support folding.
 - Document panes share scrolling and have no draggable divider. Their
   breakpoint uses the width of the page, even for a nested pair.
 - Names made of parts.

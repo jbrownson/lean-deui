@@ -110,10 +110,15 @@ private theorem fieldKey_move_text (f : Deui.Field) (code mods : UInt32)
       simp only [h1, h2, h3, h4, h5, h6, h7, h8, h9, Bool.and_false, Bool.false_and, Bool.false_eq_true, ↓reduceIte]
     rw [this] at h; cases h
 
-private theorem moveCode_not_menuKeyed (code : UInt32) (shift : Bool)
+private theorem moveCode_shortcut (code mods : UInt32)
     (hc : [Model.keyLeft, Model.keyRight, Model.keyUp, Model.keyDown,
            Model.keyHome, Model.keyEnd, Model.keyEscape].contains code = true) :
-    Menu.keyed? code shift = none := by
+    Model.shortcut? code mods = none ∨ Model.shortcut? code mods = some .collapse ∨
+    Model.shortcut? code mods = some .expand := by
+  unfold Model.shortcut?
+  split
+  case isFalse => exact .inl rfl
+  generalize App.Mods.has mods App.Mods.shift = shift
   rcases moveCode_mem code hc with rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> cases shift <;> decide
 
 private theorem moveCode_not_return (code : UInt32)
@@ -125,7 +130,6 @@ private theorem moveCode_not_return (code : UInt32)
 private theorem moveCode_not_special (code : UInt32)
     (hc : [Model.keyLeft, Model.keyRight, Model.keyUp, Model.keyDown,
            Model.keyHome, Model.keyEnd, Model.keyEscape].contains code = true) :
-    (code == 'y'.toNat.toUInt32) = false ∧
     (code == Model.keyBackspace) = false ∧
     (code == Model.keyDelete) = false ∧
     (code == Model.keyReturn) = false ∧
@@ -153,10 +157,10 @@ private theorem promptKey_move_doc (r : Model.Reading) (m : Model) (p : Prompt) 
       · rfl
       · split <;> rfl
 
-private theorem menuKey_move_doc (r : Model.Reading) (m made : Model) (code : UInt32)
+private theorem menuKey_move_doc (r : Model.Reading) (m made : Model) (code mods : UInt32)
     (hc : [Model.keyLeft, Model.keyRight, Model.keyUp, Model.keyDown,
            Model.keyHome, Model.keyEnd, Model.keyEscape].contains code = true)
-    (h : Model.menuKey r m code = some made) : made.doc = m.doc := by
+    (h : Model.menuKey r m code mods = some made) : made.doc = m.doc := by
   unfold Model.menuKey at h
   cases hm : m.menu with
   | none =>
@@ -168,28 +172,30 @@ private theorem menuKey_move_doc (r : Model.Reading) (m made : Model) (code : UI
     simp only [hm, Option.some.injEq] at h; subst h
     split
     · rfl
-    · split
-      · rfl
-      · split
+    · rcases moveCode_shortcut code mods hc with h | h | h <;> rw [h]
+      · dsimp only
+        rw [moveCode_not_return code hc]
+        split <;> first | rfl | split <;> first | rfl | split <;> rfl
+      · dsimp only [Model.menuCommand]
+        split
+        · exact (setFold_fold (Model.menuClosed m) true).doc
         · rfl
-        · split
-          · rfl
-          · rw [moveCode_not_return code hc]; rfl
+      · dsimp only [Model.menuCommand]
+        split
+        · exact (setFold_fold (Model.menuClosed m) false).doc
+        · rfl
 
 private theorem key_move_doc (r : Model.Reading) (hr : ReadingSilent r) (m : Model) (code mods : UInt32)
     (hc : [Model.keyLeft, Model.keyRight, Model.keyUp, Model.keyDown,
            Model.keyHome, Model.keyEnd, Model.keyEscape].contains code = true) :
     (Model.key r m code mods).doc = m.doc := by
-  have ⟨hny, hnb, hnd, hnr, hnt⟩ := moveCode_not_special code hc
-  have hmk : (if (Deui.App.Mods.has mods Deui.App.Mods.control || Deui.App.Mods.has mods Deui.App.Mods.super) = true
-      then Menu.keyed? code (Deui.App.Mods.has mods Deui.App.Mods.shift) else none) = none := by
-    split
-    · exact moveCode_not_menuKeyed code _ hc
-    · rfl
+  have ⟨hnb, hnd, hnr, hnt⟩ := moveCode_not_special code hc
   unfold Model.key
   dsimp only
-  rw [hmk]
-  simp only [hny, Bool.and_false, Bool.false_eq_true, ↓reduceIte]
+  rcases moveCode_shortcut code mods hc with h | h | h <;> rw [h]
+  case inr.inl => exact (setFold_fold m true).doc
+  case inr.inr => exact (setFold_fold m false).doc
+  dsimp only
   cases hs : m.selection with
   | none =>
     dsimp only
@@ -453,10 +459,10 @@ theorem moving_doc (w : Window) (e : App.Event) (hm : moves e = true) (hns : w.m
         exact hedit w _ (hv.base.trans w.takenUp) (promptKey_move_doc w.reading w.m p code mods hc)
       | none =>
         dsimp only [Window.unasked]
-        cases hmk : Model.menuKey w.reading w.m code with
+        cases hmk : Model.menuKey w.reading w.m code mods with
         | some made =>
-          have hv := menuKey_valid w.reading w.m made code hp hmk
-          exact hedit w made (hv.base.trans w.takenUp) (menuKey_move_doc w.reading w.m made code hc hmk)
+          have hv := menuKey_valid w.reading w.m made code mods hp hmk
+          exact hedit w made (hv.base.trans w.takenUp) (menuKey_move_doc w.reading w.m made code mods hc hmk)
         | none =>
           have hmenu : w.m.menu = none := by
             unfold Model.menuKey at hmk
@@ -492,13 +498,13 @@ theorem close_dirty (w : Window) (hd : w.m.dirty = true) (hp : w.m.prompt = none
 private theorem undo_key (w : Window) (hq : quiet w) :
     DocSame w.m.undone (w.step (ctrl 'z')).m := by
   obtain ⟨hmenu, hprompt⟩ := hq
-  have hmk1 : Model.menuKey w.reading w.m 'z'.toNat.toUInt32 = none := by
+  have hmk1 : Model.menuKey w.reading w.m 'z'.toNat.toUInt32 2 = none := by
     unfold Model.menuKey
     rw [hmenu]
     have : ('z'.toNat.toUInt32 == Model.keyF10) = false := by decide
     simp only [this, Bool.false_eq_true, ↓reduceIte]
   have hkey1 : Model.key w.reading w.m 'z'.toNat.toUInt32 2 = Model.perform w.reading w.m .undo := by
-    unfold Model.key
+    unfold Model.key Model.shortcut?
     have hsh : Deui.App.Mods.has 2 Deui.App.Mods.shift = false := by decide
     have hcm : (Deui.App.Mods.has 2 Deui.App.Mods.control || Deui.App.Mods.has 2 Deui.App.Mods.super) = true := by decide
     have hkd : Menu.keyed? 'z'.toNat.toUInt32 false = some .undo := by decide
@@ -530,13 +536,13 @@ private theorem undo_key (w : Window) (hq : quiet w) :
 private theorem redo_key (w : Window) (hq : quiet w) :
     DocSame w.m.redone (w.step (ctrl 'z' true)).m := by
   obtain ⟨hmenu, hprompt⟩ := hq
-  have hmk2 : Model.menuKey w.reading w.m 'z'.toNat.toUInt32 = none := by
+  have hmk2 : Model.menuKey w.reading w.m 'z'.toNat.toUInt32 3 = none := by
     unfold Model.menuKey
     rw [hmenu]
     have : ('z'.toNat.toUInt32 == Model.keyF10) = false := by decide
     simp only [this, Bool.false_eq_true, ↓reduceIte]
   have hkey2 : Model.key w.reading w.m 'z'.toNat.toUInt32 3 = Model.perform w.reading w.m .redo := by
-    unfold Model.key
+    unfold Model.key Model.shortcut?
     have hsh : Deui.App.Mods.has 3 Deui.App.Mods.shift = true := by decide
     have hcm : (Deui.App.Mods.has 3 Deui.App.Mods.control || Deui.App.Mods.has 3 Deui.App.Mods.super) = true := by decide
     have hkd : Menu.keyed? 'z'.toNat.toUInt32 true = some .redo := by decide
@@ -857,9 +863,9 @@ private theorem escape_closes_prompt (w : Window) : (w.step (plainKey Model.keyE
     rfl
   | none =>
     dsimp only [Window.unasked]
-    cases hmk : Model.menuKey w.reading w.m Model.keyEscape with
+    cases hmk : Model.menuKey w.reading w.m Model.keyEscape 0 with
     | some made =>
-      have hv := menuKey_valid w.reading w.m made Model.keyEscape hp hmk
+      have hv := menuKey_valid w.reading w.m made Model.keyEscape 0 hp hmk
       have hds := settled_docSame (w.edited made.emitted)
       rw [hds.prompt, Window.edited_m, Editor.emitted_all w.m made (hv.base.trans w.takenUp)]
       unfold Model.menuKey at hmk
@@ -883,12 +889,12 @@ private theorem escape_closes_prompt (w : Window) : (w.step (plainKey Model.keyE
       have hkc : (Model.key w.reading w.m Model.keyEscape 0).prompt = w.m.prompt := by
         have hsh : Deui.App.Mods.has 0 Deui.App.Mods.shift = false := by decide
         have hcm : (Deui.App.Mods.has 0 Deui.App.Mods.control || Deui.App.Mods.has 0 Deui.App.Mods.super) = false := by decide
-        have ⟨hny, hnb, hnd, hnr, hnt⟩ := moveCode_not_special Model.keyEscape (by decide)
+        have ⟨hnb, hnd, hnr, hnt⟩ := moveCode_not_special Model.keyEscape (by decide)
         have hnl : (Model.keyEscape == Model.keyLeft) = false := by decide
         have hnr' : (Model.keyEscape == Model.keyRight) = false := by decide
         have hnu : (Model.keyEscape == Model.keyUp) = false := by decide
         have hnd' : (Model.keyEscape == Model.keyDown) = false := by decide
-        unfold Model.key
+        unfold Model.key Model.shortcut?
         simp only [hsh, hcm, Bool.false_eq_true, ↓reduceIte, Bool.false_and]
         cases w.m.selection with
         | none => simp [hnl, hnu, hnd', hnr', hnr, hnt]
@@ -921,14 +927,14 @@ private theorem escape_closes_menu (w : Window) (hp : w.m.prompt = none) :
   dsimp only [Window.unasked]
   cases hm : w.m.menu with
   | some mc =>
-    have hmk : Model.menuKey w.reading w.m Model.keyEscape = some (Model.menuClosed w.m) := by
+    have hmk : Model.menuKey w.reading w.m Model.keyEscape 0 = some (Model.menuClosed w.m) := by
       unfold Model.menuKey; simp [hm]
     rw [hmk]
     have hds := settled_docSame (w.edited (Model.menuClosed w.m).emitted)
     rw [hds.menu, Window.edited_m, Editor.emitted_all w.m (Model.menuClosed w.m) w.takenUp]
     rfl
   | none =>
-    have hmk : Model.menuKey w.reading w.m Model.keyEscape = none := by
+    have hmk : Model.menuKey w.reading w.m Model.keyEscape 0 = none := by
       unfold Model.menuKey
       have : (Model.keyEscape == Model.keyF10) = false := by decide
       simp [hm, this]
@@ -940,12 +946,12 @@ private theorem escape_closes_menu (w : Window) (hp : w.m.prompt = none) :
     show (Model.key w.reading w.m Model.keyEscape 0).menu = none
     have hsh : Deui.App.Mods.has 0 Deui.App.Mods.shift = false := by decide
     have hcm : (Deui.App.Mods.has 0 Deui.App.Mods.control || Deui.App.Mods.has 0 Deui.App.Mods.super) = false := by decide
-    have ⟨_, hnb, hnd, hnr, hnt⟩ := moveCode_not_special Model.keyEscape (by decide)
+    have ⟨hnb, hnd, hnr, hnt⟩ := moveCode_not_special Model.keyEscape (by decide)
     have hnl : (Model.keyEscape == Model.keyLeft) = false := by decide
     have hnr' : (Model.keyEscape == Model.keyRight) = false := by decide
     have hnu : (Model.keyEscape == Model.keyUp) = false := by decide
     have hnd' : (Model.keyEscape == Model.keyDown) = false := by decide
-    unfold Model.key
+    unfold Model.key Model.shortcut?
     simp only [hsh, hcm, Bool.false_eq_true, ↓reduceIte, Bool.false_and]
     cases w.m.selection with
     | none => simp [hnl, hnu, hnd', hnr', hnr, hnt, hm]
@@ -975,7 +981,7 @@ private theorem escape_readies (w : Window) (hq : quiet w) :
   dsimp only
   rw [hp]
   dsimp only [Window.unasked]
-  have hmk : Model.menuKey w.reading w.m Model.keyEscape = none := by
+  have hmk : Model.menuKey w.reading w.m Model.keyEscape 0 = none := by
     unfold Model.menuKey
     have : (Model.keyEscape == Model.keyF10) = false := by decide
     simp [hm, this]
@@ -990,12 +996,12 @@ private theorem escape_readies (w : Window) (hq : quiet w) :
   change (Model.key w.reading w.m Model.keyEscape 0).selection = some s at hs
   have hsh : Deui.App.Mods.has 0 Deui.App.Mods.shift = false := by decide
   have hcm : (Deui.App.Mods.has 0 Deui.App.Mods.control || Deui.App.Mods.has 0 Deui.App.Mods.super) = false := by decide
-  have ⟨_, hnb, hnd, hnr, hnt⟩ := moveCode_not_special Model.keyEscape (by decide)
+  have ⟨hnb, hnd, hnr, hnt⟩ := moveCode_not_special Model.keyEscape (by decide)
   have hnl : (Model.keyEscape == Model.keyLeft) = false := by decide
   have hnr' : (Model.keyEscape == Model.keyRight) = false := by decide
   have hnu : (Model.keyEscape == Model.keyUp) = false := by decide
   have hnd' : (Model.keyEscape == Model.keyDown) = false := by decide
-  unfold Model.key at hs
+  unfold Model.key Model.shortcut? at hs
   simp only [hsh, hcm, Bool.false_eq_true, ↓reduceIte, Bool.false_and] at hs
   cases hsel : w.m.selection with
   | none =>
@@ -1034,7 +1040,7 @@ private theorem escape_clears (w : Window) (hq : quiet w) (hr : EscapeReady w.m)
   dsimp only
   rw [hp]
   dsimp only [Window.unasked]
-  have hmk : Model.menuKey w.reading w.m Model.keyEscape = none := by
+  have hmk : Model.menuKey w.reading w.m Model.keyEscape 0 = none := by
     unfold Model.menuKey
     have : (Model.keyEscape == Model.keyF10) = false := by decide
     simp [hm, this]
@@ -1046,12 +1052,12 @@ private theorem escape_clears (w : Window) (hq : quiet w) (hr : EscapeReady w.m)
   show (Model.key w.reading w.m Model.keyEscape 0).selection = none
   have hsh : Deui.App.Mods.has 0 Deui.App.Mods.shift = false := by decide
   have hcm : (Deui.App.Mods.has 0 Deui.App.Mods.control || Deui.App.Mods.has 0 Deui.App.Mods.super) = false := by decide
-  have ⟨_, hnb, hnd, hnr, hnt⟩ := moveCode_not_special Model.keyEscape (by decide)
+  have ⟨hnb, hnd, hnr, hnt⟩ := moveCode_not_special Model.keyEscape (by decide)
   have hnl : (Model.keyEscape == Model.keyLeft) = false := by decide
   have hnr' : (Model.keyEscape == Model.keyRight) = false := by decide
   have hnu : (Model.keyEscape == Model.keyUp) = false := by decide
   have hnd' : (Model.keyEscape == Model.keyDown) = false := by decide
-  unfold Model.key
+  unfold Model.key Model.shortcut?
   simp only [hsh, hcm, Bool.false_eq_true, ↓reduceIte, Bool.false_and]
   cases hsel : w.m.selection with
   | none => simp [hnl, hnu, hnd', hnr', hnr, hnt, hsel]
@@ -2253,7 +2259,7 @@ theorem key_shows (w : Window) (code mods : UInt32)
     cases hf : (code == Model.keyF10) with
     | false => rfl
     | true =>
-      have hmk : Model.menuKey w.reading w.m code =
+      have hmk : Model.menuKey w.reading w.m code mods =
           some (Model.menuOpened w.m 0 (Menu.step (Model.menuEnabled w.m 0) none true)) := by
         unfold Model.menuKey
         rw [hm]
@@ -2278,7 +2284,7 @@ theorem key_shows (w : Window) (code mods : UInt32)
       have hq1 := hq'.1
       rw [hmenu'] at hq1
       cases hq1
-  have hmk : Model.menuKey w.reading w.m code = none := by
+  have hmk : Model.menuKey w.reading w.m code mods = none := by
     unfold Model.menuKey
     rw [hm]
     simp [hnotF10]

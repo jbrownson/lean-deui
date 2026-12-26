@@ -656,6 +656,13 @@ private def checkCards (check : Bool → String → IO Unit)
     let mut w ← play start "<f10>"
     for i in [:Menu.all.length] do
       let some menu := Menu.all[i]? | throw (IO.userError "Missing menu")
+      let enabled := menu.commands.zipIdx.filter fun (c, _) => w.m.can c
+      for (key, expected) in [("<end>", enabled.getLast?), ("<home>", enabled.head?)] do
+        w ← play w key
+        let cursor := expected.map Prod.snd
+        check (w.m.menu == some (i, cursor) &&
+          cursor.all fun k => (w.laid.roomOf (.menu (Menu.entryTag + k))).isSome)
+          s!"{key} skips disabled entries in {menu.label} at {size}"
       for _ in [:menu.commands.length] do
         visible w
         let some (index, cursor) := w.m.menu | throw (IO.userError "Menu closed")
@@ -681,6 +688,11 @@ private def checkCards (check : Bool → String → IO Unit)
     visible dirty
     check (dirty.m.prompt.isSome && (← click dirty (.prompt Prompt.cancelTag)).m.dirty)
       "Cancel discard in a narrow window"
+  let raw ← play tour "<f10> <end> <c-3>"
+  let prompt ← play raw "<f10> <c-s-s>"
+  check (raw.m.menu.isNone && raw.m.preset == .raw && !raw.m.quitAsked &&
+    prompt.m.menu.isNone && prompt.m.prompt.isSome)
+    "Shortcuts close the open menu and run their own command, including Shift"
   let small ← play tour "%180,120"
   let file ← click small (.menu 0)
   let edit ← click file (.menu (Menu.switchTag + 1))
@@ -741,6 +753,12 @@ private def checkContainers (check : Bool → String → IO Unit)
       closed.m.selection == w.m.selection && closed.m.undo.length == w.m.undo.length &&
       text (← play closed "<space>") == text w)
       "Space toggles the selected container and never starts a replacement"
+    let collapsed ← play w "<c-up> <c-up>"
+    let expanded ← play collapsed "<f10> <c-down> <c-down>"
+    check (text collapsed == text closed && text expanded == text w && expanded.m.menu.isNone &&
+      expanded.m.selection == w.m.selection && sameDocument w.m.doc expanded.m.doc &&
+      expanded.m.undo.length == w.m.undo.length)
+      "Directional folding is idempotent and shares the Space disclosure"
     let some (at_, room) := closed.page.selectedRoom | throw (IO.userError "No closed container")
     let point := closed.origin + at_
     let opened ← play closed s!"@{point.x.count + min 3 room.width.count},{point.y.count}"

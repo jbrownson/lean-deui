@@ -903,3 +903,12 @@ open Progred in
     if let .example which := command then
       if let .error problem ← GidText.parse which.source then
         throw (IO.userError s!"{command.label}: {problem}")
+
+/-- info: 'Progred.Spec.container_direction' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.container_direction
+
+/-- info: 'Progred.Spec.menu_ends' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.menu_ends
+
+/-- info: 'Progred.Spec.menu_shortcut' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.menu_shortcut

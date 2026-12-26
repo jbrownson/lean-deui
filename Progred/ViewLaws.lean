@@ -46,7 +46,7 @@ theorem key_command_perform (r : Model.Reading) (m : Model) (c : Command) :
     Model.key r m c.shortcut.1.toNat.toUInt32
         (App.Mods.control ||| (if c.shortcut.2 then App.Mods.shift else 0)) =
       Model.perform r m c := by
-  unfold Model.key
+  unfold Model.key Model.shortcut?
   have hshift : Deui.App.Mods.has (App.Mods.control ||| (if c.shortcut.2 then App.Mods.shift else 0))
       App.Mods.shift = c.shortcut.2 := by cases c <;> (try cases ‹Example›) <;> decide
   have hcmd : (Deui.App.Mods.has (App.Mods.control ||| (if c.shortcut.2 then App.Mods.shift else 0))
@@ -57,7 +57,7 @@ theorem key_command_perform (r : Model.Reading) (m : Model) (c : Command) :
 theorem menuTaken_disabled (r : Model.Reading) (m : Model) (menu entry : Nat) (c : Command)
     (hat : (Menu.all[menu]?).bind (fun x => x.commands[entry]?) = some c) (hdis : m.can c = false) :
     Model.menuTaken r m menu entry = m := by
-  simp [Model.menuTaken, hat, hdis]
+  simp [Model.menuTaken, Model.menuCommand, hat, hdis]
 
 private theorem restDrawn_keeps (r : Model.Reading) (m : Model) (path : Path) :
     (Model.restDrawn r m path).doc = m.doc ∧
@@ -513,7 +513,7 @@ theorem controlReturn_field (r : Model.Reading) (m : Model) (p : Path) (held : R
     have shift : App.Mods.has App.Mods.control App.Mods.shift = false := by decide
     have cmd : App.Mods.has App.Mods.control App.Mods.control = true := by decide
     have enter : Menu.keyed? 13 false = none := by decide
-    simp [Model.key, shift, cmd, enter, hs, hw, Model.keyReturn, Model.keyLeft, Model.keyRight,
+    simp [Model.key, Model.shortcut?, shift, cmd, enter, hs, hw, Model.keyReturn, Model.keyLeft, Model.keyRight,
       Model.keyUp, Model.keyDown, Model.keyTab, Model.keyEscape, Model.keyBackspace, Model.keyDelete]
   rw [entered]
   have chosen : Model.within m p false = m.openAt p .label := by rw [Model.within, hr]
@@ -841,7 +841,7 @@ theorem shiftReturn_newline (r : Model.Reading) (m : Model) (sel : Selection) (e
       Deui.App.Mods.has App.Mods.shift App.Mods.super) = false := by decide
   have hnn : (sel.path.getLast? != some (.key Kinds.name)) = true := by
     simp [bne_iff_ne, hnotname]
-  unfold Model.key
+  unfold Model.key Model.shortcut?
   simp only [hshift, hcmd, Bool.false_eq_true, ↓reduceIte, Bool.false_and, hsel, hed, hnp, Model.multiline, hstage,
     hnn, htxt, hwr, beq_self_eq_true, Bool.not_false, Bool.and_self]
   rw [hfk]

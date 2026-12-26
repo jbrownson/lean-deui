@@ -3,8 +3,8 @@
 **Open issues from the [history and replay pass](history.md)**
 
 Both Cut problems have [regression checks and laws](../laws.md#43-cut-then-paste-gives-the-document-back).
-[Completion and navigation](history.md#other-basics-to-take) still differ.
-The review's folding suggestions depend on what each projection supports.
+The [menu, fold and number-drag follow-ups](history.md#other-basics-to-take)
+have landed. Folding stays specific to projections that support it.
 
 The [original counts](decisions.md#review-counts) track decisions for
 141 **Discuss** rows and 79 **Present** rows. They omit 192 **Take**

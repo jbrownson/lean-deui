@@ -13,8 +13,9 @@ Return after mouse and keyboard choice, escaping insertions on either
 side, directional deletion, Ctrl+A in fields and panes, folding standard
 lists and records with Space, and the Ctrl/Cmd preview for number dragging.
 [The port notes](../progred-port.md#where-it-stands-against-the-rust-version)
-describe the current behavior. Directional fold shortcuts, changes to
-menu keys and a special drag cursor remain separate. The observations
+describe the current behavior. Ctrl+Up and Ctrl+Down now set folds,
+menus accept Home, End and command shortcuts, and number drags use
+the system horizontal cursor. The observations
 below describe the reviewed revisions.
 
 At review time, cutting a field and immediately pasting can replace its entire record. A refused clipboard write can also leave the value deleted. These are independent failures. The first occurs with a working clipboard, the second even in a list where the paste target is correct.

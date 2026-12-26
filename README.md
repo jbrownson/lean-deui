@@ -577,7 +577,8 @@ leaving a hole where the projection allows one. In a list, Backspace leaves
 the hole towards the previous element and Delete towards the next.
 
 Space folds or opens a selected cell, section, ordinary list or record
-without a kind. In Raw it works on all records. Click the triangle on a collapsed
+without a kind. In Raw it works on all records. Use Ctrl+Up to collapse
+or Ctrl+Down to expand from the keyboard. Click the triangle on a collapsed
 list or record to reopen it. A section's triangle toggles its body and its
 title stays editable. Following a drawing link into a folded container
 reveals it until the selection leaves. Each pane keeps its own folds.
@@ -595,7 +596,9 @@ where there's none by its path, typed in the window; the file's name is in
 the window's title and at the bar's right, marked while there are changes
 that aren't saved, and what would lose those asks first.
 Click a menu heading, or press F10 and use the arrows, Return to take
-an entry, Escape to leave. In a narrow window, click **Menu** and use
+an entry, Escape to leave. Home and End jump to the first and last
+enabled entries. Command shortcuts still work with a menu open.
+In a narrow window, click **Menu** and use
 the arrows beside the title to switch menus. In a short window, the up
 and down arrows on the menu turn pages. Shortcuts appear where they fit.
 

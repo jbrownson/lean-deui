@@ -816,6 +816,28 @@ def toggleContainer (m : Model) (path : Path) : Model :=
   let closed := Display.containerClosed m.seen.folds path
   m.folding ((path, !closed) :: m.paneFolds.filter (·.1 != path))
 
+/-- A fold belongs to this pane and this occurrence. A text caret,
+a picker and a parameter drawn just for its type have no disclosure. -/
+def foldTarget? (m : Model) (closed : Bool) : Option Path := do
+  let sel ← m.selection
+  guard (sel.editing.isNone && sel.stage == .edge)
+  let v ← m.at? sel.path
+  let alreadyClosed ← match v with
+    | .cell c => do
+      guard (!bindingSite sel.path && (m.doc.lookup? m.library c).isSome)
+      let plain := ((m.at? sel.path.dropLast).bind (·.kind?)).isNone
+      pure (!Display.isOpen m.shown sel.path c plain)
+    | _ => do
+      guard (foldable m.preset v)
+      pure (Display.containerClosed m.seen.folds sel.path)
+  guard (alreadyClosed != closed)
+  pure sel.path
+
+def setFold (m : Model) (closed : Bool) : Model :=
+  match m.foldTarget? closed with
+  | none => m
+  | some path => m.folding ((path, closed) :: m.paneFolds.filter (·.1 != path))
+
 /-- The annotation a colon asks for on a cell. After a parameter's
 type, a second colon reaches the enclosing function's result type. -/
 def annotationAt? (m : Model) (path : Path) : Option Path :=
@@ -1269,8 +1291,6 @@ def keyTab : UInt32 := 9
 def keyEscape : UInt32 := 27
 def keyBackspace : UInt32 := 127
 def keyDelete : UInt32 := 63272
-def keyUp : UInt32 := 63232
-def keyDown : UInt32 := 63233
 def keyLeft : UInt32 := 63234
 def keyRight : UInt32 := 63235
 def keyHome : UInt32 := 63273
@@ -1740,6 +1760,8 @@ def can (m : Model) : Command → Bool
   | .paste => m.selection.isSome
   | .selectParent => m.parentPath?.isSome
   | .selectAll => m.selectText?.isSome || (m.at? m.paneRoot).isSome
+  | .collapse => (m.foldTarget? true).isSome
+  | .expand => (m.foldTarget? false).isSome
   | .toggleProjection => m.projectionKind?.isSome
   | .presetAll => m.preset != .all
   | .presetPlain => m.preset != .plain
@@ -1835,6 +1857,8 @@ def perform (r : Reading) (m : Model) : Command → Model
     | some path =>
       let parent := restDrawn r m path
       if parent.selection.isSome then parent else m
+  | .collapse => m.setFold true
+  | .expand => m.setFold false
   | .toggleProjection =>
     match m.projectionKind? with
     | none => m
@@ -1898,19 +1922,27 @@ def menuOpened (m : Model) (menu : Nat) (cursor : Option Nat) : Model :=
 
 def menuClosed (m : Model) : Model := { m with menu := none }
 
+/-- A shortcut and an entry use the same enablement and dismissal rules. -/
+def menuCommand (r : Reading) (m : Model) (c : Command) : Model :=
+  if m.can c then { perform r (menuClosed m) c with reveal := true } else m
+
 /-- An entry of the open menu taken: the menu closes, and its command is
 done, if it can be. -/
 def menuTaken (r : Reading) (m : Model) (menu entry : Nat) : Model :=
   match (Menu.all[menu]?).bind fun x => x.commands[entry]? with
-  | some c => if m.can c then { perform r (menuClosed m) c with reveal := true } else m
+  | some c => menuCommand r m c
   | none => m
 
+def shortcut? (code mods : UInt32) : Option Command :=
+  if Deui.App.Mods.has mods Deui.App.Mods.control || Deui.App.Mods.has mods Deui.App.Mods.super
+  then Menu.keyed? code (Deui.App.Mods.has mods Deui.App.Mods.shift) else none
+
 /-- A key, if the menu bar takes it. F10 opens the first menu, on its
-first entry, or closes the one that's open. While one is open the keys are
-its own: Up and Down go over the entries that can be done, going round;
+first entry, or closes the one that's open. Shortcuts still work.
+Home and End go to the first and last enabled entries. Up and Down go over the entries that can be done, going round;
 Left and Right to the menus beside; Return takes the entry; Escape and
 Tab close it. -/
-def menuKey (r : Reading) (m : Model) (code : UInt32) : Option Model :=
+def menuKey (r : Reading) (m : Model) (code mods : UInt32) : Option Model :=
   match m.menu with
   | none => if code == keyF10 then some (menuOpened m 0 (Menu.step (menuEnabled m 0) none true)) else none
   | some (menu, cursor) =>
@@ -1918,8 +1950,11 @@ def menuKey (r : Reading) (m : Model) (code : UInt32) : Option Model :=
     let count := Menu.all.length
     some <|
       if code == keyF10 || code == keyEscape || code == keyTab then menuClosed m
-      else if code == keyDown then menuOpened m menu (Menu.step enabled cursor true)
-      else if code == keyUp then menuOpened m menu (Menu.step enabled cursor false)
+      else if let some c := shortcut? code mods then menuCommand r m c
+      else if code == keyDown || code == keyHome then
+        menuOpened m menu (Menu.step enabled (if code == keyHome then none else cursor) true)
+      else if code == keyUp || code == keyEnd then
+        menuOpened m menu (Menu.step enabled (if code == keyEnd then none else cursor) false)
       else if code == keyRight || code == keyLeft then
         let next := (if code == keyRight then menu + 1 else menu + count - 1) % count
         menuOpened m next (Menu.step (menuEnabled m next) none true)
@@ -2050,11 +2085,9 @@ def key (r : Reading) (m : Model) (code mods : UInt32) : Model :=
   let shift := Deui.App.Mods.has mods Deui.App.Mods.shift
   let command := Deui.App.Mods.has mods Deui.App.Mods.control || Deui.App.Mods.has mods Deui.App.Mods.super
   -- A command's key, as the menus show it; and Ctrl+Y, which is redo too.
-  match (if command then Menu.keyed? code shift else none) with
+  match shortcut? code mods with
   | some c => perform r m c
   | none =>
-  if command && code == 'y'.toNat.toUInt32 then perform r m .redo
-  else
   match m.selection with
   | none =>
     let enter := code == keyReturn && !command && !shift &&
