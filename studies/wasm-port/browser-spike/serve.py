@@ -8,5 +8,7 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_header('Cross-Origin-Embedder-Policy','require-corp')
         super().end_headers()
 server=ThreadingHTTPServer(('127.0.0.1',8000),Handler)
-print('Open http://127.0.0.1:8000/browser-spike/editor.html?aot=1')
+profile=Path('project/wasm-profile')
+forward=profile.is_file() and profile.read_text().strip()=='current'
+print('Open http://127.0.0.1:8000/browser-spike/editor.html?aot=1'+('&forward=1' if forward else ''))
 server.serve_forever()

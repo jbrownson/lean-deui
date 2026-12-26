@@ -1,11 +1,11 @@
 from pathlib import Path
 import shutil,json,re,sys
 p=Path(__file__).resolve().parent.parent;root=p/'toolchain-wasm/lib/lean'
-for d in ('Deui','Progred'):
+for d in ('Deui','Progred','Embedded'):
  if (p/'project/out'/d).exists():shutil.copytree(p/'project/out'/d,root/d,dirs_exist_ok=True)
 for f in (p/'module-cad').glob('HostBootstrap.*'):
  if not f.name.endswith('.lean'):shutil.copy2(f,root/f.name)
-for kind,modules,private in [('editor',('Init','Std','Lean','HostBootstrap','Deui','Progred'),True),('cad',('Init','Std','Lean','CAD'),False),('init',('Init',),False),('cadnarrow',('Init','CADNarrowPublic'),False)]:
+for kind,modules,private in [('editor',('Init','Std','Lean','HostBootstrap','Deui','Progred','Embedded'),True),('cad',('Init','Std','Lean','CAD'),False),('init',('Init',),False),('cadnarrow',('Init','CADNarrowPublic'),False)]:
  files=[]
  for m in modules:
   for f in [*root.glob(m+'.*'),*root.joinpath(m).rglob('*')]:

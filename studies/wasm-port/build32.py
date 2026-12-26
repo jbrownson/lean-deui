@@ -35,6 +35,16 @@ done=set();failed=set();running={};fingerprints={}
 def path(m):return out.joinpath(*m.split('.')).with_suffix('.olean')
 def cpath(m):return base/'aot-spike/generated'/(m+'.c')
 def stamp(m):return stamps/(m+'.json')
+def external_inputs(m):
+    # The current Embedded leaf modules use include_str; hashing Lean source
+    # alone would miss changes to the actual bundled GID documents.
+    result={}
+    for name in re.findall(r'\binclude_str\s+"([^"\r\n]+)"',src[m].read_text()):
+        p=(src[m].parent/name).resolve()
+        if not p.is_relative_to(root.resolve()) or not p.is_file():
+            raise RuntimeError(f'Invalid include_str input {name} in {m}')
+        result[str(p.relative_to(root.resolve()))]=digest(p)
+    return result
 def required(m):return [path(m)]+([cpath(m)] if args.emit_c else [])
 def outputs(m):
     o=path(m)
@@ -42,7 +52,7 @@ def outputs(m):
     sidecars += list(o.parent.glob(o.with_suffix('.ir').name+'*'))
     return sorted(set(required(m)+[s for s in sidecars if s.is_file()]))
 def expected(m):
-    return key({'compiler':compiler,'module':m,'source':digest(src[m]),'deps':{d:fingerprints[d] for d in deps[m] if d in need}})
+    return key({'compiler':compiler,'module':m,'source':digest(src[m]),'external_inputs':external_inputs(m),'deps':{d:fingerprints[d] for d in deps[m] if d in need}})
 def output_hashes(m):return {str(p.relative_to(base)):digest(p) for p in outputs(m)}
 def fingerprint(m,k):return key({'input':k,'outputs':output_hashes(m)})
 def cached(m,k):
@@ -72,6 +82,8 @@ def build(m,k):
         if log.exists():print(log.read_text()[-4000:],flush=True)
         for p in outputs(m):p.unlink(missing_ok=True)
     return ok,time.monotonic()-start,k
+closure=root/'ci-closure.json'
+closure.unlink(missing_ok=True)
 with concurrent.futures.ThreadPoolExecutor(max_workers=args.j) as ex:
     while len(done|failed)<len(need):
         progress=False
@@ -96,4 +108,6 @@ with concurrent.futures.ThreadPoolExecutor(max_workers=args.j) as ex:
             print('dependency deadlock',need-done-failed,flush=True);break
 print(f'build summary {len(done)} succeeded, {len(failed)} failed, {len(need)} total',flush=True)
 for m in failed:print('failed',m)
+if args.emit_c and not failed and len(done)==len(need):
+    closure.write_text(json.dumps({'targets':args.target,'modules':sorted(need),'fingerprints':fingerprints},indent=2))
 raise SystemExit(bool(failed) or len(done)<len(need))

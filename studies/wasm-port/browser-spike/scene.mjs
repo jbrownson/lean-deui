@@ -47,17 +47,25 @@ function delimiter(ctx,s){
   else {ctx.moveTo(bow,top);ctx.bezierCurveTo(bow*.25,top,bow*.6,mid,bow*.04,mid);ctx.bezierCurveTo(bow*.6,mid,bow*.25,bot,bow,bot);}
   ctx.stroke();ctx.restore();
 }
+// SceneEdit preserves unaffected shape objects, including through group
+// translation. Keep the decoded pixels for that object's lifetime rather
+// than allocating and decoding a megabyte on every pointer motion. Exact
+// content and dimensions guard against mutation; weak keys let removed
+// scene objects release their resource without a second identity registry.
+const rasterCache=new WeakMap();
 function raster(ctx,s){
   const [,x,y,w,h,columns,rows,hex]=s;
   if(!w||!h||!columns||!rows||hex.length!==columns*rows*8)return;
-  // The source shape is explicit RGBA. Draw to a temporary image, then scale
-  // and clip through the same group transforms as any other shape.
-  const source=typeof OffscreenCanvas==='function'?new OffscreenCanvas(columns,rows):Object.assign(document.createElement('canvas'),{width:columns,height:rows});
-  const buf=new Uint8ClampedArray(columns*rows*4);
-  for(let i=0;i<buf.length;i++)buf[i]=parseInt(hex.slice(i*2,i*2+2),16);
-  source.getContext('2d').putImageData(new ImageData(buf,columns,rows),0,0);
+  let cached=rasterCache.get(s);
+  if(!cached||cached.columns!==columns||cached.rows!==rows||cached.hex!==hex){
+    const source=typeof OffscreenCanvas==='function'?new OffscreenCanvas(columns,rows):Object.assign(document.createElement('canvas'),{width:columns,height:rows});
+    const buf=new Uint8ClampedArray(columns*rows*4);
+    for(let i=0;i<buf.length;i++)buf[i]=parseInt(hex.slice(i*2,i*2+2),16);
+    source.getContext('2d').putImageData(new ImageData(buf,columns,rows),0,0);
+    cached={source,columns,rows,hex};rasterCache.set(s,cached);
+  }
   ctx.imageSmoothingEnabled=true;
-  ctx.drawImage(source,x,y,w,h);
+  ctx.drawImage(cached.source,x,y,w,h);
 }
 function shape(ctx,s){
   switch(s[0]){
