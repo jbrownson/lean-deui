@@ -53,3 +53,12 @@ replace_exact('Progred/WasmSession.lean','  enableInitializersExecution\n  let r
   '  IO.println "WASM DEBUG dynamic runtime import begin"\n  enableInitializersExecution\n  let rt : Run.Runtime')
 replace_exact('Progred/WasmSession.lean','  startIn rt source preset',
   '  IO.println "WASM DEBUG dynamic runtime import complete"\n  startIn rt source preset')
+
+# Actual stack trace from CI run 52022823338 identifies non-tail Gid spelling.
+# Overlay the identical proven native fix on the pinned current snapshot.
+replace_exact('Progred/GidText/Token.lean', "/-! ## Reading -/", "/-- Stack-safe spelling: append each piece and its exact word separator to\nthe reverse accumulator, then reverse once. The specification above is\nunchanged and the theorem below identifies the two byte-for-byte. -/\ndef spellFast.go : List Piece → List Char → List Char\n  | [], acc => acc.reverse\n  | p :: rest, acc =>\n    let chunk := p.chars ++ (if p.wordy && (rest.head?.any (·.wordy)) then [' '] else [])\n    go rest (List.reverseAux chunk acc)\n\ndef spellFast (ps : List Piece) : List Char := spellFast.go ps []\n\nprivate theorem spellFast_go_eq (ps : List Piece) (acc : List Char) :\n    spellFast.go ps acc = acc.reverse ++ spell ps := by\n  induction ps generalizing acc with\n  | nil => simp [spellFast.go, spell]\n  | cons p rest ih =>\n    rw [spellFast.go, ih]\n    simp [List.reverseAux_eq, List.append_assoc, spell]\n\ntheorem spellFast_eq (ps : List Piece) : spellFast ps = spell ps := by\n  simp [spellFast, spellFast_go_eq]\n\n/-! ## Reading -/")
+replace_exact('Progred/GidText.lean', "String.ofList (spell (File.of d lib).pieces)", "String.ofList (spellFast (File.of d lib).pieces)")
+f=root/'Progred/GidText.lean';s=f.read_text()
+old="rw [write, String.toList_ofList]";new="rw [write, String.toList_ofList, spellFast_eq]"
+if s.count(old)!=2: raise SystemExit('Unexpected GID write proof anchors')
+f.write_text(s.replace(old,new))

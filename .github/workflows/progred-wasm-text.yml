@@ -1,0 +1,84 @@
+name: Progred standalone Wasm text parity
+on:
+  push:
+    branches: [dot/complete-progred]
+    paths:
+      - '.github/workflows/progred-wasm-text.yml'
+      - 'studies/wasm-port/text-port/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: progred-text-parity-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  text:
+    if: github.ref == 'refs/heads/dot/complete-progred'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 65
+    defaults:
+      run:
+        shell: bash
+        working-directory: studies/wasm-port
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - name: Host tools and real Chromium
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends zstd unzip cmake binutils g++ gnupg python3-venv libgmp10 libuv1t64
+          python3 -m venv "$RUNNER_TEMP/progred-text-venv"
+          "$RUNNER_TEMP/progred-text-venv/bin/pip" install 'playwright==1.55.0'
+          "$RUNNER_TEMP/progred-text-venv/bin/playwright" install --with-deps chromium
+          echo "$RUNNER_TEMP/progred-text-venv/bin" >> "$GITHUB_PATH"
+          df -h .; free -h
+      - uses: actions/cache@v4
+        id: text-toolchains
+        with:
+          path: |
+            studies/wasm-port/emsdk/upstream
+            studies/wasm-port/text-port/parity-build/lean-native
+            studies/wasm-port/text-port/parity-build/lean-wasm
+          key: text-only-sdk-v1-lean434-5d69741-em4022-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('studies/wasm-port/text-port/fetch-parity-runtime.sh','studies/wasm-port/recovery/fetch-emsdk.sh') }}
+      - name: Obtain exact runtime libraries only, no Lean editor build
+        run: |
+          if [ '${{ steps.text-toolchains.outputs.cache-hit }}' != 'true' ]; then
+            bash recovery/fetch-emsdk.sh
+            bash text-port/fetch-parity-runtime.sh fetch
+          fi
+          cat > emsdk/local-config.py <<CONFIG
+          LLVM_ROOT = '$PWD/emsdk/upstream/bin'
+          BINARYEN_ROOT = '$PWD/emsdk/upstream'
+          EMSCRIPTEN_ROOT = '$PWD/emsdk/upstream/emscripten'
+          NODE_JS = ['$(command -v node)']
+          CACHE = '$PWD/emsdk/upstream/emscripten/cache'
+          CONFIG
+          bash text-port/fetch-parity-runtime.sh verify
+          EM_CONFIG="$PWD/emsdk/local-config.py" emsdk/upstream/emscripten/emcc --version
+      - name: Build pinned HB/ICU and exact text adapter+bridge
+        run: |
+          set -o pipefail
+          mkdir -p text-port/parity-build/evidence
+          python3 -u recovery/measured.py bash text-port/standalone-build.sh 2>&1 | tee text-port/parity-build/evidence/build.log
+      - name: Native and real browser Worker parity
+        run: |
+          set -o pipefail
+          python3 -u recovery/measured.py python3 -u text-port/parity-run.py 2>&1 | tee text-port/parity-build/evidence/parity.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: progred-standalone-text-parity-evidence
+          retention-days: 3
+          compression-level: 3
+          path: |
+            studies/wasm-port/text-port/parity-build/evidence/**
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: progred-standalone-text-parity
+          retention-days: 3
+          compression-level: 3
+          path: |
+            studies/wasm-port/text-port/parity-build/wasm/probe.js
+            studies/wasm-port/text-port/parity-build/wasm/probe.wasm
+            studies/wasm-port/text-port/parity-build/wasm/probe.data

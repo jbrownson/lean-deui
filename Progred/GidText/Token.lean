@@ -86,6 +86,28 @@ def spell : List Piece → List Char
   | [] => []
   | p :: rest => p.chars ++ (if p.wordy && (rest.head?.any (·.wordy)) then [' '] else []) ++ spell rest
 
+/-- Stack-safe spelling: append each piece and its exact word separator to
+the reverse accumulator, then reverse once. The specification above is
+unchanged and the theorem below identifies the two byte-for-byte. -/
+def spellFast.go : List Piece → List Char → List Char
+  | [], acc => acc.reverse
+  | p :: rest, acc =>
+    let chunk := p.chars ++ (if p.wordy && (rest.head?.any (·.wordy)) then [' '] else [])
+    go rest (List.reverseAux chunk acc)
+
+def spellFast (ps : List Piece) : List Char := spellFast.go ps []
+
+private theorem spellFast_go_eq (ps : List Piece) (acc : List Char) :
+    spellFast.go ps acc = acc.reverse ++ spell ps := by
+  induction ps generalizing acc with
+  | nil => simp [spellFast.go, spell]
+  | cons p rest ih =>
+    rw [spellFast.go, ih]
+    simp [List.reverseAux_eq, List.append_assoc, spell]
+
+theorem spellFast_eq (ps : List Piece) : spellFast ps = spell ps := by
+  simp [spellFast, spellFast_go_eq]
+
 /-! ## Reading -/
 
 /-- The character a backslash and this one stand for, in a text. -/

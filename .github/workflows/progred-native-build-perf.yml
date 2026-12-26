@@ -7,6 +7,8 @@ on:
       - 'Spike/native-font-deps.py'
       - 'studies/native-build-scaling/**'
       - 'lakefile.lean'
+      - 'Progred/GidText.lean'
+      - 'Progred/GidText/**'
       - 'lean-toolchain'
       - 'native/text.c'
       - 'native/text.h'
