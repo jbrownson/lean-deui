@@ -1,0 +1,6 @@
+#!/bin/sh
+here="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+tc="$here/toolchain32"; lib="$here/deb32/root/usr/lib/i386-linux-gnu"
+export LEAN_SYSROOT="$tc"
+export LEAN_PATH="$tc/lib/lean${LEAN_PATH:+:$LEAN_PATH}"
+exec "$here/qemu/usr/bin/qemu-i386" "$here/deb32/root/usr/lib/ld-linux.so.2" --library-path "$tc/lib/lean:$tc/lib:$lib" "$tc/bin/lean" "$@"

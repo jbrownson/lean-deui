@@ -259,6 +259,7 @@
     "unit_vector": 4c995e5aff02e342b1bee6b4822556d0,
     "unit_vector_point": 4464ba5d4067961ea308c26ec63c7d0a,
     "valid": 2e2a67d7c850e184c9b9dce35553dbb9,
+    "geometry_valid": e1023c41a301203de74e2a7c31994a16,
     "value": 5adde9ececa6ad57c81a3b2907e75e08,
     "valueWrapper": f615f8d777294ffd9e5296faf34edd9d,
     "world_x": 0f3243b2f544bcf1389b09c8682178fc,
@@ -1103,6 +1104,46 @@
         },
       },
     },
+    geometry_valid: {
+      isa: lambda,
+      name: "valid geometry",
+      params: [],
+      body: {
+        isa: call, function: and,
+        and_a: {
+          isa: call, function: and,
+          and_a: {
+            isa: call, function: less,
+            less_a: {isa: f64, bytes: 0x0000000000000000}, less_b: size_mm,
+          },
+          and_b: {
+            isa: call, function: and,
+            and_a: {isa: call, function: less,
+              less_a: {isa: f64, bytes: 0x0000000000000000}, less_b: chamfer_mm},
+            and_b: {isa: call, function: less,
+              less_a: chamfer_mm,
+              less_b: {isa: call, function: divide,
+                divide_a: size_mm, divide_b: {isa: f64, bytes: 0x0000000000000040}}},
+          },
+        },
+        and_b: {
+          isa: call, function: and,
+          and_a: {isa: call, function: less,
+            less_a: {isa: f64, bytes: 0xf168e388b5f8e4be}, less_b: control_depth},
+          and_b: {
+            isa: call, function: less,
+            less_a: {isa: call, function: divide,
+              divide_a: control_depth, divide_b: {isa: f64, bytes: 0x0000000000001040}},
+            less_b: {isa: call, function: divide,
+              divide_a: {isa: call, function: subtract,
+                subtract_a: {isa: call, function: divide,
+                  divide_a: size_mm, divide_b: {isa: f64, bytes: 0x0000000000000040}},
+                subtract_b: chamfer_mm},
+              divide_b: {isa: f64, bytes: 0x0000000000000040}},
+          },
+        },
+      },
+    },
     valid: {
       isa: lambda,
       name: "valid dimensions",
@@ -1344,7 +1385,7 @@
         analytic_preview_size: size_mm,
         analytic_preview_material: material,
         analytic_preview_resolution: {isa: call, function: if,
-          if_condition: {isa: call, function: valid},
+          if_condition: {isa: call, function: geometry_valid},
           if_then: {isa: u64, bytes: 0x0002000000000000},
           if_else: {isa: u64, bytes: 0x0000000000000000},
         },
@@ -1570,7 +1611,7 @@
     program: {
       isa: section_,
       name: "Field and CAM functions",
-      sectionBody: [cube, face_pair, chamfer_pair, q, top_patch, surface_normal, knurl_tip, diagonal_row, diagonal_family, knurling_paths, valid, stock, analytic_preview_cell, design_preview, knurl_preview, cam_preview, machining_program],
+      sectionBody: [cube, face_pair, chamfer_pair, q, top_patch, surface_normal, knurl_tip, diagonal_row, diagonal_family, knurling_paths, geometry_valid, valid, stock, analytic_preview_cell, design_preview, knurl_preview, cam_preview, machining_program],
     },
   },
 }

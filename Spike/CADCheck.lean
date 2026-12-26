@@ -33,6 +33,16 @@ unsafe def evalField (rt : Run.Runtime) (doc : Document) : IO CAD.Field := do
 
 abbrev PathAnswer := Except String (List CAD.Row)
 
+/-- The request identity is the exact syntax closure used by the
+incremental evaluator. Analytic geometry must not depend on cutter-only
+parameters, otherwise a density scrub needlessly renders the base. -/
+def analyticRequest (doc : Document) : IO Evaluation.Request := do
+  let call ← match CamExport.namedCall doc "analytic field view" [] with
+    | .ok x => pure x | .error e => throw (IO.userError e)
+  match Skinny.layer doc Builtin.library call with
+  | .ok (commands,term) => return ⟨commands,term⟩
+  | .error e => throw (IO.userError e.message)
+
 unsafe def evalPaths (rt : Run.Runtime) (doc : Document) : IO (List CAD.Row) := do
   let type := mkConst ``CAD.PathAnswer
   let answer ← CamExport.eval rt doc "knurling paths" [] PathAnswer type
@@ -79,6 +89,15 @@ unsafe def main (args : List String) : IO UInt32 := do
   let denseRows ← evalPaths rt denser
   check (denseRows.length == 30 && denseRows.all (·.length == 73)) "Changing density changes machining passes"
   let material ← replacingValue doc "material" (Value.text "Brass C360")
+  if (CamExport.namedCell doc "analytic field view").isSome then
+    let original ← analyticRequest doc
+    check (decide (original = (← analyticRequest denser)))
+      "Changing knurl density must not invalidate the analytic field request"
+    check (decide (original ≠ (← analyticRequest larger)))
+      "Changing size must invalidate the analytic field request"
+    check (decide (original ≠ (← analyticRequest material)))
+      "Changing material must invalidate the analytic display request"
+    IO.println "Analytic field request independent of machining density; size and material changes invalidate it."
   let materialRows ← evalPaths rt material
   check (rows == materialRows) "A display material cannot silently change cut coordinates"
   -- Check footprint-accelerated continuous swept heights against an all-segments reference.
