@@ -91,7 +91,7 @@ def show_ (w : Boxed.Window) : IO Unit := do
         let detail := match model.pickerHints.bind o.hint? with
           | some info => (if info.preferred then "✓ " else "") ++ info.text
           | none => o.detail
-        (if o.isNew then "new " else "") ++ o.text ++ " (" ++ detail ++ ")"
+        o.label ++ (if detail.isEmpty then "" else " (" ++ detail ++ ")")
       IO.println ("  offers: " ++ ", ".intercalate labels)
   | none => IO.println "  selection: none"
 
@@ -795,7 +795,7 @@ private def checkCompletions (check : Bool → String → IO Unit)
   check (targets "NtBk" "notebook" == some [0, 2, 4, 7] &&
     targets "ok" "notebook" == some [6, 7] && targets "nnb" "notebook" == none)
     "Underline the actual match, preferring adjacent letters and consuming each letter once"
-  let offer (name : String) : Model.Offer := ⟨name, "cell", false, none, id⟩
+  let offer (name : String) : Model.Offer := ⟨name, "cell", .insert, none, id⟩
   let results := Model.searchOffers "ab" [] [] [] (["arab", "a-b", "abc", "ab"].map offer)
   check (results.map (·.text) == ["ab", "abc", "arab", "a-b"])
     "Rank exact, prefix and substring matches ahead of scattered letters"
@@ -1464,6 +1464,27 @@ private unsafe def checkTracker (give : Outside.Effects) (check : Bool → Strin
     | throw (IO.userError "Observatory tracker did not parse")
   let board := (← Outside.given give (unseen {doc := tracker})).1
   Walk.presets board
+  let partialName ← play board "<tab> Tas"
+  let fullName ← play partialName "k"
+  let some slot := fullName.m.selection | throw (IO.userError "Missing tracker insertion point")
+  let some (task, _) := board.m.kindsOffered.find? (·.2 == "Task")
+    | throw (IO.userError "Missing Task definition")
+  check (fullName.m.offers.map (fun o => (o.label, o.detail)) ==
+    [("new Task", "record"), ("Task", "definition"), ("new cell “Task”", ""), ("\"Task\"", "text")])
+    "Distinguish making a record, referring to its definition, naming a cell and inserting text"
+  for query in [partialName, fullName] do
+    let record ← play query "<enter>"
+    check (record.m.at? slot.path == some (Value.ofKind task []) &&
+      sameDocument (← play record "<c-z>").m.doc tracker)
+      "Both Tas and Task make a Task record in one edit"
+  let reference ← play fullName "<down> <enter>"
+  let named ← play fullName "<down> <down> <enter>"
+  let literal ← play fullName "<down> <down> <down> <enter>"
+  let some (.cell id) := named.m.at? slot.path | throw (IO.userError "Missing named cell")
+  check (reference.m.at? slot.path == some (.cell task) && tracker.definition? id == none &&
+    named.m.doc.definition? id == some (Builtin.named "Task") &&
+    literal.m.at? slot.path == some (Value.text "Task"))
+    "The other Task choices insert the existing definition, a fresh name or literal text"
   let title ← firstTextPoint board (.text "Align telescope")
   let uses ← play board s!"@{title.x.count},{title.y.count} <end> <right> <c-s-g>"
   let some (.browse rows) := uses.m.prompt | throw (IO.userError "Missing owner references")

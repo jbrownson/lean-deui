@@ -1275,7 +1275,7 @@ theorem root_search (m : Model) (empty : m.doc.root = none) (projected : m.prese
     (o : Model.Offer) (matchesName : (Model.matchRank query o.text).isSome = true)
     (offered : o ∈ m.templates ∨ o ∈ Model.basicOffers [] ∨ o ∈ m.cellOffers [] ∨
       ∃ k name, (k, name) ∈ m.kindsOffered ∧
-        o = ⟨name, "kind", true, none, fun m => m.putNew [] k⟩) :
+        o = ⟨name, "record", .create, none, fun m => m.putNew [] k⟩) :
     o ∈ m.valueOffers [] query := by
   have hs : m.starting [] = true := by simp [Model.starting, empty, projected]
   have rank : Model.matchRank query o.text = some 0 ∨ Model.matchRank query o.text = some 1 ∨
@@ -1296,13 +1296,13 @@ theorem root_search (m : Model) (empty : m.doc.root = none) (projected : m.prese
   simp only [Model.contextualOffers, typed, Bool.false_and, Bool.false_eq_true, ↓reduceIte]
   apply List.mem_append_left
   have kinds : o ∈ m.templates ∨ o ∈ Model.basicOffers [] ∨ o ∈ m.cellOffers [] ∨
-      o ∈ (m.kindsOffered.map fun (k, name) => (⟨name, "kind", true, none, fun m => m.putNew [] k⟩ : Model.Offer)) := by
+      o ∈ (m.kindsOffered.map fun (k, name) => (⟨name, "record", .create, none, fun m => m.putNew [] k⟩ : Model.Offer)) := by
     rcases offered with h | h | h | ⟨k, name, h, rfl⟩
     · exact Or.inl h
     · exact Or.inr (Or.inl h)
     · exact Or.inr (Or.inr (Or.inl h))
     · exact Or.inr (Or.inr (Or.inr (List.mem_map.mpr ⟨(k, name), h, rfl⟩)))
-  simp only [Model.searchOffers_eq, typed, Bool.false_eq_true, ↓reduceIte, List.mem_append,
+  simp only [Model.searchOffers_eq, Model.mem_exactOffers, typed, Bool.false_eq_true, ↓reduceIte, List.mem_append,
     List.mem_filter, Bool.and_eq_true, beq_iff_eq, bne_iff_ne]
   grind only
 
@@ -1317,11 +1317,22 @@ theorem exact_offers_first (query : String) (typed : query.isEmpty = false)
   dsimp only
   rw [ite_eq_right (by simp [typed])]
   refine ⟨_, _, rfl, ?_, ?_⟩
-  · intro o
-    simp only [List.mem_filter, beq_iff_eq]
+  · exact Model.mem_exactOffers query templates makers kinds cells
   · intro o h
     simp only [List.mem_append, List.mem_filter, Bool.and_eq_true, bne_iff_ne] at h
     rcases h with (h | h) | h <;> exact h.2.2
+
+/-- Finishing a kind's name keeps its constructors ahead of references
+to its definition. All matching definitions are still available. -/
+theorem records_before_definitions (query : String) (typed : query.isEmpty = false)
+    (templates makers kinds cells : List Model.Offer) :
+    ∃ before after, Model.searchOffers query templates makers kinds cells =
+      before ++ kinds.filter (·.text == query) ++
+        (cells.filter (·.text == query)).filter (·.action == .definition) ++ after := by
+  simp only [Model.searchOffers_eq, typed, Bool.false_eq_true, ↓reduceIte, Model.exactOffers,
+    List.partition_eq_filter_filter]
+  rw [List.append_assoc]
+  exact ⟨_, _, rfl⟩
 
 /-- An exact name search in an expression offers a reference to the
 innermost matching binding first, even if another cell has the same name. -/
@@ -1333,20 +1344,23 @@ theorem local_reference_first (m : Model) (path : Path) (query : String)
       some (Model.referenceOffer path c query "local") := by
   have first (names : List (CellId × String))
       (h : names.find? (·.2 == query) = some (c, query)) (rest : List Model.Offer) :
-      ((names.map (Model.bindingOffer path (m.bindingsAt path)) ++ rest).filter
-        (fun o : Model.Offer => o.text == query)).head? = some (Model.referenceOffer path c query "local") := by
+      (((names.map (Model.bindingOffer path (m.bindingsAt path)) ++ rest).filter
+        (fun o : Model.Offer => o.text == query)).filter (not ∘ (·.action == .definition))).head? =
+        some (Model.referenceOffer path c query "local") := by
     induction names with
     | nil => simp at h
     | cons pair tail ih =>
       obtain ⟨id, name⟩ := pair
       by_cases eq : name = query
       · simp [List.find?, eq] at h
-        simp [Model.bindingOffer, Model.referenceOffer, eq, h, found]
+        have separate : (Model.OfferAction.insert == .definition) = false := rfl
+        simp [Model.bindingOffer, Model.referenceOffer, eq, h, found, separate]
       · have miss : (name == query) = false := by simp [eq]
         simp [List.find?, miss] at h
         simpa [Model.bindingOffer, Model.referenceOffer, miss] using ih h
   simp only [Model.searchOffers_eq, typed, Bool.false_eq_true, ↓reduceIte, List.nil_append,
-    Model.cellOffers, List.append_assoc, List.head?_append, first _ found, Option.some_or]
+    Model.exactOffers, List.partition_eq_filter_filter, List.filter_nil, Model.cellOffers,
+    List.append_assoc, List.head?_append, first _ found, Option.some_or]
 
 /-- Changing a binary operator keeps its left and right operands in
 place. The edit changes the function and moves those two values to the

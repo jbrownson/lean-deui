@@ -435,6 +435,12 @@ or a new axiom. -/
 /-- info: 'Progred.Model.searchOffers_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Model.searchOffers_eq
 
+/-- info: 'Progred.Spec.records_before_definitions' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.records_before_definitions
+
+/-- info: 'Progred.Model.mem_exactOffers' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Model.mem_exactOffers
+
 /-- info: 'Progred.Spec.local_reference_first' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.local_reference_first
 

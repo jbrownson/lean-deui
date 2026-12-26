@@ -92,7 +92,7 @@ private def matchesIn (l : Look) (query : String) (o : Model.Offer) (label : Str
   | none => []
   | some hit =>
     let carets := Font.sans.caretsAt l.size label
-    let start := if o.isNew then "new ".length else 0
+    let start := o.labelPrefix.length
     (hit.positions.filter fun i => start + i < label.length).map fun i =>
       let left := carets.getD (start + i) 0
       let right := carets.getD (start + i + 1) left
@@ -130,14 +130,13 @@ where
       let rows := min 8 (max 1 (capacity - (if heading.isSome then 1 else 0)))
       let from_ := min (offers.length - rows) (start.getD (e.choice + 1 - rows))
       let shown := (offers.drop from_).take rows
-      let name (o : Model.Offer) : String := if o.isNew then "new " ++ o.text else o.text
       let annotated := shown.map fun o =>
         let info := hints.bind o.hint?
         let detail := (info.map (·.text)).getD o.detail
         (o, detail, info.any (·.preferred))
       let minimum := max (l.density.px 220) ((heading.map l.wide).getD 0 + pad + pad)
       let width := min inside <| annotated.foldl (fun acc (o, detail, _) =>
-        max acc (l.wide (name o) + l.wide detail + l.density.px 40)) minimum
+        max acc (l.wide o.label + l.wide detail + l.density.px 40)) minimum
       let header : List (Box Target) := heading.toList.map fun s =>
         l.band width Model.lineHeight fun given =>
           [l.words pad .name (shortened l (given.width - pad - pad) s)]
@@ -147,7 +146,7 @@ where
       let rows := annotated.zipIdx.map fun ((o, description, preferred), i) =>
         Box.marked (Target.offer (from_ + i)) <| l.band width Model.lineHeight fun given =>
           let room := given.width - pad - pad
-          let label := shortened l room (name o)
+          let label := shortened l room o.label
           let detail := shortened l (room - l.wide label - pad) description
           (if m.highlighted e && from_ + i == e.choice then [filled given Editor.chosen] else []) ++
             matchesIn l query o label ++
