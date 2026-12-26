@@ -31,6 +31,7 @@ unsafe def loop (screen : Screen.Window) (give : Outside.Effects) (async : Outsi
       if let some at_ := w.inputAt then
         let rows := Boxed.textRows w.look at_
         screen.inputArea at_.x.count.toNat.toUInt32 rows.top.count.toNat.toUInt32 rows.height.count.toUInt32
+      screen.horizontalCursor w.m.scrub.isSome
       screen.edit w.frame
       screen.draw Editor.paper
       pure w.sent

@@ -540,7 +540,7 @@ selects the line.
 
 With a hole open, Ctrl/Cmd-click a value to put it in the hole. Otherwise,
 hold Ctrl or Cmd to outline draggable numbers. Keep the key down and drag
-left or right to adjust a number. Move
+left or right to adjust a number. A horizontal arrow appears during the drag. Move
 down for finer steps or up for coarser ones. Changing height leaves the
 value already reached alone. One Undo restores the number you started
 with. Hovering or Ctrl/Cmd-clicking a linked graphic in a live 2D drawing highlights or jumps to

@@ -860,7 +860,8 @@ driven under Xvfb):
   drags still needs only the last sample (`Window.moves_ok`).
 - **Holding Ctrl or Cmd outlines draggable numbers.** Both the preview
   and the press use `Model.scrubNumber`. A pending value slot takes
-  precedence because a modified click then picks a value.
+  precedence because a modified click then picks a value. The system's
+  horizontal drag cursor follows the active scrub through release or focus loss.
 - **A section opens and closes at its triangle or with Space.** Folding
   selects the section and leaves its title editable. Its body and the
   body's keyboard stops disappear together. A drawing link resolves its
@@ -1277,8 +1278,8 @@ driven under Xvfb):
 Not here yet:
 
 - Of the [second review](rust-review/history.md#other-basics-to-take),
-  directional fold shortcuts, Home and End in menus, shortcuts while
-  menus are open and the drag cursor remain open. Projections decide
+  directional fold shortcuts, Home and End in menus and shortcuts while
+  menus are open remain to be done. Projections decide
   whether to support folding.
 - Document panes share scrolling and have no draggable divider. Their
   breakpoint uses the width of the page, even for a nested pair.

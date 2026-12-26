@@ -29,6 +29,11 @@ window's density (`Density.px`). -/
 @[extern "deui_window_open"]
 opaque Window.open (title : @& String) (width height : UInt32) (composition : Bool := false) : IO Window
 
+/-- Use the system's horizontal drag cursor during a drag, then restore
+the default pointer. -/
+@[extern "deui_horizontal_cursor"]
+opaque Window.horizontalCursor (w : @& Window) (active : Bool) : IO Unit
+
 /-- Where the input method should put its candidate UI, in device pixels. -/
 @[extern "deui_input_area"]
 opaque Window.inputArea (w : @& Window) (x y height : UInt32) : IO Unit

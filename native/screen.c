@@ -44,6 +44,11 @@ static __typeof__(SDL_Init)* ds_SDL_Init;
 static __typeof__(SDL_Quit)* ds_SDL_Quit;
 static __typeof__(SDL_GetError)* ds_SDL_GetError;
 static __typeof__(SDL_CreateWindow)* ds_SDL_CreateWindow;
+static __typeof__(SDL_DestroyCursor)* ds_SDL_DestroyCursor;
+static __typeof__(SDL_GetDefaultCursor)* ds_SDL_GetDefaultCursor;
+static __typeof__(SDL_GetCursor)* ds_SDL_GetCursor;
+static __typeof__(SDL_SetCursor)* ds_SDL_SetCursor;
+static __typeof__(SDL_CreateSystemCursor)* ds_SDL_CreateSystemCursor;
 static __typeof__(SDL_DestroyWindow)* ds_SDL_DestroyWindow;
 static __typeof__(SDL_GetWindowProperties)* ds_SDL_GetWindowProperties;
 static __typeof__(SDL_GetPointerProperty)* ds_SDL_GetPointerProperty;
@@ -133,6 +138,11 @@ static bool ds_load(void) {
   ok = ok && (ds_SDL_Quit = (__typeof__(SDL_Quit)*)dlsym(libsdl, "SDL_Quit"));
   ok = ok && (ds_SDL_GetError = (__typeof__(SDL_GetError)*)dlsym(libsdl, "SDL_GetError"));
   ok = ok && (ds_SDL_CreateWindow = (__typeof__(SDL_CreateWindow)*)dlsym(libsdl, "SDL_CreateWindow"));
+  ok = ok && (ds_SDL_DestroyCursor = (__typeof__(SDL_DestroyCursor)*)dlsym(libsdl, "SDL_DestroyCursor"));
+  ok = ok && (ds_SDL_GetDefaultCursor = (__typeof__(SDL_GetDefaultCursor)*)dlsym(libsdl, "SDL_GetDefaultCursor"));
+  ok = ok && (ds_SDL_GetCursor = (__typeof__(SDL_GetCursor)*)dlsym(libsdl, "SDL_GetCursor"));
+  ok = ok && (ds_SDL_SetCursor = (__typeof__(SDL_SetCursor)*)dlsym(libsdl, "SDL_SetCursor"));
+  ok = ok && (ds_SDL_CreateSystemCursor = (__typeof__(SDL_CreateSystemCursor)*)dlsym(libsdl, "SDL_CreateSystemCursor"));
   ok = ok && (ds_SDL_DestroyWindow = (__typeof__(SDL_DestroyWindow)*)dlsym(libsdl, "SDL_DestroyWindow"));
   ok = ok && (ds_SDL_GetWindowProperties = (__typeof__(SDL_GetWindowProperties)*)dlsym(libsdl, "SDL_GetWindowProperties"));
   ok = ok && (ds_SDL_GetPointerProperty = (__typeof__(SDL_GetPointerProperty)*)dlsym(libsdl, "SDL_GetPointerProperty"));
@@ -204,6 +214,7 @@ struct DsNode;
 static struct {
   bool           open;
   SDL_Window*    window;
+  SDL_Cursor*    horizontal;
   WGPUInstance   instance;
   WGPUSurface    surface;
   WGPUAdapter    adapter;
@@ -402,6 +413,7 @@ lean_obj_res deui_window_open(b_lean_obj_arg title, uint32_t width, uint32_t hei
   ds_tvg_canvas_add(ds.canvas, ds.background);
   ds_tvg_canvas_add(ds.canvas, ds.base);
   ds.root = NULL;
+  ds.horizontal = ds_SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_EW_RESIZE);
   ds_SDL_StartTextInput(ds.window);
   ds.width = 0;
   ds.height = 0;
@@ -410,6 +422,14 @@ lean_obj_res deui_window_open(b_lean_obj_arg title, uint32_t width, uint32_t hei
     ds_window_class = lean_register_external_class(ds_window_finalize, ds_no_foreach);
   }
   return lean_io_result_mk_ok(lean_alloc_external(ds_window_class, NULL));
+}
+
+lean_obj_res deui_horizontal_cursor(b_lean_obj_arg w, uint8_t active) {
+  if (ds.open && ds.horizontal) {
+    SDL_Cursor* cursor = active ? ds.horizontal : ds_SDL_GetDefaultCursor();
+    if (cursor && cursor != ds_SDL_GetCursor()) ds_SDL_SetCursor(cursor);
+  }
+  return ds_unit();
 }
 
 lean_obj_res deui_input_area(b_lean_obj_arg w, uint32_t x, uint32_t y, uint32_t height) {
@@ -1208,6 +1228,7 @@ static void ds_close(void) {
   ds_tvg_canvas_destroy(ds.canvas);
   ds_tvg_engine_term();
   ds_gpu_release();
+  if (ds.horizontal) ds_SDL_DestroyCursor(ds.horizontal);
   ds_SDL_DestroyWindow(ds.window);
   ds_SDL_Quit();
   ds.open = false;
