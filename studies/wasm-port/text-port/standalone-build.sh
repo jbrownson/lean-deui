@@ -76,9 +76,13 @@ if [ ! -e "$work/build/hb-native/libharfbuzz.so.0" ]; then
   test -e "$work/build/hb-native/libharfbuzz.so"
   ln -s libharfbuzz.so "$work/build/hb-native/libharfbuzz.so.0"
 fi
+# HarfBuzz deliberately appends -fno-exceptions. Keep that policy; select
+# Wasm SjLj explicitly so the Emscripten driver never inserts JS SjLj.
+# Other Wasm code and final link still use -fwasm-exceptions.
+hbwflags=("${nflags[@]}" -sSUPPORT_LONGJMP=wasm)
 cmake -S "$hb" -B "$work/build/hb-wasm" "${hbopts[@]}" -DBUILD_SHARED_LIBS=OFF \
  -DCMAKE_TOOLCHAIN_FILE="$sdk/cmake/Modules/Platform/Emscripten.cmake" \
- -DCMAKE_AR="$ar" -DCMAKE_C_FLAGS="${wflags[*]}" -DCMAKE_CXX_FLAGS="${wflags[*]}"
+ -DCMAKE_AR="$ar" -DCMAKE_C_FLAGS="${hbwflags[*]}" -DCMAKE_CXX_FLAGS="${hbwflags[*]}"
 cmake --build "$work/build/hb-wasm" --target harfbuzz -j2
 test -s "$work/build/hb-wasm/libharfbuzz.a"
 # ICU common/sources.txt is upstream release's build list (not a guessed glob).
