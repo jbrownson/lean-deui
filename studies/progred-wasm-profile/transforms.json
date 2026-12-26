@@ -1,0 +1,107 @@
+[
+  {
+    "file": "project/Progred/Outside.lean",
+    "old": "open Progred Deui\n",
+    "next": "open Progred Deui\n\nprivate def profileMark (phase label : String) (begin : Nat)\n    (detail : String := \"\") : IO Unit := do\n  let endMs ← IO.monoMsNow\n  IO.eprintln s!\"WASM DEBUG PROFILE|{phase}|{label}|{begin}|{endMs}|{detail}\"\n"
+  },
+  {
+    "file": "project/Progred/Outside.lean",
+    "old": "  match ← rt.typed Prelude.LayerOutput type q.commands q.term with",
+    "next": "  let typedBegin ← IO.monoMsNow\n  let typed ← rt.typed Prelude.LayerOutput type q.commands q.term\n  profileMark \"typed\" \"layer\" typedBegin\n  match typed with"
+  },
+  {
+    "file": "project/Progred/Outside.lean",
+    "old": "  | .ok (.analytic request) => return .ok (← NativeField.fulfill request)",
+    "next": "  | .ok (.analytic request) =>\n    let analyticBegin ← IO.monoMsNow\n    let gs ← NativeField.fulfill request\n    profileMark \"analytic\" \"fulfill\" analyticBegin s!\"requested={request.resolution}\"\n    return .ok gs"
+  },
+  {
+    "file": "project/Progred/Outside.lean",
+    "old": "  let known ← cache.get\n  let mut functions := known.functions",
+    "next": "  let passBegin ← IO.monoMsNow\n  let known ← cache.get\n  let mut functions := known.functions"
+  },
+  {
+    "file": "project/Progred/Outside.lean",
+    "old": "      | .layer kind request =>\n        match Skinny.layer m.doc m.library request.expression with\n        | .error f => out := out.push (.layer kind request (.failed f.message))\n        | .ok (commands, term) =>\n          let (answer, next) ← Evaluation.ask run layers ⟨commands, term⟩\n          layers := next",
+    "next": "      | .layer kind request =>\n        let convertBegin ← IO.monoMsNow\n        let layerName := match request.expression.field? Kinds.function with\n          | some (.cell c) => m.doc.shown m.library c\n          | _ => \"unnamed layer\"\n        match Skinny.layer m.doc m.library request.expression with\n        | .error f =>\n          profileMark \"convert\" layerName convertBegin s!\"pass={passBegin};error=true\"\n          out := out.push (.layer kind request (.failed f.message))\n        | .ok (commands, term) =>\n          profileMark \"convert\" layerName convertBegin s!\"pass={passBegin}\"\n          let q : Evaluation.Request := ⟨commands, term⟩\n          let stamp ← IO.monoMsNow\n          let hit := layers.any (fun x => decide (x.1 = q))\n          IO.eprintln s!\"WASM DEBUG PROFILE|layer-begin|{layerName}|{stamp}|{stamp}|pass={passBegin};hit={hit};deferred={request.deferred}\"\n          let (answer, next) ← Evaluation.ask run layers q\n          profileMark \"layer-end\" layerName stamp s!\"pass={passBegin};hit={hit}\"\n          layers := next"
+  },
+  {
+    "file": "project/Progred/Outside.lean",
+    "old": "  cache.set ⟨Evaluation.keep functions functionCount, Evaluation.keep layers layerCount⟩\n  return (out.toList, errs.toList)",
+    "next": "  cache.set ⟨Evaluation.keep functions functionCount, Evaluation.keep layers layerCount⟩\n  profileMark \"project\" \"all\" passBegin s!\"layers={layerCount};functions={functionCount}\"\n  return (out.toList, errs.toList)"
+  },
+  {
+    "file": "project/Progred/Outside.lean",
+    "old": "  let final ← IO.asTask do\n    let (layouts, errors) ← project rt (runLayer rt) cache m now later fun layouts errors =>\n      first.resolve (interim m layouts errors)\n    let results ← evaluate rt memo m\n    return (⟨results, layouts, errors⟩ : Protocol.EvalOutput)",
+    "next": "  let final ← IO.asTask do\n    let passStart ← IO.monoMsNow\n    let (layouts, errors) ← project rt (runLayer rt) cache m now later fun layouts errors =>\n      first.resolve (interim m layouts errors)\n    let evalStart ← IO.monoMsNow\n    let results ← evaluate rt memo m\n    profileMark \"evaluate\" \"notebook\" evalStart\n    profileMark \"pass\" \"complete\" passStart\n    return (⟨results, layouts, errors⟩ : Protocol.EvalOutput)"
+  },
+  {
+    "file": "project/Progred/WasmForwardChecks.lean",
+    "old": "\nend Progred.WasmForwardChecks\n",
+    "next": "\n/-- Read-only check for the measured size edit. The workload changes only diameter,\nso the fixture's control depth is still 12 and chamfer remains 3. -/\nunsafe def checkProfileSize (rt : Run.Runtime) (doc : Document) : IO Json := do\n  let req ← CamExport.eval rt doc \"analytic field view\" [] Prelude.AnalyticFieldRequest\n    (mkConst ``Prelude.AnalyticFieldRequest)\n  let f := req.field.run\n  let center := req.size / 2 - 3\n  let validSize := req.size == 30 || req.size == 36\n  let fieldOK := near (f 0 0 center) 0 && f 0 0 0 < 0 &&\n    f 0 0 (req.size / 2 + 1) > 0\n  let answer ← CamExport.eval rt doc \"knurling paths\" [] CAD.PathAnswer (mkConst ``CAD.PathAnswer)\n  let rows ← match answer with\n    | .ok rs => pure rs\n    | .error e => throw (IO.userError e)\n  let uniform := rows.all (fun row => row.length == 73)\n  let size : Nat := if req.size == 36 then 36 else 30\n  return Json.mkObj [(\"size\", toJson size), (\"paths\", toJson rows.length),\n    (\"fieldOK\", toJson fieldOK), (\"uniform\", toJson uniform),\n    (\"verified\", toJson (validSize && fieldOK && uniform && rows.length == 18))]\n\nend Progred.WasmForwardChecks\n"
+  },
+  {
+    "file": "project/Progred/WasmSession.lean",
+    "old": "  else if op == \"checkCncFixture\" then\n    emit (← WasmForwardChecks.checkCncFixture s.runtime s.window.m.doc)\n  else",
+    "next": "  else if op == \"checkCncFixture\" then\n    emit (← WasmForwardChecks.checkCncFixture s.runtime s.window.m.doc)\n  else if op == \"checkProfileSize\" then\n    emit (← WasmForwardChecks.checkProfileSize s.runtime s.window.m.doc)\n  else"
+  },
+  {
+    "file": "browser-spike/worker.js",
+    "old": "function onLine(text){",
+    "next": "function onLine(text){\n  if(text.startsWith('WASM DEBUG PROFILE|')){console.log(text);post('profile',{data:text});return;}"
+  },
+  {
+    "file": "browser-spike/editor.mjs",
+    "old": "window.editor={get timing(){return {...timing}},get ready(){return ready},get held(){return held},get frame(){return frame},get failed(){return window.failure||null}};",
+    "next": "const layerProfile=[],hostProfile=[],profilePhases=[];\nwindow.editor={get timing(){return {...timing}},get ready(){return ready},get held(){return held},get frame(){return frame},get failed(){return window.failure||null},get profile(){return layerProfile.slice()}};\nfunction beginProfile(name){return{name,started:performance.now(),recordFrom:layerProfile.length,hostFrom:hostProfile.length}}\nasync function endProfile(p) {\n const ms=performance.now()-p.started;\n await new Promise(r=>setTimeout(r,40)); // flush ordered diagnostic messages, not part of elapsedMs\n const out={name:p.name,elapsedMs:ms,recordFrom:p.recordFrom,recordTo:layerProfile.length,hostFrom:p.hostFrom,hostTo:hostProfile.length};\n profilePhases.push(out);return out;\n}"
+  },
+  {
+    "file": "browser-spike/editor.mjs",
+    "old": "case 'progress':status.textContent=(m.data||'').slice(0,140);break;",
+    "next": "case 'progress':status.textContent=(m.data||'').slice(0,140);break;\ncase 'profile':layerProfile.push(String(m.data));break;"
+  },
+  {
+    "file": "browser-spike/editor.mjs",
+    "old": "case 'result':if(active){const a=active;active=null;const errs=",
+    "next": "case 'result':if(active){const a=active;active=null;\nhostProfile.push({kind:'worker',op:a.op,roundtripMs:performance.now()-a.started,workerMs:m.ms??null});\nconst errs="
+  },
+  {
+    "file": "browser-spike/editor.mjs",
+    "old": "active={resolve,reject};worker.postMessage",
+    "next": "active={resolve,reject,op,started:performance.now()};worker.postMessage"
+  },
+  {
+    "file": "browser-spike/editor.mjs",
+    "old": "function accept(r){if(r.packet){held=applyPacket(held,r.packet);",
+    "next": "function accept(r){if(r.packet){const applyBegin=performance.now();held=applyPacket(held,r.packet);"
+  },
+  {
+    "file": "browser-spike/editor.mjs",
+    "old": "draw(cv,held);frame=r;if(!r.busy)",
+    "next": "draw(cv,held);hostProfile.push({kind:'scene',applyAndDrawMs:performance.now()-applyBegin,busy:r.busy});frame=r;if(!r.busy)"
+  },
+  {
+    "file": "browser-spike/editor.mjs",
+    "old": "async function cncProbe(){\n requireCheck(forward,'CNC verification needs current Wasm profile');\n await window.editor.waitReady();",
+    "next": "function sizeLiteral(n) {\n try {return literal('size · mm',n+'.0');}\n catch {return literal('size · mm',n);}\n}\nasync function repeatEdit(kind,index,initial,before) {\n const density=kind==='density', old=density?5:30, next=density?8:36;\n const label=density?'knurl density':'size · mm';\n const locate=n=>density?literal(label,n):sizeLiteral(n);\n const t=locate(old),x=t.x+3,y=t.y-t.size/2;\n const begin=beginProfile(kind+'-edit-'+index);\n await send([...E.press(x,y,0,true),...E.press(x,y,0,false)]);\n await send([...E.key(97,true,2),...E.key(97,false,2),...E.text(String(next)),...E.key(13,true,0),...E.key(13,false,0)]);\n await window.editor.waitReady();const editProfile=await endProfile(begin);\n locate(next);requireCheck(paths(density?30:18),kind+' edit path count');\n const changed=await send([],'export'),changedImages=images();\n requireCheck(changed.dirty&&changed.document!==initial.document,kind+' changed GID');\n requireCheck(changedImages.length===before.length&&before.some((im,i)=>!sameImage(im,changedImages[i])),kind+' changed raster');\n if(density) {\n  requireCheck(before.some(im=>im.cols===96&&im.rows===96&&changedImages.some(other=>sameImage(im,other))),'density altered independent analytic image');\n  const actual=await send([],'checkCncFixture');\n  requireCheck(actual.verified&&actual.paths===30&&actual.pointsPerPass===73,'repeat density typed CNC');\n } else {\n  requireCheck(changed.document.includes('0x0000000000004240'),'size did not retain Float 36.0 bits');\n  const actual=await send([],'checkProfileSize');\n  requireCheck(actual.verified&&actual.size===36&&actual.paths===18,'actual changed size field/paths');\n }\n const undoBegin=beginProfile(kind+'-undo-'+index);\n await send([...E.key(122,true,2),...E.key(122,false,2)]);\n await window.editor.waitReady();const undoProfile=await endProfile(undoBegin);\n locate(old);requireCheck(paths(18),kind+' undo paths');\n const restored=await send([],'export'),undo=images();\n requireCheck(!restored.dirty&&restored.document===initial.document,kind+' exact GID undo');\n requireCheck(undo.length===before.length&&undo.every((im,i)=>sameImage(im,before[i])),kind+' exact raster undo');\n return {kind,index,editMs:editProfile.elapsedMs,undoMs:undoProfile.elapsedMs,verified:true};\n}\nasync function cncProbe(){\n requireCheck(forward,'CNC verification needs current Wasm profile');\n await window.editor.waitReady();\n profilePhases.push({name:'cold',elapsedMs:timing.firstSettledMs,recordFrom:0,recordTo:layerProfile.length,hostFrom:0,hostTo:hostProfile.length});"
+  },
+  {
+    "file": "browser-spike/editor.mjs",
+    "old": " const t=literal('knurl density',5),x=t.x+3,y=t.y-t.size/2,editBegin=performance.now();\n await send",
+    "next": " const t=literal('knurl density',5),x=t.x+3,y=t.y-t.size/2,editBegin=performance.now();\n const firstDensity=beginProfile('density-edit-1');\n await send"
+  },
+  {
+    "file": "browser-spike/editor.mjs",
+    "old": " await window.editor.waitReady();timing.cncEditAndEvalMs=performance.now()-editBegin;\n literal('knurl density',8);",
+    "next": " await window.editor.waitReady();timing.cncEditAndEvalMs=performance.now()-editBegin;\n await endProfile(firstDensity);\n literal('knurl density',8);"
+  },
+  {
+    "file": "browser-spike/editor.mjs",
+    "old": " const undoBegin=performance.now();\n await send([...E.key(122,true,2),...E.key(122,false,2)]);\n await window.editor.waitReady();timing.cncUndoAndEvalMs=performance.now()-undoBegin;",
+    "next": " const undoBegin=performance.now(),firstUndo=beginProfile('density-undo-1');\n await send([...E.key(122,true,2),...E.key(122,false,2)]);\n await window.editor.waitReady();timing.cncUndoAndEvalMs=performance.now()-undoBegin;\n await endProfile(firstUndo);"
+  },
+  {
+    "file": "browser-spike/editor.mjs",
+    "old": " return {verified:true,timing:window.editor.timing,backend:'pure Lean reference fallback',\n  initialCnc,editedCnc,initial:initial.document,changed:changed.document,restored:restored.document,\n  initialImages:await imageEvidence(before),editedImages:await imageEvidence(dense),undoImages:await imageEvidence(undo),\n  dirtyAfter:changed.dirty,dirtyUndo:restored.dirty};",
+    "next": " const repeats=[{kind:'density',index:1,editMs:timing.cncEditAndEvalMs,undoMs:timing.cncUndoAndEvalMs,verified:true}];\n // Interleave warm size and density to reduce systematic load/order effects.\n for(const [kind,index] of [['size',1],['density',2],['size',2],['density',3],['size',3]])\n   repeats.push(await repeatEdit(kind,index,initial,before));\n const finalTyped=await send([],'checkCncFixture');\n requireCheck(finalTyped.verified&&finalTyped.paths===18,'final restored typed CNC');\n requireCheck(layerProfile.length>0,'missing actual layer profile events');\n return {verified:true,timing:window.editor.timing,backend:'pure Lean reference fallback',\n  initialCnc,editedCnc,finalTyped,initial:initial.document,changed:changed.document,restored:restored.document,\n  initialImages:await imageEvidence(before),editedImages:await imageEvidence(dense),undoImages:await imageEvidence(undo),\n  dirtyAfter:changed.dirty,dirtyUndo:restored.dirty,\n  repeats,profilePhases,layerProfile:layerProfile.slice(),hostProfile:hostProfile.slice()};"
+  }
+]

@@ -1,0 +1,237 @@
+name: Progred actual Wasm layer profile
+on:
+  push:
+    branches: [dot/complete-progred]
+    paths: ['.github/workflows/progred-wasm-profile.yml', 'studies/progred-wasm-profile/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  PROGRED_WASM_PROFILE: current
+  PROGRED_WASM_BASE_REF: c6f3f2252dfd396efe005465c267bc69faa5a5b8
+  PROGRED_PROFILE_HOST: 7ab37f951ba4c75637bab0a91cdc586a62f79380
+concurrency:
+  group: progred-wasm-layer-profile-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  lean32:
+    if: github.ref == 'refs/heads/dot/complete-progred'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    defaults:
+      run: {shell: bash, working-directory: profile-ci-work/studies/wasm-port}
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0, persist-credentials: false}
+      - name: Stage exact verified host and isolated profile overlay
+        working-directory: ${{ github.workspace }}
+        run: |
+          set -euo pipefail
+          mkdir -p profile-ci-work
+          git archive "$PROGRED_PROFILE_HOST" studies/wasm-port | tar -xf - -C profile-ci-work
+          cp -R studies/progred-wasm-profile profile-ci-work/studies/wasm-port/profile-overlay
+      - name: Host prerequisites
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends zstd unzip python3-venv binutils patch
+          python3 -m venv "$RUNNER_TEMP/progred-venv"
+          "$RUNNER_TEMP/progred-venv/bin/pip" install 'fonttools==4.59.2'
+          echo "$RUNNER_TEMP/progred-venv/bin" >> "$GITHUB_PATH"
+          df -h .; free -h
+      - uses: actions/cache@v4
+        id: native-toolchain
+        with:
+          path: |
+            profile-ci-work/studies/wasm-port/toolchain32
+            profile-ci-work/studies/wasm-port/deb32
+            profile-ci-work/studies/wasm-port/qemu
+          key: progred-layer-profile-i386-5d69741-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('profile-ci-work/studies/wasm-port/recovery/fetch-toolchains.sh', 'profile-ci-work/studies/wasm-port/recovery/fetch-i386.sh') }}
+      - name: Obtain pinned native compiler
+        if: steps.native-toolchain.outputs.cache-hit != 'true'
+        run: |
+          bash recovery/fetch-toolchains.sh native
+          bash recovery/fetch-i386.sh
+          find toolchain32 -type f ! -name ci-file-sha256.txt -print0 | sort -z | xargs -0 sha256sum > toolchain32/ci-file-sha256.txt
+      - name: Select direct i386 or QEMU
+        run: |
+          sha256sum -c toolchain32/ci-file-sha256.txt --quiet
+          chmod +x lean32
+          mode=$(python3 recovery/probe-lean32.py 2> recovery/ci-lean32-mode.log)
+          cat recovery/ci-lean32-mode.log
+          echo "PROGRED_LEAN32_MODE=$mode" >> "$GITHUB_ENV"
+          if [ "$mode" = direct ]; then jobs=2; else jobs=1; fi
+          echo "PROGRED_NATIVE_JOBS=$jobs" >> "$GITHUB_ENV"
+      - name: Reconstruct exact current source and profile overlay
+        run: |
+          bash recovery/prepare-project.sh "$GITHUB_WORKSPACE"
+          python3 profile-overlay/profile-layers.py "$PWD"
+          sha256sum profile-overlay/profile-layers.py profile-overlay/transforms.json profile-overlay/report.py browser-spike/worker.js browser-spike/editor.mjs browser-spike/run.py > recovery/ci-profile-sha256.txt
+          find project -type f \( -name '*.lean' -o -name '*.gid' -o -name '*.ttf' \) -not -path 'project/out/*' -print0 | sort -z | xargs -0 sha256sum > recovery/ci-source-sha256.txt
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            profile-ci-work/studies/wasm-port/project/out
+            profile-ci-work/studies/wasm-port/project/build-stamps
+            profile-ci-work/studies/wasm-port/aot-spike/generated
+          key: progred-layer-profile-source-${{ env.PROGRED_WASM_PROFILE }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            progred-layer-profile-source-${{ env.PROGRED_WASM_PROFILE }}-
+      - name: Elaborate proofs and generate actual C
+        run: |
+          set -o pipefail
+          targets=(Progred.WasmExecutable)
+          if [ "$PROGRED_WASM_PROFILE" = current ]; then targets+=(Progred.SlimChecks); fi
+          python3 -u recovery/measured.py python3 -u build32.py -j "$PROGRED_NATIVE_JOBS" --emit-c "${targets[@]}" 2>&1 | tee recovery/ci-build32.log
+          sha256sum -c recovery/ci-source-sha256.txt
+          sha256sum -c recovery/ci-profile-sha256.txt
+          test -s project/out/Progred/WasmExecutable.olean
+          test -s aot-spike/generated/Progred.WasmExecutable.c
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: |
+            profile-ci-work/studies/wasm-port/project/out
+            profile-ci-work/studies/wasm-port/project/build-stamps
+            profile-ci-work/studies/wasm-port/aot-spike/generated
+          key: progred-layer-profile-source-${{ env.PROGRED_WASM_PROFILE }}-${{ github.run_id }}-${{ github.run_attempt }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: lean32-layer-profile-closure
+          overwrite: true
+          retention-days: 3
+          compression-level: 3
+          path: |
+            profile-ci-work/studies/wasm-port/project/out
+            profile-ci-work/studies/wasm-port/project/logs
+            profile-ci-work/studies/wasm-port/project/build-stamps
+            profile-ci-work/studies/wasm-port/aot-spike/generated
+            profile-ci-work/studies/wasm-port/recovery/ci-*.log
+            profile-ci-work/studies/wasm-port/recovery/ci-source-sha256.txt
+            profile-ci-work/studies/wasm-port/recovery/ci-profile-sha256.txt
+            profile-ci-work/studies/wasm-port/project/ci-closure.json
+            profile-ci-work/studies/wasm-port/project/wasm-profile
+            profile-ci-work/studies/wasm-port/project/wasm-source-tree
+  wasm:
+    if: github.ref == 'refs/heads/dot/complete-progred'
+    needs: lean32
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    defaults:
+      run: {shell: bash, working-directory: profile-ci-work/studies/wasm-port}
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0, persist-credentials: false}
+      - name: Stage exact verified host and isolated profile overlay
+        working-directory: ${{ github.workspace }}
+        run: |
+          set -euo pipefail
+          mkdir -p profile-ci-work
+          git archive "$PROGRED_PROFILE_HOST" studies/wasm-port | tar -xf - -C profile-ci-work
+          cp -R studies/progred-wasm-profile profile-ci-work/studies/wasm-port/profile-overlay
+      - name: Host prerequisites and Chromium
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends zstd unzip python3-venv cmake patch
+          python3 -m venv "$RUNNER_TEMP/progred-venv"
+          "$RUNNER_TEMP/progred-venv/bin/pip" install 'fonttools==4.59.2' 'playwright==1.55.0'
+          "$RUNNER_TEMP/progred-venv/bin/playwright" install --with-deps chromium
+          echo "$RUNNER_TEMP/progred-venv/bin" >> "$GITHUB_PATH"
+          df -h .; free -h
+      - name: Reconstruct exact current source and profile overlay
+        run: |
+          bash recovery/prepare-project.sh "$GITHUB_WORKSPACE"
+          python3 profile-overlay/profile-layers.py "$PWD"
+      - uses: actions/download-artifact@v4
+        with: {name: lean32-layer-profile-closure, path: profile-ci-work/studies/wasm-port}
+      - name: Verify exact same source bytes
+        run: |
+          sha256sum -c recovery/ci-source-sha256.txt
+          sha256sum -c recovery/ci-profile-sha256.txt
+          test "$(cat project/wasm-profile)" = "$PROGRED_WASM_PROFILE"
+          test -s project/ci-closure.json
+          test -s project/out/Progred/WasmExecutable.olean
+          test -s aot-spike/generated/Progred.WasmExecutable.c
+      - uses: actions/cache@v4
+        id: wasm-toolchain
+        with:
+          path: |
+            profile-ci-work/studies/wasm-port/toolchain-wasm
+            profile-ci-work/studies/wasm-port/emsdk/upstream
+          key: progred-layer-profile-wasm-5d69741-em4.0.22-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('profile-ci-work/studies/wasm-port/recovery/fetch-toolchains.sh', 'profile-ci-work/studies/wasm-port/recovery/fetch-emsdk.sh') }}
+      - name: Obtain pinned Wasm compiler and SDK
+        if: steps.wasm-toolchain.outputs.cache-hit != 'true'
+        run: |
+          bash recovery/fetch-toolchains.sh wasm
+          bash recovery/fetch-emsdk.sh
+          find toolchain-wasm -type f ! -name ci-file-sha256.txt -print0 | sort -z | xargs -0 sha256sum > toolchain-wasm/ci-file-sha256.txt
+      - name: Configure SDK for this checkout
+        run: |
+          sha256sum -c toolchain-wasm/ci-file-sha256.txt --quiet
+          cat > emsdk/local-config.py <<CONFIG
+          LLVM_ROOT = '$PWD/emsdk/upstream/bin'
+          BINARYEN_ROOT = '$PWD/emsdk/upstream'
+          EMSCRIPTEN_ROOT = '$PWD/emsdk/upstream/emscripten'
+          NODE_JS = ['$(command -v node)']
+          CACHE = '$PWD/emsdk/upstream/emscripten/cache'
+          CONFIG
+          EM_CONFIG="$PWD/emsdk/local-config.py" emsdk/upstream/emscripten/emcc --version
+      - name: Fix runtime and build libuv
+        run: |
+          set -o pipefail
+          python3 -u recovery/measured.py bash recovery/fix-runtime.sh 2>&1 | tee recovery/ci-runtime-fix.log
+          python3 -u recovery/measured.py bash recovery/build-libuv.sh 2>&1 | tee recovery/ci-libuv.log
+      - name: Original and corrected runtime regression
+        run: |
+          set -o pipefail
+          python3 -u recovery/measured.py bash recovery/verify-wasm-runtime.sh 2>&1 | tee recovery/ci-runtime-regression.log
+      - name: Corrected compiler and actual dynamic Lean control
+        run: |
+          set -o pipefail
+          python3 -u recovery/measured.py bash recovery/relink-fixed-shell.sh 2>&1 | tee recovery/ci-slim-link.log
+          python3 recovery/check-link-symbols.py recovery/ci-slim-link.log
+          python3 browser-spike/prepare-manifests.py --require-aot
+          python3 browser-spike/pack.py init
+          WASM_PAGE='probe.html?kind=init&assetBase=/aot-spike/fixed-shell' python3 -u recovery/measured.py python3 -u browser-spike/run.py 2>&1 | tee recovery/ci-browser-init.log
+          cp browser-spike/probe-result.png browser-spike/fixed-init-verified.png
+      - name: Build actual editor objects and bounded AOT link
+        run: |
+          set -o pipefail
+          python3 -u recovery/measured.py python3 -u aot-spike/compile-objects.py --strict 2>&1 | tee recovery/ci-aot-objects.log
+          python3 -u recovery/measured.py bash recovery/link-aot-app.sh 2>&1 | tee recovery/ci-aot-link.log
+          python3 recovery/check-link-symbols.py recovery/ci-aot-link.log
+          python3 browser-spike/prepare-manifests.py --require-aot
+          python3 browser-spike/pack.py aot | tee recovery/ci-aot-package.log
+      - name: Real structured editor edit, evaluation, export and undo
+        run: |
+          set -o pipefail
+          page='editor.html?aot=1'
+          if [ "$PROGRED_WASM_PROFILE" = current ]; then page="$page&forward=1"; fi
+          WASM_PAGE="$page" python3 -u recovery/measured.py python3 -u browser-spike/run.py 2>&1 | tee recovery/ci-browser-editor.log
+          python3 -c 'import json; assert json.load(open("browser-spike/editor-evidence.json"))["verified"]'
+      - name: Current CNC fidget actual edit, paths, offline G-code and undo
+        if: env.PROGRED_WASM_PROFILE == 'current'
+        run: |
+          set -o pipefail
+          WASM_PAGE='editor.html?aot=1&forward=1&document=fidget-cube' python3 -u recovery/measured.py python3 -u browser-spike/run.py 2>&1 | tee recovery/ci-browser-cnc.log
+          python3 -c 'import json; assert json.load(open("browser-spike/editor-cnc-evidence.json"))["verified"]'
+      - name: Report actual warm layer timings and cache behavior
+        run: |
+          set -o pipefail
+          python3 profile-overlay/report.py browser-spike/editor-cnc-evidence.json recovery/layer-profile-report.json | tee recovery/ci-layer-profile-report.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: wasm-layer-profile-evidence
+          overwrite: true
+          retention-days: 3
+          compression-level: 3
+          path: |
+            profile-ci-work/studies/wasm-port/recovery/ci-*.log
+            profile-ci-work/studies/wasm-port/aot-spike/runtime-fixed/*.log
+            profile-ci-work/studies/wasm-port/aot-spike/object-logs
+            profile-ci-work/studies/wasm-port/aot-spike/app/exports.txt
+            profile-ci-work/studies/wasm-port/browser-spike/*.png
+            profile-ci-work/studies/wasm-port/browser-spike/*evidence*.json
+            profile-ci-work/studies/wasm-port/recovery/layer-profile-report.json
+            profile-ci-work/studies/wasm-port/recovery/ci-profile-sha256.txt

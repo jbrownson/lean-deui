@@ -1,0 +1,9 @@
+# Actual Progred Wasm layer profile (experimental)
+
+Isolated CI only; no release artifact, no deployment, no production editor change, no Fidget changes. Triggered only by changed workflow/this study on dot/complete-progred. Pinned native source c6f3f2252dfd396efe005465c267bc69faa5a5b8 (tree 1851adfb...) and verified host 7ab37f951ba4c75637bab0a91cdc586a62f79380 from run 52024281768. Exact host archive staged under profile-ci-work, original prepare/compatibility then checked overlay, exact source+overlay SHA verified by both jobs, distinct caches/artifacts.
+
+The overlay times actual IO layer conversion/typed evaluation, exact request cache hit/miss, analytic fulfill, project, notebook evaluate and complete pass; preserves pure geometry, Lean proofs, scheduling, reference renderer and actual Slim/CNC regression. It also observes browser worker roundtrip and actual Canvas scene apply/draw. Three warm density 5→8→5 and size 30→36→30 sequences interleaved; real scene-derived device events, compare GID and exact RGBA undo. Original typed CNC G-code/paths asserted and after final undo. New changed-size diagnostic evaluates actual authored analytic field and paths; follows fixed depth/chamfer of fixture. Not a duplicate drawing.
+
+Instrumentation adds one exact cache lookup and logs at layer boundaries. Report timing may differ from uninstrumented; nested timings overlap. Density ideally reuses independent analytic field; diagnostic warns if observed otherwise, never assumes. Renderer remains labelled pure reference fallback. An independent Fidget Wasm feasibility experiment comes later.
+
+No local compiler/build validation yet; all exact old-text transform contexts checked read-only against pinned source/forward session insertion, and modified JS parsed in V8. This branch-scoped CI is the first actual Lean compiler/browser verification. Failed assertions or mismatched context fail the isolated job; preserve existing working release.
