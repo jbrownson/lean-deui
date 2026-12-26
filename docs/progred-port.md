@@ -1069,6 +1069,16 @@ driven under Xvfb):
 - `Graph.lean` walks from the root through stored fields, elements and
   references. It expands each reachable document definition at most once
   and counts incoming references separately, including uses as a key.
+  Find References keeps one result per use in traversal order
+  (`Spec.reference_targets`). `Reference.lean` reads the enclosing record's
+  projected form as a single line. Slots and occurrence paths identify
+  the match even when two cells have the same name. Nested containers
+  get summaries, drawings become an ellipsis, and a hidden field is
+  spelled out after the preview. A standalone reference shows its name.
+  Filtering searches both the path and the preview. Opening the row
+  requests that use's path (`Spec.reference_choice`). Wheel movement and
+  drawing use the same row capacity, with a second line for the path
+  when it fits (`Spec.browser_choice_visible`).
   The catalog also includes disconnected cells, loaded files and built-ins.
   The browser and expression picker accept printed operators and their
   keyboard spellings (`×` or `*`, `≤` or `<=`, `→` or `->`, `=` or `==`).

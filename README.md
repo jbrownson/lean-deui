@@ -362,8 +362,12 @@ The **Navigate** menu works across the document and its libraries.
   change the name everywhere in one undo step. Escape cancels. When filling
   a slot, Ctrl-click still picks the label into that slot.
 - **Find References** (`Ctrl+Shift+G`) lists uses of the selected cell,
-  including field keys. Choose one to jump there. A shared definition is
-  searched once, even if several references lead to it.
+  including field keys. Each row highlights the use in a one-line preview
+  and shows its path when there's room. Search by path or preview text.
+  For example, in the observatory tracker, filtering Ravi's references
+  by `dome` finds the owner of “Test dome controls”. Choosing a row jumps
+  to that use. A shared definition is searched once, even if several
+  references lead to it.
 - **Browse Cells and Libraries** (`Ctrl+L`) searches by name, abbreviation,
   cell ID or operator. Try `*` or `×` to find `multiply`.
   Choose **Libraries** or press Tab to see imported files and

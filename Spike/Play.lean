@@ -66,7 +66,12 @@ def show_ (w : Boxed.Window) : IO Unit := do
     if let .rename c := b.view then IO.println s!"  rename {model.doc.shown model.library c} to {b.query.text}"
     else IO.println s!"  browser: {b.query.text} ({rows.length})"
     for (row, i) in (rows.drop (b.choice - 3) |>.take 8).zipIdx (b.choice - 3) do
-      IO.println s!"  {if i == b.choice then ">" else " "} {row.name}   {row.detail}"
+      let detail := match row.target with
+        | .showUse u =>
+          let p := u.preview model
+          s!"{p.before}⟦{p.hit}⟧{p.after}"
+        | _ => row.detail
+      IO.println s!"  {if i == b.choice then ">" else " "} {row.name}   {detail}"
   | some (.path saving typed problem) =>
     IO.println s!"  prompt: {if saving then "save as" else "open"} \"{(typed.text.take typed.caret).toString}|{(typed.text.drop typed.caret).toString}\"{(problem.map (" (" ++ · ++ ")")).getD ""}"
   | some (.discard then_ _) => IO.println s!"  prompt: discard the changes, for {then_.label}?"
@@ -1458,6 +1463,71 @@ private unsafe def checkScrubbing (give : Outside.Effects)
   check (!collected && released.m.scrub.isNone && sameDocument released.m.doc single.m.doc)
     "Release interrupts a pending picture and commits the last motion"
 
+private def checkReferencePreviews (check : Bool → String → IO Unit)
+    (play : Boxed.Window → String → IO Boxed.Window) (uses : Boxed.Window) : IO Unit := do
+  let some browser := browser? uses | throw (IO.userError "Missing owner references")
+  let results := (uses.m.browseRows browser).filterMap fun row =>
+    match row.target with
+    | .showUse u => some u
+    | _ => none
+  let [first, second, last] := results | throw (IO.userError "Expected two tasks and a milestone")
+  check (results.all (fun u => (u.preview uses.m).hit == "Ravi") &&
+    (first.preview uses.m).before.contains "Align telescope" &&
+    (second.preview uses.m).before.contains "19 May" &&
+    (last.preview uses.m).before.contains "Test dome controls")
+    "Use the record surrounding each individual reference"
+  let filtered ← play uses "dome"
+  let some query := browser? filtered | throw (IO.userError "Missing reference filter")
+  let chosen ← play filtered "<enter>"
+  check ((filtered.m.browseRows query).length == 1 && chosen.m.selection.map (·.path) == some last.path &&
+    (← play chosen "<c-[>").m.selection == uses.m.selection && sameDocument chosen.m.doc uses.m.doc)
+    "Filtering on a sibling value and going Back preserves the original selection"
+  let clicked ← do
+    let some (at_, room) := uses.laid.roomOf (.prompt (Model.browserRow + 1))
+      | throw (IO.userError "Missing milestone result")
+    play uses s!"@{(at_.x + room.width.half).count},{(at_.y + room.descent - uses.d.px 4).count}"
+  check (clicked.m.selection.map (·.path) == some second.path)
+    "The path below a preview opens the same use"
+  for size in ["%180,120", "%360,240 %960", "%250,190 %720", "%480,280", "%980,540"] do
+    let moved ← play uses s!"{size} <down> <down>"
+    let some (at_, room) := moved.laid.roomOf (.prompt (Model.browserRow + 2))
+      | throw (IO.userError s!"Missing active row at {size}")
+    check ((at_.y - room.ascent).count ≥ moved.bar.count &&
+      (at_.y + room.descent).count ≤ moved.height.count &&
+      (at_.x + room.width).count ≤ moved.width.count &&
+      (← play moved "<enter>").m.selection.map (·.path) == some last.path)
+      s!"Keep the right reference visible and reachable at {size}"
+  let wheel ← play uses "%360,210 <wheel-down>"
+  check ((wheel.laid.roomOf (.prompt (Model.browserRow + 2))).isSome &&
+    (← play wheel "<enter>").m.selection.map (·.path) == some last.path)
+    "Wheel and keyboard agree on how many previews fit"
+
+private def checkProjectedUses (check : Bool → String → IO Unit) : IO Unit := do
+  let .ok source ← GidText.parse (include_str "../examples/projections.gid")
+    | throw (IO.userError "Cannot read the custom projections")
+  let find (name : String) := do
+    let some (id, _) := source.cells.toList.find? fun (id, _) => source.name? [] id == some name
+      | throw (IO.userError s!"Missing {name}")
+    pure id
+  let fraction ← find "fraction"
+  let over ← find "over"
+  let under ← find "under"
+  let a ← CellId.new
+  let b ← CellId.new
+  let cells := (source.cells.insert a (Builtin.named "x")).insert b (Builtin.named "x")
+  let value := Value.ofKind fraction [(over, .cell a), (under, .cell b)]
+  let m : Model := { doc := { root := some value, cells } }
+  let result (id : CellId) := do
+    let some u := (Graph.reachable m).find? (·.cell == id)
+      | throw (IO.userError "Missing fraction reference")
+    pure (u.preview m)
+  let top ← result a
+  let bottom ← result b
+  let key ← result over
+  check (top.text == "x / x" && bottom.text == top.text && top.before == "" &&
+    bottom.before == "x / " && top.hit == "x" && bottom.hit == "x" && key.hit == "over")
+    "Project a fraction with identical names by field identity, including its implicit key"
+
 private unsafe def checkTracker (give : Outside.Effects) (check : Bool → String → IO Unit)
     (text : Boxed.Window → String) (play : Boxed.Window → String → IO Boxed.Window) : IO Unit := do
   let .ok tracker ← GidText.parse (include_str "../examples/observatory.gid")
@@ -1487,8 +1557,8 @@ private unsafe def checkTracker (give : Outside.Effects) (check : Bool → Strin
     "The other Task choices insert the existing definition, a fresh name or literal text"
   let title ← firstTextPoint board (.text "Align telescope")
   let uses ← play board s!"@{title.x.count},{title.y.count} <end> <right> <c-s-g>"
-  let some (.browse rows) := uses.m.prompt | throw (IO.userError "Missing owner references")
-  check ((uses.m.browseRows rows).length == 3) "Two tasks and a milestone share one person"
+  checkReferencePreviews check play uses
+  checkProjectedUses check
   let renamed ← play uses "<esc> <c-g> <right> <c-a> Robin <enter> <c-[>"
   check (((text renamed).splitOn "Robin").length == 4 && !(text renamed).contains "Ravi" &&
     sameDocument (← play renamed "<c-z>").m.doc tracker)
