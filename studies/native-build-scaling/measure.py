@@ -141,7 +141,7 @@ unsafe def dynamicValue : IO Nat := do
   let env ← importModules #[{ module := `Init }, { module := `Scale.API }] {} (loadExts := true)
   unless env.contains ``Scale.probeValue do
     throw (IO.userError "Dynamic API import missing")
-  if env.contains ``Lean.Meta.isDefEq do
+  if env.contains ``Lean.Meta.isDefEq then
     throw (IO.userError "Unexpected ambient Lean metaprogramming module")
   let ctx : Command.Context := {
     fileName := "<scale-study>", fileMap := FileMap.ofString "",
