@@ -22,6 +22,12 @@ def Progred.Example.source : Progred.Example → String
   | .tour => include_str "../examples/tour.gid"
   | .projections => include_str "../examples/projections.gid"
   | .tree => include_str "../examples/iop-tree.gid"
+  | .fidgetCube => include_str "../examples/fidget-cube.gid"
+  | .nonogram => include_str "../examples/nonogram.gid"
+  | .evidence => include_str "../examples/evidence.gid"
+  | .editorSource => include_str "../examples/editor-source.gid"
+  | .programmableSlice => include_str "../examples/programmable-slice.gid"
+  | .wovenOrb => include_str "../examples/woven-orb.gid"
 
 namespace Progred.Protocol
 

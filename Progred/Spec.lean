@@ -1907,6 +1907,91 @@ theorem drawing_link_overlap :
     pick 20 24 = gs[1]? ∧ pick 12 30 = gs[0]? ∧ pick 30 10 = none := by
   decide
 
+/-! ## Explicit drawing controls -/
+
+private theorem choice_next_member (values : List Value) (current next : Value)
+    (h : Choice.next values current = some next) : next ∈ values := by
+  unfold Choice.next at h
+  split at h
+  · contradiction
+  · cases hd : values.dropWhile (· != current) with
+    | nil => simp [hd] at h
+    | cons a tail =>
+      cases tail with
+      | nil =>
+        rw [hd] at h
+        exact List.mem_of_head? h
+      | cons b bs =>
+        rw [hd] at h
+        injection h with eq
+        subst b
+        apply List.dropWhile_subset (· != current)
+        rw [hd]
+        simp
+
+private theorem graphic_set_link (g : Graphic) (target : Option LinkTarget) :
+    (g.setLink target).linkOf = target := by cases g <;> rfl
+
+/-- Binding is relative to this occurrence, even when two records share
+the same projection. No relative choice path follows a reference or
+creates an absolute target supplied by the projection. -/
+theorem choice_relative (g : Graphic) (path target : Path) (fields : List (CellId × Value))
+    (keys : List CellId) (options chosen : List Value) (expected : Value)
+    (unbound : g.linkOf = some (.fieldChoice keys options))
+    (bound : (Boxed.bindChoice path fields g).linkOf = some (.choice target expected chosen)) :
+    keys ≠ [] ∧ target = path ++ keys.map Step.key ∧ chosen = options := by
+  cases keys with
+  | nil => simp [Boxed.bindChoice, unbound, graphic_set_link] at bound
+  | cons k ks =>
+    simp only [Boxed.bindChoice, unbound] at bound
+    split at bound
+    · split at bound
+      · simp only [Graphic.withLink, graphic_set_link, Option.some.injEq, LinkTarget.choice.injEq] at bound
+        exact ⟨by simp, bound.1.symm, bound.2.2.symm⟩
+      · simp [graphic_set_link] at bound
+    · simp [graphic_set_link] at bound
+
+/-- A drawing control may only choose a supplied option and write the
+existing, writable field that was bound when the shape was drawn. It
+does not edit a computed result or call a document-defined effect. -/
+theorem choice_writes (m made : Model) (path : Path) (expected : Value) (options : List Value)
+    (h : m.cycleAt path expected options = some made) :
+    ∃ next ∈ options, m.doc.at? path = some expected ∧
+      m.doc.writable m.library path = true ∧ m.write [.set path next] false = some made := by
+  obtain ⟨next, chosen, present, writable, wrote⟩ := Laws.cycleAt_write m made path expected options h
+  exact ⟨next, choice_next_member options expected next chosen, present, writable, wrote⟩
+
+/-- Stale controls, missing targets, read-only fields and invalid options
+are inert. No fallback guesses a new editable value. -/
+theorem choice_refuses (m : Model) (path : Path) (expected : Value) (options : List Value)
+    (invalid : m.doc.at? path ≠ some expected ∨ m.doc.writable m.library path = false ∨
+      Choice.next options expected = none) :
+    m.cycleAt path expected options = none := by
+  unfold Model.cycleAt
+  rcases invalid with h | h | h
+  · simp [beq_iff_eq, h]
+  · simp [h]
+  · simp [h]
+
+/-- Each accepted choice participates in exactly the same accounted edit
+and undo laws as the rest of the editor, rather than keeping a second UI model. -/
+theorem choice_accounted (m made : Model) (path : Path) (expected : Value) (options : List Value)
+    (h : m.cycleAt path expected options = some made) :
+    Laws.ValidStep m made :=
+  Laws.cycleAt_valid m made path expected options h
+
+/-- A choice is one new undo step even after a run of typing. Taking it
+back restores the pre-press document and folds. -/
+theorem choice_undo (m made : Model) (path : Path) (expected : Value) (options : List Value)
+    (h : m.cycleAt path expected options = some made) :
+    made.undo.length = m.undo.length + 1 ∧ made.undone.sameDoc m := by
+  obtain ⟨_, _, _, _, wrote⟩ := Laws.cycleAt_write m made path expected options h
+  simp only [Model.write, Option.map_eq_some_iff] at wrote
+  obtain ⟨places, _, rfl⟩ := wrote
+  let changes := places.map fun (l, v) => Change.write l v
+  exact ⟨Model.enact_undo_len_step m changes false (Or.inl rfl),
+    Model.enact_undone_of_doc m (m.enact changes false) changes false (Or.inl rfl) rfl rfl⟩
+
 /-- **2D drawings expose zero navigation stops**: `Form.drawing` and its
 source links never introduce Tab or arrow stops. -/
 theorem drawing_box_stops (l : Look) (kids : Array (Box Mark)) (width height : Nat) (gs : List Graphic) :

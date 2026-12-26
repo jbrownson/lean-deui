@@ -1121,8 +1121,9 @@ theorem press_nothing (w : Window) (x y : Float)
   dsimp only
   rw [hp, hactive]
   simp only [Bool.and_false, Bool.false_and, Bool.false_eq_true, ↓reduceIte]
+  let cycled := (cyclePress w.m w.presented (App.pointAt x y - w.origin) 0).getD w.m
   have hun : Window.unasked w (fun _ => w.laid) (.press x y 0 true 1 0) =
-      some (w.m.change (.select none)) := by
+      some (cycled.change (.select none)) := by
     rw [unasked_press_left]
     dsimp only
     rw [hcard]
@@ -1142,10 +1143,16 @@ theorem press_nothing (w : Window) (x y : Float)
     have hcmd : (App.Mods.has 0 App.Mods.super || App.Mods.has 0 App.Mods.control) = false := by decide
     have hlp : w.laid.page = w.presented := rfl
     have hlo : w.laid.origin = w.origin := rfl
-    simp only [hcmd, Bool.false_eq_true, ↓reduceIte, hlp, hlo, hnone]
+    simp only [hcmd, Bool.false_eq_true, ↓reduceIte, hlp, hlo, hnone, cycled]
   rw [hun]
   apply settled_selection_none
-  rw [Window.edited_m, Editor.emitted_all w.m (w.m.change (.select none)) w.takenUp]
+  have hbase : cycled.base = w.m.base := by
+    unfold cycled
+    cases h : cyclePress w.m w.presented (App.pointAt x y - w.origin) 0 with
+    | none => rfl
+    | some made => exact (cyclePress_valid w.m made _ _ _ h).base
+  rw [Window.edited_m, Editor.emitted_all w.m (cycled.change (.select none))
+      (hbase.trans w.takenUp)]
   rfl
 
 /-! ### 4.6 Text written as typed (Candidate 2.2) -/

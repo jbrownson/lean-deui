@@ -1,3 +1,5 @@
+import Progred.NativeField
+import Progred.LeanData
 import Progred.Window
 import Progred.Completion
 import Progred.Protocol
@@ -106,13 +108,14 @@ abbrev LayerAnswer := Except (List Run.Problem) (List Graphic)
 
 /-- Decode once, on the worker. A malformed result fails just this layer. -/
 unsafe def runLayer (rt : Run.Runtime) (q : Evaluation.Request) : IO LayerAnswer := do
-  match ← rt.eval q.commands q.term with
+  let type := Lean.mkConst ``Prelude.LayerOutput
+  match ← rt.typed Prelude.LayerOutput type q.commands q.term with
   | .error ps => return .error ps
-  | .ok shown =>
-    if let some (.list items) := shown.layout then
-      if let some graphics := items.toList.mapM fun (_, v) => Graphic.read v then
-        return .ok graphics
+  | .ok (.graphics values) =>
+    if let some graphics := values.mapM Graphic.read then return .ok graphics
     return .error [⟨0, "Expected a list of drawing shapes"⟩]
+  | .ok (.compact graphics) => return .ok graphics
+  | .ok (.analytic request) => return .ok (← NativeField.fulfill request)
 
 /-- Raw answers for the preceding pass, each under the exact commands and
 term that produced it (Evaluation.answers_ok). -/
@@ -296,10 +299,17 @@ def syncPass (files : Files) (dialogs : Dialogs) (clipboard : Clipboard) (m : Mo
         | .ok doc => loadLibraries files (Model.folderOf path) doc.libraryPaths
         | .error _ => pure {}
       m' := Protocol.opened m' path read libraries.cells libraries.sources
+      if let .ok doc := read then
+        let folds := LeanData.initialFolds doc
+        if !folds.isEmpty then m' := m'.folding folds
     | .example which =>
       let result ← GidText.parse which.source
       if let .error problem := result then IO.eprintln s!"{(Command.example which).label}: {problem}"
       m' := Protocol.exampleOpened m' result
+      if let .ok doc := result then
+        let folds := LeanData.initialFolds doc
+        if !folds.isEmpty then m' := m'.folding folds
+        if which == .editorSource then m' := m'.change (.preset .slim)
     changed := true
   return (m', changed)
 

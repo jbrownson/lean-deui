@@ -1,0 +1,257 @@
+--- ../progred-reference/vendor/fidget-core/src/vm/mod.rs	2026-12-26 13:08:10.613807059 -0700
++++ fidget-opt/vendor/fidget-core/src/vm/mod.rs	2026-12-26 13:58:02.241419690 -0700
+@@ -882,9 +882,7 @@
+                     float_unary(v.0, out, arg, size, f32::abs);
+                 }
+                 RegOp::RecipReg(out, arg) => {
+-                    for i in 0..size {
+-                        v[out][i] = 1.0 / v[arg][i];
+-                    }
++                    float_unary(v.0, out, arg, size, |x| 1.0 / x);
+                 }
+                 RegOp::SqrtReg(out, arg) => {
+                     float_unary(v.0, out, arg, size, f32::sqrt);
+@@ -893,74 +891,46 @@
+                     float_unary(v.0, out, arg, size, |x| x * x);
+                 }
+                 RegOp::FloorReg(out, arg) => {
+-                    for i in 0..size {
+-                        v[out][i] = v[arg][i].floor();
+-                    }
++                    float_unary(v.0, out, arg, size, |x| x.floor());
+                 }
+                 RegOp::CeilReg(out, arg) => {
+-                    for i in 0..size {
+-                        v[out][i] = v[arg][i].ceil();
+-                    }
++                    float_unary(v.0, out, arg, size, |x| x.ceil());
+                 }
+                 RegOp::RoundReg(out, arg) => {
+-                    for i in 0..size {
+-                        v[out][i] = v[arg][i].round();
+-                    }
++                    float_unary(v.0, out, arg, size, |x| x.round());
+                 }
+                 RegOp::SinReg(out, arg) => {
+-                    for i in 0..size {
+-                        v[out][i] = v[arg][i].sin();
+-                    }
++                    float_unary(v.0, out, arg, size, |x| x.sin());
+                 }
+                 RegOp::CosReg(out, arg) => {
+-                    for i in 0..size {
+-                        v[out][i] = v[arg][i].cos();
+-                    }
++                    float_unary(v.0, out, arg, size, |x| x.cos());
+                 }
+                 RegOp::TanReg(out, arg) => {
+-                    for i in 0..size {
+-                        v[out][i] = v[arg][i].tan();
+-                    }
++                    float_unary(v.0, out, arg, size, |x| x.tan());
+                 }
+                 RegOp::AsinReg(out, arg) => {
+-                    for i in 0..size {
+-                        v[out][i] = v[arg][i].asin();
+-                    }
++                    float_unary(v.0, out, arg, size, |x| x.asin());
+                 }
+                 RegOp::AcosReg(out, arg) => {
+-                    for i in 0..size {
+-                        v[out][i] = v[arg][i].acos();
+-                    }
++                    float_unary(v.0, out, arg, size, |x| x.acos());
+                 }
+                 RegOp::AtanReg(out, arg) => {
+-                    for i in 0..size {
+-                        v[out][i] = v[arg][i].atan();
+-                    }
++                    float_unary(v.0, out, arg, size, |x| x.atan());
+                 }
+                 RegOp::ExpReg(out, arg) => {
+-                    for i in 0..size {
+-                        v[out][i] = v[arg][i].exp();
+-                    }
++                    float_unary(v.0, out, arg, size, |x| x.exp());
+                 }
+                 RegOp::LnReg(out, arg) => {
+-                    for i in 0..size {
+-                        v[out][i] = v[arg][i].ln();
+-                    }
++                    float_unary(v.0, out, arg, size, |x| x.ln());
+                 }
+                 RegOp::NotReg(out, arg) => {
+-                    for i in 0..size {
+-                        v[out][i] = (v[arg][i] == 0.0).into();
+-                    }
++                    float_unary(v.0, out, arg, size, |x| (x == 0.0).into());
+                 }
+                 RegOp::RandReg(out, arg) => {
+-                    for i in 0..size {
+-                        v[out][i] = v[arg][i].rand();
+-                    }
++                    float_unary(v.0, out, arg, size, |x| x.rand());
+                 }
+                 RegOp::CopyReg(out, arg) => {
+-                    for i in 0..size {
+-                        v[out][i] = v[arg][i];
+-                    }
++                    float_unary(v.0, out, arg, size, |x| x);
+                 }
+                 RegOp::AddRegImm(out, arg, imm) => {
+                     float_unary(v.0, out, arg, size, |x| x + imm);
+@@ -972,24 +942,16 @@
+                     float_unary(v.0, out, arg, size, |x| x / imm);
+                 }
+                 RegOp::DivImmReg(out, arg, imm) => {
+-                    for i in 0..size {
+-                        v[out][i] = imm / v[arg][i];
+-                    }
++                    float_unary(v.0, out, arg, size, |x| imm / x);
+                 }
+                 RegOp::AtanRegImm(out, arg, imm) => {
+-                    for i in 0..size {
+-                        v[out][i] = v[arg][i].atan2(imm);
+-                    }
++                    float_unary(v.0, out, arg, size, |x| x.atan2(imm));
+                 }
+                 RegOp::AtanImmReg(out, arg, imm) => {
+-                    for i in 0..size {
+-                        v[out][i] = imm.atan2(v[arg][i]);
+-                    }
++                    float_unary(v.0, out, arg, size, |x| imm.atan2(x));
+                 }
+                 RegOp::AtanRegReg(out, lhs, rhs) => {
+-                    for i in 0..size {
+-                        v[out][i] = v[lhs][i].atan2(v[rhs][i]);
+-                    }
++                    float_binary(v.0, out, lhs, rhs, size, |x, y| x.atan2(y));
+                 }
+                 RegOp::SubImmReg(out, arg, imm) => {
+                     float_unary(v.0, out, arg, size, |x| imm - x);
+@@ -998,64 +960,40 @@
+                     float_unary(v.0, out, arg, size, |x| x - imm);
+                 }
+                 RegOp::CompareImmReg(out, arg, imm) => {
+-                    for i in 0..size {
+-                        v[out][i] = imm.compare(v[arg][i]);
+-                    }
++                    float_unary(v.0, out, arg, size, |x| imm.compare(x));
+                 }
+                 RegOp::CompareRegImm(out, arg, imm) => {
+-                    for i in 0..size {
+-                        v[out][i] = v[arg][i].compare(imm);
+-                    }
++                    float_unary(v.0, out, arg, size, |x| x.compare(imm));
+                 }
+                 RegOp::MixRegReg(out, lhs, rhs) => {
+-                    for i in 0..size {
+-                        v[out][i] = v[lhs][i].mix(v[rhs][i]);
+-                    }
++                    float_binary(v.0, out, lhs, rhs, size, |x, y| x.mix(y));
+                 }
+                 RegOp::MixRegImm(out, arg, imm) => {
+-                    for i in 0..size {
+-                        v[out][i] = v[arg][i].mix(imm);
+-                    }
++                    float_unary(v.0, out, arg, size, |x| x.mix(imm));
+                 }
+                 RegOp::MixImmReg(out, arg, imm) => {
+-                    for i in 0..size {
+-                        v[out][i] = imm.mix(v[arg][i]);
+-                    }
++                    float_unary(v.0, out, arg, size, |x| imm.mix(x));
+                 }
+                 RegOp::MinRegImm(out, arg, imm) => {
+-                    for i in 0..size {
+-                        v[out][i] = v[arg][i].min_choice(imm).0;
+-                    }
++                    float_unary(v.0, out, arg, size, |x| x.min_choice(imm).0);
+                 }
+                 RegOp::MaxRegImm(out, arg, imm) => {
+-                    for i in 0..size {
+-                        v[out][i] = v[arg][i].max_choice(imm).0;
+-                    }
++                    float_unary(v.0, out, arg, size, |x| x.max_choice(imm).0);
+                 }
+                 RegOp::AndRegImm(out, arg, imm) => {
+-                    for i in 0..size {
+-                        v[out][i] = v[arg][i].and_choice(imm).0;
+-                    }
++                    float_unary(v.0, out, arg, size, |x| x.and_choice(imm).0);
+                 }
+                 RegOp::OrRegImm(out, arg, imm) => {
+-                    for i in 0..size {
+-                        v[out][i] = v[arg][i].or_choice(imm).0;
+-                    }
++                    float_unary(v.0, out, arg, size, |x| x.or_choice(imm).0);
+                 }
+                 RegOp::ModRegReg(out, lhs, rhs) => {
+-                    for i in 0..size {
+-                        v[out][i] = v[lhs][i].rem_euclid(v[rhs][i]);
+-                    }
++                    float_binary(v.0, out, lhs, rhs, size, |x, y| x.rem_euclid(y));
+                 }
+                 RegOp::ModRegImm(out, arg, imm) => {
+-                    for i in 0..size {
+-                        v[out][i] = v[arg][i].rem_euclid(imm);
+-                    }
++                    float_unary(v.0, out, arg, size, |x| x.rem_euclid(imm));
+                 }
+                 RegOp::ModImmReg(out, arg, imm) => {
+-                    for i in 0..size {
+-                        v[out][i] = imm.rem_euclid(v[arg][i]);
+-                    }
++                    float_unary(v.0, out, arg, size, |x| imm.rem_euclid(x));
+                 }
+                 RegOp::AddRegReg(out, lhs, rhs) => {
+                     float_binary(v.0, out, lhs, rhs, size, |x, y| x + y);
+@@ -1070,9 +1008,7 @@
+                     float_binary(v.0, out, lhs, rhs, size, |x, y| x - y);
+                 }
+                 RegOp::CompareRegReg(out, lhs, rhs) => {
+-                    for i in 0..size {
+-                        v[out][i] = v[lhs][i].compare(v[rhs][i]);
+-                    }
++                    float_binary(v.0, out, lhs, rhs, size, |x, y| x.compare(y));
+                 }
+                 RegOp::MinRegReg(out, lhs, rhs) => {
+                     float_binary(v.0, out, lhs, rhs, size, |x, y| {
+@@ -1085,28 +1021,24 @@
+                     });
+                 }
+                 RegOp::AndRegReg(out, lhs, rhs) => {
+-                    for i in 0..size {
+-                        v[out][i] = v[lhs][i].and_choice(v[rhs][i]).0;
+-                    }
++                    float_binary(v.0, out, lhs, rhs, size, |x, y| x.and_choice(y).0);
+                 }
+                 RegOp::OrRegReg(out, lhs, rhs) => {
+-                    for i in 0..size {
+-                        v[out][i] = v[lhs][i].or_choice(v[rhs][i]).0;
+-                    }
++                    float_binary(v.0, out, lhs, rhs, size, |x, y| x.or_choice(y).0);
+                 }
+                 RegOp::CopyImm(out, imm) => {
+-                    for i in 0..size {
+-                        v[out][i] = imm;
+-                    }
++                    v[out][..size].fill(imm);
+                 }
+                 RegOp::Load(out, mem) => {
+-                    for i in 0..size {
+-                        v[out][i] = v[mem][i];
++                    if u32::from(out) != mem {
++                        let [out, mem] = v.0.get_disjoint_mut([out as usize, mem as usize]).unwrap();
++                        out[..size].copy_from_slice(&mem[..size]);
+                     }
+                 }
+                 RegOp::Store(out, mem) => {
+-                    for i in 0..size {
+-                        v[mem][i] = v[out][i];
++                    if u32::from(out) != mem {
++                        let [out, mem] = v.0.get_disjoint_mut([out as usize, mem as usize]).unwrap();
++                        mem[..size].copy_from_slice(&out[..size]);
+                     }
+                 }
+             }

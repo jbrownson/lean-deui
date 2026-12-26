@@ -1,4 +1,5 @@
 import Deui.Pixels
+import Deui.Raster
 
 /-!
 Shapes: what's drawn. An outline filled, an outline stroked, or text on
@@ -75,6 +76,8 @@ inductive Shape where
   where those are less. Its curves are the screen's to draw, as a
   letter's are. -/
   | delimiter (start : Point) (delim : Delim) (closing : Bool) (size ascent descent : Pixels) (color : UInt32)
+  /-- A sampled image at a device-pixel extent, independent of source resolution. -/
+  | raster (start : Point) (width height : Pixels) (image : Raster)
   deriving DecidableEq, Repr, Inhabited
 
 /-- A shape, every point of it moved by as much. -/
@@ -84,6 +87,7 @@ def Shape.moved (by_ : Point) : Shape → Shape
   | .text start font size color t => .text (start + by_) font size color t
   | .delimiter start delim closing size ascent descent color =>
     .delimiter (start + by_) delim closing size ascent descent color
+  | .raster start width height image => .raster (start + by_) width height image
 
 theorem Point.add_assoc (a b c : Point) : a + b + c = a + (b + c) := by
   cases a; cases b; cases c

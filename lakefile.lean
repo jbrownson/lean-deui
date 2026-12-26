@@ -31,6 +31,15 @@ target save.o pkg : System.FilePath := do
 extern_lib libsave pkg := do
   buildStaticLib (pkg.staticLibDir / nameToStaticLib "save") #[← save.o.fetch]
 
+target field.o pkg : System.FilePath := do
+  let src ← inputTextFile (pkg.dir / "native" / "field.c")
+  buildO (pkg.buildDir / "native" / "field.o") src
+    #["-I", (← getLeanIncludeDir).toString] #["-fPIC", "-O2"] "cc"
+
+extern_lib libfield pkg := do
+  buildStaticLib (pkg.staticLibDir / nameToStaticLib "field") #[← field.o.fetch]
+
+
 extern_lib libtext pkg := do
   buildStaticLib (pkg.staticLibDir / nameToStaticLib "text") #[← text.o.fetch]
 
@@ -136,3 +145,57 @@ lean_exe progred_integrity where
 lean_exe completion_probe where
   root := `Spike.Completion
   supportInterpreter := true
+
+/-- Export offline sampled CAM from the document's own Skinny function. -/
+lean_exe progred_cam where
+  root := `Progred.CamMain
+  supportInterpreter := true
+
+/-- Tests run actual structured CAD and CAM functions, not a duplicate model. -/
+lean_exe cad_check where
+  root := `Spike.CADCheck
+  supportInterpreter := true
+
+/-- Native editor process with JSON/Canvas screen transport. -/
+lean_exe progred_web where
+  root := `Progred.WebMain
+  supportInterpreter := true
+
+lean_exe raster_window where
+  root := `Spike.RasterWindow
+  moreLinkObjs := #[libscreen]
+  moreLinkArgs := #["-ldl"]
+
+/-- Import actual Lean syntax trees as editable, lossless GID source blocks. -/
+lean_exe progred_lean where
+  root := `Progred.LeanImportMain
+  supportInterpreter := true
+/-- Negative tests for the typed offline CAM review boundary. -/
+lean_exe review_check where
+  root := `Spike.ReviewCheck
+
+/-- Geometry of general path groups and indexed or tilted ball sweeps. -/
+lean_exe toolpath_check where
+  root := `Spike.ToolpathCheck
+
+/-- Analytic samples and disconnected path invariants for the additive study. -/
+lean_exe slicing_check where
+  root := `Spike.SlicingCheck
+
+/-- Evaluate the editable additive GID strategy through the real runtime. -/
+lean_exe slicing_graph_check where
+  root := `Spike.SlicingGraphCheck
+  supportInterpreter := true
+
+/-- Evaluate the authored textured implicit model and its parameter edits. -/
+lean_exe orb_check where
+  root := `Spike.OrbCheck
+  supportInterpreter := true
+
+/-- Check the native raster effect and its pure fallback with injected bytes. -/
+lean_exe raster_effect where
+  root := `Spike.RasterEffect
+
+/-- Compare list conversion with packed immutable raster equality. -/
+lean_exe raster_bench where
+  root := `Spike.RasterBench

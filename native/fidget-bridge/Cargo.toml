@@ -1,0 +1,22 @@
+[package]
+name = "geometry-spike"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+
+[dependencies]
+fidget-core = { path = "vendor/fidget-core" }
+fidget-raster = { path = "vendor/fidget-raster" }
+nalgebra = { version = "0.35", default-features = false, features = ["std"] }
+
+[patch.crates-io]
+fidget-core = { path = "vendor/fidget-core" }
+
+[profile.release]
+debug = false
+lto = "thin"
+codegen-units = 4
+
+[lib]
+name = "geometry_spike"
+crate-type = ["cdylib"]

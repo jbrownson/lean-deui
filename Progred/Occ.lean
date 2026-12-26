@@ -1,4 +1,5 @@
 import Deui.Font
+import Deui.Raster
 import Progred.Gid
 
 /-!
@@ -13,6 +14,7 @@ namespace Progred
 /-- How text looks: what it's the text of. The theme gives each a color. -/
 inductive Face where
   | ink | name | label | string | number | dim | delimiter | result | error
+  | code | keyword | reference | binding | typeName | operator
   deriving DecidableEq, Inhabited, Repr
 
 inductive OccKind where
@@ -101,7 +103,24 @@ def indexOfLineCol (s : String) (row col : Nat) : Nat :=
 inductive LinkTarget where
   | cell (c : CellId)
   | path (p : Path)
+  /-- Unbound control data from a pure projection; keys stay in the record. -/
+  | fieldChoice (fields : List CellId) (values : List Value)
+  /-- Bound at the drawn occurrence, with its actual stored value. -/
+  | choice (path : Path) (expected : Value) (values : List Value)
   deriving DecidableEq, Inhabited
+
+namespace Choice
+
+/-- Cycle a nonempty, distinct finite set with at least two choices. A value
+outside the set has no next value; it is never silently replaced. -/
+def next (values : List Value) (current : Value) : Option Value :=
+  if values.length < 2 || values.eraseDups != values then none else
+  match values.dropWhile (· != current) with
+  | _ :: next :: _ => some next
+  | [_] => values.head?
+  | [] => none
+
+end Choice
 
 /-- A 2D vector graphic primitive in 1/16th logical units (`16 = 1.0` logical
 unit), measured from the top-left of its drawing canvas. Fixed-point integers
@@ -116,6 +135,7 @@ inductive Graphic where
       (link : Option LinkTarget := none)
   | polyline (pts : List (Int × Int)) (thick : Nat) (color : UInt32) (link : Option LinkTarget := none)
   | label (x y : Int) (text : String) (size : Nat) (color : UInt32) (link : Option LinkTarget := none)
+  | raster (x y : Int) (w h : Nat) (image : Deui.RasterSource) (link : Option LinkTarget := none)
   deriving DecidableEq, Inhabited
 
 namespace Graphic
@@ -127,14 +147,18 @@ def linkOf : Graphic → Option LinkTarget
   | .polygon _ _ _ l => l
   | .polyline _ _ _ l => l
   | .label _ _ _ _ _ l => l
+  | .raster _ _ _ _ _ l => l
 
-def withLink (t : LinkTarget) : Graphic → Graphic
-  | .line x1 y1 x2 y2 thick color _ => .line x1 y1 x2 y2 thick color (some t)
-  | .circle cx cy r color stroke _ => .circle cx cy r color stroke (some t)
-  | .rect x y w h round color stroke _ => .rect x y w h round color stroke (some t)
-  | .polygon pts color stroke _ => .polygon pts color stroke (some t)
-  | .polyline pts thick color _ => .polyline pts thick color (some t)
-  | .label x y text size color _ => .label x y text size color (some t)
+def setLink (t : Option LinkTarget) : Graphic → Graphic
+  | .line x1 y1 x2 y2 thick color _ => .line x1 y1 x2 y2 thick color t
+  | .circle cx cy r color stroke _ => .circle cx cy r color stroke t
+  | .rect x y w h round color stroke _ => .rect x y w h round color stroke t
+  | .polygon pts color stroke _ => .polygon pts color stroke t
+  | .polyline pts thick color _ => .polyline pts thick color t
+  | .label x y text size color _ => .label x y text size color t
+  | .raster x y w h image _ => .raster x y w h image t
+
+def withLink (t : LinkTarget) (g : Graphic) : Graphic := g.setLink (some t)
 
 end Graphic
 

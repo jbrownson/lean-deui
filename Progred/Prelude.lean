@@ -1,4 +1,8 @@
 import Progred.Builtin
+import Progred.Occ
+import Progred.CAD
+import Progred.Slicing
+import Progred.Symbolic
 
 /-!
 Skinny's prelude: what a document's code is run against, besides Lean's
@@ -18,6 +22,35 @@ def call (function : CellId) (args : List (CellId × Value)) : Value :=
 
 /-- A list, as a value. -/
 def items (vs : List Value) : Value := Value.listOf vs
+
+/-- A pure typed request: no native resource or renderer is part of the
+notebook value, and the same field also contains its verified Lean reference. -/
+structure AnalyticFieldRequest where
+  field : Symbolic.Field
+  size : Float
+  material : String
+  resolution : Nat
+
+inductive LayerOutput where
+  | graphics (values : List Value)
+  /-- An ephemeral computed drawing output; never part of persisted Value. -/
+  | compact (shapes : List Graphic)
+  | analytic (request : AnalyticFieldRequest)
+  deriving Inhabited
+
+class ToLayer (α : Type) where
+  output : α → LayerOutput
+
+instance : ToLayer (List Value) := ⟨LayerOutput.graphics⟩
+instance : ToLayer (List Graphic) := ⟨LayerOutput.compact⟩
+instance : ToLayer AnalyticFieldRequest := ⟨LayerOutput.analytic⟩
+
+def layerOutput [ToLayer α] (v : α) : LayerOutput := ToLayer.output v
+
+def analyticFieldPreview (f : Symbolic.Field) (size : Float)
+    (material : String) (resolution : Nat) : AnalyticFieldRequest :=
+  ⟨f,size,material,resolution⟩
+
 
 def row (children : List Value) : Value := call Layout.row [(Layout.rowChildren, items children)]
 def column (children : List Value) : Value := call Layout.column [(Layout.columnChildren, items children)]
@@ -140,9 +173,294 @@ def label (x y : Float) (text : String) (size color : Nat) : Value :=
      (Layout.labelText, Value.text text), (Layout.labelSize, layoutNumber size),
      (Layout.labelColor, layoutNumber color)]
 
+/-- A checked, ephemeral image in logical units. Unlike the ordinary
+`rasterBytes` layout constructor, this compact layer never becomes GID data.
+Coordinates use the same fixed-point convention as Graphic.read. -/
+def compactRaster (x y width height : Float) (columns rows : Nat) (rgba : ByteArray) :
+    Option Graphic := do
+  if ![x,y,width,height].all CAD.finite then none else
+    let image ← Deui.RasterSource.makeBytes? columns rows rgba
+    let coord := fun n : Float => (Float.round (n*16)).toInt64.toInt
+    let extent := fun n : Float => if n ≤ 0 then 0 else (Float.round (n*16)).toUInt64.toNat
+    return .raster (coord x) (coord y) (extent width) (extent height) image
+
+/-- A compact straight-RGBA raster in a logical drawing rectangle. -/
+def rasterBytes (x y width height : Float) (columns rows : Nat) (rgba : ByteArray) : Value :=
+  call Layout.raster [(Layout.rasterX, Value.f64 x), (Layout.rasterY, Value.f64 y),
+    (Layout.rasterW, Value.f64 width), (Layout.rasterH, Value.f64 height),
+    (Layout.rasterColumns, layoutNumber columns), (Layout.rasterRows, layoutNumber rows),
+    (Layout.rasterBytes, .blob rgba.toList)]
+
+/-- The projection language can construct images using a list of byte values.
+Invalid samples remain invalid instead of silently wrapping channels. -/
+def raster (x y width height : Float) (columns rows : Nat) (rgba : List Nat) : Value :=
+  if rgba.all (· ≤ 255) then
+    rasterBytes x y width height columns rows (rgba.map Nat.toUInt8).toByteArray
+  else Value.text "Raster channels must be 0–255"
+
 /-- Attach a source cell link to a 2D drawing shape so hovering/Command-clicking
 links between the drawing and the cell in the document. -/
 def linked (target : String) (shape : Value) : Value :=
   call Layout.linked [(Layout.linkedTarget, .cell (cell! target)), (Layout.linkedShape, shape)]
+
+/-- A field label as data. It is not the value of that field or a reference followed to its definition. -/
+def fieldKey (label : String) : Value := .cell (cell! label)
+
+/-- Choices can be existing GID values, or ordinary Skinny scalar values that have
+an exact representation in GID. Non-representable values do not create a control. -/
+class ChoiceValue (α : Type) where
+  encode : α → Option Value
+
+instance : ChoiceValue Value := ⟨some⟩
+instance : ChoiceValue Nat := ⟨fun n => if n < UInt64.size then some (Value.u64 n.toUInt64) else none⟩
+instance : ChoiceValue String := ⟨some ∘ Value.text⟩
+instance : ChoiceValue Float := ⟨some ∘ Value.f64⟩
+instance : ChoiceValue Bool := ⟨fun b => some (Value.literal Kinds.bool [if b then 1 else 0])⟩
+
+/-- Give a drawing shape an explicit finite edit of a stored field. The keys
+are a nonempty path into the projected record; the values are data, not
+actions or inverses of the projection. Plain presses cycle through them.
+A shape without a valid choice remains an ordinary drawing. -/
+def choice [ChoiceValue α] (fields : List Value) (values : List α) (shape : Value) : Value :=
+  match values.mapM ChoiceValue.encode with
+  | none => shape
+  | some vs => call Layout.choice [(Layout.choiceFields, items fields),
+      (Layout.choiceValues, items vs), (Layout.choiceShape, shape)]
+
+/-- Append one straight RGBA sample without changing the sampled geometry. -/
+private def appendRGBA (bytes : ByteArray) (color : Nat) (alpha : UInt8 := 255) : ByteArray :=
+  bytes.push ((color / 65536) % 256).toUInt8 |>.push ((color / 256) % 256).toUInt8
+    |>.push (color % 256).toUInt8 |>.push alpha
+
+/-- Shared pure reference pixels, regardless of their eventual projection
+as persisted-style values or compact ephemeral graphics. -/
+def implicitRGBA (f : CAD.Field) (size : Float) (material : String) (resolution : Nat) :
+    Option ByteArray :=
+  let pixels := CAD.render f size material resolution
+  if pixels.isEmpty then none
+  else some (pixels.foldl (fun bytes color => appendRGBA bytes (color.getD 0x151d2c)) ByteArray.empty)
+
+/-- Rasterize a pure implicit function into ordinary editable-editor drawing
+shapes. A graph value keeps its existing list-backed blob semantics. -/
+def implicitPreview (f : CAD.Field) (size : Float) (material : String) (resolution : Nat) : List Value :=
+  match implicitRGBA f size material resolution with
+  | none => [label 18 32 "Invalid model bounds or resolution" 15 0xde5746]
+  | some rgba => [rasterBytes 0 0 360 360 resolution resolution rgba]
+
+/-- Same pixels, directly as a compact ephemeral projection layer. This
+also serves as the pure-reference fallback for the native renderer. -/
+def implicitPreviewCompact (f : CAD.Field) (size : Float) (material : String)
+    (resolution : Nat) : List Graphic :=
+  match (implicitRGBA f size material resolution).bind
+      (compactRaster 0 0 360 360 resolution resolution) with
+  | some image => [image]
+  | none => [.label (18*16) (32*16) "Invalid model bounds or resolution" 15 0xde5746]
+
+/-- CAM operates on the same field as the CAD preview. Display finishing
+target rows in the local indexed setup, not all repeated roughing moves. -/
+def machiningPreview (f : CAD.Field) (stock radius stepover stepdown floor allowance clearance : Float)
+    (faceNumber : Nat) : List Value := Id.run do
+  let some face := CAD.Face.ofNat? faceNumber | return [label 16 32 "Face must be 0..5" 14 0xde5746]
+  let setup : CAD.Setup := ⟨stock,radius,stepover,stepdown,floor,allowance,clearance⟩
+  match CAD.plan f setup face with
+  | .error msg => return [label 12 32 msg 12 0xde5746]
+  | .ok plan =>
+    let scale := 198/stock
+    let toPoint := fun p : CAD.Point => point (180+p.x*scale) (111-p.y*scale)
+    let mut shapes := #[rect 0 0 360 250 0x131d29, rect 81 12 198 198 0x263d4d]
+    for row in plan.rows do
+      let average := (row.foldl (fun sum p => sum+p.z) 0)/row.length.toFloat
+      let t := max 0 (min 1 ((average-floor)/(stock/2-floor)))
+      let color := rgb (toNat (73+115*t)) (toNat (172+50*t)) (toNat (193+28*t))
+      shapes := shapes.push (polyline (row.map toPoint) 1.05 color)
+    shapes := shapes.push (label 12 229 s!"{face.name}  •  {plan.rows.length} rows  •  {plan.levels} depth levels" 12 0xd6e7ee)
+    return shapes.toList
+
+/-- G-code is an explicit pure result, never a direct machine action. A
+postprocessor emits one local three-axis setup for review and simulation. -/
+def machiningCode (f : CAD.Field) (stock radius stepover stepdown floor allowance clearance : Float)
+    (faceNumber : Nat) (feed plunge : Float) (rpm : Nat) : String :=
+  match CAD.Face.ofNat? faceNumber with
+  | none => "ERROR: face must be 0..5"
+  | some face =>
+    match CAD.gcode f ⟨stock,radius,stepover,stepdown,floor,allowance,clearance⟩ face ⟨feed,plunge,rpm⟩ with
+    | .ok code => code
+    | .error msg => "ERROR: " ++ msg
+
+/-- A path output is independent of the cut preview or postprocessor. -/
+def diagonalPaths (surface normal : CAD.Surface) (density samples : Nat) (radius engagement : Float) :
+    Except String (List CAD.Row) :=
+  CAD.crosshatch surface normal density samples radius engagement
+
+/-- Display the same authored knurl output as a sampled stock surface and
+optionally draw its cutter centerline projection. -/
+def knurlPreview (f : CAD.Field) (size radius : Float) (material : String)
+    (paths : Except String (List CAD.Row)) : List Value := Id.run do
+  match paths with
+  | .error msg => return [label 12 25 msg 12 0xde5746]
+  | .ok rows =>
+    let n := 36
+    let heights := CAD.stockPreview f size radius rows n
+    let at_ := fun x y => (heights[y*n+x]?).join
+    let mut shapes := #[rect 0 0 360 260 0x131d29]
+    let mut rgba := ByteArray.empty
+    let base := CAD.materialColor material
+    for j in [:n] do
+      for i in [:n] do
+        if let some h := at_ i j then
+          let dx := (at_ (min (n-1) (i+1)) j).getD h - (at_ (i-1) j).getD h
+          let dy := (at_ i (min (n-1) (j+1))).getD h - (at_ i (j-1)).getD h
+          let normal := (CAD.Point.mk (-dx) (-dy) (2*size/n.toFloat)).normalized
+          let diffuse := max 0 (normal.dot (CAD.Point.mk (-0.6) 0.4 0.8).normalized)
+          let color := CAD.packColor (base.scale (0.25+0.75*diffuse))
+          rgba := appendRGBA rgba color
+        else
+          rgba := appendRGBA rgba 0 0
+    shapes := shapes.push (rasterBytes 70 9 220 220 n n rgba)
+    let scale := 220/size
+    for row in rows do
+      shapes := shapes.push (polyline (row.map fun p => point (180+p.x*scale) (119+p.y*scale)) 0.5 0x9bd9c1)
+    shapes := shapes.push (label 12 248 s!"{rows.length} diagonal passes  •  sampled cut stock" 12 0xd6e7ee)
+    return shapes.toList
+
+/-- A three-quarter view of the sampled six-face stock. The model field
+and the crosshatch path generator remain independently editable. -/
+def knurledStockPreview (f : CAD.Field) (size radius : Float) (material : String)
+    (paths : Except String (List CAD.Row)) (resolution : Nat) : List Value :=
+  match paths with
+  | .error msg => [label 12 30 msg 12 0xde5746]
+  | .ok rows =>
+    if rows.isEmpty then implicitPreview f size material resolution
+    else
+      let stock := CAD.symmetricStock f size radius rows
+      implicitPreview stock.field size material resolution
+
+def machiningCodeWithKnurl (f : CAD.Field) (stock radius stepover stepdown floor allowance clearance : Float)
+    (faceNumber : Nat) (feed plunge : Float) (rpm : Nat)
+    (paths : Except String (List CAD.Row)) : String :=
+  match CAD.Face.ofNat? faceNumber with
+  | none => "ERROR: face must be 0..5"
+  | some face =>
+    match CAD.gcodeWithKnurl f ⟨stock,radius,stepover,stepdown,floor,allowance,clearance⟩ face ⟨feed,plunge,rpm⟩ paths with
+    | .ok code => code
+    | .error msg => "ERROR: " ++ msg
+
+/-- A general monospaced text run, without the quoting of a text literal.
+Projections supply its tone, not a hardcoded language lexer in the GUI. -/
+def mono (content tone : String) : Value :=
+  call Layout.mono [(Layout.monoContent,Value.text content),(Layout.monoTone,Value.text tone)]
+
+def leanTone (category text : String) : String :=
+  if category == "trivia" || text.startsWith "/-" || text.startsWith "--" then "comment"
+  else if category == "identifier" then "name"
+  else if text.startsWith "\"" then "string"
+  else if text.toList.head?.any Char.isDigit then "number"
+  else if ["def","theorem","lemma","example","axiom","opaque","abbrev","structure",
+    "inductive","class","instance","namespace","section","end","import","open",
+    "variable","let","in","fun","match","with","if","then","else","by",
+    "where","do","return","private","partial","unsafe","mutual","deriving",
+    "forall","∀","Π","λ","→",":=","→"].contains text then "keyword"
+  else "ink"
+
+/-- Render the exact spelling from structured parser leaves. A row contains
+ordinary styled monospace runs, so indentation, mathematical Unicode and
+comments are the actual source, not a generated imitation. -/
+def sourceLines (runs : List (String × String)) : List Value := Id.run do
+  let mut result : Array (Bool × Value) := #[]
+  let mut current := #[]
+  let mut visible := false
+  for (tag,text) in runs do
+    let pieces := (text.splitOn "\n").toArray
+    for i in [:pieces.size] do
+      if i > 0 then
+        result := result.push (visible,row (if current.isEmpty then [mono " " "ink"] else current.toList))
+        current := #[]
+        visible := false
+      let part := pieces[i]!
+      if !part.isEmpty then
+        current := current.push (mono part (leanTone tag text))
+        visible := visible || part.toList.any (!·.isWhitespace)
+  if !current.isEmpty then result := result.push (visible,row current.toList)
+  -- Declaration spacing belongs to the projection; exact outer trivia
+  -- remains in the graph and appears on export.
+  return ((result.toList.dropWhile (!·.1)).reverse.dropWhile (!·.1)).reverse.map Prod.snd
+
+/-- A source declaration projects its syntax tree as readable code. The
+same tree remains an accessible part (fold it out to edit exact tokens). -/
+def leanSourceProjection (v : Value) : Value :=
+  match LeanData.blockPiece? v with
+  | none => column [words "Malformed Lean syntax",part LeanData.syntaxTree.hex]
+  | some tree =>
+    let refs := if (v.field? LeanData.references).isSome then
+      [row [faint "Uses at import:", part LeanData.references.hex]] else []
+    column ([part Kinds.name.hex, pad 4 (column (sourceLines tree.runs))] ++ refs ++
+      [part LeanData.syntaxTree.hex])
+
+def indexedMachiningProgram (f : CAD.Field) (stock radius stepover stepdown floor allowance clearance : Float)
+    (faceNumber : Nat) (feed plunge : Float) (rpm : Nat) (paths : CAD.PathAnswer) : CAD.ProgramResult := do
+  let some face := CAD.Face.ofNat? faceNumber | throw "Face must be 0..5"
+  CAD.reviewProgram f ⟨stock,radius,stepover,stepdown,floor,allowance,clearance⟩ face ⟨feed,plunge,rpm⟩ paths
+
+def invalidMachiningProgram (message : String) : CAD.ProgramResult := .error message
+
+
+private def additiveErrorMessage (r : Except String α) : String :=
+  match r with | .error e => e | .ok _ => ""
+
+/-- A selected sampled layer; outlines and hatch paths come from the
+document's independent strategy functions. -/
+def slicePathPreview (slice : Additive.SliceResult) (outline hatch : CAD.PathAnswer) :
+    List Value := Id.run do
+  let .ok s := slice | return [label 10 26 (additiveErrorMessage slice) 12 0xde5746]
+  let .ok contours := outline | return [label 10 26 (additiveErrorMessage outline) 12 0xde5746]
+  let .ok filling := hatch | return [label 10 26 (additiveErrorMessage hatch) 12 0xde5746]
+  let gx := s.grid.xMax-s.grid.xMin
+  let gy := s.grid.yMax-s.grid.yMin
+  let scale := 248/max gx gy
+  let centerX := (s.grid.xMin+s.grid.xMax)/2
+  let centerY := (s.grid.yMin+s.grid.yMax)/2
+  let uv := fun (p : CAD.Point) =>
+    point (180+(p.x-centerX)*scale) (132-(p.y-centerY)*scale)
+  let mut shapes := #[rect 0 0 360 304 0x151d2c,
+    rect (180-gx*scale/2) (132-gy*scale/2) (gx*scale) (gy*scale) 0x263547]
+  for row in filling do
+    shapes := shapes.push (polyline (row.map uv) 1.1 0x7ccdc6)
+  for row in contours do
+    shapes := shapes.push (polyline (row.map uv) 1.6 0xeaf3f9)
+  shapes := shapes.push (label 12 281
+    s!"z {s.grid.z} mm  ·  {contours.length} contours  ·  {filling.length} hatch paths"
+    12 0xcadce9)
+  if s.touchesBoundary then
+    shapes := shapes.push (label 12 297 "Clipped sample window" 11 0xde5746)
+  return shapes.toList
+
+/-- Height-color projection of a true sampled ideal capsule union. The
+radius is just the geometric envelope used for visualization; there is
+no claim about actual extrusion, printability, bead widths or bonding. -/
+def idealDepositPreview (paths : CAD.PathAnswer) (halfExtent radius : Float) (resolution : Nat) :
+    List Value := Id.run do
+  let .ok rows := paths | return [label 10 28 (additiveErrorMessage paths) 12 0xde5746]
+  let result := Additive.depositHeightGrid rows halfExtent radius resolution
+  let .ok heights := result | return [label 10 28 (additiveErrorMessage result) 12 0xde5746]
+  let nonempty := heights.toList.filterMap id
+  let lowest := nonempty.foldl min (1/0)
+  let highest := nonempty.foldl max (-1/0)
+  let span := max 0.001 (highest-lowest)
+  let mut bytes := ByteArray.empty
+  for j in [:resolution] do
+    for i in [:resolution] do
+      let sample := heights[(resolution-1-j)*resolution+i]!
+      let color := match sample with
+        | none => 0x151d2c
+        | some height =>
+          let t := max 0 (min 1 ((height-lowest)/span))
+          rgb (toNat (42+160*t)) (toNat (112+100*t)) (toNat (141+70*t))
+      bytes := bytes.push ((color/65536)%256).toUInt8 |>.push ((color/256)%256).toUInt8
+        |>.push (color%256).toUInt8 |>.push 255
+  return [rect 0 0 360 304 0x151d2c,
+    rasterBytes 52 4 256 256 resolution resolution bytes,
+    label 12 278 s!"{rows.length} independent paths · ideal capsule union" 12 0xcadce9,
+    label 12 295 "Upper height only; not a printer or bead-flow simulation." 11 0x9fb5c7]
+
 
 end Progred.Prelude

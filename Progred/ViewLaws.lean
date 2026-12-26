@@ -227,7 +227,7 @@ def stopItems : Form → List (Occ ⊕ Nat)
   | .text .. | .wrapped .. | .subscript .. | .caption .. | .disclosure .. | .line .. | .frame | .point | .space _ | .rule | .drawing .. => []
   | .strip _ (some o) => [.inl o]
   | .strip _ none => []
-  | .row parts | .col parts _ _ => stopItemsAll parts
+  | .row parts | .col parts _ _ | .flow _ _ parts => stopItemsAll parts
   | .indent f | .center f | .pad _ f | .border f | .around _ f => stopItems f
   | .panes left right => stopItems left ++ stopItems right
   | .alt flat _ => stopItems flat
@@ -298,11 +298,31 @@ theorem evaluation_alt_stops (look : CellId → Option Value) (w : Derived.View)
 
 theorem lambda_alt_stops (w : Derived.View) (path : Path) (fields : List (CellId × Value)) :
     sameStops (Boxed.lambda w path fields) := by
-  simp [Boxed.lambda, sameStops, stopItems, stopItemsAll, stopItemsAll_append, Boxed.dim]
+  by_cases h : w.preset = .slim <;>
+    simp [Boxed.lambda, sameStops, stopItems, stopItemsAll, stopItemsAll_append, Boxed.dim, Boxed.t, Boxed.op, h]
 
 theorem let_alt_stops (w : Derived.View) (path : Path) (fields : List (CellId × Value)) :
     sameStops (Boxed.let_ w path fields) := by
-  simp [Boxed.let_, sameStops, stopItems, stopItemsAll, Boxed.t]
+  by_cases h : w.preset = .slim <;> simp [Boxed.let_, sameStops, stopItems, stopItemsAll, Boxed.t, Boxed.op, h]
+
+/-- A group may use either text parentheses or a grown delimiter, but
+its operand's selection stops are identical. -/
+theorem codeGroup_alt_stops (f : Form) : sameStops (Boxed.codeGroup f) := by
+  simp [Boxed.codeGroup, sameStops, stopItems, stopItemsAll, Boxed.dim]
+
+/-- Flowing a call does not add or lose argument stops. -/
+theorem codeApply_alt_stops (head : Form) (args : List Form) (h : args ≠ []) :
+    sameStops (Boxed.codeApply head args) := by
+  have same : ∀ xs : List Form, stopItemsAll (xs.flatMap fun a => [Boxed.t " ", a]) = stopItemsAll xs := by
+    intro xs
+    induction xs with
+    | nil => rfl
+    | cons a as ih =>
+      simp only [List.flatMap_cons, List.cons_append, List.nil_append, stopItemsAll]
+      change stopItems (Boxed.t " ") ++ (stopItems a ++ _) = _
+      rw [ih]
+      rfl
+  simp [Boxed.codeApply, h, sameStops, stopItems, stopItemsAll, same]
 
 theorem field_alt_stops (f : Boxed.Field) :
     stopItems f.flat = stopItems f.stacked := by

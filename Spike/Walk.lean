@@ -69,7 +69,7 @@ def navigation (start : Boxed.Window) (widths : List UInt32 := [360, 640, 1100])
 
 /-- Exercise each named preset with the page and cached edits used in the editor. -/
 def presets (start : Boxed.Window) : IO Unit := do
-  for (key, name, preset) in [('1', "All", Preset.all), ('2', "Plain", .plain), ('3', "Raw", .raw)] do
+  for (key, name, preset) in [('1', "All", Preset.all), ('2', "Plain", .plain), ('3', "Raw", .raw), ('8', "Slim", .slim)] do
     let w := start.step (.key key.toNat.toUInt32 true App.Mods.control)
     require (w.m.preset == preset) s!"Could not switch to {name}"
     for width in [360, 640, 1100] do

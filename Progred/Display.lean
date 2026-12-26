@@ -130,6 +130,7 @@ local instance : Repr CellId := ⟨fun c _ => repr c.hex⟩
 all kinds as records with literals still readable, or show raw GID. -/
 inductive Preset where
   | all
+  | slim
   | exceptKinds (kinds : List CellId)
   | plain
   | raw
@@ -137,7 +138,7 @@ inductive Preset where
 end
 
 def Preset.projected : Preset → Bool
-  | .all | .exceptKinds _ => true
+  | .all | .slim | .exceptKinds _ => true
   | .plain | .raw => false
 
 def Preset.hiddenKinds : Preset → List CellId
@@ -206,6 +207,7 @@ inductive Node where
   | either (children : List Node)
   | words (content : String)
   | faint (content : String)
+  | mono (content : String) (tone : String)
   /-- Centered horizontally in the width its column or container gives it. -/
   | center (child : Node)
   /-- A horizontal rule across whatever width its column gives it. -/
@@ -255,6 +257,16 @@ partial def Graphic.read (v : Value) : Option Graphic := do
       | _ => none
     let inner ← (v.field? Builtin.Layout.linkedShape).bind Graphic.read
     return inner.withLink target
+  else if fn == Builtin.Layout.choice then
+    let inner ← (v.field? Builtin.Layout.choiceShape).bind Graphic.read
+    let keys ← match v.field? Builtin.Layout.choiceFields with
+      | some (.list fields) => fields.toList.mapM fun (_, key) =>
+          match key with | .cell c => some c | _ => none
+      | _ => none
+    let opts ← match v.field? Builtin.Layout.choiceValues with
+      | some (.list xs) => some (xs.toList.map (·.2))
+      | _ => none
+    return inner.withLink (.fieldChoice keys opts)
   else if fn == Builtin.Layout.line then
     let x1 ← (v.field? Builtin.Layout.lineX1).bind readCoord
     let y1 ← (v.field? Builtin.Layout.lineY1).bind readCoord
@@ -289,6 +301,18 @@ partial def Graphic.read (v : Value) : Option Graphic := do
     let thick ← (v.field? Builtin.Layout.polylineThick).bind readCoordNat
     let color ← (v.field? Builtin.Layout.polylineColor).bind readUInt32
     return .polyline pts thick color
+  else if fn == Builtin.Layout.raster then
+    let x ← (v.field? Builtin.Layout.rasterX).bind readCoord
+    let y ← (v.field? Builtin.Layout.rasterY).bind readCoord
+    let w ← (v.field? Builtin.Layout.rasterW).bind readCoordNat
+    let h ← (v.field? Builtin.Layout.rasterH).bind readCoordNat
+    let columns ← (v.field? Builtin.Layout.rasterColumns).bind Value.u64?
+    let rows ← (v.field? Builtin.Layout.rasterRows).bind Value.u64?
+    let bytes ← match v.field? Builtin.Layout.rasterBytes with
+      | some (.blob bytes) => some bytes
+      | _ => none
+    let image ← Deui.RasterSource.make? columns rows bytes
+    return .raster x y w h image
   else if fn == Builtin.Layout.label then
     let x ← (v.field? Builtin.Layout.labelX).bind readCoord
     let y ← (v.field? Builtin.Layout.labelY).bind readCoord
@@ -315,7 +339,7 @@ def Node.requests : Node → List LayerRequest
   | .panes left right => left.requests ++ right.requests
   | .row children | .column children | .either children => children.flatMap Node.requests
   | .indent child | .center child | .pad _ child | .border child => child.requests
-  | .part _ | .words _ | .faint _ | .rule => []
+  | .part _ | .words _ | .faint _ | .mono .. | .rule => []
 
 /-- A layout as written in a projection, with any drawing jobs still pending. -/
 partial def Node.readProjection (v : Value) : Option Node := do
@@ -338,6 +362,9 @@ partial def Node.readProjection (v : Value) : Option Node := do
   else if function == Builtin.Layout.indent then .indent <$> ((v.field? Builtin.Layout.indentChild).bind Node.readProjection)
   else if function == Builtin.Layout.words then .words <$> text Builtin.Layout.wordsContent
   else if function == Builtin.Layout.faint then .faint <$> text Builtin.Layout.faintContent
+  else if function == Builtin.Layout.mono then do
+    let content ← text Builtin.Layout.monoContent
+    return .mono content ((text Builtin.Layout.monoTone).getD "ink")
   else if function == Builtin.Layout.center then .center <$> ((v.field? Builtin.Layout.centerChild).bind Node.readProjection)
   else if function == Builtin.Layout.rule then some .rule
   else if function == Builtin.Layout.pad then do

@@ -47,6 +47,9 @@ inductive Form where
   /-- Two forms sharing a scroll, each staying within the height of the pair. -/
   | panes (left right : Form)
   | row (parts : List Form)
+  /-- A phrase whose subexpressions may wrap at structural boundaries.
+  Unlike text wrapping, the parts keep their own document occurrences. -/
+  | flow (gap lineGap : Nat) (parts : List Form)
   /-- One under another, `gap` between; its baseline is that of its part
   at `on`, its first unless said. -/
   | col (parts : List Form) (gap : Nat := 0) (on : Nat := 0)
@@ -86,7 +89,7 @@ arrow keys stop for it. -/
 def own : Form → Bool
   | .text .. | .wrapped .. | .subscript .. | .caption .. | .disclosure .. | .line .. | .frame | .point | .around .. | .rule | .border .. | .drawing .. => true
   | .space _ | .strip .. => false
-  | .row parts | .col parts _ _ => owns parts
+  | .row parts | .col parts _ _ | .flow _ _ parts => owns parts
   | .indent form | .center form | .pad _ form => form.own
   | .panes left right => left.own || right.own
   | .alt flat stacked => flat.own || stacked.own
@@ -149,6 +152,10 @@ def same : Form → Form → Bool
   | .row parts, b =>
     match b with
     | .row parts' => sameAll parts parts'
+    | _ => false
+  | .flow gap lineGap parts, b =>
+    match b with
+    | .flow g' lg' fs' => decide (gap = g' ∧ lineGap = lg') && sameAll parts fs'
     | _ => false
   | .col parts gap on, b =>
     match b with
@@ -223,6 +230,9 @@ theorem same_sound : ∀ a b : Form, a.same b = true → a = b
   | .row parts, b, h => by
     cases b <;> simp only [same, Bool.false_eq_true] at h
     rw [sameAll_sound parts _ h]
+  | .flow _ _ parts, b, h => by
+    cases b <;> simp only [same, Bool.false_eq_true, Bool.and_eq_true, decide_eq_true_eq] at h
+    rw [h.1.1, h.1.2, sameAll_sound parts _ h.2]
   | .col parts _ _, b, h => by
     cases b <;> simp only [same, Bool.false_eq_true, Bool.and_eq_true, decide_eq_true_eq] at h
     rw [sameAll_sound parts _ h.1, h.2.1, h.2.2]
@@ -402,6 +412,9 @@ def graphicShapes (l : Look) : Graphic → List Shape
     let out := Deui.polyline ps false
     if out.isEmpty then []
     else [.stroke out (max (l.density.px 1) (coordPixels l.density thick)) color]
+  | .raster x y w h image _ =>
+    [.raster ⟨coordOffset l.density x, coordOffset l.density y⟩
+      (coordPixels l.density w) (coordPixels l.density h) image.toRaster]
   | .label x y text size color _ =>
     let sz := l.density.px (max 6 size)
     [.text ⟨coordOffset l.density x, coordOffset l.density y⟩ .sans sz color text]
@@ -431,7 +444,7 @@ def graphicBounds (l : Look) (cw ch : Pixels) (g : Graphic) : Pixels × Pixels �
       let oy := (coordOffset l.density cy).count
       let pr := hitRadius l.density (coordPixels l.density r).count + 1
       (ox - pr, oy - pr, ox + pr, oy + pr)
-    | .rect x y w h _ _ _ _ =>
+    | .rect x y w h _ _ _ _ | .raster x y w h _ _ =>
       let ox := (coordOffset l.density x).count
       let oy := (coordOffset l.density y).count
       (ox, oy, ox + (coordPixels l.density w).count, oy + (coordPixels l.density h).count)
@@ -508,6 +521,7 @@ def Form.box (l : Look) (kids : Array (Box Mark)) : Form → Box Mark
       .rowTop l.inset [] (pane a) [pane b]
     else .column l.inset [] a [b]
   | .row parts => .row .baseline 0 (Form.boxes l kids parts)
+  | .flow gap lineGap parts => .flow (l.density.px gap) (l.density.px lineGap) (Form.boxes l kids parts)
   | .space width => l.line (l.density.px width) fun _ => []
   | .strip height place =>
     let blank : Box Mark := .leaf ⟨0, 0, l.density.px height⟩ fun _ => []
@@ -594,6 +608,9 @@ theorem Form.box_fill (l : Look) (slots fulls : Array (Box Mark)) (kid : Nat →
   | .row parts => by
     simp only [Form.box, Box.fill]
     rw [Form.boxes_fill l slots fulls kid h parts]
+  | .flow _ _ parts => by
+    simp only [Form.box, Box.fill]
+    rw [Form.boxes_fill l slots fulls kid h parts]
   | .col parts gap on => by
     simp only [Form.box]
     rw [← Form.boxes_fill l slots fulls kid h parts, Box.fillEach_eq, ← List.map_drop, ← List.map_take]
@@ -673,6 +690,9 @@ theorem Form.box_every (l : Look) (slots : Array (Box Mark)) (R : Slot → Prop)
   | .row parts => by
     simp only [Form.box]
     exact Box.every_row.mpr (Form.boxes_every l slots R h parts)
+  | .flow _ _ parts => by
+    simp only [Form.box]
+    exact Box.every_flow.mpr (Form.boxes_every l slots R h parts)
   | .col parts gap on => by
     have all := Form.boxes_every l slots R h parts
     simp only [Form.box]

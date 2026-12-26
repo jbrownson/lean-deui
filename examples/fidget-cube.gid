@@ -1,0 +1,1576 @@
+{
+  "binders": {
+    "analytic_preview": abcbf9dc77d75899a8062fae3a03ee48,
+    "analytic_preview_cell": 14685b4170835be3b86ea4411f44be21,
+    "analytic_preview_field": a224dfb6c58952cf8225d5bf7767af94,
+    "analytic_preview_material": b8225656a1d550cd985b46bb70fc06a8,
+    "analytic_preview_resolution": 8ffd53075162568ab3f5e1ef7c3dd667,
+    "analytic_preview_size": effdbf7e16f8506cb6224ea84d70159a,
+    "field_expr": 11eb0da1d1bc549d8a9503eea5df9461,
+    "reify_field": a6b5ba76138c5676862a527f943a971e,
+    "reify_field_function": bf7ecd952bbc57c6973debc85d159e50,
+    "scalar_expr": 7ffde24f720d5a5a8d2dfc2fe41fccfc,
+
+    "lessOrEqual": 1a4aca54d076842a85cd11fc91315936,
+    "lessOrEqual_a": 5ae73ba3a8dfd825a9a925f6848cff85,
+    "lessOrEqual_b": e0cdb1ed0961be50cb86d7515d4635f9,
+    "apply": 0a9476d5a650dcefa2fff41d0cd05fa6,
+    "apply_function": c5c4eb64fd5125f064294cf8d9af203b,
+    "apply_argument": 95d6c553f42e5c8b8584d2f2c19c6af0,
+    "apply2": c75b08b7711bbdcc4cb2401746902a64,
+    "apply2_function": 67a13214fc51374098af87e9e5429644,
+    "apply2_first": d973f4499694b47b92eeb8be5e1ec91a,
+    "apply2_second": a7cc208a132b94c01f44923773762d4e,
+    "ball_tip": db0d67d7b8de0cfbdc1adf8b945f9ce9,
+    "ball_tip_contact": b36456579c249897d1a06a5727976693,
+    "ball_tip_normal": 4f82f7184ecec5722cad23357a92c637,
+    "ball_tip_radius": 646b2230b00250e00d74040d911102fa,
+    "ball_tip_engagement": b8993f6a600cb85aee8bd934c820486e,
+    "checked_rows": 553e53a1c2521629efab18c928d3b78a,
+    "checked_rows_rows": 605af501fe8aecb841eefa501be198a0,
+    "invalid_rows": e47c03d31079870bf5c5a8e8c0e3abe1,
+    "invalid_rows_message": 0d71ad20a3924e5c7e336dca8df96057,
+    "Point3D": f8e3796a32a4c1ddcdaa8626462f44a1,
+    "Toolpaths": fac3f051acf0a340e1ac826012bf2db0,
+    "Bool": 7ee4139cae4cf234fba954832c22a407,
+    "bool": b2d13b64336a9e808133d0c7d5e4981e,
+    "List": c49f205d823111a4b541e0f0063b64d6,
+    "List_of": 59295ade0021750cc016eadbaec6ea5b,
+    "append": ecfc5e40505d0629ac72576b5f381a0c,
+    "append_a": a7fa3cd2d952b21bd9100f99c1d9e35b,
+    "append_b": 13caac88fb91f667f28bfaf5676e8912,
+    "map": 141f511e9c2c741398dd28668cd91715,
+    "map_function": da3c469b81babc2555d0c2aaf69ec39e,
+    "map_list": a8a1c1760627334080e14cd7dce042f8,
+    "range": 9111cd7fd2e79bff65af8a17bd502b43,
+    "range_count": bebdfe51128bddbdbb8fd42be24f28d8,
+    "toFloat": b100000e4026143f1a60fb665f5d000e,
+    "toFloat_n": b100000f4026143f1a60fb665f5d000f,
+    "equals": 5a3d7f2620768e2f4091ea5a3c5945b9,
+    "equals_a": 3efad80789625401ff13e7ebb4073278,
+    "equals_b": e31588c22413a8762b8ca8447ee8a52a,
+    "minimum": 4d50c4f79e727832b184c2e204f9161b,
+    "minimum_a": 4ef69d18dd225f4708d1c9443ef23081,
+    "minimum_b": 2444cf6c3f175aefa9ab49e1db8d86df,
+    "path_samples": cc846221325896dcc6e01872f7151004,
+    "tip_u": 3622cc8c5752d52a8bdce17eebb14fbb,
+    "tip_v": 6e10edf2e37e38c2f3887b7d9b083208,
+    "knurl_tip": fd24402226cbaaba7c96e8a308bf1b81,
+    "row_sum": 66976e508ea2052411309419e07eeee6,
+    "row_reflected": 6877cfbfe2d9403e643bc25ae171fd31,
+    "row_lo": fad158206ef71f8675c8447594b120f4,
+    "row_hi": 28a5aaabb44416d133d5059e294794ce,
+    "row_j": 47a193757eadb23d44eebaab561372a2,
+    "row_t": 7d3a9503cef7af79d5e1ce463aa4cd53,
+    "row_u": 63b8cfb9b8c6eff3ef159e2c45d436cf,
+    "row_v": 69a27937e8cd77e4403ec93a5dbc41fe,
+    "diagonal_row": 7e272c4d8f04772579ce141bcded3715,
+    "family_reflected": dc7d839cd83b6bb4fee2265eb1ceebfc,
+    "family_i": 9b2be8b0ab037acd139d1f9a6bd412ba,
+    "diagonal_family": 36c2b10dcaa786e8866ce2fb3fce5f54,
+    "Float": 4cfc5800e5940f5dea841a236f283576,
+    "Nat": 8be94c0287981cd16f6d25f77b85e93c,
+    "Text": f953a0df54162c0d6fdb690320968553,
+    "absolute": 60c2947550c7bc6d4db0ad71bbe06951,
+    "absolute_x": 3a47b1bd8d028d173a89497d9c3a074d,
+    "add": 6f49af7620696d771b7a9d00550795aa,
+    "add_a": 558b23a7bb86b251e9510f6da7aab770,
+    "add_b": 42cec7db784ab28ee617b5479bc46b7f,
+    "allowance": de21fe2ccb7af111c580c8756cbd3244,
+    "and": c9bcba42f991272425a1f4cf1788e989,
+    "and_a": e5035be822167e31cee1b026a2dd605b,
+    "and_b": c0f47ec864102b44ba9fe384612fcbab,
+    "async": 4b5ff6f08fa1a1d1772803478dad3db8,
+    "binding": db8c95ac5862bbfb4a2e04b1075f6254,
+    "body": 986143866eda2e2fbf9ab8484357a0c9,
+    "bytes": fe06bf0459d2598aa29b30302e3b29b8,
+    "call": 8dd318828a4c42cf9f2d5d1ba9b068fe,
+    "cam_preview": 0537cefce5d05e02b346bd4d4a007a1f,
+    "chamfer_mm": 129103caefcb85d70f2cffd330069ec8,
+    "chamfer_pair": faa655a1b1aced48afade2abdde81886,
+    "clearance": e78561e127932db6e93f6b2a3286c7c4,
+    "column": 2e90a071a682ebdd84ed6593b81538a8,
+    "column_children": d887d8d49571e6040a69e35e0e27fd0d,
+    "control_depth": afd0040488d653e69ff003b325135764,
+    "controls": 19610e8a92f561607a245f4cb0d66b4c,
+    "cube": ef1fd9c030df07bfc16f873e3402d6f7,
+    "cube_a": fb1409533c945a5fede4dd11033513bb,
+    "cube_d": c6a1d2fb75e639ee845e921062225e92,
+    "cube_h": 9d892928d8cd084eb8d8be432d992008,
+    "cube_limit": 2300eb06402bf1169c846969d1bddee2,
+    "cut_floor": 22ffe9439321655a5b13223cf5a043ac,
+    "def_": a9a53af4187f4715f1eebdf58e0c65c0,
+    "design_preview": fb1d8b810a614c568439dce6b58fdfd9,
+    "diagonal_paths": 95ad0b6ea7fd23716e7e90c27a315c21,
+    "diagonal_paths_density": f94521fca983c319f96bbc5fa7ef4f59,
+    "diagonal_paths_engagement": b86c1e624ee1b89d4e904a32d0bf5c3f,
+    "diagonal_paths_normal": bc481fe315128550959d11fc03add87a,
+    "diagonal_paths_radius": 39b382c1230af1856c117de28713abc0,
+    "diagonal_paths_samples": c3662bc06527080dbbc934a8c4a634c7,
+    "diagonal_paths_surface": 8aef0164573336d2d2b73edc2b823f1e,
+    "divide": d4b512c569b9a748aa2abf6c598fe557,
+    "divide_a": b0acc6bc69597e0aabffce6d15e72eb0,
+    "divide_b": a9f66532b69243e9fd5c9ac80dbac051,
+    "drawing": a10000014026143f1a60fb665f5d0001,
+    "drawing_height": a10000034026143f1a60fb665f5d0003,
+    "drawing_shapes": a10000044026143f1a60fb665f5d0004,
+    "drawing_width": a10000024026143f1a60fb665f5d0002,
+    "expression": ccc55b0eb63b9f564ea74436094d4014,
+    "f64": ed11fde03b7c2c1ba2fccc3cdba5d561,
+    "face_pair": 723ab45bbe80ed7008a84767a93e71f4,
+    "faint": 709f8d0e2fbed1e7c95b11adcbebbae3,
+    "faint_content": c5888843bed3e0f22edda8c069dee4e5,
+    "feed": 468a66f8483c37e6a86730a45d74f860,
+    "fields": 003bb68cfb673326a483cd31b03ba27f,
+    "function": 751fca4373debdd0b7e6eb73e08d684b,
+    "groove_depth": 08438b5e15e3deecdd1db16c3344d293,
+    "if": 640c5b08f987c238366e77fee5743ebb,
+    "if_condition": 05c1e64859ace06f98dbd9c21ebc18a6,
+    "if_else": dd4b95c3fd1396cd3eca153d02c91008,
+    "if_then": 1bbb65fdb0cd0cf0ca52394fb183c326,
+    "indexed_face": ed4427239ea99a0248645b7a0f6a69e6,
+    "isa": dbd7e1a38e30425fb1b408b2e446bb1b,
+    "knurl_density": b7d685c44f722ac5216bfffccbcf6aa4,
+    "knurl_preview": 49bff6a476d5d80b8efb04c8d7f2ad96,
+    "knurl_preview_primitive": 3e21729081444bb83d37a353c98fc9c9,
+    "knurl_preview_primitive_material": 0743437b906a4d76148c98d8fbededa9,
+    "knurl_preview_primitive_paths": 63ef5f5d7df230e36dc178e06b478ba1,
+    "knurl_preview_primitive_radius": dad715a351f5bf4573c9cb35158bd070,
+    "knurl_preview_primitive_size": f2b0bf90056eabe47b6f862b9d239577,
+    "knurl_preview_primitive_solid": a444aade1c51eea8460c0cd2970f1a47,
+    "knurled_stock_preview": 7d8274213c7c55eee291f2a5cade273f,
+    "knurled_stock_preview_material": 41ec567ae98e9276a0c10e52b868bc5b,
+    "knurled_stock_preview_paths": 07483bcfb6d7f36306e74c1fd8af772c,
+    "knurled_stock_preview_radius": 874f45e1ac7672ee9068189964139888,
+    "knurled_stock_preview_resolution": 33b515b67dbb1c790b240eba359ce306,
+    "knurled_stock_preview_size": 7105873fd9c3545faafae6754d12431d,
+    "knurled_stock_preview_solid": fe3aa45d414eb86ea892c8a839ea58eb,
+    "knurling_paths": e12a698ec436446355eea97870167d2c,
+    "label": a10000214026143f1a60fb665f5d0021,
+    "label_color": a10000264026143f1a60fb665f5d0026,
+    "label_size": a10000254026143f1a60fb665f5d0025,
+    "label_text": a10000244026143f1a60fb665f5d0024,
+    "label_x": a10000224026143f1a60fb665f5d0022,
+    "label_y": a10000234026143f1a60fb665f5d0023,
+    "lambda": e4a0653134ca48379cab2e008bed03e7,
+    "less": 52f0e07d1cfc16566cca1312eea62a61,
+    "less_a": c24095f003029f925b615adc8f66e6b4,
+    "less_b": 314686a255eec23af4a3c8b912e7b9f4,
+    "let_": 1334f75321fa8ecbddf07da5247bd66d,
+    "machining": 26573aef67c69ebfab0719d5f30b4d4e,
+    "checked_program": 5b8403dfab399eb2db98996755b78291,
+    "checked_program_allowance": 496a5562734e8baec4b35f806c103ef6,
+    "checked_program_clearance": e5b2f68849e3b8af4c19b3d20d64359a,
+    "checked_program_face": 892c74e3a8c623105fa9c2cadf346564,
+    "checked_program_feed": 956ec5ccd2116ab9dd94220e1066022c,
+    "checked_program_floor": 9ada9084074c09ea8d81e3274d7e3ec0,
+    "checked_program_paths": 31bea19332233d3d5a9e320b1073ddc6,
+    "checked_program_plunge": 54642c4e4e546cceab4da52495674d8d,
+    "checked_program_radius": fdc4901b026b527ac9929d7af32bb0b4,
+    "checked_program_rpm": 24ac0ed4c74e37882b51e37c49aaf31d,
+    "checked_program_solid": d3109eebaf529c45778ec551d90d4ab3,
+    "checked_program_stepdown": 9f3b585672772392288f053a4bc9606b,
+    "checked_program_stepover": 92d8f1b90f12cc66b075b67aae8d97b6,
+    "checked_program_stock": 69766625242abf2a08b739ada1d728b2,
+    "invalid_program": b9707f9ffcc8012c77c18b51c5b5dd78,
+    "invalid_program_message": 64729a816f75de80bc73a5af2fc0693a,
+    "machining_program_type": 2711ed5fe919c40ab07e3ec7eca597ce,
+    "machining_preview": 797e5130b5d51782a474df27c8f2ff54,
+    "machining_preview_allowance": aa48a83ad3cf99419c3ba6b420c0366b,
+    "machining_preview_clearance": 4b74d8569a3a553cf2b4fd5bb3049c5f,
+    "machining_preview_face": f1b1084fc9100ed2900815ab96680487,
+    "machining_preview_floor": 8856d3a4dc8b76e1358a8e0e661e3d5f,
+    "machining_preview_radius": 06fcae9aa9e999f6f6b5e530c4950628,
+    "machining_preview_solid": 121e7cb7c242b6df44cb66e53e0e47c4,
+    "machining_preview_stepdown": 9184d8c6e8e1930713af50de9462e89f,
+    "machining_preview_stepover": 4264df85a06dba6feb71cc5a63fa1d65,
+    "machining_preview_stock": 6e920afff2132489cc8766930916c9cd,
+    "machining_program": 176db16dc9b103c0c027313307142f5f,
+    "material": a5e30c994ab1b07a6502bfb7c0269b5b,
+    "maximum": 35738e7d32c2e4a5ae3eaf3ad265b820,
+    "maximum_a": dc6bebbe832a0dd73db15a192cfba114,
+    "maximum_b": c63e2cea0ebd21c449e4eed81859af9c,
+    "maximum_of": 74e347b8834595fdc1251e8371db4a1a,
+    "maximum_of_values": 37285e41ac80732b3e7fd23fd3ba6f5f,
+    "multiply": a5e0524516e0966327d76d7dfee47ee3,
+    "multiply_a": 64965964de931ab59e57d658d7cbb1d2,
+    "multiply_b": 8c3a3aa08880dc6fa7e111a73a8af08f,
+    "name": 02e562654d6d0828d3a7559e6f75fffe,
+    "normal_slope": c51d1a18b553e054b9543650a27919a5,
+    "normal_u": 0136a5fd418f7c234d6616c75f0368d3,
+    "normal_v": ed5c48ab9392ef0a27b8b68ab4e1c249,
+    "panes": 8391aa63f7d76acec1091d8ecee5680c,
+    "panes_left": 3af8295bba8d579230456daa1097a516,
+    "panes_right": 4e409906f09257a1670ce3d07ad9b58e,
+    "param_chamfer_pair_limit": 3d24ccfa256af57629c2898664247ea2,
+    "param_chamfer_pair_u": af82ff1a6a87e958b2b88c53caa73af0,
+    "param_chamfer_pair_v": 8519999349e94403cab1af453ef785cc,
+    "param_cube_chamfer": 7560b087322cceefc64a52aaf06c80b7,
+    "param_cube_control_depth": 540361020048991ffe74dcaa2cbde5dd,
+    "param_cube_size": 5d05e0b99f1fe8a125ca3b29ab77a927,
+    "param_face_pair_center_depth": b12ddb808af2844d4b254e9cf335d001,
+    "param_face_pair_half_face": c2cf15755a81498651417b4c83b76b2c,
+    "param_face_pair_half_size": 58aac0a9b0327faa0fd06170c1f7b005,
+    "param_face_pair_normal": 4831129bc76629643234e7e725ff99fe,
+    "param_face_pair_u": a74c2ab5f81f18b91dc344c361c6be10,
+    "param_face_pair_v": 023c23225dd335ded8a0144a32be080e,
+    "param_machining_program_face": 9bdfb78df7ff75691a9494c583902478,
+    "param_q_coordinate": fd0f750087c0e6bb19fac59852c153fa,
+    "param_q_half_face": e78a729111fd3d1077a9f524e40ee8e5,
+    "param_surface_normal_chamfer": 2e038c879917c370dec6c5583d18e8f1,
+    "param_surface_normal_control_depth": 97cf30428b4b0688ef7bcb5063f09c8e,
+    "param_surface_normal_size": 843bf42902a54679ea6e8f41ab6e3d6a,
+    "param_top_patch_chamfer": b7e856b9b3b6f4326aa09f7f79027668,
+    "param_top_patch_control_depth": 60c33b11c3d34ed4c5b40d849bec20d8,
+    "param_top_patch_size": 784c7c5f84fe7abb1e644543e11236d3,
+    "params": 195b378d0d31d90ab0d7366c15346b70,
+    "part": 649d359c0bed68672c1f858fcbead6e6,
+    "part_field": 3fc73f4c701f738a54d287f7c68c5c76,
+    "patch_u": 2a655e51b50876812a162bde89614456,
+    "patch_v": 634419ffb323f0ed94efe232eddb9312,
+    "patch_width": 4f7ecec66fd8d99b68042927966fc071,
+    "plunge": 3a4da8b1efaacc5ebac860f01a8d07c6,
+    "point_3d": da67a10109018d6b5fba8f8b26a96ba5,
+    "point_3d_x": d7554d04a050e694d10e305513f91034,
+    "point_3d_y": 59fe8b4ed16ce1d64a71b42aba214e67,
+    "point_3d_z": 6ecb8c91e1ccb850b20a08a518c143d5,
+    "program": 3bcad965ae164a3fa9b7362d645a5983,
+    "projection": 873503e2e37a1722a0dd21399be9ee7f,
+    "q": 1feaf0637cb656a442a47be35694eb28,
+    "q_t": 93fbd1913bd0b1a6d6e992d173176da0,
+    "returns": 6f67b36c0228799e333f2ec9e075a555,
+    "rpm": dcb7664f221268389987637ae358f6e0,
+    "sectionBody": ac7cc432940c7cc64b315a5581108930,
+    "section_": 9d30242da6ce9d5736c24e2adbd820ff,
+    "size_mm": 4cab4299d9e323f710744a67cdd7b6a2,
+    "stepdown": 819532389830e41ce20ebad47686a609,
+    "stepover": 758bb0bf59ca8e6435bf209f156c1940,
+    "stock": 4a9a6b4ddd536583fc5e8a44f57ea782,
+    "stock_margin": 1ce6f096227d7b4e9fb6a232e3566446,
+    "studio": 434f5e3d884f3f737e1c160439d136e3,
+    "subtract": 5c243e29c0dc824d2a78d8b46e5a42af,
+    "subtract_a": f872895549eae8966eac4e46304b15dd,
+    "subtract_b": 292c41a1c52e76eb5f04464b19b20dac,
+    "surface_normal": 981b2e473c0b44732a582f8fb9e31a7b,
+    "tool_radius": 803f00ce32f9273e7124496a6c13f715,
+    "top_patch": 4c3cc9071b0f7163d9457c3c2ce7885d,
+    "type_": c66b9576e877d337b605e9dea35a2c11,
+    "u64": fc77282178c2fa31b80aed2b8b6f7888,
+    "unit_vector": 4c995e5aff02e342b1bee6b4822556d0,
+    "unit_vector_point": 4464ba5d4067961ea308c26ec63c7d0a,
+    "valid": 2e2a67d7c850e184c9b9dce35553dbb9,
+    "value": 5adde9ececa6ad57c81a3b2907e75e08,
+    "valueWrapper": f615f8d777294ffd9e5296faf34edd9d,
+    "world_x": 0f3243b2f544bcf1389b09c8682178fc,
+    "world_y": 54677eea97f7aa94f2ab9b8ff8891b7e,
+    "world_z": 9bac9c6bea20b4dbc6b59896ca85a14a,
+  },
+  "cells": {
+    path_samples: {
+      name: "samples per pass",
+      isa: valueWrapper,
+      value: {
+        isa: u64,
+        bytes: 0x4800000000000000
+      }
+    },
+    tip_u: {
+      name: "u",
+      type_: {
+        isa: call,
+        function: Float
+      }
+    },
+    tip_v: {
+      name: "v",
+      type_: {
+        isa: call,
+        function: Float
+      }
+    },
+    knurl_tip: {
+      isa: lambda,
+      name: "ball tip at UV",
+      params: [tip_u, tip_v],
+      body: {
+        isa: call,
+        function: ball_tip,
+        ball_tip_contact: {
+          isa: call,
+          function: apply2,
+          apply2_function: {
+            isa: call,
+            function: top_patch,
+            param_top_patch_size: size_mm,
+            param_top_patch_chamfer: chamfer_mm,
+            param_top_patch_control_depth: control_depth
+          },
+          apply2_first: tip_u,
+          apply2_second: tip_v
+        },
+        ball_tip_normal: {
+          isa: call,
+          function: apply2,
+          apply2_function: {
+            isa: call,
+            function: surface_normal,
+            param_surface_normal_size: size_mm,
+            param_surface_normal_chamfer: chamfer_mm,
+            param_surface_normal_control_depth: control_depth
+          },
+          apply2_first: tip_u,
+          apply2_second: tip_v
+        },
+        ball_tip_radius: tool_radius,
+        ball_tip_engagement: groove_depth
+      },
+      returns: {
+        isa: call,
+        function: Point3D
+      }
+    },
+    row_sum: {
+      name: "sum",
+      type_: {
+        isa: call,
+        function: Float
+      }
+    },
+    row_reflected: {
+      name: "reflected",
+      type_: {
+        isa: call,
+        function: Bool
+      }
+    },
+    row_lo: {
+      name: "lo"
+    },
+    row_hi: {
+      name: "hi"
+    },
+    row_j: {
+      name: "sample",
+      type_: {
+        isa: call,
+        function: Nat
+      }
+    },
+    row_t: {
+      name: "t"
+    },
+    row_u: {
+      name: "u"
+    },
+    row_v: {
+      name: "v"
+    },
+    diagonal_row: {
+      isa: lambda,
+      name: "diagonal row",
+      params: [row_sum, row_reflected],
+      body: {
+        isa: let_,
+        binding: row_lo,
+        value: {
+          isa: call,
+          function: maximum,
+          maximum_a: {
+            isa: f64,
+            bytes: 0x0000000000000000
+          },
+          maximum_b: {
+            isa: call,
+            function: subtract,
+            subtract_a: row_sum,
+            subtract_b: {
+              isa: f64,
+              bytes: 0x000000000000f03f
+            }
+          }
+        },
+        body: {
+          isa: let_,
+          binding: row_hi,
+          value: {
+            isa: call,
+            function: minimum,
+            minimum_a: {
+              isa: f64,
+              bytes: 0x000000000000f03f
+            },
+            minimum_b: row_sum
+          },
+          body: {
+            isa: call,
+            function: map,
+            map_function: {
+              isa: lambda,
+              params: [row_j],
+              body: {
+                isa: let_,
+                binding: row_t,
+                value: {
+                  isa: call,
+                  function: divide,
+                  divide_a: {
+                    isa: call,
+                    function: toFloat,
+                    toFloat_n: row_j
+                  },
+                  divide_b: {
+                    isa: call,
+                    function: toFloat,
+                    toFloat_n: path_samples
+                  }
+                },
+                body: {
+                  isa: let_,
+                  binding: row_u,
+                  value: {
+                    isa: call,
+                    function: add,
+                    add_a: row_lo,
+                    add_b: {
+                      isa: call,
+                      function: multiply,
+                      multiply_a: {
+                        isa: call,
+                        function: subtract,
+                        subtract_a: row_hi,
+                        subtract_b: row_lo
+                      },
+                      multiply_b: row_t
+                    }
+                  },
+                  body: {
+                    isa: let_,
+                    binding: row_v,
+                    value: {
+                      isa: call,
+                      function: subtract,
+                      subtract_a: row_sum,
+                      subtract_b: row_u
+                    },
+                    body: {
+                      isa: call,
+                      function: knurl_tip,
+                      tip_u: row_u,
+                      tip_v: {
+                        isa: call,
+                        function: if,
+                        if_condition: row_reflected,
+                        if_then: {
+                          isa: call,
+                          function: subtract,
+                          subtract_a: {
+                            isa: f64,
+                            bytes: 0x000000000000f03f
+                          },
+                          subtract_b: row_v
+                        },
+                        if_else: row_v
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            map_list: {
+              isa: call,
+              function: range,
+              range_count: {
+                isa: call,
+                function: add,
+                add_a: path_samples,
+                add_b: {
+                  isa: u64,
+                  bytes: 0x0100000000000000
+                }
+              }
+            }
+          }
+        }
+      },
+      returns: {
+        isa: call,
+        function: List,
+        List_of: {
+          isa: call,
+          function: Point3D
+        }
+      }
+    },
+    family_reflected: {
+      name: "reflected",
+      type_: {
+        isa: call,
+        function: Bool
+      }
+    },
+    family_i: {
+      name: "pass",
+      type_: {
+        isa: call,
+        function: Nat
+      }
+    },
+    diagonal_family: {
+      isa: lambda,
+      name: "diagonal family",
+      params: [family_reflected],
+      body: {
+        isa: call,
+        function: map,
+        map_function: {
+          isa: lambda,
+          params: [family_i],
+          body: {
+            isa: call,
+            function: diagonal_row,
+            row_sum: {
+              isa: call,
+              function: divide,
+              divide_a: {
+                isa: call,
+                function: toFloat,
+                toFloat_n: {
+                  isa: call,
+                  function: add,
+                  add_a: family_i,
+                  add_b: {
+                    isa: u64,
+                    bytes: 0x0100000000000000
+                  }
+                }
+              },
+              divide_b: {
+                isa: call,
+                function: toFloat,
+                toFloat_n: knurl_density
+              }
+            },
+            row_reflected: family_reflected
+          }
+        },
+        map_list: {
+          isa: call,
+          function: range,
+          range_count: {
+            isa: call,
+            function: subtract,
+            subtract_a: {
+              isa: call,
+              function: multiply,
+              multiply_a: knurl_density,
+              multiply_b: {
+                isa: u64,
+                bytes: 0x0200000000000000
+              }
+            },
+            subtract_b: {
+              isa: u64,
+              bytes: 0x0100000000000000
+            }
+          }
+        }
+      },
+      returns: {
+        isa: call,
+        function: List,
+        List_of: {
+          isa: call,
+          function: List,
+          List_of: {
+            isa: call,
+            function: Point3D
+          }
+        }
+      }
+    },
+    size_mm: {
+      name: "size · mm",
+      isa: valueWrapper,
+      value: {isa: f64, bytes: 0x0000000000003e40},
+    },
+    chamfer_mm: {
+      name: "chamfer · mm",
+      isa: valueWrapper,
+      value: {isa: f64, bytes: 0x0000000000000840},
+    },
+    control_depth: {
+      name: "control point depth · mm",
+      isa: valueWrapper,
+      value: {isa: f64, bytes: 0x0000000000002840},
+    },
+    knurl_density: {
+      name: "knurl density",
+      isa: valueWrapper,
+      value: {isa: u64, bytes: 0x0500000000000000},
+    },
+    groove_depth: {
+      name: "groove depth · mm",
+      isa: valueWrapper,
+      value: {isa: f64, bytes: 0x666666666666d63f},
+    },
+    material: {name: "material", isa: valueWrapper, value: "Aluminum 6061"},
+    stock_margin: {
+      name: "stock margin per side · mm",
+      isa: valueWrapper,
+      value: {isa: f64, bytes: 0x000000000000f03f},
+    },
+    tool_radius: {
+      name: "ball tool radius · mm",
+      isa: valueWrapper,
+      value: {isa: f64, bytes: 0x000000000000f83f},
+    },
+    stepover: {
+      name: "stepover · mm",
+      isa: valueWrapper,
+      value: {isa: f64, bytes: 0x9a9999999999e93f},
+    },
+    stepdown: {
+      name: "stepdown · mm",
+      isa: valueWrapper,
+      value: {isa: f64, bytes: 0x0000000000000040},
+    },
+    cut_floor: {
+      name: "local floor · mm",
+      isa: valueWrapper,
+      value: {isa: f64, bytes: 0x0000000000000000},
+    },
+    allowance: {
+      name: "surface allowance · mm",
+      isa: valueWrapper,
+      value: {isa: f64, bytes: 0x9a9999999999a93f},
+    },
+    clearance: {
+      name: "clearance above stock · mm",
+      isa: valueWrapper,
+      value: {isa: f64, bytes: 0x0000000000001440},
+    },
+    indexed_face: {
+      name: "indexed face (0–5)",
+      isa: valueWrapper,
+      value: {isa: u64, bytes: 0x0000000000000000},
+    },
+    feed: {
+      name: "illustrative feed · mm/min",
+      isa: valueWrapper,
+      value: {isa: f64, bytes: 0x0000000000406f40},
+    },
+    plunge: {
+      name: "illustrative plunge · mm/min",
+      isa: valueWrapper,
+      value: {isa: f64, bytes: 0x0000000000005440},
+    },
+    rpm: {
+      name: "illustrative spindle · rpm",
+      isa: valueWrapper,
+      value: {isa: u64, bytes: 0x401f000000000000},
+    },
+    param_q_coordinate: {
+      name: "coordinate",
+      type_: {isa: call, function: scalar_expr},
+    },
+    param_q_half_face: {
+      name: "half face",
+      type_: {isa: call, function: Float},
+    },
+    q_t: {name: "normalized coordinate"},
+    q: {
+      isa: lambda,
+      name: "face taper",
+      params: [param_q_coordinate, param_q_half_face],
+      body: {
+        isa: let_,
+        binding: q_t,
+        value: {isa: call, function: divide, divide_a: param_q_coordinate, divide_b: param_q_half_face},
+        body: {
+          isa: call,
+          function: maximum,
+          maximum_a: {isa: f64, bytes: 0x0000000000000000},
+          maximum_b: {
+            isa: call,
+            function: subtract,
+            subtract_a: {isa: f64, bytes: 0x000000000000f03f},
+            subtract_b: {isa: call, function: multiply, multiply_a: q_t, multiply_b: q_t},
+          },
+        },
+      },
+      returns: {isa: call, function: scalar_expr},
+    },
+    param_face_pair_normal: {
+      name: "normal",
+      type_: {isa: call, function: scalar_expr},
+    },
+    param_face_pair_u: {
+      name: "u",
+      type_: {isa: call, function: scalar_expr},
+    },
+    param_face_pair_v: {
+      name: "v",
+      type_: {isa: call, function: scalar_expr},
+    },
+    param_face_pair_half_size: {
+      name: "half size",
+      type_: {isa: call, function: Float},
+    },
+    param_face_pair_half_face: {
+      name: "half face",
+      type_: {isa: call, function: Float},
+    },
+    param_face_pair_center_depth: {
+      name: "center depth",
+      type_: {isa: call, function: Float},
+    },
+    face_pair: {
+      isa: lambda,
+      name: "concave face pair",
+      params: [param_face_pair_normal, param_face_pair_u, param_face_pair_v, param_face_pair_half_size, param_face_pair_half_face, param_face_pair_center_depth],
+      body: {
+        isa: call,
+        function: add,
+        add_a: {
+          isa: call,
+          function: subtract,
+          subtract_a: {isa: call, function: absolute, absolute_x: param_face_pair_normal},
+          subtract_b: param_face_pair_half_size,
+        },
+        add_b: {
+          isa: call,
+          function: multiply,
+          multiply_a: param_face_pair_center_depth,
+          multiply_b: {
+            isa: call,
+            function: multiply,
+            multiply_a: {isa: call, function: q, param_q_coordinate: param_face_pair_u, param_q_half_face: param_face_pair_half_face},
+            multiply_b: {isa: call, function: q, param_q_coordinate: param_face_pair_v, param_q_half_face: param_face_pair_half_face},
+          },
+        },
+      },
+      returns: {isa: call, function: scalar_expr},
+    },
+    param_chamfer_pair_u: {
+      name: "u",
+      type_: {isa: call, function: scalar_expr},
+    },
+    param_chamfer_pair_v: {
+      name: "v",
+      type_: {isa: call, function: scalar_expr},
+    },
+    param_chamfer_pair_limit: {
+      name: "limit",
+      type_: {isa: call, function: Float},
+    },
+    chamfer_pair: {
+      isa: lambda,
+      name: "chamfer pair",
+      params: [param_chamfer_pair_u, param_chamfer_pair_v, param_chamfer_pair_limit],
+      body: {
+        isa: call,
+        function: subtract,
+        subtract_a: {
+          isa: call,
+          function: add,
+          add_a: {isa: call, function: absolute, absolute_x: param_chamfer_pair_u},
+          add_b: {isa: call, function: absolute, absolute_x: param_chamfer_pair_v},
+        },
+        subtract_b: param_chamfer_pair_limit,
+      },
+      returns: {isa: call, function: scalar_expr},
+    },
+    param_cube_size: {
+      name: "size",
+      type_: {isa: call, function: Float},
+    },
+    param_cube_chamfer: {
+      name: "chamfer",
+      type_: {isa: call, function: Float},
+    },
+    param_cube_control_depth: {
+      name: "control depth",
+      type_: {isa: call, function: Float},
+    },
+    cube_h: {name: "h"},
+    cube_a: {name: "a"},
+    cube_d: {name: "D"},
+    cube_limit: {name: "L"},
+    world_x: {
+      name: "x",
+      type_: {isa: call, function: scalar_expr},
+    },
+    world_y: {
+      name: "y",
+      type_: {isa: call, function: scalar_expr},
+    },
+    world_z: {
+      name: "z",
+      type_: {isa: call, function: scalar_expr},
+    },
+    cube: {
+      isa: lambda,
+      name: "fidget cube",
+      params: [param_cube_size, param_cube_chamfer, param_cube_control_depth],
+      body: {
+        isa: let_,
+        binding: cube_h,
+        value: {
+          isa: call,
+          function: divide,
+          divide_a: param_cube_size,
+          divide_b: {isa: f64, bytes: 0x0000000000000040},
+        },
+        body: {
+          isa: let_,
+          binding: cube_a,
+          value: {isa: call, function: subtract, subtract_a: cube_h, subtract_b: param_cube_chamfer},
+          body: {
+            isa: let_,
+            binding: cube_d,
+            value: {
+              isa: call,
+              function: divide,
+              divide_a: param_cube_control_depth,
+              divide_b: {isa: f64, bytes: 0x0000000000001040},
+            },
+            body: {
+              isa: let_,
+              binding: cube_limit,
+              value: {isa: call, function: subtract, subtract_a: param_cube_size, subtract_b: param_cube_chamfer},
+              body: {isa: call, function: reify_field, reify_field_function: {
+                isa: lambda,
+                params: [world_x, world_y, world_z],
+                body: {
+                  isa: call,
+                  function: maximum_of,
+                  maximum_of_values: [
+                    {isa: call, function: face_pair, param_face_pair_normal: world_x, param_face_pair_u: world_y, param_face_pair_v: world_z, param_face_pair_half_size: cube_h, param_face_pair_half_face: cube_a, param_face_pair_center_depth: cube_d},
+                    {isa: call, function: face_pair, param_face_pair_normal: world_y, param_face_pair_u: world_z, param_face_pair_v: world_x, param_face_pair_half_size: cube_h, param_face_pair_half_face: cube_a, param_face_pair_center_depth: cube_d},
+                    {isa: call, function: face_pair, param_face_pair_normal: world_z, param_face_pair_u: world_x, param_face_pair_v: world_y, param_face_pair_half_size: cube_h, param_face_pair_half_face: cube_a, param_face_pair_center_depth: cube_d},
+                    {isa: call, function: chamfer_pair, param_chamfer_pair_u: world_x, param_chamfer_pair_v: world_y, param_chamfer_pair_limit: cube_limit},
+                    {isa: call, function: chamfer_pair, param_chamfer_pair_u: world_x, param_chamfer_pair_v: world_z, param_chamfer_pair_limit: cube_limit},
+                    {isa: call, function: chamfer_pair, param_chamfer_pair_u: world_y, param_chamfer_pair_v: world_z, param_chamfer_pair_limit: cube_limit},
+                  ],
+                },
+              }},
+            },
+          },
+        },
+      },
+      returns: {isa: call, function: field_expr},
+    },
+    param_top_patch_size: {
+      name: "size",
+      type_: {isa: call, function: Float},
+    },
+    param_top_patch_chamfer: {
+      name: "chamfer",
+      type_: {isa: call, function: Float},
+    },
+    param_top_patch_control_depth: {
+      name: "control depth",
+      type_: {isa: call, function: Float},
+    },
+    patch_width: {name: "width"},
+    patch_u: {
+      name: "u",
+      type_: {isa: call, function: Float},
+    },
+    patch_v: {
+      name: "v",
+      type_: {isa: call, function: Float},
+    },
+    top_patch: {
+      isa: lambda,
+      name: "top face",
+      params: [param_top_patch_size, param_top_patch_chamfer, param_top_patch_control_depth],
+      body: {
+        isa: let_,
+        binding: patch_width,
+        value: {
+          isa: call,
+          function: subtract,
+          subtract_a: param_top_patch_size,
+          subtract_b: {
+            isa: call,
+            function: multiply,
+            multiply_a: {isa: f64, bytes: 0x0000000000000040},
+            multiply_b: param_top_patch_chamfer,
+          },
+        },
+        body: {
+          isa: lambda,
+          params: [patch_u, patch_v],
+          body: {
+            isa: call,
+            function: point_3d,
+            point_3d_x: {
+              isa: call,
+              function: multiply,
+              multiply_a: patch_width,
+              multiply_b: {
+                isa: call,
+                function: subtract,
+                subtract_a: patch_u,
+                subtract_b: {isa: f64, bytes: 0x000000000000e03f},
+              },
+            },
+            point_3d_y: {
+              isa: call,
+              function: multiply,
+              multiply_a: patch_width,
+              multiply_b: {
+                isa: call,
+                function: subtract,
+                subtract_a: patch_v,
+                subtract_b: {isa: f64, bytes: 0x000000000000e03f},
+              },
+            },
+            point_3d_z: {
+              isa: call,
+              function: subtract,
+              subtract_a: {
+                isa: call,
+                function: divide,
+                divide_a: param_top_patch_size,
+                divide_b: {isa: f64, bytes: 0x0000000000000040},
+              },
+              subtract_b: {
+                isa: call,
+                function: multiply,
+                multiply_a: {
+                  isa: call,
+                  function: multiply,
+                  multiply_a: {isa: f64, bytes: 0x0000000000001040},
+                  multiply_b: param_top_patch_control_depth,
+                },
+                multiply_b: {
+                  isa: call,
+                  function: multiply,
+                  multiply_a: {
+                    isa: call,
+                    function: multiply,
+                    multiply_a: patch_u,
+                    multiply_b: {
+                      isa: call,
+                      function: subtract,
+                      subtract_a: {isa: f64, bytes: 0x000000000000f03f},
+                      subtract_b: patch_u,
+                    },
+                  },
+                  multiply_b: {
+                    isa: call,
+                    function: multiply,
+                    multiply_a: patch_v,
+                    multiply_b: {
+                      isa: call,
+                      function: subtract,
+                      subtract_a: {isa: f64, bytes: 0x000000000000f03f},
+                      subtract_b: patch_v,
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+    param_surface_normal_size: {
+      name: "size",
+      type_: {isa: call, function: Float},
+    },
+    param_surface_normal_chamfer: {
+      name: "chamfer",
+      type_: {isa: call, function: Float},
+    },
+    param_surface_normal_control_depth: {
+      name: "control depth",
+      type_: {isa: call, function: Float},
+    },
+    normal_slope: {name: "slope"},
+    normal_u: {
+      name: "u",
+      type_: {isa: call, function: Float},
+    },
+    normal_v: {
+      name: "v",
+      type_: {isa: call, function: Float},
+    },
+    surface_normal: {
+      isa: lambda,
+      name: "surface normal",
+      params: [param_surface_normal_size, param_surface_normal_chamfer, param_surface_normal_control_depth],
+      body: {
+        isa: let_,
+        binding: normal_slope,
+        value: {
+          isa: call,
+          function: divide,
+          divide_a: {
+            isa: call,
+            function: multiply,
+            multiply_a: {isa: f64, bytes: 0x0000000000001040},
+            multiply_b: param_surface_normal_control_depth,
+          },
+          divide_b: {
+            isa: call,
+            function: subtract,
+            subtract_a: param_surface_normal_size,
+            subtract_b: {
+              isa: call,
+              function: multiply,
+              multiply_a: {isa: f64, bytes: 0x0000000000000040},
+              multiply_b: param_surface_normal_chamfer,
+            },
+          },
+        },
+        body: {
+          isa: lambda,
+          params: [normal_u, normal_v],
+          body: {
+            isa: call,
+            function: unit_vector,
+            unit_vector_point: {
+              isa: call,
+              function: point_3d,
+              point_3d_x: {
+                isa: call,
+                function: multiply,
+                multiply_a: normal_slope,
+                multiply_b: {
+                  isa: call,
+                  function: multiply,
+                  multiply_a: {
+                    isa: call,
+                    function: subtract,
+                    subtract_a: {isa: f64, bytes: 0x000000000000f03f},
+                    subtract_b: {
+                      isa: call,
+                      function: multiply,
+                      multiply_a: {isa: f64, bytes: 0x0000000000000040},
+                      multiply_b: normal_u,
+                    },
+                  },
+                  multiply_b: {
+                    isa: call,
+                    function: multiply,
+                    multiply_a: normal_v,
+                    multiply_b: {
+                      isa: call,
+                      function: subtract,
+                      subtract_a: {isa: f64, bytes: 0x000000000000f03f},
+                      subtract_b: normal_v,
+                    },
+                  },
+                },
+              },
+              point_3d_y: {
+                isa: call,
+                function: multiply,
+                multiply_a: normal_slope,
+                multiply_b: {
+                  isa: call,
+                  function: multiply,
+                  multiply_a: {
+                    isa: call,
+                    function: subtract,
+                    subtract_a: {isa: f64, bytes: 0x000000000000f03f},
+                    subtract_b: {
+                      isa: call,
+                      function: multiply,
+                      multiply_a: {isa: f64, bytes: 0x0000000000000040},
+                      multiply_b: normal_v,
+                    },
+                  },
+                  multiply_b: {
+                    isa: call,
+                    function: multiply,
+                    multiply_a: normal_u,
+                    multiply_b: {
+                      isa: call,
+                      function: subtract,
+                      subtract_a: {isa: f64, bytes: 0x000000000000f03f},
+                      subtract_b: normal_u,
+                    },
+                  },
+                },
+              },
+              point_3d_z: {isa: f64, bytes: 0x000000000000f03f},
+            },
+          },
+        },
+      },
+    },
+    valid: {
+      isa: lambda,
+      name: "valid dimensions",
+      params: [],
+      body: {
+        isa: call,
+        function: and,
+        and_a: {
+          isa: call,
+          function: and,
+          and_a: {
+            isa: call,
+            function: and,
+            and_a: {
+              isa: call,
+              function: and,
+              and_a: {
+                isa: call,
+                function: and,
+                and_a: {
+                  isa: call,
+                  function: and,
+                  and_a: {
+                    isa: call,
+                    function: and,
+                    and_a: {
+                      isa: call,
+                      function: less,
+                      less_a: {isa: f64, bytes: 0x0000000000000000},
+                      less_b: size_mm,
+                    },
+                    and_b: {
+                      isa: call,
+                      function: less,
+                      less_a: {isa: f64, bytes: 0x0000000000000000},
+                      less_b: chamfer_mm,
+                    },
+                  },
+                  and_b: {
+                    isa: call,
+                    function: less,
+                    less_a: chamfer_mm,
+                    less_b: {
+                      isa: call,
+                      function: divide,
+                      divide_a: size_mm,
+                      divide_b: {isa: f64, bytes: 0x0000000000000040},
+                    },
+                  },
+                },
+                and_b: {
+                  isa: call,
+                  function: less,
+                  less_a: {isa: f64, bytes: 0xf168e388b5f8e4be},
+                  less_b: control_depth,
+                },
+              },
+              and_b: {
+                isa: call,
+                function: less,
+                less_a: {isa: f64, bytes: 0xf168e388b5f8e4be},
+                less_b: groove_depth,
+              },
+            },
+            and_b: {
+              isa: call,
+              function: less,
+              less_a: {
+                isa: call,
+                function: add,
+                add_a: {
+                  isa: call,
+                  function: divide,
+                  divide_a: control_depth,
+                  divide_b: {isa: f64, bytes: 0x0000000000001040},
+                },
+                add_b: groove_depth,
+              },
+              less_b: {
+                isa: call,
+                function: divide,
+                divide_a: {
+                  isa: call,
+                  function: subtract,
+                  subtract_a: {
+                    isa: call,
+                    function: divide,
+                    divide_a: size_mm,
+                    divide_b: {isa: f64, bytes: 0x0000000000000040},
+                  },
+                  subtract_b: chamfer_mm,
+                },
+                divide_b: {isa: f64, bytes: 0x0000000000000040},
+              },
+            },
+          },
+          and_b: {
+            isa: call,
+            function: less,
+            less_a: knurl_density,
+            less_b: {isa: u64, bytes: 0x2900000000000000},
+          },
+        },
+        and_b: {isa: call, function: less, less_a: groove_depth, less_b: tool_radius},
+      },
+    },
+    stock: {
+      isa: lambda,
+      name: "stock size",
+      params: [],
+      body: {
+        isa: call,
+        function: add,
+        add_a: size_mm,
+        add_b: {
+          isa: call,
+          function: multiply,
+          multiply_a: {isa: f64, bytes: 0x0000000000000040},
+          multiply_b: stock_margin,
+        },
+      },
+      returns: {isa: call, function: Float},
+    },
+    knurling_paths: {
+      isa: lambda,
+      name: "knurling paths",
+      params: [],
+      body: {
+        isa: call,
+        function: if,
+        if_condition: {
+          isa: call,
+          function: and,
+          and_a: {
+            isa: call,
+            function: and,
+            and_a: {
+              isa: call,
+              function: less,
+              less_a: knurl_density,
+              less_b: {
+                isa: u64,
+                bytes: 0x2900000000000000
+              }
+            },
+            and_b: {
+              isa: call,
+              function: and,
+              and_a: {
+                isa: call,
+                function: less,
+                less_a: {
+                  isa: u64,
+                  bytes: 0x0000000000000000
+                },
+                less_b: path_samples
+              },
+              and_b: {
+                isa: call,
+                function: less,
+                less_a: path_samples,
+                less_b: {
+                  isa: u64,
+                  bytes: 0x9101000000000000
+                }
+              }
+            }
+          },
+          and_b: {
+            isa: call,
+            function: and,
+            and_a: {
+              isa: call,
+              function: and,
+              and_a: {isa: call, function: less, less_a: {isa: f64, bytes: 0x0000000000000000}, less_b: tool_radius},
+              and_b: {isa: call, function: less, less_a: tool_radius, less_b: {isa: f64, bytes: 0x000000000000f07f}},
+            },
+            and_b: {
+              isa: call,
+              function: and,
+              and_a: {
+                isa: call,
+                function: lessOrEqual,
+                lessOrEqual_a: {isa: f64, bytes: 0x0000000000000000},
+                lessOrEqual_b: groove_depth
+              },
+              and_b: {
+                isa: call,
+                function: less,
+                less_a: groove_depth,
+                less_b: tool_radius
+              }
+            }
+          }
+        },
+        if_then: {
+          isa: call,
+          function: checked_rows,
+          checked_rows_rows: {
+            isa: call,
+            function: append,
+            append_a: {
+              isa: call,
+              function: diagonal_family,
+              family_reflected: {
+                isa: bool,
+                bytes: 0x00
+              }
+            },
+            append_b: {
+              isa: call,
+              function: diagonal_family,
+              family_reflected: {
+                isa: bool,
+                bytes: 0x01
+              }
+            }
+          }
+        },
+        if_else: {
+          isa: call,
+          function: invalid_rows,
+          invalid_rows_message: "Invalid density, samples, radius or engagement."
+        }
+      },
+      returns: {
+        isa: call,
+        function: Toolpaths
+      }
+    },
+    analytic_preview_cell: {
+      isa: lambda,
+      name: "analytic field view",
+      params: [],
+      body: {
+        isa: call,
+        function: analytic_preview,
+        analytic_preview_field: {isa: call, function: cube, param_cube_size: size_mm, param_cube_chamfer: chamfer_mm, param_cube_control_depth: control_depth},
+        analytic_preview_size: size_mm,
+        analytic_preview_material: material,
+        analytic_preview_resolution: {isa: call, function: if,
+          if_condition: {isa: call, function: valid},
+          if_then: {isa: u64, bytes: 0x0002000000000000},
+          if_else: {isa: u64, bytes: 0x0000000000000000},
+        },
+      },
+    },
+    design_preview: {
+      isa: lambda,
+      name: "machined cube preview",
+      params: [],
+      body: {
+        isa: call,
+        function: if,
+        if_condition: {isa: call, function: valid},
+        if_then: {
+          isa: call,
+          function: knurled_stock_preview,
+          knurled_stock_preview_solid: {isa: call, function: cube, param_cube_size: size_mm, param_cube_chamfer: chamfer_mm, param_cube_control_depth: control_depth},
+          knurled_stock_preview_size: size_mm,
+          knurled_stock_preview_radius: tool_radius,
+          knurled_stock_preview_material: material,
+          knurled_stock_preview_paths: {isa: call, function: knurling_paths},
+          knurled_stock_preview_resolution: {isa: u64, bytes: 0x6000000000000000},
+        },
+        if_else: [
+          {
+            isa: call,
+            function: label,
+            label_x: {isa: f64, bytes: 0x0000000000002440},
+            label_y: {isa: f64, bytes: 0x0000000000003940},
+            label_text: "Invalid dimensions",
+            label_size: {isa: u64, bytes: 0x0f00000000000000},
+            label_color: {isa: u64, bytes: 0x4657de0000000000},
+          },
+        ],
+      },
+    },
+    cam_preview: {
+      isa: lambda,
+      name: "CAM preview",
+      params: [],
+      body: {
+        isa: call,
+        function: if,
+        if_condition: {isa: call, function: valid},
+        if_then: {
+          isa: call,
+          function: machining_preview,
+          machining_preview_solid: {isa: call, function: cube, param_cube_size: size_mm, param_cube_chamfer: chamfer_mm, param_cube_control_depth: control_depth},
+          machining_preview_stock: {isa: call, function: stock},
+          machining_preview_radius: tool_radius,
+          machining_preview_stepover: stepover,
+          machining_preview_stepdown: stepdown,
+          machining_preview_floor: cut_floor,
+          machining_preview_allowance: allowance,
+          machining_preview_clearance: clearance,
+          machining_preview_face: indexed_face,
+        },
+        if_else: [
+          {
+            isa: call,
+            function: label,
+            label_x: {isa: f64, bytes: 0x0000000000002440},
+            label_y: {isa: f64, bytes: 0x0000000000003940},
+            label_text: "Invalid dimensions",
+            label_size: {isa: u64, bytes: 0x0f00000000000000},
+            label_color: {isa: u64, bytes: 0x4657de0000000000},
+          },
+        ],
+      },
+    },
+    knurl_preview: {
+      isa: lambda,
+      name: "knurl passes preview",
+      params: [],
+      body: {
+        isa: call,
+        function: if,
+        if_condition: {isa: call, function: valid},
+        if_then: {
+          isa: call,
+          function: knurl_preview_primitive,
+          knurl_preview_primitive_solid: {isa: call, function: cube, param_cube_size: size_mm, param_cube_chamfer: chamfer_mm, param_cube_control_depth: control_depth},
+          knurl_preview_primitive_size: size_mm,
+          knurl_preview_primitive_radius: tool_radius,
+          knurl_preview_primitive_material: material,
+          knurl_preview_primitive_paths: {isa: call, function: knurling_paths},
+        },
+        if_else: [
+          {
+            isa: call,
+            function: label,
+            label_x: {isa: f64, bytes: 0x0000000000002440},
+            label_y: {isa: f64, bytes: 0x0000000000003940},
+            label_text: "Invalid dimensions",
+            label_size: {isa: u64, bytes: 0x0f00000000000000},
+            label_color: {isa: u64, bytes: 0x4657de0000000000},
+          },
+        ],
+      },
+    },
+    param_machining_program_face: {
+      name: "face",
+      type_: {isa: call, function: Nat},
+    },
+    machining_program: {
+      isa: lambda,
+      name: "machining program",
+      params: [param_machining_program_face],
+      body: {
+        isa: call,
+        function: if,
+        if_condition: {isa: call, function: valid},
+        if_then: {
+          isa: call,
+          function: checked_program,
+          checked_program_solid: {isa: call, function: cube, param_cube_size: size_mm, param_cube_chamfer: chamfer_mm, param_cube_control_depth: control_depth},
+          checked_program_stock: {isa: call, function: stock},
+          checked_program_radius: tool_radius,
+          checked_program_stepover: stepover,
+          checked_program_stepdown: stepdown,
+          checked_program_floor: cut_floor,
+          checked_program_allowance: allowance,
+          checked_program_clearance: clearance,
+          checked_program_face: param_machining_program_face,
+          checked_program_feed: feed,
+          checked_program_plunge: plunge,
+          checked_program_rpm: rpm,
+          checked_program_paths: {isa: call, function: knurling_paths},
+        },
+        if_else: {isa: call, function: invalid_program, invalid_program_message: "Invalid model dimensions"},
+      },
+      returns: {isa: call, function: machining_program_type},
+    },
+    controls: {name: "design parameters"},
+    machining: {name: "machining parameters"},
+    program: {name: "functional model"},
+    studio: {
+      isa: def_,
+      name: "Fidget Cube Studio",
+      fields: [controls, machining, program],
+      projection: {
+        isa: call,
+        function: panes,
+        panes_left: {
+          isa: call,
+          function: column,
+          column_children: [
+            {isa: call, function: faint, faint_content: "CAD · ANALYTIC FIELD (512×512 FIDGET)"},
+            {
+              isa: call,
+              function: drawing,
+              drawing_width: {isa: u64, bytes: 0x6801000000000000},
+              drawing_height: {isa: u64, bytes: 0x6801000000000000},
+              drawing_shapes: [
+                {isa: async, expression: {isa: call, function: analytic_preview_cell}},
+              ],
+            },
+            {isa: call, function: faint, faint_content: "CAD/CAM · SAMPLED SIX-FACE STOCK"},
+            {
+              isa: call,
+              function: drawing,
+              drawing_width: {isa: u64, bytes: 0x6801000000000000},
+              drawing_height: {isa: u64, bytes: 0x6801000000000000},
+              drawing_shapes: [
+                {
+                  isa: async,
+                  expression: {isa: call, function: design_preview},
+                },
+              ],
+            },
+            {isa: call, function: faint, faint_content: "KNURL · AUTHORED DIAGONAL PASSES"},
+            {
+              isa: call,
+              function: drawing,
+              drawing_width: {isa: u64, bytes: 0x6801000000000000},
+              drawing_height: {isa: u64, bytes: 0x0401000000000000},
+              drawing_shapes: [
+                {
+                  isa: async,
+                  expression: {isa: call, function: knurl_preview},
+                },
+              ],
+            },
+            {isa: call, function: faint, faint_content: "CAM · INDEXED BALL-END RASTER"},
+            {
+              isa: call,
+              function: drawing,
+              drawing_width: {isa: u64, bytes: 0x6801000000000000},
+              drawing_height: {isa: u64, bytes: 0xfa00000000000000},
+              drawing_shapes: [
+                {isa: call, function: cam_preview},
+              ],
+            },
+            {isa: call, function: faint, faint_content: "Sampled preview only. Review fixtures and simulate before machining."},
+          ],
+        },
+        panes_right: {
+          isa: call,
+          function: column,
+          column_children: [
+            {isa: call, function: part, part_field: controls},
+            {isa: call, function: faint, faint_content: "Ctrl-drag any number to change the model."},
+            {isa: call, function: part, part_field: machining},
+            {isa: call, function: faint, faint_content: "CAM coordinates are local to each indexed setup."},
+            {isa: call, function: part, part_field: program},
+          ],
+        },
+      },
+    },
+  },
+  "root": {
+    isa: studio,
+    controls: {
+      isa: section_,
+      name: "Design",
+      sectionBody: [size_mm, chamfer_mm, control_depth, knurl_density, groove_depth, material],
+    },
+    machining: {
+      isa: section_,
+      name: "Machining",
+      sectionBody: [stock_margin, tool_radius, stepover, stepdown, cut_floor, allowance, clearance, indexed_face, path_samples, feed, plunge, rpm],
+    },
+    program: {
+      isa: section_,
+      name: "Field and CAM functions",
+      sectionBody: [cube, face_pair, chamfer_pair, q, top_patch, surface_normal, knurl_tip, diagonal_row, diagonal_family, knurling_paths, valid, stock, analytic_preview_cell, design_preview, knurl_preview, cam_preview, machining_program],
+    },
+  },
+}

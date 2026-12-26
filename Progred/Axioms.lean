@@ -1,3 +1,5 @@
+import Progred.Toolpaths
+import Progred.CAD
 import Progred.Completion
 import Progred.Editor
 import Progred.Derived.Part
@@ -921,3 +923,71 @@ open Progred in
 
 /-- info: 'Progred.Spec.projection_field_offer' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.projection_field_offer
+
+/-! ## Implicit CAD and sampled CAM movement laws -/
+
+/-- info: 'Progred.CAD.meet_inside' depends on axioms: [propext] -/
+#guard_msgs in #print axioms Progred.CAD.meet_inside
+
+/-- info: 'Progred.CAD.cut_subset' depends on axioms: [propext] -/
+#guard_msgs in #print axioms Progred.CAD.cut_subset
+
+/-- info: 'Progred.CAD.cut_disjoint' depends on axioms: [propext] -/
+#guard_msgs in #print axioms Progred.CAD.cut_disjoint
+
+/-- info: 'Progred.CAD.row_starts_retracted' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.CAD.row_starts_retracted
+
+/-- info: 'Progred.CAD.row_ends_retracted' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.CAD.row_ends_retracted
+
+/-- info: 'Progred.CAD.row_length' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.CAD.row_length
+
+/-- info: 'Progred.CAD.diagonal_count' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.CAD.diagonal_count
+
+/-- info: 'Progred.CAD.consecutive_count' depends on axioms: [propext] -/
+#guard_msgs in #print axioms Progred.CAD.consecutive_count
+
+/-- info: 'Progred.CAD.paths_append' depends on axioms: [propext] -/
+#guard_msgs in #print axioms Progred.CAD.paths_append
+
+/-! ## Lean source import boundary -/
+
+/-- info: 'Progred.LeanData.checked_bytes' does not depend on any axioms -/
+#guard_msgs in #print axioms Progred.LeanData.checked_bytes
+/-- info: 'Progred.CAD.ReviewProgram.finish_checked' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.CAD.ReviewProgram.finish_checked
+
+/-- info: 'Progred.CAD.mapPaths_rows' depends on axioms: [propext] -/
+#guard_msgs in #print axioms Progred.CAD.mapPaths_rows
+
+/-- info: 'Progred.CAD.mapPaths_append' depends on axioms: [propext] -/
+#guard_msgs in #print axioms Progred.CAD.mapPaths_append
+
+/-- info: 'Progred.CAD.Face.inverse_inverse' does not depend on any axioms -/
+#guard_msgs in #print axioms Progred.CAD.Face.inverse_inverse
+
+/-- info: 'Progred.CAD.orientedSweeps_append' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.CAD.orientedSweeps_append
+
+/-- info: 'Progred.Symbolic.reify_correct' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Symbolic.reify_correct
+
+/-! ## Explicit field choices in drawings -/
+
+/-- info: 'Progred.Spec.choice_relative' depends on axioms: [propext] -/
+#guard_msgs in #print axioms Progred.Spec.choice_relative
+
+/-- info: 'Progred.Spec.choice_writes' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.choice_writes
+
+/-- info: 'Progred.Spec.choice_refuses' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.choice_refuses
+
+/-- info: 'Progred.Spec.choice_accounted' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.choice_accounted
+
+/-- info: 'Progred.Spec.choice_undo' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.choice_undo

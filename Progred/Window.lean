@@ -1230,7 +1230,8 @@ def paneHighlights (w : Window) (page : Page) (v : View) (active : Bool)
             let highlights := links.foldl (fun shapes link =>
               let matchesSource := match link.target with
                 | .cell c => activeCell == some c
-                | .path p => activePath == some p
+                | .path p | .choice p _ _ => activePath == some p
+                | .fieldChoice .. => false
               if matchesSource then highlightGraphic l link false ++ shapes else shapes) []
             if highlights.isEmpty then none else some (.group (origin + at_) highlights)
           | _ => none

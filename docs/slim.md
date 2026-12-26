@@ -1,0 +1,65 @@
+# Slim, a reading projection for functional structures
+
+Slim (`Ctrl+8`, or `progred --slim document.gid`) is a way to read the same
+graph as the ordinary, Plain, and Raw projections. It is not a new parser,
+a second expression language, or a change to inference/evaluation. The
+function, argument, parameter, declaration and literal identities remain GID
+cells and paths; edit the projected shapes, or switch views of the same data.
+
+## Reading code
+
+- Read declarations as `def`, anonymous functions as `fun`, with ordinary
+  Lean binders, result types, and indented bodies. Long signatures and argument
+  sequences flow at structural boundaries; successive `let` bindings align.
+- Use Lean's familiar operator powers. The view removes parentheses only where
+  parse association permits, not by arithmetic reassociation. In particular,
+  `x + (y + z)` does not become `x + y + z`: the values may be floating-point.
+  Function arrows associate right, while append and Boolean connectives use
+  Lean's left association. `==` is Boolean equality, not a proposition.
+- Known list transformations of computed inputs turn data-last call trees into
+  left-to-right pipelines. A reference to the add function reads as `(· + ·)`,
+  without constructing a separate anonymous function in the document.
+- A long call, such as a machining strategy, exposes actual parameter labels
+  with named-argument notation. The labels are still selectable references to
+  those parameter identities. Unknown or incomplete calls expose their labelled
+  fields, even in Slim.
+- Quiet semantic colors distinguish binders, references, types, syntax, values
+  and results. Integral Float values read as `30.0`; the `.0` is display
+  punctuation, and editing uses the literal's own stored text. Notebook prose
+  can read as prose rather than as a quoted code expression.
+- Evaluations read as `#eval … ↦ result : type`. Custom/domain projections,
+  graphics, diagnostics, text editing and insertion marks still participate in
+  the same document and selection model.
+
+The notation is intentionally a projection, not a promise that copying its
+pixels produces a complete valid Lean source file. It includes the graph's
+names, types and custom domains, uses a typographic minus, and can present the
+same Boolean predicate as `<` even though the evaluator elaborates it to a
+`decide` expression. Lean source import/export is a separate task.
+
+## Confidence and performance
+
+`Progred.Slim` contains the pure binding decisions and theorems about weaker
+operands and parse association. `Progred.SlimChecks` checks actual GID syntax
+classifications, pipeline detection, negative floating-point values, identifiers,
+and proof axiom sets. `Progred.ViewLaws` additionally checks that flowing
+application and declaration/let/evaluation alternatives retain the ordered
+selection stops. The generic `Form.box_fill` and `Form.box_every` proofs cover
+the new structural flow form. Each call retains only a bounded syntax shape
+(three record levels, lists emptied) for its precedence decisions; the graph
+and existing incremental rewrite laws keep the actual values.
+
+To exercise these in the shipped editor:
+
+```sh
+lake build
+lake build progred_play progred
+lake exe progred_play examples/odd-squares.gid walk
+lake exe progred_play --slim examples/iop-tree.gid walk-slim
+lake exe progred_play --slim examples/odd-squares.gid fuzz 20 1
+lake exe progred_play smoke
+```
+
+`walk` checks forward and backward navigation at three viewport widths in all
+four built-in presets. `--slim` also works with the headless play tool so edits
+can be replayed directly against this view.

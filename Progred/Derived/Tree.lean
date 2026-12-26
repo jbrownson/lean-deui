@@ -27,7 +27,7 @@ structure Label where
   hint : Hint
   /-- The node's value, without what's inside its elements and fields. -/
   value : Value
-  /-- Its whole value, if it's drawn from more than that. -/
+  /-- A deep value for computed projections, or bounded operand syntax for a call. -/
   deep : Option Value
   /-- Whether it's drawn whole, with no kids: worked out once, as the tree
   is made. -/
@@ -45,18 +45,32 @@ def whole (_ : Value) : Bool := false
 
 /-- The kinds with a form of their own, which no projection draws. -/
 def special (k : CellId) : Bool :=
-  k == Kinds.notebook || k == Kinds.section_ || k == Kinds.lambda || k == Kinds.call || k == Kinds.valueWrapper
+  k == Kinds.notebook || k == Kinds.section_ || k == Kinds.lambda || k == Kinds.valueWrapper
 
 /-- Whether a value is drawn from more than its fields' own: an
-evaluation, and a record of a kind a projection may draw. -/
+evaluation, a record of a kind a projection may draw, or a call whose
+Slim precedence depends on the syntax of its immediate arguments. -/
 def reads (v : Value) : Bool :=
   match v.kind? with
   | some k => !special k
   | none => false
 
+/-- A call's notation needs only the shape of each operand: kind, head
+function, numeric payload, and the kind of its data-last input. Keep
+three record levels, not every subtree. A deep rewrite in a large
+function then needn't repeatedly compare the whole function's values in
+its enclosing call labels. Other computed projections still need the
+original complete records. -/
+def callShape : Nat → Value → Value
+  | 0, v => emptied v
+  | n + 1, .record fields => .record (fields.mapValues fun _ v => callShape n v)
+  | _ + 1, .list _ => .list .nil
+  | _ + 1, v => v
+
 /-- A node's label, from its value and that value without what's inside. -/
 def labelOf (path : Path) (hint : Hint) (sv v : Value) : Label :=
-  ⟨path, hint, sv, if reads sv then some v else none, whole sv, false, path.length⟩
+  ⟨path, hint, sv, if reads sv then some (if sv.kind? == some Kinds.call then callShape 3 v else v) else none,
+    whole sv, false, path.length⟩
 
 def label (path : Path) (hint : Hint) (v : Value) : Label := labelOf path hint (shallow v) v
 

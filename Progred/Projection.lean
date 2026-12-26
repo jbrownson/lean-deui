@@ -162,15 +162,45 @@ private theorem kinded_eq (h : Agrees a b w l) (hv : l.value = .record fs) (hk :
   unfold declared at hd
   simp only [kinded, he, h.adding hv, ordered_eq _ hf, hd, hr, shown, name?, hk.1]
 
-private theorem call_eq (h : Agrees a b w l) (hv : l.value = .record fs) :
-    call a w l.path fs.toList = call b w l.path fs.toList := by
+private theorem namedArg_eq (h : a i = b i) (w : View) (p : Path) (fs : List (CellId × Value)) :
+    namedArg a w p fs i = namedArg b w p fs i := by
+  simp only [namedArg, shown, name?, h]
+
+private theorem application_eq (w : View) (path : Path) (fs syntaxFields : List (CellId × Value))
+    (head : Form) (params : List CellId) (hp : ∀ i ∈ params, a i = b i) :
+    application a w path fs syntaxFields head params = application b w path fs syntaxFields head params := by
+  unfold application
+  split
+  · congr 1
+    exact List.map_congr_left fun i hi => namedArg_eq (hp i hi) _ _ _
+  · rfl
+
+private theorem codeCall_eq (h : Agrees a b w l) (hv : l.value = .record fs)
+    (syntaxFields : List (CellId × Value)) (fn : CellId) (params : List CellId)
+    (hp : ∀ i ∈ params, a i = b i) :
+    codeCall a w l.path fs.toList syntaxFields fn params = codeCall b w l.path fs.toList syntaxFields fn params := by
+  simp only [codeCall, withFields_eq h hv, application_eq w l.path fs.toList syntaxFields _ _ hp]
+
+private theorem classicCall_eq (h : Agrees a b w l) (hv : l.value = .record fs)
+    (params : List CellId) (symbol : Option String) (hp : ∀ i ∈ params, a i = b i) :
+    classicCall a w l.path fs.toList params symbol = classicCall b w l.path fs.toList params symbol := by
   have hf := h.fields hv
   have hr := fun (test : CellId × Value → Bool) =>
     fields_eq w l.path fs.toList ((ordered b fs.toList).filter test)
       (fun x hx => hf x (ordered_mem _ _ x (List.mem_filter.mp hx).1))
+  have hd : params.map (field a w l.path fs.toList) = params.map (field b w l.path fs.toList) :=
+    List.map_congr_left fun i hi => field_eq (hp i hi) _ _ _
+  unfold classicCall
+  split
+  · exact withFields_eq h hv _ _
+  · simp only [hd, ordered_eq _ hf, hr, h.adding hv]
+
+private theorem call_eq (h : Agrees a b w l) (hv : l.value = .record fs)
+    (syntaxFields : List (CellId × Value)) :
+    call a w l.path fs.toList syntaxFields = call b w l.path fs.toList syntaxFields := by
   unfold call
   cases he : valueOf fs.toList Kinds.function with
-  | none => simp [h.adding hv, ordered_eq _ hf, hr]
+  | none => simp only [classicCall_eq h hv [] none (by simp)]
   | some f =>
     cases f with
     | cell c =>
@@ -182,12 +212,9 @@ private theorem call_eq (h : Agrees a b w l) (hv : l.value = .record fs) :
           rw [Value.field?, Ordered.get?_eq]
           exact he
         simp [eq, cellOf]
-      let params := cellsOf ((b c).bind (·.field? Kinds.params))
-      have hp : params.map (field a w l.path fs.toList) = params.map (field b w l.path fs.toList) :=
-        List.map_congr_left fun i hi => field_eq (hc.list _ i hi) _ _ _
-      unfold params at hp
-      simp only [hc.1, hp, h.adding hv, ordered_eq _ hf, hr, withFields_eq h hv]
-    | _ => simp [h.adding hv, ordered_eq _ hf, hr]
+      have hp : ∀ i ∈ cellsOf ((b c).bind (·.field? Kinds.params)), a i = b i := hc.list _
+      simp only [hc.1, classicCall_eq h hv _ _ hp, codeCall_eq h hv _ _ _ hp]
+    | _ => simp only [classicCall_eq h hv [] none (by simp)]
 
 private theorem Agrees.cell (h : Agrees a b w l) (hv : l.value = .cell c) : ReadsThrough a b c :=
   h.further c (by simp [through, hv])
@@ -216,7 +243,7 @@ private theorem layout_eq (h : Agrees a b w l) (hv : l.value = .record fs) (node
     simp only [completeBranch, ih child mem, ordered_eq _ (h.fields hv), h.adding hv, h.rest hv]
   | panes x y hx hy => simp only [layout, hx, hy]
   | indent _ ih | center _ ih | pad _ _ ih | border _ ih => simp only [layout, ih]
-  | words | faint | rule | part | drawing => simp only [layout]
+  | words | faint | mono | rule | part | drawing => simp only [layout]
 
 private theorem evaluation_eq (h : Agrees a b w l) (hv : l.value = .record fs) :
     evaluationWithFields a w l.path fs.toList w.outcome =

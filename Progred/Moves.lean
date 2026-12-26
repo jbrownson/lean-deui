@@ -268,7 +268,7 @@ def _root_.Progred.GraphicLink.hits (link : GraphicLink) (p : Point) : Bool :=
     let ps := pts.map fun (x, y) => point x y
     let edges := ps.zip (ps.tail ++ ps.take 1)
     edges.foldl (fun n (a, b) => n + crossing p a b) (0 : Int) != 0
-  | .label .. => true
+  | .label .. | .raster .. => true
 
 /-- The topmost linked shape at the pointer and its canvas's corner
 in page coordinates. Hover and command-click share this lookup. -/
@@ -297,15 +297,17 @@ def matchesLink (doc : Document) (target : LinkTarget) (o : Occ) : Bool :=
       match doc.location? o.path with
       | some ⟨.cell c', _⟩ => c' == c
       | _ => false
-  | .path p => o.path == p
+  | .path p | .choice p _ _ => o.path == p
+  | .fieldChoice .. => false
 
 /-- Find the first stop occurrence on the page matching a drawing link target.
 Prefers an occurrence inside the target cell's definition (e.g. its value) if
 present, falling back to any occurrence of the cell itself. -/
 def findLinkOcc (doc : Document) (page : Page) (target : LinkTarget) : Option Occ :=
   match target with
-  | .path p =>
+  | .path p | .choice p _ _ =>
     page.pieces.findSome? fun piece => piece.fitted.occs.find? fun o => o.path == p && o.kind != .diagnostic
+  | .fieldChoice .. => none
   | .cell c =>
     let inDef := page.pieces.findSome? fun piece =>
       piece.fitted.occs.find? fun o =>
@@ -316,12 +318,31 @@ def findLinkOcc (doc : Document) (page : Page) (target : LinkTarget) : Option Oc
     inDef.orElse fun _ =>
       page.pieces.findSome? fun piece => piece.fitted.occs.find? fun o => o.cell == some c
 
+/-- A choice writes only its existing, writable field, and only while the
+value in the document matches the one the control was drawn from.
+There is one normal, non-typing undo step; no projection has a write effect. -/
+def _root_.Progred.Model.cycleAt (m : Model) (path : Path) (expected : Value)
+    (values : List Value) : Option Model :=
+  if m.doc.writable m.library path && m.doc.at? path == some expected
+    then (Choice.next values expected).bind fun next => m.write [.set path next]
+    else none
+
+/-- A plain pointer press on a bound drawing choice. This uses the same hit
+regions as drawing links, and takes no action on an unbound choice or a source link. -/
+def cyclePress (m : Model) (page : Page) (p : Point) (mods : UInt32) : Option Model :=
+  if mods == 0 then (linkUnder page p).bind fun (target, _, _) =>
+    match target with
+    | .choice path expected values => m.cycleAt path expected values
+    | _ => none
+  else none
+
 /-- The selection after a press at a point. On a line of text it's the
 text's: the caret goes where the press was, and a second press selects
 the word (`Model.pressedText`). With the command key, the value pressed
 is picked into the place that's open for one, a linked drawing shape
 jumps to its source cell/path, or a writable number starts 2D scrubbing.
-Else what's under the point is selected, and a press on nothing selects nothing. -/
+Else what's under the point is selected. A plain press on a drawing choice
+cycles its stored field, clearing selection; a press on nothing selects nothing. -/
 def pressed (l : Look) (m : Model) (page : Page) (p : Point) (clicks mods : UInt32)
     (sources : Unit → Page := fun _ => page) (device : App.Motion := ⟨p.x.count.toFloat, p.y.count.toFloat⟩) : Model :=
   let command := App.Mods.has mods App.Mods.super || App.Mods.has mods App.Mods.control
@@ -345,7 +366,7 @@ def pressed (l : Look) (m : Model) (page : Page) (p : Point) (clicks mods : UInt
             | some c => m.inspectField c
             | none => m.select hit.target
           else (Model.pressedText m along hit.target clicks mods).getD (m.select hit.target)
-    | none => m.change (.select none)
+    | none => (cyclePress m page p mods).getD m |>.change (.select none)
 
 /-- The pointer moved to a point while it's held down in the text being
 typed: what's selected of the text follows it (`Model.draggedTo`).

@@ -34,5 +34,12 @@ def color : Face → UInt32
   | .delimiter => 0x8D9BB3
   | .result => 0x1A7F37
   | .error => 0xC62828
+  -- Slim uses quiet code colors; only semantic roles receive accents.
+  | .code => 0x283342
+  | .keyword => 0x90532D
+  | .reference => 0x22598D
+  | .binding => 0x39445E
+  | .typeName => 0x497063
+  | .operator => 0x394251
 
 end Progred.Editor

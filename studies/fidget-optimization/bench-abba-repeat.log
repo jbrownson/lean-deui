@@ -1,0 +1,56 @@
+=== baseline ===
+density 8 grid 128^3 (2097152)
+  lean DAG 107, Fidget context 107, VM ops 99, VM slots 12, lower+compile 0.088 ms
+  naive point tape      512.839 ms     4.09 M samples/s | inside=1101504 | max abs error 0.00000000, sign mismatches 0 (away from 5e-5: 0)
+  static direct          52.848 ms    39.68 M samples/s | inside=1101504 | max abs error 0.00000000, sign mismatches 0 (away from 5e-5: 0)
+  naive bulk tape        68.294 ms    30.71 M samples/s | inside=1101504 | max abs error 0.00000000, sign mismatches 0 (away from 5e-5: 0)
+  Fidget VM point       619.304 ms     3.39 M samples/s | inside=1101504 | max abs error 0.00000000, sign mismatches 0 (away from 5e-5: 0)
+  Fidget VM bulk         70.967 ms    29.55 M samples/s | inside=1101504 | max abs error 0.00000000, sign mismatches 0 (away from 5e-5: 0)
+  adaptive plain   22.548 ms Stats { intervals: 12169, inside: 947712, outside: 858624, points: 290816, specialized: 0 }; occupancy mismatches 0
+  adaptive specialized   14.380 ms Stats { intervals: 12169, inside: 947712, outside: 858624, points: 290816, specialized: 352 }; occupancy mismatches 0
+  Fidget raster 256^3 serial 43.707 ms, hits 35919
+  Fidget raster 256^3 parallel 23.034 ms, identical pixels
+  Fidget raster 512^3 serial 102.475 ms, hits 143779
+  Fidget raster 512^3 parallel 51.761 ms, identical pixels
+=== optimized ===
+density 8 grid 128^3 (2097152)
+  lean DAG 107, Fidget context 107, VM ops 99, VM slots 12, lower+compile 0.118 ms
+  naive point tape      657.162 ms     3.19 M samples/s | inside=1101504 | max abs error 0.00000000, sign mismatches 0 (away from 5e-5: 0)
+  static direct          65.467 ms    32.03 M samples/s | inside=1101504 | max abs error 0.00000000, sign mismatches 0 (away from 5e-5: 0)
+  naive bulk tape        80.496 ms    26.05 M samples/s | inside=1101504 | max abs error 0.00000000, sign mismatches 0 (away from 5e-5: 0)
+  Fidget VM point       725.599 ms     2.89 M samples/s | inside=1101504 | max abs error 0.00000000, sign mismatches 0 (away from 5e-5: 0)
+  Fidget VM bulk         57.883 ms    36.23 M samples/s | inside=1101504 | max abs error 0.00000000, sign mismatches 0 (away from 5e-5: 0)
+  adaptive plain   21.297 ms Stats { intervals: 12169, inside: 947712, outside: 858624, points: 290816, specialized: 0 }; occupancy mismatches 0
+  adaptive specialized   12.515 ms Stats { intervals: 12169, inside: 947712, outside: 858624, points: 290816, specialized: 352 }; occupancy mismatches 0
+  Fidget raster 256^3 serial 82.505 ms, hits 35919
+  Fidget raster 256^3 parallel 27.071 ms, identical pixels
+  Fidget raster 512^3 serial 103.187 ms, hits 143779
+  Fidget raster 512^3 parallel 43.646 ms, identical pixels
+=== optimized ===
+density 8 grid 128^3 (2097152)
+  lean DAG 107, Fidget context 107, VM ops 99, VM slots 12, lower+compile 0.130 ms
+  naive point tape      546.378 ms     3.84 M samples/s | inside=1101504 | max abs error 0.00000000, sign mismatches 0 (away from 5e-5: 0)
+  static direct          50.444 ms    41.57 M samples/s | inside=1101504 | max abs error 0.00000000, sign mismatches 0 (away from 5e-5: 0)
+  naive bulk tape        74.658 ms    28.09 M samples/s | inside=1101504 | max abs error 0.00000000, sign mismatches 0 (away from 5e-5: 0)
+  Fidget VM point       603.327 ms     3.48 M samples/s | inside=1101504 | max abs error 0.00000000, sign mismatches 0 (away from 5e-5: 0)
+  Fidget VM bulk         59.190 ms    35.43 M samples/s | inside=1101504 | max abs error 0.00000000, sign mismatches 0 (away from 5e-5: 0)
+  adaptive plain   21.288 ms Stats { intervals: 12169, inside: 947712, outside: 858624, points: 290816, specialized: 0 }; occupancy mismatches 0
+  adaptive specialized   12.981 ms Stats { intervals: 12169, inside: 947712, outside: 858624, points: 290816, specialized: 352 }; occupancy mismatches 0
+  Fidget raster 256^3 serial 31.053 ms, hits 35919
+  Fidget raster 256^3 parallel 14.379 ms, identical pixels
+  Fidget raster 512^3 serial 183.323 ms, hits 143779
+  Fidget raster 512^3 parallel 38.139 ms, identical pixels
+=== baseline ===
+density 8 grid 128^3 (2097152)
+  lean DAG 107, Fidget context 107, VM ops 99, VM slots 12, lower+compile 0.112 ms
+  naive point tape      495.024 ms     4.24 M samples/s | inside=1101504 | max abs error 0.00000000, sign mismatches 0 (away from 5e-5: 0)
+  static direct          51.860 ms    40.44 M samples/s | inside=1101504 | max abs error 0.00000000, sign mismatches 0 (away from 5e-5: 0)
+  naive bulk tape        74.249 ms    28.24 M samples/s | inside=1101504 | max abs error 0.00000000, sign mismatches 0 (away from 5e-5: 0)
+  Fidget VM point       615.910 ms     3.40 M samples/s | inside=1101504 | max abs error 0.00000000, sign mismatches 0 (away from 5e-5: 0)
+  Fidget VM bulk         73.094 ms    28.69 M samples/s | inside=1101504 | max abs error 0.00000000, sign mismatches 0 (away from 5e-5: 0)
+  adaptive plain   22.313 ms Stats { intervals: 12169, inside: 947712, outside: 858624, points: 290816, specialized: 0 }; occupancy mismatches 0
+  adaptive specialized   13.462 ms Stats { intervals: 12169, inside: 947712, outside: 858624, points: 290816, specialized: 352 }; occupancy mismatches 0
+  Fidget raster 256^3 serial 32.308 ms, hits 35919
+  Fidget raster 256^3 parallel 31.972 ms, identical pixels
+  Fidget raster 512^3 serial 161.181 ms, hits 143779
+  Fidget raster 512^3 parallel 72.186 ms, identical pixels

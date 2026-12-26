@@ -106,6 +106,9 @@ static __typeof__(tvg_scene_new)* ds_tvg_scene_new;
 static __typeof__(tvg_canvas_draw)* ds_tvg_canvas_draw;
 static __typeof__(tvg_canvas_sync)* ds_tvg_canvas_sync;
 static __typeof__(tvg_shape_new)* ds_tvg_shape_new;
+static __typeof__(tvg_picture_new)* ds_tvg_picture_new;
+static __typeof__(tvg_picture_load_raw)* ds_tvg_picture_load_raw;
+static __typeof__(tvg_paint_set_transform)* ds_tvg_paint_set_transform;
 static __typeof__(tvg_shape_append_rect)* ds_tvg_shape_append_rect;
 static __typeof__(tvg_shape_append_path)* ds_tvg_shape_append_path;
 static __typeof__(tvg_shape_set_fill_color)* ds_tvg_shape_set_fill_color;
@@ -192,6 +195,9 @@ static bool ds_load(void) {
   ok = ok && (ds_tvg_canvas_draw = (__typeof__(tvg_canvas_draw)*)dlsym(libtvg, "tvg_canvas_draw"));
   ok = ok && (ds_tvg_canvas_sync = (__typeof__(tvg_canvas_sync)*)dlsym(libtvg, "tvg_canvas_sync"));
   ok = ok && (ds_tvg_shape_new = (__typeof__(tvg_shape_new)*)dlsym(libtvg, "tvg_shape_new"));
+  ok = ok && (ds_tvg_picture_new = (__typeof__(tvg_picture_new)*)dlsym(libtvg, "tvg_picture_new"));
+  ok = ok && (ds_tvg_picture_load_raw = (__typeof__(tvg_picture_load_raw)*)dlsym(libtvg, "tvg_picture_load_raw"));
+  ok = ok && (ds_tvg_paint_set_transform = (__typeof__(tvg_paint_set_transform)*)dlsym(libtvg, "tvg_paint_set_transform"));
   ok = ok && (ds_tvg_shape_append_rect = (__typeof__(tvg_shape_append_rect)*)dlsym(libtvg, "tvg_shape_append_rect"));
   ok = ok && (ds_tvg_shape_append_path = (__typeof__(tvg_shape_append_path)*)dlsym(libtvg, "tvg_shape_append_path"));
   ok = ok && (ds_tvg_shape_set_fill_color = (__typeof__(tvg_shape_set_fill_color)*)dlsym(libtvg, "tvg_shape_set_fill_color"));
@@ -995,9 +1001,43 @@ static void ds_outline(Tvg_Paint paint, b_lean_obj_arg segments) {
 //                                               color, then a byte each for
 //                                               the delimiter and closing
 // A Pixels is its count, a Nat.
+// Shape.raster (tag 4): start, device width, device height, Raster.
+// Raster data: source columns, rows, compact RGBA byte array; proofs erased.
+static Tvg_Paint ds_raster(b_lean_obj_arg s) {
+  b_lean_obj_arg image = lean_ctor_get(s, 3);
+  u32 cols = ds_nat(lean_ctor_get(image, 0)), rows = ds_nat(lean_ctor_get(image, 1));
+  u32 width = ds_nat(lean_ctor_get(s, 1)), height = ds_nat(lean_ctor_get(s, 2));
+  b_lean_obj_arg rgba = lean_ctor_get(image, 2);
+  if (!cols || !rows || !width || !height || cols > 4096 || rows > 4096 ||
+      lean_sarray_size(rgba) != (size_t)4 * cols * rows) return NULL;
+  // Convert RGBA bytes explicitly, independent of machine byte order.
+  const uint8_t* src = lean_sarray_cptr(rgba);
+  size_t len = (size_t)cols * rows;
+  uint32_t* data = ds_mem(malloc(len * sizeof(uint32_t)));
+  for (size_t i = 0; i < len; ++i) {
+    const uint8_t* b = src + 4*i;
+    data[i] = (uint32_t)b[0] | ((uint32_t)b[1] << 8) |
+      ((uint32_t)b[2] << 16) | ((uint32_t)b[3] << 24);
+  }
+  Tvg_Paint picture = ds_tvg_picture_new();
+  // TVG copies before the source array expires. Explicit straight-alpha color.
+  Tvg_Result result = ds_tvg_picture_load_raw(picture, data, cols, rows, TVG_COLORSPACE_ABGR8888S, true);
+  free(data);
+  if (result != TVG_RESULT_SUCCESS) { ds_tvg_paint_rel(picture); return NULL; }
+  // A non-square target extent is allowed. Unlike picture_set_size (which
+  // keeps aspect ratio), this transform scales axes independently.
+  Tvg_Matrix matrix = { (float)width / cols, 0, 0, 0, (float)height / rows, 0, 0, 0, 1 };
+  ds_tvg_paint_set_transform(picture, &matrix);
+  // The outer paint receives the ordinary scene translation; independent
+  // image scale is retained in the child without translating it twice.
+  Tvg_Paint group = ds_tvg_scene_new();
+  ds_tvg_scene_add(group, picture);
+  return group;
+}
 static Tvg_Paint ds_shape(b_lean_obj_arg s) {
-  Tvg_Paint paint = ds_tvg_shape_new();
   unsigned tag = lean_ptr_tag(s);
+  if (tag == 4) return ds_raster(s);
+  Tvg_Paint paint = ds_tvg_shape_new();
   // The high byte is transparency, so plain RGB is opaque.
   const u32 color = ds_u32(s, lean_ctor_num_objs(s), 0);
   const uint8_t alpha = 255 - (color >> 24);
@@ -1056,7 +1096,13 @@ static DsNode* ds_read(b_lean_obj_arg s) {
   DsNode* n = ds_mem(calloc(1, sizeof(DsNode)));
   n->kind = lean_ptr_tag(s);
   if (n->kind == DS_SHAPE) {
-    n->paint = ds_shape(lean_ctor_get(s, 0));
+    b_lean_obj_arg shape = lean_ctor_get(s, 0);
+    n->paint = ds_shape(shape);
+    if (lean_ptr_tag(shape) == 4) {
+      b_lean_obj_arg at = lean_ctor_get(shape, 0);
+      n->x = ds_int(lean_ctor_get(at, 0));
+      n->y = ds_int(lean_ctor_get(at, 1));
+    }
   } else {
     b_lean_obj_arg at = lean_ctor_get(s, 0);
     n->x = ds_int(lean_ctor_get(at, 0));
@@ -1257,6 +1303,7 @@ static uint64_t ds_measure_scene(b_lean_obj_arg s) {
   if (kind == DS_SHAPE) {
     b_lean_obj_arg sh = lean_ctor_get(s, 0);
     unsigned tag = lean_ptr_tag(sh);
+    if (tag == 4) return 0; // raster, no vector path commands
     if (tag == 0 || tag == 1) {
       return ds_measure_outline_segs(lean_ctor_get(sh, 0));
     } else if (tag == 3) {

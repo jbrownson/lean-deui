@@ -1,5 +1,6 @@
 import Progred.Derived.Part
 import Progred.Form
+import Progred.Slim
 import Deui.Nested
 
 /-!
@@ -34,6 +35,77 @@ open Form (sep)
 def t (s : String) (face : Face := .ink) (mono : Bool := false) : Form := .text s face mono
 def dim (s : String) : Form := .text s .dim
 
+def kw (s : String) : Form := t s .keyword
+def op (s : String) : Form := t s .operator
+
+/-- Normal typographic parentheses for a one-line phrase; grow around
+it only when a group actually needs multiple lines. -/
+def codeGroup (f : Form) : Form :=
+  .alt (.row [dim "(", f, dim ")"]) (.around .paren f)
+
+/-- Keep quoted identifiers editable: the quotation marks belong to the
+projection, not to the field's text or its caret coordinates. -/
+def identifier (name : String) (form : Form) : Form :=
+  if Slim.needsQuotes name then .row [dim "«", form, dim "»"] else form
+
+/-- Aliases for the built-ins with well-known Lean names. The graph cell
+and its identity stay the same; custom domain functions keep their names. -/
+def codeSpelling (name : String) : String :=
+  match name with
+  | "map" => "List.map" | "filter" => "List.filter"
+  | "fold" => "List.foldl" | "range" => "List.range"
+  | "length" => "List.length" | "head" => "List.headD"
+  | "tail" => "List.tail" | "isEmpty" => "List.isEmpty"
+  | "nth" => "List.getD" | "concat" => "List.flatten"
+  | "Text" => "String" | "show" => "toString"
+  | "absolute" => "Float.abs" | "maximum" => "max" | "minimum" => "min"
+  | "sin" => "Float.sin" | "cos" => "Float.cos" | "sqrt" => "Float.sqrt"
+  | "pi" => "π"
+  | "toFloat" => "Nat.toFloat"
+  | "implicit sphere" => "CAD.sphere"
+  | "implicit box" => "CAD.cuboid"
+  | "implicit union" => "CAD.union"
+  | "implicit intersection" => "CAD.intersection"
+  | "implicit difference" => "CAD.difference"
+  | "implicit translate" => "CAD.translate"
+  | "implicit preview" => "implicitPreview"
+  | "machining preview" => "machiningPreview"
+  | "machining code" => "machiningCode"
+  | "maximum of" => "maximumOf"
+  | "point 3d" => "CAD.Point.mk"
+  | "unit vector" => "CAD.Point.normalized"
+  | "diagonal paths" => "diagonalPaths"
+  | "knurl preview" => "knurlPreview"
+  | "machining code with knurl" => "machiningCodeWithKnurl"
+  | "knurled stock preview" => "knurledStockPreview"
+  | "random key" => "randomKey"
+  | "random between" => "randomBetween"
+  | "indexed machining program" => "indexedMachiningProgram"
+  | "invalid machining program" => "invalidMachiningProgram"
+  | "Machining Program" => "CAD.ProgramResult"
+  | "ball tip" => "CAD.ballTip"
+  | "checked toolpaths" => "CAD.checkedRows"
+  | "invalid toolpaths" => "CAD.invalidRows"
+  | "Point 3D" => "CAD.Point"
+  | "Toolpaths" => "CAD.PathAnswer"
+  | "mono text" => "mono"
+  | "Lean source projection" => "leanSourceProjection"
+  | _ => name
+
+def monoForm (content tone : String) : Form :=
+  let face := match tone with
+    | "keyword" => Face.keyword
+    | "name" => Face.reference
+    | "operator" => Face.operator
+    | "type" => Face.typeName
+    | "number" => Face.number
+    | "string" => Face.string
+    | "comment" => Face.dim
+    | "error" => Face.error
+    | _ => Face.code
+  .col ((content.splitOn "\n").map (fun line => t (if line.isEmpty then " " else line) face true))
+
+
 /-- Each line of the diagnostic keeps its own indentation, including
 lines after a blank line. The first line shares the arrow's baseline. -/
 def diagnostic (message : String) : Form :=
@@ -58,6 +130,26 @@ def line (path : Path) (v : Value) (typed : Option String) : Form :=
       match v.f64? with
       | some x => .row [content .number (Display.number x), .space 2, .subscript "f64"]
       | none => content .ink ""
+
+/-- Decimal points disambiguate integral Float values for readers. The
+extra `.0` is projection punctuation, not part of the editable line; while
+typing it gives way to a small type tag. Notebook prose is not a quoted
+string expression. -/
+def codeLine (path : Path) (v : Value) (typed : Option String) : Form :=
+  let prose := path.getLast?.any (fun s => match s with | .element _ => true | _ => false) &&
+    (path.dropLast.getLast? == some (.key Kinds.entries) ||
+     path.dropLast.getLast? == some (.key Kinds.sectionBody))
+  if prose && v.text?.isSome then
+    .line path (typed.getD (v.text?.getD "")) .code
+  else match v.f64? with
+  | some x =>
+    let text := typed.getD (Display.number x)
+    let number := Form.line path text .number
+    if text.contains '.' then number
+    else if typed.isNone && text.toList.all (fun c => c.isDigit || c == '-') then
+      .row [number, t ".0" .number]
+    else .row [number, .space 2, .subscript "f64"]
+  | none => line path v typed
 
 /-- A list's elements as they're drawn: each with the place to insert
 before it, where there's one, and the place after the last. -/
@@ -170,13 +262,45 @@ def nameAt (path : Path) (fields : List (CellId × Value)) (missing : String) : 
 its name, or its kind and short id. One with no definition, the
 document's or the library's, has nothing hung under it, and is drawn
 open on a hole, where a definition is given. -/
+def codeDefinition (v : Value) : Bool :=
+  let k := v.kind?
+  k == some Kinds.lambda || k == some Kinds.leanFunction || k == some Kinds.valueWrapper ||
+    k == some LeanData.block || (v.field? Kinds.type_).isSome
+
+/-- A declaration displayed at a document/section entry is not an
+anonymous parenthesized expression. Still expose the cell's own occurrence
+for navigation. Expanded references in expression operands keep grouping. -/
+def declarationSite (path : Path) : Bool :=
+  !(path.contains .follow) &&
+  (path.isEmpty || path.getLast?.any (fun step => match step with | .element _ => true | _ => false))
+
+def codeReference (path : Path) (n : String) (c : CellId) : Form :=
+  let supplied := Builtin.function? c
+  let name := if supplied.any (fun f => f.name == n) then codeSpelling n else n
+  let face := if supplied.any Builtin.Function.isType then .typeName else .reference
+  let asSection := path.getLast? != some (.key Kinds.function) &&
+    ["add", "subtract", "multiply", "divide", "remainder", "equals", "and", "or", "append"].contains n
+  match Slim.Operator.ofCell c with
+  | some info => if asSection then t ("(· " ++ info.glyph ++ " ·)") face else identifier name (t name face)
+  | none => identifier name (t name face)
+
+/-- Imported source blocks carry explicit declaration-kind metadata. Their
+projection is a document block, not an expression in parentheses, in
+both All and Slim while that kind's projection is enabled. Plain/Raw
+still show the structure, and expanded expression references keep frames. -/
+def unframedDefinition (v : Value) : Bool :=
+  (w.preset == .slim && codeDefinition v) ||
+    (w.preset.projected && !w.preset.hiddenKinds.contains LeanData.block && v.kind? == some LeanData.block)
+
 def cell (path : Path) (opened : Bool) (c : CellId) : Form :=
-  if opened then .around .paren (.slot 0)
+  if opened then
+    if declarationSite path && (look c).any (unframedDefinition w) then .pad 2 (.slot 0)
+    else .around .paren (.slot 0)
   else if (look c).isNone then .around .paren (hole w (path ++ [.follow]))
   else if w.preset == .raw then dim c.short
   else
     match name? look c with
-    | some n => t n .name
+    | some n => if w.preset == .slim && (look c).any codeDefinition then codeReference path n c else t n .name
     | none =>
       match (look c).bind (·.kind?) with
       | some k => .around .paren (.row [t (shown look k) .name, dim (" " ++ c.short)])
@@ -261,7 +385,7 @@ def layoutFields : Node → List CellId
   | .part key => [key]
   | .row children | .column children | .either children => children.flatMap layoutFields
   | .indent child | .center child | .pad _ child | .border child => layoutFields child
-  | .words _ | .faint _ | .rule | .drawing .. => []
+  | .words _ | .faint _ | .mono .. | .rule | .drawing .. => []
 
 /-- Follow a projection with the record's other fields and the field
 being added. A part that's a hole already has a place to type in.
@@ -355,6 +479,31 @@ def alternatives : List Form → Form
   | [f] => f
   | f :: g :: fs => .alt f (alternatives (g :: fs))
 
+/-- Bind a drawing's explicit choice to the occurrence of this record.
+No computed value is itself a write target. Empty, missing, or out-of-range
+choices draw without a control, as do non-field paths. -/
+def bindChoice (path : Path) (fields : List (CellId × Value)) (g : Graphic) : Graphic :=
+  match g.linkOf with
+  | some (.fieldChoice (key :: rest) values) =>
+    let current := rest.foldl (fun v k => v.bind (·.field? k)) (valueOf fields key)
+    match current with
+    | some expected =>
+      if (Choice.next values expected).isSome
+        then g.withLink (.choice (path ++ (key :: rest).map Step.key) expected values)
+        else g.setLink none
+    | none => g.setLink none
+  | some (.fieldChoice [] _) => g.setLink none
+  | _ => g
+
+/-- A computed layout already carries the exact record it was computed
+for, narrowed to this node by Derived.layoutsFor. The ordinary form's
+fields are shallow child slots, not document values. Only a computed
+record projection supplies data with which to bind an action. -/
+def choiceFields (answers : List ProjectionAnswer) : List (CellId × Value) :=
+  (answers.findSome? fun
+    | .computed _ (.record fields) _ => some fields.toList
+    | _ => none).getD []
+
 /-- A record, drawn by a layout: its parts are the record's own, at their
 fields, so they're edited where they're drawn. -/
 def layout (path : Path) (fields : List (CellId × Value)) : Node → Form
@@ -368,11 +517,13 @@ def layout (path : Path) (fields : List (CellId × Value)) : Node → Form
       completeBranch look w path fields keys (layoutFields child) (layout path fields child))
   | .words content => .caption content .ink
   | .faint content => .caption content .dim
+  | .mono content tone => monoForm content tone
   | .center child => .center (layout path fields child)
   | .rule => .rule
   | .pad amount child => .pad amount (layout path fields child)
   | .border child => .border (layout path fields child)
-  | .drawing width height layers => .drawing width height (drawingLayers w.layouts width height layers)
+  | .drawing width height layers => .drawing width height
+      ((drawingLayers w.layouts width height layers).map (bindChoice path (choiceFields w.layouts)))
   | .part field => at_ w path fields field
 
 /-- An evaluation and the fields it draws. A computed layout can
@@ -394,41 +545,66 @@ def evaluationWithFields (path : Path) (fields : List (CellId × Value)) (outcom
   let marked := match outcome with
     | some (.failed _ (some rel)) => occ w (Derived.diagnosticPath path rel) .diagnostic result.1
     | _ => occ w (path ++ [.key Kinds.evaluation]) .computed result.1
-  (.alt (.row [expression, dim " → ", marked]) (.col [expression, .indent (.row [dim "→ ", marked])]),
+  let slim := w.preset == .slim
+  let source := if slim then .row [kw "#eval ", expression] else expression
+  let arrow := if slim then "↦" else "→"
+  (.alt (.row [source, dim (" " ++ arrow ++ " "), marked])
+    (.col [source, .indent (.row [dim (arrow ++ " "), marked])] (if slim then 4 else 0)),
     Kinds.expression :: result.2)
 
 /-- An evaluation: its expression, then what it gives. -/
 def evaluation (path : Path) (fields : List (CellId × Value)) (outcome : Option Outcome) : Form :=
   (evaluationWithFields look w path fields outcome).1
 
-/-- A lambda: `name [params] → body`, with what it returns after the
-parameters if it says, or is being told. -/
+/-- A lambda's Slim signature reads as Lean, with binders and a separate
+header fallback; the ordinary projection remains unchanged. -/
 def lambda (path : Path) (fields : List (CellId × Value)) : Form :=
   let returns :=
     if (slotOf fields Kinds.returns).isSome || pendingAt w (path ++ [.key Kinds.returns]) then
       [dim " : ", at_ w path fields Kinds.returns]
     else []
   let body := at_ w path fields Kinds.body
-  let head := [nameAt w path fields "λ", t " ", at_ w path fields Kinds.params] ++ returns
-  .alt (.row (head ++ [dim " → ", body])) (.col [.row (head ++ [dim " →"]), .indent body])
+  let params := at_ w path fields Kinds.params
+  if w.preset == .slim then
+    let named := (slotOf fields Kinds.name).isSome
+    let name :=
+      if named then .row [kw "def ", nameAt w path fields "name"]
+      else
+        let atName := path ++ [.key Kinds.name]
+        if (editingAt w atName .edge).isSome || (editingAt w atName .pending).isSome then
+          nameAt w path fields "fun"
+        else occ w atName .hole (kw "fun")
+    let arrow := op (if named then " :=" else " =>")
+    let rest := .row ([params] ++ returns ++ [arrow])
+    let flat := .row [name, t " ", rest]
+    -- The binder list may itself flow to several lines. Keep the return
+    -- annotation and assignment after *all* binders, not their first baseline.
+    let last := .row (returns ++ [arrow])
+    let header := .alt flat (.col [name, .indent params, .indent last] 3)
+    .alt (.row [flat, t " ", body]) (.col [header, .indent body] 4)
+  else
+    let head := [nameAt w path fields "λ", t " ", params] ++ returns
+    .alt (.row (head ++ [dim " → ", body])) (.col [.row (head ++ [dim " →"]), .indent body])
 
-/-- A local binding: `let x = val in body`, or stacked with `body` indented under it. -/
+/-- A local binding: Slim uses Lean's `:=` and aligns successive bindings;
+the initializer can wrap separately from the scope following it. -/
 def let_ (path : Path) (fields : List (CellId × Value)) : Form :=
-  let head := .row [t "let " .name, at_ w path fields Kinds.binding, dim " = ", at_ w path fields Kinds.value]
+  let binding := at_ w path fields Kinds.binding
+  let initializer := at_ w path fields Kinds.value
   let body := at_ w path fields Kinds.body
-  .alt (.row [head, t " in " .name, body]) (.col [head, .indent body] 2)
+  if w.preset == .slim then
+    let intro_ := .row [kw "let ", binding, op " :="]
+    let flat := .row [intro_, t " ", initializer]
+    let head := .alt flat (.col [intro_, .indent initializer] 2)
+    .alt (.row [flat, op "; ", body]) (.col [head, body] 3)
+  else
+    let head := .row [t "let " .name, binding, dim " = ", initializer]
+    .alt (.row [head, t " in " .name, body]) (.col [head, .indent body] 2)
 
-/-- A call: the function, then its arguments by parameter; a function
-written between two arguments goes between them. -/
-def call (path : Path) (fields : List (CellId × Value)) : Form :=
-  let fn := valueOf fields Kinds.function
-  let params : List CellId :=
-    match fn with
-    | some (.cell c) => cellsOf ((look c).bind (·.field? Kinds.params))
-    | _ => []
-  let symbol := match fn with
-    | some (.cell c) => (Builtin.function? c).bind (·.symbol)
-    | _ => none
+/-- The ordinary call projection and fallback for incomplete Slim calls:
+all expected fields retain their named holes. -/
+def classicCall (path : Path) (fields : List (CellId × Value)) (params : List CellId)
+    (symbol : Option String) : Form :=
   match symbol, params with
   | some sym, [a, b] =>
     let fnPath := path ++ [.key Kinds.function]
@@ -447,6 +623,123 @@ def call (path : Path) (fields : List (CellId × Value)) : Form :=
       pending ++ newLabel w path
     .row [head, t " ", braced parts]
 
+/-- Parentheses belong to the operand, not to the stored call. Use the
+syntax of the argument only: all its original slots and occurrences are
+still drawn by the kid's own projection. -/
+def operand (path : Path) (fields syntaxFields : List (CellId × Value)) (param : CellId)
+    (group : Slim.TermClass → Bool) : Form :=
+  let arg := at_ w path fields param
+  if (valueOf syntaxFields param).any (fun v => group (Slim.termClass v)) then codeGroup arg else arg
+
+/-- An application in mathematical reading order. The flat version
+follows conventional Lean application; its arguments can also wrap in
+an indented continuation, with exactly the same stops. -/
+def codeApply (head : Form) (args : List Form) : Form :=
+  if args.isEmpty then .pad 1 (.row [head, .point])
+  else
+    .alt (.row (head :: args.flatMap fun a => [t " ", a]))
+      (.col [head, .indent (.flow 6 4 args)] 3)
+
+/-- A domain call with many parameters is easier to audit when the roles
+are explicit. The labels name the actual parameter cells; selecting the
+name still opens the ordinary field-label editor. -/
+def namedArg (path : Path) (fields : List (CellId × Value)) (param : CellId) : Form :=
+  let atLabel := path ++ [.key param]
+  let name := w.selection.bind (·.labelAt atLabel)
+  let spelling := name.getD (shown look param)
+  let label := occ w atLabel .label (identifier spelling (t spelling .label)) (some param)
+  codeGroup (hug (.row [label, dim " :="]) (at_ w path fields param))
+
+/-- Small mathematical applications read as ordinary application; large
+APIs expose their own parameter names so an auditor does not have to
+memorize a sequence of otherwise identical numbers. -/
+def application (path : Path) (fields syntaxFields : List (CellId × Value)) (head : Form)
+    (params : List CellId) : Form :=
+  if params.length ≥ 4 then codeApply head (params.map (namedArg look w path fields))
+  else codeApply head (params.map fun a => operand w path fields syntaxFields a Slim.applicationParens)
+
+/-- A complete call. Only the function's identity determines notation,
+and the ordered field list determines argument identity. -/
+def codeCall (path : Path) (fields syntaxFields : List (CellId × Value)) (fn : CellId)
+    (params : List CellId) : Form :=
+  let head := at_ w path fields Kinds.function
+  let fnPath := path ++ [.key Kinds.function]
+  let token (text : String) (face : Face) :=
+    if (editingAt w fnPath .edge).isSome then head
+    else occ w fnPath .value (t text face) (some fn)
+  let name := (Builtin.function? fn).map (·.name)
+  let body : Form :=
+    match Slim.Operator.ofCell fn, params with
+    | some info, [a, b] =>
+      let lhs := operand w path fields syntaxFields a (Slim.infixParens info .left)
+      let rhs := operand w path fields syntaxFields b (Slim.infixParens info .right)
+      let inf := token info.glyph .operator
+      .alt (.row [lhs, t " ", inf, t " ", rhs])
+        (.col [lhs, .row [inf, t " ", rhs]] 3)
+    | _, _ =>
+      if name == some "if" then
+        match params with
+        | [condition, yes, no] =>
+          let c := operand w path fields syntaxFields condition (fun child => child == .block)
+          let left := token "if" .keyword
+          let y := at_ w path fields yes
+          let n := at_ w path fields no
+          let condition := .alt (.row [left, t " ", c, kw " then"])
+            (.col [.row [left, t " ", c], kw "then"] 2)
+          .alt (.row [left, t " ", c, kw " then ", y, kw " else ", n])
+            (.col [condition, .indent y, kw "else", .indent n] 3)
+        | _ => codeApply head (params.map (at_ w path fields))
+      else if name == some "not" || name == some "neg" then
+        match params with
+        | [a] =>
+          let glyph := if name == some "not" then "!" else "−"
+          .row [token glyph .operator, operand w path fields syntaxFields a (Slim.prefixParens (if name == some "not" then 40 else 75))]
+        | _ => codeApply head (params.map (at_ w path fields))
+      else if name == some "apply" || name == some "apply two" then
+        match params with
+        | function :: args =>
+          -- First-class application need not print a synthetic function named
+          -- "apply". The gap between the applied function and its arguments
+          -- retains that builtin occurrence, and can show its editing line.
+          let applied := operand w path fields syntaxFields function Slim.applicationParens
+          let head := Form.row [applied, token " " .operator]
+          codeApply head (args.map fun a => operand w path fields syntaxFields a Slim.applicationParens)
+        | _ => application look w path fields syntaxFields head params
+      else if (Builtin.function? fn).any (fun f =>
+          ["map", "filter", "fold"].contains f.name &&
+            (params.getLast?.bind (valueOf syntaxFields)).any (·.kind? == some Kinds.call)) then
+        -- In a data-last chain, the input is read before its transformation.
+        -- Reuse the original data slot and function slot, never their text.
+        match params.getLast? with
+        | some input =>
+          let source := operand w path fields syntaxFields input (Slim.infixParens Slim.pipeline .left)
+          let stage := codeApply head (params.dropLast.map fun a => operand w path fields syntaxFields a Slim.applicationParens)
+          .alt (.row [source, op " |> ", stage]) (.col [source, .row [op "|> ", stage]] 3)
+        | none => application look w path fields syntaxFields head params
+      else
+        application look w path fields syntaxFields head params
+  withFields look w path fields (Kinds.function :: params) body
+
+/-- Select Slim only for complete calls whose parameter identities are known;
+labelled fields remain available in the ordinary and raw projections. -/
+def call (path : Path) (fields syntaxFields : List (CellId × Value)) : Form :=
+  let fn := valueOf fields Kinds.function
+  let params : List CellId := match fn with
+    | some (.cell c) => cellsOf ((look c).bind (·.field? Kinds.params))
+    | _ => []
+  let symbol := match fn with
+    | some (.cell c) => (Builtin.function? c).bind (·.symbol)
+    | _ => none
+  match fn with
+  | some (.cell c) =>
+    let known := ((look c).bind (·.field? Kinds.params)).isSome
+    let complete := params.all fun l => (slotOf fields l).isSome
+    let labelSelected := params.any fun l => w.selection.any fun sel =>
+      sel.path == path ++ [.key l] && sel.stage == .label
+    if w.preset == .slim && known && complete && (!labelSelected || params.length ≥ 4) then codeCall look w path fields syntaxFields c params
+    else classicCall look w path fields params symbol
+  | _ => classicCall look w path fields params symbol
+
 /-- A value, by the first form that takes it, honoring the active view preset:
 - `Raw`: pure GID primitives only (cells by short ID, blobs as hex, lists, and records — including literals).
 - `Plain`: names, kinds (`kinded`), and literals (`text`, numbers, `bool`), with all domain/custom projections off.
@@ -460,7 +753,7 @@ def drawn (l : Label) (heading : Option Form := none) : Form :=
     let v := l.value
     let fields := held.toList
     if w.preset == .raw then record look w l.path fields
-    else if (v.text?.isSome || v.u64?.isSome || v.f64?.isSome) && fields.length == 2 then line l.path v none
+    else if (v.text?.isSome || v.u64?.isSome || v.f64?.isSome) && fields.length == 2 then (if w.preset == .slim then codeLine l.path v none else line l.path v none)
     else if v.literal? Kinds.bool == some [1] && fields.length == 2 then t "true" .name
     else if v.literal? Kinds.bool == some [0] && fields.length == 2 then t "false" .name
     else
@@ -477,7 +770,11 @@ def drawn (l : Label) (heading : Option Form := none) : Form :=
           project [Kinds.name, Kinds.params, Kinds.returns, Kinds.body] (lambda w l.path fields)
         else if k == Kinds.let_ then
           project [Kinds.binding, Kinds.value, Kinds.body] (let_ w l.path fields)
-        else if k == Kinds.call then call look w l.path fields
+        else if k == Kinds.call then
+          let args := if w.preset == .slim then
+            match l.deep with | some (.record deep) => deep.toList | _ => fields
+          else fields
+          call look w l.path fields args
         else if k == Kinds.valueWrapper then
           project [Kinds.name, Kinds.value]
             (.row [nameAt w l.path fields "name", t " = ", at_ w l.path fields Kinds.value])
@@ -502,7 +799,9 @@ def value (l : Label) : Form :=
     if query then occ w l.path .value (.line l.path typed .ink true) cell
     else if let .blob _ := l.value then occ w l.path .value (.line l.path typed .number)
     else if w.preset == .raw then occ w l.path .value (drawn look w l) cell
-    else occ w l.path .value (line l.path l.value (some typed)) cell
+    else
+      let shown := if w.preset == .slim then codeLine l.path l.value (some typed) else line l.path l.value (some typed)
+      occ w l.path .value shown cell
   | none => occ w l.path .value (drawn look w l) cell
 
 /-- A node's own form, as its place asks. -/
@@ -513,7 +812,11 @@ def shape (l : Label) : Form :=
     if w.preset == .raw then value look w l
     else
       -- A record's name, typed in place; without one, `missing` in its place.
-      let bare (text : String) : Form := .line l.path text .name
+      let codeName := w.preset == .slim &&
+        (missing == "λ" || l.path.contains (.key Kinds.params) || l.path.contains (.key Kinds.binding))
+      let bare (text : String) : Form :=
+        if codeName then identifier text (.line l.path text .binding)
+        else .line l.path text (if w.preset == .slim then .binding else .name)
       match editingAt w l.path .edge, editingAt w l.path .pending with
       | some (typed, _), _ => occ w l.path .value (bare typed)
       | _, some (typed, _) => occ w l.path .hole (bare typed)
@@ -550,7 +853,7 @@ def shape (l : Label) : Form :=
     else
       -- A section's body, one under another.
       match l.value with
-      | .list items => .col (elements w l.path items.toList).beside
+      | .list items => .col (elements w l.path items.toList).beside (if w.preset == .slim then 5 else 0)
       | _ => value look w l
   | .entry p =>
     -- A part that's an entry of the root notebook: the place to add an
@@ -579,7 +882,14 @@ def shape (l : Label) : Form :=
     if l.path.isEmpty then
       hole w l.path (.alt (dim "Click or press Tab to start") (.alt (dim "Click or press Tab") (dim "Start")))
     else dim "This location is no longer available"
-  | .params => value look w l
+  | .params =>
+    if w.preset != .slim || (editingAt w l.path .edge).isSome then value look w l
+    else match l.value with
+      | .list items =>
+        -- A list of binders is not a data-list literal. No brackets;
+        -- every binder/insert occurrence still comes from Elements.
+        occ w l.path .value (.pad 2 (.row [.point, .flow 6 3 (elements w l.path items.toList).beside]))
+      | _ => value look w l
   | .paramType =>
     if !w.preset.projected then value look w l
     else
@@ -588,7 +898,11 @@ def shape (l : Label) : Form :=
         let fields := record.toList
         let name := nameAt w l.path fields "name"
         if (slotOf fields Kinds.type_).isSome || pendingAt w (l.path ++ [.key Kinds.type_]) then
-          .row [name, dim ": ", at_ w l.path fields Kinds.type_]
+          let binder := .row [name, dim " : ", at_ w l.path fields Kinds.type_]
+          if w.preset == .slim && l.path.dropLast.getLast? != some (.key Kinds.binding) then
+            codeGroup binder
+          else if w.preset == .slim then binder
+          else .row [name, dim ": ", at_ w l.path fields Kinds.type_]
         else name
       | _ => .row []
 

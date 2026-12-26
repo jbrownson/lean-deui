@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Progred · A structured editor</title>
+<meta name="description" content="Explore actual structured documents in Progred: geometry, puzzles, research and the editor's own source.">
+<link rel="stylesheet" href="style.css"><script type="module" src="shell.mjs"></script>
+</head><body>
+<header class="site-header">
+  <a href="./" class="wordmark" id="home"><span class="logo" aria-hidden="true"><i></i><i></i><i></i></span>prog<span class="red">red</span><span class="version">LAB / 01</span></a>
+  <nav class="site-nav"><a href="#examples">Examples</a><a href="#about">The idea</a><span class="runtime"><span class="status-dot"></span> Local preview</span></nav>
+</header>
+<main id="gallery">
+  <section class="hero">
+    <div><p class="eyebrow"><span class="status-dot"></span> An experiment in structured editing</p>
+      <h1>Structure is the<br>starting point<span class="red">.</span></h1>
+      <p class="lede">What if a document were an editable structure, and text, diagrams and interactive views were simply ways of seeing it?</p>
+      <a class="primary-link" href="#examples">Explore real examples <span aria-hidden="true">↘</span></a>
+    </div>
+    <aside class="hero-aside">
+      <div class="relation"><span>01 <b>Structure</b><small>the document</small></span><i aria-hidden="true">→</i><span>02 <b>Projection</b><small>how you see it</small></span><i aria-hidden="true">→</i><span>03 <b>Interaction</b><small>how you edit it</small></span></div>
+      <p>One underlying document. Many useful representations. The views below run in the actual Progred editor, not a recreation.</p>
+    </aside>
+  </section>
+  <section id="examples" class="example-section">
+    <div class="section-title"><div><p class="eyebrow">Interactive documents / 01–07</p><h2>Same editor. Different structures.</h2></div><small>Choose an example to open the live canvas.<br>Changes stay in your local session.</small></div>
+    <div id="cards" class="cards" aria-live="polite"><p class="catalog-loading">Finding example documents…</p></div>
+  </section>
+  <section class="about" id="about">
+    <div><p class="eyebrow">The idea / Progred</p><h2>Made for reading,<br>not just typing.</h2></div>
+    <div class="about-copy"><p>Programming is one of the structures we want to edit, not the whole point of the editor. A language bootstrapped into the editor lets us define projections and behaviors for all kinds of documents.</p><p>When AI can write code, the ability to read, understand and inspect what it produces becomes even more important. We can design the projection for the reader, rather than limit it to the syntax that is easiest to type.</p><p class="muted">This preview runs a native Lean process and draws its incremental scene on a browser Canvas. The editor owns the model, hit testing, evaluation and history; the browser is a display and input host. WebAssembly is a separate portability goal.</p></div>
+  </section>
+  <footer><span>Progred / Structured editing research</span><span>Native Lean · Canvas · Local preview</span></footer>
+</main>
+<main id="editor" hidden>
+  <div class="editor-toolbar">
+    <button id="back" class="back-button" type="button" title="Return to examples">← <span>Examples</span></button>
+    <div class="doc-heading"><span id="doc-kind"></span><strong id="doc-title">Document</strong></div>
+    <div class="editor-actions"><span id="status" role="status">Starting…</span><button id="download" type="button" disabled><span>Download</span> .gid</button><button id="expand" type="button" title="Toggle distraction-free mode" aria-label="Toggle distraction-free mode" aria-pressed="false">⛶</button></div>
+  </div>
+  <div id="editor-hint" class="editor-hint"><span id="doc-prompt"></span><details><summary>Keyboard</summary><div>Click an editable value to focus it. Ctrl/Cmd+Z undoes an edit. Ctrl+8 switches to the Slim projection. Scroll to inspect the document.</div></details></div>
+  <div id="stage">
+    <canvas id="display" aria-label="Progred graphical structured editor" tabindex="0"></canvas>
+    <textarea id="ime" aria-label="Progred text input" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea>
+    <div id="overlay"><div class="loading-mark" aria-hidden="true"><i></i><i></i><i></i></div><strong id="overlay-title">Starting editor</strong><p id="overlay-detail">Opening your live structured document.</p><button id="retry" type="button" hidden>Try again</button></div>
+  </div>
+  <div class="editor-footer"><span id="backend-label">Native Lean / Canvas</span><span>Actual editor · local document session</span></div>
+</main>
+</body></html>

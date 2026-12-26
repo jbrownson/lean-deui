@@ -35,7 +35,7 @@ private def runs (u : Use) (slots : Array Run) : Form → List Run
   | .slot i => slots[i]?.toList
   | .alt f _ | .indent f | .center f | .pad _ f | .border f => runs u slots f
   | .row fs => runList u slots false fs
-  | .col fs .. => runList u slots true fs
+  | .col fs .. | .flow _ _ fs => runList u slots true fs
   | .panes a b => runs u slots a ++ [⟨" · ", false⟩] ++ runs u slots b
   | .around delim f =>
     let (left, right) := match delim with

@@ -173,7 +173,7 @@ private theorem layout (stored : (key, v) ∈ fields) (explicit : key ≠ Kinds.
     rcases List.mem_cons.mp mem with rfl | rest
     · exact h hk
     · exact hs a rest hk
-  | words | faint | rule | drawing => simp [Boxed.layoutFields]
+  | words | faint | mono | rule | drawing => simp [Boxed.layoutFields]
   | part k =>
     intro used
     have : key = k := by simpa [Boxed.layoutFields] using used

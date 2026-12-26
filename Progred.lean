@@ -34,3 +34,7 @@ import Progred.Axioms
 import Progred.Run
 import Progred.Skinny
 import Progred.Completion
+import Progred.Toolpaths
+
+import Progred.SlimChecks
+import Progred.Slicing

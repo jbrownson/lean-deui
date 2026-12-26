@@ -132,6 +132,56 @@ def sameDocument (a b : Document) : Bool :=
   equal a.root b.root && ((a.cells.toList ++ b.cells.toList).map (·.1)).all fun c => equal a.cells[c]? b.cells[c]?
 
 
+/-- Exercise explicitly bound drawing choices through actual pointer events,
+using their placed graphics rather than fixed coordinates. The known count
+also checks unbound/invalid controls did not create hit regions. -/
+private unsafe def checkChoices (give : Outside.Effects) (start : Boxed.Window)
+    (wanted : Nat) : IO Unit := do
+  let verify (ok : Bool) (message : String) : IO Unit :=
+    unless ok do throw (IO.userError message)
+  let (w, problems) ← played give start (script "%1440,900")
+  verify (problems.isEmpty && (wrong w).isEmpty) "Choice fixture layout"
+  let controls := w.presented.placed.flatMap fun (at_, piece) =>
+    piece.fitted.placed.rooms.flatMap fun (mark, origin, _) =>
+      match mark with
+      | .drawing links => links.filterMap fun link => do
+        let .choice path current values := link.target | none
+        let spot := origin + at_ + link.origin +
+          (⟨link.room.width.half, link.room.height.half⟩ : Point)
+        let screen := w.origin + spot
+        guard (screen.x.count >= 0 && screen.y.count >= 0 &&
+          screen.x.count < w.width.count && screen.y.count < w.height.count)
+        guard ((Boxed.linkUnder w.presented spot).any (fun (target, _, _) => target == link.target))
+        return (path, current, values, screen)
+      | _ => []
+  verify (controls.length == wanted && wanted > 0)
+    s!"Expected {wanted} hittable choices, found {controls.length}"
+  -- For large diagrams exercise distinct positions rather than recomputing
+  -- an expensive projection twice for every single tile.
+  let sample := if controls.length <= 8 then controls else
+    controls.take 1 ++ (controls.drop (controls.length / 2)).take 1 ++ controls.drop (controls.length - 1)
+  for (path, current, values, screen) in sample do
+    let some next := Choice.next values current | throw (IO.userError "Invalid bound choice")
+    let some expected := w.m.doc.set path next | throw (IO.userError "Missing choice field")
+    let at_ := s!"{screen.x.count},{screen.y.count}"
+    verify (w.m.at? path == some current && (w.m.cycleAt path next values).isNone)
+      "A stale choice must not write"
+    let (made, problems) ← played give w (script ("@" ++ at_))
+    verify (problems.isEmpty && (wrong made).isEmpty && made.m.selection.isNone &&
+      made.m.undo.length == w.m.undo.length + 1 && made.m.dirty &&
+      sameDocument made.m.doc expected) "A choice writes exactly the bound stored field"
+    let (back, problems) ← played give made (script "<c-z>")
+    verify (problems.isEmpty && sameDocument back.m.doc w.m.doc && (wrong back).isEmpty)
+      "One Undo restores the complete prior document"
+    let (again, problems) ← played give back (script "<c-s-z>")
+    verify (problems.isEmpty && sameDocument again.m.doc expected && (wrong again).isEmpty)
+      "Redo restores the chosen document"
+    let (pointed, problems) ← played give w (script ("@c:" ++ at_))
+    verify (problems.isEmpty && sameDocument pointed.m.doc w.m.doc &&
+      pointed.m.undo.length == w.m.undo.length &&
+      pointed.m.selection.any (·.path == path)) "Command-click follows without writing"
+  IO.println s!"Choice controls passed: {controls.length} bound regions, {sample.length} distinct field edits with undo, redo and source navigation"
+
 /-! ## Candidate laws, looked at
 
 `docs/laws.md` lists laws the editor might be held to. With `candidates`
@@ -2050,6 +2100,8 @@ unsafe def main (args : List String) : IO Unit := do
   -- As in the window, explicit libraries are read once before play starts.
   let mut remaining := args
   let mut libs := []
+  let slim := remaining.head? == some "--slim"
+  if slim then remaining := remaining.drop 1
   while remaining.head? == some "--lib" do
     let _ :: path :: rest := remaining | throw (IO.userError "--lib needs a .gid file")
     libs := path :: libs
@@ -2078,7 +2130,7 @@ unsafe def main (args : List String) : IO Unit := do
   let looking := words.contains "candidates"
   let start : IO Boxed.Window := do
     let m : Model := {
-      doc, sessionLib := flags.cells, sessionSources := flags.sources,
+      doc, preset := if slim then .slim else .all, sessionLib := flags.cells, sessionSources := flags.sources,
       documentSources := libraries.sources, extraLib := ⟨extra⟩ }
     return (← Outside.given give (unseen m)).1.sent
   -- Every step taken back: Escape leaves a menu or a prompt, and again leaves what's being typed.
@@ -2091,6 +2143,9 @@ unsafe def main (args : List String) : IO Unit := do
     return w
   if words.head? == some "walk" then
     return ← Walk.presets (← start)
+  if words.head? == some "walk-slim" then
+    let w := (← start).step (.key '8'.toNat.toUInt32 true App.Mods.control)
+    return ← Walk.navigation w
   if words.head? == some "smoke" then
     unless args == ["smoke"] do throw (IO.userError "Usage: progred_play smoke")
     return ← smoke rt give (← start)
@@ -2146,6 +2201,10 @@ unsafe def main (args : List String) : IO Unit := do
     IO.println s!"{runs} runs of forty steps, {bad} with something wrong"
     for (name, tried, failed, first) in (← tally.get).toArray.qsort (fun a b => a.1 < b.1) do
       IO.println s!"{name}: tried {tried}, failed {failed}{if first.isEmpty then "" else "\n    first: " ++ first}"
+    return
+  if words.head? == some "choice-test" then
+    let some wanted := words[1]?.bind String.toNat? | throw (IO.userError "choice-test needs a control count")
+    checkChoices give (← start) wanted
     return
   let mut w ← start
   if words.head? == some "unwind" then

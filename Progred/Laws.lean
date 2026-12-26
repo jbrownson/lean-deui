@@ -1098,6 +1098,8 @@ theorem perform_valid (r : Model.Reading) (m : Model) (c : Command) (hmenu : m.m
     exact (SilentStep.trans (change_silent m (.preset .plain) rfl (fun _ h => by cases h)) (restIfHidden_silent r _)).toValid
   | presetRaw =>
     exact (SilentStep.trans (change_silent m (.preset .raw) rfl (fun _ h => by cases h)) (restIfHidden_silent r _)).toValid
+  | presetSlim =>
+    exact (SilentStep.trans (change_silent m (.preset .slim) rfl (fun _ h => by cases h)) (restIfHidden_silent r _)).toValid
   | fieldDefinition =>
     simp only [Model.perform]
     split
@@ -1397,6 +1399,35 @@ theorem scrubTo_valid (m made : Model) (points : List Deui.App.Motion)
     obtain ⟨_, hw, rfl⟩ := h
     exact (write_true_valid hw).trans_silent (scrubPreview_silent ..)
 
+/-- A successful explicit choice is exactly one ordinary edit to the field. -/
+theorem cycleAt_write (m made : Model) (path : Path) (expected : Value) (values : List Value)
+    (h : m.cycleAt path expected values = some made) :
+    ∃ next, Choice.next values expected = some next ∧
+      m.doc.at? path = some expected ∧ m.doc.writable m.library path = true ∧
+      m.write [.set path next] false = some made := by
+  unfold Model.cycleAt at h
+  split at h
+  · rename_i hg
+    obtain ⟨n, hn, hw⟩ := Option.bind_eq_some_iff.mp h
+    simp only [Bool.and_eq_true, beq_iff_eq] at hg
+    exact ⟨n, hn, hg.2, hg.1, hw⟩
+  · contradiction
+
+theorem cycleAt_valid (m made : Model) (path : Path) (expected : Value) (values : List Value)
+    (h : m.cycleAt path expected values = some made) : ValidStep m made := by
+  obtain ⟨_, _, _, _, hw⟩ := cycleAt_write m made path expected values h
+  exact write_false_fold_valid hw (FoldStep.refl made)
+
+theorem cyclePress_valid (m made : Model) (page : Page) (p : Point) (mods : UInt32)
+    (h : cyclePress m page p mods = some made) : ValidStep m made := by
+  unfold cyclePress at h
+  split at h
+  · obtain ⟨⟨target, _, _⟩, _, h⟩ := Option.bind_eq_some_iff.mp h
+    cases target with
+    | choice path expected values => exact cycleAt_valid m made path expected values h
+    | _ => contradiction
+  · contradiction
+
 theorem pressed_valid (l : Look) (m : Model) (page : Page) (p : Point) (clicks mods : UInt32) :
     ∀ sources device, ValidStep m (pressed l m page p clicks mods sources device) := by
   intro sources device
@@ -1432,7 +1463,9 @@ theorem pressed_valid (l : Look) (m : Model) (page : Page) (p : Point) (clicks m
           cases hpt : Model.pressedText m _ _ clicks mods with
           | some made => exact (pressedText_silent m made _ _ clicks mods hpt).toValid
           | none => exact (select_silent m _).toValid
-    · exact (selecting_silent m none).toValid
+    · cases hc : cyclePress m page p mods with
+      | none => exact (selecting_silent m none).toValid
+      | some made => exact (cyclePress_valid m made page p mods hc).trans_silent (selecting_silent made none)
 
 theorem dragged_silent (l : Look) (m made : Model) (page : Page) (p : Point)
     (h : dragged l m page p = some made) : SilentStep m made := by
@@ -1528,7 +1561,7 @@ theorem promptAccepted_valid (m : Model) (p : Prompt) (hp : m.prompt = some p) :
       · intro _; exact Or.inr rfl
     | save | saveAs | undo | redo | cut | copy | paste
     | goBack | goDefinition | fieldDefinition | findUses | browseCells
-    | selectParent | selectAll | collapse | expand | toggleProjection | presetAll | presetPlain | presetRaw | openBeside | splitPane | switchPane =>
+    | selectParent | selectAll | collapse | expand | toggleProjection | presetAll | presetPlain | presetRaw | presetSlim | openBeside | splitPane | switchPane =>
       refine ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, ?_, ?_⟩
       · intro _ hpn _; rw [hp] at hpn; cases hpn
       · intro _; exact Or.inr rfl

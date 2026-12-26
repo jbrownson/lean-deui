@@ -359,3 +359,27 @@ new axiom. -/
 
 /-- info: 'Deui.Boxes.Box.place_rooms_vertical' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Deui.Boxes.Box.place_rooms_vertical
+
+/-- info: 'Deui.Raster.byte_count' does not depend on any axioms -/
+#guard_msgs in #print axioms Deui.Raster.byte_count
+
+/-- info: 'Deui.Raster.grid_bounded' does not depend on any axioms -/
+#guard_msgs in #print axioms Deui.Raster.grid_bounded
+
+/-- info: 'Deui.rasterByteDecEq' does not depend on any axioms -/
+#guard_msgs in #print axioms Deui.rasterByteDecEq
+
+/-- info: 'Deui.instDecidableEqRasterSource' does not depend on any axioms -/
+#guard_msgs in #print axioms Deui.instDecidableEqRasterSource
+
+/-- info: 'Deui.RasterSource.toRaster_size' does not depend on any axioms -/
+#guard_msgs in #print axioms Deui.RasterSource.toRaster_size
+
+/-- info: 'Deui.RasterSource.toRaster_bytes' does not depend on any axioms -/
+#guard_msgs in #print axioms Deui.RasterSource.toRaster_bytes
+
+/-- info: 'Deui.RasterSource.makeBytes_preserves' does not depend on any axioms -/
+#guard_msgs in #print axioms Deui.RasterSource.makeBytes_preserves
+
+/-- info: 'Deui.RasterSource.make_preserves' depends on axioms: [propext] -/
+#guard_msgs in #print axioms Deui.RasterSource.make_preserves

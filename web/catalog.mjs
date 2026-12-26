@@ -1,0 +1,33 @@
+// Curated, server-owned launch paths. Never accept a path or executable arg
+// from a browser. Optional operator override is handled in server.mjs.
+export const documents = [
+  {slug:'math',path:'examples/odd-squares.gid',title:'Odd squares',kind:'Mathematical expression',number:'01',
+   description:'One computation shown in Slim’s reading-oriented, mathematical notation.',
+   prompt:'Change the range endpoint from 10 to 14 and see the actual computed sum change from 165 to 455.',
+   image:'math.png',accent:'source'},
+  {slug:'cad',path:'examples/fidget-cube.gid', title:'Fidget cube',kind:'CAD / CAM',number:'02',
+   description:'One parametric solid, projected as implicit geometry, machining paths and remaining stock.',
+   prompt:'Edit knurl density or size in the source. Watch the geometry and machining projections recompute.',
+   image:'cad.png',accent:'cad'},
+  {slug:'woven',path:'examples/woven-orb.gid',title:'Woven orb',kind:'Implicit field',number:'03',
+   description:'A compact authored gyroid sheet clipped to a sphere, rendered by the optional Fidget backend.',
+   prompt:'Edit the frequency or material. This is analytic design only, not a machining strategy.',
+   image:'woven.png',accent:'cad'},
+  {slug:'nonogram',path:'examples/nonogram.gid',title:'Nonogram',kind:'Constraint puzzle',number:'04',
+   description:'A puzzle whose editable grid and clues feed a live constraint checker.',
+   prompt:'Click a drawn tile to cycle unknown, filled and empty. Hover follows the same stored field; the checks recompute.',
+   image:'nonogram.png',accent:'puzzle'},
+  {slug:'evidence',path:'examples/evidence.gid',title:'An evidence brief',kind:'Research / reasoning',number:'05',
+   description:'A fictional trial, with claims and observations connected in an editable evidence graph.',
+   prompt:'Replace the E3 challenge reference with E4 to reroute an edge in the actual argument map.',
+   image:'evidence.png',accent:'evidence'},
+  {slug:'slice',path:'examples/programmable-slice.gid',title:'A printable field',kind:'Additive geometry',number:'06',
+   description:'A tapered annular body with authored layer-plane, contour and infill strategies.',
+   prompt:'Edit spacing, layer pitch or scope. Inspect the separate infill rows and ideal deposition.',
+   image:'slice.png',accent:'cad'},
+  {slug:'source',path:'examples/editor-source.gid',title:'The editor itself',kind:'Lean source',number:'07',
+   description:'An imported source file from Progred, viewed as structured syntax with readable projections.',
+   prompt:'Explore the source structure, its declarations and nested expressions.',
+   image:'source.png',accent:'source'},
+];
+export function publicDocument({path,...doc}, available){return {...doc,available};}
