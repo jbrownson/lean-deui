@@ -68,18 +68,35 @@ The CAD module only requires Init. Changing `import Lean` to `import Init` compi
 | Page-to-both verified results | 20.95s | 10.55s |
 | Peak sampled browser aggregate RSS | 2001.11 MiB | 1269.55 MiB |
 
-Both evaluate exactly 2, -5 and 1, then 3, -5 and 1. Same corrected slim compiler, single runs under comparable concurrent host workload, not a statistical speed benchmark. Reproduce via `WASM_PAGE='probe.html?kind=cadnarrow&assetBase=/aot-spike/fixed-shell'` after prepare-cad-control. First usable browser editor frame remains unverified. `recovery/cad-narrow-import.patch` records the exact one-line change.
+Both evaluate exactly 2, -5 and 1, then 3, -5 and 1. Same corrected slim compiler, single runs under comparable concurrent host workload, not a statistical speed benchmark. Reproduce via `WASM_PAGE='probe.html?kind=cadnarrow&assetBase=/aot-spike/fixed-shell'` after prepare-cad-control. The earlier snapshot's first usable frame was subsequently measured in CI, below. `recovery/cad-narrow-import.patch` records the exact one-line change.
 
-## Actual editor route (still being verified)
+## Actual editor route (historical snapshot verified)
 
-`python3 recovery/measured.py python3 build32.py -j 2 --emit-c Progred.WasmExecutable` compiles the existing proof closure and C code; no theorem statements weakened or sorry introduced. Native source legacy non-module imports require a private environment: the fork's ordinary raw compiler forces public exported level. HostBootstrap caches actual private legacy editor environment for experiment; production AOT host starts the genuine narrower Prelude runtime. Invoke `python3 browser-spike/prepare-manifests.py; python3 browser-spike/pack.py editor` for raw compiler mode or `python3 browser-spike/pack.py aot` for the exact dynamic Prelude metadata of the AOT editor. Browser editor harness uses original scene/event packet decoder and actual GID notebook. It attempts click value 10 → 14, eval 165 → 455, export actual GID, and undo back to original state. **These editor operations are not yet verified in Wasm.**
+`python3 recovery/measured.py python3 build32.py -j 2 --emit-c Progred.WasmExecutable` compiles the existing proof closure and C code; no theorem statements weakened or sorry introduced. Native source legacy non-module imports require a private environment: the fork's ordinary raw compiler forces public exported level. HostBootstrap caches actual private legacy editor environment for experiment; production AOT host starts the genuine narrower Prelude runtime. Invoke `python3 browser-spike/prepare-manifests.py; python3 browser-spike/pack.py editor` for raw compiler mode or `python3 browser-spike/pack.py aot` for the exact dynamic Prelude metadata of the AOT editor. Browser editor harness uses original scene/event packet decoder and actual GID notebook. It attempts click value 10 → 14, eval 165 → 455, export actual GID, and undo back to original state. **The earlier snapshot's complete editor regression passed in Chromium on the GitHub Actions run below.**
 
 AOT candidate: `python3 aot-spike/compile-objects.py`, then serialized `python3 recovery/measured.py bash recovery/link-aot-app.sh`; it selects slim core stems and adds real compiled application symbols. AOT app entrypoints are original Lean editor session start/step, not a reimplemented UI/model in JS. Run browser harness `WASM_PAGE='editor.html?aot=1' python3 browser-spike/run.py` once app + archive exist. Native disk replace effect stub fails if invoked; actual browser uses only in-memory files. Production must use exact HarfBuzz/ICU shaping (see text-port) and match application/runtime ABI/module artifacts. The temporary pure Lean glyph and break adapter is explicitly not text parity.
 
 Forward-port: overlay only source changes since 2139c6b and rebuild impacted dependencies, preserving native existing workflow. Later source import, native Fidget, additive slicing, or other domains need targeted validation. No browser claim for those modules at this checkpoint.
 
-## Reproducible CI (experimental; pending verification)
+## Reproducible CI (experimental; verified historical editor snapshot)
 
-The branch-scoped [WebAssembly workflow](../../.github/workflows/progred-wasm.yml) runs the pinned historical editor snapshot on a standard Linux runner, records compiler/runtime/link memory and elapsed time, and caches only content-verified compiler outputs. It uses direct i386 execution when available, otherwise QEMU. The source snapshot, native and Wasm artifacts, and toolchain version are explicit; no proof changes or secrets are needed. The workflow publishes the runnable editor artifact only if Chromium verifies real editing, evaluation, canonical GID export and exact undo, and retains diagnostic logs on failure. This does not yet establish that the current expanded editor works in Wasm.
+The branch-scoped [WebAssembly workflow](../../.github/workflows/progred-wasm.yml) runs the pinned historical editor snapshot on a standard Linux runner, records compiler/runtime/link memory and elapsed time, and caches only content-verified compiler outputs. It uses direct i386 execution when available, otherwise QEMU. The source snapshot, native and Wasm artifacts, and toolchain version are explicit; no proof changes or secrets are needed. The workflow publishes the runnable editor artifact only if Chromium verifies real editing, evaluation, canonical GID export and exact undo, and retains diagnostic logs on failure. This establishes the earlier historical snapshot, not yet the current expanded editor, in Wasm.
 
 After a successful run, download and extract the `progred-wasm-editor` artifact, run `python3 browser-spike/serve.py` from its root, and open the address printed by the server. The local server supplies the cross-origin isolation headers required by Wasm shared memory. The browser uses the actual compiled editor—not a JavaScript substitute. Artifacts are experimental and expire after three days; final deployment is distinct from CI verification.
+
+### Verified run (2026-12-26)
+
+[GitHub Actions run 52019441748](https://github.com/jbrownson/lean-deui/actions/runs/52019441748), commit `0dbcc195a9c807d89147b3f8984f51444a2b8227`, built and tested the actual editor. The earlier run 52018797874 compiled 67 of 72 modules, then the fork's `simp` left the reflexive ByteArray equality unsolved; `<;> rfl` completed the unchanged theorem. The retry reused all 67 verified cache entries and compiled the remaining five in 31.148s. All 72 succeeded. The original cold 67-module build consumed 221.517s and peaked at 2,149 MiB aggregate sampled RSS. The native i386 compiler ran directly on the CI executor, not via QEMU.
+
+| Verified Chromium result | Time |
+|---|---:|
+| Slim corrected compiler link | 15.975s |
+| AOT editor object compilation | 76.75s |
+| AOT editor link (25,075 exported symbols) | 12.279s |
+| Runtime ready | 4.292s |
+| First actual canvas frame | 13.813s |
+| First settled frame | 14.900s |
+| Structured edit and evaluation | 235.940ms |
+| Undo and evaluation | 209.815ms |
+
+The harness selected the actual literal 10, sent editing events to replace it with 14, verified the result changed from 165 to 455, checked the exact canonical GID changed to contain the little-endian encoding of 14 and became dirty, then verified undo restored the original byte-for-byte and cleared the dirty flag. It captured real frames before the edit, after the edit, and after undo. Browser aggregate sampled RSS peaked at 2,158 MiB. The AOT metadata manifest has 665 modules / 3,301 files / 341,178,196 uncompressed bytes. The downloadable artifact contains 114,934,736-byte Wasm, 157,732,755-byte gzip metadata, and the actual editor host and document. **This remains an experimental historical checkpoint with temporary unshaped text**, not a browser validation of the expanded CAD/CAM, Lean/Slim projection or other domains. No deployment or public domain changes were made.
