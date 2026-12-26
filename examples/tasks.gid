@@ -1,0 +1,125 @@
+{
+  "binders": {
+    "Nat": 8be94c0287981cd16f6d25f77b85e93c,
+    "Task": 20c80f7924bc7009c1dff7208e6f8bcf,
+    "a": 64965964de931ab59e57d658d7cbb1d2,
+    "b": 8c3a3aa08880dc6fa7e111a73a8af08f,
+    "body": 986143866eda2e2fbf9ab8484357a0c9,
+    "bytes": fe06bf0459d2598aa29b30302e3b29b8,
+    "call": 8dd318828a4c42cf9f2d5d1ba9b068fe,
+    "capacity": 5cacb39e79e145735c36b73cdf0d16b5,
+    "children": d23374931e8a0492a265f0a872b515a8,
+    "content": c5888843bed3e0f22edda8c069dee4e5,
+    "def": a9a53af4187f4715f1eebdf58e0c65c0,
+    "defs": 9c1a4dd291087eef39ac1d4020380ed0,
+    "faint": 709f8d0e2fbed1e7c95b11adcbebbae3,
+    "field": 3fc73f4c701f738a54d287f7c68c5c76,
+    "fields": 003bb68cfb673326a483cd31b03ba27f,
+    "function": 751fca4373debdd0b7e6eb73e08d684b,
+    "functions": 6a6a803312ecf3a652470a7cd2a9abcf,
+    "hours": 4614a75136146bb4c384e115c3f42a3d,
+    "isa": dbd7e1a38e30425fb1b408b2e446bb1b,
+    "lambda": e4a0653134ca48379cab2e008bed03e7,
+    "library": 6a2a379c9d9553cedafcb3987e7891b7,
+    "multiply": a5e0524516e0966327d76d7dfee47ee3,
+    "name": 02e562654d6d0828d3a7559e6f75fffe,
+    "owner": 2d0d55bd01d8caa04e8caadc5ca3c280,
+    "params": 195b378d0d31d90ab0d7366c15346b70,
+    "part": 649d359c0bed68672c1f858fcbead6e6,
+    "projection": 873503e2e37a1722a0dd21399be9ee7f,
+    "returns": 6f67b36c0228799e333f2ec9e075a555,
+    "row": 87d4e055430f84ab00140f2934f1d77f,
+    "shifts": a66be089ef5493fe17cb4e0fd7feb168,
+    "text": 332529b8ea83a7ba10fd7f6d942e5016,
+    "title": 9aba755ba96dacd503650801bcae765d,
+    "type": c66b9576e877d337b605e9dea35a2c11,
+    "u64": fc77282178c2fa31b80aed2b8b6f7888,
+  },
+  "cells": {
+    Task: {
+      fields: [
+        0x80: title,
+        0xc0: owner,
+        0xe0: hours,
+      ],
+      name: "Task",
+      projection: {
+        function: row,
+        children: [
+          0x80: {
+            field: title,
+            function: part,
+            isa: call,
+          },
+          0xc0: {
+            function: faint,
+            content: "  →  ",
+            isa: call,
+          },
+          0xe0: {
+            field: owner,
+            function: part,
+            isa: call,
+          },
+          0xf0: {
+            function: faint,
+            content: "  ·  ",
+            isa: call,
+          },
+          0xf8: {
+            field: hours,
+            function: part,
+            isa: call,
+          },
+          0xfc: {
+            function: faint,
+            content: " h",
+            isa: call,
+          },
+        ],
+        isa: call,
+      },
+      isa: def,
+    },
+    capacity: {
+      name: "capacity",
+      params: [
+        0x80: shifts,
+      ],
+      returns: Nat,
+      body: {
+        a: shifts,
+        function: multiply,
+        b: {
+          isa: u64,
+          bytes: 0x0800000000000000,
+        },
+        isa: call,
+      },
+      isa: lambda,
+    },
+    hours: {
+      name: "hours",
+    },
+    owner: {
+      name: "owner",
+    },
+    shifts: {
+      name: "shifts",
+      type: Nat,
+    },
+    title: {
+      name: "title",
+    },
+  },
+  "root": {
+    name: "Planning",
+    functions: [
+      0x80: capacity,
+    ],
+    defs: [
+      0x80: Task,
+    ],
+    isa: library,
+  },
+}

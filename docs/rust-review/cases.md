@@ -38,7 +38,13 @@ play=.lake/build/bin/progred_play
 "$play" --lib "$dir/missing.gid" "$dir/book.gid" '<c-l> <tab> missing.gid'
 ```
 
-The first command offers `new libraries (label)`. Inspect the saved binder and compare it to [Kinds.libraries](../../Progred/Kinds.lean#L64). The two IDs differ. [Label completion](../../Progred/Editing.lean#L566-L583) offers no built-in match here, so [libraryPaths](../../Progred/Kinds.lean#L161-L164) sees no import on reopen. The explicit flag does try the file. Its error goes to stderr and the browser shows zero results.
+**Follow-up.** The first choice is now the built-in `libraries` key.
+A root notebook can add it even before it has any other extra fields.
+[The editor test](../../Spike/Play.lean) writes a library and a second
+file with a relative import, reopens them and checks the projected fields
+and evaluation. An unreadable import still reports to stderr.
+
+At review time the first command offered `new libraries (label)`. Inspect the saved binder and compare it to [Kinds.libraries](../../Progred/Kinds.lean#L64). The two IDs differed. [Label completion](../../Progred/Editing.lean#L566-L583) offered no built-in match here, so [libraryPaths](../../Progred/Kinds.lean#L161-L164) saw no import on reopen. The explicit flag does try the file. Its error goes to stderr and the browser shows zero results.
 
 For precedence, create a file with a named cell, copy it and change just the name in the copy, preserving the ID. Supply both files with repeated `--lib` flags, then try the same order in a root list keyed by `Kinds.libraries`. In both trials the browser showed the later file's name and origin. [loadLibraries](../../Progred/Outside.lean#L254-L267) prepends each file. [lookup_eq](../../Progred/Derived/Links.lean#L51) describes the merged order. The command-line group precedes the document's imports, as [open_libraries](../../Progred/Spec.lean#L1288-L1295) requires.
 

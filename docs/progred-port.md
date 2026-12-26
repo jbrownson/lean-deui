@@ -1152,9 +1152,23 @@ driven under Xvfb):
   over command-line libraries, then document imports, then built-ins. This
   order applies to editing, forms, and definitions opened by a fold
   (`Derived.lookup_eq`, `Derived.target_fold`, `Spec.projected_page`).
-  [Open issue in Lean](rust-review/cases.md#creating-an-import). Typing
-  `libraries` on a fresh root creates a different key, and load failures
-  only appear on stderr.
+  The root label picker offers the built-in `libraries` key. Ctrl+Return
+  on a selected notebook opens the first label beside **+ Add entry**.
+  Cutting the last field keeps its exact hole available for Paste.
+  Imports [load on reopen](rust-review/cases.md#creating-an-import).
+  Load failures still appear only on stderr.
+- A new library starts with empty definition and function lists.
+  Definitions start with an empty field list (`Spec.authoring_lists`).
+  A field name suggests a fresh cell, with existing names still available.
+  Blank slots prioritize definitions, lambdas or layout calls as appropriate
+  (`Spec.authoring_choices`). A projected row, column or either starts
+  with a list of children. A part offers the enclosing definition's
+  field identities (`Spec.projection_field_offer`). The name of the
+  string type used to pass an ID to Lean stays out of the picker.
+  [Planning](../examples/tasks.gid) supplies a Task projection and a
+  function to [the schedule](../examples/schedule.gid). The smoke test
+  builds a similar pair from scratch, edits a projected title, changes
+  the layout and reloads the unchanged notebook.
 - At an empty root, All Projections and Plain offer Notebook, Library,
   loaded starting points, then List, Record and Cell. Drawing is a
   starting point in the built-in library. A starting point is an ordinary

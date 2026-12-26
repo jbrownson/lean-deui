@@ -401,6 +401,23 @@ function before `notebook`. You can also type `ntbk` to find `notebook`.
 The picker underlines matching letters and puts adjacent matches before
 abbreviations. Raw GID keeps the ordinary picker.
 
+[Planning](examples/tasks.gid) defines a Task, gives it a row projection
+and defines `capacity` in Lean. [The schedule](examples/schedule.gid)
+imports that library. Open the schedule and edit a title, owner or number
+of hours in place. Ctrl+2 reveals the records. Ctrl+1 restores the rows.
+
+To make a library, choose **Library** at an empty root. Name it and Tab
+into the first definition. Choose **new def**, name it and Tab through
+its field names. Tab past the empty insertion point to reach
+`projection`. Choose `row`, then `part` for an editable field or
+`faint` for a caption. A part offers this definition's fields first.
+The library's functions list accepts named lambdas.
+
+To use it in another notebook, select the root with Ctrl+A, press
+Ctrl+Return and choose **libraries**. Enter a list of text paths relative
+to the notebook file. Save and reopen the notebook to load the files.
+Reopen it again after changing the library.
+
 A library can contribute a template with a **starting point** cell.
 Give it a name and a value. Choosing it puts that value at the root in
 one undo step. Cell references still point to the same definitions, so

@@ -1,0 +1,70 @@
+{
+  "binders": {
+    "Task": 20c80f7924bc7009c1dff7208e6f8bcf,
+    "bytes": fe06bf0459d2598aa29b30302e3b29b8,
+    "call": 8dd318828a4c42cf9f2d5d1ba9b068fe,
+    "capacity": 5cacb39e79e145735c36b73cdf0d16b5,
+    "entries": 26b6e7f1fc0d482da89e2a4835d2f789,
+    "evaluation": 549dd85073474d6296d773c8df9c0526,
+    "expression": ccc55b0eb63b9f564ea74436094d4014,
+    "function": 751fca4373debdd0b7e6eb73e08d684b,
+    "hours": 4614a75136146bb4c384e115c3f42a3d,
+    "isa": dbd7e1a38e30425fb1b408b2e446bb1b,
+    "libraries": 5764cb3c03d230997de6bbae85a9894c,
+    "notebook": 9111dde9a00f4106a817720187b45645,
+    "owner": 2d0d55bd01d8caa04e8caadc5ca3c280,
+    "shifts": a66be089ef5493fe17cb4e0fd7feb168,
+    "text": 332529b8ea83a7ba10fd7f6d942e5016,
+    "title": 9aba755ba96dacd503650801bcae765d,
+    "u64": fc77282178c2fa31b80aed2b8b6f7888,
+  },
+  "cells": {
+  },
+  "root": {
+    entries: [
+      0x80: "Observatory setup",
+      0xc0: {
+        owner: "Ravi",
+        hours: {
+          isa: u64,
+          bytes: 0x0400000000000000,
+        },
+        title: "Align telescope",
+        isa: Task,
+      },
+      0xe0: {
+        owner: "Jo",
+        hours: {
+          isa: u64,
+          bytes: 0x0200000000000000,
+        },
+        title: "Test camera",
+        isa: Task,
+      },
+      0xf0: {
+        owner: "Elena",
+        hours: {
+          isa: u64,
+          bytes: 0x0600000000000000,
+        },
+        title: "Train guides",
+        isa: Task,
+      },
+      0xf8: {
+        expression: {
+          function: capacity,
+          shifts: {
+            isa: u64,
+            bytes: 0x0200000000000000,
+          },
+          isa: call,
+        },
+        isa: evaluation,
+      },
+    ],
+    libraries: [
+      0x80: "tasks.gid",
+    ],
+    isa: notebook,
+  },
+}

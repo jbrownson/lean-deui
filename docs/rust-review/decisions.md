@@ -218,7 +218,7 @@ Operator aliases cover a concrete search gap. Before adding multipart names or a
 
 [Rust](https://github.com/jbrownson/progred/blob/2e97eef1010a72ec3d2ce7da807cfd6497fc40e7/progred/src/libraries/def.rs#L210-L344) offers a new library with typed lists of definitions inside the document. It [defers external imports](https://github.com/jbrownson/progred/blob/2e97eef1010a72ec3d2ce7da807cfd6497fc40e7/docs/deferred.md#L154-L164).
 
-An authored layout can already refer to fields. Consider a dedicated template editor when building a specific layout through ordinary fields proves awkward.
+**Implemented since the review.** A new library starts with lists for definitions and functions. Authoring uses ordinary fields and the picker, including a definition's field IDs under `part`. [The two-file example](../../examples/schedule.gid) also exercises the Lean editor's separate import support. A dedicated template editor remains deferred.
 
 ### Dividers
 
