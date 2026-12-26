@@ -47,6 +47,14 @@ structure Runtime where
   env : Environment
   prelude : Bool
 
+/-- Choose the dynamic notebook environment deliberately. The ordinary
+editor needs Init and its domain prelude, not the whole Lean metaprogram
+namespace. Trusted notebooks that used the earlier ambient compiler
+import can opt into it without making every document pay startup cost. -/
+def Runtime.imports (found fullLean : Bool) : Array Import :=
+  #[{ module := `Init }] ++ (if fullLean then #[{ module := `Lean }] else #[]) ++
+    (if found then #[{ module := `Progred.Prelude }] else #[])
+
 /-- Loads Lean's core library, from the toolchain this program was built
 with, and Skinny's prelude, from beside this program: the library its
 build made (`.lake/build/lib/lean`, with the program in `.lake/build/bin`).
@@ -59,8 +67,8 @@ unsafe def Runtime.load : IO Runtime := do
     | some dir => (dir / "Progred" / "Prelude.olean").pathExists
     | none => pure false
   initSearchPath (← findSysroot) (if found then beside.toList else [])
-  let modules : Array Import := #[{ module := `Init }] ++ (if found then #[{ module := `Progred.Prelude }] else #[])
-  return ⟨← importModules modules {} (loadExts := true), found⟩
+  let full := (← IO.getEnv "PROGRED_FULL_LEAN") == some "1"
+  return ⟨← importModules (Runtime.imports found full) {} (loadExts := true), found⟩
 
 /-- One long line stands in for a source file, so a position's column is the
 node id it was tagged with. -/

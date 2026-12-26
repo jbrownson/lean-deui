@@ -226,3 +226,8 @@ lean_exe raster_effect where
 /-- Compare list conversion with packed immutable raster equality. -/
 lean_exe raster_bench where
   root := `Spike.RasterBench
+
+/-- Verify the intentionally chosen dynamic notebook imports. -/
+lean_exe runtime_imports_check where
+  root := `Spike.RuntimeImportsCheck
+  supportInterpreter := true

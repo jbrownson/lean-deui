@@ -94,3 +94,12 @@ problem in the original broad dependency: editing a fixture could rebuild
 the library but not the test executable containing the literal. The
 separate fixture leaf and raw byte tracking correct that. See
 [build input dependencies](build-input-dependencies.md).
+
+The dynamic notebook environment's default is intentionally narrow:
+Init, the domain prelude, and their actual dependencies. An advanced
+trusted notebook that used the formerly accidental ambient metaprogram
+declarations can launch the native editor with
+`PROGRED_FULL_LEAN=1` to restore the full Lean import. This is a
+runtime selection, not a restriction on the expression language or a
+claim that every Lean declaration is always preloaded. It does not
+change the separate trusted source-import frontend.
