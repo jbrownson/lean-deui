@@ -1,0 +1,140 @@
+name: Progred static package regression (pinned AOT)
+on:
+  push:
+    branches: [dot/complete-progred]
+    paths:
+      - '.github/workflows/progred-static-retry.yml'
+      - 'studies/progred-static-retry/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: progred-static-pack-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  INPUT_RUN: '52024281768'
+  INPUT_ARTIFACT: '17942600064'
+  INPUT_HEAD: '7ab37f951ba4c75637bab0a91cdc586a62f79380'
+  INPUT_DIGEST: 'sha256:066def86fbf5948a380bca87feac9476369098c90e4f5593959f73e522f7c6d6'
+  INPUT_SIZE: '204646157'
+  INPUT_PROFILE: current
+  INPUT_SOURCE: 'c6f3f2252dfd396efe005465c267bc69faa5a5b8'
+  INPUT_SOURCE_TREE: '1851adfb481cc920e6ff5d1ddb30f2be663415c3'
+  INPUT_MODULES_SHA: 'a7188de626b698972265ec8e3ad95e32cf53aa1e7030b8e7ba7e9ff1d6c1f80e'
+  VERSION: 'ci-52024281768-7ab37f951ba4'
+  EXPECTED_CI_MANIFEST: '9baadd08720462e30d8e9c1a81e13dfcc56c6d44463d7dcc984f760bb40e088b'
+jobs:
+  static:
+    if: github.ref == 'refs/heads/dot/complete-progred' && github.repository == 'jbrownson/lean-deui'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    defaults:
+      run: {shell: bash, working-directory: studies/progred-static-retry}
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0, persist-credentials: false}
+      - name: Pin prior artifact metadata; reject any replacement or expiration
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$INPUT_ARTIFACT" > "$RUNNER_TEMP/progred-artifact-metadata.json"
+          jq -e --arg id "$INPUT_ARTIFACT" --arg run "$INPUT_RUN" --arg head "$INPUT_HEAD" --arg digest "$INPUT_DIGEST" --arg size "$INPUT_SIZE" '
+            (.id|tostring)==$id and .name=="progred-wasm-editor" and (.size_in_bytes|tostring)==$size
+            and .digest==$digest and .expired==false
+            and (.workflow_run.id|tostring)==$run and .workflow_run.head_sha==$head
+            and .workflow_run.head_branch=="dot/complete-progred"
+          ' "$RUNNER_TEMP/progred-artifact-metadata.json" >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$INPUT_RUN/artifacts?name=progred-wasm-editor" |
+            jq -e --arg id "$INPUT_ARTIFACT" '[.artifacts[]|select(.name=="progred-wasm-editor")|(.id|tostring)]==[$id]' >/dev/null
+      - uses: actions/download-artifact@v4
+        with:
+          name: progred-wasm-editor
+          run-id: '52024281768'
+          repository: jbrownson/lean-deui
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/progred-input
+      - name: Validate extracted inputs against exact source snapshots
+        run: |
+          set -euo pipefail
+          input="$RUNNER_TEMP/progred-input"
+          test "$(cat "$input/project/wasm-profile")" = "$INPUT_PROFILE"
+          test "$(cat "$input/project/wasm-source-tree")" = "$INPUT_SOURCE_TREE"
+          test "$(git rev-parse "$INPUT_SOURCE^{tree}")" = "$INPUT_SOURCE_TREE"
+          for f in editor.html editor.mjs worker.js scene.mjs events.mjs stream-archive.js serve.py; do
+            git show "$INPUT_HEAD:studies/wasm-port/browser-spike/$f" | cmp - "$input/browser-spike/$f"
+          done
+          for f in examples/odd-squares.gid examples/fidget-cube.gid assets/NotoSans-Regular.ttf assets/NotoSansMono-Regular.ttf; do
+            git show "$INPUT_SOURCE:$f" | cmp - "$input/project/$f"
+          done
+          printf '%s  %s\n' "$INPUT_MODULES_SHA" "$input/browser-spike/library-aot.tar.gz" | sha256sum -c -
+          python3 static-pack/create-archive.py "$RUNNER_TEMP/progred-static-input.zip" --root "$input"
+      - name: Browser prerequisites (same Chromium revision as raw run)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends python3-venv
+          python3 -m venv "$RUNNER_TEMP/progred-venv"
+          "$RUNNER_TEMP/progred-venv/bin/pip" install 'playwright==1.55.0'
+          "$RUNNER_TEMP/progred-venv/bin/playwright" install --with-deps chromium
+          echo "$RUNNER_TEMP/progred-venv/bin" >> "$GITHUB_PATH"
+      - name: Exact static CI pack and integrity regression
+        run: |
+          set -euo pipefail
+          python3 static-pack/pack.py "$RUNNER_TEMP/progred-static-input.zip" static-ci-dist --version "$VERSION" --profile "$INPUT_PROFILE" --ci-harness | tee recovery/ci-static-retry-pack.log
+          python3 - <<'PY'
+          import os,json,hashlib,pathlib
+          manifest=next(pathlib.Path('static-ci-dist/wasm-v1/runtime').glob('manifest-*.json'))
+          data=manifest.read_bytes()
+          assert hashlib.sha256(data).hexdigest()==os.environ['EXPECTED_CI_MANIFEST'],'Runtime manifest differs from verified prior run'
+          m=json.loads(data)
+          assert m['version']==os.environ['VERSION'] and m['profile']=='current' and m['ciHarness'] is True
+          assert [f['id'] for f in m['fixtures']]==['odd-squares','fidget-cube']
+          print('Exact prior runtime manifest verified',manifest.name)
+          PY
+          node static-pack/test-loader.mjs static-ci-dist | tee recovery/ci-static-retry-bytes.log
+      - name: Real math and CNC edits, typed paths, exact undo, proven corruption rejection
+        run: |
+          set -euo pipefail
+          python3 -u recovery/measured.py python3 -u static-pack/run-static.py static-ci-dist static-evidence 2>&1 | tee recovery/ci-static-retry-browser.log
+          python3 - <<'PY'
+          import json
+          result=json.load(open('static-evidence/static-pack-evidence.json'))
+          negative=json.load(open('static-evidence/corruption-evidence.json'))
+          assert result['verified'] and result['corruptionRejected'] and result['allRequestsSameOrigin']
+          assert result['profile']=='current' and set(result['fixtures'])=={'odd-squares','fidget-cube'}
+          assert all(f['verified'] for f in result['fixtures'].values())
+          assert negative['verified'] and negative['state']['startup']['failure']['code']=='HASH_MISMATCH'
+          assert any(x.get('completed') and x.get('tampered') for x in negative['serverAudit'])
+          PY
+      - name: Production pack only after all regressions passed
+        run: |
+          set -euo pipefail
+          python3 static-pack/pack.py "$RUNNER_TEMP/progred-static-input.zip" static-release --version "$VERSION" --profile "$INPUT_PROFILE" | tee recovery/ci-static-retry-release.log
+          python3 - <<'PY'
+          import json,pathlib
+          ci=json.loads(next(pathlib.Path('static-ci-dist/wasm-v1/runtime').glob('manifest-*.json')).read_bytes())
+          prod=json.loads(next(pathlib.Path('static-release/wasm-v1/runtime').glob('manifest-*.json')).read_bytes())
+          assert ci['ciHarness'] is True
+          ci['ciHarness']=False
+          assert prod==ci,'Production runtime differs from tested runtime'
+          PY
+          node static-pack/test-loader.mjs static-release | tee recovery/ci-static-retry-release-bytes.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: progred-static-retry-evidence
+          retention-days: 3
+          if-no-files-found: warn
+          compression-level: 3
+          path: |
+            studies/progred-static-retry/static-evidence
+            studies/progred-static-retry/recovery/ci-static-retry-*.log
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: progred-static-release-52024281768
+          retention-days: 3
+          if-no-files-found: error
+          compression-level: 3
+          path: studies/progred-static-retry/static-release
