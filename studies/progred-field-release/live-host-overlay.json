@@ -1,0 +1,103 @@
+{
+  "studies/wasm-port/recovery/WasmSession.lean": {
+    "baseBlob": "07949d5782c04b65646425c64f004f026e87b2d8",
+    "transforms": [
+      [
+        "  async : Outside.AsyncEval\n",
+        "  async : Outside.AsyncEval\n  runtime : Run.Runtime\n"
+      ],
+      [
+        "unsafe def startIn (rt : Run.Runtime) (source : String) (preset : Preset := .slim) : IO Unit := do\n",
+        "unsafe def startIn (rt : Run.Runtime) (source : String) (preset : Preset := .slim)\n    (geometry : Density × Pixels × Pixels := (⟨1, 1⟩, .ofDevice 1000, .ofDevice 720)) : IO Unit := do\n"
+      ],
+      [
+        "  let w : Boxed.Window := { m := model.taken, d := ⟨1, 1⟩, width := .ofDevice 1000, height := .ofDevice 720 }\n",
+        "  let (density, width, height) := geometry\n  let w : Boxed.Window := { m := model.taken, d := density, width, height }\n"
+      ],
+      [
+        "session.set (some ⟨w.sent, effects, a⟩)",
+        "session.set (some ⟨w.sent, effects, a, rt⟩)"
+      ],
+      [
+        "unsafe def startSlim (source : String) : IO Unit := start source .slim\n",
+        "unsafe def startSlim (source : String) : IO Unit := start source .slim\n\n/-- Reuse only the immutable imported runtime of a fully settled session.\n    Every document receives new async work, memo, cache, files, clipboard,\n    model and reset scene from startIn. Never abandon live Lean tasks. -/\nunsafe def switchDocument (source : String) (discardDirty : Bool)\n    (beforeStart : IO Unit := pure ()) : IO Unit := do\n  let some old ← session.get | throw (IO.userError \"no session yet\")\n  if ← old.async.busy then throw (IO.userError \"document evaluation still active\")\n  if old.window.m.dirty && !discardDirty then throw (IO.userError \"dirty document has not been approved for discard\")\n  beforeStart\n  startIn old.runtime source .slim (old.window.d, old.window.width, old.window.height)\n"
+      ]
+    ]
+  },
+  "studies/wasm-port/recovery/WasmExecutable.lean": {
+    "baseBlob": "cd468375bb278b18c2498d18a8f0d0d6b5c699eb",
+    "transforms": [
+      [
+        "@[export progred_step]",
+        "@[export progred_switch]\nunsafe def progredSwitch (source : String) (discardDirty : UInt32) : IO Unit :=\n  Progred.WasmSession.switchDocument source (discardDirty != 0)\n\n@[export progred_step]"
+      ]
+    ]
+  },
+  "studies/wasm-port/recovery/forward-compatibility.py": {
+    "baseBlob": "81a69f53d7e31ac2147eb8953b8a1577d9e8aa46",
+    "transforms": [
+      [
+        "replace_exact('Progred/WasmSession.lean','  async : Outside.AsyncEval\\n',\n    '  async : Outside.AsyncEval\\n  runtime : Run.Runtime\\n')\nreplace_exact('Progred/WasmSession.lean','session.set (some ⟨w.sent, effects, a⟩)',\n    'session.set (some ⟨w.sent, effects, a, rt⟩)')\n",
+        ""
+      ]
+    ]
+  },
+  "studies/wasm-port/recovery/link-aot-app.sh": {
+    "baseBlob": "4eb5c318ef3377ce6333fe11c4e6e0b92b79dc15",
+    "transforms": [
+      [
+        "'_progred_release_result','_progred_start','_progred_step'",
+        "'_progred_release_result','_progred_start','_progred_switch','_progred_step'"
+      ]
+    ]
+  },
+  "studies/wasm-port/browser-spike/editor.mjs": {
+    "baseBlob": "0e87db3c58e9639fd34c41bd03f9d9d4ba5dbd92",
+    "transforms": [
+      [
+        "const docName=allowed.includes(qp.get('document'))?qp.get('document'):'odd-squares';",
+        "let docName=allowed.includes(qp.get('document'))?qp.get('document'):'odd-squares';"
+      ],
+      [
+        "let held=null,frame=null,seq=0,ready=false,active=null,chain=Promise.resolve();",
+        "let held=null,frame=null,seq=0,ready=false,active=null,chain=Promise.resolve();\nlet liveSwitch=false,switching=false,documentGeneration=0,pollTimer=null;"
+      ],
+      [
+        " const disabled=!ready||!!window.failure||!!frame?.quit;\n for(const id",
+        " const disabled=!ready||switching||!!window.failure||!!frame?.quit;\n if(documentSelect)documentSelect.disabled=switching;\n if(typeof rendererSelect!=='undefined')rendererSelect.disabled=switching;\n for(const id"
+      ],
+      [
+        "case 'result':if(active){const a=active;active=null;const errs=(m.diagnostics||[]).filter(d=>d.severity==='error');if(!m.success||errs.length){a.reject(Error(JSON.stringify(errs.length?errs:m)));break;}let result=m.packets?.at(-1);for(const d of m.diagnostics||[]){const v=d.data||'',i=v.indexOf('@@PROGRED@@');if(i>=0)try{result=JSON.parse(v.slice(i+11).trim())}catch(e){}}if(!result)a.reject(Error('No Lean editor packet: '+JSON.stringify(m).slice(0,1500)));else a.resolve(result)}break;\n",
+        "case 'result':if(active){\n const a=active;active=null;\n if(m.id!==a.id){a.reject(Error('Stale or mismatched editor response'));break;}\n const errs=(m.diagnostics||[]).filter(d=>d.severity==='error');\n if(!m.success||errs.length){const e=Error(JSON.stringify(errs.length?errs:m));e.reuseUnavailable=m.reuseUnavailable===true;a.reject(e);break;}\n if(liveSwitch){\n  const opening=a.op==='start'||a.op==='switch';\n  const expected=opening?documentGeneration+1:documentGeneration;\n  const target=a.op==='start'?(typeof renderer!=='undefined'?JSON.parse(a.arg).id:a.arg):a.op==='switch'?JSON.parse(a.arg).fixture:docName;\n  if(m.documentGeneration!==expected||m.fixture!==target){\n   a.reject(Error('Mismatched document generation or fixture'));break;\n  }\n  documentGeneration=expected;\n }\n let result=m.packets?.at(-1);\n for(const d of m.diagnostics||[]){const v=d.data||'',i=v.indexOf('@@PROGRED@@');if(i>=0)try{result=JSON.parse(v.slice(i+11).trim())}catch(e){}}\n if(!result)a.reject(Error('No Lean editor packet: '+JSON.stringify(m).slice(0,1500)));else a.resolve(result);\n}break;\n"
+      ],
+      [
+        "function call(op,arg){return new Promise((resolve,reject)=>{if(active)return reject(Error('overlapping calls'));active={resolve,reject};worker.postMessage({id:++seq,op,arg,code:header+`#eval ProgredHost.${op} ${JSON.stringify(arg)}`,path:'wasm-editor.lean'});});}",
+        "function call(op,arg){return new Promise((resolve,reject)=>{if(active)return reject(Error('overlapping calls'));const id=++seq;active={id,op,arg,resolve,reject};worker.postMessage({id,op,arg,code:header+`#eval ProgredHost.${op} ${JSON.stringify(arg)}`,path:'wasm-editor.lean'});});}"
+      ],
+      [
+        "updateStatus();cv.focus({preventScroll:true});setEditorFocus(true);setTimeout(poll,150)",
+        "updateStatus();cv.focus({preventScroll:true});setEditorFocus(true);schedulePoll()"
+      ],
+      [
+        "async function poll(){if(!ready||window.failure)return;if(frame?.busy)await send().catch(error);setTimeout(poll,150)}",
+        "function stopPoll(){if(pollTimer!==null){clearTimeout(pollTimer);pollTimer=null;}}\nfunction schedulePoll(){if(pollTimer===null&&ready&&!switching&&!window.failure)pollTimer=setTimeout(()=>{pollTimer=null;poll();},150);}\nasync function poll(){if(!ready||switching||window.failure)return;if(frame?.busy)await send().catch(error);schedulePoll();}\nfunction fixtureURL(next,reload){\n const url=new URL(location.href);url.search='';url.hash=next+(typeof renderer!=='undefined'&&renderer!=='exact-f64'?'~'+renderer:'');history.replaceState(null,'',url);if(reload)location.reload();\n}\nasync function resumeFixture(){\n switching=false;\n if(!fixedCapture)await refreshViewport();\n ready=true;updateStatus();updateControls();cv.focus({preventScroll:true});setEditorFocus(true);schedulePoll();\n}\nasync function switchFixture(next){\n if(!liveSwitch||switching||!ready||!allowed.includes(next)||next===docName){documentSelect.value=docName;return;}\n // Flush all already delivered input and viewport work before deciding\n // whether the document is dirty/idle; stop new input and poll work.\n switching=true;flushMotion();if(pointerId!==null)interruptPointer();\n ready=false;stopPoll();\n if(viewportRAF!==null){cancelAnimationFrame(viewportRAF);viewportRAF=null;}\n updateControls();\n try{\n  if(viewportTask)await viewportTask;\n  await chain;\n  if(window.failure)throw Error(window.failure);\n  const discard=!!frame?.dirty;\n  if(discard&&!confirm('Discard edits in this document? Export it first to keep them.')){\n   documentSelect.value=docName;await resumeFixture();return;\n  }\n  // Arbitrary Lean code may not be cancellable. Only idle sessions reuse\n  // the runtime. For active work retain existing full Worker replacement.\n  if(!frame||frame.busy||frame.quit){fixtureURL(next,true);return;}\n  setStatus('Opening…','busy');overlay.hidden=false;overlay.textContent='Opening the structured document…';\n  const r=await call('switch',JSON.stringify({fixture:next,discard}));\n  if(r.packet?.[0]!=='reset')throw Error('New document did not reset the scene');\n  docName=next;documentSelect.value=next;updateFixtureChrome();\n  held=null;frame=null;editorFocused=false;\n  accept(r);fixtureURL(next,false);\n  await resumeFixture();\n }catch(e){switching=false;if(e.reuseUnavailable){fixtureURL(next,true);return;}error(e);}\n}"
+      ],
+      [
+        " if(fixedCapture||window.failure||frame?.quit)return Promise.resolve();",
+        " if(fixedCapture||switching||window.failure||frame?.quit)return Promise.resolve();"
+      ],
+      [
+        " if(fixedCapture||window.failure||frame?.quit)return;\n // Track",
+        " if(fixedCapture||switching||window.failure||frame?.quit)return;\n // Track"
+      ],
+      [
+        "document.querySelector('#export').onclick=async()=>{if(!ready)return;flushMotion();const r=await send([],'export'),a=document.createElement('a');a.href=URL.createObjectURL(new Blob([r.document]));a.download=docName+'.gid';",
+        "document.querySelector('#export').onclick=async()=>{if(!ready)return;const name=docName;flushMotion();const r=await send([],'export'),a=document.createElement('a');a.href=URL.createObjectURL(new Blob([r.document]));a.download=name+'.gid';"
+      ],
+      [
+        "if(sourceNote)sourceNote.hidden=docName!=='editor-source';\nif(leanExport){\n leanExport.hidden=docName!=='editor-source';",
+        "function updateFixtureChrome(){\n const isSource=docName==='editor-source';\n document.body.classList.toggle('source-reader',isSource);\n if(sourceNote)sourceNote.hidden=!isSource;\n if(leanExport)leanExport.hidden=!isSource;\n if(typeof updateRendererChrome==='function')updateRendererChrome();\n}\nupdateFixtureChrome();\nif(leanExport){"
+      ]
+    ]
+  }
+}

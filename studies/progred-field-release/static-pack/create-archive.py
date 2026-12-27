@@ -16,8 +16,9 @@ files=['aot-spike/app/lean.js','aot-spike/app/lean.wasm','aot-spike/app/package.
  'project/wasm-source-tree','project/wasm-profile','project/assets/NotoSans-Regular.ttf',
  'project/assets/NotoSansMono-Regular.ttf']
 if profile!='current' or text_backend!='browser':raise SystemExit('Field release requires current/browser')
-files.extend(['project/examples/fidget-cube.gid','project/examples/woven-orb.gid'])
+files.extend(['project/examples/fidget-cube.gid','project/examples/woven-orb.gid','project/examples/fidget-cube-ideal.gid','project/examples/fidget-cube-ideal-160.gid'])
 files.extend('browser-spike/fidget-assets/'+name for name in ('manifest.json','exact-f64-worker.mjs','fidget-worker.mjs','geometry_spike.js','geometry_spike_bg.wasm','probe.mjs','exact-probe.mjs'))
+files.extend('browser-spike/ideal-assets/'+name for name in ('manifest.json','ideal-worker.mjs','probe.mjs'))
 domain_marker=root/'project/wasm-domain-fixtures'
 if domain_marker.exists():
     mode=domain_marker.read_text().strip()

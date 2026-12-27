@@ -26,7 +26,7 @@ jobs:
       - uses: actions/checkout@v4
         with: {fetch-depth: 0, persist-credentials: false}
       - uses: actions/checkout@v4
-        with: {ref: 'd58fe55ad5e3dadf6b14091e4aba4b6409afeecf', path: field-host, fetch-depth: 0, persist-credentials: false}
+        with: {ref: '1c30609006e8c4f6db0e87a42b276d66f58c4ec5', path: field-host, fetch-depth: 0, persist-credentials: false}
       - name: Host prerequisites
         run: |
           sudo apt-get update -qq
@@ -60,6 +60,7 @@ jobs:
           echo "PROGRED_NATIVE_JOBS=$jobs" >> "$GITHUB_ENV"
       - name: Reconstruct exact pinned source and current production overlay
         run: |
+          python3 "$GITHUB_WORKSPACE/studies/progred-field-release/prepare.py" overlay "$PWD"
           bash recovery/prepare-project.sh "$GITHUB_WORKSPACE/field-host"
           python3 "$GITHUB_WORKSPACE/studies/progred-field-release/prepare.py" lean "$PWD"
           find project -type f \( -name '*.lean' -o -name '*.gid' -o -name '*.ttf' \) -not -path 'project/out/*' -print0 | sort -z | xargs -0 sha256sum > recovery/ci-source-sha256.txt
@@ -120,7 +121,7 @@ jobs:
       - uses: actions/checkout@v4
         with: {fetch-depth: 0, persist-credentials: false}
       - uses: actions/checkout@v4
-        with: {ref: 'd58fe55ad5e3dadf6b14091e4aba4b6409afeecf', path: field-host, fetch-depth: 0, persist-credentials: false}
+        with: {ref: '1c30609006e8c4f6db0e87a42b276d66f58c4ec5', path: field-host, fetch-depth: 0, persist-credentials: false}
       - name: Host prerequisites and Chromium
         run: |
           sudo apt-get update -qq
@@ -131,6 +132,7 @@ jobs:
           echo "$RUNNER_TEMP/progred-venv/bin" >> "$GITHUB_PATH"
           df -h .; free -h
       - run: |
+          python3 "$GITHUB_WORKSPACE/studies/progred-field-release/prepare.py" overlay "$PWD"
           bash recovery/prepare-project.sh "$GITHUB_WORKSPACE/field-host"
           python3 "$GITHUB_WORKSPACE/studies/progred-field-release/prepare.py" lean "$PWD"
       - uses: actions/download-artifact@v4
@@ -220,9 +222,14 @@ jobs:
           python3 -u recovery/measured.py python3 -u aot-spike/compile-objects.py --strict 2>&1 | tee recovery/ci-aot-objects.log
           python3 -u recovery/measured.py bash recovery/link-aot-app.sh 2>&1 | tee recovery/ci-aot-link.log
           python3 recovery/check-link-symbols.py recovery/ci-aot-link.log
-          if grep -Fq 'function signature mismatch: progred_fidget_accept' recovery/ci-aot-link.log; then echo 'Analytic ingress ABI mismatch' >&2; exit 1; fi
+          if grep -Eq 'function signature mismatch: progred_(fidget_accept|ideal_)' recovery/ci-aot-link.log; then echo 'Analytic/SWEEP1 ingress ABI mismatch' >&2; exit 1; fi
           python3 browser-spike/prepare-manifests.py --require-aot
           python3 browser-spike/pack.py aot | tee recovery/ci-aot-package.log
+      - name: Actual latest stock production probe in explicit raw Lean mode
+        run: |
+          set -euo pipefail
+          WASM_PAGE="editor.html?aot=1&forward=1&document=fidget-cube&text=browser&stockProduction=1" python3 -u recovery/measured.py python3 -u browser-spike/run.py 2>&1 | tee recovery/ci-stock-production-browser.log
+          python3 -c 'import json; r=json.load(open("browser-spike/editor-stock-production-evidence.json")); assert r["verified"] and r["exactStockReference"] and r["exactTypedGcode"] and r["exactGidUndo"] and r["boundedLightMemo"] and r["exactAnalyticReference"] and r["boundedAnalyticLightMemo"]'
       - name: Build integrity-checked static audit pack
         run: |
           set -euo pipefail
@@ -242,16 +249,25 @@ jobs:
           set -euo pipefail
           python3 -u recovery/measured.py python3 -u static-pack/run-field.py static-ci-dist field-audit 2>&1 | tee recovery/ci-static-fields.log
           python3 -c 'import json; assert json.load(open("field-audit/field-audit-evidence.json"))["verified"]'
+      - name: Static actual SWEEP1 96/160 audit, stale held current result and corruption fallback
+        run: |
+          set -euo pipefail
+          python3 -u recovery/measured.py python3 -u static-pack/run-ideal.py static-ci-dist ideal-audit 2>&1 | tee recovery/ci-static-ideal.log
+          python3 -c 'import json; r=json.load(open("ideal-audit/ideal-audit-evidence.json")); assert r["verified"] and r["results"]["stale"]["staleDropped"] and r["results"]["corrupt"]["exactFinalPaint"]'
       - name: Harness-free static release package and actual production acceptance
         run: |
           set -euo pipefail
           version="field-ci-${GITHUB_RUN_ID}-${GITHUB_SHA:0:12}"
-          python3 static-pack/pack.py static-input.zip static-release --version "$version" --profile current --text-backend browser | tee recovery/ci-static-release.log
+          python3 static-pack/pack.py static-input.zip static-release --version "$version" --profile current --text-backend browser --live-switch | tee recovery/ci-static-release.log
           node static-pack/test-loader.mjs static-release | tee recovery/ci-static-release-bytes.log
           python3 static-pack/verify-produced-fixtures.py project static-release
           python3 -u recovery/measured.py python3 -u static-pack/run-responsive.py static-release static-evidence/responsive 2>&1 | tee recovery/ci-responsive-production.log
           python3 -u recovery/measured.py python3 -u static-pack/run-field-production.py static-release field-audit/field-audit-evidence.json field-production 2>&1 | tee recovery/ci-field-production.log
           python3 -c 'import json; assert json.load(open("static-evidence/responsive/responsive-evidence.json"))["verified"] and json.load(open("field-production/field-production-evidence.json"))["verified"]'
+          python3 -u recovery/measured.py python3 -u static-pack/run-switch.py static-release static-evidence/live-switch 2>&1 | tee recovery/ci-static-live-switch.log
+          python3 -c 'import json; assert json.load(open("static-evidence/live-switch/switch-evidence.json"))["verified"]'
+          python3 -u recovery/measured.py python3 -u static-pack/run-ideal-production.py static-release ideal-audit/ideal-audit-evidence.json ideal-production 2>&1 | tee recovery/ci-static-ideal-production.log
+          python3 -c 'import json; r=json.load(open("ideal-production/ideal-production-evidence.json")); assert r["verified"] and r["dirtyGuard"] and r["liveSwitch"]["sameWorker"] and r["liveSwitch"]["freshIdealSession"] and r["liveSwitch"]["noRuntimeRefetch"]'
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -269,6 +285,9 @@ jobs:
             field-host/studies/wasm-port/static-evidence
             field-host/studies/wasm-port/field-audit
             field-host/studies/wasm-port/field-production
+            field-host/studies/wasm-port/ideal-audit
+            field-host/studies/wasm-port/ideal-production
+            field-host/studies/wasm-port/browser-spike/ideal-assets/manifest.json
             field-host/studies/wasm-port/browser-spike/fidget-assets/manifest.json
       - uses: actions/upload-artifact@v4
         if: success()

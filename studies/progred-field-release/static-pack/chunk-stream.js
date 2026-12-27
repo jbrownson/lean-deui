@@ -50,6 +50,7 @@ async function manifest(base,release){
  const domains=m.domainFixtures===true;
  requireOk((m.domainFixtures===undefined||typeof m.domainFixtures==='boolean')&&(release.domainFixtures===undefined||typeof release.domainFixtures==='boolean')&&domains===(release.domainFixtures===true)&&(!domains||(m.profile==='current'&&m.textBackend==='browser')),'domain fixture profile mismatch');
  const sourceReader=m.sourceReader===true;
+ requireOk(typeof m.liveSwitch==='boolean'&&typeof release.liveSwitch==='boolean'&&m.liveSwitch===release.liveSwitch&&(!m.liveSwitch||(!m.ciHarness&&sourceReader)),'live switch profile mismatch');
  requireOk((m.sourceReader===undefined||typeof m.sourceReader==='boolean')&&(release.sourceReader===undefined||typeof release.sourceReader==='boolean')&&sourceReader===(release.sourceReader===true)&&(!sourceReader||domains),'source reader fixture profile mismatch');
  const field=m.fieldAssets;
  requireOk(m.profile==='current'&&domains&&sourceReader&&m.textBackend==='browser'&&field&&
@@ -62,7 +63,9 @@ async function manifest(base,release){
    d.path==='runtime/'+stem+'-'+d.sha256.slice(0,24)+'.'+ext,'invalid analytic descriptor '+k);
   asset(base,d.path);
  }
- const expected=['odd-squares','fidget-cube','nonogram','evidence','programmable-slice','editor-source','woven-orb'];
+ requireOk(m.idealSweep===true&&release.idealSweep===true&&m.idealAsset&&m.idealAsset.bytes===29089&&m.idealAsset.sha256==='c894c3d6d0c71d2c9b21f9af9b9b249c1f9cb5f621985db6ee9e25a20c2ab53c'&&m.idealAsset.path==='runtime/ideal-worker-'+m.idealAsset.sha256.slice(0,24)+'.mjs','invalid verified SWEEP1 worker descriptor');
+ asset(base,m.idealAsset.path);
+ const expected=['odd-squares','fidget-cube','nonogram','evidence','programmable-slice','editor-source','woven-orb','fidget-cube-ideal','fidget-cube-ideal-160'];
  requireOk(expected&&Array.isArray(m.fixtures)&&JSON.stringify(m.fixtures.map(f=>f.id))===JSON.stringify(expected)&&JSON.stringify(release.fixtures)===JSON.stringify(expected),'fixture profile mismatch');
  for(const f of m.fixtures){requireOk(size(f.bytes)&&f.bytes<=PART&&HEX.test(f.sha256)&&f.path==='runtime/fixture-'+f.id+'-'+f.sha256.slice(0,24)+'.gid','invalid fixture descriptor');asset(base,f.path);}
  const textBackend=m.textBackend||'fallback';
@@ -118,7 +121,7 @@ async function prepare(base,release,progress=()=>{}){
   const f=m.fixtures.find(f=>f.id===id);requireOk(f,'unknown named fixture');
   return new TextDecoder('utf-8',{fatal:true}).decode(await verifiedBytes(base,f));
  }
- return {script,takeWasm,fieldAssets:m.fieldAssets,rendererModes:m.rendererModes,defaultRenderer:m.defaultRenderer,wasmInput:m.wasmInput,version:m.version,profile:m.profile,textBackend:m.textBackend||'fallback',domainFixtures:m.domainFixtures===true,sourceReader:m.sourceReader===true,text,ciHarness:m.ciHarness,fixtures:fixtureIds,fixture,moduleFailure,modules:()=>verifiedStream(base,m.modules,(n,total)=>progress('Module download',n,total),moduleFailure),dispose:()=>{wasm=null;}};
+ return {script,takeWasm,fieldAssets:m.fieldAssets,idealSweep:m.idealSweep,idealAsset:m.idealAsset,rendererModes:m.rendererModes,defaultRenderer:m.defaultRenderer,wasmInput:m.wasmInput,version:m.version,profile:m.profile,textBackend:m.textBackend||'fallback',domainFixtures:m.domainFixtures===true,sourceReader:m.sourceReader===true,liveSwitch:m.liveSwitch,text,ciHarness:m.ciHarness,fixtures:fixtureIds,fixture,moduleFailure,modules:()=>verifiedStream(base,m.modules,(n,total)=>progress('Module download',n,total),moduleFailure),dispose:()=>{wasm=null;}};
 }
 g.ProgredChunks={prepare,prepareText,manifest,verifiedStream,verifiedBytes};
 })(globalThis);

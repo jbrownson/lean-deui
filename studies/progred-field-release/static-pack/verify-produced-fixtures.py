@@ -18,7 +18,7 @@ source_reader=source_marker.exists() and source_marker.read_text().strip()=="1"
 assert not source_reader or domains
 expected = ["odd-squares"] + (["fidget-cube"] if profile == "current" else []) + (["nonogram","evidence","programmable-slice"] if domains else []) + (["editor-source"] if source_reader else [])
 assert profile=='current' and domains and source_reader
-expected.append('woven-orb')
+expected.extend(['woven-orb','fidget-cube-ideal','fidget-cube-ideal-160'])
 assert (project / "wasm-production-overlay.json").exists() == (profile == "current")
 manifests = list((root / "wasm-v1/runtime").glob("manifest-*.json"))
 assert len(manifests) == 1

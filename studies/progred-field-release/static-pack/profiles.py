@@ -7,7 +7,7 @@ def fixture_ids(profile,domains=False,source_reader=False):
     if domains and profile!='current':raise ValueError('domain fixtures require current profile')
     if source_reader and not domains:raise ValueError('source reader requires domain fixture profile')
     if not (profile=='current' and domains and source_reader):raise ValueError('analytic release requires current full domain profile')
-    return ('odd-squares','fidget-cube','nonogram','evidence','programmable-slice','editor-source','woven-orb')
+    return ('odd-squares','fidget-cube','nonogram','evidence','programmable-slice','editor-source','woven-orb','fidget-cube-ideal','fidget-cube-ideal-160')
 
 def validate_artifact_profile(z,profile,domains=False,source_reader=False):
     # Historical ZIP has neither marker. Current prepare-project writes both;
@@ -43,27 +43,29 @@ const domainFixtures=pin.domainFixtures===true;
 if(domainFixtures&&(!forward||textBackend!=='browser'))throw Error('Invalid domain fixture profile');
 const sourceReader=pin.sourceReader===true;
 if(sourceReader&&!domainFixtures)throw Error('Invalid source reader profile');
-const allowed=['odd-squares','fidget-cube','nonogram','evidence','programmable-slice','editor-source','woven-orb'];
-if(!forward||!domainFixtures||!sourceReader||textBackend!=='browser'||JSON.stringify(pin.rendererModes)!==JSON.stringify(['exact-f64','fidget','lean'])||pin.defaultRenderer!=='exact-f64')throw Error('Invalid analytic release profile');
-const fixtureTitles={'odd-squares':'Odd squares','fidget-cube':'CNC fidget cube',nonogram:'Logic notebook',evidence:'Evidence brief','programmable-slice':'Programmable slice','editor-source':'Lean source reader','woven-orb':'Woven orb'};
+const allowed=['odd-squares','fidget-cube','nonogram','evidence','programmable-slice','editor-source','woven-orb','fidget-cube-ideal','fidget-cube-ideal-160'];
+const isIdealFixture=name=>name==='fidget-cube-ideal'||name==='fidget-cube-ideal-160';
+if(!forward||!domainFixtures||!sourceReader||textBackend!=='browser'||JSON.stringify(pin.rendererModes)!==JSON.stringify(['exact-f64','fidget','lean'])||pin.defaultRenderer!=='exact-f64'||pin.idealSweep!==true)throw Error('Invalid analytic release profile');
+const fixtureTitles={'odd-squares':'Odd squares','fidget-cube':'CNC fidget cube',nonogram:'Logic notebook',evidence:'Evidence brief','programmable-slice':'Programmable slice','editor-source':'Lean source reader','woven-orb':'Woven orb','fidget-cube-ideal':'Ideal knurled surface (96)','fidget-cube-ideal-160':'Ideal knurled surface (160)'};
 if(JSON.stringify(pin.fixtures)!==JSON.stringify(allowed))throw Error('Static fixture profile mismatch');
 const [selected,selectedRenderer,...extraHash]=location.hash.slice(1).split('~');
-const docName=allowed.includes(selected)?selected:'odd-squares';
+let docName=allowed.includes(selected)?selected:'odd-squares';
+const liveSwitchPin=pin.liveSwitch===true;
 const renderer=!extraHash.length&&pin.rendererModes.includes(selectedRenderer)?selectedRenderer:pin.defaultRenderer;
-const rendererSelect=document.querySelector('#renderer'),rendererNote=document.querySelector('#renderer-note');
-const isAnalytic=docName==='fidget-cube'||docName==='woven-orb';
+const rendererSelect=document.querySelector('#renderer'),rendererNote=document.querySelector('#renderer-note'),idealNote=document.querySelector('#ideal-note');
+let isAnalytic=docName==='fidget-cube'||docName==='woven-orb'||isIdealFixture(docName);
 const rendererNames={'exact-f64':'Exact F64 (default)','fidget':'Fidget F32 (high-res preview)','lean':'Exact Lean (progressive)'};
-if(!rendererSelect||!rendererNote)throw Error('Renderer controls missing');
-rendererSelect.hidden=rendererNote.hidden=!isAnalytic;
+if(!rendererSelect||!rendererNote||!idealNote)throw Error('Renderer controls missing');
 rendererSelect.replaceChildren(...pin.rendererModes.map(id=>{const e=document.createElement('option');e.value=id;e.textContent=rendererNames[id];return e;}));
 rendererSelect.value=renderer;
-rendererNote.textContent=rendererNames[renderer]+' selected';rendererNote.title='Renderer applies to analytic previews only; CAM and exports are unchanged. Changing renderer reopens this example.';
+function updateRendererChrome(){isAnalytic=docName==='fidget-cube'||docName==='woven-orb'||isIdealFixture(docName);rendererSelect.hidden=rendererNote.hidden=!isAnalytic;rendererSelect.value=renderer;rendererNote.textContent=rendererNames[renderer]+' selected';idealNote.hidden=!isIdealFixture(docName);idealNote.textContent='Ideal sweep · exact F64 when supported';}
+updateRendererChrome();rendererNote.title='Renderer applies to analytic previews only; ideal sweep, sampled stock, CAM and exports are unchanged. Changing renderer reopens this example.';
 function reopen(next,mode){
  const u=new URL(location.href);u.search='';u.hash=next+(mode===pin.defaultRenderer?'':'~'+mode);history.replaceState(null,'',u);location.reload();
 }
 rendererSelect.onchange=()=>{
  const mode=rendererSelect.value;
- if(!pin.rendererModes.includes(mode)||mode===renderer){rendererSelect.value=renderer;return;}
+ if(!pin.rendererModes.includes(mode)||mode===renderer||switching){rendererSelect.value=renderer;return;}
  if(frame?.dirty&&!confirm('Changing renderer reopens this example. Discard edits? Export first to keep them.')){rendererSelect.value=renderer;return;}
  reopen(docName,mode);
 };
@@ -75,7 +77,8 @@ if(documentSelect){
  documentSelect.value=docName;
  documentSelect.onchange=()=>{
   const next=documentSelect.value;
-  if(!allowed.includes(next)||next===docName){documentSelect.value=docName;return;}
+  if(!allowed.includes(next)||next===docName||switching){documentSelect.value=docName;return;}
+  if(liveSwitch&&ready){switchFixture(next);return;}
   if(frame?.dirty&&!confirm('Discard edits in this document? Export it first to keep them.')){documentSelect.value=docName;return;}
   reopen(next,renderer);
  };
@@ -111,7 +114,7 @@ def transform_editor(s,ci,profile,domains=False,source_reader=False,audit_script
     if forward_shape:
         if not (("window.editor.probe=async()=>docName==='fidget-cube'?cncProbe():mathProbe();" in s or "const result=await (docName==='fidget-cube'?cncProbe():mathProbe());" in s or "const result=await (domainProbes[docName]?domainProbes[docName]():docName==='fidget-cube'?cncProbe():mathProbe());" in s) and "send([],'checkCncFixture')" in s):
             raise ValueError('current frontend missing typed CNC regression')
-        s=replace_once(s,"a.download=docName+'.gid';","a.download=docName+'.gid';")
+        s=replace_once(s,"a.download=name+'.gid';","a.download=name+'.gid';")
     else:
         if "a.download='odd-squares.gid';" not in s:raise ValueError('unknown historical frontend')
         s=replace_once(s,"a.download='odd-squares.gid';","a.download=docName+'.gid';")
@@ -124,34 +127,39 @@ def transform_editor(s,ci,profile,domains=False,source_reader=False,audit_script
     if responsive_shape:
         head=head.replace("const started=performance.now(),timing={};","const fixedCapture=pin.ciHarness===true;\nconst started=performance.now(),timing={};")
     s=replace_region(s,"const cv=document.querySelector('#cv')","let held=null,frame=null",head)
-    s=replace_once(s,"worker.postMessage({id:++seq,op,arg,code:header+`#eval ProgredHost.${op} ${JSON.stringify(arg)}`,path:'wasm-editor.lean'});","worker.postMessage({id:++seq,op,arg});")
+    s=replace_once(s,"worker.postMessage({id,op,arg,code:header+`#eval ProgredHost.${op} ${JSON.stringify(arg)}`,path:'wasm-editor.lean'});","worker.postMessage({id,op,arg});")
     boot=BOOT
     if responsive_shape:
         boot=replace_once(boot," accept(await call('start',JSON.stringify({id:docName,backend:renderer/* FIELD_AUDIT_ARG */})));ready=true;timing.firstFrameMs=performance.now()-started;\n if(docName==='fidget-cube')await send(E.resize(1440,1800));\n else if(docName==='programmable-slice')await send(E.resize(1440,1500));\n else if(docName==='nonogram'||docName==='evidence')await send(E.resize(1440,1200));\n else if(docName==='editor-source')await send(E.resize(1440,1500));\n cv.focus();setTimeout(poll,150)"," setStatus('Opening…','busy');overlay.textContent='Opening the structured document…';\n accept(await call('start',JSON.stringify({id:docName,backend:renderer/* FIELD_AUDIT_ARG */})));timing.firstFrameMs=performance.now()-started;\n await startViewport();\n ready=true;if(frame&&!frame.busy&&viewportReady)timing.firstSettledMs??=performance.now()-started;\n updateStatus();cv.focus({preventScroll:true});setEditorFocus(true);setTimeout(poll,150)")
+    boot=replace_once(boot,"setTimeout(poll,150)","schedulePoll()")
     s=replace_region(s,'async function boot(){','function send(words=',boot)
     old_ready="case 'ready':timing.runtimeReadyMs=performance.now()-started;boot();break;"
     browser_ready="case 'ready':if(m.textBackend!==textBackend){error('Worker text backend mismatch');worker.terminate();break;}document.querySelector('header em').textContent=textBackend==='browser'?'experimental Wasm · browser-native text':'experimental Wasm · unshaped text metrics';timing.runtimeReadyMs=performance.now()-started;boot();break;"
-    new_ready="case 'ready':if(m.version!==pin.version||m.profile!==pin.profile||JSON.stringify(m.fixtures)!==JSON.stringify(allowed)||m.textBackend!==textBackend||Boolean(m.domainFixtures)!==domainFixtures||Boolean(m.sourceReader)!==sourceReader||JSON.stringify(m.rendererModes)!==JSON.stringify(pin.rendererModes)||m.defaultRenderer!==pin.defaultRenderer){error('Worker fixture/version/text mismatch');worker.terminate();break;}document.querySelector('header em').textContent=textBackend==='browser'?'experimental Wasm · browser-native text':'experimental Wasm · unshaped text metrics';timing.runtimeReadyMs=performance.now()-started;boot();break;"
+    new_ready="case 'ready':if(m.version!==pin.version||m.profile!==pin.profile||JSON.stringify(m.fixtures)!==JSON.stringify(allowed)||m.textBackend!==textBackend||Boolean(m.domainFixtures)!==domainFixtures||Boolean(m.sourceReader)!==sourceReader||JSON.stringify(m.rendererModes)!==JSON.stringify(pin.rendererModes)||m.defaultRenderer!==pin.defaultRenderer||Boolean(m.liveSwitch)!==liveSwitchPin||m.idealSweep!==true){error('Worker fixture/version/text mismatch');worker.terminate();break;}liveSwitch=liveSwitchPin;document.querySelector('header em').textContent=textBackend==='browser'?'experimental Wasm · browser-native text':'experimental Wasm · unshaped text metrics';timing.runtimeReadyMs=performance.now()-started;boot();break;"
     s=replace_once(s,browser_ready if browser_ready in s else old_ready,new_ready)
     s=replace_once(s,"worker.onerror=e=>error(e.message);","let startupFailure=null;const startupPhases=[];worker.onerror=e=>{startupFailure={phase:'worker-error',code:'WORKER_ERROR',data:String(e.message||e)};error(e.message||e);};")
     s=replace_once(s,"case 'error':error(m.data);break;","case 'phase':startupPhases.push(m.phase);break;\ncase 'error':startupFailure={phase:m.phase,code:m.code,path:m.path,expected:m.expected,actual:m.actual,data:m.data};error(m.data);break;")
     if ci:
         head_audit="""const fieldAudit=sessionStorage.getItem('progred-ci-field-audit')||'domains';
-const exactStudy=isAnalytic&&renderer==='exact-f64'&&fieldAudit!=='domains';
-const fidgetStudy=isAnalytic&&renderer==='fidget'&&fieldAudit!=='domains';
-const fidgetEvents=[];
-const qp={get:k=>({'expectFallback':fieldAudit==='corrupt'?'1':'0','exactDelay':fieldAudit==='stale'?'1800':'0','fidgetVerify':'1','fidgetDelay':'0'}[k]||null)};
+const idealStudy=isIdealFixture(docName)&&fieldAudit.startsWith('ideal-');
+const exactStudy=!isIdealFixture(docName)&&isAnalytic&&renderer==='exact-f64'&&fieldAudit!=='domains';
+const fidgetStudy=!isIdealFixture(docName)&&isAnalytic&&renderer==='fidget'&&fieldAudit!=='domains';
+const fidgetEvents=[],idealEvents=[];
+const qp={get:k=>({'expectFallback':fieldAudit==='corrupt'?'1':'0','exactDelay':fieldAudit==='stale'?'1800':'0','fidgetVerify':'1','fidgetDelay':'0','expectIdealFallback':fieldAudit==='ideal-corrupt'?'1':'0','idealDelay':fieldAudit==='ideal-stale'?'1':'0'}[k]||null)};
 """
         s=replace_once(s,"const started=performance.now(),timing={};",head_audit+"const started=performance.now(),timing={};")
     s=replace_once(s,"/* FIELD_AUDIT_ARG */",",audit:fieldAudit" if ci else "")
     event="case 'fieldReady':\n"
     event+=("  fidgetEvents.push(m.event);if(fidgetEvents.length>64)fidgetEvents.shift();\n" if ci else "")
-    event+="  if(!m.event.stale&&typeof m.event.ok==='boolean'){rendererNote.textContent=m.event.ok?(m.event.backend==='fidget'?'Fidget F32 preview result':'Exact F64 result'):'Exact Lean fallback for this field';if(ready&&frame?.busy)void send().catch(error);}\n  break;\n"
+    event+="  if(!switching&&m.event.session===frame?.field?.session&&m.event.generation===frame?.field?.generation&&!m.event.stale&&typeof m.event.ok==='boolean'){rendererNote.textContent=m.event.ok?(m.event.backend==='fidget'?'Fidget F32 preview result':'Exact F64 result'):'Exact Lean fallback for this field';if(ready&&frame?.busy)void send().catch(error);}\n  break;\n"
+    event+="case 'idealReady':\n"
+    event+=("  idealEvents.push(m.event);if(idealEvents.length>64)idealEvents.shift();\n" if ci else "")
+    event+="  if(!switching&&m.event.session===frame?.idealSweep?.session&&m.event.generation===frame?.idealSweep?.generation&&!m.event.stale&&typeof m.event.ok==='boolean'){idealNote.textContent=m.event.ok?'Ideal sweep · exact F64 result':'Ideal sweep · exact Lean fallback';if(ready&&frame?.busy)void send().catch(error);}\n  break;\n"
     s=replace_once(s,"case 'phase':",event+"case 'phase':")
     if "if(docName==='fidget-cube')await send(E.resize(1440,1800));" in s:
-        s=replace_once(s,"if(docName==='fidget-cube')await send(E.resize(1440,1800));","if(docName==='fidget-cube'||docName==='woven-orb')await send(E.resize(1440,1800));")
+        s=replace_once(s,"if(docName==='fidget-cube')await send(E.resize(1440,1800));","if(isIdealFixture(docName))await send(E.resize(1440,2400));\n  else if(docName==='fidget-cube'||docName==='woven-orb')await send(E.resize(1440,1800));")
     if ci:
-        s=replace_once(s,"  draw(cv,held,textBackend);frame=r;","  draw(cv,held,textBackend);frame=r;\n  if(fidgetStudy&&images().some(i=>i.cols===512&&i.rows===512))timing.firstFidgetPaintMs??=performance.now()-started;\n  if(exactStudy&&analyticRaster('Exact F64 · browser kernel'))timing.firstExactPaintMs??=performance.now()-started;")
+        s=replace_once(s,"  draw(cv,held,textBackend);frame=r;","  draw(cv,held,textBackend);frame=r;\n  if(fidgetStudy&&images().some(i=>i.cols===512&&i.rows===512))timing.firstFidgetPaintMs??=performance.now()-started;\n  if(exactStudy&&analyticRaster('Exact F64 · browser kernel'))timing.firstExactPaintMs??=performance.now()-started;\n  if(idealStudy&&idealRaster('Ideal sweep · exact F64 worker',docName==='fidget-cube-ideal-160'?160:96))timing.firstIdealPaintMs??=performance.now()-started;")
         s+="\n"+audit_script
         s=replace_once(s,"window.editor={get timing(){return {...timing}},get ready(){return ready},get held(){return held},get frame(){return frame},get failed(){return window.failure||null}};","window.editor={get timing(){return {...timing}},get ready(){return ready},get held(){return held},get frame(){return frame},get failed(){return window.failure||null},get startup(){return {phases:[...startupPhases],failure:startupFailure}}};")
     if not ci:
@@ -164,6 +172,6 @@ const qp={get:k=>({'expectFallback':fieldAudit==='corrupt'?'1':'0','exactDelay':
         if 'let progressObserver=null;' in s:
             s=replace_once(s,'let progressObserver=null;\n','')
             s=replace_once(s,'  if(progressObserver)progressObserver(r);\n','')
-        if 'window.editor' in s or 'checkCncFixture' in s or 'checkBrowserText' in s or 'checkProgressiveReference' in s or 'fieldAudit' in s or 'progressObserver' in s or any(x in s for x in ('checkNonogramFixture','checkEvidenceFixture','checkSliceFixture','checkSourceFixture')):raise ValueError('production test API leaked')
+        if 'window.editor' in s or 'checkCncFixture' in s or 'checkBrowserText' in s or 'checkProgressiveReference' in s or 'checkIdealReference' in s or 'fieldAudit' in s or 'progressObserver' in s or any(x in s for x in ('checkNonogramFixture','checkEvidenceFixture','checkSliceFixture','checkSourceFixture')):raise ValueError('production test API leaked')
     if 'URLSearchParams' in s or 'assetBase' in s or 'header+`#eval' in s:raise ValueError('runtime query override leaked')
     return s

@@ -26,7 +26,7 @@ class FieldOwner{
   current(q){return q.session===this.session&&q.generation===this.generation}
   frame(f){
     if(!f)return;
-    if(this.session!==f.session){this.session=f.session;this.disabled=false;this.testBaseSize=null}
+    if(this.session!==f.session){if(this.active)throw Error('Analytic session changed while active');this.worker?.terminate();this.worker=null;this.workerBackend=null;this.workerSession=null;this.session=f.session;this.disabled=false;this.testBaseSize=null}
     this.generation=f.generation;
     if(this.testHeld&&!this.current(this.testHeld.q))this.testHeld.release();
     if(this.latest&&!this.current(this.latest))this.latest=null;

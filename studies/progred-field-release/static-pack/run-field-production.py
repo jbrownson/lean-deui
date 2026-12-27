@@ -25,12 +25,12 @@ class H(SimpleHTTPRequestHandler):
 server=ThreadingHTTPServer(('127.0.0.1',0),H);Thread(target=server.serve_forever,daemon=True).start()
 origin='http://127.0.0.1:'+str(server.server_port)
 OBSERVE="""(() => {
- const Native=window.Worker,q={frames:[],held:null,next:0,frame:null,failed:null,events:[]};
+ const Native=window.Worker,q={frames:[],held:null,next:0,frame:null,failed:null,events:[],fixture:null,generation:0};
  window.Worker=class extends Native {
   constructor(...args){super(...args);this.addEventListener('message',({data:m})=>{
    if(m.type==='error')q.failed=m.data;
    if(m.type==='result'&&!m.success)q.failed=m.error||'Failed worker call';
-   if(m.type==='result'&&m.success){const r=m.packets?.at(-1);if(r?.packet)q.frames.push(r);}
+   if(m.type==='result'&&m.success){const r=m.packets?.at(-1);if(r?.packet){q.frames.push(r);q.fixture=m.fixture;q.generation=m.documentGeneration;}}
    if(m.type==='fieldReady')q.events.push(m.event);
   });}
  };
@@ -97,7 +97,17 @@ def hit(page,name,value):
 def choose(page,sel,val):
     slug=val if sel=='#document' else page.locator('#document').input_value()
     mode=val if sel=='#renderer' else page.locator('#renderer').input_value()
-    choose_reload(page,sel,val,slug,mode,False)
+    if sel=='#document' and manifest.get('liveSwitch'):
+        prior=page.evaluate("()=>({origin:performance.timeOrigin,generation:window.__fieldEvidence.generation})")
+        page.locator(sel).select_option(val)
+        page.wait_for_function("""({prior,slug,mode})=>{
+          const q=window.__fieldEvidence,expected='#'+slug+(mode==='exact-f64'?'':'~'+mode);
+          return performance.timeOrigin===prior.origin&&q?.generation===prior.generation+1&&q.fixture===slug&&
+             location.hash===expected&&!location.search&&document.querySelector('#document').value===slug&&
+             !document.querySelector('#document').disabled&&document.querySelector('#renderer').value===mode;
+        }""",arg={"prior":prior,"slug":slug,"mode":mode},timeout=120000)
+    else:
+        choose_reload(page,sel,val,slug,mode,False)
     assert page.locator(sel).input_value()==val
     assert not page.evaluate('location.search')
     assert page.evaluate('!window.editor')

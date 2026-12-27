@@ -86,7 +86,7 @@ def replace_once(s,old,new):
     return s.replace(old,new,1)
 
 def main():
-    a=argparse.ArgumentParser();a.add_argument('artifact',type=Path);a.add_argument('out',type=Path);a.add_argument('--version',required=True);a.add_argument('--profile',choices=('baseline','current'),default='baseline');a.add_argument('--ci-harness',action='store_true');a.add_argument('--text-backend',choices=('browser','fallback'));args=a.parse_args()
+    a=argparse.ArgumentParser();a.add_argument('artifact',type=Path);a.add_argument('out',type=Path);a.add_argument('--version',required=True);a.add_argument('--profile',choices=('baseline','current'),default='baseline');a.add_argument('--ci-harness',action='store_true');a.add_argument('--live-switch',action='store_true');a.add_argument('--text-backend',choices=('browser','fallback'));args=a.parse_args()
     if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,79}',args.version):raise ValueError('unsafe version')
     if args.out.exists():raise FileExistsError('output must be new (do not overwrite previous release)')
     args.out.parent.mkdir(parents=True,exist_ok=True)
@@ -100,6 +100,7 @@ def main():
             source_marker=z.read('project/wasm-source-reader').decode().strip() if 'project/wasm-source-reader' in z.namelist() else '0'
             if source_marker not in ('0','1'):raise ValueError('invalid source reader marker')
             source_reader=source_marker=='1'
+            if args.live_switch and (args.ci_harness or args.profile!='current' or not source_reader):raise ValueError('live switch requires production current source-reader profile')
             validate_artifact_profile(z,args.profile,domains,source_reader)
             text_backend=z.read('project/wasm-text-backend').decode().strip() if 'project/wasm-text-backend' in z.namelist() else 'fallback'
             if text_backend not in ('browser','fallback') or (args.text_backend and text_backend!=args.text_backend) or (domains and text_backend!='browser'):raise ValueError('artifact text backend mismatch')
@@ -109,10 +110,11 @@ def main():
                 dst=root/name;dst.parent.mkdir(parents=True,exist_ok=True);copy_entry(z,name,dst)
             page=z.read('browser-spike/editor.html').decode();page=replace_once(page,"url('/project/assets/NotoSans-Regular.ttf')","url('../project/assets/NotoSans-Regular.ttf')");page=replace_once(page,"url('/project/assets/NotoSansMono-Regular.ttf')","url('../project/assets/NotoSansMono-Regular.ttf')")
             page=replace_once(page,'<button id="export"','<select id="renderer" aria-label="Analytic renderer (reopens example)" hidden></select><button id="export"')
+            page=replace_once(page,'<span id="source-note"','<span id="ideal-note" role="status" aria-live="polite" hidden></span><span id="source-note"')
             page=replace_once(page,'<span id="source-note"','<span id="renderer-note" role="status" aria-live="polite" hidden></span><span id="source-note"')
-            page=replace_once(page,'</style>','#renderer{max-width:240px} #renderer-note{font-size:12px;color:#53665b} @media(max-width:760px),(pointer:coarse){ .controls:has(#renderer:not([hidden])){flex-wrap:wrap} #renderer{max-width:none;min-width:0;flex:1 1 100%} #renderer-note{order:2;flex:1 1 100%} } </style>')
+            page=replace_once(page,'</style>','#renderer{max-width:240px} #renderer-note,#ideal-note{font-size:12px;color:#53665b} #ideal-note{width:235px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis} @media(max-width:760px),(pointer:coarse){ .controls:has(#renderer:not([hidden])){flex-wrap:wrap} #renderer{max-width:none;min-width:0;flex:1 1 100%} #renderer-note,#ideal-note{order:2;flex:1 1 100%} } </style>')
             (root/'browser-spike/editor.html').write_text(page,encoding='utf-8')
-            audit_script=(z.read('browser-spike/fidget-assets/probe.mjs').decode()+'\n'+z.read('browser-spike/fidget-assets/exact-probe.mjs').decode()) if args.ci_harness else ''
+            audit_script=(z.read('browser-spike/fidget-assets/probe.mjs').decode()+'\n'+z.read('browser-spike/fidget-assets/exact-probe.mjs').decode()+'\n'+z.read('browser-spike/ideal-assets/probe.mjs').decode()) if args.ci_harness else ''
             (root/'browser-spike/editor.mjs').write_text(transform_editor(z.read('browser-spike/editor.mjs').decode(),args.ci_harness,args.profile,domains,source_reader,audit_script),encoding='utf-8')
             old_archive=z.read('browser-spike/stream-archive.js').decode()
             old_archive=replace_once(old_archive,'progress(files,bytes);await reader.cancel();return {files,bytes}',"progress(files,bytes);if(chunk.subarray(at).some(x=>x!==0))throw Error('unexpected non-zero tar trailer');for(;;){const tail=await reader.read();if(tail.done)break;if(tail.value.some(x=>x!==0))throw Error('unexpected non-zero tar trailer');}return {files,bytes}")
@@ -121,10 +123,12 @@ def main():
             worker=(HERE/'worker.js').read_text()
             owner=(HERE/('analytic-owner-ci.js' if args.ci_harness else 'analytic-owner.js')).read_text()
             worker=replace_once(worker,'/* FIELD_OWNER_SOURCE */',owner)
+            ideal_owner=(HERE/('ideal-owner-ci.js' if args.ci_harness else 'ideal-owner.js')).read_text()
+            worker=replace_once(worker,'/* IDEAL_OWNER_SOURCE */',ideal_owner)
             worker=replace_once(worker,'/* FIELD_AUDIT_DECL */',"let fieldAudit='domains';" if args.ci_harness else '')
-            worker=replace_once(worker,'/* FIELD_AUDIT_START */',"if(!['domains','audit','stale','corrupt'].includes(open.audit))throw Error('Invalid CI audit mode');fieldAudit=open.audit;" if args.ci_harness else '')
-            worker=replace_once(worker,'/* FIELD_AUDIT_OPS */',"&&!['checkCncFixture','checkBrowserText','checkNonogramFixture','checkEvidenceFixture','checkSliceFixture','checkSourceFixture','checkFidgetRequest','checkExactReference','checkProgressiveReference'].includes(op)" if args.ci_harness else '')
-            if not args.ci_harness and any(x in worker for x in ('holdExactResult','fieldAudit','checkCncFixture','checkFidgetRequest','checkExactReference','checkProgressiveReference')):raise ValueError('production test API leaked into worker')
+            worker=replace_once(worker,'/* FIELD_AUDIT_START */',"if(!['domains','audit','stale','corrupt','ideal-audit','ideal-stale','ideal-corrupt'].includes(open.audit))throw Error('Invalid CI audit mode');fieldAudit=open.audit;" if args.ci_harness else '')
+            worker=replace_once(worker,'/* FIELD_AUDIT_OPS */',"&&!['checkCncFixture','checkBrowserText','checkNonogramFixture','checkEvidenceFixture','checkSliceFixture','checkSourceFixture','checkStockPreview','checkFidgetRequest','checkExactReference','checkProgressiveReference','checkIdealReference'].includes(op)" if args.ci_harness else '')
+            if not args.ci_harness and any(x in worker for x in ('holdExactResult','fieldAudit','checkCncFixture','checkFidgetRequest','checkExactReference','checkProgressiveReference','checkIdealReference','testHeld','idealDelay')):raise ValueError('production test API leaked into worker')
             (root/'browser-spike/worker.js').write_text(worker)
             src=z.getinfo('aot-spike/app/lean.js')
             if src.file_size>=CAP:raise ValueError('direct Emscripten glue exceeds static cap')
@@ -157,7 +161,7 @@ def main():
                     copy_entry(z,fname,root/item['path']);fonts.append(item)
             # Exact compiled worker input from the verified same-build manifest.
             fm=json.loads(z.read('browser-spike/fidget-assets/manifest.json'))
-            if fm.get('format')!=1 or fm.get('source')!='d58fe55ad5e3dadf6b14091e4aba4b6409afeecf' or fm.get('exactWorkerSource')!='4d62c0a9edb17eb30c3af712b672e0b625ef86ef':raise ValueError('Wrong analytic artifact provenance')
+            if fm.get('format')!=1 or fm.get('source')!='1c30609006e8c4f6db0e87a42b276d66f58c4ec5' or fm.get('exactWorkerSource')!='4d62c0a9edb17eb30c3af712b672e0b625ef86ef':raise ValueError('Wrong analytic artifact provenance')
             field_assets={}
             for key,name,stem,ext,limit in [('exact','exact-f64-worker.mjs','exact-f64-worker','mjs',1000000),('worker','fidget-worker.mjs','fidget-worker','mjs',1000000),('glue','geometry_spike.js','geometry-spike','js',2000000),('wasm','geometry_spike_bg.wasm','geometry-spike','wasm',16000000)]:
                 fname='browser-spike/fidget-assets/'+name
@@ -168,16 +172,22 @@ def main():
                 item={'bytes':len(b),'sha256':d['sha256']}
                 item['path']='runtime/'+stem+'-'+item['sha256'][:24]+'.'+ext
                 (root/item['path']).write_bytes(b);field_assets[key]=item
+            im=json.loads(z.read('browser-spike/ideal-assets/manifest.json'))
+            fname='browser-spike/ideal-assets/ideal-worker.mjs'
+            b=z.read(fname)
+            if im!={'path':'/'+fname,'bytes':len(b),'sha256':hashlib.sha256(b).hexdigest()} or len(b)!=29089 or im['sha256']!='c894c3d6d0c71d2c9b21f9af9b9b249c1f9cb5f621985db6ee9e25a20c2ab53c':raise ValueError('Verified SWEEP1 worker pin mismatch')
+            ideal_asset={'path':'runtime/ideal-worker-'+im['sha256'][:24]+'.mjs','bytes':im['bytes'],'sha256':im['sha256']}
+            (root/ideal_asset['path']).write_bytes(b)
             raw,packed=gzip_wasm(args.artifact,z,root,'aot-spike/app/lean.wasm')
             p=Parts(root,'library-gzip')
             with z.open('browser-spike/library-aot.tar.gz') as src:
                 while data:=src.read(1024*1024):p.write(data)
             modules=p.result()
-        desc={'format':2,'version':args.version,'profile':args.profile,'ciHarness':args.ci_harness,'fixtures':fixtures,'script':js,'wasmInput':'verified-bytes','wasmRaw':raw,'wasmGzip':packed,'modules':modules,'textBackend':text_backend,'domainFixtures':domains,'sourceReader':source_reader,'textCore':text_core,'fonts':fonts,'rendererModes':['exact-f64','fidget','lean'],'defaultRenderer':'exact-f64','fieldAssets':field_assets}
+        desc={'format':2,'version':args.version,'profile':args.profile,'ciHarness':args.ci_harness,'fixtures':fixtures,'script':js,'wasmInput':'verified-bytes','wasmRaw':raw,'wasmGzip':packed,'modules':modules,'textBackend':text_backend,'domainFixtures':domains,'sourceReader':source_reader,'liveSwitch':args.live_switch,'textCore':text_core,'fonts':fonts,'rendererModes':['exact-f64','fidget','lean'],'defaultRenderer':'exact-f64','fieldAssets':field_assets,'idealSweep':True,'idealAsset':ideal_asset}
         # Pin the exact version + hash in direct worker config. Hash covers all runtime paths and bytes.
         manifest=json.dumps(desc,sort_keys=True,separators=(',',':'),ensure_ascii=True).encode()+b'\n';digest=hashlib.sha256(manifest).hexdigest()
         manifest_name='runtime/manifest-'+digest[:24]+'.json';(root/manifest_name).write_bytes(manifest)
-        config={'version':args.version,'profile':args.profile,'ciHarness':args.ci_harness,'fixtures':list(fixture_ids(args.profile,domains,source_reader)),'textBackend':text_backend,'domainFixtures':domains,'sourceReader':source_reader,'wasmInput':'verified-bytes','rendererModes':desc['rendererModes'],'defaultRenderer':desc['defaultRenderer'],'path':manifest_name,'sha256':digest}
+        config={'version':args.version,'profile':args.profile,'ciHarness':args.ci_harness,'fixtures':list(fixture_ids(args.profile,domains,source_reader)),'textBackend':text_backend,'domainFixtures':domains,'sourceReader':source_reader,'liveSwitch':args.live_switch,'wasmInput':'verified-bytes','rendererModes':desc['rendererModes'],'defaultRenderer':desc['defaultRenderer'],'idealSweep':True,'path':manifest_name,'sha256':digest}
         (root/'browser-spike/release-config.js').write_text('self.PROGRED_RELEASE='+json.dumps(config,sort_keys=True,separators=(',',':'))+';\n',encoding='utf-8')
         (out/'_headers').write_text('/wasm-v1\n  Cross-Origin-Opener-Policy: same-origin\n  Cross-Origin-Embedder-Policy: require-corp\n  Cross-Origin-Resource-Policy: same-origin\n/wasm-v1/*\n  Cross-Origin-Opener-Policy: same-origin\n  Cross-Origin-Embedder-Policy: require-corp\n  Cross-Origin-Resource-Policy: same-origin\n',encoding='utf-8')
         (out/'index.html').write_text('<!doctype html><meta charset="utf-8"><title>Progred structured editor</title><a href="wasm-v1/browser-spike/editor.html">Open Progred</a>\n',encoding='utf-8')
