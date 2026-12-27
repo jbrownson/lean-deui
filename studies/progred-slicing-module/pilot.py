@@ -36,6 +36,17 @@ example (a b : CAD.Rows) :
     CAD.pathSegments (a ++ b) = CAD.pathSegments a ++ CAD.pathSegments b :=
   CAD.paths_append a b
 
+-- These laws remain usable propositionally from the exported interface,
+-- even though their implementation definitions are intentionally opaque.
+example (f : CAD.Field) (dx dy dz x y z : Float) :
+    CAD.translate f dx dy dz x y z = f (x-dx) (y-dy) (z-dz) :=
+  CAD.translate_at f dx dy dz x y z
+
+example (safeZ limit : Float) (p : CAD.Point) (ps : CAD.Row) :
+    (CAD.rowMoves safeZ limit (p::ps)).take 2 =
+      [CAD.Move.rapidZ safeZ, CAD.Move.rapidXY p.x p.y] :=
+  CAD.row_starts_retracted safeZ limit p ps
+
 def main (args : List String) : IO Unit := do
   let [expected] := args | throw (IO.userError "Expected diagnostic argument")
   match squareSlice (sphere 4) 5 0 0 with
@@ -274,6 +285,19 @@ class Study:
         closure = dict(legacy)
         for p in (SLICING, "Progred/Toolpaths.lean", "Progred/CAD.lean"):
             closure[p] = module(legacy[p], p)
+        # Lean 4.34 DefEqAttrib.lean: syntactic `:= rfl` demands export
+        # of every definition needed by dsimp. Parenthesized `(rfl)` is
+        # the documented opt-out: same kernel proof and proposition,
+        # no exported definitional equality tag or exposed algorithm.
+        cad = "Progred/CAD.lean"
+        closure[cad] = replace_once(
+            closure[cad],
+            "translate f dx dy dz x y z = f (x-dx) (y-dy) (z-dz) := rfl",
+            "translate f dx dy dz x y z = f (x-dx) (y-dy) (z-dz) := (rfl)")
+        closure[cad] = replace_once(
+            closure[cad],
+            "[.rapidZ safeZ, .rapidXY p.x p.y] := rfl",
+            "[.rapidZ safeZ, .rapidXY p.x p.y] := (rfl)")
         client = dict(closure)
         client[STATIC] = module(legacy[STATIC], STATIC)
 
