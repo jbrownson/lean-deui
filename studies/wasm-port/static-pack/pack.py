@@ -119,6 +119,9 @@ def main():
             if src.file_size>=CAP:raise ValueError('direct Emscripten glue exceeds static cap')
             with z.open(src) as fp:js=stream_hash(fp)
             js['path']='runtime/lean-'+js['sha256'][:24]+'.js';(root/'runtime').mkdir(exist_ok=True);copy_entry(z,src.filename,root/js['path'])
+            glue=(root/js['path']).read_text()
+            if not re.search(r'\bwasmBinary\s*=\s*Module(?:\["wasmBinary"\]|\.wasmBinary)',glue) or not re.search(r'\binstantiateAsync\(\s*wasmBinary\s*,\s*wasmBinaryFile\s*,',glue):
+                raise ValueError('AOT glue lacks verified incoming wasmBinary contract; rebuild or use historical matching packer')
             fixtures=[]
             for slug in fixture_ids(args.profile,domains,source_reader):
                 fname='project/examples/'+slug+'.gid'
@@ -146,11 +149,11 @@ def main():
             with z.open('browser-spike/library-aot.tar.gz') as src:
                 while data:=src.read(1024*1024):p.write(data)
             modules=p.result()
-        desc={'format':2,'version':args.version,'profile':args.profile,'ciHarness':args.ci_harness,'fixtures':fixtures,'script':js,'wasmRaw':raw,'wasmGzip':packed,'modules':modules,'textBackend':text_backend,'domainFixtures':domains,'sourceReader':source_reader,'textCore':text_core,'fonts':fonts}
+        desc={'format':2,'version':args.version,'profile':args.profile,'ciHarness':args.ci_harness,'fixtures':fixtures,'script':js,'wasmInput':'verified-bytes','wasmRaw':raw,'wasmGzip':packed,'modules':modules,'textBackend':text_backend,'domainFixtures':domains,'sourceReader':source_reader,'textCore':text_core,'fonts':fonts}
         # Pin the exact version + hash in direct worker config. Hash covers all runtime paths and bytes.
         manifest=json.dumps(desc,sort_keys=True,separators=(',',':'),ensure_ascii=True).encode()+b'\n';digest=hashlib.sha256(manifest).hexdigest()
         manifest_name='runtime/manifest-'+digest[:24]+'.json';(root/manifest_name).write_bytes(manifest)
-        config={'version':args.version,'profile':args.profile,'ciHarness':args.ci_harness,'fixtures':list(fixture_ids(args.profile,domains,source_reader)),'textBackend':text_backend,'domainFixtures':domains,'sourceReader':source_reader,'path':manifest_name,'sha256':digest}
+        config={'version':args.version,'profile':args.profile,'ciHarness':args.ci_harness,'fixtures':list(fixture_ids(args.profile,domains,source_reader)),'textBackend':text_backend,'domainFixtures':domains,'sourceReader':source_reader,'wasmInput':'verified-bytes','path':manifest_name,'sha256':digest}
         (root/'browser-spike/release-config.js').write_text('self.PROGRED_RELEASE='+json.dumps(config,sort_keys=True,separators=(',',':'))+';\n',encoding='utf-8')
         (out/'_headers').write_text('/wasm-v1\n  Cross-Origin-Opener-Policy: same-origin\n  Cross-Origin-Embedder-Policy: require-corp\n  Cross-Origin-Resource-Policy: same-origin\n/wasm-v1/*\n  Cross-Origin-Opener-Policy: same-origin\n  Cross-Origin-Embedder-Policy: require-corp\n  Cross-Origin-Resource-Policy: same-origin\n',encoding='utf-8')
         (out/'index.html').write_text('<!doctype html><meta charset="utf-8"><title>Progred static test release</title><a href="wasm-v1/browser-spike/editor.html">Open experimental editor</a>\n',encoding='utf-8')

@@ -17,6 +17,7 @@ p=argparse.ArgumentParser();p.add_argument('dist',type=Path);p.add_argument('out
 root=args.dist.resolve();out=args.out.resolve();out.mkdir(parents=True,exist_ok=False)
 manifest_file=next((root/'wasm-v1/runtime').glob('manifest-*.json'));manifest=json.loads(manifest_file.read_text())
 profile=manifest['profile'];text_backend=manifest.get('textBackend','fallback');fixture_ids=[f['id'] for f in manifest['fixtures']]
+assert manifest.get('wasmInput')=='verified-bytes','Expected direct verified Wasm input'
 domains=manifest.get('domainFixtures',False)
 source_reader=manifest.get('sourceReader',False)
 assert not source_reader or domains
@@ -205,8 +206,9 @@ try:
           negative_origins.append(corruption_probe(b,manifest['fonts'][0],'text-font-corruption'))
           text_corruption=True
       if any(not (u.startswith(base+'/') or any(u.startswith(o+'/') for o in negative_origins) or u.startswith('blob:') or u.startswith('data:')) for u in requests):raise RuntimeError('Unexpected network request '+str(requests))
+      assert not any('/runtime/verified-wasm-bytes-only.wasm' in u for u in requests),'Wasm input unexpectedly fetched raw URL'
       assert list(results)==expected
-      result={'verified':True,'profile':profile,'textBackend':text_backend,'domainFixtures':domains,'sourceReader':source_reader,'textCorruptionRejected':text_corruption,'fixtures':results,'corruptionRejected':True,'allRequestsSameOrigin':True,'releaseVersion':manifest['version']}
+      result={'verified':True,'profile':profile,'textBackend':text_backend,'domainFixtures':domains,'sourceReader':source_reader,'textCorruptionRejected':text_corruption,'fixtures':results,'corruptionRejected':True,'allRequestsSameOrigin':True,'verifiedByteInput':True,'releaseVersion':manifest['version']}
       (out/'static-pack-evidence.json').write_text(json.dumps(result,indent=2));print(json.dumps(result,indent=2))
     finally:b.close()
 finally:s.shutdown();s.server_close()

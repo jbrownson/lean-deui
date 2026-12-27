@@ -67,7 +67,8 @@ const worker=new Worker(new URL('./worker.js',import.meta.url));
 BOOT="""async function boot(){try{
  if(textBackend==='browser'){
   const assets=await ProgredChunks.prepareText(new URL('../',location.href),pin);
-  await import(assets.core);await ProgredBrowserText.loadFonts(assets.fonts);
+  try{await import(assets.core);}catch(e){throw Error('TEXT_MAIN_IMPORT '+assets.core+': '+String(e?.message||e));}
+  try{await ProgredBrowserText.loadFonts(assets.fonts);}catch(e){throw Error('FONT_MAIN_LOAD '+assets.fonts.map(f=>f.path).join(',')+': '+String(e?.message||e));}
  }else await document.fonts.ready;
  // Only a pinned named fixture crosses the worker start boundary; the worker
  // fetches and validates the actual GID before calling Lean _progred_start.

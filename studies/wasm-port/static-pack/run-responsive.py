@@ -20,6 +20,7 @@ out=args.out.resolve()
 out.mkdir(parents=True,exist_ok=False)
 manifest=json.loads(next((root/"wasm-v1/runtime").glob("manifest-*.json")).read_text())
 assert manifest["ciHarness"] is False and manifest["profile"]=="current" and manifest["textBackend"]=="browser"
+assert manifest.get("wasmInput")=="verified-bytes"
 
 class H(SimpleHTTPRequestHandler):
     def __init__(self,*a,**kw):super().__init__(*a,directory=str(root),**kw)
@@ -230,6 +231,8 @@ try:
         results["narrow"]=edit_undo(page,"responsive-narrow",390,844,2,True,initial,cdp)
         assert not errors,errors
         assert all(u.startswith(origin+"/") or u.startswith("blob:") or u.startswith("data:") for u in requests),requests
+        assert not any("/runtime/verified-wasm-bytes-only.wasm" in u for u in requests),"Wasm input unexpectedly fetched raw URL"
+        results["verifiedByteInput"]=True
         results["verified"]=True
     finally:
         browser.close()

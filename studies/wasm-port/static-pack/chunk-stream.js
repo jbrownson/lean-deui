@@ -12,15 +12,26 @@ function asset(base,path){
  const u=new URL(path,base);requireOk(u.origin===base.origin&&u.href.startsWith(base.href+'runtime/'),'nonlocal runtime path');return u;
 }
 function size(x){return Number.isSafeInteger(x)&&x>0;}
+function staged(code,path,e){
+ if(e?.code==='HASH_MISMATCH'||e?.assetStage)return e;
+ const err=new Error(code+' '+path+': '+String(e?.message||e));err.code=code;err.path=path;err.assetStage=code;err.originalName=e?.name||null;return err;
+}
+async function checkedFetch(base,path,opts){
+ let r;try{r=await fetch(asset(base,path),opts);}catch(e){throw staged('ASSET_FETCH',path,e);}
+ if(!r.ok)throw staged('ASSET_HTTP',path,Error('status '+r.status));
+ if(!r.body)throw staged('ASSET_BODY',path,Error('response body missing'));return r;
+}
 async function verifiedBytes(base,entry,max=PART){
  requireOk(size(entry.bytes)&&entry.bytes<=max&&HEX.test(entry.sha256),'invalid runtime asset descriptor');
- const r=await fetch(asset(base,entry.path),{credentials:'same-origin',redirect:'error'});
- if(!r.ok||!r.body)throw Error('runtime asset fetch '+r.status);
+ const r=await checkedFetch(base,entry.path,{credentials:'same-origin',redirect:'error'});
  // Bound the allocation to the declared size, even if a broken server returns a bigger response.
- const result=new Uint8Array(entry.bytes),reader=r.body.getReader();let n=0;
+ const result=new Uint8Array(entry.bytes);let reader,n=0;try{reader=r.body.getReader();}catch(e){throw staged('ASSET_READER',entry.path,e);}
  try{for(;;){const {done,value}=await reader.read();if(done)break;if(n+value.byteLength>result.length)throw Error('oversize runtime asset');result.set(value,n);n+=value.byteLength;}}
+ catch(e){throw staged('ASSET_READ',entry.path,e);}
  finally{await reader.cancel().catch(()=>{});}
- requireOk(n===entry.bytes,'truncated runtime asset');const actual=await digest(result);if(actual!==entry.sha256)throw new IntegrityError(entry.path,entry.sha256,actual);return result;
+ if(n!==entry.bytes)throw staged('ASSET_SIZE',entry.path,Error('truncated runtime asset '+n+'/'+entry.bytes));
+ let actual;try{actual=await digest(result);}catch(e){throw staged('ASSET_DIGEST',entry.path,e);}
+ if(actual!==entry.sha256)throw new IntegrityError(entry.path,entry.sha256,actual);return result;
 }
 function validateParts(entry){
  requireOk(entry&&size(entry.bytes)&&HEX.test(entry.sha256)&&Array.isArray(entry.parts)&&entry.parts.length>0&&entry.parts.length<=10000,'invalid runtime stream descriptor');
@@ -29,13 +40,13 @@ function validateParts(entry){
 }
 async function manifest(base,release){
  requireOk(base.origin===location.origin&&typeof release.version==='string'&&HEX.test(release.sha256),'invalid release pin');
- const r=await fetch(asset(base,release.path),{credentials:'same-origin',redirect:'error',cache:'no-store'});
- if(!r.ok||!r.body)throw Error('runtime manifest fetch '+r.status);
- const reader=r.body.getReader(),parts=[];let n=0;
- try{for(;;){const {done,value}=await reader.read();if(done)break;n+=value.byteLength;requireOk(n<=1024*1024,'manifest too large');parts.push(value);}}finally{await reader.cancel().catch(()=>{});}
+ const r=await checkedFetch(base,release.path,{credentials:'same-origin',redirect:'error',cache:'no-store'});
+ const parts=[];let reader,n=0;try{reader=r.body.getReader();}catch(e){throw staged('MANIFEST_READER',release.path,e);}
+ try{for(;;){const {done,value}=await reader.read();if(done)break;n+=value.byteLength;requireOk(n<=1024*1024,'manifest too large');parts.push(value);}}catch(e){throw staged('MANIFEST_READ',release.path,e);}finally{await reader.cancel().catch(()=>{});}
  const bytes=new Uint8Array(n);let at=0;for(const part of parts){bytes.set(part,at);at+=part.length;}
  requireOk(await digest(bytes)===release.sha256,'manifest SHA-256 mismatch');const m=JSON.parse(new TextDecoder().decode(bytes));
  requireOk(m.format===2&&m.version===release.version&&m.profile===release.profile&&typeof m.ciHarness==='boolean'&&m.ciHarness===release.ciHarness&&size(m.wasmRaw?.bytes)&&HEX.test(m.wasmRaw.sha256),'runtime version/profile mismatch');
+ requireOk(m.wasmInput==='verified-bytes'&&release.wasmInput===m.wasmInput,'verified byte-input profile mismatch');
  const domains=m.domainFixtures===true;
  requireOk((m.domainFixtures===undefined||typeof m.domainFixtures==='boolean')&&(release.domainFixtures===undefined||typeof release.domainFixtures==='boolean')&&domains===(release.domainFixtures===true)&&(!domains||(m.profile==='current'&&m.textBackend==='browser')),'domain fixture profile mismatch');
  const sourceReader=m.sourceReader===true;
@@ -75,26 +86,28 @@ async function prepare(base,release,progress=()=>{}){
  const m=await manifest(base,release),text=await textAssets(base,m);
  // Glue stays a real, same-origin content-addressed JS URL: pthread workers reload it.
  await verifiedBytes(base,m.script,25*1024*1024);const script=asset(base,m.script.path).href;
- // Verify gzip bytes per part; deterministic gzip decoding plus CRC validates raw payload.
- // Packer independently validates raw SHA-256 by streaming decompression. At runtime check exact uncompressed length and magic without a second whole-module buffer.
- let rawBytes=0,magic=[];const wasmFailure={error:null},moduleFailure={error:null};
- const decoded=verifiedStream(base,m.wasmGzip,(n,total)=>progress('Wasm download',n,total),wasmFailure).pipeThrough(new DecompressionStream('gzip')).pipeThrough(new TransformStream({
-  transform(value,controller){rawBytes+=value.byteLength;requireOk(rawBytes<=m.wasmRaw.bytes,'Wasm inflated beyond expected length');for(let i=0;i<value.length&&magic.length<8;i++)magic.push(value[i]);controller.enqueue(value);},
-  flush(){requireOk(rawBytes===m.wasmRaw.bytes&&magic.join(',')==='0,97,115,109,1,0,0,0','invalid Wasm payload');}
- }));
- let blob;
- // Preserve the source error when Chromium normalizes the stream failure.
- try{blob=await new Response(decoded,{headers:{'content-type':'application/wasm'}}).blob();}
- catch(e){throw wasmFailure.error||e;}
+ // The verified bytes are instantiated directly; never create and
+ // re-fetch a 118 MB Wasm Blob URL (WebKit buffering failure).
+ requireOk(m.wasmRaw.bytes<=256*1024*1024,'Wasm byte allocation exceeds bound');
+ let wasm,n=0,reader;try{wasm=new Uint8Array(m.wasmRaw.bytes);}catch(e){throw staged('WASM_ALLOC','runtime/decoded-wasm',e);}
+ const wasmFailure={error:null},moduleFailure={error:null};
+ try{
+  reader=verifiedStream(base,m.wasmGzip,(n,total)=>progress('Wasm download',n,total),wasmFailure)
+   .pipeThrough(new DecompressionStream('gzip')).getReader();
+  for(;;){const {done,value}=await reader.read();if(done)break;
+   requireOk(n+value.byteLength<=wasm.length,'Wasm inflated beyond expected length');wasm.set(value,n);n+=value.byteLength;}
+ }catch(e){throw wasmFailure.error||staged('WASM_DECOMPRESS','runtime/wasm-gzip',e);}
+ finally{if(reader)await reader.cancel().catch(()=>{});}
  if(wasmFailure.error)throw wasmFailure.error;
- requireOk(blob.size===m.wasmRaw.bytes,'Wasm blob length mismatch');
- const wasm=URL.createObjectURL(blob);
+ if(n!==wasm.length||Array.from(wasm.subarray(0,8)).join(',')!=='0,97,115,109,1,0,0,0')throw staged('WASM_PAYLOAD','runtime/decoded-wasm',Error('invalid Wasm length or magic'));
+ let rawHash;try{rawHash=await digest(wasm);}catch(e){throw staged('WASM_DIGEST','runtime/decoded-wasm',e);}if(rawHash!==m.wasmRaw.sha256)throw new IntegrityError('runtime/decoded-wasm',m.wasmRaw.sha256,rawHash);
+ function takeWasm(){requireOk(wasm instanceof Uint8Array,'Wasm bytes already handed off');const bytes=wasm;wasm=null;return bytes;}
  const fixtureIds=m.fixtures.map(f=>f.id);
  async function fixture(id){
   const f=m.fixtures.find(f=>f.id===id);requireOk(f,'unknown named fixture');
   return new TextDecoder('utf-8',{fatal:true}).decode(await verifiedBytes(base,f));
  }
- return {script,wasm,version:m.version,profile:m.profile,textBackend:m.textBackend||'fallback',domainFixtures:m.domainFixtures===true,sourceReader:m.sourceReader===true,text,ciHarness:m.ciHarness,fixtures:fixtureIds,fixture,moduleFailure,modules:()=>verifiedStream(base,m.modules,(n,total)=>progress('Module download',n,total),moduleFailure),dispose:()=>URL.revokeObjectURL(wasm)};
+ return {script,takeWasm,wasmInput:m.wasmInput,version:m.version,profile:m.profile,textBackend:m.textBackend||'fallback',domainFixtures:m.domainFixtures===true,sourceReader:m.sourceReader===true,text,ciHarness:m.ciHarness,fixtures:fixtureIds,fixture,moduleFailure,modules:()=>verifiedStream(base,m.modules,(n,total)=>progress('Module download',n,total),moduleFailure),dispose:()=>{wasm=null;}};
 }
 g.ProgredChunks={prepare,prepareText,manifest,verifiedStream,verifiedBytes};
 })(globalThis);

@@ -6,7 +6,8 @@ let capture=null,ready=false,busy=false,runtime=null,started=false,activeFixture
 const post=(type,data={})=>self.postMessage({type,...data});
 let phase='worker-created';
 function phaseAt(next){phase=next;post('phase',{phase});}
-function fail(error){const e=error||Error('Unknown worker failure');ready=false;post('error',{data:String(e.message||e),phase,code:e.code||'RUNTIME_ERROR',path:e.path||null,expected:e.expected||null,actual:e.actual||null});}
+function fail(error){const e=error||Error('Unknown worker failure');ready=false;post('error',{data:String(e.message||e),phase,code:e.code||'RUNTIME_ERROR',path:e.path||null,assetStage:e.assetStage||null,originalName:e.originalName||e.name||null,expected:e.expected||null,actual:e.actual||null});}
+function tagged(code,path,e){if(e?.code)return e;const err=new Error(code+' '+path+': '+String(e?.message||e));err.code=code;err.path=path;err.originalName=e?.name||null;return err;}
 function onLine(text){
   if(capture){
     if(text.startsWith('@@PROGRED@@')){try{capture.packets.push(JSON.parse(text.slice(11)))}catch(e){}}
@@ -37,36 +38,43 @@ self.onmessage=async({data:m})=>{
  finally{capture=null;busy=false}
 };
 async function boot(){
- if(!crossOriginIsolated||typeof SharedArrayBuffer!=='function')throw Error('Cross-origin isolation required');
+ phaseAt('checking-isolation');
+ if(!crossOriginIsolated||typeof SharedArrayBuffer!=='function')throw tagged('ISOLATION_REQUIRED','worker',Error('Cross-origin isolation and SharedArrayBuffer required'));
  phaseAt('preparing-runtime');
  runtime=await ProgredChunks.prepare(base,self.PROGRED_RELEASE,(label,n,total)=>post('progress',{data:label+': '+Math.round(n/1048576)+' / '+Math.round(total/1048576)+' MiB'}));
  phaseAt('wasm-verified');
  let pthreadScript=runtime.script;
  if(runtime.textBackend==='browser'){
-  importScripts(runtime.text.core);
-  await ProgredBrowserText.loadFonts(runtime.text.fonts);
-  pthreadScript=ProgredBrowserText.pthreadBootstrap({core:runtime.text.core,glue:runtime.script,fonts:runtime.text.fonts});
+  phaseAt('browser-text-bootstrap');
+  try{importScripts(runtime.text.core);}catch(e){throw tagged('TEXT_CORE_IMPORT',runtime.text.core,e);}
+  try{await ProgredBrowserText.loadFonts(runtime.text.fonts);}catch(e){throw tagged('FONT_LOAD',runtime.text.fonts.map(f=>f.path).join(','),e);}
+  try{pthreadScript=ProgredBrowserText.pthreadBootstrap({core:runtime.text.core,glue:runtime.script,fonts:runtime.text.fonts});}catch(e){throw tagged('PTHREAD_BOOTSTRAP','browser-text',e);}
  }
  self.Module={
   noInitialRun:true, INITIAL_MEMORY:2048*1024*1024,
-  locateFile:p=>{if(p==='lean.wasm')return runtime.wasm;throw Error('Unexpected runtime file '+p);},
+  // Exact-size buffer; Emscripten can wrap it as a Uint8Array view without copying.
+  wasmBinary:runtime.takeWasm().buffer,
+  // Emscripten resolves the filename before instantiateAsync. The
+  // standard Emscripten byte input must consume bytes instead; sentinel never served.
+  locateFile:p=>{if(p==='lean.wasm')return new URL('runtime/verified-wasm-bytes-only.wasm',base).href;throw Error('Unexpected runtime file '+p);},
   mainScriptUrlOrBlob:pthreadScript,
   print:onLine,printErr:onLine,
   preRun:[()=>{const fs=Module.FS;for(const d of ['/lib','/lib/lean','/workspace','/bin'])try{fs.mkdir(d)}catch(e){};Module.ENV.LEAN_PATH='/lib/lean';fs.chdir('/workspace')}],
   onRuntimeInitialized:async()=>{
    try{
-    phaseAt('runtime-initialized');Module._emscripten_runtime_keepalive_push?.();
+    phaseAt('runtime-initialized');delete Module.wasmBinary;Module._emscripten_runtime_keepalive_push?.();
+    phaseAt('loading-modules');
     await loadLibraryArchive(Module.FS,runtime.modules(),(files,bytes)=>post('progress',{data:`Loaded ${files} files / ${Math.round(bytes/1048576)} MiB`}));
     if(runtime.textBackend==='browser'){
      if(Module._deui_browser_text_ready?.()!==1)throw Error('Actual Wasm browser text externs not ready');
     }else if(typeof Module._deui_browser_text_ready==='function')throw Error('Wasm text backend mismatch');
-    Module._lean_initialize_runtime_module();Module._lean_initialize();check(Module._initialize_Progred_WasmExecutable(1),'app init');
+    phaseAt('initializing-lean');Module._lean_initialize_runtime_module();Module._lean_initialize();check(Module._initialize_Progred_WasmExecutable(1),'app init');
     Module._lean_io_mark_end_initialization();if(Module._lean_init_task_manager_using)Module._lean_init_task_manager_using(2);else Module._lean_init_task_manager?.();
     Module._lean_enable_initializer_execution?.();check(Module._lean_init_search_path(),'search path');ready=true;phaseAt('editor-ready');post('ready',{version:runtime.version,profile:runtime.profile,textBackend:runtime.textBackend,domainFixtures:runtime.domainFixtures,sourceReader:runtime.sourceReader,fixtures:runtime.fixtures});
-   }catch(e){fail(runtime?.moduleFailure?.error||e)}
-  },onAbort:e=>fail(runtime?.moduleFailure?.error||e)
+   }catch(e){fail(runtime?.moduleFailure?.error||tagged('LEAN_STARTUP',phase,e))}
+  },onAbort:e=>fail(runtime?.moduleFailure?.error||tagged('WASM_RUNTIME_ABORT',phase,e))
  };
  // Same-origin script URL is content-addressed and checked above; retain for pthread startup.
- phaseAt('runtime-script-executing');importScripts(runtime.script);
+ phaseAt('runtime-script-executing');try{importScripts(runtime.script);}catch(e){throw tagged('GLUE_IMPORT',runtime.script,e);}
 }
 boot().catch(e=>{runtime?.dispose();fail(e)});

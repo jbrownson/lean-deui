@@ -44,7 +44,17 @@ PY
  "-sEXPORTED_FUNCTIONS=@$PWD/aot-spike/app/exports.txt" \
  -sEXPORTED_RUNTIME_METHODS=ccall,callMain,FS,ENV,getValue,setValue,stringToNewUTF8,UTF8ToString \
  -sSTACK_SIZE=16777216 -sINITIAL_MEMORY=67108864 -sMAXIMUM_MEMORY=4294967296 -sPTHREAD_POOL_SIZE=4 -sALLOW_MEMORY_GROWTH=1 \
- -sINCOMING_MODULE_JS_API=print,printErr,setStatus,locateFile,mainScriptUrlOrBlob,INITIAL_MEMORY,wasmMemory,noInitialRun,preRun,onRuntimeInitialized,onAbort,onExit,arguments,ENV \
+ -sINCOMING_MODULE_JS_API=print,printErr,setStatus,locateFile,mainScriptUrlOrBlob,INITIAL_MEMORY,wasmMemory,wasmBinary,noInitialRun,preRun,onRuntimeInitialized,onAbort,onExit,arguments,ENV \
  -sEXCEPTION_STACK_TRACES=1 -o aot-spike/app/lean.js
+# Static worker now supplies verified raw bytes through the standard
+# incoming Module API. Fail before packaging if glue omits that contract.
+python3 - <<'PY'
+from pathlib import Path
+import re
+s=Path('aot-spike/app/lean.js').read_text()
+assert re.search(r'\bwasmBinary\s*=\s*Module(?:\["wasmBinary"\]|\.wasmBinary)',s), 'Emscripten glue missing Module.wasmBinary assignment'
+assert re.search(r'\binstantiateAsync\(\s*wasmBinary\s*,\s*wasmBinaryFile\s*,',s), 'Unexpected Emscripten main instantiate path'
+print('Verified Emscripten incoming wasmBinary hook')
+PY
 printf '{"type":"commonjs"}\n' >aot-spike/app/package.json
 ls -lh aot-spike/app/lean.*
