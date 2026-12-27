@@ -617,6 +617,7 @@ async function progressiveProbe(){
  };
  const exact=async()=>{
   const r=await send([],'checkProgressiveReference');
+  requireCheck(JSON.stringify(r.deferredDisplayOrder)===JSON.stringify(['analytic field view','machined cube preview','knurl passes preview','CAM preview']),'actual display schedule differs');
   requireCheck(images().some(im=>im.cols===96&&im.rows===96&&im.hex===r.rgba),'actual final analytic bytes differ');
   requireCheck(!(frame.progressive||[]).length&&!window.editor.texts().some(t=>t.text.includes('Progressive')),'final still provisional');
   return r;
@@ -646,6 +647,7 @@ async function progressiveProbe(){
   }
   requireCheck(b.ack<5000&&undoAck<5000,'input blocked on renderer');
   return {verified:true,actualProgressive:true,exactFinalRaster:true,exactGidUndo:true,exactTypedGcode:true,
+    deferredDisplayOrder:reference.deferredDisplayOrder,
     inputAckMs:b.ack,firstPartialMs:first.at-b.start,firstSamples:first.samples,settledMs:settled,
     rapidInputAckMs:c.ack,rapidUndoAckMs:undoAck,obsoleteGeneration:obsolete.generation,
     observedStages:events.filter(e=>e.items.length).map(e=>e.items)};

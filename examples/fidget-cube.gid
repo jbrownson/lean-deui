@@ -1588,7 +1588,7 @@
               drawing_width: {isa: u64, bytes: 0x6801000000000000},
               drawing_height: {isa: u64, bytes: 0xfa00000000000000},
               drawing_shapes: [
-                {isa: call, function: cam_preview},
+                {isa: async, expression: {isa: call, function: cam_preview}},
               ],
             },
             {isa: call, function: faint, faint_content: "Sampled preview only. Review fixtures and simulate before machining."},

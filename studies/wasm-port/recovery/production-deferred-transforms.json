@@ -1,0 +1,7 @@
+[
+  {
+    "file": "examples/fidget-cube.gid",
+    "old": "              drawing_shapes: [\n                {isa: call, function: cam_preview},\n              ],",
+    "next": "              drawing_shapes: [\n                {isa: async, expression: {isa: call, function: cam_preview}},\n              ],"
+  }
+]

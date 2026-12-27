@@ -25,6 +25,8 @@ stock_checks = "Spike/StockMemoChecks.lean"
 progressive_path = "studies/wasm-port/recovery/production-progressive-transforms.json"
 progressive_module = "Progred/ProgressiveRaster.lean"
 progressive_tested = "0f363af206d5087e814d8bf5c2ba6f239640ea83"
+deferred_path = "studies/wasm-port/recovery/production-deferred-transforms.json"
+schedule_checks = "Spike/ProgressiveScheduleCheck.lean"
 
 def git(*args):
     return subprocess.check_output(["git", "-C", str(repo), *args])
@@ -40,6 +42,10 @@ stock_transforms = json.loads(stock_bytes)
 progressive_bytes = git("show", "HEAD:" + progressive_path)
 assert progressive_bytes == (repo / progressive_path).read_bytes()
 progressive_transforms = json.loads(progressive_bytes)
+deferred_bytes = git("show", "HEAD:" + deferred_path)
+assert deferred_bytes == (repo / deferred_path).read_bytes()
+deferred_transforms = json.loads(deferred_bytes)
+assert len(deferred_transforms) == 1 and deferred_transforms[0]["file"] == "examples/fidget-cube.gid"
 progressive_names = {"Progred/Display.lean", "Progred/Boxed.lean", "Progred/NativeField.lean", "Progred/Outside.lean"}
 assert {t["file"] for t in progressive_transforms} == progressive_names
 assert {t["file"] for t in stock_transforms} == expected | {"Progred/CAD.lean"}
@@ -48,7 +54,7 @@ assert {t["file"] for t in column_transforms} == {"Progred/CAD.lean", "lakefile.
 assert {t["file"] for t in links} == {"Progred/Prelude.lean", "Progred/Outside.lean"}
 updated = {}
 
-for t in memo_transforms + column_transforms + links + stock_transforms + progressive_transforms:
+for t in memo_transforms + column_transforms + links + stock_transforms + progressive_transforms + deferred_transforms:
     name = t["file"]
     if name == "lakefile.lean":
         continue  # the 32-bit source archive does not include Lake
@@ -92,7 +98,9 @@ new = b"if !(\xe2\x86\x90 isCurrent) then return none"
 assert stage_core.count(old) == 3
 stage_core = stage_core.replace(old, new)
 updated[progressive_module] = stage_core + b"\nend Progred.ProgressiveRaster\n"
-assert set(updated) == expected | {"Progred/CAD.lean", column_module, symbolic, stock_checks, progressive_module} | progressive_names
+updated[schedule_checks] = git("show", "HEAD:" + schedule_checks)
+assert updated[schedule_checks] == (repo / schedule_checks).read_bytes()
+assert set(updated) == expected | {"Progred/CAD.lean", column_module, symbolic, stock_checks, progressive_module, schedule_checks} | progressive_names
 
 # Validate the entire transaction before writing any changed file.
 for name, result in updated.items():
@@ -104,6 +112,7 @@ manifest = {
     "productionStockTransforms": sha256(stock_bytes).hexdigest(),
     "testedProgressiveSource": progressive_tested,
     "productionProgressiveTransforms": sha256(progressive_bytes).hexdigest(),
+    "productionDeferredTransforms": sha256(deferred_bytes).hexdigest(),
     "productionCommit": git("rev-parse", "HEAD").decode().strip(),
     "files": {name: sha256(result).hexdigest() for name, result in sorted(updated.items())}
 }

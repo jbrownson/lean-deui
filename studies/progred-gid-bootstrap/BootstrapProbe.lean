@@ -1,5 +1,6 @@
 import Spike.BootstrapSyntax
 import Lean.Util.CollectAxioms
+import Lean.Meta.Eval
 
 open Lean Progred
 open Lean.Elab Lean.Meta
@@ -84,7 +85,7 @@ def writeGid (file : System.FilePath) (doc : Document) : IO Unit :=
   IO.FS.writeFile file (GidText.write doc Builtin.library)
 
 def loadGid (file : System.FilePath) : IO Document := do
-  getOK (GidText.parse (← IO.FS.readFile file))
+  getOK (← GidText.parse (← IO.FS.readFile file))
 
 def reportErrors (c : Compilation) : IO Unit := do
   for m in c.messages.toList do

@@ -27,7 +27,7 @@ replace_exact('Progred/WasmSession.lean','''      ("dirty", toJson s.window.m.di
   else if op == "checkCncFixture" then
     emit (← WasmForwardChecks.checkCncFixture s.runtime s.window.m.doc)
   else if op == "checkProgressiveReference" then
-    emit (← WasmForwardChecks.checkProgressiveReference s.runtime s.window.m.doc)
+    emit (← WasmForwardChecks.checkProgressiveReference s.runtime s.window.m)
   else
     let w ← Outside.batch''')
 # Current-only actual scene metadata. Historical baseline has no progress variant.

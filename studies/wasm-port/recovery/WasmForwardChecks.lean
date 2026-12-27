@@ -1,6 +1,7 @@
 import Progred.CamExport
 import Progred.Outside
 import Spike.StockMemoChecks
+import Spike.ProgressiveScheduleCheck
 import Lean.Data.Json
 import Deui.WebWire
 
@@ -74,7 +75,9 @@ unsafe def checkCncFixture (rt : Run.Runtime) (doc : Document) : IO Json := do
 
 /-- Read-only exact reference for the actual current GID; no progressive
 path, no machine IO. CI retains only byte-equality evidence, not raw code. -/
-unsafe def checkProgressiveReference (rt : Run.Runtime) (doc : Document) : IO Json := do
+unsafe def checkProgressiveReference (rt : Run.Runtime) (m : Model) : IO Json := do
+  let order ← ProgressiveScheduleCheck.check m
+  let doc := m.doc
   let r ← CamExport.eval rt doc "analytic field view" [] Prelude.AnalyticFieldRequest
     (mkConst ``Prelude.AnalyticFieldRequest)
   let some rgba := Prelude.implicitRGBA r.field.run r.size r.material (min r.resolution 96)
@@ -84,6 +87,7 @@ unsafe def checkProgressiveReference (rt : Run.Runtime) (doc : Document) : IO Js
   let program ← match result with
     | .ok p => pure p
     | .error e => throw (IO.userError e)
-  return Json.mkObj [("rgba",toJson (WebWire.hexBytes rgba)),("gcode",toJson program.gcode)]
+  return Json.mkObj [("rgba",toJson (WebWire.hexBytes rgba)),("gcode",toJson program.gcode),
+    ("deferredDisplayOrder",toJson order)]
 
 end Progred.WasmForwardChecks
