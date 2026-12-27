@@ -1,11 +1,15 @@
 import Lake
 open Lake DSL
 
+/-- Darwin exposes dlopen/dlsym via libSystem; ELF needs libdl. -/
+private def nativeDlLinkArgs : Array String :=
+  if System.Platform.isOSX then #[] else #["-ldl"]
+
 package «lean-deui» where
   testDriver := "progred_play"
   testDriverArgs := #["smoke"]
   -- The text's native side opens HarfBuzz with `dlopen`.
-  moreLinkArgs := #["-ldl"]
+  moreLinkArgs := nativeDlLinkArgs
 
 /-- The library: edits, incremental functions, scenes, the column. -/
 @[default_target]
@@ -81,19 +85,19 @@ target libscreen pkg : System.FilePath := do
 lean_exe todo_window where
   root := `Examples.TodoWindow
   moreLinkObjs := #[libscreen]
-  moreLinkArgs := #["-ldl"]
+  moreLinkArgs := nativeDlLinkArgs
 
 /-- The to-do list with 10,000 items, in a window. -/
 lean_exe todo_long where
   root := `Examples.TodoLong
   moreLinkObjs := #[libscreen]
-  moreLinkArgs := #["-ldl"]
+  moreLinkArgs := nativeDlLinkArgs
 
 /-- Boxes in a window: forms chosen for its width. -/
 lean_exe boxes_window where
   root := `Examples.Boxes
   moreLinkObjs := #[libscreen]
-  moreLinkArgs := #["-ldl"]
+  moreLinkArgs := nativeDlLinkArgs
 
 /-- Embedded inputs belong only to the leaf modules that read them with
 `include_str`. Trace the actual bytes, including line endings, because
@@ -156,13 +160,13 @@ lean_exe progred where
   root := `Progred.Main
   supportInterpreter := true
   moreLinkObjs := #[libscreen]
-  moreLinkArgs := #["-ldl"]
+  moreLinkArgs := nativeDlLinkArgs
 
 /-- Times the editor on files, with no window. -/
 lean_exe progred_measure where
   root := `Spike.Measure
   moreLinkObjs := #[libscreen]
-  moreLinkArgs := #["-ldl"]
+  moreLinkArgs := nativeDlLinkArgs
 
 /-- What the tools that run the editor with no window share, and the
 candidate laws (`Spike/Candidates.lean`): statements with no proofs, built
@@ -232,7 +236,7 @@ lean_exe progred_web where
 lean_exe raster_window where
   root := `Spike.RasterWindow
   moreLinkObjs := #[libscreen]
-  moreLinkArgs := #["-ldl"]
+  moreLinkArgs := nativeDlLinkArgs
 
 /-- Import actual Lean syntax trees as editable, lossless GID source blocks. -/
 lean_exe progred_lean where

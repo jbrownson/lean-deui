@@ -8,6 +8,7 @@ on:
       - 'native/screen.c'
       - 'native/text.c'
       - 'Spike/NativeDependencies.lean'
+      - 'lakefile.lean'
   workflow_dispatch:
   workflow_call:
 permissions:
