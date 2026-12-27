@@ -489,7 +489,12 @@ def leanSourceProjection (v : Value) : Value :=
   | some tree =>
     let refs := if (v.field? LeanData.references).isSome then
       [row [faint "Uses at import:", part LeanData.references.hex]] else []
-    column ([part Kinds.name.hex, pad 4 (column (sourceLines tree.runs))] ++ refs ++
+    let source := match LeanData.theoremParts? tree with
+      | some (statement, proof) =>
+        column [column (sourceLines (LeanData.piecesRuns statement)),
+          indent (column [faint "Proof body", column (sourceLines (LeanData.piecesRuns proof))])]
+      | none => column (sourceLines tree.runs)
+    column ([part Kinds.name.hex, pad 4 source] ++ refs ++
       [part LeanData.syntaxTree.hex])
 
 def indexedMachiningProgram (f : CAD.Field) (stock radius stepover stepdown floor allowance clearance : Float)

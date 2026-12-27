@@ -1,6 +1,7 @@
 import Progred.Slim
 import Progred.Derived.Tree
 import Progred.ViewLaws
+import Progred.Prelude
 
 /-! Focused regression checks for syntax-directed notation. These check
 both operator binding decisions and the actual GID value classification;
@@ -96,3 +97,57 @@ private def sourceLook (_ : CellId) : Option Value := some (Value.ofKind LeanDat
   (.around .paren (.slot 0))
 
 end Progred
+
+namespace Progred.LeanData
+
+private def testLeaf (tag spelling : String) : Piece :=
+  .leaf tag spelling.toUTF8.data.toList
+
+/-- A declaration wrapper as emitted by the actual importer. The binder
+deliberately contains an assignment token, which must not split the
+theorem before the conclusion. -/
+private def testTheorem (keywordSpelling assignment : String)
+    (bodyKind : String := "Lean.Parser.Command.declValSimple") : Piece :=
+  .node "Lean.Parser.Command.declaration" [
+    testLeaf "trivia" "\n\n",
+    .node "Lean.Parser.Command.declaration" [
+      .node "Lean.Parser.Command.theorem" [
+        testLeaf "token" keywordSpelling,
+        testLeaf "trivia" " ",
+        .node "Lean.Parser.Command.declId" [testLeaf "identifier" "sample"],
+        .node "Lean.Parser.Command.declSig" [
+          testLeaf "trivia" " (n : Nat ",
+          testLeaf "token" ":=",
+          testLeaf "trivia" " 1) : n = n "],
+        .node bodyKind [testLeaf "token" assignment, testLeaf "trivia" " ",
+          .node "Lean.Parser.Term.byTactic" [testLeaf "token" "by", testLeaf "trivia" " rfl"]]]],
+    testLeaf "trivia" "\n"]
+
+#guard (theoremParts? (testTheorem "theorem" ":=")).any (fun (statement, proof) =>
+  piecesBytes statement == "\n\ntheorem sample (n : Nat := 1) : n = n ".toUTF8.data.toList &&
+  piecesBytes proof == ":= by rfl\n".toUTF8.data.toList)
+#guard (theoremParts? (testTheorem "def" ":=")).isNone
+#guard (theoremParts? (testTheorem "theorem" "=")).isNone
+#guard (theoremParts? (testTheorem "theorem" ":=" "Lean.Parser.Command.declValEqns")).isNone
+#guard (theoremParts? (testLeaf "unparsed" "theorem sample : True := by trivial")).isNone
+
+private partial def containsProofHeading : Node → Bool
+  | .faint label => label == "Proof body"
+  | .row children | .column children | .either children => children.any containsProofHeading
+  | .indent child | .pad _ child | .center child | .border child => containsProofHeading child
+  | .panes left right => containsProofHeading left || containsProofHeading right
+  | _ => false
+
+/- Actual projection fields, not a painted copy: the theorem heading,
+semantic dependency list and editable syntax tree remain in order. -/
+#guard (Node.read (Prelude.leanSourceProjection
+    (blockValue "theorem sample" (testTheorem "theorem" ":=") [Kinds.name]))).any
+      (fun layout => Boxed.layoutFields layout == [Kinds.name, references, syntaxTree] &&
+        containsProofHeading layout)
+
+#guard (Node.read (Prelude.leanSourceProjection
+    (blockValue "theorem sample" (testTheorem "def" ":=") [Kinds.name]))).any
+      (fun layout => Boxed.layoutFields layout == [Kinds.name, references, syntaxTree] &&
+        !containsProofHeading layout)
+
+end Progred.LeanData

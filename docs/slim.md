@@ -37,6 +37,30 @@ names, types and custom domains, uses a typographic minus, and can present the
 same Boolean predicate as `<` even though the evaluator elaborates it to a
 `decide` expression. Lean source import/export is a separate task.
 
+## Reading imported Lean theorems
+
+The source reader can present the statement of an imported theorem as the
+primary reading region and its proof as an indented **Proof body**. It uses
+the imported parser's declaration-value boundary, not a search for `:=`
+(which can also occur inside a dependent binder or nested expression).
+A successful split retains every byte of the original source, including
+comments, modifiers and whitespace. Unrecognized, recovered, or
+token-edited declaration boundaries fall back to the full source projection.
+
+The editable declaration heading and syntax tree, and resolved
+*Uses at import* references, keep their original slots and GID identities.
+The heading can repeat the name in the statement; it remains a selectable
+name, not ornamental text. The proof body is a reading aid, not an assertion
+that the syntax snapshot (especially after editing) elaborates or proves
+anything. Exact source export is independent of this presentation; Plain
+and Raw continue to expose the original graph.
+
+The theorem byte-recombination law and actual imported Toolpaths fixture
+were tested in the isolated native theorem study: 25 declaration blocks,
+four theorem partitions, exact 4,787-byte export, and multi-width
+selection/navigation. The current-profile browser source overlay includes these same verified
+native source files; its source-reader regression checks the resulting view.
+
 ## Confidence and performance
 
 `Progred.Slim` contains the pure binding decisions and theorems about weaker

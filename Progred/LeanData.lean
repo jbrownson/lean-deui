@@ -84,6 +84,69 @@ def piecesRuns : List Piece → List (String × String)
   | p :: rest => p.runs ++ piecesRuns rest
 end
 
+/-- A parser tag belongs to the syntax snapshot, not a fresh elaboration. -/
+def Piece.category : Piece → String
+  | .leaf category _ | .node category _ => category
+
+private def exactToken (word : String) : Piece → Bool
+  | .leaf tag bytes => tag == "token" && bytes == word.toUTF8.data.toList
+  | _ => false
+
+/-- Keep every sibling around the first matching parser node. -/
+private def cutFirst (pred : Piece → Bool) :
+    List Piece → Option (List Piece × Piece × List Piece)
+  | [] => none
+  | p :: rest =>
+    if pred p then some ([], p, rest)
+    else (cutFirst pred rest).map fun (before, focus, after) => (p :: before, focus, after)
+
+/-- Peel only declaration wrappers, then split at a theorem's direct
+declaration-value node. Never search text for `:=`: it can occur inside
+a binder, type, documentation, or nested term. The exact keyword and
+assignment token must still agree with the imported tags after editing. -/
+private def theoremCandidate : Nat → Piece → Option (List Piece × List Piece)
+  | 0, _ => none
+  | n + 1, .node category parts => do
+    if category == "Lean.Parser.Command.theorem" then
+      let (before, body, after) ← cutFirst (fun p =>
+        p.category == "Lean.Parser.Command.declValSimple") parts
+      guard (before.any (fun p => p.category == "Lean.Parser.Command.declSig"))
+      guard (before.any (fun p => exactToken "theorem" p || exactToken "lemma" p))
+      let .node _ bodyParts := body | none
+      guard (bodyParts.head?.any (exactToken ":="))
+      return (before, body :: after)
+    else if category == "Lean.Parser.Command.declaration" then
+      let (before, wrapped, after) ← cutFirst (fun p =>
+        p.category == "Lean.Parser.Command.declaration" ||
+        p.category == "Lean.Parser.Command.theorem") parts
+      let (statement, proof) ← theoremCandidate n wrapped
+      return (before ++ statement, proof ++ after)
+    else none
+  | _, _ => none
+
+/-- Read a theorem's statement and proof as distinct presentation regions.
+Conservatively fall back to the original projection for unrecognized,
+recovered or edited syntax. Every success retains the complete byte
+spelling, including modifiers and comments. This is not a proof check. -/
+def theoremParts? (p : Piece) : Option (List Piece × List Piece) :=
+  (theoremCandidate 4 p).bind fun parts =>
+    if piecesBytes parts.1 ++ piecesBytes parts.2 = p.bytes then some parts else none
+
+theorem theoremParts_bytes (p : Piece) (parts : List Piece × List Piece)
+    (h : theoremParts? p = some parts) :
+    piecesBytes parts.1 ++ piecesBytes parts.2 = p.bytes := by
+  unfold theoremParts? at h
+  cases hc : theoremCandidate 4 p with
+  | none => simp [hc] at h
+  | some candidate =>
+    simp only [hc, Option.bind_some] at h
+    split at h
+    · rename_i hb
+      have he : candidate = parts := Option.some.inj h
+      rw [← he]
+      exact hb
+    · contradiction
+
 def blockPiece? (v : Value) : Option Piece := do
   let syntaxSection ← v.field? syntaxTree
   let some (.list parts) := syntaxSection.field? Kinds.sectionBody | none

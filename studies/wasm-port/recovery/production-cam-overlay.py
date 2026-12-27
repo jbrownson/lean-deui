@@ -100,7 +100,33 @@ stage_core = stage_core.replace(old, new)
 updated[progressive_module] = stage_core + b"\nend Progred.ProgressiveRaster\n"
 updated[schedule_checks] = git("show", "HEAD:" + schedule_checks)
 assert updated[schedule_checks] == (repo / schedule_checks).read_bytes()
-assert set(updated) == expected | {"Progred/CAD.lean", column_module, symbolic, stock_checks, progressive_module, schedule_checks} | progressive_names
+# The native theorem hierarchy study verified these exact three overlays,
+# including the byte-recombination theorem, actual source-reader scene,
+# navigation, smoke and fuzz. Apply after the prior production deltas,
+# before the complete native comparison. Historical Wasm stays untouched.
+theorem_tested = "96da084d69b4d822ac5fc940bee0a2edbee5f55e"
+theorem_snapshot = "d58fe55ad5e3dadf6b14091e4aba4b6409afeecf"
+theorem_study = "studies/progred-slim-theorem/"
+theorem_manifest = git("show", theorem_tested + ":" + theorem_study + "overlay-manifest.json")
+assert git("rev-parse", theorem_tested + ":" + theorem_study + "overlay-manifest.json").decode().strip() == "6f3bd402c60ab5024fc3f012d99e219b14d8bb9c"
+theorem_overlays = json.loads(theorem_manifest)
+assert theorem_overlays["snapshot"] == theorem_snapshot
+theorem_names = {"Progred/LeanData.lean", "Progred/Prelude.lean", "Progred/SlimChecks.lean"}
+assert len(theorem_overlays["files"]) == 3 and {t["path"] for t in theorem_overlays["files"]} == theorem_names
+for t in theorem_overlays["files"]:
+    name = t["path"]
+    assert git("rev-parse", theorem_snapshot + ":" + name).decode().strip() == t["base_blob_sha"]
+    if name not in updated:
+        archived = (project / name).read_bytes()
+        assert archived == git("show", base + ":" + name), "Wrong archived theorem source: " + name
+    else:
+        archived = updated[name]
+    assert archived == git("show", theorem_snapshot + ":" + name), "Wrong pre-theorem source: " + name
+    overlay_path = theorem_study + "overlay/" + name
+    assert git("rev-parse", theorem_tested + ":" + overlay_path).decode().strip() == t["overlay_blob_sha"]
+    updated[name] = git("show", theorem_tested + ":" + overlay_path)
+
+assert set(updated) == expected | {"Progred/CAD.lean", column_module, symbolic, stock_checks, progressive_module, schedule_checks} | progressive_names | theorem_names
 
 # Validate the entire transaction before writing any changed file.
 for name, result in updated.items():
@@ -113,6 +139,8 @@ manifest = {
     "testedProgressiveSource": progressive_tested,
     "productionProgressiveTransforms": sha256(progressive_bytes).hexdigest(),
     "productionDeferredTransforms": sha256(deferred_bytes).hexdigest(),
+    "testedSlimTheoremSource": theorem_tested,
+    "slimTheoremManifest": sha256(theorem_manifest).hexdigest(),
     "productionCommit": git("rev-parse", "HEAD").decode().strip(),
     "files": {name: sha256(result).hexdigest() for name, result in sorted(updated.items())}
 }

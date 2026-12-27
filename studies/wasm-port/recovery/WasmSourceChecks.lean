@@ -54,6 +54,7 @@ def check (m : Model) : IO Json := do
     | .ok p => pure p
     | .error e => throw (IO.userError e)
   let ids := pieces.map Prod.fst
+  let nTheorems := (pieces.filter fun (_, p) => (LeanData.theoremParts? p).isSome).length
   let refs ← ids.mapM (refsOf m.doc)
   let nRefs := refs.foldl (fun n rs => n + rs.length) 0
   let nRefBlocks := (refs.filter (!·.isEmpty)).length
@@ -68,11 +69,11 @@ def check (m : Model) : IO Json := do
   let selection := m.selectedCell.map CellId.hex
   return Json.mkObj [
     ("verified", toJson (file == "Progred/Toolpaths.lean" &&
-      pieces.length == 25 && byteCount == 4787 &&
+      pieces.length == 25 && byteCount == 4787 && nTheorems == 4 &&
       nRefBlocks == 16 && nRefs == 28 && refs.all (fun rs => rs.all ids.contains))),
     ("file", toJson file), ("byteCount", toJson byteCount),
     ("bytesHex", toJson bytesHex),
-    ("blocks", toJson pieces.length), ("referenceBlocks", toJson nRefBlocks),
+    ("blocks", toJson pieces.length), ("theoremPartitions", toJson nTheorems), ("referenceBlocks", toJson nRefBlocks),
     ("importReferences", toJson nRefs), ("proofChecked", toJson false),
     ("initialFoldCount", toJson defaults.length), ("closedCount", toJson totalClosed),
     ("firstClosed", toJson firstClosed), ("selectedCell", toJson selection),

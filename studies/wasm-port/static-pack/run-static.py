@@ -117,6 +117,11 @@ def probe(page,slug):
         assert r['initialImages']==r['undoImages'] and r['initialImages']!=r['editedImages']
     if slug=='editor-source':
         assert r['initial']==r['restored'] and not r['dirtyAfter'] and not r['dirtyUndo']
+        assert r['theoremPartitions']==4
+        hierarchy=r['theoremHierarchy']
+        assert hierarchy['verified'] and hierarchy['name']=='mapPaths_rows' and hierarchy['refolded']
+        assert hierarchy['statementY']<hierarchy['captionY']<hierarchy['proofY'] and hierarchy['indent']>0
+        assert not r['proofChecked'], 'Source presentation is not a proof validation'
         r['sourceExport']=source_probe(page,out,prefix,r)
     else:
         assert r['initial']==r['restored'] and r['initial']!=r['changed'] and r['dirtyAfter'] and not r['dirtyUndo']
