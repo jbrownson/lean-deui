@@ -1,0 +1,290 @@
+name: Progred exact stock and sweep benchmark
+on:
+  push:
+    branches: [dot/complete-progred]
+    paths: ['.github/workflows/progred-stock-fast.yml', 'studies/progred-stock-fast/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  PROGRED_WASM_PROFILE: current
+  PROGRED_WASM_TEXT: browser
+concurrency:
+  group: progred-stock-fast-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+
+  native:
+    if: github.ref == 'refs/heads/dot/complete-progred'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      LEAN_NUM_THREADS: "2"
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0, persist-credentials: false}
+      - name: Stage exact current native source
+        run: |
+          set -euo pipefail
+          mkdir stock-fast-native
+          git archive d58fe55ad5e3dadf6b14091e4aba4b6409afeecf | tar -xf - -C stock-fast-native
+          python3 studies/progred-stock-fast/apply.py native stock-fast-native
+      - name: Host prerequisites
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends build-essential zstd libharfbuzz-dev libicu-dev pkg-config
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/lean-4.34.0-linux.tar.zst
+          key: lean-native-caaa98356098c85dc0fcbbd28e1ec66f39eb6551829972b752ff20e1286b646b
+      - name: Exact official native toolchain
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/lean-4.34.0-linux.tar.zst"
+          if [ ! -f "$archive" ]; then
+            curl --fail --location --retry 3 https://github.com/leanprover/lean4/releases/download/v4.34.0/lean-4.34.0-linux.tar.zst --output "$archive"
+          fi
+          echo "caaa98356098c85dc0fcbbd28e1ec66f39eb6551829972b752ff20e1286b646b  $archive" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/lean-native"
+          tar --zstd -xf "$archive" -C "$RUNNER_TEMP/lean-native" --strip-components=1
+          echo "$RUNNER_TEMP/lean-native/bin" >> "$GITHUB_PATH"
+      - name: Native exact benchmark
+        working-directory: stock-fast-native
+        run: |
+          set -o pipefail
+          lake build stock_fast 2>&1 | tee native-stock-fast-build.log
+          .lake/build/bin/stock_fast examples/fidget-cube.gid 2>&1 | tee native-stock-fast-bench.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-stock-fast-evidence
+          retention-days: 3
+          if-no-files-found: warn
+          path: stock-fast-native/native-stock*.log
+  lean32:
+    if: github.ref == 'refs/heads/dot/complete-progred'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    defaults:
+      run: {shell: bash, working-directory: stock-fast-host/studies/wasm-port}
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0, persist-credentials: false}
+      - uses: actions/checkout@v4
+        with: {ref: 'd58fe55ad5e3dadf6b14091e4aba4b6409afeecf', path: stock-fast-host, fetch-depth: 0, persist-credentials: false}
+      - name: Host prerequisites
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends zstd unzip python3-venv binutils patch
+          python3 -m venv "$RUNNER_TEMP/progred-venv"
+          "$RUNNER_TEMP/progred-venv/bin/pip" install 'fonttools==4.59.2'
+          echo "$RUNNER_TEMP/progred-venv/bin" >> "$GITHUB_PATH"
+          df -h .; free -h
+      - uses: actions/cache@v4
+        id: native-toolchain
+        with:
+          path: |
+            stock-fast-host/studies/wasm-port/toolchain32
+            stock-fast-host/studies/wasm-port/deb32
+            stock-fast-host/studies/wasm-port/qemu
+          key: progred-i386-5d69741-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('stock-fast-host/studies/wasm-port/recovery/fetch-toolchains.sh', 'stock-fast-host/studies/wasm-port/recovery/fetch-i386.sh') }}
+      - name: Obtain pinned native compiler
+        if: steps.native-toolchain.outputs.cache-hit != 'true'
+        run: |
+          bash recovery/fetch-toolchains.sh native
+          bash recovery/fetch-i386.sh
+          find toolchain32 -type f ! -name ci-file-sha256.txt -print0 | sort -z | xargs -0 sha256sum > toolchain32/ci-file-sha256.txt
+      - name: Select direct i386 or QEMU
+        run: |
+          sha256sum -c toolchain32/ci-file-sha256.txt --quiet
+          chmod +x lean32
+          mode=$(python3 recovery/probe-lean32.py 2> recovery/ci-lean32-mode.log)
+          cat recovery/ci-lean32-mode.log
+          echo "PROGRED_LEAN32_MODE=$mode" >> "$GITHUB_ENV"
+          if [ "$mode" = direct ]; then jobs=2; else jobs=1; fi
+          echo "PROGRED_NATIVE_JOBS=$jobs" >> "$GITHUB_ENV"
+      - name: Reconstruct exact pinned source and current production overlay
+        run: |
+          bash recovery/prepare-project.sh "$GITHUB_WORKSPACE/stock-fast-host"
+          python3 "$GITHUB_WORKSPACE/studies/progred-stock-fast/apply.py" wasm "$PWD"
+          find project -type f \( -name '*.lean' -o -name '*.gid' -o -name '*.ttf' \) -not -path 'project/out/*' -print0 | sort -z | xargs -0 sha256sum > recovery/ci-source-sha256.txt
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            stock-fast-host/studies/wasm-port/project/out
+            stock-fast-host/studies/wasm-port/project/build-stamps
+            stock-fast-host/studies/wasm-port/aot-spike/generated
+          key: progred-stock-fast-source-${{ env.PROGRED_WASM_PROFILE }}-${{ env.PROGRED_WASM_TEXT }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            progred-stock-fast-source-${{ env.PROGRED_WASM_PROFILE }}-${{ env.PROGRED_WASM_TEXT }}-
+      - name: Elaborate proofs and generate actual C
+        run: |
+          set -o pipefail
+          targets=(Progred.WasmExecutable)
+          if [ "$PROGRED_WASM_PROFILE" = current ]; then targets+=(Progred.SlimChecks); fi
+          python3 -u recovery/measured.py python3 -u build32.py -j "$PROGRED_NATIVE_JOBS" --emit-c "${targets[@]}" 2>&1 | tee recovery/ci-build32.log
+          sha256sum -c recovery/ci-source-sha256.txt
+          test -s project/out/Progred/WasmExecutable.olean
+          test -s aot-spike/generated/Progred.WasmExecutable.c
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: |
+            stock-fast-host/studies/wasm-port/project/out
+            stock-fast-host/studies/wasm-port/project/build-stamps
+            stock-fast-host/studies/wasm-port/aot-spike/generated
+          key: progred-stock-fast-source-${{ env.PROGRED_WASM_PROFILE }}-${{ env.PROGRED_WASM_TEXT }}-${{ github.run_id }}-${{ github.run_attempt }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: lean32-stock-fast-closure
+          overwrite: true
+          retention-days: 3
+          compression-level: 3
+          path: |
+            stock-fast-host/studies/wasm-port/project/out
+            stock-fast-host/studies/wasm-port/project/logs
+            stock-fast-host/studies/wasm-port/project/build-stamps
+            stock-fast-host/studies/wasm-port/aot-spike/generated
+            stock-fast-host/studies/wasm-port/recovery/ci-*.log
+            stock-fast-host/studies/wasm-port/recovery/ci-source-sha256.txt
+            stock-fast-host/studies/wasm-port/project/ci-closure.json
+            stock-fast-host/studies/wasm-port/project/wasm-profile
+            stock-fast-host/studies/wasm-port/project/wasm-source-tree
+            stock-fast-host/studies/wasm-port/project/wasm-text-backend
+  wasm:
+    if: github.ref == 'refs/heads/dot/complete-progred'
+    needs: lean32
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    defaults:
+      run: {shell: bash, working-directory: stock-fast-host/studies/wasm-port}
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0, persist-credentials: false}
+      - uses: actions/checkout@v4
+        with: {ref: 'd58fe55ad5e3dadf6b14091e4aba4b6409afeecf', path: stock-fast-host, fetch-depth: 0, persist-credentials: false}
+      - name: Host prerequisites and Chromium
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends zstd unzip python3-venv cmake patch
+          python3 -m venv "$RUNNER_TEMP/progred-venv"
+          "$RUNNER_TEMP/progred-venv/bin/pip" install 'fonttools==4.59.2' 'playwright==1.55.0'
+          "$RUNNER_TEMP/progred-venv/bin/playwright" install --with-deps chromium
+          echo "$RUNNER_TEMP/progred-venv/bin" >> "$GITHUB_PATH"
+          df -h .; free -h
+      - run: |
+          bash recovery/prepare-project.sh "$GITHUB_WORKSPACE/stock-fast-host"
+          python3 "$GITHUB_WORKSPACE/studies/progred-stock-fast/apply.py" wasm "$PWD"
+      - uses: actions/download-artifact@v4
+        with: {name: lean32-stock-fast-closure, path: stock-fast-host/studies/wasm-port}
+      - name: Verify exact same source bytes
+        run: |
+          sha256sum -c recovery/ci-source-sha256.txt
+          test "$(cat project/wasm-profile)" = "$PROGRED_WASM_PROFILE"
+          test "$(cat project/wasm-text-backend)" = "$PROGRED_WASM_TEXT"
+          if [ "$PROGRED_WASM_PROFILE" = current ]; then
+            test -s project/wasm-production-overlay.json
+            cmp project/examples/fidget-cube.gid "$GITHUB_WORKSPACE/stock-fast-host/examples/fidget-cube.gid"
+            python3 recovery/verify-token-source.py "$GITHUB_WORKSPACE/stock-fast-host/Progred/GidText/Token.lean" project/Progred/GidText/Token.lean
+          else
+            test ! -e project/wasm-production-overlay.json
+          fi
+          test -s project/ci-closure.json
+          test -s project/out/Progred/WasmExecutable.olean
+          test -s aot-spike/generated/Progred.WasmExecutable.c
+      - uses: actions/cache@v4
+        id: wasm-toolchain
+        with:
+          path: |
+            stock-fast-host/studies/wasm-port/toolchain-wasm
+            stock-fast-host/studies/wasm-port/emsdk/upstream
+          key: progred-wasm-5d69741-em4.0.22-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('stock-fast-host/studies/wasm-port/recovery/fetch-toolchains.sh', 'stock-fast-host/studies/wasm-port/recovery/fetch-emsdk.sh') }}
+      - name: Obtain pinned Wasm compiler and SDK
+        if: steps.wasm-toolchain.outputs.cache-hit != 'true'
+        run: |
+          bash recovery/fetch-toolchains.sh wasm
+          bash recovery/fetch-emsdk.sh
+          find toolchain-wasm -type f ! -name ci-file-sha256.txt -print0 | sort -z | xargs -0 sha256sum > toolchain-wasm/ci-file-sha256.txt
+      - name: Configure SDK for this checkout
+        run: |
+          sha256sum -c toolchain-wasm/ci-file-sha256.txt --quiet
+          cat > emsdk/local-config.py <<CONFIG
+          LLVM_ROOT = '$PWD/emsdk/upstream/bin'
+          BINARYEN_ROOT = '$PWD/emsdk/upstream'
+          EMSCRIPTEN_ROOT = '$PWD/emsdk/upstream/emscripten'
+          NODE_JS = ['$(command -v node)']
+          CACHE = '$PWD/emsdk/upstream/emscripten/cache'
+          CONFIG
+          EM_CONFIG="$PWD/emsdk/local-config.py" emsdk/upstream/emscripten/emcc --version
+      - name: Fix runtime and build libuv
+        run: |
+          set -o pipefail
+          python3 -u recovery/measured.py bash recovery/fix-runtime.sh 2>&1 | tee recovery/ci-runtime-fix.log
+          python3 -u recovery/measured.py bash recovery/build-libuv.sh 2>&1 | tee recovery/ci-libuv.log
+      - name: Original and corrected runtime regression
+        run: |
+          set -o pipefail
+          python3 -u recovery/measured.py bash recovery/verify-wasm-runtime.sh 2>&1 | tee recovery/ci-runtime-regression.log
+      - name: Corrected compiler and actual dynamic Lean control
+        run: |
+          set -o pipefail
+          python3 -u recovery/measured.py bash recovery/relink-fixed-shell.sh 2>&1 | tee recovery/ci-slim-link.log
+          python3 recovery/check-link-symbols.py recovery/ci-slim-link.log
+          python3 browser-spike/prepare-manifests.py --require-aot
+          python3 browser-spike/pack.py init
+          WASM_PAGE='probe.html?kind=init&assetBase=/aot-spike/fixed-shell' python3 -u recovery/measured.py python3 -u browser-spike/run.py 2>&1 | tee recovery/ci-browser-init.log
+          cp browser-spike/probe-result.png browser-spike/fixed-init-verified.png
+      - name: Build actual editor objects and bounded AOT link
+        run: |
+          set -o pipefail
+          python3 -u recovery/measured.py python3 -u aot-spike/compile-objects.py --strict 2>&1 | tee recovery/ci-aot-objects.log
+          python3 -u recovery/measured.py bash recovery/link-aot-app.sh 2>&1 | tee recovery/ci-aot-link.log
+          python3 recovery/check-link-symbols.py recovery/ci-aot-link.log
+          python3 browser-spike/prepare-manifests.py --require-aot
+          python3 browser-spike/pack.py aot | tee recovery/ci-aot-package.log
+      - name: Exact component timings and pixel parity from actual editor
+        run: |
+          set -o pipefail
+          WASM_PAGE="editor.html?aot=1&forward=1&document=fidget-cube&text=browser&stockFast=1" python3 -u recovery/measured.py python3 -u browser-spike/run.py 2>&1 | tee recovery/ci-stock-fast-bench.log
+          python3 -c 'import json; assert json.load(open("browser-spike/stock-fast-evidence.json"))["verified"]'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: wasm-stock-fast-evidence
+          overwrite: true
+          retention-days: 3
+          compression-level: 3
+          path: |
+            stock-fast-host/studies/wasm-port/recovery/ci-*.log
+            stock-fast-host/studies/wasm-port/aot-spike/runtime-fixed/*.log
+            stock-fast-host/studies/wasm-port/aot-spike/object-logs
+            stock-fast-host/studies/wasm-port/aot-spike/app/exports.txt
+            stock-fast-host/studies/wasm-port/browser-spike/*.png
+            stock-fast-host/studies/wasm-port/browser-spike/*evidence*.json
+  report:
+    if: github.ref == 'refs/heads/dot/complete-progred'
+    needs: [native, wasm]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/download-artifact@v4
+        with: {name: native-stock-fast-evidence, path: stock-fast-result/native}
+      - uses: actions/download-artifact@v4
+        with: {name: wasm-stock-fast-evidence, path: stock-fast-result/browser}
+      - name: Validate matched component evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t native < <(find stock-fast-result/native -name 'native-stock-fast-bench.log' -type f)
+          mapfile -t browser < <(find stock-fast-result/browser -name 'stock-fast-evidence.json' -type f)
+          test "${#native[@]}" = 1
+          test "${#browser[@]}" = 1
+          python3 studies/progred-stock-fast/report.py "${native[0]}" "${browser[0]}" stock-fast-result/summary.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stock-fast-summary
+          retention-days: 3
+          path: stock-fast-result/summary.json

@@ -94,8 +94,8 @@ def extraFolds (doc : Document) : List (Path × Bool) :=
       entries.toList.filterMap fun (pos,v) => do
         let .cell id := v | none
         let record ← doc.definition? id
-        let section ← record.field? LeanData.syntaxTree
-        let .list body ← section.field? Kinds.sectionBody | none
+        let sourceSection ← record.field? LeanData.syntaxTree
+        let .list body ← sourceSection.field? Kinds.sectionBody | none
         let [(first,_)] := body.toList | none
         return (Display.entryAt pos ++ [.follow,.key LeanData.syntaxTree,
           .key Kinds.sectionBody,.element first,.key astKey],true)

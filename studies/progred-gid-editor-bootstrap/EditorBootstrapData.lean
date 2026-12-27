@@ -178,8 +178,8 @@ def blockAst (v : Value) : Except String Value := do
   let p ← blockPieceValue v
   let sec ← fieldOf p astKey
   let [ast] ← listOf (← fieldOf sec Kinds.sectionBody) | throw "Malformed compiler syntax section"
-  let seal ← natOf (← fieldOf p astSealKey)
-  unless seal == (valueSeal ast).toNat do throw "Unsupported direct edit to sealed compiler syntax (use supported token field)"
+  let expectedSeal ← natOf (← fieldOf p astSealKey)
+  unless expectedSeal == (valueSeal ast).toNat do throw "Unsupported direct edit to sealed compiler syntax (use supported token field)"
   return ast
 
 structure Chunk where
@@ -256,9 +256,9 @@ def checkChunk (doc : Document) (editable : CellId) (chunk : Chunk) : Except Str
     let some s := String.fromUTF8? ⟨chunk.raw.toArray⟩ | throw "Non-UTF8 scientific token"
     unless scientific s do
       throw s!"Invalid scientific literal at source anchor {chunk.anchor.hex}: expected digits e- digits"
-  | ("fixed",[len,seal]) =>
+  | ("fixed",[len,expectedSeal]) =>
     unless chunk.anchor != editable && (← natOf len) == chunk.raw.length &&
-        (← natOf seal) == (byteSeal chunk.raw).toNat do
+        (← natOf expectedSeal) == (byteSeal chunk.raw).toNat do
       throw s!"Unsupported edit at fixed source anchor {chunk.anchor.hex}"
   | _ => throw "Malformed source edit guard"
 
@@ -289,14 +289,14 @@ def toCompiler (editor : Document) : Except String Document := do
     cells := cells.insert ch.anchor (.blob ch.raw)
     if ch.anchor == editable then
       raw := String.fromUTF8? ⟨ch.raw.toArray⟩
-  let some raw := raw | throw "Missing authoritative scientific spelling"
+  let some actualSpelling := raw | throw "Missing authoritative scientific spelling"
   let originalHeader ← blockAst (← defnOf editor header)
   cells := cells.insert header originalHeader
   let mut marked := 0
   for id in commands do
     let ast ← blockAst (← defnOf editor id)
     let ("command",[pos,stx]) ← tagOf ast | throw "Malformed compiler command"
-    let (stx,n) ← restoreScientific editable raw anchors stx
+    let (stx,n) ← restoreScientific editable actualSpelling anchors stx
     marked := marked+n
     cells := cells.insert id (tagged "command" [pos,stx])
   unless marked == 1 do throw "Expected one source-backed scientific syntax atom"
