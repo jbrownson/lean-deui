@@ -187,18 +187,16 @@ private def compactHeadings (l : Look) (room : Pixels) (m : Model) (back : Box T
     [control (Menu.switchTag + (i + n - 1) % n) arrow "←",
      control i width title true, control (Menu.switchTag + (i + 1) % n) arrow "→"]
 
-/-- A stable, brief label for the projection currently drawn in the active pane. -/
+/-- A stable, brief label for a local inspection of the active pane. The normal view has no title prefix. -/
 def presetTitle : Preset → String
-  | .all => "All"
-  | .slim => "Slim"
-  | .plain => "Plain"
-  | .raw => "Raw GID"
-  | .exceptKinds _ => "Custom"
+  | .all => "Normal"
+  | .plain => "Inspect fields"
+  | .raw => "Inspect raw GID"
+  | .exceptKinds _ => "Inspect selected kinds"
 
 /-- Only the exact current preset is indicated; a per-kind override is not All. -/
 def commandPreset : Command → Option Preset
   | .presetAll => some .all
-  | .presetSlim => some .slim
   | .presetPlain => some .plain
   | .presetRaw => some .raw
   | _ => none
@@ -224,7 +222,7 @@ def menuBar (l : Look) (width : Pixels) (m : Model) : Box Target :=
       let readOnly := if (m.doc.definition? c).isSome then "" else " (read-only)"
       m.doc.shown m.library c ++ readOnly ++ "  ·  " ++ name
     | _ => name
-  let name := presetTitle m.preset ++ " · " ++ name
+  let name := if m.preset == .all then name else presetTitle m.preset ++ " · " ++ name
   let nameRoom := width - used - d.px 42
   let name := if nameRoom < d.px 48 then "" else shortened l nameRoom name
   let nameAt := width - l.wide name - d.px 14
@@ -454,7 +452,8 @@ private def referenceLine (l : Look) (inside : Pixels) (m : Model) (u : Graph.Us
 rows as fit. The footer and extra padding yield to the first result. -/
 def browserCapacity (l : Look) (height : Pixels) (view : BrowseView) : Nat :=
   let row := bandHeight l 26 + (if showLocation l height view then bandHeight l 20 else 0)
-  let room := if view == .sourceWorkspace || view.isCheck then browserRoom l height - l.density.px 52
+  let room := if view == .sourceWorkspace || view == .sourceWorkspacePath ||
+      (view matches .sourceFile _) || view.isCheck then browserRoom l height - l.density.px 52
     else browserRoom l height
   min 12 (max 1 (room.count / row.count))
 
@@ -472,7 +471,9 @@ def browserCard (l : Look) (width height : Pixels) (m : Model) (b : Browser) : B
     | .outline =>
       let source := (m.doc.root.bind (·.field? LeanData.sourceFile)).bind Value.text?
       (source.map (· ++ " · ")).getD "" ++ "Outline"
-    | .sourceWorkspace => "Trusted Lean workspace · import snapshot"
+    | .sourceWorkspace => "Lean workspace · import snapshot"
+    | .sourceWorkspacePath => "Open Lean workspace"
+    | .sourceFile path => "Import " ++ Model.nameOf path
     | .checkLean => "Check current authoritative GID"
     | .checkResults report => Graph.checkTitle report
     | .checkDiagnostic report index =>
@@ -488,12 +489,15 @@ def browserCard (l : Look) (width height : Pixels) (m : Model) (b : Browser) : B
     | .rename _ => "Rename"
     | .references c => "References to " ++ m.doc.shown m.library c
   let gap := d.px 4
-  let back := if b.history.isEmpty && (b.view == .catalog || b.view == .outline || b.view == .sourceWorkspace || b.view == .checkLean ||
+  let back := if b.history.isEmpty && (b.view == .catalog || b.view == .outline || b.view == .sourceWorkspace ||
+    b.view == .sourceWorkspacePath || (b.view matches .sourceFile _) || b.view == .checkLean ||
     (b.view matches .checkResults _))
     then [] else [("Back", Model.browserBack)]
   let buttons := if b.view == .catalog then [("Libraries", Model.browserLibraries)]
-    else if b.view == .libraries then [("All", Model.browserCatalog)] else []
-  let actions := back ++ buttons ++ [(if b.view == .checkLean then "Cancel" else "Close", Prompt.cancelTag)]
+    else if b.view == .libraries then [("All", Model.browserCatalog)]
+    else if b.view == .sourceWorkspace then [("Change folder", Model.browserSourceFolder)] else []
+  let actions := back ++ buttons ++ [(if b.view == .checkLean || b.view == .sourceWorkspacePath ||
+    (b.view matches .sourceFile _) then "Cancel" else "Close", Prompt.cancelTag)]
   let limit := Pixels.ofDevice ((inside.count - (actions.length - 1) * gap.count) / actions.length)
   let controls := actions.map fun (text, tag) => button l text tag false limit
   let controlsWidth := (Extent.beside .baseline gap (Box.naturals controls)).width
@@ -524,13 +528,19 @@ def browserCard (l : Look) (width height : Pixels) (m : Model) (b : Browser) : B
     else ((rows.drop first).take capacity).zipIdx.map fun (row, i) => line row (first + i)
   let count := if rows.isEmpty then "0" else s!"{b.choice + 1} / {rows.length}"
   let hint := if b.view == .sourceWorkspace then "Type to filter · ↑ ↓ select · Return import · Esc close"
+    else if b.view == .sourceWorkspacePath then "Enter a folder path · Return to trust · Esc cancel"
+    else if b.view matches .sourceFile _ then "Return to import · Esc cancel"
     else if b.view == .checkLean then "Return to check · Esc cancel"
     else if b.view.isCheck then "Type to filter · ↑ ↓ select · Return open · Esc close"
     else "Type to filter   ·   ↑ ↓ select   ·   Return open   ·   Esc close"
   let note (text : String) : Box Target :=
     l.band inside 20 fun _ => [l.words 0 .dim (shortened l inside text)]
   let notice := match b.view with
-    | .sourceWorkspace => [note "Import runs trusted Lean code. Opens an untitled GID snapshot."]
+    | .sourceWorkspace => [note (m.sourceFolder.getD "Trusted local folder"),
+      note "Choose a module to elaborate; opens an untitled GID snapshot."]
+    | .sourceWorkspacePath => [note "Choose a local folder you trust.",
+      note "Importing its Lean modules can execute compile-time code."]
+    | .sourceFile path => [note path, note "Only import source you trust: Lean can execute compile-time code."]
     | .checkLean =>
       [note "Trusted Lean elaboration can execute compile-time code.",
        note "Checks the unsaved graph directly. No document write or .olean output."]

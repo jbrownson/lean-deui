@@ -1108,8 +1108,6 @@ theorem perform_valid (r : Model.Reading) (m : Model) (c : Command) (hmenu : m.m
     exact (SilentStep.trans (change_silent m (.preset .plain) rfl (fun _ h => by cases h)) (restIfHidden_silent r _)).toValid
   | presetRaw =>
     exact (SilentStep.trans (change_silent m (.preset .raw) rfl (fun _ h => by cases h)) (restIfHidden_silent r _)).toValid
-  | presetSlim =>
-    exact (SilentStep.trans (change_silent m (.preset .slim) rfl (fun _ h => by cases h)) (restIfHidden_silent r _)).toValid
   | fieldDefinition =>
     simp only [Model.perform]
     split
@@ -1593,7 +1591,7 @@ theorem promptAccepted_valid (m : Model) (p : Prompt) (hp : m.prompt = some p) :
       · intro _; exact Or.inr rfl
     | save | saveAs | undo | redo | cut | copy | paste
     | goBack | goDefinition | fieldDefinition | findUses | browseCells | appendNat | browseOutline | checkLean
-    | selectParent | selectAll | collapse | expand | toggleProjection | presetAll | presetPlain | presetRaw | presetSlim | openBeside | splitPane | switchPane =>
+    | selectParent | selectAll | collapse | expand | toggleProjection | presetAll | presetPlain | presetRaw | openBeside | splitPane | switchPane =>
       refine ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, ?_, ?_⟩
       · intro _ hpn _; rw [hp] at hpn; cases hpn
       · intro _; exact Or.inr rfl

@@ -81,6 +81,8 @@ inductive Destination where
   | showUse (occurrence : Use)
   | copy (text : String)
   | openSource (path : String)
+  | openSourceRoot (path : String)
+  | openSourceFile (path : String)
   | runCheck
   | messageLine
 
@@ -240,6 +242,12 @@ def rows (m : Model) : BrowseView → List Row
   | .outline => outline m
   | .sourceWorkspace =>
     m.sourceModules.map fun path => ⟨path, "", .openSource path, none⟩
+  -- The path form's row is built in browseRows from the editable path.
+  | .sourceWorkspacePath => []
+  | .sourceFile path =>
+    if m.nativeSource then
+      [⟨"Trust & import source", "", .openSourceFile path, none⟩]
+    else []
   | .checkLean =>
     if m.nativeCheck && LeanData.isAuthoritative m.doc then
       [⟨"Run trusted Lean check", "Current unsaved graph", .runCheck, none⟩]

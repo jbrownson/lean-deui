@@ -108,19 +108,19 @@ def fieldsOf (k : CellId) : List CellId := cellsOf ((look k).bind (·.field? Kin
 projection, if that's a layout, or a function that has given this record
 one; `layouts` are what functions gave for the record. -/
 def projection (layouts : List ProjectionAnswer) (k : CellId) : Option Node :=
-  match look k with
-  | some d =>
-    if d.kind? != some Kinds.def_ then none
-    else
-      (d.field? Kinds.projection).bind fun p =>
-        let source := match p with
-          | .cell c => (look c).getD p
-          | _ => p
-        (Node.readProjection source).orElse fun _ =>
-          layouts.findSome? fun
-            | .computed f _ result => if f == source then Node.read result else none
-            | .layer .. => none
-  | none => none
+  (declaredProjection look k).bind fun p =>
+    let source := match p with
+      | .cell c => (look c).getD p
+      | _ => p
+    (Node.readProjection source).orElse fun _ =>
+      layouts.findSome? fun
+        | .computed f _ result => if f == source then Node.read result else none
+        | .layer .. => none
+
+theorem declared_of_projection (layouts : List ProjectionAnswer) (k : CellId) (node : Node)
+    (h : projection look layouts k = some node) : (declaredProjection look k).isSome = true := by
+  unfold projection at h
+  cases hdecl : declaredProjection look k <;> simp_all
 
 /-- The hole of an entry being added before the entry at a path, or at the
 entries' end for their path: the selection is pending and anchored there. -/
@@ -142,13 +142,14 @@ def cellOf : Option Value → List CellId
 itself if it's a cell; a record's labels, for their names, and the cells
 its fields hold. A notebook also names the entries field when it's missing. -/
 def stored (l : Label) : List CellId :=
-  match l.value with
-  | .cell c => [c]
-  | .record fields =>
-    let labels := if l.value.kind? == some Kinds.notebook then [Kinds.entries] else []
-    (labels ++ fields.toList.map (·.1)) ++
-      fields.toList.filterMap fun (_, x) => match x with | .cell c => some c | _ => none
-  | _ => []
+  l.hint.owner.toList ++
+    match l.value with
+    | .cell c => [c]
+    | .record fields =>
+      let labels := if l.value.kind? == some Kinds.notebook then [Kinds.entries] else []
+      (labels ++ fields.toList.map (·.1)) ++
+        fields.toList.filterMap fun (_, x) => match x with | .cell c => some c | _ => none
+    | _ => []
 
 /-- The label of a field the selection is adding to a record, which the
 record doesn't hold yet. -/
@@ -259,8 +260,8 @@ def layoutsFor (layouts : List ProjectionAnswer) (l : Label) : List ProjectionAn
   match l.deep with
   | some v =>
     let k := v.kind?
-    if k == some Kinds.evaluation then [] else layouts.filter fun
-      | .computed _ record _ => record == v
+    layouts.filter fun
+      | .computed _ record _ => record.kind? == k && record == v
       | .layer kind _ _ => k == some kind
   | none => []
 
@@ -750,7 +751,8 @@ theorem cellOf_field (fields : Record) (x : CellId) :
 theorem through_stored (l : Label) : ∀ k ∈ through l, k ∈ stored l := by
   intro k hk
   simp only [through] at hk
-  simp only [stored]
+  simp only [stored, List.mem_append]
+  apply Or.inr
   split at hk
   · exact hk
   · next fields hv =>

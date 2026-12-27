@@ -884,7 +884,15 @@ def foldable (preset : Preset) : Value → Bool
 /-- Standard containers and layouts with an actual owner-scoped
 disclosure use the same pane-local folding commands. -/
 def foldableHere (m : Model) (v : Value) : Bool :=
-  foldable m.preset v || m.projectedDisclosure v
+  match v with
+  | .record _ =>
+    let authored := m.preset.projected && (v.kind?.any fun k =>
+      !m.preset.hiddenKinds.contains k &&
+        (declaredProjection (m.doc.lookup? m.library) k).isSome)
+    if authored then m.projectedDisclosure v
+    else foldable m.preset v || m.projectedDisclosure v
+  | .list _ => true
+  | _ => false
 
 /-- Toggle the contents as displayed, including a temporarily revealed fold. -/
 def toggleContainer (m : Model) (path : Path) : Model :=
@@ -1057,6 +1065,7 @@ def holeDrawn (m : Model) (path : Path) : Bool :=
   | some (holder, .key l) =>
     -- Removing the final extra field leaves only the entry control.
     if holder.isEmpty && m.focus.isNone && (Display.notebookEntries? m.doc.root).isSome &&
+        !Display.authoredNotebook m.doc m.extraLib.val &&
         (Display.notebookFields m.doc.root matches .nil) then false
     else ((m.at? holder).map fun v => (places m v).contains l || l == Kinds.name).getD false
   | some (_, .element _) => true
@@ -1624,7 +1633,8 @@ def parentPath? (m : Model) : Option Path := do
   let sel ← m.selection
   guard (sel.stage == .label || !sel.path.isEmpty)
   let parent := if sel.stage == .label then sel.path else sel.path.dropLast
-  guard (parent.length ≥ 2 || (Display.notebookEntries? m.doc.root).isNone)
+  guard (parent.length ≥ 2 || (Display.notebookEntries? m.doc.root).isNone ||
+    Display.authoredNotebook m.doc m.extraLib.val)
   return parent
 
 /-- Inspect a selected value at its original path. On a cell or its name
@@ -1725,7 +1735,7 @@ structure BrowseReply where
   visit : Option Visit := none
   copy : Option String := none
   paste : Bool := false
-  source : Option String := none
+  source : Option OpenRequest := none
   check : Bool := false
 
 def browseReply (r : Reading) (m : Model) (answer : BrowseReply) : Model :=
@@ -1737,10 +1747,15 @@ def browseReply (r : Reading) (m : Model) (answer : BrowseReply) : Model :=
   | none =>
     { m with prompt := some (.browse answer.browser), menu := none, drag := none,
              copied := answer.copy.map Clip.plain <|> m.copied, pasteAsked := answer.paste || m.pasteAsked,
-             openAsked := answer.source.map OpenRequest.source <|> m.openAsked,
+             openAsked := answer.source <|> m.openAsked,
              checkAsked := answer.check || m.checkAsked }
 
 def browseRows (m : Model) (b : Browser) : List Graph.Row :=
+  if b.view == .sourceWorkspacePath then
+    if m.nativeSource && !b.query.text.trimAscii.isEmpty then
+      [⟨"Trust & open folder", "", .openSourceRoot b.query.text, none⟩]
+    else []
+  else
   let rows := Graph.rows m b.view
   let query := b.query.text
   if query.isEmpty then rows else
@@ -1782,19 +1797,28 @@ def chooseRow (r : Reading) (m : Model) (b : Browser) (index : Nat) : BrowseRepl
       { browser := b, visit := some ⟨some f, selection⟩ }
     | .showUse u => { browser := b, visit := some (useVisit r m u.path) }
     | .copy text => { browser := b, copy := some text }
-    | .openSource path => { browser := { b with problem := none }, source := some path }
+    | .openSource path => { browser := { b with problem := none }, source := some (.source path) }
+    | .openSourceRoot path => { browser := { b with problem := none }, source := some (.sourceRoot path) }
+    | .openSourceFile path => { browser := { b with problem := none }, source := some (.sourceFile path) }
     | .runCheck => { browser := b, check := m.nativeCheck && LeanData.isAuthoritative m.doc }
     | .messageLine => { browser := b }
 
 def browserBack : Nat := 3
 def browserCatalog : Nat := 4
 def browserLibraries : Nat := 5
+def browserSourceFolder : Nat := 6
 def browserRow : Nat := 10
+
+def sourceFolderBrowser (m : Model) : Browser :=
+  { view := .sourceWorkspacePath,
+    query := (Deui.Field.of (m.sourceFolder.getD m.sourceBase)).all }
 
 def browsePressed (r : Reading) (m : Model) (b : Browser) (on : Nat) : BrowseReply :=
   if on == browserBack then { browser := b.back }
   else if on == browserCatalog then { browser := b.enter .catalog }
   else if on == browserLibraries then { browser := b.enter .libraries }
+  else if on == browserSourceFolder && b.view == .sourceWorkspace && m.nativeSource then
+    { browser := m.sourceFolderBrowser }
   else if on >= browserRow then chooseRow r m b (on - browserRow)
   else { browser := b }
 
@@ -1814,8 +1838,10 @@ def browseKey (r : Reading) (m : Model) (b : Browser) (code mods : UInt32) : Bro
     else match fieldKey b.query code mods with
       | some (field, copy) => { browser := b.typed field, copy }
       | none => { browser := b }
-  if b.view == .checkLean then
+  if b.view == .checkLean || (b.view matches .sourceFile _) then
     if code == keyReturn then chooseRow r m b b.choice else { browser := b }
+  else if b.view == .sourceWorkspacePath then
+    if code == keyReturn then chooseRow r m b b.choice else edit ()
   else if b.view matches .rename _ then edit ()
   else if code == keyReturn then chooseRow r m b b.choice
   else if code == keyUp || code == keyDown then
@@ -1872,7 +1898,6 @@ def can (m : Model) : Command → Bool
   | .presetAll => m.preset != .all
   | .presetPlain => m.preset != .plain
   | .presetRaw => m.preset != .raw
-  | .presetSlim => m.preset != .slim
   | .openBeside => m.focusTarget?.isSome
   | .goDefinition => m.selectedCell.isSome
   | .fieldDefinition => m.selectedField?.isSome
@@ -1883,7 +1908,7 @@ def can (m : Model) : Command → Bool
   | .switchPane => m.split.isSome
   | .appendNat => m.canAppendNat && m.appendAsked.isNone
   | .checkLean => m.nativeCheck && LeanData.isAuthoritative m.doc && !m.checkAsked
-  | .sourceWorkspace => !m.sourceModules.isEmpty
+  | .sourceWorkspace => m.nativeSource
   | .browseOutline => (Display.notebookEntries? m.doc.root).isSome
 
 /-- The model asking the platform for a file, to save to or to open,
@@ -1912,7 +1937,9 @@ document, opening a file or example, or leaving the editor. -/
 def discarding (m : Model) : Command → Model
   | .new => m.opened {} none
   | .example which => { m with openAsked := some (.example which) }
-  | .sourceWorkspace => { m with prompt := some (.browse { view := .sourceWorkspace }) }
+  | .sourceWorkspace =>
+    { m with prompt := some (.browse (if m.sourceModules.isEmpty then m.sourceFolderBrowser
+      else { view := .sourceWorkspace })) }
   | .open_ => m.askingFile false ((m.file.map folderOf).getD "")
   | .quit => { m with quitAsked := true }
   | _ => m
@@ -1984,7 +2011,6 @@ def perform (r : Reading) (m : Model) : Command → Model
   | .presetAll => restIfHidden r (m.change (.preset .all))
   | .presetPlain => restIfHidden r (m.change (.preset .plain))
   | .presetRaw => restIfHidden r (m.change (.preset .raw))
-  | .presetSlim => restIfHidden r (m.change (.preset .slim))
   | .goBack => goBack r m
   | .goDefinition => goDefinition r m
   | .fieldDefinition =>

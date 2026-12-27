@@ -7,14 +7,13 @@ mode=run
 case "${1:-}" in
   -h|--help)
     cat <<'HELP'
-Usage: ./run [editor arguments]
+Usage: ./run                     Build and open Progred
        ./run --build             Build without opening a window
        ./run --setup             Set up local build dependencies only
        ./run --check-deps         Check prerequisites and local build dependencies
 
-Examples:
-  ./run examples/fidget-cube.gid
-  ./run --slim --source-root .
+Open GID documents and import trusted Lean source from the File menu.
+The Examples menu opens bundled documents.
 
 Apple silicon Mac: install system prerequisites manually. Missing
 Homebrew formulas are reported, never installed. The build provisions

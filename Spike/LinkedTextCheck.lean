@@ -4,6 +4,7 @@ import Progred.Spec
 import Spike.Shown
 import Spike.Script
 import Deui.WebWire
+import Embedded.Examples
 
 open Lean Progred Deui
 open Progred.LeanSyntax Progred.LeanCompile Progred.LeanAuthoritative
@@ -71,11 +72,11 @@ unsafe def choose (give : Outside.Effects) (w : Boxed.Window) (name : String) (i
   clickTarget give picker (.prompt (Model.browserRow + i))
 
 unsafe def opened (give : Outside.Effects) (width : Nat) (file : String) : IO Boxed.Window := do
-  let m : Model := { preset := .slim }
+  let m : Model := { preset := .all }
   let w : Boxed.Window := { m := m.taken,d := ⟨1,1⟩,width := .ofDevice width,height := .ofDevice 900 }
   let start := (← Outside.given give w).1.sent
   let w ← play give start ("<c-o> <c-a> " ++ file ++ " <enter>")
-  check (w.m.file == some file && w.m.prompt.isNone && w.m.preset == .slim) "Actual File Open failed"
+  check (w.m.file == some file && w.m.prompt.isNone && w.m.preset == .all) "Actual File Open failed"
   return w
 
 unsafe def toolpath (rt : Run.Runtime) (doc : Document) (out : System.FilePath) (width : Nat) : IO Unit := do
@@ -250,7 +251,7 @@ unsafe def generic (rt : Run.Runtime) : IO Unit := do
   check (!path.isEmpty && doc.at? path == some (Value.text "alpha")) "Generic initial nested field absent"
   let give := Outside.edits rt (← IO.mkRef {}) (← IO.mkRef []) (← IO.mkRef {}) (← Outside.Files.inMemory)
     .none (← Outside.Clipboard.inMemory)
-  let w : Boxed.Window := {m := ({doc,preset := .slim} : Model).taken,d := ⟨1,1⟩,width := .ofDevice 900,height := .ofDevice 700}
+  let w : Boxed.Window := {m := ({doc,preset := .all} : Model).taken,d := ⟨1,1⟩,width := .ofDevice 900,height := .ofDevice 700}
   let w := (← Outside.given give w).1.sent
   let (link,p) ← linkPoint w path
   check (link.address.anchor.isNone) "Generic nested list acquired Lean-specific identity"
@@ -265,7 +266,7 @@ unsafe def generic (rt : Run.Runtime) : IO Unit := do
   check (sameDoc undone.m.doc doc) "Generic exact Undo failed"
   for mode in [1,2] do
     let (fallback,path) := genericDocument mode
-    let model : Model := {doc := fallback,preset := .slim}
+    let model : Model := {doc := fallback,preset := .all}
     let raw : Boxed.Window := {m := model.taken,d := ⟨1,1⟩,width := .ofDevice 900,height := .ofDevice 700}
     let view := (← Outside.given give raw).1.sent
     if mode == 1 then
@@ -279,6 +280,239 @@ unsafe def generic (rt : Run.Runtime) : IO Unit := do
       check ((links view).isEmpty && (view.presented.pieces.flatMap fun p => plainOf p.fitted.placed).any
         (·.contains "alp")) "Sliced/generated text did not render read-only"
   IO.println "Actual non-Lean computed projection linked an existing nested list position, exact edit/reprojection/undo and duplicate/sliced fallback passed"
+
+/-- Read the actual native layout, not a separate explanation of it. -/
+def visibleText (w : Boxed.Window) : String :=
+  "\n".intercalate (w.page.pieces.flatMap fun p => plainOf p.fitted.placed)
+
+def partText (w : Boxed.Window) (path : Path) : String :=
+  "\n".intercalate ((w.page.pieces.filter fun p =>
+    p.fitted.placed.rooms.any fun (mark,_,_) => match mark with
+      | .text p => p == path
+      | _ => false).flatMap fun p => plainOf p.fitted.placed)
+
+def fieldPoint (w : Boxed.Window) (path : Path) : IO Point := do
+  for (base,piece) in w.presented.placed do
+    for (mark,origin,room) in piece.fitted.placed.rooms do
+      if let .text p := mark then
+        if p == path then
+          let point := w.origin + base + origin + (⟨room.width.half,0⟩ : Point)
+          if pointVisible w point then return point
+  throw (IO.userError "Missing actual mixed-document editable field")
+
+def appendEntry (xs : Elements) (v : Value) : Elements × Path :=
+  let pos := Position.between ((xs.toList.getLast?).map Prod.fst) none
+  (xs.set pos trivial v, Display.entryAt pos)
+
+def partOf (field : CellId) : Value :=
+  Prelude.call Builtin.Layout.part [(Builtin.Layout.partField,.cell field)]
+
+def withProjection (kind : Value) (projection : Value) : Value :=
+  (kind.set [.key Kinds.projection] projection).getD kind
+
+/-- A real parsed Lean declaration, a real existing Evidence domain
+projection, a genuine Skinny expression containing a computed custom
+projection, and an ordinary scalar share the same notebook. No mode or
+filename heuristic is involved. The compiler-authoritative module
+fixture remains a separate strictly typed source document. -/
+unsafe def mixed (rt : Run.Runtime) (out : System.FilePath) : IO Unit := do
+  -- Runtime.load and compiler checks may finish with initializer execution
+  -- disabled. This harmless local test explicitly runs Lean's full frontend,
+  -- like the native trusted import worker, rather than accepting recovery.
+  enableInitializersExecution
+  let bytes := "def mixedReading (n : Nat) : Nat := n + 1"
+  let parsed ← LeanImport.importSource "MixedReading.lean" bytes.toUTF8 true
+  check (!parsed.hasErrors && parsed.recoveredRegions == 0 && parsed.blocks.length == 1 &&
+    parsed.blocks.head?.any (·.heading == "def mixedReading"))
+    s!"Mixed fixture must be one actual complete parsed declaration, diagnostics: {parsed.diagnostics}"
+  let source ← LeanImport.asDocument "MixedReading.lean" parsed
+  let some sourceRoot := source.root | throw (IO.userError "Missing imported source")
+  let some (.list first) := sourceRoot.field? Kinds.entries | throw (IO.userError "Missing real source entries")
+  let .ok ev ← GidText.parse Progred.Embedded.evidence | throw (IO.userError "Evidence fixture malformed")
+  let some (.record evidenceFields) := ev.root | throw (IO.userError "Evidence fixture not a record")
+  let some claim := evidenceFields.toList.findSome? (fun (_,v) => do
+    let k ← v.kind?
+    guard (ev.name? Builtin.library k == some "Claim")
+    return v) | throw (IO.userError "Missing real Claim value")
+  let some claimKind := claim.kind? | throw (IO.userError "Missing Claim kind")
+  let some (.record claimFields) := some claim | throw (IO.userError "Claim not record")
+  let some (titleField,title) := claimFields.toList.find? (fun (k,v) =>
+    ev.name? Builtin.library k == some "Headline" && v.text?.isSome) | throw (IO.userError "Missing real Claim title")
+
+  let (genericDoc,genericRelative) := genericDocument 0
+  let some genericRoot := genericDoc.root | throw (IO.userError "Missing computed custom record")
+  let some genericKind := genericRoot.kind? | throw (IO.userError "Missing computed custom kind")
+  let some genericDef := genericDoc.definition? genericKind | throw (IO.userError "Missing custom definition")
+  let some genericProgram := genericDef.field? Kinds.projection | throw (IO.userError "Missing projection program")
+  let some genericBody := genericProgram.field? Kinds.body | throw (IO.userError "Missing projection body")
+  let amountField ← CellId.new
+  let projected := Prelude.column [Prelude.words "Measured specimen",genericBody,partOf amountField]
+  let some program := genericProgram.set [.key Kinds.body] projected | throw (IO.userError "Missing editable program")
+  let some custom := genericRoot.set [.key amountField] (Value.f64 21.0) | throw (IO.userError "Missing editable amount")
+  -- This is an actual expression accepting a record as a Value; its
+  -- custom projection must not pick up the enclosing expression's syntax.
+  let call := Prelude.call Builtin.Layout.field [(Builtin.Layout.fieldOf,custom),
+    (Builtin.Layout.fieldLabel,.cell amountField)]
+  let some add := Builtin.functions.find? (·.name == "add") | throw (IO.userError "Missing built-in add")
+  let eval := Value.ofKind Kinds.evaluation [(Kinds.expression,
+    Prelude.call add.id ((add.params.map Prod.fst).zip [Value.f64 7.0,Value.f64 8.0]))]
+  let (first,customPath) := appendEntry first call
+  let customPath := customPath ++ [.key Builtin.Layout.fieldOf]
+  let (first,claimPath) := appendEntry first claim
+  let titlePath := claimPath ++ [.key titleField]
+  let (first,plainPath) := appendEntry first (Value.f64 19.0)
+  let (first,_) := appendEntry first eval
+  let some root := sourceRoot.set [.key Kinds.entries] (.list first) | throw (IO.userError "Cannot append actual entries")
+  let mut cells := source.cells
+  for (k,v) in ev.cells.toList ++ genericDoc.cells.toList do
+    if let some old := cells[k]? then
+      check (old == v) "Independent fixture identities collided"
+    else cells := cells.insert k v
+  cells := cells.insert genericKind (withProjection genericDef program) |>.insert amountField (Builtin.named "amount")
+  let doc : Document := {root := some root,cells}
+  let files ← Outside.Files.inMemory (some (GidText.writeCompact doc Builtin.library))
+  let give := Outside.edits rt (← IO.mkRef {}) (← IO.mkRef []) (← IO.mkRef {}) files .none (← Outside.Clipboard.inMemory)
+  -- Open by the real editor action from a deliberately inspected previous
+  -- document. A fresh document must not inherit an editing mode.
+  let raw : Boxed.Window := {m := ({ preset := .raw } : Model).taken,d := ⟨1,1⟩,width := .ofDevice 1400,height := .ofDevice 1000}
+  let empty := (← Outside.given give raw).1.sent
+  let w ← play give empty "<c-o> <c-a> mixed.gid <enter>"
+  check (sameDoc w.m.doc doc && w.m.preset == .all && w.m.file == some "mixed.gid")
+    "Normal File Open did not compose the actual mixed graph"
+  let shown := visibleText w
+  check (shown.contains "def mixedReading" && shown.contains "Measured specimen" &&
+    shown.contains (title.text?.getD "") && shown.contains "Supports" && shown.contains "#eval" &&
+    shown.contains "7.0" && shown.contains "8.0" && shown.contains "↦ 15 : Float")
+    s!"Mixed natural projections missing: {shown}"
+  check ((partText w (customPath ++ [.key amountField])).contains "21 f64" &&
+    (partText w plainPath).contains "19 f64")
+    s!"Custom or ordinary numeric field inherited code notation: {shown}"
+  check (w.m.layouts.val.any fun
+      | .computed _ r _ => r == custom
+      | _ => false) "Actual custom projection didn't evaluate inside the expression"
+  check (w.m.doc.lookup? w.m.library claimKind == ev.lookup? Builtin.library claimKind)
+    "Existing domain projection definition changed"
+  snapshot out "mixed-normal" w
+
+  -- The address is an actual generic custom projection inside an
+  -- expression, not an imitation of a source token.
+  let linkedPath := customPath ++ genericRelative
+  let (link,p) ← linkPoint w linkedPath
+  check (link.address.anchor.isNone) "Generic field accidentally became a source anchor"
+  let focused ← play give w s!"@c:{p.x.count},{p.y.count}"
+  let edited ← play give focused "<c-a> beta <enter> <c-[>"
+  let some expected := doc.set linkedPath (.text "beta") | throw (IO.userError "Missing original actual link")
+  check (sameDoc edited.m.doc expected && edited.m.undo.length == 1)
+    "Mixed addressed projection edit changed the wrong graph"
+  let (newLink,_) ← linkPoint edited linkedPath
+  check (newLink.expected == "beta") "Computed custom layout did not recompose"
+  let restored ← play give edited "<c-z>"
+  check (sameDoc restored.m.doc doc) "Generic mixed link exact undo failed"
+  let reopened ← play give restored "<c-o> <c-a> mixed.gid <enter>"
+  let point ← fieldPoint reopened titlePath
+  let editing ← play give reopened s!"@{point.x.count},{point.y.count}"
+  check (editing.m.selection.any (fun sel => sel.path == titlePath)) "Actual Claim title mark did not select its graph occurrence"
+  let changed ← play give editing "<enter> <c-a> Measured <space> claim <enter>"
+  let some expectedClaim := doc.set titlePath (.text "Measured claim") | throw (IO.userError "Claim not writable")
+  check (sameDoc changed.m.doc expectedClaim && (visibleText changed).contains "Measured claim")
+    s!"Existing domain projection did not edit its real title, actual={(changed.m.at? titlePath).bind Value.text?}, text={visibleText changed}"
+  let backed ← play give changed "<c-z>"
+  check (sameDoc backed.m.doc doc) "Existing domain mixed undo failed"
+  let sourceOnly := {backed.m.doc with root := source.root}
+  check ((← getOK (LeanData.exportBytes sourceOnly)) == bytes.toUTF8.data.toList)
+    "Mixed editing changed imported source bytes"
+  let plain ← play give backed "<c-2>"
+  check (!(visibleText plain).contains "Measured specimen" && sameDoc plain.m.doc doc)
+    "Plain inspection failed to reveal stored fields or edited the graph"
+  let raw ← play give plain "<c-3>"
+  check (!(visibleText raw).contains "Measured specimen" && sameDoc raw.m.doc doc)
+    "Raw inspection failed to reveal stored fields or edited the graph"
+  let normal ← play give raw "<c-1>"
+  check ((visibleText normal).contains "Measured specimen" && sameDoc normal.m.doc doc)
+    "General projected view did not recover after inspection"
+  IO.println "Mixed actual parser import, computed custom operand, Evidence Claim, ordinary Float/Lean expression, linked edit, domain edit/Undo, exact export and inspection passed"
+
+private unsafe def changedWindow (give : Outside.Effects) (w : Boxed.Window) (key : CellId) (v : Value) :
+    IO Boxed.Window := do
+  let some changed := w.m.write [.define key v] | throw (IO.userError "Cannot write projection definition")
+  let (next,left) ← Outside.given give (w.edited changed.emitted).settled
+  check (!left && Deui.run sceneEdits next.frame w.scene == next.scene) "Definition change lost incremental scene"
+  let result := next.sent
+  checkWindow result
+  return result
+
+/-- A kind-definition override of a registered semantic kind, including
+an authored root notebook, changes the composition immediately. Pending
+or failed graph projections expose the actual record, not another native
+projection. Undo restores all identities and the original projection. -/
+unsafe def overrides (rt : Run.Runtime) (out : System.FilePath) : IO Unit := do
+  let funArg ← CellId.new
+  let built := Value.ofKind Kinds.lambda [(Kinds.name,Value.text "scaled"),(Kinds.params,.list .nil),
+    (Kinds.body,Value.f64 42.0)]
+  let root := Value.ofKind Kinds.notebook [(Kinds.entries,Value.listOf [built])]
+  let doc : Document := {root := some root,cells := ({} : Std.ExtTreeMap CellId Value).insert funArg (Builtin.named "record")}
+  let give := Outside.edits rt (← IO.mkRef {}) (← IO.mkRef []) (← IO.mkRef {}) (← Outside.Files.inMemory)
+    .none (← Outside.Clipboard.inMemory)
+  let start : Boxed.Window := {m := ({doc} : Model).taken,d := ⟨1,1⟩,width := .ofDevice 1100,height := .ofDevice 800}
+  let w := (← Outside.given give start).1.sent
+  snapshot out "registered-kind" w
+  check ((visibleText w).contains "def scaled" && (visibleText w).contains "42.0")
+    s!"Registered lambda not natural: {visibleText w}"
+  let lambdaKind := Builtin.kind "Function" [Kinds.name,Kinds.params,Kinds.body]
+  let program := Value.ofKind Kinds.lambda [(Kinds.params,Value.listOf [.cell funArg]),
+    (Kinds.body, Prelude.column [Prelude.words "Authored function",
+      Prelude.disclose "Derived details" (Prelude.words "Derived content"),partOf Kinds.body])]
+  let authored ← changedWindow give w Kinds.lambda (withProjection lambdaKind program)
+  check ((visibleText authored).contains "Authored function" && !(visibleText authored).contains "def scaled" &&
+    (visibleText authored).contains "42 f64" && authored.m.layouts.val.any (fun
+      | .computed _ r _ => r == built
+      | _ => false))
+    s!"Computed built-in override lost priority or native code context leaked: {visibleText authored}"
+  check (authored.m.doc.root == doc.root) "Overriding projection rewrote the data"
+  snapshot out "authored-registered-kind" authored
+  let some pos := (Display.notebookEntries? doc.root).bind (fun xs => xs.toList.head?.map Prod.fst) |
+    throw (IO.userError "No stored lambda occurrence")
+  let path := Display.entryAt pos
+  let selected := (authored.edited (authored.m.rest path).emitted).settled.sent
+  check (selected.m.projectedDisclosure built && selected.m.foldTarget? true == some path &&
+    (visibleText selected).contains "Derived content") "Winning computed disclosure not eligible"
+  let collapsed ← play give selected "<c-up>"
+  check (!(visibleText collapsed).contains "Derived content" && collapsed.m.foldTarget? false == some path &&
+    sameDoc collapsed.m.doc authored.m.doc) "Actual keyboard collapse did not use authored layout"
+  let plainProgram := Value.ofKind Kinds.lambda [(Kinds.params,Value.listOf [.cell funArg]),
+    (Kinds.body, Prelude.column [Prelude.words "Revised function",partOf Kinds.body])]
+  let changedDisclosure ← changedWindow give collapsed Kinds.lambda (withProjection lambdaKind plainProgram)
+  check (!(changedDisclosure.m.projectedDisclosure built) && changedDisclosure.m.foldTarget? false == none &&
+    changedDisclosure.m.foldTarget? true == none && (visibleText changedDisclosure).contains "Revised function")
+    "Removed authored disclosure left stale fold eligibility"
+  snapshot out "revised-registered-kind" changedDisclosure
+  let old ← play give changedDisclosure "<c-z>"
+  check (sameDoc old.m.doc authored.m.doc && old.m.projectedDisclosure built)
+    "Undo did not restore winning authored disclosure"
+  let restored ← play give old "<c-z>"
+  check (sameDoc restored.m.doc doc && (visibleText restored).contains "def scaled" &&
+    (visibleText restored).contains "42.0") "Undo failed to restore registered notation"
+  let invalid ← changedWindow give restored Kinds.lambda (withProjection lambdaKind (Value.text "not a projection"))
+  check (!(visibleText invalid).contains "def scaled" && (visibleText invalid).contains "Function" &&
+    (visibleText invalid).contains "42 f64" && invalid.m.projectionErrors.val.any (·.1 == Kinds.lambda))
+    s!"Invalid declared projection silently used registered code: {visibleText invalid}"
+  let restored ← play give invalid "<c-z>"
+  let notebook := Builtin.kind "Notebook" [Kinds.entries]
+  let bookProjection := Prelude.column [Prelude.words "Authored notebook",partOf Kinds.entries]
+  let authoredBook ← changedWindow give restored Kinds.notebook (withProjection notebook bookProjection)
+  check ((visibleText authoredBook).contains "Authored notebook" && authoredBook.page.pieces.length == 1 &&
+    authoredBook.m.doc.root == doc.root && (visibleText authoredBook).contains "def scaled")
+    s!"Authored root notebook split or masked its children: {visibleText authoredBook}"
+  snapshot out "authored-root-notebook" authoredBook
+  let bookProjection₂ := Prelude.column [Prelude.words "Changed notebook",partOf Kinds.entries]
+  let revised ← changedWindow give authoredBook Kinds.notebook (withProjection notebook bookProjection₂)
+  check ((visibleText revised).contains "Changed notebook" && !(visibleText revised).contains "Authored notebook")
+    "Redefinition didn't recompose root"
+  let restored ← play give revised "<c-z> <c-z>"
+  check (sameDoc restored.m.doc doc && restored.page.pieces.length == 2 &&
+    !(visibleText restored).contains "Authored notebook" && (visibleText restored).contains "def scaled")
+    "Root notebook exact Undo didn't restore standard incremental entries"
+  IO.println "Computed override of registered lambda, failure fallback, field context invalidation, authored root notebook and exact Undo passed"
 
 unsafe def main (args : List String) : IO Unit := do
   let [input,out] := args | throw (IO.userError "linked_text_check TOOLPATHS_GID EVIDENCE")
@@ -295,6 +529,8 @@ unsafe def main (args : List String) : IO Unit := do
   toolpath rt actual out 1000
   repeated rt duplicate
   generic rt
+  mixed rt out
+  overrides rt out
   let files ← Outside.Files.inMemory (some (GidText.writeCompact snapshot Builtin.library))
   let give := Outside.edits rt (← IO.mkRef {}) (← IO.mkRef []) (← IO.mkRef {}) files .none
     (← Outside.Clipboard.inMemory)
@@ -307,6 +543,13 @@ end Progred.LinkedTextCheck
 
 unsafe def main (args : List String) : IO Unit := do
   if let ["--trusted-check-worker",input,output] := args then Progred.NativeCheck.worker input output
+  else if let ["mixed",out] := args then
+    enableInitializersExecution
+    initSearchPath (← findSysroot) [".lake/build/lib/lean"]
+    IO.FS.createDirAll out
+    let rt ← Run.Runtime.load
+    Progred.LinkedTextCheck.mixed rt out
+    Progred.LinkedTextCheck.overrides rt out
   else if args == ["generic"] then
     enableInitializersExecution
     initSearchPath (← findSysroot) [".lake/build/lib/lean"]

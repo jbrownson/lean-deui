@@ -86,7 +86,7 @@ jobs:
             grep -F 'Ambiguous authoritative module' evidence/collision.log
             test ! -e evidence/collision.olean
           done
-          "$player" --slim Progred/Toolpaths.lean.gid "%1200,900" > evidence/headless-open.log
+          "$player" Progred/Toolpaths.lean.gid "%1200,900" > evidence/headless-open.log
           test "$(grep -Fxc '  | import Progred.CAD' evidence/headless-open.log)" = 1
           test "$(grep -Fxc '  | def mapPaths (f : Point → Point) (rows : Rows) : Rows :=' evidence/headless-open.log)" = 1
           grep -Fxq '  | Outline label   ·   ▸ Syntax' evidence/headless-open.log
@@ -548,7 +548,7 @@ jobs:
           test "$(cat "$work/physical/verified.txt")" = true
           cp "$work/physical/"*-scene.json "$out/"
           .lake/build/bin/progred_play smoke 2>&1 | tee "$out/smoke.log"
-          .lake/build/bin/progred_play --slim examples/odd-squares.gid fuzz 20 1 2>&1 | tee "$out/fuzz.log"
+          .lake/build/bin/progred_play examples/odd-squares.gid fuzz 20 1 2>&1 | tee "$out/fuzz.log"
           grep -F '20 runs of forty steps, 0 with something wrong' "$out/fuzz.log"
           cat > "$work/ReaderAxioms.lean" <<'EOF'
           import Progred.Spec

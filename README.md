@@ -346,20 +346,21 @@ the fraction or below it if space is tight. Press Ctrl+P to see the note
 alongside `over` and `under` on the record. Both fractions now show their
 fields and the tally still draws dots. Press Ctrl+P again to restore the
 fractions. The View menu names the nearest custom kind at the selection.
-Each pane keeps its own choices. Ctrl+1 restores all projections in that pane.
+Each pane can inspect its own set of kinds. Ctrl+1 restores normal presentation in that pane.
 
 To select a whole expression from inside it, use **Edit → Select Parent**
 (Ctrl+U). For example, from the `3` in `(2 + 3)`, press Ctrl+U and Ctrl+C
 to copy the addition. Repeated Ctrl+U walks up through visible values,
 stopping at the notebook entry.
 
-The View menu
-(`Ctrl+1`, `Ctrl+2`, `Ctrl+3`) switches between All Projections, Plain
-(names, `kinded` records, and literals only, with domain and custom projections
-off), and Raw GID (pure cells by short ID, hex blobs, lists, and records —
-including strings, numbers, and booleans), and Split Pane (`Ctrl+\`, switch with
+Normal presentation follows the graph: authored kind projections take precedence,
+and registered native forms cover the core vocabulary. There is no code mode
+to choose. The View menu offers **Normal View** (`Ctrl+1`), **Inspect Fields**
+(`Ctrl+2`, kinds and literals with projected forms disabled), and **Inspect Raw GID**
+(`Ctrl+3`, short IDs, hex blobs, lists, records and scalar encodings) for inspecting
+the same graph. Split Pane (`Ctrl+\`, switch with
 `Ctrl+Shift+\` or clicking the other pane) shows two views of the same document
-side by side. Each pane has its own folds, preset and scroll position.
+side by side. Each pane has its own folds, inspection choices and scroll position.
 Use **Open Selection Beside** (`Ctrl+E`) on a value to work on it in the other
 pane. On a reference or cell name it opens the definition. Both panes edit
 the same document and share the selection and undo history. Close the split
@@ -647,7 +648,7 @@ which creates a record and opens its title. **Task** refers to the
 existing definition. **new cell “Task”** creates a separate cell with
 that name, and **"Task"** inserts plain text.
 
-A colon on a parameter or let binding gives it a type. With All Projections,
+A colon on a parameter or let binding gives it a type. In the normal view,
 press colon again after choosing a parameter's type to set the function's
 return type. A colon on the function or its parameter list also works.
 
@@ -667,7 +668,7 @@ a call. Change the range count from 10 to 12 to include 11² in the sum.
 
 The **Examples** menu opens the Editor Tour (Ctrl+4), Custom Projections
 (Ctrl+5), or the Inventing on Principle Tree (Ctrl+6). Each opens in the
-current window as an untitled copy with All Projections active. If you
+current window as an untitled copy in its normal presentation. If you
 have unsaved changes, the editor asks before replacing them. Ctrl+S asks
 where to save your copy.
 
@@ -677,13 +678,11 @@ On an Apple-silicon Mac, the simplest developer launch after installing
 Homebrew and Xcode Command Line Tools is:
 
 ```bash
-make
 make run
-./run --slim --source-root .   # the implementation's own Lean source
-./run examples/fidget-cube.gid
 ```
 
-Missing system prerequisites are reported, not installed. The build
+Choose a document using File → Open, a workspace through File → Open Lean
+workspace, or a bundled document through Examples. Missing system prerequisites are reported, not installed. The build
 provisions pinned, project-local native dependencies and builds the
 `progred` target incrementally. Use `make deps` to do only the local
 dependency setup, or see [the native Mac instructions](docs/native-macos.md)
@@ -697,7 +696,7 @@ lake build todo_window && .lake/build/bin/todo_window   # the to-do list in a wi
 lake build todo_long && .lake/build/bin/todo_long       # with 10,000 items
 lake build boxes_window && .lake/build/bin/boxes_window # boxes, in pixels
 lake build progred && .lake/build/bin/progred examples/tour.gid # Progred, on a notebook that says what to try
-.lake/build/bin/progred notes.gid                       # or on a file it makes or opens
+.lake/build/bin/progred                                # File → Open, or save a new document
 lake test                                    # edit, save, reopen and exercise the editor examples
 lake exe completion_probe                    # experiment with Lean's expected types and candidate checking
 lake build progred progred_integrity && bash Spike/window.sh   # check the native window under Xvfb

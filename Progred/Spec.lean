@@ -307,9 +307,9 @@ theorem container_space (m : Model) (path : Path) (v : Value)
       made.doc = m.doc ∧ made.selection = m.selection ∧ made.undo = m.undo ∧ made.redo = m.redo := by
   have step : m.typed ' ' = m.toggleContainer path := by
     rcases standard with ⟨_, rfl⟩ | ⟨_, rfl, h | h⟩
-    · simp [Model.typed, selected, atPath, Model.foldableHere, Model.foldable]
+    · simp [Model.typed, selected, atPath, Model.foldableHere]
     · simp [Model.typed, selected, atPath, Model.foldableHere, Model.foldable, h]
-    · simp [Model.typed, selected, atPath, Model.foldableHere, Model.foldable, h]
+    · simp [Model.typed, selected, atPath, Model.foldableHere, Model.foldable, Preset.projected, h]
   rw [step]
   refine ⟨?_, rfl, rfl, rfl, rfl⟩
   change Display.containerClosed (Display.visibleFolds (m.toggleContainer path).paneFolds m.selection (m.toggleContainer path).sectionAt) path = _
@@ -321,7 +321,7 @@ theorem container_space (m : Model) (path : Path) (v : Value)
 again leaves the model alone. Neither direction edits the document. -/
 theorem container_direction (r : Model.Reading) (m : Model) (path : Path) (v : Value) (closed : Bool)
     (selected : m.selection = some { path }) (atPath : m.at? path = some v)
-    (supported : Model.foldable m.preset v = true) :
+    (supported : m.foldableHere v = true) :
     let made := Model.key r m (if closed then Model.keyUp else Model.keyDown) App.Mods.control
     Display.containerClosed made.seen.folds path = closed ∧ made.doc = m.doc ∧
       made.selection = m.selection ∧ made.undo = m.undo ∧ made.redo = m.redo ∧
@@ -330,8 +330,9 @@ theorem container_direction (r : Model.Reading) (m : Model) (path : Path) (v : V
       m.setFold closed := by cases closed <;> rfl
   have target : m.foldTarget? closed =
       (if Display.containerClosed m.seen.folds path = closed then none else some path) := by
-    cases v <;> simp [Model.foldTarget?, selected, atPath, Model.foldableHere, Model.foldable] at supported ⊢
-    all_goals by_cases h : Display.containerClosed m.seen.folds path = closed <;> simp [supported, guard, h, Option.bind] <;> rfl
+    cases v <;> simp [Model.foldTarget?, selected, atPath, Model.foldableHere] at supported ⊢
+    all_goals by_cases h : Display.containerClosed m.seen.folds path = closed <;>
+      simp [supported, guard, h, Option.bind] <;> rfl
   dsimp only
   rw [dispatch, Model.setFold, target]
   by_cases h : Display.containerClosed m.seen.folds path = closed
@@ -347,14 +348,15 @@ theorem container_direction (r : Model.Reading) (m : Model) (path : Path) (v : V
 /-- **Space folds a selected section.** Only its visibility changes.
 The document, selection, undo and redo stacks stay as they were. -/
 theorem section_space (m : Model) (path : Path) (fields : Record)
-    (selected : m.selection = some { path }) (all : m.preset = .all)
+    (selected : m.selection = some { path }) (_all : m.preset = .all)
     (atPath : m.at? path = some (.record fields))
-    (kind : (Value.record fields).kind? = some Kinds.section_) :
+    (_kind : (Value.record fields).kind? = some Kinds.section_)
+    (supported : m.foldableHere (.record fields) = true) :
     let made := m.typed ' '
     Display.containerClosed made.seen.folds path = !Display.containerClosed m.seen.folds path ∧
       made.doc = m.doc ∧ made.selection = m.selection ∧ made.undo = m.undo ∧ made.redo = m.redo := by
   have step : m.typed ' ' = m.toggleContainer path := by
-    simp [Model.typed, selected, atPath, all, Model.foldableHere, Model.foldable, Preset.projected, Preset.hiddenKinds, kind]
+    simp [Model.typed, selected, atPath, supported]
   rw [step]
   refine ⟨?_, rfl, rfl, rfl, rfl⟩
   change Display.containerClosed (Display.visibleFolds (m.toggleContainer path).paneFolds m.selection (m.toggleContainer path).sectionAt) path = _
@@ -1214,7 +1216,7 @@ theorem open_beside (r : Model.Reading) (m : Model) (f : Display.Focus)
 If an intervening cell reference changes where edits would land, the
 pane has no value to edit. -/
 theorem focused_value (m : Model) (f : Display.Focus) (focused : m.focus = some f) :
-    m.viewEntries = [.whole (if m.doc.location? f.path = some f.place then m.at? f.path else none) f.path] := by
+    m.viewEntries = [.whole (if m.doc.location? f.path = some f.place then m.at? f.path else none) f.path (Display.hintAt m.doc m.extraLib.val f.path)] := by
   rw [Model.viewEntries, focused]
   rfl
 

@@ -28,7 +28,7 @@ open Deui Deui.Boxes
 
 namespace Boxed
 
-open Display (Hint)
+open Display (Hint ValueRole)
 open Derived (View Label editingAt pendingAt pendingIn name? shown slotOf valueOf ordered cellsOf fieldsOf
   selectedAmong projection adding)
 open Form (sep)
@@ -139,17 +139,11 @@ def line (path : Path) (v : Value) (typed : Option String) : Form :=
       | some x => .row [content .number (Display.number x), .space 2, .subscript "f64"]
       | none => content .ink ""
 
-/-- Decimal points disambiguate integral Float values for readers. The
-extra `.0` is projection punctuation, not part of the editable line; while
-typing it gives way to a small type tag. Notebook prose is not a quoted
-string expression. -/
+/-- Decimal points disambiguate integral Float values in an expression.
+The extra `.0` is projection punctuation, not part of the editable line;
+while typing it gives way to a small type tag. -/
 def codeLine (path : Path) (v : Value) (typed : Option String) : Form :=
-  let prose := path.getLast?.any (fun s => match s with | .element _ => true | _ => false) &&
-    (path.dropLast.getLast? == some (.key Kinds.entries) ||
-     path.dropLast.getLast? == some (.key Kinds.sectionBody))
-  if prose && v.text?.isSome then
-    .line path (typed.getD (v.text?.getD "")) .code
-  else match v.f64? with
+  match v.f64? with
   | some x =>
     let text := typed.getD (Display.number x)
     let number := Form.line path text .number
@@ -158,6 +152,26 @@ def codeLine (path : Path) (v : Value) (typed : Option String) : Form :=
       .row [number, t ".0" .number]
     else .row [number, .space 2, .subscript "f64"]
   | none => line path v typed
+
+/-- Authored layouts win over registered native presentation requests,
+even when their kind is a built-in. The owner is one of the slot's
+proved definition lookup keys. -/
+def registeredActive (look : CellId → Option Value) (preset : Preset) (k : CellId) : Bool :=
+  preset.projected && !preset.hiddenKinds.contains k && (declaredProjection look k).isNone
+
+def slotRole (look : CellId → Option Value) (preset : Preset) (role : ValueRole) : ValueRole :=
+  if role.owner.any (fun k => registeredActive look preset k) then role else .ordinary
+
+/-- A literal has one ordinary presentation. A registered parent's
+expression/prose slot can locally request other punctuation. Custom
+record fields or unrelated notebook data never inherit a pane's code
+notation. The same request is used when editing the literal. -/
+def literalForm (preset : Preset) (role : ValueRole) (path : Path) (v : Value)
+    (typed : Option String) : Form :=
+  if role.expressionIn preset then codeLine path v typed
+  else if role.proseIn preset && v.text?.isSome then
+    .line path (typed.getD (v.text?.getD "")) .ink
+  else line path v typed
 
 /-- A list's elements as they're drawn: each with the place to insert
 before it, where there's one, and the place after the last. -/
@@ -272,8 +286,8 @@ document's or the library's, has nothing hung under it, and is drawn
 open on a hole, where a definition is given. -/
 def codeDefinition (v : Value) : Bool :=
   let k := v.kind?
-  k == some Kinds.lambda || k == some Kinds.leanFunction || k == some Kinds.valueWrapper ||
-    k == some LeanData.block || (v.field? Kinds.type_).isSome
+  k == some Kinds.lambda || k == some Kinds.leanFunction ||
+    k == some Kinds.valueWrapper || k == some LeanData.block
 
 /-- A declaration displayed at a document/section entry is not an
 anonymous parenthesized expression. Still expose the cell's own occurrence
@@ -292,15 +306,15 @@ def codeReference (path : Path) (n : String) (c : CellId) : Form :=
   | some info => if asSection then t ("(· " ++ info.glyph ++ " ·)") face else identifier name (t name face)
   | none => identifier name (t name face)
 
-/-- Imported source blocks carry explicit declaration-kind metadata. Their
-projection is a document block, not an expression in parentheses, in
-both All and Slim while that kind's projection is enabled. Plain/Raw
-still show the structure, and expanded expression references keep frames. -/
+/-- Registered code declarations and imported source blocks are notebook
+entries, not anonymous parenthesized expressions. Inspection still
+exposes their underlying records. A reference opened inside an expression
+keeps its frame. -/
 def unframedDefinition (v : Value) : Bool :=
-  (w.preset == .slim && codeDefinition v) ||
-    (w.preset.projected && !w.preset.hiddenKinds.contains LeanData.block && v.kind? == some LeanData.block)
+  w.preset.projected && v.kind?.any (fun k => !w.preset.hiddenKinds.contains k) &&
+    codeDefinition v
 
-def cell (path : Path) (opened : Bool) (c : CellId) : Form :=
+def cell (path : Path) (opened : Bool) (c : CellId) (role : ValueRole := .ordinary) : Form :=
   if opened then
     if declarationSite path && (look c).any (unframedDefinition w) then .pad 2 (.slot 0)
     else .around .paren (.slot 0)
@@ -308,7 +322,7 @@ def cell (path : Path) (opened : Bool) (c : CellId) : Form :=
   else if w.preset == .raw then dim c.short
   else
     match name? look c with
-    | some n => if w.preset == .slim && (look c).any codeDefinition then codeReference path n c else t n .name
+    | some n => if (slotRole look w.preset role).expressionIn w.preset then codeReference path n c else t n .name
     | none =>
       match (look c).bind (·.kind?) with
       | some k => .around .paren (.row [t (shown look k) .name, dim (" " ++ c.short)])
@@ -588,19 +602,18 @@ def evaluationWithFields (path : Path) (fields : List (CellId × Value)) (outcom
   let marked := match outcome with
     | some (.failed _ (some rel)) => occ w (Derived.diagnosticPath path rel) .diagnostic result.1
     | _ => occ w (path ++ [.key Kinds.evaluation]) .computed result.1
-  let slim := w.preset == .slim
-  let source := if slim then .row [kw "#eval ", expression] else expression
-  let arrow := if slim then "↦" else "→"
-  (.alt (.row [source, dim (" " ++ arrow ++ " "), marked])
-    (.col [source, .indent (.row [dim (arrow ++ " "), marked])] (if slim then 4 else 0)),
+  let source := Form.row [kw "#eval ", expression]
+  (.alt (.row [source, dim " ↦ ", marked])
+    (.col [source, .indent (.row [dim "↦ ", marked])] 4),
     Kinds.expression :: result.2)
 
 /-- An evaluation: its expression, then what it gives. -/
 def evaluation (path : Path) (fields : List (CellId × Value)) (outcome : Option Outcome) : Form :=
   (evaluationWithFields look w path fields outcome).1
 
-/-- A lambda's Slim signature reads as Lean, with binders and a separate
-header fallback; the ordinary projection remains unchanged. -/
+/-- A lambda's registered projection reads as Lean, with binders and a
+separate header fallback. Its own kind requests this form wherever it is
+edited, without an editor-wide code mode. -/
 def lambda (path : Path) (fields : List (CellId × Value)) : Form :=
   let returns :=
     if (slotOf fields Kinds.returns).isSome || pendingAt w (path ++ [.key Kinds.returns]) then
@@ -608,43 +621,35 @@ def lambda (path : Path) (fields : List (CellId × Value)) : Form :=
     else []
   let body := at_ w path fields Kinds.body
   let params := at_ w path fields Kinds.params
-  if w.preset == .slim then
-    let named := (slotOf fields Kinds.name).isSome
-    let name :=
-      if named then .row [kw "def ", nameAt w path fields "name"]
-      else
-        let atName := path ++ [.key Kinds.name]
-        if (editingAt w atName .edge).isSome || (editingAt w atName .pending).isSome then
-          nameAt w path fields "fun"
-        else occ w atName .hole (kw "fun")
-    let arrow := op (if named then " :=" else " =>")
-    let rest := .row ([params] ++ returns ++ [arrow])
-    let flat := .row [name, t " ", rest]
-    -- The binder list may itself flow to several lines. Keep the return
-    -- annotation and assignment after *all* binders, not their first baseline.
-    let last := .row (returns ++ [arrow])
-    let header := .alt flat (.col [name, .indent params, .indent last] 3)
-    .alt (.row [flat, t " ", body]) (.col [header, .indent body] 4)
-  else
-    let head := [nameAt w path fields "λ", t " ", params] ++ returns
-    .alt (.row (head ++ [dim " → ", body])) (.col [.row (head ++ [dim " →"]), .indent body])
+  let named := (slotOf fields Kinds.name).isSome
+  let name :=
+    if named then .row [kw "def ", nameAt w path fields "name"]
+    else
+      let atName := path ++ [.key Kinds.name]
+      if (editingAt w atName .edge).isSome || (editingAt w atName .pending).isSome then
+        nameAt w path fields "fun"
+      else occ w atName .hole (kw "fun")
+  let arrow := op (if named then " :=" else " =>")
+  let rest := .row ([params] ++ returns ++ [arrow])
+  let flat := .row [name, t " ", rest]
+  -- The binder list may itself flow to several lines. Keep the return
+  -- annotation and assignment after *all* binders, not their first baseline.
+  let last := .row (returns ++ [arrow])
+  let header := .alt flat (.col [name, .indent params, .indent last] 3)
+  .alt (.row [flat, t " ", body]) (.col [header, .indent body] 4)
 
-/-- A local binding: Slim uses Lean's `:=` and aligns successive bindings;
+/-- A local binding uses Lean's `:=` and aligns successive bindings;
 the initializer can wrap separately from the scope following it. -/
 def let_ (path : Path) (fields : List (CellId × Value)) : Form :=
   let binding := at_ w path fields Kinds.binding
   let initializer := at_ w path fields Kinds.value
   let body := at_ w path fields Kinds.body
-  if w.preset == .slim then
-    let intro_ := .row [kw "let ", binding, op " :="]
-    let flat := .row [intro_, t " ", initializer]
-    let head := .alt flat (.col [intro_, .indent initializer] 2)
-    .alt (.row [flat, op "; ", body]) (.col [head, body] 3)
-  else
-    let head := .row [t "let " .name, binding, dim " = ", initializer]
-    .alt (.row [head, t " in " .name, body]) (.col [head, .indent body] 2)
+  let intro_ := .row [kw "let ", binding, op " :="]
+  let flat := .row [intro_, t " ", initializer]
+  let head := .alt flat (.col [intro_, .indent initializer] 2)
+  .alt (.row [flat, op "; ", body]) (.col [head, body] 3)
 
-/-- The ordinary call projection and fallback for incomplete Slim calls:
+/-- The fallback projection for incomplete or unrecognized calls:
 all expected fields retain their named holes. -/
 def classicCall (path : Path) (fields : List (CellId × Value)) (params : List CellId)
     (symbol : Option String) : Form :=
@@ -763,8 +768,8 @@ def codeCall (path : Path) (fields syntaxFields : List (CellId × Value)) (fn : 
         application look w path fields syntaxFields head params
   withFields look w path fields (Kinds.function :: params) body
 
-/-- Select Slim only for complete calls whose parameter identities are known;
-labelled fields remain available in the ordinary and raw projections. -/
+/-- A complete call has the registered expression notation; if its
+parameter identities are not known, retain its labelled editable fields. -/
 def call (path : Path) (fields syntaxFields : List (CellId × Value)) : Form :=
   let fn := valueOf fields Kinds.function
   let params : List CellId := match fn with
@@ -779,56 +784,72 @@ def call (path : Path) (fields syntaxFields : List (CellId × Value)) : Form :=
     let complete := params.all fun l => (slotOf fields l).isSome
     let labelSelected := params.any fun l => w.selection.any fun sel =>
       sel.path == path ++ [.key l] && sel.stage == .label
-    if w.preset == .slim && known && complete && (!labelSelected || params.length ≥ 4) then codeCall look w path fields syntaxFields c params
+    if known && complete && (!labelSelected || params.length ≥ 4) then codeCall look w path fields syntaxFields c params
     else classicCall look w path fields params symbol
   | _ => classicCall look w path fields params symbol
 
-/-- A value, by the first form that takes it, honoring the active view preset:
-- `Raw`: pure GID primitives only (cells by short ID, blobs as hex, lists, and records — including literals).
-- `Plain`: names, kinds (`kinded`), and literals (`text`, numbers, `bool`), with all domain/custom projections off.
-- `All`: full domain projections and user-defined projections. -/
+/-- The registered native fallback. It is invoked only if no graph
+projection was declared for the kind, or inspection has hidden that
+projection. The bounded call shape is needed only by the expression
+renderer; the complete record remains available to computed layouts. -/
+def registeredRecord (l : Label) (held : Record) (heading : Option Form) : Form :=
+  let v := l.value
+  let fields := held.toList
+  if (v.text?.isSome || v.u64?.isSome || v.f64?.isSome) && fields.length == 2 then
+    literalForm w.preset (slotRole look w.preset l.hint.role) l.path v none
+  else if v.literal? Kinds.bool == some [1] && fields.length == 2 then t "true" .name
+  else if v.literal? Kinds.bool == some [0] && fields.length == 2 then t "false" .name
+  else
+    match v.kind? with
+    | some k =>
+      if w.preset == .plain || w.preset.hiddenKinds.contains k then kinded look w l.path k fields heading else
+      let project := withFields look w l.path fields
+      if k == Kinds.notebook then project [Kinds.entries] (notebook look w l.path fields)
+      else if k == Kinds.section_ then project [Kinds.name, Kinds.sectionBody] (section_ w l.path fields)
+      else if k == Kinds.evaluation then
+        let made := evaluationWithFields look w l.path fields w.outcome
+        project made.2 made.1
+      else if k == Kinds.lambda then
+        project [Kinds.name, Kinds.params, Kinds.returns, Kinds.body] (lambda w l.path fields)
+      else if k == Kinds.let_ then
+        project [Kinds.binding, Kinds.value, Kinds.body] (let_ w l.path fields)
+      else if k == Kinds.call then
+        let args := match l.deep.map (Derived.callShape 3) with
+          | some (.record deep) => deep.toList | _ => fields
+        call look w l.path fields args
+      else if k == Kinds.valueWrapper then
+        project [Kinds.name, Kinds.value]
+          (.row [nameAt w l.path fields "name", t " = ", at_ w l.path fields Kinds.value])
+      else kinded look w l.path k fields heading
+    | none => record look w l.path fields
+
+/-- The editor's projection dispatch: authored projection before a
+registered semantic kind, then generic kinded record / raw primitives.
+Plain and Raw are explicit inspection levels, never notation modes.
+An authored projection not ready or failing does not silently choose a
+different native shape: its actual fields remain editable. -/
 def drawn (l : Label) (heading : Option Form := none) : Form :=
   match l.value with
-  | .cell c => cell look w l.path l.opened c
+  | .cell c => cell look w l.path l.opened c l.hint.role
   | .blob b => .line l.path (GidText.hex b) .number
   | .list items => list w l.path items.toList
   | .record held =>
-    let v := l.value
     let fields := held.toList
     if w.preset == .raw then record look w l.path fields
-    else if (v.text?.isSome || v.u64?.isSome || v.f64?.isSome) && fields.length == 2 then (if w.preset == .slim then codeLine l.path v none else line l.path v none)
-    else if v.literal? Kinds.bool == some [1] && fields.length == 2 then t "true" .name
-    else if v.literal? Kinds.bool == some [0] && fields.length == 2 then t "false" .name
-    else
-      match v.kind? with
+    else match l.value.kind? with
       | some k =>
-        if w.preset == .plain || w.preset.hiddenKinds.contains k then kinded look w l.path k fields heading else
-        let project := withFields look w l.path fields
-        if k == Kinds.notebook then project [Kinds.entries] (notebook look w l.path fields)
-        else if k == Kinds.section_ then project [Kinds.name, Kinds.sectionBody] (section_ w l.path fields)
-        else if k == Kinds.evaluation then
-          let made := evaluationWithFields look w l.path fields w.outcome
-          project made.2 made.1
-        else if k == Kinds.lambda then
-          project [Kinds.name, Kinds.params, Kinds.returns, Kinds.body] (lambda w l.path fields)
-        else if k == Kinds.let_ then
-          project [Kinds.binding, Kinds.value, Kinds.body] (let_ w l.path fields)
-        else if k == Kinds.call then
-          let args := if w.preset == .slim then
-            match l.deep with | some (.record deep) => deep.toList | _ => fields
-          else fields
-          call look w l.path fields args
-        else if k == Kinds.valueWrapper then
-          project [Kinds.name, Kinds.value]
-            (.row [nameAt w l.path fields "name", t " = ", at_ w l.path fields Kinds.value])
-        else
+        if w.preset.projected && !w.preset.hiddenKinds.contains k then
           match projection look w.layouts k with
-          | some node => project (layoutFields node) (layout look w l.path fields node)
+          | some node =>
+            withFields look w l.path fields (layoutFields node) (layout look w l.path fields node)
           | none =>
-            let base := kinded look w l.path k fields heading
-            match w.projectionError with
-            | some err => hug base (.row [t "! " .error, diagnostic err])
-            | none => base
+            if (declaredProjection look k).isSome then
+              let base := kinded look w l.path k fields heading
+              match w.projectionError with
+              | some err => hug base (.row [t "! " .error, diagnostic err])
+              | none => base
+            else registeredRecord look w l held heading
+        else registeredRecord look w l held heading
       | none => record look w l.path fields
 
 /-- A value at its path, as an occurrence; one being typed over shows
@@ -843,23 +864,22 @@ def value (l : Label) : Form :=
     else if let .blob _ := l.value then occ w l.path .value (.line l.path typed .number)
     else if w.preset == .raw then occ w l.path .value (drawn look w l) cell
     else
-      let shown := if w.preset == .slim then codeLine l.path l.value (some typed) else line l.path l.value (some typed)
+      let shown := literalForm w.preset (slotRole look w.preset l.hint.role) l.path l.value (some typed)
       occ w l.path .value shown cell
   | none => occ w l.path .value (drawn look w l) cell
 
 /-- A node's own form, as its place asks. -/
 def shape (l : Label) : Form :=
   match l.hint with
-  | .value _ => value look w l
-  | .name missing =>
+  | .value .. => value look w l
+  | .name missing owner =>
     if w.preset == .raw then value look w l
     else
       -- A record's name, typed in place; without one, `missing` in its place.
-      let codeName := w.preset == .slim &&
-        (missing == "λ" || l.path.contains (.key Kinds.params) || l.path.contains (.key Kinds.binding))
+      let codeName := owner.any fun k => k != LeanData.block && registeredActive look w.preset k
       let bare (text : String) : Form :=
         if codeName then identifier text (.line l.path text .binding)
-        else .line l.path text (if w.preset == .slim then .binding else .name)
+        else .line l.path text .name
       match editingAt w l.path .edge, editingAt w l.path .pending with
       | some (typed, _), _ => occ w l.path .value (bare typed)
       | _, some (typed, _) => occ w l.path .hole (bare typed)
@@ -869,9 +889,10 @@ def shape (l : Label) : Form :=
         -- what stands for it.
         | some n =>
           let sourceLabel := missing == "Outline label"
-          let syntaxLabel := missing == "section" &&
-            l.path.dropLast.getLast? == some (.key LeanData.syntaxTree)
-          let compact := (sourceLabel || syntaxLabel) && w.preset.projected &&
+          let syntaxLabel := missing == "section"
+          let sourcePresentation := owner.any fun k =>
+            k == LeanData.block && declaredProjection look k == some (.cell LeanData.sourceProjection)
+          let compact := (sourceLabel || syntaxLabel) && sourcePresentation && w.preset.projected &&
             !w.preset.hiddenKinds.contains LeanData.block &&
             !(syntaxLabel && w.preset.hiddenKinds.contains Kinds.section_) &&
             !(w.selection.any fun s => s.path == l.path)
@@ -883,8 +904,8 @@ def shape (l : Label) : Form :=
             else if n.isEmpty then .row [bare "", dim missing] else bare n
           occ w l.path .value shown
         | none => value look w l
-  | .param =>
-    if !w.preset.projected then value look w l
+  | .param owner =>
+    if !registeredActive look w.preset owner then value look w l
     else
       -- Keep the parameter itself selectable for structural edits. Its
       -- definition draws the editable name and optional type together.
@@ -895,7 +916,7 @@ def shape (l : Label) : Form :=
         occ w l.path .value declaration (some c)
       | _, _ => value look w l
   | .entries =>
-    if !w.preset.projected then value look w l
+    if !registeredActive look w.preset Kinds.notebook then value look w l
     else
       -- A notebook's entries, one under another, numbered.
       match l.value with
@@ -906,11 +927,11 @@ def shape (l : Label) : Form :=
         .col (sep (t "") numbered)
       | _ => value look w l
   | .body =>
-    if !w.preset.projected then value look w l
+    if !registeredActive look w.preset Kinds.section_ then value look w l
     else
       -- A section's body, one under another.
       match l.value with
-      | .list items => .col (elements w l.path items.toList).beside (if w.preset == .slim then 5 else 0)
+      | .list items => .col (elements w l.path items.toList).beside
       | _ => value look w l
   | .entry p =>
     -- A part that's an entry of the root notebook: the place to add an
@@ -940,15 +961,15 @@ def shape (l : Label) : Form :=
       hole w l.path (.alt (dim "Click or press Tab to start") (.alt (dim "Click or press Tab") (dim "Start")))
     else dim "This location is no longer available"
   | .params =>
-    if w.preset != .slim || (editingAt w l.path .edge).isSome then value look w l
+    if !registeredActive look w.preset Kinds.lambda || (editingAt w l.path .edge).isSome then value look w l
     else match l.value with
       | .list items =>
         -- A list of binders is not a data-list literal. No brackets;
         -- every binder/insert occurrence still comes from Elements.
         occ w l.path .value (.pad 2 (.row [.point, .flow 6 3 (elements w l.path items.toList).beside]))
       | _ => value look w l
-  | .paramType =>
-    if !w.preset.projected then value look w l
+  | .paramType owner =>
+    if !registeredActive look w.preset owner then value look w l
     else
       match l.value with
       | .record record =>
@@ -956,10 +977,7 @@ def shape (l : Label) : Form :=
         let name := nameAt w l.path fields "name"
         if (slotOf fields Kinds.type_).isSome || pendingAt w (l.path ++ [.key Kinds.type_]) then
           let binder := .row [name, dim " : ", at_ w l.path fields Kinds.type_]
-          if w.preset == .slim && l.path.dropLast.getLast? != some (.key Kinds.binding) then
-            codeGroup binder
-          else if w.preset == .slim then binder
-          else .row [name, dim ": ", at_ w l.path fields Kinds.type_]
+          if owner == Kinds.let_ then binder else codeGroup binder
         else name
       | _ => .row []
 

@@ -214,8 +214,12 @@ structure Model extends Read where
   /-- Submitted by the trusted-check confirmation, consumed outside once.
   No check result or validity flag becomes document or edit history. -/
   checkAsked : Bool := false
-  /-- Available paths in the explicitly trusted native source workspace.
-  This host capability is not document data and is empty on other hosts. -/
+  /-- The native host offers source import in every window, but grants no
+  trust or workspace catalog until the user chooses and confirms a path.
+  These are session capabilities, never document data. -/
+  nativeSource : Bool := false
+  sourceBase : String := "."
+  sourceFolder : Option String := none
   sourceModules : List String := []
   /-- A typed intent, submitted explicitly by the modal draft. The native
   host consumes it once and either commits one checked graph edit or
@@ -294,27 +298,28 @@ def selectedCell (m : Model) : Option CellId :=
           cellAt (sel.path.take (sel.path.length - 2))
         else none
 
-/-- Does the actual active layout offer a read-only disclosure? Use the
-record's narrowed computed layout, exactly as the view does. Special
-standard forms are not replaced by custom layouts. -/
+/-- Does the actual active layout offer a read-only disclosure? Use
+the same graph-first lookup and full record identity as the view. A
+registered evaluation uses its result only when no projection has been
+authored for that kind. -/
 def projectedDisclosure (m : Model) (v : Value) : Bool :=
   let active : Option Node := do
     guard m.preset.projected
     let k ← v.kind?
     guard (!m.preset.hiddenKinds.contains k)
-    if k == Kinds.evaluation then
+    let look := m.doc.lookup? m.library
+    if (declaredProjection look k).isSome then
+      let layouts := m.layouts.val.filter fun
+        | .computed _ record _ => record.kind? == some k && record == v
+        | .layer kind _ _ => k == kind
+      Derived.projection look layouts k
+    else if k == Kinds.evaluation then
       let expr ← v.field? Kinds.expression
       let (_, outcome) ← m.results.find? (·.1 == expr)
       match outcome with
       | .layout result _ => Node.read result
       | _ => none
-    else
-      guard (!([Kinds.notebook, Kinds.section_, Kinds.lambda, Kinds.let_, Kinds.call,
-        Kinds.valueWrapper].contains k))
-      let layouts := m.layouts.val.filter fun
-        | .computed _ record _ => record == v
-        | .layer kind _ _ => k == kind
-      Derived.projection (m.doc.lookup? m.library) layouts k
+    else none
   active.any Node.hasDisclosure
 
 /-- A section leaves its title and extra fields outside its folded body.
@@ -323,19 +328,21 @@ selecting their metadata should not reopen the disclosure. -/
 def sectionAt (m : Model) (path : Path) : Bool :=
   let v := m.at? path
   (m.preset.projected && !m.preset.hiddenKinds.contains Kinds.section_ &&
-    v.bind Value.kind? == some Kinds.section_) || v.any m.projectedDisclosure
+    v.bind Value.kind? == some Kinds.section_ &&
+    (declaredProjection (m.doc.lookup? m.library) Kinds.section_).isNone) || v.any m.projectedDisclosure
 
 /-- The compact labels in the source reader reveal the ordinary line on
 selection. This is a dependency on the field's path, not its caret or
 range. Other ordinary line selections remain layout-independent. -/
 private def sourceMetadataSelected (m : Model) (sel : Selection) : Bool :=
   m.preset.projected && !m.preset.hiddenKinds.contains LeanData.block &&
-    sel.path.getLast? == some (.key Kinds.name) &&
-    let parent := sel.path.dropLast
-    let kind := (m.at? parent).bind Value.kind?
-    kind == some LeanData.block ||
-      (kind == some Kinds.section_ && parent.getLast? == some (.key LeanData.syntaxTree) &&
-        !m.preset.hiddenKinds.contains Kinds.section_)
+    (declaredProjection (m.doc.lookup? m.library) LeanData.block ==
+      some (.cell LeanData.sourceProjection)) &&
+    match Display.hintAt m.doc m.extraLib.val sel.path with
+    | .name missing (some k) =>
+      k == LeanData.block && (missing == "Outline label" ||
+        (missing == "section" && !m.preset.hiddenKinds.contains Kinds.section_))
+    | _ => false
 
 /-- What of the state the parts are drawn with. -/
 def seen (m : Model) : Display.Seen :=
@@ -570,7 +577,7 @@ it: the steps there were are of the document that's gone. -/
 def opened (m : Model) (doc : Document) (file : Option String) (libraries : Library := [])
     (sources : List LibrarySource := []) : Model :=
   let made := [Change.document doc ⟨Library.merge m.sessionLib libraries⟩, .select none,
-    .folds {}, .focus none, .results [], .layouts ⟨[]⟩, .projectionErrors ⟨[]⟩].foldl noting m
+    .folds {}, .focus none, .preset .all, .results [], .layouts ⟨[]⟩, .projectionErrors ⟨[]⟩].foldl noting m
   { made with
     documentSources := sources, otherFocus := none, trail := [], otherTrail := [], undo := [], redo := [],
     typingRun := false, stale := true, stepsFromSave := some 0, file, toTop := true, appendAsked := none, checkAsked := false }
@@ -1326,7 +1333,7 @@ def entryPositions (m : Model) : List Position :=
 /-- Where an entry being added at a path is anchored, if the path is among
 the root notebook's entries: the entry it's before, or the entries' end. -/
 def anchorFor (m : Model) (path : Path) : Option Path :=
-  if path.dropLast == Display.entriesPath then
+  if !Display.authoredNotebook m.doc m.extraLib.val && path.dropLast == Display.entriesPath then
     match path.getLast? with
     | some (.element p) =>
       some (((m.entryPositions.find? fun q => Position.lt p q).map Display.entryAt).getD Display.entriesPath)

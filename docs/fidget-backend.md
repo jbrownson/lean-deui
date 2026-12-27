@@ -18,7 +18,8 @@ export RAYON_NUM_THREADS=4
 cd ../..
 # From editor repo:
 .lake/build/bin/cad_check examples/fidget-cube.gid preview
-.lake/build/bin/progred --slim examples/fidget-cube.gid
+.lake/build/bin/progred
+# Examples → Fidget Cube CAD/CAM
 ```
 
 Rust 1.95+ required by vendored Fidget 0.5.1. The companion C ABI is gs_compile / gs_render / gs_free (see geometry_spike.h). It does not issue IO from authored code nor require native objects in the document. All finite constants are reduced to f32 for Fidget; the kernel-checked reference uses Lean Float. The exact equality theorem concerns the Lean interpreter and reified expression only, not the native implementation or raster accuracy. The analytic top image is the unknurled base shape; actual machining grooves appear in the separate authored path and swept-stock views.

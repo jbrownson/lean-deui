@@ -68,7 +68,7 @@ unsafe def importAuthoritative (input output : String) (flags : List String) : I
     if mode == "identifier" then names := names + 1
   IO.FS.writeFile output gid
   IO.println s!"Imported authoritative module {moduleName}: {commands.size} complete Syntax commands, {ids.length-names} editable numeric tokens, {names} editable identifier tokens, exact bytes verified."
-  IO.println "Open with progred --slim; checked compilation requires progred_lean check or compile --trusted."
+  IO.println "Open from Progred’s File menu; checked compilation requires progred_lean check or compile --trusted."
   let order ← getOK (fieldOf (← getOK (rootOf back)) chunksKey)
   let orderItems ← getOK (listOf (← getOK (fieldOf order Kinds.sectionBody)))
   if orderItems.length == 2 then

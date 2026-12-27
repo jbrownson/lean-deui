@@ -43,24 +43,17 @@ records (`text`, `u64`, `f64`, `bool`) retain their `isa` and `bytes` children
 in the tree for `Raw` preset while `All`/`Plain` simply ignore those slots. -/
 def whole (_ : Value) : Bool := false
 
-/-- The kinds with a form of their own, which no projection draws. -/
-def special (k : CellId) : Bool :=
-  k == Kinds.notebook || k == Kinds.section_ || k == Kinds.lambda || k == Kinds.valueWrapper
-
-/-- Whether a value is drawn from more than its fields' own: an
-evaluation, a record of a kind a projection may draw, or a call whose
-Slim precedence depends on the syntax of its immediate arguments. -/
-def reads (v : Value) : Bool :=
-  match v.kind? with
-  | some k => !special k
-  | none => false
+/-- Every kinded record can have an authored projection, including a
+kind with a registered native fallback. Keep its exact immutable value
+for matching computed layout results. Ordinary lists/raw records still
+only need their shallow label. Root standard notebooks are divided into
+entries before making these trees. -/
+def reads (v : Value) : Bool := v.kind?.isSome
 
 /-- A call's notation needs only the shape of each operand: kind, head
 function, numeric payload, and the kind of its data-last input. Keep
-three record levels, not every subtree. A deep rewrite in a large
-function then needn't repeatedly compare the whole function's values in
-its enclosing call labels. Other computed projections still need the
-original complete records. -/
+three record levels for the native call form; authored computed
+projections still match the original complete value. -/
 def callShape : Nat → Value → Value
   | 0, v => emptied v
   | n + 1, .record fields => .record (fields.mapValues fun _ v => callShape n v)
@@ -69,46 +62,14 @@ def callShape : Nat → Value → Value
 
 /-- A node's label, from its value and that value without what's inside. -/
 def labelOf (path : Path) (hint : Hint) (sv v : Value) : Label :=
-  ⟨path, hint, sv, if reads sv then some (if sv.kind? == some Kinds.call then callShape 3 v else v) else none,
+  ⟨path, hint, sv, if reads sv then some v else none,
     whole sv, false, path.length⟩
 
 def label (path : Path) (hint : Hint) (v : Value) : Label := labelOf path hint (shallow v) v
 
-/-- How a list's elements are drawn, by how the list is. -/
-def itemHint : Hint → Hint
-  | .params => .param
-  | _ => .value false
-
-def isList : Value → Bool
-  | .list _ => true
-  | _ => false
-
-/-- How a record's field is drawn: by how the record is, its kind, the
-field's label, and whether the field holds a list. -/
-def fieldHint (hint : Hint) (kind : Option CellId) (l : CellId) (kid : Value) : Hint :=
-  match hint with
-  | .name _ => .value false
-  | .end_ => if l == Kinds.entries then .end_ else .value true
-  | .paramType => if l == Kinds.name then .name "name" else .value false
-  | _ =>
-    match kind with
-    | none => .value true
-    | some k =>
-      if k == Kinds.notebook then (if l == Kinds.entries && isList kid then .entries else .value false)
-      else if k == Kinds.section_ then
-        if l == Kinds.name then .name "section"
-        else if l == Kinds.sectionBody && isList kid then .body
-        else .value false
-      else if k == Kinds.lambda then
-        if l == Kinds.name then .name "λ" else if l == Kinds.params then .params else .value false
-      else if k == Kinds.let_ then
-        if l == Kinds.binding then .param else .value false
-      else if k == Kinds.evaluation || k == Kinds.call then .value false
-      -- A Lean block's name is independent outline metadata, not a second
-      -- copy of the declaration's identifier. It retains its ordinary slot.
-      else if k == LeanData.block && l == Kinds.name then .name "Outline label"
-      else if l == Kinds.name then .name "name"
-      else .value false
+/-- Slot requests are shared with the focused document reader. -/
+abbrev itemHint := Hint.item
+abbrev fieldHint := Hint.field
 
 -- What hangs under a cell, by where it is and how it's drawn: its
 -- definition's tree, where it's drawn open, or nothing.

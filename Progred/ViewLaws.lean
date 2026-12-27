@@ -215,9 +215,7 @@ theorem drawn_plain (look : CellId → Option Value) (w : Derived.View) (l : Der
   have h3' : ((Value.record held).literal? Kinds.bool == some [0]) = false := by rw [← hval]; exact h3
   have hk' : (Value.record held).kind? = some k := by rw [← hval]; exact hkind
   have hpr : (Preset.plain == Preset.raw) = false := rfl
-  unfold Boxed.drawn
-  rw [hval]
-  simp only [hplain, hpr, h1', h2', h3', hk', Bool.false_and, Bool.true_or, beq_self_eq_true, Bool.false_eq_true, ite_false, ite_true]
+  simp [Boxed.drawn, Boxed.registeredRecord, hval, hplain, hpr, h1', h2', h3', hk', Preset.projected]
 
 /-! ## 4. Form width consistency (inline vs. stacked alternatives) -/
 
@@ -298,12 +296,11 @@ theorem evaluation_alt_stops (look : CellId → Option Value) (w : Derived.View)
 
 theorem lambda_alt_stops (w : Derived.View) (path : Path) (fields : List (CellId × Value)) :
     sameStops (Boxed.lambda w path fields) := by
-  by_cases h : w.preset = .slim <;>
-    simp [Boxed.lambda, sameStops, stopItems, stopItemsAll, stopItemsAll_append, Boxed.dim, Boxed.t, Boxed.op, h]
+  simp [Boxed.lambda, sameStops, stopItems, stopItemsAll, stopItemsAll_append, Boxed.dim, Boxed.t, Boxed.op]
 
 theorem let_alt_stops (w : Derived.View) (path : Path) (fields : List (CellId × Value)) :
     sameStops (Boxed.let_ w path fields) := by
-  by_cases h : w.preset = .slim <;> simp [Boxed.let_, sameStops, stopItems, stopItemsAll, Boxed.t, Boxed.op, h]
+  simp [Boxed.let_, sameStops, stopItems, stopItemsAll, Boxed.t, Boxed.op]
 
 /-- A group may use either text parentheses or a grown delimiter, but
 its operand's selection stops are identical. -/
@@ -493,16 +490,24 @@ theorem projected_fields (look : CellId → Option Value) (w : Derived.View) (p 
 theorem custom_projection (look : CellId → Option Value) (w : Derived.View) (l : Derived.Label)
     (held : Record) (k : CellId) (node : Node) (hv : l.value = .record held) (hall : w.preset = .all)
     (hk : l.value.kind? = some k)
-    (custom : k ∉ [Kinds.text, Kinds.u64, Kinds.f64, Kinds.bool, Kinds.notebook, Kinds.section_,
+    (_custom : k ∉ [Kinds.text, Kinds.u64, Kinds.f64, Kinds.bool, Kinds.notebook, Kinds.section_,
       Kinds.evaluation, Kinds.lambda, Kinds.let_, Kinds.call, Kinds.valueWrapper])
     (hp : Derived.projection look w.layouts k = some node) :
     Boxed.drawn look w l = Boxed.withFields look w l.path held.toList (Boxed.layoutFields node)
       (Boxed.layout look w l.path held.toList node) := by
-  rw [hv] at hk
-  simp at custom
-  obtain ⟨a,b,c,d,e,f,g,h,i,j,r⟩ := custom
-  simp [Boxed.drawn, hv, hall, Preset.hiddenKinds, Value.text?, Value.u64?, Value.f64?, Value.literal?, hk,
-    a, b, c, d, e, f, g, h, i, j, r, hp]
+  have hk' : (Value.record held).kind? = some k := by rw [← hv]; exact hk
+  simp [Boxed.drawn, hv, hall, Preset.projected, Preset.hiddenKinds, hk', hp]
+
+/-- An authored layout has priority even for kinds with registered
+expression, notebook, literal, or other native forms. -/
+theorem authored_projection_first (look : CellId → Option Value) (w : Derived.View) (l : Derived.Label)
+    (held : Record) (k : CellId) (node : Node) (hv : l.value = .record held)
+    (hall : w.preset = .all) (hk : l.value.kind? = some k)
+    (hp : Derived.projection look w.layouts k = some node) :
+    Boxed.drawn look w l = Boxed.withFields look w l.path held.toList (Boxed.layoutFields node)
+      (Boxed.layout look w l.path held.toList node) := by
+  have hk' : (Value.record held).kind? = some k := by rw [← hv]; exact hk
+  simp [Boxed.drawn, hv, hall, Preset.projected, Preset.hiddenKinds, hk', hp]
 
 /-- A kind shown as fields uses the ordinary record form at every occurrence.
 Other custom kinds keep their layouts, including their extra fields. -/
@@ -520,8 +525,9 @@ theorem projection_except (look : CellId → Option Value) (w : Derived.View) (l
   rw [hv] at hk
   simp at custom
   obtain ⟨a,b,c,d,e,f,g,h,i,j,r⟩ := custom
-  simp [Boxed.drawn, hv, filtered, Preset.hiddenKinds, Value.text?, Value.u64?, Value.f64?, Value.literal?, hk,
-    a, b, c, d, e, f, g, h, i, j, r, hp]
+  simp [Boxed.drawn, Boxed.registeredRecord, hv, filtered, Preset.projected, Preset.hiddenKinds,
+    Value.text?, Value.u64?, Value.f64?, Value.literal?, hk, a, b, c, d, e, f, g, h, i, j, r, hp]
+
 
 theorem controlReturn_field (r : Model.Reading) (m : Model) (p : Path) (held : Record)
     (hs : m.selection = some { path := p }) (hr : m.at? p = some (.record held))

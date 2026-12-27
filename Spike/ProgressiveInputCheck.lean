@@ -193,7 +193,7 @@ unsafe def run (doc : Document) : IO Unit := do
   let files ← Outside.Files.inMemory
   let cache ← IO.mkRef ({} : Outside.Projections)
   let effects := Outside.editsAsync rt (← IO.mkRef []) cache async files .none (← Outside.Clipboard.inMemory)
-  let m : Model := {doc,preset := .slim,file := some "document.gid"}
+  let m : Model := {doc,preset := .all,file := some "document.gid"}
   let order ← ProgressiveScheduleCheck.check m
   IO.println s!"Deferred display order: {String.intercalate ", " order}"
   let w : Boxed.Window := {m := m.taken,d := ⟨1,1⟩,width := .ofDevice 1440,height := .ofDevice 1800}

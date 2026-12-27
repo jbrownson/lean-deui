@@ -199,7 +199,7 @@ unsafe def verifyEditor (src editorPath out : System.FilePath) : IO Unit := do
   check (!(LeanData.compilerFolds doc).isEmpty &&
     (LeanData.compilerFolds doc).all (fun (p,_) => Display.containerClosed folds p))
     "Production startup must fold compiler metadata"
-  let m : Model := {doc, preset := .slim, focus := some rootFocus, folds := ⟨folds, []⟩, file := some "Toolpaths.lean.gid"}
+  let m : Model := {doc, preset := .all, focus := some rootFocus, folds := ⟨folds, []⟩, file := some "Toolpaths.lean.gid"}
   let (start,left) ← Outside.given give (unseen m)
   check (!left) "Initial source projection left a stranded selection"
   let start := start.sent
@@ -305,7 +305,7 @@ unsafe def numericEditor (path out : System.FilePath) : IO Unit := do
   let clipboard ← Outside.Clipboard.inMemory
   let files ← Outside.Files.inMemory (some (GidText.write doc Builtin.library))
   let give := Outside.edits rt (← IO.mkRef {}) (← IO.mkRef []) (← IO.mkRef {}) files .none clipboard
-  let m : Model := {doc, preset := .slim, focus := some f, file := some "AuthoritativeLiterals.lean.gid"}
+  let m : Model := {doc, preset := .all, focus := some f, file := some "AuthoritativeLiterals.lean.gid"}
   let (w,left) ← Outside.given give (unseen m)
   check (!left) "Natural spelling was not navigable"
   let w := w.sent
@@ -400,7 +400,7 @@ unsafe def identifierEditor (source path out : System.FilePath) : IO Unit := do
   let files ← Outside.Files.inMemory (some (GidText.write doc Builtin.library))
   let give := Outside.edits rt (← IO.mkRef {}) (← IO.mkRef []) (← IO.mkRef {}) files .none clipboard
   let m : Model := {
-    doc, preset := .slim, file := some "IdentifierAuthoring.lean.gid"
+    doc, preset := .all, file := some "IdentifierAuthoring.lean.gid"
     folds := ⟨LeanData.initialFolds doc, []⟩ }
   let (w,left) ← Outside.given give (unseen m)
   check (!left) "Identifier authoring window not navigable"
@@ -617,7 +617,7 @@ unsafe def tailRemovalEditor (source path out : System.FilePath) : IO Unit := do
   let files ← Outside.Files.inMemory (some (GidText.write doc Builtin.library))
   let give := Outside.edits rt (← IO.mkRef {}) (← IO.mkRef []) (← IO.mkRef {}) files .none clipboard
   let m : Model := {
-    doc, preset := .slim, folds := ⟨LeanData.initialFolds doc,[]⟩
+    doc, preset := .all, folds := ⟨LeanData.initialFolds doc,[]⟩
     file := some "TailRemoval.lean.gid" }
   let (w,left) ← Outside.given give (unseen m)
   check (!left) "Trailing declaration not navigable"
@@ -848,7 +848,7 @@ unsafe def insertionEditor (source path out : System.FilePath) : IO Unit := do
   let files ← Outside.Files.inMemory (some (GidText.write doc Builtin.library))
   let give := Outside.edits rt (← IO.mkRef {}) (← IO.mkRef []) (← IO.mkRef {}) files .none clipboard
   let m : Model := {
-    doc, preset := .slim, folds := ⟨LeanData.initialFolds doc,[]⟩
+    doc, preset := .all, folds := ⟨LeanData.initialFolds doc,[]⟩
     file := some "TailInsertion.lean.gid" }
   let (window,left) ← Outside.given give (unseen m)
   check (!left) "Insertion module not navigable"

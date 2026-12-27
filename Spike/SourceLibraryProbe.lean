@@ -51,7 +51,7 @@ unsafe def main (args : List String) : IO Unit := do
   let clipboard ← Outside.Clipboard.inMemory
   let files ← Outside.Files.inMemory
   let give := Outside.edits rt (← IO.mkRef {}) memo projections files .none clipboard
-  let m : Model := { doc, preset := .slim, folds := {left := LeanData.initialFolds doc}, file := some gidPath }
+  let m : Model := { doc, preset := .all, folds := {left := LeanData.initialFolds doc}, file := some gidPath }
   let initial : Boxed.Window := { m := m.taken, d := ⟨1,1⟩, width := .ofDevice 1000, height := .ofDevice 1400 }
   let w := (← Outside.given give initial).1.sent
   let openMs := (← IO.monoMsNow) - begin

@@ -10,7 +10,6 @@ separately below. Do not infer GPU availability from the GitHub VM.
 From the Progred checkout that contains this file:
 
 ```sh
-make
 make run
 ```
 
@@ -35,18 +34,17 @@ make check-deps    # check only, no provisioning
 make run           # build as needed and open the editor
 ```
 
-For editor arguments, use the same launcher directly:
+The window works without launch arguments. Open your GID or ordinary
+Lean source through File → Open; use File → Open Lean workspace to browse
+a trusted source folder after launch. Use the Examples menu for the
+bundled Fidget Cube, nonogram, evidence and other documents. Native Lean
+source import explicitly asks for trust before compiling; no source is
+elaborated merely by launching the editor.
 
-```sh
-./run examples/fidget-cube.gid
-./run --slim examples/odd-squares.gid
-./run --slim --source-root .  # read the implementation's Lean source
-```
-
-These are developer commands rather than a standalone app. The launcher
-works from the usual macOS shells without sourcing any environment yourself.
-It builds from its checkout and interprets document paths relative to your
-current directory. It does not install Homebrew or Xcode on your behalf.
+This is a developer launcher rather than a standalone app. It works
+from the usual macOS shells without sourcing any environment yourself.
+It builds from its checkout and uses your current directory for file
+and folder choices. It does not install Homebrew or Xcode on your behalf.
 
 ## Explicit Lake workflow
 

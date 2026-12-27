@@ -130,7 +130,6 @@ local instance : Repr CellId := ⟨fun c _ => repr c.hex⟩
 all kinds as records with literals still readable, or show raw GID. -/
 inductive Preset where
   | all
-  | slim
   | exceptKinds (kinds : List CellId)
   | plain
   | raw
@@ -138,7 +137,7 @@ inductive Preset where
 end
 
 def Preset.projected : Preset → Bool
-  | .all | .slim | .exceptKinds _ => true
+  | .all | .exceptKinds _ => true
   | .plain | .raw => false
 
 def Preset.hiddenKinds : Preset → List CellId
@@ -153,6 +152,13 @@ def Preset.toggle (p : Preset) (k : CellId) : Preset :=
   let kinds := p.hiddenKinds
   if kinds.contains k then exceptFor (kinds.filter (· != k))
   else .exceptKinds (k :: kinds)
+
+/-- The graph-defined projection source takes precedence over the
+registered native fallback. Merely declaring it is significant: while
+the result is pending or invalid, the editable record is the fallback. -/
+def declaredProjection (look : CellId → Option Value) (k : CellId) : Option Value :=
+  (look k).bind fun d =>
+    if d.kind? == some Kinds.def_ then d.field? Kinds.projection else none
 
 /-- A closed Lean expression giving a drawing layer. Scheduling belongs to
 the projection, not to the type of the Lean expression. -/
@@ -438,18 +444,48 @@ def Node.read (v : Value) : Option Node := do
 
 namespace Display
 
+/-- A registered presentation may ask its own slot to show a value as
+an expression or as notebook prose. This is a property of that occurrence,
+not the document, pane, filename or scalar kind. The owner identifies the
+presentation requesting it, so inspecting that kind's fields suppresses
+the request. A custom layout's ordinary `part` keeps the child's own
+presentation; a new record never inherits an ambient expression role. -/
+inductive ValueRole where
+  | ordinary
+  | expression (owner : CellId)
+  | prose (owner : CellId)
+  | sourceSection
+  deriving DecidableEq, Inhabited
+
+def ValueRole.owner : ValueRole → Option CellId
+  | .expression k | .prose k => some k
+  | .sourceSection => some LeanData.block
+  | .ordinary => none
+
+def ValueRole.expressionIn (r : ValueRole) (p : Preset) : Bool :=
+  match r with
+  | .expression k => p.projected && !p.hiddenKinds.contains k
+  | _ => false
+
+def ValueRole.proseIn (r : ValueRole) (p : Preset) : Bool :=
+  match r with
+  | .prose k => p.projected && !p.hiddenKinds.contains k
+  | _ => false
+
 /-- How a kid is drawn, as its place asks. -/
 inductive Hint where
   /-- A value; `plain` if it's a field of a record with no kind, where a
-  cell opens. -/
-  | value (plain : Bool := false)
-  /-- A record's name, typed in place; without one, `missing`. -/
-  | name (missing : String)
-  /-- A lambda's parameters, and one of them. -/
+  cell opens. A role is an optional request made by the parent's registered
+  projection, never an instruction to change the child's semantic kind. -/
+  | value (plain : Bool := false) (role : ValueRole := .ordinary)
+  /-- A record's name, typed in place; without one, `missing`. A code
+  binder name belongs only to its registered lambda or local binding. -/
+  | name (missing : String) (codeOwner : Option CellId := none)
+  /-- A lambda's parameters, and one of them (or a let's binding). -/
   | params
-  | param
+  | param (owner : CellId := Kinds.lambda)
   /-- A parameter's definition, of which its type is drawn. -/
-  | paramType
+  | paramType (owner : CellId := Kinds.lambda)
   /-- A notebook's entries, and a section's body. -/
   | entries
   | body
@@ -460,6 +496,87 @@ inductive Hint where
   | entry (position : Position)
   | end_
   deriving DecidableEq, Inhabited
+
+def Hint.role : Hint → ValueRole
+  | .value _ r => r
+  | _ => .ordinary
+
+/-- The parent's registered presentation is an explicit dependency of
+the slot. An edit to its kind definition must recompose its children as
+well as the parent itself. -/
+def Hint.owner : Hint → Option CellId
+  | .value _ role => role.owner
+  | .name _ codeOwner => codeOwner
+  | .params => some Kinds.lambda
+  | .param k | .paramType k => some k
+  | .entries => some Kinds.notebook
+  | .body => some Kinds.section_
+  | _ => none
+
+/-- Lists pass along an expression-list request only. Notebook children
+are prose occurrences; their own kind still decides their projection. -/
+def Hint.item : Hint → Hint
+  | .params => .param
+  | .entry _ | .entries => .value false (.prose Kinds.notebook)
+  | .body => .value false (.prose Kinds.section_)
+  | .value _ (.expression k) => .value false (.expression k)
+  | _ => .value false
+
+def Hint.isList : Value → Bool
+  | .list _ => true
+  | _ => false
+
+/-- Each registered native presentation declares what its own structural
+slots mean. Unknown/user-defined kinds have no implicit presentation
+context, even when they appear inside a function argument. These
+decisions are part of the same tree seed and write derivative, not a
+second classifier walking the pane. -/
+def Hint.field (hint : Hint) (kind : Option CellId) (l : CellId) (kid : Value) : Hint :=
+  match hint with
+  | .name .. => .value false
+  | .end_ => if l == Kinds.entries then .end_ else .value true
+  | .paramType owner =>
+    if l == Kinds.name then .name "name" (some owner)
+    else if l == Kinds.type_ then .value false (.expression owner)
+    else .value false
+  | _ =>
+    match kind with
+    | none => .value true
+    | some k =>
+      if k == Kinds.notebook then
+        if l == Kinds.entries && Hint.isList kid then .entries else .value false
+      else if k == Kinds.section_ then
+        if l == Kinds.name then
+          if hint.role == .sourceSection then .name "section" (some LeanData.block) else .name "section"
+        else if l == Kinds.sectionBody && Hint.isList kid then .body
+        else .value false
+      else if k == Kinds.lambda then
+        if l == Kinds.name then .name "λ" (some k)
+        else if l == Kinds.params then .params
+        else if l == Kinds.body || l == Kinds.returns then .value false (.expression k)
+        else .value false
+      else if k == Kinds.let_ then
+        if l == Kinds.binding then .param k
+        else if l == Kinds.value || l == Kinds.body then .value false (.expression k)
+        else .value false
+      else if k == Kinds.evaluation then
+        if l == Kinds.expression then .value false (.expression k) else .value false
+      else if k == Kinds.call then
+        -- A call's non-kind fields are its real function/argument slots.
+        if l != Kinds.isa then .value false (.expression k) else .value false
+      -- The imported source block's name is independent outline metadata.
+      else if k == LeanData.block && l == Kinds.name then .name "Outline label" (some k)
+      else if k == LeanData.block && l == LeanData.syntaxTree then .value false .sourceSection
+      else if l == Kinds.name then .name "name"
+      else .value false
+
+/-- Following a cell does not turn arbitrary fields into code. A parameter
+opens as a binder definition; a reference in an expression keeps only
+the explicit slot role as it opens. -/
+def Hint.follow : Hint → Hint
+  | .param owner => .paramType owner
+  | .value _ role => .value false role
+  | _ => .value false
 
 /-- A value with what's inside it left out. -/
 def emptied : Value → Value
@@ -579,7 +696,7 @@ end of its entries, where one is added after the last; or the whole root. -/
 inductive Entry where
   | entry (position : Position) (value : Value)
   | end_ (fields : Record)
-  | whole (root : Option Value) (path : Path := [])
+  | whole (root : Option Value) (path : Path := []) (hint : Hint := .value false)
   deriving DecidableEq, Inhabited
 
 /-- The root notebook's entries, if the root is one. -/
@@ -601,7 +718,7 @@ inductive Entry.Edit where
 def Entry.Edit.apply : Entry.Edit → Entry → Entry
   | .replace e, _ => e
   | .write rel w, .entry p v => .entry p (v.written rel w)
-  | .write rel w, .whole root path => .whole (root.map fun v => v.written rel w) path
+  | .write rel w, .whole root path hint => .whole (root.map fun v => v.written rel w) path hint
   | .write _ _, .end_ fields => .end_ fields
 
 abbrev Entry.edits : Deui.EditStructure := ⟨Entry, Entry.Edit, Entry.Edit.apply⟩
@@ -636,9 +753,36 @@ duration there is one input slot in place of all the entry parts. -/
 def replacingRoot (selection : Option Selection) : Bool :=
   selection.any fun s => s.path.isEmpty && s.stage == .edge && s.editing.any (·.picker)
 
+/-- A focused occurrence retains the same slot request as the whole
+document. Resolve it along the live graph, never by guessing field names
+in the path. Focused parts are already refreshed on graph writes. -/
+def hintAt (d : Document) (extra : Library) (path : Path) : Hint :=
+  walk d.root (.value false) path
+where
+  walk : Option Value → Hint → Path → Hint
+    | _, hint, [] => hint
+    | some (.cell c), hint, .follow :: rest =>
+      walk (d.lookup? (Library.merge extra Builtin.library) c) hint.follow rest
+    | some v, hint, .key k :: rest =>
+      let kid := v.field? k
+      walk kid (hint.field v.kind? k (kid.map emptied |>.getD (.blob []))) rest
+    | some v, hint, .element p :: rest =>
+      walk (v.step? (.element p)) hint.item rest
+    | _, _, _ :: _ => .value false
+
+/-- Only the registered root notebook presentation can be decomposed
+into independently incrementally laid-out entries. An authored notebook
+projection must instead see its whole actual record. -/
+def authoredNotebook (d : Document) (extra : Library) : Bool :=
+  (d.root.bind Value.kind? == some Kinds.notebook) &&
+    (declaredProjection (d.lookup? (Library.merge extra Builtin.library)) Kinds.notebook).isSome
+
 def viewEntries (d : Document) (extra : Library) (selection : Option Selection) : Option Focus → List Entry
-  | none => if replacingRoot selection && (notebookEntries? d.root).isSome then [.whole none] else entries d.root
-  | some f => [.whole (f.value? d extra) f.path]
+  | none =>
+    if replacingRoot selection && (notebookEntries? d.root).isSome then [.whole none]
+    else if authoredNotebook d extra then [.whole d.root]
+    else entries d.root
+  | some f => [.whole (f.value? d extra) f.path (hintAt d extra f.path)]
 
 /-- Whether a selection changes what's drawn: one where there's no value
 yet, which has a hole or a label drawn for it; a query being typed over a

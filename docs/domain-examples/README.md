@@ -1,7 +1,7 @@
 # Progred beyond code: two actual documents
 
 Both files in `examples/` are ordinary native Progred GIDs. Open them with the
-editor (`progred --slim path/to/example.gid`). Neither depends on a web page,
+editor (File → Open, or the Examples menu). Neither depends on a web page,
 a special host application or a Python script to edit or
 compute the view. The layout and domain computations are stored as editable
 Skinny definitions inside each document.

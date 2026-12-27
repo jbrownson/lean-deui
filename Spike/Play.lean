@@ -554,6 +554,15 @@ private def labelPoint (w : Boxed.Window) (path : Path) : IO Point := do
             return w.origin + base + point
   throw (IO.userError s!"No clickable label at {fullPath path}")
 
+private def firstTextPoint (w : Boxed.Window) (value : Value) (inPath : Path → Bool := fun _ => true) : IO Point := do
+  for (base, piece) in w.presented.placed do
+    for (mark, origin, room) in piece.fitted.placed.rooms do
+      if let .text path := mark then
+        if inPath path && w.m.at? path == some value then
+          return w.origin + base + origin + (⟨room.width.half, 0⟩ : Point)
+  throw (IO.userError "Missing editable value")
+
+
 private unsafe def checkRefusedCut (give : Outside.Effects) (check : Bool → String → IO Unit)
     (play : Boxed.Window → String → IO Boxed.Window) (blank : Boxed.Window) : IO Unit := do
   let attempts ← IO.mkRef 0
@@ -673,7 +682,7 @@ private def checkFocusedPane (check : Bool → String → IO Unit)
   check (text zoomed == "36" && zoomed.m.selection.isSome)
     "Edit the focused operand without opening a sibling outside its pane"
   let updated ← play zoomed "<c-s-\\>"
-  check ((text updated).contains "(2 + 36) → 38 : Nat") "Read the edit through the original expression"
+  check ((text updated).contains "2 + 36 ↦ 38 : Nat") "Read the edit through the original expression"
   let original ← play updated "<c-z> <c-s-\\>"
   check (text original == "3" && sameDocument original.m.doc byTab.m.doc)
     "Undo in the document updates the other pane"
@@ -845,13 +854,14 @@ private def checkCards (check : Bool → String → IO Unit)
         shapes.filterMap fun
           | .text at_ _ _ _ s => some (o.at_ + origin + at_, s)
           | _ => none
-  for (keys, preset, label) in [("<c-1>", Preset.all, "All Projections"),
-      ("<c-8>", .slim, "Slim code"), ("<c-2>", .plain, "Plain"), ("<c-3>", .raw, "Raw GID")] do
+  for (keys, preset, label) in [("<c-1>", Preset.all, "Normal View"),
+      ("<c-2>", .plain, "Inspect Fields"), ("<c-3>", .raw, "Inspect Raw GID")] do
     let switched ← play tour ("%1050,600 " ++ keys)
     check (switched.m.preset == preset && sameDocument switched.m.doc tour.m.doc &&
       switched.m.dirty == tour.m.dirty && switched.m.undo.length == tour.m.undo.length)
       s!"Projection {label} must not edit the GID"
-    check ((texts switched).any fun (_, s) => s.startsWith (Boxed.presetTitle preset ++ " · "))
+    check (if preset == .all then !(texts switched).any (fun (_, s) => s.startsWith "Normal · ") else
+      (texts switched).any (fun (_, s) => s.startsWith (Boxed.presetTitle preset ++ " · ")))
       s!"Missing active projection in the title: {label}"
     let view ← play switched "<f10> <right> <right>"
     let words := texts view
@@ -860,7 +870,7 @@ private def checkCards (check : Bool → String → IO Unit)
       markers.any fun (p, _) => words.any fun (q, s) => p.y == q.y && s == label)
       s!"The active View marker must identify {label}, not the hover row"
     visible view
-  check (Boxed.presetTitle (.exceptKinds [Kinds.section_]) == "Custom" &&
+  check (Boxed.presetTitle (.exceptKinds [Kinds.section_]) == "Inspect selected kinds" &&
     Boxed.commandPreset .presetAll != some (.exceptKinds [Kinds.section_]))
     "A per-kind projection override is not All"
   let raw ← play tour "<f10> <end> <c-3>"
@@ -1103,6 +1113,19 @@ private def checkCompletionIndex (rt : Run.Runtime) (check : Bool → String →
   check (held.offers.map (·.text) == chosen.offers.map (·.text) && held.pickerHints.isNone)
     "Never move the selected row under a late result"
 
+/-- Locate a visible, actually hit-tested reference by its semantic path
+rather than by a coordinate in the old projection. -/
+private def referenceClick (w : Boxed.Window) (name : String) (inPath : Path → Bool) : IO String := do
+  for (base,piece) in w.presented.placed do
+    for (mark,origin,room) in piece.fitted.placed.rooms do
+      if let some o := mark.stop? then
+        if o.kind == .value && inPath o.path && o.cell.any (fun c => w.m.doc.name? w.m.library c == some name) then
+          let point := origin + (⟨room.width.half,0⟩ : Point)
+          if (Boxed.hitAt piece point).any (fun h => h.target.path == o.path && h.target.kind == .value) then
+            let p := w.origin + base + point
+            return s!"@{p.x.count},{p.y.count}"
+  throw (IO.userError s!"Missing actual code reference: {name}")
+
 private def checkTypeHints (rt : Run.Runtime) (check : Bool → String → IO Unit)
     (play : Boxed.Window → String → IO Boxed.Window) : IO Unit := do
   let .ok doc ← GidText.parse (Progred.Embedded.oddSquares)
@@ -1112,7 +1135,8 @@ private def checkTypeHints (rt : Run.Runtime) (check : Bool → String → IO Un
     let some ts := w.m.pickerHints | return false
     let some o := w.m.offers.head? | return false
     return ts.heading == "Expected   " ++ expected && o.text == name && Model.Offer.preferred ts o
-  let map ← play original "@405,179 <back> <enter>"
+  let clickSquare ← referenceClick original "square" (·.contains (.key Kinds.expression))
+  let map ← play original (clickSquare ++ " <back> <enter>")
   check (first map "Nat → Nat" "square" && map.m.offers[1]?.any (·.text == "odd"))
     "Map wants a number. Keep the predicate available below square"
   let some sel := map.m.selection | throw (IO.userError "Missing picker")
@@ -1128,7 +1152,8 @@ private def checkTypeHints (rt : Run.Runtime) (check : Bool → String → IO Un
   check (first sameName "Nat → Nat" "odd" && sameName.m.offers[1]?.any (·.text == "odd") &&
     sameDocument (← play sameName "<down> <enter>").m.doc twins)
     "Use the actual cell when two candidates have identical names"
-  let filter ← play keyboard "@570,179 <back> <enter>"
+  let clickOdd ← referenceClick keyboard "odd" (·.contains (.key Kinds.expression))
+  let filter ← play keyboard (clickOdd ++ " <back> <enter>")
   check (first filter "Nat → Bool" "odd") "Changing holes changes the expected type"
   let typed ← play filter "square"
   check (typed.m.offers.head?.any (·.text == "square") &&
@@ -1140,10 +1165,14 @@ private def checkTypeHints (rt : Run.Runtime) (check : Bool → String → IO Un
     sameDocument saved rejected.m.doc && !sameDocument saved doc &&
     sameDocument (← play rejected "<c-z>").m.doc filter.m.doc)
     "Keep a type error editable, serializable and undoable"
-  let over ← play original "@405,179 o <back>"
+  let over ← play original (clickSquare ++ " o <back>")
   check (first over "Nat → Nat" "square" && sameDocument (← play over "<esc>").m.doc doc)
     "Replacing a reference asks at its own path. Escape restores it"
-  let parameter ← play original "@205,139 <back> <enter>"
+  let clickN ← referenceClick original "n" (fun path => path.contains (.key Kinds.body) &&
+    (original.m.at? (path.take 2)).any (fun v => match v with
+      | .cell c => original.m.doc.name? original.m.library c == some "square"
+      | _ => false))
+  let parameter ← play original (clickN ++ " <back> <enter>")
   check (first parameter "Nat" "n" && sameDocument (← play parameter "<down> <enter>").m.doc doc)
     "Resolve the parameter in square, even though both functions have an n"
 
@@ -1332,8 +1361,9 @@ private def checkGraph (check : Bool → String → IO Unit)
   let other ← play previous "<c-s-\\> <c-[>"
   check (split.m.focus.isSome && previous.m.focus.isNone && other.m.focus == definition.m.focus)
     "Each pane follows its own Back history"
-  let renamed ← play definition "@53,52 <c-a> total @35,12"
-  check (renamed.m.focus.isNone && (text renamed).contains "total [" && !(text renamed).contains "subtotal" &&
+  let point ← firstTextPoint definition (.text "subtotal")
+  let renamed ← play definition s!"@{point.x.count},{point.y.count} <c-a> total @35,12"
+  check (renamed.m.focus.isNone && (text renamed).contains "def total (" && !(text renamed).contains "subtotal" &&
     sameDocument (← play renamed "<c-z>").m.doc shop.m.doc)
     "The Back button preserves a rename and Undo still reverses the edit"
   let library ← play shop "<c-l> <tab> add <enter> params <enter>"
@@ -1373,12 +1403,12 @@ private def checkAliases (check : Bool → String → IO Unit) : IO Unit := do
 this on the editor path so reopening, edits and errors use real GID. -/
 private unsafe def checkLayers (rt : Run.Runtime) (check : Bool → String → IO Unit)
     (text : Boxed.Window → String) (tree : Boxed.Window) : IO Unit := do
-  let pending := unseen { doc := tree.m.doc }
+  let pending : Boxed.Window := {m := ({doc := tree.m.doc} : Model).taken,d := tree.d,width := tree.width,height := tree.height}
   check ((text pending).contains "Drawing…" && (text pending).contains "trunk length =" &&
     (text pending).contains "▾ Program" &&
     pending.page.pieces.map (·.fitted.extent) == tree.page.pieces.map (·.fitted.extent) &&
     pending.page.pieces.map (·.fitted.occs) == tree.page.pieces.map (·.fitted.occs))
-    "IoP reserves the canvas and places all controls before the first reply"
+    s!"IoP reserves the canvas and places all controls before the first reply (same width/height; extents={pending.page.pieces.map (·.fitted.extent) == tree.page.pieces.map (·.fitted.extent)}, occurrences={pending.page.pieces.map (·.fitted.occs) == tree.page.pieces.map (·.fitted.occs)}, content={(text pending).contains "Drawing…"}, controls={(text pending).contains "trunk length ="}, program={(text pending).contains "▾ Program"})"
   let cache ← IO.mkRef ({} : Outside.Projections)
   let calls ← IO.mkRef (0 : Nat)
   let run := fun q => do
@@ -1488,8 +1518,9 @@ private def checkDiagnostics (check : Bool → String → IO Unit)
   let kind ← CellId.new
   let long := "".pushn 'x' 160
   let problem := "Projection failed\n  " ++ long ++ "\n\nremaining detail"
+  let broken := ((Builtin.kind "Broken" []).set [.key Kinds.projection] (.text "invalid")).getD (.record .nil)
   let projected := unseen {
-    doc := {root := some (.ofKind kind [])},
+    doc := {root := some (.ofKind kind []), cells := ({} : Std.ExtTreeMap CellId Value).insert kind broken},
     projectionErrors := ⟨[(kind, problem)]⟩ }
   let margin := Boxed.marginAt projected.d
   let exactWidth := margin + projected.page.width + margin
@@ -1535,13 +1566,6 @@ private def sectionArrow (w : Boxed.Window) (title : String) : IO Point := do
             return w.origin + base + point
   throw (IO.userError s!"Missing arrow for {title}")
 
-private def firstTextPoint (w : Boxed.Window) (value : Value) : IO Point := do
-  for (base, piece) in w.presented.placed do
-    for (mark, origin, room) in piece.fitted.placed.rooms do
-      if let .text path := mark then
-        if w.m.at? path == some value then
-          return w.origin + base + origin + (⟨room.width.half, 0⟩ : Point)
-  throw (IO.userError "Missing editable value")
 
 private def checkScrubMotion (check : Bool → String → IO Unit) (text : Boxed.Window → String)
     (play : Boxed.Window → String → IO Boxed.Window) (blank : Boxed.Window) : IO Unit := do
@@ -1565,21 +1589,25 @@ private def checkScrubMotion (check : Bool → String → IO Unit) (text : Boxed
     integer top 100 0 == top && integer top (-4) 0 == top - 1)
     "Retain integer precision and saturate at both unsigned limits"
   let tiny ← play blank "<enter> <enter> = <tab> 0.0000001 <enter>"
-  check ((text tiny).contains "0.0000001 f64 → 0.0000001 : Float" &&
-    (text (← play tiny "<c-a> 1.23456789 <enter>")).contains "1.23456789 f64 → 1.23456789 : Float")
+  check ((text tiny).contains "0.0000001 ↦ 0.0000001 : Float" &&
+    (text (← play tiny "<c-a> 1.23456789 <enter>")).contains "1.23456789 ↦ 1.23456789 : Float")
     "Keep the significant digits in the editable value and its result"
   let savedTiny ← play tiny "<c-s> <enter>"
-  let vertical ← play savedTiny "@ch:34,54 ~34,70 ^"
+  let p ← firstTextPoint savedTiny (.f64 0.0000001)
+  let x := p.x.count
+  let y := p.y.count
+  let vertical ← play savedTiny s!"@ch:{x},{y} ~{x},{y+16} ^"
   check (!vertical.m.dirty && sameDocument vertical.m.doc savedTiny.m.doc &&
     vertical.m.undo.length == savedTiny.m.undo.length)
     "Moving straight down to adjust sensitivity leaves the saved number alone"
-  let returned ← play savedTiny "@ch:34,54 ~50,54 ~34,70 ^"
+  let returned ← play savedTiny s!"@ch:{x},{y} ~{x+16},{y} ~{x},{y+16} ^"
   check (!sameDocument returned.m.doc savedTiny.m.doc && returned.m.undo.length == savedTiny.m.undo.length + 1 &&
     sameDocument (← play returned "<c-z>").m.doc savedTiny.m.doc)
     "Returning at a finer scale keeps the accumulated change and Undo restores every digit"
   let large ← play blank "<enter> <enter> = <tab> 9007199254740993 <enter>"
-  let adjusted ← play large "@ch:34,54 ~38,54 ^"
-  check ((text adjusted).contains "9007199254740994 → 9007199254740994 : Nat" &&
+  let p ← firstTextPoint large (.u64 9007199254740993)
+  let adjusted ← play large s!"@ch:{p.x.count},{p.y.count} ~{p.x.count+4},{p.y.count} ^"
+  check ((text adjusted).contains "9007199254740994 ↦ 9007199254740994 : Nat" &&
     sameDocument (← play adjusted "<c-z>").m.doc large.m.doc)
     "Scrub an integer beyond Float precision by one and undo"
 
@@ -1592,15 +1620,17 @@ private unsafe def checkScrubbing (give : Outside.Effects)
   let x := divisor.x.count.toFloat
   let y := divisor.y.count.toFloat
   let pressed := tree.step (.press x y 0 true 1 App.Mods.control)
-  check (pressed.m.scrub.isSome) "Start scrubbing the sky's y divisor"
+  let some scrub := pressed.m.scrub | throw (IO.userError "Start scrubbing the sky's y divisor")
   let atPoint (dx dy : Float) : App.Motion := ⟨x + dx, y + dy⟩
   let path := [atPoint 40 0, atPoint 40 24, atPoint 0 24]
   let turn := pressed.moves (path.take 2)
   let together := pressed.moves path
   let separately := path.foldl (fun w p => w.step p.event) pressed
   let released := together.step (.press x (y + 24) 0 false)
-  check ((text turn).contains "108.0 f64" && sameDocument turn.m.doc (pressed.moves [atPoint 40 0]).m.doc &&
-    (text together).contains "107.0 f64" && (text released).contains "107 f64" &&
+  check ((text turn).contains "108.0" && turn.m.at? scrub.path == some (.f64 108) &&
+    sameDocument turn.m.doc (pressed.moves [atPoint 40 0]).m.doc &&
+    (text together).contains "107.0" && (text released).contains "107.0" &&
+    together.m.at? scrub.path == some (.f64 107) && released.m.at? scrub.path == some (.f64 107) &&
     together.m.scrub == separately.m.scrub && sameDocument together.m.doc separately.m.doc &&
     together.m.undo.length == 1 && separately.m.undo.length == 1 && wrong together == [] &&
     run sceneEdits together.frame tree.scene == together.scene &&
@@ -1630,7 +1660,7 @@ private unsafe def checkScrubbing (give : Outside.Effects)
   let batch ← Outside.batch give pressed inputs
   check (batch.m.scrub.isNone && batch.m.undo.length == 1 && batch.m.dirty &&
     sameDocument batch.m.doc single.m.doc && batch.pending.length == single.pending.length &&
-    (text batch).contains "108 f64" && wrong batch == [] &&
+    (text batch).contains "108.0" && batch.m.at? scrub.path == some (.f64 108) && wrong batch == [] &&
     run sceneEdits batch.frame tree.scene == batch.scene)
     "Integrate forty positions with one layout, release and undo step"
   let updated := (← Outside.given give batch).1
@@ -1819,7 +1849,7 @@ private def checkAuthoring (check : Bool → String → IO Unit) (text : Boxed.W
   let both ← play one ("<enter> Task <enter> \"Implement <tab> \"Jo <enter> <c-u> " ++
     "<enter> = <enter> double <enter> 11 <enter>")
   check ((text both).contains "\"Design\"→\"Ravi\"" && (text both).contains "\"Implement\"→\"Jo\"" &&
-    (text both).contains "→ 22 : Nat") "Reuse a projection and a Lean function from a separate file"
+    (text both).contains "↦ 22 : Nat") "Reuse a projection and a Lean function from a separate file"
   let reopened ← play both "<c-s> <c-n> <c-o> work.gid <enter>"
   let title ← firstTextPoint reopened (.text "Design")
   let edited ← play reopened s!"@{title.x.count},{title.y.count} <c-a> Plan"
@@ -1896,7 +1926,7 @@ unsafe def smoke (rt : Run.Runtime) (give : Outside.Effects) (start : Boxed.Wind
   check ((clicked.laid.roomOf (.offer 0)).isSome && !(text clicked).contains "Tab")
     "Click the starting prompt to open the picker"
   let sum ← play clicked "<enter> \"Shopping <enter> <enter> eva <enter> add <enter> 1 <enter> <tab> 2 <enter>"
-  check ((text sum).contains "Shopping" && (text sum).contains "→ 3 : Nat") "Evaluate a new notebook"
+  check ((text sum).contains "Shopping" && (text sum).contains "↦ 3 : Nat") "Evaluate a new notebook"
   let loaded ← play sum "<c-s> <enter> <c-n> <c-o> untitled.gid <enter>"
   check (sameDocument loaded.m.doc sum.m.doc && text loaded == text sum && !loaded.m.dirty)
     "Reopen the notebook with its evaluated result"
@@ -1904,22 +1934,22 @@ unsafe def smoke (rt : Run.Runtime) (give : Outside.Effects) (start : Boxed.Wind
   check ((text callee).contains "add {}" && !(text callee).contains "function: add" &&
     callee.m.offers.head?.any (·.detail == "function")) "Pick a function once in an explicit call"
   let plus ← play callee "<enter> 2 <enter> <tab> 3 <enter> <home> <left>"
-  check ((text plus).contains "(2 + 3) → 5 : Nat") "Open the first argument of the existing call"
+  check ((text plus).contains "2 + 3 ↦ 5 : Nat") "Open the first argument of the existing call"
   let byTab ← play blank "<tab> <enter> = <tab> + <tab> 2 <tab> 3 <enter>"
   checkDiagnostics check play blank
   check (sameDocument byTab.m.doc plus.m.doc) "Tab fills a new call from the first argument"
   checkFocusedPane check text play blank byTab
   let decimalSum ← play byTab "<c-a> 4.5 <enter>"
-  check ((text decimalSum).contains "→ 6.5 : Float" &&
+  check ((text decimalSum).contains "↦ 6.5 : Float" &&
     sameDocument (← play decimalSum "<c-z>").m.doc byTab.m.doc)
     "Change an integer to a decimal live and undo the kind and value together"
   checkScrubMotion check text play blank
   let signed ← play byTab "<c-a> -3 <enter>"
-  check ((text signed).contains "→ -1 : Float") "Change the sign of an integer in place"
+  check ((text signed).contains "↦ -1 : Float") "Change the sign of an integer in place"
   let unfinished ← play byTab "<c-a> . <enter>"
   check (sameDocument unfinished.m.doc byTab.m.doc && unfinished.m.selection.any
     (fun s => s.editing.any (fun e => (unfinished.m.draftProblem? e).isSome)) &&
-    (text (← play unfinished "5 <enter>")).contains "→ 2.5 : Float")
+    (text (← play unfinished "5 <enter>")).contains "↦ 2.5 : Float")
     "A bare decimal point needs a digit and can be corrected after Return"
   -- Exercise a fresh clipboard before any copy, including the file prompt.
   let call ← play byTab "<c-u>"
@@ -1944,7 +1974,7 @@ unsafe def smoke (rt : Run.Runtime) (give : Outside.Effects) (start : Boxed.Wind
     query.m.offers.head?.any (·.detail == "call")) "Pasting a cut query keeps the completion list open"
   let receipt ← play query "<tab> 21 <tab> 7 <enter> <c-u> <c-s> <enter>"
   let identical ← play receipt "<c-c> <c-v>"
-  check ((text identical).contains "→ 28 : Nat" && !identical.m.dirty &&
+  check ((text identical).contains "↦ 28 : Nat" && !identical.m.dirty &&
     identical.m.undo.length == receipt.m.undo.length) "Pasting the same call makes no edit"
   let edited ← play customer "<end> !"
   let unchanged ← play edited "<c-z> <c-a> <c-c> <c-v>"
@@ -1961,17 +1991,17 @@ unsafe def smoke (rt : Run.Runtime) (give : Outside.Effects) (start : Boxed.Wind
     !(evaluation.m.can .selectParent) && (← play evaluation "<c-u>").m.selection == evaluation.m.selection)
     "Select the call, then its evaluation, stopping at the top of the notebook"
   let duplicate ← play call "<c-c> <c-u> <enter> = <tab> <c-v>"
-  check (((text duplicate).splitOn "(2 + 3) → 5 : Nat").length == 3) "Copy a calculation by selecting its parent"
+  check (((text duplicate).splitOn "2 + 3 ↦ 5 : Nat").length == 3) "Copy a calculation by selecting its parent"
   let explicit ← play callee "<tab> 2 <tab> 3 <enter>"
   check (sameDocument explicit.m.doc plus.m.doc) "Tab after choosing a function also fills its first argument"
   let changing ← play plus "mul"
-  check ((text changing).contains "(2 mul 3)" && sameDocument changing.m.doc plus.m.doc)
+  check ((text changing).contains "2 mul 3" && sameDocument changing.m.doc plus.m.doc)
     "Show the query at the operator without committing it"
   let cancelled ← play changing "<esc>"
   check (text cancelled == text plus && sameDocument cancelled.m.doc plus.m.doc)
     "Escape restores the operator"
   let times ← play cancelled "* <enter>"
-  check ((text times).contains "(2 × 3) → 6 : Nat") "Changing the operator keeps both operands"
+  check ((text times).contains "2 * 3 ↦ 6 : Nat") "Changing the operator keeps both operands"
   let sumAgain ← play times "<c-z>"
   check (sameDocument sumAgain.m.doc plus.m.doc && text sumAgain == text plus)
     "Undo the entire operator replacement in one step"
@@ -1979,7 +2009,7 @@ unsafe def smoke (rt : Run.Runtime) (give : Outside.Effects) (start : Boxed.Wind
   -- Switch through a non-infix call so both operators have stored operands.
   let extra ← play plus "range <tab> 4 <enter> <home> <left> * <tab> 5 <tab> 6 <enter> <home> <left>"
   let occupied ← play extra "+ <enter>"
-  check ((text occupied).contains "(2 + 3)" && (text occupied).contains "a: 5" &&
+  check ((text occupied).contains "2 + 3" && (text occupied).contains "a: 5" &&
     (text occupied).contains "b: 6" && (text occupied).contains "count: 4" &&
     sameDocument (← play occupied "<c-z>").m.doc extra.m.doc)
     "Keep existing operands, expose the other values and undo without losing a field"
@@ -1992,13 +2022,13 @@ unsafe def smoke (rt : Run.Runtime) (give : Outside.Effects) (start : Boxed.Wind
     [("odd", "function"), ("square", "function")]) "Suggest the document's functions by name before typing"
   let squares ← play combine ("+ <enter> <tab> 0 <enter> <tab> map <enter> square <enter>" ++
     " <tab> filter <enter> odd <enter> <tab> range <enter> 10 <enter>")
-  check ((text squares).contains "→ 165 : Nat") "Pass functions to fold, map and filter"
-  check ((text (← play squares "<c-a> 12")).contains "→ 286 : Nat") "Recompute the sum of odd squares"
+  check ((text squares).contains "↦ 165 : Nat") "Pass functions to fold, map and filter"
+  check ((text (← play squares "<c-a> 12")).contains "↦ 286 : Nat") "Recompute the sum of odd squares"
   -- Build two functions with distinct cells for identical parameter names.
   let subtotal ← play blank ("%720,470 <tab> <enter> \"Print <space> shop <enter> <enter> lam <enter> subtotal <enter>" ++
     " <tab> copies <enter> : Nat <enter> <tab> price <enter> : Nat <enter>" ++
     " : Nat <enter> <tab> mul <enter> copies <enter> <tab> price <enter>")
-  check ((text subtotal).contains "price: Nat] : Nat") "A second colon sets the function's return type"
+  check ((text subtotal).contains "price : Nat) : Nat") "A second colon sets the function's return type"
   let header ← play subtotal ("<enter> lam <enter> quote <enter> <tab> copies <enter> : Nat <enter>" ++
     " <tab> price <enter> : Nat <enter> <tab> setup <enter> : Nat <enter> <tab> <tab>")
   let choosing ← play header "let <enter> base <enter> <tab> subtotal <enter> copies"
@@ -2011,29 +2041,34 @@ unsafe def smoke (rt : Run.Runtime) (give : Outside.Effects) (start : Boxed.Wind
   let shop ← play quoteFn (String.intercalate " " ([49, 50, 100].map order))
   let totals (w : Boxed.Window) (middle : Nat) :=
     let page := text w
-    [1525, middle, 2550].all fun n => page.contains s!"→ {n} : Nat"
+    [1525, middle, 2550].all fun n => page.contains s!"↦ {n} : Nat"
   check (totals shop 1425) "Apply the discount starting at exactly 50 copies"
   checkGraph check text play shop
   let direct ← play shop "<enter> = <tab> sbttl <tab> 14 <tab> 25 <enter>"
-  check ((text direct).contains "subtotal {copies: 14, price: 25} → 350 : Nat")
+  check ((text direct).contains "subtotal 14 25 ↦ 350 : Nat")
     "Use an abbreviated function name in a new calculation"
-  let threshold ← play shop "@304,183 <c-a> 51"
+  let point ← firstTextPoint shop (.u64 50) (·.contains (.key Kinds.body))
+  let threshold ← play shop s!"@{point.x.count},{point.y.count} <c-a> 51"
   check (totals threshold 1550) "Changing the threshold updates the affected quote"
   let restoredShop ← play threshold "<c-z>"
   check (sameDocument restoredShop.m.doc shop.m.doc && totals restoredShop 1425) "Undo the threshold edit"
-  let renamed ← play restoredShop "@98,140 <c-a> quantity"
-  check (totals renamed 1425 && (text renamed).contains "copies: quantity" &&
-    (text renamed).contains "quantity: 49" && (text renamed).contains "quantity < 50")
+  let point ← firstTextPoint restoredShop (.text "copies") (fun path => path.contains (.key Kinds.params) &&
+    (restoredShop.m.at? (path.take 2)).any (fun v => match v with
+      | .cell c => restoredShop.m.doc.name? restoredShop.m.library c == some "quote"
+      | _ => false))
+  let renamed ← play restoredShop s!"@{point.x.count},{point.y.count} <c-a> quantity"
+  check (totals renamed 1425 && (text renamed).contains "subtotal quantity price" &&
+    (text renamed).contains "quote 49 25 300" && (text renamed).contains "quantity < 50")
     "Rename a parameter in place without replacing its cell or renaming the other function's parameter"
   let reload ← play renamed "<c-s> <enter> <c-n> <c-o> untitled.gid <enter>"
   check (sameDocument reload.m.doc renamed.m.doc && totals reload 1425)
     "Reopen the program with its parameter references intact"
   let nested ← play header ("let <enter> copies <enter> : Nat <enter> <tab> add <enter> copies <enter>" ++
     " <tab> 1 <enter> <tab> subtotal <enter> copies")
-  check ((text nested).contains "let copies: Nat" &&
+  check ((text nested).contains "let copies : Nat" &&
     (nested.m.offers.take 2).map (·.detail) == ["local", "outer"]) "Distinguish the shadowed parameter"
   let shadow ← play nested ("<enter> <tab> price <enter> " ++ order 100)
-  check ((text shadow).contains "→ 2525 : Nat") "A let shadows the parameter in its body only"
+  check ((text shadow).contains "↦ 2525 : Nat") "A let shadows the parameter in its body only"
   let note ← play start "<c-n> <tab> note <enter> \"hello <enter>"
   let pasted ← play note "<c-a> <c-c> <end> <c-v>"
   check ((text pasted).contains "hellohello") "Paste into a text line"
@@ -2063,8 +2098,12 @@ unsafe def smoke (rt : Run.Runtime) (give : Outside.Effects) (start : Boxed.Wind
   let moved ← play note "abc <left> ! <c-z>"
   check (sameDocument moved.m.doc checkpoint.m.doc) "Moving the caret ends a run of typing"
   let multiline ← play note "<s-enter> world"
-  check ((text multiline).contains "world\"" && !(text multiline).contains "hello\"")
-    "The closing quote belongs on the last line"
+  check ((text multiline).contains "hello" && (text multiline).contains "world" &&
+    !(text multiline).contains "hello\"" && !(text multiline).contains "world\"")
+    "Notebook prose never adds literal quotes"
+  let quoted ← play blank "<tab> <enter> { message <enter> \"hello <enter> <s-enter> world"
+  check ((text quoted).contains "world\"" && !(text quoted).contains "hello\"")
+    "An ordinary graph string retains its closing quote on the last line"
   let fieldText (w : Boxed.Window) :=
     (Boxed.typing w.m w.presented).map fun (f, _, _) => f.text
   check (fieldText (← play multiline "<home> X") == some "hello\nXworld") "Home stays on this row"
@@ -2205,7 +2244,7 @@ unsafe def smoke (rt : Run.Runtime) (give : Outside.Effects) (start : Boxed.Wind
   let arrow ← sectionArrow opened "Program"
   let program ← play opened s!"@{arrow.x.count},{arrow.y.count}"
   check ((text program).contains "▸ Program" && (text program).contains "trunk length =" &&
-    !(text program).contains "sky [") "Fold only the program"
+    !(text program).contains "def sky (") "Fold only the program"
   let heading ← firstTextPoint closed (.text "Flowering tree")
   let title ← play closed s!"@{heading.x.count},{heading.y.count} <end> !"
   check ((text title).contains "▸ Flowering tree!") "Edit the folded title"
@@ -2246,8 +2285,8 @@ unsafe def main (args : List String) : IO Unit := do
   -- As in the window, explicit libraries are read once before play starts.
   let mut remaining := args
   let mut libs := []
-  let slim := remaining.head? == some "--slim"
-  if slim then remaining := remaining.drop 1
+  -- Accept a legacy test command but it never controls rendering.
+  if remaining.head? == some "--slim" then remaining := remaining.drop 1
   while remaining.head? == some "--lib" do
     let _ :: path :: rest := remaining | throw (IO.userError "--lib needs a .gid file")
     libs := path :: libs
@@ -2276,7 +2315,7 @@ unsafe def main (args : List String) : IO Unit := do
   let looking := words.contains "candidates"
   let start : IO Boxed.Window := do
     let m : Model := {
-      doc, folds := {left := LeanData.initialFolds doc}, preset := if slim then .slim else .all, sessionLib := flags.cells, sessionSources := flags.sources,
+      doc, folds := {left := LeanData.initialFolds doc}, preset := .all, sessionLib := flags.cells, sessionSources := flags.sources,
       documentSources := libraries.sources, extraLib := ⟨extra⟩ }
     return (← Outside.given give (unseen m)).1.sent
   -- Every step taken back: Escape leaves a menu or a prompt, and again leaves what's being typed.
@@ -2290,8 +2329,7 @@ unsafe def main (args : List String) : IO Unit := do
   if words.head? == some "walk" then
     return ← Walk.presets (← start)
   if words.head? == some "walk-slim" then
-    let w := (← start).step (.key '8'.toNat.toUInt32 true App.Mods.control)
-    return ← Walk.navigation w
+    return ← Walk.navigation (← start)
   if words.head? == some "smoke" then
     unless args == ["smoke"] do throw (IO.userError "Usage: progred_play smoke")
     return ← smoke rt give (← start)

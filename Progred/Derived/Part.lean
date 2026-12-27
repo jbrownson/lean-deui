@@ -23,8 +23,8 @@ def seed : Entry → Seed
     -- The empty list owns only the insertion point. Its immediate parent
     -- draws the other fields, including the very first pending label.
     ⟨[], .end_, .record (fields.set Kinds.entries trivial (.list .nil))⟩
-  | .whole (some v) path => ⟨path, .value false, v⟩
-  | .whole none path => ⟨path, .label, .blob []⟩
+  | .whole (some v) path hint => ⟨path, hint, v⟩
+  | .whole none path _ => ⟨path, .label, .blob []⟩
 
 /-- A part's edit, as its seed's: a write within an entry is a write a
 step further in, in the list that holds it; one that replaces the part's
@@ -35,7 +35,7 @@ def seedEdits (e : Entry) : Entry.Edit → List Seed.Edit
   | .write (r :: rest) w =>
     match e with
     | .entry p _ => [.write (.element p :: r :: rest) w]
-    | .whole (some _) _ => [.write (r :: rest) w]
+    | .whole (some _) _ _ => [.write (r :: rest) w]
     | _ => []
 
 /-- A write within the one element of a list is the list of that element
@@ -64,7 +64,7 @@ theorem seedEdits_ok (e : Entry) (d : Entry.Edit) : run Seeds (seedEdits e d) (s
     | cons r rest =>
       cases e with
       | end_ => rfl
-      | whole root _ => cases root <;> rfl
+      | whole root _ _ => cases root <;> rfl
       | entry p v =>
         show ({ seed (.entry p v) with value := (Value.listOne p v).written (.element p :: r :: rest) w } : Seed) = _
         rw [written_within]
@@ -161,7 +161,7 @@ private theorem node_inside (e : Entry) (hang : Path → Hint → CellId → Lis
     ∀ l ∈ Tree.labels ((seed e).tree hang), ((l.hint matches .entry _) = false ∨ ∀ items, l.value ≠ .list items) → inside e l.path = true := by
   intro l hl hv
   cases e with
-  | whole root _ => rfl
+  | whole root _ _ => rfl
   | end_ _ => rfl
   | entry p v =>
     simp only [seed, Seed.tree, Value.listOne] at hl

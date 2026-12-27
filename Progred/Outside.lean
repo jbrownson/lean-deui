@@ -622,16 +622,21 @@ def syncPass (files : Files) (dialogs : Dialogs) (clipboard : Clipboard) (m : Mo
   if let some request := m'.openAsked then
     match request with
     | .file path =>
-      let read ← match ← files.read path with
-        | .ok text => GidText.parse text
-        | .error e => pure (.error e)
-      let libraries ← match read with
-        | .ok doc => loadLibraries files (Model.folderOf path) doc.libraryPaths
-        | .error _ => pure {}
-      m' := Protocol.opened m' path read libraries.cells libraries.sources
-      if let .ok doc := read then
-        let folds := LeanData.initialFolds doc
-        if !folds.isEmpty then m' := m'.folding folds
+      if m'.nativeSource && path.endsWith ".lean" then
+        -- File selection does not consent to executing Lean. The native
+        -- wrapper consumes sourceFile only from its still-current trust card.
+        m' := { m' with openAsked := none, prompt := some (.browse { view := .sourceFile path }), drag := none }
+      else
+        let read ← match ← files.read path with
+          | .ok text => GidText.parse text
+          | .error e => pure (.error e)
+        let libraries ← match read with
+          | .ok doc => loadLibraries files (Model.folderOf path) doc.libraryPaths
+          | .error _ => pure {}
+        m' := Protocol.opened m' path read libraries.cells libraries.sources
+        if let .ok doc := read then
+          let folds := LeanData.initialFolds doc
+          if !folds.isEmpty then m' := m'.folding folds
     | .example which =>
       let result ← GidText.parse which.source
       if let .error problem := result then IO.eprintln s!"{(Command.example which).label}: {problem}"
@@ -639,10 +644,9 @@ def syncPass (files : Files) (dialogs : Dialogs) (clipboard : Clipboard) (m : Mo
       if let .ok doc := result then
         let folds := LeanData.initialFolds doc
         if !folds.isEmpty then m' := m'.folding folds
-        if which == .editorSource then m' := m'.change (.preset .slim)
-    | .source _ =>
-      -- No source compiler exists in generic outside effects. The opted-in
-      -- native workspace wrapper consumes a real request before this pass.
+    | .source _ | .sourceRoot _ | .sourceFile _ =>
+      -- No source compiler exists in generic outside effects. The native
+      -- workspace wrapper consumes a real trust request before this pass.
       m' := { m' with openAsked := none }
     changed := true
   return (m', changed)

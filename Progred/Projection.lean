@@ -69,21 +69,49 @@ private theorem ReadsThrough.list (h : ReadsThrough a b k) (field : CellId)
 
 private theorem projection_eq (h : ReadsThrough a b k) (layouts : List ProjectionAnswer) :
     projection a layouts k = projection b layouts k := by
-  unfold projection
+  unfold projection declaredProjection
   rw [h.1]
   cases hd : b k with
   | none => rfl
   | some d =>
-    cases hp : d.field? Kinds.projection with
-    | none => simp [hp]
-    | some v =>
-      cases v with
-      | cell i => simp only [hp, Option.bind_some, h.2 d hd i (mentioned _ _ _ hp i (by simp))]
-      | _ => simp [hp]
+    by_cases hkind : (d.kind? == some Kinds.def_) = true
+    · simp only [Option.bind_some, hkind, ite_true]
+      cases hp : d.field? Kinds.projection with
+      | none => rfl
+      | some v =>
+        cases v with
+        | cell i => simp only [Option.bind_some, h.2 d hd i (mentioned _ _ _ hp i (by simp))]
+        | _ => rfl
+    · have hn : d.kind? ≠ some Kinds.def_ := fun eq => hkind (by simp [eq])
+      simp [hn]
 
-private theorem cell_eq (h : ReadsThrough a b c) (w : View) (p : Path) (opened : Bool) :
-    cell a w p opened c = cell b w p opened c := by
-  simp only [cell, name?, h.1]
+private theorem registeredActive_eq (h : a k = b k) (preset : Preset) :
+    registeredActive a preset k = registeredActive b preset k := by
+  simp only [registeredActive, declaredProjection, h]
+
+private theorem Agrees.owner (h : Agrees a b w l) (k : CellId) (hk : l.hint.owner = some k) :
+    a k = b k := by
+  apply h.first
+  apply List.mem_append_right
+  unfold stored
+  exact List.mem_append_left _ (by simp [hk])
+
+private theorem Agrees.role (h : Agrees a b w l) :
+    slotRole a w.preset l.hint.role = slotRole b w.preset l.hint.role := by
+  cases hh : l.hint with
+  | value _ role =>
+    cases hr : role.owner with
+    | none => simp [slotRole, Display.Hint.role, hr]
+    | some k =>
+      have eq := h.owner k (by simp [Display.Hint.owner, hh, hr])
+      simp [slotRole, Display.Hint.role, hr, registeredActive_eq eq]
+  | _ => simp [slotRole, Display.Hint.role, Display.ValueRole.owner]
+
+private theorem cell_eq (h : ReadsThrough a b c) (w : View) (p : Path) (opened : Bool)
+    (role : Display.ValueRole)
+    (hr : slotRole a w.preset role = slotRole b w.preset role) :
+    cell a w p opened c role = cell b w p opened c role := by
+  simp only [cell, name?, h.1, hr]
   cases hd : b c with
   | none => rfl
   | some d =>
@@ -114,7 +142,9 @@ private theorem Agrees.fields (h : Agrees a b w l) (hv : l.value = .record fs) :
     ∀ x ∈ fs.toList, a x.1 = b x.1 := by
   intro x hx
   apply h.first
-  exact List.mem_append_right _ (by rw [stored, hv]; exact List.mem_append_left _ (List.mem_append_right _ (List.mem_map.mpr ⟨x, hx, rfl⟩)))
+  exact List.mem_append_right _ (by
+    rw [stored, hv]
+    exact List.mem_append_right _ (List.mem_append_left _ (List.mem_append_right _ (List.mem_map.mpr ⟨x, hx, rfl⟩))))
 
 private theorem Agrees.adding (h : Agrees a b w l) (hv : l.value = .record fs) :
     pendingField a w l.path fs.toList = pendingField b w l.path fs.toList := by
@@ -250,13 +280,30 @@ private theorem evaluation_eq (h : Agrees a b w l) (hv : l.value = .record fs) :
       evaluationWithFields b w l.path fs.toList w.outcome := by
   simp only [evaluationWithFields, funext (layout_eq h hv)]
 
+private theorem registeredRecord_eq (h : Agrees a b w l) (hv : l.value = .record fs)
+    (hk : (Value.record fs).kind? = some k) (ht : ReadsThrough a b k) :
+    registeredRecord a w l fs none = registeredRecord b w l fs none := by
+  have hn : (k == Kinds.notebook) = true →
+      notebook a w l.path fs.toList = notebook b w l.path fs.toList := by
+    intro he
+    have eq : a Kinds.entries = b Kinds.entries := by
+      apply h.first
+      simp [keys1, stored, hv, hk, eq_of_beq he]
+    simp only [notebook, field_eq eq]
+  cases he : k == Kinds.notebook with
+  | true => simp only [registeredRecord, hv, hk, h.role, he,
+      kinded_eq h hv ht, withFields_eq h hv, hn he, ite_true]
+  | false => simp only [registeredRecord, hv, hk, h.role, he,
+      kinded_eq h hv ht, withFields_eq h hv, call_eq h hv, evaluation_eq h hv,
+      Bool.false_eq_true, ite_false]
+
 private theorem drawn_eq (h : Agrees a b w l) : drawn a w l = drawn b w l := by
   unfold drawn
   cases hv : l.value with
-  | cell c => exact cell_eq (h.cell hv) _ _ _
+  | cell c => exact cell_eq (h.cell hv) _ _ _ _ h.role
   | record fs =>
     cases hk : (Value.record fs).kind? with
-    | none => simp only [hk, record_eq h hv]
+    | none => simp only [record_eq h hv]
     | some k =>
       have ht : ReadsThrough a b k := by
         apply h.further
@@ -266,28 +313,51 @@ private theorem drawn_eq (h : Agrees a b w l) : drawn a w l = drawn b w l := by
         split at hk
         · next c hc => cases hk; simp [hc, cellOf]
         · contradiction
-      have hn : (k == Kinds.notebook) = true →
-          notebook a w l.path fs.toList = notebook b w l.path fs.toList := by
-        intro he
-        have eq : a Kinds.entries = b Kinds.entries := by
-          apply h.first
-          simp [keys1, stored, hv, hk, eq_of_beq he]
-        simp only [notebook, field_eq eq]
-      cases he : k == Kinds.notebook with
-      | true => simp only [hk, he, record_eq h hv, kinded_eq h hv ht, withFields_eq h hv, hn he, ite_true]
-      | false => simp only [hk, he, record_eq h hv, kinded_eq h hv ht, withFields_eq h hv, projection_eq ht, call_eq h hv, evaluation_eq h hv, layout_eq h hv,
-          Bool.false_eq_true, ite_false]
+      simp only [record_eq h hv, kinded_eq h hv ht, withFields_eq h hv,
+        projection_eq ht, declaredProjection, ht.1, layout_eq h hv, registeredRecord_eq h hv hk ht] <;> rfl
   | _ => rfl
 
 private theorem value_eq (h : Agrees a b w l) : value a w l = value b w l := by
-  simp only [value, drawn_eq h]
+  simp only [value, drawn_eq h, h.role]
 
 private theorem shape_eq (h : Agrees a b w l) : shape a w l = shape b w l := by
-  simp only [shape, value_eq h]
-  cases hv : l.value with
-  | cell c => cases editingAt w l.path .edge <;> simp only [shown, name?, (h.cell hv).1] <;> rfl
-  | record fs => simp only [ordered_eq _ (h.fields hv), h.adding hv, h.rest hv]
-  | _ => rfl
+  have active (k) (hk : l.hint.owner = some k) :=
+    registeredActive_eq (h.owner k hk) w.preset
+  cases hh : l.hint with
+  | value _ _ => simp only [shape, hh, value_eq h]
+  | name missing owner =>
+    have he : owner.any (fun k => k != LeanData.block && registeredActive a w.preset k) =
+        owner.any (fun k => k != LeanData.block && registeredActive b w.preset k) := by
+      cases owner with
+      | none => rfl
+      | some k => simp only [Option.any_some, active k (by simp [Display.Hint.owner, hh])]
+    have hs : owner.any (fun k => k == LeanData.block && declaredProjection a k == some (.cell LeanData.sourceProjection)) =
+        owner.any (fun k => k == LeanData.block && declaredProjection b k == some (.cell LeanData.sourceProjection)) := by
+      cases owner with
+      | none => rfl
+      | some k =>
+        have eq := h.owner k (by simp [Display.Hint.owner, hh])
+        simp only [Option.any_some, declaredProjection, eq]
+    simp only [shape, hh, he, hs, value_eq h]
+  | param k =>
+    simp only [shape, hh, active k (by simp [Display.Hint.owner, hh]), value_eq h]
+    cases hv : l.value with
+    | cell c => cases editingAt w l.path .edge <;> simp only [shown, name?, (h.cell hv).1]
+    | _ => rfl
+  | params =>
+    simp only [shape, hh, active Kinds.lambda (by simp [Display.Hint.owner, hh]), value_eq h]
+  | paramType k =>
+    simp only [shape, hh, active k (by simp [Display.Hint.owner, hh]), value_eq h]
+  | entries =>
+    simp only [shape, hh, active Kinds.notebook (by simp [Display.Hint.owner, hh]), value_eq h]
+  | body =>
+    simp only [shape, hh, active Kinds.section_ (by simp [Display.Hint.owner, hh]), value_eq h]
+  | entry _ | label => simp only [shape, hh]
+  | end_ =>
+    simp only [shape, hh]
+    cases hv : l.value with
+    | record fs => simp only [ordered_eq _ (h.fields hv), h.adding hv, h.rest hv]
+    | _ => rfl
 
 /-- The keys of a node suffice for its actual form. Giving the form unrestricted
 access to the document and library produces exactly the same result. -/

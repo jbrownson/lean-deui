@@ -1,10 +1,30 @@
-# Slim, a reading projection for functional structures
+# Reading functional structures in Progred
 
-Slim (`Ctrl+8`, or `progred --slim document.gid`) is a way to read the same
-graph as the ordinary, Plain, and Raw projections. It is not a new parser,
-a second expression language, or a change to inference/evaluation. The
-function, argument, parameter, declaration and literal identities remain GID
-cells and paths; edit the projected shapes, or switch views of the same data.
+Progred has no code-reading mode to select. The graph is the document,
+and a record's kind defines its presentation. The ordinary editor resolves
+the kind's authored projection first; if none is declared, registered
+native forms give the core graph vocabulary a usable presentation, then
+generic kinded fields or raw primitives cover everything else. A declared
+projection that fails leaves editable fields and a diagnostic, not a
+different silently selected presentation.
+
+Slim is the read-first notation of the registered Skinny function,
+call, binder and evaluation forms, not a preset, parser, second language
+or condition on a file's name. The actual functional structure requests
+expression notation only in its own function and argument/body/type
+slots. Notebook entries can request prose; custom projections draw each
+of their parts in its ordinary semantic presentation. In particular,
+a numeric field in a custom measurement or CAD record remains a data
+field even if the record occurs as a function argument. A graph definition
+can override registered kinds; its parts no longer inherit the overridden
+native slot notation. A focused occurrence retains its graph-derived
+slot role. A new file opens in its normal presentation.
+
+The same window can show Lean source declarations, computed domain
+projections, ordinary graph data and Skinny expressions. Plain and Raw
+are deliberate inspection views of the same graph, not choices needed
+to open a document. Editing, inference, evaluation, source authority
+and identity remain independent of typography.
 
 ## Reading code
 
@@ -22,9 +42,9 @@ cells and paths; edit the projected shapes, or switch views of the same data.
 - A long call, such as a machining strategy, exposes actual parameter labels
   with named-argument notation. The labels are still selectable references to
   those parameter identities. Unknown or incomplete calls expose their labelled
-  fields, even in Slim.
+  fields, rather than guessing argument order.
 - Quiet semantic colors distinguish binders, references, types, syntax, values
-  and results. Integral Float values read as `30.0`; the `.0` is display
+  and results. Integral Float values in expression slots read as `30.0`; the `.0` is display
   punctuation, and editing uses the literal's own stored text. Notebook prose
   can read as prose rather than as a quoted code expression.
 - Evaluations read as `#eval … ↦ result : type`. Custom/domain projections,
@@ -74,8 +94,8 @@ Native compiler-authoritative documents additionally support Ctrl/Cmd-click on a
 The theorem byte-recombination law and actual imported Toolpaths fixture
 were tested in the isolated native theorem study: 25 declaration blocks,
 four theorem partitions, exact 4,787-byte export, and multi-width
-selection/navigation. The current-profile browser source overlay includes these same verified
-native source files; its source-reader regression checks the resulting view.
+selection/navigation. The current published browser demonstration is a separate pinned release;
+this document describes the current native editor.
 
 ## Confidence and performance
 
@@ -85,9 +105,7 @@ classifications, pipeline detection, negative floating-point values, identifiers
 and proof axiom sets. `Progred.ViewLaws` additionally checks that flowing
 application and declaration/let/evaluation alternatives retain the ordered
 selection stops. The generic `Form.box_fill` and `Form.box_every` proofs cover
-the new structural flow form. Each call retains only a bounded syntax shape
-(three record levels, lists emptied) for its precedence decisions; the graph
-and existing incremental rewrite laws keep the actual values.
+the new structural flow form. For its native precedence form, a call uses a bounded syntax shape (three record levels, lists emptied). An authored computed projection is matched against the complete original record, not that bounded shape. The normal root notebook still incrementally lays out independent entries; an explicitly authored notebook presentation receives its whole record.
 
 To exercise these in the shipped editor:
 
@@ -95,11 +113,9 @@ To exercise these in the shipped editor:
 lake build
 lake build progred_play progred
 lake exe progred_play examples/odd-squares.gid walk
-lake exe progred_play --slim examples/iop-tree.gid walk-slim
-lake exe progred_play --slim examples/odd-squares.gid fuzz 20 1
+lake exe progred_play examples/iop-tree.gid walk
+lake exe progred_play examples/odd-squares.gid fuzz 20 1
 lake exe progred_play smoke
 ```
 
-`walk` checks forward and backward navigation at three viewport widths in all
-four built-in presets. `--slim` also works with the headless play tool so edits
-can be replayed directly against this view.
+`walk` checks forward and backward navigation at three viewport widths in normal projected presentation and explicit Plain/Raw inspection. The normal native app needs only `make run`; no projection argument.

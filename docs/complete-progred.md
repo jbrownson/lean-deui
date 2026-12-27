@@ -34,7 +34,8 @@ On Linux with the prerequisites in the root README:
 ```sh
 lake build
 lake build progred progred_web progred_lean progred_play
-.lake/build/bin/progred --slim examples/odd-squares.gid
+.lake/build/bin/progred
+# Open a bundled notebook through the Examples menu.
 # Or use the actual native Lean editor through local browser Canvas:
 lake env node web/server.mjs
 # Open http://127.0.0.1:4174/
@@ -59,7 +60,7 @@ pinned demo profile.
 | Toolpaths source | Read an imported real Lean module, mathematical statements, syntax and collapsed proofs. |
 | Implementation source library | Browse the real LeanData, ProjectionFields and Display modules as read-only source snapshots, navigate stored references and export exact ordinary Lean. |
 
-The native editor uses the Examples menu, Slim, Plain and Raw projections,
+The native editor uses the Examples menu, automatic graph-defined projections, optional Plain/Raw inspection,
 ordinary clicks for editable values, and standard Undo/Redo/Save. A projection
 can author a reusable typed structural action, such as appending a value to
 an owned list. The graph edit has a current-value guard and one transaction;
@@ -99,15 +100,16 @@ reconstructs that Syntax for Lean's actual header/command elaborator,
 without feeding a text export to the source parser. Ordinary Lean still
 performs elaboration, macro expansion, tactics and proof checking.
 
-For reading actual local implementation source in the native editor, launch
-with the explicit trusted workspace capability (`--source-root .`), then use
-File → Read Lean workspace and Navigate → Notebook Outline. The native importer
-runs in a fresh child process, checks the actual source and opens an untitled
-Slim snapshot. Actual Linux and ARM64 tests discover 115 implementation
+The normal native launch needs no parameters. Use File → Open for an
+individual `.lean` file, or File → Open Lean workspace, choose a local
+folder, confirm trust, then select a module. Navigate → Notebook Outline
+works with the imported source and other structured notebooks. The
+native importer runs in a fresh child process, checks the actual source,
+and opens an untitled GID snapshot. Actual Linux and ARM64 tests discover 115 implementation
 modules and open ProjectionFields (25 declarations, 13,254 exact source
 bytes) in 1.96 and 2.56 seconds respectively; stored local reference navigation and Back preserve
 occurrence identity. It never writes over the ordinary `.lean` input. Trusted elaboration
-can run compile-time code, so enable the capability only for a trusted workspace.
+can run compile-time code, so confirm trust only for source or a folder you trust.
 
 The native graph editor supports actual numeric and identifier token
 edits, bounded trailing-definition removal and a checked typed Nat
@@ -140,7 +142,8 @@ See [authoritative Lean GID editing](authoritative-lean.md) and
 ```sh
 lake build progred progred_lean
 .lake/build/bin/progred_lean import-authoritative Progred/Toolpaths.lean /tmp/Toolpaths.lean.gid --trusted
-.lake/build/bin/progred --slim /tmp/Toolpaths.lean.gid
+.lake/build/bin/progred
+# File → Open /tmp/Toolpaths.lean.gid
 # Navigate → Notebook Outline; Ctrl/Cmd-click a supported token, edit, Back,
 # Edit → Check authoritative Lean document; save the graph if desired.
 .lake/build/bin/progred_lean check /tmp/Toolpaths.lean.gid --trusted

@@ -650,7 +650,7 @@ private theorem selTargets_not_touches (c : Context.Value) (xs : List Display.En
         have last : i = ks.size - 1 := by simp [ks, hlast]
         have missed : ps ≠ [ks.size - 1] := fun h => hni_ps (by rw [h, last]; simp)
         cases hx : xs[i] with
-        | entry _ _ | whole _ _ => simp [hx, entryKind] at hk
+        | entry _ _ | whole _ _ _ => simp [hx, entryKind] at hk
         | end_ fields =>
           have anc : s.anchor ≠ some Display.entriesPath := by
             intro h
@@ -672,7 +672,7 @@ private theorem selTargets_not_touches (c : Context.Value) (xs : List Display.En
             simp only [hx, entryKind, EntryKind.entry.injEq] at hp_kind
             exact ⟨v, by rw [hp_kind]⟩
           | end_ => simp [hx, entryKind] at hp_kind
-          | whole _ _ => simp [hx, entryKind] at hp_kind
+          | whole _ _ _ => simp [hx, entryKind] at hp_kind
         obtain ⟨v, hv⟩ := he
         rw [hv]
         have hfind : findEntry ks p = some i := by
@@ -809,7 +809,7 @@ private theorem foldTargets_same (c : Context.Value) (xs : List Display.Entry)
               simp only [hxi, entryKind, EntryKind.entry.injEq] at hp_kind
               exact ⟨v, by rw [hp_kind]⟩
             | end_ => simp [hxi, entryKind] at hp_kind
-            | whole _ _ => simp [hxi, entryKind] at hp_kind
+            | whole _ _ _ => simp [hxi, entryKind] at hp_kind
           obtain ⟨v, hv⟩ := he
           rw [hv]
           have hfind : findEntry ks p = some i := by

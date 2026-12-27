@@ -569,7 +569,7 @@ in `Progred/Protocol.lean` and re-exported in `Progred/Spec.lean`:
 The Examples menu uses the same discard prompt as New and Open.
 `Spec.example_clean` and `Spec.example_dirty` cover the request, including
 cancelling and confirming with unsaved work. `Spec.example_copy` says the
-parsed document starts clean with no file or history, in All Projections,
+parsed document starts clean with no file or history, in its normal presentation,
 and Save asks for a path. `Spec.example_error` says a parse failure only
 clears the request. The default build also parses each example in the menu.
 

@@ -137,7 +137,7 @@ unsafe def main (args : List String) : IO Unit := do
   let ordinary := Outside.edits rt (← IO.mkRef {}) (← IO.mkRef []) (← IO.mkRef {}) files .none clipboard
   let give := NativeCheck.withCheck ordinary
   let folds := LeanData.initialFolds doc
-  let m : Model := {doc, preset := .slim, folds := ⟨folds, []⟩, file := some "NativeCheckUI.lean.gid"}
+  let m : Model := {doc, preset := .all, folds := ⟨folds, []⟩, file := some "NativeCheckUI.lean.gid"}
   let initial : Boxed.Window := {m := m.taken, d := ⟨1,1⟩, width := .ofDevice 1200, height := .ofDevice 900}
   let start := (← Outside.given give initial).1.sent
   require (start.m.can .checkLean && !m.can .checkLean &&

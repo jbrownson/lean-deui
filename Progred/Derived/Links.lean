@@ -109,17 +109,15 @@ def isOpen (ln : Links) (path : Path) (c : CellId) (plain : Bool) : Bool :=
 parameter always, for its type; a value where it's drawn open. -/
 def opens (ln : Links) (path : Path) (hint : Hint) (c : CellId) : Bool :=
   match hint with
-  | .param => true
-  | .value plain => isOpen ln path c plain
+  | .param _ => true
+  | .value plain _ => isOpen ln path c plain
   | .params => isOpen ln path c false
   | .entries => isOpen ln path c false
   | .body => isOpen ln path c false
   | _ => false
 
 /-- How a definition hung under a cell is drawn. -/
-def linkHint : Hint → Hint
-  | .param => .paramType
-  | _ => .value false
+abbrev linkHint := Hint.follow
 
 /-- The definition hung under a cell, if one is. -/
 def target (ln : Links) (path : Path) (hint : Hint) (c : CellId) : Option Value :=

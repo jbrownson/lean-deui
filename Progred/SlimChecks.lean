@@ -90,7 +90,6 @@ namespace Progred
 -- block without changing selection identity, even in ordinary All.
 private def sourceLook (_ : CellId) : Option Value := some (Value.ofKind LeanData.block [])
 #guard (Boxed.cell sourceLook { preset := .all } [] true LeanData.block).same (.pad 2 (.slot 0))
-#guard (Boxed.cell sourceLook { preset := .slim } [] true LeanData.block).same (.pad 2 (.slot 0))
 #guard (Boxed.cell sourceLook { preset := .plain } [] true LeanData.block).same (.around .paren (.slot 0))
 #guard (Boxed.cell sourceLook { preset := .all } [.follow] true LeanData.block).same (.around .paren (.slot 0))
 #guard (Boxed.cell sourceLook { preset := .exceptKinds [LeanData.block] } [] true LeanData.block).same

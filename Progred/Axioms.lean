@@ -293,6 +293,9 @@ or a new axiom. -/
 /-- info: 'Progred.Spec.custom_projection' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.custom_projection
 
+/-- info: 'Progred.ViewLaws.authored_projection_first' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.ViewLaws.authored_projection_first
+
 /-- info: 'Progred.Spec.projection_except' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.projection_except
 

@@ -136,23 +136,29 @@ def main():
         # Simulate the developer supplying prerequisites independently.
         packages.write_text("\n".join(FORMULAS) + "\n")
         clear(env)
-        run([str(repo / "run"), "--slim", "path with spaces.gid"], caller, env)
+        run([str(repo / "run"), "path with spaces.gid"], caller, env)
         calls = log(env)
         assert not [c for c in calls if c[1][:1] in (["install"], ["update"], ["upgrade"])]
         assert [c[1] for c in calls if c[0] == "deps"] == [["--ensure"]]
         assert [c[1:] for c in calls if c[0] == "lake"] == [
             [["build", "progred"], str(repo)]]
         assert [c[1:] for c in calls if c[0] == "progred"] == [
-            [["--slim", "path with spaces.gid"], str(caller)]]
+            [["path with spaces.gid"], str(caller)]]
 
         clear(env)
         run(["make"], repo, env)
         assert [c[1] for c in log(env) if c[0] == "lake"] == [["build", "progred"]]
         assert not [c for c in log(env) if c[0] == "progred" or c[1][:1] == ["install"]]
         clear(env)
-        run(["make", "run", "ARGS=--slim 'path with spaces.gid'"], repo, env)
+        # Ordinary native launch forwards no hidden mode, projection,
+        # workspace or source arguments.
+        run(["make", "run"], repo, env)
         assert [c[1] for c in log(env) if c[0] == "lake"] == [["build", "progred"]]
-        assert [c[1] for c in log(env) if c[0] == "progred"] == [["--slim", "path with spaces.gid"]]
+        assert [c[1] for c in log(env) if c[0] == "progred"] == [[]]
+        clear(env)
+        run(["make", "run", "ARGS='path with spaces.gid'"], repo, env)
+        assert [c[1] for c in log(env) if c[0] == "lake"] == [["build", "progred"]]
+        assert [c[1] for c in log(env) if c[0] == "progred"] == [["path with spaces.gid"]]
         clear(env)
         run(["make", "deps"], repo, env)
         assert [c[1] for c in log(env) if c[0] == "deps"] == [["--ensure"]]

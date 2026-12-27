@@ -106,13 +106,13 @@ unsafe def run (src gidPath out : System.FilePath) : IO Unit := do
   let clipboard ← Outside.Clipboard.inMemory
   let files ← Outside.Files.inMemory (some (GidText.write doc Builtin.library))
   let give := NativeAuthoring.withAppend (Outside.edits rt (← IO.mkRef {}) (← IO.mkRef []) (← IO.mkRef {}) files .none clipboard)
-  let model : Model := {doc, preset := .slim, folds := ⟨LeanData.initialFolds doc, []⟩, file := some "TailAppendUI.lean.gid"}
+  let model : Model := {doc, preset := .all, folds := ⟨LeanData.initialFolds doc, []⟩, file := some "TailAppendUI.lean.gid"}
   let (initial, left) ← Outside.given give {m := model.taken,d := ⟨1,1⟩,width := .ofDevice 1200,height := .ofDevice 800}
   check (!left) "Initial source view stranded selection"
   let initial := initial.sent
   checkWindow initial
   check (!({ doc := {}, nativeAppend := true } : Model).canAppendNat) "Ordinary graph should not offer native append"
-  let disabled : Model := {doc, preset := .slim}
+  let disabled : Model := {doc, preset := .all}
   check (!(disabled.can .appendNat) && (Model.perform initial.reading disabled .appendNat).prompt.isNone)
     "A model without native capability must not offer or force the trusted action"
 

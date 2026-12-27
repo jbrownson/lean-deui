@@ -4,8 +4,8 @@ import Progred.NativeAuthoring
 import Progred.NativeSourceWorkspace
 import Progred.NativeCheck
 
-/-! Progred, in a window: `progred [--slim] [file.gid|file.lean.gid]`. The File menu opens another
-file, saves to this one or another, and quits. -/
+/-! Progred in a window. Open GID documents or import Lean source from
+the File menu; the graph supplies its own projections. -/
 
 open Progred Deui
 
@@ -72,22 +72,10 @@ unsafe def main (args : List String) : IO Unit := do
     NativeCheck.worker input output
     return
   let (benchDraw, cliLibs, file) := parseArgs args
-  let workspace ← match NativeSourceWorkspace.rootArg args with
-    | .error e => throw (IO.userError e)
-    | .ok none => pure none
-    | .ok (some root) => some <$> NativeSourceWorkspace.discover root
-  let doc ← match file with
-    | some path =>
-      if ← (System.FilePath.mk path).pathExists then
-        match ← GidText.parse (← IO.FS.readFile path) with
-        | .ok d => pure d
-        | .error e => throw (IO.userError s!"{path}: {e}")
-      else pure {}
-    | none => pure {}
-  let baseDir := (file.map Model.folderOf).getD ""
-  let docLibs ← Outside.loadLibraries Outside.Files.onDisk baseDir doc.libraryPaths
+  if args.contains "--source-root" then
+    throw (IO.userError "Open Lean workspaces directly from the File menu; no source-root option is needed.")
+  let sourceBase := (← IO.currentDir).toString
   let flagLibs ← Outside.loadLibraries Outside.Files.onDisk "" cliLibs
-  let extraLib : Library := Library.merge flagLibs.cells docLibs.cells
   let rt ← Run.Runtime.load
   let memo ← IO.mkRef []
   let projections ← IO.mkRef ({} : Outside.Projections)
@@ -97,18 +85,21 @@ unsafe def main (args : List String) : IO Unit := do
     file := fun saving from_ => do
       let here ← IO.currentDir
       let start := if from_.isEmpty || from_.startsWith "/" then from_ else (here / from_).toString
-      Screen.askFile saving "GID" "gid" start
+      if saving then Screen.askFile true "GID" "gid" start
+      else Screen.askFile false "GID or Lean source" "gid;lean" start
     answer := Screen.fileAnswer
     ask := fun question accept => Screen.ask "Progred" question accept "Cancel" }
   let give := NativeAuthoring.withAppend (Outside.editsAsync rt memo projections async Outside.Files.onDisk dialogs systemClipboard)
   let give := NativeCheck.withCheck give
-  let give := workspace.map (fun ws => NativeSourceWorkspace.withWorkspace ws give) |>.getD give
+  let give := NativeSourceWorkspace.withWorkspace (← IO.mkRef none) give
   let screen ← Screen.Window.open "Progred" 1000 720 true
   let (width, height) ← screen.size
-  let initModel : Model := {
-    doc, folds := {left := LeanData.initialFolds doc}, preset := (if args.contains "--slim" then .slim else .all), sessionLib := flagLibs.cells, sessionSources := flagLibs.sources,
-    documentSources := docLibs.sources, extraLib := ⟨extraLib⟩, file, nativeAppend := true, nativeCheck := true,
-    sourceModules := (workspace.map (·.modules)).getD [] }
+  let initModel := NativeSourceWorkspace.available {
+    sessionLib := flagLibs.cells, sessionSources := flagLibs.sources, extraLib := ⟨flagLibs.cells⟩,
+    -- A filename supplied by a launch service is the same File > Open
+    -- request as one chosen inside the editor. Even this cannot bypass
+    -- the Lean file trust card.
+    openAsked := file.map OpenRequest.file, nativeAppend := true, nativeCheck := true } sourceBase
   let w : Boxed.Window := { m := initModel.taken, d := ← screen.density, width, height }
   if benchDraw then
     -- Include live projections, with their evaluation outside the timings.

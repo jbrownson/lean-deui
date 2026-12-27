@@ -26,7 +26,7 @@ private def op (j : Json) : String :=
 private def sizeMeta (w : Boxed.Window) : List (String × Json) :=
   [("width", toJson w.width.count), ("height", toJson w.height.count),
    ("dirty", toJson w.m.dirty), ("quit", toJson w.m.quitAsked),
-   ("slim", toJson (w.m.preset == .slim)),
+   ("slim", toJson (w.m.preset.projected)),
    ("scrubbing", toJson w.m.scrub.isSome),
    ("inputAt", match w.inputAt with
      | some p => .arr #[toJson p.x.count, toJson p.y.count] | none => .null)]
@@ -43,7 +43,7 @@ private def loadDoc (path : String) : IO Document := do
   | .ok d => return d
   | .error e => throw (IO.userError e)
 
-unsafe def runBridge (path : String) (preset : Preset := .slim) : IO Unit := do
+unsafe def runBridge (path : String) (preset : Preset := .all) : IO Unit := do
   let doc ← loadDoc path
   let rt ← Run.Runtime.load
   let async ← Outside.AsyncEval.new
@@ -85,4 +85,4 @@ end Progred.WebMain
 
 unsafe def main (args : List String) : IO Unit :=
   Progred.WebMain.runBridge ((args.find? (!·.startsWith "--")).getD "examples/fidget-cube.gid")
-    (if args.contains "--all" then .all else .slim)
+    .all

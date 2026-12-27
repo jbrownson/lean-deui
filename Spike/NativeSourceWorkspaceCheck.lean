@@ -28,15 +28,22 @@ private def checkWindow (w : Boxed.Window) : IO Unit := do
   check w.m.log.isEmpty "Unaccounted model changes"
   check (w.m.selection.isNone || w.reading.drawn w.m) "Selection not drawn"
 
-private unsafe def play (give : Outside.Effects) (start : Boxed.Window) (keys : String) : IO Boxed.Window := do
+private unsafe def playEvents (give : Outside.Effects) (start : Boxed.Window) (events : List App.Event)
+    (description : String := "event batch") : IO Boxed.Window := do
   let mut w := start
-  for e in script keys do
+  for e in events do
     let (next, left) ← Outside.given give (← give.input w e)
-    check (!left) s!"Selection stranded after {keys}"
+    check (!left) s!"Selection stranded after {description}"
     check (Deui.run sceneEdits next.frame w.scene == next.scene) "Incremental scene differs from actual scene"
     w := next.sent
     checkWindow w
   return w
+
+private unsafe def play (give : Outside.Effects) (start : Boxed.Window) (keys : String) : IO Boxed.Window :=
+  playEvents give start (script keys) keys
+
+private unsafe def enterPath (give : Outside.Effects) (start : Boxed.Window) (path : String) : IO Boxed.Window :=
+  playEvents give start (script "<c-a>" ++ [.text path] ++ script "<enter>") "type path"
 
 private unsafe def click (give : Outside.Effects) (w : Boxed.Window) (target : Boxed.Target) : IO Boxed.Window := do
   let some (at_, room) := w.laid.roomOf target | throw (IO.userError "Missing actual marked UI target")
@@ -65,9 +72,11 @@ private def snap (out : System.FilePath) (name : String) (w : Boxed.Window) : IO
 private unsafe def chooseSource (give : Outside.Effects) (w : Boxed.Window) (filter path : String) : IO Boxed.Window := do
   let typed ← play give w filter
   let b ← browser typed
-  check (b.view == .sourceWorkspace && (typed.m.browseRows b).length == 1 &&
-    (typed.m.browseRows b).head?.any (·.name == path)) "Module filter did not identify actual source"
-  click give typed (.prompt Model.browserRow)
+  check (b.view == .sourceWorkspace) "Module filter did not open workspace"
+  let some index := (typed.m.browseRows b).findIdx? (·.name == path) |
+    throw (IO.userError "Module filter did not identify actual source")
+  check (index < Boxed.browserCapacity typed.look typed.height b.view) "Module row is not visible"
+  click give typed (.prompt (Model.browserRow + index))
 
 private unsafe def focusEntry (give : Outside.Effects) (w : Boxed.Window) (entry : SourceLibrary.Entry) : IO Boxed.Window := do
   let picker ← play give w "<c-j>"
@@ -120,17 +129,29 @@ unsafe def main (args : List String) : IO Unit := do
   let files ← Outside.Files.inMemory
   let give := NativeAuthoring.withAppend (Outside.edits rt (← IO.mkRef {}) (← IO.mkRef []) (← IO.mkRef {}) files .none
     (← Outside.Clipboard.inMemory))
-  let give := NativeSourceWorkspace.withWorkspace ws give
-  let m : Model := { sourceModules := ws.modules }
+  let held ← IO.mkRef (none : Option NativeSourceWorkspace.Workspace)
+  let give := NativeSourceWorkspace.withWorkspace held give
+  -- Exactly the no-argument native capability: no initial workspace or
+  -- projection mode, no imported graph, and no compiler call at launch.
+  let m := NativeSourceWorkspace.available {} ws.root.toString
   let start : Boxed.Window := { m := m.taken, d := ⟨1,1⟩, width := .ofDevice 1200, height := .ofDevice 900 }
   let initial := (← Outside.given give start).1.sent
   check (!({} : Model).can .sourceWorkspace &&
     (Model.perform initial.reading {} .sourceWorkspace).prompt.isNone) "Workspace had no explicit trust capability"
-  let chooser ← chooseMenu give initial .sourceWorkspace
-  check ((← browser chooser).view == .sourceWorkspace) "File menu did not open source chooser"
-  snap out "module-picker" chooser
-  let cancelled ← play give chooser "<esc>"
+  check (initial.m.sourceModules.isEmpty && initial.m.sourceFolder.isNone && (← held.get).isNone &&
+    initial.m.can .sourceWorkspace) "Native launch implicitly enabled source trust or disabled File menu"
+  let folder ← chooseMenu give initial .sourceWorkspace
+  let b ← browser folder
+  check (b.view == .sourceWorkspacePath && b.query.text == ws.root.toString &&
+    (folder.m.browseRows b).length == 1) "File menu did not present an explicit workspace path"
+  snap out "workspace-trust" folder
+  let cancelled ← click give folder (.prompt Prompt.cancelTag)
   sameReading initial cancelled
+  check (cancelled.m.prompt.isNone && (← held.get).isNone && cancelled.m.sourceModules.isEmpty)
+    "Cancel granted workspace trust"
+  let stale ← NativeSourceWorkspace.respondRoot held { cancelled.m with openAsked := some (.sourceRoot ws.root.toString) }
+  check ((← held.get).isNone && stale.openAsked.isNone && sameDoc cancelled.m.doc stale.doc)
+    "A workspace request without a current trust card granted trust"
   let dirty ← play give cancelled "<tab> 7 <enter>"
   check (dirty.m.dirty && !dirty.m.undo.isEmpty) "Expected real edit in previous document"
   let discard ← play give dirty "<c-s-o>"
@@ -138,9 +159,31 @@ unsafe def main (args : List String) : IO Unit := do
   let retained ← click give discard (.prompt Prompt.cancelTag)
   sameReading dirty retained
   let discard ← play give retained "<c-s-o>"
-  let chooser ← click give discard (.prompt Prompt.acceptTag)
+  let folder ← click give discard (.prompt Prompt.acceptTag)
+  sameReading dirty folder
+  check ((← browser folder).view == .sourceWorkspacePath) "Discard consent bypassed explicit folder choice"
+  let wrongFolder ← enterPath give folder (out / "missing-folder").toString
+  sameReading dirty wrongFolder
+  check ((← browser wrongFolder).problem.isSome && (← held.get).isNone && wrongFolder.m.sourceModules.isEmpty)
+    "Bad folder changed trust or lost the old document"
+  -- Type a real path using the actual field, then click the marked trust
+  -- button. The folder text is independent of the graph.
+  let typed ← playEvents give wrongFolder (script "<c-a>" ++ [.text ws.root.toString]) "workspace path"
+  let chooser ← click give typed (.prompt Model.browserRow)
   sameReading dirty chooser
-  check ((← browser chooser).view == .sourceWorkspace) "Discard consent did not open the source chooser"
+  check ((← browser chooser).view == .sourceWorkspace &&
+    chooser.m.sourceFolder == some ws.root.toString && chooser.m.sourceModules == ws.modules &&
+    (← held.get).any (·.root == ws.root)) "Trust action did not establish the selected source catalog"
+  snap out "module-picker" chooser
+  let switchFolder ← click give chooser (.prompt Model.browserSourceFolder)
+  check ((← browser switchFolder).view == .sourceWorkspacePath) "Catalog did not offer changing its folder"
+  let stay ← play give switchFolder "<esc>"
+  sameReading dirty stay
+  check (stay.m.sourceFolder == some ws.root.toString && (← held.get).any (·.root == ws.root))
+    "Cancel changed trusted workspace"
+  let discard ← play give stay "<c-s-o>"
+  let chooser ← click give discard (.prompt Prompt.acceptTag)
+  check ((← browser chooser).view == .sourceWorkspace) "Trusted catalog did not reopen"
   let path := "Progred/ProjectionFields.lean"
   let original ← IO.FS.readBinFile (ws.root / path)
   let t0 ← IO.monoMsNow
@@ -149,7 +192,7 @@ unsafe def main (args : List String) : IO Unit := do
   if let some (.browse b) := opened.m.prompt then
     throw (IO.userError (b.problem.getD "Source chooser remained open without diagnostic"))
   IO.println s!"Actual native import and initial view: {openMs}ms"
-  check (opened.m.prompt.isNone && opened.m.file.isNone && opened.m.preset == .slim && !opened.m.dirty &&
+  check (opened.m.prompt.isNone && opened.m.file.isNone && opened.m.preset == .all && !opened.m.dirty &&
     opened.m.undo.isEmpty && opened.m.redo.isEmpty && opened.m.trail.isEmpty && opened.m.otherTrail.isEmpty &&
     opened.m.focus.isNone && opened.m.otherFocus.isNone) "Module open leaked prior document history or filename"
   let clearPointer ← play give opened "~1195,895"
@@ -203,7 +246,7 @@ unsafe def main (args : List String) : IO Unit := do
   sameReading opened home
   let chooser ← play give home "<c-s-o>"
   let otherPath := "Progred/LeanData.lean"
-  let other ← chooseSource give chooser "LeanData" otherPath
+  let other ← chooseSource give chooser otherPath otherPath
   check (other.m.focus.isNone && other.m.trail.isEmpty && other.m.undo.isEmpty && other.m.redo.isEmpty && other.m.file.isNone)
     "Module switching leaked history"
   let otherBytes ← IO.FS.readBinFile (ws.root / otherPath)
@@ -240,22 +283,113 @@ unsafe def main (args : List String) : IO Unit := do
   let badRoot := out / "bad-workspace"
   IO.FS.createDirAll (badRoot / "Progred")
   IO.FS.writeFile (badRoot / "Progred" / "Broken.lean") "def bad : Nat := true\n"
-  let badWs ← NativeSourceWorkspace.discover badRoot.toString
-  let badGive := NativeSourceWorkspace.withWorkspace badWs (Outside.edits rt (← IO.mkRef {}) (← IO.mkRef [])
-    (← IO.mkRef {}) files .none (← Outside.Clipboard.inMemory))
-  let badModel : Model := { reopened.m with sourceModules := badWs.modules }
-  let badStart : Boxed.Window := {
-    m := badModel.taken, d := reopened.d, width := reopened.width, height := reopened.height }
-  let badStart := (← Outside.given badGive badStart).1.sent
-  let badPicker ← play badGive badStart "<c-s-o>"
-  let bad ← chooseSource badGive badPicker "Broken" "Progred/Broken.lean"
-  sameReading badStart bad
+  let badRootCard ← click give chooser (.prompt Model.browserSourceFolder)
+  let badPicker ← enterPath give badRootCard badRoot.toString
+  check ((← browser badPicker).view == .sourceWorkspace &&
+    badPicker.m.sourceModules == ["Progred/Broken.lean"]) "Could not replace catalog from actual folder card"
+  let staleCatalog ← NativeSourceWorkspace.respond ws { badPicker.m with openAsked := some (.source path) }
+  check (sameDoc staleCatalog.doc reopened.m.doc && staleCatalog.openAsked.isNone)
+    "Old workspace trust retained after replacing its folder"
+  let bad ← chooseSource give badPicker "Broken" "Progred/Broken.lean"
+  sameReading reopened bad
   check ((← browser bad).problem.isSome && bad.m.openAsked.isNone) "Failed trusted module did not preserve old document"
+  -- File > Open is the normal artifact path, not a source editor mode.
+  -- A real #eval marker proves neither selecting a file nor cancelling its
+  -- trust card enters the compiler. Only the confirmed source import does.
+  let directRoot := out / "direct source"
+  IO.FS.createDirAll directRoot
+  let directFile := directRoot / "Ordinary.lean"
+  let marker := directRoot / "checked.txt"
+  let markerName := reprStr marker.toString
+  let directText := "def exampleCount : Nat := 7\n#eval IO.FS.writeFile " ++ markerName ++ " \"confirmed\"\n"
+  IO.FS.writeFile directFile directText
+  let directBytes ← IO.FS.readBinFile directFile
+  let directCatalog ← NativeSourceWorkspace.discover directRoot.toString
+  check (directCatalog.modules == ["Ordinary.lean"] && !(← marker.pathExists))
+    "Discovery ran source elaboration"
+  let directStart := (← Outside.given give { start with m := m.taken }).1.sent
+  let fileDialog ← chooseMenu give directStart .open_
+  let trust ← enterPath give fileDialog directFile.toString
+  let b ← browser trust
+  check (b.view == .sourceFile directFile.toString && !(← marker.pathExists))
+    "Ordinary Open did not request per-file trust before compiling"
+  snap out "file-trust" trust
+  let mismatched ← NativeSourceWorkspace.respondFile { trust.m with
+    openAsked := some (.sourceFile (directRoot / "Other.lean").toString) }
+  check (sameDoc mismatched.doc trust.m.doc && mismatched.openAsked.isNone && !(← marker.pathExists))
+    "Source card accepted mismatched consent path"
+  let cancelled ← click give trust (.prompt Prompt.cancelTag)
+  sameReading directStart cancelled
+  check (!(← marker.pathExists) && cancelled.m.prompt.isNone)
+    "Cancel imported the untrusted file"
+  let forged ← NativeSourceWorkspace.respondFile { cancelled.m with openAsked := some (.sourceFile directFile.toString) }
+  check (sameDoc forged.doc cancelled.m.doc && forged.openAsked.isNone && !(← marker.pathExists))
+    "Source file import ran without its still-current trust card"
+  let dirtyDirect ← play give cancelled "<tab> 7 <enter>"
+  check dirtyDirect.m.dirty "Direct Open fixture was not edited"
+  let discardDirect ← chooseMenu give dirtyDirect .open_
+  check (discardDirect.m.prompt matches some (.discard .open_ true))
+    "Direct Open bypassed dirty-document discard guard"
+  let retainedDirect ← click give discardDirect (.prompt Prompt.cancelTag)
+  sameReading dirtyDirect retainedDirect
+  let discardDirect ← chooseMenu give retainedDirect .open_
+  let fileDialog ← click give discardDirect (.prompt Prompt.acceptTag)
+  let trust ← enterPath give fileDialog directFile.toString
+  sameReading dirtyDirect trust
+  let retainedDirect ← click give trust (.prompt Prompt.cancelTag)
+  sameReading dirtyDirect retainedDirect
+  check (!(← marker.pathExists) && retainedDirect.m.dirty)
+    "Cancel after dirty guard imported Lean or lost edits"
+  -- Also drive the actual asynchronous platform file-answer protocol, using
+  -- a deterministic native chooser answer at the SDL boundary. The card,
+  -- source worker, graph and interaction are all real.
+  let answers ← IO.mkRef (some (.ok (some directFile.toString)) : Option (Except String (Option String)))
+  let dialogs : Outside.Dialogs := {
+    file := fun _ _ => pure true
+    answer := do
+      let previous ← answers.get
+      answers.set none
+      return previous
+    ask := fun _ _ => pure none }
+  let nativeGive := NativeSourceWorkspace.withWorkspace (← IO.mkRef none) (Outside.edits rt
+    (← IO.mkRef {}) (← IO.mkRef []) (← IO.mkRef {}) files dialogs (← Outside.Clipboard.inMemory))
+  let nativeStart := (← Outside.given nativeGive { start with m := m.taken }).1.sent
+  let trust ← chooseMenu nativeGive nativeStart .open_
+  let (trust, _) ← Outside.given nativeGive trust
+  let trust := trust.sent
+  check ((← browser trust).view == .sourceFile directFile.toString && !(← marker.pathExists))
+    "Platform chooser answer bypassed the file trust card"
+  let direct ← click nativeGive trust (.prompt Model.browserRow)
+  if let some (.browse b) := direct.m.prompt then
+    throw (IO.userError (b.problem.getD "Confirmed file import didn't complete"))
+  check ((← marker.pathExists) && (← IO.FS.readFile marker) == "confirmed" &&
+    (← get (LeanData.exportBytes direct.m.doc)) == directBytes.data.toList &&
+    direct.m.file.isNone && !direct.m.dirty && direct.m.preset == .all &&
+    direct.m.sourceFolder.isNone && direct.m.sourceModules.isEmpty)
+    "File import was not an exact untitled graph independent of workspace trust"
+  snap out "direct-import" direct
+  -- Attempting to save a direct source import back over .lean is refused.
+  -- Reuse the card-based file path fallback for the save operation.
+  let saveDirect ← play give direct "<c-s>"
+  let refusedDirect ← enterPath give saveDirect directFile.toString
+  sameReading direct refusedDirect
+  check ((← files.read directFile.toString).isOk == false &&
+    (← IO.FS.readBinFile directFile) == directBytes &&
+    (match refusedDirect.m.prompt with | some (.path true _ p) => p.isSome | _ => false))
+    "Direct source snapshot could overwrite ordinary Lean source"
+  let savedDirect ← enterPath give refusedDirect "ordinary.gid"
+  let .ok serializedDirect ← files.read "ordinary.gid" |
+    throw (IO.userError "Direct source snapshot did not save as GID")
+  let .ok restoredDirect ← GidText.parse serializedDirect |
+    throw (IO.userError "Saved direct source snapshot did not parse")
+  check (sameDoc savedDirect.m.doc restoredDirect &&
+    (← get (LeanData.exportBytes restoredDirect)) == directBytes.data.toList)
+    "Direct snapshot Save As lost graph identity or source bytes"
   -- The same outline is useful on an ordinary structured notebook, not
   -- a source-only navigation feature or a second code editor.
   let .ok ordinaryDoc ← GidText.parse (← IO.FS.readFile (ws.root / "examples/odd-squares.gid")) |
     throw (IO.userError "Ordinary math notebook fixture missing")
-  let ordinaryModel : Model := { doc := ordinaryDoc, preset := .slim }
+  let ordinaryModel : Model := { doc := ordinaryDoc }
   let ordinaryWindow : Boxed.Window := {
     m := ordinaryModel.taken, d := ⟨1,1⟩, width := .ofDevice 1200, height := .ofDevice 900 }
   let ordinary := (← Outside.given give ordinaryWindow).1.sent
@@ -272,7 +406,7 @@ unsafe def main (args : List String) : IO Unit := do
   sameReading ordinary backMath
   check (backMath.m.focus.isNone && backMath.m.trail.isEmpty) "Ordinary outline Back changed reading state"
   IO.FS.writeFile (out / "verified.txt") "true\n"
-  IO.println s!"Native workspace: {ws.modules.length} modules discovered; {entries.length} actual ordered declarations, exact {source.length} source bytes, local focus/reference/Back, duplicate focus, discard/cancel, module switch and Save/Open passed"
+  IO.println s!"Native workspace: {ws.modules.length} modules discovered; {entries.length} actual ordered declarations, exact {source.length} source bytes, local focus/reference/Back, duplicate focus, discard/cancel, module switch, direct file-open trust/cancel, generic folder discovery and Save/Open passed"
 
 end Progred.NativeSourceWorkspaceCheck
 

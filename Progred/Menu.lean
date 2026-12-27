@@ -29,7 +29,10 @@ inductive Example where
 inductive OpenRequest where
   | file (path : String)
   | example (which : Example)
-  /-- A selected source path from an explicitly configured native workspace. -/
+  /-- Session-scoped native imports, submitted by explicit trust cards. -/
+  | sourceRoot (path : String)
+  | sourceFile (path : String)
+  /-- A selected source path from the trusted workspace's catalog. -/
   | source (path : String)
   deriving DecidableEq, Repr
 
@@ -56,7 +59,6 @@ inductive Command where
   | presetAll
   | presetPlain
   | presetRaw
-  | presetSlim
   | splitPane
   | openBeside
   | goDefinition
@@ -90,10 +92,9 @@ def label : Command → String
   | .collapse => "Collapse"
   | .expand => "Expand"
   | .toggleProjection => "Toggle Kind Projection"
-  | .presetAll => "All Projections"
-  | .presetPlain => "Plain"
-  | .presetRaw => "Raw GID"
-  | .presetSlim => "Slim code"
+  | .presetAll => "Normal View"
+  | .presetPlain => "Inspect Fields"
+  | .presetRaw => "Inspect Raw GID"
   | .splitPane => "Split Pane"
   | .goDefinition => "Go to Definition"
   | .fieldDefinition => "Field Definition…"
@@ -104,7 +105,7 @@ def label : Command → String
   | .switchPane => "Switch Pane"
   | .appendNat => "Append Nat declaration…"
   | .checkLean => "Check authoritative Lean document…"
-  | .sourceWorkspace => "Read trusted Lean workspace…"
+  | .sourceWorkspace => "Open Lean workspace…"
   | .browseOutline => "Notebook Outline…"
   | .example .tour => "Editor Tour"
   | .example .projections => "Custom Projections"
@@ -137,7 +138,6 @@ def shortcut : Command → Char × Bool
   | .presetAll => ('1', false)
   | .presetPlain => ('2', false)
   | .presetRaw => ('3', false)
-  | .presetSlim => ('8', false)
   | .goDefinition => ('g', false)
   | .fieldDefinition => ('l', true)
   | .findUses => ('g', true)
@@ -190,7 +190,7 @@ def all : List Menu := [
     .separator, .command .selectParent, .command .selectAll, .separator, .command .appendNat, .command .checkLean]⟩,
   ⟨"View", [.command .presetAll, .command .presetPlain, .command .presetRaw,
     .command .toggleProjection, .separator,
-    .command .splitPane, .command .switchPane, .command .openBeside, .separator, .command .collapse, .command .expand, .separator, .command .presetSlim]⟩,
+    .command .splitPane, .command .switchPane, .command .openBeside, .separator, .command .collapse, .command .expand]⟩,
   ⟨"Navigate", [.command .goBack, .command .goDefinition, .command .findUses,
     .command .fieldDefinition, .separator, .command .browseOutline, .command .browseCells]⟩,
   ⟨"Examples", [.command (.example .tour), .command (.example .projections), .command (.example .tree), .command (.example .fidgetCube), .command (.example .wovenOrb), .command (.example .programmableSlice), .separator, .command (.example .nonogram), .command (.example .evidence), .command (.example .editorSource)]⟩]
@@ -238,6 +238,8 @@ inductive BrowseView where
   | catalog
   | outline
   | sourceWorkspace
+  | sourceWorkspacePath
+  | sourceFile (path : String)
   | checkLean
   | checkResults (report : CheckReport)
   | checkDiagnostic (report : CheckReport) (index : Nat)
@@ -250,7 +252,7 @@ inductive BrowseView where
 
 /-- A trusted check confirmation is a choice, not a search field. -/
 def BrowseView.searchable : BrowseView → Bool
-  | .checkLean => false
+  | .checkLean | .sourceFile _ => false
   | _ => true
 
 def BrowseView.isCheck : BrowseView → Bool
