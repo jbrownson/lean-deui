@@ -28,23 +28,20 @@ jobs:
           git archive "$PROGRED_WASM_BASE_REF" | tar -xf - -C column-native-work
           test "$(git rev-parse "$PROGRED_WASM_BASE_REF^{tree}")" = 1851adfb481cc920e6ff5d1ddb30f2be663415c3
           python3 studies/progred-column-specialization/apply-column.py native "$PWD/column-native-work"
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/lean-4.34.0-linux.tar.zst
+          key: lean-native-caaa98356098c85dc0fcbbd28e1ec66f39eb6551829972b752ff20e1286b646b
       - name: Native Lean toolchain and text FFI prerequisites
         run: |
           set -euo pipefail
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends zstd libharfbuzz-dev libicu-dev pkg-config
-          curl -fsSL --retry 3 https://api.github.com/repos/leanprover/lean4/releases/tags/v4.34.0 > "$RUNNER_TEMP/lean-release.json"
-          python3 - "$RUNNER_TEMP/lean-release.json" "$RUNNER_TEMP/lean.sha256" <<'PY'
-          import json,sys
-          r=json.load(open(sys.argv[1]))
-          asset=next(a for a in r['assets'] if a['name']=='lean-4.34.0-linux.tar.zst')
-          digest=asset['digest']
-          assert digest and digest.startswith('sha256:'), 'official release digest missing'
-          open(sys.argv[2],'w').write(digest.split(':')[1]+'  lean-4.34.0-linux.tar.zst\n')
-          PY
           cd "$RUNNER_TEMP"
-          curl -fsSL --retry 3 https://github.com/leanprover/lean4/releases/download/v4.34.0/lean-4.34.0-linux.tar.zst -o lean-4.34.0-linux.tar.zst
-          sha256sum -c lean.sha256
+          if [ ! -f lean-4.34.0-linux.tar.zst ]; then
+            curl -fsSL --retry 3 https://github.com/leanprover/lean4/releases/download/v4.34.0/lean-4.34.0-linux.tar.zst -o lean-4.34.0-linux.tar.zst
+          fi
+          printf '%s  lean-4.34.0-linux.tar.zst\n' caaa98356098c85dc0fcbbd28e1ec66f39eb6551829972b752ff20e1286b646b | sha256sum -c -
           tar --zstd -xf lean-4.34.0-linux.tar.zst
           echo "$RUNNER_TEMP/lean-4.34.0-linux/bin" >> "$GITHUB_PATH"
       - name: Build actual column proof, native regression and benchmark
