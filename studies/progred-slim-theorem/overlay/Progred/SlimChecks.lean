@@ -138,7 +138,7 @@ private partial def containsProofHeading : Node → Bool
   | .panes left right => containsProofHeading left || containsProofHeading right
   | _ => false
 
-/-- Actual projection fields, not a painted copy: the theorem heading,
+/- Actual projection fields, not a painted copy: the theorem heading,
 semantic dependency list and editable syntax tree remain in order. -/
 #guard (Node.read (Prelude.leanSourceProjection
     (blockValue "theorem sample" (testTheorem "theorem" ":=") [Kinds.name]))).any
