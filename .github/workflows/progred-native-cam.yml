@@ -16,6 +16,9 @@ on:
       - 'Spike/ProgressiveScheduleCheck.lean'
       - 'Spike/Play.lean'
       - 'examples/fidget-cube.gid'
+      - 'examples/fidget-cube-ideal.gid'
+      - 'Spike/IdealSweepChecks.lean'
+      - 'studies/progred-ideal-sweep-editor/scene-probe.py'
   workflow_dispatch:
 permissions:
   contents: read
@@ -57,7 +60,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p native-cam-evidence
-          lake build cad_check cam_memo_check column_check stock_memo_check progred_play progressive_input_check 2>&1 | tee native-cam-evidence/build.log
+          lake build cad_check cam_memo_check column_check stock_memo_check progred_play progressive_input_check ideal_sweep_check progred_web 2>&1 | tee native-cam-evidence/build.log
           lake build 2>&1 | tee native-cam-evidence/laws.log
           .lake/build/bin/cam_memo_check examples/fidget-cube.gid 2>&1 | tee native-cam-evidence/memo.log
           .lake/build/bin/stock_memo_check examples/fidget-cube.gid 2>&1 | tee native-cam-evidence/stock-memo.log
@@ -65,6 +68,32 @@ jobs:
           .lake/build/bin/column_check examples/fidget-cube.gid 2>&1 | tee native-cam-evidence/column.log
           .lake/build/bin/progred_play smoke 2>&1 | tee native-cam-evidence/editor-smoke.log
           .lake/build/bin/progressive_input_check examples/fidget-cube.gid 2>&1 | tee native-cam-evidence/progressive.log
+      - name: Separate native ideal surface, exact reference and live editor scene
+        run: |
+          set -euo pipefail
+          mkdir -p native-cam-evidence/ideal
+          .lake/build/bin/ideal_sweep_check examples/fidget-cube-ideal.gid native-cam-evidence/ideal 2>&1 | tee native-cam-evidence/ideal/check.log
+          python3 - <<'PY'
+          from pathlib import Path
+          from hashlib import sha256
+          import json
+          out=Path('native-cam-evidence/ideal')
+          expected={
+            'default-96':'9c5ee6bf9c5b596487928bdee823a0dcfd7214918bdc6c773b018800b6e07623',
+            'density10-96':'6ada2bf9cf77a020c992d7ca2040daa1fe28e7a8335a45b56b9929c68f62fe47',
+            'depth16-96':'f8ab95b8556f32be45e20f7443e6983bf8392d11eede43227ce3ab0ae3b2d789',
+            'default-160':'d67ee6644c8d294e418f3084fd60f9d2ab7eafac2e5260c6034864a997e17a97',
+            'density10-160':'860da3c10ed1cbc69a049d286cfdca5789e0e5dcb3eabf21f8c080ea3f1bf932',
+          }
+          actual={}
+          for n,h in expected.items():
+              b=(out/(n+'.rgba')).read_bytes();res=int(n.split('-')[-1])
+              assert len(b)==res*res*4
+              actual[n]=sha256(b).hexdigest()
+              assert actual[n]==h,(n,actual[n],h)
+          (out/'cross-backend-verified.json').write_text(json.dumps({'verified':True,'priorRun':52048186984,'hashes':actual},indent=2))
+          PY
+          python3 -u studies/progred-ideal-sweep-editor/scene-probe.py "$PWD" "$PWD/native-cam-evidence/ideal" 2>&1 | tee native-cam-evidence/ideal/scene.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:

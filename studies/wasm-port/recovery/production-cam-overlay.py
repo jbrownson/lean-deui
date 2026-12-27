@@ -179,7 +179,40 @@ stock_rgba = between(fast, "private def rgba (", "private def decoded (").replac
 stock_header = "import Progred.ColumnSpecialization\nimport Init.Data.FloatArray.Basic\n\n/-! Exact numerical acceleration for the existing sampled stock preview.\nThe original CAD functions remain the independent reference; none of this\nmodule produces a cutter motion or controller code. The sweep\nfactorization theorem and numerical regression preserve the original\nsampling lattice, operation order, default/missing values and color. -/\nnamespace Progred.StockRender\nopen CAD\n\n".encode()
 updated[stock_render_module] = stock_header + stock_core + stock_light + stock_rgba + b"\nend Progred.StockRender\n"
 
-assert set(updated) == expected | {"Progred/CAD.lean", column_module, symbolic, stock_checks, progressive_module, schedule_checks, stock_render_module} | progressive_names | theorem_names
+# Promote the exact verified native ideal-sweep typed projection without
+# adding its native-only fixture to the browser's named/embedded examples.
+# Run after all stock, theorem and authoritative-fold transforms; preserve
+# their complete native comparison. No WebAssembly accelerated ideal kind
+# is claimed yet (the pure reference remains available to authored values).
+ideal_tested = "b2d57a231374e3ef46d95fdec2f590a9498fc3c4"
+ideal_study = "studies/progred-ideal-sweep-editor/"
+ideal_transforms_name = ideal_study + "transforms.json"
+assert git("rev-parse", ideal_tested + ":" + ideal_transforms_name).decode().strip() == "4bd63887a5a451bd8721961a86ee3d4bcc11b2aa"
+ideal_transforms_bytes = git("show", ideal_tested + ":" + ideal_transforms_name)
+ideal_transforms = json.loads(ideal_transforms_bytes)
+ideal_names = {"Progred/Prelude.lean", "Progred/Builtin.lean", "Progred/Skinny.lean", "Progred/Outside.lean"}
+assert len(ideal_transforms) == 7 and {t["file"] for t in ideal_transforms} == ideal_names
+for name in ideal_names:
+    assert updated[name] == git("show", ideal_tested + ":" + name), "Wrong pre-ideal native source: " + name
+for t in ideal_transforms:
+    name = t["file"]
+    old, new = t["old"].encode(), t["next"].encode()
+    assert updated[name].count(old) == 1, "Ideal sweep transform anchor differs: " + name
+    updated[name] = updated[name].replace(old, new, 1)
+ideal_modules = {
+    "Progred/IdealSweep.lean": ("IdealSweep.lean", "c58ea125d0d14fab2e6cca4ba6cd17636657a192"),
+    "Progred/IdealField.lean": ("IdealField.lean", "acfd31bd1d9680da7b0ce58ac2c72f8699f96c3b"),
+}
+for name, (filename, blob) in ideal_modules.items():
+    source = ideal_study + filename
+    assert git("rev-parse", ideal_tested + ":" + source).decode().strip() == blob
+    updated[name] = git("show", ideal_tested + ":" + source)
+ideal_toolpaths = "Progred/Toolpaths.lean"
+ideal_toolpaths_bytes = (project / ideal_toolpaths).read_bytes()
+assert git("rev-parse", ideal_tested + ":" + ideal_toolpaths).decode().strip() == "a4c678fa67a75296bba980d3bfe15b0cbe60b38f"
+assert ideal_toolpaths_bytes == git("show", ideal_tested + ":" + ideal_toolpaths) == git("show", "HEAD:" + ideal_toolpaths) == (repo / ideal_toolpaths).read_bytes()
+
+assert set(updated) == expected | {"Progred/CAD.lean", column_module, symbolic, stock_checks, progressive_module, schedule_checks, stock_render_module} | progressive_names | theorem_names | set(ideal_modules)
 
 # Validate the entire transaction before writing any changed file.
 for name, result in updated.items():
@@ -197,6 +230,10 @@ manifest = {
     "authoritativeFoldTransforms": sha256(authoritative_folds_bytes).hexdigest(),
     "testedStockRenderSource": stock_render_base,
     "productionStockRenderTransforms": sha256(stock_render_bytes).hexdigest(),
+    "testedIdealSweepSource": ideal_tested,
+    "idealSweepTransforms": sha256(ideal_transforms_bytes).hexdigest(),
+    "idealSweepToolpaths": sha256(ideal_toolpaths_bytes).hexdigest(),
+    "idealSweepFixtureNativeOnly": True,
     "productionCommit": git("rev-parse", "HEAD").decode().strip(),
     "files": {name: sha256(result).hexdigest() for name, result in sorted(updated.items())}
 }

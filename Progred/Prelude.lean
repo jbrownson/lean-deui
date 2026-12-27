@@ -61,6 +61,16 @@ structure StockPreviewRequest where
   paths : CAD.PathAnswer
   view : StockView
 
+/-- Ideal volumetric finishing, independent of the sampled stock view.
+Pure typed field plus ordinary authored independent path rows. -/
+structure IdealSweepRequest where
+  field : Symbolic.Field
+  size : Float
+  radius : Float
+  material : String
+  paths : CAD.PathAnswer
+  resolution : Nat
+
 inductive LayerOutput where
   | graphics (values : List Value)
   /-- An ephemeral computed drawing output; never part of persisted Value. -/
@@ -68,6 +78,7 @@ inductive LayerOutput where
   | analytic (request : AnalyticFieldRequest)
   | machining (request : MachiningPreviewRequest)
   | stock (request : StockPreviewRequest)
+  | idealSweep (request : IdealSweepRequest)
   deriving Inhabited
 
 class ToLayer (α : Type) where
@@ -96,6 +107,10 @@ def knurlPreviewRequest (f : Symbolic.Field) (size radius : Float) (material : S
 def knurledStockPreviewRequest (f : Symbolic.Field) (size radius : Float)
     (material : String) (paths : CAD.PathAnswer) (resolution : Nat) : LayerOutput :=
   .stock ⟨f,size,radius,material,paths,.sixFace resolution⟩
+
+def idealSweptSurfacePreview (f : Symbolic.Field) (size radius : Float)
+    (material : String) (paths : CAD.PathAnswer) (resolution : Nat) : LayerOutput :=
+  .idealSweep ⟨f,size,radius,material,paths,resolution⟩
 
 def layerOutput [ToLayer α] (v : α) : LayerOutput := ToLayer.output v
 

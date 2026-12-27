@@ -210,6 +210,11 @@ lean_exe stock_memo_check where
   root := `Spike.StockMemoCheck
   supportInterpreter := true
 
+/-- Exact ideal volumetric rendering of the separate native fixture. -/
+lean_exe ideal_sweep_check where
+  root := `Spike.IdealSweepChecks
+  supportInterpreter := true
+
 lean_exe progressive_input_check where
   root := `Spike.ProgressiveInputCheck
   supportInterpreter := true

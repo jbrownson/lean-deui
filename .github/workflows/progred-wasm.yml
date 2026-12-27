@@ -2,7 +2,7 @@ name: Progred experimental WebAssembly
 on:
   push:
     branches: [dot/complete-progred]
-    paths: ['.github/workflows/progred-wasm.yml', 'studies/wasm-port/**', '!studies/wasm-port/text-port/**', '!studies/wasm-port/recovery/WasmDomainChecks.lean', '!studies/wasm-port/recovery/domain-compatibility.py', '!studies/wasm-port/recovery/WasmSourceChecks.lean', '!studies/wasm-port/recovery/source-reader-compatibility.py', 'studies/browser-text/core.js', 'studies/browser-text/library.js', 'studies/browser-text/lean-bridge.c', 'Progred/Cards.lean', 'Progred/Display.lean', 'Progred/LeanData.lean', 'Progred/Boxed.lean', 'Progred/NativeField.lean', 'Progred/ProgressiveRaster.lean', 'Spike/ProgressiveScheduleCheck.lean', 'Progred/CAD.lean', 'Progred/ColumnSpecialization.lean', 'Progred/StockRender.lean', 'Progred/Symbolic.lean', 'Progred/Prelude.lean', 'Progred/Builtin.lean', 'Progred/Skinny.lean', 'Progred/Outside.lean', 'Progred/GidText/Token.lean', 'Spike/StockMemoChecks.lean', 'examples/fidget-cube.gid']
+    paths: ['.github/workflows/progred-wasm.yml', 'studies/wasm-port/**', '!studies/wasm-port/text-port/**', '!studies/wasm-port/recovery/WasmDomainChecks.lean', '!studies/wasm-port/recovery/domain-compatibility.py', '!studies/wasm-port/recovery/WasmSourceChecks.lean', '!studies/wasm-port/recovery/source-reader-compatibility.py', 'studies/browser-text/core.js', 'studies/browser-text/library.js', 'studies/browser-text/lean-bridge.c', 'Progred/Cards.lean', 'Progred/Display.lean', 'Progred/LeanData.lean', 'Progred/Boxed.lean', 'Progred/NativeField.lean', 'Progred/ProgressiveRaster.lean', 'Spike/ProgressiveScheduleCheck.lean', 'Progred/CAD.lean', 'Progred/ColumnSpecialization.lean', 'Progred/StockRender.lean', 'Progred/IdealSweep.lean', 'Progred/IdealField.lean', 'Progred/Toolpaths.lean', 'Progred/Symbolic.lean', 'Progred/Prelude.lean', 'Progred/Builtin.lean', 'Progred/Skinny.lean', 'Progred/Outside.lean', 'Progred/GidText/Token.lean', 'Spike/StockMemoChecks.lean', 'examples/fidget-cube.gid']
   workflow_dispatch:
     inputs:
       profile:
@@ -23,6 +23,10 @@ on:
         description: 'Also verify the imported Lean source reader (requires domains)'
         type: boolean
         default: false
+      aot_object_cache:
+        description: 'Opt-in exact AOT object cache (current/browser core only)'
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       profile:
@@ -35,6 +39,9 @@ on:
         type: boolean
         default: false
       source_reader:
+        type: boolean
+        default: false
+      aot_object_cache:
         type: boolean
         default: false
 permissions:
@@ -223,10 +230,78 @@ jobs:
           python3 browser-spike/pack.py init
           WASM_PAGE='probe.html?kind=init&assetBase=/aot-spike/fixed-shell' python3 -u recovery/measured.py python3 -u browser-spike/run.py 2>&1 | tee recovery/ci-browser-init.log
           cp browser-spike/probe-result.png browser-spike/fixed-init-verified.png
-      - name: Build actual editor objects and bounded AOT link
+      # The default/push path is still the original strict compiler.
+      # Initial opt-in only on the profile tested end-to-end across runners.
+      - name: Configure trusted branch AOT object-cache namespace
+        id: aot-key
+        if: inputs.aot_object_cache && env.PROGRED_WASM_PROFILE == 'current' && env.PROGRED_WASM_TEXT == 'browser' && env.PROGRED_WASM_DOMAINS == '0' && env.PROGRED_WASM_SOURCE_READER == '0'
         run: |
-          set -o pipefail
-          python3 -u recovery/measured.py python3 -u aot-spike/compile-objects.py --strict 2>&1 | tee recovery/ci-aot-objects.log
+          if ! [[ "$ImageOS" =~ ^[A-Za-z0-9._-]+$ && "$ImageVersion" =~ ^[A-Za-z0-9._-]+$ && "$RUNNER_OS" =~ ^[A-Za-z0-9._-]+$ && "$RUNNER_ARCH" =~ ^[A-Za-z0-9._-]+$ ]]; then
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::Exact AOT cache disabled: runner image metadata unavailable"
+            exit 0
+          fi
+          # Namespace is retrieval convenience, not an identity guard.
+          # Each object still verifies the entire exact provenance/key.
+          scripts="$(sha256sum recovery/compile-object-cache.py recovery/fetch-toolchains.sh recovery/fetch-emsdk.sh | sha256sum | cut -d' ' -f1)"
+          prefix="progred-aot-objects-v2-dot-complete-progred-${RUNNER_OS}-${RUNNER_ARCH}-${ImageOS}-${ImageVersion}-${PROGRED_WASM_PROFILE}-${PROGRED_WASM_TEXT}-${scripts:0:24}-"
+          echo "prefix=$prefix" >> "$GITHUB_OUTPUT"
+          echo "key=${prefix}${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
+          echo "enabled=true" >> "$GITHUB_OUTPUT"
+          python3 -c 'import time; from pathlib import Path; Path("recovery/ci-aot-cache-restore-start.txt").write_text(str(time.time_ns()))'
+      - uses: actions/cache/restore@v4
+        id: aot-restore
+        if: steps.aot-key.outputs.enabled == 'true'
+        continue-on-error: true
+        with:
+          path: studies/wasm-port/aot-spike/content-object-cache
+          key: ${{ steps.aot-key.outputs.key }}
+          restore-keys: |
+            ${{ steps.aot-key.outputs.prefix }}
+      - name: Record trusted cache restore wall time
+        if: steps.aot-key.outputs.enabled == 'true'
+        continue-on-error: true
+        env:
+          PROGRED_CACHE_OUTCOME: ${{ steps.aot-restore.outcome }}
+          PROGRED_CACHE_HIT: ${{ steps.aot-restore.outputs.cache-hit }}
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import os,json,time
+          start=int(Path('recovery/ci-aot-cache-restore-start.txt').read_text())
+          cache=Path('aot-spike/content-object-cache')
+          r={'actionWallMsIncludingStepOverhead':(time.time_ns()-start)/1e6,
+             'outcome':os.environ['PROGRED_CACHE_OUTCOME'],'exactArchiveHit':os.environ['PROGRED_CACHE_HIT'],
+             'uncompressedBytes':sum(p.stat().st_size for p in cache.rglob('*') if p.is_file() and not p.is_symlink())}
+          Path('recovery/ci-aot-cache-restore.json').write_text(json.dumps(r,indent=2))
+          print(json.dumps(r))
+          PY
+      - name: Build actual editor objects and bounded AOT link
+        id: aot-objects
+        env:
+          PROGRED_AOT_CACHE_ENABLED: ${{ steps.aot-key.outputs.enabled }}
+          PROGRED_AOT_RESTORE_OUTCOME: ${{ steps.aot-restore.outcome }}
+        run: |
+          set -euo pipefail
+          save_cache=false
+          if [ "${PROGRED_AOT_CACHE_ENABLED:-}" = true ] && [ "${PROGRED_AOT_RESTORE_OUTCOME:-}" = success ]; then
+            # Invoke the verified exact cache path. A corrupt ordinary entry
+            # is an independently recompiled miss. A proof/C/provenance or
+            # compiler integrity failure must fail closed, not silently use
+            # strict mode to bypass a stronger check.
+            python3 -u recovery/measured.py python3 -u recovery/compile-object-cache.py 2>&1 | tee recovery/ci-aot-objects.log
+            save_cache="$(python3 - <<'PY'
+          import json
+          p=json.load(open('recovery/ci-content-object-cache.json'))
+          assert p['verified'] and p['hitCount']+p['missCount']==len(p['objectSha256'])
+          print('true' if p['cacheEligible'] and p['missCount']>0 else 'false')
+          PY
+          )"
+          else
+            # No cache engaged (including unavailable archive service).
+            python3 -u recovery/measured.py python3 -u aot-spike/compile-objects.py --strict 2>&1 | tee recovery/ci-aot-objects.log
+          fi
+          echo "save_cache=$save_cache" >> "$GITHUB_OUTPUT"
           python3 -u recovery/measured.py bash recovery/link-aot-app.sh 2>&1 | tee recovery/ci-aot-link.log
           python3 recovery/check-link-symbols.py recovery/ci-aot-link.log
           python3 browser-spike/prepare-manifests.py --require-aot
@@ -345,3 +420,47 @@ jobs:
           compression-level: 3
           if-no-files-found: error
           path: studies/wasm-port/static-release
+      # Save only from this trusted branch's opt-in, successful normal
+      # proof/C, object, link, browser and static-release regression.
+      # An all-hit archive never needs a duplicate save.
+      - name: Begin AOT cache archive save timing
+        id: aot-save-start
+        if: success() && steps.aot-objects.outputs.save_cache == 'true' && steps.aot-key.outputs.enabled == 'true'
+        run: python3 -c 'import time; from pathlib import Path; Path("recovery/ci-aot-cache-save-start.txt").write_text(str(time.time_ns()))'
+      - uses: actions/cache/save@v4
+        id: aot-save
+        if: success() && steps.aot-objects.outputs.save_cache == 'true' && steps.aot-key.outputs.enabled == 'true'
+        continue-on-error: true
+        with:
+          path: studies/wasm-port/aot-spike/content-object-cache
+          key: ${{ steps.aot-key.outputs.key }}
+      - name: Record AOT cache archive save wall time
+        if: always() && steps.aot-save-start.outcome == 'success'
+        continue-on-error: true
+        env:
+          PROGRED_CACHE_OUTCOME: ${{ steps.aot-save.outcome }}
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import os,json,time
+          start=int(Path('recovery/ci-aot-cache-save-start.txt').read_text())
+          cache=Path('aot-spike/content-object-cache')
+          r={'actionWallMsIncludingStepOverhead':(time.time_ns()-start)/1e6,
+             'outcome':os.environ['PROGRED_CACHE_OUTCOME'],
+             'uncompressedBytes':sum(p.stat().st_size for p in cache.rglob('*') if p.is_file() and not p.is_symlink())}
+          Path('recovery/ci-aot-cache-save.json').write_text(json.dumps(r,indent=2))
+          print(json.dumps(r))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.aot-key.outputs.enabled == 'true'
+        with:
+          name: progred-aot-cache-evidence
+          retention-days: 3
+          compression-level: 3
+          if-no-files-found: warn
+          path: |
+            studies/wasm-port/recovery/ci-aot-objects.log
+            studies/wasm-port/recovery/ci-aot-link.log
+            studies/wasm-port/recovery/ci-aot-cache-*.json
+            studies/wasm-port/recovery/ci-content-object-cache.json
+            studies/wasm-port/recovery/ci-content-object-provenance*.json

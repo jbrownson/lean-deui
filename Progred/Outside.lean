@@ -1,4 +1,5 @@
 import Progred.NativeField
+import Progred.IdealField
 import Progred.StockRender
 import Progred.LeanData
 import Progred.Window
@@ -307,6 +308,10 @@ unsafe def runLayerMaybeProgress (rt : Run.Runtime) (cache : IO.Ref Projections)
     match progress with
     | none => return some (.ok (← NativeField.fulfill request))
     | some p => return (← NativeField.fulfillProgressive request p).map Except.ok
+  | .ok (.idealSweep request) =>
+    match progress with
+    | none => return some (.ok (← IdealField.fulfill request))
+    | some p => return (← IdealField.fulfillProgressive request p).map Except.ok
   | .ok (.machining request) =>
     let current ← cache.get
     let (answer, next) := current.machining.ask request
