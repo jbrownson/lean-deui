@@ -105,8 +105,10 @@ private def checkKeys (r : Prelude.StockPreviewRequest) : IO Unit := do
     "Distinct lattices collapsed"
   check (decide (key {r with view := .sixFace 48} = key {r with view := .sixFace 96}))
     "Image resolution should not determine base lattice"
-  check (decide (k = key {r with radius := r.radius+0.25, material := "Brass C360",
-       paths := .error "changed authored rows"}))
+  check (decide (k = key {r with
+    radius := r.radius+0.25
+    material := "Brass C360"
+    paths := .error "changed authored rows"}))
     "Radius/material/paths should not determine uncut base"
   let empty : Outside.StockBaseMemo := {}
   let mut m := empty
