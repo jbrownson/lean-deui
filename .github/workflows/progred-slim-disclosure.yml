@@ -1,0 +1,173 @@
+name: Progred isolated Slim disclosure and signature hierarchy study
+on:
+  push:
+    branches: [dot/complete-progred]
+    paths:
+      - '.github/workflows/progred-slim-disclosure.yml'
+      - 'studies/progred-slim-disclosure/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: progred-slim-disclosure-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  study:
+    if: github.ref == 'refs/heads/dot/complete-progred'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    env:
+      LEAN_NUM_THREADS: "2"
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0, persist-credentials: false}
+      - name: Stage and verify exact native snapshot and anchored source transforms
+        shell: bash
+        run: |
+          set -euo pipefail
+          snapshot=b2d57a231374e3ef46d95fdec2f590a9498fc3c4
+          mkdir slim-disclosure-native
+          git archive "$snapshot" | tar -xf - -C slim-disclosure-native
+          mkdir -p slim-disclosure-native/evidence
+          printf '%s\n' "$snapshot" > slim-disclosure-native/evidence/source-commit.txt
+          git rev-parse "$snapshot^{tree}" > slim-disclosure-native/evidence/source-tree.txt
+          python3 - <<'PY'
+          from pathlib import Path
+          import hashlib, json, subprocess
+          study = Path('studies/progred-slim-disclosure')
+          archive = Path('slim-disclosure-native')
+          manifest = json.loads((study/'native-transforms.json').read_text())
+          snapshot = manifest['snapshot']
+          assert snapshot == 'b2d57a231374e3ef46d95fdec2f590a9498fc3c4'
+          expected = {'Builtin','Skinny','Prelude','Display','Boxed','Model','Editing',
+                      'Projection','ProjectionFields','Spec','LeanData','SlimChecks'}
+          assert {f['path'] for f in manifest['files']} == {'Progred/'+n+'.lean' for n in expected}
+          def git(*args):
+              return subprocess.check_output(['git', *args], text=True).strip()
+          def blob(b):
+              return hashlib.sha1(b'blob '+str(len(b)).encode()+b'\0'+b).hexdigest()
+          evidence, updated = [], {}
+          for entry in manifest['files']:
+              path = entry['path']
+              base = archive/path
+              old = entry['base_blob_sha']
+              assert git('rev-parse', f'{snapshot}:{path}') == old, path
+              source = base.read_bytes()
+              assert blob(source) == old, path
+              for t in entry['transforms']:
+                  a, b = t['old'].encode(), t['next'].encode()
+                  assert source.count(a) == 1, f'Unexpected anchor: {path}'
+                  source = source.replace(a,b,1)
+              assert blob(source) == entry['new_blob_sha'], path
+              updated[base] = source
+              evidence.append({k:entry[k] for k in ['path','base_blob_sha','new_blob_sha']})
+          for path, source in updated.items():
+              path.write_bytes(source)
+          (archive/'evidence/overlays.json').write_text(
+              json.dumps({'snapshot':snapshot,'verified':True,'files':evidence}, indent=2)+'\n')
+          PY
+          git show "$snapshot:Progred/Toolpaths.lean" | cmp - slim-disclosure-native/Progred/Toolpaths.lean
+          test "$(git hash-object slim-disclosure-native/Progred/Toolpaths.lean)" = a4c678fa67a75296bba980d3bfe15b0cbe60b38f
+          cp studies/progred-slim-disclosure/SlimDisclosureProbe.lean slim-disclosure-native/Spike/SlimDisclosureProbe.lean
+          cat >> slim-disclosure-native/lakefile.lean <<'EOF'
+
+          lean_exe slim_disclosure_probe where
+            root := `Spike.SlimDisclosureProbe
+            supportInterpreter := true
+          EOF
+      - name: Host prerequisites
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends build-essential zstd libharfbuzz-dev libicu-dev pkg-config
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/lean-4.34.0-linux.tar.zst
+          key: lean-native-caaa98356098c85dc0fcbbd28e1ec66f39eb6551829972b752ff20e1286b646b
+      - name: Verify pinned official Lean native archive
+        run: |
+          set -euo pipefail
+          test "$(cat slim-disclosure-native/lean-toolchain)" = 'leanprover/lean4:v4.34.0'
+          archive="$RUNNER_TEMP/lean-4.34.0-linux.tar.zst"
+          if [ ! -f "$archive" ]; then
+            curl --fail --location --retry 3 https://github.com/leanprover/lean4/releases/download/v4.34.0/lean-4.34.0-linux.tar.zst --output "$archive"
+          fi
+          echo "caaa98356098c85dc0fcbbd28e1ec66f39eb6551829972b752ff20e1286b646b  $archive" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/lean-native"
+          tar --zstd -xf "$archive" -C "$RUNNER_TEMP/lean-native" --strip-components=1
+          "$RUNNER_TEMP/lean-native/bin/lean" --version | tee slim-disclosure-native/evidence/lean-version.txt
+          grep -F 'version 4.34.0' slim-disclosure-native/evidence/lean-version.txt
+          echo "$RUNNER_TEMP/lean-native/bin" >> "$GITHUB_PATH"
+      - name: Build the actual project and check theorem proof axioms
+        working-directory: slim-disclosure-native
+        run: |
+          set -euo pipefail
+          lake build Progred.SlimChecks Progred progred_lean progred_play slim_disclosure_probe 2>&1 | tee evidence/build.log
+          printf 'import Progred.LeanData\nimport Progred.ProjectionFields\n#print axioms Progred.LeanData.theoremParts_bytes\n#print axioms Progred.LeanData.theoremSignature_bytes\n#print axioms Progred.ProjectionFields.projected\n' > evidence/TheoremAxioms.lean
+          lake env lean evidence/TheoremAxioms.lean 2>&1 | tee evidence/axioms.log
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          t = Path('evidence/axioms.log').read_text()
+          assert all(n in t for n in ['Progred.LeanData.theoremParts_bytes','Progred.LeanData.theoremSignature_bytes','Progred.ProjectionFields.projected']), t
+          assert 'sorryAx' not in t, t
+          matches = re.findall(r'depends on axioms:\s*\[([^]]*)\]',t)
+          assert len(matches) >= 2, t  # Both byte reconstruction laws use propext.
+          for axioms in matches:
+              assert set(x.strip() for x in axioms.split(',') if x.strip()) <= {'propext','Classical.choice','Quot.sound'}, t
+          PY
+      - name: Import actual Toolpaths source, elaborate and export exactly
+        working-directory: slim-disclosure-native
+        run: |
+          set -euo pipefail
+          .lake/build/bin/progred_lean import Progred/Toolpaths.lean evidence/Toolpaths.gid --elaborate 2>&1 | tee evidence/import.log
+          .lake/build/bin/progred_lean check evidence/Toolpaths.gid --trusted 2>&1 | tee evidence/check.log
+          .lake/build/bin/progred_lean export evidence/Toolpaths.gid evidence/Toolpaths-export.lean 2>&1 | tee evidence/export.log
+          cmp Progred/Toolpaths.lean evidence/Toolpaths-export.lean
+          sha256sum Progred/Toolpaths.lean evidence/Toolpaths-export.lean | tee evidence/source-sha256.txt
+      - name: Actual native source-reader scene and multi-width navigation
+        working-directory: slim-disclosure-native
+        run: |
+          set -euo pipefail
+          .lake/build/bin/slim_disclosure_probe evidence/Toolpaths.gid Progred/Toolpaths.lean evidence 2>&1 | tee evidence/reader.log
+          grep -F '4 theorem partitions verified' evidence/reader.log
+          grep -F 'Actual proof disclosure: pointer close/open, metadata selection, Ctrl-Up/Down, no undo or byte changes verified' evidence/reader.log
+          grep -F 'Native folded source: bidirectional Tab / arrows / highlight checks passed' evidence/reader.log
+          cmp Progred/Toolpaths.lean evidence/after-reader.lean
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          for width in [500,1000]:
+              text=(Path('evidence')/f'page-{width}.txt').read_text()
+              assert sum(line.strip().endswith('Proof body') for line in text.splitlines()) == 4
+              for name in ['mapPaths_rows','mapPaths_append','Face.inverse_inverse','orientedSweeps_append']:
+                  assert name in text, name
+              packet=json.loads((Path('evidence')/f'scene-{width}x1400.json').read_text())
+              assert packet[0]=='reset', width
+              def walk(node):
+                  if isinstance(node,list):
+                      if node and node[0]=='text' and len(node)>=7:
+                          yield node[6]
+                      for item in node:
+                          yield from walk(item)
+              words=list(walk(packet))
+              assert any('Proof body' in t for t in words if isinstance(t,str)), width
+          PY
+      - name: Existing default and Slim regressions
+        working-directory: slim-disclosure-native
+        run: |
+          set -euo pipefail
+          .lake/build/bin/progred_play examples/odd-squares.gid walk 2>&1 | tee evidence/odd-walk.log
+          echo 'All-preset odd-squares multi-width walk passed' | tee -a evidence/odd-walk.log
+          .lake/build/bin/progred_play --slim examples/odd-squares.gid fuzz 20 1 2>&1 | tee evidence/odd-fuzz.log
+          grep -F '20 runs of forty steps, 0 with something wrong' evidence/odd-fuzz.log
+          .lake/build/bin/progred_play smoke 2>&1 | tee evidence/smoke.log
+          grep -F 'Editor examples passed' evidence/smoke.log
+          printf 'true\n' > evidence/verified.txt
+      - name: Upload exact native evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: progred-slim-disclosure-native-${{ github.run_id }}
+          path: slim-disclosure-native/evidence/
+          if-no-files-found: warn
+          retention-days: 14
