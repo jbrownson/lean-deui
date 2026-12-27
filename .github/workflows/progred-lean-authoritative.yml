@@ -87,7 +87,13 @@ jobs:
             test ! -e evidence/collision.olean
           done
           "$player" --slim Progred/Toolpaths.lean.gid "%1200,900" > evidence/headless-open.log
-          grep -F 'Module imports' evidence/headless-open.log
+          test "$(grep -Fxc '  | import Progred.CAD' evidence/headless-open.log)" = 1
+          test "$(grep -Fxc '  | def mapPaths (f : Point → Point) (rows : Rows) : Rows :=' evidence/headless-open.log)" = 1
+          grep -Fxq '  | Outline label   ·   ▸ Syntax' evidence/headless-open.log
+          if grep -Fxq -e '  | Module imports' -e '  | def mapPaths' evidence/headless-open.log ||
+              grep -Fq 'Imported label:' evidence/headless-open.log; then
+            echo 'Source projection still duplicates declaration headings'; exit 1
+          fi
           "$editor" verify Progred/Toolpaths.lean Progred/Toolpaths.lean.gid evidence/editor 2>&1 | tee evidence/editor-test.log
           test "$(cat evidence/editor/verified.txt)" = true
           "$base/.lake/build/bin/linked_text_check" Progred/Toolpaths.lean.gid evidence/linked-text 2>&1 | tee evidence/linked-text.log
