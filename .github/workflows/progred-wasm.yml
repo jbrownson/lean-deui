@@ -2,7 +2,7 @@ name: Progred experimental WebAssembly
 on:
   push:
     branches: [dot/complete-progred]
-    paths: ['.github/workflows/progred-wasm.yml', 'studies/wasm-port/**', '!studies/wasm-port/text-port/**', 'studies/browser-text/core.js', 'studies/browser-text/library.js', 'studies/browser-text/lean-bridge.c']
+    paths: ['.github/workflows/progred-wasm.yml', 'studies/wasm-port/**', '!studies/wasm-port/text-port/**', 'studies/browser-text/core.js', 'studies/browser-text/library.js', 'studies/browser-text/lean-bridge.c', 'Progred/Prelude.lean', 'Progred/Builtin.lean', 'Progred/Skinny.lean', 'Progred/Outside.lean', 'Progred/GidText/Token.lean', 'examples/fidget-cube.gid']
   workflow_dispatch:
     inputs:
       profile:
@@ -64,7 +64,7 @@ jobs:
           echo "PROGRED_LEAN32_MODE=$mode" >> "$GITHUB_ENV"
           if [ "$mode" = direct ]; then jobs=2; else jobs=1; fi
           echo "PROGRED_NATIVE_JOBS=$jobs" >> "$GITHUB_ENV"
-      - name: Reconstruct exact historical source
+      - name: Reconstruct exact pinned source and current production overlay
         run: |
           bash recovery/prepare-project.sh "$GITHUB_WORKSPACE"
           find project -type f \( -name '*.lean' -o -name '*.gid' -o -name '*.ttf' \) -not -path 'project/out/*' -print0 | sort -z | xargs -0 sha256sum > recovery/ci-source-sha256.txt
@@ -139,6 +139,13 @@ jobs:
           sha256sum -c recovery/ci-source-sha256.txt
           test "$(cat project/wasm-profile)" = "$PROGRED_WASM_PROFILE"
           test "$(cat project/wasm-text-backend)" = "$PROGRED_WASM_TEXT"
+          if [ "$PROGRED_WASM_PROFILE" = current ]; then
+            test -s project/wasm-production-overlay.json
+            cmp project/examples/fidget-cube.gid "$GITHUB_WORKSPACE/examples/fidget-cube.gid"
+            cmp project/Progred/GidText/Token.lean "$GITHUB_WORKSPACE/Progred/GidText/Token.lean"
+          else
+            test ! -e project/wasm-production-overlay.json
+          fi
           test -s project/ci-closure.json
           test -s project/out/Progred/WasmExecutable.olean
           test -s aot-spike/generated/Progred.WasmExecutable.c
@@ -244,6 +251,8 @@ jobs:
             studies/wasm-port/browser-spike/serve.py
             studies/wasm-port/project/examples/odd-squares.gid
             studies/wasm-port/project/examples/fidget-cube.gid
+            studies/wasm-port/project/wasm-production-overlay.json
+            studies/wasm-port/recovery/ci-source-sha256.txt
             studies/wasm-port/project/wasm-source-tree
             studies/wasm-port/project/wasm-profile
             studies/wasm-port/project/wasm-text-backend
@@ -257,10 +266,12 @@ jobs:
           python3 static-pack/create-archive.py static-input.zip
           python3 static-pack/pack.py static-input.zip static-ci-dist --version "$version" --profile "$PROGRED_WASM_PROFILE" --text-backend "$PROGRED_WASM_TEXT" --ci-harness | tee recovery/ci-static-pack.log
           node static-pack/test-loader.mjs static-ci-dist | tee recovery/ci-static-bytes.log
+          python3 recovery/verify-produced-fixtures.py project static-ci-dist
           python3 -u recovery/measured.py python3 -u static-pack/run-static.py static-ci-dist static-evidence 2>&1 | tee recovery/ci-static-browser.log
           python3 -c 'import json; assert json.load(open("static-evidence/static-pack-evidence.json"))["verified"]'
           python3 static-pack/pack.py static-input.zip static-release --version "$version" --profile "$PROGRED_WASM_PROFILE" --text-backend "$PROGRED_WASM_TEXT" | tee recovery/ci-static-release.log
           node static-pack/test-loader.mjs static-release | tee recovery/ci-static-release-bytes.log
+          python3 recovery/verify-produced-fixtures.py project static-release
       - uses: actions/upload-artifact@v4
         if: always()
         with:

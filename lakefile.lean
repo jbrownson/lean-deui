@@ -194,6 +194,11 @@ lean_exe cad_check where
   root := `Spike.CADCheck
   supportInterpreter := true
 
+/-- Exact semantic base-preview memo regression through the real document. -/
+lean_exe cam_memo_check where
+  root := `Spike.CAMMemoCheck
+  supportInterpreter := true
+
 /-- Native editor process with JSON/Canvas screen transport. -/
 lean_exe progred_web where
   root := `Progred.WebMain

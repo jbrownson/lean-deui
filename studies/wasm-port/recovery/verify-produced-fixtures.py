@@ -1,0 +1,28 @@
+"""Verify the runtime package is actually carrying this build's GID bytes.
+
+The loader already verifies every content hash and rejects tampering.
+This additional acceptance binds both static pack variants to the exact
+raw editor fixtures which were elaborated and edited in this CI run.
+"""
+from hashlib import sha256
+import json
+from pathlib import Path
+import sys
+
+project, root = (Path(p) for p in sys.argv[1:])
+profile = (project / "wasm-profile").read_text().strip()
+expected = ["odd-squares"] + (["fidget-cube"] if profile == "current" else [])
+assert profile in ("baseline", "current")
+assert (project / "wasm-production-overlay.json").exists() == (profile == "current")
+manifests = list((root / "wasm-v1/runtime").glob("manifest-*.json"))
+assert len(manifests) == 1
+manifest = json.loads(manifests[0].read_bytes())
+assert manifest["profile"] == profile
+assert [f["id"] for f in manifest["fixtures"]] == expected
+for item in manifest["fixtures"]:
+    raw = (project / "examples" / (item["id"] + ".gid")).read_bytes()
+    static = (root / "wasm-v1" / item["path"]).read_bytes()
+    assert raw == static
+    assert len(raw) == item["bytes"]
+    assert sha256(raw).hexdigest() == item["sha256"]
+    print("PASS exact", item["id"], item["sha256"])

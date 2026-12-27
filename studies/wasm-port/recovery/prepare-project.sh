@@ -29,6 +29,13 @@ if [ -f project/wasm-profile ] && [ "$(cat project/wasm-profile)" != "$profile" 
   rm -f project/Deui.lean project/Progred.lean
 fi
 git -C "$repo" archive "$base" "${paths[@]}" | tar -xf - -C project
+# The historical base remains pinned. Only the current profile receives the
+# exact checked production memo migration, before compatibility or elaboration.
+if [ "$profile" = current ]; then
+  python3 recovery/production-cam-overlay.py "$repo" project
+else
+  rm -f project/wasm-production-overlay.json
+fi
 printf '%s\n' "$profile" > project/wasm-profile
 printf '%s\n' "$actual" > project/wasm-source-tree
 mkdir -p legacy-text-original
@@ -51,6 +58,8 @@ cp recovery/WasmExecutable.lean project/Progred/WasmExecutable.lean
 if [ "$profile" = current ]; then
   cp recovery/WasmForwardChecks.lean project/Progred/WasmForwardChecks.lean
   python3 recovery/forward-compatibility.py
+  # The existing forward csimp migration must equal the actual native proof.
+  cmp project/Progred/GidText/Token.lean "$repo/Progred/GidText/Token.lean"
 fi
 if [ "$text_backend" = browser ]; then python3 recovery/browser-text-compatibility.py; fi
 git -C "$repo" show "$base":native/text.c > text-port/text.c

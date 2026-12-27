@@ -107,8 +107,65 @@ def jobs (m : Model) : List Job := Id.run do
 
 abbrev LayerAnswer := Except (List Run.Problem) (List Graphic)
 
+/-- Exact semantic inputs to the indexed base preview. Full graph bytes and
+all setup Float bit patterns are compared, not a hash, rounded parameter,
+or cell identity. The numerical preview cache is outside the pure graph. -/
+structure MachiningKey where
+  graph : String
+  setupBits : Array UInt64
+  faceNumber : Nat
+  deriving DecidableEq
+
+def MachiningKey.ofRequest (r : Prelude.MachiningPreviewRequest) : MachiningKey :=
+  let s := r.setup
+  ⟨Symbolic.exportExpr r.field.expression,
+    #[s.stockSize.toBits, s.radius.toBits, s.stepover.toBits, s.stepdown.toBits,
+      s.floor.toBits, s.allowance.toBits, s.clearance.toBits], r.faceNumber⟩
+
+/-- The legacy pure preview is still the single source of its exact shapes.
+No machining plan, cutter target, validation or G-code is recovered from
+the output graphic. -/
+def machiningGraphics (r : Prelude.MachiningPreviewRequest) : LayerAnswer :=
+  let s := r.setup
+  match (Prelude.machiningPreview r.field.run s.stockSize s.radius s.stepover
+      s.stepdown s.floor s.allowance s.clearance r.faceNumber).mapM Graphic.read with
+  | some gs => .ok gs
+  | none => .error [⟨0, "Expected a list of drawing shapes"⟩]
+
+structure MachiningMemo where
+  entries : List (MachiningKey × List Graphic) := []
+  hits : Nat := 0
+  misses : Nat := 0
+
+/-- Two entries, most recent first, enough for the ordinary one-step undo.
+Do not retain unbounded user graphs or a malformed drawing. All comparisons
+are full exact keys; this does not alter the prior syntax-answer cache. -/
+def MachiningMemo.ask (m : MachiningMemo) (request : Prelude.MachiningPreviewRequest) :
+    LayerAnswer × MachiningMemo := Id.run do
+  let key := MachiningKey.ofRequest request
+  if key.graph.length <= 262144 then
+    if let some (_, gs) := m.entries.find? (fun e => decide (e.1 = key)) then
+      let rest := m.entries.filter (fun e => decide (e.1 ≠ key))
+      return (.ok gs, {m with entries := ((key,gs) :: rest).take 2, hits := m.hits+1})
+  let answer := machiningGraphics request
+  let entries := match answer with
+    | .ok gs => if key.graph.length <= 262144 then
+        ((key,gs) :: m.entries.filter (fun e => decide (e.1 ≠ key))).take 2
+      else m.entries
+    | .error _ => m.entries
+  return (answer, {m with entries, misses := m.misses+1})
+
+/-- Raw answers for the preceding pass, each under the exact commands and
+term that produced it (Evaluation.answers_ok). The small additional memo
+belongs to this session's outside evaluator; neither cache is persisted. -/
+structure Projections where
+  functions : Evaluation.Answers (Except (List Run.Problem) (Value → Value)) := []
+  layers : Evaluation.Answers LayerAnswer := []
+  machining : MachiningMemo := {}
+
 /-- Decode once, on the worker. A malformed result fails just this layer. -/
-unsafe def runLayer (rt : Run.Runtime) (q : Evaluation.Request) : IO LayerAnswer := do
+unsafe def runLayerCached (rt : Run.Runtime) (cache : IO.Ref Projections)
+    (q : Evaluation.Request) : IO LayerAnswer := do
   let type := Lean.mkConst ``Prelude.LayerOutput
   match ← rt.typed Prelude.LayerOutput type q.commands q.term with
   | .error ps => return .error ps
@@ -117,12 +174,16 @@ unsafe def runLayer (rt : Run.Runtime) (q : Evaluation.Request) : IO LayerAnswer
     return .error [⟨0, "Expected a list of drawing shapes"⟩]
   | .ok (.compact graphics) => return .ok graphics
   | .ok (.analytic request) => return .ok (← NativeField.fulfill request)
+  | .ok (.machining request) =>
+    let current ← cache.get
+    let (answer, next) := current.machining.ask request
+    cache.modify fun p => {p with machining := next}
+    return answer
 
-/-- Raw answers for the preceding pass, each under the exact commands and
-term that produced it (Evaluation.answers_ok). -/
-structure Projections where
-  functions : Evaluation.Answers (Except (List Run.Problem) (Value → Value)) := []
-  layers : Evaluation.Answers LayerAnswer := []
+/-- Standalone callers still get exactly the same drawing, without sharing
+a session's memo. -/
+unsafe def runLayer (rt : Run.Runtime) (q : Evaluation.Request) : IO LayerAnswer := do
+  runLayerCached rt (← IO.mkRef {}) q
 
 /-- Run one projection pass. The first group can be published before any
 deferred work starts. Both groups use the same answers and pruning rule. -/
@@ -169,7 +230,9 @@ unsafe def project (rt : Run.Runtime) (run : Evaluation.Request → IO LayerAnsw
               out := out.push (.computed source v (f v))
     if immediate && !group.isEmpty then
       publish out.toList errs.toList
-  cache.set ⟨Evaluation.keep functions functionCount, Evaluation.keep layers layerCount⟩
+  cache.modify fun p => {p with
+    functions := Evaluation.keep functions functionCount
+    layers := Evaluation.keep layers layerCount}
   return (out.toList, errs.toList)
 
 /-- A clipboard: the window's, or one that stands in for it. -/
@@ -354,7 +417,7 @@ unsafe def edits (rt : Run.Runtime) (index : IO.Ref Completion.Index) (memo : Me
   let mut changed := changed
   if m'.stale then
     let (now, later) := (jobs m').partition (!·.deferred)
-    let (layouts, projErrs) ← project rt (runLayer rt) cache m' now later (fun _ _ => pure ())
+    let (layouts, projErrs) ← project rt (runLayerCached rt cache) cache m' now later (fun _ _ => pure ())
     let results ← evaluate rt memo m'
     let (m'', _) := Protocol.applyEval m' results layouts projErrs
     m' := { m'' with stale := false }
@@ -528,7 +591,7 @@ unsafe def startPass (rt : Run.Runtime) (memo : Memo) (cache : IO.Ref Projection
     else pure 0
   let first ← IO.Promise.new
   let final ← IO.asTask do
-    let (layouts, errors) ← project rt (runLayer rt) cache m now later fun layouts errors =>
+    let (layouts, errors) ← project rt (runLayerCached rt cache) cache m now later fun layouts errors =>
       first.resolve (interim m layouts errors)
     let results ← evaluate rt memo m
     return (⟨results, layouts, errors⟩ : Protocol.EvalOutput)

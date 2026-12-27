@@ -1,0 +1,64 @@
+name: Progred native typed CAD/CAM regression
+on:
+  push:
+    branches: [dot/complete-progred]
+    paths:
+      - '.github/workflows/progred-native-cam.yml'
+      - 'lakefile.lean'
+      - 'lean-toolchain'
+      - 'Progred/**'
+      - 'Spike/CADCheck.lean'
+      - 'Spike/CAMMemoCheck.lean'
+      - 'examples/fidget-cube.gid'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: progred-native-cam-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  native-cam:
+    if: github.ref == 'refs/heads/dot/complete-progred'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      LEAN_NUM_THREADS: "2"
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - name: Host prerequisites
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends build-essential zstd libharfbuzz-dev libicu-dev pkg-config
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/lean-4.34.0-linux.tar.zst
+          key: lean-native-caaa98356098c85dc0fcbbd28e1ec66f39eb6551829972b752ff20e1286b646b
+      - name: Exact official native toolchain
+        run: |
+          set -euo pipefail
+          test "$(cat lean-toolchain)" = 'leanprover/lean4:v4.34.0'
+          archive="$RUNNER_TEMP/lean-4.34.0-linux.tar.zst"
+          if [ ! -f "$archive" ]; then
+            curl --fail --location --retry 3 https://github.com/leanprover/lean4/releases/download/v4.34.0/lean-4.34.0-linux.tar.zst --output "$archive"
+          fi
+          echo "caaa98356098c85dc0fcbbd28e1ec66f39eb6551829972b752ff20e1286b646b  $archive" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/lean-native"
+          tar --zstd -xf "$archive" -C "$RUNNER_TEMP/lean-native" --strip-components=1
+          "$RUNNER_TEMP/lean-native/bin/lean" --version | grep -F 'version 4.34.0'
+          echo "$RUNNER_TEMP/lean-native/bin" >> "$GITHUB_PATH"
+      - name: Actual production typed CAD/CAM memo and CAD laws
+        run: |
+          set -euo pipefail
+          mkdir -p native-cam-evidence
+          lake build cad_check cam_memo_check 2>&1 | tee native-cam-evidence/build.log
+          lake build 2>&1 | tee native-cam-evidence/laws.log
+          .lake/build/bin/cam_memo_check examples/fidget-cube.gid 2>&1 | tee native-cam-evidence/memo.log
+          .lake/build/bin/cad_check examples/fidget-cube.gid preview 2>&1 | tee native-cam-evidence/cad.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-cam-production-evidence
+          retention-days: 3
+          if-no-files-found: warn
+          path: native-cam-evidence/

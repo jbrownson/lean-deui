@@ -31,11 +31,20 @@ structure AnalyticFieldRequest where
   material : String
   resolution : Nat
 
+/-- A pure description of the independent, indexed base raster. It has no
+knurling paths, native handle, or mutable cache. The document may still guard
+it with any authored validity predicate. -/
+structure MachiningPreviewRequest where
+  field : Symbolic.Field
+  setup : CAD.Setup
+  faceNumber : Nat
+
 inductive LayerOutput where
   | graphics (values : List Value)
   /-- An ephemeral computed drawing output; never part of persisted Value. -/
   | compact (shapes : List Graphic)
   | analytic (request : AnalyticFieldRequest)
+  | machining (request : MachiningPreviewRequest)
   deriving Inhabited
 
 class ToLayer (α : Type) where
@@ -44,6 +53,16 @@ class ToLayer (α : Type) where
 instance : ToLayer (List Value) := ⟨LayerOutput.graphics⟩
 instance : ToLayer (List Graphic) := ⟨LayerOutput.compact⟩
 instance : ToLayer AnalyticFieldRequest := ⟨LayerOutput.analytic⟩
+instance : ToLayer LayerOutput := ⟨id⟩
+
+/-- Explicit alternatives in authored code may return graphics or a typed
+request. In particular the invalid guard retains its ordinary label. -/
+def drawingLayer (graphics : List Value) : LayerOutput := .graphics graphics
+
+def machiningPreviewRequest (f : Symbolic.Field)
+    (stock radius stepover stepdown floor allowance clearance : Float)
+    (faceNumber : Nat) : LayerOutput :=
+  .machining ⟨f,⟨stock,radius,stepover,stepdown,floor,allowance,clearance⟩,faceNumber⟩
 
 def layerOutput [ToLayer α] (v : α) : LayerOutput := ToLayer.output v
 
