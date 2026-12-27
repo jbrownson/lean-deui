@@ -20,7 +20,6 @@ jobs:
       HOMEBREW_NO_AUTO_UPDATE: "1"
       HOMEBREW_NO_INSTALL_CLEANUP: "1"
       LEAN_NUM_THREADS: "2"
-      PROGRED_MACOS_DEPS: ${{ runner.temp }}/progred-macos-v1
     steps:
       - uses: actions/checkout@v4
         with:
@@ -29,13 +28,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          printf 'PROGRED_MACOS_DEPS=%s/progred-macos-v1\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
           test "$(uname -m)" = arm64
           xcode-select -p
           xcrun --show-sdk-version
           brew install cmake ninja meson pkgconf zstd harfbuzz icu4c@78
       - uses: actions/cache@v4
         with:
-          path: ${{ env.PROGRED_MACOS_DEPS }}/downloads
+          path: ${{ runner.temp }}/progred-macos-v1/downloads
           key: macos-arm64-progred-assets-lean434-sdl3420-wgpu29011-thorvg114-v1
       - name: Verified native dependencies
         shell: bash
