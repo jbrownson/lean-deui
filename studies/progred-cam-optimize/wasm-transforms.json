@@ -1,0 +1,132 @@
+[
+  {
+    "file": "project/Progred/Prelude.lean",
+    "old": "inductive LayerOutput where",
+    "next": "/-- A pure description of the independent, indexed base raster. It has no\nknurling paths, native handle, or mutable cache. The document may still guard\nit with any authored validity predicate. -/\nstructure MachiningPreviewRequest where\n  field : Symbolic.Field\n  setup : CAD.Setup\n  faceNumber : Nat\n\ninductive LayerOutput where"
+  },
+  {
+    "file": "project/Progred/Prelude.lean",
+    "old": "  | analytic (request : AnalyticFieldRequest)\n  deriving Inhabited",
+    "next": "  | analytic (request : AnalyticFieldRequest)\n  | machining (request : MachiningPreviewRequest)\n  deriving Inhabited"
+  },
+  {
+    "file": "project/Progred/Prelude.lean",
+    "old": "instance : ToLayer AnalyticFieldRequest := ⟨LayerOutput.analytic⟩",
+    "next": "instance : ToLayer AnalyticFieldRequest := ⟨LayerOutput.analytic⟩\ninstance : ToLayer LayerOutput := ⟨id⟩\n\n/-- Explicit alternatives in authored code may return graphics or a typed\nrequest. In particular the invalid guard retains its ordinary label. -/\ndef drawingLayer (graphics : List Value) : LayerOutput := .graphics graphics\n\ndef machiningPreviewRequest (f : Symbolic.Field)\n    (stock radius stepover stepdown floor allowance clearance : Float)\n    (faceNumber : Nat) : LayerOutput :=\n  .machining ⟨f,⟨stock,radius,stepover,stepdown,floor,allowance,clearance⟩,faceNumber⟩"
+  },
+  {
+    "file": "project/Progred/Builtin.lean",
+    "old": "  ⟨cell! \"797e5130b5d51782a474df27c8f2ff54\", \"machining preview\", [(cell! \"121e7cb7c242b6df44cb66e53e0e47c4\", \"solid\"), (cell! \"6e920afff2132489cc8766930916c9cd\", \"stock\"), (cell! \"06fcae9aa9e999f6f6b5e530c4950628\", \"radius\"), (cell! \"4264df85a06dba6feb71cc5a63fa1d65\", \"stepover\"), (cell! \"9184d8c6e8e1930713af50de9462e89f\", \"stepdown\"), (cell! \"8856d3a4dc8b76e1358a8e0e661e3d5f\", \"floor\"), (cell! \"aa48a83ad3cf99419c3ba6b420c0366b\", \"allowance\"), (cell! \"4b74d8569a3a553cf2b4fd5bb3049c5f\", \"clearance\"), (cell! \"f1b1084fc9100ed2900815ab96680487\", \"face\")], none⟩,",
+    "next": "  ⟨cell! \"797e5130b5d51782a474df27c8f2ff54\", \"machining preview\", [(cell! \"121e7cb7c242b6df44cb66e53e0e47c4\", \"solid\"), (cell! \"6e920afff2132489cc8766930916c9cd\", \"stock\"), (cell! \"06fcae9aa9e999f6f6b5e530c4950628\", \"radius\"), (cell! \"4264df85a06dba6feb71cc5a63fa1d65\", \"stepover\"), (cell! \"9184d8c6e8e1930713af50de9462e89f\", \"stepdown\"), (cell! \"8856d3a4dc8b76e1358a8e0e661e3d5f\", \"floor\"), (cell! \"aa48a83ad3cf99419c3ba6b420c0366b\", \"allowance\"), (cell! \"4b74d8569a3a553cf2b4fd5bb3049c5f\", \"clearance\"), (cell! \"f1b1084fc9100ed2900815ab96680487\", \"face\")], none⟩,\n  ⟨cell! \"a40001014026143f1a60fb665f5d0101\", \"machining preview request\", [(cell! \"a40001024026143f1a60fb665f5d0102\", \"solid\"), (cell! \"a40001034026143f1a60fb665f5d0103\", \"stock\"), (cell! \"a40001044026143f1a60fb665f5d0104\", \"radius\"), (cell! \"a40001054026143f1a60fb665f5d0105\", \"stepover\"), (cell! \"a40001064026143f1a60fb665f5d0106\", \"stepdown\"), (cell! \"a40001074026143f1a60fb665f5d0107\", \"floor\"), (cell! \"a40001084026143f1a60fb665f5d0108\", \"allowance\"), (cell! \"a40001094026143f1a60fb665f5d0109\", \"clearance\"), (cell! \"a400010a4026143f1a60fb665f5d010a\", \"face\")], none⟩,\n  ⟨cell! \"a400010b4026143f1a60fb665f5d010b\", \"drawing layer\", [(cell! \"a400010c4026143f1a60fb665f5d010c\", \"values\")], none⟩,"
+  },
+  {
+    "file": "project/Progred/Skinny.lean",
+    "old": "  | \"machining preview\", #[a, s, r, o, d, f, n, c, i] => `((Progred.Prelude.machiningPreview $a $s $r $o $d $f $n $c $i))",
+    "next": "  | \"machining preview\", #[a, s, r, o, d, f, n, c, i] => `((Progred.Prelude.machiningPreview $a $s $r $o $d $f $n $c $i))\n  | \"machining preview request\", #[a, s, r, o, d, f, n, c, i] => `((Progred.Prelude.machiningPreviewRequest $a $s $r $o $d $f $n $c $i))\n  | \"drawing layer\", #[xs] => `((Progred.Prelude.drawingLayer $xs))"
+  },
+  {
+    "file": "project/examples/fidget-cube.gid",
+    "old": "  \"binders\": {\n",
+    "next": "  \"binders\": {\n    \"cam_request\": a40001014026143f1a60fb665f5d0101,\n    \"cam_request_solid\": a40001024026143f1a60fb665f5d0102,\n    \"cam_request_stock\": a40001034026143f1a60fb665f5d0103,\n    \"cam_request_radius\": a40001044026143f1a60fb665f5d0104,\n    \"cam_request_stepover\": a40001054026143f1a60fb665f5d0105,\n    \"cam_request_stepdown\": a40001064026143f1a60fb665f5d0106,\n    \"cam_request_floor\": a40001074026143f1a60fb665f5d0107,\n    \"cam_request_allowance\": a40001084026143f1a60fb665f5d0108,\n    \"cam_request_clearance\": a40001094026143f1a60fb665f5d0109,\n    \"cam_request_face\": a400010a4026143f1a60fb665f5d010a,\n    \"drawing_layer\": a400010b4026143f1a60fb665f5d010b,\n    \"drawing_layer_values\": a400010c4026143f1a60fb665f5d010c,\n"
+  },
+  {
+    "file": "project/examples/fidget-cube.gid",
+    "old": "    cam_preview: {\n      isa: lambda,\n      name: \"CAM preview\",\n      params: [],\n      body: {\n        isa: call,\n        function: if,\n        if_condition: {isa: call, function: valid},\n        if_then: {\n          isa: call,\n          function: machining_preview,\n          machining_preview_solid: {isa: call, function: cube, param_cube_size: size_mm, param_cube_chamfer: chamfer_mm, param_cube_control_depth: control_depth},\n          machining_preview_stock: {isa: call, function: stock},\n          machining_preview_radius: tool_radius,\n          machining_preview_stepover: stepover,\n          machining_preview_stepdown: stepdown,\n          machining_preview_floor: cut_floor,\n          machining_preview_allowance: allowance,\n          machining_preview_clearance: clearance,\n          machining_preview_face: indexed_face,\n        },\n        if_else: [\n          {\n            isa: call,\n            function: label,\n            label_x: {isa: f64, bytes: 0x0000000000002440},\n            label_y: {isa: f64, bytes: 0x0000000000003940},\n            label_text: \"Invalid dimensions\",\n            label_size: {isa: u64, bytes: 0x0f00000000000000},\n            label_color: {isa: u64, bytes: 0x4657de0000000000},\n          },\n        ],\n      },\n    },\n",
+    "next": "    cam_preview: {\n      isa: lambda,\n      name: \"CAM preview\",\n      params: [],\n      body: {\n        isa: call,\n        function: if,\n        if_condition: {isa: call, function: valid},\n        if_then: {\n          isa: call,\n          function: cam_request,\n          cam_request_solid: {isa: call, function: cube, param_cube_size: size_mm, param_cube_chamfer: chamfer_mm, param_cube_control_depth: control_depth},\n          cam_request_stock: {isa: call, function: stock},\n          cam_request_radius: tool_radius,\n          cam_request_stepover: stepover,\n          cam_request_stepdown: stepdown,\n          cam_request_floor: cut_floor,\n          cam_request_allowance: allowance,\n          cam_request_clearance: clearance,\n          cam_request_face: indexed_face,\n        },\n        if_else: {isa: call, function: drawing_layer, drawing_layer_values: [\n          {\n            isa: call,\n            function: label,\n            label_x: {isa: f64, bytes: 0x0000000000002440},\n            label_y: {isa: f64, bytes: 0x0000000000003940},\n            label_text: \"Invalid dimensions\",\n            label_size: {isa: u64, bytes: 0x0f00000000000000},\n            label_color: {isa: u64, bytes: 0x4657de0000000000},\n          },\n        ]},\n      },\n    },\n"
+  },
+  {
+    "file": "project/Progred/Outside.lean",
+    "old": "abbrev LayerAnswer := Except (List Run.Problem) (List Graphic)\n\n/-- Decode once, on the worker. A malformed result fails just this layer. -/\nunsafe def runLayer (rt : Run.Runtime) (q : Evaluation.Request) : IO LayerAnswer := do\n  let type := Lean.mkConst ``Prelude.LayerOutput\n  let typedBegin ← IO.monoMsNow\n  let typed ← rt.typed Prelude.LayerOutput type q.commands q.term\n  profileMark \"typed\" \"layer\" typedBegin\n  match typed with\n  | .error ps => return .error ps\n  | .ok (.graphics values) =>\n    if let some graphics := values.mapM Graphic.read then return .ok graphics\n    return .error [⟨0, \"Expected a list of drawing shapes\"⟩]\n  | .ok (.compact graphics) => return .ok graphics\n  | .ok (.analytic request) =>\n    let analyticBegin ← IO.monoMsNow\n    let gs ← NativeField.fulfill request\n    profileMark \"analytic\" \"fulfill\" analyticBegin s!\"requested={request.resolution}\"\n    return .ok gs\n\n/-- Raw answers for the preceding pass, each under the exact commands and\nterm that produced it (Evaluation.answers_ok). -/\nstructure Projections where\n  functions : Evaluation.Answers (Except (List Run.Problem) (Value → Value)) := []\n  layers : Evaluation.Answers LayerAnswer := []\n\n",
+    "next": "abbrev LayerAnswer := Except (List Run.Problem) (List Graphic)\n\n/-- Exact semantic inputs to the indexed base preview. Full graph bytes and\nall setup Float bit patterns are compared, not a hash, rounded parameter,\nor cell identity. The numerical preview cache is outside the pure graph. -/\nstructure MachiningKey where\n  graph : String\n  setupBits : Array UInt64\n  faceNumber : Nat\n  deriving DecidableEq\n\ndef MachiningKey.ofRequest (r : Prelude.MachiningPreviewRequest) : MachiningKey :=\n  let s := r.setup\n  ⟨Symbolic.exportExpr r.field.expression,\n    #[s.stockSize.toBits, s.radius.toBits, s.stepover.toBits, s.stepdown.toBits,\n      s.floor.toBits, s.allowance.toBits, s.clearance.toBits], r.faceNumber⟩\n\n/-- The legacy pure preview is still the single source of its exact shapes.\nNo machining plan, cutter target, validation or G-code is recovered from\nthe output graphic. -/\ndef machiningGraphics (r : Prelude.MachiningPreviewRequest) : LayerAnswer :=\n  let s := r.setup\n  match (Prelude.machiningPreview r.field.run s.stockSize s.radius s.stepover\n      s.stepdown s.floor s.allowance s.clearance r.faceNumber).mapM Graphic.read with\n  | some gs => .ok gs\n  | none => .error [⟨0, \"Expected a list of drawing shapes\"⟩]\n\nstructure MachiningMemo where\n  entries : List (MachiningKey × List Graphic) := []\n  hits : Nat := 0\n  misses : Nat := 0\n\n/-- Two entries, most recent first, enough for the ordinary one-step undo.\nDo not retain unbounded user graphs or a malformed drawing. All comparisons\nare full exact keys; this does not alter the prior syntax-answer cache. -/\ndef MachiningMemo.ask (m : MachiningMemo) (request : Prelude.MachiningPreviewRequest) :\n    LayerAnswer × MachiningMemo := Id.run do\n  let key := MachiningKey.ofRequest request\n  if key.graph.length <= 262144 then\n    if let some (_, gs) := m.entries.find? (fun e => decide (e.1 = key)) then\n      let rest := m.entries.filter (fun e => decide (e.1 ≠ key))\n      return (.ok gs, {m with entries := ((key,gs) :: rest).take 2, hits := m.hits+1})\n  let answer := machiningGraphics request\n  let entries := match answer with\n    | .ok gs => if key.graph.length <= 262144 then\n        ((key,gs) :: m.entries.filter (fun e => decide (e.1 ≠ key))).take 2\n      else m.entries\n    | .error _ => m.entries\n  return (answer, {m with entries, misses := m.misses+1})\n\n/-- Raw answers for the preceding pass, each under the exact commands and\nterm that produced it (Evaluation.answers_ok). The small additional memo\nbelongs to this session's outside evaluator; neither cache is persisted. -/\nstructure Projections where\n  functions : Evaluation.Answers (Except (List Run.Problem) (Value → Value)) := []\n  layers : Evaluation.Answers LayerAnswer := []\n  machining : MachiningMemo := {}\n\n/-- Decode once, on the worker. A malformed result fails just this layer. -/\nunsafe def runLayerCached (rt : Run.Runtime) (cache : IO.Ref Projections)\n    (q : Evaluation.Request) : IO LayerAnswer := do\n  let type := Lean.mkConst ``Prelude.LayerOutput\n  let typedBegin ← IO.monoMsNow\n  let typed ← rt.typed Prelude.LayerOutput type q.commands q.term\n  profileMark \"typed\" \"layer\" typedBegin\n  match typed with\n  | .error ps => return .error ps\n  | .ok (.graphics values) =>\n    if let some graphics := values.mapM Graphic.read then return .ok graphics\n    return .error [⟨0, \"Expected a list of drawing shapes\"⟩]\n  | .ok (.compact graphics) => return .ok graphics\n  | .ok (.analytic request) =>\n    let analyticBegin ← IO.monoMsNow\n    let gs ← NativeField.fulfill request\n    profileMark \"analytic\" \"fulfill\" analyticBegin s!\"requested={request.resolution}\"\n    return .ok gs\n  | .ok (.machining request) =>\n    let stamp ← IO.monoMsNow\n    let current ← cache.get\n    let (answer, next) := current.machining.ask request\n    cache.modify fun p => {p with machining := next}\n    profileMark \"machining-semantic\" \"base raster\" stamp\n      s!\"hit={decide (next.hits > current.machining.hits)};entries={next.entries.length}\"\n    return answer\n\n/-- Standalone callers still get exactly the same drawing, without sharing\na session's memo. -/\nunsafe def runLayer (rt : Run.Runtime) (q : Evaluation.Request) : IO LayerAnswer := do\n  runLayerCached rt (← IO.mkRef {}) q\n\n"
+  },
+  {
+    "file": "project/Progred/Outside.lean",
+    "old": "  cache.set ⟨Evaluation.keep functions functionCount, Evaluation.keep layers layerCount⟩",
+    "next": "  cache.modify fun p => {p with\n    functions := Evaluation.keep functions functionCount\n    layers := Evaluation.keep layers layerCount}"
+  },
+  {
+    "file": "project/Progred/Outside.lean",
+    "old": "project rt (runLayer rt) cache m' now later",
+    "next": "project rt (runLayerCached rt cache) cache m' now later"
+  },
+  {
+    "file": "project/Progred/Outside.lean",
+    "old": "project rt (runLayer rt) cache m now later",
+    "next": "project rt (runLayerCached rt cache) cache m now later"
+  },
+  {
+    "file": "project/Progred/WasmSession.lean",
+    "old": "  runtime : Run.Runtime\n",
+    "next": "  runtime : Run.Runtime\n  projections : IO.Ref Outside.Projections\n"
+  },
+  {
+    "file": "project/Progred/WasmSession.lean",
+    "old": "  let effects := Outside.editsAsync rt (← IO.mkRef []) (← IO.mkRef {}) a files .none",
+    "next": "  let projections ← IO.mkRef ({} : Outside.Projections)\n  let effects := Outside.editsAsync rt (← IO.mkRef []) projections a files .none"
+  },
+  {
+    "file": "project/Progred/WasmSession.lean",
+    "old": "  session.set (some ⟨w.sent, effects, a, rt⟩)",
+    "next": "  session.set (some ⟨w.sent, effects, a, rt, projections⟩)"
+  },
+  {
+    "file": "project/Progred/WasmSession.lean",
+    "old": "  else if op == \"checkProfileSize\" then\n    emit (← WasmForwardChecks.checkProfileSize s.runtime s.window.m.doc)\n  else",
+    "next": "  else if op == \"checkProfileSize\" then\n    emit (← WasmForwardChecks.checkProfileSize s.runtime s.window.m.doc)\n  else if op == \"checkCamMemo\" then\n    let memo := (← s.projections.get).machining\n    emit (Json.mkObj [(\"hits\", toJson memo.hits), (\"misses\", toJson memo.misses),\n      (\"entries\", toJson memo.entries.length)])\n  else"
+  },
+  {
+    "file": "project/Progred/WasmForwardChecks.lean",
+    "old": "  let validSize := req.size == 30 || req.size == 36",
+    "next": "  let validSize := req.size == 30 || req.size == 34 || req.size == 36 || req.size == 38"
+  },
+  {
+    "file": "project/Progred/WasmForwardChecks.lean",
+    "old": "  let size : Nat := if req.size == 36 then 36 else 30",
+    "next": "  let size := req.size.toUInt64.toNat"
+  },
+  {
+    "file": "browser-spike/editor.mjs",
+    "old": " const density=kind==='density', old=density?5:30, next=density?8:36;",
+    "next": " const density=kind==='density', old=density?5:30, next=density?8:[36,34,38][index-1];\n const memoBefore=await send([],'checkCamMemo');"
+  },
+  {
+    "file": "browser-spike/editor.mjs",
+    "old": " const changed=await send([],'export'),changedImages=images();\n requireCheck(changed.dirty&&changed.document!==initial.document,kind+' changed GID');",
+    "next": " const changed=await send([],'export'),changedImages=images(),memoAfter=await send([],'checkCamMemo');\n requireCheck(memoAfter.entries<=2,kind+' semantic memo bound');\n requireCheck(density?(memoAfter.misses===memoBefore.misses&&memoAfter.hits>memoBefore.hits):(memoAfter.misses>memoBefore.misses),kind+' semantic hit/miss mismatch');\n requireCheck(changed.dirty&&changed.document!==initial.document,kind+' changed GID');"
+  },
+  {
+    "file": "browser-spike/editor.mjs",
+    "old": "  requireCheck(changed.document.includes('0x0000000000004240'),'size did not retain Float 36.0 bits');\n  const actual=await send([],'checkProfileSize');\n  requireCheck(actual.verified&&actual.size===36&&actual.paths===18,'actual changed size field/paths');",
+    "next": "  const bytes=new ArrayBuffer(8);new DataView(bytes).setFloat64(0,next,true);\n  const expected='0x'+Array.from(new Uint8Array(bytes),x=>x.toString(16).padStart(2,'0')).join('');\n  requireCheck(changed.document.includes(expected),'size did not retain expected Float bits');\n  const actual=await send([],'checkProfileSize');\n  requireCheck(actual.verified&&actual.size===next&&actual.paths===18,'actual changed size field/paths');"
+  },
+  {
+    "file": "browser-spike/editor.mjs",
+    "old": " const restored=await send([],'export'),undo=images();\n requireCheck(!restored.dirty&&restored.document===initial.document,kind+' exact GID undo');",
+    "next": " const restored=await send([],'export'),undo=images(),memoUndo=await send([],'checkCamMemo');\n requireCheck(memoUndo.entries<=2&&memoUndo.misses===memoAfter.misses&&memoUndo.hits>memoAfter.hits,kind+' undo should hit independent memo');\n requireCheck(!restored.dirty&&restored.document===initial.document,kind+' exact GID undo');"
+  },
+  {
+    "file": "browser-spike/editor.mjs",
+    "old": " return {kind,index,editMs:editProfile.elapsedMs,undoMs:undoProfile.elapsedMs,verified:true};",
+    "next": " return {kind,index,size:next,editMs:editProfile.elapsedMs,undoMs:undoProfile.elapsedMs,verified:true,memoBefore,memoAfter,memoUndo};"
+  },
+  {
+    "file": "browser-spike/editor.mjs",
+    "old": " const t=literal('knurl density',5),x=t.x+3,y=t.y-t.size/2,editBegin=performance.now();",
+    "next": " const firstMemo=await send([],'checkCamMemo');\n const t=literal('knurl density',5),x=t.x+3,y=t.y-t.size/2,editBegin=performance.now();"
+  },
+  {
+    "file": "browser-spike/editor.mjs",
+    "old": " const changed=await send([],'export'),dense=images();",
+    "next": " const changed=await send([],'export'),dense=images(),firstEditedMemo=await send([],'checkCamMemo');\n requireCheck(firstEditedMemo.misses===firstMemo.misses&&firstEditedMemo.hits>firstMemo.hits&&firstEditedMemo.entries<=2,'first actual density semantic hit');"
+  },
+  {
+    "file": "browser-spike/editor.mjs",
+    "old": " const restored=await send([],'export'),undo=images();\n requireCheck(!restored.dirty&&restored.document===initial.document,'undo failed exact canonical CNC GID');",
+    "next": " const restored=await send([],'export'),undo=images(),firstUndoMemo=await send([],'checkCamMemo');\n requireCheck(firstUndoMemo.misses===firstEditedMemo.misses&&firstUndoMemo.hits>firstEditedMemo.hits&&firstUndoMemo.entries<=2,'first density undo semantic hit');\n requireCheck(!restored.dirty&&restored.document===initial.document,'undo failed exact canonical CNC GID');"
+  },
+  {
+    "file": "browser-spike/editor.mjs",
+    "old": " const repeats=[{kind:'density',index:1,editMs:timing.cncEditAndEvalMs,undoMs:timing.cncUndoAndEvalMs,verified:true}];",
+    "next": " const repeats=[{kind:'density',index:1,editMs:timing.cncEditAndEvalMs,undoMs:timing.cncUndoAndEvalMs,verified:true,memoBefore:firstMemo,memoAfter:firstEditedMemo,memoUndo:firstUndoMemo}];"
+  }
+]
