@@ -1,0 +1,103 @@
+name: Isolated authored Fidget retained-VM study
+on:
+  push:
+    branches: [dot/complete-progred]
+    paths:
+      - '.github/workflows/progred-fidget-incremental.yml'
+      - 'studies/fidget-incremental/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: progred-fidget-incremental-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  authored-fidget:
+    if: github.ref == 'refs/heads/dot/complete-progred'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    env:
+      LEAN_NUM_THREADS: "2"
+      CARGO_BUILD_JOBS: "2"
+      CARGO_TERM_COLOR: never
+      STUDY_RES: "128"
+      STUDY_REPEATS: "3"
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0, persist-credentials: false}
+      - name: Archive actual source and isolated study files
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/fidget-source" fidget-evidence/web/pkg
+          git archive 0f363af206d5087e814d8bf5c2ba6f239640ea83 | tar -xf - -C "$RUNNER_TEMP/fidget-source"
+          python3 studies/fidget-incremental/prepare.py "$RUNNER_TEMP/fidget-source"
+          cp studies/fidget-incremental/{worker.mjs,browser.html} fidget-evidence/web/
+          sha256sum "$RUNNER_TEMP/fidget-source/native/fidget-bridge/Cargo.lock" > fidget-evidence/study-lock.sha256
+      - name: Host prerequisites
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends build-essential zstd libharfbuzz-dev libicu-dev pkg-config python3-venv time
+          python3 -m venv "$RUNNER_TEMP/fidget-venv"
+          "$RUNNER_TEMP/fidget-venv/bin/pip" install 'playwright==1.55.0'
+          "$RUNNER_TEMP/fidget-venv/bin/playwright" install --with-deps chromium
+          echo "$RUNNER_TEMP/fidget-venv/bin" >> "$GITHUB_PATH"
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/lean-4.34.0-linux.tar.zst
+          key: lean-native-caaa98356098c85dc0fcbbd28e1ec66f39eb6551829972b752ff20e1286b646b
+      - name: Exact Lean toolchain
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/lean-4.34.0-linux.tar.zst"
+          if [ ! -f "$archive" ]; then
+            curl --fail --location --retry 3 https://github.com/leanprover/lean4/releases/download/v4.34.0/lean-4.34.0-linux.tar.zst --output "$archive"
+          fi
+          echo "caaa98356098c85dc0fcbbd28e1ec66f39eb6551829972b752ff20e1286b646b  $archive" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/lean-native"
+          tar --zstd -xf "$archive" -C "$RUNNER_TEMP/lean-native" --strip-components=1
+          "$RUNNER_TEMP/lean-native/bin/lean" --version
+          echo "$RUNNER_TEMP/lean-native/bin" >> "$GITHUB_PATH"
+      - name: Exact Rust toolchain and wasm bindgen
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.95.0 --profile minimal
+          rustup target add --toolchain 1.95.0 wasm32-unknown-unknown
+          rustc +1.95.0 --version | tee fidget-evidence/rust-version.txt
+          /usr/bin/time -v cargo +1.95.0 install wasm-bindgen-cli --version '=0.2.131' --locked --root "$RUNNER_TEMP/fidget-tools" 2>&1 | tee fidget-evidence/bindgen-build.log
+      - name: Export exact typed GID requests using Lean
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/fidget-source"
+          /usr/bin/time -v lake build fidget_incremental_fixture 2>&1 | tee "$GITHUB_WORKSPACE/fidget-evidence/lean-build.log"
+          /usr/bin/time -v .lake/build/bin/fidget_incremental_fixture "$GITHUB_WORKSPACE/fidget-evidence/web/fixture.txt" 2>&1 | tee "$GITHUB_WORKSPACE/fidget-evidence/fixture.log"
+          sha256sum "$GITHUB_WORKSPACE/fidget-evidence/web/fixture.txt" > "$GITHUB_WORKSPACE/fidget-evidence/fixture.sha256"
+      - name: Actual native retained VM tests and benchmark
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/fidget-source/native/fidget-bridge"
+          /usr/bin/time -v cargo +1.95.0 test --locked --release --bin retained_study 2>&1 | tee "$GITHUB_WORKSPACE/fidget-evidence/native-tests.log"
+          /usr/bin/time -v cargo +1.95.0 build --locked --release --bin retained_study 2>&1 | tee "$GITHUB_WORKSPACE/fidget-evidence/native-build.log"
+          /usr/bin/time -v target/release/retained_study "$GITHUB_WORKSPACE/fidget-evidence/web/fixture.txt" "$GITHUB_WORKSPACE/fidget-evidence/native.tsv" "$STUDY_RES" "$STUDY_REPEATS" 2>&1 | tee "$GITHUB_WORKSPACE/fidget-evidence/native-bench.log"
+      - name: Same actual Fidget VM in browser WebAssembly
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/fidget-source/native/fidget-bridge"
+          /usr/bin/time -v cargo +1.95.0 build --locked --release --lib --target wasm32-unknown-unknown 2>&1 | tee "$GITHUB_WORKSPACE/fidget-evidence/wasm-build.log"
+          "$RUNNER_TEMP/fidget-tools/bin/wasm-bindgen" --version
+          /usr/bin/time -v "$RUNNER_TEMP/fidget-tools/bin/wasm-bindgen" --target web --no-typescript --out-dir "$GITHUB_WORKSPACE/fidget-evidence/web/pkg" --out-name geometry_spike target/wasm32-unknown-unknown/release/geometry_spike.wasm 2>&1 | tee "$GITHUB_WORKSPACE/fidget-evidence/bindgen.log"
+          sha256sum -c "$GITHUB_WORKSPACE/fidget-evidence/study-lock.sha256"
+          wc -c "$GITHUB_WORKSPACE"/fidget-evidence/web/pkg/*
+          gzip -c "$GITHUB_WORKSPACE/fidget-evidence/web/pkg/geometry_spike_bg.wasm" | wc -c
+      - name: Chromium module Worker (no JS geometry)
+        run: |
+          set -euo pipefail
+          /usr/bin/time -v timeout 12m python3 studies/fidget-incremental/browser.py fidget-evidence "$STUDY_RES" "$STUDY_REPEATS" 2>&1 | tee fidget-evidence/browser-bench.log
+      - name: Compare same real F32 samples and raster evidence
+        run: python3 studies/fidget-incremental/verify.py fidget-evidence
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: authored-fidget-incremental-evidence
+          retention-days: 3
+          if-no-files-found: warn
+          path: fidget-evidence/

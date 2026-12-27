@@ -1,0 +1,17 @@
+<!doctype html><meta charset="utf-8"><title>Retained Fidget isolated study</title>
+<body><h1>Real Fidget VM · authored FIELD1 benchmark</h1>
+<p id="status">Ready</p>
+<script type="module">
+window.runStudy=(res,repeats)=>new Promise((resolve,reject)=>{
+  const status=document.querySelector("#status");
+  status.textContent="Computing in serial Wasm worker";
+  const worker=new Worker("./worker.mjs",{type:"module"});
+  worker.onmessage=({data})=>{
+    status.textContent=data.ok?"Study finished":"Study failed";
+    worker.terminate();resolve(data);
+  };
+  worker.onerror=e=>{worker.terminate();status.textContent="Worker failed";reject(Error(e.message))};
+  worker.postMessage({res,repeats});
+});
+</script>
+</body>
