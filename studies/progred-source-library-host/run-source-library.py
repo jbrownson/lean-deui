@@ -78,8 +78,10 @@ try:
  with sync_playwright() as pw:
   browser=getattr(pw,a.engine).launch()
   context=browser.new_context(viewport={"width":1200,"height":850},device_scale_factor=1,accept_downloads=True)
-  context.add_init_script(OBSERVE)
+  context.add_init_script("("+OBSERVE+")()")
   page=context.new_page();page.goto(origin+"/wasm-v1/browser-spike/editor.html#odd-squares",wait_until="domcontentloaded",timeout=120000)
+  setup=page.evaluate("()=>{const q=window.__sourceEvidence;return q?{token:q.token,workers:q.workers,fixture:q.fixture,results:Array.isArray(q.results)}:null;}")
+  assert setup and isinstance(setup["token"],str) and setup["token"] and setup["workers"] in (0,1) and setup["fixture"] in (None,"odd-squares") and setup["results"],("Passive source-library Worker observer setup",setup)
   initial=wait(page,"odd-squares",1);assert initial["workers"]==1
   assert not set(paths[s] for s in modules)&set(requests),"Optional source GID fetched during unrelated initial boot"
   initial_runtime=runtime_downloads()
