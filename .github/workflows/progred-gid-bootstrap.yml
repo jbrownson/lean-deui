@@ -238,8 +238,22 @@ jobs:
           example : (providerTwice! 9) = 18 := rfl
           example : (consumerBoost! 5) = 16 := rfl
           EOF
-          # The same ordinary provider artifact is used, and no alternate
-          # source authority or Consumer artifact exists in the base import path.
+          # Lean resolves a namespace from the first package-shaped search root.
+          # Place the exact ordinary provider beside each isolated consumer so the
+          # first BootstrapCompat root contains both modules, without a stale one.
+          for variant in direct-original direct-edited exported; do
+            target="evidence/compat/$variant/BootstrapCompat"
+            test -s "$target/Consumer.olean"
+            test ! -e "$target/Provider.olean"
+            for f in "$lib"/BootstrapCompat/Provider.*; do
+              case "$f" in
+                *.olean|*.olean.*|*.ilean|*.ir|*.ir.*) cp -a "$f" "$target/" ;;
+              esac
+            done
+            cmp "$lib/BootstrapCompat/Provider.olean" "$target/Provider.olean"
+            sha256sum "$target/Provider.olean" >> evidence/compat/mixed-provider-hashes.txt
+          done
+          test ! -e "$lib/BootstrapCompat/Consumer.olean"
           LEAN_PATH="$base/evidence/compat/direct-original:$lib" lean evidence/compat/DownstreamOriginal.lean 2>&1 | tee evidence/compat/downstream-direct-original.log
           LEAN_PATH="$base/evidence/compat/direct-edited:$lib" lean evidence/compat/DownstreamEdited.lean 2>&1 | tee evidence/compat/downstream-direct-edited.log
           LEAN_PATH="$base/evidence/compat/exported:$lib" lean evidence/compat/DownstreamEdited.lean 2>&1 | tee evidence/compat/downstream-stock-edited.log
