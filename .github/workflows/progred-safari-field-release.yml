@@ -44,7 +44,7 @@ jobs:
       - name: Actual exact cold CAM-column production parity and triple settled switch
         if: always() && steps.verify-release.outcome == 'success'
         run: |
-          python -u studies/progred-column-release/run-column-production.py safari-field-release/release safari-field-release/column-audit-evidence.json safari-field-release/evidence/columns --browser "${{ matrix.browser }}"
+          test "$(git hash-object studies/progred-field-release/static-pack/field_navigation.py)" = a5d2b05fcb145a69172dfe9c4ce895d3a03d7700 && PYTHONPATH="$GITHUB_WORKSPACE/studies/progred-field-release/static-pack${PYTHONPATH:+:$PYTHONPATH}" python -u studies/progred-column-release/run-column-production.py safari-field-release/release safari-field-release/column-audit-evidence.json safari-field-release/evidence/columns --browser "${{ matrix.browser }}"
       - name: Actual lazy read-only source snapshots, exact native graph navigation and exports
         if: always() && steps.verify-release.outcome == 'success'
         run: |
