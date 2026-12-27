@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""One cold real editor build, then equivalent warm legacy/module changes.
+"""Isolate legal module prerequisites and one real typed client.
 
-The checkout is a temporary detached Git worktree. Neither the production
-source nor the normal build directory is edited. No project cache is restored.
+One detached cold checkout, equivalent legacy and closure-only body edits,
+then a converted direct client. Legacy consumers deliberately remain legacy.
+No project cache is restored; no production sources are edited.
 """
 import argparse
 import hashlib
@@ -20,7 +21,28 @@ ROOT = HERE.parents[1]
 OLD = "Invalid sample plane or grid (maximum 256 intervals per axis)."
 NEW = "Module pilot body: invalid sample plane or grid (maximum 256 intervals per axis)."
 PREFIX = "Module pilot interface: "
-HEADER = "import Progred.Toolpaths\nimport Std.Data.HashMap\n"
+SLICING = "Progred/Slicing.lean"
+STATIC = "Spike/SlicingCheck.lean"
+HEADERS = {
+    "Progred/CAD.lean": "import Init\n",
+    "Progred/Toolpaths.lean": "import Progred.CAD\n",
+    SLICING: "import Progred.Toolpaths\nimport Std.Data.HashMap\n",
+    STATIC: "import Progred.Slicing\n",
+}
+STATIC_MAIN = "def main : IO Unit := do"
+STATIC_SENTINEL = """-- The new public client can use a proved law without unfolding
+-- either the CAD or Toolpaths implementation.
+example (a b : CAD.Rows) :
+    CAD.pathSegments (a ++ b) = CAD.pathSegments a ++ CAD.pathSegments b :=
+  CAD.paths_append a b
+
+def main (args : List String) : IO Unit := do
+  let [expected] := args | throw (IO.userError "Expected diagnostic argument")
+  match squareSlice (sphere 4) 5 0 0 with
+  | .error message =>
+    check (message == expected) s!"Stale static diagnostic: expected {expected}, got {message}"
+    IO.println s!"PILOT_STATIC_DIAGNOSTIC {message}"
+  | .ok _ => throw (IO.userError "Invalid static grid unexpectedly produced a slice")"""
 ABI = """def squareSlice (f : CAD.Field) (halfExtent z : Float) (intervals : Nat) : SliceResult :=
   slice f ⟨-halfExtent,halfExtent,-halfExtent,halfExtent,z,intervals,intervals⟩"""
 NEW_ABI = """def squareSlice (f : CAD.Field) (halfExtent z : Float) (intervals : Nat)
@@ -31,7 +53,8 @@ NEW_ABI = """def squareSlice (f : CAD.Field) (halfExtent z : Float) (intervals :
 PUBLIC = "lib/lean/Progred/Slicing.olean"
 PRIVATE = PUBLIC + ".private"
 TARGETS = ["Deui", "Progred", "progred_play", "runtime_imports_check",
-           "slicing_check", "slicing_graph_check", "slicing_module_pilot", "orb_check"]
+           "slicing_check", "slicing_graph_check", "slicing_module_pilot", "orb_check",
+           "toolpath_check", "review_check", "cad_check"]
 BUILD = ["lake", "--no-cache", "build", *TARGETS]
 ESC = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 BUILT = re.compile(r"\bBuilt\s+(\S+)")
@@ -55,10 +78,11 @@ def abi(s):
     return replace_once(s, ABI, NEW_ABI)
 
 
-def module(s):
-    return replace_once(s, HEADER,
-                        "module\n\npublic import Progred.Toolpaths\n"
-                        "public import Std.Data.HashMap\n\npublic section\n")
+def module(s, path):
+    header = HEADERS[path]
+    require(s.startswith(header), f"Header changed: {path}")
+    exported = "".join("public " + line for line in header.splitlines(keepends=True))
+    return "module\n\n" + exported + "\npublic section\n" + s[len(header):]
 
 
 def digest(data):
@@ -74,12 +98,13 @@ def inventory(art):
     """Real byte hashes, never build logs/traces/elapsed timestamps."""
     found = {}
     for subdir, patterns in [
-        ("lib/lean", ("*.olean", "*.olean.private", "*.olean.server", "*.ilean")),
-        ("ir", ("*.c", "*.o", "*.bc", "*.ir")),
+        ("lib/lean", ("*.olean", "*.olean.private", "*.olean.server", "*.ilean", "*.ir", "*.ir.sig")),
+        ("ir", ("*.c", "*.o", "*.bc", "*.ir", "*.ir.sig")),
         ("native", ("*.o",)),
         ("lib", ("*.a", "*.so")),
         ("bin", ("progred_play", "runtime_imports_check", "slicing_check",
-                 "slicing_graph_check", "slicing_module_pilot", "orb_check")),
+                 "slicing_graph_check", "slicing_module_pilot", "orb_check",
+                 "toolpath_check", "review_check", "cad_check")),
     ]:
         for pattern in patterns:
             for file in (art / subdir).rglob(pattern):
@@ -166,10 +191,11 @@ class Study:
                 "eval_median_ms": statistics.median(n/1e6 for _, _, n in calls),
                 "geometry_sha256": signature, "diagnostic": expected}
 
-    def stage(self, name, source, expected, before):
-        p = self.work / "Progred/Slicing.lean"
-        if p.read_bytes() != source.encode():
-            p.write_bytes(source.encode())
+    def stage(self, name, sources, expected, before):
+        for path, source in sources.items():
+            p = self.work / path
+            if p.read_bytes() != source.encode():
+                p.write_bytes(source.encode())
         log, elapsed = self.run(name + "-build", BUILD)
         built = BUILT.findall(ESC.sub("", log))
         after = inventory(self.art)
@@ -183,7 +209,12 @@ class Study:
                "private_before": before.get(PRIVATE), "private_after": after.get(PRIVATE),
                "changed_artifacts": delta,
                "changed_public_oleans": [k for k in delta if k.endswith(".olean")],
-               "source_sha256": digest(source.encode()), "verified": False}
+               "source_sha256": {p: digest(src.encode()) for p, src in sources.items()},
+               "static_client_public_before": before.get("lib/lean/Spike/SlicingCheck.olean"),
+               "static_client_public_after": after.get("lib/lean/Spike/SlicingCheck.olean"),
+               "static_client_private_before": before.get("lib/lean/Spike/SlicingCheck.olean.private"),
+               "static_client_private_after": after.get("lib/lean/Spike/SlicingCheck.olean.private"),
+               "verified": False}
         self.rows.append(row)
         self.save()
         (self.out / (name + "-artifact-sha256.json")).write_text(
@@ -205,16 +236,21 @@ class Study:
             self.save()
             self.run(name + "-runtime-" + mode,
                      [self.executable("runtime_imports_check")], env)
-        self.run(name + "-static", [self.executable("slicing_check")])
+        static_log, _ = self.run(name + "-static", [self.executable("slicing_check"), expected])
+        require(re.findall(r"^PILOT_STATIC_DIAGNOSTIC (.*)$", static_log, re.M) == [expected],
+                "Missing or stale compiled static diagnostic")
         self.run(name + "-valid-graph",
                  [self.executable("slicing_graph_check"), "examples/programmable-slice.gid"])
         for guard in ["Deui/Axioms.lean", "Progred/Axioms.lean"]:
             self.run(name + "-source-" + guard.split("/")[0],
                      ["lake", "env", "lean", guard])
-        if name in {"legacy-cold", "module-restored"}:
+        if name in {"legacy-cold", "closure-conversion", "client-restored"}:
             self.run(name + "-editor-smoke", [self.executable("progred_play"), "smoke"])
             self.run(name + "-orb-dynamic",
                      [self.executable("orb_check"), "examples/woven-orb.gid"])
+            self.run(name + "-toolpath", [self.executable("toolpath_check")])
+            self.run(name + "-review", [self.executable("review_check")])
+            self.run(name + "-cad", [self.executable("cad_check"), "examples/fidget-cube.gid"])
         row["verified"] = True
         self.save()
         # These test commands are not builds. Do not allow an accidental
@@ -223,66 +259,112 @@ class Study:
         return after
 
     def measure(self):
-        p = self.work / "Progred/Slicing.lean"
-        original_bytes = p.read_bytes()
-        original = original_bytes.decode("utf-8")
+        originals = {p: (self.work / p).read_bytes() for p in HEADERS}
+        sources = {p: data.decode("utf-8") for p, data in originals.items()}
         before = inventory(self.art)
         require(not before, "Cold measurement requires fresh worktree")
-        # Verify all anchor transforms before any expensive compilation.
-        candidate = module(original)
+        # The direct typed client is the actual repository test with a
+        # tiny additional sentinel/proof, identical in all stages except
+        # its module header. No production source gets this test mutation.
+        legacy = dict(sources)
+        legacy[STATIC] = replace_once(legacy[STATIC], STATIC_MAIN, STATIC_SENTINEL)
+        # Lean 4.34 forbids any module importing a non-module. Init and
+        # Std.Data.HashMap are already modules in the toolchain; these
+        # three files are the entire local prerequisite closure.
+        closure = dict(legacy)
+        for p in (SLICING, "Progred/Toolpaths.lean", "Progred/CAD.lean"):
+            closure[p] = module(legacy[p], p)
+        client = dict(closure)
+        client[STATIC] = module(legacy[STATIC], STATIC)
+
+        def with_body(state):
+            return {**state, SLICING: body(state[SLICING])}
+
+        def with_abi(state):
+            return {**state, SLICING: abi(body(state[SLICING]))}
+
         stages = [
-            ("legacy-cold", original, OLD),
-            ("legacy-no-op", original, OLD),
-            ("legacy-body", body(original), NEW),
-            ("legacy-abi", abi(body(original)), PREFIX + NEW),
-            ("module-conversion", candidate, OLD),
-            ("module-no-op", candidate, OLD),
-            ("module-body", body(candidate), NEW),
-            ("module-abi", abi(body(candidate)), PREFIX + NEW),
-            ("module-restored", candidate, OLD),
+            ("legacy-cold", legacy, OLD),
+            ("legacy-no-op", legacy, OLD),
+            ("legacy-body", with_body(legacy), NEW),
+            ("legacy-abi", with_abi(legacy), PREFIX + NEW),
+            ("closure-conversion", closure, OLD),
+            ("closure-body", with_body(closure), NEW),
+            ("client-conversion", client, OLD),
+            ("client-no-op", client, OLD),
+            ("client-body", with_body(client), NEW),
+            ("client-abi", with_abi(client), PREFIX + NEW),
+            ("client-restored", client, OLD),
         ]
         (self.out / "source-anchors.json").write_text(json.dumps({
-            "base": digest(original_bytes),
-            "header_only_candidate": digest(candidate.encode()),
-            "stages": {n: digest(src.encode()) for n, src, _ in stages},
+            "base": {p: digest(data) for p, data in originals.items()},
+            "closure": {p: digest(src.encode()) for p, src in closure.items()},
+            "client": {p: digest(src.encode()) for p, src in client.items()},
+            "stages": {n: {p: digest(src.encode()) for p, src in srcs.items()}
+                       for n, srcs, _ in stages},
             "source_commit": run_git("rev-parse", "HEAD"),
             "targets": TARGETS}, indent=2) + "\n")
         self.run("toolchain-lean", ["lean", "--version"])
         self.run("toolchain-lake", ["lake", "--version"])
         try:
-            for name, source, expected in stages:
-                before = self.stage(name, source, expected, before)
+            for name, srcs, expected in stages:
+                before = self.stage(name, srcs, expected, before)
         finally:
-            p.write_bytes(original_bytes)
+            for p, data in originals.items():
+                (self.work / p).write_bytes(data)
         rows = {r["stage"]: r for r in self.rows}
-        old, new = rows["legacy-body"], rows["module-body"]
+        old, closed, new = (rows[s] for s in ("legacy-body", "closure-body", "client-body"))
+
+        def body_metrics(row):
+            return {"modules": row["lean_module_count"],
+                    "module_names": row["lean_modules"],
+                    "seconds": row["build_seconds"],
+                    "public_unchanged": row["public_before"] == row["public_after"],
+                    "private_changed": bool(row["private_after"]) and
+                                       row["private_before"] != row["private_after"],
+                    "static_client_rebuilt": "Spike.SlicingCheck" in row["lean_modules"],
+                    "static_client_public_unchanged":
+                        row["static_client_public_before"] == row["static_client_public_after"],
+                    "static_client_private_unchanged":
+                        row["static_client_private_before"] == row["static_client_private_after"],
+                    "static_client_private_exists": bool(row["static_client_private_after"])}
+
         savings = {
             "all_stages_verified": all(r["verified"] for r in self.rows),
-            "legacy_body_modules": old["lean_module_count"],
-            "module_body_modules": new["lean_module_count"],
-            "legacy_body_seconds": old["build_seconds"],
-            "module_body_seconds": new["build_seconds"],
+            "legacy_body": body_metrics(old),
+            "prerequisite_closure_body": body_metrics(closed),
+            "converted_client_body": body_metrics(new),
             "legacy_abi_modules": rows["legacy-abi"]["lean_module_count"],
-            "module_abi_modules": rows["module-abi"]["lean_module_count"],
+            "converted_client_abi_modules": rows["client-abi"]["lean_module_count"],
             "legacy_abi_seconds": rows["legacy-abi"]["build_seconds"],
-            "module_abi_seconds": rows["module-abi"]["build_seconds"],
-            "module_body_public_unchanged": new["public_before"] == new["public_after"],
-            "module_body_private_changed": bool(new["private_after"]) and
-                                          new["private_before"] != new["private_after"],
+            "converted_client_abi_seconds": rows["client-abi"]["build_seconds"],
+            "legacy_clients_still_rebuilt":
+                sorted(set(new["lean_modules"]) - {"Progred.Slicing", "Spike.SlicingCheck"}),
             "exact_geometry_sha256": self.baseline_bits,
             "dynamic_baseline": rows["legacy-no-op"]["dynamic"],
-            "dynamic_candidate": rows["module-no-op"]["dynamic"],
+            "dynamic_candidate": rows["client-no-op"]["dynamic"],
             "dynamic_candidate_after_body": new["dynamic"],
         }
-        savings["body_rebuild_reduction_observed"] = (
-            new["lean_module_count"] < old["lean_module_count"])
+        savings["closure_only_rebuild_reduction_observed"] = (
+            closed["lean_module_count"] < old["lean_module_count"])
+        savings["client_build_reduction_observed"] = (
+            new["lean_module_count"] < closed["lean_module_count"])
         (self.out / "summary.json").write_text(json.dumps(savings, indent=2) + "\n")
         print(json.dumps(savings, indent=2), flush=True)
-        # A negative scaling result is useful evidence, not something to
-        # conceal. Report after all checks, retain all artifacts in CI.
-        require(savings["module_body_public_unchanged"] and
-                savings["module_body_private_changed"], "Opaque body artifact invariant not demonstrated")
-        require(savings["body_rebuild_reduction_observed"], "No real module rebuild reduction demonstrated")
+        # A negative result for whole-app scaling is valid evidence:
+        # legacy importers track all artifacts, including private IR.
+        # Do require the isolated changed implementation to preserve the
+        # public API, and the eligible real client to be genuinely warm.
+        for r in (closed, new):
+            m = body_metrics(r)
+            require(m["public_unchanged"] and m["private_changed"],
+                    f"Opaque body artifact invariant not demonstrated: {r['stage']}")
+        m = body_metrics(new)
+        require(not m["static_client_rebuilt"] and m["static_client_public_unchanged"]
+                and m["static_client_private_unchanged"] and m["static_client_private_exists"],
+                "Converted static client did not preserve its logical artifact bytes")
+        require("Spike.SlicingCheck" in rows["client-abi"]["lean_modules"],
+                "Converted direct typed client did not rebuild for ABI change")
 
 
 def main():
