@@ -168,11 +168,19 @@ def sameGrid (a b : Array (Option Float)) : Bool :=
 def require (ok : Bool) (msg : String) : IO Unit :=
   unless ok do throw (IO.userError msg)
 
+/-- Both ends of the interval depend on runtime IO. In particular a
+pure thunk application must not float before the first clock read or its
+result after the second clock read. Nanoseconds retain small cache hits. -/
 @[noinline] def timed (f : Unit → α) : IO (α × Nat) := do
-  let t ← IO.monoMsNow
-  let result := f ()
-  let dt := (← IO.monoMsNow)-t
-  return (result,dt)
+  let job ← IO.mkRef f
+  let result ← IO.mkRef (none : Option α)
+  let start ← IO.monoNanosNow
+  let action ← job.get
+  result.set (some (action ()))
+  let stop ← IO.monoNanosNow
+  let some value ← result.get | throw (IO.userError "Missing timed result")
+  return (value, stop-start)
+
 
 private def namedValue (doc : Document) (name : String) : IO Value := do
   let some (_,v) := CamExport.namedCell doc name | throw (IO.userError s!"Missing {name}")
@@ -218,11 +226,12 @@ def gridTrial (memo : BaseMemo) (a : Input) (n : Nat) :
   let (reference,oldMs) ← timed (fun _ => CAD.stockPreview a.field.run a.size a.radius a.rows n)
   let ((base,memo,hit),baseMs) ← timed (fun _ => memo.ask a.field a.size n)
   let (cut,stampMs) ← timed (fun _ => stampGrid base a.size a.radius a.rows n)
+  require (oldMs > 100000 && stampMs > 100000 && (hit || baseMs > 100000)) "invalid stock grid timer"
   require (sameGrid reference cut) "exact stock grid parity"
   require (cut.size == n*n && cut.any Option.isSome) "stock grid empty"
   require ((stampGrid base a.size 0 a.rows n).isEmpty) "invalid radius bypassed"
-  return (cut,memo,hit,Json.mkObj [("n",toJson n),("originalMs",toJson oldMs),
-    ("baseMs",toJson baseMs),("baseHit",toJson hit),("stampMs",toJson stampMs)])
+  return (cut,memo,hit,Json.mkObj [("n",toJson n),("originalNs",toJson oldMs),
+    ("baseNs",toJson baseMs),("baseHit",toJson hit),("stampNs",toJson stampMs)])
 
 def stockRasterTrial (a : Input) (cut : Array (Option Float)) : IO (Array (Option Nat) × Json) := do
   let stock : CAD.SymmetricStock := ⟨a.size,64,cut⟩
@@ -236,10 +245,11 @@ def stockRasterTrial (a : Input) (cut : Array (Option Float)) : IO (Array (Optio
   require (al == old) "stock lighting factor parity"
   let (brass,recolorMs) ← timed (fun _ => recolor light "Brass C360")
   let (brassRef,brassMs) ← timed (fun _ => CAD.render stock.field a.size "Brass C360" 96)
+  require (oldMs > 100000 && newMs > 100000 && lightMs > 100000 && brassMs > 100000) "invalid stock render timer"
   require (brass == brassRef && brass != old) "stock recolor parity"
-  return (old,Json.mkObj [("oldRenderMs",toJson oldMs),("densePrepMs",toJson prepMs),
-    ("denseRenderMs",toJson newMs),("lightingMs",toJson lightMs),("shadeMs",toJson shadeMs),
-    ("brassRenderMs",toJson brassMs),("recolorMs",toJson recolorMs)])
+  return (old,Json.mkObj [("oldRenderNs",toJson oldMs),("densePrepNs",toJson prepMs),
+    ("denseRenderNs",toJson newMs),("lightingNs",toJson lightMs),("shadeNs",toJson shadeMs),
+    ("brassRenderNs",toJson brassMs),("recolorNs",toJson recolorMs)])
 
 def analyticTrial (a : Input) : IO Json := do
   let (old,oldMs) ← timed (fun _ => CAD.render a.field.run a.size "Aluminum 6061" 96)
@@ -248,9 +258,10 @@ def analyticTrial (a : Input) : IO Json := do
   require (old == al && old.size == 96*96 && old.any Option.isSome) "analytic lighting parity"
   let (brass,recolorMs) ← timed (fun _ => recolor light "Brass C360")
   let (brassRef,brassMs) ← timed (fun _ => CAD.render a.field.run a.size "Brass C360" 96)
+  require (oldMs > 100000 && lightMs > 100000 && brassMs > 100000) "invalid analytic render timer"
   require (brass == brassRef && brass != old) "analytic recolor parity"
-  return Json.mkObj [("originalMs",toJson oldMs),("lightingMs",toJson lightMs),
-    ("shadeMs",toJson shadeMs),("brassOriginalMs",toJson brassMs),("recolorMs",toJson recolorMs)]
+  return Json.mkObj [("originalNs",toJson oldMs),("lightingNs",toJson lightMs),
+    ("shadeNs",toJson shadeMs),("brassOriginalNs",toJson brassMs),("recolorNs",toJson recolorMs)]
 
 unsafe def run (rt : Run.Runtime) (doc : Document) : IO Json := do
   let density ← replacingValue doc "knurl density" (.u64 8)
