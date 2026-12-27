@@ -1328,10 +1328,10 @@ private unsafe def checkLayers (rt : Run.Runtime) (check : Bool → String → I
   let drawing := Progred.Prelude.drawing 300 375 [deferred, fill, Value.listOf [fill]]
   let some d := defn.set [.key Kinds.projection] drawing | throw (IO.userError "Cannot set projection")
   let some mixed := pending.m.write [.define kind d] | throw (IO.userError "Cannot write projection")
-  let pass ← Outside.startPass rt (← IO.mkRef []) (← IO.mkRef {}) mixed
+  let pass ← Outside.startPass rt (← IO.mkRef []) (← IO.mkRef {}) mixed (← Std.Mutex.new 0) 0
   let some first := pass.first | throw (IO.userError "Missing synchronous projection pass")
   let some early := first.get | throw (IO.userError "No first reply")
-  let .ok final := pass.final.get | throw (IO.userError "No final reply")
+  let .ok (some final) := pass.final.get | throw (IO.userError "No final reply")
   let some (.drawing width height layers) := Node.readProjection drawing
     | throw (IO.userError "Malformed mixed drawing")
   let some rect := Graphic.read fill | throw (IO.userError "Missing rectangle")
@@ -1548,11 +1548,15 @@ private unsafe def checkScrubbing (give : Outside.Effects)
   -- picture without losing the new number. Use a controlled reply to
   -- exercise the order independently of worker and paint timings.
   let async ← Outside.AsyncEval.new
+  let mock (untilMs : Nat) (final : Task (Except IO.Error (Option Protocol.EvalOutput))) :
+      IO Outside.Running := do
+    let generation ← async.generation.atomically get
+    return ⟨untilMs, none, final, generation, ← Std.Mutex.new none, 0⟩
   let prior := pressed.step (.move (x + 40) y)
   let waiting := (prior.edited [.rest { prior.m with stale := false }]).sent
   let reply : Protocol.EvalOutput :=
     ⟨updated.m.results, updated.m.layouts.val, updated.m.projectionErrors.val⟩
-  async.task.set (some ⟨0, none, Task.pure (.ok reply)⟩)
+  async.task.set (some (← mock 0 (Task.pure (.ok (some reply)))))
   let (next, collected) ← async.sample { give with respond := fun _ => pure [] } (fun _ => throw (IO.userError "unexpected wait"))
     waiting [.move (x + 26) y, .move (x + 20) y]
   check (collected && next.m.layouts.val == updated.m.layouts.val && next.m.stale &&
@@ -1561,23 +1565,23 @@ private unsafe def checkScrubbing (give : Outside.Effects)
     "Show the last completed picture while the next sample is pending"
   let failed := {reply with projErrs := [(Kinds.name, "projection failed")]}
   async.queued.set (some updated.m)
-  async.task.set (some ⟨0, none, Task.pure (.ok failed)⟩)
+  async.task.set (some (← mock 0 (Task.pure (.ok (some failed)))))
   let (ignored, changed) ← async.poll waiting.m
   check (!changed && ignored.projectionErrors.val == waiting.m.projectionErrors.val &&
     ignored.layouts.val == waiting.m.layouts.val) "A superseded worker cannot publish an error or layout"
   async.queued.set none
-  async.task.set (some ⟨0, none, Task.pure (.ok failed)⟩)
+  async.task.set (some (← mock 0 (Task.pure (.ok (some failed)))))
   let (broken, changed) ← async.poll ignored
   check (changed && broken.projectionErrors.val == failed.projErrs) "Show the current projection error"
-  async.task.set (some ⟨0, none, Task.pure (.ok reply)⟩)
+  async.task.set (some (← mock 0 (Task.pure (.ok (some reply)))))
   let (recovered, changed) ← async.poll broken
   check (changed && recovered.projectionErrors.val == reply.projErrs &&
     recovered.layouts.val == reply.layouts && sameDocument recovered.doc waiting.m.doc)
     "A successful retry clears errors without altering the document"
   let pending ← IO.Promise.new
-  async.task.set (some ⟨(← IO.monoMsNow) + 10000, none, pending.result!⟩)
+  async.task.set (some (← mock ((← IO.monoMsNow) + 10000) pending.result!))
   let (released, collected) ← async.sample give (fun _ => pure [release]) pressed burst
-  pending.resolve (.ok reply)
+  pending.resolve (.ok (some reply))
   check (!collected && released.m.scrub.isNone && sameDocument released.m.doc single.m.doc)
     "Release interrupts a pending picture and commits the last motion"
 
