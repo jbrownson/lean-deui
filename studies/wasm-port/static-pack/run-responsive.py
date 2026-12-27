@@ -69,27 +69,43 @@ OBSERVE="""() => {
  window.__responsiveEvidence=q;
 }"""
 
+def poll_evaluate(page, predicate, arg=None, timeout=120, label="editor state"):
+    """Await actual evaluated JS values; an async predicate Promise is not truthy evidence."""
+    deadline=time.monotonic()+timeout
+    last=None
+    while time.monotonic()<deadline:
+        # Playwright Page.evaluate resolves a returned Promise. Do not use
+        # wait_for_function here: its polling saw the Promise before its value.
+        # JS exceptions (including worker failure) propagate immediately.
+        last=page.evaluate(predicate,arg)
+        if isinstance(last,dict) and last.get("ok") is True:
+            return last["value"]
+        page.wait_for_timeout(200)
+    raise AssertionError(f"Timed out waiting for {label}; last observed state: {last}")
+
 def wait_frame(page, width, height, density, literal=10, result=165, dirty=False):
     # Browser width/height are CSS bounds. Validate actual Lean returned
     # device-pixel width/height and Density, not a CSS scale on a fixed image.
-    page.wait_for_function("""async ({width,height,density,literal,result,dirty})=>{
+    # Return the verified snapshot atomically with the successful predicate.
+    return poll_evaluate(page,"""async ({width,height,density,literal,result,dirty})=>{
         const q=await window.__responsiveEvidence.read();
         if(q.failed)throw Error(q.failed);
         const cv=document.querySelector('#cv'),stage=document.querySelector('#stage');
         const r=cv.getBoundingClientRect(),s=stage.getBoundingClientRect(),f=q.frame;
-        if(!f||f.busy||f.dirty!==dirty||stage.dataset.resizing!=='false')return false;
-        if(innerWidth!==width||innerHeight!==height||devicePixelRatio!==density)return false;
-        if(f.densityPixels/f.densityPer!==density||f.width!==Math.round(s.width*density)||f.height!==Math.round(s.height*density))return false;
-        if(cv.width!==f.width||cv.height!==f.height||Math.abs(r.width-s.width)>1||Math.abs(r.height-s.height)>1||Math.abs(r.top-s.top)>1||Math.abs(r.left-s.left)>1)return false;
-        if(document.querySelector('#status').textContent!==(dirty?'Modified':'Ready'))return false;
-        return q.texts.some(t=>t.text===String(literal))&&q.texts.some(t=>t.text.includes(String(result)));
-    }""",arg={"width":width,"height":height,"density":density,"literal":literal,"result":result,"dirty":dirty},timeout=120000)
-    return page.evaluate("""async ()=>{
-        const q=await window.__responsiveEvidence.read(),f=q.frame,cv=document.querySelector('#cv'),r=cv.getBoundingClientRect();
-        return {width:f.width,height:f.height,density:f.densityPixels/f.densityPer,
+        const snapshot={width:f?.width??null,height:f?.height??null,density:f?f.densityPixels/f.densityPer:null,
                 cssWidth:r.width,cssHeight:r.height,top:r.top,status:document.querySelector('#status').textContent,
                 viewport:[innerWidth,innerHeight],frames:window.__responsiveEvidence.frames.length};
-    }""")
+        const no=reason=>({ok:false,reason,snapshot,devicePixelRatio,stage:[s.width,s.height,s.top,s.left],canvas:[cv.width,cv.height,r.left],resizing:stage.dataset.resizing,busy:f?.busy??null,dirty:f?.dirty??null});
+        if(snapshot.status==='Failed')throw Error(document.querySelector('#overlay').textContent||'Editor failed');
+        if(!f||f.busy||f.dirty!==dirty||stage.dataset.resizing!=='false')return no('frame not settled');
+        if(innerWidth!==width||innerHeight!==height||devicePixelRatio!==density)return no('viewport or DPR mismatch');
+        if(f.densityPixels/f.densityPer!==density||f.width!==Math.round(s.width*density)||f.height!==Math.round(s.height*density))return no('Lean dimensions or density mismatch');
+        if(cv.width!==f.width||cv.height!==f.height||Math.abs(r.width-s.width)>1||Math.abs(r.height-s.height)>1||Math.abs(r.top-s.top)>1||Math.abs(r.left-s.left)>1)return no('canvas/stage geometry mismatch');
+        if(snapshot.status!==(dirty?'Modified':'Ready'))return no('status mismatch');
+        if(!q.texts.some(t=>t.text===String(literal))||!q.texts.some(t=>t.text.includes(String(result))))return no('projected literal/result mismatch');
+        return {ok:true,value:snapshot};
+    }""",arg={"width":width,"height":height,"density":density,"literal":literal,"result":result,"dirty":dirty},
+    timeout=120,label=f"{width}x{height} DPR{density} literal={literal} result={result} dirty={dirty}")
 
 def export_gid(page):
     # Actual native DOM Export button, exact bytes returned by the download.
@@ -126,12 +142,20 @@ def edit_undo(page,name,width,height,density,narrow,expected,touch=None):
     page.screenshot(path=str(out/(name+"-before.png")))
     initial=export_gid(page)
     assert initial==expected,"Resize changed the canonical GID"
+    frames_before=page.evaluate("window.__responsiveEvidence.frames.length")
     hit_literal(page,touch)
     if narrow:
         page.get_by_role("button",name="Open keyboard").click()
         assert page.locator("#keyboard-input").evaluate("(el)=>document.activeElement===el")
     # Selection is real: the editor places its typing anchor into the frame.
-    page.wait_for_function("""async ()=>(await window.__responsiveEvidence.read()).frame?.inputAt!==null""",timeout=15000)
+    poll_evaluate(page,"""async before=>{
+        const q=await window.__responsiveEvidence.read();
+        if(q.failed)throw Error(q.failed);
+        const frames=window.__responsiveEvidence.frames.length,at=q.frame?.inputAt;
+        if(frames>before&&Array.isArray(at)&&at.length===2&&at.every(Number.isFinite))
+            return {ok:true,value:at};
+        return {ok:false,frames,before,inputAt:at??null};
+    }""",arg=frames_before,timeout=15,label="actual typing anchor after physical selection")
     page.keyboard.press("Control+a")
     if narrow:page.keyboard.insert_text("14")  # actual native DOM textarea input
     else:page.keyboard.type("14")
