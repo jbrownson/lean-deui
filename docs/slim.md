@@ -39,6 +39,14 @@ same Boolean predicate as `<` even though the evaluator elaborates it to a
 
 ## Reading imported Lean theorems
 
+The readable declaration itself now leads. Its signature and theorem
+conclusion use a larger reading face; complete parser doc-comment regions
+are subdued and simple definitions place their body at an indented parser
+boundary. The **Outline label** and **Syntax** controls are compact metadata
+in the footer, not repeated source headings. Select the label to reveal and
+edit that actual name field, and expand Syntax to browse its source tree.
+Plain/Raw display the original full names and fields.
+
 The source reader can present the statement of an imported theorem as the
 primary reading region and its proof as an indented, collapsible **Proof body**. It uses
 the imported parser's declaration-value boundary, not a search for `:=`

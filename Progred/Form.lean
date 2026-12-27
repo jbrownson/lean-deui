@@ -360,8 +360,22 @@ def tokenArea (font : Font) (size : Pixels) (s : String) : PointerArea :=
   let width (spaces : String.Slice) := if spaces.isEmpty then 0 else font.advance size spaces.toString
   .token (width (s.takeWhile Char.isWhitespace)) (width (s.takeEndWhile Char.isWhitespace))
 
+/-- These faces apply to read-only or addressed projection runs, not the
+editable spelling line. Measurement and draw use the same scaled size. -/
+def tokenSize (l : Look) : Face → Pixels
+  | .sourceHeading | .sourceHeadingKeyword | .sourceHeadingName => l.density.px 17
+  | .sourceNote | .sourceProof => l.density.px 14
+  | .sourceMeta => l.density.px 12
+  | _ => l.size
+
 def token (l : Look) (font : Font) (face : Face) (s : String) : Box Mark :=
   .marked (.target (tokenArea font l.size s)) (.text font l.size (l.color face) s)
+
+/-- Projection text can use a reading face; keep ordinary wrapping and
+editable field metrics unchanged. -/
+def readingToken (l : Look) (font : Font) (face : Face) (s : String) : Box Mark :=
+  let size := l.tokenSize face
+  .marked (.target (tokenArea font size s)) (.text font size (l.color face) s)
 
 def textRow (l : Look) (face : Face) (s : String) : Box Mark :=
   .marked (.target .whole) (l.line (Font.sans.advance l.size s)
@@ -498,9 +512,9 @@ end Look
 mutual
 /-- A form's boxes, its kids' in their places. -/
 def Form.box (l : Look) (kids : Array (Box Mark)) : Form → Box Mark
-  | .text s face mono => l.token (fontOf mono) face s
+  | .text s face mono => l.readingToken (fontOf mono) face s
   | .linkedText link face =>
-    .marked (.textLink link) (l.token .mono face link.expected) false
+    .marked (.textLink link) (l.readingToken .mono face link.expected) false
   | .wrapped s face => .flow 0 (l.density.px 2) ((Breaks.linePieces s).map (l.token .sans face))
   | .subscript s =>
     let size := l.size.part 70 100
@@ -592,7 +606,7 @@ filled. -/
 theorem Form.box_fill (l : Look) (slots fulls : Array (Box Mark)) (kid : Nat → Option (Box Mark))
     (h : ∀ i : Nat, (slots[i]?.getD (l.line 0 fun _ => [])).fill kid = fulls[i]?.getD (l.line 0 fun _ => [])) :
     ∀ f : Form, (f.box l slots).fill kid = f.box l fulls
-  | .text .. | .linkedText .. | .subscript .. | .caption .. | .disclosure .. => by simp only [Form.box, Look.token, Box.text, Box.fill]
+  | .text .. | .linkedText .. | .subscript .. | .caption .. | .disclosure .. => by simp only [Form.box, Look.readingToken, Box.text, Box.fill]
   | .wrapped .. => by
     simp only [Form.box, Box.fill, Box.fillEach_eq, List.map_map]
     rfl

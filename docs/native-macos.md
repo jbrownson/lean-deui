@@ -5,48 +5,101 @@ The supported first gate is native ARM64 compile/link and a headless editor
 smoke. An actual Cocoa/Metal window requires a graphical Mac and is checked
 separately below. Do not infer GPU availability from the GitHub VM.
 
-## Build
+## Build and run
 
-Use the Progred checkout containing this document. Install Xcode Command Line
-Tools (or Xcode), and Homebrew. Then in Bash from the project root:
+From the Progred checkout that contains this file:
+
+```sh
+make
+make run
+```
+
+If a system prerequisite is missing, the build tells you what to install
+and stops. Install [Homebrew](https://brew.sh), Xcode Command Line Tools
+(or Xcode), and any missing formulas yourself:
 
 ```sh
 brew install cmake ninja meson pkgconf zstd harfbuzz icu4c@78
-bash scripts/native-macos-deps.sh
-source scripts/native-macos-env.sh
-lake build progred progred_play progred_lean progred_integrity native_deps_check
-.lake/build/bin/native_deps_check
-.lake/build/bin/progred_integrity
-.lake/build/bin/progred_play smoke
 ```
+
+With these available, Make provisions the pinned project-local build
+dependencies in the ignored `.native-macos/` directory and asks Lake to
+build the `progred` target. It does not install or update system packages.
+Subsequent builds reuse the verified local dependency receipt and Lake's
+incremental build. You can also provision or check the local build
+dependencies separately:
+
+```sh
+make deps          # provision only project-local dependencies
+make check-deps    # check only, no provisioning
+make run           # build as needed and open the editor
+```
+
+For editor arguments, use the same launcher directly:
+
+```sh
+./run examples/fidget-cube.gid
+./run --slim examples/odd-squares.gid
+./run --slim --source-root .  # read the implementation's Lean source
+```
+
+These are developer commands rather than a standalone app. The launcher
+works from the usual macOS shells without sourcing any environment yourself.
+It builds from its checkout and interprets document paths relative to your
+current directory. It does not install Homebrew or Xcode on your behalf.
+
+## Explicit Lake workflow
+
+If you prefer to build from Bash instead of using the launcher:
+
+```sh
+make deps
+source scripts/native-macos-env.sh
+lake build progred
+.lake/build/bin/progred
+```
+
+The `progred` target builds its actual imports, native objects, and the
+additional Lean artifacts needed to read the shipped source workspace. It
+does not build unrelated command-line or test executables. The existing
+bare `lake build` remains the headless proof/library check for developers
+who have not installed the graphics SDKs.
 
 The dependency script verifies exact published checksums for Lean 4.34.0,
 SDL 3.4.20, wgpu-native 29.0.1.1, and ThorVG 1.1.4. HarfBuzz and ICU are
 installed by Homebrew, with the ICU ABI major pinned to 78 and their actual
 versions recorded by CI. It does not replace system libraries or require
-sudo. All downloaded and compiled dependencies go in `.native-macos/`
-(or one explicit absolute `PROGRED_MACOS_DEPS` directory). ThorVG is
+sudo. All pinned downloads and compiled dependencies go in `.native-macos/`
+(or one explicit absolute `PROGRED_MACOS_DEPS` directory, shareable by
+checkouts using the same recipe). Only a verified setup writes the local
+receipt; missing or changed pinned dependency files trigger local setup
+instead of blindly trusting a cached installation. Homebrew packages
+are never installed or upgraded by the build. ThorVG is
 compiled with `-Dengines=wg -Dbindings=capi`, not Homebrew's CPU-only
 ThorVG formula, and dynamically links exactly the wgpu-native version
 the editor uses.
 
 The environment script sets the same header selection and runtime library
 search paths. Run the built executables directly in that shell. Do not put
-the DYLD path globally into shell startup or turn off SIP. If a build was
-already made with different headers or another toolchain, use a fresh
-checkout or clean its Lake build before switching SDKs.
+the DYLD path globally into shell startup or turn off SIP. The Mac graphics and text C targets include the selected native header
+configuration in their build trace. If you switch to an unrelated
+toolchain, use a fresh checkout or clean its Lake build first.
 
-## Launch and review
+## Optional developer checks
+
+These are tests, not prerequisites to launch Progred. From the checkout
+in Bash, after setup:
 
 ```sh
 source scripts/native-macos-env.sh
-.lake/build/bin/native_deps_check --window  # real GPU/window; must be a graphical Mac
-.lake/build/bin/progred --slim examples/odd-squares.gid
-.lake/build/bin/progred examples/fidget-cube.gid
-.lake/build/bin/progred --slim --source-root .  # trusted implementation-source workspace
+lake build progred_play progred_integrity native_deps_check
+.lake/build/bin/native_deps_check
+.lake/build/bin/progred_integrity
+.lake/build/bin/progred_play smoke
+.lake/build/bin/native_deps_check --window  # optional graphical Mac test
 ```
 
-The optional first command creates a real window, calls the ordinary draw
+The optional final command creates a real window, calls the ordinary draw
 path and closes, twice; visually confirm a filled dark panel rather than
 assume a successful return proves presented pixels. For Progred itself,
 inspect Retina size, text shaping, pointer placement, resize, scroll,

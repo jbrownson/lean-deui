@@ -41,5 +41,11 @@ def color : Face → UInt32
   | .binding => 0x39445E
   | .typeName => 0x497063
   | .operator => 0x394251
+  | .sourceHeading => 0x203149
+  | .sourceHeadingKeyword => 0x86522E
+  | .sourceHeadingName => 0x194775
+  | .sourceNote => 0x657184
+  | .sourceProof => 0x465364
+  | .sourceMeta => 0x6C7789
 
 end Progred.Editor

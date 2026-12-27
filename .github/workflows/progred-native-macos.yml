@@ -1,10 +1,13 @@
 name: Native macOS ARM64 (isolated)
 on:
   push:
-    branches: [dot/complete-progred]
+    branches: [main, dot/complete-progred]
     paths:
       - '.github/workflows/progred-native-macos.yml'
       - 'scripts/native-macos-*.sh'
+      - 'run'
+      - 'Makefile'
+      - 'tests/native_macos_launcher_test.py'
       - 'native/screen.c'
       - 'native/text.c'
       - 'native/field.c'
@@ -28,6 +31,7 @@ permissions:
   contents: read
 jobs:
   macos-native:
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dot/complete-progred'
     runs-on: macos-15
     timeout-minutes: 50
     env:
@@ -46,14 +50,42 @@ jobs:
           test "$(uname -m)" = arm64
           xcode-select -p
           xcrun --show-sdk-version
+          # CI explicitly installs the system prerequisites; the developer
+          # build itself deliberately never does.
           brew install cmake ninja meson pkgconf zstd harfbuzz icu4c@78
       - uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/progred-macos-v1/downloads
           key: macos-arm64-progred-assets-lean434-sdl3420-wgpu29011-thorvg114-v1
-      - name: Verified native dependencies
+      - name: Launcher shell regression
+        run: python3 tests/native_macos_launcher_test.py
+      - name: Clean developer launcher build
         shell: bash
-        run: bash scripts/native-macos-deps.sh
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          time make 2>&1 | tee evidence/launcher-cold.txt
+          make check-deps | tee evidence/launcher-deps-check.txt
+          test -x .lake/build/bin/progred
+          # These imported artifacts are outside Main's ordinary closure.
+          for module in Progred/ViewLaws Progred/ProjectionFields Progred/LeanMixedPlan Progred/LeanSidecar Progred/CamExport Deui/WebWire; do
+            test -s ".lake/build/lib/lean/$module.olean"
+          done
+          # No application-independent command-line/test executables were built.
+          for name in progred_play progred_lean native_deps_check; do
+            test ! -e ".lake/build/bin/$name"
+          done
+      - name: Warm developer launcher and actual linked source worker
+        shell: bash
+        run: |
+          set -euo pipefail
+          files=("$PROGRED_MACOS_DEPS/.ready-v1" .lake/build/bin/progred .lake/build/native/text.o .lake/build/native/screen.o)
+          stat -L -f '%N|%z|%m|%c|%i' "${files[@]}" > evidence/launcher-before.txt
+          time make run ARGS="--trusted-source-worker '$PWD/Progred/ProjectionFields.lean' Progred/ProjectionFields.lean '$RUNNER_TEMP/launcher-source-response'" 2>&1 | tee evidence/launcher-warm.txt
+          grep -F 'Native dependencies ready:' evidence/launcher-warm.txt
+          test "$(head -n 1 "$RUNNER_TEMP/launcher-source-response")" = ok
+          stat -L -f '%N|%z|%m|%c|%i' "${files[@]}" > evidence/launcher-after.txt
+          cmp evidence/launcher-before.txt evidence/launcher-after.txt
       - name: Native compile, link, dependency checks, actual headless editor
         shell: bash
         run: |
@@ -62,7 +94,7 @@ jobs:
           mkdir -p evidence
           lean --version | tee evidence/lean-version.txt
           brew list --versions harfbuzz icu4c@78 | tee evidence/text-versions.txt
-          lake build progred progred_play progred_lean progred_integrity native_deps_check native_source_workspace_check Progred native_exact_field_check native_check_ui_check linked_text_check
+          lake build progred_play progred_lean progred_integrity native_deps_check native_source_workspace_check native_exact_field_check native_check_ui_check linked_text_check
           file .lake/build/bin/{progred,progred_play,progred_lean,native_deps_check} | tee evidence/architecture.txt
           lipo .lake/build/bin/progred -verify_arch arm64
           otool -L .lake/build/bin/progred | tee evidence/editor-links.txt

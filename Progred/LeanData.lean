@@ -132,6 +132,22 @@ def addressedPiecesRuns : List Piece → List SourceRun
   | p :: rest => p.addressedRuns ++ addressedPiecesRuns rest
 end
 
+mutual
+/-- A doc comment's complete parser region is commentary, including its
+body tokens. This does not alter the leaf data or source-address identity. -/
+def Piece.readingRuns (p : Piece) (inDoc : Bool := false) : List SourceRun :=
+  match p with
+  | .leaf .. => p.addressedRuns.map fun run =>
+    if inDoc then { run with tag := "comment" } else run
+  | .node tag parts => readingPiecesRuns parts
+      (inDoc || ["Lean.Parser.Command.docComment", "Lean.Parser.Command.plainDocComment",
+        "Lean.Parser.Command.moduleDoc"].contains tag)
+def readingPiecesRuns (parts : List Piece) (inDoc : Bool := false) : List SourceRun :=
+  match parts with
+  | [] => []
+  | p :: rest => p.readingRuns inDoc ++ readingPiecesRuns rest inDoc
+end
+
 /-- A parser tag belongs to the syntax snapshot, not a fresh elaboration. -/
 def Piece.category : Piece → String
   | .leaf category _ _ | .node category _ => category
@@ -185,6 +201,53 @@ theorem theoremParts_bytes (p : Piece) (parts : List Piece × List Piece)
     piecesBytes parts.1 ++ piecesBytes parts.2 = p.bytes := by
   unfold theoremParts? at h
   cases hc : theoremCandidate 4 p with
+  | none => simp [hc] at h
+  | some candidate =>
+    simp only [hc, Option.bind_some] at h
+    split at h
+    · rename_i hb
+      have he : candidate = parts := Option.some.inj h
+      rw [← he]
+      exact hb
+    · contradiction
+
+/-- Split a simple definition only at the direct declaration-value node.
+A binder default, contract, equation, structure body or unfamiliar form
+must never be guessed from its text. Preserve the original parser pieces. -/
+private def definitionCandidate : Nat → Piece → Option (List Piece × List Piece)
+  | 0, _ => none
+  | n + 1, .node category parts => do
+    if ["Lean.Parser.Command.definition", "Lean.Parser.Command.abbrev",
+        "Lean.Parser.Command.opaque"].contains category then
+      let (before, body, after) ← cutFirst (fun p =>
+        p.category == "Lean.Parser.Command.declValSimple") parts
+      guard (before.any (fun p => p.category == "Lean.Parser.Command.declId"))
+      guard (before.any (fun p => exactToken "def" p || exactToken "abbrev" p || exactToken "opaque" p))
+      let .node bodyTag (assignment :: bodyParts) := body | none
+      guard (exactToken ":=" assignment)
+      -- The assignment belongs at the end of the signature in the
+      -- reading layout; preserve its actual piece and the body's order.
+      return (before ++ [assignment], .node bodyTag bodyParts :: after)
+    else if category == "Lean.Parser.Command.declaration" then
+      let (before, wrapped, after) ← cutFirst (fun p =>
+        ["Lean.Parser.Command.declaration", "Lean.Parser.Command.definition",
+         "Lean.Parser.Command.abbrev", "Lean.Parser.Command.opaque"].contains p.category) parts
+      let (signature, body) ← definitionCandidate n wrapped
+      return (before ++ signature, body ++ after)
+    else none
+  | _, _ => none
+
+def definitionParts? (p : Piece) : Option (List Piece × List Piece) :=
+  (definitionCandidate 4 p).bind fun parts =>
+    if piecesBytes parts.1 ++ piecesBytes parts.2 = p.bytes then some parts else none
+
+/-- A recognized definition always retains all original source bytes,
+even when its presentation separates signature from body. -/
+theorem definitionParts_bytes (p : Piece) (parts : List Piece × List Piece)
+    (h : definitionParts? p = some parts) :
+    piecesBytes parts.1 ++ piecesBytes parts.2 = p.bytes := by
+  unfold definitionParts? at h
+  cases hc : definitionCandidate 4 p with
   | none => simp [hc] at h
   | some candidate =>
     simp only [hc, Option.bind_some] at h

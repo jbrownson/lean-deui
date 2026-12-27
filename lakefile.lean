@@ -5,6 +5,15 @@ open Lake DSL
 private def nativeDlLinkArgs : Array String :=
   if System.Platform.isOSX then #[] else #["-ldl"]
 
+/-- Native graphics/text headers are selected by the Mac setup receipt.
+Keep the ordinary headless and other-platform targets unchanged, but
+rebuild the C object when the sourced Mac SDK configuration changes. -/
+private def macosNativeTrace : JobM BuildTrace := do
+  if System.Platform.isOSX then
+    if let some signature ← IO.getEnv "PROGRED_MACOS_NATIVE_TRACE" then
+      return .ofHash (pureHash signature) "macOS native dependencies"
+  return .nil
+
 package «lean-deui» where
   testDriver := "progred_play"
   testDriverArgs := #["smoke"]
@@ -30,7 +39,7 @@ target text.o pkg : System.FilePath := do
   buildO (pkg.buildDir / "native" / "text.o") src
     #["-I", (← getLeanIncludeDir).toString,
       s!"-DDEUI_FONT_SANS={font "NotoSans-Regular.ttf"}", s!"-DDEUI_FONT_MONO={font "NotoSansMono-Regular.ttf"}"]
-    #["-fPIC", "-O2"] "cc"
+    #["-fPIC", "-O2"] "cc" (extraDepTrace := macosNativeTrace)
 
 target save.o pkg : System.FilePath := do
   let src ← inputTextFile (pkg.dir / "native" / "save.c")
@@ -69,6 +78,7 @@ target screen.o pkg : System.FilePath := do
   let src := src.zipWith (fun path _ => path) (Job.mixArray #[textHeader, delimHeader])
   buildO (pkg.buildDir / "native" / "screen.o") src
     #["-I", (← getLeanIncludeDir).toString] #["-fPIC", "-O2"] "cc"
+    (extraDepTrace := macosNativeTrace)
 
 /-- The delimiters the screen draws (native/delim.c). -/
 target delim.o pkg : System.FilePath := do
@@ -155,9 +165,25 @@ lean_exe progred_play where
   root := `Spike.Play
   supportInterpreter := true
 
+/-- The native editor also reads the shipped source workspace through
+Lean's compiler. Ensure the proof libraries and the remaining direct
+source imports have their Lean artifacts, without linking auxiliary
+executables. These are runtime files, not static inputs to Main, so
+changing an unrelated proof must not by itself recompile or relink Main.
+Every job must succeed before we supply the order-only trace. -/
+target sourceWorkspaceOleans pkg : Unit := do
+  let keys : Array PartialBuildKey := #[
+    `@/Deui, `@/Progred, `+Deui.WebWire:olean, `+Progred.CamExport:olean,
+    `+Progred.LeanMixedPlan:olean, `+Progred.LeanSidecar:olean]
+  let jobs ← keys.mapM (fun key => key.fetchIn pkg)
+  (Job.mixArray jobs).mapM fun _ => do
+    newTrace "source workspace available"
+    pure ()
+
 /-- Progred, in a window. -/
 lean_exe progred where
   root := `Progred.Main
+  needs := #[sourceWorkspaceOleans]
   supportInterpreter := true
   moreLinkObjs := #[libscreen]
   moreLinkArgs := nativeDlLinkArgs

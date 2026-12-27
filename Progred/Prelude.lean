@@ -482,7 +482,7 @@ def linkedMono (content tone : String) (address : Value) : Value :=
     (Layout.monoTone,Value.text tone),(Layout.monoAddress,address)]
 
 def leanTone (category text : String) : String :=
-  if category == "trivia" || text.startsWith "/-" || text.startsWith "--" then "comment"
+  if category == "comment" || category == "trivia" || text.startsWith "/-" || text.startsWith "--" then "comment"
   else if category == "identifier" then "name"
   else if text.startsWith "\"" then "string"
   else if text.toList.head?.any Char.isDigit then "number"
@@ -493,33 +493,65 @@ def leanTone (category text : String) : String :=
     "forall","∀","Π","λ","→",":=","→"].contains text then "keyword"
   else "ink"
 
-/-- Render the exact spelling from structured parser leaves. A row contains
-ordinary styled monospace runs, so indentation, mathematical Unicode and
-comments are the actual source, not a generated imitation. -/
-def addressedSourceLines (runs : List LeanData.SourceRun) : List Value := Id.run do
+/-- Reading styles change the typographic role of complete rows, not
+spelling, keyboard stops or the original source address of a run. -/
+inductive SourceStyle where
+  | standard | leading | statement | proof
+  deriving DecidableEq, Inhabited
+
+private structure LineRun where
+  text : String
+  tone : String
+  origin : Option TextAddress
+
+private def inked (run : LineRun) : Bool := run.text.toList.any (!·.isWhitespace)
+
+private def sourceRow (runs : List LineRun) (style : SourceStyle) (headed : Bool) :
+    Bool × Bool × Value :=
+  let visible := runs.any inked
+  let commentary := visible && runs.all (fun r => !inked r || r.tone == "comment")
+  let declaration := runs.any fun run => run.tone == "keyword" &&
+    ["def", "theorem", "lemma", "abbrev", "opaque", "axiom", "structure", "inductive",
+      "class", "instance", "example"].contains run.text
+  let heading := visible && !commentary && (style == .statement || (style == .leading && !headed && declaration))
+  let shown := runs.map fun run =>
+    let tone := if commentary then "source-note"
+      else if heading then
+        if run.tone == "keyword" then "source-heading-keyword"
+        else if run.tone == "name" then "source-heading-name"
+        else "source-heading"
+      else if style == .proof then "source-proof"
+      else run.tone
+    -- Link eligibility follows the original parser/lexical role, not
+    -- the typographic palette. Only an intact run retains its address.
+    if run.tone == "number" || run.tone == "name" then
+      match run.origin with
+      | some origin => linkedMono run.text tone origin.encode
+      | none => mono run.text tone
+    else mono run.text tone
+  (visible, heading, row (if shown.isEmpty then [mono " " "ink"] else shown))
+
+/-- Render the exact spelling from structured parser leaves. Entire lines
+use consistent metrics, so source whitespace and indentation still align. -/
+def addressedSourceLines (runs : List LeanData.SourceRun) (style : SourceStyle := .standard) : List Value := Id.run do
   let mut result : Array (Bool × Value) := #[]
-  let mut current := #[]
-  let mut visible := false
+  let mut current : Array LineRun := #[]
+  let mut headed := false
   for run in runs do
-    let tag := run.tag
-    let text := run.spelling
-    let pieces := (text.splitOn "\n").toArray
+    let pieces := (run.spelling.splitOn "\n").toArray
+    let tone := leanTone run.tag run.spelling
     for i in [:pieces.size] do
       if i > 0 then
-        result := result.push (visible,row (if current.isEmpty then [mono " " "ink"] else current.toList))
+        let (visible, heading, value) := sourceRow current.toList style headed
+        result := result.push (visible,value)
+        headed := headed || heading
         current := #[]
-        visible := false
       let part := pieces[i]!
       if !part.isEmpty then
-        let tone := leanTone tag text
-        let value := if pieces.size == 1 && (tone == "number" || tone == "name") then
-          match run.origin with
-          | some origin => linkedMono part tone origin.encode
-          | none => mono part tone
-          else mono part tone
-        current := current.push value
-        visible := visible || part.toList.any (!·.isWhitespace)
-  if !current.isEmpty then result := result.push (visible,row current.toList)
+        current := current.push ⟨part,tone,if pieces.size == 1 then run.origin else none⟩
+  if !current.isEmpty then
+    let (visible, _, value) := sourceRow current.toList style headed
+    result := result.push (visible,value)
   -- Declaration spacing belongs to the projection; exact outer trivia
   -- remains in the graph and appears on export.
   return ((result.toList.dropWhile (!·.1)).reverse.dropWhile (!·.1)).reverse.map Prod.snd
@@ -531,54 +563,43 @@ def sourceLines (runs : List (String × String)) : List Value :=
 and conclusion. Only parser structure and whitespace-only boundaries
 permit this reflow. Implicit binders still have their original spelling. -/
 def theoremStatement (statement : List LeanData.Piece) : Value :=
-  let fallback := column (addressedSourceLines (LeanData.addressedPiecesRuns statement))
+  let fallback := column (addressedSourceLines (LeanData.readingPiecesRuns statement) .leading)
   match LeanData.theoremSignature? statement with
   | some sig =>
     match LeanData.signatureBinderNodes? sig.binders, LeanData.signatureConclusionTerm? sig.conclusion with
     | some binders, some conclusion =>
-      let compact := column (addressedSourceLines (LeanData.addressedPiecesRuns sig.binders))
-      let stacked := column (binders.map fun binder => column (addressedSourceLines binder.addressedRuns))
-      column [column (addressedSourceLines (LeanData.addressedPiecesRuns sig.opening)),
+      let compact := column (addressedSourceLines (LeanData.readingPiecesRuns sig.binders))
+      let stacked := column (binders.map fun binder => column (addressedSourceLines binder.readingRuns))
+      column [column (addressedSourceLines (LeanData.readingPiecesRuns sig.opening) .leading),
         indent (either [compact, stacked]),
-        indent (row [mono ": " "ink", column (addressedSourceLines conclusion.addressedRuns)])]
+        indent (row [mono ": " "source-heading", column (addressedSourceLines conclusion.readingRuns .statement)])]
     | _, _ => fallback
   | none => fallback
 
-/-- Only compiler-authoritative blocks carry this nested compiler syntax
-section. The stored block name is a descriptive label from import; it is
-not the Lean identifier and need not change with an authoritative edit. -/
-private def compilerSourceBlock (v : Value) : Bool :=
-  let marked : Option Unit := do
-    guard (v.kind? == some LeanData.block)
-    let sec ← v.field? LeanData.syntaxTree
-    let .list body ← sec.field? Kinds.sectionBody | none
-    let [(_,piece)] := body.toList | none
-    let compiler ← piece.field? LeanData.compilerSyntaxField
-    guard (compiler.kind? == some Kinds.section_)
-    let .list ast ← compiler.field? Kinds.sectionBody | none
-    guard (ast.size == 1)
-  marked.isSome
-
-/-- A source declaration projects its syntax tree as readable code. The
-same tree remains an accessible part (fold it out to edit exact tokens). -/
+/-- A source declaration projects the actual code first. The independent
+outline label and syntax tree are ordinary selectable fields in the quiet
+footer: neither masquerades as the declaration's heading. -/
 def leanSourceProjection (v : Value) : Value :=
   match LeanData.blockPiece? v with
   | none => column [words "Malformed Lean syntax",part LeanData.syntaxTree.hex]
   | some tree =>
     let refs := if (v.field? LeanData.references).isSome then
-      [row [faint "Uses at import:", part LeanData.references.hex]] else []
-    let authoritative := compilerSourceBlock v
-    let importedLabel := row [faint "Imported label:", part Kinds.name.hex]
-    match LeanData.theoremParts? tree with
-    | some (statement, proof) =>
-      let source := column [theoremStatement statement,
-        indent (disclose "Proof body" (column (addressedSourceLines (LeanData.addressedPiecesRuns proof))))]
-      -- The graph label remains selectable, but mathematical text leads.
-      let title := if authoritative then importedLabel else row [faint "Declaration:", part Kinds.name.hex]
-      column ([pad 4 source, title] ++ refs ++ [part LeanData.syntaxTree.hex])
-    | none =>
-      let title := if authoritative then importedLabel else part Kinds.name.hex
-      column ([title, pad 4 (column (addressedSourceLines tree.addressedRuns))] ++ refs ++ [part LeanData.syntaxTree.hex])
+      [row [faint "Uses at import: ", part LeanData.references.hex]] else []
+    let label := part Kinds.name.hex
+    let syntaxField := part LeanData.syntaxTree.hex
+    let tools := either [row [label, faint "   ·   ", syntaxField], column [label, syntaxField]]
+    let source := match LeanData.theoremParts? tree with
+      | some (statement, proof) =>
+        column [theoremStatement statement,
+          indent (disclose "Proof body" (column (addressedSourceLines (LeanData.readingPiecesRuns proof) .proof)))]
+      | none =>
+        match LeanData.definitionParts? tree with
+        | some (signature, body) =>
+          column [column (addressedSourceLines (LeanData.readingPiecesRuns signature) .leading),
+            indent (column (addressedSourceLines (LeanData.readingPiecesRuns body)))]
+        | none => column (addressedSourceLines tree.readingRuns
+            (if tree.category == "Lean.Parser.Command.declaration" then .leading else .standard))
+    column ([pad 4 source, tools] ++ refs)
 
 def indexedMachiningProgram (f : CAD.Field) (stock radius stepover stepdown floor allowance clearance : Float)
     (faceNumber : Nat) (feed plunge : Float) (rpm : Nat) (paths : CAD.PathAnswer) : CAD.ProgramResult := do

@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# A developer entry point, not a system-wide installer or packaged app.
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+mode=run
+case "${1:-}" in
+  -h|--help)
+    cat <<'HELP'
+Usage: ./run [editor arguments]
+       ./run --build             Build without opening a window
+       ./run --setup             Set up local build dependencies only
+       ./run --check-deps         Check prerequisites and local build dependencies
+
+Examples:
+  ./run examples/fidget-cube.gid
+  ./run --slim --source-root .
+
+Apple silicon Mac: install system prerequisites manually. Missing
+Homebrew formulas are reported, never installed. The build provisions
+pinned native dependencies in the checkout's ignored .native-macos/.
+Later runs reuse them and build incrementally. No sudo or shell changes.
+HELP
+    exit 0 ;;
+  --build) mode=build; shift ;;
+  --setup) mode=setup; shift ;;
+  --check-deps) mode=check; shift ;;
+  --) shift ;;
+esac
+
+if [[ "$mode" != run && $# != 0 ]]; then
+  echo "Build, setup and dependency-check modes don't take editor arguments." >&2
+  exit 2
+fi
+if [[ "$(uname -s)" != Darwin || "$(uname -m)" != arm64 ]]; then
+  echo "This launcher is for native Apple silicon. For other platforms see Building in README.md." >&2
+  exit 1
+fi
+if ! command -v brew >/dev/null && [[ -x /opt/homebrew/bin/brew ]]; then
+  export PATH="/opt/homebrew/bin:$PATH"
+fi
+if ! command -v brew >/dev/null; then
+  echo "Install Homebrew from https://brew.sh, then run this again." >&2
+  exit 1
+fi
+if ! xcode-select -p >/dev/null 2>&1; then
+  echo "Run xcode-select --install, finish the Xcode Command Line Tools installation, then run this again." >&2
+  exit 1
+fi
+
+# Keep an optional external prefix absolute, so it means the same thing
+# for setup, Lake's build (in the checkout), and the launched process.
+if [[ -n "${PROGRED_MACOS_DEPS:-}" && "$PROGRED_MACOS_DEPS" != /* ]]; then
+  echo "PROGRED_MACOS_DEPS must be an absolute directory path." >&2
+  exit 1
+fi
+
+# System prerequisites are the developer's responsibility. Report all
+# missing formulas at once, but never install them or update Homebrew.
+formulas=(cmake ninja meson pkgconf zstd harfbuzz icu4c@78)
+installed="$(brew list --formula)"
+missing=()
+for formula in "${formulas[@]}"; do
+  if ! grep -Fxq "$formula" <<<"$installed"; then
+    missing+=("$formula")
+  fi
+done
+if [[ -n "${missing[*]:-}" ]]; then
+  printf 'Missing Homebrew prerequisites: %s\n' "${missing[*]}" >&2
+  printf 'Install them yourself, then retry:\n  brew install %s\n' "${missing[*]}" >&2
+  exit 1
+fi
+
+if [[ "$mode" == check ]]; then
+  exec bash "$root/scripts/native-macos-deps.sh" --check
+fi
+# This provisions only repo-local (or explicitly selected) build files.
+bash "$root/scripts/native-macos-deps.sh" --ensure
+[[ "$mode" == setup ]] && exit 0
+source "$root/scripts/native-macos-env.sh"
+(cd "$root" && lake build progred)
+[[ "$mode" == build ]] && exit 0
+
+# Build at the project root but preserve the caller's working directory
+# and arguments for document paths. Replace this launcher with the editor.
+exec "$root/.lake/build/bin/progred" "$@"

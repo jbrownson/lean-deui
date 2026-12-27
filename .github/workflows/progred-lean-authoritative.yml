@@ -9,7 +9,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   native:
-    if: github.ref == 'refs/heads/dot/complete-progred'
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dot/complete-progred'
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     env:

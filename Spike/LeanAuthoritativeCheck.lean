@@ -86,6 +86,20 @@ def spellingPoint (w : Boxed.Window) (path : Path) : IO Point := do
           if pointVisible w screen then return screen
   throw (IO.userError "Missing visible actual editable source spelling")
 
+/-- The compact metadata name starts as a selectable occurrence, not an
+editable source token. Find and verify its physical hit; the ordinary
+spelling line appears when that real field is selected. -/
+def metadataPoint (w : Boxed.Window) (path : Path) : IO Point := do
+  for (base,piece) in w.presented.placed do
+    for (mark,origin,room) in piece.fitted.placed.rooms do
+      if let .occ occ true := mark then
+        if occ.path == path then
+          let point := origin + (⟨room.width.half,0⟩ : Point)
+          if (Boxed.hitAt piece point).any (fun hit => hit.target.path == path) then
+            let screen := w.origin + base + point
+            if pointVisible w screen then return screen
+  throw (IO.userError "Missing visible actual source metadata occurrence")
+
 def snapshot (out : System.FilePath) (label : String) (w : Boxed.Window) : IO Unit := do
   IO.FS.writeFile (out / (label ++ ".txt")) (visibleText w)
   IO.FS.writeFile (out / (label ++ "-scene.json")) (WebWire.scene w.scene).compress
@@ -353,10 +367,15 @@ Syntax.ident constructors, not an edited source reparse. -/
 unsafe def identifierEditor (source path out : System.FilePath) : IO Unit := do
   let piece : LeanData.Piece := .leaf "identifier" "snapshotName".toUTF8.data.toList
   let snapshot := LeanData.blockValue "Snapshot label" piece
-  let originalSnapshotLayout := Prelude.column [Prelude.part Kinds.name.hex,
-    Prelude.pad 4 (Prelude.column (Prelude.sourceLines piece.runs)), Prelude.part LeanData.syntaxTree.hex]
-  check (Prelude.leanSourceProjection snapshot == originalSnapshotLayout)
-    "Imported source snapshot projection must remain unchanged"
+  let label := Prelude.part Kinds.name.hex
+  let syntaxField := Prelude.part LeanData.syntaxTree.hex
+  let expectedSnapshotLayout := Prelude.column [
+    Prelude.pad 4 (Prelude.column (Prelude.addressedSourceLines piece.readingRuns)),
+    Prelude.either [Prelude.row [label, Prelude.faint "   ·   ", syntaxField],
+      Prelude.column [label, syntaxField]]]
+  check (Prelude.leanSourceProjection snapshot == expectedSnapshotLayout &&
+    (LeanData.blockPiece? snapshot).any (fun p => p.bytes == piece.bytes))
+    "Imported source snapshot must lead with original source and retain independent editable fields"
   let doc ← loadGid path
   let initial ← getOK (decodeEditor doc)
   checkByteExport initial (← IO.FS.readBinFile source)
@@ -500,8 +519,31 @@ unsafe def identifierEditor (source path out : System.FilePath) : IO Unit := do
   check (w.m.doc.find? Builtin.library labelPath == doc.find? Builtin.library labelPath)
     "Identifier authoring unexpectedly rewrote the notebook label"
   w ← refocus give w firstCommand
-  check ((visibleText w).contains "Imported label:" && (visibleText w).contains "«renamedValue»")
-    "Authoritative projection must show updated code and distinguish its imported label"
+  check ((visibleText w).contains "Outline label" && (visibleText w).contains "«renamedValue»")
+    "Authoritative projection must show updated code and a distinct label affordance"
+  let labelPoint ← metadataPoint w labelPath
+  let revealed ← play give w s!"@{labelPoint.x.count},{labelPoint.y.count}"
+  check (revealed.m.selection.any (·.path == labelPath) && sameDoc revealed.m.doc w.m.doc)
+    "Selecting outline metadata must reveal the actual independent field without a write"
+  let labelSpelling ← spellingPoint revealed labelPath
+  let caret ← play give revealed s!"@{labelSpelling.x.count},{labelSpelling.y.count}"
+  check (caret.m.seen.selection == revealed.m.seen.selection && sameDoc caret.m.doc revealed.m.doc)
+    "Ordinary metadata caret placement needlessly changed layout state or graph"
+  let labelEdited ← play give caret "<c-a> customOutlineLabel <enter>"
+  let some expectedLabel := w.m.doc.set labelPath (Value.text "customOutlineLabel") |
+    throw (IO.userError "Outline metadata field not writable")
+  check (sameDoc labelEdited.m.doc expectedLabel &&
+    (← getOK (LeanData.exportBytes labelEdited.m.doc)) == (← getOK (LeanData.exportBytes w.m.doc)))
+    "Editing the independent metadata changed source or another occurrence"
+  let labelUndone ← play give labelEdited "<c-z>"
+  check (sameDoc labelUndone.m.doc w.m.doc) "Compact metadata Undo did not restore the graph"
+  let plain ← play give w "<c-2>"
+  let some originalLabel := (doc.find? Builtin.library labelPath).bind Value.text? |
+    throw (IO.userError "Original outline metadata label missing")
+  check (plain.m.preset == .plain && (visibleText plain).contains originalLabel && sameDoc plain.m.doc w.m.doc)
+    "Plain projection did not expose the original stored label"
+  let raw ← play give plain "<c-3>"
+  check (raw.m.preset == .raw && sameDoc raw.m.doc w.m.doc) "Raw projection changed graph metadata"
   w ← play give w "<c-s>"
   check (!w.m.dirty) "Identifier editor Save failed"
   IO.FS.createDirAll out
@@ -584,9 +626,10 @@ unsafe def tailRemovalEditor (source path out : System.FilePath) : IO Unit := do
   -- then use the editor's ordinary Select Parent action to select its
   -- list element, not the followed cell definition.
   let title := entry ++ [.follow,.key Kinds.name]
-  let pt ← spellingPoint w title
+  let pt ← metadataPoint w title
   w ← play give w s!"@{pt.x.count},{pt.y.count}"
   check (w.m.selection.any (·.path == title)) "Pointer did not select actual trailing declaration label"
+  let _ ← spellingPoint w title
   for _ in [:4] do
     if w.m.selection.any (fun sel => sel.path == entry && sel.stage == .edge && sel.editing.isNone) then
       break

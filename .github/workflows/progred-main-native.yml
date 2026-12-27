@@ -1,0 +1,35 @@
+name: Progred native checks
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/progred-main-native.yml'
+      - '.github/workflows/progred-native-cam.yml'
+      - '.github/workflows/progred-lean-authoritative.yml'
+      - 'Makefile'
+      - 'run'
+      - 'scripts/**'
+      - 'lakefile.lean'
+      - 'lean-toolchain'
+      - 'Progred.lean'
+      - 'Deui.lean'
+      - 'Progred/**'
+      - 'Deui/**'
+      - 'Embedded/**'
+      - 'Spike/**'
+      - 'native/**'
+      - 'examples/**'
+      - 'assets/**'
+      - 'tools/**'
+      - 'studies/progred-lean-sidecar/**'
+      - 'studies/progred-mixed-bootstrap/**'
+      - 'studies/progred-ideal-sweep-editor/scene-probe.py'
+permissions:
+  contents: read
+# Native product acceptance on the ordinary development branch. Historical
+# experiments and the pinned browser release remain opt-in on the study branch.
+jobs:
+  native-cam:
+    uses: ./.github/workflows/progred-native-cam.yml
+  authoritative:
+    uses: ./.github/workflows/progred-lean-authoritative.yml

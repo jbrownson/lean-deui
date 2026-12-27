@@ -131,6 +131,30 @@ private def testTheorem (keywordSpelling assignment : String)
 #guard (theoremParts? (testTheorem "theorem" ":=" "Lean.Parser.Command.declValEqns")).isNone
 #guard (theoremParts? (testLeaf "unparsed" "theorem sample : True := by trivial")).isNone
 
+private def testDefinition (keyword spelling : String)
+    (bodyKind : String := "Lean.Parser.Command.declValSimple") : Piece :=
+  .node "Lean.Parser.Command.declaration" [
+    .node "Lean.Parser.Command.docComment" [testLeaf "token" "/--",
+      testLeaf "token" " A useful fact. -/"],
+    testLeaf "trivia" "\n",
+    .node "Lean.Parser.Command.definition" [
+      testLeaf "token" keyword, testLeaf "trivia" " ",
+      .node "Lean.Parser.Command.declId" [testLeaf "identifier" "sample"],
+      .node "Lean.Parser.Command.optDeclSig" [testLeaf "trivia" " (n : Nat ",
+        testLeaf "token" ":=", testLeaf "trivia" " 1) : Nat "],
+      .node bodyKind [testLeaf "token" spelling, testLeaf "trivia" " ",testLeaf "identifier" "n"]]]
+
+#guard (definitionParts? (testDefinition "def" ":=")).any (fun (signature, body) =>
+  piecesBytes signature == "/-- A useful fact. -/\ndef sample (n : Nat := 1) : Nat :=".toUTF8.data.toList &&
+  piecesBytes body == " n".toUTF8.data.toList &&
+  ((readingPiecesRuns signature).take 2).all (·.tag == "comment"))
+#guard (definitionParts? (testDefinition "theorem" ":=")).isNone
+#guard (definitionParts? (testDefinition "def" "=")).isNone
+#guard (definitionParts? (testDefinition "def" ":=" "Lean.Parser.Command.declValEqns")).isNone
+
+/-- info: 'Progred.LeanData.definitionParts_bytes' depends on axioms: [propext] -/
+#guard_msgs in #print axioms definitionParts_bytes
+
 private partial def containsProofHeading : Node → Bool
   | .faint label => label == "Proof body"
   | .disclose label child => label == "Proof body" || containsProofHeading child
@@ -139,16 +163,17 @@ private partial def containsProofHeading : Node → Bool
   | .panes left right => containsProofHeading left || containsProofHeading right
   | _ => false
 
-/- Actual projection fields, not a painted copy: the theorem heading,
-semantic dependency list and editable syntax tree remain in order. -/
+/- Actual projection fields, not a painted copy: the independent label,
+editable syntax tree and dependencies keep their original slots. The
+footer fits either as a row or as a stack. -/
 #guard (Node.read (Prelude.leanSourceProjection
     (blockValue "theorem sample" (testTheorem "theorem" ":=") [Kinds.name]))).any
-      (fun layout => Boxed.layoutFields layout == [Kinds.name, references, syntaxTree] &&
+      (fun layout => (Boxed.layoutFields layout).eraseDups == [Kinds.name, syntaxTree, references] &&
         containsProofHeading layout && layout.hasDisclosure)
 
 #guard (Node.read (Prelude.leanSourceProjection
     (blockValue "theorem sample" (testTheorem "def" ":=") [Kinds.name]))).any
-      (fun layout => Boxed.layoutFields layout == [Kinds.name, references, syntaxTree] &&
+      (fun layout => (Boxed.layoutFields layout).eraseDups == [Kinds.name, syntaxTree, references] &&
         !containsProofHeading layout)
 
 /-- The ordinary parser signature shape observed in Toolpaths. Implicit

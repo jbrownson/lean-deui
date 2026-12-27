@@ -103,6 +103,11 @@ def monoFace (tone : String) : Face :=
     | "string" => Face.string
     | "comment" => Face.dim
     | "error" => Face.error
+    | "source-heading" => Face.sourceHeading
+    | "source-heading-keyword" => Face.sourceHeadingKeyword
+    | "source-heading-name" => Face.sourceHeadingName
+    | "source-note" => Face.sourceNote
+    | "source-proof" => Face.sourceProof
     | _ => Face.code
 
 def monoForm (content tone : String) : Form :=
@@ -862,7 +867,21 @@ def shape (l : Label) : Form :=
         match l.value.text? with
         -- A name with nothing in it: its text, where the caret is, is before
         -- what stands for it.
-        | some n => occ w l.path .value (if n.isEmpty then .row [bare "", dim missing] else bare n)
+        | some n =>
+          let sourceLabel := missing == "Outline label"
+          let syntaxLabel := missing == "section" &&
+            l.path.dropLast.getLast? == some (.key LeanData.syntaxTree)
+          let compact := (sourceLabel || syntaxLabel) && w.preset.projected &&
+            !w.preset.hiddenKinds.contains LeanData.block &&
+            !(syntaxLabel && w.preset.hiddenKinds.contains Kinds.section_) &&
+            !(w.selection.any fun s => s.path == l.path)
+          -- A concise marked affordance is still the actual stored name's
+          -- occurrence. On selecting it the ordinary text line is shown,
+          -- with its normal editor and caret. Raw/Plain show full names.
+          let shown := if compact then
+            t (if sourceLabel then "Outline label" else "Syntax") .sourceMeta
+            else if n.isEmpty then .row [bare "", dim missing] else bare n
+          occ w l.path .value shown
         | none => value look w l
   | .param =>
     if !w.preset.projected then value look w l

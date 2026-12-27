@@ -82,6 +82,19 @@ private unsafe def focusEntry (give : Outside.Effects) (w : Boxed.Window) (entry
   check (index < Boxed.browserCapacity queried.look queried.height b.view) "Name-filtered declaration is not visible"
   click give queried (.prompt (Model.browserRow + index))
 
+/-- Exercise the existing proof disclosure from its real visible target,
+not a fold mutation in the test. -/
+private def proofPoint (w : Boxed.Window) (path : Path) : IO Point := do
+  for (base,piece) in w.presented.placed do
+    for (mark,origin,room) in piece.fitted.placed.rooms do
+      if let .target .disclosure := mark then
+        let point := origin + (⟨room.width.half,0⟩ : Point)
+        if (Boxed.hitAt piece point).any (fun hit => hit.target.path == path) then
+          let screen := w.origin + base + point
+          if screen.x.count ≥ 0 && screen.y.count ≥ 0 &&
+              screen.x.count < w.width.count && screen.y.count < w.height.count then return screen
+  throw (IO.userError "Missing visible proof disclosure")
+
 /-- Pick an actual rendered local use from the source declaration. -/
 private def referencePoint (w : Boxed.Window) (cell : CellId) : IO Point := do
   for (base, piece) in w.presented.placed do
@@ -139,6 +152,8 @@ unsafe def main (args : List String) : IO Unit := do
   check (opened.m.prompt.isNone && opened.m.file.isNone && opened.m.preset == .slim && !opened.m.dirty &&
     opened.m.undo.isEmpty && opened.m.redo.isEmpty && opened.m.trail.isEmpty && opened.m.otherTrail.isEmpty &&
     opened.m.focus.isNone && opened.m.otherFocus.isNone) "Module open leaked prior document history or filename"
+  let clearPointer ← play give opened "~1195,895"
+  snap out "actual-workspace" clearPointer
   let source ← get (LeanData.exportBytes opened.m.doc)
   check (source == original.data.toList) "Actual imported source does not export exactly"
   let entries ← get (SourceLibrary.entries opened.m.doc)
@@ -155,6 +170,20 @@ unsafe def main (args : List String) : IO Unit := do
     focused.m.trail.length == 1 && focused.m.selection.isNone) "Outline did not cleanly focus stored declaration"
   sameReading opened focused
   snap out "declaration" focused
+  let proof ← proofPoint focused entry.path
+  let collapsed ← play give focused s!"@{proof.x.count},{proof.y.count}"
+  check (Display.containerClosed collapsed.m.paneFolds entry.path &&
+    !((collapsed.presented.pieces.flatMap fun p => plainOf p.fitted.placed).any (·.contains "induction bs")))
+    "Actual proof disclosure did not hide its generated proof body"
+  sameReading focused collapsed
+  let _ ← referencePoint collapsed targetId
+  snap out "proof-collapsed" collapsed
+  let proof ← proofPoint collapsed entry.path
+  let expanded ← play give collapsed s!"@{proof.x.count},{proof.y.count}"
+  check (!Display.containerClosed expanded.m.paneFolds entry.path &&
+    (expanded.presented.pieces.flatMap fun p => plainOf p.fitted.placed).any (·.contains "induction bs"))
+    "Actual proof disclosure did not restore its generated proof body"
+  sameReading focused expanded
   let repeated ← focusEntry give focused entry
   check (repeated.m.focus == focused.m.focus && repeated.m.trail.length == focused.m.trail.length) "Re-selecting created duplicate Back entry"
   let p ← referencePoint repeated targetId

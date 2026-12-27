@@ -15,6 +15,9 @@ namespace Progred
 inductive Face where
   | ink | name | label | string | number | dim | delimiter | result | error
   | code | keyword | reference | binding | typeName | operator
+  /-- Reading typography is only for projection-supplied text. Editable
+  lines retain the ordinary font and caret metrics. -/
+  | sourceHeading | sourceHeadingKeyword | sourceHeadingName | sourceNote | sourceProof | sourceMeta
   deriving DecidableEq, Inhabited, Repr
 
 inductive OccKind where

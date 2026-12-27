@@ -673,6 +673,23 @@ where to save your copy.
 
 ## Building
 
+On an Apple-silicon Mac, the simplest developer launch after installing
+Homebrew and Xcode Command Line Tools is:
+
+```bash
+make
+make run
+./run --slim --source-root .   # the implementation's own Lean source
+./run examples/fidget-cube.gid
+```
+
+Missing system prerequisites are reported, not installed. The build
+provisions pinned, project-local native dependencies and builds the
+`progred` target incrementally. Use `make deps` to do only the local
+dependency setup, or see [the native Mac instructions](docs/native-macos.md)
+for explicit Lake commands and dependency checks. On other platforms, or for ordinary headless proof and
+development targets, use the commands below.
+
 ```bash
 lake build                                   # checks Deui and Progred, including both sets of axiom guards
 lake build todo && .lake/build/bin/todo      # plays events through the to-do list

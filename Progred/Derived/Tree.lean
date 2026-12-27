@@ -104,6 +104,9 @@ def fieldHint (hint : Hint) (kind : Option CellId) (l : CellId) (kid : Value) : 
       else if k == Kinds.let_ then
         if l == Kinds.binding then .param else .value false
       else if k == Kinds.evaluation || k == Kinds.call then .value false
+      -- A Lean block's name is independent outline metadata, not a second
+      -- copy of the declaration's identifier. It retains its ordinary slot.
+      else if k == LeanData.block && l == Kinds.name then .name "Outline label"
       else if l == Kinds.name then .name "name"
       else .value false
 

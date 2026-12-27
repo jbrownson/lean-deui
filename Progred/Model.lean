@@ -325,9 +325,24 @@ def sectionAt (m : Model) (path : Path) : Bool :=
   (m.preset.projected && !m.preset.hiddenKinds.contains Kinds.section_ &&
     v.bind Value.kind? == some Kinds.section_) || v.any m.projectedDisclosure
 
+/-- The compact labels in the source reader reveal the ordinary line on
+selection. This is a dependency on the field's path, not its caret or
+range. Other ordinary line selections remain layout-independent. -/
+private def sourceMetadataSelected (m : Model) (sel : Selection) : Bool :=
+  m.preset.projected && !m.preset.hiddenKinds.contains LeanData.block &&
+    sel.path.getLast? == some (.key Kinds.name) &&
+    let parent := sel.path.dropLast
+    let kind := (m.at? parent).bind Value.kind?
+    kind == some LeanData.block ||
+      (kind == some Kinds.section_ && parent.getLast? == some (.key LeanData.syntaxTree) &&
+        !m.preset.hiddenKinds.contains Kinds.section_)
+
 /-- What of the state the parts are drawn with. -/
 def seen (m : Model) : Display.Seen :=
-  let selection := m.selection.filter Display.drawnSelection
+  let selection := m.selection.bind fun sel =>
+    if Display.drawnSelection sel then some sel
+    else if m.sourceMetadataSelected sel then some { sel with editing := none }
+    else none
   -- The label of a field being given a value, which its record doesn't hold yet.
   let named := match selection with
     | some sel =>
