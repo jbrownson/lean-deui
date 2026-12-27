@@ -28,8 +28,8 @@ every affected lattice sample; retain exact Float values once per segment.
 No reassociation, normalization, changed footprint, or change to path order. -/
 inductive SweepKernel where
   | invalid
-  | vertical (centre : Point) (radius : Float)
-  | horizontal (a : Point) (radius length ux uy dz slope : Float)
+  | vertical (centre : CAD.Point) (radius : Float)
+  | horizontal (a : CAD.Point) (radius length ux uy dz slope : Float)
 
 @[noinline] def SweepKernel.prepare (s : CAD.BallSweep) : SweepKernel :=
   let a := s.centres.start
@@ -72,9 +72,13 @@ inductive SweepKernel where
 equality of the Lean definitions, not certification of real machining. -/
 theorem SweepKernel.prepare_correct (s : CAD.BallSweep) (x y : Float) :
     (SweepKernel.prepare s).lower x y = s.lower x y := by
-  unfold SweepKernel.prepare CAD.BallSweep.lower
-  split <;> simp_all [SweepKernel.lower]
-  all_goals split <;> simp_all [SweepKernel.lower]
+  simp only [SweepKernel.prepare, CAD.BallSweep.lower]
+  by_cases h : (!CAD.finite s.radius || !decide (s.radius > 0)) = true
+  · simp only [h, if_true, SweepKernel.lower]
+  · simp only [h, if_false]
+    by_cases hlen : (!decide (Float.sqrt ((s.centres.stop.x-s.centres.start.x)*(s.centres.stop.x-s.centres.start.x)+(s.centres.stop.y-s.centres.start.y)*(s.centres.stop.y-s.centres.start.y)) > 0)) = true
+    · simp only [hlen, if_true, SweepKernel.lower]
+    · simp only [hlen, if_false, SweepKernel.lower]
 
 /-- Same conservative rectangle and row order, exact precomputed grid
 coordinates, same persistent Option(Float) lattice updates and min. -/

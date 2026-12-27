@@ -136,8 +136,7 @@ unsafe def verifyEditor (src editorPath out : System.FilePath) : IO Unit := do
   let files ← Outside.Files.inMemory (some (GidText.write doc Builtin.library))
   let give := Outside.edits rt (← IO.mkRef {}) memo projections files .none clipboard
   let folds := LeanData.initialFolds doc ++ extraFolds doc
-  let m : Model := {doc,preset := .slim,focus := some rootFocus,
-    folds := ⟨folds,[]⟩,file := some "Toolpaths.lean.gid"}
+  let m : Model := {doc, preset := .slim, focus := some rootFocus, folds := ⟨folds, []⟩, file := some "Toolpaths.lean.gid"}
   let (start,left) ← Outside.given give (unseen m)
   check (!left) "Initial source projection left a stranded selection"
   let start := start.sent
