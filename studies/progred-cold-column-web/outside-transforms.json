@@ -1,0 +1,22 @@
+[
+  {
+    "file": "Progred/Outside.lean",
+    "old": "import Progred.NativeField\n",
+    "next": "import Progred.NativeField\nimport Progred.ColumnBatch\n"
+  },
+  {
+    "file": "Progred/Outside.lean",
+    "old": "/-- Exact immutable uncut stock grid key. The FIELD1 serialization includes",
+    "next": "/-- Optional exact column transport. Only real semantic memo misses\nmake a request. A current backend/decoding/validation failure falls back\nto the same native pure sampler; a superseded request returns none rather\nthan continuing obsolete work or installing an incomplete memo. -/\ndef MachiningMemo.askColumns (m : MachiningMemo) (request : Prelude.MachiningPreviewRequest)\n    (current : IO Bool) (render : ColumnBatch.Request → IO ByteArray) :\n    IO (Option (LayerAnswer × MachiningMemo)) := do\n  if !(← current) then return none\n  let key := MachiningKey.ofRequest request\n  let fallback : IO (Option (LayerAnswer × MachiningMemo)) := do\n    if !(← current) then return none\n    let answer ← IO.mkRef (m.ask request)\n    if ← current then return some (← answer.get) else return none\n  let rejected (reason : String) : IO (Option (LayerAnswer × MachiningMemo)) := do\n    if !(← current) then return none\n    IO.eprintln s!\"Column preview fallback: {reason}\"\n    fallback\n  if key.graph.length <= 262144 then\n    if m.entries.any (fun e => decide (e.1 = key)) then\n      return ← fallback\n  match ColumnBatch.camRequest request with\n  | .error _ => fallback\n  | .ok q =>\n    if !(← current) then return none\n    try\n      let raw ← render q\n      if !(← current) then return none\n      match ColumnBatch.planFromBytes request q raw with\n      | .error reason => rejected reason\n      | .ok plan =>\n        let some face := CAD.Face.ofNat? request.faceNumber | return ← fallback\n        let some gs := (Prelude.machiningPlanPreview (.ok plan)\n            request.setup.stockSize request.setup.floor face).mapM Graphic.read\n          | return ← fallback\n        if !(← current) then return none\n        let entries := if key.graph.length <= 262144 then\n            ((key,gs) :: m.entries.filter (fun e => decide (e.1 ≠ key))).take 2\n          else m.entries\n        return some (.ok gs,{m with entries, misses := m.misses+1})\n    catch e => rejected e.toString\n\n/-- Exact immutable uncut stock grid key. The FIELD1 serialization includes"
+  },
+  {
+    "file": "Progred/Outside.lean",
+    "old": "import Progred.ColumnBatch\n",
+    "next": "import Progred.ColumnBatch\nimport Progred.BrowserColumns\n"
+  },
+  {
+    "file": "Progred/Outside.lean",
+    "old": "  | .ok (.machining request) =>\n    let current ← cache.get\n    let (answer, next) := current.machining.ask request\n    cache.modify fun p => {p with machining := next}\n    return some answer",
+    "next": "  | .ok (.machining request) =>\n    let current ← cache.get\n    if let some p := progress then\n      if ← BrowserColumns.enabled then\n        let some (answer,next) ← current.machining.askColumns request p.isCurrent\n          (BrowserColumns.render p.generation p.isCurrent) | return none\n        -- Same owner generation lock as analytic lighting. Never install\n        -- stale numerical answers, including hits on a superseded request.\n        if let some active := generationLock then\n          let installed ← active.atomically do\n            if (← get) != p.generation then return false\n            cache.modify fun old => {old with machining := next}\n            return true\n          if !installed then return none\n        else\n          if !(← p.isCurrent) then return none\n          cache.modify fun old => {old with machining := next}\n        return some answer\n    let (answer, next) := current.machining.ask request\n    cache.modify fun p => {p with machining := next}\n    return some answer"
+  }
+]
