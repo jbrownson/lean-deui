@@ -21,6 +21,8 @@ if mode=="lean":
     (p : Progress) (backendLabel : List Graphic := []) : IO (Option (List Graphic)) := do""")
     replace(f,"    if ← p.isCurrent then return some gs else return none",
               "    if ← p.isCurrent then return some (gs ++ backendLabel) else return none")
+    replace(f,"def fulfillProgressive (r : Prelude.AnalyticFieldRequest) (p : Progress) :\n    IO (Option (List Graphic)) :=\n",
+              "def fulfillProgressive (r : Prelude.AnalyticFieldRequest) (p : Progress) :\n    IO (Option (List Graphic)) := do\n")
     replace(f,"  fulfillProgressiveWith renderNative r p",
               """  if !(← p.isCurrent) then return none
   if !valid r then return some invalid
