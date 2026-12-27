@@ -284,7 +284,7 @@ def decodeDocument (doc : Document) : Except String DecodedModule := do
 def codecControl : IO Unit := do
   let id ← CellId.new
   let anchors : Anchors := [(0,id)]
-  let raw : Substring.Raw := ⟨"quoted",0,6⟩
+  let raw : Substring.Raw := ⟨"quoted",⟨0⟩,⟨6⟩⟩
   let name := Name.num (Name.str .anonymous "scope") 42
   let sample : Syntax := .node (.synthetic 0 0 true) (Name.mkSimple "control") #[
     .missing, .node .none (Name.mkSimple "empty") #[],
