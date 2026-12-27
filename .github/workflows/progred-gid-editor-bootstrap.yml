@@ -1,0 +1,152 @@
+name: Progred direct editor authoritative Lean GID study
+on:
+  push:
+    branches: [dot/complete-progred]
+    paths:
+      - '.github/workflows/progred-gid-editor-bootstrap.yml'
+      - 'studies/progred-gid-editor-bootstrap/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: progred-gid-editor-bootstrap-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  study:
+    if: github.ref == 'refs/heads/dot/complete-progred'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    env:
+      LEAN_NUM_THREADS: "2"
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0, persist-credentials: false}
+      - name: Archive verified compiler and current actual editor source
+        run: |
+          set -euo pipefail
+          snapshot=99822e9ad6d09054752484c648edf2e3f6ad843b
+          mkdir editor-native
+          git archive "$snapshot" | tar -xf - -C editor-native
+          mkdir -p editor-native/evidence/editor
+          printf '%s\n' "$snapshot" > editor-native/evidence/source-commit.txt
+          git rev-parse "$snapshot^{tree}" > editor-native/evidence/source-tree.txt
+          git show "$snapshot:Progred/Toolpaths.lean" | cmp - editor-native/Progred/Toolpaths.lean
+          cp editor-native/studies/progred-gid-bootstrap/BootstrapSyntax.lean editor-native/Spike/BootstrapSyntax.lean
+          cp studies/progred-gid-editor-bootstrap/EditorBootstrapData.lean editor-native/Spike/EditorBootstrapData.lean
+          cp studies/progred-gid-editor-bootstrap/EditorBootstrap.lean editor-native/Spike/EditorBootstrap.lean
+          # Promote the already verified study's compiler library into a
+          # disposable imported module, excluding only its old CLI main.
+          python3 - <<'PY'
+          from pathlib import Path
+          base=Path('editor-native')
+          p=base/'studies/progred-gid-bootstrap/BootstrapProbe.lean'
+          src=p.read_text()
+          old='\nopen GidBootstrap\nunsafe def main (args : List String) : IO Unit := do'
+          assert src.count(old)==1,'Unexpected compiler CLI boundary'
+          before=src.split(old)[0]
+          assert before.rstrip().endswith('end GidBootstrap')
+          (base/'Spike/BootstrapCompiler.lean').write_text(before+'\n')
+          p=base/'lakefile.lean'
+          t=p.read_text()
+          old='    `Spike.StockMemoChecks, `Spike.ProgressiveScheduleCheck]'
+          new='    `Spike.StockMemoChecks, `Spike.ProgressiveScheduleCheck,\n    `Spike.BootstrapSyntax, `Spike.BootstrapCompiler, `Spike.EditorBootstrapData]'
+          assert t.count(old)==1,'Unexpected pinned Spike roots'
+          p.write_text(t.replace(old,new))
+          PY
+          cat >> editor-native/lakefile.lean <<'EOF'
+
+          lean_exe editor_bootstrap_probe where
+            root := `Spike.EditorBootstrap
+            supportInterpreter := true
+          EOF
+      - name: Host prerequisites
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends build-essential zstd libharfbuzz-dev libicu-dev pkg-config
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/lean-4.34.0-linux.tar.zst
+          key: lean-native-caaa98356098c85dc0fcbbd28e1ec66f39eb6551829972b752ff20e1286b646b
+      - name: Verify pinned official Lean native archive
+        run: |
+          set -euo pipefail
+          test "$(cat editor-native/lean-toolchain)" = 'leanprover/lean4:v4.34.0'
+          archive="$RUNNER_TEMP/lean-4.34.0-linux.tar.zst"
+          if [ ! -f "$archive" ]; then
+            curl --fail --location --retry 3 https://github.com/leanprover/lean4/releases/download/v4.34.0/lean-4.34.0-linux.tar.zst --output "$archive"
+          fi
+          echo "caaa98356098c85dc0fcbbd28e1ec66f39eb6551829972b752ff20e1286b646b  $archive" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/lean-native"
+          tar --zstd -xf "$archive" -C "$RUNNER_TEMP/lean-native" --strip-components=1
+          "$RUNNER_TEMP/lean-native/bin/lean" --version | grep -F 'version 4.34.0'
+          echo "$RUNNER_TEMP/lean-native/bin" >> "$GITHUB_PATH"
+      - name: Import real editor code and operate actual editor interaction
+        working-directory: editor-native
+        run: |
+          set -euo pipefail
+          lake build editor_bootstrap_probe toolpath_check 2>&1 | tee evidence/build.log
+          .lake/build/bin/toolpath_check 2>&1 | tee evidence/normal-toolpath.log
+          probe=.lake/build/bin/editor_bootstrap_probe
+          mkdir -p evidence/original/Progred
+          "$probe" import Progred/Toolpaths.lean evidence/original/Progred/Toolpaths.lean.gid --trusted 2>&1 | tee evidence/import.log
+          "$probe" export evidence/original/Progred/Toolpaths.lean.gid evidence/baseline.lean
+          cmp Progred/Toolpaths.lean evidence/baseline.lean
+          "$probe" verify Progred/Toolpaths.lean evidence/original/Progred/Toolpaths.lean.gid evidence/editor --trusted 2>&1 | tee evidence/actual-editor.log
+          test "$(cat evidence/editor/verified.txt)" = true
+          python3 - <<'PY'
+          from pathlib import Path
+          before=Path('Progred/Toolpaths.lean').read_bytes()
+          after=Path('evidence/editor/Toolpaths-export.lean').read_bytes()
+          assert before.count(b'1e-12')==1 and after==before.replace(b'1e-12',b'1e-8')
+          PY
+      - name: Saved editor graph is sole source authority, direct compile and ordinary import
+        working-directory: editor-native
+        run: |
+          set -euo pipefail
+          probe=.lake/build/bin/editor_bootstrap_probe
+          lib="$PWD/.lake/build/lib/lean"
+          mkdir -p evidence/normal-artifacts evidence/direct-artifact/Progred
+          mv Progred/Toolpaths.lean evidence/normal-source.lean
+          find "$lib/Progred" -maxdepth 1 -type f -name 'Toolpaths.*' -exec mv -t evidence/normal-artifacts {} +
+          test -z "$(find "$lib/Progred" -maxdepth 1 -name 'Toolpaths.*' -print -quit)"
+          test ! -e Progred/Toolpaths.lean
+          test ! -e evidence/editor/Toolpaths.lean
+          "$probe" compile evidence/editor/Toolpaths.lean.gid "$lib/Progred/Toolpaths.olean" --trusted 2>&1 | tee evidence/direct-compile.log
+          test -s "$lib/Progred/Toolpaths.olean"
+          if "$probe" compile evidence/editor/invalid.lean.gid evidence/invalid.olean --trusted >evidence/invalid-compile.log 2>&1; then
+            echo 'Invalid scientific spelling was accepted'; exit 1
+          fi
+          grep -F 'Invalid scientific literal at source anchor' evidence/invalid-compile.log
+          test ! -e evidence/invalid.olean
+          sha256sum "$lib/Progred/Toolpaths.olean" "$lib/Progred/CAD.olean" > evidence/direct-module-hashes.txt
+          cat > evidence/Downstream.lean <<'EOF'
+          import Progred.Toolpaths
+          open Progred.CAD
+          example (f : Point → Point) (rows : Rows) :
+              (mapPaths f rows).length = rows.length := mapPaths_rows f rows
+          #guard (unitDirection ⟨1.000000001,0,0⟩)
+          EOF
+          LEAN_PATH="$lib" lean evidence/Downstream.lean 2>&1 | tee evidence/downstream-direct.log
+          sha256sum -c evidence/direct-module-hashes.txt
+          find "$lib/Progred" -maxdepth 1 -type f -name 'Toolpaths.*' -exec mv -t evidence/direct-artifact/Progred {} +
+          test -s evidence/direct-artifact/Progred/Toolpaths.olean
+          test -z "$(find "$lib/Progred" -maxdepth 1 -name 'Toolpaths.*' -print -quit)"
+          # A collaborator with ordinary unmodified Lean can compile the
+          # clean exported text. No GID decoder is used here.
+          mkdir -p evidence/plain/Progred
+          "$probe" export evidence/editor/Toolpaths.lean.gid evidence/plain/Progred/Toolpaths.lean
+          cmp evidence/plain/Progred/Toolpaths.lean evidence/editor/Toolpaths-export.lean
+          (
+            cd evidence/plain
+            LEAN_PATH="$lib" lean -o "$lib/Progred/Toolpaths.olean" Progred/Toolpaths.lean
+          ) 2>&1 | tee evidence/plain-compile.log
+          LEAN_PATH="$lib" lean evidence/Downstream.lean 2>&1 | tee evidence/downstream-plain.log
+          printf 'true\n' > evidence/module-verified.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: progred-authoritative-editor-gid-evidence
+          retention-days: 3
+          compression-level: 3
+          if-no-files-found: warn
+          path: editor-native/evidence/
