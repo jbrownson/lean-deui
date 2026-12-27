@@ -36,5 +36,5 @@ self.onmessage=async({data:m})=>{
     if(Number.isInteger(m.delay)&&m.delay>0&&m.delay<=2000)await new Promise(r=>setTimeout(r,m.delay));
     self.postMessage({op:"result",ok:true,request:q,rgba,renderMs,cacheHit,auditMs,audit,
       memory:wasmExports.memory?.buffer.byteLength??null},[rgba.buffer]);
-  }catch(e){self.postMessage({op:m.op==="init"?"init-error":"result",ok:false,request:m.request,error:String(e).slice(0,512)})}
+  }catch(e){self.postMessage({op:m.op==="init"?"init-error":"result",ok:false,request:m.request,fallback:true,fatal:e instanceof WebAssembly.RuntimeError,error:String(e).slice(0,512)})}
 };

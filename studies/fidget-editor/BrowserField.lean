@@ -31,13 +31,14 @@ structure State where
   accepted : Nat := 0
   failed : Nat := 0
   stale : Nat := 0
+  deriving Inhabited
 
 initialize mailbox : Std.Mutex State ← Std.Mutex.new {}
 
 @[export progred_fidget_configure]
 def configure (enable : UInt32) : IO Unit := mailbox.atomically do
   let s ← get
-  set {enabled := enable != 0, session := s.session + 1}
+  set ({enabled := enable != 0, session := s.session + 1} : State)
 
 private def valid (graph : String) (n : UInt32) (scale : Float) (rgb : UInt32) : Bool :=
   !graph.isEmpty && decide (graph.utf8ByteSize ≤ 1000000) &&
@@ -158,8 +159,6 @@ def accept (metadata : String) (rgba : ByteArray) : IO Unit := do
       else if rgba.size != 4*n*n then .error "Browser analytic byte-count mismatch"
       else .ok rgba
     let good := match answer with | .ok _ => true | .error _ => false
-    set {s with pending := some {q with reply := some answer},
-      accepted := s.accepted + (if good then 1 else 0),
-      failed := s.failed + (if good then 0 else 1)}
+    set {s with pending := some {q with reply := some answer}, accepted := s.accepted + (if good then 1 else 0), failed := s.failed + (if good then 0 else 1)}
 
 end Progred.BrowserField

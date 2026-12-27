@@ -122,6 +122,22 @@ jobs:
           probe=.lake/build/bin/bootstrap_probe
           base="$PWD"
           lib="$base/.lake/build/lib/lean"
+          stage_import() {
+            local artifact="$1" dest="$2"
+            test -z "$(find "$lib/Progred" -maxdepth 1 -name 'Toolpaths.*' -print -quit)"
+            test -s "$artifact/Progred/Toolpaths.olean"
+            mkdir "$dest"
+            cp -a "$lib/Progred" "$dest/Progred"
+            test ! -e "$dest/Progred/Toolpaths.olean"
+            for f in "$artifact"/Progred/Toolpaths.*; do
+              case "$f" in
+                *.olean|*.olean.*|*.ilean|*.ir|*.ir.*) cp -a "$f" "$dest/Progred/" ;;
+              esac
+            done
+            cmp "$artifact/Progred/Toolpaths.olean" "$dest/Progred/Toolpaths.olean"
+            cmp "$lib/Progred/CAD.olean" "$dest/Progred/CAD.olean"
+            sha256sum "$artifact/Progred/Toolpaths.olean" "$dest/Progred/Toolpaths.olean" "$lib/Progred/CAD.olean" "$dest/Progred/CAD.olean" >> evidence/mixed-module-hashes.txt
+          }
           cat > evidence/DownstreamOriginal.lean <<'EOF'
           import Progred.Toolpaths
           open Progred.CAD
@@ -136,18 +152,22 @@ jobs:
               (mapPaths f rows).length = rows.length := mapPaths_rows f rows
           #guard (unitDirection ⟨1.000000001,0,0⟩)
           EOF
-          LEAN_PATH="$base/evidence/direct-original:$lib" lean evidence/DownstreamOriginal.lean 2>&1 | tee evidence/downstream-original.log
-          LEAN_PATH="$base/evidence/direct-edited:$lib" lean evidence/DownstreamEdited.lean 2>&1 | tee evidence/downstream-edited.log
+          stage_import "$base/evidence/direct-original" "$RUNNER_TEMP/gid-import-direct-original"
+          LEAN_PATH="$RUNNER_TEMP/gid-import-direct-original:$lib" lean evidence/DownstreamOriginal.lean 2>&1 | tee evidence/downstream-original.log
+          stage_import "$base/evidence/direct-edited" "$RUNNER_TEMP/gid-import-direct-edited"
+          LEAN_PATH="$RUNNER_TEMP/gid-import-direct-edited:$lib" lean evidence/DownstreamEdited.lean 2>&1 | tee evidence/downstream-edited.log
           mkdir -p evidence/exported-module/Progred evidence/text-frontend/Progred
           "$probe" export evidence/edited-module/Progred/Toolpaths.lean.gid evidence/exported-module/Progred/Toolpaths.lean
           cmp evidence/exported-module/Progred/Toolpaths.lean evidence/edited-export.lean
           "$probe" compile evidence/exported-module/Progred/Toolpaths.lean evidence/text-frontend/Progred/Toolpaths.olean --trusted 2>&1 | tee evidence/text-frontend.log
-          LEAN_PATH="$base/evidence/text-frontend:$lib" lean evidence/DownstreamEdited.lean 2>&1 | tee evidence/downstream-text-frontend.log
+          stage_import "$base/evidence/text-frontend" "$RUNNER_TEMP/gid-import-text-frontend"
+          LEAN_PATH="$RUNNER_TEMP/gid-import-text-frontend:$lib" lean evidence/DownstreamEdited.lean 2>&1 | tee evidence/downstream-text-frontend.log
           (
             cd evidence/exported-module
             LEAN_PATH="$lib" lean -o Progred/Toolpaths.olean Progred/Toolpaths.lean
           ) 2>&1 | tee evidence/plain-lean-export-build.log
-          LEAN_PATH="$base/evidence/exported-module:$lib" lean evidence/DownstreamEdited.lean 2>&1 | tee evidence/downstream-plain-lean.log
+          stage_import "$base/evidence/exported-module" "$RUNNER_TEMP/gid-import-exported-module"
+          LEAN_PATH="$RUNNER_TEMP/gid-import-exported-module:$lib" lean evidence/DownstreamEdited.lean 2>&1 | tee evidence/downstream-plain-lean.log
           printf 'true\n' > evidence/mixed-module-verified.txt
       - uses: actions/upload-artifact@v4
         if: always()

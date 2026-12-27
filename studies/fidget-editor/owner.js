@@ -92,6 +92,14 @@ class FieldOwner{
       if(!this.current(q))return;
       const r=await receive(w,5000,()=>w.postMessage({op:'render',request:q,verify:fidgetVerify,delay:fidgetDelay}));
       if(!this.current(q)){post('fieldReady',{event:{session:q.session,generation:q.generation,serial:q.serial,stale:true}});return}
+      // A correctly correlated request-local numerical/validation rejection
+      // is not a broken runtime: allow the next edited field to try again.
+      if(r.op==='result'&&sameField(q,r.request)&&r.ok===false&&r.fallback===true){
+        if(r.fatal){this.worker?.terminate();this.worker=null}
+        this.ingest(q,false,null,r.error||'Fidget request rejected');
+        post('fieldReady',{event:{session:q.session,generation:q.generation,serial:q.serial,ok:false,error:msg(r.error)}});
+        return;
+      }
       if(r.op!=='result'||!sameField(q,r.request)||!r.ok||
          !(r.rgba instanceof Uint8Array)||r.rgba.byteLength!==q.resolution*q.resolution*4||
          (fidgetVerify&&r.audit!==true))throw Error(r.error||'Fidget invalid/mismatched result');
