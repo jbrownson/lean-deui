@@ -9,6 +9,7 @@ permissions:
 env:
   PROGRED_WASM_PROFILE: current
   PROGRED_WASM_TEXT: browser
+  PROGRED_WASM_DOMAINS: '0'
 concurrency:
   group: progred-progressive-profile-${{ github.ref }}
   cancel-in-progress: false
