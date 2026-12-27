@@ -1,7 +1,7 @@
 import Progred.Outside
 import Progred.Clipboard
 
-/-! Progred, in a window: `progred [file.gid]`. The File menu opens another
+/-! Progred, in a window: `progred [--slim] [file.gid|file.lean.gid]`. The File menu opens another
 file, saves to this one or another, and quits. -/
 
 open Progred Deui
@@ -22,7 +22,8 @@ unsafe def loop (screen : Screen.Window) (give : Outside.Effects) (async : Outsi
     if edits.isEmpty then (w, false) else ((w.edited edits).settled, true)
   if w.m.quitAsked then IO.Process.exit 0
   -- The window's title is the file's name, marked while there are changes that aren't saved.
-  let title := s!"{if w.m.dirty then "* " else ""}{(w.m.file.map Model.nameOf).getD "untitled"} - Progred"
+  let kind := if LeanData.isAuthoritative w.m.doc then " · authoritative Lean GID (not live checked)" else ""
+  let title := s!"{if w.m.dirty then "* " else ""}{(w.m.file.map Model.nameOf).getD "untitled"} - Progred{kind}"
   if title != (← titled.get) then
     Screen.setTitle title
     titled.set title

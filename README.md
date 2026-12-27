@@ -20,6 +20,8 @@ programmable slicing and the editor's own Lean source.
 
 See [the Progred guide](docs/complete-progred.md) for the examples,
 verification boundaries, and native or browser Canvas startup.
+For the native direct Lean GID compiler and its bounded editing workflow,
+see [authoritative Lean GID editing](docs/authoritative-lean.md).
 
 ## Files
 

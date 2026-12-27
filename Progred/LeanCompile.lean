@@ -1,0 +1,153 @@
+import Progred.LeanSyntax
+
+open Lean Progred
+open Lean.Elab
+open Progred.LeanSyntax
+namespace Progred.LeanCompile
+
+def opts : Options := Elab.async.set {} false
+
+def cmdContext (ictx : Parser.InputContext) (pos : String.Pos.Raw) : Command.Context :=
+  { fileName := ictx.fileName, fileMap := ictx.fileMap, cmdPos := pos,
+    snap? := none, cancelTk? := none }
+
+def commandAction {α : Type} (ctx : Command.Context) (state : Command.State)
+    (action : Command.CommandElabM α) : IO (α × Command.State) := do
+  match ← (action ctx |>.run state).toBaseIO with
+  | .ok result => return result
+  | .error e => throw (IO.userError (← e.toMessageData.toString))
+
+def step (ictx : Parser.InputContext) (state : Command.State) (cmd : Captured)
+    (prior : Array Syntax) : IO Command.State := do
+  let fresh : Command.State := { state with messages := {}, traceState := {}, snapshotTasks := #[] }
+  let (_, next) ← commandAction (cmdContext ictx cmd.beginPos) fresh
+    (Command.elabCommandTopLevel cmd.stx prior)
+  return next
+
+def requireNoErrors (log : MessageLog) (message : String) : IO Unit := do
+  if log.hasErrors then
+    for msg in log.toList do IO.eprintln (← msg.toString)
+    throw (IO.userError message)
+
+-- Capture source is an explicitly trusted one-time operation. Dynamic
+-- notation/syntax introduced by earlier commands is available to Lean's
+-- real parser. No parser is invoked by compileDecoded below.
+unsafe def captureTrusted (file source : String) (moduleName : Name) :
+    IO (Syntax × Array Captured) := do
+  let ictx := Parser.mkInputContext source file
+  let (header, initialParser, msgs) ← Parser.parseHeader ictx
+  enableInitializersExecution
+  let (env, msgs) ← Elab.processHeader header opts msgs ictx (mainModule := moduleName)
+  requireNoErrors msgs "Source header import failed"
+  let mut ps := initialParser
+  let mut state := Command.mkState env msgs opts
+  let mut prior : Array Syntax := #[]
+  let mut commands : Array Captured := #[]
+  repeat
+    let scope := state.scopes.head!
+    let (stx,next,parseMsgs) := Parser.parseCommand ictx
+      {env := state.env, options := scope.opts,
+        currNamespace := scope.currNamespace, openDecls := scope.openDecls} ps {}
+    requireNoErrors parseMsgs "Original source failed parsing"
+    let cmd : Captured := ⟨ps.pos,stx⟩
+    state ← step ictx state cmd prior
+    requireNoErrors state.messages "Original source failed elaboration during capture"
+    commands := commands.push cmd
+    prior := prior.push stx
+    if Parser.isTerminalCommand stx then return (header.raw,commands)
+    check (next.pos != ps.pos) "Source parser made no progress"
+    ps := next
+  return (header.raw,commands)
+
+structure Compilation where
+  env : Environment
+  messages : MessageLog
+  trees : Array InfoTree
+
+-- Actual direct compiler frontend. Construct the virtual FileMap and
+-- reuse Lean's header processor + full command state, not a sequence of
+-- separate elaboration environments. No parseHeader/parseCommand here.
+unsafe def compileDecoded (m : DecodedModule) : IO Compilation := do
+  check (m.header.isOfKind ``Parser.Module.header) "GID header has wrong syntax kind"
+  let header : HeaderSyntax := ⟨m.header⟩
+  let some last := m.commands.back? | throw (IO.userError "No module commands")
+  check (last.stx.isOfKind ``Parser.Command.eoi) "Expected actual end-of-input command"
+  check (!(m.commands.toList.dropLast.any (fun c => Parser.isTerminalCommand c.stx))) "Early terminal command in GID"
+  let ictx := Parser.mkInputContext m.decoded.source m.file
+  enableInitializersExecution
+  let (env,msgs) ← Elab.processHeader header opts {} ictx (mainModule := m.moduleName)
+  let mut messages := msgs
+  let mut state := Command.mkState env msgs opts
+  let mut trees : Array InfoTree := #[]
+  let mut prior : Array Syntax := #[]
+  for cmd in m.commands do
+    state ← step ictx state cmd prior
+    messages := messages ++ state.messages
+    trees := trees ++ state.infoState.trees.toArray
+    prior := prior.push cmd.stx
+  return ⟨state.env,messages,trees⟩
+
+def writeGid (file : System.FilePath) (doc : Document) : IO Unit :=
+  IO.FS.writeFile file (GidText.write doc Builtin.library)
+
+def loadGid (file : System.FilePath) : IO Document := do
+  getOK (← GidText.parse (← IO.FS.readFile file))
+
+def reportErrors (c : Compilation) : IO Unit := do
+  for m in c.messages.toList do
+    if m.severity matches .error then IO.eprintln (← m.toString)
+
+def assertCommands (header : Syntax) (commands : Array Captured) (m : DecodedModule) : IO Unit := do
+  check (header.eqWithInfo m.header) "Complete header syntax/source info changed"
+  check (commands.size == m.commands.size) "Command count changed"
+  check ((commands.toList.zip m.commands.toList).all (fun (a,b) =>
+    a.beginPos == b.beginPos && a.stx.eqWithInfo b.stx)) "Complete syntax/source info changed"
+
+structure TokenEdit where
+  start : CellId
+  stop : CellId
+  old : String
+  new : String
+
+def sourceInfoEdit (info : Value) (old new : String) : Except String TokenEdit := do
+  let ("original",[_,p,_,q]) ← tagOf info | throw "Edit needs original source positions"
+  return ⟨← cellOf p,← cellOf q,old,new⟩
+
+-- Export actual resolved same-module references from direct info trees,
+-- then associate references with stable GID command identities.
+def countAnchoredRefs (doc : Document) (m : DecodedModule) (c : Compilation) : IO Nat := do
+  let ids ← getOK (commandCells doc)
+  let entries := m.commands.toList.zip ids
+  let targetFor := fun p : Nat =>
+    (entries.reverse.find? (fun e => e.1.beginPos.byteIdx ≤ p)).map (·.2)
+  let ictx := Parser.mkInputContext m.decoded.source m.file
+  let refs := Server.findModuleRefs ictx.fileMap c.trees false
+  let mut count := 0
+  for (_,info) in refs.toList do
+    if let some definition := info.definition then
+      if let some p := definition.stx.getPos? then
+        for usage in info.usages do
+          if let some q := usage.stx.getPos? then
+            if let some a := targetFor p.byteIdx then
+              if let some b := targetFor q.byteIdx then
+                if a != b then count := count+1
+  return count
+
+def checkByteExport (m : DecodedModule) (expected : ByteArray) : IO Unit :=
+  check (m.decoded.source.toUTF8.data == expected.data) "Exact original byte export changed"
+
+
+
+/-- Native direct compiler diagnostics retain the same virtual source paths
+and can also identify the source-anchor cell to which an error belongs. -/
+def reportMessages (m : DecodedModule) (c : Compilation) : IO Unit := do
+  let fmap := FileMap.ofString m.decoded.source
+  for message in c.messages.toList do
+    IO.eprintln (← message.toString)
+    if message.severity matches .error then
+      if message.fileName == m.file then
+        let pos := (fmap.ofPosition message.pos).byteIdx
+        if let some (_,anchor) := m.decoded.anchors.reverse.find? (fun a => a.1 ≤ pos) then
+          IO.eprintln s!"  GID source anchor: {anchor.hex}"
+
+end Progred.LeanCompile

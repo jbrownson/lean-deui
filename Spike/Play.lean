@@ -2182,7 +2182,7 @@ unsafe def main (args : List String) : IO Unit := do
   let looking := words.contains "candidates"
   let start : IO Boxed.Window := do
     let m : Model := {
-      doc, preset := if slim then .slim else .all, sessionLib := flags.cells, sessionSources := flags.sources,
+      doc, folds := {left := LeanData.initialFolds doc}, preset := if slim then .slim else .all, sessionLib := flags.cells, sessionSources := flags.sources,
       documentSources := libraries.sources, extraLib := ⟨extra⟩ }
     return (← Outside.given give (unseen m)).1.sent
   -- Every step taken back: Escape leaves a menu or a prompt, and again leaves what's being typed.

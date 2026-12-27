@@ -228,6 +228,11 @@ lean_exe raster_window where
 lean_exe progred_lean where
   root := `Progred.LeanImportMain
   supportInterpreter := true
+
+/-- Real source graph authoring through the native editor and compiler. -/
+lean_exe lean_authoritative_check where
+  root := `Spike.LeanAuthoritativeCheck
+  supportInterpreter := true
 /-- Negative tests for the typed offline CAM review boundary. -/
 lean_exe review_check where
   root := `Spike.ReviewCheck

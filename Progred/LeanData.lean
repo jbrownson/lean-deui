@@ -182,13 +182,47 @@ def exportBytes (doc : Document) : Except String (List UInt8) := do
 /-- Imported source opens as readable code. Its actual syntax trees
 remain ordinary collapsible sections; the initial fold is display state,
 never part of the source or the saved declaration data. -/
+def compilerGraphVersionField := cell! "e169ed7868f4472284df0253a4c81a01"
+def compilerSourceOrderField := cell! "e169ed7868f4472284df0253a4c81a04"
+def compilerSyntaxField := cell! "e169ed7868f4472284df0253a4c81a07"
+
+def compilerGraphVersion? (doc : Document) : Option String :=
+  (doc.root.bind (·.field? compilerGraphVersionField)).bind Value.text?
+
+def isAuthoritative (doc : Document) : Bool :=
+  compilerGraphVersion? doc == some "Lean4.34/EditorSyntax1"
+
+/-- The full compiler syntax and source-order metadata are present in the
+authoritative graph, but start folded in the normal source view. Their
+initial folds are not saved metadata. Older imported snapshot documents
+retain exactly their original initial folds. This lightweight definition
+does not import the native GID compiler or promise browser compilation. -/
+def compilerFolds (doc : Document) : List (Path × Bool) :=
+  if !isAuthoritative doc then []
+  else
+    let order : List (Path × Bool) := [([.key compilerSourceOrderField],true)]
+    match doc.root.bind (·.field? Kinds.entries) with
+    | some (.list entries) =>
+      order ++ entries.toList.filterMap fun (pos,v) => do
+        let .cell id := v | none
+        let record ← doc.definition? id
+        let sourceSection ← record.field? syntaxTree
+        let .list body ← sourceSection.field? Kinds.sectionBody | none
+        let [(first,piece)] := body.toList | none
+        guard ((piece.field? compilerSyntaxField).isSome)
+        return ([.key Kinds.entries,.element pos,.follow,.key syntaxTree,
+          .key Kinds.sectionBody,.element first,.key compilerSyntaxField],true)
+    | _ => order
+
 def initialFolds (doc : Document) : List (Path × Bool) :=
-  match doc.root.bind (·.field? Kinds.entries) with
-  | some (.list entries) => entries.toList.filterMap fun (p,v) => do
-    let .cell id := v | none
-    let decl ← doc.definition? id
-    if decl.kind? != some block then none
-    else some ([.key Kinds.entries,.element p,.follow,.key syntaxTree],true)
-  | _ => []
+  let sourceFolds : List (Path × Bool) :=
+    match doc.root.bind (·.field? Kinds.entries) with
+    | some (.list entries) => entries.toList.filterMap fun (p,v) => do
+      let .cell id := v | none
+      let decl ← doc.definition? id
+      if decl.kind? != some block then none
+      else some ([.key Kinds.entries,.element p,.follow,.key syntaxTree],true)
+    | _ => []
+  sourceFolds ++ compilerFolds doc
 
 end Progred.LeanData

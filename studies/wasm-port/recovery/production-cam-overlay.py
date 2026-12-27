@@ -126,6 +126,24 @@ for t in theorem_overlays["files"]:
     assert git("rev-parse", theorem_tested + ":" + overlay_path).decode().strip() == t["overlay_blob_sha"]
     updated[name] = git("show", theorem_tested + ":" + overlay_path)
 
+# Native authoritative compiler stays outside the browser closure. Only
+# the shared pure LeanData metadata recognizer and initial folds migrate.
+# Historical/snapshot documents have no compiler marker, so their folds are
+# unchanged. Compare against the exact post-theorem native baseline.
+authoritative_folds_base = "ebc7919aa323654d0457a3b6935b6545aa900dd1"
+authoritative_folds_name = "Progred/LeanData.lean"
+assert updated[authoritative_folds_name] == git("show", authoritative_folds_base + ":" + authoritative_folds_name)
+authoritative_folds_path = "studies/wasm-port/recovery/authoritative-fold-transforms.json"
+authoritative_folds_bytes = git("show", "HEAD:" + authoritative_folds_path)
+assert authoritative_folds_bytes == (repo / authoritative_folds_path).read_bytes()
+authoritative_folds = json.loads(authoritative_folds_bytes)
+assert len(authoritative_folds) == 1 and authoritative_folds[0]["file"] == authoritative_folds_name
+for t in authoritative_folds:
+    source = updated[t["file"]]
+    old, new = t["old"].encode(), t["next"].encode()
+    assert source.count(old) == 1, "Authoritative fold transform anchor differs"
+    updated[t["file"]] = source.replace(old, new, 1)
+
 assert set(updated) == expected | {"Progred/CAD.lean", column_module, symbolic, stock_checks, progressive_module, schedule_checks} | progressive_names | theorem_names
 
 # Validate the entire transaction before writing any changed file.
@@ -141,6 +159,7 @@ manifest = {
     "productionDeferredTransforms": sha256(deferred_bytes).hexdigest(),
     "testedSlimTheoremSource": theorem_tested,
     "slimTheoremManifest": sha256(theorem_manifest).hexdigest(),
+    "authoritativeFoldTransforms": sha256(authoritative_folds_bytes).hexdigest(),
     "productionCommit": git("rev-parse", "HEAD").decode().strip(),
     "files": {name: sha256(result).hexdigest() for name, result in sorted(updated.items())}
 }

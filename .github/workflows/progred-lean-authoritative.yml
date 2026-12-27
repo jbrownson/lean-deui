@@ -1,0 +1,204 @@
+name: Native authoritative Lean graph CLI and editor
+on:
+  push:
+    branches: [dot/complete-progred]
+    paths:
+      - '.github/workflows/progred-lean-authoritative.yml'
+      - 'Progred/LeanSyntax.lean'
+      - 'Progred/LeanCompile.lean'
+      - 'Progred/LeanAuthoritative.lean'
+      - 'Progred/LeanImportMain.lean'
+      - 'Progred/LeanData.lean'
+      - 'Progred/Main.lean'
+      - 'Spike/LeanAuthoritativeCheck.lean'
+      - 'Spike/Play.lean'
+      - 'lakefile.lean'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: progred-lean-authoritative-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  native:
+    if: github.ref == 'refs/heads/dot/complete-progred'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    env:
+      LEAN_NUM_THREADS: "2"
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - name: Host prerequisites
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends build-essential zstd libharfbuzz-dev libicu-dev pkg-config
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/lean-4.34.0-linux.tar.zst
+          key: lean-native-caaa98356098c85dc0fcbbd28e1ec66f39eb6551829972b752ff20e1286b646b
+      - name: Verify exact official Lean toolchain
+        run: |
+          set -euo pipefail
+          test "$(cat lean-toolchain)" = 'leanprover/lean4:v4.34.0'
+          archive="$RUNNER_TEMP/lean-4.34.0-linux.tar.zst"
+          if [ ! -f "$archive" ]; then
+            curl --fail --location --retry 3 https://github.com/leanprover/lean4/releases/download/v4.34.0/lean-4.34.0-linux.tar.zst --output "$archive"
+          fi
+          echo "caaa98356098c85dc0fcbbd28e1ec66f39eb6551829972b752ff20e1286b646b  $archive" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/lean-native"
+          tar --zstd -xf "$archive" -C "$RUNNER_TEMP/lean-native" --strip-components=1
+          "$RUNNER_TEMP/lean-native/bin/lean" --version | grep -F 'version 4.34.0'
+          echo "$RUNNER_TEMP/lean-native/bin" >> "$GITHUB_PATH"
+      - name: Build actual native CLI/headless editor and new acceptance
+        run: |
+          set -euo pipefail
+          mkdir -p authoritative-evidence
+          git rev-parse HEAD > authoritative-evidence/source-commit.txt
+          lake build progred_lean progred_play lean_authoritative_check toolpath_check 2>&1 | tee authoritative-evidence/build.log
+          lake build 2>&1 | tee authoritative-evidence/library-build.log
+          .lake/build/bin/toolpath_check 2>&1 | tee authoritative-evidence/normal-toolpath.log
+      - name: Production import, snapshot compatibility, native editor interaction
+        run: |
+          set -euo pipefail
+          base="$PWD"
+          work="$base/.authoritative-work"
+          mkdir -p "$work/Progred" "$work/.lake/build/lib" "$work/evidence/editor" "$work/evidence/natural"
+          cp -a "$base/.lake/build/lib/lean" "$work/.lake/build/lib/lean"
+          cp Progred/Toolpaths.lean "$work/Progred/Toolpaths.lean"
+          cd "$work"
+          cli="$base/.lake/build/bin/progred_lean"
+          editor="$base/.lake/build/bin/lean_authoritative_check"
+          player="$base/.lake/build/bin/progred_play"
+          if "$cli" import-authoritative Progred/Toolpaths.lean Progred/Toolpaths.lean.gid >evidence/untrusted.log 2>&1; then
+            echo 'Trusted import was not required'; exit 1
+          fi
+          grep -F 'requires --trusted' evidence/untrusted.log
+          test ! -e Progred/Toolpaths.lean.gid
+          "$cli" import-authoritative Progred/Toolpaths.lean Progred/Toolpaths.lean.gid --trusted 2>&1 | tee evidence/import.log
+          "$cli" export Progred/Toolpaths.lean.gid evidence/original-export.lean
+          cmp Progred/Toolpaths.lean evidence/original-export.lean
+          "$cli" check Progred/Toolpaths.lean.gid --trusted 2>&1 | tee evidence/check-original.log
+          grep -F 'No source reparse' evidence/check-original.log
+          # Ordinary source-snapshot mode remains independently usable.
+          "$cli" import Progred/Toolpaths.lean evidence/snapshot.gid 2>&1 | tee evidence/snapshot-import.log
+          "$cli" export evidence/snapshot.gid evidence/snapshot-export.lean
+          cmp Progred/Toolpaths.lean evidence/snapshot-export.lean
+          "$cli" check evidence/snapshot.gid --trusted 2>&1 | tee evidence/snapshot-check.log
+          grep -F 'normal text frontend' evidence/snapshot-check.log
+          # Ambiguous source authority is rejected for both compile paths.
+          for input in Progred/Toolpaths.lean Progred/Toolpaths.lean.gid; do
+            if "$cli" compile "$input" evidence/collision.olean --trusted >evidence/collision.log 2>&1; then
+              echo 'Duplicate source authority accepted'; exit 1
+            fi
+            grep -F 'Ambiguous authoritative module' evidence/collision.log
+            test ! -e evidence/collision.olean
+          done
+          "$player" --slim Progred/Toolpaths.lean.gid "%1200,900" > evidence/headless-open.log
+          grep -F 'Module imports' evidence/headless-open.log
+          "$editor" verify Progred/Toolpaths.lean Progred/Toolpaths.lean.gid evidence/editor 2>&1 | tee evidence/editor-test.log
+          test "$(cat evidence/editor/verified.txt)" = true
+          # A production import need not have a tolerance literal, or any
+          # editable token at all; ordinary source libraries are not rewritten.
+          cat > NoNumeric.lean <<'EOF'
+          namespace NoNumeric
+          def identity (n : Nat) := n
+          theorem same (n : Nat) : identity n = n := rfl
+          end NoNumeric
+          EOF
+          "$cli" import-authoritative NoNumeric.lean NoNumeric.lean.gid --trusted 2>&1 | tee evidence/no-numeric-import.log
+          grep -F '0 editable numeric tokens' evidence/no-numeric-import.log
+          "$cli" export NoNumeric.lean.gid evidence/no-numeric-export.lean
+          cmp NoNumeric.lean evidence/no-numeric-export.lean
+          mv NoNumeric.lean evidence/no-numeric-source.lean
+          "$cli" compile NoNumeric.lean.gid .lake/build/lib/lean/NoNumeric.olean --trusted 2>&1 | tee evidence/no-numeric-compile.log
+          # Additional generic ordinary/natural literal, same editor path.
+          cat > AuthoritativeLiterals.lean <<'EOF'
+          namespace AuthoritativeLiterals
+          def answer : Nat := 7
+          def another : Float := 1e-6
+          end AuthoritativeLiterals
+          EOF
+          "$cli" import-authoritative AuthoritativeLiterals.lean AuthoritativeLiterals.lean.gid --trusted 2>&1 | tee evidence/natural-import.log
+          "$editor" natural AuthoritativeLiterals.lean.gid evidence/natural/AuthoritativeLiterals.lean.gid 2>&1 | tee evidence/natural-test.log
+          mv AuthoritativeLiterals.lean evidence/natural/normal-source.lean
+          mv AuthoritativeLiterals.lean.gid evidence/natural/original.lean.gid
+          cp evidence/natural/AuthoritativeLiterals.lean.gid AuthoritativeLiterals.lean.gid
+          "$cli" compile AuthoritativeLiterals.lean.gid .lake/build/lib/lean/AuthoritativeLiterals.olean --trusted 2>&1 | tee evidence/natural-compile.log
+          "$cli" export AuthoritativeLiterals.lean.gid evidence/natural/edited-export.lean
+          python3 - <<'PY'
+          from pathlib import Path
+          b=Path("evidence/natural/normal-source.lean").read_bytes()
+          assert Path("evidence/natural/edited-export.lean").read_bytes()==b.replace(b":= 7",b":= 8")
+          PY
+      - name: Actual editor-produced GID as sole authority, ordinary downstream stock and export
+        run: |
+          set -euo pipefail
+          base="$PWD"
+          cd "$base/.authoritative-work"
+          lib="$PWD/.lake/build/lib/lean"
+          cli="$base/.lake/build/bin/progred_lean"
+          mkdir -p evidence/normal-artifacts evidence/direct-artifact/Progred evidence/plain/Progred
+          mv Progred/Toolpaths.lean evidence/normal-source.lean
+          mv Progred/Toolpaths.lean.gid evidence/original.lean.gid
+          cp evidence/editor/Toolpaths.lean.gid Progred/Toolpaths.lean.gid
+          find "$lib/Progred" -maxdepth 1 -type f -name 'Toolpaths.*' -exec mv -t evidence/normal-artifacts {} +
+          test -z "$(find "$lib/Progred" -maxdepth 1 -name 'Toolpaths.*' -print -quit)"
+          test ! -e Progred/Toolpaths.lean
+          if "$cli" check Progred/Toolpaths.lean.gid >evidence/untrusted-check.log 2>&1; then
+            echo 'Trusted check was not required'; exit 1
+          fi
+          "$cli" check Progred/Toolpaths.lean.gid --trusted 2>&1 | tee evidence/check-edited.log
+          grep -F 'No source reparse' evidence/check-edited.log
+          "$cli" compile Progred/Toolpaths.lean.gid "$lib/Progred/Toolpaths.olean" --trusted 2>&1 | tee evidence/compile-direct.log
+          grep -F 'no source parser' evidence/compile-direct.log
+          if "$cli" compile evidence/editor/invalid.lean.gid evidence/invalid.olean --trusted >evidence/invalid-compile.log 2>&1; then
+            echo 'Invalid edited token was accepted'; exit 1
+          fi
+          grep -F 'Invalid scientific literal at source anchor' evidence/invalid-compile.log
+          test ! -e evidence/invalid.olean
+          "$cli" export Progred/Toolpaths.lean.gid evidence/plain/Progred/Toolpaths.lean
+          cmp evidence/plain/Progred/Toolpaths.lean evidence/editor/Toolpaths-export.lean
+          python3 - <<'PY'
+          from pathlib import Path
+          before=Path('evidence/normal-source.lean').read_bytes()
+          after=Path('evidence/plain/Progred/Toolpaths.lean').read_bytes()
+          assert before.count(b'1e-12')==1 and after==before.replace(b'1e-12',b'1e-8')
+          PY
+          sha256sum "$lib/Progred/Toolpaths.olean" "$lib/Progred/CAD.olean" > evidence/direct-artifact-hashes.txt
+          cat > evidence/Downstream.lean <<'EOF'
+          import Progred.Toolpaths
+          import NoNumeric
+          import AuthoritativeLiterals
+          open Progred.CAD
+          example (f : Point → Point) (rows : Rows) :
+              (mapPaths f rows).length = rows.length := mapPaths_rows f rows
+          #guard (unitDirection ⟨1.000000001,0,0⟩)
+          #guard (AuthoritativeLiterals.answer == 8)
+          example (n : Nat) : NoNumeric.identity n = n := NoNumeric.same n
+          EOF
+          LEAN_PATH="$lib" lean evidence/Downstream.lean 2>&1 | tee evidence/downstream-direct.log
+          mkdir -p Spike
+          cp "$base/Spike/ToolpathCheck.lean" Spike/ToolpathCheck.lean
+          LEAN_PATH="$lib" lean --run Spike/ToolpathCheck.lean 2>&1 | tee evidence/downstream-toolpaths.log
+          sha256sum -c evidence/direct-artifact-hashes.txt
+          find "$lib/Progred" -maxdepth 1 -type f -name 'Toolpaths.*' -exec mv -t evidence/direct-artifact/Progred {} +
+          test -s evidence/direct-artifact/Progred/Toolpaths.olean
+          test -z "$(find "$lib/Progred" -maxdepth 1 -name 'Toolpaths.*' -print -quit)"
+          # Ordinary stock compiler in separate source tree, same module name.
+          (
+            cd evidence/plain
+            LEAN_PATH="$lib" lean -o "$lib/Progred/Toolpaths.olean" Progred/Toolpaths.lean
+          ) 2>&1 | tee evidence/plain-compile.log
+          LEAN_PATH="$lib" lean evidence/Downstream.lean 2>&1 | tee evidence/downstream-plain.log
+          printf 'true\n' > evidence/production-verified.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: progred-production-authoritative-editor
+          retention-days: 3
+          compression-level: 3
+          path: |
+            authoritative-evidence/
+            .authoritative-work/evidence/
+          include-hidden-files: true

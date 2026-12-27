@@ -2,7 +2,7 @@ name: Progred experimental WebAssembly
 on:
   push:
     branches: [dot/complete-progred]
-    paths: ['.github/workflows/progred-wasm.yml', 'studies/wasm-port/**', '!studies/wasm-port/text-port/**', '!studies/wasm-port/recovery/WasmDomainChecks.lean', '!studies/wasm-port/recovery/domain-compatibility.py', '!studies/wasm-port/recovery/WasmSourceChecks.lean', '!studies/wasm-port/recovery/source-reader-compatibility.py', 'studies/browser-text/core.js', 'studies/browser-text/library.js', 'studies/browser-text/lean-bridge.c', 'Progred/Cards.lean', 'Progred/Display.lean', 'Progred/Boxed.lean', 'Progred/NativeField.lean', 'Progred/ProgressiveRaster.lean', 'Spike/ProgressiveScheduleCheck.lean', 'Progred/CAD.lean', 'Progred/ColumnSpecialization.lean', 'Progred/Symbolic.lean', 'Progred/Prelude.lean', 'Progred/Builtin.lean', 'Progred/Skinny.lean', 'Progred/Outside.lean', 'Progred/GidText/Token.lean', 'Spike/StockMemoChecks.lean', 'examples/fidget-cube.gid']
+    paths: ['.github/workflows/progred-wasm.yml', 'studies/wasm-port/**', '!studies/wasm-port/text-port/**', '!studies/wasm-port/recovery/WasmDomainChecks.lean', '!studies/wasm-port/recovery/domain-compatibility.py', '!studies/wasm-port/recovery/WasmSourceChecks.lean', '!studies/wasm-port/recovery/source-reader-compatibility.py', 'studies/browser-text/core.js', 'studies/browser-text/library.js', 'studies/browser-text/lean-bridge.c', 'Progred/Cards.lean', 'Progred/Display.lean', 'Progred/LeanData.lean', 'Progred/Boxed.lean', 'Progred/NativeField.lean', 'Progred/ProgressiveRaster.lean', 'Spike/ProgressiveScheduleCheck.lean', 'Progred/CAD.lean', 'Progred/ColumnSpecialization.lean', 'Progred/Symbolic.lean', 'Progred/Prelude.lean', 'Progred/Builtin.lean', 'Progred/Skinny.lean', 'Progred/Outside.lean', 'Progred/GidText/Token.lean', 'Spike/StockMemoChecks.lean', 'examples/fidget-cube.gid']
   workflow_dispatch:
     inputs:
       profile:
@@ -171,6 +171,7 @@ jobs:
             test -s project/wasm-production-overlay.json
             test -s project/wasm-projection-overlay.json
             cmp project/Progred/Cards.lean "$GITHUB_WORKSPACE/Progred/Cards.lean"
+            cmp project/Progred/LeanData.lean "$GITHUB_WORKSPACE/Progred/LeanData.lean"
             cmp project/examples/fidget-cube.gid "$GITHUB_WORKSPACE/examples/fidget-cube.gid"
             python3 recovery/verify-token-source.py "$GITHUB_WORKSPACE/Progred/GidText/Token.lean" project/Progred/GidText/Token.lean
           else
