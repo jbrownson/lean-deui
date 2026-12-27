@@ -1,4 +1,5 @@
 import Progred.NativeField
+import Progred.StockRender
 import Progred.LeanData
 import Progred.Window
 import Progred.Completion
@@ -166,10 +167,31 @@ structure StockBaseKey where
 def StockBaseKey.of (f : Symbolic.Field) (size : Float) (n : Nat) : StockBaseKey :=
   ⟨Symbolic.exportExpr f.expression,size.toBits,n⟩
 
+/-- Complete input to the *sampled-display* illumination kernel.
+Every request first stamps its current authored radius and path rows; the
+resulting immutable grid is the entire spatial input to SymmetricStock.field.
+Represent every height bit and missing sample exactly, not a hash, a graph
+identity, a rounded dimension, or a prior depth/color. Equal sampled grids
+from distinct paths legitimately have equal previews at this resolution.
+The camera, lattice interpolation and light coefficients are fixed by code. -/
+structure StockLightKey where
+  sizeBits : UInt64
+  n : Nat
+  resolution : Nat
+  heights : Array (Option UInt64)
+  deriving DecidableEq
+
+def StockLightKey.of (size : Float) (n resolution : Nat)
+    (grid : Array (Option Float)) : StockLightKey :=
+  ⟨size.toBits,n,resolution,grid.map (Option.map Float.toBits)⟩
+
 structure StockBaseMemo where
   entries : List (StockBaseKey × Array (Option Float)) := []
   hits : Nat := 0
   misses : Nat := 0
+  lightEntries : List (StockLightKey × Array (Option StockRender.Lighting)) := []
+  lightHits : Nat := 0
+  lightMisses : Nat := 0
 
 /-- Four bounded entries: two sizes and the two original sampling lattices.
 Invalid sampling domains do not create entries; large graphs are sampled
@@ -183,7 +205,7 @@ def StockBaseMemo.base (m : StockBaseMemo) (f : Symbolic.Field) (size : Float)
     if let some (_, grid) := m.entries.find? (fun e => decide (e.1 = key)) then
       let rest := m.entries.filter (fun e => decide (e.1 ≠ key))
       return (grid,{m with entries := ((key,grid) :: rest).take 4, hits := m.hits+1})
-  let grid := CAD.stockBaseGrid f.run size n
+  let grid := StockRender.baseFrozen f size n
   let entries := if retain then ((key,grid) :: m.entries).take 4 else m.entries
   return (grid,{m with entries, misses := m.misses+1})
 
@@ -209,15 +231,58 @@ def stockGraphics (r : Prelude.StockPreviewRequest)
   | some gs => .ok gs
   | none => .error [⟨0, "Expected a list of drawing shapes"⟩]
 
-/-- Every request that needs a grid stamps the current authored radius and
-rows, even on a base hit. No sampled cut, raster or controller program is
-reused by this memo. The existing independent syntax cache is unchanged. -/
+/-- Two bounded illumination entries. Only a complete valid sampled
+    geometry key can hit; material is deliberately not a light input.
+    Each entry contains at most 64² exact height words and 160² samples,
+    no authored path graph or per-segment raster copies. -/
+private def StockBaseMemo.light (m : StockBaseMemo) (size : Float) (n resolution : Nat)
+    (cut : Array (Option Float)) : Array (Option StockRender.Lighting) × StockBaseMemo :=
+  if n != 64 || cut.size != n*n || resolution == 0 || resolution > 160 ||
+      !CAD.stockBaseValid size n then (#[],m)
+  else
+    let key := StockLightKey.of size n resolution cut
+    if let some (_,samples) := m.lightEntries.find? (fun e => decide (e.1 = key)) then
+      let rest := m.lightEntries.filter (fun e => decide (e.1 ≠ key))
+      (samples,{m with lightEntries := ((key,samples)::rest).take 2,
+        lightHits := m.lightHits+1})
+    else
+      let stock := StockRender.PackedStock.of (CAD.symmetricStockFromGrid size n cut)
+      let samples := StockRender.lightGrid stock.field size resolution
+      if samples.size != resolution*resolution then (#[],m)
+      else (samples,{m with lightEntries := ((key,samples)::m.lightEntries).take 2,
+        lightMisses := m.lightMisses+1})
+
+/-- Exact prepared stamping for current radius and rows on every request.
+Retained illumination is only the color-independent part of the existing
+sampled six-face display; all actual cutter/review/export paths are unchanged.
+Path errors and the legacy empty/invalid fallback use the original reference. -/
 def StockBaseMemo.ask (m : StockBaseMemo) (r : Prelude.StockPreviewRequest) :
     LayerAnswer × StockBaseMemo :=
   if !stockCacheable r then (stockGraphics r,m)
   else
-    let (grid,next) := m.base r.field r.size r.view.gridSize
-    (stockGraphics r (some grid),next)
+    match r.paths with
+    | .error _ => (stockGraphics r,m)
+    | .ok rows =>
+      let n := r.view.gridSize
+      let (grid,next) := m.base r.field r.size n
+      let cut := StockRender.stampPrepared grid r.size r.radius rows n
+      if cut.size != n*n then (stockGraphics r,m)
+      else
+        match r.view with
+        | .passes =>
+          let values := Prelude.knurlPreviewWithGrid r.size r.material r.paths (fun _ => cut)
+          let answer : LayerAnswer := match values.mapM Graphic.read with
+            | some gs => .ok gs
+            | none => .error [⟨0, "Expected a list of drawing shapes"⟩]
+          (answer,next)
+        | .sixFace resolution =>
+          let (samples,lit) := next.light r.size n resolution cut
+          let pixels := StockRender.recolor samples r.material
+          if pixels.size != resolution*resolution then (stockGraphics r (some grid),next)
+          else
+            match Prelude.compactRaster 0 0 360 360 resolution resolution (StockRender.rgba pixels) with
+            | some image => (.ok [image],lit)
+            | none => (stockGraphics r (some grid),next)
 
 /-- Raw answers for the preceding pass, each under the exact commands and
 term that produced it (Evaluation.answers_ok). The small additional memo
@@ -250,8 +315,15 @@ unsafe def runLayerMaybeProgress (rt : Run.Runtime) (cache : IO.Ref Projections)
     cache.modify fun p => {p with machining := next}
     return some answer
   | .ok (.stock request) =>
+    if let some p := progress then
+      if !(← p.isCurrent) then return none
     let current ← cache.get
     let (answer,next) := current.stock.ask request
+    -- The single projection worker may finish an old numerical sample
+    -- after a newer edit. Cancel the publication/cache install; the
+    -- independent generation guard in the owner still checks all replies.
+    if let some p := progress then
+      if !(← p.isCurrent) then return none
     cache.modify fun p => {p with stock := next}
     return some answer
 

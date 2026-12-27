@@ -68,3 +68,15 @@ replace_exact('Progred/WasmSession.lean','  startIn rt source preset',
 # Confirmed canonical spelling stack overflow; kernel-proved compiler rewrite
 # preserves the existing definitional equations used by downstream proofs.
 replace_exact('Progred/GidText/Token.lean', "/-! ## Reading -/", "/-- Stack-safe spelling: append each piece and its exact word separator to\nthe reverse accumulator, then reverse once. The specification above is\nunchanged and the theorem below identifies the two byte-for-byte. -/\ndef spellFast.go : List Piece → List Char → List Char\n  | [], acc => acc.reverse\n  | p :: rest, acc =>\n    let chunk := p.chars ++ (if p.wordy && (rest.head?.any (·.wordy)) then [' '] else [])\n    go rest (List.reverseAux chunk acc)\n\ndef spellFast (ps : List Piece) : List Char := spellFast.go ps []\n\nprivate theorem spellFast_go_eq (ps : List Piece) (acc : List Char) :\n    spellFast.go ps acc = acc.reverse ++ spell ps := by\n  induction ps generalizing acc with\n  | nil => simp [spellFast.go, spell]\n  | cons p rest ih =>\n    rw [spellFast.go, ih]\n    simp [List.reverseAux_eq, List.append_assoc, spell]\n\ntheorem spellFast_eq (ps : List Piece) : spellFast ps = spell ps := by\n  simp [spellFast, spellFast_go_eq]\n\n/-- Use the proved stack-safe algorithm in compiled code, retaining the original\nspecification for kernel reduction and existing proofs. -/\n@[csimp] theorem spell_eq_spellFast : @spell = @spellFast :=\n  funext (fun ps => (spellFast_eq ps).symm)\n\n/-! ## Reading -/")
+
+# CI inspection of the actual session's outside memo, after visible settling.
+# The production static worker does not allow this diagnostic operation.
+replace_exact('Progred/WasmSession.lean','  runtime : Run.Runtime\n',
+    '  runtime : Run.Runtime\n  projectionCache : IO.Ref Outside.Projections\n')
+replace_exact('Progred/WasmSession.lean',
+    '  let effects := Outside.editsAsync rt (← IO.mkRef []) (← IO.mkRef {}) a files .none\n',
+    '  let cache ← IO.mkRef ({} : Outside.Projections)\n  let effects := Outside.editsAsync rt (← IO.mkRef []) cache a files .none\n')
+replace_exact('Progred/WasmSession.lean','session.set (some ⟨w.sent, effects, a, rt⟩)',
+    'session.set (some ⟨w.sent, effects, a, rt, cache⟩)')
+replace_exact('Progred/WasmSession.lean','  else if op == "checkProgressiveReference" then',
+    '  else if op == "checkStockPreview" then\n    emit (← WasmForwardChecks.checkStockPreview s.runtime s.window.m.doc (← s.projectionCache.get).stock)\n  else if op == "checkProgressiveReference" then')

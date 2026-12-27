@@ -109,8 +109,8 @@ def scientific (s : String) : Bool :=
 
 def LiteralMode.accepts (m : LiteralMode) (s : String) : Bool :=
   match m with
-  | .natural => natural s
-  | .scientific => scientific s
+  | .natural => Progred.LeanAuthoritative.natural s
+  | .scientific => Progred.LeanAuthoritative.scientific s
 
 structure EditableLiteral where
   token : TokenEdit

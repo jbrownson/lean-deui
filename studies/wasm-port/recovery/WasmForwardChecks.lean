@@ -90,4 +90,48 @@ unsafe def checkProgressiveReference (rt : Run.Runtime) (m : Model) : IO Json :=
   return Json.mkObj [("rgba",toJson (WebWire.hexBytes rgba)),("gcode",toJson program.gcode),
     ("deferredDisplayOrder",toJson order)]
 
+/-- Independent original stock and checked review from the actual edited
+GID. Only the harness calls this after a visible settled frame. It never
+supplies the projection's raster or mutates the session's production memo. -/
+unsafe def checkStockPreview (rt : Run.Runtime) (doc : Document)
+    (memo : Outside.StockBaseMemo) : IO Json := do
+  let layer ← CamExport.eval rt doc "machined cube preview" [] Prelude.LayerOutput
+    (mkConst ``Prelude.LayerOutput)
+  let .stock r := layer | throw (IO.userError "Expected typed actual stock preview")
+  let .sixFace resolution := r.view | throw (IO.userError "Expected six-face request")
+  let .ok rows := r.paths | throw (IO.userError "Expected checked authored rows")
+  let task ← IO.mkRef (fun (_ : Unit) =>
+    let stock := CAD.symmetricStock r.field.run r.size r.radius rows 64
+    Prelude.implicitRGBA stock.field r.size r.material resolution)
+  let start ← IO.monoMsNow
+  let action ← task.get
+  let result ← IO.mkRef (action ())
+  let stop ← IO.monoMsNow
+  let some rgba ← result.get | throw (IO.userError "Invalid original stock raster")
+  let planned ← CamExport.eval rt doc "machining program" [Value.u64 0]
+    CAD.ProgramResult (mkConst ``CAD.ProgramResult)
+  let program ← match planned with
+    | .ok p => pure p
+    | .error e => throw (IO.userError e)
+  let pointEq := fun (a b : CAD.Point) =>
+    a.x.toBits == b.x.toBits && a.y.toBits == b.y.toBits && a.z.toBits == b.z.toBits
+  let sameRows := program.finish.length == rows.length &&
+    (program.finish.zip rows).all (fun (a,b) =>
+      a.length == b.length && (a.zip b).all (fun (p,q) => pointEq p q))
+  let candidate ← match CAD.planFromGrid
+      (Symbolic.sampleGridFrozen r.field program.setup program.face) program.setup with
+    | .ok p => pure p
+    | .error e => throw (IO.userError e)
+  let parity ← match CAD.sampledPlanGcodeParity program candidate with
+    | .ok ok => pure ok
+    | .error e => throw (IO.userError e)
+  return Json.mkObj [("resolution",toJson resolution),("rgba",toJson (WebWire.hexBytes rgba)),
+    ("paths",toJson rows.length),("pointsPerPass",toJson ((rows.head?.map List.length).getD 0)),
+    ("sizeBits",toJson (toString r.size.toBits.toNat)),("material",toJson r.material),
+    ("referenceMs",toJson (stop-start)),("baseHits",toJson memo.hits),("baseMisses",toJson memo.misses),
+    ("lightHits",toJson memo.lightHits),("lightMisses",toJson memo.lightMisses),
+    ("lightEntries",toJson memo.lightEntries.length),("gcode",toJson program.gcode),
+    ("verified",toJson (sameRows && parity && rgba.size == resolution*resolution*4 &&
+      memo.lightEntries.length ≤ 2))]
+
 end Progred.WasmForwardChecks

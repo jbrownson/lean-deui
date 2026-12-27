@@ -2,7 +2,7 @@ name: Progred experimental WebAssembly
 on:
   push:
     branches: [dot/complete-progred]
-    paths: ['.github/workflows/progred-wasm.yml', 'studies/wasm-port/**', '!studies/wasm-port/text-port/**', '!studies/wasm-port/recovery/WasmDomainChecks.lean', '!studies/wasm-port/recovery/domain-compatibility.py', '!studies/wasm-port/recovery/WasmSourceChecks.lean', '!studies/wasm-port/recovery/source-reader-compatibility.py', 'studies/browser-text/core.js', 'studies/browser-text/library.js', 'studies/browser-text/lean-bridge.c', 'Progred/Cards.lean', 'Progred/Display.lean', 'Progred/LeanData.lean', 'Progred/Boxed.lean', 'Progred/NativeField.lean', 'Progred/ProgressiveRaster.lean', 'Spike/ProgressiveScheduleCheck.lean', 'Progred/CAD.lean', 'Progred/ColumnSpecialization.lean', 'Progred/Symbolic.lean', 'Progred/Prelude.lean', 'Progred/Builtin.lean', 'Progred/Skinny.lean', 'Progred/Outside.lean', 'Progred/GidText/Token.lean', 'Spike/StockMemoChecks.lean', 'examples/fidget-cube.gid']
+    paths: ['.github/workflows/progred-wasm.yml', 'studies/wasm-port/**', '!studies/wasm-port/text-port/**', '!studies/wasm-port/recovery/WasmDomainChecks.lean', '!studies/wasm-port/recovery/domain-compatibility.py', '!studies/wasm-port/recovery/WasmSourceChecks.lean', '!studies/wasm-port/recovery/source-reader-compatibility.py', 'studies/browser-text/core.js', 'studies/browser-text/library.js', 'studies/browser-text/lean-bridge.c', 'Progred/Cards.lean', 'Progred/Display.lean', 'Progred/LeanData.lean', 'Progred/Boxed.lean', 'Progred/NativeField.lean', 'Progred/ProgressiveRaster.lean', 'Spike/ProgressiveScheduleCheck.lean', 'Progred/CAD.lean', 'Progred/ColumnSpecialization.lean', 'Progred/StockRender.lean', 'Progred/Symbolic.lean', 'Progred/Prelude.lean', 'Progred/Builtin.lean', 'Progred/Skinny.lean', 'Progred/Outside.lean', 'Progred/GidText/Token.lean', 'Spike/StockMemoChecks.lean', 'examples/fidget-cube.gid']
   workflow_dispatch:
     inputs:
       profile:
@@ -250,6 +250,12 @@ jobs:
           set -o pipefail
           WASM_PAGE="editor.html?aot=1&forward=1&document=fidget-cube&text=$PROGRED_WASM_TEXT&progressive=1" python3 -u recovery/measured.py python3 -u browser-spike/run.py 2>&1 | tee recovery/ci-browser-progressive.log
           python3 -c 'import json; r=json.load(open("browser-spike/editor-progressive-evidence.json")); assert r["verified"] and r["actualProgressive"] and r["exactFinalRaster"] and r["exactTypedGcode"]'
+      - name: Actual edited sampled stock production timing and exact GID/raster/review parity
+        if: env.PROGRED_WASM_PROFILE == 'current'
+        run: |
+          set -o pipefail
+          WASM_PAGE="editor.html?aot=1&forward=1&document=fidget-cube&text=$PROGRED_WASM_TEXT&stockProduction=1" python3 -u recovery/measured.py python3 -u browser-spike/run.py 2>&1 | tee recovery/ci-stock-production-browser.log
+          python3 -c 'import json; r=json.load(open("browser-spike/editor-stock-production-evidence.json")); assert r["verified"] and r["exactStockReference"] and r["exactTypedGcode"] and r["exactGidUndo"] and r["boundedLightMemo"]'
       - uses: actions/upload-artifact@v4
         if: always()
         with:

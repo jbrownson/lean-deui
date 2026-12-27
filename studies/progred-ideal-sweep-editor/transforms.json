@@ -1,0 +1,37 @@
+[
+  {
+    "file": "Progred/Prelude.lean",
+    "old": "inductive LayerOutput where",
+    "next": "/-- Ideal volumetric finishing, independent of the sampled stock view.\nPure typed field plus ordinary authored independent path rows. -/\nstructure IdealSweepRequest where\n  field : Symbolic.Field\n  size : Float\n  radius : Float\n  material : String\n  paths : CAD.PathAnswer\n  resolution : Nat\n\ninductive LayerOutput where"
+  },
+  {
+    "file": "Progred/Prelude.lean",
+    "old": "  | stock (request : StockPreviewRequest)\n  deriving Inhabited",
+    "next": "  | stock (request : StockPreviewRequest)\n  | idealSweep (request : IdealSweepRequest)\n  deriving Inhabited"
+  },
+  {
+    "file": "Progred/Prelude.lean",
+    "old": "def layerOutput [ToLayer α] (v : α) : LayerOutput := ToLayer.output v",
+    "next": "def idealSweptSurfacePreview (f : Symbolic.Field) (size radius : Float)\n    (material : String) (paths : CAD.PathAnswer) (resolution : Nat) : LayerOutput :=\n  .idealSweep ⟨f,size,radius,material,paths,resolution⟩\n\ndef layerOutput [ToLayer α] (v : α) : LayerOutput := ToLayer.output v"
+  },
+  {
+    "file": "Progred/Builtin.lean",
+    "old": "  ⟨cell! \"8f5a7c91d8d54b9ea11c570c00000007\", \"knurled stock preview request\", [(cell! \"8f5a7c91d8d54b9ea11c570c00000008\", \"solid\"), (cell! \"8f5a7c91d8d54b9ea11c570c00000009\", \"size\"), (cell! \"8f5a7c91d8d54b9ea11c570c0000000a\", \"radius\"), (cell! \"8f5a7c91d8d54b9ea11c570c0000000b\", \"material\"), (cell! \"8f5a7c91d8d54b9ea11c570c0000000c\", \"paths\"), (cell! \"8f5a7c91d8d54b9ea11c570c0000000d\", \"resolution\")], none⟩,",
+    "next": "  ⟨cell! \"8f5a7c91d8d54b9ea11c570c00000007\", \"knurled stock preview request\", [(cell! \"8f5a7c91d8d54b9ea11c570c00000008\", \"solid\"), (cell! \"8f5a7c91d8d54b9ea11c570c00000009\", \"size\"), (cell! \"8f5a7c91d8d54b9ea11c570c0000000a\", \"radius\"), (cell! \"8f5a7c91d8d54b9ea11c570c0000000b\", \"material\"), (cell! \"8f5a7c91d8d54b9ea11c570c0000000c\", \"paths\"), (cell! \"8f5a7c91d8d54b9ea11c570c0000000d\", \"resolution\")], none⟩,\n  ⟨cell! \"8f5a7c91d8d54b9ea11c570c0000000e\", \"ideal swept surface preview\", [(cell! \"8f5a7c91d8d54b9ea11c570c0000000f\", \"solid\"), (cell! \"8f5a7c91d8d54b9ea11c570c00000010\", \"size\"), (cell! \"8f5a7c91d8d54b9ea11c570c00000011\", \"radius\"), (cell! \"8f5a7c91d8d54b9ea11c570c00000012\", \"material\"), (cell! \"8f5a7c91d8d54b9ea11c570c00000013\", \"paths\"), (cell! \"8f5a7c91d8d54b9ea11c570c00000014\", \"resolution\")], none⟩,"
+  },
+  {
+    "file": "Progred/Skinny.lean",
+    "old": "  | \"knurled stock preview request\", #[f, s, r, m, p, n] => `((Progred.Prelude.knurledStockPreviewRequest $f $s $r $m $p $n))",
+    "next": "  | \"knurled stock preview request\", #[f, s, r, m, p, n] => `((Progred.Prelude.knurledStockPreviewRequest $f $s $r $m $p $n))\n  | \"ideal swept surface preview\", #[f, s, r, m, p, n] => `((Progred.Prelude.idealSweptSurfacePreview $f $s $r $m $p $n))"
+  },
+  {
+    "file": "Progred/Outside.lean",
+    "old": "import Progred.NativeField",
+    "next": "import Progred.NativeField\nimport Progred.IdealField"
+  },
+  {
+    "file": "Progred/Outside.lean",
+    "old": "  | .ok (.machining request) =>\n    let current ← cache.get",
+    "next": "  | .ok (.idealSweep request) =>\n    match progress with\n    | none => return some (.ok (← IdealField.fulfill request))\n    | some p => return (← IdealField.fulfillProgressive request p).map Except.ok\n  | .ok (.machining request) =>\n    let current ← cache.get"
+  }
+]

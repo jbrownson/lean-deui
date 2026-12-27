@@ -59,6 +59,19 @@ private def preserved (before after : Outside.StockBaseMemo) : Bool :=
 private def counters (m : Outside.StockBaseMemo) (hits misses count : Nat) : Bool :=
   m.hits == hits && m.misses == misses && m.entries.length == count
 
+private def lightCounters (m : Outside.StockBaseMemo) (hits misses count : Nat) : Bool :=
+  m.lightHits == hits && m.lightMisses == misses && m.lightEntries.length == count
+
+private def baseExact (m : Outside.StockBaseMemo) (r : Prelude.StockPreviewRequest) : Bool :=
+  let n := r.view.gridSize
+  let k := Outside.StockBaseKey.of r.field r.size n
+  m.entries.any fun (other,grid) =>
+    decide (other = k) && sameGrid grid (CAD.stockBaseGrid r.field.run r.size n)
+
+private def sameLightKeys (a b : Outside.StockBaseMemo) : Bool :=
+  decide (a.lightEntries.map Prod.fst = b.lightEntries.map Prod.fst) &&
+  lightCounters b a.lightHits a.lightMisses a.lightEntries.length
+
 private unsafe def renderOne (rt : Run.Runtime) (cache : IO.Ref Outside.Projections)
     (doc : Document) (name : String) (n rows : Nat) (tag : String) :
     IO (Outside.LayerAnswer × Prelude.StockPreviewRequest) := do
@@ -73,7 +86,7 @@ private unsafe def renderOne (rt : Run.Runtime) (cache : IO.Ref Outside.Projecti
   let elapsed := (← IO.monoMsNow)-t
   check (sameGraphics actual (reference r)) s!"Exact decoded Graphic parity failed: {tag}/{n}"
   let m := (← cache.get).stock
-  IO.println s!"STOCK_MEMO {tag} n={n} elapsed={elapsed}ms hits={m.hits} misses={m.misses} entries={m.entries.length}"
+  IO.println s!"STOCK_MEMO {tag} n={n} elapsed={elapsed}ms hits={m.hits} misses={m.misses} entries={m.entries.length} lightHits={m.lightHits} lightMisses={m.lightMisses} lightEntries={m.lightEntries.length}"
   return (actual,r)
 
 private unsafe def pair (rt : Run.Runtime) (cache : IO.Ref Outside.Projections)
@@ -123,7 +136,19 @@ private def checkKeys (r : Prelude.StockPreviewRequest) : IO Unit := do
     !evicted.entries.any (fun e => decide (e.1 = nextOldest))) "Bounded MRU eviction"
   let (bad,next) := evicted.base f1 minus 2
   check (bad.isEmpty && counters next 1 5 4 && preserved evicted next) "Invalid base mutated memo"
-  check (empty.entries.isEmpty && empty.hits == 0 && empty.misses == 0) "Cross-session state"
+  check (empty.entries.isEmpty && empty.hits == 0 && empty.misses == 0 &&
+    lightCounters empty 0 0 0) "Cross-session state"
+  -- Exact complete post-stamp sampled-display inputs, not a prior shade.
+  let g : Array (Option Float) := #[none,some plus,some minus]
+  let lk := Outside.StockLightKey.of 30 64 96 g
+  for other in [Outside.StockLightKey.of 30 64 96 #[some plus,some plus,some minus],
+                Outside.StockLightKey.of 30 64 96 #[none,some minus,some minus],
+                Outside.StockLightKey.of 30 64 96 #[none,some minus,some plus],
+                Outside.StockLightKey.of 30 64 96 #[none,some plus],
+                Outside.StockLightKey.of 30 64 48 g,
+                Outside.StockLightKey.of 30 36 96 g,
+                Outside.StockLightKey.of 36 64 96 g] do
+    check (decide (lk ≠ other)) "Lighting key lost an exact geometry input"
 
 unsafe def run (rt : Run.Runtime) (doc : Document) : IO Unit := do
   let density ← replaceControl doc "knurl density" (.u64 8)
@@ -134,26 +159,52 @@ unsafe def run (rt : Run.Runtime) (doc : Document) : IO Unit := do
   let cache ← IO.mkRef ({} : Outside.Projections)
   let ((a36,r36),(a64,r64)) ← pair rt cache doc "default" 18
   let initial := (← cache.get).stock
-  check (counters initial 0 2 2) "Expected two independent base misses"
+  check (counters initial 0 2 2 && lightCounters initial 0 1 1 &&
+    baseExact initial r36 && baseExact initial r64) "Expected exact frozen grid and illumination misses"
+  -- A separate actual evaluator cache retains the default illumination.
+  -- Material-only edit + undo must not retrace its rays.
+  let colorCache ← IO.mkRef ({stock := initial} : Outside.Projections)
+  let (b64,rb64) ← renderOne rt colorCache brass "machined cube preview" 64 18 "material-six-hit"
+  let recolored := (← colorCache.get).stock
+  check (rb64.material == "Brass C360" && !sameGraphics b64 a64 &&
+    counters recolored 1 2 2 && lightCounters recolored 1 1 1 &&
+    decide (recolored.lightEntries.map Prod.fst = initial.lightEntries.map Prod.fst))
+    "Material recoloring did not reuse exact illumination"
+  let (back64,_) ← renderOne rt colorCache doc "machined cube preview" 64 18 "material-six-undo"
+  check (sameGraphics back64 a64 && lightCounters (← colorCache.get).stock 2 1 1)
+    "Material undo did not restore exact decoded Graphic via retained light"
+  -- The generation can become obsolete after numeric work, before cache install.
+  let staleCache ← IO.mkRef ({stock := initial} : Outside.Projections)
+  let visits ← IO.mkRef (0 : Nat)
+  let current : IO Bool := do
+    let n ← visits.get
+    visits.set (n+1)
+    return n == 0
+  let progress : NativeField.Progress := ⟨1,current,fun _ _ _ => pure ()⟩
+  let staleAnswer ← Outside.runLayerMaybeProgress rt staleCache (← syntaxFor brass "machined cube preview") (some progress)
+  let staleMemo := (← staleCache.get).stock
+  check (staleAnswer.isNone && (← visits.get) == 2 && counters staleMemo 0 2 2 &&
+    preserved initial staleMemo && sameLightKeys initial staleMemo)
+    "Obsolete stock work was installed or published"
   checkKeys r36
   check (decide (key r36 ≠ key r64)) "Both lattice sizes must be retained"
   let ((d36,rd36),(d64,rd64)) ← pair rt cache density "density" 30
   let afterDensity := (← cache.get).stock
-  check (counters afterDensity 2 2 2 && preserved initial afterDensity)
+  check (counters afterDensity 2 2 2 && preserved initial afterDensity && lightCounters afterDensity 0 2 2)
     "Density must reuse immutable uncut grids"
   check (decide (key r36 = key rd36 ∧ key r64 = key rd64))
     "Authored density unexpectedly changed base key"
   check (!sameGraphics a36 d36 && !sameGraphics a64 d64)
     "Changed paths must change both rendered stock drawings"
   let ((t36,rt36),(t64,rt64)) ← pair rt cache radius "radius" 18
-  check (counters (← cache.get).stock 4 2 2 && preserved initial (← cache.get).stock)
+  check (counters (← cache.get).stock 4 2 2 && preserved initial (← cache.get).stock && lightCounters (← cache.get).stock 0 3 2)
     "Radius must reuse immutable base, not prior stamp"
   check (rt36.radius.toBits != r36.radius.toBits &&
     decide (key r36 = key rt36 ∧ key r64 = key rt64)) "Radius request/key mismatch"
   check (!sameGraphics a36 t36 || !sameGraphics a64 t64) "Changed radius reused old cuts"
   let (color,rColor) ← renderOne rt cache brass "knurl passes preview" 36 18 "material"
   check (rColor.material == "Brass C360" && decide (key r36 = key rColor) &&
-    !sameGraphics color a36 && counters (← cache.get).stock 5 2 2) "Material must recolor a fresh stamp"
+    !sameGraphics color a36 && counters (← cache.get).stock 5 2 2 && lightCounters (← cache.get).stock 0 3 2) "Top material must recolor a fresh stamp"
   let beforeInvalid := (← cache.get).stock
   let invalidLabel := (Graphic.read (Prelude.label 10 25 "Invalid dimensions" 15 0xde5746)).toList
   for name in ["knurl passes preview","machined cube preview"] do
@@ -163,26 +214,28 @@ unsafe def run (rt : Run.Runtime) (doc : Document) : IO Unit := do
   for r in [{r36 with radius := 0}, {r36 with paths := .error "no authored paths"},
             {r64 with paths := .error "no authored paths"}] do
     let (a,n) := beforeInvalid.ask r
-    check (sameGraphics a (reference r) && counters n 5 2 2 && preserved beforeInvalid n)
+    check (sameGraphics a (reference r) && counters n 5 2 2 && preserved beforeInvalid n && sameLightKeys beforeInvalid n)
       "Invalid request touched memo or changed label"
   let emptyPath := {r64 with paths := .ok [], view := .sixFace 8}
   let (emptyImage,next) := beforeInvalid.ask emptyPath
   check (sameGraphics emptyImage (reference emptyPath) && counters next 5 2 2 &&
-    preserved beforeInvalid next) "Empty six-face fallback sampled stock"
+    preserved beforeInvalid next && sameLightKeys beforeInvalid next) "Empty six-face fallback sampled stock"
   let (badImage,next) := beforeInvalid.ask {r64 with view := .sixFace 0}
   let boundsLabel := (Graphic.read (Prelude.label 18 32 "Invalid model bounds or resolution" 15 0xde5746)).toList
   check (sameGraphics badImage (.ok boundsLabel) && boundsLabel.length == 1 &&
-    counters next 5 2 2 && preserved beforeInvalid next) "Invalid image resolution changed label or memo"
-  check (counters (← cache.get).stock 5 2 2 && preserved initial (← cache.get).stock)
+    counters next 5 2 2 && preserved beforeInvalid next && sameLightKeys beforeInvalid next) "Invalid image resolution changed label or memo"
+  check (counters (← cache.get).stock 5 2 2 && preserved initial (← cache.get).stock &&
+    sameLightKeys beforeInvalid (← cache.get).stock)
     "Authored invalid controls mutated memo"
   let ((s36,rs36),(s64,rs64)) ← pair rt cache bigger "size" 18
-  check (counters (← cache.get).stock 5 4 4 && preserved initial (← cache.get).stock)
+  check (counters (← cache.get).stock 5 4 4 && preserved initial (← cache.get).stock &&
+    lightCounters (← cache.get).stock 0 4 2 && baseExact (← cache.get).stock rs36 && baseExact (← cache.get).stock rs64)
     "Size must miss both lattice keys and retain prior size"
   check (decide (key r36 ≠ key rs36 ∧ key r64 ≠ key rs64) &&
     !sameGraphics a36 s36 && !sameGraphics a64 s64) "Size reused old geometry"
   let ((u36,_),(u64,_)) ← pair rt cache doc "undo" 18
   check (counters (← cache.get).stock 7 4 4 && preserved initial (← cache.get).stock &&
-    sameGraphics a36 u36 && sameGraphics a64 u64) "Undo did not restore exact drawings"
-  IO.println "Exact authored stock memo, full keys, MRU, invalid guards, radius/paths, material, size and undo checked."
+    sameGraphics a36 u36 && sameGraphics a64 u64 && lightCounters (← cache.get).stock 0 5 2) "Undo did not restore exact drawings or bounded illumination"
+  IO.println "Exact authored frozen grids, prepared sweep, packed display, full keys, bounded illumination MRU, invalid guards, radius/paths, material recolor, size and undo checked."
 
 end Progred.StockMemoChecks

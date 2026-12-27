@@ -1,0 +1,112 @@
+name: Progred isolated native ideal swept-surface editor
+on:
+  push:
+    branches: [dot/complete-progred]
+    paths:
+      - '.github/workflows/progred-ideal-sweep-editor.yml'
+      - 'studies/progred-ideal-sweep-editor/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: progred-ideal-sweep-editor-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  native:
+    if: github.ref == 'refs/heads/dot/complete-progred'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      LEAN_NUM_THREADS: "2"
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0, persist-credentials: false}
+      - name: Stage exact pinned actual editor source and separate ideal fixture
+        run: |
+          set -euo pipefail
+          snapshot=ebc7919aa323654d0457a3b6935b6545aa900dd1
+          mkdir ideal-native
+          git archive "$snapshot" | tar -xf - -C ideal-native
+          mkdir -p ideal-native/ideal-evidence
+          printf '%s\n' "$snapshot" > ideal-native/ideal-evidence/source-commit.txt
+          git rev-parse "$snapshot^{tree}" > ideal-native/ideal-evidence/source-tree.txt
+          test "$(git rev-parse "$snapshot:Progred/CAD.lean")" = e495bbbd77ef5de623cc70b50688257417559240
+          test "$(git rev-parse "$snapshot:Progred/Toolpaths.lean")" = a4c678fa67a75296bba980d3bfe15b0cbe60b38f
+          test "$(git rev-parse "$snapshot:examples/fidget-cube.gid")" = 545151257aebc741d745cdc0a733beac8325fc4a
+          python3 studies/progred-ideal-sweep-editor/apply.py "$GITHUB_WORKSPACE" ideal-native
+          (
+            cd ideal-native
+            sha256sum lean-toolchain lakefile.lean Progred/CAD.lean Progred/Toolpaths.lean Progred/IdealSweep.lean Progred/IdealField.lean Progred/Prelude.lean Progred/Outside.lean Progred/Builtin.lean Progred/Skinny.lean Spike/IdealSweepChecks.lean examples/fidget-cube.gid examples/fidget-cube-ideal.gid > ideal-evidence/input-sha256.txt
+          )
+      - name: Host prerequisites
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends build-essential zstd libharfbuzz-dev libicu-dev pkg-config
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/lean-4.34.0-linux.tar.zst
+          key: lean-native-caaa98356098c85dc0fcbbd28e1ec66f39eb6551829972b752ff20e1286b646b
+      - name: Verify exact official native toolchain
+        run: |
+          set -euo pipefail
+          test "$(cat ideal-native/lean-toolchain)" = 'leanprover/lean4:v4.34.0'
+          archive="$RUNNER_TEMP/lean-4.34.0-linux.tar.zst"
+          if [ ! -f "$archive" ]; then
+            curl --fail --location --retry 3 https://github.com/leanprover/lean4/releases/download/v4.34.0/lean-4.34.0-linux.tar.zst --output "$archive"
+          fi
+          echo "caaa98356098c85dc0fcbbd28e1ec66f39eb6551829972b752ff20e1286b646b  $archive" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/lean-native"
+          tar --zstd -xf "$archive" -C "$RUNNER_TEMP/lean-native" --strip-components=1
+          "$RUNNER_TEMP/lean-native/bin/lean" --version | grep -F 'version 4.34.0'
+          echo "$RUNNER_TEMP/lean-native/bin" >> "$GITHUB_PATH"
+      - name: Build real native editor bridge and exact typed ideal projection
+        working-directory: ideal-native
+        run: |
+          set -euo pipefail
+          lean --version | tee ideal-evidence/lean-version.txt
+          lake build ideal_sweep_check progred_web 2>&1 | tee ideal-evidence/native-build.log
+          ! grep -Ei 'warning:.*declaration uses .sorry.' ideal-evidence/native-build.log
+          .lake/build/bin/ideal_sweep_check examples/fidget-cube-ideal.gid ideal-evidence 2>&1 | tee ideal-evidence/native-check.log
+          sha256sum -c ideal-evidence/input-sha256.txt
+      - name: Exact cross-backend raster hashes from verified swept study
+        working-directory: ideal-native
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          from hashlib import sha256
+          import struct,zlib,json
+          # Prior verified actual Lean low reference + full Node flat/BVH96
+          # and actual Chromium Worker96/160, run52048186984.
+          expected={
+            'default-96':'9c5ee6bf9c5b596487928bdee823a0dcfd7214918bdc6c773b018800b6e07623',
+            'density10-96':'6ada2bf9cf77a020c992d7ca2040daa1fe28e7a8335a45b56b9929c68f62fe47',
+            'depth16-96':'f8ab95b8556f32be45e20f7443e6983bf8392d11eede43227ce3ab0ae3b2d789',
+            'default-160':'d67ee6644c8d294e418f3084fd60f9d2ab7eafac2e5260c6034864a997e17a97',
+            'density10-160':'860da3c10ed1cbc69a049d286cfdca5789e0e5dcb3eabf21f8c080ea3f1bf932',
+          }
+          out=Path('ideal-evidence')
+          actual={}
+          def chunk(tag,data):
+              return struct.pack('>I',len(data))+tag+data+struct.pack('>I',zlib.crc32(tag+data)&0xffffffff)
+          for n,h in expected.items():
+              b=(out/(n+'.rgba')).read_bytes();res=int(n.split('-')[-1])
+              assert len(b)==res*res*4
+              actual[n]=sha256(b).hexdigest()
+              assert actual[n]==h,(n,actual[n],h)
+              raw=b''.join(b'\0'+b[y*res*4:(y+1)*res*4] for y in range(res))
+              png=b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>2I5B',res,res,8,6,0,0,0))+chunk(b'IDAT',zlib.compress(raw))+chunk(b'IEND',b'')
+              (out/(n+'.png')).write_bytes(png)
+          (out/'cross-backend-verified.json').write_text(json.dumps({'verified':True,'priorRun':52048186984,'hashes':actual},indent=2))
+          PY
+      - name: Actual native Boxed/Outside editor scene and unchanged export
+        run: |
+          set -euo pipefail
+          python3 -u studies/progred-ideal-sweep-editor/scene-probe.py ideal-native ideal-native/ideal-evidence 2>&1 | tee ideal-native/ideal-evidence/native-editor.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: progred-native-ideal-sweep-editor-evidence
+          retention-days: 3
+          compression-level: 3
+          if-no-files-found: warn
+          path: ideal-native/ideal-evidence/

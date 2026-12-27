@@ -144,7 +144,42 @@ for t in authoritative_folds:
     assert source.count(old) == 1, "Authoritative fold transform anchor differs"
     updated[t["file"]] = source.replace(old, new, 1)
 
-assert set(updated) == expected | {"Progred/CAD.lean", column_module, symbolic, stock_checks, progressive_module, schedule_checks} | progressive_names | theorem_names
+# Exact promotion of the verified stock component study (native + Chromium
+# Wasm run 52048663201). Reconstruct the production numerical module from
+# the exact previously compiled/proved sources; archive and native compare
+# still guard the whole migration before touching the generated project.
+stock_render_base = "220332eca9fc8057409168e12f4bca9d91b74ae3"
+stock_render_module = "Progred/StockRender.lean"
+stock_render_path = "studies/wasm-port/recovery/production-stock-render-transforms.json"
+stock_render_bytes = git("show", "HEAD:" + stock_render_path)
+assert stock_render_bytes == (repo / stock_render_path).read_bytes()
+stock_render_transforms = json.loads(stock_render_bytes)
+assert len(stock_render_transforms) == 5 and {t["file"] for t in stock_render_transforms} == {"Progred/Outside.lean"}
+assert updated["Progred/Outside.lean"] == git("show", stock_render_base + ":Progred/Outside.lean")
+for t in stock_render_transforms:
+    source = updated[t["file"]]
+    old, new = t["old"].encode(), t["next"].encode()
+    assert source.count(old) == 1, "Stock render transform anchor differs"
+    updated[t["file"]] = source.replace(old, new, 1)
+stock_fast_path = "studies/progred-stock-fast/StockFast.lean"
+stock_bench_path = "studies/progred-stock-profile/StockBench.lean"
+assert git("rev-parse", stock_render_base + ":" + stock_fast_path).decode().strip() == "0313eb3efe42f70f1806b78372d0d3f53e47beae"
+assert git("rev-parse", stock_render_base + ":" + stock_bench_path).decode().strip() == "02e0837ff92b20d0a9b6166403fd78f6a305c3fe"
+fast = git("show", stock_render_base + ":" + stock_fast_path)
+bench = git("show", stock_render_base + ":" + stock_bench_path)
+def between(source, start, stop):
+    start, stop = start.encode(), stop.encode()
+    assert source.count(start) == 1 and source.count(stop) == 1
+    a, b = source.index(start), source.index(stop)
+    assert a < b
+    return source[a:b]
+stock_core = between(fast, "/-- Preserve exact original stock lattice", "private def equalFloat")
+stock_light = between(bench, "structure Lighting where", "def sameFloat")
+stock_rgba = between(fast, "private def rgba (", "private def decoded (").replace(b"private def rgba", b"def rgba", 1)
+stock_header = "import Progred.ColumnSpecialization\nimport Init.Data.FloatArray.Basic\n\n/-! Exact numerical acceleration for the existing sampled stock preview.\nThe original CAD functions remain the independent reference; none of this\nmodule produces a cutter motion or controller code. The sweep\nfactorization theorem and numerical regression preserve the original\nsampling lattice, operation order, default/missing values and color. -/\nnamespace Progred.StockRender\nopen CAD\n\n".encode()
+updated[stock_render_module] = stock_header + stock_core + stock_light + stock_rgba + b"\nend Progred.StockRender\n"
+
+assert set(updated) == expected | {"Progred/CAD.lean", column_module, symbolic, stock_checks, progressive_module, schedule_checks, stock_render_module} | progressive_names | theorem_names
 
 # Validate the entire transaction before writing any changed file.
 for name, result in updated.items():
@@ -160,6 +195,8 @@ manifest = {
     "testedSlimTheoremSource": theorem_tested,
     "slimTheoremManifest": sha256(theorem_manifest).hexdigest(),
     "authoritativeFoldTransforms": sha256(authoritative_folds_bytes).hexdigest(),
+    "testedStockRenderSource": stock_render_base,
+    "productionStockRenderTransforms": sha256(stock_render_bytes).hexdigest(),
     "productionCommit": git("rev-parse", "HEAD").decode().strip(),
     "files": {name: sha256(result).hexdigest() for name, result in sorted(updated.items())}
 }

@@ -136,6 +136,46 @@ def probe(page,slug):
     (out/(prefix+'-evidence.json')).write_text(json.dumps(r,indent=2));results[slug]={'verified':True,'timing':r['timing']}
 
 
+def wait_cnc_renderer(page,mode):
+    # The legacy six-domain probe asserts certified pure Lean reference geometry.
+    # The production profile defaults to exact-f64; prove that it actually paints
+    # before choosing the reference mode through the genuine renderer selector.
+    deadline=time.monotonic()+1200;last={}
+    while time.monotonic()<deadline:
+        last=page.evaluate("""mode=>{
+          const e=window.editor,f=e?.frame;
+          if(e?.failed)return {failed:e.failed};
+          if(!e?.ready||!f||f.busy||(f.progressive||[]).length)return {ok:false,busy:f?.busy,status:document.querySelector('#status')?.textContent};
+          const ts=e.texts(),items=[];
+          function visit(s,x=0,y=0){
+            if(s[0]==='group'||s[0]==='clip')for(const c of s[3])visit(c,x+s[1],y+s[2]);
+            else if(s[0]==='shape'&&s[1][0]==='raster')items.push({s:s[1],x,y});
+          }
+          visit(e.held.scene);
+          const exact=ts.filter(t=>t.text.includes('Exact F64 · browser kernel'));
+          const pure=ts.filter(t=>t.text.includes('Pure Lean fallback'));
+          const labels=mode==='exact-f64'?exact:pure;
+          const rasters=items.filter(({s,x,y})=>s[5]===96&&s[6]===96&&labels.some(t=>t.x>=x+s[1]&&t.x<=x+s[1]+s[3]&&t.y>=y+s[2]&&t.y<=y+s[2]+s[4]));
+          const selected=document.querySelector('#renderer').value;
+          const note=document.querySelector('#renderer-note').textContent;
+          const ok=selected===mode&&f.field?.backend===mode&&rasters.length===1&&
+            !items.some(({s})=>s[5]===512&&s[6]===512)&&
+            (mode==='exact-f64'?exact.length>0&&!pure.length&&f.field.accepted>0&&note==='Exact F64 result':
+              pure.length>0&&!exact.length&&f.field.accepted===0);
+          return {ok,selected,note,field:f.field,labels:labels.map(t=>t.text),rasters:rasters.length};
+        }""",mode)
+        if last.get('failed') or errors:raise RuntimeError(str(last.get('failed') or errors[-1]))
+        if last.get('ok'):return last
+        page.wait_for_timeout(200)
+    raise RuntimeError(f'{mode} CNC renderer failed verification: {last}')
+
+def choose_cnc_renderer(page,mode):
+    with page.expect_navigation(wait_until='domcontentloaded',timeout=30000):
+        page.locator('#renderer').select_option(mode)
+    assert not urlparse(page.url).query
+    assert urlparse(page.url).fragment==('fidget-cube' if mode=='exact-f64' else 'fidget-cube~'+mode)
+    return wait_cnc_renderer(page,mode)
+
 def corruption_probe(browser,part,label='corruption'):
     target='/wasm-v1/'+part['path']
     # A new origin/port and browser context rule out cache and stale-page state.
@@ -195,7 +235,19 @@ try:
             with page.expect_navigation(wait_until='domcontentloaded',timeout=30000):
                 page.locator('#document').select_option(slug)
             assert urlparse(page.url).fragment==slug and not urlparse(page.url).query
-            probe(page,slug)
+            if slug=='fidget-cube':
+                assert manifest['defaultRenderer']=='exact-f64'
+                assert page.locator('#renderer').input_value()=='exact-f64'
+                default=wait_cnc_renderer(page,'exact-f64')
+                page.screenshot(path=str(out/'editor-cnc-default-f64.png'))
+                reference=choose_cnc_renderer(page,'lean')
+                probe(page,slug)  # unchanged typed CNC, raster, dirty and exact GID undo checks
+                returned=choose_cnc_renderer(page,'exact-f64')
+                results[slug]['defaultRenderer']=default
+                results[slug]['explicitReference']=reference
+                results[slug]['restoredDefault']=returned
+            else:
+                probe(page,slug)
       page.close()
       if errors:raise RuntimeError(errors[-1])
       # Corrupt first Wasm chunk in a fresh context; must fail closed before init.

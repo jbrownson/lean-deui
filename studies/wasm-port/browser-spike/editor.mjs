@@ -694,6 +694,11 @@ async function progressiveProbe(){
  }finally{progressObserver=null;}
 }
 window.editor.probe=async()=>{
+ if(typeof qp!=='undefined'&&qp.get('stockProduction')==='1'&&docName==='fidget-cube'){
+  const {stockProductionProbe}=await import('./stock-production-probe.mjs');
+  return stockProductionProbe({send,images,imageEvidence,literal,E,requireCheck,waitReady:()=>window.editor.waitReady(),
+    observe:f=>{progressObserver=f},timing:()=>({...timing}),textBackend});
+ }
  if(typeof qp!=='undefined'&&qp.get('progressive')==='1'&&docName==='fidget-cube'){
   const result=await progressiveProbe();result.textBackend=textBackend;return result;
  }
