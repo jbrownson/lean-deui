@@ -1,0 +1,216 @@
+{
+  "snapshot": "4ed1639920a000fea98a37f7b0969a14301f680a",
+  "files": [
+    {
+      "path": "Progred/Menu.lean",
+      "base_blob_sha": "cfaf42ff9c7df06631c4ceafb204a5ec1e81e0ba",
+      "new_blob_sha": "e4cc7d2e18c8a4cff33c336f69359e7e560c41c0",
+      "transforms": [
+        {
+          "old": "import Progred.Gid\n",
+          "next": "import Progred.Gid\nimport Progred.AppendNatDraft\n"
+        },
+        {
+          "old": "  | switchPane\n  | example",
+          "next": "  | switchPane\n  | appendNat\n  | example"
+        },
+        {
+          "old": "  | .switchPane => \"Switch Pane\"\n",
+          "next": "  | .switchPane => \"Switch Pane\"\n  | .appendNat => \"Append Nat declaration…\"\n"
+        },
+        {
+          "old": "  | .switchPane => ('\\\\', true)\n",
+          "next": "  | .switchPane => ('\\\\', true)\n  | .appendNat => ('n', true)\n"
+        },
+        {
+          "old": "    .separator, .command .selectParent, .command .selectAll]⟩,",
+          "next": "    .separator, .command .selectParent, .command .selectAll, .separator, .command .appendNat]⟩,"
+        },
+        {
+          "old": "inductive Prompt where\n  | browse (browser : Browser)",
+          "next": "inductive Prompt where\n  | browse (browser : Browser)\n  /-- Native typed append draft; does not edit the source graph. -/\n  | appendNat (draft : AppendNatDraft)"
+        },
+        {
+          "old": "def fieldTag : Nat := 2\n",
+          "next": "def fieldTag : Nat := 2\n/-- Field and body choices in the native typed declaration form. -/\ndef appendNameTag : Nat := 3\ndef appendBodyTag : Nat := 4\ndef appendNumberTag : Nat := 5\ndef appendSuccessorTag : Nat := 6\n"
+        }
+      ]
+    },
+    {
+      "path": "Progred/Model.lean",
+      "base_blob_sha": "94ba4d89abf2f76050406cbd6216044384f7428d",
+      "new_blob_sha": "67954cad8c74ed50e5b93c21e9b322a616bb9c07",
+      "transforms": [
+        {
+          "old": "  openAsked : Option OpenRequest := none\n",
+          "next": "  openAsked : Option OpenRequest := none\n  /-- A native-only trusted append capability supplied by the native host,\n  never by a graph or browser session. -/\n  nativeAppend : Bool := false\n  /-- A typed intent, submitted explicitly by the modal draft. The native\n  host consumes it once and either commits one checked graph edit or\n  returns a problem to the still-editable draft. -/\n  appendAsked : Option LeanInsertion.TailNatDeclaration := none\n"
+        },
+        {
+          "old": "    typingRun := false, stale := true, stepsFromSave := some 0, file, toTop := true }",
+          "next": "    typingRun := false, stale := true, stepsFromSave := some 0, file, toTop := true, appendAsked := none }"
+        }
+      ]
+    },
+    {
+      "path": "Progred/Editing.lean",
+      "base_blob_sha": "c585f4c5f6d9e40ccf3e47fd4702f6395394528b",
+      "new_blob_sha": "c152e0737a986040768e24c982581c489e2cacde",
+      "transforms": [
+        {
+          "old": "  | some (.browse b) =>\n    let (field, drag) := fieldPressed b.query carets x clicks mods\n    { m with prompt := some (.browse (b.typed field)), drag := some drag }\n  | _ => m",
+          "next": "  | some (.browse b) =>\n    let (field, drag) := fieldPressed b.query carets x clicks mods\n    { m with prompt := some (.browse (b.typed field)), drag := some drag }\n  | some (.appendNat draft) =>\n    if m.appendAsked.isSome then m else\n    let (field, drag) := fieldPressed draft.field carets x clicks mods\n    { m with prompt := some (.appendNat (draft.withField field)), drag := some drag }\n  | _ => m"
+        },
+        {
+          "old": "  | some (.browse b), some drag =>\n    let field := fieldDragged b.query carets x drag\n    if field == b.query then none else some { m with prompt := some (.browse (b.typed field)) }\n  | _, _ => none",
+          "next": "  | some (.browse b), some drag =>\n    let field := fieldDragged b.query carets x drag\n    if field == b.query then none else some { m with prompt := some (.browse (b.typed field)) }\n  | some (.appendNat draft), some drag =>\n    let field := fieldDragged draft.field carets x drag\n    if field == draft.field then none else some { m with prompt := some (.appendNat (draft.withField field)) }\n  | _, _ => none"
+        },
+        {
+          "old": "def can (m : Model) : Command → Bool",
+          "next": "/-- Only a native host can offer the checked compiler action. An imported\nsource snapshot or a focused declaration is not a module-end authoring site. -/\ndef canAppendNat (m : Model) : Bool :=\n  m.nativeAppend && LeanData.isAuthoritative m.doc && m.focus.isNone\n\ndef can (m : Model) : Command → Bool"
+        },
+        {
+          "old": "  | .switchPane => m.split.isSome\n",
+          "next": "  | .switchPane => m.split.isSome\n  | .appendNat => m.canAppendNat && m.appendAsked.isNone\n"
+        },
+        {
+          "old": "  | .browseCells => { m with prompt := some (.browse {}) }\n",
+          "next": "  | .browseCells => { m with prompt := some (.browse {}) }\n  | .appendNat => if m.can .appendNat then { m with prompt := some (.appendNat {}) } else m\n"
+        },
+        {
+          "old": "  | some (.browse b) =>\n    let t := String.ofList (t.toList.takeWhile fun c => c != '\\n' && c != '\\r')\n    { m with prompt := some (.browse (b.typed (b.query.put t))) }\n  | _ => m",
+          "next": "  | some (.browse b) =>\n    let t := String.ofList (t.toList.takeWhile fun c => c != '\\n' && c != '\\r')\n    { m with prompt := some (.browse (b.typed (b.query.put t))) }\n  | some (.appendNat draft) =>\n    if m.appendAsked.isSome then m else\n    let t := String.ofList (t.toList.takeWhile fun c => c != '\\n' && c != '\\r')\n    { m with prompt := some (.appendNat (draft.withField (draft.field.put t))) }\n  | _ => m"
+        },
+        {
+          "old": "  | .discard then_ _ => ({ m with prompt := none } : Model).discarding then_\n",
+          "next": "  | .discard then_ _ => ({ m with prompt := none } : Model).discarding then_\n  | .appendNat draft =>\n    if !m.can .appendNat then m else\n    match draft.request with\n    | .error e => { m with prompt := some (.appendNat { draft with problem := some e }) }\n    | .ok req => { m with appendAsked := some req, prompt := some (.appendNat { draft with problem := none }), drag := none }\n"
+        },
+        {
+          "old": "def promptClosed (m : Model) : Model := { m with prompt := none }",
+          "next": "def promptClosed (m : Model) : Model :=\n  { m with prompt := none,\n    appendAsked := if m.prompt matches some (.appendNat _) then none else m.appendAsked }\n\n/-- A draft is a pair of small fields and a typed body choice. Return or\nTab moves between its fields; only Ctrl/Cmd+Return or the labelled trusted\nappend button submits the request. No field edit changes the document. -/\ndef promptAppendKey (m : Model) (draft : AppendNatDraft) (code mods : UInt32) : Model :=\n  let command := Deui.App.Mods.has mods Deui.App.Mods.control || Deui.App.Mods.has mods Deui.App.Mods.super\n  if m.appendAsked.isSome then m\n  else if code == keyReturn && command then promptAccepted m (.appendNat draft)\n  else if code == keyTab || code == keyReturn then\n    { m with prompt := some (.appendNat draft.otherField), drag := none }\n  else if command && code == 'v'.toNat.toUInt32 then { m with pasteAsked := true }\n  else match fieldKey draft.field code mods with\n    | some (field, copy) => { m with prompt := some (.appendNat (draft.withField field)), copied := copy.map Clip.plain <|> m.copied }\n    | none => m\n\ndef promptAppendPressed (m : Model) (draft : AppendNatDraft) (on : Nat) : Model :=\n  if m.appendAsked.isSome then m else\n  let next := if on == Prompt.appendNameTag then some (draft.chooseField .name)\n    else if on == Prompt.appendBodyTag then some (draft.chooseField .body)\n    else if on == Prompt.appendNumberTag then some (draft.chooseMode .number)\n    else if on == Prompt.appendSuccessorTag then some (draft.chooseMode .successor)\n    else none\n  match next with\n  | none => m\n  | some next => { m with prompt := some (.appendNat next), drag := none }"
+        },
+        {
+          "old": "  if code == keyEscape then promptClosed m\n  else if let .browse b := p then",
+          "next": "  if code == keyEscape then promptClosed m\n  else if let .appendNat draft := p then promptAppendKey m draft code mods\n  else if let .browse b := p then"
+        },
+        {
+          "old": "    | .browse _ | .discard _ _ | .file _ _ _ => m\n",
+          "next": "    | .browse _ | .discard _ _ | .file _ _ _ | .appendNat _ => m\n"
+        },
+        {
+          "old": "  else if let .browse b := p then browseReply r m (browsePressed r m b on)\n  else m",
+          "next": "  else if let .browse b := p then browseReply r m (browsePressed r m b on)\n  else if let .appendNat draft := p then promptAppendPressed m draft on\n  else m"
+        },
+        {
+          "old": "/-- Whether a command would do anything now: a menu shows the ones that\nwouldn't dimmed, and doesn't take them. -/\n/-- Only a native host can offer the checked compiler action. An imported\nsource snapshot or a focused declaration is not a module-end authoring site. -/\ndef canAppendNat (m : Model) : Bool :=\n  m.nativeAppend && LeanData.isAuthoritative m.doc && m.focus.isNone\n\ndef can (m : Model) : Command → Bool",
+          "next": "/-- Only a native host can offer the checked compiler action. An imported\nsource snapshot or a focused declaration is not a module-end authoring site. -/\ndef canAppendNat (m : Model) : Bool :=\n  m.nativeAppend && LeanData.isAuthoritative m.doc && m.focus.isNone\n\n/-- Whether a command would do anything now: a menu shows the ones that\nwouldn't dimmed, and doesn't take them. -/\ndef can (m : Model) : Command → Bool"
+        },
+        {
+          "old": "  { m with prompt := none,\n    appendAsked := if m.prompt matches some (.appendNat _) then none else m.appendAsked }",
+          "next": "  { m with prompt := none, appendAsked := if m.prompt matches some (.appendNat _) then none else m.appendAsked }"
+        }
+      ]
+    },
+    {
+      "path": "Progred/Window.lean",
+      "base_blob_sha": "0be80fc1449a58b7c4f76d205a7bd16f86e31526",
+      "new_blob_sha": "b85a5763327aa0340e1ad2c9a99deae735ef4e1d",
+      "transforms": [
+        {
+          "old": "  | .browse b => some b.query\n  | _ => none\n",
+          "next": "  | .browse b => some b.query\n  | .appendNat draft => some draft.field\n  | _ => none\n"
+        }
+      ]
+    },
+    {
+      "path": "Progred/Laws.lean",
+      "base_blob_sha": "5f70d0ab98182ab0b87ce0fd2996b6bb0c3c8a6f",
+      "new_blob_sha": "841af498c92231023dfb92694c3503775f2cf941",
+      "transforms": [
+        {
+          "old": "  | browseCells =>\n    exact ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun _ => Or.inl hmenu⟩\n  | findUses =>",
+          "next": "  | browseCells =>\n    exact ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun _ => Or.inl hmenu⟩\n  | appendNat =>\n    unfold Model.perform\n    split\n    · exact ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun _ => Or.inl hmenu⟩\n    · exact ValidStep.refl m\n  | findUses =>"
+        },
+        {
+          "old": "    | discard _ _ | file _ _ _ => exact ValidStep.refl m\n\nprivate theorem renameDefinition_valid",
+          "next": "    | appendNat _ =>\n      dsimp only\n      split\n      · exact ValidStep.refl m\n      refine ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun ho => ?_⟩\n      rcases ho with hm | hpn\n      · exact Or.inl hm\n      · rw [hpr] at hpn; cases hpn\n    | discard _ _ | file _ _ _ => exact ValidStep.refl m\n\nprivate theorem renameDefinition_valid"
+        },
+        {
+          "old": "  | discard then_ _ =>\n    have hmenu",
+          "next": "  | appendNat draft =>\n    simp only [Model.promptAccepted]\n    split\n    · exact ValidStep.refl m\n    · split <;> refine ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun ho => ?_⟩\n      all_goals\n        rcases ho with hm | hpn\n        · exact Or.inl hm\n        · rw [hp] at hpn; cases hpn\n  | discard then_ _ =>\n    have hmenu"
+        },
+        {
+          "old": "    | goBack | goDefinition | fieldDefinition | findUses | browseCells\n    | selectParent",
+          "next": "    | goBack | goDefinition | fieldDefinition | findUses | browseCells | appendNat\n    | selectParent"
+        },
+        {
+          "old": "theorem promptKey_valid (r : Model.Reading) (m : Model) (p : Prompt) (code mods : UInt32) (hp : m.prompt = some p) :\n    ValidStep m (Model.promptKey r m p code mods) := by\n  unfold Model.promptKey\n  dsimp only\n  split\n  · exact promptClosed_valid m\n  · split\n    · split <;> split <;> first | exact promptAccepted_valid m _ hp | exact browseReply_valid r m _\n    split\n    · exact promptAccepted_valid m p hp\n    · cases p with\n      | path saving typed _ =>\n        dsimp only\n        split\n        · exact ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun ho => ho⟩\n        · split\n          · refine ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun ho => ?_⟩\n            rcases ho with hm | hpn\n            · exact Or.inl hm\n            · rw [hp] at hpn; cases hpn\n          · exact ValidStep.refl m\n      | browse _ | discard _ _ | file _ _ _ => exact ValidStep.refl m\n",
+          "next": "private theorem promptAppendKey_valid (m : Model) (draft : AppendNatDraft) (code mods : UInt32)\n    (hp : m.prompt = some (.appendNat draft)) : ValidStep m (Model.promptAppendKey m draft code mods) := by\n  unfold Model.promptAppendKey\n  dsimp only\n  split\n  · exact ValidStep.refl m\n  split\n  · exact promptAccepted_valid m _ hp\n  split\n  · refine ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun ho => ?_⟩\n    rcases ho with hm | hpn\n    · exact Or.inl hm\n    · rw [hp] at hpn; cases hpn\n  split\n  · exact ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun ho => ho⟩\n  split\n  · refine ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun ho => ?_⟩\n    rcases ho with hm | hpn\n    · exact Or.inl hm\n    · rw [hp] at hpn; cases hpn\n  · exact ValidStep.refl m\n\ntheorem promptKey_valid (r : Model.Reading) (m : Model) (p : Prompt) (code mods : UInt32) (hp : m.prompt = some p) :\n    ValidStep m (Model.promptKey r m p code mods) := by\n  unfold Model.promptKey\n  dsimp only\n  split\n  · exact promptClosed_valid m\n  · split\n    · exact promptAppendKey_valid m _ _ _ hp\n    · split\n      · split <;> split <;> first | exact promptAccepted_valid m _ hp | exact browseReply_valid r m _\n      split\n      · exact promptAccepted_valid m p hp\n      · cases p with\n        | path saving typed _ =>\n          dsimp only\n          split\n          · exact ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun ho => ho⟩\n          · split\n            · refine ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun ho => ?_⟩\n              rcases ho with hm | hpn\n              · exact Or.inl hm\n              · rw [hp] at hpn; cases hpn\n            · exact ValidStep.refl m\n        | browse _ | discard _ _ | file _ _ _ | appendNat _ => exact ValidStep.refl m\n"
+        },
+        {
+          "old": "theorem promptPressed_valid (r : Model.Reading) (m : Model) (p : Prompt) (on : Nat) (hp : m.prompt = some p) :\n    ValidStep m (Model.promptPressed r m p on) := by\n  unfold Model.promptPressed\n  split\n  · exact promptAccepted_valid m p hp\n  · split\n    · exact promptClosed_valid m\n    · split\n      · exact browseReply_valid r m _\n      · exact ValidStep.refl m\n",
+          "next": "private theorem promptAppendPressed_valid (m : Model) (draft : AppendNatDraft) (on : Nat)\n    (hp : m.prompt = some (.appendNat draft)) : ValidStep m (Model.promptAppendPressed m draft on) := by\n  unfold Model.promptAppendPressed\n  dsimp only\n  split\n  · exact ValidStep.refl m\n  · split\n    · exact ValidStep.refl m\n    · refine ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun ho => ?_⟩\n      rcases ho with hm | hpn\n      · exact Or.inl hm\n      · rw [hp] at hpn; cases hpn\n\ntheorem promptPressed_valid (r : Model.Reading) (m : Model) (p : Prompt) (on : Nat) (hp : m.prompt = some p) :\n    ValidStep m (Model.promptPressed r m p on) := by\n  unfold Model.promptPressed\n  split\n  · exact promptAccepted_valid m p hp\n  · split\n    · exact promptClosed_valid m\n    · split\n      · exact browseReply_valid r m _\n      · split\n        · exact promptAppendPressed_valid m _ _ hp\n        · exact ValidStep.refl m\n"
+        },
+        {
+          "old": "      · rw [hpr] at hpn; cases hpn\n    | discard _ _ | file _ _ _ => exact ValidStep.refl m\n\ntheorem promptFieldDragged_valid",
+          "next": "      · rw [hpr] at hpn; cases hpn\n    | appendNat _ =>\n      dsimp only\n      split\n      · exact ValidStep.refl m\n      refine ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun ho => ?_⟩\n      rcases ho with hm | hpn\n      · exact Or.inl hm\n      · rw [hpr] at hpn; cases hpn\n    | discard _ _ | file _ _ _ => exact ValidStep.refl m\n\ntheorem promptFieldDragged_valid"
+        },
+        {
+          "old": "    | browse _ | path _ _ _ =>\n      cases hd : m.drag with",
+          "next": "    | browse _ | path _ _ _ | appendNat _ =>\n      cases hd : m.drag with"
+        },
+        {
+          "old": "  | appendNat =>\n    unfold Model.perform\n    split",
+          "next": "  | appendNat =>\n    simp only [Model.perform]\n    split"
+        }
+      ]
+    },
+    {
+      "path": "Progred/ActionLaws.lean",
+      "base_blob_sha": "0076a66edfc6d06665f873429b34f842bc59174b",
+      "new_blob_sha": "b89a68567ba99befd49683b0e02f7de84f0c6b17",
+      "transforms": [
+        {
+          "old": "private theorem promptKey_move_doc (r : Model.Reading) (m : Model) (p : Prompt) (code mods : UInt32)\n    (hc : [Model.keyLeft, Model.keyRight, Model.keyUp, Model.keyDown,\n           Model.keyHome, Model.keyEnd, Model.keyEscape].contains code = true) :\n    (Model.promptKey r m p code mods).doc = m.doc := by\n  unfold Model.promptKey\n  dsimp only\n  split\n  · rfl\n  · split\n    · rw [moveCode_not_return code hc]\n      exact browseReply_doc r m _\n    rw [moveCode_not_return code hc]\n    simp only [Bool.false_eq_true, ↓reduceIte]\n    cases p with\n    | browse _ | discard _ _ | file _ _ _ => rfl\n    | path _ _ _ =>\n      dsimp only\n      split\n      · rfl\n      · split <;> rfl\n",
+          "next": "private theorem promptAppendKey_move_doc (m : Model) (draft : AppendNatDraft) (code mods : UInt32)\n    (hc : [Model.keyLeft, Model.keyRight, Model.keyUp, Model.keyDown,\n           Model.keyHome, Model.keyEnd, Model.keyEscape].contains code = true) :\n    (Model.promptAppendKey m draft code mods).doc = m.doc := by\n  unfold Model.promptAppendKey\n  dsimp only\n  rw [moveCode_not_return code hc]\n  simp only [Bool.false_and, Bool.or_false, Bool.false_eq_true, ↓reduceIte]\n  split\n  · rfl\n  · split\n    · rfl\n    · split\n      · rfl\n      · split <;> rfl\n\nprivate theorem promptKey_move_doc (r : Model.Reading) (m : Model) (p : Prompt) (code mods : UInt32)\n    (hc : [Model.keyLeft, Model.keyRight, Model.keyUp, Model.keyDown,\n           Model.keyHome, Model.keyEnd, Model.keyEscape].contains code = true) :\n    (Model.promptKey r m p code mods).doc = m.doc := by\n  unfold Model.promptKey\n  dsimp only\n  split\n  · rfl\n  · split\n    · exact promptAppendKey_move_doc m _ _ _ hc\n    · split\n      · rw [moveCode_not_return code hc]\n        exact browseReply_doc r m _\n      rw [moveCode_not_return code hc]\n      simp only [Bool.false_eq_true, ↓reduceIte]\n      cases p with\n      | browse _ | discard _ _ | file _ _ _ | appendNat _ => rfl\n      | path _ _ _ =>\n        dsimp only\n        split\n        · rfl\n        · split <;> rfl\n"
+        },
+        {
+          "old": "          | browse _ | path _ _ _ =>\n            simp only [Prompt.field?, Option.bind_eq_some_iff] at ha",
+          "next": "          | browse _ | path _ _ _ | appendNat _ =>\n            simp only [Prompt.field?, Option.bind_eq_some_iff] at ha"
+        }
+      ]
+    },
+    {
+      "path": "Progred/Spec.lean",
+      "base_blob_sha": "c0ec2bd96f0d6cdf0b43841fd970fdda403bd8b4",
+      "new_blob_sha": "e38f4a9347de860011a4a89fc71e1e326e1afdd5",
+      "transforms": [
+        {
+          "old": "  have closed : m.promptClosed = m := by\n    unfold Model.promptClosed\n    rw [← hp]\n  exact ⟨rfl, closed, congrArg (fun original => original.discarding (.example which)) closed⟩",
+          "next": "  refine ⟨rfl, ?_, ?_⟩\n  · change ({ m with prompt := none } : Model) = m\n    rw [← hp]\n  · change ({ m with prompt := none, openAsked := some (.example which) } : Model) =\n      { m with openAsked := some (.example which) }\n    rw [← hp]"
+        }
+      ]
+    },
+    {
+      "path": "Progred/Cards.lean",
+      "base_blob_sha": "96f4b92ff1aa35629f41a53a43069ecf57662f97",
+      "new_blob_sha": "cafbe77698878eecf860a319ea418b8d7da66c07",
+      "transforms": [
+        {
+          "old": "  | .discard _ true =>\n    let question := \"Discard the changes that aren't saved?\"",
+          "next": "  | .appendNat draft =>\n    let gap := d.px 6\n    let limit := (inside - gap).half\n    let pair (a : String) (ta : Nat) (af : Bool) (b : String) (tb : Nat) (bf : Bool) : Box Target :=\n      .row .baseline gap [button l a ta af limit, button l b tb bf limit]\n    let modeRow := pair \"Nat literal\" Prompt.appendNumberTag (draft.mode == .number)\n      \"Nat successor\" Prompt.appendSuccessorTag (draft.mode == .successor)\n    let bodyLabel := if draft.mode == .number then \"Value: \" else \"Prior Nat: \"\n    let fieldRow := pair (\"Name: \" ++ draft.name.text) Prompt.appendNameTag (draft.active == .name)\n      (bodyLabel ++ draft.body.text) Prompt.appendBodyTag (draft.active == .body)\n    let activeLabel := if draft.active == .name then \"Simple ASCII name, without Lean identifier quotes\"\n      else if draft.mode == .number then \"Natural number (1–18 decimal digits)\"\n      else \"Existing simple Nat name; resolved and checked by Lean\"\n    let status := if m.appendAsked.isSome then message \"Checking trusted module…\" .dim\n      else message (draft.problem.getD activeLabel) (if draft.problem.isSome then .error else .dim)\n    let header := message \"Append Nat at module end · trusted Lean check\" .ink\n    let warning := if short then [] else [message \"Native only: checking trusted source can execute compile-time code.\" .dim]\n    some (card ([header] ++ warning ++ [modeRow, fieldRow, pathField l inside draft.field,\n      status, buttons \"Append & check\"]))\n  | .discard _ true =>\n    let question := \"Discard the changes that aren't saved?\""
+        }
+      ]
+    }
+  ],
+  "new_files": [
+    {
+      "path": "Progred/LeanInsertionSpec.lean",
+      "blob_sha": "94cb124c3900e6da833f384dace924ec21cad902"
+    },
+    {
+      "path": "Progred/AppendNatDraft.lean",
+      "blob_sha": "b72f5664366a639cffc6d4d5c66ba714a536d731"
+    }
+  ],
+  "notes": "Shared editor affordance only; native capability defaults false in the browser. Cards reconstructed separately after existing projection UI migration. New pure typed request/draft only; exclude NativeAuthoring/LeanInsertion/native Main/headless Spike.Play and compiler modules."
+}

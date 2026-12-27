@@ -1,5 +1,8 @@
 import Progred.LeanImport
 import Progred.LeanAuthoritative
+import Progred.LeanInsertion
+import Progred.LeanMixedPlan
+import Progred.LeanSidecar
 
 open Lean Progred
 
@@ -36,12 +39,15 @@ def compilerDocument (doc : Document) : IO (Option (Document × DecodedModule)) 
   | some v => throw (IO.userError s!"Unsupported authoritative Lean graph schema: {v}")
 
 unsafe def importAuthoritative (input output : String) (flags : List String) : IO UInt32 := do
+  let (flags,sidecar) ← getOK (LeanSidecar.takeSidecar flags)
   let compact := flags.contains "--compact"
   let rootDir ← trustedRoot (flags.filter (· != "--compact"))
   unless input.endsWith ".lean" && output.endsWith ".lean.gid" do
     throw (IO.userError "Import-authoritative expects INPUT.lean OUTPUT.lean.gid")
   freshOutput output
   compilerSearch
+  if let some sidecarFile := sidecar then
+    return ← LeanSidecar.restore input output rootDir sidecarFile compact
   let path := System.FilePath.mk input
   let moduleName ← moduleNameOfFileName path rootDir
   let bytes ← IO.FS.readBinFile path
@@ -63,6 +69,10 @@ unsafe def importAuthoritative (input output : String) (flags : List String) : I
   IO.FS.writeFile output gid
   IO.println s!"Imported authoritative module {moduleName}: {commands.size} complete Syntax commands, {ids.length-names} editable numeric tokens, {names} editable identifier tokens, exact bytes verified."
   IO.println "Open with progred --slim; checked compilation requires progred_lean check or compile --trusted."
+  let order ← getOK (fieldOf (← getOK (rootOf back)) chunksKey)
+  let orderItems ← getOK (listOf (← getOK (fieldOf order Kinds.sectionBody)))
+  if orderItems.length == 2 then
+    IO.println "The original trailing value declaration can be removed as an ordinary notebook entry (Select Parent, then Backspace)."
   IO.println "The .lean input is not changed. Remove/select it separately before using .lean.gid as sole compile authority."
   return 0
 
@@ -76,6 +86,35 @@ def compactSource (input output : String) : IO UInt32 := do
   let compact := GidText.writeCompact doc Builtin.library
   IO.FS.writeFile output compact
   IO.println s!"Wrote compact GID {output}: {compact.utf8ByteSize} bytes, unchanged graph."
+  return 0
+
+/-- A typed append (not source text) checks the existing and resulting
+authoritative module before writing a separate graph. -/
+unsafe def appendNat (input output name mode argument : String) (flags : List String) : IO UInt32 := do
+  let compact := flags.contains "--compact"
+  unless flags.filter (· != "--compact") == ["--trusted"] do
+    throw (IO.userError "Append-nat requires --trusted (and optional --compact)")
+  unless input.endsWith ".lean.gid" && output.endsWith ".lean.gid" do
+    throw (IO.userError "Append-nat expects INPUT.lean.gid OUTPUT.lean.gid")
+  freshOutput output
+  compilerSearch
+  let body ← match mode with
+    | "numeral" =>
+      unless natural argument do throw (IO.userError "Expected a supported decimal natural")
+      let some n := argument.toNat? | throw (IO.userError "Invalid natural")
+      pure (LeanInsertion.TailNatBody.numeral n)
+    | "succ" => pure (LeanInsertion.TailNatBody.successor argument)
+    | _ => throw (IO.userError "Expected append-nat mode numeral or succ")
+  let doc ← loadGid input
+  let result ← LeanInsertion.appendNatDeclaration doc ⟨name,body⟩
+  let gid := if compact then GidText.writeCompact result.document Builtin.library else
+    GidText.write result.document Builtin.library
+  let back ← getOK (← GidText.parse gid)
+  check (equal back.root result.document.root && back.cells.toList == result.document.cells.toList)
+    "Serialized insertion graph changed identities or values"
+  IO.FS.writeFile output gid
+  IO.println s!"Inserted checked ordinary Nat declaration «{name}» into authoritative GID {output}; no source parser."
+  IO.println "The existing input graph is unchanged. The new trailing declaration may be removed as an ordinary notebook entry."
   return 0
 
 def exportSource (input output : String) : IO UInt32 := do
@@ -171,18 +210,27 @@ unsafe def main (args : List String) : IO UInt32 := do
     Progred.LeanSourceCLI.importAuthoritative input output flags
   | ["export", input, output] =>
     Progred.LeanSourceCLI.exportSource input output
+  | ["export", input, output, "--sidecar", sidecarFile] =>
+    Progred.LeanSidecar.exportPair input output sidecarFile
   | ["compact", input, output] =>
     Progred.LeanSourceCLI.compactSource input output
+  | "append-nat" :: input :: output :: name :: mode :: argument :: flags =>
+    Progred.LeanSourceCLI.appendNat input output name mode argument flags
   | ["check", input, "--trusted"] =>
     Progred.LeanSourceCLI.checkSource input
+  | "mixed-plan" :: root :: external :: "--trusted" :: inputs =>
+    Progred.LeanMixedPlan.run root external inputs
   | "compile" :: input :: output :: flags =>
     Progred.LeanSourceCLI.compileSource input output flags
   | _ =>
     IO.eprintln "Usage:"
     IO.eprintln "  progred_lean import INPUT.lean OUTPUT.gid [--elaborate] [--compact]  (snapshot)"
-    IO.eprintln "  progred_lean import-authoritative INPUT.lean OUTPUT.lean.gid --trusted [--root DIR] [--compact]"
+    IO.eprintln "  progred_lean import-authoritative INPUT.lean OUTPUT.lean.gid --trusted [--root DIR] [--compact] [--sidecar META.progred-meta.gid]"
     IO.eprintln "  progred_lean export INPUT.gid OUTPUT.lean"
+    IO.eprintln "  progred_lean export INPUT.lean.gid OUTPUT.lean --sidecar META.progred-meta.gid"
     IO.eprintln "  progred_lean compact INPUT.gid OUTPUT.gid"
+    IO.eprintln "  progred_lean append-nat INPUT.lean.gid OUTPUT.lean.gid NAME numeral|succ VALUE|REFERENCE --trusted [--compact]"
     IO.eprintln "  progred_lean check INPUT.gid --trusted"
+    IO.eprintln "  progred_lean mixed-plan ROOT EXTERNAL --trusted INPUT.lean|INPUT.lean.gid ..."
     IO.eprintln "  progred_lean compile INPUT.lean|INPUT.lean.gid OUTPUT.olean --trusted [--root DIR]"
     return 2

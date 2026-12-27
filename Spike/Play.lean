@@ -77,6 +77,8 @@ def show_ (w : Boxed.Window) : IO Unit := do
       IO.println s!"  {if i == b.choice then ">" else " "} {row.name}   {detail}"
   | some (.path saving typed problem) =>
     IO.println s!"  prompt: {if saving then "save as" else "open"} \"{(typed.text.take typed.caret).toString}|{(typed.text.drop typed.caret).toString}\"{(problem.map (" (" ++ · ++ ")")).getD ""}"
+  | some (.appendNat draft) =>
+    IO.println s!"  prompt: append Nat {draft.name.text}; {if draft.mode == .number then "literal" else "successor"} {draft.body.text}{(draft.problem.map (" (" ++ · ++ ")")).getD ""}"
   | some (.discard then_ _) => IO.println s!"  prompt: discard the changes, for {then_.label}?"
   | some (.file saving from_ _) => IO.println s!"  prompt: the platform's dialog, to {if saving then "save" else "open"}, from \"{from_}\""
   | none => pure ()

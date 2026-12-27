@@ -136,6 +136,22 @@ private theorem moveCode_not_special (code : UInt32)
     (code == Model.keyTab) = false := by
   rcases moveCode_mem code hc with rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> decide
 
+private theorem promptAppendKey_move_doc (m : Model) (draft : AppendNatDraft) (code mods : UInt32)
+    (hc : [Model.keyLeft, Model.keyRight, Model.keyUp, Model.keyDown,
+           Model.keyHome, Model.keyEnd, Model.keyEscape].contains code = true) :
+    (Model.promptAppendKey m draft code mods).doc = m.doc := by
+  unfold Model.promptAppendKey
+  dsimp only
+  rw [moveCode_not_return code hc]
+  simp only [Bool.false_and, Bool.or_false, Bool.false_eq_true, ↓reduceIte]
+  split
+  · rfl
+  · split
+    · rfl
+    · split
+      · rfl
+      · split <;> rfl
+
 private theorem promptKey_move_doc (r : Model.Reading) (m : Model) (p : Prompt) (code mods : UInt32)
     (hc : [Model.keyLeft, Model.keyRight, Model.keyUp, Model.keyDown,
            Model.keyHome, Model.keyEnd, Model.keyEscape].contains code = true) :
@@ -145,17 +161,19 @@ private theorem promptKey_move_doc (r : Model.Reading) (m : Model) (p : Prompt) 
   split
   · rfl
   · split
-    · rw [moveCode_not_return code hc]
-      exact browseReply_doc r m _
-    rw [moveCode_not_return code hc]
-    simp only [Bool.false_eq_true, ↓reduceIte]
-    cases p with
-    | browse _ | discard _ _ | file _ _ _ => rfl
-    | path _ _ _ =>
-      dsimp only
-      split
-      · rfl
-      · split <;> rfl
+    · exact promptAppendKey_move_doc m _ _ _ hc
+    · split
+      · rw [moveCode_not_return code hc]
+        exact browseReply_doc r m _
+      rw [moveCode_not_return code hc]
+      simp only [Bool.false_eq_true, ↓reduceIte]
+      cases p with
+      | browse _ | discard _ _ | file _ _ _ | appendNat _ => rfl
+      | path _ _ _ =>
+        dsimp only
+        split
+        · rfl
+        · split <;> rfl
 
 private theorem menuKey_move_doc (r : Model.Reading) (m made : Model) (code mods : UInt32)
     (hc : [Model.keyLeft, Model.keyRight, Model.keyUp, Model.keyDown,
@@ -336,7 +354,7 @@ theorem moving_doc (w : Window) (e : App.Event) (hm : moves e = true) (hns : w.m
           unfold Window.asked at ha
           cases p with
           | discard _ _ | file _ _ _ => simp [Prompt.field?] at ha
-          | browse _ | path _ _ _ =>
+          | browse _ | path _ _ _ | appendNat _ =>
             simp only [Prompt.field?, Option.bind_eq_some_iff] at ha
             obtain ⟨_, _, hfd⟩ := ha
             unfold Model.promptFieldDragged at hfd

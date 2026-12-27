@@ -552,6 +552,25 @@ def promptCard (l : Look) (width height : Pixels) (m : Model) (p : Prompt) : Opt
     let header := if short && problem.isSome then message (problem.getD "") .error else message title .ink
     let errors := if short then [] else [message (problem.getD "") .error]
     some (card ([header, pathField l inside typed] ++ errors ++ [buttons (if saving then "Save" else "Open")]))
+  | .appendNat draft =>
+    let gap := d.px 6
+    let limit := (inside - gap).half
+    let pair (a : String) (ta : Nat) (af : Bool) (b : String) (tb : Nat) (bf : Bool) : Box Target :=
+      .row .baseline gap [button l a ta af limit, button l b tb bf limit]
+    let modeRow := pair "Nat literal" Prompt.appendNumberTag (draft.mode == .number)
+      "Nat successor" Prompt.appendSuccessorTag (draft.mode == .successor)
+    let bodyLabel := if draft.mode == .number then "Value: " else "Prior Nat: "
+    let fieldRow := pair ("Name: " ++ draft.name.text) Prompt.appendNameTag (draft.active == .name)
+      (bodyLabel ++ draft.body.text) Prompt.appendBodyTag (draft.active == .body)
+    let activeLabel := if draft.active == .name then "Simple ASCII name, without Lean identifier quotes"
+      else if draft.mode == .number then "Natural number (1–18 decimal digits)"
+      else "Existing simple Nat name; resolved and checked by Lean"
+    let status := if m.appendAsked.isSome then message "Checking trusted module…" .dim
+      else message (draft.problem.getD activeLabel) (if draft.problem.isSome then .error else .dim)
+    let header := message "Append Nat at module end · trusted Lean check" .ink
+    let warning := if short then [] else [message "Native only: checking trusted source can execute compile-time code." .dim]
+    some (card ([header] ++ warning ++ [modeRow, fieldRow, pathField l inside draft.field,
+      status, buttons "Append & check"]))
   | .discard _ true =>
     let question := "Discard the changes that aren't saved?"
     some (card [message (if l.wide question ≤ inside then question else "Discard changes?") .ink, buttons "Discard"])

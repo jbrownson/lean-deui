@@ -500,6 +500,7 @@ def pathAt (w : Window) (laid : Laid) (typed : Deui.Field) (p : Point) : Option 
 def _root_.Progred.Prompt.field? : Prompt → Option Deui.Field
   | .path _ field _ => some field
   | .browse b => some b.query
+  | .appendNat draft => some draft.field
   | _ => none
 
 /-- The visible caret used for both composition and the platform's

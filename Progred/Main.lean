@@ -1,5 +1,6 @@
 import Progred.Outside
 import Progred.Clipboard
+import Progred.NativeAuthoring
 
 /-! Progred, in a window: `progred [--slim] [file.gid|file.lean.gid]`. The File menu opens another
 file, saves to this one or another, and quits. -/
@@ -83,12 +84,12 @@ unsafe def main (args : List String) : IO Unit := do
       Screen.askFile saving "GID" "gid" start
     answer := Screen.fileAnswer
     ask := fun question accept => Screen.ask "Progred" question accept "Cancel" }
-  let give := Outside.editsAsync rt memo projections async Outside.Files.onDisk dialogs systemClipboard
+  let give := NativeAuthoring.withAppend (Outside.editsAsync rt memo projections async Outside.Files.onDisk dialogs systemClipboard)
   let screen ← Screen.Window.open "Progred" 1000 720 true
   let (width, height) ← screen.size
   let initModel : Model := {
     doc, folds := {left := LeanData.initialFolds doc}, preset := (if args.contains "--slim" then .slim else .all), sessionLib := flagLibs.cells, sessionSources := flagLibs.sources,
-    documentSources := docLibs.sources, extraLib := ⟨extraLib⟩, file }
+    documentSources := docLibs.sources, extraLib := ⟨extraLib⟩, file, nativeAppend := true }
   let w : Boxed.Window := { m := initModel.taken, d := ← screen.density, width, height }
   if benchDraw then
     -- Include live projections, with their evaluation outside the timings.

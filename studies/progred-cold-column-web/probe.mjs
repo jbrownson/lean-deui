@@ -107,7 +107,9 @@ window.editor.probe=async()=>{
    if(t.tag==='face')requireCheck(r.stats.face===1&&r.stats.count===base.stats.count,'actual face edit not applied');
    if(exact&&miss){await healthy(r);requireCheck(after.requested===before.requested+1,'cold key did not issue exactly one worker request')}
    else requireCheck(after.requested===before.requested,'unchanged geometry or pure control issued columns');
-   if(t.tag==='density'||t.tag==='material')requireCheck(r.gcode===base.gcode&&r.poly===base.poly&&r.stats.extentBits===base.stats.extentBits,'non-CAM edit changed actual CAM plan');
+   if(t.tag==='density'||t.tag==='material')requireCheck(r.poly===base.poly&&r.graph===base.graph&&r.stats.extentBits===base.stats.extentBits,'non-CAM edit changed sampled CAM plan: '+t.tag);
+   if(t.tag==='density')requireCheck(r.gcode!==base.gcode,'density did not change the independently authored knurl finish program');
+   if(t.tag==='material')requireCheck(r.gcode===base.gcode,'material changed reviewed program');
    if(t.tag==='size'&&window.editor.harnessPause){window.editor.testStage='after-edit';await new Promise(r=>window.editor.resumeProbe=r)}
    const u=await undo(),final=await restored(),restoredState=state();
    requireCheck(u.ack<5000&&restoredState.requested===after.requested,'undo retraced retained CAM memo or blocked');

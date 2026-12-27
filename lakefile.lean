@@ -180,6 +180,11 @@ lean_exe progred_integrity where
   root := `Spike.Integrity
   moreLinkObjs := #[libscreen]
 
+/-- Headless validation of the real desktop dylib loader, and an optional window probe. -/
+lean_exe native_deps_check where
+  root := `Spike.NativeDependencies
+  moreLinkObjs := #[libscreen]
+
 /-- An isolated experiment in compiler-assisted completion. -/
 lean_exe completion_probe where
   root := `Spike.Completion
@@ -275,4 +280,8 @@ lean_exe runtime_imports_check where
 
 lean_exe source_library_probe where
   root := `Spike.SourceLibraryProbe
+  supportInterpreter := true
+
+lean_exe nat_append_ui_check where
+  root := `Spike.NatAppendUICheck
   supportInterpreter := true

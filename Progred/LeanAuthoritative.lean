@@ -336,6 +336,181 @@ partial def collectChunks (v : Value) : Except String (List Chunk) := do
 def rootEntries (doc : Document) : Except String (List CellId) := do
   (← listOf (← fieldOf (← rootOf doc) Kinds.entries)).mapM cellOf
 
+private def nodeParts (s : Syntax) (kind : Name) : Option (List Syntax) :=
+  match s with
+  | .node _ k xs => if k == kind then some xs.toList else none
+  | _ => none
+
+private def emptyNull (s : Syntax) : Bool :=
+  s.isOfKind nullKind && s.getArgs.isEmpty
+
+private def exactAtom (s : Syntax) (word : String) : Bool :=
+  match s with
+  | .atom (.original ..) text => text == word
+  | _ => false
+
+/-- A small ordinary-term grammar, not a new parser. The actual captured
+parser nodes must be ordinary names, literals, parentheses or applications.
+Unknown/custom syntax and quotation/tactic/binder islands are not inferred. -/
+private partial def tailTerm : Syntax → Bool
+  | .ident (.original ..) _ n pre => pre.isEmpty && !n.hasMacroScopes
+  | .node _ k xs =>
+    if k == Lean.numLitKind || k == Lean.scientificLitKind || k == Lean.strLitKind then
+      match xs.toList with
+      | [.atom (.original ..) _] => true
+      | _ => false
+    else if k == `Lean.Parser.Term.app then
+      match xs.toList with
+      | [head, args] =>
+        if let some operands := nodeParts args nullKind then
+          !operands.isEmpty && tailTerm head && operands.all tailTerm
+        else false
+      | _ => false
+    else if k == `Lean.Parser.Term.paren then
+      match xs.toList with
+      | [left, body, right] => exactAtom left "(" && tailTerm body && exactAtom right ")"
+      | _ => false
+    else false
+  | _ => false
+
+/-- This milestone removes only a trailing ordinary value definition,
+without modifiers, binders, explicit universes, deriving, where clauses,
+termination arguments, custom commands or proof/tactic syntax. The
+declaration and every permitted child are the real Lean parser kinds. -/
+private def tailDefinition (s : Syntax) : Bool :=
+  let valid : Option Unit := do
+    let [mods,defn] ← nodeParts s `Lean.Parser.Command.declaration | none
+    let flags ← nodeParts mods `Lean.Parser.Command.declModifiers
+    guard (flags.length == 7 && flags.all emptyNull)
+    let [keyword,declId,sig,body,deriving_] ← nodeParts defn `Lean.Parser.Command.definition | none
+    guard (exactAtom keyword "def" && emptyNull deriving_)
+    let [ident,universes] ← nodeParts declId `Lean.Parser.Command.declId | none
+    guard (emptyNull universes)
+    let .ident (.original ..) raw name pre := ident | none
+    guard (pre.isEmpty && (simpleIdentifier raw.toString).any (fun (_,n) => n == name))
+    let [binders,type] ← nodeParts sig `Lean.Parser.Command.optDeclSig | none
+    guard (emptyNull binders)
+    let optionalType ← nodeParts type nullKind
+    match optionalType with
+    | [] => pure ()
+    | [spec] =>
+      let [colon,t] ← nodeParts spec `Lean.Parser.Term.typeSpec | none
+      guard (exactAtom colon ":" && tailTerm t)
+    | _ => none
+    let [assign,value,termination,where_] ← nodeParts body `Lean.Parser.Command.declValSimple | none
+    guard (exactAtom assign ":=" && tailTerm value && emptyNull where_)
+    let suffix ← nodeParts termination `Lean.Parser.Termination.suffix
+    guard (suffix.length == 2 && suffix.all emptyNull)
+  valid.isSome
+
+private def whitespaceInfo : SourceInfo → Bool
+  | .none => true
+  | .original leading _ trailing _ =>
+    leading.toString.toList.all Char.isWhitespace && trailing.toString.toList.all Char.isWhitespace
+  | .synthetic .. => false
+
+/-- Check actual original parser trivia too, independently of the mutable
+presentation tags. A comment anywhere in the owned syntax is not whitespace. -/
+private partial def tailTrivia : Syntax → Bool
+  | .missing => false
+  | .node info _ xs => whitespaceInfo info && xs.all tailTrivia
+  | .atom info _ | .ident info _ _ _ => whitespaceInfo info
+
+/-- The one currently supported structural operation: remove the last
+ordinary value declaration, immediately before the end-of-input command.
+Every retained command was elaborated before it. No scope, import, custom
+command, or subsequent dependent declaration can be removed this way. -/
+def tailDeclaration (m : DecodedModule) : Option Nat := do
+  guard (m.commands.size ≥ 2)
+  let i := m.commands.size - 2
+  let candidate ← m.commands[i]?
+  let eoi ← m.commands[i+1]?
+  guard (eoi.stx.isOfKind ``Parser.Command.eoi &&
+    eoi.beginPos.byteIdx == m.decoded.source.utf8ByteSize)
+  guard (tailDefinition candidate.stx && tailTrivia candidate.stx)
+  let range ← candidate.stx.getRange?
+  guard (range.start == candidate.beginPos &&
+    range.stop.byteIdx ≤ m.decoded.source.utf8ByteSize &&
+    range.start.byteIdx < range.stop.byteIdx)
+  let trailing ← String.fromUTF8? (m.decoded.source.toUTF8.extract range.stop.byteIdx m.decoded.source.utf8ByteSize)
+  guard (trailing.toList.all Char.isWhitespace)
+  return i
+
+def whitespaceTrivia (piece : Value) : Bool :=
+  (LeanData.Piece.decode piece).any fun p =>
+    p.runs.all fun (category,text) => category != "trivia" || text.toList.all Char.isWhitespace
+
+/-- The same sealed ownership value is used by initial capture and by a
+checked typed command insertion. It records identities, never source bytes. -/
+def tailRemovalPermit (id : CellId) (entries : List Value) (owned : List CellId) : Value :=
+  let permit := tagged "tailDeclarationDeletion" [.cell id,Value.listOf entries,Value.listOf (owned.map .cell)]
+  tagged "tailDeclarationDeletionGuard" [permit,natVal (valueSeal permit).toNat]
+
+/-- The source-order disclosure optionally records exactly one allowed
+notebook occurrence removal, its old command order and owned anchors.
+Nothing new is required of the generic graph editor. Legacy documents
+have only the first body item and retain their former fixed-order guard. -/
+structure SourcePlan where
+  anchors : List CellId
+  activeEntries : List CellId
+  originalEntries : List CellId
+  removed : Option (CellId × List CellId) := none
+
+def sourcePlan (doc : Document) : Except String SourcePlan := do
+  let root ← rootOf doc
+  let header ← cellOf (← fieldOf root headerKey)
+  let entries ← rootEntries doc
+  let h :: _ := entries | throw "Missing header block"
+  unless h == header && entries.eraseDups == entries do throw "Header/command identity mismatch"
+  let orderSec ← fieldOf root chunksKey
+  let order :: rest := (← listOf (← fieldOf orderSec Kinds.sectionBody))
+    | throw "Missing source anchor order"
+  let anchors ← (← listOf order).mapM cellOf
+  unless !anchors.isEmpty && anchors.eraseDups == anchors do throw "Duplicate/missing anchor order"
+  match rest with
+  | [] => return ⟨anchors,entries,entries,none⟩
+  | [guarded] =>
+    let ("tailDeclarationDeletionGuard",[permit,checksum]) ← tagOf guarded
+      | throw "Malformed trailing declaration removal guard"
+    unless (← natOf checksum) == (valueSeal permit).toNat do throw "Trailing declaration removal guard changed"
+    let ("tailDeclarationDeletion",[cell,original,owned]) ← tagOf permit
+      | throw "Malformed trailing declaration removal ownership"
+    let id ← cellOf cell
+    let originalEntries ← (← listOf original).mapM cellOf
+    let ownedAnchors ← (← listOf owned).mapM cellOf
+    let some last := originalEntries.getLast? | throw "Missing original end-of-input"
+    unless originalEntries.length ≥ 3 && originalEntries.head? == some header &&
+        originalEntries.eraseDups == originalEntries && originalEntries.dropLast.getLast? == some id do
+      throw "Removal guard no longer identifies a single original trailing declaration"
+    let some final := anchors.getLast? | throw "Missing final anchor"
+    let suffix := ownedAnchors ++ [final]
+    unless !ownedAnchors.isEmpty && ownedAnchors.eraseDups == ownedAnchors &&
+        anchors.length ≥ suffix.length && anchors.drop (anchors.length-suffix.length) == suffix do
+      throw "Removal guard no longer owns the original contiguous trailing source"
+    let piece ← blockPieceValue (← defnOf doc id)
+    let actual ← collectChunks piece
+    unless actual.map (·.anchor) == ownedAnchors && whitespaceTrivia piece do
+      throw "Trailing declaration ownership or trivia changed"
+    if entries == originalEntries then return ⟨anchors,entries,originalEntries,none⟩
+    else if entries == originalEntries.dropLast.dropLast ++ [last] then
+      return ⟨anchors,entries,originalEntries,some (id,ownedAnchors)⟩
+    else throw "Unsupported structural edit: only removing the allowed original trailing declaration is supported"
+  | _ => throw "Malformed source anchor/removal order"
+
+def activeEditableAnchors (doc : Document) : Except String (List CellId) := do
+  let root ← rootOf doc
+  let ids ← editableAnchors root
+  let orderSec ← fieldOf root chunksKey
+  let orderItems ← listOf (← fieldOf orderSec Kinds.sectionBody)
+  -- The ordinary unchanged legacy case need not scan every source anchor
+  -- just to enumerate actual editable occurrence paths.
+  if orderItems.length == 1 then return ids
+  else
+    let plan ← sourcePlan doc
+    match plan.removed with
+    | none => return ids
+    | some (_,owned) => return ids.filter (!owned.contains ·)
+
 -- Import/convert is a one-time v1 compatibility migration. Compiler build
 -- of the resulting document uses decodeEditor, not original source parse.
 def toEditor (original : Document) : Except String Document := do
@@ -377,11 +552,22 @@ def toEditor (original : Document) : Except String Document := do
     cells := cells.insert b.id record
   unless observed == originalIds do throw "Editor source chunks reordered or omitted an anchor"
   for (id,value) in blockDefinitions do cells := cells.insert id value
+  let entries := blocks.toList.map (fun b => .cell b.id)
+  let mut orderBody := [Value.listOf (originalIds.map .cell)]
+  if let some i := tailDeclaration m then
+    let id := ids[i]!
+    if let some record := cells[id]? then
+      let piece ← blockPieceValue record
+      let owned ← collectChunks piece
+      if whitespaceTrivia piece && !owned.isEmpty then
+        orderBody := orderBody ++ [tailRemovalPermit id entries (owned.map (·.anchor))]
+  let orderSection := Value.ofKind Kinds.section_ [
+    (Kinds.name,Value.text "Compiler source-anchor order"),(Kinds.sectionBody,Value.listOf orderBody)]
   let newRoot := Value.ofKind Kinds.notebook [
     (versionKey,Value.text "Lean4.34/EditorSyntax1"),(fileKey,Value.text m.file),
     (moduleKey,encodeName m.moduleName),(headerKey,.cell headerId),
-    (editableKey,Value.listOf (editableIds.map .cell)),(chunksKey,mkSection "Compiler source-anchor order" (Value.listOf (originalIds.map .cell))),
-    (Kinds.entries,Value.listOf (blocks.toList.map (fun b => .cell b.id)))]
+    (editableKey,Value.listOf (editableIds.map .cell)),(chunksKey,orderSection),
+    (Kinds.entries,Value.listOf entries)]
   return {root := some newRoot,cells}
 
 def checkChunk (doc : Document) (editable : List CellId) (chunk : Chunk) : Except String (Option Spelling) := do
@@ -424,15 +610,13 @@ def toCompiler (editor : Document) : Except String Document := do
   let header ← cellOf (← fieldOf root headerKey)
   let editable ← editableAnchors root
   unless editable.eraseDups == editable do throw "Duplicate editable anchor identity"
-  let entries ← rootEntries editor
-  let h :: commands := entries | throw "Missing header block"
-  unless h == header && entries.eraseDups == entries do throw "Header/command identity mismatch"
-  let orderSec ← fieldOf root chunksKey
-  let [order] ← listOf (← fieldOf orderSec Kinds.sectionBody) | throw "Missing source anchor order"
-  let anchors ← (← listOf order).mapM cellOf
-  unless anchors.eraseDups == anchors do throw "Duplicate anchor order"
+  let plan ← sourcePlan editor
+  let _ :: commands := plan.originalEntries | throw "Missing original header block"
+  let anchors := plan.anchors
+  -- Validate even the now-unlisted definition against the original source
+  -- order and all ordinary spelling/AST guards before considering removal.
   let mut chunks : List Chunk := []
-  for id in entries do
+  for id in plan.originalEntries do
     chunks := chunks ++ (← collectChunks (← blockPieceValue (← defnOf editor id)))
   unless chunks.map (·.anchor) == anchors do throw "Source anchors were reordered or omitted"
   let mut cells := editor.cells
@@ -455,10 +639,35 @@ def toCompiler (editor : Document) : Except String Document := do
     cells := cells.insert id (tagged "command" [pos,stx])
   unless marked.eraseDups == marked && marked.length == editable.length && editable.all marked.contains do
     throw "Source-backed syntax atoms and spelling anchors differ"
-  return {root := some (Value.ofKind Kinds.notebook [
-    (versionKey,Value.text "Lean4.34/Syntax1"),(fileKey,← fieldOf root fileKey),
-    (moduleKey,← fieldOf root moduleKey),(headerKey,.cell header),
-    (chunksKey,Value.listOf (anchors.map .cell)),(Kinds.entries,Value.listOf (commands.map .cell))]),cells}
+  let file ← fieldOf root fileKey
+  let moduleName ← fieldOf root moduleKey
+  let make := fun (ids : List CellId) (cs : Std.ExtTreeMap CellId Value) =>
+    {root := some (Value.ofKind Kinds.notebook [
+      (versionKey,Value.text "Lean4.34/Syntax1"),(fileKey,file),
+      (moduleKey,moduleName),(headerKey,.cell header),
+      (chunksKey,Value.listOf (anchors.map .cell)),(Kinds.entries,Value.listOf (ids.map .cell))]),
+      cells := cs : Document}
+  let original := make commands cells
+  match plan.removed with
+  | none => return original
+  | some (id,owned) =>
+    -- Recheck the actual restored compiler Syntax, not a guessed keyword
+    -- or the editable label. Collapse only the removed source range.
+    let m ← decodeDocument original
+    let some i := tailDeclaration m | throw "Removed command is not an eligible trailing value declaration"
+    unless commands[i]? == some id do throw "Wrong trailing declaration removal"
+    let some retired := m.commands[i]? | throw "Missing trailing declaration"
+    let cut := retired.beginPos.byteIdx
+    -- The prior command may refer to the first removed anchor as the end
+    -- of its trailing trivia. The normalized, transient source retains
+    -- all anchor identities at the collapsed boundary (empty chunks);
+    -- the active command list no longer contains the removed definition.
+    for anchor in owned do cells := cells.insert anchor (.blob [])
+    let changed := make plan.activeEntries.tail cells
+    let n ← decodeDocument changed
+    unless n.decoded.source.toUTF8.data == (m.decoded.source.toUTF8.extract 0 cut).data do
+      throw "Trailing declaration removal changed source outside its owned suffix"
+    return changed
 
 /-- Keep the transient identifier-anchor guard alongside the actual
 direct compiler module. The normalized V1 graph has no second token store. -/
@@ -468,7 +677,12 @@ def decodeEditorWithCompiler (doc : Document) : Except String (Document × Decod
   let mut names : Std.ExtTreeMap CellId Unit := {}
   for id in ← editableAnchors (← rootOf doc) do
     let (mode,_) ← tagOf (← fieldOf (← defnOf doc id) modeKey)
-    if mode == "identifier" then names := names.insert id ()
+    -- toCompiler already validated the plan. Its transient empty chunks
+    -- are the removed suffix; every real identifier spelling is nonempty.
+    if mode == "identifier" && (normalized.definition? id).any (fun v =>
+        match v with
+        | .blob bs => !bs.isEmpty
+        | _ => false) then names := names.insert id ()
   return (normalized,{m with authoredIdentifiers := m.decoded.anchors.filter (fun (_,id) => names.contains id)})
 
 def decodeEditor (doc : Document) : Except String DecodedModule := do
@@ -499,7 +713,7 @@ def spellingPathFor (doc : Document) (editable : CellId) : Except String (Path �
 
 /-- The actual editable occurrence paths, keyed by durable anchors. -/
 def editablePaths (doc : Document) : Except String (List (CellId × Path × Path)) := do
-  let ids ← editableAnchors (← rootOf doc)
+  let ids ← activeEditableAnchors doc
   ids.mapM fun id => do
     let (command,spelling) ← spellingPathFor doc id
     return (id,command,spelling)

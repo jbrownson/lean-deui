@@ -29,11 +29,34 @@ for t in transforms:
     old, new = t["old"].encode(), t["next"].encode()
     assert source.count(old) == 1, "Projection UI transform anchor differs"
     source = source.replace(old, new, 1)
+# Apply the subsequently checked pure typed-append card to the exact
+# original projection migration before comparing to native HEAD.
+append_ui_snapshot = "4ed1639920a000fea98a37f7b0969a14301f680a"
+append_ui_path = "studies/wasm-port/recovery/production-native-append-ui-transforms.json"
+append_ui_bytes = git("show", "HEAD:" + append_ui_path)
+assert append_ui_bytes == (repo / append_ui_path).read_bytes()
+append_ui = json.loads(append_ui_bytes)
+assert append_ui["snapshot"] == append_ui_snapshot
+entries = [t for t in append_ui["files"] if t["path"] == name]
+assert len(entries) == 1
+entry = entries[0]
+from hashlib import sha1
+def blob(data):
+    return sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest()
+assert git("rev-parse", append_ui_snapshot + ":" + name).decode().strip() == entry["base_blob_sha"]
+assert source == git("show", append_ui_snapshot + ":" + name), "Wrong pre-append Cards source"
+assert blob(source) == entry["base_blob_sha"]
+for t in entry["transforms"]:
+    old, new = t["old"].encode(), t["next"].encode()
+    assert source.count(old) == 1, "Typed append card transform anchor differs"
+    source = source.replace(old, new, 1)
+assert blob(source) == entry["new_blob_sha"]
 assert source == git("show", "HEAD:" + name) == (repo / name).read_bytes(), "Native projection source differs"
 manifest = {
     "base": base,
     "productionCommit": git("rev-parse", "HEAD").decode().strip(),
     "transformsSha256": sha256(transform_bytes).hexdigest(),
+    "nativeAppendUITransforms": sha256(append_ui_bytes).hexdigest(),
     "files": {name: sha256(source).hexdigest()},
 }
 (project / name).write_bytes(source)

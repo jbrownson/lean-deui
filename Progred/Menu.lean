@@ -1,5 +1,6 @@
 import Deui.Field
 import Progred.Gid
+import Progred.AppendNatDraft
 
 /-!
 What the editor can be asked to do, by a key or from the menu bar: the
@@ -61,6 +62,7 @@ inductive Command where
   | browseCells
   | goBack
   | switchPane
+  | appendNat
   | example (which : Example)
   deriving DecidableEq, Repr, Inhabited
 
@@ -94,6 +96,7 @@ def label : Command → String
   | .goBack => "Go Back"
   | .openBeside => "Open Selection Beside"
   | .switchPane => "Switch Pane"
+  | .appendNat => "Append Nat declaration…"
   | .example .tour => "Editor Tour"
   | .example .projections => "Custom Projections"
   | .example .tree => "Inventing on Principle Tree"
@@ -134,6 +137,7 @@ def shortcut : Command → Char × Bool
   | .openBeside => ('e', false)
   | .splitPane => ('\\', false)
   | .switchPane => ('\\', true)
+  | .appendNat => ('n', true)
   | .example .tour => ('4', false)
   | .example .projections => ('5', false)
   | .example .tree => ('6', false)
@@ -171,7 +175,7 @@ def all : List Menu := [
   ⟨"File", [.command .new, .command .open_, .separator, .command .save, .command .saveAs, .separator,
     .command .quit]⟩,
   ⟨"Edit", [.command .undo, .command .redo, .separator, .command .cut, .command .copy, .command .paste,
-    .separator, .command .selectParent, .command .selectAll]⟩,
+    .separator, .command .selectParent, .command .selectAll, .separator, .command .appendNat]⟩,
   ⟨"View", [.command .presetAll, .command .presetPlain, .command .presetRaw,
     .command .toggleProjection, .separator,
     .command .splitPane, .command .switchPane, .command .openBeside, .separator, .command .collapse, .command .expand, .separator, .command .presetSlim]⟩,
@@ -257,6 +261,8 @@ def Browser.back (b : Browser) : Browser :=
 anything else is done. -/
 inductive Prompt where
   | browse (browser : Browser)
+  /-- Native typed append draft; does not edit the source graph. -/
+  | appendNat (draft : AppendNatDraft)
   /-- A file, to open or to save to, that the platform's dialog is asked
   for, starting from a folder or file; and whether it has been asked yet. -/
   | file (saving : Bool) (from_ : String) (asked : Bool)
@@ -278,6 +284,11 @@ def acceptTag : Nat := 0
 def cancelTag : Nat := 1
 /-- And the path it's asking for is tagged after them. -/
 def fieldTag : Nat := 2
+/-- Field and body choices in the native typed declaration form. -/
+def appendNameTag : Nat := 3
+def appendBodyTag : Nat := 4
+def appendNumberTag : Nat := 5
+def appendSuccessorTag : Nat := 6
 
 end Prompt
 

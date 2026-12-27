@@ -121,6 +121,10 @@ static void dt_ready(void) {
   if (dt.ready) {
     return;
   }
+#ifdef __APPLE__
+  void* lib = dlopen("libharfbuzz.0.dylib", RTLD_NOW | RTLD_GLOBAL);
+  if (lib == NULL) dt_die("HarfBuzz (libharfbuzz.0.dylib) not found");
+#else
   void* lib = dlopen("libharfbuzz.so.0", RTLD_NOW | RTLD_GLOBAL);
   if (lib == NULL) {
     lib = dlopen("libharfbuzz.0.dylib", RTLD_NOW | RTLD_GLOBAL);
@@ -128,6 +132,7 @@ static void dt_ready(void) {
   if (lib == NULL) {
     dt_die("HarfBuzz (libharfbuzz.so.0) not found");
   }
+#endif
   bool ok = true;
   ok = ok && (dt_hb_blob_create = (__typeof__(hb_blob_create)*)dlsym(lib, "hb_blob_create"));
   ok = ok && (dt_hb_face_create = (__typeof__(hb_face_create)*)dlsym(lib, "hb_face_create"));
@@ -486,12 +491,16 @@ static void dt_icu_ready(void) {
     return;
   }
 #ifdef __APPLE__
-  void* lib = dlopen("libicucore.dylib", RTLD_NOW | RTLD_GLOBAL);
+  void* lib = dlopen("libicuuc." DT_STR(U_ICU_VERSION_MAJOR_NUM) ".dylib", RTLD_NOW | RTLD_GLOBAL);
 #else
   void* lib = dlopen("libicuuc.so." DT_STR(U_ICU_VERSION_MAJOR_NUM), RTLD_NOW | RTLD_GLOBAL);
 #endif
   if (lib == NULL) {
+#ifdef __APPLE__
+    dt_die("ICU (libicuuc." DT_STR(U_ICU_VERSION_MAJOR_NUM) ".dylib) not found");
+#else
     dt_die("ICU (libicuuc.so." DT_STR(U_ICU_VERSION_MAJOR_NUM) ") not found");
+#endif
   }
   bool ok = true;
   ok = ok && (dt_utext_openUTF8 = (__typeof__(utext_openUTF8)*)dlsym(lib, DT_STR(utext_openUTF8)));

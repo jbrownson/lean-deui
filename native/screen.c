@@ -29,6 +29,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <SDL3/SDL.h>
+#ifdef __APPLE__
+#include <SDL3/SDL_metal.h>
+#endif
 #include <webgpu/webgpu.h>
 #include <thorvg-1/thorvg_capi.h>
 #include "text.h"
@@ -50,6 +53,11 @@ static __typeof__(SDL_GetCursor)* ds_SDL_GetCursor;
 static __typeof__(SDL_SetCursor)* ds_SDL_SetCursor;
 static __typeof__(SDL_CreateSystemCursor)* ds_SDL_CreateSystemCursor;
 static __typeof__(SDL_DestroyWindow)* ds_SDL_DestroyWindow;
+#ifdef __APPLE__
+static __typeof__(SDL_Metal_CreateView)* ds_SDL_Metal_CreateView;
+static __typeof__(SDL_Metal_GetLayer)* ds_SDL_Metal_GetLayer;
+static __typeof__(SDL_Metal_DestroyView)* ds_SDL_Metal_DestroyView;
+#endif
 static __typeof__(SDL_GetWindowProperties)* ds_SDL_GetWindowProperties;
 static __typeof__(SDL_GetPointerProperty)* ds_SDL_GetPointerProperty;
 static __typeof__(SDL_GetNumberProperty)* ds_SDL_GetNumberProperty;
@@ -120,14 +128,29 @@ static __typeof__(tvg_paint_get_clip)* ds_tvg_paint_get_clip;
 
 // Opens the libraries and finds every function, once; false if any is
 // missing.
+#ifdef __APPLE__
+// Report the exact missing library, not a Linux SONAME. Keep the handles
+// process-lived, like the native Linux backend: function pointers outlive windows.
+static void* ds_open_dylib(const char* name) {
+  void* lib = dlopen(name, RTLD_NOW | RTLD_GLOBAL);
+  if (!lib) fprintf(stderr, "screen: %s: %s\n", name, dlerror());
+  return lib;
+}
+#endif
 static bool ds_load(void) {
   static int state = 0;
   if (state != 0) {
     return state == 1;
   }
+#ifdef __APPLE__
+  void* libsdl = ds_open_dylib("libSDL3.0.dylib");
+  void* libwgpu = ds_open_dylib("libwgpu_native.dylib");
+  void* libtvg = ds_open_dylib("libthorvg-1.1.dylib");
+#else
   void* libsdl = dlopen("libSDL3.so.0", RTLD_NOW | RTLD_GLOBAL);
   void* libwgpu = dlopen("libwgpu_native.so", RTLD_NOW | RTLD_GLOBAL);
   void* libtvg = dlopen("libthorvg-1.so.1", RTLD_NOW | RTLD_GLOBAL);
+#endif
   bool ok = libsdl != NULL && libwgpu != NULL && libtvg != NULL;
   if (libsdl != NULL) {
     ds_SDL_ShowOpenFileDialog = (__typeof__(SDL_ShowOpenFileDialog)*)dlsym(libsdl, "SDL_ShowOpenFileDialog");
@@ -147,6 +170,11 @@ static bool ds_load(void) {
   ok = ok && (ds_SDL_SetCursor = (__typeof__(SDL_SetCursor)*)dlsym(libsdl, "SDL_SetCursor"));
   ok = ok && (ds_SDL_CreateSystemCursor = (__typeof__(SDL_CreateSystemCursor)*)dlsym(libsdl, "SDL_CreateSystemCursor"));
   ok = ok && (ds_SDL_DestroyWindow = (__typeof__(SDL_DestroyWindow)*)dlsym(libsdl, "SDL_DestroyWindow"));
+#ifdef __APPLE__
+  ok = ok && (ds_SDL_Metal_CreateView = (__typeof__(SDL_Metal_CreateView)*)dlsym(libsdl, "SDL_Metal_CreateView"));
+  ok = ok && (ds_SDL_Metal_GetLayer = (__typeof__(SDL_Metal_GetLayer)*)dlsym(libsdl, "SDL_Metal_GetLayer"));
+  ok = ok && (ds_SDL_Metal_DestroyView = (__typeof__(SDL_Metal_DestroyView)*)dlsym(libsdl, "SDL_Metal_DestroyView"));
+#endif
   ok = ok && (ds_SDL_GetWindowProperties = (__typeof__(SDL_GetWindowProperties)*)dlsym(libsdl, "SDL_GetWindowProperties"));
   ok = ok && (ds_SDL_GetPointerProperty = (__typeof__(SDL_GetPointerProperty)*)dlsym(libsdl, "SDL_GetPointerProperty"));
   ok = ok && (ds_SDL_GetNumberProperty = (__typeof__(SDL_GetNumberProperty)*)dlsym(libsdl, "SDL_GetNumberProperty"));
@@ -206,6 +234,12 @@ static bool ds_load(void) {
   ok = ok && (ds_tvg_paint_translate = (__typeof__(tvg_paint_translate)*)dlsym(libtvg, "tvg_paint_translate"));
   ok = ok && (ds_tvg_paint_set_clip = (__typeof__(tvg_paint_set_clip)*)dlsym(libtvg, "tvg_paint_set_clip"));
   ok = ok && (ds_tvg_paint_get_clip = (__typeof__(tvg_paint_get_clip)*)dlsym(libtvg, "tvg_paint_get_clip"));
+#ifdef __APPLE__
+  if (!ok && libsdl && libwgpu && libtvg) {
+    const char* missing = dlerror();
+    fprintf(stderr, "screen: required symbol missing: %s\n", missing ? missing : "unknown");
+  }
+#endif
   state = ok ? 1 : 2;
   return ok;
 }
@@ -220,6 +254,9 @@ struct DsNode;
 static struct {
   bool           open;
   SDL_Window*    window;
+#ifdef __APPLE__
+  SDL_MetalView  metal_view;
+#endif
   SDL_Cursor*    horizontal;
   WGPUInstance   instance;
   WGPUSurface    surface;
@@ -247,6 +284,20 @@ static lean_obj_res ds_unit(void) {
   return lean_io_result_mk_ok(lean_box(0));
 }
 
+static lean_obj_res ds_dependency_failure(void) {
+#ifdef __APPLE__
+  return ds_fail("screen: SDL3, wgpu-native and ThorVG (libSDL3.0.dylib, libwgpu_native.dylib, libthorvg-1.1.dylib) not all found or compatible");
+#else
+  return ds_fail("screen: SDL3, wgpu-native and ThorVG (libSDL3.so.0, libwgpu_native.so, libthorvg-1.so.1) not all found");
+#endif
+}
+
+// Headless diagnostic: run the *same* loader as opening a window, without
+// creating SDL's video context, requesting a GPU or opening a display.
+lean_obj_res deui_screen_check_dependencies(void) {
+  return ds_load() ? ds_unit() : ds_dependency_failure();
+}
+
 static void* ds_mem(void* p) {
   if (p == NULL) {
     fprintf(stderr, "screen: out of memory\n");
@@ -255,11 +306,23 @@ static void* ds_mem(void* p) {
   return p;
 }
 
-// The window's WebGPU surface, from its Wayland or X11 handles.
+// The window's WebGPU surface, from its native Metal, Wayland or X11 handles.
 static WGPUSurface ds_surface(void) {
   SDL_PropertiesID props = ds_SDL_GetWindowProperties(ds.window);
   const char* driver = ds_SDL_GetCurrentVideoDriver();
   WGPUSurfaceDescriptor desc = { 0 };
+#ifdef __APPLE__
+  if (driver && strcmp(driver, "cocoa") == 0) {
+    ds.metal_view = ds_SDL_Metal_CreateView(ds.window);
+    if (!ds.metal_view) return NULL;
+    WGPUSurfaceSourceMetalLayer metal = { 0 };
+    metal.chain.sType = WGPUSType_SurfaceSourceMetalLayer;
+    metal.layer = ds_SDL_Metal_GetLayer(ds.metal_view);
+    if (!metal.layer) return NULL;
+    desc.nextInChain = &metal.chain;
+    return ds_wgpuInstanceCreateSurface(ds.instance, &desc);
+  }
+#endif
   WGPUSurfaceSourceWaylandSurface wayland = { 0 };
   WGPUSurfaceSourceXlibWindow xlib = { 0 };
   if (driver && strcmp(driver, "wayland") == 0) {
@@ -297,7 +360,11 @@ static const char* ds_gpu(void) {
   }
   ds.surface = ds_surface();
   if (ds.surface == NULL) {
+#ifdef __APPLE__
+    return "the window's Metal surface";
+#else
     return "the window's surface (Wayland or X11 only)";
+#endif
   }
   WGPURequestAdapterOptions options = { 0 };
   options.compatibleSurface = ds.surface;
@@ -333,6 +400,12 @@ static void ds_gpu_release(void) {
   ds.adapter = NULL;
   ds.surface = NULL;
   ds.instance = NULL;
+#ifdef __APPLE__
+  // The GPU's surface retains the CAMetalLayer. Release it first, then
+  // destroy SDL's view while its owning window is still alive.
+  if (ds.metal_view) ds_SDL_Metal_DestroyView(ds.metal_view);
+  ds.metal_view = NULL;
+#endif
 }
 
 
@@ -370,7 +443,7 @@ static u32 ds_density(void) {
 // it.
 lean_obj_res deui_window_open(b_lean_obj_arg title, uint32_t width, uint32_t height, uint8_t composition) {
   if (!ds_load()) {
-    return ds_fail("screen: SDL3, wgpu-native and ThorVG (libSDL3.so.0, libwgpu_native.so, libthorvg-1.so.1) not all found");
+    return ds_dependency_failure();
   }
   if (ds.open || width < 1 || height < 1 || width > 16384 || height > 16384) {
     return ds_fail("screen: one window at a time, and of a sensible size");
@@ -395,10 +468,19 @@ lean_obj_res deui_window_open(b_lean_obj_arg title, uint32_t width, uint32_t hei
     if (w > usable.w) w = usable.w;
     if (h > usable.h) h = usable.h - usable.h / 20;
   }
-  ds.window = ds_SDL_CreateWindow(lean_string_cstr(title), w, h,
-    SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
+  SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
+#ifdef __APPLE__
+  flags |= SDL_WINDOW_METAL;
+#endif
+  ds.window = ds_SDL_CreateWindow(lean_string_cstr(title), w, h, flags);
   if (ds.window == NULL) {
+#ifdef __APPLE__
+    lean_obj_res result = ds_sdl_fail("SDL_CreateWindow");
+    ds_SDL_Quit();
+    return result;
+#else
     return ds_sdl_fail("SDL_CreateWindow");
+#endif
   }
   const char* missing = ds_gpu();
   if (missing != NULL) {
@@ -406,12 +488,24 @@ lean_obj_res deui_window_open(b_lean_obj_arg title, uint32_t width, uint32_t hei
     snprintf(msg, sizeof msg, "screen: no %s", missing);
     ds_gpu_release();
     ds_SDL_DestroyWindow(ds.window);
+#ifdef __APPLE__
+    ds.window = NULL;
+    ds_SDL_Quit();
+#endif
     return ds_fail(msg);
   }
-  if (ds_tvg_engine_init(0) != TVG_RESULT_SUCCESS
+  Tvg_Result engine = ds_tvg_engine_init(0);
+  if (engine != TVG_RESULT_SUCCESS
     || (ds.canvas = ds_tvg_wgcanvas_create(TVG_ENGINE_OPTION_DEFAULT)) == NULL) {
+#ifdef __APPLE__
+    if (engine == TVG_RESULT_SUCCESS) ds_tvg_engine_term();
+#endif
     ds_gpu_release();
     ds_SDL_DestroyWindow(ds.window);
+#ifdef __APPLE__
+    ds.window = NULL;
+    ds_SDL_Quit();
+#endif
     return ds_fail("screen: ThorVG's WebGPU engine didn't start");
   }
   ds.background = ds_tvg_shape_new();

@@ -268,6 +268,153 @@ jobs:
           test ! -e "$evidence/collision.olean"
           sha256sum "$evidence/direct/IdentifierAuthoring.olean" "$evidence/plain/IdentifierAuthoring.olean" "$evidence/plain/IdentifierAuthoring.lean" > "$evidence/artifact-hashes.txt"
           printf 'true\n' > "$evidence/verified.txt"
+      - name: Actual authoritative trailing declaration removal
+        run: |
+          set -euo pipefail
+          base="$PWD"
+          cd "$base/.authoritative-work"
+          cli="$base/.lake/build/bin/progred_lean"
+          editor="$base/.lake/build/bin/lean_authoritative_check"
+          evidence="$PWD/evidence/tail-removal"
+          mkdir -p "$evidence/editor" "$evidence/direct" "$evidence/plain"
+          cat > TailRemoval.lean <<'EOF'
+          def retainedValue : Nat := 6
+          theorem retainedLaw : retainedValue + 1 = 7 := rfl
+          
+          def disposableValue : Nat := Nat.succ retainedValue
+          EOF
+          "$cli" import-authoritative TailRemoval.lean TailRemoval.lean.gid --trusted 2>&1 | tee "$evidence/import.log"
+          grep -F 'original trailing value declaration can be removed' "$evidence/import.log"
+          "$cli" export TailRemoval.lean.gid "$evidence/original-export.lean"
+          cmp TailRemoval.lean "$evidence/original-export.lean"
+          "$editor" tail-removal TailRemoval.lean TailRemoval.lean.gid "$evidence/editor" 2>&1 | tee "$evidence/editor-test.log"
+          test "$(cat "$evidence/editor/tail-removal-verified.txt")" = true
+          mv TailRemoval.lean "$evidence/original.lean"
+          mv TailRemoval.lean.gid "$evidence/original.lean.gid"
+          cp "$evidence/editor/TailRemoval.lean.gid" TailRemoval.lean.gid
+          test ! -e TailRemoval.lean
+          "$cli" check TailRemoval.lean.gid --trusted 2>&1 | tee "$evidence/check-direct.log"
+          grep -F 'No source reparse' "$evidence/check-direct.log"
+          "$cli" compile TailRemoval.lean.gid "$evidence/direct/TailRemoval.olean" --trusted 2>&1 | tee "$evidence/compile-direct.log"
+          grep -F 'no source parser' "$evidence/compile-direct.log"
+          "$cli" export TailRemoval.lean.gid "$evidence/plain/TailRemoval.lean"
+          cmp "$evidence/plain/TailRemoval.lean" "$evidence/editor/TailRemoval-export.lean"
+          python3 - "$evidence" <<'PY'
+          from pathlib import Path
+          import sys
+          p=Path(sys.argv[1])
+          old=(p/"original.lean").read_bytes()
+          new=(p/"plain/TailRemoval.lean").read_bytes()
+          assert old.count(b"def disposableValue")==1
+          assert new==old[:old.index(b"def disposableValue")]
+          PY
+          cat > "$evidence/Downstream.lean" <<'EOF'
+          import TailRemoval
+          
+          example : retainedValue = 6 := rfl
+          example : retainedValue + 1 = 7 := retainedLaw
+          #guard retainedValue == 6
+          EOF
+          LEAN_PATH="$evidence/direct" lean "$evidence/Downstream.lean" 2>&1 | tee "$evidence/downstream-direct.log"
+          (
+            cd "$evidence/plain"
+            lean -o TailRemoval.olean TailRemoval.lean
+          ) 2>&1 | tee "$evidence/compile-stock.log"
+          LEAN_PATH="$evidence/plain" lean "$evidence/Downstream.lean" 2>&1 | tee "$evidence/downstream-stock.log"
+          cat > "$evidence/RemovedName.lean" <<'EOF'
+          import TailRemoval
+          #check disposableValue
+          EOF
+          for kind in direct plain; do
+            if LEAN_PATH="$evidence/$kind" lean "$evidence/RemovedName.lean" >"$evidence/removed-$kind.log" 2>&1; then
+              echo 'Removed declaration remained importable'; exit 1
+            fi
+            grep -F 'disposableValue' "$evidence/removed-$kind.log"
+          done
+          printf 'true\n' > "$evidence/verified.txt"
+      - name: Native typed declaration append, atomic editor transaction and direct module proof
+        run: |
+          set -euo pipefail
+          evidence="$PWD/authoritative-evidence/tail-insertion"
+          cli="$PWD/.lake/build/bin/progred_lean"
+          editor="$PWD/.lake/build/bin/lean_authoritative_check"
+          mkdir -p "$evidence/direct" "$evidence/plain"
+          test ! -e TailInsertion.lean
+          cat > TailInsertion.lean <<'EOF'
+          def keptValue : Nat := 6
+          theorem keptLaw : keptValue + 1 = 7 := rfl
+          EOF
+          "$cli" import-authoritative TailInsertion.lean TailInsertion.lean.gid --trusted
+          cp TailInsertion.lean.gid "$evidence/input.lean.gid"
+          "$cli" append-nat TailInsertion.lean.gid "$evidence/first.lean.gid" createdValue numeral 21 --trusted
+          "$cli" append-nat "$evidence/first.lean.gid" "$evidence/second.lean.gid" createdNext succ createdValue --trusted --compact
+          cmp TailInsertion.lean.gid "$evidence/input.lean.gid"
+          "$editor" insertions TailInsertion.lean TailInsertion.lean.gid "$evidence/editor" 2>&1 | tee "$evidence/editor-test.log"
+          test "$(cat "$evidence/editor/tail-insertion-verified.txt")" = true
+          "$cli" export "$evidence/second.lean.gid" "$evidence/cli-export.lean"
+          cmp "$evidence/cli-export.lean" "$evidence/editor/TailInsertion-export.lean"
+          mv TailInsertion.lean "$evidence/original.lean"
+          mv TailInsertion.lean.gid "$evidence/original.lean.gid"
+          cp "$evidence/editor/TailInsertion.lean.gid" TailInsertion.lean.gid
+          test ! -e TailInsertion.lean
+          "$cli" check TailInsertion.lean.gid --trusted 2>&1 | tee "$evidence/check-direct.log"
+          grep -F 'No source reparse' "$evidence/check-direct.log"
+          "$cli" compile TailInsertion.lean.gid "$evidence/direct/TailInsertion.olean" --trusted 2>&1 | tee "$evidence/compile-direct.log"
+          grep -F 'no source parser' "$evidence/compile-direct.log"
+          "$cli" export TailInsertion.lean.gid "$evidence/plain/TailInsertion.lean"
+          cmp "$evidence/plain/TailInsertion.lean" "$evidence/cli-export.lean"
+          python3 - "$evidence" <<'PY'
+          from pathlib import Path
+          import sys
+          p=Path(sys.argv[1])
+          old=(p/"original.lean").read_bytes()
+          new=(p/"plain/TailInsertion.lean").read_bytes()
+          assert new==old+"def «createdValue» : Nat := 21\ndef «createdNext» : Nat := Nat.succ «createdValue»\n".encode()
+          PY
+          cat > "$evidence/Downstream.lean" <<'EOF'
+          import TailInsertion
+          example : keptValue = 6 := rfl
+          example : keptValue + 1 = 7 := keptLaw
+          example : createdValue = 21 := rfl
+          example : createdNext = Nat.succ createdValue := rfl
+          #guard createdNext == 22
+          EOF
+          LEAN_PATH="$evidence/direct" lean "$evidence/Downstream.lean" 2>&1 | tee "$evidence/downstream-direct.log"
+          (
+            cd "$evidence/plain"
+            lean -o TailInsertion.olean TailInsertion.lean
+          ) 2>&1 | tee "$evidence/compile-stock.log"
+          LEAN_PATH="$evidence/plain" lean "$evidence/Downstream.lean" 2>&1 | tee "$evidence/downstream-stock.log"
+          printf 'true\n' > "$evidence/verified.txt"
+      - name: Fresh mixed Lean/GID project, invalidation and real implementation proof imports
+        run: |
+          set -euo pipefail
+          evidence="$PWD/authoritative-evidence/mixed-project"
+          work="$(mktemp -d "$RUNNER_TEMP/progred-mixed-project.XXXXXX")"
+          mkdir -p "$evidence"
+          cli="$PWD/.lake/build/bin/progred_lean"
+          driver="$PWD/tools/progred-build.py"
+          lean="$(command -v lean)"
+          python3 studies/progred-mixed-bootstrap/TestMixedBuild.py \
+            --driver "$driver" --lean "$lean" --cli "$cli" --work "$work/synthetic" 2>&1 | tee "$evidence/synthetic.log"
+          python3 studies/progred-mixed-bootstrap/VerifyMixedProject.py \
+            --repo "$PWD" --driver "$driver" --lean "$lean" --cli "$cli" --work "$work/real" 2>&1 | tee "$evidence/real.log"
+          cp "$work/real/result/build.json" "$evidence/real-build.json"
+          cp "$work/real/consumer.log" "$evidence/consumer.log"
+          cp "$work/synthetic/first/build.json" "$evidence/synthetic-first-build.json"
+          cp "$work/synthetic/updated/build.json" "$evidence/synthetic-updated-build.json"
+          printf 'true\n' > "$evidence/verified.txt"
+      - name: Clean ordinary Lean export and strict optional GID-sidecar round trip
+        run: |
+          set -euo pipefail
+          evidence="$PWD/authoritative-evidence/lean-sidecar"
+          work="$(mktemp -d "$RUNNER_TEMP/progred-lean-sidecar.XXXXXX")"
+          mkdir -p "$evidence"
+          python3 studies/progred-lean-sidecar/TestSidecar.py \
+            --cli "$PWD/.lake/build/bin/progred_lean" --lean "$(command -v lean)" \
+            --lib "$PWD/.lake/build/lib/lean" --check "$PWD/studies/progred-lean-sidecar/SidecarCheck.lean" \
+            --work "$work/verification" 2>&1 | tee "$evidence/sidecar.log"
+          printf 'true\n' > "$evidence/verified.txt"
       - name: Native implementation source library, exact snapshots and read-only outline
         run: |
           set -euo pipefail
@@ -325,6 +472,58 @@ jobs:
           lake env lean --run studies/progred-source-library/CheckQuotedHeadings.lean "$work/QuotedHeadings.gid" 2>&1 | tee "$out/quoted-headings.log"
           cp "$work/QuotedHeadings-export.lean" "$out/QuotedHeadings-export.lean"
           test -z "$(find "$out" -name '*.gid' -print -quit)"
+          printf 'true\n' > "$out/verified.txt"
+      - name: Physical typed native Nat append, atomic history and direct downstream compiler
+        run: |
+          set -euo pipefail
+          base="$PWD"
+          out="$base/authoritative-evidence/nat-append-ui"
+          work="$(mktemp -d "$RUNNER_TEMP/progred-nat-append-ui.XXXXXX")"
+          mkdir -p "$out" "$work/fixture" "$work/physical" "$work/direct" "$work/plain"
+          lake build progred_lean nat_append_ui_check 2>&1 | tee "$out/build.log"
+          lake build +Progred.Laws:olean +Progred.ActionLaws:olean +Progred.Spec:olean 2>&1 | tee "$out/law-check.log"
+          cat > "$work/fixture/TailAppendUI.lean" <<'EOF'
+          def keptValue : Nat := 7
+          theorem keptLaw : keptValue = 7 := rfl
+          EOF
+          cli="$base/.lake/build/bin/progred_lean"
+          "$cli" import-authoritative "$work/fixture/TailAppendUI.lean" "$work/fixture/TailAppendUI.lean.gid" --trusted --root "$work/fixture" 2>&1 | tee "$out/import.log"
+          "$base/.lake/build/bin/nat_append_ui_check" "$work/fixture/TailAppendUI.lean" "$work/fixture/TailAppendUI.lean.gid" "$work/physical" 2>&1 | tee "$out/physical.log"
+          test "$(cat "$work/physical/verified.txt")" = true
+          grep -F 'Physical typed-menu append: cancel, invalid number, collision, unknown Nat reference, literal, successor, undo/redo, File Save/Open and direct authoritative compilation passed' "$out/physical.log"
+          cp "$work/physical/TailAppendUI.lean.gid" "$work/direct/TailAppendUI.lean.gid"
+          test ! -e "$work/direct/TailAppendUI.lean"
+          "$cli" check "$work/direct/TailAppendUI.lean.gid" --trusted 2>&1 | tee "$out/check-direct.log"
+          grep -F 'No source reparse' "$out/check-direct.log"
+          "$cli" compile "$work/direct/TailAppendUI.lean.gid" "$work/direct/TailAppendUI.olean" --trusted 2>&1 | tee "$out/compile-direct.log"
+          grep -F 'no source parser' "$out/compile-direct.log"
+          "$cli" export "$work/direct/TailAppendUI.lean.gid" "$work/plain/TailAppendUI.lean"
+          cmp "$work/plain/TailAppendUI.lean" "$work/physical/TailAppendUI-export.lean"
+          cp "$work/fixture/TailAppendUI.lean" "$work/expected.lean"
+          printf 'def «uiValue» : Nat := 21\ndef «uiNext» : Nat := Nat.succ «uiValue»\n' >> "$work/expected.lean"
+          cmp "$work/expected.lean" "$work/plain/TailAppendUI.lean"
+          cat > "$work/Downstream.lean" <<'EOF'
+          import TailAppendUI
+          example : keptValue = 7 := keptLaw
+          example : uiValue = 21 := rfl
+          example : uiNext = 22 := rfl
+          #guard uiValue == 21
+          #guard uiNext == 22
+          EOF
+          LEAN_PATH="$work/direct" lean "$work/Downstream.lean" 2>&1 | tee "$out/downstream-direct.log"
+          (
+            cd "$work/plain"
+            lean -o TailAppendUI.olean TailAppendUI.lean
+          ) 2>&1 | tee "$out/compile-stock.log"
+          LEAN_PATH="$work/plain" lean "$work/Downstream.lean" 2>&1 | tee "$out/downstream-stock.log"
+          sha256sum "$work/direct/TailAppendUI.olean" "$work/plain/TailAppendUI.olean" "$work/plain/TailAppendUI.lean" > "$out/checked-hashes.txt"
+          # Preserve compact physical scene/byte evidence; the actual GID
+          # was compiled above and stays in this disposable native work dir.
+          for name in collision-card literal-card successor-card literal-appended successor-appended; do
+            cp "$work/physical/$name-scene.json" "$out/$name-scene.json"
+          done
+          cp "$work/plain/TailAppendUI.lean" "$out/TailAppendUI-export.lean"
+          cp "$work/Downstream.lean" "$out/Downstream.lean"
           printf 'true\n' > "$out/verified.txt"
       - uses: actions/upload-artifact@v4
         if: always()

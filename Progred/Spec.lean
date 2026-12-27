@@ -959,10 +959,12 @@ theorem example_dirty (r : Model.Reading) (m : Model) (which : Example)
       Protocol.dialog asked (.discardAnswered (some true)) =
         { m with openAsked := some (.example which) } := by
   rw [Model.perform, ite_eq_left hd]
-  have closed : m.promptClosed = m := by
-    unfold Model.promptClosed
+  refine ⟨rfl, ?_, ?_⟩
+  · change ({ m with prompt := none } : Model) = m
     rw [← hp]
-  exact ⟨rfl, closed, congrArg (fun original => original.discarding (.example which)) closed⟩
+  · change ({ m with prompt := none, openAsked := some (.example which) } : Model) =
+      { m with openAsked := some (.example which) }
+    rw [← hp]
 
 /-- An example opens as a clean, untitled copy with its own history. It
 starts in the full view awaiting fresh results and projections. Save must

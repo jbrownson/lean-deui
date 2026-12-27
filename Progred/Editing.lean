@@ -1566,6 +1566,10 @@ def promptFieldPressed (m : Model) (carets : Array Nat) (x : Nat) (clicks mods :
   | some (.browse b) =>
     let (field, drag) := fieldPressed b.query carets x clicks mods
     { m with prompt := some (.browse (b.typed field)), drag := some drag }
+  | some (.appendNat draft) =>
+    if m.appendAsked.isSome then m else
+    let (field, drag) := fieldPressed draft.field carets x clicks mods
+    { m with prompt := some (.appendNat (draft.withField field)), drag := some drag }
   | _ => m
 
 def promptFieldDragged (m : Model) (carets : Array Nat) (x : Nat) : Option Model :=
@@ -1576,6 +1580,9 @@ def promptFieldDragged (m : Model) (carets : Array Nat) (x : Nat) : Option Model
   | some (.browse b), some drag =>
     let field := fieldDragged b.query carets x drag
     if field == b.query then none else some { m with prompt := some (.browse (b.typed field)) }
+  | some (.appendNat draft), some drag =>
+    let field := fieldDragged draft.field carets x drag
+    if field == draft.field then none else some { m with prompt := some (.appendNat (draft.withField field)) }
   | _, _ => none
 
 /-! ## Commands -/
@@ -1816,6 +1823,11 @@ def selectText? (m : Model) : Option Selection := do
 
 def paneRoot (m : Model) : Path := (m.focus.map (·.path)).getD []
 
+/-- Only a native host can offer the checked compiler action. An imported
+source snapshot or a focused declaration is not a module-end authoring site. -/
+def canAppendNat (m : Model) : Bool :=
+  m.nativeAppend && LeanData.isAuthoritative m.doc && m.focus.isNone
+
 /-- Whether a command would do anything now: a menu shows the ones that
 wouldn't dimmed, and doesn't take them. -/
 def can (m : Model) : Command → Bool
@@ -1850,6 +1862,7 @@ def can (m : Model) : Command → Bool
   | .browseCells => true
   | .splitPane => true
   | .switchPane => m.split.isSome
+  | .appendNat => m.canAppendNat && m.appendAsked.isNone
 
 /-- The model asking the platform for a file, to save to or to open,
 starting from a folder or file. -/
@@ -1950,6 +1963,7 @@ def perform (r : Reading) (m : Model) : Command → Model
     | some c => m.inspectField c
     | none => m
   | .browseCells => { m with prompt := some (.browse {}) }
+  | .appendNat => if m.can .appendNat then { m with prompt := some (.appendNat {}) } else m
   | .findUses =>
     match m.referenceCell? with
     | none => m
@@ -2084,6 +2098,10 @@ def promptTyped (m : Model) (t : String) : Model :=
   | some (.browse b) =>
     let t := String.ofList (t.toList.takeWhile fun c => c != '\n' && c != '\r')
     { m with prompt := some (.browse (b.typed (b.query.put t))) }
+  | some (.appendNat draft) =>
+    if m.appendAsked.isSome then m else
+    let t := String.ofList (t.toList.takeWhile fun c => c != '\n' && c != '\r')
+    { m with prompt := some (.appendNat (draft.withField (draft.field.put t))) }
   | _ => m
 
 /-- Replace only the bytes of the definition's existing name. -/
@@ -2113,13 +2131,44 @@ def promptAccepted (m : Model) : Prompt → Model
     else if saving then { m with saveAsked := some typed.text }
     else { m with openAsked := some (.file typed.text) }
   | .discard then_ _ => ({ m with prompt := none } : Model).discarding then_
+  | .appendNat draft =>
+    if !m.can .appendNat then m else
+    match draft.request with
+    | .error e => { m with prompt := some (.appendNat { draft with problem := some e }) }
+    | .ok req => { m with appendAsked := some req, prompt := some (.appendNat { draft with problem := none }), drag := none }
 
 /-- A file the platform's dialog gave: it's saved to, or opened. -/
 def fileChosen (m : Model) (saving : Bool) (path : String) : Model :=
   if saving then { m with prompt := none, saveAsked := some path }
   else { m with prompt := none, openAsked := some (.file path) }
 
-def promptClosed (m : Model) : Model := { m with prompt := none }
+def promptClosed (m : Model) : Model :=
+  { m with prompt := none, appendAsked := if m.prompt matches some (.appendNat _) then none else m.appendAsked }
+
+/-- A draft is a pair of small fields and a typed body choice. Return or
+Tab moves between its fields; only Ctrl/Cmd+Return or the labelled trusted
+append button submits the request. No field edit changes the document. -/
+def promptAppendKey (m : Model) (draft : AppendNatDraft) (code mods : UInt32) : Model :=
+  let command := Deui.App.Mods.has mods Deui.App.Mods.control || Deui.App.Mods.has mods Deui.App.Mods.super
+  if m.appendAsked.isSome then m
+  else if code == keyReturn && command then promptAccepted m (.appendNat draft)
+  else if code == keyTab || code == keyReturn then
+    { m with prompt := some (.appendNat draft.otherField), drag := none }
+  else if command && code == 'v'.toNat.toUInt32 then { m with pasteAsked := true }
+  else match fieldKey draft.field code mods with
+    | some (field, copy) => { m with prompt := some (.appendNat (draft.withField field)), copied := copy.map Clip.plain <|> m.copied }
+    | none => m
+
+def promptAppendPressed (m : Model) (draft : AppendNatDraft) (on : Nat) : Model :=
+  if m.appendAsked.isSome then m else
+  let next := if on == Prompt.appendNameTag then some (draft.chooseField .name)
+    else if on == Prompt.appendBodyTag then some (draft.chooseField .body)
+    else if on == Prompt.appendNumberTag then some (draft.chooseMode .number)
+    else if on == Prompt.appendSuccessorTag then some (draft.chooseMode .successor)
+    else none
+  match next with
+  | none => m
+  | some next => { m with prompt := some (.appendNat next), drag := none }
 
 /-- A key, while a prompt is asking: Return answers it and Escape leaves
 it. A path is a line of text, with a line's keys (`fieldKey`), and Ctrl+V
@@ -2128,6 +2177,7 @@ it. -/
 def promptKey (r : Reading) (m : Model) (p : Prompt) (code mods : UInt32) : Model :=
   let command := Deui.App.Mods.has mods Deui.App.Mods.control || Deui.App.Mods.has mods Deui.App.Mods.super
   if code == keyEscape then promptClosed m
+  else if let .appendNat draft := p then promptAppendKey m draft code mods
   else if let .browse b := p then
     if code == keyReturn && (b.view matches .rename _) then promptAccepted m p
     else browseReply r m (browseKey r m b code mods)
@@ -2139,13 +2189,14 @@ def promptKey (r : Reading) (m : Model) (p : Prompt) (code mods : UInt32) : Mode
       else match fieldKey typed code mods with
         | some (typed, copy) => { m with prompt := some (.path saving typed none), copied := copy.map Clip.plain <|> m.copied }
         | none => m
-    | .browse _ | .discard _ _ | .file _ _ _ => m
+    | .browse _ | .discard _ _ | .file _ _ _ | .appendNat _ => m
 
 /-- A press on one of a prompt's buttons. -/
 def promptPressed (r : Reading) (m : Model) (p : Prompt) (on : Nat) : Model :=
   if on == Prompt.acceptTag then promptAccepted m p
   else if on == Prompt.cancelTag then promptClosed m
   else if let .browse b := p then browseReply r m (browsePressed r m b on)
+  else if let .appendNat draft := p then promptAppendPressed m draft on
   else m
 
 /-- A commit that opened a picker has already moved to the next place.

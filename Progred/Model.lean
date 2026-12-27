@@ -205,6 +205,13 @@ structure Model extends Read where
   /-- A file to save to, and a file or bundled example to open. -/
   saveAsked : Option String := none
   openAsked : Option OpenRequest := none
+  /-- A native-only trusted append capability supplied by the native host,
+  never by a graph or browser session. -/
+  nativeAppend : Bool := false
+  /-- A typed intent, submitted explicitly by the modal draft. The native
+  host consumes it once and either commits one checked graph edit or
+  returns a problem to the still-editable draft. -/
+  appendAsked : Option LeanInsertion.TailNatDeclaration := none
   /-- What the window is asking, if anything. -/
   prompt : Option Prompt := none
   /-- Text waiting to go to the clipboard, and whether a paste was asked. -/
@@ -542,7 +549,7 @@ def opened (m : Model) (doc : Document) (file : Option String) (libraries : Libr
     .folds {}, .focus none, .results [], .layouts ⟨[]⟩, .projectionErrors ⟨[]⟩].foldl noting m
   { made with
     documentSources := sources, otherFocus := none, trail := [], otherTrail := [], undo := [], redo := [],
-    typingRun := false, stale := true, stepsFromSave := some 0, file, toTop := true }
+    typingRun := false, stale := true, stepsFromSave := some 0, file, toTop := true, appendAsked := none }
 
 /-- A document opened is the model's document, with nothing selected and no
 steps to take back or make again. -/

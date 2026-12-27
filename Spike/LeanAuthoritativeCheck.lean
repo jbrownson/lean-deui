@@ -1,4 +1,5 @@
 import Progred.LeanAuthoritative
+import Progred.LeanInsertion
 import Lean.Util.CollectAxioms
 import Lean.Meta.Eval
 import Progred.Outside
@@ -509,6 +510,322 @@ unsafe def identifierEditor (source path out : System.FilePath) : IO Unit := do
   IO.FS.writeFile (out / "identifiers-verified.txt") "true\n"
   IO.println "Verified five actual editor identifier edits, independent stable anchors, exact exported Syntax/raw Name, direct semantic and axiom parity, reserved quoted identifier, fixed macro/qualified names, undo/redo/save."
 
+def entryPathFor (doc : Document) (id : CellId) : Except String Path := do
+  let some (.list entries) := (← rootOf doc).field? Kinds.entries | throw "Missing notebook entries"
+  let some (p,_) := entries.toList.find? (fun (_,v) => v == .cell id)
+    | throw "Missing active command occurrence"
+  return [.key Kinds.entries,.element p]
+
+def deleteEntry (doc : Document) (id : CellId) : Except String Document := do
+  let path ← entryPathFor doc id
+  let some out := doc.delete path | throw "Cannot remove actual notebook occurrence"
+  return out
+
+def rejectStructure (doc : Document) : IO Unit := do
+  match decodeEditor doc with
+  | .ok _ => throw (IO.userError "Unsupported structural edit was accepted")
+  | .error _ => pure ()
+
+-- Actual trusted original syntax for negative fixtures; no parser is
+-- invoked when validating the altered authoritative graph below.
+unsafe def rejectTailFixture (tag source : String) (entry : Nat) : IO Unit := do
+  let moduleName := Name.str .anonymous tag
+  let (header,commands) ← captureTrusted (tag ++ ".lean") source moduleName
+  let editor ← getOK (toEditor (← makeDocument (tag ++ ".lean") moduleName source header commands))
+  let original ← getOK (decodeEditor editor)
+  assertCommands header commands original
+  check (original.decoded.source == source) "Negative fixture did not originally round-trip"
+  let section_ ← getOK (fieldOf (← getOK (rootOf editor)) chunksKey)
+  let order ← getOK (listOf (← getOK (fieldOf section_ Kinds.sectionBody)))
+  check (order.length == 1) "Unsupported declaration or scope unexpectedly received a removal permit"
+  let ids ← getOK (rootEntries editor)
+  let some id := ids[entry]? | throw (IO.userError "Missing negative fixture entry")
+  let changed ← getOK (deleteEntry editor id)
+  rejectStructure changed
+
+/-- A real ordinary notebook entry removal. Existing pointer navigation,
+Select Parent, Backspace, Undo/Redo and Save are the only editor actions;
+the native authoritative adapter independently checks the narrow deletion. -/
+unsafe def tailRemovalEditor (source path out : System.FilePath) : IO Unit := do
+  let doc ← loadGid path
+  let before ← getOK (decodeEditor doc)
+  checkByteExport before (← IO.FS.readBinFile source)
+  let (header,commands) ← captureTrusted before.file before.decoded.source before.moduleName
+  assertCommands header commands before
+  let original ← compileDecoded before
+  check (!original.messages.hasErrors && (← evaluateNat original.env `disposableValue) == 7)
+    "Original trailing definition did not elaborate"
+  let ids ← getOK (rootEntries doc)
+  let some id := ids.dropLast.getLast? | throw (IO.userError "Missing final declaration")
+  let entry ← getOK (entryPathFor doc id)
+  let expected ← getOK (deleteEntry doc id)
+  let plan ← getOK (sourcePlan expected)
+  let some (removed,owned) := plan.removed | throw (IO.userError "No actual eligible trailing declaration removal")
+  check (removed == id && !owned.isEmpty) "Wrong owned source anchors"
+  let root := (← getOK (rootOf doc))
+  let .list originalItems ← getOK (fieldOf root Kinds.entries)
+    | throw (IO.userError "Missing original actual entry positions")
+
+  let rt ← Run.Runtime.load
+  let clipboard ← Outside.Clipboard.inMemory
+  let files ← Outside.Files.inMemory (some (GidText.write doc Builtin.library))
+  let give := Outside.edits rt (← IO.mkRef {}) (← IO.mkRef []) (← IO.mkRef {}) files .none clipboard
+  let m : Model := {
+    doc, preset := .slim, folds := ⟨LeanData.initialFolds doc,[]⟩
+    file := some "TailRemoval.lean.gid" }
+  let (w,left) ← Outside.given give (unseen m)
+  check (!left) "Trailing declaration not navigable"
+  let mut w := w.sent
+  -- Click the actual named field of the visible trailing declaration,
+  -- then use the editor's ordinary Select Parent action to select its
+  -- list element, not the followed cell definition.
+  let title := entry ++ [.follow,.key Kinds.name]
+  let pt ← spellingPoint w title
+  w ← play give w s!"@{pt.x.count},{pt.y.count}"
+  check (w.m.selection.any (·.path == title)) "Pointer did not select actual trailing declaration label"
+  for _ in [:4] do
+    if w.m.selection.any (fun sel => sel.path == entry && sel.stage == .edge && sel.editing.isNone) then
+      break
+    w ← play give w "<c-u>"
+  check (w.m.selection.any (fun sel => sel.path == entry && sel.stage == .edge && sel.editing.isNone))
+    s!"Select Parent did not select actual command occurrence {w.m.selection.map (·.path.length)}"
+  let undoLength := w.m.undo.length
+  let erased ← play give w "<back>"
+  check (sameDoc erased.m.doc expected && erased.m.undo.length == undoLength+1 && erased.m.dirty)
+    "Ordinary Backspace did not remove exactly the selected notebook occurrence"
+  check (erased.m.doc.cells.toList == doc.cells.toList && (erased.m.doc.definition? id).isSome)
+    "Ordinary occurrence removal unexpectedly purged its definition cell"
+  let .list activeItems ← getOK (fieldOf (← getOK (rootOf erased.m.doc)) Kinds.entries)
+    | throw (IO.userError "Missing changed entry positions")
+  check (activeItems.toList == originalItems.toList.filter (fun (_,v) => v != .cell id))
+    "Surviving notebook entry identities/positions changed"
+  check (!(visibleText erased).contains "disposableValue") "Removed declaration still appears in the active projection"
+  let after ← getOK (decodeEditor erased.m.doc)
+  let some candidate := before.commands[before.commands.size-2]?
+    | throw (IO.userError "Missing original trailing Syntax")
+  let retainedBytes := before.decoded.source.toUTF8.extract 0 candidate.beginPos.byteIdx
+  check (after.decoded.source.toUTF8.data == retainedBytes.data &&
+      after.commands.size+1 == before.commands.size)
+    "Removed declaration did not export exactly the retained source prefix"
+  check (after.decoded.anchors.map (·.2) == before.decoded.anchors.map (·.2))
+    "Stable source anchor identities changed"
+  for (p,c) in before.decoded.anchors do
+    if p < candidate.beginPos.byteIdx then
+      check (after.decoded.anchors.contains (p,c)) "Preceding active source anchor shifted"
+  let paths ← getOK (editablePaths erased.m.doc)
+  check (!(paths.any (fun (c,_,_) => owned.contains c))) "Removed identifier/literal still treated as editable authoring"
+  check (after.authoredIdentifiers.all (fun (_,c) => !owned.contains c))
+    "Removed identifier anchors leaked into the direct command lexer guard"
+
+  let direct ← compileDecoded after
+  reportErrors direct
+  check (!direct.messages.hasErrors && (direct.env.find? `disposableValue).isNone)
+    "Removed definition still exists or remaining direct module failed"
+  check ((← evaluateNat direct.env `retainedValue) == 6) "Surviving definition changed"
+  for name in [`retainedValue,`retainedLaw] do
+    let a ← constantOf original.env name
+    let b ← constantOf direct.env name
+    check (a.type == b.type && a.value? true == b.value? true &&
+      !(← axiomsOf direct.env name).contains `sorryAx) s!"Surviving declaration changed: {name}"
+  -- Independent acceptance comparison only. The actual decode/compile
+  -- above never used stock source parsing.
+  let (freshHeader,freshCommands) ← captureTrusted after.file after.decoded.source after.moduleName
+  assertCommands freshHeader freshCommands after
+  enableInitializersExecution
+  let some fresh ← Lean.Elab.runFrontend after.decoded.source opts after.file after.moduleName
+    | throw (IO.userError "Clean shortened export failed ordinary Lean frontend")
+  for name in [`retainedValue,`retainedLaw] do
+    let a ← constantOf fresh name
+    let b ← constantOf direct.env name
+    check (a.type == b.type && a.value? true == b.value? true) "Stock/direct shortened export differs"
+
+  -- Earlier dependent declarations, header and EOI are not removable.
+  for i in [0,1,2,ids.length-1] do
+    let some other := ids[i]? | throw (IO.userError "Missing negative command")
+    rejectStructure (← getOK (deleteEntry doc other))
+  let some reordered := doc.set [.key Kinds.entries] (Value.listOf (ids.reverse.map .cell))
+    | throw (IO.userError "Missing notebook for reorder test")
+  rejectStructure reordered
+  let some inserted := doc.set [.key Kinds.entries] (Value.listOf ((ids ++ [id]).map .cell))
+    | throw (IO.userError "Missing notebook for insertion test")
+  rejectStructure inserted
+  let orderSec ← getOK (fieldOf root chunksKey)
+  let [order,guarded] ← getOK (listOf (← getOK (fieldOf orderSec Kinds.sectionBody)))
+    | throw (IO.userError "Missing actual removal permit")
+  let ("tailDeclarationDeletionGuard",[payload,checksum]) ← getOK (tagOf guarded)
+    | throw (IO.userError "Wrong removal guard")
+  let badGuard := tagged "tailDeclarationDeletionGuard" [payload,natVal ((← getOK (natOf checksum))+1)]
+  let some forged := expected.set [.key chunksKey,.key Kinds.sectionBody] (Value.listOf [order,badGuard])
+    | throw (IO.userError "Missing removal guard path")
+  rejectStructure forged
+  let (_,fixedPath) ← getOK (spellingPathFor doc owned.head!)
+  let some malformed := doc.set fixedPath (.text "theorem")
+    | throw (IO.userError "Missing fixed declaration token")
+  rejectStructure (← getOK (deleteEntry malformed id))
+  -- Stored permission still cannot be fabricated for an unknown source
+  -- shape. These fixtures exercise real prior scoped and custom parsing.
+  rejectTailFixture "RemovalScope" "namespace ScopeRemoval\ndef scopeValue : Nat := 1\nend ScopeRemoval\n" 2
+  rejectTailFixture "RemovalCustom" "syntax \"tailCustom!\" : term\nmacro_rules | `(tailCustom!) => `(7)\ndef customTail : Nat := tailCustom!\n" 3
+  rejectTailFixture "RemovalTrivia" "def tailWithComment : Nat := 7 -- keep comment\n" 1
+  rejectTailFixture "RemovalDoc" "/-- important documentation -/\ndef documentedTail : Nat := 7\n" 1
+  rejectTailFixture "RemovalAttribute" "@[simp] def attrTail : Nat := 7\n" 1
+  rejectTailFixture "RemovalBinder" "def binderTail (n : Nat) := n\n" 1
+
+  let undone ← play give erased "<c-z>"
+  check (sameDoc undone.m.doc doc) "Ordinary undo did not restore complete graph"
+  let restored ← getOK (decodeEditor undone.m.doc)
+  checkByteExport restored (← IO.FS.readBinFile source)
+  assertCommands header commands restored
+  let redone ← play give undone "<c-s-z>"
+  check (sameDoc redone.m.doc expected) "Ordinary redo did not restore exact list removal"
+  let saved ← play give redone "<c-s>"
+  check (!saved.m.dirty) "Ordinary Save failed after structural removal"
+  IO.FS.createDirAll out
+  let savedPath := out / "TailRemoval.lean.gid"
+  IO.FS.writeFile savedPath (← getOK (← files.read "TailRemoval.lean.gid"))
+  let reread ← loadGid savedPath
+  check (sameDoc reread expected) "Saved structural removal is not the actual editor graph"
+  let rereadModule ← getOK (decodeEditor reread)
+  IO.FS.writeBinFile (out / "TailRemoval-export.lean") rereadModule.decoded.source.toUTF8
+  IO.FS.writeFile (out / "tail-removal-verified.txt") "true\n"
+  IO.println "Verified actual pointer and Select Parent to notebook entry, Backspace removes only final declaration occurrence, stable cells/positions/anchors, prefix export and exact fresh stock Syntax, direct proofs, rejected unsupported structure, undo/redo/save."
+
+
+-- Commit the trusted typed builder result as one ordinary graph transaction,
+-- preserving the editor's existing undo, redo and Save machinery.
+unsafe def insertionStep (give : Outside.Effects) (w : Boxed.Window)
+    (result : Progred.LeanInsertion.TailInsertion) : IO Boxed.Window := do
+  let definitions := result.document.cells.toList.filter (fun (c,v) =>
+    w.m.doc.definition? c != some v)
+  let writes := definitions.map (fun (c,v) => Model.Write.define c v) ++
+    [.set [] (← getOK (rootOf result.document))]
+  let some m := w.m.taken.write writes
+    | throw (IO.userError "Typed insertion writes refused")
+  let (next,left) ← Outside.given give (w.edited m.emitted).settled
+  check (!left && sameDoc next.m.doc result.document &&
+    next.m.undo.length == w.m.undo.length+1 && next.m.dirty)
+    "Typed insertion did not form one actual editor transaction"
+  check (Deui.run sceneEdits next.frame w.scene == next.scene) "Insertion incremental scene differs"
+  let next := next.sent
+  checkWindow next
+  return next
+
+def insertionIdentity (old : Document) (inserted : Progred.LeanInsertion.TailInsertion) : IO Unit := do
+  let before ← getOK (sourcePlan old)
+  let after ← getOK (sourcePlan inserted.document)
+  let some eoi := before.activeEntries.getLast? | throw (IO.userError "Missing original end occurrence")
+  check (before.anchors.getLast? == some inserted.previousEnd &&
+    after.anchors == before.anchors ++ inserted.freshAnchors &&
+    after.activeEntries == before.activeEntries.dropLast ++ [inserted.command,eoi])
+    "Insertion changed existing source/command identities"
+  let freshCells := inserted.document.cells.toList.filter (fun (c,_) => !old.cells.contains c)
+  check (freshCells.length == inserted.freshAnchors.length+1 &&
+    freshCells.all (fun (c,_) => (inserted.command :: inserted.freshAnchors).contains c))
+    "Unexpected inserted definition cells"
+  for (c,v) in old.cells.toList do
+    if c != eoi then
+      check (inserted.document.definition? c == some v) "Prior cell definition changed"
+  let .list a ← getOK (fieldOf (← getOK (rootOf old)) Kinds.entries)
+    | throw (IO.userError "Missing original notebook list")
+  let .list b ← getOK (fieldOf (← getOK (rootOf inserted.document)) Kinds.entries)
+    | throw (IO.userError "Missing inserted notebook list")
+  check (b.toList.filter (fun (p,_) => p != inserted.position) == a.toList &&
+    b.get? inserted.position == some (.cell inserted.command)) "Prior occurrence position changed"
+  let a ← getOK (decodeEditor old)
+  let b ← getOK (decodeEditor inserted.document)
+  check (b.decoded.anchors.take a.decoded.anchors.length == a.decoded.anchors)
+    "Prior anchor byte positions changed"
+
+unsafe def rejectInsertion (doc : Document) (spec : Progred.LeanInsertion.TailNatDeclaration) : IO Unit := do
+  let accepted ← try
+    let _ ← Progred.LeanInsertion.appendNatDeclaration doc spec
+    pure true
+  catch _ => pure false
+  check (!accepted) s!"Unsupported declaration insertion accepted: {spec.name}"
+
+
+unsafe def rejectInsertionFixture (tag source : String) : IO Unit := do
+  let moduleName := Name.mkSimple tag
+  let (header,commands) ← captureTrusted (tag ++ ".lean") source moduleName
+  let editor ← getOK (toEditor (← makeDocument (tag ++ ".lean") moduleName source header commands))
+  let original ← getOK (decodeEditor editor)
+  assertCommands header commands original
+  check (original.decoded.source == source) "Unsupported insertion fixture failed original round trip"
+  rejectInsertion editor ⟨"newValue",.numeral 7⟩
+
+unsafe def insertionEditor (source path out : System.FilePath) : IO Unit := do
+  let doc ← loadGid path
+  let before ← getOK (decodeEditor doc)
+  checkByteExport before (← IO.FS.readBinFile source)
+  let original ← compileDecoded before
+  check (!original.messages.hasErrors) "Original insertion module failed"
+  let first ← Progred.LeanInsertion.appendNatDeclaration doc ⟨"createdValue",.numeral 21⟩
+  insertionIdentity doc first
+  let second ← Progred.LeanInsertion.appendNatDeclaration first.document ⟨"createdNext",.successor "createdValue"⟩
+  insertionIdentity first.document second
+  let after ← getOK (decodeEditor second.document)
+  check (after.decoded.source == before.decoded.source ++
+    "def «createdValue» : Nat := 21\n" ++ "def «createdNext» : Nat := Nat.succ «createdValue»\n")
+    "Canonical typed declaration source differs"
+  let (header,commands) ← captureTrusted after.file after.decoded.source after.moduleName
+  assertCommands header commands after
+  let direct ← compileDecoded after
+  reportErrors direct
+  check (!direct.messages.hasErrors && (← evaluateNat direct.env (Name.mkSimple "createdValue")) == 21)
+    "Inserted numeral evaluation differs"
+  check ((← evaluateNat direct.env (Name.mkSimple "createdNext")) == 22) "Inserted successor evaluation differs"
+  for name in [Name.mkSimple "keptValue",Name.mkSimple "keptLaw"] do
+    let a ← constantOf original.env name
+    let b ← constantOf direct.env name
+    check (a.type == b.type && a.value? true == b.value? true &&
+      !(← axiomsOf direct.env name).contains `sorryAx) "Prior declaration/proof changed"
+  let removed ← getOK (deleteEntry second.document second.command)
+  check ((← getOK (decodeEditor removed)).decoded.source == (← getOK (decodeEditor first.document)).decoded.source)
+    "Appended trailing declaration cannot be removed by the ordinary structural operation"
+  rejectStructure (← getOK (deleteEntry second.document first.command))
+  rejectInsertion removed ⟨"newAfterRemoved",.numeral 1⟩
+  for spec in [⟨"a.b",.numeral 1⟩,⟨"keptValue",.numeral 1⟩,
+      ⟨"Nat",.numeral 1⟩,⟨"huge",.numeral (10^20)⟩,
+      ⟨"unknown",.successor "missingValue"⟩,⟨"badType",.successor "keptLaw"⟩] do
+    rejectInsertion doc spec
+  rejectInsertionFixture "InsertionHeader" "import Init\ndef prior : Nat := 1\n"
+  rejectInsertionFixture "InsertionScope" "namespace InsertionScope\ndef prior : Nat := 1\nend InsertionScope\n"
+  rejectInsertionFixture "InsertionCustom" "syntax \"insertionCustom!\" : term\nmacro_rules | `(insertionCustom!) => `(7)\ndef prior : Nat := insertionCustom!\n"
+  rejectInsertionFixture "InsertionAttribute" "@[simp] def prior : Nat := 1\n"
+  rejectInsertionFixture "InsertionComment" "def prior : Nat := 1 -- preserve terminal comment\n"
+  rejectInsertionFixture "InsertionNoLF" "def prior : Nat := 1"
+  rejectInsertionFixture "InsertionWarning" "def prior : Nat := by sorry\n"
+
+  let rt ← Run.Runtime.load
+  let clipboard ← Outside.Clipboard.inMemory
+  let files ← Outside.Files.inMemory (some (GidText.write doc Builtin.library))
+  let give := Outside.edits rt (← IO.mkRef {}) (← IO.mkRef []) (← IO.mkRef {}) files .none clipboard
+  let m : Model := {
+    doc, preset := .slim, folds := ⟨LeanData.initialFolds doc,[]⟩
+    file := some "TailInsertion.lean.gid" }
+  let (window,left) ← Outside.given give (unseen m)
+  check (!left) "Insertion module not navigable"
+  let one ← insertionStep give window.sent first
+  let two ← insertionStep give one second
+  let undoOne ← play give two "<c-z>"
+  check (sameDoc undoOne.m.doc first.document) "Undo did not restore first insertion"
+  let undoTwo ← play give undoOne "<c-z>"
+  check (sameDoc undoTwo.m.doc doc) "Undo did not restore initial exact graph"
+  let redoOne ← play give undoTwo "<c-s-z>"
+  check (sameDoc redoOne.m.doc first.document) "Redo did not restore first insertion"
+  let redoTwo ← play give redoOne "<c-s-z>"
+  check (sameDoc redoTwo.m.doc second.document) "Redo did not restore second insertion"
+  let saved ← play give redoTwo "<c-s>"
+  check (!saved.m.dirty) "Save failed after insertion"
+  IO.FS.createDirAll out
+  let savedPath := out / "TailInsertion.lean.gid"
+  IO.FS.writeFile savedPath (← getOK (← files.read "TailInsertion.lean.gid"))
+  let reread ← loadGid savedPath
+  check (sameDoc reread second.document) "Saved insertion graph differs"
+  IO.FS.writeBinFile (out / "TailInsertion-export.lean") after.decoded.source.toUTF8
+  IO.FS.writeFile (out / "tail-insertion-verified.txt") "true\n"
+  IO.println "Verified typed insertion, fresh/retained graph identities, exact stock Syntax, direct proofs, rejected unsupported requests, atomic model transaction, undo/redo/save."
+
 end Progred.LeanAuthoritativeCheck
 
 open Progred.LeanAuthoritativeCheck
@@ -522,4 +839,8 @@ unsafe def main (args : List String) : IO Unit := do
     numericEditor gidPath outPath
   | ["identifiers",sourcePath,gidPath,outPath] =>
     identifierEditor sourcePath gidPath outPath
-  | _ => throw (IO.userError "lean_authoritative_check verify SOURCE GID OUTDIR | natural GID OUT-GID | identifiers SOURCE GID OUTDIR")
+  | ["tail-removal",sourcePath,gidPath,outPath] =>
+    tailRemovalEditor sourcePath gidPath outPath
+  | ["insertions",sourcePath,gidPath,outPath] =>
+    insertionEditor sourcePath gidPath outPath
+  | _ => throw (IO.userError "lean_authoritative_check verify SOURCE GID OUTDIR | natural GID OUT-GID | identifiers SOURCE GID OUTDIR | tail-removal SOURCE GID OUTDIR | insertions SOURCE GID OUTDIR")

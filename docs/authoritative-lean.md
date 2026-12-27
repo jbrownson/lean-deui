@@ -39,6 +39,27 @@ Check and export the saved graph:
 
 Export is read-only (no elaboration/IO execution of Lean source). Unchanged source exports exactly original UTF-8 bytes; validated edited spelling is exported directly, without metadata forced on collaborators. A normal Lean user can compile checked, supported edits exported as ordinary .lean; an unchecked or semantically invalid graph is not a promise of a successfully compiling export. The trusted direct check is separate from byte export. Exporting/reimporting plain text does not preserve arbitrary GID identities/metadata.
 
+## Bounded structural declaration removal
+
+A newly imported authoritative module can also permit one structural deletion: its original last non-EOF command must be a plain ordinary value definition with an actual supported Lean parser shape (simple name, no modifiers, binders, universe/termination/where/deriving arguments, and an ordinary name/literal/parenthesized/application body). The native import prints when this permission exists. There must be no owned comments or ambiguous trailing trivia. Scope/notation/macro/attribute/custom commands are not eligible; other structural insertions, deletion of earlier declarations, and reordering are refused by the authoritative decoder.
+
+To use it, select the declaration's notebook entry itself (Select Parent, Ctrl+U, until the entry is selected), then Backspace. This is the usual graph list occurrence deletion, not a separate source-text action. Undo, Redo and Save remain ordinary graph operations. The direct compiler validates the original guarded command order, complete stored syntax and exact source-anchor ownership, removes that command from the active module, and collapses only its owned trailing source range. Stable surviving cells, list positions and source anchors keep their identities. Clean text export omits the removed declaration and preserves every earlier byte; check/compile remain direct, without parsing source.
+
+The removed cell definition itself is retained by ordinary graph occurrence semantics; this is not garbage collection or a promise that removed content is erased from the saved GID. The module's exported interface may intentionally change, so build dependents again. Earlier surviving commands were elaborated before this final declaration. No general dependency-aware removal/refactoring is claimed. Older authoritative graphs without the explicit import-time removal guard keep their existing fixed-order behavior.
+
+## Bounded typed trailing declaration insertion
+
+The native authoritative library also constructs a fresh simple Nat declaration directly from a typed request. It does not parse a pasted source fragment. For example, from an authoritative module containing only ordinary definitions and theorems under the default implicit Init header:
+
+    .lake/build/bin/progred_lean append-nat Original.lean.gid Expanded.lean.gid newValue numeral 21 --trusted
+    .lake/build/bin/progred_lean append-nat Expanded.lean.gid ExpandedAgain.lean.gid nextValue succ newValue --trusted --compact
+
+The semantic name input is a simple ASCII identifier component without quote delimiters. The builder chooses explicit canonical Lean quoted spelling, builds actual Lean command Syntax with source anchors, and constructs exactly the same source from typed tokens. The successor form requires a preceding declaration of actual Nat type in this module. Both original and expanded modules must elaborate with no errors or warnings; name collisions, unsupported headers, scoped or custom command contexts, modifiers, non-whitespace terminal trivia, missing LF ending and retained removal tombstones are rejected rather than guessed. This pilot is deliberately not general command insertion, source import, code-generation machinery, a compiler refactoring service or a claim of universal Lean syntax coverage.
+
+Insertion preserves previous command and source anchor identities and list positions, adds fresh owned cells and retargets the existing end-of-input block. The prior source remains an exact byte prefix. The ordinary authoritative guard is regenerated only for the new eligible tail. The native API validates the resulting graph using the same decoder and actual Lean elaboration. The optional compact flag changes GID formatting only, never syntax or source. Importing consumers must be rebuilt when their module interface changes, as for normal Lean code.
+
+The regression tests the native API's output as one ordinary atomic editor model transaction per insertion, exact Undo/Redo and Save, independent stock-captured Syntax and source positions, clean text export, direct .olean output and real downstream proofs. The current CLI and native typed API provide explicit insertion; the generic interactive editor does not yet expose a dedicated insertion affordance. Existing graph snapshots and ordinary editor behavior are unchanged.
+
 ## Optional compact GID text
 
 The ordinary writer and editor Save still default to readable indented GID. For large source graphs, use the same exact grammar without formatting indentation:
@@ -60,6 +81,45 @@ When the .lean.gid is authoritative, keep no sibling .lean as competing compiler
 The native compiler writes ordinary Lean .olean/IR with the logical module identity stored in the GID, using Lean.writeModule and actual full command state. Ordinary external Lean text can import it. Upstream modules stay normal Lean text-built .olean files, without reencoding. The destination artifact tree must contain the ordinary upstream Progred package artifacts too: Lean chooses a package root by namespace, not a per-module fallback through later LEAN_PATH entries. Use a separate disposable complete artifact tree (copy original upstream artifacts except the replaced module), or a correctly managed package build tree. Do not overwrite a different module accidentally. The CLI refuses existing output paths.
 
 The same explicit CLI compile command accepts ordinary INPUT.lean with optional --root DIR, using Lean's normal source compiler frontend unchanged. The dedicated compiler-GID check/compile does not read a .lean copy or reparse source text. Existing source snapshots cannot be compiled directly; use import-authoritative instead. Full mixed-source Lake dependency discovery, live incremental compiler service, arbitrary structural authoring, and native C/link driver parity remain follow-on steps.
+
+## Optional stable-identity sidecar for ordinary Lean interchange
+
+Ordinary `progred_lean export INPUT.lean.gid OUTPUT.lean` stays clean: the collaborator receives normal source, without special comments, hidden IDs or a requirement to install Progred. When identity preservation is explicitly desired, export a second, separately named file:
+
+    .lake/build/bin/progred_lean export Interop.lean.gid exchange/Interop.lean \
+      --sidecar exchange/Interop.progred-meta.gid
+
+The optional sidecar contains the *entire* original authoritative GID graph, including projection metadata, stable IDs and possibly unused or removed cells. It is not necessary for ordinary Lean use. Share only the clean source when you do not intend to disclose that extra graph information. The suffix `.progred-meta.gid` does not establish a competing `.lean.gid` module authority.
+
+To explicitly restore the previous graph, invoke import-authoritative with the sidecar and the same logical module and virtual filename spelling used for the original import. For example, if the original import was invoked with project-relative `Interop.lean`, run the new import with the same relative filename from the new project root:
+
+    cd exchange
+    /path/to/progred_lean import-authoritative Interop.lean Restored.lean.gid \
+      --trusted --sidecar Interop.progred-meta.gid
+
+The native importer requires exact source bytes, original logical module and virtual filename (filename-sensitive Lean macros must not silently get a different context), fresh ordinary Lean capture with exact complete Syntax/source information, and checked direct authoritative elaboration. It verifies the entire preserved graph, including IDs and projection data. Default restoration reproduces the original sidecar bytes; optional `--compact` changes only GID transport whitespace. This explicit import-validation parser step is not part of direct GID compilation.
+
+If the source was edited, the metadata is corrupt/foreign, the filename or module changes, or actual Syntax differs, restoration refuses with an actionable diagnostic and writes no output graph. Omit `--sidecar` to perform normal fresh authoritative capture with new stable IDs. No guessed byte-position reconciliation or silent metadata fallback occurs. Use project-relative source filenames for relocatable imports; an absolute original virtual filename cannot be changed while preserving the exact graph. As with other trusted import/compile modes, the user explicitly authorizes ordinary Lean elaboration and its macros/initializers.
+
+Regression tests include a deliberately forged graph with identical source text/module/filename and valid recomputed editor guards but a different checked actual Lean identifier and value. Fresh Syntax comparison rejects it. Clean source and restored direct module each compile and are consumed by ordinary Lean with no sidecar dependency. Edited text gets fresh IDs and changed checked semantics when imported normally.
+
+## Fresh mixed-source project build
+
+The native mixed-project driver builds an explicit set of modules from exactly one source authority each. Place authoritative `.lean.gid` modules at their logical paths under a source root, and ordinary `.lean` modules alongside them at **different** module paths. Do not leave both representations for a module. Provide a separately built, trusted coherent external artifact directory (the regular Lake library root is appropriate only for modules outside this selected source closure). For example:
+
+    lake build progred_lean
+    python3 tools/progred-build.py --root /tmp/project-source \
+      --externals /tmp/upstream/lib/lean --lean "$(command -v lean)" \
+      --cli "$PWD/.lake/build/bin/progred_lean" --output /tmp/fresh-build \
+      --trusted Main.lean Progred/LeanData.lean.gid
+
+The native planner reads actual Lean header Syntax directly from the authoritative GID and uses Lean's ordinary header parser only for text. It validates module names and source paths, rejects duplicate/competing/missing sources and import cycles, and inspects actual recursive imported .olean headers. An imported source file under the project root cannot be omitted in favor of a stale cached artifact; an external artifact depending on a selected module is refused too. Select those dependent modules explicitly as source. The implementation supports a single explicit external artifact root and the matching compiler sysroot.
+
+The driver snapshots inputs, exact reachable artifact bundles and compiler identities, compiles selected modules in dependency order into a fresh independent artifact root, and publishes the complete result only after every checked compilation and input verification succeeds. The text frontend is stock Lean with synchronous command processing; the GID frontend never reparses source. Use `LEAN_PATH=/tmp/fresh-build/.lake/build/lib/lean lean Consumer.lean` to consume the result normally. The published `build.json` records the actual routes, imports, source and artifact SHA-256 values and timings. Existing output is refused. Source projects and the external root are not modified. --trusted explicitly authorizes normal Lean macro/initializer execution. Trusted metaprograms may perform IO; this is not a security sandbox.
+
+This baseline always rebuilds every selected module, including dependents after an edit, and does not claim an incremental cache. External .olean files must come from one trusted coherent upstream build: Lean's module metadata does not encode complete dependency-byte provenance, so header inspection and byte snapshots cannot certify that arbitrary unrelated cached binaries were originally built together. The caller supplies that trust boundary; the driver never substitutes a local selected source with an external artifact. Compiler sysroot is the pinned trusted toolchain. This is a bounded checked .olean project frontend, not a replacement for Lake package resolution, native code generation/linking, generated inputs, build scripts or plugins.
+
+The native regression builds actual LeanData, Builtin and Display authoritative GIDs plus an ordinary text proof consumer, verifies exact clean source export and fresh downstream ordinary imports, and separately checks that changing an ordinary upstream source invalidates an unchanged dependent authoritative GID and a now-false downstream theorem. It also fails on mixed cycles, missing/omitted/competing/duplicate sources and existing outputs. No partial artifact directory is published on failure.
 
 ## Native regression
 

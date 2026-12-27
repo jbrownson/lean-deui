@@ -1119,6 +1119,11 @@ theorem perform_valid (r : Model.Reading) (m : Model) (c : Command) (hmenu : m.m
     · exact (visit_silent r m _ _).toValid
   | browseCells =>
     exact ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun _ => Or.inl hmenu⟩
+  | appendNat =>
+    simp only [Model.perform]
+    split
+    · exact ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun _ => Or.inl hmenu⟩
+    · exact ValidStep.refl m
   | findUses =>
     unfold Model.perform
     cases m.referenceCell? with
@@ -1504,6 +1509,14 @@ theorem promptTyped_valid (m : Model) (t : String) (hp : m.prompt.isSome) :
       rcases ho with hm | hpn
       · exact Or.inl hm
       · rw [hpr] at hpn; cases hpn
+    | appendNat _ =>
+      dsimp only
+      split
+      · exact ValidStep.refl m
+      refine ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun ho => ?_⟩
+      rcases ho with hm | hpn
+      · exact Or.inl hm
+      · rw [hpr] at hpn; cases hpn
     | discard _ _ | file _ _ _ => exact ValidStep.refl m
 
 private theorem renameDefinition_valid (m : Model) (c : CellId) (name : String) :
@@ -1540,6 +1553,15 @@ theorem promptAccepted_valid (m : Model) (p : Prompt) (hp : m.prompt = some p) :
     · split
       · exact ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun ho => ho⟩
       · exact ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun ho => ho⟩
+  | appendNat draft =>
+    simp only [Model.promptAccepted]
+    split
+    · exact ValidStep.refl m
+    · split <;> refine ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun ho => ?_⟩
+      all_goals
+        rcases ho with hm | hpn
+        · exact Or.inl hm
+        · rw [hp] at hpn; cases hpn
   | discard then_ _ =>
     have hmenu : (m.menu = none ∨ m.prompt = none) → m.menu = none := fun ho => by
       rcases ho with hm | hpn
@@ -1560,7 +1582,7 @@ theorem promptAccepted_valid (m : Model) (p : Prompt) (hp : m.prompt = some p) :
       · intro _ hpn _; rw [hp] at hpn; cases hpn
       · intro _; exact Or.inr rfl
     | save | saveAs | undo | redo | cut | copy | paste
-    | goBack | goDefinition | fieldDefinition | findUses | browseCells
+    | goBack | goDefinition | fieldDefinition | findUses | browseCells | appendNat
     | selectParent | selectAll | collapse | expand | toggleProjection | presetAll | presetPlain | presetRaw | presetSlim | openBeside | splitPane | switchPane =>
       refine ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, ?_, ?_⟩
       · intro _ hpn _; rw [hp] at hpn; cases hpn
@@ -1573,6 +1595,28 @@ theorem promptClosed_valid (m : Model) : ValidStep m (Model.promptClosed m) wher
   askedFirst := fun _ _ hq => hq
   oneOpen := fun _ => Or.inr rfl
 
+private theorem promptAppendKey_valid (m : Model) (draft : AppendNatDraft) (code mods : UInt32)
+    (hp : m.prompt = some (.appendNat draft)) : ValidStep m (Model.promptAppendKey m draft code mods) := by
+  unfold Model.promptAppendKey
+  dsimp only
+  split
+  · exact ValidStep.refl m
+  split
+  · exact promptAccepted_valid m _ hp
+  split
+  · refine ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun ho => ?_⟩
+    rcases ho with hm | hpn
+    · exact Or.inl hm
+    · rw [hp] at hpn; cases hpn
+  split
+  · exact ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun ho => ho⟩
+  split
+  · refine ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun ho => ?_⟩
+    rcases ho with hm | hpn
+    · exact Or.inl hm
+    · rw [hp] at hpn; cases hpn
+  · exact ValidStep.refl m
+
 theorem promptKey_valid (r : Model.Reading) (m : Model) (p : Prompt) (code mods : UInt32) (hp : m.prompt = some p) :
     ValidStep m (Model.promptKey r m p code mods) := by
   unfold Model.promptKey
@@ -1580,21 +1624,36 @@ theorem promptKey_valid (r : Model.Reading) (m : Model) (p : Prompt) (code mods 
   split
   · exact promptClosed_valid m
   · split
-    · split <;> split <;> first | exact promptAccepted_valid m _ hp | exact browseReply_valid r m _
-    split
-    · exact promptAccepted_valid m p hp
-    · cases p with
-      | path saving typed _ =>
-        dsimp only
-        split
-        · exact ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun ho => ho⟩
-        · split
-          · refine ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun ho => ?_⟩
-            rcases ho with hm | hpn
-            · exact Or.inl hm
-            · rw [hp] at hpn; cases hpn
-          · exact ValidStep.refl m
-      | browse _ | discard _ _ | file _ _ _ => exact ValidStep.refl m
+    · exact promptAppendKey_valid m _ _ _ hp
+    · split
+      · split <;> split <;> first | exact promptAccepted_valid m _ hp | exact browseReply_valid r m _
+      split
+      · exact promptAccepted_valid m p hp
+      · cases p with
+        | path saving typed _ =>
+          dsimp only
+          split
+          · exact ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun ho => ho⟩
+          · split
+            · refine ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun ho => ?_⟩
+              rcases ho with hm | hpn
+              · exact Or.inl hm
+              · rw [hp] at hpn; cases hpn
+            · exact ValidStep.refl m
+        | browse _ | discard _ _ | file _ _ _ | appendNat _ => exact ValidStep.refl m
+
+private theorem promptAppendPressed_valid (m : Model) (draft : AppendNatDraft) (on : Nat)
+    (hp : m.prompt = some (.appendNat draft)) : ValidStep m (Model.promptAppendPressed m draft on) := by
+  unfold Model.promptAppendPressed
+  dsimp only
+  split
+  · exact ValidStep.refl m
+  · split
+    · exact ValidStep.refl m
+    · refine ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun ho => ?_⟩
+      rcases ho with hm | hpn
+      · exact Or.inl hm
+      · rw [hp] at hpn; cases hpn
 
 theorem promptPressed_valid (r : Model.Reading) (m : Model) (p : Prompt) (on : Nat) (hp : m.prompt = some p) :
     ValidStep m (Model.promptPressed r m p on) := by
@@ -1605,7 +1664,9 @@ theorem promptPressed_valid (r : Model.Reading) (m : Model) (p : Prompt) (on : N
     · exact promptClosed_valid m
     · split
       · exact browseReply_valid r m _
-      · exact ValidStep.refl m
+      · split
+        · exact promptAppendPressed_valid m _ _ hp
+        · exact ValidStep.refl m
 
 theorem promptFieldPressed_valid (m : Model) (carets : Array Nat) (x : Nat) (clicks mods : UInt32) :
     ValidStep m (Model.promptFieldPressed m carets x clicks mods) := by
@@ -1615,6 +1676,14 @@ theorem promptFieldPressed_valid (m : Model) (carets : Array Nat) (x : Nat) (cli
   | some p =>
     cases p with
     | browse _ | path _ _ _ =>
+      refine ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun ho => ?_⟩
+      rcases ho with hm | hpn
+      · exact Or.inl hm
+      · rw [hpr] at hpn; cases hpn
+    | appendNat _ =>
+      dsimp only
+      split
+      · exact ValidStep.refl m
       refine ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun ho => ?_⟩
       rcases ho with hm | hpn
       · exact Or.inl hm
@@ -1629,7 +1698,7 @@ theorem promptFieldDragged_valid (m made : Model) (carets : Array Nat) (x : Nat)
   | some p =>
     cases p with
     | discard _ _ | file _ _ _ => simp [hpr] at h
-    | browse _ | path _ _ _ =>
+    | browse _ | path _ _ _ | appendNat _ =>
       cases hd : m.drag with
       | none => simp [hpr, hd] at h
       | some _ =>

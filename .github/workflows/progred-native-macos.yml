@@ -1,0 +1,65 @@
+name: Native macOS ARM64 (isolated)
+on:
+  push:
+    branches: [dot/complete-progred]
+    paths:
+      - '.github/workflows/progred-native-macos.yml'
+      - 'scripts/native-macos-*.sh'
+      - 'native/screen.c'
+      - 'native/text.c'
+      - 'Spike/NativeDependencies.lean'
+  workflow_dispatch:
+  workflow_call:
+permissions:
+  contents: read
+jobs:
+  macos-native:
+    runs-on: macos-15
+    timeout-minutes: 50
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+      LEAN_NUM_THREADS: "2"
+      PROGRED_MACOS_DEPS: ${{ runner.temp }}/progred-macos-v1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Arm host and development prerequisites
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          xcode-select -p
+          xcrun --show-sdk-version
+          brew install cmake ninja meson pkgconf zstd harfbuzz icu4c@78
+      - uses: actions/cache@v4
+        with:
+          path: ${{ env.PROGRED_MACOS_DEPS }}/downloads
+          key: macos-arm64-progred-assets-lean434-sdl3420-wgpu29011-thorvg114-v1
+      - name: Verified native dependencies
+        shell: bash
+        run: bash scripts/native-macos-deps.sh
+      - name: Native compile, link, dependency checks, actual headless editor
+        shell: bash
+        run: |
+          set -euo pipefail
+          source scripts/native-macos-env.sh
+          mkdir -p evidence
+          lean --version | tee evidence/lean-version.txt
+          brew list --versions harfbuzz icu4c@78 | tee evidence/text-versions.txt
+          lake build progred progred_play progred_lean progred_integrity native_deps_check
+          file .lake/build/bin/{progred,progred_play,progred_lean,native_deps_check} | tee evidence/architecture.txt
+          lipo -verify_arch arm64 .lake/build/bin/progred
+          otool -L .lake/build/bin/progred | tee evidence/editor-links.txt
+          .lake/build/bin/native_deps_check | tee evidence/native-deps.txt
+          .lake/build/bin/progred_integrity | tee evidence/integrity.txt
+          .lake/build/bin/progred_play smoke | tee evidence/editor-smoke.txt
+          # No SDL video init or Metal adapter in mandatory acceptance.
+          # Actual GUI proof requires a graphical Mac, not a dummy driver.
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: progred-macos-arm64-native-evidence
+          path: evidence/
+          if-no-files-found: ignore

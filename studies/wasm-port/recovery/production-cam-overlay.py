@@ -317,7 +317,48 @@ for t in entry["transforms"]:
 assert disclosure_blob(source) == entry["new_blob_sha"]
 updated[compact_name] = source
 
-assert set(updated) == expected | {"Progred/CAD.lean", column_module, symbolic, stock_checks, progressive_module, schedule_checks, stock_render_module} | progressive_names | theorem_names | set(ideal_modules) | disclosure_names | {compact_name}
+# Shared typed native append UI. The browser never installs the trusted
+# native capability; it only carries the same pure command/draft/field
+# behavior and editor proofs. Do not import native compiler or UI bridge.
+append_ui_snapshot = "4ed1639920a000fea98a37f7b0969a14301f680a"
+append_ui_path = "studies/wasm-port/recovery/production-native-append-ui-transforms.json"
+append_ui_bytes = git("show", "HEAD:" + append_ui_path)
+assert append_ui_bytes == (repo / append_ui_path).read_bytes()
+append_ui = json.loads(append_ui_bytes)
+assert append_ui["snapshot"] == append_ui_snapshot
+append_ui_names = {"Progred/Menu.lean", "Progred/Model.lean", "Progred/Editing.lean",
+                   "Progred/Window.lean", "Progred/Laws.lean", "Progred/ActionLaws.lean", "Progred/Spec.lean"}
+assert len(append_ui["files"]) == 8
+assert {t["path"] for t in append_ui["files"]} == append_ui_names | {"Progred/Cards.lean"}
+for entry in append_ui["files"]:
+    name = entry["path"]
+    if name == "Progred/Cards.lean":
+        continue  # exact projection-ui-overlay.py migrates this file afterwards
+    assert git("rev-parse", append_ui_snapshot + ":" + name).decode().strip() == entry["base_blob_sha"]
+    if name not in updated:
+        source = (project / name).read_bytes()
+        assert source == git("show", base + ":" + name), "Wrong archived append UI source: " + name
+    else:
+        source = updated[name]
+    assert source == git("show", append_ui_snapshot + ":" + name), "Wrong pre-append native source: " + name
+    assert disclosure_blob(source) == entry["base_blob_sha"]
+    for t in entry["transforms"]:
+        old, new = t["old"].encode(), t["next"].encode()
+        assert source.count(old) == 1, "Native append UI transform anchor differs: " + name
+        source = source.replace(old, new, 1)
+    assert disclosure_blob(source) == entry["new_blob_sha"], name
+    updated[name] = source
+append_ui_new_names = {"Progred/LeanInsertionSpec.lean", "Progred/AppendNatDraft.lean"}
+assert len(append_ui["new_files"]) == 2 and {t["path"] for t in append_ui["new_files"]} == append_ui_new_names
+for entry in append_ui["new_files"]:
+    name = entry["path"]
+    assert name not in updated
+    source = git("show", "HEAD:" + name)
+    assert source == (repo / name).read_bytes()
+    assert disclosure_blob(source) == entry["blob_sha"], name
+    updated[name] = source
+
+assert set(updated) == expected | {"Progred/CAD.lean", column_module, symbolic, stock_checks, progressive_module, schedule_checks, stock_render_module} | progressive_names | theorem_names | set(ideal_modules) | disclosure_names | {compact_name} | append_ui_names | append_ui_new_names
 
 # Validate the entire transaction before writing any changed file.
 for name, result in updated.items():
@@ -347,6 +388,9 @@ manifest = {
     "authoritativeLabelSnapshot": label_snapshot,
     "authoritativeLabelTransforms": sha256(label_bytes).hexdigest(),
     "compactGidTransforms": sha256(compact_bytes).hexdigest(),
+    "nativeAppendUIBase": append_ui_snapshot,
+    "nativeAppendUITransforms": sha256(append_ui_bytes).hexdigest(),
+    "nativeAppendCompilerExcluded": True,
     "productionCommit": git("rev-parse", "HEAD").decode().strip(),
     "files": {name: sha256(result).hexdigest() for name, result in sorted(updated.items())}
 }
