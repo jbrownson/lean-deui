@@ -1,4 +1,4 @@
-name: Progred exact unified release WebKit compatibility
+name: Progred exact unified v11 release WebKit compatibility
 on:
   workflow_call:
 permissions:
@@ -14,7 +14,7 @@ jobs:
           - {os: ubuntu-24.04, browser: webkit}
           - {os: macos-15, browser: webkit}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with: {persist-credentials: false}
@@ -41,6 +41,14 @@ jobs:
         if: always() && steps.verify-release.outcome == 'success'
         run: |
           python -u studies/progred-safari-field-release/probe-ideal.py --browser "${{ matrix.browser }}" --release safari-field-release/release --out safari-field-release/evidence/ideal
+      - name: Actual exact cold CAM-column production parity and triple settled switch
+        if: always() && steps.verify-release.outcome == 'success'
+        run: |
+          python -u studies/progred-column-release/run-column-production.py safari-field-release/release safari-field-release/column-audit-evidence.json safari-field-release/evidence/columns --browser "${{ matrix.browser }}"
+      - name: Actual lazy read-only source snapshots, exact native graph navigation and exports
+        if: always() && steps.verify-release.outcome == 'success'
+        run: |
+          python -u studies/progred-source-library-host/run-source-library.py safari-field-release/release safari-field-release/evidence/source-library --engine "${{ matrix.browser }}"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

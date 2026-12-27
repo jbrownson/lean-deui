@@ -221,14 +221,15 @@ def wait_field(page,slug,mode,expected,dirty=False,timeout=300):
       if(q.failed)return {ok:false,failed:q.failed};
       const status=document.querySelector('#status').textContent;
       if(status==='Failed')return {ok:false,failed:document.querySelector('#overlay').textContent};
-      const state={status,field:f?.field,busy:f?.busy,dirty:f?.dirty,dims:[f?.width,f?.height],stage:[b.width,b.height]};
+      const state={status,field:f?.field,columns:f?.columns,busy:f?.busy,dirty:f?.dirty,dims:[f?.width,f?.height],stage:[b.width,b.height]};
       if(!f||f.busy||f.dirty!==dirty||(f.progressive||[]).length||stage.dataset.resizing!=='false'||status!==(dirty?'Modified':'Ready')||
          innerWidth!==1440||innerHeight!==1900||devicePixelRatio!==1||f.densityPixels/f.densityPer!==1||
          f.width!==Math.round(b.width)||f.height!==Math.round(b.height)||cv.width!==f.width||cv.height!==f.height||
          Math.abs(r.width-b.width)>1||Math.abs(r.height-b.height)>1||
          Math.abs(r.left-b.left)>1||Math.abs(r.top-b.top)>1)return {ok:false,state};
       if(document.querySelector('#document').value!==slug||document.querySelector('#renderer').value!==mode||
-         f.field?.backend!==mode||f.field.accepted<=0)return {ok:false,state};
+         f.field?.backend!==mode||f.field.accepted<=0||!f.columns||f.columns.enabled!==true||f.columns.request!==null)return {ok:false,state};
+      if(mode==='exact-f64'&&(f.columns.accepted<=0||f.columns.failed!==0)||mode==='fidget'&&f.columns.requested!==0)return {ok:false,state};
       const label=mode==='fidget'?'Fidget · browser Wasm':'Exact F64 · browser kernel',n=mode==='fidget'?512:96;
       const labels=q.texts.filter(t=>t.text.includes(label));
       if(q.texts.some(t=>t.text.includes('Pure Lean fallback'))||
@@ -295,6 +296,8 @@ def audit_all_blobs(root,manifest,origin,requests,responses,mode):
     permitted={k:(manifest["fieldAssets"][k],(root/"wasm-v1"/manifest["fieldAssets"][k]["path"]).read_bytes()) for k in keys}
     if mode=="ideal":
         d=manifest["idealAsset"];permitted["ideal"]=(d,(root/"wasm-v1"/d["path"]).read_bytes())
+    if mode in ("exact-f64","ideal"):
+        d=manifest["columnAsset"];permitted["column"]=(d,(root/"wasm-v1"/d["path"]).read_bytes())
     seen=[]
     for url in later:
         reqs=[(i,r) for i,r in enumerate(requests) if r["event"]=="request" and r["url"]==url]
@@ -370,6 +373,8 @@ def trial(pw,engine,root,out,slug='odd-squares',mode='math'):
         assert all(x in phases for x in expected),phases
         assert [phases.index(x) for x in expected]==sorted(phases.index(x) for x in expected),phases
         required_field=[] if mode=="math" else [manifest["fieldAssets"][k] for k in (["exact"] if mode=="exact-f64" else ["worker","glue","wasm"])]
+        if mode=="exact-f64":required_field.append(manifest["columnAsset"])
+        else:assert not any(r["path"]=="/wasm-v1/"+manifest["columnAsset"]["path"] for r in server.audit),"Column worker fetched for non-CAM document"
         for desc in manifest["wasmGzip"]["parts"]+manifest["modules"]["parts"]+required_field:
             asset="/wasm-v1/"+desc["path"]
             records=[r for r in server.audit if r["path"]==asset]

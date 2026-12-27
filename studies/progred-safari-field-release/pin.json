@@ -1,10 +1,23 @@
 {
   "repository": "jbrownson/lean-deui",
-  "runId": 52060140617,
-  "artifactId": 17958115711,
-  "artifactName": "progred-field-static-release",
-  "zipBytes": 202500934,
-  "zipSha256": "62877e6ea93f07fcd0ce36546bd9f6c7663493c30cbcadc69e75c2139b0e0e77",
-  "manifestSha256": "cfddeb1c14286b6bcbdaf8cb6340d75d4f7f6250599df59d0be115a31eb284d8",
-  "version": "field-ci-52060140617-e1ec7f5c7c7c"
+  "runId": 52077537261,
+  "headSha": "f70b1edae2d8f47b625d5b4962a9331677236462",
+  "artifactId": 17965880388,
+  "artifactName": "progred-v11-static-release",
+  "zipBytes": 202690252,
+  "zipSha256": "48fd637152946ebf0d43a2f5bd3806bd8be909a5350bdb3276f56af80034f074",
+  "manifestSha256": "19230c757e729d4887f1189d3dac1e14638bad861bd3d1fbe73c4de1076745aa",
+  "version": "unified-v11-ci-52077537261-f70b1edae2d8",
+  "evidence": {
+    "artifactId": 17965791123,
+    "artifactName": "wasm-v11-release-evidence",
+    "zipBytes": 39101157,
+    "zipSha256": "5c5df25db05bef497082583e25ecaca1c9a57846e82438c835e1f1905e08da51"
+  },
+  "sourceLibrarySha256": "6fe724ae4fdd9fe4f5a754f64c7f8e4a8b8cacbaa46b9ee4b8101b94f8a3ae20",
+  "nativeSourceFixtureArtifact": {
+    "artifactId": 17962972851,
+    "zipSha256": "335e6c8be020905edf2e177e2155f96b6913539eca36cb72268eeeb038394e98",
+    "zipBytes": 85755
+  }
 }

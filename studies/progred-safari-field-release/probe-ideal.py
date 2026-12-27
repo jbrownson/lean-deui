@@ -77,15 +77,15 @@ def wait(page,slug,gen,mode,expected,dirty=False,corrupt=False):
       const status=document.querySelector('#status').textContent;
       if(status==='Failed')return {ok:false,failed:document.querySelector('#overlay').textContent};
       const snapshot={fixture:q.fixture,generation:q.generation,busy:f?.busy,dirty:f?.dirty,width:f?.width,height:f?.height,status,
-        ms:performance.now(),timeOrigin:performance.timeOrigin,field:f?.field,ideal:f?.idealSweep,workers:window.__switchEvidence.workers,
+        ms:performance.now(),timeOrigin:performance.timeOrigin,field:f?.field,ideal:f?.idealSweep,columns:f?.columns,workers:window.__switchEvidence.workers,
         pageToken:window.__switchEvidence.pageToken,workerTokens:[...window.__switchEvidence.workerTokens]};
       if(!f||q.fixture!==slug||q.generation!==gen||f.busy||f.dirty!==dirty||!f.slim||stage.dataset.resizing!=='false'||status!==(dirty?'Modified':'Ready'))return {ok:false,snapshot};
       const fragment='#'+slug+(mode==='exact-f64'?'':'~'+mode);
       if(document.querySelector('#document').value!==slug||document.querySelector('#document').disabled||location.hash!==fragment)return {ok:false,snapshot};
       if(f.densityPixels/f.densityPer!==1||f.width!==Math.round(rect.width)||f.height!==Math.round(rect.height)||cv.width!==f.width||cv.height!==f.height)return {ok:false,snapshot};
-      if(!f.field||f.field.backend!==mode||!f.idealSweep||(f.progressive||[]).length)return {ok:false,snapshot};
+      if(!f.field||f.field.backend!==mode||!f.idealSweep||!f.columns||f.columns.enabled!==true||f.columns.request!==null||(f.progressive||[]).length)return {ok:false,snapshot};
       if(slug==='odd-squares'){
-       if(!q.texts.some(t=>t.text.includes('165'))||f.idealSweep.requested!==0||!document.querySelector('#ideal-note').hidden)return {ok:false,snapshot};
+       if(!q.texts.some(t=>t.text.includes('165'))||f.idealSweep.requested!==0||f.columns.requested!==0||!document.querySelector('#ideal-note').hidden)return {ok:false,snapshot};
        return {ok:true,value:snapshot};
       }
       if(mode==='lean'&&f.field.accepted!==0||mode!=='lean'&&f.field.accepted<=0)return {ok:false,snapshot};
@@ -123,7 +123,7 @@ def same_page_worker(base,current):
 
 def runtime_paths(s):
     excluded={'/wasm-v1/'+d['path'] for d in manifest['fieldAssets'].values()}
-    excluded.add('/wasm-v1/'+manifest['idealAsset']['path'])
+    excluded.add('/wasm-v1/'+manifest['idealAsset']['path']);excluded.add('/wasm-v1/'+manifest['columnAsset']['path'])
     return [x['path'] for x in s.audit if x['path'].startswith('/wasm-v1/runtime/') and '/fixture-' not in x['path'] and x['path'] not in excluded]
 
 def check_canonical(page,slug):
@@ -177,6 +177,7 @@ try:
     assert check_canonical(page,SLUG)==original
     assert len({v["ideal"]["session"] for v in (base,high,math,back)})==4
     assert len({v["field"]["session"] for v in (base,high,math,back)})==4
+    assert len({v["columns"]["session"] for v in (base,high,math,back)})==4
     assert runtime_paths(s)==initial_runtime,"Lean runtime assets fetched again across settled switches"
     assert sum(r["path"]=="/wasm-v1/browser-spike/editor.html" for r in s.audit)==1,"More than one actual document request"
     events=page.evaluate("window.__switchEvidence.events")
