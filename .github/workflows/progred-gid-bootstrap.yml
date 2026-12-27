@@ -33,6 +33,15 @@ jobs:
           git show "$snapshot:Progred/Toolpaths.lean" | cmp - bootstrap-native/Progred/Toolpaths.lean
           cp studies/progred-gid-bootstrap/BootstrapSyntax.lean bootstrap-native/Spike/BootstrapSyntax.lean
           cp studies/progred-gid-bootstrap/BootstrapProbe.lean bootstrap-native/Spike/BootstrapProbe.lean
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('bootstrap-native/lakefile.lean')
+          t = p.read_text()
+          old = '    `Spike.StockMemoChecks]'
+          new = '    `Spike.StockMemoChecks, `Spike.BootstrapSyntax]'
+          assert t.count(old) == 1, 'Unexpected pinned Spike roots'
+          p.write_text(t.replace(old, new))
+          PY
           cat >> bootstrap-native/lakefile.lean <<'EOF'
 
           lean_exe bootstrap_probe where
