@@ -59,7 +59,7 @@ if [ "$profile" = current ]; then
   cp recovery/WasmForwardChecks.lean project/Progred/WasmForwardChecks.lean
   python3 recovery/forward-compatibility.py
   # The existing forward csimp migration must equal the actual native proof.
-  cmp project/Progred/GidText/Token.lean "$repo/Progred/GidText/Token.lean"
+  python3 recovery/verify-token-source.py "$repo/Progred/GidText/Token.lean" project/Progred/GidText/Token.lean
 fi
 if [ "$text_backend" = browser ]; then python3 recovery/browser-text-compatibility.py; fi
 git -C "$repo" show "$base":native/text.c > text-port/text.c

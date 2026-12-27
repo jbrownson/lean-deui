@@ -2,7 +2,7 @@
   {
     "file": "project/Progred/CAD.lean",
     "old": "def sampleGrid (f : Field) (s : Setup) : Except String HeightGrid := do",
-    "next": "/-- Share the exact grid construction and checked bounds between ray implementations.\nThe callback returns the same checked upper-entry bracket as traceChecked. -/\ndef sampleGridWith (ray : Float → Float → Float → Except String (Option RayEntry))\n    (s : Setup) : Except String HeightGrid := do"
+    "next": "def sampleGridWith (ray : Float → Float → Float → Except String (Option RayEntry))\n    (s : Setup) : Except String HeightGrid := do"
   },
   {
     "file": "project/Progred/CAD.lean",

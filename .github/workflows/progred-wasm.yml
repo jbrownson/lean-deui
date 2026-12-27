@@ -142,7 +142,7 @@ jobs:
           if [ "$PROGRED_WASM_PROFILE" = current ]; then
             test -s project/wasm-production-overlay.json
             cmp project/examples/fidget-cube.gid "$GITHUB_WORKSPACE/examples/fidget-cube.gid"
-            cmp project/Progred/GidText/Token.lean "$GITHUB_WORKSPACE/Progred/GidText/Token.lean"
+            python3 recovery/verify-token-source.py "$GITHUB_WORKSPACE/Progred/GidText/Token.lean" project/Progred/GidText/Token.lean
           else
             test ! -e project/wasm-production-overlay.json
           fi
