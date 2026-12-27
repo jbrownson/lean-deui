@@ -72,5 +72,14 @@ case "$domain_fixtures" in
   *) echo "Invalid domain fixture profile" >&2; exit 2;;
 esac
 printf '%s\n' "$domain_fixtures" > project/wasm-domain-fixtures
+source_reader=${PROGRED_WASM_SOURCE_READER:-0}
+case "$source_reader" in
+  0) rm -f project/Progred/WasmSourceChecks.lean ;;
+  1)
+    test "$domain_fixtures" = 1 || { echo "Source reader needs current browser domain profile" >&2; exit 2; }
+    python3 recovery/source-reader-compatibility.py ;;
+  *) echo "Invalid source reader profile" >&2; exit 2;;
+esac
+printf '%s\n' "$source_reader" > project/wasm-source-reader
 git -C "$repo" show "$base":native/text.c > text-port/text.c
 git -C "$repo" show "$base":native/text.h > text-port/text.h

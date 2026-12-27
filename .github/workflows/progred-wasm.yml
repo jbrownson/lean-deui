@@ -2,7 +2,7 @@ name: Progred experimental WebAssembly
 on:
   push:
     branches: [dot/complete-progred]
-    paths: ['.github/workflows/progred-wasm.yml', 'studies/wasm-port/**', '!studies/wasm-port/text-port/**', '!studies/wasm-port/recovery/WasmDomainChecks.lean', '!studies/wasm-port/recovery/domain-compatibility.py', 'studies/browser-text/core.js', 'studies/browser-text/library.js', 'studies/browser-text/lean-bridge.c', 'Progred/Cards.lean', 'Progred/CAD.lean', 'Progred/ColumnSpecialization.lean', 'Progred/Symbolic.lean', 'Progred/Prelude.lean', 'Progred/Builtin.lean', 'Progred/Skinny.lean', 'Progred/Outside.lean', 'Progred/GidText/Token.lean', 'examples/fidget-cube.gid']
+    paths: ['.github/workflows/progred-wasm.yml', 'studies/wasm-port/**', '!studies/wasm-port/text-port/**', '!studies/wasm-port/recovery/WasmDomainChecks.lean', '!studies/wasm-port/recovery/domain-compatibility.py', '!studies/wasm-port/recovery/WasmSourceChecks.lean', '!studies/wasm-port/recovery/source-reader-compatibility.py', 'studies/browser-text/core.js', 'studies/browser-text/library.js', 'studies/browser-text/lean-bridge.c', 'Progred/Cards.lean', 'Progred/CAD.lean', 'Progred/ColumnSpecialization.lean', 'Progred/Symbolic.lean', 'Progred/Prelude.lean', 'Progred/Builtin.lean', 'Progred/Skinny.lean', 'Progred/Outside.lean', 'Progred/GidText/Token.lean', 'examples/fidget-cube.gid']
   workflow_dispatch:
     inputs:
       profile:
@@ -19,6 +19,10 @@ on:
         description: 'Run optional nonogram, evidence, and slicing acceptance'
         type: boolean
         default: false
+      source_reader:
+        description: 'Also verify the imported Lean source reader (requires domains)'
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       profile:
@@ -30,14 +34,18 @@ on:
       domain_fixtures:
         type: boolean
         default: false
+      source_reader:
+        type: boolean
+        default: false
 permissions:
   contents: read
 env:
   PROGRED_WASM_PROFILE: ${{ inputs.profile || 'current' }}
   PROGRED_WASM_TEXT: ${{ inputs.text_backend || 'browser' }}
   PROGRED_WASM_DOMAINS: ${{ inputs.domain_fixtures && '1' || '0' }}
+  PROGRED_WASM_SOURCE_READER: ${{ inputs.source_reader && '1' || '0' }}
 concurrency:
-  group: progred-wasm-${{ github.ref }}-${{ inputs.domain_fixtures && 'domains' || 'core' }}
+  group: progred-wasm-${{ github.ref }}-${{ inputs.source_reader && 'source-reader' || inputs.domain_fixtures && 'domains' || 'core' }}
   cancel-in-progress: false
 jobs:
   lean32:
@@ -90,9 +98,9 @@ jobs:
             studies/wasm-port/project/out
             studies/wasm-port/project/build-stamps
             studies/wasm-port/aot-spike/generated
-          key: progred-${{ env.PROGRED_WASM_DOMAINS == '1' && 'domains-' || '' }}source-${{ env.PROGRED_WASM_PROFILE }}-${{ env.PROGRED_WASM_TEXT }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: progred-${{ env.PROGRED_WASM_SOURCE_READER == '1' && 'source-reader-' || env.PROGRED_WASM_DOMAINS == '1' && 'domains-' || '' }}source-${{ env.PROGRED_WASM_PROFILE }}-${{ env.PROGRED_WASM_TEXT }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
-            progred-${{ env.PROGRED_WASM_DOMAINS == '1' && 'domains-' || '' }}source-${{ env.PROGRED_WASM_PROFILE }}-${{ env.PROGRED_WASM_TEXT }}-
+            progred-${{ env.PROGRED_WASM_SOURCE_READER == '1' && 'source-reader-' || env.PROGRED_WASM_DOMAINS == '1' && 'domains-' || '' }}source-${{ env.PROGRED_WASM_PROFILE }}-${{ env.PROGRED_WASM_TEXT }}-
       - name: Elaborate proofs and generate actual C
         run: |
           set -o pipefail
@@ -109,7 +117,7 @@ jobs:
             studies/wasm-port/project/out
             studies/wasm-port/project/build-stamps
             studies/wasm-port/aot-spike/generated
-          key: progred-${{ env.PROGRED_WASM_DOMAINS == '1' && 'domains-' || '' }}source-${{ env.PROGRED_WASM_PROFILE }}-${{ env.PROGRED_WASM_TEXT }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: progred-${{ env.PROGRED_WASM_SOURCE_READER == '1' && 'source-reader-' || env.PROGRED_WASM_DOMAINS == '1' && 'domains-' || '' }}source-${{ env.PROGRED_WASM_PROFILE }}-${{ env.PROGRED_WASM_TEXT }}-${{ github.run_id }}-${{ github.run_attempt }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -129,11 +137,12 @@ jobs:
             studies/wasm-port/project/wasm-source-tree
             studies/wasm-port/project/wasm-text-backend
             studies/wasm-port/project/wasm-domain-fixtures
+            studies/wasm-port/project/wasm-source-reader
   wasm:
     if: github.ref == 'refs/heads/dot/complete-progred'
     needs: lean32
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ inputs.domain_fixtures && 150 || 90 }}
+    timeout-minutes: ${{ inputs.source_reader && 180 || inputs.domain_fixtures && 150 || 90 }}
     defaults:
       run: {shell: bash, working-directory: studies/wasm-port}
     steps:
@@ -157,6 +166,7 @@ jobs:
           test "$(cat project/wasm-profile)" = "$PROGRED_WASM_PROFILE"
           test "$(cat project/wasm-text-backend)" = "$PROGRED_WASM_TEXT"
           test "$(cat project/wasm-domain-fixtures)" = "$PROGRED_WASM_DOMAINS"
+          test "$(cat project/wasm-source-reader)" = "$PROGRED_WASM_SOURCE_READER"
           if [ "$PROGRED_WASM_PROFILE" = current ]; then
             test -s project/wasm-production-overlay.json
             test -s project/wasm-projection-overlay.json
@@ -275,6 +285,7 @@ jobs:
             ${{ env.PROGRED_WASM_DOMAINS == '1' && 'studies/wasm-port/project/examples/nonogram.gid' || '' }}
             ${{ env.PROGRED_WASM_DOMAINS == '1' && 'studies/wasm-port/project/examples/evidence.gid' || '' }}
             ${{ env.PROGRED_WASM_DOMAINS == '1' && 'studies/wasm-port/project/examples/programmable-slice.gid' || '' }}
+            ${{ env.PROGRED_WASM_SOURCE_READER == '1' && 'studies/wasm-port/project/examples/editor-source.gid' || '' }}
             studies/wasm-port/project/wasm-production-overlay.json
             studies/wasm-port/project/wasm-projection-overlay.json
             studies/wasm-port/recovery/ci-source-sha256.txt
@@ -282,6 +293,7 @@ jobs:
             studies/wasm-port/project/wasm-profile
             studies/wasm-port/project/wasm-text-backend
             studies/wasm-port/project/wasm-domain-fixtures
+            studies/wasm-port/project/wasm-source-reader
             studies/wasm-port/project/assets/NotoSans-Regular.ttf
             studies/wasm-port/project/assets/NotoSansMono-Regular.ttf
       - name: Repack and verify real static browser editor

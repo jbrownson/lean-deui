@@ -2,7 +2,7 @@
    Only packaging/boot changes; editor calls, Lean evaluation and canvas packets unchanged. */
 importScripts('./release-config.js','./chunk-stream.js','./stream-archive.js');
 const base=new URL('../',self.location.href);
-let capture=null,ready=false,busy=false,runtime=null,started=false;
+let capture=null,ready=false,busy=false,runtime=null,started=false,activeFixture=null;
 const post=(type,data={})=>self.postMessage({type,...data});
 let phase='worker-created';
 function phaseAt(next){phase=next;post('phase',{phase});}
@@ -24,11 +24,11 @@ self.onmessage=async({data:m})=>{
  try{
   if(m.op==='start'){
    if(started)throw Error('Open a new worker for a new document');
-   const gid=await runtime.fixture(m.arg);check(Module._progred_start(mk(gid)));started=true;
+   const gid=await runtime.fixture(m.arg);check(Module._progred_start(mk(gid)));started=true;activeFixture=m.arg;
   }else{
    if(!started)throw Error('No editor document');
    const p=JSON.parse(m.arg),op=p.op||'events';
-   if(!['events','export','resetScene'].includes(op)&&!(runtime.ciHarness&&runtime.profile==='current'&&op==='checkCncFixture')&&!(runtime.textBackend==='browser'&&(op==='pasteText'||(runtime.ciHarness&&op==='checkBrowserText')))&&!(runtime.ciHarness&&runtime.domainFixtures&&['checkNonogramFixture','checkEvidenceFixture','checkSliceFixture'].includes(op)))throw Error('Unknown editor step operation');
+   if(!['events','export','resetScene'].includes(op)&&!(runtime.ciHarness&&runtime.profile==='current'&&op==='checkCncFixture')&&!(runtime.textBackend==='browser'&&(op==='pasteText'||(runtime.ciHarness&&op==='checkBrowserText')))&&!(runtime.ciHarness&&runtime.domainFixtures&&['checkNonogramFixture','checkEvidenceFixture','checkSliceFixture'].includes(op))&&!(runtime.sourceReader&&activeFixture==='editor-source'&&(op==='exportLeanSource'||(runtime.ciHarness&&op==='checkSourceFixture'))))throw Error('Unknown editor step operation');
    check(Module._progred_step(mk(m.arg)));
   }
   post('result',{id:m.id,success:true,ms:performance.now()-start,...capture});
@@ -62,7 +62,7 @@ async function boot(){
     }else if(typeof Module._deui_browser_text_ready==='function')throw Error('Wasm text backend mismatch');
     Module._lean_initialize_runtime_module();Module._lean_initialize();check(Module._initialize_Progred_WasmExecutable(1),'app init');
     Module._lean_io_mark_end_initialization();if(Module._lean_init_task_manager_using)Module._lean_init_task_manager_using(2);else Module._lean_init_task_manager?.();
-    Module._lean_enable_initializer_execution?.();check(Module._lean_init_search_path(),'search path');ready=true;phaseAt('editor-ready');post('ready',{version:runtime.version,profile:runtime.profile,textBackend:runtime.textBackend,domainFixtures:runtime.domainFixtures,fixtures:runtime.fixtures});
+    Module._lean_enable_initializer_execution?.();check(Module._lean_init_search_path(),'search path');ready=true;phaseAt('editor-ready');post('ready',{version:runtime.version,profile:runtime.profile,textBackend:runtime.textBackend,domainFixtures:runtime.domainFixtures,sourceReader:runtime.sourceReader,fixtures:runtime.fixtures});
    }catch(e){fail(runtime?.moduleFailure?.error||e)}
   },onAbort:e=>fail(runtime?.moduleFailure?.error||e)
  };

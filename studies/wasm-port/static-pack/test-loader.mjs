@@ -7,9 +7,10 @@ await import('./chunk-stream.js');await import('file://'+dir+'/wasm-v1/browser-s
 const pin=globalThis.PROGRED_RELEASE;
 const desc=await ProgredChunks.manifest(base,pin);assert.equal(desc.version,pin.version);
 const ctx=await ProgredChunks.prepare(base,pin);assert.equal(ctx.textBackend,pin.textBackend||'fallback');assert.equal(ctx.version,pin.version);assert.equal(ctx.profile,pin.profile);assert.equal(ctx.ciHarness,pin.ciHarness);assert.deepEqual(ctx.fixtures,pin.fixtures);assert(ctx.script.startsWith(base.href));
-assert.equal(ctx.domainFixtures,pin.domainFixtures===true);
-const expected=pin.profile==='current'?['odd-squares','fidget-cube',...(pin.domainFixtures?['nonogram','evidence','programmable-slice']:[])]:['odd-squares'];assert.deepEqual(ctx.fixtures,expected);
+assert.equal(ctx.domainFixtures,pin.domainFixtures===true);assert.equal(ctx.sourceReader,pin.sourceReader===true);
+const expected=pin.profile==='current'?['odd-squares','fidget-cube',...(pin.domainFixtures?['nonogram','evidence','programmable-slice']:[]),...(pin.sourceReader?['editor-source']:[])]:['odd-squares'];assert.deepEqual(ctx.fixtures,expected);
 if(pin.domainFixtures)await assert.rejects(ProgredChunks.manifest(base,{...pin,domainFixtures:false}),/domain fixture profile mismatch/);
+if(pin.sourceReader)await assert.rejects(ProgredChunks.manifest(base,{...pin,sourceReader:false}),/source reader fixture profile mismatch/);
 for(const item of desc.fixtures){const src=await ctx.fixture(item.id);const b=new TextEncoder().encode(src);assert.equal(b.length,item.bytes);assert.equal(createHash('sha256').update(b).digest('hex'),item.sha256);}
 await assert.rejects(ctx.fixture('../project/examples/odd-squares.gid'),/unknown named fixture/);
 if(ctx.textBackend==='browser'){
@@ -36,5 +37,5 @@ if(ctx.textBackend==='browser'){
  badPath='/wasm-v1/'+desc.textCore.path;await assert.rejects(ProgredChunks.prepareText(base,pin),/SHA-256 mismatch/);
  badPath='/wasm-v1/'+desc.fonts[0].path;await assert.rejects(ProgredChunks.verifiedBytes(base,desc.fonts[0],4*1024*1024),/SHA-256 mismatch/);
 }
-const page=await readFile(dir+'/wasm-v1/browser-spike/editor.mjs','utf8'),worker=await readFile(dir+'/wasm-v1/browser-spike/worker.js','utf8');assert(!page.includes('URLSearchParams')&&!worker.includes('URLSearchParams'));assert(!worker.includes('_lean_wasm_compile'));if(!pin.ciHarness)assert(!page.includes('window.editor')&&!page.includes('checkCncFixture')&&!page.includes('checkBrowserText')&&!page.includes('checkNonogramFixture')&&!page.includes('checkEvidenceFixture')&&!page.includes('checkSliceFixture'));else if(pin.profile==='current')assert(page.includes('checkCncFixture')&&page.includes('cncProbe')&&page.includes('mathProbe'));
+const page=await readFile(dir+'/wasm-v1/browser-spike/editor.mjs','utf8'),worker=await readFile(dir+'/wasm-v1/browser-spike/worker.js','utf8');assert(!page.includes('URLSearchParams')&&!worker.includes('URLSearchParams'));assert(!worker.includes('_lean_wasm_compile'));if(!pin.ciHarness)assert(!page.includes('window.editor')&&!page.includes('checkCncFixture')&&!page.includes('checkBrowserText')&&!page.includes('checkNonogramFixture')&&!page.includes('checkEvidenceFixture')&&!page.includes('checkSliceFixture')&&!page.includes('checkSourceFixture'));else if(pin.profile==='current')assert(page.includes('checkCncFixture')&&page.includes('cncProbe')&&page.includes('mathProbe'));
 console.log('PASS exact raw Wasm SHA256 and complete module stream, pinned manifest version/hash, corruption rejection, no runtime query overrides.');

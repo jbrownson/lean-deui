@@ -11,13 +11,16 @@ from playwright.sync_api import sync_playwright
 import argparse,json,os,time,hashlib,sys
 sys.path.insert(0,str(Path(__file__).resolve().parent.parent/'browser-spike'))
 from pointer_probe import pointer_probe
+from source_probe import source_probe
 
 p=argparse.ArgumentParser();p.add_argument('dist',type=Path);p.add_argument('out',type=Path);args=p.parse_args()
 root=args.dist.resolve();out=args.out.resolve();out.mkdir(parents=True,exist_ok=False)
 manifest_file=next((root/'wasm-v1/runtime').glob('manifest-*.json'));manifest=json.loads(manifest_file.read_text())
 profile=manifest['profile'];text_backend=manifest.get('textBackend','fallback');fixture_ids=[f['id'] for f in manifest['fixtures']]
 domains=manifest.get('domainFixtures',False)
-expected=(['odd-squares','fidget-cube']+(['nonogram','evidence','programmable-slice'] if domains else [])) if profile=='current' else ['odd-squares']
+source_reader=manifest.get('sourceReader',False)
+assert not source_reader or domains
+expected=(['odd-squares','fidget-cube']+(['nonogram','evidence','programmable-slice'] if domains else [])+(['editor-source'] if source_reader else [])) if profile=='current' else ['odd-squares']
 assert not domains or (profile=='current' and text_backend=='browser')
 assert profile in ('baseline','current') and fixture_ids==expected and manifest['ciHarness'] is True,'Wrong CI profile or production build'
 class H(SimpleHTTPRequestHandler):
@@ -78,7 +81,7 @@ def open_page(browser,log=True,origin=base,negative_console=None,negative_errors
 
 def probe(page,slug):
     prefix='editor-cnc' if slug=='fidget-cube' else 'editor' if slug=='odd-squares' else 'editor-'+slug
-    deadline=time.monotonic()+(1200 if slug in ('fidget-cube','programmable-slice') else 480 if domains else 360);old=''
+    deadline=time.monotonic()+(1200 if slug in ('fidget-cube','programmable-slice','editor-source') else 480 if domains else 360);old=''
     while time.monotonic()<deadline:
         stat=page.locator('#status').inner_text();st=page.evaluate('({ready:window.editor?.ready,busy:window.editor?.frame?.busy,failed:window.editor?.failed})')
         if stat!=old:print(slug,'status',stat,flush=True);old=stat
@@ -98,10 +101,10 @@ def probe(page,slug):
     assert ('browser-native text' if text_backend=='browser' else 'unshaped') in label,label
     page.screenshot(path=str(out/(prefix+'-before.png')))
     page.evaluate('''() => {window.editor.harnessPause=true;window.probeResult=null;window.editor.probe().then(r=>window.probeResult=r,e=>window.probeResult={verified:false,error:String(e)});}''')
-    deadline=time.monotonic()+(1200 if slug in ('fidget-cube','programmable-slice') else 480 if domains else 240);r=None
+    deadline=time.monotonic()+(1200 if slug in ('fidget-cube','programmable-slice','editor-source') else 480 if domains else 240);r=None
     while time.monotonic()<deadline:
         st=page.evaluate('({stage:window.editor.testStage,result:window.probeResult})')
-        if st.get('stage') in ('after-edit','browser-text','browser-newline','domain-plain','domain-delete'):
+        if st.get('stage') in ('after-edit','browser-text','browser-newline','domain-plain','domain-delete','source-expanded','source-focused'):
             page.screenshot(path=str(out/(prefix+'-'+st['stage']+'.png')));page.evaluate('()=>{window.editor.testStage=null;window.editor.resumeProbe()}')
         if st.get('result') is not None:r=st['result'];break
         if errors:raise RuntimeError(errors[-1])
@@ -111,7 +114,11 @@ def probe(page,slug):
         assert r['initialCnc']['verified'] and r['initialCnc']['paths']==18 and r['initialCnc']['pointsPerPass']==73
         assert r['editedCnc']['verified'] and r['editedCnc']['paths']==30 and r['editedCnc']['pointsPerPass']==73
         assert r['initialImages']==r['undoImages'] and r['initialImages']!=r['editedImages']
-    assert r['initial']==r['restored'] and r['initial']!=r['changed'] and r['dirtyAfter'] and not r['dirtyUndo']
+    if slug=='editor-source':
+        assert r['initial']==r['restored'] and not r['dirtyAfter'] and not r['dirtyUndo']
+        r['sourceExport']=source_probe(page,out,prefix,r)
+    else:
+        assert r['initial']==r['restored'] and r['initial']!=r['changed'] and r['dirtyAfter'] and not r['dirtyUndo']
     assert r.get('textBackend','fallback')==text_backend
     if text_backend=='browser' and slug=='odd-squares':assert r['browserText']['verified']
     if slug in ('nonogram','evidence','programmable-slice'):
@@ -199,7 +206,7 @@ try:
           text_corruption=True
       if any(not (u.startswith(base+'/') or any(u.startswith(o+'/') for o in negative_origins) or u.startswith('blob:') or u.startswith('data:')) for u in requests):raise RuntimeError('Unexpected network request '+str(requests))
       assert list(results)==expected
-      result={'verified':True,'profile':profile,'textBackend':text_backend,'domainFixtures':domains,'textCorruptionRejected':text_corruption,'fixtures':results,'corruptionRejected':True,'allRequestsSameOrigin':True,'releaseVersion':manifest['version']}
+      result={'verified':True,'profile':profile,'textBackend':text_backend,'domainFixtures':domains,'sourceReader':source_reader,'textCorruptionRejected':text_corruption,'fixtures':results,'corruptionRejected':True,'allRequestsSameOrigin':True,'releaseVersion':manifest['version']}
       (out/'static-pack-evidence.json').write_text(json.dumps(result,indent=2));print(json.dumps(result,indent=2))
     finally:b.close()
 finally:s.shutdown();s.server_close()

@@ -6,6 +6,7 @@ from playwright.sync_api import sync_playwright
 import os,json,time,sys
 from urllib.parse import urlsplit,parse_qs
 from pointer_probe import pointer_probe
+from source_probe import source_probe
 os.chdir(Path(__file__).resolve().parent.parent)
 class H(SimpleHTTPRequestHandler):
     protocol_version='HTTP/1.1'
@@ -20,7 +21,8 @@ verified=False
 target=os.getenv('WASM_PAGE','probe.html')
 slug=parse_qs(urlsplit(target).query).get('document',['odd-squares'])[0]
 cad=slug=='fidget-cube'
-domain=slug in ('nonogram','evidence','programmable-slice')
+reader=slug=='editor-source'
+domain=slug in ('nonogram','evidence','programmable-slice') or reader
 text_backend='browser' if parse_qs(urlsplit(target).query).get('text')==['browser'] else 'fallback'
 prefix='editor-cnc' if cad else 'editor-'+slug if domain else 'editor'
 with sync_playwright() as p:
@@ -56,10 +58,10 @@ with sync_playwright() as p:
                 assert ('browser-native text' if text_backend=='browser' else 'unshaped') in label
                 print('READY',time.monotonic()-start,flush=True);page.screenshot(path=f'browser-spike/{prefix}-before.png')
                 page.evaluate('''() => {window.editor.harnessPause=true;window.probeResult=null;window.editor.probe().then(r=>window.probeResult=r,e=>window.probeResult={verified:false,error:String(e)});}''')
-                deadline=time.monotonic()+(1200 if cad or slug=='programmable-slice' else 480)
+                deadline=time.monotonic()+(1200 if cad or slug in ('programmable-slice','editor-source') else 480)
                 while time.monotonic()<deadline:
                     state=page.evaluate('({stage:window.editor.testStage,result:window.probeResult})')
-                    if state.get('stage') in ('after-edit','browser-text','browser-newline','domain-plain','domain-delete'):
+                    if state.get('stage') in ('after-edit','browser-text','browser-newline','domain-plain','domain-delete','source-expanded','source-focused'):
                         stage=state['stage'];page.screenshot(path=f'browser-spike/{prefix}-{stage}.png')
                         page.evaluate('()=>{window.editor.testStage=null;window.editor.resumeProbe()}')
                     if state.get('result') is not None:r=state['result'];break
@@ -72,7 +74,8 @@ with sync_playwright() as p:
                     r['actualTextDraws']=draws
                     assert r.get('textBackend')==text_backend,r
                     if text_backend=='browser' and not cad and not domain:assert r['browserText']['verified'],r
-                    if domain:assert r['domain']==slug and r['initialCheck']['verified'] and r['editedCheck']['verified'] and r['undoCheck']['verified'],r
+                    if domain and not reader:assert r['domain']==slug and r['initialCheck']['verified'] and r['editedCheck']['verified'] and r['undoCheck']['verified'],r
+                    if reader:r['sourceExport']=source_probe(page,Path('browser-spike'),prefix,r)
                     if parse_qs(urlsplit(target).query).get('forward')==['1'] and slug=='odd-squares':
                         r['pointer']=pointer_probe(page,Path('browser-spike'),prefix)
                 print(json.dumps(r),flush=True);verified=bool(r.get('verified'))

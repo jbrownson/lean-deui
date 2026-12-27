@@ -24,6 +24,14 @@ if domain_marker.exists():
     if mode=='1':
         if profile!='current' or text_backend!='browser':raise SystemExit('Invalid domain source/text profile')
         files.extend('project/examples/'+slug+'.gid' for slug in ('nonogram','evidence','programmable-slice'))
+source_marker=root/'project/wasm-source-reader'
+if source_marker.exists():
+    source_mode=source_marker.read_text().strip()
+    if source_mode not in ('0','1'):raise SystemExit('Invalid source reader marker')
+    files.append('project/wasm-source-reader')
+    if source_mode=='1':
+        if not domain_marker.exists() or domain_marker.read_text().strip()!='1':raise SystemExit('Source reader requires domain profile')
+        files.append('project/examples/editor-source.gid')
 if (root/'project/wasm-text-backend').exists():files.append('project/wasm-text-backend')
 if (root/'browser-spike/text-assets.js').is_file():files.append('browser-spike/text-assets.js')
 if text_backend=='browser':files.extend(['browser-spike/browser-text-core.js','aot-spike/app/browser-text.json'])

@@ -3,8 +3,9 @@ const cv=document.querySelector('#cv'),status=document.querySelector('#status'),
 const forward=qp.get('forward')==='1';
 const textBackend=qp.get('text')==='browser'?'browser':'fallback';
 const domainFixtures=forward&&textBackend==='browser'&&qp.get('domains')==='1';
-const allowed=forward?['odd-squares','fidget-cube',...(domainFixtures?['nonogram','evidence','programmable-slice']:[])]:['odd-squares'];
-const fixtureTitles={'odd-squares':'Odd squares','fidget-cube':'CNC fidget cube',nonogram:'Logic notebook',evidence:'Evidence brief','programmable-slice':'Programmable slice'};
+const sourceReader=domainFixtures&&qp.get('sourceReader')==='1';
+const allowed=forward?['odd-squares','fidget-cube',...(domainFixtures?['nonogram','evidence','programmable-slice']:[]),...(sourceReader?['editor-source']:[])]:['odd-squares'];
+const fixtureTitles={'odd-squares':'Odd squares','fidget-cube':'CNC fidget cube',nonogram:'Logic notebook',evidence:'Evidence brief','programmable-slice':'Programmable slice','editor-source':'Lean source reader'};
 const docName=allowed.includes(qp.get('document'))?qp.get('document'):'odd-squares';
 const documentSelect=document.querySelector('#document');
 if(documentSelect){documentSelect.hidden=!forward;documentSelect.replaceChildren(...allowed.map(id=>{const option=document.createElement('option');option.value=id;option.textContent=fixtureTitles[id];return option;}));documentSelect.value=docName;documentSelect.onchange=()=>{qp.set('document',documentSelect.value);location.search=qp.toString();};}
@@ -33,6 +34,7 @@ async function boot(){try{
  if(docName==='fidget-cube')await send(E.resize(1440,1800));
  else if(docName==='programmable-slice')await send(E.resize(1440,1500));
  else if(docName==='nonogram'||docName==='evidence')await send(E.resize(1440,1200));
+ else if(docName==='editor-source')await send(E.resize(1440,1500));
  cv.focus();setTimeout(poll,150)
 }catch(e){error(e)}}
 function send(words=[],op='events',extra={}){const p=chain.then(()=>call('step',JSON.stringify({op,words,...extra})).then(accept));chain=p.catch(error);return p}
@@ -142,9 +144,23 @@ cv.addEventListener('wheel',e=>{
 cv.addEventListener('keydown',e=>{if(!ready||e.isComposing)return;flushMotion();if(textBackend==='browser'&&(e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='v')return;const k=E.keyCode(e);if(k){e.preventDefault();const words=[...E.key(k,true,E.mods(e))];if(Array.from(e.key).length===1&&!e.ctrlKey&&!e.metaKey&&!e.altKey)words.push(...E.text(e.key));send(words)}});
 cv.addEventListener('paste',e=>{if(!ready||textBackend!=='browser'||!e.clipboardData)return;e.preventDefault();flushMotion();send([...E.key(118,true,2),...E.key(118,false,2)],'pasteText',{text:e.clipboardData.getData('text/plain')});});cv.addEventListener('keyup',e=>{if(ready&&E.keyCode(e)){flushMotion();send(E.key(E.keyCode(e),false,E.mods(e)))}});
 document.querySelector('#export').onclick=async()=>{if(!ready)return;flushMotion();const r=await send([],'export'),a=document.createElement('a');a.href=URL.createObjectURL(new Blob([r.document]));a.download=docName+'.gid';a.click();URL.revokeObjectURL(a.href)};
+const leanExport=document.querySelector('#export-lean'),sourceNote=document.querySelector('#source-note');
+if(sourceNote)sourceNote.hidden=docName!=='editor-source';
+if(leanExport){
+ leanExport.hidden=docName!=='editor-source';
+ leanExport.onclick=async()=>{
+  if(!ready||docName!=='editor-source')return;
+  flushMotion();
+  const r=await send([],'exportLeanSource'),h=r.bytesHex;
+  if(typeof h!=='string'||h.length!==r.byteCount*2||!/^[0-9a-f]*$/.test(h))throw Error('Invalid source byte export');
+  const bytes=new Uint8Array(r.byteCount);for(let i=0;i<bytes.length;i++)bytes[i]=parseInt(h.slice(i*2,i*2+2),16);
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([bytes],{type:'application/octet-stream'}));
+  a.download=r.file.split('/').at(-1)||'source.lean';a.click();URL.revokeObjectURL(a.href);
+ };
+}
 function texts(s,x=0,y=0,out=[]){if(s[0]==='group'||s[0]==='clip')for(const c of s[3])texts(c,x+s[1],y+s[2],out);else if(s[0]==='shape'&&s[1][0]==='text'){const t=s[1];out.push({text:t[6],x:x+t[1],y:y+t[2],size:t[4],font:t[3]})}return out}
 window.editor.texts=()=>held?texts(held.scene):[];window.editor.send=send;
-window.editor.waitReady=async()=>{for(let i=0;i<(docName==='fidget-cube'||docName==='programmable-slice'?4500:1800);i++){if(window.failure)throw Error(window.failure);if(ready&&!frame?.busy){timing.firstSettledMs??=performance.now()-started;return;}await new Promise(r=>setTimeout(r,200))}throw Error('editor not ready')};
+window.editor.waitReady=async()=>{for(let i=0;i<(docName==='fidget-cube'||docName==='programmable-slice'||docName==='editor-source'?4500:1800);i++){if(window.failure)throw Error(window.failure);if(ready&&!frame?.busy){timing.firstSettledMs??=performance.now()-started;return;}await new Promise(r=>setTimeout(r,200))}throw Error('editor not ready')};
 window.editor.probe=async()=>{
  await window.editor.waitReady();
  const initial=await send([],'export'),before=window.editor.texts(),t=before.find(t=>t.text==='10');
@@ -365,8 +381,50 @@ async function sliceProbe(){
  requireCheck(JSON.stringify(recheck)===JSON.stringify(check)&&undo.length===before.length&&undo.every((im,i)=>sameImage(im,before[i])),'typed slice or raster undo mismatch');
  return {verified:true,domain:'programmable-slice',timing:window.editor.timing,initial:initial.document,changed:changed.document,restored:restored.document,dirtyAfter:changed.dirty,dirtyUndo:restored.dirty,initialCheck:check,editedCheck:edited,undoCheck:recheck,initialImages:await imageEvidence(before),editedImages:await imageEvidence(after),undoImages:await imageEvidence(undo),undos};
 }
+async function sourceProbe(){
+ await window.editor.waitReady();requireCheck(frame.slim,'source snapshot not in Slim');
+ const initial=await send([],'export'),check=await send([],'checkSourceFixture');
+ requireCheck(check.verified&&check.initialFoldCount===25&&check.closedCount===25&&check.firstClosed&&!check.proofChecked,'actual native initial source folds or imported data invalid');
+ const visible=()=>window.editor.texts().filter(t=>t.x>=0&&t.y>=0&&t.x<frame.width&&t.y<frame.height);
+ const firstHeading=visible().find(t=>t.text.trim()==='Module imports');requireCheck(firstHeading,'module imports heading absent');
+ requireCheck(visible().some(t=>t.font==='mono'&&t.text==='import')&&visible().some(t=>t.font==='mono'&&t.text==='Progred.CAD'),'monospaced actual source projection absent');
+ requireCheck(!visible().some(t=>t.text.includes('Lean.Parser.Module.header')),'syntax tree should start folded');
+ const firstSection=()=>visible().filter(t=>t.text.trim()==='Syntax tree / editable source'&&t.y>firstHeading.y).sort((a,b)=>a.y-b.y)[0];
+ async function disclosure(glyph){
+  const title=firstSection();requireCheck(title,'first syntax disclosure title absent');
+  const arrows=visible().filter(t=>t.text.trim()===glyph&&Math.abs(t.y-title.y)<2&&t.x<title.x).sort((a,b)=>b.x-a.x);
+  requireCheck(arrows.length>0,'actual source disclosure glyph absent: '+glyph);
+  const a=arrows[0];await domainClick(a.x+3,a.y-a.size/2);await window.editor.waitReady();
+ }
+ const sameBytes=r=>r.verified&&r.bytesHex===check.bytesHex&&r.blocks===check.blocks&&r.importReferences===check.importReferences&&!r.proofChecked;
+ await disclosure('▸');
+ const opened=await send([],'checkSourceFixture');
+ requireCheck(sameBytes(opened)&&!opened.firstClosed&&opened.closedCount===24,'real disclosure did not expand actual syntax or changed bytes');
+ requireCheck(visible().some(t=>t.text.includes('Lean.Parser.Module.header')),'expanded parsed header node not drawn');
+ await pauseDomain('source-expanded');
+ await disclosure('▾');
+ const refold=await send([],'checkSourceFixture');
+ requireCheck(sameBytes(refold)&&refold.firstClosed&&refold.closedCount===25,'native syntax did not refold');
+ // Actual stored same-module import link, not matching source tokens.
+ const ts=visible(),refs=ts.filter(t=>t.text.trim()==='abbrev Rows'&&ts.some(h=>h.text.trim()==='Uses at import:'&&h.x<t.x&&Math.abs(h.y-t.y)<2));
+ requireCheck(refs.length>0,'visible import-time Rows reference absent');
+ const r=refs[0],rowsId='9f322d32f814e98249d2a9c8fbc132ee';
+ await domainClick(r.x+3,r.y-r.size/2);await window.editor.waitReady();
+ const selected=await send([],'checkSourceFixture');
+ requireCheck(sameBytes(selected)&&selected.selectedCell===rowsId,'actual reference was not selected by identity');
+ await domainKey(103,2);await window.editor.waitReady();
+ const focused=await send([],'checkSourceFixture');
+ requireCheck(sameBytes(focused)&&focused.focusCell===rowsId&&focused.trailCount>selected.trailCount,'Ctrl+G did not navigate to imported definition');
+ requireCheck(visible().some(t=>t.font==='mono'&&t.text==='Rows'),'focused real source not drawn');
+ await pauseDomain('source-focused');
+ await domainKey(91,2);await window.editor.waitReady();
+ const back=await send([],'checkSourceFixture'),restored=await send([],'export');
+ requireCheck(sameBytes(back)&&back.focusCell===selected.focusCell&&back.selectedCell===selected.selectedCell&&back.trailCount===selected.trailCount,'Go Back did not restore selection');
+ requireCheck(restored.document===initial.document&&!initial.dirty&&!restored.dirty,'browsing altered canonical source graph');
+ return {verified:true,domain:'editor-source',browsingOnly:true,timing:window.editor.timing,initial:initial.document,restored:restored.document,dirtyAfter:false,dirtyUndo:restored.dirty,sourceHex:check.bytesHex,sourceBytes:check.byteCount,sourceBlocks:check.blocks,referenceBlocks:check.referenceBlocks,importReferences:check.importReferences,proofChecked:false,expanded:!opened.firstClosed,refolded:refold.firstClosed,navigatedCell:focused.focusCell,backSelection:back.selectedCell};
+}
 window.editor.probe=async()=>{
- const domainProbes={nonogram:nonogramProbe,evidence:evidenceProbe,'programmable-slice':sliceProbe};
+ const domainProbes={nonogram:nonogramProbe,evidence:evidenceProbe,'programmable-slice':sliceProbe,'editor-source':sourceProbe};
  const result=await (domainProbes[docName]?domainProbes[docName]():docName==='fidget-cube'?cncProbe():mathProbe());
  result.textBackend=textBackend;
  if(textBackend==='browser'&&docName==='odd-squares'){

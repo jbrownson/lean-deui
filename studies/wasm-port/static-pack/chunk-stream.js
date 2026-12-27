@@ -38,7 +38,9 @@ async function manifest(base,release){
  requireOk(m.format===2&&m.version===release.version&&m.profile===release.profile&&typeof m.ciHarness==='boolean'&&m.ciHarness===release.ciHarness&&size(m.wasmRaw?.bytes)&&HEX.test(m.wasmRaw.sha256),'runtime version/profile mismatch');
  const domains=m.domainFixtures===true;
  requireOk((m.domainFixtures===undefined||typeof m.domainFixtures==='boolean')&&(release.domainFixtures===undefined||typeof release.domainFixtures==='boolean')&&domains===(release.domainFixtures===true)&&(!domains||(m.profile==='current'&&m.textBackend==='browser')),'domain fixture profile mismatch');
- const expected=m.profile==='baseline'?['odd-squares']:m.profile==='current'?['odd-squares','fidget-cube',...(domains?['nonogram','evidence','programmable-slice']:[])]:null;
+ const sourceReader=m.sourceReader===true;
+ requireOk((m.sourceReader===undefined||typeof m.sourceReader==='boolean')&&(release.sourceReader===undefined||typeof release.sourceReader==='boolean')&&sourceReader===(release.sourceReader===true)&&(!sourceReader||domains),'source reader fixture profile mismatch');
+ const expected=m.profile==='baseline'?['odd-squares']:m.profile==='current'?['odd-squares','fidget-cube',...(domains?['nonogram','evidence','programmable-slice']:[]),...(sourceReader?['editor-source']:[])]:null;
  requireOk(expected&&Array.isArray(m.fixtures)&&JSON.stringify(m.fixtures.map(f=>f.id))===JSON.stringify(expected)&&JSON.stringify(release.fixtures)===JSON.stringify(expected),'fixture profile mismatch');
  for(const f of m.fixtures){requireOk(size(f.bytes)&&f.bytes<=PART&&HEX.test(f.sha256)&&f.path==='runtime/fixture-'+f.id+'-'+f.sha256.slice(0,24)+'.gid','invalid fixture descriptor');asset(base,f.path);}
  const textBackend=m.textBackend||'fallback';
@@ -92,7 +94,7 @@ async function prepare(base,release,progress=()=>{}){
   const f=m.fixtures.find(f=>f.id===id);requireOk(f,'unknown named fixture');
   return new TextDecoder('utf-8',{fatal:true}).decode(await verifiedBytes(base,f));
  }
- return {script,wasm,version:m.version,profile:m.profile,textBackend:m.textBackend||'fallback',domainFixtures:m.domainFixtures===true,text,ciHarness:m.ciHarness,fixtures:fixtureIds,fixture,moduleFailure,modules:()=>verifiedStream(base,m.modules,(n,total)=>progress('Module download',n,total),moduleFailure),dispose:()=>URL.revokeObjectURL(wasm)};
+ return {script,wasm,version:m.version,profile:m.profile,textBackend:m.textBackend||'fallback',domainFixtures:m.domainFixtures===true,sourceReader:m.sourceReader===true,text,ciHarness:m.ciHarness,fixtures:fixtureIds,fixture,moduleFailure,modules:()=>verifiedStream(base,m.modules,(n,total)=>progress('Module download',n,total),moduleFailure),dispose:()=>URL.revokeObjectURL(wasm)};
 }
 g.ProgredChunks={prepare,prepareText,manifest,verifiedStream,verifiedBytes};
 })(globalThis);
