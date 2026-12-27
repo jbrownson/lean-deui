@@ -2,9 +2,12 @@ import {applyPacket,draw} from './scene.mjs';import * as E from './events.mjs';i
 const cv=document.querySelector('#cv'),status=document.querySelector('#status'),overlay=document.querySelector('#overlay'),qp=new URLSearchParams(location.search),aot=qp.has('aot');
 const forward=qp.get('forward')==='1';
 const textBackend=qp.get('text')==='browser'?'browser':'fallback';
-const docName=forward&&qp.get('document')==='fidget-cube'?'fidget-cube':'odd-squares';
+const domainFixtures=forward&&textBackend==='browser'&&qp.get('domains')==='1';
+const allowed=forward?['odd-squares','fidget-cube',...(domainFixtures?['nonogram','evidence','programmable-slice']:[])]:['odd-squares'];
+const fixtureTitles={'odd-squares':'Odd squares','fidget-cube':'CNC fidget cube',nonogram:'Logic notebook',evidence:'Evidence brief','programmable-slice':'Programmable slice'};
+const docName=allowed.includes(qp.get('document'))?qp.get('document'):'odd-squares';
 const documentSelect=document.querySelector('#document');
-if(documentSelect){documentSelect.hidden=!forward;documentSelect.value=docName;documentSelect.onchange=()=>{qp.set('document',documentSelect.value);location.search=qp.toString();};}
+if(documentSelect){documentSelect.hidden=!forward;documentSelect.replaceChildren(...allowed.map(id=>{const option=document.createElement('option');option.value=id;option.textContent=fixtureTitles[id];return option;}));documentSelect.value=docName;documentSelect.onchange=()=>{qp.set('document',documentSelect.value);location.search=qp.toString();};}
 const started=performance.now(),timing={};const worker=new Worker('/browser-spike/worker.js?assetBase='+encodeURIComponent(qp.get('assetBase')||(aot?'/aot-spike/app':'/aot-spike/fixed-shell'))+'&bundle='+encodeURIComponent((aot?'/browser-spike/library-aot.tar.gz':'/browser-spike/library-editor.tar.gz'))+(aot?'&aot=1':'')+'&text='+textBackend);
 const header='module\npublic meta import HostBootstrap\n';let held=null,frame=null,seq=0,ready=false,active=null,chain=Promise.resolve();
 window.editor={get timing(){return {...timing}},get ready(){return ready},get held(){return held},get frame(){return frame},get failed(){return window.failure||null}};
@@ -28,18 +31,120 @@ async function boot(){try{
  }else await document.fonts.ready;
  accept(await call('start',src));ready=true;timing.firstFrameMs=performance.now()-started;
  if(docName==='fidget-cube')await send(E.resize(1440,1800));
+ else if(docName==='programmable-slice')await send(E.resize(1440,1500));
+ else if(docName==='nonogram'||docName==='evidence')await send(E.resize(1440,1200));
  cv.focus();setTimeout(poll,150)
 }catch(e){error(e)}}
 function send(words=[],op='events',extra={}){const p=chain.then(()=>call('step',JSON.stringify({op,words,...extra})).then(accept));chain=p.catch(error);return p}
 async function poll(){if(!ready||window.failure)return;if(frame?.busy)await send().catch(error);setTimeout(poll,150)}
 function point(e){const r=cv.getBoundingClientRect();return[(e.clientX-r.left)*cv.width/r.width,(e.clientY-r.top)*cv.height/r.height]}
-cv.addEventListener('pointerdown',e=>{if(ready){cv.focus();send(E.press(...point(e),e.button,true,e.detail||1,E.mods(e)))}});cv.addEventListener('pointerup',e=>{if(ready)send(E.press(...point(e),e.button,false,e.detail||1,E.mods(e)))});cv.addEventListener('wheel',e=>{if(ready){e.preventDefault();send(E.wheel(...point(e),-e.deltaX,-e.deltaY))}},{passive:false});
-cv.addEventListener('keydown',e=>{if(!ready||e.isComposing)return;if(textBackend==='browser'&&(e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='v')return;const k=E.keyCode(e);if(k){e.preventDefault();const words=[...E.key(k,true,E.mods(e))];if(Array.from(e.key).length===1&&!e.ctrlKey&&!e.metaKey&&!e.altKey)words.push(...E.text(e.key));send(words)}});
-cv.addEventListener('paste',e=>{if(!ready||textBackend!=='browser'||!e.clipboardData)return;e.preventDefault();send([...E.key(118,true,2),...E.key(118,false,2)],'pasteText',{text:e.clipboardData.getData('text/plain')});});cv.addEventListener('keyup',e=>{if(ready&&E.keyCode(e))send(E.key(E.keyCode(e),false,E.mods(e)))});
-document.querySelector('#export').onclick=async()=>{if(!ready)return;const r=await send([],'export'),a=document.createElement('a');a.href=URL.createObjectURL(new Blob([r.document]));a.download=docName+'.gid';a.click();URL.revokeObjectURL(a.href)};
+// Preserve every delivered motion sample: Scrub.travel depends on the path,
+// not only its endpoint. Batch at paint cadence and maintain event order.
+let motionWords=[],motionRAF=null,motionJob=null,pointerId=null,lastClick=null,editorFocused=false;
+const heldButtons=new Map();
+function scheduleMotion(){
+ if(motionRAF!==null||motionJob||!motionWords.length||!ready||window.failure)return;
+ motionRAF=requestAnimationFrame(()=>{motionRAF=null;flushMotion();});
+}
+function flushMotion(){
+ if(motionRAF!==null){cancelAnimationFrame(motionRAF);motionRAF=null;}
+ if(!motionWords.length||!ready||window.failure)return;
+ const words=motionWords;motionWords=[];
+ const job=send(words);motionJob=job;
+ const settle=()=>{if(motionJob===job){motionJob=null;scheduleMotion();}};
+ job.then(settle,settle);
+}
+function addMotion(e){
+ const samples=e.getCoalescedEvents?.()||[];
+ for(const sample of samples.length?samples:[e]){
+  if(pointerId===sample.pointerId&&lastClick&&Math.hypot(sample.clientX-lastClick.x,sample.clientY-lastClick.y)>=8)lastClick=null;
+  motionWords.push(...E.move(...point(sample)));
+  if(motionWords.length>=24000)flushMotion();
+ }
+ scheduleMotion();
+}
+function cancelPointer(){
+ const id=pointerId;pointerId=null;heldButtons.clear();lastClick=null;
+ if(id!==null&&cv.hasPointerCapture(id))try{cv.releasePointerCapture(id)}catch{}
+}
+function setEditorFocus(focused){
+ if(!ready||editorFocused===focused)return;
+ flushMotion();editorFocused=focused;
+ if(!focused)cancelPointer();
+ send(E.event(8,+focused));
+}
+function interruptPointer(){
+ if(!ready)return;
+ flushMotion();cancelPointer();send(E.event(8,0));editorFocused=false;
+ if(document.activeElement===cv&&document.hasFocus())setEditorFocus(true);
+}
+function pressButton(e){
+ const now=performance.now(),count=lastClick&&e.button===lastClick.button&&now-lastClick.time<450&&Math.hypot(e.clientX-lastClick.x,e.clientY-lastClick.y)<8?lastClick.count+1:1;
+ lastClick={x:e.clientX,y:e.clientY,button:e.button,time:now,count};
+ heldButtons.set(e.button,count);
+ send(E.press(...point(e),e.button,true,count,E.mods(e)));
+}
+function releaseButton(e,button){
+ const count=heldButtons.get(button);
+ if(count===undefined)return;
+ send(E.press(...point(e),button,false,count,E.mods(e)));
+ heldButtons.delete(button);
+}
+cv.addEventListener('pointerdown',e=>{
+ if(!ready||(!e.isPrimary&&pointerId!==e.pointerId)||(pointerId!==null&&pointerId!==e.pointerId))return;
+ e.preventDefault();flushMotion();cv.focus();setEditorFocus(true);
+ pointerId=e.pointerId;try{cv.setPointerCapture(pointerId)}catch{}
+ pressButton(e);
+});
+cv.addEventListener('pointermove',e=>{
+ if(!ready||(!e.isPrimary&&pointerId!==e.pointerId)||(pointerId!==null&&pointerId!==e.pointerId))return;
+ addMotion(e);
+ // Pointer Events represent additional mouse buttons as pointermove
+ // (only the first down and last up are pointerdown/pointerup).
+ if(pointerId===e.pointerId&&e.pointerType==='mouse'&&e.button>=0){
+  const mask=[1,4,2,8,16][e.button];
+  if(mask&&Boolean(e.buttons&mask)!==heldButtons.has(e.button)){
+   flushMotion();
+   if(e.buttons&mask)pressButton(e);else releaseButton(e,e.button);
+  }
+ }
+});
+cv.addEventListener('pointerup',e=>{
+ if(!ready||pointerId!==e.pointerId)return;
+ e.preventDefault();flushMotion();
+ releaseButton(e,e.button);
+ // The final pointerup means no active buttons remain. Recover if the
+ // browser omitted an intermediate chord transition.
+ if(!e.buttons)for(const button of heldButtons.keys())releaseButton(e,button);
+ if(!heldButtons.size){
+  pointerId=null;
+  if(cv.hasPointerCapture(e.pointerId))try{cv.releasePointerCapture(e.pointerId)}catch{}
+  const r=cv.getBoundingClientRect();
+  if(e.clientX<r.left||e.clientX>=r.right||e.clientY<r.top||e.clientY>=r.bottom)send(E.event(7));
+ }
+});
+cv.addEventListener('pointercancel',e=>{if(pointerId===e.pointerId)interruptPointer();});
+cv.addEventListener('lostpointercapture',e=>{if(pointerId===e.pointerId)interruptPointer();});
+cv.addEventListener('pointerleave',e=>{
+ if(ready&&e.isPrimary&&pointerId===null){flushMotion();send(E.event(7));}
+});
+cv.addEventListener('focus',()=>setEditorFocus(true));
+cv.addEventListener('blur',()=>setEditorFocus(false));
+window.addEventListener('blur',()=>setEditorFocus(false));
+window.addEventListener('focus',()=>{if(document.activeElement===cv)setEditorFocus(true);});
+cv.addEventListener('contextmenu',e=>e.preventDefault());
+cv.addEventListener('wheel',e=>{
+ if(!ready)return;e.preventDefault();flushMotion();
+ // The core wheel amount is in units of 40 logical pixels.
+ const unit=e.deltaMode===1?16:e.deltaMode===2?cv.clientHeight:1;
+ send(E.wheel(...point(e),-e.deltaX*unit/40,-e.deltaY*unit/40));
+},{passive:false});
+cv.addEventListener('keydown',e=>{if(!ready||e.isComposing)return;flushMotion();if(textBackend==='browser'&&(e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='v')return;const k=E.keyCode(e);if(k){e.preventDefault();const words=[...E.key(k,true,E.mods(e))];if(Array.from(e.key).length===1&&!e.ctrlKey&&!e.metaKey&&!e.altKey)words.push(...E.text(e.key));send(words)}});
+cv.addEventListener('paste',e=>{if(!ready||textBackend!=='browser'||!e.clipboardData)return;e.preventDefault();flushMotion();send([...E.key(118,true,2),...E.key(118,false,2)],'pasteText',{text:e.clipboardData.getData('text/plain')});});cv.addEventListener('keyup',e=>{if(ready&&E.keyCode(e)){flushMotion();send(E.key(E.keyCode(e),false,E.mods(e)))}});
+document.querySelector('#export').onclick=async()=>{if(!ready)return;flushMotion();const r=await send([],'export'),a=document.createElement('a');a.href=URL.createObjectURL(new Blob([r.document]));a.download=docName+'.gid';a.click();URL.revokeObjectURL(a.href)};
 function texts(s,x=0,y=0,out=[]){if(s[0]==='group'||s[0]==='clip')for(const c of s[3])texts(c,x+s[1],y+s[2],out);else if(s[0]==='shape'&&s[1][0]==='text'){const t=s[1];out.push({text:t[6],x:x+t[1],y:y+t[2],size:t[4],font:t[3]})}return out}
 window.editor.texts=()=>held?texts(held.scene):[];window.editor.send=send;
-window.editor.waitReady=async()=>{for(let i=0;i<(docName==='fidget-cube'?4500:1800);i++){if(window.failure)throw Error(window.failure);if(ready&&!frame?.busy){timing.firstSettledMs??=performance.now()-started;return;}await new Promise(r=>setTimeout(r,200))}throw Error('editor not ready')};
+window.editor.waitReady=async()=>{for(let i=0;i<(docName==='fidget-cube'||docName==='programmable-slice'?4500:1800);i++){if(window.failure)throw Error(window.failure);if(ready&&!frame?.busy){timing.firstSettledMs??=performance.now()-started;return;}await new Promise(r=>setTimeout(r,200))}throw Error('editor not ready')};
 window.editor.probe=async()=>{
  await window.editor.waitReady();
  const initial=await send([],'export'),before=window.editor.texts(),t=before.find(t=>t.text==='10');
@@ -155,10 +260,116 @@ async function browserTextProbe(){
  requireCheck(restored.document===initial.document&&!restored.dirty&&visible(original),'Unicode edit undo did not restore canonical GID');
  return {verified:true,leanChecks:checks,pasteChanged:true,graphemeDelete:true,graphemeBackspace:true,directScalarEvent:true,hardNewline:true,undos};
 }
+// Optional CI domains. The host consumes the existing Lean scene and sends
+// genuine pointer/key events; every semantic check inspects the live GID
+// through actual authored Skinny functions compiled in the Lean runtime.
+const domainKey=(k,mods=0)=>send([...E.key(k,true,mods),...E.key(k,false,mods)]);
+const domainClick=(x,y)=>send([...E.press(x,y,0,true),...E.press(x,y,0,false)]);
+async function pauseDomain(stage){if(window.editor.harnessPause){window.editor.testStage=stage;await new Promise(r=>window.editor.resumeProbe=r);}}
+function sceneSay(s){return window.editor.texts().map(t=>t.text).join(' ').replace(/\s+/g,' ').includes(s);}
+function boxOfPath(s,x,y){
+ const xs=[],ys=[];
+ for(const seg of s){for(let i=1;i<seg.length;i+=2){xs.push(seg[i]+x);ys.push(seg[i+1]+y);}}
+ if(!xs.length)return null;
+ return [Math.min(...xs),Math.min(...ys),Math.max(...xs),Math.max(...ys)];
+}
+function tiles(){
+ const colors=new Set([0x355762,0xe3e9e8,0xffffff]);
+ return allShapes(held.scene).filter(({shape})=>shape[0]==='fill'&&colors.has(shape[2])).map(({shape,x,y})=>{
+  const b=boxOfPath(shape[1],x,y);return b&&{color:shape[2],bounds:b};
+ }).filter(t=>t&&t.bounds[2]-t.bounds[0]===30&&t.bounds[3]-t.bounds[1]===30)
+ .sort((a,b)=>a.bounds[1]-b.bounds[1]||a.bounds[0]-b.bounds[0]);
+}
+function board(){
+ const t=tiles();requireCheck(t.length===49,'actual 7×7 tile shapes missing: '+t.length);
+ for(let r=0;r<7;r++)for(let c=0;c<7;c++){
+  const b=t[r*7+c].bounds;
+  requireCheck(b[0]===t[0].bounds[0]+33*c&&b[1]===t[0].bounds[1]+33*r,'tile geometry is not contiguous 7×7 board');
+ }
+ return t;
+}
+async function exactUndo(initial,max=4){
+ let restored=await send([],'export'),undos=0;
+ while(restored.document!==initial.document&&undos<max){await domainKey(122,2);await window.editor.waitReady();restored=await send([],'export');undos++;}
+ requireCheck(restored.document===initial.document&&!restored.dirty,'domain undo did not restore exact clean GID');
+ return {restored,undos};
+}
+async function nonogramProbe(){
+ await window.editor.waitReady();requireCheck(frame.slim,'nonogram not in Slim');
+ const initial=await send([],'export'),before=board(),check=await send([],'checkNonogramFixture');
+ requireCheck(check.verified&&check.a1===1&&check.complete===1&&check.contradictions===0,'default nonogram constraints');
+ requireCheck(sceneSay('Complete lines: 1 / 14')&&sceneSay('Contradictions: 0'),'initial constraint captions missing');
+ requireCheck(before[0].color===0x355762,'A1 is not filled in actual scene');
+ const b=before[0].bounds;requireCheck(b[0]>=0&&b[1]>=0&&b[2]<frame.width&&b[3]<frame.height,'A1 is outside visible canvas');
+ const t=performance.now();await domainClick((b[0]+b[2])/2,(b[1]+b[3])/2);await window.editor.waitReady();timing.domainEditMs=performance.now()-t;
+ const changed=await send([],'export'),after=board(),edited=await send([],'checkNonogramFixture');
+ requireCheck(changed.dirty&&changed.document!==initial.document&&edited.verified&&edited.a1===2&&edited.complete===0&&edited.contradictions===1,'graphic choice did not edit actual A1 and constraints');
+ requireCheck(after[0].color===0xe3e9e8&&after.slice(1).every((v,i)=>v.color===before[i+1].color),'unexpected tile colors after A1 choice');
+ requireCheck(sceneSay('Complete lines: 0 / 14')&&sceneSay('Contradictions: 1'),'edited constraint captions missing');
+ await pauseDomain('after-edit');
+ const {restored,undos}=await exactUndo(initial),recheck=await send([],'checkNonogramFixture'),undo=board();
+ requireCheck(undos===1&&JSON.stringify(recheck)===JSON.stringify(check)&&undo.every((v,i)=>v.color===before[i].color),'choice undo mismatch');
+ // Exercise alternate projection without mutating graph. A raw/Plain
+ // form has no computed board; Slim restores it.
+ await domainKey(50,2);await window.editor.waitReady();
+ requireCheck(!frame.slim&&tiles().length===0,'Plain did not remove graphical board');
+ const plain=await send([],'export');requireCheck(plain.document===initial.document&&!plain.dirty,'projection switch changed graph');
+ await pauseDomain('domain-plain');
+ await domainKey(56,2);await window.editor.waitReady();
+ requireCheck(frame.slim&&board().every((v,i)=>v.color===before[i].color),'Slim did not restore projected board');
+ const final=await send([],'export');requireCheck(final.document===initial.document&&!final.dirty,'restored projection changed graph');
+ return {verified:true,domain:'nonogram',timing:window.editor.timing,initial:initial.document,changed:changed.document,restored:restored.document,dirtyAfter:changed.dirty,dirtyUndo:restored.dirty,initialCheck:check,editedCheck:edited,undoCheck:recheck,undos,alternateProjectionVerified:true};
+}
+function challengeEdges(){
+ return allShapes(held.scene).filter(({shape})=>shape[0]==='stroke'&&shape[3]===0xad6445).map(({shape})=>{
+  const p=shape[1];if(p.length!==2||p[0][0]!=='M'||p[1][0]!=='L')return null;
+  return [p[1][1]-p[0][1],p[1][2]-p[0][2]];
+ }).filter(v=>v&&Math.abs(v[0])>100);
+}
+async function evidenceProbe(){
+ await window.editor.waitReady();requireCheck(frame.slim,'evidence not in Slim');
+ const initial=await send([],'export'),check=await send([],'checkEvidenceFixture'),edges=challengeEdges();
+ const E3='0f3e056a6dded301a73477238feb8d44',E4='c95d68f3c3a1cde6ada19c0548aa6bd1';
+ const initialLinks=[1,1,0,0,0,1,2,0,0,0,1,1],editedLinks=[1,1,0,0,0,1,0,2,0,0,1,1];
+ requireCheck(check.verified&&check.supports===5&&check.challenges===1&&check.unresolved===0&&check.challengeIds.join('')===E3&&JSON.stringify(check.relationships)===JSON.stringify(initialLinks)&&edges.length===1,'default authored relationships or rendered challenge edge');
+ const ts=window.editor.texts(),refs=ts.filter(t=>t.text.trim()==='E3'&&ts.some(h=>h.text.trim()==='Challenges'&&h.x<t.x&&Math.abs(t.y-h.y)<2));
+ requireCheck(refs.length===1,'unique actual E3 challenge reference absent');
+ const r=refs[0],start=performance.now();await domainClick(r.x+3,r.y-r.size/2);await domainKey(127);await window.editor.waitReady();
+ const removed=await send([],'checkEvidenceFixture');requireCheck(removed.verified&&removed.supports===5&&removed.challenges===0&&removed.unresolved===0&&removed.challengeIds.length===0&&challengeEdges().length===0,'actual deletion did not remove challenge relation');
+ await pauseDomain('domain-delete');
+ await send([...E.text('E4'),...E.key(13,true,0),...E.key(13,false,0)]);await window.editor.waitReady();timing.domainEditMs=performance.now()-start;
+ const changed=await send([],'export'),edited=await send([],'checkEvidenceFixture'),newEdges=challengeEdges();
+ requireCheck(changed.dirty&&changed.document!==initial.document&&edited.verified&&edited.challengeIds.join('')===E4&&JSON.stringify(edited.relationships)===JSON.stringify(editedLinks)&&edited.supports===5&&edited.challenges===1&&edited.unresolved===0,'real E4 reference replacement not reflected in graph');
+ requireCheck(newEdges.length===1&&JSON.stringify(newEdges)!==JSON.stringify(edges),'actual rendered challenge edge did not move');
+ await pauseDomain('after-edit');
+ const {restored,undos}=await exactUndo(initial),recheck=await send([],'checkEvidenceFixture');
+ requireCheck(JSON.stringify(recheck)===JSON.stringify(check)&&JSON.stringify(challengeEdges())===JSON.stringify(edges),'identity/edge undo mismatch');
+ return {verified:true,domain:'evidence',timing:window.editor.timing,initial:initial.document,changed:changed.document,restored:restored.document,dirtyAfter:changed.dirty,dirtyUndo:restored.dirty,initialCheck:check,removedCheck:removed,editedCheck:edited,undoCheck:recheck,initialEdges:edges,editedEdges:newEdges,undos};
+}
+async function sliceProbe(){
+ await window.editor.waitReady();requireCheck(frame.slim,'slice not in Slim');
+ const initial=await send([],'export'),check=await send([],'checkSliceFixture'),before=images();
+ requireCheck(check.verified&&check.defaultSpacing&&before.some(i=>i.cols===80&&i.rows===80),'default typed layer or deposit image absent');
+ requireCheck(sceneSay('2 contours · '+check.hatch+' hatch paths'),'actual selected layer hatch label missing');
+ const t=literal('hatch spacing · mm',1.2),start=performance.now();
+ await domainClick(t.x+3,t.y-t.size/2);
+ await send([...E.key(97,true,2),...E.key(97,false,2),...E.text('2.4'),...E.key(13,true,0),...E.key(13,false,0)]);
+ await window.editor.waitReady();timing.domainEditMs=performance.now()-start;
+ literal('hatch spacing · mm',2.4);
+ const changed=await send([],'export'),edited=await send([],'checkSliceFixture'),after=images();
+ requireCheck(changed.dirty&&changed.document!==initial.document&&edited.verified&&edited.wideSpacing&&edited.hatch<check.hatch,'actual authored hatch spacing edit did not reduce paths');
+ requireCheck(sceneSay('2 contours · '+edited.hatch+' hatch paths'),'edited hatch label missing');
+ requireCheck(after.length===before.length&&before.some((im,i)=>im.cols===80&&im.rows===80&&!sameImage(im,after[i])),'actual ideal-deposit raster did not change');
+ await pauseDomain('after-edit');
+ const {restored,undos}=await exactUndo(initial),recheck=await send([],'checkSliceFixture'),undo=images();
+ requireCheck(JSON.stringify(recheck)===JSON.stringify(check)&&undo.length===before.length&&undo.every((im,i)=>sameImage(im,before[i])),'typed slice or raster undo mismatch');
+ return {verified:true,domain:'programmable-slice',timing:window.editor.timing,initial:initial.document,changed:changed.document,restored:restored.document,dirtyAfter:changed.dirty,dirtyUndo:restored.dirty,initialCheck:check,editedCheck:edited,undoCheck:recheck,initialImages:await imageEvidence(before),editedImages:await imageEvidence(after),undoImages:await imageEvidence(undo),undos};
+}
 window.editor.probe=async()=>{
- const result=await (docName==='fidget-cube'?cncProbe():mathProbe());
+ const domainProbes={nonogram:nonogramProbe,evidence:evidenceProbe,'programmable-slice':sliceProbe};
+ const result=await (domainProbes[docName]?domainProbes[docName]():docName==='fidget-cube'?cncProbe():mathProbe());
  result.textBackend=textBackend;
- if(textBackend==='browser'&&docName!=='fidget-cube'){
+ if(textBackend==='browser'&&docName==='odd-squares'){
   result.browserText=await browserTextProbe();result.verified=result.verified&&result.browserText.verified;
  }
  return result;

@@ -1,0 +1,16 @@
+name: Progred optional real Wasm domain regression
+on:
+  push:
+    branches: [dot/complete-progred]
+    paths: ['.github/workflows/progred-wasm-domain-regression.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  domains:
+    if: github.ref == 'refs/heads/dot/complete-progred'
+    uses: ./.github/workflows/progred-wasm.yml
+    with:
+      profile: current
+      text_backend: browser
+      domain_fixtures: true

@@ -94,16 +94,19 @@ def main():
         out=Path(td)/'dist';root=out/'wasm-v1';(root/'browser-spike').mkdir(parents=True)
         with zipfile.ZipFile(args.artifact) as z:
             if len({i.filename for i in z.infolist()})!=len(z.infolist()):raise ValueError('duplicate ZIP paths')
-            validate_artifact_profile(z,args.profile)
+            domain_marker=z.read('project/wasm-domain-fixtures').decode().strip() if 'project/wasm-domain-fixtures' in z.namelist() else '0'
+            if domain_marker not in ('0','1'):raise ValueError('invalid domain fixture marker')
+            domains=domain_marker=='1'
+            validate_artifact_profile(z,args.profile,domains)
             text_backend=z.read('project/wasm-text-backend').decode().strip() if 'project/wasm-text-backend' in z.namelist() else 'fallback'
-            if text_backend not in ('browser','fallback') or (args.text_backend and text_backend!=args.text_backend):raise ValueError('artifact text backend mismatch')
+            if text_backend not in ('browser','fallback') or (args.text_backend and text_backend!=args.text_backend) or (domains and text_backend!='browser'):raise ValueError('artifact text backend mismatch')
             if text_backend=='browser' and 'browser-spike/browser-text-core.js' not in z.namelist():raise ValueError('missing verified browser core')
             names=('browser-spike/scene.mjs','browser-spike/events.mjs','project/assets/NotoSans-Regular.ttf','project/assets/NotoSansMono-Regular.ttf')
             for name in names:
                 dst=root/name;dst.parent.mkdir(parents=True,exist_ok=True);copy_entry(z,name,dst)
             page=z.read('browser-spike/editor.html').decode();page=replace_once(page,"url('/project/assets/NotoSans-Regular.ttf')","url('../project/assets/NotoSans-Regular.ttf')");page=replace_once(page,"url('/project/assets/NotoSansMono-Regular.ttf')","url('../project/assets/NotoSansMono-Regular.ttf')")
             (root/'browser-spike/editor.html').write_text(page,encoding='utf-8')
-            (root/'browser-spike/editor.mjs').write_text(transform_editor(z.read('browser-spike/editor.mjs').decode(),args.ci_harness,args.profile),encoding='utf-8')
+            (root/'browser-spike/editor.mjs').write_text(transform_editor(z.read('browser-spike/editor.mjs').decode(),args.ci_harness,args.profile,domains),encoding='utf-8')
             old_archive=z.read('browser-spike/stream-archive.js').decode()
             old_archive=replace_once(old_archive,'progress(files,bytes);await reader.cancel();return {files,bytes}',"progress(files,bytes);if(chunk.subarray(at).some(x=>x!==0))throw Error('unexpected non-zero tar trailer');for(;;){const tail=await reader.read();if(tail.done)break;if(tail.value.some(x=>x!==0))throw Error('unexpected non-zero tar trailer');}return {files,bytes}")
             (root/'browser-spike/stream-archive.js').write_text(old_archive,encoding='utf-8')
@@ -114,7 +117,7 @@ def main():
             with z.open(src) as fp:js=stream_hash(fp)
             js['path']='runtime/lean-'+js['sha256'][:24]+'.js';(root/'runtime').mkdir(exist_ok=True);copy_entry(z,src.filename,root/js['path'])
             fixtures=[]
-            for slug in fixture_ids(args.profile):
+            for slug in fixture_ids(args.profile,domains):
                 fname='project/examples/'+slug+'.gid'
                 with z.open(fname) as fp:item=stream_hash(fp)
                 if item['bytes']>PART or item['bytes']<=0:raise ValueError('fixture exceeds bound')
@@ -140,16 +143,16 @@ def main():
             with z.open('browser-spike/library-aot.tar.gz') as src:
                 while data:=src.read(1024*1024):p.write(data)
             modules=p.result()
-        desc={'format':2,'version':args.version,'profile':args.profile,'ciHarness':args.ci_harness,'fixtures':fixtures,'script':js,'wasmRaw':raw,'wasmGzip':packed,'modules':modules,'textBackend':text_backend,'textCore':text_core,'fonts':fonts}
+        desc={'format':2,'version':args.version,'profile':args.profile,'ciHarness':args.ci_harness,'fixtures':fixtures,'script':js,'wasmRaw':raw,'wasmGzip':packed,'modules':modules,'textBackend':text_backend,'domainFixtures':domains,'textCore':text_core,'fonts':fonts}
         # Pin the exact version + hash in direct worker config. Hash covers all runtime paths and bytes.
         manifest=json.dumps(desc,sort_keys=True,separators=(',',':'),ensure_ascii=True).encode()+b'\n';digest=hashlib.sha256(manifest).hexdigest()
         manifest_name='runtime/manifest-'+digest[:24]+'.json';(root/manifest_name).write_bytes(manifest)
-        config={'version':args.version,'profile':args.profile,'ciHarness':args.ci_harness,'fixtures':list(fixture_ids(args.profile)),'textBackend':text_backend,'path':manifest_name,'sha256':digest}
+        config={'version':args.version,'profile':args.profile,'ciHarness':args.ci_harness,'fixtures':list(fixture_ids(args.profile,domains)),'textBackend':text_backend,'domainFixtures':domains,'path':manifest_name,'sha256':digest}
         (root/'browser-spike/release-config.js').write_text('self.PROGRED_RELEASE='+json.dumps(config,sort_keys=True,separators=(',',':'))+';\n',encoding='utf-8')
         (out/'_headers').write_text('/wasm-v1\n  Cross-Origin-Opener-Policy: same-origin\n  Cross-Origin-Embedder-Policy: require-corp\n  Cross-Origin-Resource-Policy: same-origin\n/wasm-v1/*\n  Cross-Origin-Opener-Policy: same-origin\n  Cross-Origin-Embedder-Policy: require-corp\n  Cross-Origin-Resource-Policy: same-origin\n',encoding='utf-8')
         (out/'index.html').write_text('<!doctype html><meta charset="utf-8"><title>Progred static test release</title><a href="wasm-v1/browser-spike/editor.html">Open experimental editor</a>\n',encoding='utf-8')
         if any(p.stat().st_size>CAP for p in out.rglob('*') if p.is_file()):raise ValueError('static file exceeds cap')
         # Do not enable production deployment; CI harness remains opt-in and no site identity exists here.
         os.rename(out,args.out)
-        print(json.dumps({'version':args.version,'manifestSha256':digest,'wasmRaw':raw['bytes'],'wasmGzip':packed['bytes'],'wasmParts':len(packed['parts']),'moduleBytes':modules['bytes'],'moduleParts':len(modules['parts']),'totalBytes':sum(f.stat().st_size for f in args.out.rglob('*') if f.is_file()),'ciHarness':args.ci_harness,'profile':args.profile,'textBackend':text_backend,'fixtures':list(fixture_ids(args.profile))},indent=2))
+        print(json.dumps({'version':args.version,'manifestSha256':digest,'wasmRaw':raw['bytes'],'wasmGzip':packed['bytes'],'wasmParts':len(packed['parts']),'moduleBytes':modules['bytes'],'moduleParts':len(modules['parts']),'totalBytes':sum(f.stat().st_size for f in args.out.rglob('*') if f.is_file()),'ciHarness':args.ci_harness,'profile':args.profile,'textBackend':text_backend,'domainFixtures':domains,'fixtures':list(fixture_ids(args.profile,domains))},indent=2))
 if __name__=='__main__':main()

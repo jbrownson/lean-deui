@@ -16,6 +16,14 @@ files=['aot-spike/app/lean.js','aot-spike/app/lean.wasm','aot-spike/app/package.
  'project/wasm-source-tree','project/wasm-profile','project/assets/NotoSans-Regular.ttf',
  'project/assets/NotoSansMono-Regular.ttf']
 if profile=='current':files.append('project/examples/fidget-cube.gid')
+domain_marker=root/'project/wasm-domain-fixtures'
+if domain_marker.exists():
+    mode=domain_marker.read_text().strip()
+    if mode not in ('0','1'):raise SystemExit('Invalid domain fixture profile')
+    files.append('project/wasm-domain-fixtures')
+    if mode=='1':
+        if profile!='current' or text_backend!='browser':raise SystemExit('Invalid domain source/text profile')
+        files.extend('project/examples/'+slug+'.gid' for slug in ('nonogram','evidence','programmable-slice'))
 if (root/'project/wasm-text-backend').exists():files.append('project/wasm-text-backend')
 if (root/'browser-spike/text-assets.js').is_file():files.append('browser-spike/text-assets.js')
 if text_backend=='browser':files.extend(['browser-spike/browser-text-core.js','aot-spike/app/browser-text.json'])

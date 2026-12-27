@@ -11,13 +11,16 @@ import sys
 
 project, root = (Path(p) for p in sys.argv[1:])
 profile = (project / "wasm-profile").read_text().strip()
-expected = ["odd-squares"] + (["fidget-cube"] if profile == "current" else [])
+marker=project/"wasm-domain-fixtures"
+domains=marker.exists() and marker.read_text().strip()=="1"
+expected = ["odd-squares"] + (["fidget-cube"] if profile == "current" else []) + (["nonogram","evidence","programmable-slice"] if domains else [])
 assert profile in ("baseline", "current")
 assert (project / "wasm-production-overlay.json").exists() == (profile == "current")
 manifests = list((root / "wasm-v1/runtime").glob("manifest-*.json"))
 assert len(manifests) == 1
 manifest = json.loads(manifests[0].read_bytes())
 assert manifest["profile"] == profile
+assert manifest.get("domainFixtures",False)==domains
 assert [f["id"] for f in manifest["fixtures"]] == expected
 for item in manifest["fixtures"]:
     raw = (project / "examples" / (item["id"] + ".gid")).read_bytes()

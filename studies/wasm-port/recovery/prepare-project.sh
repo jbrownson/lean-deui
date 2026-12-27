@@ -62,5 +62,14 @@ if [ "$profile" = current ]; then
   python3 recovery/verify-token-source.py "$repo/Progred/GidText/Token.lean" project/Progred/GidText/Token.lean
 fi
 if [ "$text_backend" = browser ]; then python3 recovery/browser-text-compatibility.py; fi
+domain_fixtures=${PROGRED_WASM_DOMAINS:-0}
+case "$domain_fixtures" in
+  0) rm -f project/Progred/WasmDomainChecks.lean ;;
+  1)
+    test "$profile" = current && test "$text_backend" = browser || { echo "Domain fixtures need current browser profile" >&2; exit 2; }
+    python3 recovery/domain-compatibility.py ;;
+  *) echo "Invalid domain fixture profile" >&2; exit 2;;
+esac
+printf '%s\n' "$domain_fixtures" > project/wasm-domain-fixtures
 git -C "$repo" show "$base":native/text.c > text-port/text.c
 git -C "$repo" show "$base":native/text.h > text-port/text.h
