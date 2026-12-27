@@ -298,7 +298,7 @@ def matchesLink (doc : Document) (target : LinkTarget) (o : Occ) : Bool :=
       | some ⟨.cell c', _⟩ => c' == c
       | _ => false
   | .path p | .choice p _ _ => o.path == p
-  | .fieldChoice .. => false
+  | .fieldChoice .. | .fieldAppend .. => false
 
 /-- Find the first stop occurrence on the page matching a drawing link target.
 Prefers an occurrence inside the target cell's definition (e.g. its value) if
@@ -307,7 +307,7 @@ def findLinkOcc (doc : Document) (page : Page) (target : LinkTarget) : Option Oc
   match target with
   | .path p | .choice p _ _ =>
     page.pieces.findSome? fun piece => piece.fitted.occs.find? fun o => o.path == p && o.kind != .diagnostic
-  | .fieldChoice .. => none
+  | .fieldChoice .. | .fieldAppend .. => none
   | .cell c =>
     let inDef := page.pieces.findSome? fun piece =>
       piece.fitted.occs.find? fun o =>

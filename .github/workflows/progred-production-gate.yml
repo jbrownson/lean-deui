@@ -18,7 +18,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: {fetch-depth: 0, persist-credentials: false}
-      - name: Select exact original production gate paths
+      - name: Verify native-first route policy
+        run: python3 studies/ci-routing/test-native-first.py
+      - name: Select native product and pinned browser gate paths
         id: paths
         run: python3 studies/ci-routing/route.py production
   preflight:
@@ -30,7 +32,6 @@ jobs:
       LEAN_NUM_THREADS: "2"
       PREFLIGHT_NATIVE_CAM: ${{ needs.route.outputs.native_cam }}
       PREFLIGHT_AUTHORITATIVE: ${{ needs.route.outputs.authoritative }}
-      PREFLIGHT_WASM: ${{ needs.route.outputs.wasm }}
     steps:
       - uses: actions/checkout@v4
         with: {persist-credentials: false}
@@ -67,9 +68,6 @@ jobs:
           if [ "$PREFLIGHT_AUTHORITATIVE" = true ]; then
             targets+=(+Progred.LeanImportMain:olean +Spike.LeanAuthoritativeCheck:olean +Spike.ToolpathCheck:olean +Spike.Play:olean)
           fi
-          if [ "$PREFLIGHT_WASM" = true ]; then
-            targets+=(+Progred.Outside:olean +Progred.Prelude:olean)
-          fi
           printf '%s\n' "${targets[@]}" > production-preflight-evidence/targets.txt
           # OLean facets are real elaboration/proof checking, not text lint.
           # Native/Wasm runtime and release checks still run independently.
@@ -90,9 +88,11 @@ jobs:
     needs: [route,preflight]
     if: always() && !cancelled() && needs.route.result == 'success' && (needs.preflight.result == 'success' || needs.preflight.result == 'skipped') && needs.route.outputs.authoritative == 'true'
     uses: ./.github/workflows/progred-lean-authoritative.yml
+  # The compatibility donor is independently checked. A new native
+  # feature failing native preflight cannot hide or invalidate this gate.
   wasm:
-    needs: [route,preflight]
-    if: always() && !cancelled() && needs.route.result == 'success' && (needs.preflight.result == 'success' || needs.preflight.result == 'skipped') && needs.route.outputs.wasm == 'true'
+    needs: route
+    if: needs.route.result == 'success' && needs.route.outputs.wasm == 'true'
     uses: ./.github/workflows/progred-wasm.yml
     with:
       profile: current

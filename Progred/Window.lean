@@ -1232,7 +1232,7 @@ def paneHighlights (w : Window) (page : Page) (v : View) (active : Bool)
               let matchesSource := match link.target with
                 | .cell c => activeCell == some c
                 | .path p | .choice p _ _ => activePath == some p
-                | .fieldChoice .. => false
+                | .fieldChoice .. | .fieldAppend .. => false
               if matchesSource then highlightGraphic l link false ++ shapes else shapes) []
             if highlights.isEmpty then none else some (.group (origin + at_) highlights)
           | _ => none

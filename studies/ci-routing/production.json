@@ -16,7 +16,14 @@
       "examples/fidget-cube.gid",
       "examples/fidget-cube-ideal.gid",
       "Spike/IdealSweepChecks.lean",
-      "studies/progred-ideal-sweep-editor/scene-probe.py"
+      "studies/progred-ideal-sweep-editor/scene-probe.py",
+      "Deui/**",
+      "native/**",
+      "Embedded/**",
+      "Progred.lean",
+      "Deui.lean",
+      "examples/**",
+      "assets/**"
     ],
     "authoritative": [
       ".github/workflows/progred-lean-authoritative.yml",
@@ -40,7 +47,16 @@
       "Progred/Boxed.lean",
       "Spike/LeanAuthoritativeCheck.lean",
       "Spike/Play.lean",
-      "lakefile.lean"
+      "lakefile.lean",
+      "Progred/**",
+      "lean-toolchain",
+      "Deui/**",
+      "native/**",
+      "Embedded/**",
+      "Progred.lean",
+      "Deui.lean",
+      "examples/**",
+      "assets/**"
     ],
     "wasm": [
       ".github/workflows/progred-wasm.yml",
@@ -52,34 +68,14 @@
       "!studies/wasm-port/recovery/source-reader-compatibility.py",
       "studies/browser-text/core.js",
       "studies/browser-text/library.js",
-      "studies/browser-text/lean-bridge.c",
-      "Progred/Cards.lean",
-      "Progred/Display.lean",
-      "Progred/LeanData.lean",
-      "Progred/Boxed.lean",
-      "Progred/NativeField.lean",
-      "Progred/ProgressiveRaster.lean",
-      "Spike/ProgressiveScheduleCheck.lean",
-      "Progred/CAD.lean",
-      "Progred/ColumnSpecialization.lean",
-      "Progred/StockRender.lean",
-      "Progred/IdealSweep.lean",
-      "Progred/IdealField.lean",
-      "Progred/Toolpaths.lean",
-      "Progred/Symbolic.lean",
-      "Progred/Prelude.lean",
-      "Progred/Builtin.lean",
-      "Progred/Skinny.lean",
-      "Progred/Outside.lean",
-      "Progred/GidText/Token.lean",
-      "Spike/StockMemoChecks.lean",
-      "examples/fidget-cube.gid"
+      "studies/browser-text/lean-bridge.c"
     ]
   },
   "forceAll": [
     ".github/workflows/progred-production-gate.yml",
     "studies/ci-routing/route.py",
-    "studies/ci-routing/production.json"
+    "studies/ci-routing/production.json",
+    "studies/ci-routing/test-native-first.py"
   ],
   "ignoreExactTriggerMigration": {
     ".github/workflows/progred-native-cam.yml": {

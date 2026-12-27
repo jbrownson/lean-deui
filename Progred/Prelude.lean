@@ -299,6 +299,15 @@ def choice [ChoiceValue α] (fields : List Value) (values : List α) (shape : Va
   | some vs => call Layout.choice [(Layout.choiceFields, items fields),
       (Layout.choiceValues, items vs), (Layout.choiceShape, shape)]
 
+/-- Declare a structural list append on a shape. Only an actual computed
+record projection may bind the relative field path. The item is ordinary
+GID data; no callback or imperative effect runs in the projection. -/
+def appendItem [ChoiceValue α] (fields : List Value) (item : α) (shape : Value) : Value :=
+  match ChoiceValue.encode item with
+  | none => shape
+  | some v => call Layout.appendItem [(Layout.appendItemFields, items fields),
+      (Layout.appendItemValue, v), (Layout.appendItemShape, shape)]
+
 /-- Append one straight RGBA sample without changing the sampled geometry. -/
 private def appendRGBA (bytes : ByteArray) (color : Nat) (alpha : UInt8 := 255) : ByteArray :=
   bytes.push ((color / 65536) % 256).toUInt8 |>.push ((color / 256) % 256).toUInt8

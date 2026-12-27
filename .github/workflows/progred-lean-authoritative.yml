@@ -525,6 +525,42 @@ jobs:
           cp "$work/plain/TailAppendUI.lean" "$out/TailAppendUI-export.lean"
           cp "$work/Downstream.lean" "$out/Downstream.lean"
           printf 'true\n' > "$out/verified.txt"
+      - name: Actual native trusted source workspace and generic notebook outline
+        run: |
+          set -euo pipefail
+          out="$PWD/authoritative-evidence/native-source-workspace"
+          work="$(mktemp -d "$RUNNER_TEMP/progred-native-reader.XXXXXX")"
+          mkdir -p "$out"
+          lake build native_source_workspace_check Progred +Progred.Main:olean 2>&1 | tee "$out/build.log"
+          .lake/build/bin/native_source_workspace_check "$PWD" "$work/physical" 2>&1 | tee "$out/physical.log"
+          test "$(cat "$work/physical/verified.txt")" = true
+          cp "$work/physical/"*-scene.json "$out/"
+          .lake/build/bin/progred_play smoke 2>&1 | tee "$out/smoke.log"
+          .lake/build/bin/progred_play --slim examples/odd-squares.gid fuzz 20 1 2>&1 | tee "$out/fuzz.log"
+          grep -F '20 runs of forty steps, 0 with something wrong' "$out/fuzz.log"
+          cat > "$work/ReaderAxioms.lean" <<'EOF'
+          import Progred.Spec
+          import Progred.NativeSourceWorkspace
+          #print axioms Progred.Spec.outline_visit
+          #print axioms Progred.NativeSourceWorkspace.opened_clean
+          EOF
+          lake env lean "$work/ReaderAxioms.lean" 2>&1 | tee "$out/axioms.log"
+          grep -F "'Progred.Spec.outline_visit' depends on axioms: [propext, Classical.choice, Quot.sound]" "$out/axioms.log"
+          grep -F "'Progred.NativeSourceWorkspace.opened_clean' depends on axioms: [propext, Classical.choice, Quot.sound]" "$out/axioms.log"
+          cat > "$work/OutlineSabotage.lean" <<'EOF'
+          import Progred.Spec
+          open Progred
+          example (r : Model.Reading) (m : Model) (b : Browser) (d : Visit)
+              (outline : b.view = .outline) :
+              (Model.browseReply r m { browser := b, visit := some d }).trail = m.here :: m.trail := by
+            exact (Spec.outline_visit r m b d outline).2.1
+          EOF
+          if lake env lean "$work/OutlineSabotage.lean" > "$out/sabotage.log" 2>&1; then
+            echo 'Incorrect always-push history law was accepted'; exit 1
+          fi
+          grep -F 'error: Type mismatch' "$out/sabotage.log"
+          test -z "$(find "$out" -name '*.gid' -print -quit)"
+          printf 'true\n' > "$out/verified.txt"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

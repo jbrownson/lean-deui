@@ -28,6 +28,8 @@ inductive Example where
 inductive OpenRequest where
   | file (path : String)
   | example (which : Example)
+  /-- A selected source path from an explicitly configured native workspace. -/
+  | source (path : String)
   deriving DecidableEq, Repr
 
 def Model.keyUp : UInt32 := 63232
@@ -63,6 +65,8 @@ inductive Command where
   | goBack
   | switchPane
   | appendNat
+  | sourceWorkspace
+  | browseOutline
   | example (which : Example)
   deriving DecidableEq, Repr, Inhabited
 
@@ -97,6 +101,8 @@ def label : Command → String
   | .openBeside => "Open Selection Beside"
   | .switchPane => "Switch Pane"
   | .appendNat => "Append Nat declaration…"
+  | .sourceWorkspace => "Read trusted Lean workspace…"
+  | .browseOutline => "Notebook Outline…"
   | .example .tour => "Editor Tour"
   | .example .projections => "Custom Projections"
   | .example .tree => "Inventing on Principle Tree"
@@ -138,6 +144,8 @@ def shortcut : Command → Char × Bool
   | .splitPane => ('\\', false)
   | .switchPane => ('\\', true)
   | .appendNat => ('n', true)
+  | .sourceWorkspace => ('o', true)
+  | .browseOutline => ('j', false)
   | .example .tour => ('4', false)
   | .example .projections => ('5', false)
   | .example .tree => ('6', false)
@@ -172,7 +180,7 @@ namespace Menu
 
 /-- The bar's menus, in order. -/
 def all : List Menu := [
-  ⟨"File", [.command .new, .command .open_, .separator, .command .save, .command .saveAs, .separator,
+  ⟨"File", [.command .new, .command .open_, .command .sourceWorkspace, .separator, .command .save, .command .saveAs, .separator,
     .command .quit]⟩,
   ⟨"Edit", [.command .undo, .command .redo, .separator, .command .cut, .command .copy, .command .paste,
     .separator, .command .selectParent, .command .selectAll, .separator, .command .appendNat]⟩,
@@ -180,7 +188,7 @@ def all : List Menu := [
     .command .toggleProjection, .separator,
     .command .splitPane, .command .switchPane, .command .openBeside, .separator, .command .collapse, .command .expand, .separator, .command .presetSlim]⟩,
   ⟨"Navigate", [.command .goBack, .command .goDefinition, .command .findUses,
-    .command .fieldDefinition, .separator, .command .browseCells]⟩,
+    .command .fieldDefinition, .separator, .command .browseOutline, .command .browseCells]⟩,
   ⟨"Examples", [.command (.example .tour), .command (.example .projections), .command (.example .tree), .command (.example .fidgetCube), .command (.example .wovenOrb), .command (.example .programmableSlice), .separator, .command (.example .nonogram), .command (.example .evidence), .command (.example .editorSource)]⟩]
 
 /-- A menu's commands, in order. An entry is counted among these: the
@@ -224,6 +232,8 @@ end Menu
 have no occurrence in the open document. -/
 inductive BrowseView where
   | catalog
+  | outline
+  | sourceWorkspace
   | libraries
   | libraryFile (path : String)
   | definition (cell : CellId) (steps : TreePath := [])
@@ -236,6 +246,7 @@ structure BrowsePage where
   query : Deui.Field := .of ""
   choice : Nat := 0
   start : Nat := 0
+  problem : Option String := none
   deriving DecidableEq
 
 structure Browser extends BrowsePage where
@@ -244,7 +255,7 @@ structure Browser extends BrowsePage where
 
 def Browser.typed (b : Browser) (f : Deui.Field) : Browser :=
   if f.text == b.query.text then { b with query := f }
-  else { b with query := f, choice := 0, start := 0 }
+  else { b with query := f, choice := 0, start := 0, problem := none }
 
 def Browser.firstRow (b : Browser) (capacity count : Nat) : Nat :=
   min (count - capacity) (min b.choice (max b.start (b.choice + 1 - capacity)))

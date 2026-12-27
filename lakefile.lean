@@ -43,7 +43,7 @@ extern_lib libsave pkg := do
 target field.o pkg : System.FilePath := do
   let src ← inputTextFile (pkg.dir / "native" / "field.c")
   buildO (pkg.buildDir / "native" / "field.o") src
-    #["-I", (← getLeanIncludeDir).toString] #["-fPIC", "-O2"] "cc"
+    #["-I", (← getLeanIncludeDir).toString] #["-fPIC", "-O2", "-fno-fast-math", "-ffp-contract=off"] "cc"
 
 extern_lib libfield pkg := do
   buildStaticLib (pkg.staticLibDir / nameToStaticLib "field") #[← field.o.fetch]
@@ -228,6 +228,16 @@ lean_exe progressive_input_check where
   root := `Spike.ProgressiveInputCheck
   supportInterpreter := true
 
+/-- Exact native scalar-field and actual typed preview/reference regression. -/
+lean_exe native_exact_field_check where
+  root := `Spike.NativeExactFieldCheck
+  supportInterpreter := true
+
+/-- Optional real native editor latency and byte-parity measurement. -/
+lean_exe native_cad_latency where
+  root := `Spike.NativeCadLatency
+  supportInterpreter := true
+
 /-- Native editor process with JSON/Canvas screen transport. -/
 lean_exe progred_web where
   root := `Progred.WebMain
@@ -288,4 +298,9 @@ lean_exe source_library_probe where
 
 lean_exe nat_append_ui_check where
   root := `Spike.NatAppendUICheck
+  supportInterpreter := true
+
+/-- Actual native trusted workspace and generic outline controls. -/
+lean_exe native_source_workspace_check where
+  root := `Spike.NativeSourceWorkspaceCheck
   supportInterpreter := true

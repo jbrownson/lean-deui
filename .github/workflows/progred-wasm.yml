@@ -1,4 +1,4 @@
-name: Progred experimental WebAssembly
+name: Progred pinned browser demo compatibility
 on:
   workflow_dispatch:
     inputs:
@@ -44,6 +44,9 @@ on:
 permissions:
   contents: read
 env:
+  # Named last verified native donor, not the product branch HEAD.
+  PROGRED_BROWSER_NATIVE_REF: '205b3f23d4fc0d0becbf567bee143d1aae4b60e0'
+  PROGRED_BROWSER_NATIVE_TREE: '9a9403df89c363357155021290b8d0eaadfaf7f0'
   PROGRED_WASM_PROFILE: ${{ inputs.profile || 'current' }}
   PROGRED_WASM_TEXT: ${{ inputs.text_backend || 'browser' }}
   PROGRED_WASM_DOMAINS: ${{ inputs.domain_fixtures && '1' || '0' }}
@@ -61,6 +64,24 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: {fetch-depth: 0, persist-credentials: false}
+      - name: Exact native donor for the browser demo (not native HEAD)
+        run: |
+          set -euo pipefail
+          donor="$RUNNER_TEMP/browser-native-source"
+          git -C "$GITHUB_WORKSPACE" worktree add --detach "$donor" "$PROGRED_BROWSER_NATIVE_REF"
+          test "$(git -C "$donor" rev-parse HEAD)" = "$PROGRED_BROWSER_NATIVE_REF"
+          test "$(git -C "$donor" rev-parse 'HEAD^{tree}')" = "$PROGRED_BROWSER_NATIVE_TREE"
+          test -z "$(git -C "$donor" status --porcelain)"
+          # Exact migration inputs come from this donor. A manifest edit
+          # needs a deliberate donor re-pin, never a successful old test.
+          git -C "$GITHUB_WORKSPACE" diff --exit-code "$PROGRED_BROWSER_NATIVE_REF" HEAD -- \
+            ':(glob)studies/wasm-port/recovery/production-*.json' \
+            studies/wasm-port/recovery/authoritative-fold-transforms.json \
+            studies/wasm-port/recovery/projection-ui-transforms.json
+          echo "PROGRED_BROWSER_NATIVE_ROOT=$donor" >> "$GITHUB_ENV"
+          mkdir -p recovery
+          printf 'browser-native-ref=%s\nbrowser-native-tree=%s\ntooling-head=%s\nprofile=%s\n' "$PROGRED_BROWSER_NATIVE_REF" "$PROGRED_BROWSER_NATIVE_TREE" "$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)" "$PROGRED_WASM_PROFILE" | tee recovery/ci-browser-native-pin.log
+          printf '\nBrowser compatibility source: %s (not current native HEAD).\n' "$PROGRED_BROWSER_NATIVE_REF" >> "$GITHUB_STEP_SUMMARY"
       - name: Host prerequisites
         run: |
           sudo apt-get update -qq
@@ -94,7 +115,7 @@ jobs:
           echo "PROGRED_NATIVE_JOBS=$jobs" >> "$GITHUB_ENV"
       - name: Reconstruct exact pinned source and current production overlay
         run: |
-          bash recovery/prepare-project.sh "$GITHUB_WORKSPACE"
+          bash recovery/prepare-project.sh "$PROGRED_BROWSER_NATIVE_ROOT"
           find project -type f \( -name '*.lean' -o -name '*.gid' -o -name '*.ttf' \) -not -path 'project/out/*' -print0 | sort -z | xargs -0 sha256sum > recovery/ci-source-sha256.txt
       - uses: actions/cache/restore@v4
         with:
@@ -152,6 +173,24 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: {fetch-depth: 0, persist-credentials: false}
+      - name: Exact native donor for the browser demo (not native HEAD)
+        run: |
+          set -euo pipefail
+          donor="$RUNNER_TEMP/browser-native-source"
+          git -C "$GITHUB_WORKSPACE" worktree add --detach "$donor" "$PROGRED_BROWSER_NATIVE_REF"
+          test "$(git -C "$donor" rev-parse HEAD)" = "$PROGRED_BROWSER_NATIVE_REF"
+          test "$(git -C "$donor" rev-parse 'HEAD^{tree}')" = "$PROGRED_BROWSER_NATIVE_TREE"
+          test -z "$(git -C "$donor" status --porcelain)"
+          # Exact migration inputs come from this donor. A manifest edit
+          # needs a deliberate donor re-pin, never a successful old test.
+          git -C "$GITHUB_WORKSPACE" diff --exit-code "$PROGRED_BROWSER_NATIVE_REF" HEAD -- \
+            ':(glob)studies/wasm-port/recovery/production-*.json' \
+            studies/wasm-port/recovery/authoritative-fold-transforms.json \
+            studies/wasm-port/recovery/projection-ui-transforms.json
+          echo "PROGRED_BROWSER_NATIVE_ROOT=$donor" >> "$GITHUB_ENV"
+          mkdir -p recovery
+          printf 'browser-native-ref=%s\nbrowser-native-tree=%s\ntooling-head=%s\nprofile=%s\n' "$PROGRED_BROWSER_NATIVE_REF" "$PROGRED_BROWSER_NATIVE_TREE" "$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)" "$PROGRED_WASM_PROFILE" | tee recovery/ci-browser-native-pin.log
+          printf '\nBrowser compatibility source: %s (not current native HEAD).\n' "$PROGRED_BROWSER_NATIVE_REF" >> "$GITHUB_STEP_SUMMARY"
       - name: Host prerequisites and Chromium
         run: |
           sudo apt-get update -qq
@@ -161,7 +200,7 @@ jobs:
           "$RUNNER_TEMP/progred-venv/bin/playwright" install --with-deps chromium
           echo "$RUNNER_TEMP/progred-venv/bin" >> "$GITHUB_PATH"
           df -h .; free -h
-      - run: bash recovery/prepare-project.sh "$GITHUB_WORKSPACE"
+      - run: bash recovery/prepare-project.sh "$PROGRED_BROWSER_NATIVE_ROOT"
       - uses: actions/download-artifact@v4
         with: {name: lean32-editor-closure, path: studies/wasm-port}
       - name: Verify exact same source bytes
@@ -174,15 +213,15 @@ jobs:
           if [ "$PROGRED_WASM_PROFILE" = current ]; then
             test -s project/wasm-production-overlay.json
             test -s project/wasm-projection-overlay.json
-            cmp project/Progred/Cards.lean "$GITHUB_WORKSPACE/Progred/Cards.lean"
-            cmp project/Progred/LeanData.lean "$GITHUB_WORKSPACE/Progred/LeanData.lean"
-            cmp project/Progred/ProgressiveRaster.lean "$GITHUB_WORKSPACE/Progred/ProgressiveRaster.lean"
-            cmp project/Progred/Outside.lean "$GITHUB_WORKSPACE/Progred/Outside.lean"
+            cmp project/Progred/Cards.lean "$PROGRED_BROWSER_NATIVE_ROOT/Progred/Cards.lean"
+            cmp project/Progred/LeanData.lean "$PROGRED_BROWSER_NATIVE_ROOT/Progred/LeanData.lean"
+            cmp project/Progred/ProgressiveRaster.lean "$PROGRED_BROWSER_NATIVE_ROOT/Progred/ProgressiveRaster.lean"
+            cmp project/Progred/Outside.lean "$PROGRED_BROWSER_NATIVE_ROOT/Progred/Outside.lean"
             # NativeField differs only at the checked browser platform stub,
             # applied after the overlay's byte-for-byte native comparison.
-            python3 -c 'import hashlib,json,os,pathlib; m=json.load(open("project/wasm-production-overlay.json")); p="Progred/NativeField.lean"; assert hashlib.sha256((pathlib.Path(os.environ["GITHUB_WORKSPACE"])/p).read_bytes()).hexdigest()==m["files"][p]==m["analyticLightNativeVerifiedSources"][p]'
-            cmp project/examples/fidget-cube.gid "$GITHUB_WORKSPACE/examples/fidget-cube.gid"
-            python3 recovery/verify-token-source.py "$GITHUB_WORKSPACE/Progred/GidText/Token.lean" project/Progred/GidText/Token.lean
+            python3 -c 'import hashlib,json,os,pathlib; m=json.load(open("project/wasm-production-overlay.json")); p="Progred/NativeField.lean"; assert hashlib.sha256((pathlib.Path(os.environ["PROGRED_BROWSER_NATIVE_ROOT"])/p).read_bytes()).hexdigest()==m["files"][p]==m["analyticLightNativeVerifiedSources"][p]'
+            cmp project/examples/fidget-cube.gid "$PROGRED_BROWSER_NATIVE_ROOT/examples/fidget-cube.gid"
+            python3 recovery/verify-token-source.py "$PROGRED_BROWSER_NATIVE_ROOT/Progred/GidText/Token.lean" project/Progred/GidText/Token.lean
           else
             test ! -e project/wasm-production-overlay.json
             test ! -e project/wasm-projection-overlay.json

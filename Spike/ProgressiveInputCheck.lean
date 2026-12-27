@@ -199,7 +199,7 @@ unsafe def run (doc : Document) : IO Unit := do
   let w : Boxed.Window := {m := m.taken,d := ⟨1,1⟩,width := .ofDevice 1440,height := .ofDevice 1800}
   let ctx : Context := ⟨async,effects,cache⟩
   let a ← settle ctx (← tick ctx w)
-  check (inScene a "Pure Lean fallback") "Test requires real Lean fallback"
+  check (inScene a "Exact F64 fallback") "Test requires exact F64 fallback"
   let original := exported a
   let (pixels,code) ← exactReference rt a.m.doc
   check (matchesRaster a pixels) "Initial native exact raster"

@@ -1,5 +1,6 @@
 import Progred.Prelude
 import Progred.ProgressiveRaster
+import Progred.NativeExactField
 
 /-! Native geometry is an explicitly effectful renderer, never the field's
 logical value. A failure or unavailable backend falls back to the pure Lean
@@ -34,6 +35,10 @@ private def nativeImage (render : Renderer) (r : Prelude.AnalyticFieldRequest) :
 private def fallbackLabel : Graphic :=
   .label (8*16) (345*16) "Pure Lean fallback" 12 0xd4e6f0
 
+/-- The same binary64 Lean ray geometry with an optional exact scalar callback. -/
+private def progressiveLabel : Graphic :=
+  .label (8*16) (345*16) "Exact F64 fallback · Lean rays" 12 0xd4e6f0
+
 private def fallback (r : Prelude.AnalyticFieldRequest) : List Graphic :=
   Prelude.implicitPreviewCompact r.field.run r.size r.material (min r.resolution 96) ++
     [fallbackLabel]
@@ -59,7 +64,10 @@ structure Progress where
 private def progressiveFallbackSamples (r : Prelude.AnalyticFieldRequest) (p : Progress) :
     IO (Option (List Graphic × Option (Array (Option ProgressiveRaster.Lighting)))) := do
   let n := min r.resolution 96
-  let some initial := ProgressiveRaster.start p.generation r.field.run r.size r.material n
+  if !(← p.isCurrent) then return none
+  let prepared ← NativeExactField.prepare r.field
+  if !(← p.isCurrent) then return none
+  let some initial := ProgressiveRaster.start p.generation (prepared.getD r.field.run) r.size r.material n
     | return some (fallback r,none)
   let mut state := initial
   for _ in [:4] do
@@ -70,11 +78,11 @@ private def progressiveFallbackSamples (r : Prelude.AnalyticFieldRequest) (p : P
     let some image := Prelude.compactRaster 0 0 360 360 n n frame.rgba
       | throw (IO.userError "Invalid progressive raster bytes")
     if !(← p.isCurrent) then return none
-    if frame.complete then return some ([image,fallbackLabel],done.completeLights)
+    if frame.complete then return some ([image,progressiveLabel],done.completeLights)
     let notice := s!"Progressive {frame.samples} / {n*n} samples"
     p.publish frame.samples (n*n)
       [image, .rect 0 0 (360*16) (24*16) 0 0x151d2c,
-        .label (8*16) (17*16) notice 12 0xd4e6f0, fallbackLabel]
+        .label (8*16) (17*16) notice 12 0xd4e6f0, progressiveLabel]
     let some next := done.next | throw (IO.userError "Missing progressive sample stage")
     state := next
   throw (IO.userError "Progressive raster did not finish")
@@ -117,7 +125,7 @@ structure AnalyticLightKey where
 
 def AnalyticLightKey.of (r : Prelude.AnalyticFieldRequest) : AnalyticLightKey :=
   ⟨Symbolic.exportExpr r.field.expression,r.size.toBits,r.resolution,min r.resolution 96,
-    "pure-lean-orthographic-trace32-bisect10-central-normal-fixed-light-v1"⟩
+    "exact-f64-orthographic-trace32-bisect10-central-normal-fixed-light-v2"⟩
 
 structure AnalyticLightMemo where
   entries : List (AnalyticLightKey × Array (Option ProgressiveRaster.Lighting)) := []
@@ -137,7 +145,7 @@ private def fallbackCached (m : AnalyticLightMemo) (r : Prelude.AnalyticFieldReq
         if let some image := Prelude.compactRaster 0 0 360 360 key.resolution key.resolution bytes then
           if !(← p.isCurrent) then return none
           let rest := m.entries.filter (fun e => decide (e.1 ≠ key))
-          return some ([image,fallbackLabel],
+          return some ([image,progressiveLabel],
             {m with entries := ((key,lights)::rest).take 2, hits := m.hits+1})
   let some (gs,samples) ← progressiveFallbackSamples r p | return none
   if !(← p.isCurrent) then return none

@@ -272,6 +272,14 @@ partial def Graphic.read (v : Value) : Option Graphic := do
       | some (.list xs) => some (xs.toList.map (·.2))
       | _ => none
     return inner.withLink (.fieldChoice keys opts)
+  else if fn == Builtin.Layout.appendItem then
+    let inner ← (v.field? Builtin.Layout.appendItemShape).bind Graphic.read
+    let keys ← match v.field? Builtin.Layout.appendItemFields with
+      | some (.list fields) => fields.toList.mapM fun (_, key) =>
+          match key with | .cell c => some c | _ => none
+      | _ => none
+    let item ← v.field? Builtin.Layout.appendItemValue
+    return inner.withLink (.fieldAppend keys item)
   else if fn == Builtin.Layout.line then
     let x1 ← (v.field? Builtin.Layout.lineX1).bind readCoord
     let y1 ← (v.field? Builtin.Layout.lineY1).bind readCoord

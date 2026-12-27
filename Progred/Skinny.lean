@@ -128,6 +128,7 @@ def supplied (name : String) (args : Array Term) : M Term := do
   | "raster", #[x,y,w,h,cols,rows,rgba] => `((Progred.Prelude.raster $x $y $w $h $cols $rows $rgba))
   | "linked", #[tgt, sh] => `((Progred.Prelude.linked $tgt $sh))
   | "choice", #[fields, values, shape] => `((Progred.Prelude.choice $fields $values $shape))
+  | "append item", #[fields, item, shape] => `((Progred.Prelude.appendItem $fields $item $shape))
   | "field key", #[field] => `((Progred.Prelude.fieldKey $field))
   | "random key", #[key, i] => `((Progred.Prelude.randomKey $key $i))
   | "random between", #[key, i, a, b] => `((Progred.Prelude.randomBetween $key $i $a $b))

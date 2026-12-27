@@ -187,6 +187,98 @@ private unsafe def checkChoices (give : Outside.Effects) (start : Boxed.Window)
       pointed.m.selection.any (·.path == path)) "Command-click follows without writing"
   IO.println s!"Choice controls passed: {controls.length} bound regions, {sample.length} distinct field edits with undo, redo and source navigation"
 
+
+/-- Actual authored append control regression. No fixed coordinates or
+domain-specific write path: resolve the runtime link from the placed drawing. -/
+private unsafe def checkAppend (give : Outside.Effects) (files : Outside.Files)
+    (start : Boxed.Window) (domain : String) : IO Unit := do
+  let verify (ok : Bool) (message : String) : IO Unit :=
+    unless ok do throw (IO.userError message)
+  let (field,item,oldCount,repeatable) ← match domain with
+    | "evidence" => pure (cell! "ac29c43da9a6f39218863cfcd5317f35", .cell (cell! "c95d68f3c3a1cde6ada19c0548aa6bd1"), 0, false)
+    | "layers" => pure (cell! "d186b3778f9946d18abbce21932b1a12", Value.u64 2, 2, true)
+    | _ => throw (IO.userError "append-test expects evidence or layers")
+  let controls (w : Boxed.Window) :=
+    w.presented.placed.flatMap fun (at_, piece) =>
+      piece.fitted.placed.rooms.flatMap fun (mark, origin, _) =>
+        match mark with
+        | .drawing links => links.filterMap fun link => do
+          let .choice path current values := link.target | none
+          let spot := origin + at_ + link.origin +
+            (⟨link.room.width.half, link.room.height.half⟩ : Point)
+          let screen := w.origin + spot
+          guard (screen.x.count >= 0 && screen.y.count >= 0 &&
+            screen.x.count < w.width.count && screen.y.count < w.height.count)
+          guard ((Boxed.linkUnder w.presented spot).any (fun (target, _, _) => target == link.target))
+          return (path,current,values,screen)
+        | _ => []
+  let play (w : Boxed.Window) (keys : String) := do
+    let (next,problems) ← played give w (script keys)
+    verify (problems.isEmpty && (wrong next).isEmpty) s!"Actual editor event/layout failed: {keys} {problems} {wrong next}"
+    return next
+  let w ← play start "%1440,900"
+  let [(path,current,values,screen)] := controls w
+    | throw (IO.userError s!"Expected one actual placed append button, got {(controls w).length}")
+  verify (path.getLast? == some (.key field) && w.m.at? path == some current)
+    "Authored control points at wrong stored field"
+  let some next := Choice.next values current | throw (IO.userError "Invalid bound append")
+  let .list a := current | throw (IO.userError "Append expects an actual list")
+  let .list b := next | throw (IO.userError "Append produced wrong value")
+  let some (position,added) := b.toList.getLast? | throw (IO.userError "Append produced empty list")
+  verify (a.toList.length == oldCount && added == item &&
+    b.toList == a.toList ++ [(position,item)] && !(a.toList.any fun (p,_) => p == position))
+    "Append changed pre-existing list positions/values or wrong item"
+  let some expected := w.m.doc.set path next | throw (IO.userError "Unwritable actual append field")
+  let click := s!"@{screen.x.count},{screen.y.count}"
+  let pointed ← play w s!"@c:{screen.x.count},{screen.y.count}"
+  verify (sameDocument pointed.m.doc w.m.doc && pointed.m.selection.any (·.path == path))
+    "Command-click did not follow the source without changing it"
+  let made ← play w click
+  verify (made.m.selection.isNone && made.m.undo.length == w.m.undo.length+1 && made.m.dirty &&
+    sameDocument made.m.doc expected && made.m.doc.cells.toList.map Prod.fst == w.m.doc.cells.toList.map Prod.fst &&
+    (made.m.cycleAt path current values).isNone)
+    "Append was not one exact stale-guarded normal write"
+  let back ← play made "<c-z>"
+  verify (sameDocument back.m.doc w.m.doc) "Undo did not restore complete graph"
+  let again ← play back "<c-s-z>"
+  verify (sameDocument again.m.doc expected) "Redo did not restore exact appended graph"
+  let saved ← play again "<c-s> <enter>"
+  verify (!saved.m.dirty) "Save did not clear dirty"
+  let .ok raw ← files.read "untitled.gid" | throw (IO.userError "Ordinary Save did not write")
+  let .ok loaded ← GidText.parse raw | throw (IO.userError "Saved GID malformed")
+  verify (sameDocument loaded expected) "Saved graph lost list position or identity"
+  let reopened ← play saved "<c-n> <c-o> untitled.gid <enter>"
+  verify (sameDocument reopened.m.doc expected && !reopened.m.dirty && reopened.m.undo.isEmpty)
+    "Ordinary reopen did not recover exact saved document"
+  if repeatable then
+    let [(p,old,opts,point)] := controls reopened
+      | throw (IO.userError "Reopened layer queue did not rebind its action")
+    let some updated := Choice.next opts old | throw (IO.userError "Rebound append invalid")
+    let .list more := updated | throw (IO.userError "Rebound append not a list")
+    let some (np,ni) := more.toList.getLast? | throw (IO.userError "Rebound append empty")
+    verify (p == path && old == next && ni == item && more.toList == b.toList ++ [(np,item)])
+      "Rebound control did not allocate after the saved list"
+    let second ← play reopened s!"@{point.x.count},{point.y.count}"
+    verify (second.m.at? p == some updated && second.m.undo.length == 1)
+      "Second actual append after reopening failed"
+  else
+    verify ((controls reopened).isEmpty) "Authored Evidence control did not disable after relation recorded"
+  -- Unbound, missing or non-list targets are inert; a nonrepresentable
+  -- scalar does not become control data. These use actual parsing/binding.
+  let shape : Graphic := .rect 0 0 100 50 0 0
+  let missing := cell! "00b19adeb26c314690b997c2f2706199"
+  verify ((Boxed.bindControl path [] (shape.withLink (.fieldAppend [] item))).linkOf.isNone &&
+    (Boxed.bindControl path [] (shape.withLink (.fieldAppend [missing] item))).linkOf.isNone &&
+    (Boxed.bindControl path [(missing,Value.text "not a list")] (shape.withLink (.fieldAppend [missing] item))).linkOf.isNone &&
+    (ListAction.append? (Value.text "not a list") item).isNone)
+    "Invalid append bound a control"
+  let rawShape := Progred.Prelude.rect 0 0 10 10 0
+  let malformed := Progred.Prelude.appendItem [Value.text "not a field key"] item rawShape
+  verify ((Graphic.read malformed).isNone &&
+    Progred.Prelude.appendItem [Value.cell missing] UInt64.size rawShape == rawShape)
+    "Malformed keys or nonrepresentable item produced action data"
+  IO.println s!"{domain}: exact real authored append button, stable old positions and item, stale refusal, source navigation, one undo/redo, Save and ordinary reopen; invalid targets inert."
+
 /-! ## Candidate laws, looked at
 
 `docs/laws.md` lists laws the editor might be held to. With `candidates`
@@ -2255,6 +2347,10 @@ unsafe def main (args : List String) : IO Unit := do
     IO.println s!"{runs} runs of forty steps, {bad} with something wrong"
     for (name, tried, failed, first) in (← tally.get).toArray.qsort (fun a b => a.1 < b.1) do
       IO.println s!"{name}: tried {tried}, failed {failed}{if first.isEmpty then "" else "\n    first: " ++ first}"
+    return
+  if words.head? == some "append-test" then
+    let some domain := words[1]? | throw (IO.userError "append-test expects evidence or layers")
+    checkAppend give files (← start) domain
     return
   if words.head? == some "choice-test" then
     let some wanted := words[1]?.bind String.toNat? | throw (IO.userError "choice-test needs a control count")

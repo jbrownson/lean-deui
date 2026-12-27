@@ -69,7 +69,7 @@ if force_all:
     selected=set(jobs);reason='missing/initial history or changed CI routing: run all group gates'
 else:
     selected={name for name,patterns in jobs.items() if any(selected_by(p,patterns) for p in changed)}
-    reason='original exact path triggers'
+    reason='native product HEAD / pinned browser compatibility path triggers' if group=='production' else 'original exact path triggers'
 marker=config.get('marker')
 if marker and changed is not None and marker in changed:
     data=json.loads(Path(marker).read_text())
@@ -78,7 +78,7 @@ if marker and changed is not None and marker in changed:
     assert isinstance(requested,list) and len(requested)==len(set(requested)) and set(requested)<=set(jobs)
     selected.update(requested)
     reason+=' + explicit marker requests'
-preflight=group=='production' and len(selected)>1
+preflight=group=='production' and len(selected & {'native_cam','authoritative'})>1
 summary={'group':group,'selected':sorted(selected),'preflight':preflight,'reason':reason,
          'ignoredExactTriggerMigration':ignored}
 print(json.dumps(summary,indent=2),flush=True)

@@ -2,7 +2,7 @@ name: Progred optional imported Lean source reader regression
 on:
   push:
     branches: [dot/complete-progred]
-    paths: ['.github/workflows/progred-wasm-source-reader.yml', 'studies/wasm-port/recovery/WasmSourceChecks.lean', 'studies/wasm-port/recovery/source-reader-compatibility.py', 'studies/wasm-port/static-pack/run-responsive.py', 'examples/fidget-cube.gid']
+    paths: ['.github/workflows/progred-wasm-source-reader.yml', 'studies/wasm-port/recovery/WasmSourceChecks.lean', 'studies/wasm-port/recovery/source-reader-compatibility.py', 'studies/wasm-port/static-pack/run-responsive.py']
   workflow_dispatch:
 permissions:
   contents: read

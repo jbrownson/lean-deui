@@ -1,6 +1,7 @@
 import Progred.Outside
 import Progred.Clipboard
 import Progred.NativeAuthoring
+import Progred.NativeSourceWorkspace
 
 /-! Progred, in a window: `progred [--slim] [file.gid|file.lean.gid]`. The File menu opens another
 file, saves to this one or another, and quits. -/
@@ -23,8 +24,11 @@ unsafe def loop (screen : Screen.Window) (give : Outside.Effects) (async : Outsi
     if edits.isEmpty then (w, false) else ((w.edited edits).settled, true)
   if w.m.quitAsked then IO.Process.exit 0
   -- The window's title is the file's name, marked while there are changes that aren't saved.
-  let kind := if LeanData.isAuthoritative w.m.doc then " · authoritative Lean GID (not live checked)" else ""
-  let title := s!"{if w.m.dirty then "* " else ""}{(w.m.file.map Model.nameOf).getD "untitled"} - Progred{kind}"
+  let source := (w.m.doc.root.bind (·.field? LeanData.sourceFile)).bind Value.text?
+  let kind := if LeanData.isAuthoritative w.m.doc then " · authoritative Lean GID (not live checked)"
+    else if source.isSome then " · imported Lean snapshot" else ""
+  let name := (w.m.file.map Model.nameOf).getD (source.getD "untitled")
+  let title := s!"{if w.m.dirty then "* " else ""}{name} - Progred{kind}"
   if title != (← titled.get) then
     Screen.setTitle title
     titled.set title
@@ -48,6 +52,7 @@ optional document path. -/
 def parseArgs : List String → Bool × List String × Option String
   | [] => (false, [], none)
   | "--slim" :: rest => parseArgs rest
+  | "--source-root" :: _ :: rest => parseArgs rest
   | "--bench-draw" :: rest =>
     let (_, libs, file) := parseArgs rest
     (true, libs, file)
@@ -59,7 +64,14 @@ def parseArgs : List String → Bool × List String × Option String
     (bench, libs, file.orElse fun _ => some arg)
 
 unsafe def main (args : List String) : IO Unit := do
+  if let ["--trusted-source-worker", absolute, label, output] := args then
+    NativeSourceWorkspace.worker absolute label output
+    return
   let (benchDraw, cliLibs, file) := parseArgs args
+  let workspace ← match NativeSourceWorkspace.rootArg args with
+    | .error e => throw (IO.userError e)
+    | .ok none => pure none
+    | .ok (some root) => some <$> NativeSourceWorkspace.discover root
   let doc ← match file with
     | some path =>
       if ← (System.FilePath.mk path).pathExists then
@@ -85,11 +97,13 @@ unsafe def main (args : List String) : IO Unit := do
     answer := Screen.fileAnswer
     ask := fun question accept => Screen.ask "Progred" question accept "Cancel" }
   let give := NativeAuthoring.withAppend (Outside.editsAsync rt memo projections async Outside.Files.onDisk dialogs systemClipboard)
+  let give := workspace.map (fun ws => NativeSourceWorkspace.withWorkspace ws give) |>.getD give
   let screen ← Screen.Window.open "Progred" 1000 720 true
   let (width, height) ← screen.size
   let initModel : Model := {
     doc, folds := {left := LeanData.initialFolds doc}, preset := (if args.contains "--slim" then .slim else .all), sessionLib := flagLibs.cells, sessionSources := flagLibs.sources,
-    documentSources := docLibs.sources, extraLib := ⟨extraLib⟩, file, nativeAppend := true }
+    documentSources := docLibs.sources, extraLib := ⟨extraLib⟩, file, nativeAppend := true,
+    sourceModules := (workspace.map (·.modules)).getD [] }
   let w : Boxed.Window := { m := initModel.taken, d := ← screen.density, width, height }
   if benchDraw then
     -- Include live projections, with their evaluation outside the timings.

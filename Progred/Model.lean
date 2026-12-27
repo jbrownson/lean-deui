@@ -208,6 +208,9 @@ structure Model extends Read where
   /-- A native-only trusted append capability supplied by the native host,
   never by a graph or browser session. -/
   nativeAppend : Bool := false
+  /-- Available paths in the explicitly trusted native source workspace.
+  This host capability is not document data and is empty on other hosts. -/
+  sourceModules : List String := []
   /-- A typed intent, submitted explicitly by the modal draft. The native
   host consumes it once and either commits one checked graph edit or
   returns a problem to the still-editable draft. -/

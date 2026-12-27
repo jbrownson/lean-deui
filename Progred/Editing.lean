@@ -1689,8 +1689,10 @@ def referenceCell? (m : Model) : Option CellId :=
 
 def definitionTarget? (m : Model) : Option Display.Focus := do
   let c ← m.selectedCell
-  let f ← m.focusTarget?
-  guard (f.place.start == .cell c && m.focus != some f)
+  let ref ← m.focusTarget?
+  guard (ref.place.start == .cell c)
+  let f := (Graph.sourceDeclaration? m c).getD ref
+  guard (m.focus != some f)
   return f
 
 /-- The key of the selected field, independent of any cell its value names. -/
@@ -1708,7 +1710,9 @@ def inspectField (m : Model) (c : CellId) : Model :=
 
 def goDefinition (r : Reading) (m : Model) : Model :=
   match m.definitionTarget? with
-  | some f => visit r m ⟨some f, some f.path⟩ (m.here :: m.trail)
+  | some f =>
+    let selection := if (m.at? f.path).bind Value.kind? == some LeanData.block then none else some f.path
+    visit r m ⟨some f, selection⟩ (m.here :: m.trail)
   | none =>
     match m.selectedCell with
     | some c => { m with prompt := some (.browse { view := .definition c }) }
@@ -1721,14 +1725,18 @@ structure BrowseReply where
   visit : Option Visit := none
   copy : Option String := none
   paste : Bool := false
+  source : Option String := none
 
 def browseReply (r : Reading) (m : Model) (answer : BrowseReply) : Model :=
   match answer.visit with
   | some dest =>
-    visit r { m with prompt := none, drag := none } dest (m.here :: m.trail)
+    let trail := if answer.browser.view == .outline && m.focus == dest.focus then m.trail
+      else m.here :: m.trail
+    visit r { m with prompt := none, drag := none } dest trail
   | none =>
     { m with prompt := some (.browse answer.browser), menu := none, drag := none,
-             copied := answer.copy.map Clip.plain <|> m.copied, pasteAsked := answer.paste || m.pasteAsked }
+             copied := answer.copy.map Clip.plain <|> m.copied, pasteAsked := answer.paste || m.pasteAsked,
+             openAsked := answer.source.map OpenRequest.source <|> m.openAsked }
 
 def browseRows (m : Model) (b : Browser) : List Graph.Row :=
   let rows := Graph.rows m b.view
@@ -1767,9 +1775,12 @@ def chooseRow (r : Reading) (m : Model) (b : Browser) (index : Nat) : BrowseRepl
       let field := (Deui.Field.of ((Graph.editableName? m c).getD "")).all
       { browser := { b.enter (.rename c) with query := field } }
     | .inspect view => { browser := b.enter view }
-    | .openDefinition f => { browser := b, visit := some ⟨some f, some f.path⟩ }
+    | .openDefinition f =>
+      let selection := if b.view == .outline then none else some f.path
+      { browser := b, visit := some ⟨some f, selection⟩ }
     | .showUse u => { browser := b, visit := some (useVisit r m u.path) }
     | .copy text => { browser := b, copy := some text }
+    | .openSource path => { browser := { b with problem := none }, source := some path }
 
 def browserBack : Nat := 3
 def browserCatalog : Nat := 4
@@ -1808,7 +1819,9 @@ def browseKey (r : Reading) (m : Model) (b : Browser) (code mods : UInt32) : Bro
   else if code == keyBackspace && b.query.text.isEmpty || command && code == '['.toNat.toUInt32 then
     { browser := b.back }
   else if code == keyTab then
-    { browser := b.enter (if b.view == .libraries then .catalog else .libraries) }
+    if b.view == .outline || b.view == .sourceWorkspace then
+      { browser := { b with choice := min ((m.browseRows b).length - 1) (b.choice + 1) } }
+    else { browser := b.enter (if b.view == .libraries then .catalog else .libraries) }
   else edit ()
 
 /-- Select a field first, unless its entire contents are already selected.
@@ -1863,6 +1876,8 @@ def can (m : Model) : Command → Bool
   | .splitPane => true
   | .switchPane => m.split.isSome
   | .appendNat => m.canAppendNat && m.appendAsked.isNone
+  | .sourceWorkspace => !m.sourceModules.isEmpty
+  | .browseOutline => (Display.notebookEntries? m.doc.root).isSome
 
 /-- The model asking the platform for a file, to save to or to open,
 starting from a folder or file. -/
@@ -1890,6 +1905,7 @@ document, opening a file or example, or leaving the editor. -/
 def discarding (m : Model) : Command → Model
   | .new => m.opened {} none
   | .example which => { m with openAsked := some (.example which) }
+  | .sourceWorkspace => { m with prompt := some (.browse { view := .sourceWorkspace }) }
   | .open_ => m.askingFile false ((m.file.map folderOf).getD "")
   | .quit => { m with quitAsked := true }
   | _ => m
@@ -1920,6 +1936,12 @@ def perform (r : Reading) (m : Model) : Command → Model
   | .example which =>
     if m.dirty then { m with prompt := some (.discard (.example which) false) }
     else m.discarding (.example which)
+  | .sourceWorkspace =>
+    if !m.can .sourceWorkspace then m
+    else if m.dirty then { m with prompt := some (.discard .sourceWorkspace false) }
+    else m.discarding .sourceWorkspace
+  | .browseOutline =>
+    if m.can .browseOutline then { m with prompt := some (.browse { view := .outline }) } else m
   | .new => if m.dirty then { m with prompt := some (.discard .new false) } else m.discarding .new
   | .open_ => if m.dirty then { m with prompt := some (.discard .open_ false) } else m.discarding .open_
   | .quit => if m.dirty then { m with prompt := some (.discard .quit false) } else m.discarding .quit

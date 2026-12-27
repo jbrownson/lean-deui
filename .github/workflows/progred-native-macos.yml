@@ -7,8 +7,21 @@ on:
       - 'scripts/native-macos-*.sh'
       - 'native/screen.c'
       - 'native/text.c'
+      - 'native/field.c'
+      - 'Progred/NativeExactField.lean'
+      - 'Spike/NativeExactFieldCheck.lean'
       - 'Spike/NativeDependencies.lean'
       - 'lakefile.lean'
+      - 'lean-toolchain'
+      - 'Progred/**'
+      - 'Deui/**'
+      - 'Embedded/**'
+      - 'native/**'
+      - 'Progred.lean'
+      - 'Deui.lean'
+      - 'examples/**'
+      - 'assets/**'
+      - 'Spike/Play.lean'
   workflow_dispatch:
   workflow_call:
 permissions:
@@ -49,13 +62,24 @@ jobs:
           mkdir -p evidence
           lean --version | tee evidence/lean-version.txt
           brew list --versions harfbuzz icu4c@78 | tee evidence/text-versions.txt
-          lake build progred progred_play progred_lean progred_integrity native_deps_check
+          lake build progred progred_play progred_lean progred_integrity native_deps_check native_source_workspace_check Progred native_exact_field_check
           file .lake/build/bin/{progred,progred_play,progred_lean,native_deps_check} | tee evidence/architecture.txt
           lipo .lake/build/bin/progred -verify_arch arm64
           otool -L .lake/build/bin/progred | tee evidence/editor-links.txt
           .lake/build/bin/native_deps_check | tee evidence/native-deps.txt
+          .lake/build/bin/native_exact_field_check 2>&1 | tee evidence/native-exact-field.txt
           .lake/build/bin/progred_integrity | tee evidence/integrity.txt
           .lake/build/bin/progred_play smoke | tee evidence/editor-smoke.txt
+          work="$(mktemp -d "$RUNNER_TEMP/progred-native-reader.XXXXXX")"
+          .lake/build/bin/native_source_workspace_check "$PWD" "$work/physical" | tee evidence/source-workspace.txt
+          test "$(cat "$work/physical/verified.txt")" = true
+          cp "$work/physical/"*-scene.json evidence/
+          # Exercise the linked native Main worker itself without opening SDL.
+          .lake/build/bin/progred --trusted-source-worker "$PWD/Progred/ProjectionFields.lean" Progred/ProjectionFields.lean "$work/response"
+          test "$(head -n 1 "$work/response")" = ok
+          tail -n +2 "$work/response" > "$work/reader.gid"
+          .lake/build/bin/progred_lean export "$work/reader.gid" "$work/ProjectionFields.lean"
+          cmp Progred/ProjectionFields.lean "$work/ProjectionFields.lean"
           # No SDL video init or Metal adapter in mandatory acceptance.
           # Actual GUI proof requires a graphical Mac, not a dummy driver.
       - uses: actions/upload-artifact@v4

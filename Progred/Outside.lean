@@ -141,20 +141,55 @@ structure MachiningMemo where
 /-- Two entries, most recent first, enough for the ordinary one-step undo.
 Do not retain unbounded user graphs or a malformed drawing. All comparisons
 are full exact keys; this does not alter the prior syntax-answer cache. -/
-def MachiningMemo.ask (m : MachiningMemo) (request : Prelude.MachiningPreviewRequest) :
+private def MachiningMemo.askWith (m : MachiningMemo) (request : Prelude.MachiningPreviewRequest)
+    (render : Prelude.MachiningPreviewRequest → LayerAnswer) :
     LayerAnswer × MachiningMemo := Id.run do
   let key := MachiningKey.ofRequest request
   if key.graph.length <= 262144 then
     if let some (_, gs) := m.entries.find? (fun e => decide (e.1 = key)) then
       let rest := m.entries.filter (fun e => decide (e.1 ≠ key))
       return (.ok gs, {m with entries := ((key,gs) :: rest).take 2, hits := m.hits+1})
-  let answer := machiningGraphics request
+  let answer := render request
   let entries := match answer with
     | .ok gs => if key.graph.length <= 262144 then
         ((key,gs) :: m.entries.filter (fun e => decide (e.1 ≠ key))).take 2
       else m.entries
     | .error _ => m.entries
   return (answer, {m with entries, misses := m.misses+1})
+
+def MachiningMemo.ask (m : MachiningMemo) (request : Prelude.MachiningPreviewRequest) :
+    LayerAnswer × MachiningMemo :=
+  m.askWith request machiningGraphics
+
+/-- Only the pure scalar callback differs. The existing checked trace,
+grid, plan and graphics functions are the actual consumer. Review and
+export continue to call the independent original pure functions. -/
+private def machiningWithField (r : Prelude.MachiningPreviewRequest) (f : CAD.Field) :
+    LayerAnswer :=
+  let s := r.setup
+  let values := Prelude.machiningPreview f s.stockSize s.radius s.stepover
+    s.stepdown s.floor s.allowance s.clearance r.faceNumber
+  match values.mapM Graphic.read with
+  | some gs => .ok gs
+  | none => .error [⟨0, "Expected a list of drawing shapes"⟩]
+
+/-- Native preview effect. On a genuine miss, prepare a bounded immutable
+scalar tape, or retain the original exact frozen-column reference. On a hit
+never compile a field. Canceled work returns neither an answer nor a memo. -/
+def MachiningMemo.askNative (m : MachiningMemo) (request : Prelude.MachiningPreviewRequest)
+    (isCurrent : IO Bool) : IO (Option (LayerAnswer × MachiningMemo)) := do
+  if !(← isCurrent) then return none
+  let key := MachiningKey.ofRequest request
+  let hit := key.graph.length <= 262144 &&
+    m.entries.any (fun e => decide (e.1 = key))
+  let field ← if hit then pure none else NativeExactField.prepare request.field
+  if !(← isCurrent) then return none
+  let pair := m.askWith request (fun r =>
+    match field with
+    | some f => machiningWithField r f
+    | none => machiningGraphics r)
+  if !(← isCurrent) then return none
+  return some pair
 
 /-- Exact immutable uncut stock grid key. The FIELD1 serialization includes
 all operator identities, ordered DAG edges, Float literal bits and root. The
@@ -330,8 +365,20 @@ unsafe def runLayerMaybeProgress (rt : Run.Runtime) (cache : IO.Ref Projections)
     | some p => return (← IdealField.fulfillProgressive request p).map Except.ok
   | .ok (.machining request) =>
     let current ← cache.get
-    let (answer, next) := current.machining.ask request
-    cache.modify fun p => {p with machining := next}
+    let isCurrent := (progress.map (·.isCurrent)).getD (pure true)
+    let some (answer,next) ← current.machining.askNative request isCurrent | return none
+    -- As for analytic, cover the interval from the last poll to memo
+    -- installation. Numeric work never holds the generation mutex.
+    match progress,generationLock with
+    | some p,some active =>
+      let installed ← active.atomically do
+        if (← get) != p.generation then return false
+        cache.modify fun old => {old with machining := next}
+        return true
+      if !installed then return none
+    | _,_ =>
+      if !(← isCurrent) then return none
+      cache.modify fun old => {old with machining := next}
     return some answer
   | .ok (.stock request) =>
     if let some p := progress then
@@ -559,7 +606,12 @@ def syncPass (files : Files) (dialogs : Dialogs) (clipboard : Clipboard) (m : Mo
     changed := true
   if let some path := m'.saveAsked then
     let request := Protocol.save m' path
-    let result ← files.write path request.1
+    -- A Lean snapshot or authoritative module is still a GID document.
+    -- Do not let the fallback path field overwrite ordinary Lean source.
+    let source := (m'.doc.root.bind (·.field? LeanData.sourceFile)).bind Value.text?
+    let result ← if source.isSome && !path.endsWith ".gid" then
+      pure (.error "Save the Lean graph to a .gid file, not ordinary source")
+      else files.write path request.1
     m' := request.2 result
     changed := true
   if let some request := m'.openAsked then
@@ -583,6 +635,10 @@ def syncPass (files : Files) (dialogs : Dialogs) (clipboard : Clipboard) (m : Mo
         let folds := LeanData.initialFolds doc
         if !folds.isEmpty then m' := m'.folding folds
         if which == .editorSource then m' := m'.change (.preset .slim)
+    | .source _ =>
+      -- No source compiler exists in generic outside effects. The opted-in
+      -- native workspace wrapper consumes a real request before this pass.
+      m' := { m' with openAsked := none }
     changed := true
   return (m', changed)
 

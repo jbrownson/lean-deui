@@ -1087,6 +1087,22 @@ private theorem visit_view (r : Model.Reading) (m : Model) (d : Visit) (trail : 
   | some path => exact rested_view r _ path
   | none => exact ⟨rfl, rfl, rfl, rfl⟩
 
+/-- Outline navigation visits the stored occurrence without changing
+document or editing history. Selecting the declaration already in focus
+does not add another Back entry; a new focus remembers the old visit. -/
+theorem outline_visit (r : Model.Reading) (m : Model) (b : Browser) (d : Visit)
+    (outline : b.view = .outline) :
+    let next := Model.browseReply r m { browser := b, visit := some d }
+    next.focus = d.focus ∧
+      next.trail = (if m.focus == d.focus then m.trail else m.here :: m.trail) ∧
+      next.doc = m.doc ∧ next.undo = m.undo ∧ next.redo = m.redo ∧ next.dirty = m.dirty := by
+  let closed : Model := { m with prompt := none, drag := none }
+  let trail := if m.focus == d.focus then m.trail else m.here :: m.trail
+  have place := visit_view r closed d trail
+  have silent := Laws.visit_silent r closed d trail
+  simp only [Model.browseReply, outline, beq_self_eq_true, Bool.true_and]
+  exact ⟨place.1, place.2.1, silent.doc, silent.undo, silent.redo, silent.dirty⟩
+
 /-- Back skips any number of missing places in a single jump, stops at
 the first available one and keeps the older visits. -/
 theorem back_skips_missing (r : Model.Reading) (m : Model) (missing : List Visit)
@@ -1138,7 +1154,8 @@ theorem browse_no_edit (r : Model.Reading) (m : Model) (answer : Model.BrowseRep
   cases answer.visit with
   | none => exact ⟨rfl, rfl, rfl, rfl⟩
   | some dest =>
-    have h := Laws.visit_silent r { m with prompt := none, drag := none } dest (m.here :: m.trail)
+    let trail := if answer.browser.view == .outline && m.focus == dest.focus then m.trail else m.here :: m.trail
+    have h := Laws.visit_silent r { m with prompt := none, drag := none } dest trail
     exact ⟨h.doc, h.undo, h.redo, h.dirty⟩
 
 /-- The reference list preserves the order and multiplicity of all
@@ -1950,6 +1967,33 @@ theorem choice_relative (g : Graphic) (path target : Path) (fields : List (CellI
     · split at bound
       · simp only [Graphic.withLink, graphic_set_link, Option.some.injEq, LinkTarget.choice.injEq] at bound
         exact ⟨by simp, bound.1.symm, bound.2.2.symm⟩
+      · simp [graphic_set_link] at bound
+    · simp [graphic_set_link] at bound
+
+/-- Successful binding of an append preserves the exact old list
+positions and values, supplies exactly one newer position and cannot point
+outside its owner's record. It is encoded as a checked one-way choice:
+the expected list is stale immediately after the append. -/
+theorem append_relative (g : Graphic) (path target : Path) (fields : List (CellId × Value))
+    (keys : List CellId) (options : List Value) (expected item : Value)
+    (unbound : g.linkOf = some (.fieldAppend keys item))
+    (bound : (Boxed.bindControl path fields g).linkOf = some (.choice target expected options)) :
+    ∃ old next : Elements, ∃ position : Position,
+      keys ≠ [] ∧ target = path ++ keys.map Step.key ∧ expected = .list old ∧
+      options = [expected,.list next] ∧ next.toList = old.toList ++ [(position,item)] ∧
+      ∀ x ∈ old.toList, compare x.1 position = .lt := by
+  simp only [Boxed.bindControl, unbound] at bound
+  cases keys with
+  | nil => simp [Boxed.bindAppend, unbound, graphic_set_link] at bound
+  | cons key rest =>
+    simp only [Boxed.bindAppend, unbound] at bound
+    split at bound
+    · split at bound
+      · rename_i current _ result appended
+        simp only [Graphic.withLink, graphic_set_link, Option.some.injEq, LinkTarget.choice.injEq] at bound
+        obtain ⟨old,next,position,hcur,hresult,hlist,hfresh⟩ := ListAction.append_fresh _ item _ appended
+        exact ⟨old,next,position,by simp,bound.1.symm,bound.2.1.symm.trans hcur,
+          by rw [← bound.2.1, ← bound.2.2, hresult], hlist,hfresh⟩
       · simp [graphic_set_link] at bound
     · simp [graphic_set_link] at bound
 

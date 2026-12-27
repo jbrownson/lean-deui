@@ -80,6 +80,7 @@ inductive Destination where
   | openDefinition (focus : Display.Focus)
   | showUse (occurrence : Use)
   | copy (text : String)
+  | openSource (path : String)
 
 structure Row where
   name : String
@@ -165,8 +166,48 @@ def details (m : Model) (c : CellId) (steps : TreePath) : List Row :=
       let hex := GidText.hex bytes
       [⟨"Copy bytes", hex, .copy hex, none⟩]
 
+/-- A Lean import's stored references name declaration cells, not
+additional source occurrences. Read the canonical notebook occurrence so
+its syntax folds and disclosure state apply when following a reference. -/
+def sourceDeclaration? (m : Model) (id : CellId) : Option Display.Focus := do
+  guard ((m.doc.definition? id).bind Value.kind? == some LeanData.block)
+  let items ← Display.notebookEntries? m.doc.root
+  let (position, _) ← items.toList.find? (fun (_, value) => value == .cell id)
+  let path : Path := [.key Kinds.entries, .element position, .follow]
+  let place ← m.doc.location? path
+  guard (place.start == .cell id)
+  return ⟨path, place⟩
+
+/-- An outline is the ordered notebook's actual occurrences, not a flat
+catalog or a separate source index. Inline entries can also be focused.
+For a Lean snapshot the heading and same-module links are already stored
+by the importer; no name-matching invents reference edges. -/
+def outline (m : Model) : List Row :=
+  match Display.notebookEntries? m.doc.root with
+  | none => []
+  | some items => items.toList.zipIdx.filterMap fun ((position, value), index) => do
+    let slot : Path := [.key Kinds.entries, .element position]
+    let (path, cell, body) : Path × Option CellId × Value := match value with
+      | .cell id =>
+        match m.doc.definition? id with
+        | some definition => (slot ++ [.follow], some id, definition)
+        | none => (slot, some id, value)
+      | _ => (slot, none, value)
+    let place ← m.doc.location? path
+    let heading := ((body.field? Kinds.name).bind Value.text?).filter (!·.isEmpty)
+    let name := heading.getD (if cell.isSome then summary m value else s!"Entry {index + 1}")
+    let detail := if body.kind? == some LeanData.block then
+      match body.field? LeanData.references with
+      | some (.list refs) => s!"{refs.size} local refs"
+      | _ => ""
+      else summary m body
+    return ⟨name, detail, .openDefinition ⟨path, place⟩, cell⟩
+
 def rows (m : Model) : BrowseView → List Row
   | .catalog => catalog m false
+  | .outline => outline m
+  | .sourceWorkspace =>
+    m.sourceModules.map fun path => ⟨path, "", .openSource path, none⟩
   | .libraries =>
     let files := (m.sessionSources ++ m.documentSources).map (·.path) |>.eraseDups
     (files.map fun path => ⟨fileName path, path, .inspect (.libraryFile path), none⟩) ++ catalog m true

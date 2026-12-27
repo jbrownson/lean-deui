@@ -978,6 +978,18 @@ or a new axiom. -/
 
 /-! ## Explicit field choices in drawings -/
 
+/-- info: 'Progred.ListAction.append_prefix' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.ListAction.append_prefix
+
+/-- info: 'Progred.ListAction.append_fresh' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.ListAction.append_fresh
+
+/-- info: 'Progred.ListAction.append_grows' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.ListAction.append_grows
+
+/-- info: 'Progred.Spec.append_relative' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.append_relative
+
 /-- info: 'Progred.Spec.choice_relative' depends on axioms: [propext] -/
 #guard_msgs in #print axioms Progred.Spec.choice_relative
 
@@ -992,3 +1004,6 @@ or a new axiom. -/
 
 /-- info: 'Progred.Spec.choice_undo' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.choice_undo
+
+/-- info: 'Progred.Spec.outline_visit' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Spec.outline_visit

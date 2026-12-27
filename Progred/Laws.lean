@@ -1052,6 +1052,16 @@ theorem perform_valid (r : Model.Reading) (m : Model) (c : Command) (hmenu : m.m
     cases m.dirty with
     | true => exact ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun _ => Or.inl hmenu⟩
     | false => exact ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun _ => Or.inl hmenu⟩
+  | sourceWorkspace =>
+    simp only [Model.perform]
+    split
+    · exact ValidStep.refl m
+    · split <;> exact ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun _ => Or.inl hmenu⟩
+  | browseOutline =>
+    simp only [Model.perform]
+    split
+    · exact ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun _ => Or.inl hmenu⟩
+    · exact ValidStep.refl m
   | quit =>
     unfold Model.perform
     cases hd : m.dirty with
@@ -1573,7 +1583,7 @@ theorem promptAccepted_valid (m : Model) (p : Prompt) (hp : m.prompt = some p) :
       refine ⟨rfl, .new rfl rfl rfl (Or.inr ⟨_, hp⟩), fun _ ht => by simp [Model.discarding, Model.opened] at ht, ?_, ?_⟩
       · intro _ hpn _; rw [hp] at hpn; cases hpn
       · intro _; exact Or.inr rfl
-    | open_ | «example» _ =>
+    | open_ | «example» _ | sourceWorkspace =>
       refine ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, ?_, ?_⟩
       · intro _ hpn _; rw [hp] at hpn; cases hpn
       · intro ho; exact Or.inl (hmenu ho)
@@ -1582,7 +1592,7 @@ theorem promptAccepted_valid (m : Model) (p : Prompt) (hp : m.prompt = some p) :
       · intro _ hpn _; rw [hp] at hpn; cases hpn
       · intro _; exact Or.inr rfl
     | save | saveAs | undo | redo | cut | copy | paste
-    | goBack | goDefinition | fieldDefinition | findUses | browseCells | appendNat
+    | goBack | goDefinition | fieldDefinition | findUses | browseCells | appendNat | browseOutline
     | selectParent | selectAll | collapse | expand | toggleProjection | presetAll | presetPlain | presetRaw | presetSlim | openBeside | splitPane | switchPane =>
       refine ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, ?_, ?_⟩
       · intro _ hpn _; rw [hp] at hpn; cases hpn

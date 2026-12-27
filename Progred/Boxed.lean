@@ -1,4 +1,5 @@
 import Progred.Derived.Part
+import Progred.ListAction
 import Progred.Form
 import Progred.Slim
 import Deui.Nested
@@ -491,6 +492,27 @@ def bindChoice (path : Path) (fields : List (CellId × Value)) (g : Graphic) : G
   | some (.fieldChoice [] _) => g.setLink none
   | _ => g
 
+/-- Bind only the structural append vocabulary; keep the existing choice
+logic and its proof dependencies independent. -/
+def bindAppend (path : Path) (fields : List (CellId × Value)) (g : Graphic) : Graphic :=
+  match g.linkOf with
+  | some (.fieldAppend (key :: rest) item) =>
+    let current := rest.foldl (fun v k => v.bind (·.field? k)) (valueOf fields key)
+    match current with
+    | some expected =>
+      match ListAction.append? expected item with
+      | some next => g.withLink (.choice (path ++ (key :: rest).map Step.key) expected [expected,next])
+      | none => g.setLink none
+    | none => g.setLink none
+  | some (.fieldAppend [] _) => g.setLink none
+  | _ => g
+
+/-- Route the unbound description to its appropriate pure binder. -/
+def bindControl (path : Path) (fields : List (CellId × Value)) (g : Graphic) : Graphic :=
+  match g.linkOf with
+  | some (.fieldAppend ..) => bindAppend path fields g
+  | _ => bindChoice path fields g
+
 /-- A computed layout already carries the exact record it was computed
 for, narrowed to this node by Derived.layoutsFor. The ordinary form's
 fields are shallow child slots, not document values. Only a computed
@@ -526,7 +548,7 @@ def layout (path : Path) (fields : List (CellId × Value)) : Node → Form
   | .pad amount child => .pad amount (layout path fields child)
   | .border child => .border (layout path fields child)
   | .drawing width height layers => .drawing width height
-      ((drawingLayers w.layouts width height layers).map (bindChoice path (choiceFields w.layouts)))
+      ((drawingLayers w.layouts width height layers).map (bindControl path (choiceFields w.layouts)))
   | .part field => at_ w path fields field
 
 /-- An evaluation and the fields it draws. A computed layout can

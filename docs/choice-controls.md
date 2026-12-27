@@ -53,12 +53,64 @@ A literal/static layout does not carry the record data required to bind a
 choice; wrap it in a pure record projection function to make it interactive.
 An evaluated drawing is not a control over its expression.
 
-This is a conservative first primitive, not an arbitrary GUI event language.
-It supports nested record fields, not relative list-index/position paths.
-A future general action vocabulary might express separate choice buttons,
-keyboard-defined actions, drags, or view-only annotations without guessing
-inverse edits. The current data view is the keyboard-accessible editing
-alternative, and toggles deliberately use the existing drawing pointer model.
+These are conservative owner-scoped action primitives, not an arbitrary
+GUI event language. They target nested record fields, not relative list
+index/position paths. The current data view is the keyboard-accessible
+editing alternative; graphical controls deliberately use the existing
+drawing pointer model.
+
+## Authored structural append
+
+An existing list becomes an authoring target through a second explicit
+pure layout constructor, `append item(fields, item, shape)`. As for a
+choice, `fields` is a nonempty list of field keys relative to the record
+whose computed projection returns the graphic. The leaf field must contain
+an actual stored list. The item may be an ordinary Skinny scalar with
+an exact GID representation, or an arbitrary GID value, including a
+reference to an existing cell. A nonrepresentable scalar returns the raw
+shape; missing/empty field paths or non-list targets do not bind a control.
+
+The native editor allocates a new strictly later list Position using
+Position.between, with an explicit checked postcondition that the resulting
+ordered entries equal the entire prior (position,value) list followed by
+one new entry. Existing occurrences are never renumbered, and cell identity
+is not fabricated or cloned. Repeated values are allowed. Appending a
+reference shares that actual definition, rather than making an implicit
+deep copy.
+
+Boxed.bindAppend and Boxed.bindControl bind the append relative to the
+actual owning record; the old Boxed.bindChoice remains independent.
+The native pointer action uses the existing bound choice/write protocol
+with the exact old list as its expected value and just one new candidate.
+Thus a stale graphic cannot append twice; after a fresh projection, a
+newly bound next append may be taken. One ordinary Model.write makes the
+change, with the normal undo, redo, Save and reopen behavior. A Ctrl/Cmd
+click follows the source occurrence instead of writing. No callback,
+widget-local state, hidden source authority or domain-specific editor
+code is introduced.
+
+The actual Evidence brief example defines a button in its own Skinny
+projection to add the E4 limitation reference to Claim 1's Challenges
+list. Its computed projection disables the control once the relation has
+been recorded. The data list and argument-map edge/count change together.
+The actual programmable slicing example defines an ordered layer-review
+queue and a button appending the current selected layer index. It draws
+the list and its computed count; repeated review entries are deliberately
+allowed, and the review queue does not change the separate deposit preview.
+Both are ordinary GID documents and their controls can be read or replaced
+as authored layout expressions. A different domain may provide an
+entirely different item or list target without editing the editor.
+
+Lean laws cover exact prefix preservation, a strictly fresh position,
+growth, owner-relative binding and the existing stale/writable/atomic
+write and history properties. Native acceptance physically clicks each
+actual laid-out domain control, follows it with Command-click, verifies
+exact graph identity and old list positions, takes Undo and Redo, Saves,
+creates a new document and reopens the saved document. Evidence then has
+no active control, while the layer queue can append again from its fresh
+bound state. Empty, missing, non-list and malformed targets and
+nonrepresentable items remain inert; the original scalar-choice nonogram
+regression also continues to run.
 
 ## Laws and tests
 

@@ -105,6 +105,8 @@ inductive LinkTarget where
   | path (p : Path)
   /-- Unbound control data from a pure projection; keys stay in the record. -/
   | fieldChoice (fields : List CellId) (values : List Value)
+  /-- Unbound structural append to a list owned by the projected record. -/
+  | fieldAppend (fields : List CellId) (item : Value)
   /-- Bound at the drawn occurrence, with its actual stored value. -/
   | choice (path : Path) (expected : Value) (values : List Value)
   deriving DecidableEq, Inhabited

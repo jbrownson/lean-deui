@@ -109,6 +109,10 @@ def discloseTitle := cell! "01ca9082c44877a660f253709bbc31f3"
 def discloseBody := cell! "0f14a0db9d95e366702acfe88406e35b"
 def choice := cell! "df1b4200fab723eabbb0c63b43923b09"
 def choiceFields := cell! "d4be516d222b8a7375465f3a93789959"
+def appendItem := cell! "00b19adeb26c314690b997c2f2706147"
+def appendItemFields := cell! "00b19adeb26c314690b997c2f2706148"
+def appendItemValue := cell! "00b19adeb26c314690b997c2f2706149"
+def appendItemShape := cell! "00b19adeb26c314690b997c2f2706150"
 def choiceValues := cell! "904629ab13b481c9605add140360d0c9"
 def choiceShape := cell! "972c0460f50eb56a26aeaf8edf24a16e"
 def fieldKey := cell! "babd6834c1beb60ccb3fb042f5a5fc5a"
@@ -235,6 +239,8 @@ def functions : List Function := [
   ⟨Layout.linked, "linked", [(Layout.linkedTarget, "target"), (Layout.linkedShape, "shape")], none⟩,
   ⟨Layout.choice, "choice", [(Layout.choiceFields, "fields"), (Layout.choiceValues, "values"),
     (Layout.choiceShape, "shape")], none⟩,
+  ⟨Layout.appendItem, "append item", [(Layout.appendItemFields, "fields"), (Layout.appendItemValue, "item"),
+    (Layout.appendItemShape, "shape")], none⟩,
   ⟨Layout.fieldKey, "field key", [(Layout.fieldKeyLabel, "field")], none⟩,
   -- The random library's cells in progred/src/libraries/random.rs.
   ⟨cell! "f623f74deb375d0c1476ed4baed4bd3c", "random key",
