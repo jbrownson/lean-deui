@@ -1,0 +1,22 @@
+[
+  {
+    "file": "project/Progred/WasmSession.lean",
+    "old": "import Progred.WasmForwardChecks\n",
+    "next": "import Progred.WasmForwardChecks\nimport Progred.ProgressiveBench\n"
+  },
+  {
+    "file": "project/Progred/WasmSession.lean",
+    "old": "  else if op == \"checkCncFixture\" then\n    emit (← WasmForwardChecks.checkCncFixture s.runtime s.window.m.doc)\n",
+    "next": "  else if op == \"checkCncFixture\" then\n    emit (← WasmForwardChecks.checkCncFixture s.runtime s.window.m.doc)\n  else if op == \"benchProgressive\" then\n    emit (← ProgressiveBench.run s.runtime s.window.m.doc)\n"
+  },
+  {
+    "file": "browser-spike/editor.mjs",
+    "old": " const result=await (domainProbes[docName]?domainProbes[docName]():docName==='fidget-cube'?cncProbe():mathProbe());",
+    "next": " const progressiveBench=new URLSearchParams(location.search).get('progressiveBench')==='1';\n const result=await (progressiveBench&&docName==='fidget-cube'?send([],'benchProgressive'):(domainProbes[docName]?domainProbes[docName]():docName==='fidget-cube'?cncProbe():mathProbe()));"
+  },
+  {
+    "file": "browser-spike/run.py",
+    "old": "prefix='editor-cnc' if cad else 'editor-'+slug if domain else 'editor'",
+    "next": "progressive_bench=parse_qs(urlsplit(target).query).get('progressiveBench')==['1']\nprefix='progressive-bench' if progressive_bench else ('editor-cnc' if cad else 'editor-'+slug if domain else 'editor')"
+  }
+]
