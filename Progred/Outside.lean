@@ -243,14 +243,12 @@ private def StockBaseMemo.light (m : StockBaseMemo) (size : Float) (n resolution
     let key := StockLightKey.of size n resolution cut
     if let some (_,samples) := m.lightEntries.find? (fun e => decide (e.1 = key)) then
       let rest := m.lightEntries.filter (fun e => decide (e.1 ≠ key))
-      (samples,{m with lightEntries := ((key,samples)::rest).take 2,
-        lightHits := m.lightHits+1})
+      (samples,{m with lightEntries := ((key,samples)::rest).take 2, lightHits := m.lightHits+1})
     else
       let stock := StockRender.PackedStock.of (CAD.symmetricStockFromGrid size n cut)
       let samples := StockRender.lightGrid stock.field size resolution
       if samples.size != resolution*resolution then (#[],m)
-      else (samples,{m with lightEntries := ((key,samples)::m.lightEntries).take 2,
-        lightMisses := m.lightMisses+1})
+      else (samples,{m with lightEntries := ((key,samples)::m.lightEntries).take 2, lightMisses := m.lightMisses+1})
 
 /-- Exact prepared stamping for current radius and rows on every request.
 Retained illumination is only the color-independent part of the existing

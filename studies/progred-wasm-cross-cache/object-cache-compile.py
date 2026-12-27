@@ -136,10 +136,20 @@ def inventory():
                 if filename.endswith('.pyc') or not f.is_file():continue
                 py_entries[str(f)]=digest(f)
     uname=platform.uname()
-    return entries,key({'inventory':entries,'config':digest(config),
+    # Preserve exactly the existing key inputs. Expose diagnostic component
+    # hashes and per-file identities separately; never use them to weaken it.
+    full={'inventory':entries,'config':digest(config),
         'script':digest(Path(__file__)),'root':str(root),'host':host,'pythonTrees':py_entries,
         'image':image,'platform':[uname.system,uname.release,uname.version,uname.machine],
-        'osRelease':digest(Path('/etc/os-release')),'env':env,'flags':flags})
+        'osRelease':digest(Path('/etc/os-release')),'env':env,'flags':flags}
+    toolkey=key(full)
+    details={'toolKey':toolkey,'componentHashes':{k:key(v) for k,v in full.items()},
+        'sdkFiles':entries,'host':host,'pythonFiles':py_entries,'image':image,
+        'platform':full['platform'],'configSha':full['config'],'scriptSha':full['script'],
+        'osReleaseSha':full['osRelease'],'envValueHashes':{k:key(v) for k,v in env.items()}}
+    # Environment values are never persisted. This explicit compile env is
+    # already sanitized; diagnostics contain only per-variable hashes.
+    return entries,toolkey,details
 
 def deps_for(depfile,f,covered):
     # CI paths contain no whitespace, make metacharacters, or colon. Refuse
@@ -172,8 +182,10 @@ def read_hit(entry,k,covered,f):
 
 def phase():
     start=time.monotonic()
-    entries,toolkey=inventory()
+    entries,toolkey,details=inventory()
     covered={value[1] for value in entries.values() if value[0]!='directory-symlink'}
+    manifest=root/'recovery/ci-content-object-provenance.json'
+    manifest.write_text(json.dumps(details,sort_keys=True,separators=(',',':')))
     provenance=time.monotonic()-start
     misses=[];hits=[];keys={}
     for m in modules:
@@ -202,10 +214,15 @@ def phase():
     elapsed=time.monotonic()-start
     # Detect any unexpected compile-time change to the measured SDK/header
     # universe. This guard's own duration is reported separately, not hidden.
-    check_start=time.monotonic();_,after=inventory();assert after==toolkey,'Compile inputs mutated'
+    check_start=time.monotonic();_,after,afterDetails=inventory()
+    if after!=toolkey:
+        (root/'recovery/ci-content-object-provenance-after.json').write_text(
+            json.dumps(afterDetails,sort_keys=True,separators=(',',':')))
+        raise RuntimeError('Compile inputs mutated')
     recheck=time.monotonic()-check_start
     r={'seconds':elapsed,'provenanceSeconds':provenance,'recheckSeconds':recheck,
-       'hitCount':len(hits),'missCount':len(misses),'misses':misses,'toolKey':toolkey}
+       'hitCount':len(hits),'missCount':len(misses),'misses':misses,'toolKey':toolkey,
+       'componentHashes':details['componentHashes'],'provenanceManifestSha':digest(manifest)}
     return r,keys,snapshot_objects()
 
 clean_objects()

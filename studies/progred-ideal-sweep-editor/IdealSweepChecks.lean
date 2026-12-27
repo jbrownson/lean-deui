@@ -86,10 +86,10 @@ def checkPrepared (r : Prelude.IdealSweepRequest) (stock : Prelude.StockPreviewR
     r.material == stock.material &&
     Symbolic.exportExpr r.field.expression == Symbolic.exportExpr stock.field.expression)
     "New view differs from original authored field/setup"
-  let local ← unwrap stock.paths
+  let localRows ← unwrap stock.paths
   let mut reference := ByteArray.empty
   for face in CAD.IdealSweep.faces do
-    let group ← unwrap (CAD.OrientedPaths.ofIndexed face local)
+    let group ← unwrap (CAD.OrientedPaths.ofIndexed face localRows)
     let all ← unwrap (group.sweeps stock.radius)
     for s in all do
       reference := CAD.IdealSweep.pushBits
