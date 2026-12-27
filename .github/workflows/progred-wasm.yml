@@ -310,6 +310,10 @@ jobs:
           python3 static-pack/pack.py static-input.zip static-release --version "$version" --profile "$PROGRED_WASM_PROFILE" --text-backend "$PROGRED_WASM_TEXT" | tee recovery/ci-static-release.log
           node static-pack/test-loader.mjs static-release | tee recovery/ci-static-release-bytes.log
           python3 recovery/verify-produced-fixtures.py project static-release
+          if [ "$PROGRED_WASM_PROFILE" = current ] && [ "$PROGRED_WASM_TEXT" = browser ]; then
+            python3 -u recovery/measured.py python3 -u static-pack/run-responsive.py static-release static-evidence/responsive 2>&1 | tee recovery/ci-responsive-production.log
+            python3 -c 'import json; assert json.load(open("static-evidence/responsive/responsive-evidence.json"))["verified"]'
+          fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -1,6 +1,7 @@
 import {applyPacket,draw} from './scene.mjs';import * as E from './events.mjs';import './text-assets.js';
 const cv=document.querySelector('#cv'),status=document.querySelector('#status'),overlay=document.querySelector('#overlay'),qp=new URLSearchParams(location.search),aot=qp.has('aot');
 const forward=qp.get('forward')==='1';
+const fixedCapture=qp.get('capture')==='1'; // explicit raw CI capture only
 const textBackend=qp.get('text')==='browser'?'browser':'fallback';
 const domainFixtures=forward&&textBackend==='browser'&&qp.get('domains')==='1';
 const sourceReader=domainFixtures&&qp.get('sourceReader')==='1';
@@ -11,17 +12,55 @@ const documentSelect=document.querySelector('#document');
 if(documentSelect){documentSelect.hidden=!forward;documentSelect.replaceChildren(...allowed.map(id=>{const option=document.createElement('option');option.value=id;option.textContent=fixtureTitles[id];return option;}));documentSelect.value=docName;documentSelect.onchange=()=>{qp.set('document',documentSelect.value);location.search=qp.toString();};}
 const started=performance.now(),timing={};const worker=new Worker('/browser-spike/worker.js?assetBase='+encodeURIComponent(qp.get('assetBase')||(aot?'/aot-spike/app':'/aot-spike/fixed-shell'))+'&bundle='+encodeURIComponent((aot?'/browser-spike/library-aot.tar.gz':'/browser-spike/library-editor.tar.gz'))+(aot?'&aot=1':'')+'&text='+textBackend);
 const header='module\npublic meta import HostBootstrap\n';let held=null,frame=null,seq=0,ready=false,active=null,chain=Promise.resolve();
+const stage=document.querySelector('#stage'),ime=document.querySelector('#keyboard-input'),typeButton=document.querySelector('#type');
+if(fixedCapture)document.body.classList.add('capture');
+if(docName==='editor-source')document.body.classList.add('source-reader');
 window.editor={get timing(){return {...timing}},get ready(){return ready},get held(){return held},get frame(){return frame},get failed(){return window.failure||null}};
-const error=e=>{window.failure=String(e);status.textContent='Failed';overlay.hidden=false;overlay.textContent=String(e);console.error(e)};
+function setStatus(text,state='ready'){if(status.textContent!==text)status.textContent=text;status.dataset.state=state;}
+function updateControls(){
+ const disabled=!ready||!!window.failure||!!frame?.quit;
+ for(const id of ['export','export-lean','type']){const el=document.getElementById(id);if(el)el.disabled=disabled;}
+}
+const error=e=>{window.failure=String(e);setStatus('Failed','error');overlay.hidden=false;overlay.textContent=String(e);updateControls();console.error(e)};
 worker.onerror=e=>error(e.message);
 worker.onmessage=({data:m})=>{switch(m.type){
 case 'ready':if(m.textBackend!==textBackend){error('Worker text backend mismatch');worker.terminate();break;}document.querySelector('header em').textContent=textBackend==='browser'?'experimental Wasm · browser-native text':'experimental Wasm · unshaped text metrics';timing.runtimeReadyMs=performance.now()-started;boot();break;
-case 'progress':status.textContent=(m.data||'').slice(0,140);break;
+case 'progress':
+ // Debug lines can follow a completed Lean packet. They are diagnostic
+ // output, never the user-visible state of the editor.
+ if(!ready&&!window.failure){
+  const msg=String(m.data||'');
+  if(/^Loaded \d+ files/.test(msg)){setStatus('Loading libraries…','busy');overlay.textContent='Loading Lean libraries…';}
+  else if(/\d+ \/ \d+ MiB/.test(msg)){setStatus('Downloading…','busy');overlay.textContent='Downloading the Lean runtime and libraries…';}
+ }
+ break;
 case 'result':if(active){const a=active;active=null;const errs=(m.diagnostics||[]).filter(d=>d.severity==='error');if(!m.success||errs.length){a.reject(Error(JSON.stringify(errs.length?errs:m)));break;}let result=m.packets?.at(-1);for(const d of m.diagnostics||[]){const v=d.data||'',i=v.indexOf('@@PROGRED@@');if(i>=0)try{result=JSON.parse(v.slice(i+11).trim())}catch(e){}}if(!result)a.reject(Error('No Lean editor packet: '+JSON.stringify(m).slice(0,1500)));else a.resolve(result)}break;
 case 'error':error(m.data);break;
 }};
 function call(op,arg){return new Promise((resolve,reject)=>{if(active)return reject(Error('overlapping calls'));active={resolve,reject};worker.postMessage({id:++seq,op,arg,code:header+`#eval ProgredHost.${op} ${JSON.stringify(arg)}`,path:'wasm-editor.lean'});});}
-function accept(r){if(r.packet){held=applyPacket(held,r.packet);if(cv.width!==r.width||cv.height!==r.height){cv.width=r.width;cv.height=r.height;cv.style.width='min(100vw,'+r.width+'px)';}draw(cv,held,textBackend);frame=r;if(!r.busy)timing.firstSettledMs??=performance.now()-started;status.textContent=r.busy?'Evaluating…':r.dirty?'Modified':'Ready';overlay.hidden=true;}return r}
+function updateStatus(){
+ if(window.failure)return;
+ if(!ready||!frame){setStatus('Starting…','busy');return;}
+ if(frame.quit){setStatus('Closed');overlay.hidden=false;overlay.textContent='Editor closed. Reload or choose another example to open a new session.';updateControls();return;}
+ overlay.hidden=true;
+ if(!viewportReady)setStatus('Resizing…','busy');
+ else if(frame.busy)setStatus('Evaluating…','busy');
+ else setStatus(frame.dirty?'Modified':'Ready');
+ updateControls();
+}
+function accept(r){
+ if(r.packet){
+  held=applyPacket(held,r.packet);
+  if(cv.width!==r.width||cv.height!==r.height){
+   cv.width=r.width;cv.height=r.height;
+   if(fixedCapture)cv.style.width='min(100vw,'+r.width+'px)';
+  }
+  draw(cv,held,textBackend);frame=r;
+  if(!r.busy&&viewportReady)timing.firstSettledMs??=performance.now()-started;
+  updateStatus();
+ }
+ return r;
+}
 async function boot(){try{
  const response=await fetch('/project/examples/'+docName+'.gid');
  if(!response.ok)throw Error('Example load failed: '+response.status);
@@ -30,15 +69,93 @@ async function boot(){try{
   const assets=await ProgredTextAssets.raw(qp.get('assetBase')||'/aot-spike/app');
   await import(assets.core);await ProgredBrowserText.loadFonts(assets.fonts);
  }else await document.fonts.ready;
- accept(await call('start',src));ready=true;timing.firstFrameMs=performance.now()-started;
- if(docName==='fidget-cube')await send(E.resize(1440,1800));
- else if(docName==='programmable-slice')await send(E.resize(1440,1500));
- else if(docName==='nonogram'||docName==='evidence')await send(E.resize(1440,1200));
- else if(docName==='editor-source')await send(E.resize(1440,1500));
- cv.focus();setTimeout(poll,150)
+ setStatus('Opening…','busy');overlay.textContent='Opening the structured document…';
+ accept(await call('start',src));timing.firstFrameMs=performance.now()-started;
+ await startViewport();
+ ready=true;if(frame&&!frame.busy&&viewportReady)timing.firstSettledMs??=performance.now()-started;
+ updateStatus();cv.focus({preventScroll:true});setEditorFocus(true);setTimeout(poll,150)
 }catch(e){error(e)}}
 function send(words=[],op='events',extra={}){const p=chain.then(()=>call('step',JSON.stringify({op,words,...extra})).then(accept));chain=p.catch(error);return p}
 async function poll(){if(!ready||window.failure)return;if(frame?.busy)await send().catch(error);setTimeout(poll,150)}
+// One physical pixel grid per returned Lean window; CSS only determines
+// the available logical viewport. Density is quantized to the wire's 480
+// units and capped at 2x / ~8 MP to bound frame memory on very large screens.
+let viewportReady=false,viewportTarget=null,viewportApplied=null,viewportTask=null,viewportRAF=null,viewportObserver=null,dprWatch=null;
+function measureViewport(){
+ const r=stage.getBoundingClientRect();
+ if(r.width<=0||r.height<=0)return null;
+ const raw=window.devicePixelRatio||1;
+ const d=Math.max(1/480,Math.round(Math.min(raw,2,Math.sqrt(8000000/(r.width*r.height)))*480)/480);
+ return {w:Math.max(1,Math.round(r.width*d)),h:Math.max(1,Math.round(r.height*d)),d};
+}
+function sameViewport(a,b){return !!a&&!!b&&a.w===b.w&&a.h===b.h&&a.d===b.d;}
+function markViewport(usable){
+ viewportReady=usable;
+ stage.dataset.resizing=String(!usable);
+ updateStatus();
+}
+function refreshViewport(){
+ if(fixedCapture||window.failure)return Promise.resolve();
+ const next=measureViewport();
+ if(!next)return viewportTask||Promise.resolve();
+ viewportTarget=next;
+ if(sameViewport(viewportTarget,viewportApplied)&&!viewportTask){markViewport(true);return Promise.resolve();}
+ // New viewport is not a license to send coordinates measured against
+ // the old scene. End an in-flight gesture in order, then resize.
+ if(ready){flushMotion();if(pointerId!==null)interruptPointer();}
+ markViewport(false);
+ if(viewportTask)return viewportTask;
+ viewportTask=(async()=>{
+  while(!sameViewport(viewportTarget,viewportApplied)){
+   const wanted=viewportTarget,words=[];
+   if(!viewportApplied||wanted.d!==viewportApplied.d)words.push(...E.density(wanted.d));
+   if(!viewportApplied||wanted.w!==viewportApplied.w||wanted.h!==viewportApplied.h)words.push(...E.resize(wanted.w,wanted.h));
+   const r=await send(words);
+   if(r.width!==wanted.w||r.height!==wanted.h)throw Error('Editor returned unexpected viewport bounds');
+   if(r.densityPixels!=null&&r.densityPer!=null&&r.densityPixels/r.densityPer!==wanted.d)throw Error('Editor returned unexpected viewport density');
+   viewportApplied=wanted;
+  }
+  markViewport(true);
+  if(frame&&!frame.busy)timing.firstSettledMs??=performance.now()-started;
+ })().finally(()=>{viewportTask=null;});
+ return viewportTask;
+}
+function queueViewport(){
+ if(fixedCapture||viewportRAF!==null||window.failure)return;
+ // Immediately stop coordinate input until measured geometry is accepted.
+ // In particular, a pointer event can arrive before ResizeObserver.
+ const next=measureViewport();
+ if(next&&!sameViewport(next,viewportApplied)){
+  if(ready){flushMotion();if(pointerId!==null)interruptPointer();}
+  markViewport(false);
+ }
+ viewportRAF=requestAnimationFrame(()=>{viewportRAF=null;refreshViewport().catch(error);});
+}
+function watchDpr(){
+ dprWatch?.removeEventListener('change',watchDpr);
+ dprWatch=matchMedia('(resolution: '+(window.devicePixelRatio||1)+'dppx)');
+ dprWatch.addEventListener('change',watchDpr,{once:true});queueViewport();
+}
+async function startViewport(){
+ if(fixedCapture){
+  if(docName==='fidget-cube')await send(E.resize(1440,1800));
+  else if(docName==='programmable-slice')await send(E.resize(1440,1500));
+  else if(docName==='nonogram'||docName==='evidence')await send(E.resize(1440,1200));
+  else if(docName==='editor-source')await send(E.resize(1440,1500));
+  markViewport(true);return;
+ }
+ viewportObserver=new ResizeObserver(queueViewport);viewportObserver.observe(stage);
+ window.addEventListener('resize',queueViewport);
+ window.visualViewport?.addEventListener('resize',queueViewport);
+ watchDpr();await refreshViewport();
+}
+function coordinateReady(){
+ if(!ready||window.failure||frame?.quit)return false;
+ if(fixedCapture)return true;
+ const now=measureViewport();
+ if(!sameViewport(now,viewportApplied)){queueViewport();return false;}
+ return viewportReady&&!viewportTask;
+}
 function point(e){const r=cv.getBoundingClientRect();return[(e.clientX-r.left)*cv.width/r.width,(e.clientY-r.top)*cv.height/r.height]}
 // Preserve every delivered motion sample: Scrub.travel depends on the path,
 // not only its endpoint. Batch at paint cadence and maintain event order.
@@ -78,7 +195,7 @@ function setEditorFocus(focused){
 function interruptPointer(){
  if(!ready)return;
  flushMotion();cancelPointer();send(E.event(8,0));editorFocused=false;
- if(document.activeElement===cv&&document.hasFocus())setEditorFocus(true);
+ if((document.activeElement===cv||document.activeElement===ime)&&document.hasFocus())setEditorFocus(true);
 }
 function pressButton(e){
  const now=performance.now(),count=lastClick&&e.button===lastClick.button&&now-lastClick.time<450&&Math.hypot(e.clientX-lastClick.x,e.clientY-lastClick.y)<8?lastClick.count+1:1;
@@ -93,13 +210,13 @@ function releaseButton(e,button){
  heldButtons.delete(button);
 }
 cv.addEventListener('pointerdown',e=>{
- if(!ready||(!e.isPrimary&&pointerId!==e.pointerId)||(pointerId!==null&&pointerId!==e.pointerId))return;
- e.preventDefault();flushMotion();cv.focus();setEditorFocus(true);
+ if(!coordinateReady()||(!e.isPrimary&&pointerId!==e.pointerId)||(pointerId!==null&&pointerId!==e.pointerId))return;
+ e.preventDefault();flushMotion();if(document.activeElement!==ime)cv.focus({preventScroll:true});setEditorFocus(true);
  pointerId=e.pointerId;try{cv.setPointerCapture(pointerId)}catch{}
  pressButton(e);
 });
 cv.addEventListener('pointermove',e=>{
- if(!ready||(!e.isPrimary&&pointerId!==e.pointerId)||(pointerId!==null&&pointerId!==e.pointerId))return;
+ if(!coordinateReady()||(!e.isPrimary&&pointerId!==e.pointerId)||(pointerId!==null&&pointerId!==e.pointerId))return;
  addMotion(e);
  // Pointer Events represent additional mouse buttons as pointermove
  // (only the first down and last up are pointerdown/pointerup).
@@ -112,7 +229,7 @@ cv.addEventListener('pointermove',e=>{
  }
 });
 cv.addEventListener('pointerup',e=>{
- if(!ready||pointerId!==e.pointerId)return;
+ if(!coordinateReady()||pointerId!==e.pointerId)return;
  e.preventDefault();flushMotion();
  releaseButton(e,e.button);
  // The final pointerup means no active buttons remain. Recover if the
@@ -131,18 +248,60 @@ cv.addEventListener('pointerleave',e=>{
  if(ready&&e.isPrimary&&pointerId===null){flushMotion();send(E.event(7));}
 });
 cv.addEventListener('focus',()=>setEditorFocus(true));
-cv.addEventListener('blur',()=>setEditorFocus(false));
+cv.addEventListener('blur',e=>{if(e.relatedTarget!==ime)setEditorFocus(false);});
 window.addEventListener('blur',()=>setEditorFocus(false));
-window.addEventListener('focus',()=>{if(document.activeElement===cv)setEditorFocus(true);});
+window.addEventListener('focus',()=>{if(document.activeElement===cv||document.activeElement===ime)setEditorFocus(true);});
 cv.addEventListener('contextmenu',e=>e.preventDefault());
 cv.addEventListener('wheel',e=>{
- if(!ready)return;e.preventDefault();flushMotion();
+ if(!ready)return;e.preventDefault();if(!coordinateReady())return;flushMotion();
  // The core wheel amount is in units of 40 logical pixels.
  const unit=e.deltaMode===1?16:e.deltaMode===2?cv.clientHeight:1;
  send(E.wheel(...point(e),-e.deltaX*unit/40,-e.deltaY*unit/40));
 },{passive:false});
 cv.addEventListener('keydown',e=>{if(!ready||e.isComposing)return;flushMotion();if(textBackend==='browser'&&(e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='v')return;const k=E.keyCode(e);if(k){e.preventDefault();const words=[...E.key(k,true,E.mods(e))];if(Array.from(e.key).length===1&&!e.ctrlKey&&!e.metaKey&&!e.altKey)words.push(...E.text(e.key));send(words)}});
 cv.addEventListener('paste',e=>{if(!ready||textBackend!=='browser'||!e.clipboardData)return;e.preventDefault();flushMotion();send([...E.key(118,true,2),...E.key(118,false,2)],'pasteText',{text:e.clipboardData.getData('text/plain')});});cv.addEventListener('keyup',e=>{if(ready&&E.keyCode(e)){flushMotion();send(E.key(E.keyCode(e),false,E.mods(e)))}});
+// Explicit native keyboard entry for touch/narrow clients. The DOM
+// textarea is only an input transport; Lean owns selection and stored text.
+if(ime&&typeButton){
+ let composing=false;
+ const keyPair=k=>[...E.key(k,true,0),...E.key(k,false,0)];
+ const clear=()=>{ime.value='';};
+ typeButton.onclick=()=>{if(ready&&!window.failure){ime.focus({preventScroll:true});}};
+ ime.addEventListener('focus',()=>setEditorFocus(true));
+ ime.addEventListener('blur',e=>{composing=false;clear();if(e.relatedTarget!==cv)setEditorFocus(false);});
+ ime.addEventListener('keydown',e=>{
+  if(!ready||e.isComposing||e.key==='Process')return;
+  flushMotion();
+  if(textBackend==='browser'&&(e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='v')return;
+  const k=E.keyCode(e);if(!k)return;
+  const printable=Array.from(e.key).length===1&&!e.ctrlKey&&!e.metaKey&&!e.altKey;
+  if(!printable&&e.key!=='Dead')e.preventDefault();
+  send(E.key(k,true,E.mods(e)));
+ });
+ ime.addEventListener('keyup',e=>{const k=E.keyCode(e);if(ready&&k){flushMotion();send(E.key(k,false,E.mods(e)));}});
+ ime.addEventListener('compositionstart',()=>{composing=true;});
+ ime.addEventListener('compositionupdate',e=>{if(ready){flushMotion();send(E.preedit(e.data||'',Array.from(e.data||'').length,0));}});
+ ime.addEventListener('compositionend',e=>{composing=false;if(ready){flushMotion();send([...E.preedit(''),...E.text(e.data||'')]);}clear();});
+ ime.addEventListener('beforeinput',e=>{
+  if(!ready||composing||e.isComposing)return;
+  flushMotion();
+  if(e.inputType==='insertFromPaste'||e.inputType==='insertFromComposition'){if(e.cancelable)e.preventDefault();return;}
+  if(e.inputType==='insertText'&&e.data&&e.cancelable){e.preventDefault();send(E.text(e.data));clear();}
+  else if(e.inputType==='deleteContentBackward'||e.inputType==='deleteContentForward'||e.inputType==='insertLineBreak'||e.inputType==='insertParagraph'){
+   if(e.cancelable)e.preventDefault();
+   send(keyPair(e.inputType==='deleteContentBackward'?127:e.inputType==='deleteContentForward'?63272:13));clear();
+  }
+ });
+ ime.addEventListener('input',e=>{
+  if(!ready||composing||e.isComposing)return;
+  if(!['insertFromComposition','insertCompositionText','insertFromPaste'].includes(e.inputType)&&ime.value){flushMotion();send(E.text(ime.value));}
+  clear();
+ });
+ ime.addEventListener('paste',e=>{
+  if(!ready||textBackend!=='browser'||!e.clipboardData)return;
+  e.preventDefault();flushMotion();send([...E.key(118,true,2),...E.key(118,false,2)],'pasteText',{text:e.clipboardData.getData('text/plain')});clear();
+ });
+}
 document.querySelector('#export').onclick=async()=>{if(!ready)return;flushMotion();const r=await send([],'export'),a=document.createElement('a');a.href=URL.createObjectURL(new Blob([r.document]));a.download=docName+'.gid';a.click();URL.revokeObjectURL(a.href)};
 const leanExport=document.querySelector('#export-lean'),sourceNote=document.querySelector('#source-note');
 if(sourceNote)sourceNote.hidden=docName!=='editor-source';

@@ -21,6 +21,7 @@ private def words (j : Json) : Array UInt32 :=
 
 private def frame (w : Boxed.Window) (busy : Bool) (packet : Json) : Json := Json.mkObj
   [("packet", packet), ("width", toJson w.width.count), ("height", toJson w.height.count),
+   ("densityPixels", toJson w.d.pixels), ("densityPer", toJson w.d.per),
    ("dirty", toJson w.m.dirty), ("quit", toJson w.m.quitAsked),
    ("slim", toJson (w.m.preset == .slim)), ("busy", toJson busy),
    ("inputAt", match w.inputAt with

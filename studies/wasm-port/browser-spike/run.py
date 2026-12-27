@@ -19,6 +19,9 @@ s=ThreadingHTTPServer(('127.0.0.1',0),H)
 Thread(target=s.serve_forever,daemon=True).start()
 verified=False
 target=os.getenv('WASM_PAGE','probe.html')
+# Historical fixture probes intentionally retain deterministic logical bounds.
+if target.startswith('editor.html'):
+    target+=('&' if '?' in target else '?')+'capture=1'
 slug=parse_qs(urlsplit(target).query).get('document',['odd-squares'])[0]
 cad=slug=='fidget-cube'
 reader=slug=='editor-source'

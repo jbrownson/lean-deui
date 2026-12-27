@@ -16,7 +16,7 @@ private def fileOf (doc : Document) : IO String := do
     | throw (IO.userError "Not an imported Lean source document")
   return file
 
-private def bytesOf (doc : Document) : IO List UInt8 :=
+private def bytesOf (doc : Document) : IO (List UInt8) :=
   match LeanData.exportBytes doc with
   | .ok bytes => pure bytes
   | .error e => throw (IO.userError e)
@@ -36,7 +36,7 @@ private def refsOf (doc : Document) (id : CellId) : IO (List CellId) := do
 The host can download those bytes without ever running the source. -/
 def exportSource (doc : Document) : IO Json := do
   let file ← fileOf doc
-  let bytes ← bytesOf doc
+  let bytes : List UInt8 ← bytesOf doc
   return Json.mkObj [
     ("file", toJson file), ("bytesHex", toJson (WebWire.hexBytes ⟨bytes.toArray⟩)),
     ("byteCount", toJson bytes.length), ("proofChecked", toJson false)]

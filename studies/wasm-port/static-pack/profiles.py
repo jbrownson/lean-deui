@@ -84,6 +84,7 @@ def transform_editor(s,ci,profile,domains=False,source_reader=False):
     # Match either exact historical shape or a1e3564's forward shape. New
     # frontend on baseline runtime is OK, but never pretend it has current CAD.
     forward_shape="const forward=qp.get('forward')==='1';" in s
+    responsive_shape="async function startViewport()" in s
     if profile=='current' and not forward_shape:raise ValueError('current profile requires current frontend')
     if forward_shape:
         if not (("window.editor.probe=async()=>docName==='fidget-cube'?cncProbe():mathProbe();" in s or "const result=await (docName==='fidget-cube'?cncProbe():mathProbe());" in s or "const result=await (domainProbes[docName]?domainProbes[docName]():docName==='fidget-cube'?cncProbe():mathProbe());" in s) and "send([],'checkCncFixture')" in s):
@@ -95,9 +96,17 @@ def transform_editor(s,ci,profile,domains=False,source_reader=False):
     if domains and not all(("send([],'"+op+"')" in s for op in ('checkNonogramFixture','checkEvidenceFixture','checkSliceFixture'))):raise ValueError('domain frontend lacks actual typed regression')
     if source_reader and ("send([],'checkSourceFixture')" not in s or "send([],'exportLeanSource')" not in s):raise ValueError('source frontend lacks actual source operations')
     if "import './text-assets.js';" in s:s=replace_once(s,"import './text-assets.js';","")
-    s=replace_region(s,"const cv=document.querySelector('#cv')","let held=null,frame=null",HEAD)
+    # Historical ZIP keeps its fixed frontend. New production pages
+    # measure the viewport; only pinned ciHarness gives fixed captures.
+    head=HEAD
+    if responsive_shape:
+        head=head.replace("const started=performance.now(),timing={};","const fixedCapture=pin.ciHarness===true;\nconst started=performance.now(),timing={};")
+    s=replace_region(s,"const cv=document.querySelector('#cv')","let held=null,frame=null",head)
     s=replace_once(s,"worker.postMessage({id:++seq,op,arg,code:header+`#eval ProgredHost.${op} ${JSON.stringify(arg)}`,path:'wasm-editor.lean'});","worker.postMessage({id:++seq,op,arg});")
-    s=replace_region(s,'async function boot(){','function send(words=',BOOT)
+    boot=BOOT
+    if responsive_shape:
+        boot=replace_once(boot," accept(await call('start',docName));ready=true;timing.firstFrameMs=performance.now()-started;\n if(docName==='fidget-cube')await send(E.resize(1440,1800));\n else if(docName==='programmable-slice')await send(E.resize(1440,1500));\n else if(docName==='nonogram'||docName==='evidence')await send(E.resize(1440,1200));\n else if(docName==='editor-source')await send(E.resize(1440,1500));\n cv.focus();setTimeout(poll,150)"," setStatus('Opening…','busy');overlay.textContent='Opening the structured document…';\n accept(await call('start',docName));timing.firstFrameMs=performance.now()-started;\n await startViewport();\n ready=true;if(frame&&!frame.busy&&viewportReady)timing.firstSettledMs??=performance.now()-started;\n updateStatus();cv.focus({preventScroll:true});setEditorFocus(true);setTimeout(poll,150)")
+    s=replace_region(s,'async function boot(){','function send(words=',boot)
     old_ready="case 'ready':timing.runtimeReadyMs=performance.now()-started;boot();break;"
     browser_ready="case 'ready':if(m.textBackend!==textBackend){error('Worker text backend mismatch');worker.terminate();break;}document.querySelector('header em').textContent=textBackend==='browser'?'experimental Wasm · browser-native text':'experimental Wasm · unshaped text metrics';timing.runtimeReadyMs=performance.now()-started;boot();break;"
     new_ready="case 'ready':if(m.version!==pin.version||m.profile!==pin.profile||JSON.stringify(m.fixtures)!==JSON.stringify(allowed)||m.textBackend!==textBackend||Boolean(m.domainFixtures)!==domainFixtures||Boolean(m.sourceReader)!==sourceReader){error('Worker fixture/version/text mismatch');worker.terminate();break;}document.querySelector('header em').textContent=textBackend==='browser'?'experimental Wasm · browser-native text':'experimental Wasm · unshaped text metrics';timing.runtimeReadyMs=performance.now()-started;boot();break;"
