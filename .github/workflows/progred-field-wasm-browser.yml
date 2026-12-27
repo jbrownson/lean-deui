@@ -1,0 +1,100 @@
+name: Progred exact analytic browser Worker study
+on:
+  push:
+    branches: [dot/complete-progred]
+    paths:
+      - '.github/workflows/progred-field-wasm-browser.yml'
+      - 'studies/progred-field-wasm-browser/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: progred-field-wasm-browser-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  native:
+    if: github.ref == 'refs/heads/dot/complete-progred'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      LEAN_NUM_THREADS: "2"
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0, persist-credentials: false}
+      - name: Stage pinned actual editor source
+        run: |
+          set -euo pipefail
+          snapshot=31ef3bca621bd66b1dfd9397891ec706f514510f
+          mkdir browser-native
+          git archive "$snapshot" | tar -xf - -C browser-native
+          mkdir -p browser-native/browser-evidence
+          printf '%s\n' "$snapshot" > browser-native/browser-evidence/source-commit.txt
+          git rev-parse "$snapshot^{tree}" > browser-native/browser-evidence/source-tree.txt
+          git show "$snapshot:examples/fidget-cube.gid" | cmp - browser-native/examples/fidget-cube.gid
+          git show "$snapshot:examples/woven-orb.gid" | cmp - browser-native/examples/woven-orb.gid
+          test "$(git rev-parse "$snapshot:studies/progred-field-wasm-kernel/kernel.cjs")" = 4dc37c2b158eea1f1f0840e099f54d9c9baf1ce7
+          test ! -e browser-native/Spike/NativeExport.lean
+          cp studies/progred-field-wasm-browser/NativeExport.lean browser-native/Spike/NativeExport.lean
+          cat >> browser-native/lakefile.lean <<'EOF'
+
+          /-- Isolated actual analytic request and reference exporter. -/
+          lean_exe browser_kernel_export where
+            root := `Spike.NativeExport
+            supportInterpreter := true
+          EOF
+          (
+            cd browser-native
+            sha256sum lean-toolchain lakefile.lean Spike/NativeExport.lean Progred/CamExport.lean Progred/Symbolic.lean Progred/CAD.lean Progred/Prelude.lean examples/fidget-cube.gid examples/woven-orb.gid studies/progred-field-wasm-kernel/kernel.cjs > browser-evidence/input-sha256.txt
+          )
+      - name: Host prerequisites
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends build-essential zstd libharfbuzz-dev libicu-dev pkg-config python3-venv
+          python3 -m venv "$RUNNER_TEMP/browser-venv"
+          "$RUNNER_TEMP/browser-venv/bin/pip" install 'playwright==1.55.0'
+          "$RUNNER_TEMP/browser-venv/bin/playwright" install --with-deps chromium
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/lean-4.34.0-linux.tar.zst
+          key: lean-native-caaa98356098c85dc0fcbbd28e1ec66f39eb6551829972b752ff20e1286b646b
+      - name: Verify exact official native toolchain
+        run: |
+          set -euo pipefail
+          test "$(cat browser-native/lean-toolchain)" = 'leanprover/lean4:v4.34.0'
+          archive="$RUNNER_TEMP/lean-4.34.0-linux.tar.zst"
+          if [ ! -f "$archive" ]; then
+            curl --fail --location --retry 3 https://github.com/leanprover/lean4/releases/download/v4.34.0/lean-4.34.0-linux.tar.zst --output "$archive"
+          fi
+          echo "caaa98356098c85dc0fcbbd28e1ec66f39eb6551829972b752ff20e1286b646b  $archive" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/lean-native"
+          tar --zstd -xf "$archive" -C "$RUNNER_TEMP/lean-native" --strip-components=1
+          "$RUNNER_TEMP/lean-native/bin/lean" --version | grep -F 'version 4.34.0'
+          echo "$RUNNER_TEMP/lean-native/bin" >> "$GITHUB_PATH"
+      - name: Build actual structured field and exact Lean reference
+        working-directory: browser-native
+        run: |
+          set -euo pipefail
+          lean --version | tee browser-evidence/lean-version.txt
+          lake build browser_kernel_export 2>&1 | tee browser-evidence/native-build.log
+          .lake/build/bin/browser_kernel_export browser-evidence 2>&1 | tee browser-evidence/native-export.log
+          sha256sum -c browser-evidence/input-sha256.txt
+      - name: Build exact browser Worker bundles and integrity manifest
+        run: |
+          set -euo pipefail
+          node --version
+          node studies/progred-field-wasm-browser/prepare.cjs browser-native/browser-evidence browser-native/studies/progred-field-wasm-kernel/kernel.cjs
+          node --check browser-native/browser-evidence/candidate-worker.mjs
+          node --check browser-native/browser-evidence/benchmark-worker.mjs
+          node --check browser-native/browser-evidence/harness.mjs
+      - name: Actual Chromium F64 Worker parity, supersession and resolution scaling
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/browser-venv/bin/python" -u studies/progred-field-wasm-browser/run.py browser-native/browser-evidence 2>&1 | tee browser-native/browser-evidence/browser.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: progred-field-wasm-browser-evidence
+          retention-days: 3
+          compression-level: 3
+          if-no-files-found: warn
+          path: browser-native/browser-evidence/
