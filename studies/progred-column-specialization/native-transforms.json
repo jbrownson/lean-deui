@@ -1,0 +1,42 @@
+[
+  {
+    "file": "Progred/CAD.lean",
+    "old": "def sampleGrid (f : Field) (s : Setup) : Except String HeightGrid := do",
+    "next": "/-- Share the exact grid construction and checked bounds between ray implementations.\nThe callback returns the same checked upper-entry bracket as traceChecked. -/\ndef sampleGridWith (ray : Float → Float → Float → Except String (Option RayEntry))\n    (s : Setup) : Except String HeightGrid := do"
+  },
+  {
+    "file": "Progred/CAD.lean",
+    "old": "      let hit ← traceChecked f ⟨x,y,0⟩ ⟨0,0,1⟩ extent 96",
+    "next": "      let hit ← ray extent x y"
+  },
+  {
+    "file": "Progred/CAD.lean",
+    "old": "  return ⟨extent,n,spacing,heights⟩\n\n/-- The spherical cap relative to the tip.",
+    "next": "  return ⟨extent,n,spacing,heights⟩\n\n/-- Original reference route: same arithmetic, samples, and bracket checks. -/\ndef sampleGrid (f : Field) (s : Setup) : Except String HeightGrid :=\n  sampleGridWith (fun extent x y => traceChecked f ⟨x,y,0⟩ ⟨0,0,1⟩ extent 96) s\n\n/-- The spherical cap relative to the tip."
+  },
+  {
+    "file": "Progred/CAD.lean",
+    "old": "def plan (f : Field) (s : Setup) (face : Face) : Except String Plan := do\n  let g ← sampleGrid (face.field f) s",
+    "next": "def planFromGrid (grid : Except String HeightGrid) (s : Setup) : Except String Plan := do\n  let g ← grid"
+  },
+  {
+    "file": "Progred/CAD.lean",
+    "old": "  return ⟨clearanceZ,s.stockSize/2,resultRows,levels,g.spacing*stride.toFloat⟩\n\n/-- The typed movement vocabulary",
+    "next": "  return ⟨clearanceZ,s.stockSize/2,resultRows,levels,g.spacing*stride.toFloat⟩\n\ndef plan (f : Field) (s : Setup) (face : Face) : Except String Plan :=\n  planFromGrid (sampleGrid (face.field f) s) s\n\n/-- The typed movement vocabulary"
+  },
+  {
+    "file": "Progred/CAD.lean",
+    "old": "def reviewProgram (f : Field) (s : Setup) (face : Face) (c : Cutting)\n    (knurlPaths : PathAnswer := .ok []) : ProgramResult := do\n  if !c.valid then throw \"Feed, plunge and spindle speed must be positive.\"\n  let p ← plan f s face\n  let finish ← knurlPaths\n  checkFinish s p finish\n  if h : checkedProgram s c p finish = true then\n    return ⟨s,face,c,p,finish,h⟩\n  else throw \"Program failed declared numerical bounds.\"",
+    "next": "private def checkedReviewFromPlan (s : Setup) (face : Face) (c : Cutting)\n    (p : Plan) (knurlPaths : PathAnswer) : ProgramResult := do\n  let finish ← knurlPaths\n  checkFinish s p finish\n  if h : checkedProgram s c p finish = true then\n    return ⟨s,face,c,p,finish,h⟩\n  else throw \"Program failed declared numerical bounds.\"\n\ndef reviewProgram (f : Field) (s : Setup) (face : Face) (c : Cutting)\n    (knurlPaths : PathAnswer := .ok []) : ProgramResult := do\n  if !c.valid then throw \"Feed, plunge and spindle speed must be positive.\"\n  let p ← plan f s face\n  checkedReviewFromPlan s face c p knurlPaths"
+  },
+  {
+    "file": "Progred/CAD.lean",
+    "old": "def gcode (f : Field) (s : Setup) (face : Face) (c : Cutting) : Except String String :=",
+    "next": "/-- Study-only comparator: the candidate is subjected to the same review\nconstructor/checks and exact postprocessor. Return parity, never a new\nexportable program or a machining approval. The ordinary API still plans\nfrom the original checked field. -/\ndef sampledPlanGcodeParity (original : ReviewProgram) (candidate : Plan) : Except String Bool := do\n  let checked ← checkedReviewFromPlan original.setup original.face original.cutting\n    candidate (.ok original.finish)\n  return checked.gcode == original.gcode\n\ndef gcode (f : Field) (s : Setup) (face : Face) (c : Cutting) : Except String String :="
+  },
+  {
+    "file": "lakefile.lean",
+    "old": "lean_exe cad_check where\n  root := `Spike.CADCheck\n  supportInterpreter := true",
+    "next": "lean_exe cad_check where\n  root := `Spike.CADCheck\n  supportInterpreter := true\n\n/-- Isolated exact per-column Float specialization benchmark. -/\nlean_exe column_bench where\n  root := `Spike.ColumnBenchMain\n  supportInterpreter := true"
+  }
+]
