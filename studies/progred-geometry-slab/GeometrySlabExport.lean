@@ -104,7 +104,7 @@ end GeometrySlabExport
 open GeometrySlabExport
 unsafe def main (args : List String) : IO Unit := do
   let doc ← CamExport.readDoc (args.head?.getD "examples/fidget-cube.gid")
-  let out : System.FilePath := args[1]?.getD "slab-evidence"
+  let out : System.FilePath := System.FilePath.mk (args[1]?.getD "slab-evidence")
   let rt ← Run.Runtime.load
   exportCase rt doc out "default" 30 3 12
   let depth ← replaceControl doc "control point depth · mm" (Value.f64 16)

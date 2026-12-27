@@ -358,7 +358,7 @@ pub fn run_study(s:&str,res:u32,repeats:u32,now:impl Fn()->f64)->Res<String>{
                     c.family,c.name,rep,t.mode.name(),u8::from(t.hit),u8::from(t.same),t.n,t.vm_ops,t.vm_slots,t.vars,c.lean_ms).unwrap();
                 for n in nums{write!(out,"\t{n:.5}").unwrap()}
                 write!(out,"\t{}\t{:.9}\t{:.9}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{:.9}\t{}\t{:.9}\t{}\t{}\t{}\t{:016x}\n",
-                    t.output_bytes,r.max,r.rms,r.sign,r.far,r.bad,p.bad+f.bad,p.far+f.far,d.bad,d.far,d.max,im.depth,im.normal,
+                    t.output_bytes,r.max,r.rms(),r.sign,r.far,r.bad,p.bad+f.bad,p.far+f.far,d.bad,d.far,d.max,im.depth,im.normal,
                     im.normal_bad,im.rgba,im.hit,fnv(&t.rgba)).unwrap();
             }
             let expected=(c.family=="cube"&&(c.name=="density8"||c.name=="brass"))||(c.family=="orb"&&c.name=="brass");
