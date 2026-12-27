@@ -1,0 +1,428 @@
+name: Progred cross-run exact AOT object cache study
+on:
+  push:
+    branches: [dot/complete-progred]
+    paths: ['.github/workflows/progred-wasm-cross-cache.yml', 'studies/progred-wasm-cross-cache/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  PROGRED_WASM_PROFILE: current
+  PROGRED_WASM_TEXT: browser
+  PROGRED_WASM_DOMAINS: '0'
+  PROGRED_WASM_SOURCE_READER: '0'
+concurrency:
+  group: progred-wasm-cross-cache-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  lean32:
+    if: github.ref == 'refs/heads/dot/complete-progred'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    defaults:
+      run: {shell: bash, working-directory: studies/wasm-port}
+    steps:
+      # Build the exact audited editor, not whatever production source changed later.
+      - uses: actions/checkout@v4
+        with:
+          ref: d58fe55ad5e3dadf6b14091e4aba4b6409afeecf
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: study-source
+          persist-credentials: false
+      - name: Verify source pin and stage only experiment scripts
+        run: |
+          test "$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)" = d58fe55ad5e3dadf6b14091e4aba4b6409afeecf
+          cp "$GITHUB_WORKSPACE/study-source/studies/progred-wasm-cross-cache/"object-cache-* recovery/
+      - name: Host prerequisites
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends zstd unzip python3-venv binutils patch
+          python3 -m venv "$RUNNER_TEMP/progred-venv"
+          "$RUNNER_TEMP/progred-venv/bin/pip" install 'fonttools==4.59.2'
+          echo "$RUNNER_TEMP/progred-venv/bin" >> "$GITHUB_PATH"
+          df -h .; free -h
+      - uses: actions/cache/restore@v4
+        id: native-toolchain
+        with:
+          path: |
+            studies/wasm-port/toolchain32
+            studies/wasm-port/deb32
+            studies/wasm-port/qemu
+          key: progred-i386-5d69741-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('studies/wasm-port/recovery/fetch-toolchains.sh', 'studies/wasm-port/recovery/fetch-i386.sh') }}
+      - name: Obtain pinned native compiler
+        if: steps.native-toolchain.outputs.cache-hit != 'true'
+        run: |
+          bash recovery/fetch-toolchains.sh native
+          bash recovery/fetch-i386.sh
+          find toolchain32 -type f ! -name ci-file-sha256.txt -print0 | sort -z | xargs -0 sha256sum > toolchain32/ci-file-sha256.txt
+      - name: Select direct i386 or QEMU
+        run: |
+          sha256sum -c toolchain32/ci-file-sha256.txt --quiet
+          chmod +x lean32
+          mode=$(python3 recovery/probe-lean32.py 2> recovery/ci-lean32-mode.log)
+          cat recovery/ci-lean32-mode.log
+          echo "PROGRED_LEAN32_MODE=$mode" >> "$GITHUB_ENV"
+          if [ "$mode" = direct ]; then jobs=2; else jobs=1; fi
+          echo "PROGRED_NATIVE_JOBS=$jobs" >> "$GITHUB_ENV"
+      - name: Reconstruct exact pinned source and current production overlay
+        run: |
+          bash recovery/prepare-project.sh "$GITHUB_WORKSPACE"
+          find project -type f \( -name '*.lean' -o -name '*.gid' -o -name '*.ttf' \) -not -path 'project/out/*' -print0 | sort -z | xargs -0 sha256sum > recovery/ci-source-sha256.txt
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            studies/wasm-port/project/out
+            studies/wasm-port/project/build-stamps
+            studies/wasm-port/aot-spike/generated
+          key: progred-${{ env.PROGRED_WASM_SOURCE_READER == '1' && 'source-reader-' || env.PROGRED_WASM_DOMAINS == '1' && 'domains-' || '' }}source-${{ env.PROGRED_WASM_PROFILE }}-${{ env.PROGRED_WASM_TEXT }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            progred-${{ env.PROGRED_WASM_SOURCE_READER == '1' && 'source-reader-' || env.PROGRED_WASM_DOMAINS == '1' && 'domains-' || '' }}source-${{ env.PROGRED_WASM_PROFILE }}-${{ env.PROGRED_WASM_TEXT }}-
+      - name: Elaborate proofs and generate actual C
+        run: |
+          set -o pipefail
+          targets=(Progred.WasmExecutable)
+          if [ "$PROGRED_WASM_PROFILE" = current ]; then targets+=(Progred.SlimChecks); fi
+          python3 -u recovery/measured.py python3 -u build32.py -j "$PROGRED_NATIVE_JOBS" --emit-c "${targets[@]}" 2>&1 | tee recovery/ci-build32.log
+          sha256sum -c recovery/ci-source-sha256.txt
+          test -s project/out/Progred/WasmExecutable.olean
+          test -s aot-spike/generated/Progred.WasmExecutable.c
+      # Never save an experimental source/proof cache over the production run namespace.
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cross-aot-reference-closure
+          overwrite: true
+          retention-days: 3
+          compression-level: 3
+          path: |
+            studies/wasm-port/project/out
+            studies/wasm-port/project/logs
+            studies/wasm-port/project/build-stamps
+            studies/wasm-port/aot-spike/generated
+            studies/wasm-port/recovery/ci-*.log
+            studies/wasm-port/recovery/ci-source-sha256.txt
+            studies/wasm-port/project/ci-closure.json
+            studies/wasm-port/project/wasm-profile
+            studies/wasm-port/project/wasm-source-tree
+            studies/wasm-port/project/wasm-text-backend
+            studies/wasm-port/project/wasm-domain-fixtures
+            studies/wasm-port/project/wasm-source-reader
+      - name: Fresh actual build32 leaf-body variants with real proof stamps
+        run: python3 -u recovery/object-cache-variant.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cross-aot-variants
+          retention-days: 3
+          compression-level: 3
+          if-no-files-found: error
+          path: studies/wasm-port/recovery/object-cache-cross-variants
+  cold:
+    if: github.ref == 'refs/heads/dot/complete-progred'
+    needs: lean32
+    outputs:
+      cache_key: ${{ steps.cache-key.outputs.key }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    defaults:
+      run: {shell: bash, working-directory: studies/wasm-port}
+    steps:
+      # Build the exact audited editor, not whatever production source changed later.
+      - uses: actions/checkout@v4
+        with:
+          ref: d58fe55ad5e3dadf6b14091e4aba4b6409afeecf
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: study-source
+          persist-credentials: false
+      - name: Verify source pin and stage only experiment scripts
+        run: |
+          test "$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)" = d58fe55ad5e3dadf6b14091e4aba4b6409afeecf
+          cp "$GITHUB_WORKSPACE/study-source/studies/progred-wasm-cross-cache/"object-cache-* recovery/
+      - name: Host prerequisites and Chromium
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends zstd unzip python3-venv cmake patch
+          python3 -m venv "$RUNNER_TEMP/progred-venv"
+          "$RUNNER_TEMP/progred-venv/bin/pip" install 'fonttools==4.59.2' 'playwright==1.55.0'
+          "$RUNNER_TEMP/progred-venv/bin/playwright" install --with-deps chromium
+          echo "$RUNNER_TEMP/progred-venv/bin" >> "$GITHUB_PATH"
+          df -h .; free -h
+      - run: bash recovery/prepare-project.sh "$GITHUB_WORKSPACE"
+      - uses: actions/download-artifact@v4
+        with: {name: cross-aot-reference-closure, path: studies/wasm-port}
+      - name: Verify exact same source bytes
+        run: |
+          sha256sum -c recovery/ci-source-sha256.txt
+          test "$(cat project/wasm-profile)" = "$PROGRED_WASM_PROFILE"
+          test "$(cat project/wasm-text-backend)" = "$PROGRED_WASM_TEXT"
+          test "$(cat project/wasm-domain-fixtures)" = "$PROGRED_WASM_DOMAINS"
+          test "$(cat project/wasm-source-reader)" = "$PROGRED_WASM_SOURCE_READER"
+          if [ "$PROGRED_WASM_PROFILE" = current ]; then
+            test -s project/wasm-production-overlay.json
+            test -s project/wasm-projection-overlay.json
+            cmp project/Progred/Cards.lean "$GITHUB_WORKSPACE/Progred/Cards.lean"
+            cmp project/examples/fidget-cube.gid "$GITHUB_WORKSPACE/examples/fidget-cube.gid"
+            python3 recovery/verify-token-source.py "$GITHUB_WORKSPACE/Progred/GidText/Token.lean" project/Progred/GidText/Token.lean
+          else
+            test ! -e project/wasm-production-overlay.json
+            test ! -e project/wasm-projection-overlay.json
+          fi
+          test -s project/ci-closure.json
+          test -s project/out/Progred/WasmExecutable.olean
+          test -s aot-spike/generated/Progred.WasmExecutable.c
+      - uses: actions/cache/restore@v4
+        id: wasm-toolchain
+        with:
+          path: |
+            studies/wasm-port/toolchain-wasm
+            studies/wasm-port/emsdk/upstream
+          key: progred-wasm-5d69741-em4.0.22-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('studies/wasm-port/recovery/fetch-toolchains.sh', 'studies/wasm-port/recovery/fetch-emsdk.sh') }}
+      - name: Obtain pinned Wasm compiler and SDK
+        if: steps.wasm-toolchain.outputs.cache-hit != 'true'
+        run: |
+          bash recovery/fetch-toolchains.sh wasm
+          bash recovery/fetch-emsdk.sh
+          find toolchain-wasm -type f ! -name ci-file-sha256.txt -print0 | sort -z | xargs -0 sha256sum > toolchain-wasm/ci-file-sha256.txt
+      - name: Configure SDK for this checkout
+        run: |
+          sha256sum -c toolchain-wasm/ci-file-sha256.txt --quiet
+          cat > emsdk/local-config.py <<CONFIG
+          LLVM_ROOT = '$PWD/emsdk/upstream/bin'
+          BINARYEN_ROOT = '$PWD/emsdk/upstream'
+          EMSCRIPTEN_ROOT = '$PWD/emsdk/upstream/emscripten'
+          NODE_JS = ['$(command -v node)']
+          CACHE = '$PWD/emsdk/upstream/emscripten/cache'
+          CONFIG
+          EM_CONFIG="$PWD/emsdk/local-config.py" emsdk/upstream/emscripten/emcc --version
+      - name: Fix runtime and build libuv
+        run: |
+          set -o pipefail
+          python3 -u recovery/measured.py bash recovery/fix-runtime.sh 2>&1 | tee recovery/ci-runtime-fix.log
+          python3 -u recovery/measured.py bash recovery/build-libuv.sh 2>&1 | tee recovery/ci-libuv.log
+      - name: Original and corrected runtime regression
+        run: |
+          set -o pipefail
+          python3 -u recovery/measured.py bash recovery/verify-wasm-runtime.sh 2>&1 | tee recovery/ci-runtime-regression.log
+      - name: Corrected compiler and actual dynamic Lean control
+        run: |
+          set -o pipefail
+          python3 -u recovery/measured.py bash recovery/relink-fixed-shell.sh 2>&1 | tee recovery/ci-slim-link.log
+          python3 recovery/check-link-symbols.py recovery/ci-slim-link.log
+          python3 browser-spike/prepare-manifests.py --require-aot
+          python3 browser-spike/pack.py init
+          WASM_PAGE='probe.html?kind=init&assetBase=/aot-spike/fixed-shell' python3 -u recovery/measured.py python3 -u browser-spike/run.py 2>&1 | tee recovery/ci-browser-init.log
+          cp browser-spike/probe-result.png browser-spike/fixed-init-verified.png
+      - uses: actions/download-artifact@v4
+        with:
+          name: cross-aot-variants
+          path: studies/wasm-port/recovery/object-cache-cross-variants
+      - name: Install fresh checked variant17 into baseline closure
+        run: python3 -u recovery/object-cache-install.py 17
+      - name: Independent standard strict object bytes
+        run: |
+          set -o pipefail
+          python3 -u recovery/measured.py python3 -u aot-spike/compile-objects.py --strict 2>&1 | tee recovery/ci-cross-strict.log
+          python3 recovery/object-cache-check.py strict
+      - name: Candidate cold compile and exact standard object parity
+        run: |
+          set -o pipefail
+          test ! -e aot-spike/content-object-cache
+          python3 -u recovery/measured.py python3 -u recovery/object-cache-compile.py 2>&1 | tee recovery/ci-cross-cold.log
+          python3 recovery/object-cache-check.py cold
+      - name: Real editor, probe24 and complete cold manifest
+        run: |
+          bash recovery/object-cache-editor.sh 24 cold
+          python3 recovery/object-cache-check.py finish-cold
+      - name: Study-only immutable cache key
+        id: cache-key
+        run: |
+          [[ "$ImageOS" =~ ^[A-Za-z0-9._-]+$ && "$ImageVersion" =~ ^[A-Za-z0-9._-]+$ ]]
+          echo "key=progred-cross-aot-study-v2-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${ImageOS}-${ImageVersion}" >> "$GITHUB_OUTPUT"
+          python3 recovery/object-cache-check.py save-start
+      - uses: actions/cache/save@v4
+        with:
+          path: studies/wasm-port/aot-spike/content-object-cache
+          key: ${{ steps.cache-key.outputs.key }}
+      - name: Record archive save wall time
+        env:
+          PROGRED_STUDY_CACHE_KEY: ${{ steps.cache-key.outputs.key }}
+        run: python3 recovery/object-cache-check.py save-end
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cross-aot-cold-manifest
+          retention-days: 3
+          if-no-files-found: error
+          path: studies/wasm-port/recovery/cross-cold-manifest.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cross-aot-cold-evidence
+          retention-days: 3
+          compression-level: 3
+          if-no-files-found: warn
+          path: |
+            studies/wasm-port/recovery/ci-*.log
+            studies/wasm-port/recovery/ci-content-object-cache.json
+            studies/wasm-port/recovery/cross-*.json
+            studies/wasm-port/browser-spike/editor-evidence.json
+  warm:
+    if: github.ref == 'refs/heads/dot/complete-progred'
+    needs: [lean32,cold]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    defaults:
+      run: {shell: bash, working-directory: studies/wasm-port}
+    steps:
+      # Build the exact audited editor, not whatever production source changed later.
+      - uses: actions/checkout@v4
+        with:
+          ref: d58fe55ad5e3dadf6b14091e4aba4b6409afeecf
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: study-source
+          persist-credentials: false
+      - name: Verify source pin and stage only experiment scripts
+        run: |
+          test "$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)" = d58fe55ad5e3dadf6b14091e4aba4b6409afeecf
+          cp "$GITHUB_WORKSPACE/study-source/studies/progred-wasm-cross-cache/"object-cache-* recovery/
+      - name: Host prerequisites and Chromium
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends zstd unzip python3-venv cmake patch
+          python3 -m venv "$RUNNER_TEMP/progred-venv"
+          "$RUNNER_TEMP/progred-venv/bin/pip" install 'fonttools==4.59.2' 'playwright==1.55.0'
+          "$RUNNER_TEMP/progred-venv/bin/playwright" install --with-deps chromium
+          echo "$RUNNER_TEMP/progred-venv/bin" >> "$GITHUB_PATH"
+          df -h .; free -h
+      - run: bash recovery/prepare-project.sh "$GITHUB_WORKSPACE"
+      - uses: actions/download-artifact@v4
+        with: {name: cross-aot-reference-closure, path: studies/wasm-port}
+      - name: Verify exact same source bytes
+        run: |
+          sha256sum -c recovery/ci-source-sha256.txt
+          test "$(cat project/wasm-profile)" = "$PROGRED_WASM_PROFILE"
+          test "$(cat project/wasm-text-backend)" = "$PROGRED_WASM_TEXT"
+          test "$(cat project/wasm-domain-fixtures)" = "$PROGRED_WASM_DOMAINS"
+          test "$(cat project/wasm-source-reader)" = "$PROGRED_WASM_SOURCE_READER"
+          if [ "$PROGRED_WASM_PROFILE" = current ]; then
+            test -s project/wasm-production-overlay.json
+            test -s project/wasm-projection-overlay.json
+            cmp project/Progred/Cards.lean "$GITHUB_WORKSPACE/Progred/Cards.lean"
+            cmp project/examples/fidget-cube.gid "$GITHUB_WORKSPACE/examples/fidget-cube.gid"
+            python3 recovery/verify-token-source.py "$GITHUB_WORKSPACE/Progred/GidText/Token.lean" project/Progred/GidText/Token.lean
+          else
+            test ! -e project/wasm-production-overlay.json
+            test ! -e project/wasm-projection-overlay.json
+          fi
+          test -s project/ci-closure.json
+          test -s project/out/Progred/WasmExecutable.olean
+          test -s aot-spike/generated/Progred.WasmExecutable.c
+      - uses: actions/cache/restore@v4
+        id: wasm-toolchain
+        with:
+          path: |
+            studies/wasm-port/toolchain-wasm
+            studies/wasm-port/emsdk/upstream
+          key: progred-wasm-5d69741-em4.0.22-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('studies/wasm-port/recovery/fetch-toolchains.sh', 'studies/wasm-port/recovery/fetch-emsdk.sh') }}
+      - name: Obtain pinned Wasm compiler and SDK
+        if: steps.wasm-toolchain.outputs.cache-hit != 'true'
+        run: |
+          bash recovery/fetch-toolchains.sh wasm
+          bash recovery/fetch-emsdk.sh
+          find toolchain-wasm -type f ! -name ci-file-sha256.txt -print0 | sort -z | xargs -0 sha256sum > toolchain-wasm/ci-file-sha256.txt
+      - name: Configure SDK for this checkout
+        run: |
+          sha256sum -c toolchain-wasm/ci-file-sha256.txt --quiet
+          cat > emsdk/local-config.py <<CONFIG
+          LLVM_ROOT = '$PWD/emsdk/upstream/bin'
+          BINARYEN_ROOT = '$PWD/emsdk/upstream'
+          EMSCRIPTEN_ROOT = '$PWD/emsdk/upstream/emscripten'
+          NODE_JS = ['$(command -v node)']
+          CACHE = '$PWD/emsdk/upstream/emscripten/cache'
+          CONFIG
+          EM_CONFIG="$PWD/emsdk/local-config.py" emsdk/upstream/emscripten/emcc --version
+      - name: Fix runtime and build libuv
+        run: |
+          set -o pipefail
+          python3 -u recovery/measured.py bash recovery/fix-runtime.sh 2>&1 | tee recovery/ci-runtime-fix.log
+          python3 -u recovery/measured.py bash recovery/build-libuv.sh 2>&1 | tee recovery/ci-libuv.log
+      - name: Original and corrected runtime regression
+        run: |
+          set -o pipefail
+          python3 -u recovery/measured.py bash recovery/verify-wasm-runtime.sh 2>&1 | tee recovery/ci-runtime-regression.log
+      - name: Corrected compiler and actual dynamic Lean control
+        run: |
+          set -o pipefail
+          python3 -u recovery/measured.py bash recovery/relink-fixed-shell.sh 2>&1 | tee recovery/ci-slim-link.log
+          python3 recovery/check-link-symbols.py recovery/ci-slim-link.log
+          python3 browser-spike/prepare-manifests.py --require-aot
+          python3 browser-spike/pack.py init
+          WASM_PAGE='probe.html?kind=init&assetBase=/aot-spike/fixed-shell' python3 -u recovery/measured.py python3 -u browser-spike/run.py 2>&1 | tee recovery/ci-browser-init.log
+          cp browser-spike/probe-result.png browser-spike/fixed-init-verified.png
+      - uses: actions/download-artifact@v4
+        with:
+          name: cross-aot-variants
+          path: studies/wasm-port/recovery/object-cache-cross-variants
+      - name: Install fresh checked variant17 into baseline closure
+        run: python3 -u recovery/object-cache-install.py 17
+      - uses: actions/download-artifact@v4
+        with:
+          name: cross-aot-cold-manifest
+          path: studies/wasm-port/recovery/cross-cold-input
+      - name: Begin cross-run cache restore timing
+        run: python3 recovery/object-cache-check.py restore-start
+      - uses: actions/cache/restore@v4
+        id: cross-objects
+        with:
+          path: studies/wasm-port/aot-spike/content-object-cache
+          key: ${{ needs.cold.outputs.cache_key }}
+          fail-on-cache-miss: true
+      - name: Confirm actual exact-key restore and record transfer
+        env:
+          CACHE_HIT: ${{ steps.cross-objects.outputs.cache-hit }}
+          PROGRED_STUDY_CACHE_KEY: ${{ needs.cold.outputs.cache_key }}
+        run: |
+          test "$CACHE_HIT" = true
+          python3 recovery/object-cache-check.py restore-end
+      - name: Warm separate runner exact object manifest comparison
+        run: |
+          set -o pipefail
+          python3 -u recovery/measured.py python3 -u recovery/object-cache-compile.py 2>&1 | tee recovery/ci-cross-warm.log
+          python3 recovery/object-cache-check.py warm
+      - name: Real editor, probe24 and byte-identical cross-run relink
+        run: |
+          bash recovery/object-cache-editor.sh 24 warm
+          python3 recovery/object-cache-check.py finish-warm
+      - name: Install fresh proof-checked body29 and require exactly one miss
+        run: |
+          set -o pipefail
+          python3 recovery/object-cache-install.py 29
+          python3 -u recovery/measured.py python3 -u recovery/object-cache-compile.py 2>&1 | tee recovery/ci-cross-changed.log
+          python3 recovery/object-cache-check.py changed
+      - name: Fresh linked body29, actual probe36 and real editor regression
+        run: |
+          bash recovery/object-cache-editor.sh 36 changed
+          python3 recovery/object-cache-check.py finish-changed
+      # No save from changed experimental runtime, no release/app uploads.
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cross-aot-warm-evidence
+          retention-days: 3
+          compression-level: 3
+          if-no-files-found: warn
+          path: |
+            studies/wasm-port/recovery/ci-*.log
+            studies/wasm-port/recovery/ci-content-object-cache.json
+            studies/wasm-port/recovery/cross-*.json
+            studies/wasm-port/browser-spike/editor-evidence.json

@@ -140,6 +140,10 @@
       [
         "    s=replace_once(s,browser_ready if browser_ready in s else old_ready,new_ready)\n",
         "    if switch_shape:\n        new_ready=replace_once(new_ready,\"Boolean(m.sourceReader)!==sourceReader)\",\"Boolean(m.sourceReader)!==sourceReader||Boolean(m.liveSwitch)!==liveSwitchPin)\")\n        new_ready=replace_once(new_ready,\"document.querySelector('header em').textContent\",\"liveSwitch=liveSwitchPin;document.querySelector('header em').textContent\")\n    s=replace_once(s,browser_ready if browser_ready in s else old_ready,new_ready)\n"
+      ],
+      [
+        "        s=replace_once(s,\"a.download=docName+'.gid';\",\"a.download=docName+'.gid';\")",
+        "        export_anchor=\"a.download=name+'.gid';\" if switch_shape else \"a.download=docName+'.gid';\"\n        s=replace_once(s,export_anchor,export_anchor)"
       ]
     ]
   },
