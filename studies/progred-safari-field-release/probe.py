@@ -205,6 +205,14 @@ def audit_pthread_blob(root,manifest,origin,requests,responses):
 CUBE_BASE="2ef7c57dd2db8f6f0d776949535cba2d1d4e31a788165821acf51f113907cb99"
 CUBE_EDIT="b2f4a074ad436776bcf64105312ea0da60375f65cfdfa987d9393063afc77a48"
 ORB_FIDGET="25f8baa620a0117f24ba98f52877c11b0397a273072eec39146617bbd4bf61d0"
+# Packed authored GIDs are not necessarily the canonical writer's bytes.
+# Exact Lean 4.34 GidText.parse/write(Builtin.library) on this pinned ZIP,
+# repeated twice and re-parsed to verify canonical idempotence. Cube baseline
+# independently matches actual successful Chromium six-domain initial + undo.
+CANONICAL_GID={
+    "fidget-cube":(62465,"58de523727e041687ca828e02e57c981bfe91ce38c597ec3717b7acd0a2235c1"),
+    "woven-orb":(16443,"9c9cf248b96965197bf123b7a6dd64e18047d4b838bae6da1517c6eadb9c241d"),
+}
 
 def wait_field(page,slug,mode,expected,dirty=False,timeout=300):
     return poll(page,"""async ({slug,mode,expected,dirty})=>{
@@ -240,9 +248,15 @@ def wait_field(page,slug,mode,expected,dirty=False,timeout=300):
 def real_field(page,out,slug,mode,expected_gid):
     with page.expect_download(timeout=90000) as d:page.locator("#export").click()
     assert d.value.suggested_filename==slug+".gid"
-    original=d.value.path().read_bytes();assert original==expected_gid
+    original=d.value.path().read_bytes()
+    expected_bytes,expected_sha=CANONICAL_GID[slug]
+    actual_sha=hashlib.sha256(original).hexdigest()
+    canonical={"initialBytes":len(original),"initialSha256":actual_sha,
+        "expectedCanonicalBytes":expected_bytes,"expectedCanonicalSha256":expected_sha,
+        "rawFixtureBytes":len(expected_gid),"rawFixtureSha256":hashlib.sha256(expected_gid).hexdigest()}
+    assert len(original)==expected_bytes and actual_sha==expected_sha,canonical
     if mode=="fidget":
-        return {"verified":True,"exactInitialGid":True}
+        return {"verified":True,"exactCanonicalInitialGid":True,**canonical}
     hit=page.evaluate("""async ()=>{
       const q=await window.__compatEvidence.read(),f=q.frame,cv=document.querySelector('#cv'),r=cv.getBoundingClientRect();
       const a=q.texts.find(t=>t.text==='size · mm'&&t.y<f.height);
@@ -265,7 +279,7 @@ def real_field(page,out,slug,mode,expected_gid):
     page.screenshot(path=str(out/"undo.png"))
     with page.expect_download(timeout=90000) as d:page.locator("#export").click()
     assert d.value.path().read_bytes()==original
-    return {"verified":True,"after":edited,"undo":restored,"exactUndo":True,"initialSha256":hashlib.sha256(original).hexdigest(),"changedSha256":hashlib.sha256(changed).hexdigest()}
+    return {"verified":True,"after":edited,"undo":restored,"exactUndo":True,"exactCanonicalInitialGid":True,**canonical,"changedSha256":hashlib.sha256(changed).hexdigest()}
 
 def audit_all_blobs(root,manifest,origin,requests,responses,mode):
     # WebKit misclassifies Worker script loads as xhr. The earlier exact
