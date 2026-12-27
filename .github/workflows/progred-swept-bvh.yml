@@ -1,0 +1,115 @@
+name: Progred exact swept-volume BVH study
+on:
+  push:
+    branches: [dot/complete-progred]
+    paths:
+      - '.github/workflows/progred-swept-bvh.yml'
+      - 'studies/progred-swept-bvh/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: progred-swept-bvh-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  native:
+    if: github.ref == 'refs/heads/dot/complete-progred'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      LEAN_NUM_THREADS: "2"
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0, persist-credentials: false}
+      - name: Exact residual-bound synthetic self-test before native compilation
+        run: |
+          node --version
+          node studies/progred-swept-bvh/compare.cjs --self-test
+      - name: Stage pinned actual editor source
+        run: |
+          set -euo pipefail
+          snapshot=c638383bb80fbe2ea0768276f76504f592c45721
+          mkdir sweep-native
+          git archive "$snapshot" | tar -xf - -C sweep-native
+          mkdir -p sweep-native/sweep-evidence
+          printf '%s\n' "$snapshot" > sweep-native/sweep-evidence/source-commit.txt
+          git rev-parse "$snapshot^{tree}" > sweep-native/sweep-evidence/source-tree.txt
+          git show "$snapshot:examples/fidget-cube.gid" | cmp - sweep-native/examples/fidget-cube.gid
+          test "$(git rev-parse "$snapshot:studies/progred-field-wasm-kernel/kernel.cjs")" = 4dc37c2b158eea1f1f0840e099f54d9c9baf1ce7
+          git show "$snapshot:studies/progred-field-wasm-kernel/kernel.cjs" | cmp - sweep-native/studies/progred-field-wasm-kernel/kernel.cjs
+          test ! -e sweep-native/Spike/SweptVolumeExport.lean
+          cp studies/progred-swept-bvh/SweptVolumeExport.lean sweep-native/Spike/SweptVolumeExport.lean
+          cat >> sweep-native/lakefile.lean <<'EOF'
+
+          /-- Isolated native flat swept-volume and raster reference exporter. -/
+          lean_exe swept_volume_export where
+            root := `Spike.SweptVolumeExport
+            supportInterpreter := true
+          EOF
+          (
+            cd sweep-native
+            sha256sum lean-toolchain lakefile.lean Spike/SweptVolumeExport.lean Progred/CamExport.lean Progred/Symbolic.lean Progred/CAD.lean Progred/Toolpaths.lean Progred/Prelude.lean examples/fidget-cube.gid > sweep-evidence/input-sha256.txt
+          )
+      - name: Host prerequisites
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends build-essential zstd libharfbuzz-dev libicu-dev pkg-config python3-venv
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/lean-4.34.0-linux.tar.zst
+          key: lean-native-caaa98356098c85dc0fcbbd28e1ec66f39eb6551829972b752ff20e1286b646b
+      - name: Verify exact official native toolchain
+        run: |
+          set -euo pipefail
+          test "$(cat sweep-native/lean-toolchain)" = 'leanprover/lean4:v4.34.0'
+          archive="$RUNNER_TEMP/lean-4.34.0-linux.tar.zst"
+          if [ ! -f "$archive" ]; then
+            curl --fail --location --retry 3 https://github.com/leanprover/lean4/releases/download/v4.34.0/lean-4.34.0-linux.tar.zst --output "$archive"
+          fi
+          echo "caaa98356098c85dc0fcbbd28e1ec66f39eb6551829972b752ff20e1286b646b  $archive" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/lean-native"
+          tar --zstd -xf "$archive" -C "$RUNNER_TEMP/lean-native" --strip-components=1
+          "$RUNNER_TEMP/lean-native/bin/lean" --version | grep -F 'version 4.34.0'
+          echo "$RUNNER_TEMP/lean-native/bin" >> "$GITHUB_PATH"
+      - name: Build actual typed base, cutter rows and exact Lean flat reference
+        working-directory: sweep-native
+        run: |
+          set -euo pipefail
+          lean --version | tee sweep-evidence/lean-version.txt
+          lake build swept_volume_export 2>&1 | tee sweep-evidence/native-build.log
+          .lake/build/bin/swept_volume_export examples/fidget-cube.gid sweep-evidence 2>&1 | tee sweep-evidence/native-export.log
+          sha256sum -c sweep-evidence/input-sha256.txt
+      - name: Exact native reference and same-resolution flat vs BVH CPU timing
+        run: |
+          set -euo pipefail
+          node --version | tee sweep-native/sweep-evidence/node-version.txt
+          sha256sum studies/progred-swept-bvh/sweep-core.js studies/progred-swept-bvh/compare.cjs sweep-native/studies/progred-field-wasm-kernel/kernel.cjs > sweep-native/sweep-evidence/study-sha256.txt
+          node studies/progred-swept-bvh/compare.cjs sweep-native/sweep-evidence sweep-native/studies/progred-field-wasm-kernel/kernel.cjs 2>&1 | tee sweep-native/sweep-evidence/comparison.log
+          python3 - <<'PY'
+          import json
+          p=json.load(open("sweep-native/sweep-evidence/verified.json"))
+          assert p["verified"] and len(p["cases"])==3 and p["undo"]["exactUndo"]
+          assert p["cases"][0]["setup"]["segments"]==7776
+          assert p["cases"][1]["setup"]["segments"]==16416
+          for c in p["cases"]:
+            assert c["points"]>1000 and c["small"]["referenceRays"]==256
+            assert c["levels"][0]["resolution"]==96 and c["levels"][0]["flatParity"]
+            assert c["levels"][1]["resolution"]==160
+          PY
+      - name: Real Chromium Worker prerequisites
+        run: |
+          python3 -m venv "$RUNNER_TEMP/swept-browser"
+          "$RUNNER_TEMP/swept-browser/bin/pip" install 'playwright==1.55.0'
+          "$RUNNER_TEMP/swept-browser/bin/playwright" install --with-deps chromium
+      - name: Real browser Worker exact transferred image bytes
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/swept-browser/bin/python" -u studies/progred-swept-bvh/run-browser.py sweep-native/sweep-evidence 2>&1 | tee sweep-native/sweep-evidence/browser.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: progred-swept-bvh-evidence
+          retention-days: 3
+          compression-level: 3
+          if-no-files-found: warn
+          path: sweep-native/sweep-evidence/

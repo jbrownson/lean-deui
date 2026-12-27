@@ -1,0 +1,51 @@
+name: Progred exact production WebKit compatibility
+on:
+  push:
+    branches: [dot/complete-progred]
+    paths:
+      - 'studies/progred-safari-production/**'
+      - '.github/workflows/progred-safari-production.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  production-bytes:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-24.04, browser: chromium}
+          - {os: ubuntu-24.04, browser: webkit}
+          - {os: macos-15, browser: webkit}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - name: Install exact Playwright version
+        run: |
+          python -m pip install 'playwright==1.55.0'
+          if [ "${{ runner.os }}" = Linux ]; then
+            python -m playwright install --with-deps "${{ matrix.browser }}"
+          else
+            python -m playwright install "${{ matrix.browser }}"
+          fi
+      - name: Verify and unpack pinned production artifact without modifying it
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python studies/progred-safari-production/verify-release.py studies/progred-safari-production/pin.json safari-production
+      - name: Actual startup, responsive math, physical edit, GID export and exact undo
+        run: |
+          python -u studies/progred-safari-production/probe.py --browser "${{ matrix.browser }}" --release safari-production/release --out safari-production/evidence
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: safari-production-${{ matrix.browser }}-${{ runner.os }}
+          retention-days: 3
+          compression-level: 3
+          path: |
+            safari-production/provenance.json
+            safari-production/evidence
