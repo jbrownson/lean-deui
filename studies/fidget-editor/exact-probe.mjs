@@ -89,24 +89,33 @@ async function exactF64Probe(){
     };
     if(Number(qp.get('exactDelay'))>0){
         requireCheck(supported,'stale test requires supported field');
-        const count=frame.field.requested,c=await edit(sizeLabel,size,36),deadline=performance.now()+60000;
-        while(frame.field.requested===count&&performance.now()<deadline){
-            if(!frame.busy)throw Error('No new deferred exact request');
+        const bits=new DataView(new ArrayBuffer(8));bits.setFloat64(0,36,true);
+        const changedSizeBits=bits.getBigUint64(0,true).toString();
+        const c=await edit(sizeLabel,size,36),deadline=performance.now()+60000;
+        const debug=()=>JSON.stringify({field:frame?.field,events:fidgetEvents}).slice(-5000);
+        const heldTicket=()=>fidgetEvents.findLast(e=>e.held&&e.backend==='exact-f64'&&
+            e.session===frame.field.session&&e.generation===frame.field.generation&&
+            BigInt(e.serial)>BigInt(base.event.serial)&&e.sizeBits===changedSizeBits);
+        while(!heldTicket()&&performance.now()<deadline){
+            if(!frame.busy)throw Error('No held actual changed-size analytic result '+debug());
             await new Promise(r=>setTimeout(r,20));
         }
-        requireCheck(frame.field.requested>count,'new exact request not issued');
-        const obsolete=frame.field.generation,ack=await undo();const cut=performance.now();
+        const obsolete=heldTicket();
+        requireCheck(obsolete,'actual computed changed-size result was not held '+debug());
+        const same=e=>e.session===obsolete.session&&e.generation===obsolete.generation&&e.serial===obsolete.serial;
+        const ack=await undo(),cut=performance.now();
+        requireCheck(frame.field.generation!==obsolete.generation,'actual undo did not supersede held ticket '+debug());
         await window.editor.waitReady();
         const restored=await send([],'export'),after=await actual(true);
         requireCheck(restored.document===original.document&&after.hash===base.hash,'rapid undo failed exact GID or Lean parity');
-        while(!fidgetEvents.some(e=>e.generation===obsolete&&e.stale)&&performance.now()<cut+5000)
+        while(!fidgetEvents.some(e=>same(e)&&e.stale)&&performance.now()<cut+5000)
             await new Promise(r=>setTimeout(r,25));
-        requireCheck(fidgetEvents.some(e=>e.generation===obsolete&&e.stale),'delayed exact result not observed stale');
-        requireCheck(!fidgetEvents.some(e=>e.generation===obsolete&&e.ok),'obsolete exact result delivered');
+        requireCheck(fidgetEvents.some(e=>same(e)&&e.stale),'held exact result not observed stale '+debug());
+        requireCheck(!fidgetEvents.some(e=>same(e)&&e.ok),'obsolete exact ticket delivered '+debug());
         requireCheck(c.ack<5000&&ack<5000,'input blocked on analytic worker');
         progressObserver=null;
-        return {verified:true,textBackend,staleDropped:true,deliberateOwnerDelay:true,obsolete,inputAckMs:c.ack,undoAckMs:ack,
-          exactGidUndo:true,base,after,events:fidgetEvents,timing:window.editor.timing};
+        return {verified:true,textBackend,staleDropped:true,deliberateOwnerDelay:true,obsolete,
+            inputAckMs:c.ack,undoAckMs:ack,exactGidUndo:true,base,after,events:fidgetEvents,timing:window.editor.timing};
     }
     const trials=[];
     try{

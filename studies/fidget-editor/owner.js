@@ -39,12 +39,14 @@ class FieldOwner{
   constructor(){
     this.session=null;this.generation=null;this.active=null;this.latest=null;
     this.worker=null;this.workerBackend=null;this.workerSession=null;this.disabled=false;this.bootMs=0;
+    this.testBaseSize=null;this.testHeld=null;
   }
   current(q){return q.session===this.session&&q.generation===this.generation}
   frame(f){
     if(!f)return;
-    if(this.session!==f.session){this.session=f.session;this.disabled=false}
+    if(this.session!==f.session){this.session=f.session;this.disabled=false;this.testBaseSize=null}
     this.generation=f.generation;
+    if(this.testHeld&&!this.current(this.testHeld.q))this.testHeld.release();
     if(this.latest&&!this.current(this.latest))this.latest=null;
     if(!f.enabled){this.latest=null;return;}
     if(f.request){
@@ -95,6 +97,17 @@ class FieldOwner{
       check(Module._progred_fidget_ingest(meta,ptr,n),'analytic binary reply');
     }finally{if(ptr)Module._free(ptr);Module._free(meta)}
   }
+  holdExactResult(q){
+    // Test-only positive handshake: actual validated result is now held on
+    // owner, released by real generation advance or bounded timeout.
+    return new Promise(resolve=>{
+      let timer;
+      const release=()=>{clearTimeout(timer);if(this.testHeld?.q===q)this.testHeld=null;resolve()};
+      this.testHeld={q,release};
+      timer=setTimeout(release,Math.min(5000,Math.max(1000,exactDelay*3)));
+      post('fieldReady',{event:{session:q.session,generation:q.generation,serial:q.serial,backend:q.backend,sizeBits:q.sizeBits,held:true}});
+    });
+  }
   async pump(){
     if(this.active||!this.latest)return;
     const q=this.latest;this.latest=null;this.active=q;const start=performance.now();
@@ -103,8 +116,6 @@ class FieldOwner{
       const w=await this.boot(q);
       if(!this.current(q))return;
       const r=await receive(w,5000,()=>w.postMessage({op:'render',request:q,verify:q.backend==='fidget'&&fidgetVerify,delay:q.backend==='fidget'?fidgetDelay:0}));
-      // Deliberate owner-side test delay does not change the verified exact worker bytes.
-      if(q.backend==='exact-f64'&&exactDelay)await new Promise(r=>setTimeout(r,exactDelay));
       if(!this.current(q)){post('fieldReady',{event:{session:q.session,generation:q.generation,serial:q.serial,backend:q.backend,stale:true}});return}
       // A correctly correlated request-local numerical/validation rejection
       // is not a broken runtime: allow the next edited field to try again.
@@ -117,9 +128,12 @@ class FieldOwner{
       if(r.op!=='result'||!sameField(q,r.request)||!r.ok||
          !(r.rgba instanceof Uint8Array)||r.rgba.byteLength!==q.resolution*q.resolution*4||
          (q.backend==='fidget'&&fidgetVerify&&r.audit!==true))throw Error(r.error||'Fidget invalid/mismatched result');
+      if(q.backend==='exact-f64'&&exactDelay&&this.testBaseSize!==null&&q.sizeBits!==this.testBaseSize)
+        await this.holdExactResult(q);
       const hash=await digest(r.rgba),graphHash=await digest(new TextEncoder().encode(q.graph));
       if(!this.current(q)){post('fieldReady',{event:{session:q.session,generation:q.generation,serial:q.serial,backend:q.backend,stale:true}});return}
       const t=performance.now();this.ingest(q,true,r.rgba,'');
+      if(q.backend==='exact-f64'&&this.testBaseSize===null)this.testBaseSize=q.sizeBits;
       post('fieldReady',{event:{session:q.session,generation:q.generation,serial:q.serial,
         ok:true,resolution:q.resolution,requestedResolution:q.requestedResolution,backend:q.backend,sizeBits:q.sizeBits,material:q.material,hash,graphHash,scaleBits:q.scaleBits,rgb:q.rgb,cacheHit:r.cacheHit,audit:r.audit,
         renderMs:r.renderMs,auditMs:r.auditMs,bootMs:this.bootMs,ingestMs:performance.now()-t,
