@@ -1,4 +1,7 @@
-const fidgetEnabled=qp.get('fidget')==='1';
+const exactEnabled=qp.get('fieldBackend')==='exact-f64';
+const fidgetEnabled=!exactEnabled&&qp.get('fidget')==='1';
+const analyticMode=exactEnabled?2:fidgetEnabled?1:0;
+const exactDelay=Math.max(0,Math.min(2000,Number(qp.get('exactDelay'))||0))|0;
 const fidgetVerify=qp.get('fidgetVerify')==='1';
 const fidgetDelay=Math.max(0,Math.min(2000,Number(qp.get('fidgetDelay'))||0))|0;
 const FIELD_KEYS=['session','generation','serial','graph','backend','sizeBits','material','requestedResolution','resolution','scaleBits','rgb'];
@@ -35,37 +38,46 @@ function receive(w,ms,send){
 class FieldOwner{
   constructor(){
     this.session=null;this.generation=null;this.active=null;this.latest=null;
-    this.worker=null;this.disabled=false;this.bootMs=0;
+    this.worker=null;this.workerBackend=null;this.workerSession=null;this.disabled=false;this.bootMs=0;
   }
   current(q){return q.session===this.session&&q.generation===this.generation}
   frame(f){
-    if(!f||!f.enabled)return;
+    if(!f)return;
     if(this.session!==f.session){this.session=f.session;this.disabled=false}
     this.generation=f.generation;
     if(this.latest&&!this.current(this.latest))this.latest=null;
+    if(!f.enabled){this.latest=null;return;}
     if(f.request){
       const q=f.request;
-      if(!this.current(q))return;
+      if(!this.current(q)||q.backend!==f.backend)return;
       this.latest=q;this.pump();
     }
   }
-  async boot(){
-    if(this.worker)return this.worker;
-    if(this.disabled)throw Error('Fidget disabled after host/asset failure');
+  async boot(q){
+    if(this.worker&&this.workerBackend===q.backend&&this.workerSession===q.session)return this.worker;
+    if(this.worker){this.worker.terminate();this.worker=null}
+    if(this.disabled)throw Error('Analytic backend disabled after host/asset failure');
     const start=performance.now(),p='/browser-spike/fidget-assets/';
-    // Manifest is embedded in this generated owner; the static pack must
-    // separately pin the owner and all three actual asset bytes.
-    const [source,glue,wasm]=await Promise.all([
-      asset(FIELD_ASSETS.worker,p+'fidget-worker.mjs',1000000),
-      asset(FIELD_ASSETS.glue,p+'geometry_spike.js',2000000),
-      asset(FIELD_ASSETS.wasm,p+'geometry_spike_bg.wasm',16000000)
-    ]);
+    let source,initMessage,transfer=[];
+    if(q.backend==='exact-f64'){
+      source=await asset(FIELD_ASSETS.exact,p+'exact-f64-worker.mjs',1000000);
+      initMessage={op:'init'};
+    }else if(q.backend==='fidget'){
+      let glue,wasm;
+      [source,glue,wasm]=await Promise.all([
+        asset(FIELD_ASSETS.worker,p+'fidget-worker.mjs',1000000),
+        asset(FIELD_ASSETS.glue,p+'geometry_spike.js',2000000),
+        asset(FIELD_ASSETS.wasm,p+'geometry_spike_bg.wasm',16000000)
+      ]);
+      initMessage={op:'init',glue:glue.buffer,wasm:wasm.buffer};
+      transfer=[glue.buffer,wasm.buffer];
+    }else throw Error('Unknown selected analytic backend');
     const blob=URL.createObjectURL(new Blob([source],{type:'text/javascript'}));
     const w=new Worker(blob,{type:'module'});
     try{
-      const r=await receive(w,5000,()=>w.postMessage({op:'init',glue:glue.buffer,wasm:wasm.buffer},[glue.buffer,wasm.buffer]));
-      if(r.op!=='ready')throw Error(r.error||'Fidget worker init failed');
-      this.worker=w;this.bootMs=performance.now()-start;
+      const r=await receive(w,5000,()=>w.postMessage(initMessage,transfer));
+      if(r.op!=='ready'||(q.backend==='exact-f64'&&r.backend!=='exact-f64'))throw Error(r.error||'Analytic worker init failed');
+      this.worker=w;this.workerBackend=q.backend;this.workerSession=q.session;this.bootMs=performance.now()-start;
       return w;
     }catch(e){w.terminate();throw e}
     finally{URL.revokeObjectURL(blob)}
@@ -88,36 +100,38 @@ class FieldOwner{
     const q=this.latest;this.latest=null;this.active=q;const start=performance.now();
     try{
       if(!this.current(q))return;
-      const w=await this.boot();
+      const w=await this.boot(q);
       if(!this.current(q))return;
-      const r=await receive(w,5000,()=>w.postMessage({op:'render',request:q,verify:fidgetVerify,delay:fidgetDelay}));
-      if(!this.current(q)){post('fieldReady',{event:{session:q.session,generation:q.generation,serial:q.serial,stale:true}});return}
+      const r=await receive(w,5000,()=>w.postMessage({op:'render',request:q,verify:q.backend==='fidget'&&fidgetVerify,delay:q.backend==='fidget'?fidgetDelay:0}));
+      // Deliberate owner-side test delay does not change the verified exact worker bytes.
+      if(q.backend==='exact-f64'&&exactDelay)await new Promise(r=>setTimeout(r,exactDelay));
+      if(!this.current(q)){post('fieldReady',{event:{session:q.session,generation:q.generation,serial:q.serial,backend:q.backend,stale:true}});return}
       // A correctly correlated request-local numerical/validation rejection
       // is not a broken runtime: allow the next edited field to try again.
       if(r.op==='result'&&sameField(q,r.request)&&r.ok===false&&r.fallback===true){
         if(r.fatal){this.worker?.terminate();this.worker=null}
         this.ingest(q,false,null,r.error||'Fidget request rejected');
-        post('fieldReady',{event:{session:q.session,generation:q.generation,serial:q.serial,ok:false,error:msg(r.error)}});
+        post('fieldReady',{event:{session:q.session,generation:q.generation,serial:q.serial,backend:q.backend,ok:false,error:msg(r.error)}});
         return;
       }
       if(r.op!=='result'||!sameField(q,r.request)||!r.ok||
          !(r.rgba instanceof Uint8Array)||r.rgba.byteLength!==q.resolution*q.resolution*4||
-         (fidgetVerify&&r.audit!==true))throw Error(r.error||'Fidget invalid/mismatched result');
+         (q.backend==='fidget'&&fidgetVerify&&r.audit!==true))throw Error(r.error||'Fidget invalid/mismatched result');
       const hash=await digest(r.rgba),graphHash=await digest(new TextEncoder().encode(q.graph));
-      if(!this.current(q)){post('fieldReady',{event:{session:q.session,generation:q.generation,serial:q.serial,stale:true}});return}
+      if(!this.current(q)){post('fieldReady',{event:{session:q.session,generation:q.generation,serial:q.serial,backend:q.backend,stale:true}});return}
       const t=performance.now();this.ingest(q,true,r.rgba,'');
       post('fieldReady',{event:{session:q.session,generation:q.generation,serial:q.serial,
         ok:true,resolution:q.resolution,requestedResolution:q.requestedResolution,backend:q.backend,sizeBits:q.sizeBits,material:q.material,hash,graphHash,scaleBits:q.scaleBits,rgb:q.rgb,cacheHit:r.cacheHit,audit:r.audit,
         renderMs:r.renderMs,auditMs:r.auditMs,bootMs:this.bootMs,ingestMs:performance.now()-t,
-        effectMs:performance.now()-start,memory:r.memory}});
+        effectMs:performance.now()-start,memory:r.memory,metrics:r.metrics??null}});
     }catch(e){
       console.error('Analytic worker/ingress failure',msg(e),String(e?.stack||'').slice(0,2000));
-      this.worker?.terminate();this.worker=null;this.disabled=true;
+      this.worker?.terminate();this.worker=null;if(this.current(q))this.disabled=true;
       if(this.current(q)){
         try{this.ingest(q,false,null,msg(e))}
         catch(f){console.error('Fidget fallback ingress failed',msg(f))}
-        post('fieldReady',{event:{session:q.session,generation:q.generation,serial:q.serial,ok:false,error:msg(e)}});
-      }else post('fieldReady',{event:{session:q.session,generation:q.generation,serial:q.serial,stale:true,error:msg(e)}});
+        post('fieldReady',{event:{session:q.session,generation:q.generation,serial:q.serial,backend:q.backend,ok:false,error:msg(e)}});
+      }else post('fieldReady',{event:{session:q.session,generation:q.generation,serial:q.serial,backend:q.backend,stale:true,error:msg(e)}});
     }finally{this.active=null;this.pump()}
   }
 }

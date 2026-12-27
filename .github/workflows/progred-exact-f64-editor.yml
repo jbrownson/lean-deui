@@ -1,0 +1,253 @@
+name: Progred actual editor exact-F64 analytic study
+on:
+  push:
+    branches: [dot/complete-progred]
+    paths: ['.github/workflows/progred-exact-f64-editor.yml', 'studies/fidget-editor/**', 'studies/progred-field-wasm-browser/**', 'studies/progred-field-wasm-kernel/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  PROGRED_WASM_PROFILE: current
+  PROGRED_WASM_TEXT: browser
+  PROGRED_WASM_DOMAINS: '0'
+  PROGRED_WASM_SOURCE_READER: '0'
+concurrency:
+  group: progred-exact-f64-editor-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+
+  lean32:
+    if: github.ref == 'refs/heads/dot/complete-progred'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    defaults:
+      run: {shell: bash, working-directory: stock-host/studies/wasm-port}
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0, persist-credentials: false}
+      - uses: actions/checkout@v4
+        with: {ref: '4d62c0a9edb17eb30c3af712b672e0b625ef86ef', path: stock-host, fetch-depth: 0, persist-credentials: false}
+      - name: Host prerequisites
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends zstd unzip python3-venv binutils patch
+          python3 -m venv "$RUNNER_TEMP/progred-venv"
+          "$RUNNER_TEMP/progred-venv/bin/pip" install 'fonttools==4.59.2'
+          echo "$RUNNER_TEMP/progred-venv/bin" >> "$GITHUB_PATH"
+          df -h .; free -h
+      - uses: actions/cache@v4
+        id: native-toolchain
+        with:
+          path: |
+            stock-host/studies/wasm-port/toolchain32
+            stock-host/studies/wasm-port/deb32
+            stock-host/studies/wasm-port/qemu
+          key: progred-i386-5d69741-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('stock-host/studies/wasm-port/recovery/fetch-toolchains.sh', 'stock-host/studies/wasm-port/recovery/fetch-i386.sh') }}
+      - name: Obtain pinned native compiler
+        if: steps.native-toolchain.outputs.cache-hit != 'true'
+        run: |
+          bash recovery/fetch-toolchains.sh native
+          bash recovery/fetch-i386.sh
+          find toolchain32 -type f ! -name ci-file-sha256.txt -print0 | sort -z | xargs -0 sha256sum > toolchain32/ci-file-sha256.txt
+      - name: Select direct i386 or QEMU
+        run: |
+          sha256sum -c toolchain32/ci-file-sha256.txt --quiet
+          chmod +x lean32
+          mode=$(python3 recovery/probe-lean32.py 2> recovery/ci-lean32-mode.log)
+          cat recovery/ci-lean32-mode.log
+          echo "PROGRED_LEAN32_MODE=$mode" >> "$GITHUB_ENV"
+          if [ "$mode" = direct ]; then jobs=2; else jobs=1; fi
+          echo "PROGRED_NATIVE_JOBS=$jobs" >> "$GITHUB_ENV"
+      - name: Reconstruct exact pinned source and current production overlay
+        run: |
+          bash recovery/prepare-project.sh "$GITHUB_WORKSPACE/stock-host"
+          python3 "$GITHUB_WORKSPACE/studies/fidget-editor/apply.py" lean "$PWD"
+          find project -type f \( -name '*.lean' -o -name '*.gid' -o -name '*.ttf' \) -not -path 'project/out/*' -print0 | sort -z | xargs -0 sha256sum > recovery/ci-source-sha256.txt
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            stock-host/studies/wasm-port/project/out
+            stock-host/studies/wasm-port/project/build-stamps
+            stock-host/studies/wasm-port/aot-spike/generated
+          key: progred-exact-f64-editor-source-${{ env.PROGRED_WASM_PROFILE }}-${{ env.PROGRED_WASM_TEXT }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            progred-exact-f64-editor-source-${{ env.PROGRED_WASM_PROFILE }}-${{ env.PROGRED_WASM_TEXT }}-
+            progred-fidget-editor-source-${{ env.PROGRED_WASM_PROFILE }}-${{ env.PROGRED_WASM_TEXT }}-
+      - name: Elaborate proofs and generate actual C
+        run: |
+          set -o pipefail
+          targets=(Progred.WasmExecutable)
+          if [ "$PROGRED_WASM_PROFILE" = current ]; then targets+=(Progred.SlimChecks); fi
+          python3 -u recovery/measured.py python3 -u build32.py -j "$PROGRED_NATIVE_JOBS" --emit-c "${targets[@]}" 2>&1 | tee recovery/ci-build32.log
+          sha256sum -c recovery/ci-source-sha256.txt
+          test -s project/out/Progred/WasmExecutable.olean
+          test -s aot-spike/generated/Progred.WasmExecutable.c
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: |
+            stock-host/studies/wasm-port/project/out
+            stock-host/studies/wasm-port/project/build-stamps
+            stock-host/studies/wasm-port/aot-spike/generated
+          key: progred-exact-f64-editor-source-${{ env.PROGRED_WASM_PROFILE }}-${{ env.PROGRED_WASM_TEXT }}-${{ github.run_id }}-${{ github.run_attempt }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: lean32-exact-f64-editor-closure
+          overwrite: true
+          retention-days: 3
+          compression-level: 3
+          path: |
+            stock-host/studies/wasm-port/project/out
+            stock-host/studies/wasm-port/project/logs
+            stock-host/studies/wasm-port/project/build-stamps
+            stock-host/studies/wasm-port/aot-spike/generated
+            stock-host/studies/wasm-port/recovery/ci-*.log
+            stock-host/studies/wasm-port/recovery/ci-source-sha256.txt
+            stock-host/studies/wasm-port/project/ci-closure.json
+            stock-host/studies/wasm-port/project/wasm-profile
+            stock-host/studies/wasm-port/project/wasm-source-tree
+            stock-host/studies/wasm-port/project/wasm-text-backend
+  wasm:
+    if: github.ref == 'refs/heads/dot/complete-progred'
+    needs: lean32
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    defaults:
+      run: {shell: bash, working-directory: stock-host/studies/wasm-port}
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0, persist-credentials: false}
+      - uses: actions/checkout@v4
+        with: {ref: '4d62c0a9edb17eb30c3af712b672e0b625ef86ef', path: stock-host, fetch-depth: 0, persist-credentials: false}
+      - name: Host prerequisites and Chromium
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends zstd unzip python3-venv cmake patch
+          python3 -m venv "$RUNNER_TEMP/progred-venv"
+          "$RUNNER_TEMP/progred-venv/bin/pip" install 'fonttools==4.59.2' 'playwright==1.55.0'
+          "$RUNNER_TEMP/progred-venv/bin/playwright" install --with-deps chromium
+          echo "$RUNNER_TEMP/progred-venv/bin" >> "$GITHUB_PATH"
+          df -h .; free -h
+      - run: |
+          bash recovery/prepare-project.sh "$GITHUB_WORKSPACE/stock-host"
+          python3 "$GITHUB_WORKSPACE/studies/fidget-editor/apply.py" lean "$PWD"
+      - uses: actions/download-artifact@v4
+        with: {name: lean32-exact-f64-editor-closure, path: stock-host/studies/wasm-port}
+      - name: Verify exact same source bytes
+        run: |
+          sha256sum -c recovery/ci-source-sha256.txt
+          test "$(cat project/wasm-profile)" = "$PROGRED_WASM_PROFILE"
+          test "$(cat project/wasm-text-backend)" = "$PROGRED_WASM_TEXT"
+          if [ "$PROGRED_WASM_PROFILE" = current ]; then
+            test -s project/wasm-production-overlay.json
+            cmp project/examples/fidget-cube.gid "$GITHUB_WORKSPACE/stock-host/examples/fidget-cube.gid"
+            python3 recovery/verify-token-source.py "$GITHUB_WORKSPACE/stock-host/Progred/GidText/Token.lean" project/Progred/GidText/Token.lean
+          else
+            test ! -e project/wasm-production-overlay.json
+          fi
+          test -s project/ci-closure.json
+          test -s project/out/Progred/WasmExecutable.olean
+          test -s aot-spike/generated/Progred.WasmExecutable.c
+      - uses: actions/cache@v4
+        id: wasm-toolchain
+        with:
+          path: |
+            stock-host/studies/wasm-port/toolchain-wasm
+            stock-host/studies/wasm-port/emsdk/upstream
+          key: progred-wasm-5d69741-em4.0.22-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('stock-host/studies/wasm-port/recovery/fetch-toolchains.sh', 'stock-host/studies/wasm-port/recovery/fetch-emsdk.sh') }}
+      - name: Obtain pinned Wasm compiler and SDK
+        if: steps.wasm-toolchain.outputs.cache-hit != 'true'
+        run: |
+          bash recovery/fetch-toolchains.sh wasm
+          bash recovery/fetch-emsdk.sh
+          find toolchain-wasm -type f ! -name ci-file-sha256.txt -print0 | sort -z | xargs -0 sha256sum > toolchain-wasm/ci-file-sha256.txt
+      - name: Configure SDK for this checkout
+        run: |
+          sha256sum -c toolchain-wasm/ci-file-sha256.txt --quiet
+          cat > emsdk/local-config.py <<CONFIG
+          LLVM_ROOT = '$PWD/emsdk/upstream/bin'
+          BINARYEN_ROOT = '$PWD/emsdk/upstream'
+          EMSCRIPTEN_ROOT = '$PWD/emsdk/upstream/emscripten'
+          NODE_JS = ['$(command -v node)']
+          CACHE = '$PWD/emsdk/upstream/emscripten/cache'
+          CONFIG
+          EM_CONFIG="$PWD/emsdk/local-config.py" emsdk/upstream/emscripten/emcc --version
+      - name: Fix runtime and build libuv
+        run: |
+          set -o pipefail
+          python3 -u recovery/measured.py bash recovery/fix-runtime.sh 2>&1 | tee recovery/ci-runtime-fix.log
+          python3 -u recovery/measured.py bash recovery/build-libuv.sh 2>&1 | tee recovery/ci-libuv.log
+      - name: Original and corrected runtime regression
+        run: |
+          set -o pipefail
+          python3 -u recovery/measured.py bash recovery/verify-wasm-runtime.sh 2>&1 | tee recovery/ci-runtime-regression.log
+      - name: Corrected compiler and actual dynamic Lean control
+        run: |
+          set -o pipefail
+          python3 -u recovery/measured.py bash recovery/relink-fixed-shell.sh 2>&1 | tee recovery/ci-slim-link.log
+          python3 recovery/check-link-symbols.py recovery/ci-slim-link.log
+          python3 browser-spike/prepare-manifests.py --require-aot
+          python3 browser-spike/pack.py init
+          WASM_PAGE='probe.html?kind=init&assetBase=/aot-spike/fixed-shell' python3 -u recovery/measured.py python3 -u browser-spike/run.py 2>&1 | tee recovery/ci-browser-init.log
+          cp browser-spike/probe-result.png browser-spike/fixed-init-verified.png
+      - name: Apply isolated link/page probe overlay
+        run: python3 "$GITHUB_WORKSPACE/studies/fidget-editor/apply.py" host "$PWD"
+      - name: Assemble previously verified production-candidate exact-F64 Worker
+        run: |
+          set -euo pipefail
+          python3 "$GITHUB_WORKSPACE/studies/fidget-editor/apply.py" assets "$PWD" --exact-only | tee recovery/ci-exact-f64-assets.log
+      - name: Build actual editor objects and bounded AOT link
+        run: |
+          set -o pipefail
+          python3 -u recovery/measured.py python3 -u aot-spike/compile-objects.py --strict 2>&1 | tee recovery/ci-aot-objects.log
+          python3 -u recovery/measured.py bash recovery/link-aot-app.sh 2>&1 | tee recovery/ci-aot-link.log
+          python3 recovery/check-link-symbols.py recovery/ci-aot-link.log
+          if grep -Fq 'function signature mismatch: progred_fidget_accept' recovery/ci-aot-link.log; then echo 'Analytic ingress ABI mismatch' >&2; exit 1; fi
+          python3 browser-spike/prepare-manifests.py --require-aot
+          python3 browser-spike/pack.py aot | tee recovery/ci-aot-package.log
+      - name: Check all packed analytic worker assets and embedded manifest
+        run: python3 "$GITHUB_WORKSPACE/studies/fidget-editor/verify-assets.py" "$PWD" | tee recovery/ci-exact-f64-asset-integrity.log
+      - name: Actual supported cube edit and undo with exact Lean final pixel parity
+        run: |
+          set -euo pipefail
+          WASM_PAGE='editor.html?aot=1&forward=1&document=fidget-cube&text=browser&fieldBackend=exact-f64' python3 -u recovery/measured.py python3 -u browser-spike/run.py 2>&1 | tee recovery/ci-exact-f64-cube.log
+          python3 -c 'import json; r=json.load(open("browser-spike/editor-exact-f64-fidget-cube-perf-evidence.json")); assert r["verified"] and r["supported"] and r["exactFinalPaint"]'
+      - name: Authored unsupported cosine orb falls back to original Lean, never F32
+        run: |
+          set -euo pipefail
+          WASM_PAGE='editor.html?aot=1&forward=1&document=woven-orb&text=browser&fieldBackend=exact-f64' python3 -u recovery/measured.py python3 -u browser-spike/run.py 2>&1 | tee recovery/ci-exact-f64-orb.log
+          python3 -c 'import json; r=json.load(open("browser-spike/editor-exact-f64-woven-orb-perf-evidence.json")); assert r["verified"] and r["unsupportedFallback"] and r["exactFinalPaint"]'
+      - name: Supersede a deliberately delayed exact result via actual structured undo
+        run: |
+          set -euo pipefail
+          WASM_PAGE='editor.html?aot=1&forward=1&document=fidget-cube&text=browser&fieldBackend=exact-f64&exactDelay=1800' python3 -u recovery/measured.py python3 -u browser-spike/run.py 2>&1 | tee recovery/ci-exact-f64-stale.log
+          python3 -c 'import json; assert json.load(open("browser-spike/editor-exact-f64-fidget-cube-stale-evidence.json"))["staleDropped"]'
+      - name: Reject corrupted exact Worker asset with true Lean reference fallback
+        run: |
+          set -euo pipefail
+          target=browser-spike/fidget-assets/exact-f64-worker.mjs
+          cp "$target" "$RUNNER_TEMP/exact-original.mjs"
+          trap 'cp "$RUNNER_TEMP/exact-original.mjs" "$target"' EXIT
+          python3 -c 'import pathlib; p=pathlib.Path("browser-spike/fidget-assets/exact-f64-worker.mjs"); a=bytearray(p.read_bytes()); a[-1]^=1; p.write_bytes(a)'
+          WASM_PAGE='editor.html?aot=1&forward=1&document=fidget-cube&text=browser&fieldBackend=exact-f64&expectFallback=1' python3 -u recovery/measured.py python3 -u browser-spike/run.py 2>&1 | tee recovery/ci-exact-f64-corrupt.log
+          python3 -c 'import json; assert json.load(open("browser-spike/editor-exact-f64-fidget-cube-corrupt-evidence.json"))["exactFallback"]'
+      - name: Check all packed analytic worker assets and embedded manifest
+        run: python3 "$GITHUB_WORKSPACE/studies/fidget-editor/verify-assets.py" "$PWD" | tee recovery/ci-exact-f64-asset-integrity.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: wasm-exact-f64-editor-evidence
+          overwrite: true
+          retention-days: 3
+          compression-level: 3
+          path: |
+            stock-host/studies/wasm-port/recovery/ci-*.log
+            stock-host/studies/wasm-port/aot-spike/runtime-fixed/*.log
+            stock-host/studies/wasm-port/aot-spike/object-logs
+            stock-host/studies/wasm-port/aot-spike/app/exports.txt
+            stock-host/studies/wasm-port/browser-spike/*.png
+            stock-host/studies/wasm-port/browser-spike/*evidence*.json
+            stock-host/studies/wasm-port/browser-spike/fidget-assets
+            stock-host/studies/wasm-port/browser-spike/worker.js
+            stock-host/studies/wasm-port/browser-spike/editor.mjs
