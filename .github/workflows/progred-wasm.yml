@@ -176,6 +176,11 @@ jobs:
             test -s project/wasm-projection-overlay.json
             cmp project/Progred/Cards.lean "$GITHUB_WORKSPACE/Progred/Cards.lean"
             cmp project/Progred/LeanData.lean "$GITHUB_WORKSPACE/Progred/LeanData.lean"
+            cmp project/Progred/ProgressiveRaster.lean "$GITHUB_WORKSPACE/Progred/ProgressiveRaster.lean"
+            cmp project/Progred/Outside.lean "$GITHUB_WORKSPACE/Progred/Outside.lean"
+            # NativeField differs only at the checked browser platform stub,
+            # applied after the overlay's byte-for-byte native comparison.
+            python3 -c 'import hashlib,json,os,pathlib; m=json.load(open("project/wasm-production-overlay.json")); p="Progred/NativeField.lean"; assert hashlib.sha256((pathlib.Path(os.environ["GITHUB_WORKSPACE"])/p).read_bytes()).hexdigest()==m["files"][p]==m["analyticLightNativeVerifiedSources"][p]'
             cmp project/examples/fidget-cube.gid "$GITHUB_WORKSPACE/examples/fidget-cube.gid"
             python3 recovery/verify-token-source.py "$GITHUB_WORKSPACE/Progred/GidText/Token.lean" project/Progred/GidText/Token.lean
           else
@@ -327,7 +332,7 @@ jobs:
         run: |
           set -o pipefail
           WASM_PAGE="editor.html?aot=1&forward=1&document=fidget-cube&text=$PROGRED_WASM_TEXT&stockProduction=1" python3 -u recovery/measured.py python3 -u browser-spike/run.py 2>&1 | tee recovery/ci-stock-production-browser.log
-          python3 -c 'import json; r=json.load(open("browser-spike/editor-stock-production-evidence.json")); assert r["verified"] and r["exactStockReference"] and r["exactTypedGcode"] and r["exactGidUndo"] and r["boundedLightMemo"]'
+          python3 -c 'import json; r=json.load(open("browser-spike/editor-stock-production-evidence.json")); assert r["verified"] and r["exactStockReference"] and r["exactTypedGcode"] and r["exactGidUndo"] and r["boundedLightMemo"] and r["exactAnalyticReference"] and r["boundedAnalyticLightMemo"]'
       - uses: actions/upload-artifact@v4
         if: always()
         with:

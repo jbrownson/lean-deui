@@ -40,17 +40,23 @@ same Boolean predicate as `<` even though the evaluator elaborates it to a
 ## Reading imported Lean theorems
 
 The source reader can present the statement of an imported theorem as the
-primary reading region and its proof as an indented **Proof body**. It uses
+primary reading region and its proof as an indented, collapsible **Proof body**. It uses
 the imported parser's declaration-value boundary, not a search for `:=`
 (which can also occur inside a dependent binder or nested expression).
 A successful split retains every byte of the original source, including
 comments, modifiers and whitespace. Unrecognized, recovered, or
 token-edited declaration boundaries fall back to the full source projection.
 
-The editable declaration heading and syntax tree, and resolved
-*Uses at import* references, keep their original slots and GID identities.
-The heading can repeat the name in the statement; it remains a selectable
-name, not ornamental text. The proof body is a reading aid, not an assertion
+The source reader groups actual parser binders and the conclusion on
+separate hierarchical rows when their parser structure and trivia permit.
+It never hides or reorders binders. The editable declaration heading
+is demoted to a selectable metadata row after the theorem, and its
+syntax tree and resolved *Uses at import* references retain their
+original slots and GID identities. Proof disclosure is the host record's
+existing pane-local fold; click the triangle or use Ctrl-Up/Ctrl-Down
+on its owner. The body contains derived presentation only. Layouts
+with real editable parts cannot hide them through this control.
+Folding does not edit or duplicate source, and does not consume undo. The proof body is a reading aid, not an assertion
 that the syntax snapshot (especially after editing) elaborates or proves
 anything. Exact source export is independent of this presentation; Plain
 and Raw continue to expose the original graph.

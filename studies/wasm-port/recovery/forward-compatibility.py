@@ -79,4 +79,4 @@ replace_exact('Progred/WasmSession.lean',
 replace_exact('Progred/WasmSession.lean','session.set (some ⟨w.sent, effects, a, rt⟩)',
     'session.set (some ⟨w.sent, effects, a, rt, cache⟩)')
 replace_exact('Progred/WasmSession.lean','  else if op == "checkProgressiveReference" then',
-    '  else if op == "checkStockPreview" then\n    emit (← WasmForwardChecks.checkStockPreview s.runtime s.window.m.doc (← s.projectionCache.get).stock)\n  else if op == "checkProgressiveReference" then')
+    '  else if op == "checkStockPreview" then\n    let memo ← s.projectionCache.get\n    emit (← WasmForwardChecks.checkStockPreview s.runtime s.window.m.doc memo.stock memo.analytic)\n  else if op == "checkProgressiveReference" then')

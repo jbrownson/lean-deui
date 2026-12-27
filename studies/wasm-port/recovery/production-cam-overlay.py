@@ -212,7 +212,68 @@ ideal_toolpaths_bytes = (project / ideal_toolpaths).read_bytes()
 assert git("rev-parse", ideal_tested + ":" + ideal_toolpaths).decode().strip() == "a4c678fa67a75296bba980d3bfe15b0cbe60b38f"
 assert ideal_toolpaths_bytes == git("show", ideal_tested + ":" + ideal_toolpaths) == git("show", "HEAD:" + ideal_toolpaths) == (repo / ideal_toolpaths).read_bytes()
 
-assert set(updated) == expected | {"Progred/CAD.lean", column_module, symbolic, stock_checks, progressive_module, schedule_checks, stock_render_module} | progressive_names | theorem_names | set(ideal_modules)
+# Exact native A/B tested original pure-Lean analytic light split and
+# two-entry complete-lattice memo. The stock, ideal and authored path
+# layers above are unchanged. Native-only UI test is not a Wasm dependency.
+analytic_base = "89ffc673851cd81ad5786d1dc556b98c98fae451"
+analytic_path = "studies/wasm-port/recovery/production-analytic-light-transforms.json"
+analytic_bytes = git("show", "HEAD:" + analytic_path)
+assert analytic_bytes == (repo / analytic_path).read_bytes()
+analytic_transforms = json.loads(analytic_bytes)
+analytic_verified = {
+    "Progred/ProgressiveRaster.lean": "b2219429c5efcd61d777d5a00aded55c49eb206c0cd94da5ec843ea2192ab049",
+    "Progred/NativeField.lean": "347e4c301e6aae393fba394a3ecb606711eaffc50dc6488083bfd84d1b04935b",
+    "Progred/Outside.lean": "a53448bb5d03fabcfc086d3a159870a0f783c5d25e830c4251a193445e319f54",
+}
+assert len(analytic_transforms) == 17 and {t["file"] for t in analytic_transforms} == set(analytic_verified)
+for name in analytic_verified:
+    assert updated[name] == git("show", analytic_base + ":" + name), "Wrong pre-analytic native source: " + name
+for t in analytic_transforms:
+    name = t["file"]
+    old, new = t["old"].encode(), t["next"].encode()
+    assert updated[name].count(old) == 1, "Analytic light transform anchor differs: " + name
+    updated[name] = updated[name].replace(old, new, 1)
+for name, digest in analytic_verified.items():
+    assert sha256(updated[name]).hexdigest() == digest, "Native A/B verified analytic source differs: " + name
+
+
+# Exact native disclosure and ordered theorem-signature projection, tested
+# against the real Toolpaths source with pointer, keyboard, undo, stored
+# field visibility and exact-byte round trip. Rebase after native ideal
+# sweep and authoritative-fold changes; restore all actual source modules.
+disclosure_snapshot = "1e3349dbad29e2c9725bf12b955bd8276a454173"
+disclosure_path = "studies/wasm-port/recovery/production-slim-disclosure-transforms.json"
+disclosure_bytes = git("show", "HEAD:" + disclosure_path)
+assert disclosure_bytes == (repo / disclosure_path).read_bytes()
+disclosure_transforms = json.loads(disclosure_bytes)
+assert disclosure_transforms["snapshot"] == disclosure_snapshot
+disclosure_names = {"Progred/Builtin.lean", "Progred/Skinny.lean", "Progred/Prelude.lean",
+                    "Progred/Display.lean", "Progred/Boxed.lean", "Progred/Model.lean",
+                    "Progred/Editing.lean", "Progred/Projection.lean", "Progred/ProjectionFields.lean",
+                    "Progred/Spec.lean", "Progred/LeanData.lean", "Progred/SlimChecks.lean"}
+assert len(disclosure_transforms["files"]) == len(disclosure_names)
+assert {t["path"] for t in disclosure_transforms["files"]} == disclosure_names
+def disclosure_blob(data):
+    from hashlib import sha1
+    return sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest()
+for entry in disclosure_transforms["files"]:
+    name = entry["path"]
+    assert git("rev-parse", disclosure_snapshot + ":" + name).decode().strip() == entry["base_blob_sha"]
+    if name not in updated:
+        source = (project / name).read_bytes()
+        assert source == git("show", base + ":" + name), "Wrong archived disclosure source: " + name
+    else:
+        source = updated[name]
+    assert source == git("show", disclosure_snapshot + ":" + name), "Wrong pre-disclosure native source: " + name
+    assert disclosure_blob(source) == entry["base_blob_sha"]
+    for t in entry["transforms"]:
+        old, new = t["old"].encode(), t["next"].encode()
+        assert source.count(old) == 1, "Disclosure transform anchor differs: " + name
+        source = source.replace(old, new, 1)
+    assert disclosure_blob(source) == entry["new_blob_sha"], name
+    updated[name] = source
+
+assert set(updated) == expected | {"Progred/CAD.lean", column_module, symbolic, stock_checks, progressive_module, schedule_checks, stock_render_module} | progressive_names | theorem_names | set(ideal_modules) | disclosure_names
 
 # Validate the entire transaction before writing any changed file.
 for name, result in updated.items():
@@ -233,7 +294,12 @@ manifest = {
     "testedIdealSweepSource": ideal_tested,
     "idealSweepTransforms": sha256(ideal_transforms_bytes).hexdigest(),
     "idealSweepToolpaths": sha256(ideal_toolpaths_bytes).hexdigest(),
+    "analyticLightBase": analytic_base,
+    "productionAnalyticLightTransforms": sha256(analytic_bytes).hexdigest(),
+    "analyticLightNativeVerifiedSources": analytic_verified,
     "idealSweepFixtureNativeOnly": True,
+    "slimDisclosureSnapshot": disclosure_snapshot,
+    "slimDisclosureTransforms": sha256(disclosure_bytes).hexdigest(),
     "productionCommit": git("rev-parse", "HEAD").decode().strip(),
     "files": {name: sha256(result).hexdigest() for name, result in sorted(updated.items())}
 }

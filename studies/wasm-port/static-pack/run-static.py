@@ -105,7 +105,7 @@ def probe(page,slug):
     deadline=time.monotonic()+(1200 if slug in ('fidget-cube','programmable-slice','editor-source') else 480 if domains else 240);r=None
     while time.monotonic()<deadline:
         st=page.evaluate('({stage:window.editor.testStage,result:window.probeResult})')
-        if st.get('stage') in ('after-edit','browser-text','browser-newline','domain-plain','domain-delete','source-expanded','source-focused'):
+        if st.get('stage') in ('after-edit','browser-text','browser-newline','domain-plain','domain-delete','source-expanded','source-focused','proof-collapsed'):
             page.screenshot(path=str(out/(prefix+'-'+st['stage']+'.png')));page.evaluate('()=>{window.editor.testStage=null;window.editor.resumeProbe()}')
         if st.get('result') is not None:r=st['result'];break
         if errors:raise RuntimeError(errors[-1])
@@ -120,7 +120,8 @@ def probe(page,slug):
         assert r['theoremPartitions']==4
         hierarchy=r['theoremHierarchy']
         assert hierarchy['verified'] and hierarchy['name']=='mapPaths_rows' and hierarchy['refolded']
-        assert hierarchy['statementY']<hierarchy['captionY']<hierarchy['proofY'] and hierarchy['indent']>0
+        assert hierarchy['statementY']<hierarchy['binderY']<hierarchy['conclusionY']<hierarchy['captionY']<hierarchy['proofY'] and hierarchy['indent']>0
+        assert hierarchy['disclosureVerified'], 'Actual proof disclosure did not survive pointer, keyboard and undo checks'
         assert not r['proofChecked'], 'Source presentation is not a proof validation'
         r['sourceExport']=source_probe(page,out,prefix,r)
     else:

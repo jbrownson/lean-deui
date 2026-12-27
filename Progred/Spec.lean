@@ -307,9 +307,9 @@ theorem container_space (m : Model) (path : Path) (v : Value)
       made.doc = m.doc ∧ made.selection = m.selection ∧ made.undo = m.undo ∧ made.redo = m.redo := by
   have step : m.typed ' ' = m.toggleContainer path := by
     rcases standard with ⟨_, rfl⟩ | ⟨_, rfl, h | h⟩
-    · simp [Model.typed, selected, atPath, Model.foldable]
-    · simp [Model.typed, selected, atPath, Model.foldable, h]
-    · simp [Model.typed, selected, atPath, Model.foldable, h]
+    · simp [Model.typed, selected, atPath, Model.foldableHere, Model.foldable]
+    · simp [Model.typed, selected, atPath, Model.foldableHere, Model.foldable, h]
+    · simp [Model.typed, selected, atPath, Model.foldableHere, Model.foldable, h]
   rw [step]
   refine ⟨?_, rfl, rfl, rfl, rfl⟩
   change Display.containerClosed (Display.visibleFolds (m.toggleContainer path).paneFolds m.selection (m.toggleContainer path).sectionAt) path = _
@@ -330,7 +330,7 @@ theorem container_direction (r : Model.Reading) (m : Model) (path : Path) (v : V
       m.setFold closed := by cases closed <;> rfl
   have target : m.foldTarget? closed =
       (if Display.containerClosed m.seen.folds path = closed then none else some path) := by
-    cases v <;> simp [Model.foldTarget?, selected, atPath, Model.foldable] at supported ⊢
+    cases v <;> simp [Model.foldTarget?, selected, atPath, Model.foldableHere, Model.foldable] at supported ⊢
     all_goals by_cases h : Display.containerClosed m.seen.folds path = closed <;> simp [supported, guard, h, Option.bind] <;> rfl
   dsimp only
   rw [dispatch, Model.setFold, target]
@@ -354,7 +354,7 @@ theorem section_space (m : Model) (path : Path) (fields : Record)
     Display.containerClosed made.seen.folds path = !Display.containerClosed m.seen.folds path ∧
       made.doc = m.doc ∧ made.selection = m.selection ∧ made.undo = m.undo ∧ made.redo = m.redo := by
   have step : m.typed ' ' = m.toggleContainer path := by
-    simp [Model.typed, selected, atPath, all, Model.foldable, Preset.projected, Preset.hiddenKinds, kind]
+    simp [Model.typed, selected, atPath, all, Model.foldableHere, Model.foldable, Preset.projected, Preset.hiddenKinds, kind]
   rw [step]
   refine ⟨?_, rfl, rfl, rfl, rfl⟩
   change Display.containerClosed (Display.visibleFolds (m.toggleContainer path).paneFolds m.selection (m.toggleContainer path).sectionAt) path = _

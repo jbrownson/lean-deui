@@ -94,7 +94,7 @@ unsafe def checkProgressiveReference (rt : Run.Runtime) (m : Model) : IO Json :=
 GID. Only the harness calls this after a visible settled frame. It never
 supplies the projection's raster or mutates the session's production memo. -/
 unsafe def checkStockPreview (rt : Run.Runtime) (doc : Document)
-    (memo : Outside.StockBaseMemo) : IO Json := do
+    (memo : Outside.StockBaseMemo) (analyticMemo : NativeField.AnalyticLightMemo) : IO Json := do
   let layer ← CamExport.eval rt doc "machined cube preview" [] Prelude.LayerOutput
     (mkConst ``Prelude.LayerOutput)
   let .stock r := layer | throw (IO.userError "Expected typed actual stock preview")
@@ -108,6 +108,20 @@ unsafe def checkStockPreview (rt : Run.Runtime) (doc : Document)
   let result ← IO.mkRef (action ())
   let stop ← IO.monoMsNow
   let some rgba ← result.get | throw (IO.userError "Invalid original stock raster")
+  -- Independent original analytic ray trace, evaluated only AFTER all
+  -- production render timings. Never supply this result to the editor.
+  let analytic ← CamExport.eval rt doc "analytic field view" [] Prelude.AnalyticFieldRequest
+    (mkConst ``Prelude.AnalyticFieldRequest)
+  let analyticResolution := min analytic.resolution 96
+  let action ← IO.mkRef (fun (_ : Unit) =>
+    Prelude.implicitRGBA analytic.field.run analytic.size analytic.material analyticResolution)
+  let analyticStart ← IO.monoMsNow
+  let run ← action.get
+  let analyticResult ← IO.mkRef (run ())
+  let analyticStop ← IO.monoMsNow
+  let some analyticRGBA ← analyticResult.get | throw (IO.userError "Invalid original analytic raster")
+  let analyticKey := NativeField.AnalyticLightKey.of analytic
+  let analyticKeyRetained := analyticMemo.entries.any (fun e => decide (e.1 = analyticKey))
   let planned ← CamExport.eval rt doc "machining program" [Value.u64 0]
     CAD.ProgramResult (mkConst ``CAD.ProgramResult)
   let program ← match planned with
@@ -131,7 +145,12 @@ unsafe def checkStockPreview (rt : Run.Runtime) (doc : Document)
     ("referenceMs",toJson (stop-start)),("baseHits",toJson memo.hits),("baseMisses",toJson memo.misses),
     ("lightHits",toJson memo.lightHits),("lightMisses",toJson memo.lightMisses),
     ("lightEntries",toJson memo.lightEntries.length),("gcode",toJson program.gcode),
+    ("analyticResolution",toJson analyticResolution),("analyticRgba",toJson (WebWire.hexBytes analyticRGBA)),
+    ("analyticReferenceMs",toJson (analyticStop-analyticStart)),
+    ("analyticHits",toJson analyticMemo.hits),("analyticMisses",toJson analyticMemo.misses),
+    ("analyticEntries",toJson analyticMemo.entries.length),("analyticKeyRetained",toJson analyticKeyRetained),
     ("verified",toJson (sameRows && parity && rgba.size == resolution*resolution*4 &&
-      memo.lightEntries.length ≤ 2))]
+      analyticRGBA.size == analyticResolution*analyticResolution*4 &&
+      memo.lightEntries.length ≤ 2 && analyticMemo.entries.length ≤ 2))]
 
 end Progred.WasmForwardChecks

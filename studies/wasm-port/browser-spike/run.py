@@ -66,7 +66,7 @@ with sync_playwright() as p:
                 deadline=time.monotonic()+(1200 if cad or slug in ('programmable-slice','editor-source') else 480)
                 while time.monotonic()<deadline:
                     state=page.evaluate('({stage:window.editor.testStage,result:window.probeResult})')
-                    if state.get('stage') in ('after-edit','browser-text','browser-newline','domain-plain','domain-delete','source-expanded','source-focused'):
+                    if state.get('stage') in ('after-edit','browser-text','browser-newline','domain-plain','domain-delete','source-expanded','source-focused','proof-collapsed'):
                         stage=state['stage'];page.screenshot(path=f'browser-spike/{prefix}-{stage}.png')
                         page.evaluate('()=>{window.editor.testStage=null;window.editor.resumeProbe()}')
                     if state.get('result') is not None:r=state['result'];break

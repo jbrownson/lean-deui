@@ -210,6 +210,9 @@ inductive Node where
   | words (content : String)
   | faint (content : String)
   | mono (content : String) (tone : String)
+  /-- Owner-scoped disclosure of derived content. A body naming actual
+  editable parts cannot disappear. -/
+  | disclose (title : String) (body : Node)
   /-- Centered horizontally in the width its column or container gives it. -/
   | center (child : Node)
   /-- A horizontal rule across whatever width its column gives it. -/
@@ -333,6 +336,25 @@ def DrawingLayer.read (v : Value) : DrawingLayer :=
     | some g => .graphic g
     | none => .request ⟨v, false⟩
 
+/-- Actual editable field names supplied by a layout, including every
+width alternative and the body of any disclosure. This is independent
+of selection, fitting and fold state. -/
+def Node.fieldKeys : Node → List CellId
+  | .panes left right => left.fieldKeys ++ right.fieldKeys
+  | .part key => [key]
+  | .row children | .column children | .either children => children.flatMap Node.fieldKeys
+  | .indent child | .center child | .pad _ child | .border child | .disclose _ child => child.fieldKeys
+  | .words _ | .faint _ | .mono .. | .rule | .drawing .. => []
+
+/-- A disclosure is enabled only for a body without any editable part.
+Nested valid controls share the host record's fold state. -/
+def Node.hasDisclosure : Node → Bool
+  | .disclose _ child => child.fieldKeys.isEmpty || child.hasDisclosure
+  | .panes left right => left.hasDisclosure || right.hasDisclosure
+  | .row children | .column children | .either children => (children.map Node.hasDisclosure).any id
+  | .indent child | .center child | .pad _ child | .border child => child.hasDisclosure
+  | .part _ | .words _ | .faint _ | .mono .. | .rule | .drawing .. => false
+
 /-- Jobs in painter's order, including drawings nested in panes. -/
 def Node.requests : Node → List LayerRequest
   | .drawing _ _ layers => layers.filterMap fun
@@ -340,7 +362,7 @@ def Node.requests : Node → List LayerRequest
     | .graphic _ => none
   | .panes left right => left.requests ++ right.requests
   | .row children | .column children | .either children => children.flatMap Node.requests
-  | .indent child | .center child | .pad _ child | .border child => child.requests
+  | .indent child | .center child | .pad _ child | .border child | .disclose _ child => child.requests
   | .part _ | .words _ | .faint _ | .mono .. | .rule => []
 
 /-- A layout as written in a projection, with any drawing jobs still pending. -/
@@ -367,6 +389,10 @@ partial def Node.readProjection (v : Value) : Option Node := do
   else if function == Builtin.Layout.mono then do
     let content ← text Builtin.Layout.monoContent
     return .mono content ((text Builtin.Layout.monoTone).getD "ink")
+  else if function == Builtin.Layout.disclose then do
+    let title ← text Builtin.Layout.discloseTitle
+    let body ← (v.field? Builtin.Layout.discloseBody).bind Node.readProjection
+    return .disclose title body
   else if function == Builtin.Layout.center then .center <$> ((v.field? Builtin.Layout.centerChild).bind Node.readProjection)
   else if function == Builtin.Layout.rule then some .rule
   else if function == Builtin.Layout.pad then do

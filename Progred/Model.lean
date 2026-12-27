@@ -278,10 +278,36 @@ def selectedCell (m : Model) : Option CellId :=
           cellAt (sel.path.take (sel.path.length - 2))
         else none
 
-/-- A section leaves its title and extra fields outside its folded body. -/
+/-- Does the actual active layout offer a read-only disclosure? Use the
+record's narrowed computed layout, exactly as the view does. Special
+standard forms are not replaced by custom layouts. -/
+def projectedDisclosure (m : Model) (v : Value) : Bool :=
+  let active : Option Node := do
+    guard m.preset.projected
+    let k ← v.kind?
+    guard (!m.preset.hiddenKinds.contains k)
+    if k == Kinds.evaluation then
+      let expr ← v.field? Kinds.expression
+      let (_, outcome) ← m.results.find? (·.1 == expr)
+      match outcome with
+      | .layout result _ => Node.read result
+      | _ => none
+    else
+      guard (!([Kinds.notebook, Kinds.section_, Kinds.lambda, Kinds.let_, Kinds.call,
+        Kinds.valueWrapper].contains k))
+      let layouts := m.layouts.val.filter fun
+        | .computed _ record _ => record == v
+        | .layer kind _ _ => k == kind
+      Derived.projection (m.doc.lookup? m.library) layouts k
+  active.any Node.hasDisclosure
+
+/-- A section leaves its title and extra fields outside its folded body.
+Read-only disclosures also leave the actual editable fields visible;
+selecting their metadata should not reopen the disclosure. -/
 def sectionAt (m : Model) (path : Path) : Bool :=
-  m.preset.projected && !m.preset.hiddenKinds.contains Kinds.section_ &&
-    (m.at? path).bind Value.kind? == some Kinds.section_
+  let v := m.at? path
+  (m.preset.projected && !m.preset.hiddenKinds.contains Kinds.section_ &&
+    v.bind Value.kind? == some Kinds.section_) || v.any m.projectedDisclosure
 
 /-- What of the state the parts are drawn with. -/
 def seen (m : Model) : Display.Seen :=

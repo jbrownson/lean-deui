@@ -569,14 +569,14 @@ async function sliceProbe(){
 async function sourceProbe(){
  await window.editor.waitReady();requireCheck(frame.slim,'source snapshot not in Slim');
  const initial=await send([],'export'),check=await send([],'checkSourceFixture');
- requireCheck(check.verified&&check.initialFoldCount===25&&check.closedCount===25&&check.firstClosed&&check.theoremPartitions===4&&!check.proofChecked,'actual native initial source folds, theorem partitions or imported data invalid');
+ requireCheck(check.verified&&check.initialFoldCount===25&&check.closedCount===25&&check.firstClosed&&check.theoremPartitions===4&&check.proofClosedCount===0&&!check.firstProofClosed&&!check.proofChecked,'actual native initial source folds, theorem partitions or imported data invalid');
  const visible=()=>window.editor.texts().filter(t=>t.x>=0&&t.y>=0&&t.x<frame.width&&t.y<frame.height);
  const firstHeading=visible().find(t=>t.text.trim()==='Module imports');requireCheck(firstHeading,'module imports heading absent');
  requireCheck(visible().some(t=>t.font==='mono'&&t.text==='import')&&visible().some(t=>t.font==='mono'&&t.text==='Progred.CAD'),'monospaced actual source projection absent');
  requireCheck(!visible().some(t=>t.text.includes('Lean.Parser.Module.header')),'syntax tree should start folded');
  // Actual laid-out source tokens and caption, not a DOM or heading-name match.
  // The proof body is a subordinate presentation region, not a proof-check status.
- function theoremHierarchy(){
+ function theoremHierarchy(open=true){
   const ts=visible(),name=ts.find(t=>t.font==='mono'&&t.text.trim()==='mapPaths_rows');
   requireCheck(name,'actual mapPaths_rows statement token absent');
   const keyword=ts.find(t=>t.font==='mono'&&t.text.trim()==='theorem'&&Math.abs(t.y-name.y)<2&&t.x<name.x);
@@ -584,9 +584,14 @@ async function sourceProbe(){
   const nextY=Math.min(...ts.filter(t=>t.font==='mono'&&t.text.trim()==='theorem'&&t.y>name.y+2).map(t=>t.y));
   const caption=ts.filter(t=>t.font==='sans'&&t.text.trim()==='Proof body'&&t.y>name.y&&t.y<nextY).sort((a,b)=>a.y-b.y)[0];
   requireCheck(caption&&caption.x>keyword.x,'actual subordinate proof-body caption absent or not indented');
+  const binder=ts.filter(t=>t.font==='mono'&&t.text.trim()==='rows'&&t.y>name.y&&t.y<caption.y).sort((a,b)=>a.y-b.y)[0];
+  const conclusion=binder&&ts.find(t=>t.font==='mono'&&t.text.trim()===':'&&t.y>binder.y&&t.y<caption.y);
+  requireCheck(binder&&conclusion&&binder.x>keyword.x&&conclusion.x>keyword.x,'ordered binder/conclusion hierarchy not actually laid out');
+  const arrow=ts.filter(t=>t.text.trim()===(open?'▾':'▸')&&Math.abs(t.y-caption.y)<2&&t.x<caption.x).sort((a,b)=>b.x-a.x)[0];
+  requireCheck(arrow,'real proof disclosure control absent');
   const assignment=ts.filter(t=>t.font==='mono'&&t.text.trim()===':='&&t.y>caption.y&&t.y<nextY).sort((a,b)=>a.y-b.y)[0];
-  requireCheck(assignment&&Math.abs(assignment.x-caption.x)<2,'actual proof value is not below and aligned with its caption');
-  return {verified:true,name:'mapPaths_rows',statementY:name.y,captionY:caption.y,proofY:assignment.y,indent:caption.x-keyword.x};
+  requireCheck(open?assignment&&assignment.x>keyword.x:!assignment,'actual proof body did not follow disclosure');
+  return {verified:true,name:'mapPaths_rows',statementY:name.y,binderY:binder.y,conclusionY:conclusion.y,captionY:caption.y,proofY:assignment?.y??null,indent:caption.x-keyword.x,arrowX:arrow.x,arrowY:arrow.y,arrowSize:arrow.size,open};
  }
  const initialHierarchy=theoremHierarchy();
  const firstSection=()=>visible().filter(t=>t.text.trim()==='Syntax tree / editable source'&&t.y>firstHeading.y).sort((a,b)=>a.y-b.y)[0];
@@ -597,6 +602,27 @@ async function sourceProbe(){
   const a=arrows[0];await domainClick(a.x+3,a.y-a.size/2);await window.editor.waitReady();
  }
  const sameBytes=r=>r.verified&&r.bytesHex===check.bytesHex&&r.blocks===check.blocks&&r.theoremPartitions===check.theoremPartitions&&r.importReferences===check.importReferences&&!r.proofChecked;
+ // Proof controls use the actual owner's occurrence, not a cosmetic DOM toggle.
+ await domainClick(initialHierarchy.arrowX+3,initialHierarchy.arrowY-initialHierarchy.arrowSize/2);await window.editor.waitReady();
+ const proofClosed=await send([],'checkSourceFixture');
+ requireCheck(sameBytes(proofClosed)&&proofClosed.proofClosedCount===1&&proofClosed.firstProofClosed&&proofClosed.firstProofSelected,'real proof disclosure did not fold/select the theorem owner');
+ const collapsedHierarchy=theoremHierarchy(false);
+ await pauseDomain('proof-collapsed');
+ await domainKey(122,2);await window.editor.waitReady();
+ const noUndo=await send([],'checkSourceFixture'),afterFoldUndo=await send([],'export');
+ requireCheck(sameBytes(noUndo)&&noUndo.firstProofClosed&&afterFoldUndo.document===initial.document&&!afterFoldUndo.dirty,'a reading fold consumed document undo or changed bytes');
+ await domainKey(63233,2);await window.editor.waitReady();
+ const keyOpen=await send([],'checkSourceFixture');
+ requireCheck(sameBytes(keyOpen)&&keyOpen.proofClosedCount===0&&!keyOpen.firstProofClosed,'Ctrl-Down did not reopen actual proof');
+ theoremHierarchy();
+ await domainKey(63232,2);await window.editor.waitReady();
+ const keyClosed=await send([],'checkSourceFixture');
+ requireCheck(sameBytes(keyClosed)&&keyClosed.proofClosedCount===1&&keyClosed.firstProofClosed,'Ctrl-Up did not fold actual proof');
+ const closedAgain=theoremHierarchy(false);
+ await domainClick(closedAgain.arrowX+3,closedAgain.arrowY-closedAgain.arrowSize/2);await window.editor.waitReady();
+ const pointerOpen=await send([],'checkSourceFixture');
+ requireCheck(sameBytes(pointerOpen)&&pointerOpen.proofClosedCount===0&&!pointerOpen.firstProofClosed,'pointer did not reopen actual proof');
+ theoremHierarchy();
  await disclosure('▸');
  const opened=await send([],'checkSourceFixture');
  requireCheck(sameBytes(opened)&&!opened.firstClosed&&opened.closedCount===24,'real disclosure did not expand actual syntax or changed bytes');
@@ -620,9 +646,9 @@ async function sourceProbe(){
  await pauseDomain('source-focused');
  await domainKey(91,2);await window.editor.waitReady();
  const back=await send([],'checkSourceFixture'),restored=await send([],'export');
- requireCheck(sameBytes(back)&&back.focusCell===selected.focusCell&&back.selectedCell===selected.selectedCell&&back.trailCount===selected.trailCount,'Go Back did not restore selection');
+ requireCheck(sameBytes(back)&&back.proofClosedCount===0&&back.focusCell===selected.focusCell&&back.selectedCell===selected.selectedCell&&back.trailCount===selected.trailCount,'Go Back did not restore selection');
  requireCheck(restored.document===initial.document&&!initial.dirty&&!restored.dirty,'browsing altered canonical source graph');
- return {verified:true,domain:'editor-source',browsingOnly:true,timing:window.editor.timing,initial:initial.document,restored:restored.document,dirtyAfter:false,dirtyUndo:restored.dirty,sourceHex:check.bytesHex,sourceBytes:check.byteCount,sourceBlocks:check.blocks,theoremPartitions:check.theoremPartitions,referenceBlocks:check.referenceBlocks,importReferences:check.importReferences,proofChecked:false,theoremHierarchy:{...initialHierarchy,refolded:refoldedHierarchy.verified},expanded:!opened.firstClosed,refolded:refold.firstClosed,navigatedCell:focused.focusCell,backSelection:back.selectedCell};
+ return {verified:true,domain:'editor-source',browsingOnly:true,timing:window.editor.timing,initial:initial.document,restored:restored.document,dirtyAfter:false,dirtyUndo:restored.dirty,sourceHex:check.bytesHex,sourceBytes:check.byteCount,sourceBlocks:check.blocks,theoremPartitions:check.theoremPartitions,referenceBlocks:check.referenceBlocks,importReferences:check.importReferences,proofChecked:false,theoremHierarchy:{...initialHierarchy,refolded:refoldedHierarchy.verified,disclosureVerified:collapsedHierarchy.verified&&closedAgain.verified&&!collapsedHierarchy.open&&!closedAgain.open},expanded:!opened.firstClosed,refolded:refold.firstClosed,navigatedCell:focused.focusCell,backSelection:back.selectedCell};
 }
 // Exercise actual owner/worker scene frames and structured input, not a
 // synchronous numerical diagnostic. The reference check runs only settled.

@@ -104,6 +104,9 @@ def rasterBytes := cell! "d5f0abd86ebaf068862e9547c77950cf"
 def mono := cell! "ee9d3cfafd7fe551a4631094ce769498"
 def monoContent := cell! "75e35965e86a776cc4576d4382e95d8c"
 def monoTone := cell! "8fc12273c61b346401a7552cdd66be7c"
+def disclose := cell! "0b94891d561f9c6aa2ae7770e63f542a"
+def discloseTitle := cell! "01ca9082c44877a660f253709bbc31f3"
+def discloseBody := cell! "0f14a0db9d95e366702acfe88406e35b"
 def choice := cell! "df1b4200fab723eabbb0c63b43923b09"
 def choiceFields := cell! "d4be516d222b8a7375465f3a93789959"
 def choiceValues := cell! "904629ab13b481c9605add140360d0c9"
@@ -301,6 +304,7 @@ def functions : List Function := [
   ⟨cell! "39e9cdf0ad823f61d6935683d0ddfda6", "slice path preview", [(cell! "db45fc9606bbf0e4bec466993c17e3d0", "slice"), (cell! "a364c31e6af2d88378b30efb495a0ef6", "outline"), (cell! "eb9c70f5be9c64b7a8c43339e4984ad1", "hatch")], none⟩,
   ⟨cell! "12a63d0c0df77bd718b36c1f4df74aab", "ideal deposit preview", [(cell! "415c8988c6d9de84c6ffb6f4174360f8", "paths"), (cell! "2eac261dfc9ee00f6e67a2d492866a1c", "extent"), (cell! "ac65489ca22975bcfe93584288221614", "radius"), (cell! "6af249519ef60de3edb83857dd1237c7", "resolution")], none⟩,
   ⟨Layout.mono, "mono text", [(Layout.monoContent, "content"), (Layout.monoTone, "tone")], none⟩,
+  ⟨Layout.disclose, "disclose", [(Layout.discloseTitle, "title"), (Layout.discloseBody, "body")], none⟩,
   ⟨LeanData.sourceProjection, "Lean source projection", [(LeanData.sourceProjectionRecord, "declaration")], none⟩]
 
 /-- Whether a function is a type, or makes one. -/

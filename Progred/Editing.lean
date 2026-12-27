@@ -881,6 +881,11 @@ def foldable (preset : Preset) : Value → Bool
       !preset.hiddenKinds.contains Kinds.section_)
   | _ => false
 
+/-- Standard containers and layouts with an actual owner-scoped
+disclosure use the same pane-local folding commands. -/
+def foldableHere (m : Model) (v : Value) : Bool :=
+  foldable m.preset v || m.projectedDisclosure v
+
 /-- Toggle the contents as displayed, including a temporarily revealed fold. -/
 def toggleContainer (m : Model) (path : Path) : Model :=
   let closed := Display.containerClosed m.seen.folds path
@@ -898,7 +903,7 @@ def foldTarget? (m : Model) (closed : Bool) : Option Path := do
       let plain := ((m.at? sel.path.dropLast).bind (·.kind?)).isNone
       pure (!Display.isOpen m.shown sel.path c plain)
     | _ => do
-      guard (foldable m.preset v)
+      guard (m.foldableHere v)
       pure (Display.containerClosed m.seen.folds sel.path)
   guard (alreadyClosed != closed)
   pure sel.path
@@ -957,7 +962,7 @@ def typed (m : Model) (c : Char) : Model :=
             place (sel.path.dropLast ++ [.key Kinds.returns])
           else m
         | _, _ =>
-          if c == ' ' && foldable m.preset v then m.toggleContainer sel.path else
+          if c == ' ' && m.foldableHere v then m.toggleContainer sel.path else
           if c == ' ' && (lineOf v).isNone then m else
           if c == ':' && lambdaAt sel.path then place (sel.path ++ [.key Kinds.returns]) else
           if !m.doc.writable m.library sel.path then m

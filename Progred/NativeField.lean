@@ -56,11 +56,11 @@ structure Progress where
   isCurrent : IO Bool
   publish : Nat → Nat → List Graphic → IO Unit
 
-private def progressiveFallback (r : Prelude.AnalyticFieldRequest) (p : Progress) :
-    IO (Option (List Graphic)) := do
+private def progressiveFallbackSamples (r : Prelude.AnalyticFieldRequest) (p : Progress) :
+    IO (Option (List Graphic × Option (Array (Option ProgressiveRaster.Lighting)))) := do
   let n := min r.resolution 96
   let some initial := ProgressiveRaster.start p.generation r.field.run r.size r.material n
-    | return some (fallback r)
+    | return some (fallback r,none)
   let mut state := initial
   for _ in [:4] do
     let some done ← ProgressiveRaster.finishStage p.isCurrent state | return none
@@ -70,7 +70,7 @@ private def progressiveFallback (r : Prelude.AnalyticFieldRequest) (p : Progress
     let some image := Prelude.compactRaster 0 0 360 360 n n frame.rgba
       | throw (IO.userError "Invalid progressive raster bytes")
     if !(← p.isCurrent) then return none
-    if frame.complete then return some [image,fallbackLabel]
+    if frame.complete then return some ([image,fallbackLabel],done.completeLights)
     let notice := s!"Progressive {frame.samples} / {n*n} samples"
     p.publish frame.samples (n*n)
       [image, .rect 0 0 (360*16) (24*16) 0 0x151d2c,
@@ -78,6 +78,10 @@ private def progressiveFallback (r : Prelude.AnalyticFieldRequest) (p : Progress
     let some next := done.next | throw (IO.userError "Missing progressive sample stage")
     state := next
   throw (IO.userError "Progressive raster did not finish")
+
+private def progressiveFallback (r : Prelude.AnalyticFieldRequest) (p : Progress) :
+    IO (Option (List Graphic)) := do
+  return (← progressiveFallbackSamples r p).map Prod.fst
 
 /-- Native Fidget stays the first choice: no speculative low-res Lean image
 when the native renderer succeeds. Only the existing pure fallback refines
@@ -97,5 +101,72 @@ def fulfillProgressiveWith (render : Renderer) (r : Prelude.AnalyticFieldRequest
 def fulfillProgressive (r : Prelude.AnalyticFieldRequest) (p : Progress) :
     IO (Option (List Graphic)) :=
   fulfillProgressiveWith renderNative r p
+
+/-! The retained exact pure-Lean final lighting, independent of material.
+No native backend result, preview approximation, or tool target enters it. -/
+
+structure AnalyticLightKey where
+  graph : String
+  sizeBits : UInt64
+  requestedResolution : Nat
+  resolution : Nat
+  -- This private in-process memo has one fixed backend/camera/lattice
+  -- policy. Include its identity explicitly; no disk cache/version mixing.
+  policy : String
+  deriving DecidableEq
+
+def AnalyticLightKey.of (r : Prelude.AnalyticFieldRequest) : AnalyticLightKey :=
+  ⟨Symbolic.exportExpr r.field.expression,r.size.toBits,r.resolution,min r.resolution 96,
+    "pure-lean-orthographic-trace32-bisect10-central-normal-fixed-light-v1"⟩
+
+structure AnalyticLightMemo where
+  entries : List (AnalyticLightKey × Array (Option ProgressiveRaster.Lighting)) := []
+  hits : Nat := 0
+  misses : Nat := 0
+
+private def fallbackCached (m : AnalyticLightMemo) (r : Prelude.AnalyticFieldRequest)
+    (p : Progress) : IO (Option (List Graphic × AnalyticLightMemo)) := do
+  if !(← p.isCurrent) then return none
+  let key := AnalyticLightKey.of r
+  let retain := decide (key.graph.length ≤ 262144 ∧
+    8 ≤ key.resolution ∧ key.resolution ≤ 96 ∧ key.resolution % 8 = 0)
+  if retain then
+    if let some (_,lights) := m.entries.find? (fun e => decide (e.1 = key)) then
+      if lights.size == key.resolution*key.resolution then
+        let bytes := ProgressiveRaster.recolor lights r.material
+        if let some image := Prelude.compactRaster 0 0 360 360 key.resolution key.resolution bytes then
+          if !(← p.isCurrent) then return none
+          let rest := m.entries.filter (fun e => decide (e.1 ≠ key))
+          return some ([image,fallbackLabel],
+            {m with entries := ((key,lights)::rest).take 2, hits := m.hits+1})
+  let some (gs,samples) ← progressiveFallbackSamples r p | return none
+  if !(← p.isCurrent) then return none
+  if retain then
+    if let some lights := samples then
+      if lights.size == key.resolution*key.resolution then
+        let rest := m.entries.filter (fun e => decide (e.1 ≠ key))
+        return some (gs,{m with entries := ((key,lights)::rest).take 2, misses := m.misses+1})
+  return some (gs,m)
+
+/-- Native renderer remains first choice, including when a pure fallback
+memo could hit. A native success is never shaded using cached Lean light.
+Cancellation yields neither a final answer nor a modified memo; caller
+installs the new memo only for the generation still current. -/
+def fulfillCachedWith (render : Renderer) (r : Prelude.AnalyticFieldRequest)
+    (memo : AnalyticLightMemo) (progress : Option Progress) :
+    IO (Option (List Graphic × AnalyticLightMemo)) := do
+  let p := progress.getD ⟨0,pure true,fun _ _ _ => pure ()⟩
+  if !(← p.isCurrent) then return none
+  if !valid r then return some (invalid,memo)
+  try
+    let gs ← nativeImage render r
+    if ← p.isCurrent then return some (gs,memo) else return none
+  catch e =>
+    IO.eprintln s!"Native field preview: {e}; using Lean fallback"
+    fallbackCached memo r p
+
+def fulfillCached (r : Prelude.AnalyticFieldRequest) (memo : AnalyticLightMemo)
+    (progress : Option Progress) : IO (Option (List Graphic × AnalyticLightMemo)) :=
+  fulfillCachedWith renderNative r memo progress
 
 end Progred.NativeField

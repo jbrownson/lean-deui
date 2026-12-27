@@ -173,13 +173,13 @@ private theorem layout (stored : (key, v) ∈ fields) (explicit : key ≠ Kinds.
     rcases List.mem_cons.mp mem with rfl | rest
     · exact h hk
     · exact hs a rest hk
-  | words | faint | mono | rule | drawing => simp [Boxed.layoutFields]
+  | words | faint | mono | rule | drawing => simp [Boxed.layoutFields, Node.fieldKeys]
   | part k =>
     intro used
-    have : key = k := by simpa [Boxed.layoutFields] using used
+    have : key = k := by simpa [Boxed.layoutFields, Node.fieldKeys] using used
     subst k; rw [Boxed.layout]; exact slot
   | row ns ih | column ns ih =>
-    rw [Boxed.layoutFields]
+    rw [Boxed.layoutFields, Node.fieldKeys]
     intro used
     obtain ⟨n, mem, part⟩ := List.mem_flatMap.mp used
     rw [Boxed.layout]
@@ -187,22 +187,29 @@ private theorem layout (stored : (key, v) ∈ fields) (explicit : key ≠ Kinds.
       | exact row (ih n mem part) (List.mem_map_of_mem mem)
       | exact col (ih n mem part) _ (List.mem_map_of_mem mem)
   | indent child ih | center child ih | pad _ child ih =>
-    rw [Boxed.layoutFields, Boxed.layout]
+    rw [Boxed.layoutFields, Node.fieldKeys, Boxed.layout]
     intro used
     exact ⟨(ih used).1, fun _ _ => (ih used).2 _ _⟩
   | border child ih =>
-    rw [Boxed.layoutFields]
+    rw [Boxed.layoutFields, Node.fieldKeys]
     intro used
     have h := ih used
     simp only [Boxed.layout, Form.box, Visible, boxStops, Box.choose, Box.chooseEach,
       Box.marks, Box.marksEach, List.append_nil]
     exact ⟨h.1, fun _ _ => h.2 _ _⟩
+  | disclose title child ih =>
+    rw [Boxed.layoutFields, Node.fieldKeys, Boxed.layout]
+    intro used
+    have nonempty : child.fieldKeys.isEmpty = false :=
+      List.isEmpty_eq_false_iff.mpr (List.ne_nil_of_mem used)
+    simp only [nonempty, Bool.false_eq_true, ite_false]
+    exact col (ih used) _ (by simp)
   | panes left right a b =>
-    rw [Boxed.layoutFields, Boxed.layout]
+    rw [Boxed.layoutFields, Node.fieldKeys, Boxed.layout]
     intro used
     exact panes ((List.mem_append.mp used).imp a b)
   | either ns ih =>
-    rw [Boxed.layoutFields, Boxed.layout]
+    rw [Boxed.layoutFields, Node.fieldKeys, Boxed.layout]
     intro used
     apply choices
     · intro h; have := List.map_eq_nil_iff.mp h; subst ns; simp at used

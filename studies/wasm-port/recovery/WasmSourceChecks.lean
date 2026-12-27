@@ -62,6 +62,19 @@ def check (m : Model) : IO Json := do
   let closed := fun (p : Progred.Path) => (m.paneFolds.find? (·.1 == p)).any (·.2)
   let firstClosed := defaults.head?.any (fun (p,_) => closed p)
   let totalClosed := (defaults.filter fun (p,_) => closed p).length
+  let proofPaths : List Progred.Path :=
+    match m.doc.root.bind (·.field? Kinds.entries) with
+    | some (.list entries) => entries.toList.filterMap fun (pos, entry) => do
+      let .cell id := entry | none
+      let record ← m.doc.definition? id
+      let tree ← LeanData.blockPiece? record
+      guard ((LeanData.theoremParts? tree).isSome)
+      return [.key Kinds.entries, .element pos, .follow]
+    | _ => []
+  let proofClosed := fun p => Display.containerClosed m.seen.folds p
+  let totalProofClosed := (proofPaths.filter proofClosed).length
+  let firstProofClosed := proofPaths.head?.any proofClosed
+  let firstProofSelected := m.selection.any (fun s => proofPaths.head? == some s.path)
   let focusCell : Option CellId := do
     let f ← m.focus
     let .cell c := f.place.start | none
@@ -69,7 +82,7 @@ def check (m : Model) : IO Json := do
   let selection := m.selectedCell.map CellId.hex
   return Json.mkObj [
     ("verified", toJson (file == "Progred/Toolpaths.lean" &&
-      pieces.length == 25 && byteCount == 4787 && nTheorems == 4 &&
+      pieces.length == 25 && byteCount == 4787 && nTheorems == 4 && proofPaths.length == nTheorems &&
       nRefBlocks == 16 && nRefs == 28 && refs.all (fun rs => rs.all ids.contains))),
     ("file", toJson file), ("byteCount", toJson byteCount),
     ("bytesHex", toJson bytesHex),
@@ -77,5 +90,7 @@ def check (m : Model) : IO Json := do
     ("importReferences", toJson nRefs), ("proofChecked", toJson false),
     ("initialFoldCount", toJson defaults.length), ("closedCount", toJson totalClosed),
     ("firstClosed", toJson firstClosed), ("selectedCell", toJson selection),
+    ("proofClosedCount", toJson totalProofClosed), ("firstProofClosed", toJson firstProofClosed),
+    ("firstProofSelected", toJson firstProofSelected),
     ("focusCell", toJson (focusCell.map CellId.hex)), ("trailCount", toJson m.trail.length)]
 end Progred.WasmSourceChecks

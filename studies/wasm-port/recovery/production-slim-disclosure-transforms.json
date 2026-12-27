@@ -1,0 +1,231 @@
+{
+  "snapshot": "1e3349dbad29e2c9725bf12b955bd8276a454173",
+  "repository": "jbrownson/lean-deui",
+  "files": [
+    {
+      "path": "Progred/Builtin.lean",
+      "base_blob_sha": "f0e7b2593c03fde04ea1dcf30435191b5bdfa242",
+      "new_blob_sha": "f100b04eb171a705275d1077f34793aa9fcb9b43",
+      "transforms": [
+        {
+          "old": "def monoTone := cell! \"8fc12273c61b346401a7552cdd66be7c\"",
+          "next": "def monoTone := cell! \"8fc12273c61b346401a7552cdd66be7c\"\ndef disclose := cell! \"b94891d561f9c6aa2ae7770e63f542a\"\ndef discloseTitle := cell! \"1ca9082c44877a660f253709bbc31f3\"\ndef discloseBody := cell! \"f14a0db9d95e366702acfe88406e35b\""
+        },
+        {
+          "old": "  ⟨Layout.mono, \"mono text\", [(Layout.monoContent, \"content\"), (Layout.monoTone, \"tone\")], none⟩,",
+          "next": "  ⟨Layout.mono, \"mono text\", [(Layout.monoContent, \"content\"), (Layout.monoTone, \"tone\")], none⟩,\n  ⟨Layout.disclose, \"disclose\", [(Layout.discloseTitle, \"title\"), (Layout.discloseBody, \"body\")], none⟩,"
+        },
+        {
+          "old": "\"b94891d561f9c6aa2ae7770e63f542a\"",
+          "next": "\"0b94891d561f9c6aa2ae7770e63f542a\""
+        },
+        {
+          "old": "\"1ca9082c44877a660f253709bbc31f3\"",
+          "next": "\"01ca9082c44877a660f253709bbc31f3\""
+        },
+        {
+          "old": "\"f14a0db9d95e366702acfe88406e35b\"",
+          "next": "\"0f14a0db9d95e366702acfe88406e35b\""
+        }
+      ]
+    },
+    {
+      "path": "Progred/Skinny.lean",
+      "base_blob_sha": "0322a87b8d0acb0882c121027fd03fa5491f37f3",
+      "new_blob_sha": "1137cdaff60e0a62ec5556f06cd25f12005b0e7d",
+      "transforms": [
+        {
+          "old": "  | \"mono text\", #[t, c] => `((Progred.Prelude.mono $t $c))",
+          "next": "  | \"mono text\", #[t, c] => `((Progred.Prelude.mono $t $c))\n  | \"disclose\", #[title, body] => `((Progred.Prelude.disclose $title $body))"
+        }
+      ]
+    },
+    {
+      "path": "Progred/Prelude.lean",
+      "base_blob_sha": "4b71e18e6631b0847cc21ea9b2495192ffce814a",
+      "new_blob_sha": "b0990f781975a25dd936894839b2e3ab5441e389",
+      "transforms": [
+        {
+          "old": "def faint (content : String) : Value := call Layout.faint [(Layout.faintContent, Value.text content)]",
+          "next": "def faint (content : String) : Value := call Layout.faint [(Layout.faintContent, Value.text content)]\n\n/-- A disclosure of generated presentation only. Contents with editable\nparts are deliberately always shown. Its fold belongs to the host record. -/\ndef disclose (title : String) (body : Value) : Value :=\n  call Layout.disclose [(Layout.discloseTitle, Value.text title), (Layout.discloseBody, body)]"
+        },
+        {
+          "old": "/-- A source declaration projects its syntax tree as readable code. The\nsame tree remains an accessible part (fold it out to edit exact tokens). -/",
+          "next": "/-- A long theorem reads as a declaration prefix, ordered binder cluster,\nand conclusion. Only parser structure and whitespace-only boundaries\npermit this reflow. Implicit binders still have their original spelling. -/\ndef theoremStatement (statement : List LeanData.Piece) : Value :=\n  let fallback := column (sourceLines (LeanData.piecesRuns statement))\n  match LeanData.theoremSignature? statement with\n  | some sig =>\n    match LeanData.signatureBinderNodes? sig.binders, LeanData.signatureConclusionTerm? sig.conclusion with\n    | some binders, some conclusion =>\n      let compact := column (sourceLines (LeanData.piecesRuns sig.binders))\n      let stacked := column (binders.map fun binder => column (sourceLines binder.runs))\n      column [column (sourceLines (LeanData.piecesRuns sig.prefix)),\n        indent (either [compact, stacked]),\n        indent (row [mono \": \" \"ink\", column (sourceLines conclusion.runs)])]\n    | _, _ => fallback\n  | none => fallback\n\n/-- A source declaration projects its syntax tree as readable code. The\nsame tree remains an accessible part (fold it out to edit exact tokens). -/"
+        },
+        {
+          "old": "    let source := match LeanData.theoremParts? tree with\n      | some (statement, proof) =>\n        column [column (sourceLines (LeanData.piecesRuns statement)),\n          indent (column [faint \"Proof body\", column (sourceLines (LeanData.piecesRuns proof))])]\n      | none => column (sourceLines tree.runs)\n    column ([part Kinds.name.hex, pad 4 source] ++ refs ++\n      [part LeanData.syntaxTree.hex])",
+          "next": "    match LeanData.theoremParts? tree with\n    | some (statement, proof) =>\n      let source := column [theoremStatement statement,\n        indent (disclose \"Proof body\" (column (sourceLines (LeanData.piecesRuns proof))))]\n      -- The real name remains selectable, but mathematical text leads.\n      column ([pad 4 source, row [faint \"Declaration:\", part Kinds.name.hex]] ++ refs ++\n        [part LeanData.syntaxTree.hex])\n    | none =>\n      column ([part Kinds.name.hex, pad 4 (column (sourceLines tree.runs))] ++ refs ++\n        [part LeanData.syntaxTree.hex])"
+        },
+        {
+          "old": "LeanData.piecesRuns sig.prefix",
+          "next": "LeanData.piecesRuns sig.opening"
+        }
+      ]
+    },
+    {
+      "path": "Progred/Display.lean",
+      "base_blob_sha": "2cb94bd140e7811084c1643a5f5ea1ba9c272948",
+      "new_blob_sha": "ace303b8a04fb77e7d4ca42bcae04f6cf55f82fe",
+      "transforms": [
+        {
+          "old": "  | mono (content : String) (tone : String)\n",
+          "next": "  | mono (content : String) (tone : String)\n  /-- Owner-scoped disclosure of derived content. A body naming actual\n  editable parts cannot disappear. -/\n  | disclose (title : String) (body : Node)\n"
+        },
+        {
+          "old": "/-- Jobs in painter's order, including drawings nested in panes. -/",
+          "next": "/-- Actual editable field names supplied by a layout, including every\nwidth alternative and the body of any disclosure. This is independent\nof selection, fitting and fold state. -/\ndef Node.fieldKeys : Node → List CellId\n  | .panes left right => left.fieldKeys ++ right.fieldKeys\n  | .part key => [key]\n  | .row children | .column children | .either children => children.flatMap Node.fieldKeys\n  | .indent child | .center child | .pad _ child | .border child | .disclose _ child => child.fieldKeys\n  | .words _ | .faint _ | .mono .. | .rule | .drawing .. => []\n\n/-- A disclosure is enabled only for a body without any editable part.\nNested valid controls share the host record's fold state. -/\ndef Node.hasDisclosure : Node → Bool\n  | .disclose _ child => child.fieldKeys.isEmpty || child.hasDisclosure\n  | .panes left right => left.hasDisclosure || right.hasDisclosure\n  | .row children | .column children | .either children => (children.map Node.hasDisclosure).any id\n  | .indent child | .center child | .pad _ child | .border child => child.hasDisclosure\n  | .part _ | .words _ | .faint _ | .mono .. | .rule | .drawing .. => false\n\n/-- Jobs in painter's order, including drawings nested in panes. -/"
+        },
+        {
+          "old": "  | .indent child | .center child | .pad _ child | .border child => child.requests",
+          "next": "  | .indent child | .center child | .pad _ child | .border child | .disclose _ child => child.requests"
+        },
+        {
+          "old": "  else if function == Builtin.Layout.center then .center <$> ((v.field? Builtin.Layout.centerChild).bind Node.readProjection)",
+          "next": "  else if function == Builtin.Layout.disclose then do\n    let title ← text Builtin.Layout.discloseTitle\n    let body ← (v.field? Builtin.Layout.discloseBody).bind Node.readProjection\n    return .disclose title body\n  else if function == Builtin.Layout.center then .center <$> ((v.field? Builtin.Layout.centerChild).bind Node.readProjection)"
+        }
+      ]
+    },
+    {
+      "path": "Progred/Boxed.lean",
+      "base_blob_sha": "84005619da6d8da82af43d703744e234f823d199",
+      "new_blob_sha": "9bfb66d7b732bc93fe19b40dd9d07f8e0449a9fe",
+      "transforms": [
+        {
+          "old": "def layoutFields : Node → List CellId\n  | .panes left right => layoutFields left ++ layoutFields right\n  | .part key => [key]\n  | .row children | .column children | .either children => children.flatMap layoutFields\n  | .indent child | .center child | .pad _ child | .border child => layoutFields child\n  | .words _ | .faint _ | .mono .. | .rule | .drawing .. => []",
+          "next": "def layoutFields (node : Node) : List CellId := node.fieldKeys"
+        },
+        {
+          "old": "  | .mono content tone => monoForm content tone\n  | .center child",
+          "next": "  | .mono content tone => monoForm content tone\n  | .disclose title body =>\n    if body.fieldKeys.isEmpty then\n      let head := Form.row [.disclosure w.containerClosed, .caption title .dim]\n      if w.containerClosed then head else .col [head, .indent (layout path fields body)]\n    else\n      -- A derived-content fold must never remove a real editable slot.\n      .col [.caption title .dim, layout path fields body]\n  | .center child"
+        }
+      ]
+    },
+    {
+      "path": "Progred/Model.lean",
+      "base_blob_sha": "a5c221695bd5cd326c14621cdd45c27ebc19bf02",
+      "new_blob_sha": "94ba4d89abf2f76050406cbd6216044384f7428d",
+      "transforms": [
+        {
+          "old": "/-- A section leaves its title and extra fields outside its folded body. -/\ndef sectionAt (m : Model) (path : Path) : Bool :=\n  m.preset.projected && !m.preset.hiddenKinds.contains Kinds.section_ &&\n    (m.at? path).bind Value.kind? == some Kinds.section_",
+          "next": "/-- Does the actual active layout offer a read-only disclosure? Use the\nrecord's narrowed computed layout, exactly as the view does. Special\nstandard forms are not replaced by custom layouts. -/\ndef projectedDisclosure (m : Model) (v : Value) : Bool :=\n  let active : Option Node := do\n    guard m.preset.projected\n    let k ← v.kind?\n    guard (!m.preset.hiddenKinds.contains k)\n    if k == Kinds.evaluation then\n      let expr ← v.field? Kinds.expression\n      let (_, outcome) ← m.results.find? (·.1 == expr)\n      match outcome with\n      | .layout result _ => Node.read result\n      | _ => none\n    else\n      guard (![Kinds.notebook, Kinds.section_, Kinds.lambda, Kinds.let_, Kinds.call,\n        Kinds.valueWrapper].contains k)\n      let layouts := m.layouts.val.filter fun\n        | .computed _ record _ => record == v\n        | .layer kind _ _ => k == kind\n      Derived.projection (m.doc.lookup? m.library) layouts k\n  active.any Node.hasDisclosure\n\n/-- A section leaves its title and extra fields outside its folded body.\nRead-only disclosures also leave the actual editable fields visible;\nselecting their metadata should not reopen the disclosure. -/\ndef sectionAt (m : Model) (path : Path) : Bool :=\n  let v := m.at? path\n  (m.preset.projected && !m.preset.hiddenKinds.contains Kinds.section_ &&\n    v.bind Value.kind? == some Kinds.section_) || v.any m.projectedDisclosure"
+        },
+        {
+          "old": "      guard (![Kinds.notebook, Kinds.section_, Kinds.lambda, Kinds.let_, Kinds.call,\n        Kinds.valueWrapper].contains k)",
+          "next": "      guard (!([Kinds.notebook, Kinds.section_, Kinds.lambda, Kinds.let_, Kinds.call,\n        Kinds.valueWrapper].contains k))"
+        }
+      ]
+    },
+    {
+      "path": "Progred/Editing.lean",
+      "base_blob_sha": "7ee001b40197cb529a41b2ed70ff1db2b3cba125",
+      "new_blob_sha": "c585f4c5f6d9e40ccf3e47fd4702f6395394528b",
+      "transforms": [
+        {
+          "old": "/-- Toggle the contents as displayed, including a temporarily revealed fold. -/",
+          "next": "/-- Standard containers and layouts with an actual owner-scoped\ndisclosure use the same pane-local folding commands. -/\ndef foldableHere (m : Model) (v : Value) : Bool :=\n  foldable m.preset v || m.projectedDisclosure v\n\n/-- Toggle the contents as displayed, including a temporarily revealed fold. -/"
+        },
+        {
+          "old": "      guard (foldable m.preset v)\n",
+          "next": "      guard (m.foldableHere v)\n"
+        },
+        {
+          "old": "          if c == ' ' && foldable m.preset v then m.toggleContainer sel.path else",
+          "next": "          if c == ' ' && m.foldableHere v then m.toggleContainer sel.path else"
+        }
+      ]
+    },
+    {
+      "path": "Progred/Projection.lean",
+      "base_blob_sha": "add5c8dc0f0f26828fc3070887f4711fa6f35961",
+      "new_blob_sha": "80be3e85d126b3a19262da8b47cc2453de22b27f",
+      "transforms": [
+        {
+          "old": "  | indent _ ih | center _ ih | pad _ _ ih | border _ ih => simp only [layout, ih]",
+          "next": "  | indent _ ih | center _ ih | pad _ _ ih | border _ ih | disclose _ _ ih => simp only [layout, ih]"
+        }
+      ]
+    },
+    {
+      "path": "Progred/ProjectionFields.lean",
+      "base_blob_sha": "ac374dc1000a3775a20f8f3165b167c1cd7d738e",
+      "new_blob_sha": "65a1dfa6bbe82ad4e36d06ebe2e6342a7b211519",
+      "transforms": [
+        {
+          "old": "private theorem layout (stored : (key, v) ∈ fields) (explicit : key ≠ Kinds.isa)\n    (slot : Visible o ((Boxed.at_ w p fields key).box l kids)) (node : Node) :\n    key ∈ Boxed.layoutFields node → Visible o ((Boxed.layout look w p fields node).box l kids) := by\n  induction node using Node.rec (motive_2 := fun ns =>\n      ∀ n ∈ ns, key ∈ Boxed.layoutFields n → Visible o ((Boxed.layout look w p fields n).box l kids)) with\n  | nil => contradiction\n  | cons n ns h hs a mem hk =>\n    rcases List.mem_cons.mp mem with rfl | rest\n    · exact h hk\n    · exact hs a rest hk\n  | words | faint | mono | rule | drawing => simp [Boxed.layoutFields]\n  | part k =>\n    intro used\n    have : key = k := by simpa [Boxed.layoutFields] using used\n    subst k; rw [Boxed.layout]; exact slot\n  | row ns ih | column ns ih =>\n    rw [Boxed.layoutFields]\n    intro used\n    obtain ⟨n, mem, part⟩ := List.mem_flatMap.mp used\n    rw [Boxed.layout]\n    first\n      | exact row (ih n mem part) (List.mem_map_of_mem mem)\n      | exact col (ih n mem part) _ (List.mem_map_of_mem mem)\n  | indent child ih | center child ih | pad _ child ih =>\n    rw [Boxed.layoutFields, Boxed.layout]\n    intro used\n    exact ⟨(ih used).1, fun _ _ => (ih used).2 _ _⟩\n  | border child ih =>\n    rw [Boxed.layoutFields]\n    intro used\n    have h := ih used\n    simp only [Boxed.layout, Form.box, Visible, boxStops, Box.choose, Box.chooseEach,\n      Box.marks, Box.marksEach, List.append_nil]\n    exact ⟨h.1, fun _ _ => h.2 _ _⟩\n  | panes left right a b =>\n    rw [Boxed.layoutFields, Boxed.layout]\n    intro used\n    exact panes ((List.mem_append.mp used).imp a b)\n  | either ns ih =>\n    rw [Boxed.layoutFields, Boxed.layout]\n    intro used\n    apply choices\n    · intro h; have := List.map_eq_nil_iff.mp h; subst ns; simp at used\n    · intro f hf\n      obtain ⟨n, mem, rfl⟩ := List.mem_map.mp hf\n      exact branch _ _ stored explicit used slot (ih n mem)\n\n",
+          "next": "private theorem layout (stored : (key, v) ∈ fields) (explicit : key ≠ Kinds.isa)\n    (slot : Visible o ((Boxed.at_ w p fields key).box l kids)) (node : Node) :\n    key ∈ Boxed.layoutFields node → Visible o ((Boxed.layout look w p fields node).box l kids) := by\n  induction node using Node.rec (motive_2 := fun ns =>\n      ∀ n ∈ ns, key ∈ Boxed.layoutFields n → Visible o ((Boxed.layout look w p fields n).box l kids)) with\n  | nil => contradiction\n  | cons n ns h hs a mem hk =>\n    rcases List.mem_cons.mp mem with rfl | rest\n    · exact h hk\n    · exact hs a rest hk\n  | words | faint | mono | rule | drawing => simp [Boxed.layoutFields, Node.fieldKeys]\n  | part k =>\n    intro used\n    have : key = k := by simpa [Boxed.layoutFields, Node.fieldKeys] using used\n    subst k; rw [Boxed.layout]; exact slot\n  | row ns ih | column ns ih =>\n    rw [Boxed.layoutFields, Node.fieldKeys]\n    intro used\n    obtain ⟨n, mem, part⟩ := List.mem_flatMap.mp used\n    rw [Boxed.layout]\n    first\n      | exact row (ih n mem part) (List.mem_map_of_mem mem)\n      | exact col (ih n mem part) _ (List.mem_map_of_mem mem)\n  | indent child ih | center child ih | pad _ child ih =>\n    rw [Boxed.layoutFields, Node.fieldKeys, Boxed.layout]\n    intro used\n    exact ⟨(ih used).1, fun _ _ => (ih used).2 _ _⟩\n  | border child ih =>\n    rw [Boxed.layoutFields, Node.fieldKeys]\n    intro used\n    have h := ih used\n    simp only [Boxed.layout, Form.box, Visible, boxStops, Box.choose, Box.chooseEach,\n      Box.marks, Box.marksEach, List.append_nil]\n    exact ⟨h.1, fun _ _ => h.2 _ _⟩\n  | disclose title child ih =>\n    rw [Boxed.layoutFields, Node.fieldKeys, Boxed.layout]\n    intro used\n    have nonempty : child.fieldKeys.isEmpty = false :=\n      List.isEmpty_eq_false_iff.mpr (List.ne_nil_of_mem used)\n    simp only [nonempty, Bool.false_eq_true, ite_false]\n    exact col (ih used) _ (by simp)\n  | panes left right a b =>\n    rw [Boxed.layoutFields, Node.fieldKeys, Boxed.layout]\n    intro used\n    exact panes ((List.mem_append.mp used).imp a b)\n  | either ns ih =>\n    rw [Boxed.layoutFields, Node.fieldKeys, Boxed.layout]\n    intro used\n    apply choices\n    · intro h; have := List.map_eq_nil_iff.mp h; subst ns; simp at used\n    · intro f hf\n      obtain ⟨n, mem, rfl⟩ := List.mem_map.mp hf\n      exact branch _ _ stored explicit used slot (ih n mem)\n\n"
+        }
+      ]
+    },
+    {
+      "path": "Progred/Spec.lean",
+      "base_blob_sha": "fff9385896a4f076ab7bd7fc5194e3169e190cfc",
+      "new_blob_sha": "c0ec2bd96f0d6cdf0b43841fd970fdda403bd8b4",
+      "transforms": [
+        {
+          "old": "theorem container_space (m : Model) (path : Path) (v : Value)\n    (selected : m.selection = some { path }) (atPath : m.at? path = some v)\n    (standard : (∃ items, v = .list items) ∨\n      ∃ fields, v = .record fields ∧ (v.kind? = none ∨ m.preset = .raw)) :\n    let made := m.typed ' '\n    Display.containerClosed made.seen.folds path = !Display.containerClosed m.seen.folds path ∧\n      made.doc = m.doc ∧ made.selection = m.selection ∧ made.undo = m.undo ∧ made.redo = m.redo := by\n  have step : m.typed ' ' = m.toggleContainer path := by\n    rcases standard with ⟨_, rfl⟩ | ⟨_, rfl, h | h⟩\n    · simp [Model.typed, selected, atPath, Model.foldable]\n    · simp [Model.typed, selected, atPath, Model.foldable, h]\n    · simp [Model.typed, selected, atPath, Model.foldable, h]\n  rw [step]\n  refine ⟨?_, rfl, rfl, rfl, rfl⟩\n  change Display.containerClosed (Display.visibleFolds (m.toggleContainer path).paneFolds m.selection (m.toggleContainer path).sectionAt) path = _\n  unfold Model.toggleContainer\n  rw [Model.folding_current]\n  simp [selected, Display.visibleFolds, Display.containerClosed, Display.reveals]\n\n/-- Ctrl+Up closes a foldable container and Ctrl+Down opens it. Asking\nagain leaves the model alone. Neither direction edits the document. -/\ntheorem container_direction (r : Model.Reading) (m : Model) (path : Path) (v : Value) (closed : Bool)\n    (selected : m.selection = some { path }) (atPath : m.at? path = some v)\n    (supported : Model.foldable m.preset v = true) :\n    let made := Model.key r m (if closed then Model.keyUp else Model.keyDown) App.Mods.control\n    Display.containerClosed made.seen.folds path = closed ∧ made.doc = m.doc ∧\n      made.selection = m.selection ∧ made.undo = m.undo ∧ made.redo = m.redo ∧\n      (Display.containerClosed m.seen.folds path = closed → made = m) := by\n  have dispatch : Model.key r m (if closed then Model.keyUp else Model.keyDown) App.Mods.control =\n      m.setFold closed := by cases closed <;> rfl\n  have target : m.foldTarget? closed =\n      (if Display.containerClosed m.seen.folds path = closed then none else some path) := by\n    cases v <;> simp [Model.foldTarget?, selected, atPath, Model.foldable] at supported ⊢\n    all_goals by_cases h : Display.containerClosed m.seen.folds path = closed <;> simp [supported, guard, h, Option.bind] <;> rfl\n  dsimp only\n  rw [dispatch, Model.setFold, target]\n  by_cases h : Display.containerClosed m.seen.folds path = closed\n  · rw [ite_eq_left h]\n    exact ⟨h, rfl, rfl, rfl, rfl, fun _ => rfl⟩\n  · rw [ite_eq_right h]\n    refine ⟨?_, rfl, rfl, rfl, rfl, fun eq => (h eq).elim⟩\n    change Display.containerClosed (Display.visibleFolds (m.folding _).paneFolds m.selection\n      (m.folding _).sectionAt) path = _\n    rw [Model.folding_current]\n    simp [selected, Display.visibleFolds, Display.containerClosed, Display.reveals]\n\n/-- **Space folds a selected section.** Only its visibility changes.\nThe document, selection, undo and redo stacks stay as they were. -/\ntheorem section_space (m : Model) (path : Path) (fields : Record)\n    (selected : m.selection = some { path }) (all : m.preset = .all)\n    (atPath : m.at? path = some (.record fields))\n    (kind : (Value.record fields).kind? = some Kinds.section_) :\n    let made := m.typed ' '\n    Display.containerClosed made.seen.folds path = !Display.containerClosed m.seen.folds path ∧\n      made.doc = m.doc ∧ made.selection = m.selection ∧ made.undo = m.undo ∧ made.redo = m.redo := by\n  have step : m.typed ' ' = m.toggleContainer path := by\n    simp [Model.typed, selected, atPath, all, Model.foldable, Preset.projected, Preset.hiddenKinds, kind]\n  rw [step]\n  refine ⟨?_, rfl, rfl, rfl, rfl⟩\n  change Display.containerClosed (Display.visibleFolds (m.toggleContainer path).paneFolds m.selection (m.toggleContainer path).sectionAt) path = _\n  unfold Model.toggleContainer\n  rw [Model.folding_current]\n  simp [selected, Display.visibleFolds, Display.containerClosed, Display.reveals]\n\n",
+          "next": "theorem container_space (m : Model) (path : Path) (v : Value)\n    (selected : m.selection = some { path }) (atPath : m.at? path = some v)\n    (standard : (∃ items, v = .list items) ∨\n      ∃ fields, v = .record fields ∧ (v.kind? = none ∨ m.preset = .raw)) :\n    let made := m.typed ' '\n    Display.containerClosed made.seen.folds path = !Display.containerClosed m.seen.folds path ∧\n      made.doc = m.doc ∧ made.selection = m.selection ∧ made.undo = m.undo ∧ made.redo = m.redo := by\n  have step : m.typed ' ' = m.toggleContainer path := by\n    rcases standard with ⟨_, rfl⟩ | ⟨_, rfl, h | h⟩\n    · simp [Model.typed, selected, atPath, Model.foldableHere, Model.foldable]\n    · simp [Model.typed, selected, atPath, Model.foldableHere, Model.foldable, h]\n    · simp [Model.typed, selected, atPath, Model.foldableHere, Model.foldable, h]\n  rw [step]\n  refine ⟨?_, rfl, rfl, rfl, rfl⟩\n  change Display.containerClosed (Display.visibleFolds (m.toggleContainer path).paneFolds m.selection (m.toggleContainer path).sectionAt) path = _\n  unfold Model.toggleContainer\n  rw [Model.folding_current]\n  simp [selected, Display.visibleFolds, Display.containerClosed, Display.reveals]\n\n/-- Ctrl+Up closes a foldable container and Ctrl+Down opens it. Asking\nagain leaves the model alone. Neither direction edits the document. -/\ntheorem container_direction (r : Model.Reading) (m : Model) (path : Path) (v : Value) (closed : Bool)\n    (selected : m.selection = some { path }) (atPath : m.at? path = some v)\n    (supported : Model.foldable m.preset v = true) :\n    let made := Model.key r m (if closed then Model.keyUp else Model.keyDown) App.Mods.control\n    Display.containerClosed made.seen.folds path = closed ∧ made.doc = m.doc ∧\n      made.selection = m.selection ∧ made.undo = m.undo ∧ made.redo = m.redo ∧\n      (Display.containerClosed m.seen.folds path = closed → made = m) := by\n  have dispatch : Model.key r m (if closed then Model.keyUp else Model.keyDown) App.Mods.control =\n      m.setFold closed := by cases closed <;> rfl\n  have target : m.foldTarget? closed =\n      (if Display.containerClosed m.seen.folds path = closed then none else some path) := by\n    cases v <;> simp [Model.foldTarget?, selected, atPath, Model.foldableHere, Model.foldable] at supported ⊢\n    all_goals by_cases h : Display.containerClosed m.seen.folds path = closed <;> simp [supported, guard, h, Option.bind] <;> rfl\n  dsimp only\n  rw [dispatch, Model.setFold, target]\n  by_cases h : Display.containerClosed m.seen.folds path = closed\n  · rw [ite_eq_left h]\n    exact ⟨h, rfl, rfl, rfl, rfl, fun _ => rfl⟩\n  · rw [ite_eq_right h]\n    refine ⟨?_, rfl, rfl, rfl, rfl, fun eq => (h eq).elim⟩\n    change Display.containerClosed (Display.visibleFolds (m.folding _).paneFolds m.selection\n      (m.folding _).sectionAt) path = _\n    rw [Model.folding_current]\n    simp [selected, Display.visibleFolds, Display.containerClosed, Display.reveals]\n\n/-- **Space folds a selected section.** Only its visibility changes.\nThe document, selection, undo and redo stacks stay as they were. -/\ntheorem section_space (m : Model) (path : Path) (fields : Record)\n    (selected : m.selection = some { path }) (all : m.preset = .all)\n    (atPath : m.at? path = some (.record fields))\n    (kind : (Value.record fields).kind? = some Kinds.section_) :\n    let made := m.typed ' '\n    Display.containerClosed made.seen.folds path = !Display.containerClosed m.seen.folds path ∧\n      made.doc = m.doc ∧ made.selection = m.selection ∧ made.undo = m.undo ∧ made.redo = m.redo := by\n  have step : m.typed ' ' = m.toggleContainer path := by\n    simp [Model.typed, selected, atPath, all, Model.foldableHere, Model.foldable, Preset.projected, Preset.hiddenKinds, kind]\n  rw [step]\n  refine ⟨?_, rfl, rfl, rfl, rfl⟩\n  change Display.containerClosed (Display.visibleFolds (m.toggleContainer path).paneFolds m.selection (m.toggleContainer path).sectionAt) path = _\n  unfold Model.toggleContainer\n  rw [Model.folding_current]\n  simp [selected, Display.visibleFolds, Display.containerClosed, Display.reveals]\n\n"
+        }
+      ]
+    },
+    {
+      "path": "Progred/LeanData.lean",
+      "base_blob_sha": "6d53311a73ba3714df0327c05eddfa78ec190992",
+      "new_blob_sha": "40160135be97376b9df18863667546ec7ccbeb6f",
+      "transforms": [
+        {
+          "old": "def blockPiece? (v : Value) : Option Piece := do",
+          "next": "/-- A syntax-driven division of a theorem statement. The order is the\nparser order: declaration prefix, binder region, conclusion. These are\nregions of source, not classified mathematical assumptions. -/\nstructure TheoremSignature where\n  prefix : List Piece\n  binders : List Piece\n  conclusion : List Piece\n\nprivate def signatureCandidate (statement : List Piece) : Option TheoremSignature := do\n  let (prefix, signature, suffix) ← cutFirst\n    (fun p => p.category == \"Lean.Parser.Command.declSig\") statement\n  let .node _ children := signature | none\n  let (binders, result, trailing) ← cutFirst\n    (fun p => p.category == \"Lean.Parser.Term.typeSpec\") children\n  return ⟨prefix, binders, result :: trailing ++ suffix⟩\n\ndef theoremSignature? (statement : List Piece) : Option TheoremSignature :=\n  (signatureCandidate statement).bind fun sig =>\n    if piecesBytes sig.prefix ++ piecesBytes sig.binders ++ piecesBytes sig.conclusion =\n        piecesBytes statement then some sig else none\n\ntheorem theoremSignature_bytes (statement : List Piece) (sig : TheoremSignature)\n    (h : theoremSignature? statement = some sig) :\n    piecesBytes sig.prefix ++ piecesBytes sig.binders ++ piecesBytes sig.conclusion =\n      piecesBytes statement := by\n  unfold theoremSignature? at h\n  cases hc : signatureCandidate statement with\n  | none => simp [hc] at h\n  | some candidate =>\n    simp only [hc, Option.bind_some] at h\n    split at h\n    · rename_i hb\n      have he : candidate = sig := Option.some.inj h\n      rw [← he]\n      exact hb\n    · contradiction\n\nprivate def whiteTrivia : Piece → Bool\n  | .leaf category bytes => category == \"trivia\" &&\n      (String.fromUTF8? ⟨bytes.toArray⟩).any (fun text => text.toList.all Char.isWhitespace)\n  | _ => false\n\n/-- Stacking binders is safe only for a genuine ordered parser binder\ngroup with whitespace-only separators. Comments and unfamiliar layouts\nstay in the exact original statement. No binder is suppressed or renamed. -/\ndef signatureBinderNodes? (parts : List Piece) : Option (List Piece) := do\n  let [.node \"null\" children] := parts.filter (!whiteTrivia ·) | none\n  let nodes := children.filter (!whiteTrivia ·)\n  guard (!nodes.isEmpty && nodes.all fun p =>\n    [\"Lean.Parser.Term.explicitBinder\", \"Lean.Parser.Term.implicitBinder\",\n      \"Lean.Parser.Term.strictImplicitBinder\", \"Lean.Parser.Term.instBinder\",\n      \"Lean.Parser.Term.instanceBinder\"].contains p.category)\n  return nodes\n\n/-- Only the colon/term boundary is reflowed. Do not silently discard\ncomments or recovered syntax around it. The term's own spelling is intact. -/\ndef signatureConclusionTerm? (parts : List Piece) : Option Piece := do\n  let [.node \"Lean.Parser.Term.typeSpec\" children] := parts.filter (!whiteTrivia ·) | none\n  let [colon, term] := children.filter (!whiteTrivia ·) | none\n  guard (exactToken \":\" colon)\n  return term\n\ndef blockPiece? (v : Value) : Option Piece := do"
+        },
+        {
+          "old": "  guard (!nodes.isEmpty && nodes.all fun p =>\n    [\"Lean.Parser.Term.explicitBinder\", \"Lean.Parser.Term.implicitBinder\",\n      \"Lean.Parser.Term.strictImplicitBinder\", \"Lean.Parser.Term.instBinder\",\n      \"Lean.Parser.Term.instanceBinder\"].contains p.category)",
+          "next": "  guard (!nodes.isEmpty && (nodes.all fun p =>\n    [\"Lean.Parser.Term.explicitBinder\", \"Lean.Parser.Term.implicitBinder\",\n      \"Lean.Parser.Term.strictImplicitBinder\", \"Lean.Parser.Term.instBinder\",\n      \"Lean.Parser.Term.instanceBinder\"].contains p.category))"
+        },
+        {
+          "old": "structure TheoremSignature where\n  prefix : List Piece\n  binders : List Piece\n  conclusion : List Piece\n\nprivate def signatureCandidate (statement : List Piece) : Option TheoremSignature := do\n  let (prefix, signature, suffix) ← cutFirst\n    (fun p => p.category == \"Lean.Parser.Command.declSig\") statement\n  let .node _ children := signature | none\n  let (binders, result, trailing) ← cutFirst\n    (fun p => p.category == \"Lean.Parser.Term.typeSpec\") children\n  return ⟨prefix, binders, result :: trailing ++ suffix⟩\n\ndef theoremSignature? (statement : List Piece) : Option TheoremSignature :=\n  (signatureCandidate statement).bind fun sig =>\n    if piecesBytes sig.prefix ++ piecesBytes sig.binders ++ piecesBytes sig.conclusion =\n        piecesBytes statement then some sig else none\n\ntheorem theoremSignature_bytes (statement : List Piece) (sig : TheoremSignature)\n    (h : theoremSignature? statement = some sig) :\n    piecesBytes sig.prefix ++ piecesBytes sig.binders ++ piecesBytes sig.conclusion =\n      piecesBytes statement := by\n  unfold theoremSignature? at h\n  cases hc : signatureCandidate statement with\n  | none => simp [hc] at h\n  | some candidate =>\n    simp only [hc, Option.bind_some] at h\n    split at h\n    · rename_i hb\n      have he : candidate = sig := Option.some.inj h\n      rw [← he]\n      exact hb\n    · contradiction\n\nprivate def whiteTrivia : Piece → Bool\n  | .leaf category bytes => category == \"trivia\" &&\n      (String.fromUTF8? ⟨bytes.toArray⟩).any (fun text => text.toList.all Char.isWhitespace)\n  | _ => false\n\n/-- Stacking binders is safe only for a genuine ordered parser binder\ngroup with whitespace-only separators. Comments and unfamiliar layouts\nstay in the exact original statement. No binder is suppressed or renamed. -/\ndef signatureBinderNodes? (parts : List Piece) : Option (List Piece) := do\n  let [.node \"null\" children] := parts.filter (!whiteTrivia ·) | none\n  let nodes := children.filter (!whiteTrivia ·)\n  guard (!nodes.isEmpty && (nodes.all fun p =>\n    [\"Lean.Parser.Term.explicitBinder\", \"Lean.Parser.Term.implicitBinder\",\n      \"Lean.Parser.Term.strictImplicitBinder\", \"Lean.Parser.Term.instBinder\",\n      \"Lean.Parser.Term.instanceBinder\"].contains p.category))\n  return nodes\n\n/-- Only the colon/term boundary is reflowed. Do not silently discard\ncomments or recovered syntax around it. The term's own spelling is intact. -/\ndef signatureConclusionTerm? (parts : List Piece) : Option Piece := do\n  let [.node \"Lean.Parser.Term.typeSpec\" children] := parts.filter (!whiteTrivia ·) | none\n  let [colon, term] := children.filter (!whiteTrivia ·) | none\n  guard (exactToken \":\" colon)\n  return term\n\n",
+          "next": "structure TheoremSignature where\n  opening : List Piece\n  binders : List Piece\n  conclusion : List Piece\n\nprivate def signatureCandidate (statement : List Piece) : Option TheoremSignature := do\n  let (opening, signature, suffix) ← cutFirst\n    (fun p => p.category == \"Lean.Parser.Command.declSig\") statement\n  let .node _ children := signature | none\n  let (binders, result, trailing) ← cutFirst\n    (fun p => p.category == \"Lean.Parser.Term.typeSpec\") children\n  return ⟨opening, binders, result :: trailing ++ suffix⟩\n\ndef theoremSignature? (statement : List Piece) : Option TheoremSignature :=\n  (signatureCandidate statement).bind fun sig =>\n    if piecesBytes sig.opening ++ piecesBytes sig.binders ++ piecesBytes sig.conclusion =\n        piecesBytes statement then some sig else none\n\ntheorem theoremSignature_bytes (statement : List Piece) (sig : TheoremSignature)\n    (h : theoremSignature? statement = some sig) :\n    piecesBytes sig.opening ++ piecesBytes sig.binders ++ piecesBytes sig.conclusion =\n      piecesBytes statement := by\n  unfold theoremSignature? at h\n  cases hc : signatureCandidate statement with\n  | none => simp [hc] at h\n  | some candidate =>\n    simp only [hc, Option.bind_some] at h\n    split at h\n    · rename_i hb\n      have he : candidate = sig := Option.some.inj h\n      rw [← he]\n      exact hb\n    · contradiction\n\nprivate def whiteTrivia : Piece → Bool\n  | .leaf category bytes => category == \"trivia\" &&\n      (String.fromUTF8? ⟨bytes.toArray⟩).any (fun text => text.toList.all Char.isWhitespace)\n  | _ => false\n\n/-- Stacking binders is safe only for a genuine ordered parser binder\ngroup with whitespace-only separators. Comments and unfamiliar layouts\nstay in the exact original statement. No binder is suppressed or renamed. -/\ndef signatureBinderNodes? (parts : List Piece) : Option (List Piece) := do\n  let [.node \"null\" children] := parts.filter (fun p => !whiteTrivia p) | none\n  let nodes := children.filter (fun p => !whiteTrivia p)\n  guard (!nodes.isEmpty && (nodes.all fun p =>\n    [\"Lean.Parser.Term.explicitBinder\", \"Lean.Parser.Term.implicitBinder\",\n      \"Lean.Parser.Term.strictImplicitBinder\", \"Lean.Parser.Term.instBinder\",\n      \"Lean.Parser.Term.instanceBinder\"].contains p.category))\n  return nodes\n\n/-- Only the colon/term boundary is reflowed. Do not silently discard\ncomments or recovered syntax around it. The term's own spelling is intact. -/\ndef signatureConclusionTerm? (parts : List Piece) : Option Piece := do\n  let [.node \"Lean.Parser.Term.typeSpec\" children] := parts.filter (fun p => !whiteTrivia p) | none\n  let [colon, term] := children.filter (fun p => !whiteTrivia p) | none\n  guard (exactToken \":\" colon)\n  return term\n\n"
+        }
+      ]
+    },
+    {
+      "path": "Progred/SlimChecks.lean",
+      "base_blob_sha": "c132f87b6f82ceb29c1d670b8d21e57e0295f21f",
+      "new_blob_sha": "e857e0e2f65cfe1313df809bce5bbe8ad5a7b3ae",
+      "transforms": [
+        {
+          "old": "  | .faint label => label == \"Proof body\"\n",
+          "next": "  | .faint label => label == \"Proof body\"\n  | .disclose label child => label == \"Proof body\" || containsProofHeading child\n"
+        },
+        {
+          "old": "        containsProofHeading layout)\n",
+          "next": "        containsProofHeading layout && layout.hasDisclosure)\n"
+        },
+        {
+          "old": "end Progred.LeanData\n",
+          "next": "/-- The ordinary parser signature shape observed in Toolpaths. Implicit\nand explicit binders remain in their original order and spelling. -/\nprivate def testSignature (separator : String := \" \") (colonTrivia : String := \"\\n  \") : List Piece :=\n  [testLeaf \"token\" \"theorem\", testLeaf \"trivia\" \" \", testLeaf \"identifier\" \"dependent\",\n    testLeaf \"trivia\" \" \",\n    .node \"Lean.Parser.Command.declSig\" [\n      .node \"null\" [\n        .node \"Lean.Parser.Term.implicitBinder\" [testLeaf \"token\" \"{α : Type}\"],\n        testLeaf \"trivia\" separator,\n        .node \"Lean.Parser.Term.explicitBinder\" [testLeaf \"token\" \"(x : α)\"]],\n      testLeaf \"trivia\" \" \",\n      .node \"Lean.Parser.Term.typeSpec\" [testLeaf \"token\" \":\", testLeaf \"trivia\" colonTrivia,\n        .node \"Lean.Parser.Term.app\" [testLeaf \"token\" \"x = x\"]]],\n    testLeaf \"trivia\" \" \"]\n\n#guard (theoremSignature? (testSignature)).any (fun sig =>\n  piecesBytes sig.prefix ++ piecesBytes sig.binders ++ piecesBytes sig.conclusion ==\n      piecesBytes testSignature &&\n  (signatureBinderNodes? sig.binders).any (fun bs =>\n    bs.map Piece.bytes == [\"{α : Type}\".toUTF8.data.toList, \"(x : α)\".toUTF8.data.toList]) &&\n  (signatureConclusionTerm? sig.conclusion).any (fun term => term.bytes == \"x = x\".toUTF8.data.toList))\n#guard (theoremSignature? (testSignature \" /- retained comment -/ \")).any\n  (fun sig => (signatureBinderNodes? sig.binders).isNone)\n#guard (theoremSignature? (testSignature \" \" \" /- retained comment -/ \")).any\n  (fun sig => (signatureConclusionTerm? sig.conclusion).isNone)\n\n/-- info: 'Progred.LeanData.theoremSignature_bytes' depends on axioms: [propext] -/\n#guard_msgs in #print axioms theoremSignature_bytes\n\nprivate def testFoldForm (closed : Bool) (node : Node) : Form :=\n  Boxed.layout (fun _ => none) { containerClosed := closed } []\n    [(Kinds.name, Value.text \"editable\")] node\n\n-- Generated body folds. Actual field layout cannot be hidden.\n#guard (Node.read (Prelude.disclose \"Proof body\" (Prelude.words \"body\"))).any Node.hasDisclosure\n#guard !(testFoldForm true (.disclose \"Proof body\" (.words \"body\"))).same\n  (testFoldForm false (.disclose \"Proof body\" (.words \"body\")))\n#guard (Node.read (Prelude.disclose \"Editable\" (Prelude.part Kinds.name.hex))).any\n  (fun layout => !layout.hasDisclosure && layout.fieldKeys == [Kinds.name])\n#guard (testFoldForm true (.disclose \"Editable\" (.part Kinds.name))).same\n  (testFoldForm false (.disclose \"Editable\" (.part Kinds.name)))\n#guard ViewLaws.stopItems (testFoldForm true (.disclose \"Editable\" (.part Kinds.name))) == [.inr 0]\n\nend Progred.LeanData\n"
+        },
+        {
+          "old": "piecesBytes sig.prefix",
+          "next": "piecesBytes sig.opening"
+        },
+        {
+          "old": "#guard (theoremSignature? (testSignature)).any (fun sig =>\n  piecesBytes sig.opening ++ piecesBytes sig.binders ++ piecesBytes sig.conclusion ==\n      piecesBytes testSignature &&",
+          "next": "#guard (theoremSignature? (testSignature \" \" \"\\n  \")).any (fun sig =>\n  piecesBytes sig.opening ++ piecesBytes sig.binders ++ piecesBytes sig.conclusion ==\n      piecesBytes (testSignature \" \" \"\\n  \") &&"
+        },
+        {
+          "old": "#guard !(testFoldForm true (.disclose \"Proof body\" (.words \"body\"))).same\n  (testFoldForm false (.disclose \"Proof body\" (.words \"body\")))",
+          "next": "#guard !((testFoldForm true (.disclose \"Proof body\" (.words \"body\"))).same\n  (testFoldForm false (.disclose \"Proof body\" (.words \"body\"))))"
+        },
+        {
+          "old": "/-- info: 'Progred.LeanData.theoremSignature_bytes' depends on axioms: [propext] -/",
+          "next": "/-- info: 'Progred.LeanData.theoremSignature_bytes' depends on axioms: [propext, Quot.sound] -/"
+        },
+        {
+          "old": "-- Generated body folds. Actual field layout cannot be hidden.",
+          "next": "-- Verify the three newly allocated IDs are full-width and distinct before\n-- relying on the encoder/decoder tests below.\n#guard [Builtin.Layout.disclose.hex, Builtin.Layout.discloseTitle.hex,\n  Builtin.Layout.discloseBody.hex] == [\"0b94891d561f9c6aa2ae7770e63f542a\", \"01ca9082c44877a660f253709bbc31f3\",\n  \"0f14a0db9d95e366702acfe88406e35b\"]\n\n-- Generated body folds. Actual field layout cannot be hidden."
+        }
+      ]
+    }
+  ],
+  "notes": "Exact locally verified disclosure native transforms from pinned b2d57a; the three earlier ideal-sweep updates in Builtin/Prelude/Skinny were retained by a clean single-occurrence anchored rebase at 1e3349. Remaining nine source bases match identical local-tested blob hashes."
+}

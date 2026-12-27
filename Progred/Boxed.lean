@@ -380,12 +380,7 @@ def record (path : Path) (fields : List (CellId × Value)) : Form :=
 
 /-- The fields a layout names, across all its alternatives. Each alternative
 supplies its own missing parts, so the enclosing form can reserve these keys. -/
-def layoutFields : Node → List CellId
-  | .panes left right => layoutFields left ++ layoutFields right
-  | .part key => [key]
-  | .row children | .column children | .either children => children.flatMap layoutFields
-  | .indent child | .center child | .pad _ child | .border child => layoutFields child
-  | .words _ | .faint _ | .mono .. | .rule | .drawing .. => []
+def layoutFields (node : Node) : List CellId := node.fieldKeys
 
 /-- Follow a projection with the record's other fields and the field
 being added. A part that's a hole already has a place to type in.
@@ -519,6 +514,13 @@ def layout (path : Path) (fields : List (CellId × Value)) : Node → Form
   | .words content => .caption content .ink
   | .faint content => .caption content .dim
   | .mono content tone => monoForm content tone
+  | .disclose title body =>
+    if body.fieldKeys.isEmpty then
+      let head := Form.row [.disclosure w.containerClosed, .caption title .dim]
+      if w.containerClosed then head else .col [head, .indent (layout path fields body)]
+    else
+      -- A derived-content fold must never remove a real editable slot.
+      .col [.caption title .dim, layout path fields body]
   | .center child => .center (layout path fields child)
   | .rule => .rule
   | .pad amount child => .pad amount (layout path fields child)

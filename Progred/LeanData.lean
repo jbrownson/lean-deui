@@ -147,6 +147,68 @@ theorem theoremParts_bytes (p : Piece) (parts : List Piece × List Piece)
       exact hb
     · contradiction
 
+/-- A syntax-driven division of a theorem statement. The order is the
+parser order: declaration prefix, binder region, conclusion. These are
+regions of source, not classified mathematical assumptions. -/
+structure TheoremSignature where
+  opening : List Piece
+  binders : List Piece
+  conclusion : List Piece
+
+private def signatureCandidate (statement : List Piece) : Option TheoremSignature := do
+  let (opening, signature, suffix) ← cutFirst
+    (fun p => p.category == "Lean.Parser.Command.declSig") statement
+  let .node _ children := signature | none
+  let (binders, result, trailing) ← cutFirst
+    (fun p => p.category == "Lean.Parser.Term.typeSpec") children
+  return ⟨opening, binders, result :: trailing ++ suffix⟩
+
+def theoremSignature? (statement : List Piece) : Option TheoremSignature :=
+  (signatureCandidate statement).bind fun sig =>
+    if piecesBytes sig.opening ++ piecesBytes sig.binders ++ piecesBytes sig.conclusion =
+        piecesBytes statement then some sig else none
+
+theorem theoremSignature_bytes (statement : List Piece) (sig : TheoremSignature)
+    (h : theoremSignature? statement = some sig) :
+    piecesBytes sig.opening ++ piecesBytes sig.binders ++ piecesBytes sig.conclusion =
+      piecesBytes statement := by
+  unfold theoremSignature? at h
+  cases hc : signatureCandidate statement with
+  | none => simp [hc] at h
+  | some candidate =>
+    simp only [hc, Option.bind_some] at h
+    split at h
+    · rename_i hb
+      have he : candidate = sig := Option.some.inj h
+      rw [← he]
+      exact hb
+    · contradiction
+
+private def whiteTrivia : Piece → Bool
+  | .leaf category bytes => category == "trivia" &&
+      (String.fromUTF8? ⟨bytes.toArray⟩).any (fun text => text.toList.all Char.isWhitespace)
+  | _ => false
+
+/-- Stacking binders is safe only for a genuine ordered parser binder
+group with whitespace-only separators. Comments and unfamiliar layouts
+stay in the exact original statement. No binder is suppressed or renamed. -/
+def signatureBinderNodes? (parts : List Piece) : Option (List Piece) := do
+  let [.node "null" children] := parts.filter (fun p => !whiteTrivia p) | none
+  let nodes := children.filter (fun p => !whiteTrivia p)
+  guard (!nodes.isEmpty && (nodes.all fun p =>
+    ["Lean.Parser.Term.explicitBinder", "Lean.Parser.Term.implicitBinder",
+      "Lean.Parser.Term.strictImplicitBinder", "Lean.Parser.Term.instBinder",
+      "Lean.Parser.Term.instanceBinder"].contains p.category))
+  return nodes
+
+/-- Only the colon/term boundary is reflowed. Do not silently discard
+comments or recovered syntax around it. The term's own spelling is intact. -/
+def signatureConclusionTerm? (parts : List Piece) : Option Piece := do
+  let [.node "Lean.Parser.Term.typeSpec" children] := parts.filter (fun p => !whiteTrivia p) | none
+  let [colon, term] := children.filter (fun p => !whiteTrivia p) | none
+  guard (exactToken ":" colon)
+  return term
+
 def blockPiece? (v : Value) : Option Piece := do
   let syntaxSection ← v.field? syntaxTree
   let some (.list parts) := syntaxSection.field? Kinds.sectionBody | none

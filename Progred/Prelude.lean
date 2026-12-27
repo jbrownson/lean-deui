@@ -125,6 +125,11 @@ def indent (child : Value) : Value := call Layout.indent [(Layout.indentChild, c
 def either (children : List Value) : Value := call Layout.either [(Layout.eitherChildren, items children)]
 def words (content : String) : Value := call Layout.words [(Layout.wordsContent, Value.text content)]
 def faint (content : String) : Value := call Layout.faint [(Layout.faintContent, Value.text content)]
+
+/-- A disclosure of generated presentation only. Contents with editable
+parts are deliberately always shown. Its fold belongs to the host record. -/
+def disclose (title : String) (body : Value) : Value :=
+  call Layout.disclose [(Layout.discloseTitle, Value.text title), (Layout.discloseBody, body)]
 def center (child : Value) : Value := call Layout.center [(Layout.centerChild, child)]
 def rule : Value := call Layout.rule []
 /-- Layout functions take Lean naturals. Leave an out-of-range argument
@@ -496,6 +501,23 @@ def sourceLines (runs : List (String × String)) : List Value := Id.run do
   -- remains in the graph and appears on export.
   return ((result.toList.dropWhile (!·.1)).reverse.dropWhile (!·.1)).reverse.map Prod.snd
 
+/-- A long theorem reads as a declaration prefix, ordered binder cluster,
+and conclusion. Only parser structure and whitespace-only boundaries
+permit this reflow. Implicit binders still have their original spelling. -/
+def theoremStatement (statement : List LeanData.Piece) : Value :=
+  let fallback := column (sourceLines (LeanData.piecesRuns statement))
+  match LeanData.theoremSignature? statement with
+  | some sig =>
+    match LeanData.signatureBinderNodes? sig.binders, LeanData.signatureConclusionTerm? sig.conclusion with
+    | some binders, some conclusion =>
+      let compact := column (sourceLines (LeanData.piecesRuns sig.binders))
+      let stacked := column (binders.map fun binder => column (sourceLines binder.runs))
+      column [column (sourceLines (LeanData.piecesRuns sig.opening)),
+        indent (either [compact, stacked]),
+        indent (row [mono ": " "ink", column (sourceLines conclusion.runs)])]
+    | _, _ => fallback
+  | none => fallback
+
 /-- A source declaration projects its syntax tree as readable code. The
 same tree remains an accessible part (fold it out to edit exact tokens). -/
 def leanSourceProjection (v : Value) : Value :=
@@ -504,13 +526,16 @@ def leanSourceProjection (v : Value) : Value :=
   | some tree =>
     let refs := if (v.field? LeanData.references).isSome then
       [row [faint "Uses at import:", part LeanData.references.hex]] else []
-    let source := match LeanData.theoremParts? tree with
-      | some (statement, proof) =>
-        column [column (sourceLines (LeanData.piecesRuns statement)),
-          indent (column [faint "Proof body", column (sourceLines (LeanData.piecesRuns proof))])]
-      | none => column (sourceLines tree.runs)
-    column ([part Kinds.name.hex, pad 4 source] ++ refs ++
-      [part LeanData.syntaxTree.hex])
+    match LeanData.theoremParts? tree with
+    | some (statement, proof) =>
+      let source := column [theoremStatement statement,
+        indent (disclose "Proof body" (column (sourceLines (LeanData.piecesRuns proof))))]
+      -- The real name remains selectable, but mathematical text leads.
+      column ([pad 4 source, row [faint "Declaration:", part Kinds.name.hex]] ++ refs ++
+        [part LeanData.syntaxTree.hex])
+    | none =>
+      column ([part Kinds.name.hex, pad 4 (column (sourceLines tree.runs))] ++ refs ++
+        [part LeanData.syntaxTree.hex])
 
 def indexedMachiningProgram (f : CAD.Field) (stock radius stepover stepdown floor allowance clearance : Float)
     (faceNumber : Nat) (feed plunge : Float) (rpm : Nat) (paths : CAD.PathAnswer) : CAD.ProgramResult := do

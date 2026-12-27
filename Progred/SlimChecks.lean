@@ -133,6 +133,7 @@ private def testTheorem (keywordSpelling assignment : String)
 
 private partial def containsProofHeading : Node → Bool
   | .faint label => label == "Proof body"
+  | .disclose label child => label == "Proof body" || containsProofHeading child
   | .row children | .column children | .either children => children.any containsProofHeading
   | .indent child | .pad _ child | .center child | .border child => containsProofHeading child
   | .panes left right => containsProofHeading left || containsProofHeading right
@@ -143,11 +144,60 @@ semantic dependency list and editable syntax tree remain in order. -/
 #guard (Node.read (Prelude.leanSourceProjection
     (blockValue "theorem sample" (testTheorem "theorem" ":=") [Kinds.name]))).any
       (fun layout => Boxed.layoutFields layout == [Kinds.name, references, syntaxTree] &&
-        containsProofHeading layout)
+        containsProofHeading layout && layout.hasDisclosure)
 
 #guard (Node.read (Prelude.leanSourceProjection
     (blockValue "theorem sample" (testTheorem "def" ":=") [Kinds.name]))).any
       (fun layout => Boxed.layoutFields layout == [Kinds.name, references, syntaxTree] &&
         !containsProofHeading layout)
+
+/-- The ordinary parser signature shape observed in Toolpaths. Implicit
+and explicit binders remain in their original order and spelling. -/
+private def testSignature (separator : String := " ") (colonTrivia : String := "\n  ") : List Piece :=
+  [testLeaf "token" "theorem", testLeaf "trivia" " ", testLeaf "identifier" "dependent",
+    testLeaf "trivia" " ",
+    .node "Lean.Parser.Command.declSig" [
+      .node "null" [
+        .node "Lean.Parser.Term.implicitBinder" [testLeaf "token" "{α : Type}"],
+        testLeaf "trivia" separator,
+        .node "Lean.Parser.Term.explicitBinder" [testLeaf "token" "(x : α)"]],
+      testLeaf "trivia" " ",
+      .node "Lean.Parser.Term.typeSpec" [testLeaf "token" ":", testLeaf "trivia" colonTrivia,
+        .node "Lean.Parser.Term.app" [testLeaf "token" "x = x"]]],
+    testLeaf "trivia" " "]
+
+#guard (theoremSignature? (testSignature " " "\n  ")).any (fun sig =>
+  piecesBytes sig.opening ++ piecesBytes sig.binders ++ piecesBytes sig.conclusion ==
+      piecesBytes (testSignature " " "\n  ") &&
+  (signatureBinderNodes? sig.binders).any (fun bs =>
+    bs.map Piece.bytes == ["{α : Type}".toUTF8.data.toList, "(x : α)".toUTF8.data.toList]) &&
+  (signatureConclusionTerm? sig.conclusion).any (fun term => term.bytes == "x = x".toUTF8.data.toList))
+#guard (theoremSignature? (testSignature " /- retained comment -/ ")).any
+  (fun sig => (signatureBinderNodes? sig.binders).isNone)
+#guard (theoremSignature? (testSignature " " " /- retained comment -/ ")).any
+  (fun sig => (signatureConclusionTerm? sig.conclusion).isNone)
+
+/-- info: 'Progred.LeanData.theoremSignature_bytes' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms theoremSignature_bytes
+
+private def testFoldForm (closed : Bool) (node : Node) : Form :=
+  Boxed.layout (fun _ => none) { containerClosed := closed } []
+    [(Kinds.name, Value.text "editable")] node
+
+-- Verify the three newly allocated IDs are full-width and distinct before
+-- relying on the encoder/decoder tests below.
+#guard [Builtin.Layout.disclose.hex, Builtin.Layout.discloseTitle.hex,
+  Builtin.Layout.discloseBody.hex] == ["0b94891d561f9c6aa2ae7770e63f542a", "01ca9082c44877a660f253709bbc31f3",
+  "0f14a0db9d95e366702acfe88406e35b"]
+
+-- Generated body folds. Actual field layout cannot be hidden.
+#guard (Node.read (Prelude.disclose "Proof body" (Prelude.words "body"))).any Node.hasDisclosure
+#guard !((testFoldForm true (.disclose "Proof body" (.words "body"))).same
+  (testFoldForm false (.disclose "Proof body" (.words "body"))))
+#guard (Node.read (Prelude.disclose "Editable" (Prelude.part Kinds.name.hex))).any
+  (fun layout => !layout.hasDisclosure && layout.fieldKeys == [Kinds.name])
+#guard (testFoldForm true (.disclose "Editable" (.part Kinds.name))).same
+  (testFoldForm false (.disclose "Editable" (.part Kinds.name)))
+#guard ViewLaws.stopItems (testFoldForm true (.disclose "Editable" (.part Kinds.name))) == [.inr 0]
 
 end Progred.LeanData

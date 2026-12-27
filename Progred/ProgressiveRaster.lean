@@ -23,9 +23,19 @@ def Kernel.of (f : CAD.Field) (size : Float) (material : String) (n : Nat) : Ker
     ⟨0.707106781,-0.707106781,0⟩,⟨-0.40824829,-0.40824829,0.81649658⟩,
     (CAD.Point.mk 0.25 0.55 0.85).normalized,CAD.materialColor material⟩
 
+/-- Color-independent part of the original pure Lean shading. Retain the
+two binary64 values before color multiplication and packing, not a rounded
+normal/color and not a native Fidget shader result. -/
+structure Lighting where
+  intensity : Float
+  glossy : Float
+
+def Lighting.shade (base : CAD.Point) (l : Lighting) : Nat :=
+  CAD.packColor ((base.scale l.intensity).add (CAD.Point.mk 0.24 0.24 0.24 |>.scale l.glossy))
+
 /-- Exact original CAD.render operation order at the final (i,j).
-Identical trace steps, finite-difference normals, coefficients and packing. -/
-@[noinline] def Kernel.sample (k : Kernel) (i j : Nat) : Option Nat :=
+Identical trace steps, finite-difference normals and coefficients. -/
+@[noinline] def Kernel.sampleLight (k : Kernel) (i j : Nat) : Option Lighting :=
   let u := -k.side/2+(i.toFloat+0.5)*k.pixel
   let v := k.side/2-(j.toFloat+0.5)*k.pixel
   let origin := (k.right.scale u).add (k.up.scale v)
@@ -37,7 +47,29 @@ Identical trace steps, finite-difference normals, coefficients and packing. -/
     let spec := max 0 (n.dot halfVector)
     let glossy := spec*spec*spec*spec*spec*spec*spec*spec
     let intensity := 0.22 + 0.70*diffuse
-    CAD.packColor ((k.base.scale intensity).add (CAD.Point.mk 0.24 0.24 0.24 |>.scale glossy))
+    ⟨intensity,glossy⟩
+
+@[noinline] def Kernel.sample (k : Kernel) (i j : Nat) : Option Nat :=
+  (k.sampleLight i j).map (Lighting.shade k.base)
+
+/-- The original one-shot shading law, stated directly in the kernel's
+pointwise inputs. Factoring out retained binary64 lighting does not
+reassociate any ray, normal or color arithmetic. -/
+theorem Kernel.sample_original (k : Kernel) (i j : Nat) :
+    k.sample i j =
+      let u := -k.side/2+(i.toFloat+0.5)*k.pixel
+      let v := k.side/2-(j.toFloat+0.5)*k.pixel
+      let origin := (k.right.scale u).add (k.up.scale v)
+      let hit := CAD.trace k.field origin k.direction (k.size*0.95) 32
+      hit.map fun p =>
+        let n := CAD.normal k.field p (k.size/2000)
+        let diffuse := max 0 (n.dot k.light)
+        let halfVector := (k.light.add k.direction).normalized
+        let spec := max 0 (n.dot halfVector)
+        let glossy := spec*spec*spec*spec*spec*spec*spec*spec
+        let intensity := 0.22 + 0.70*diffuse
+        CAD.packColor ((k.base.scale intensity).add (CAD.Point.mk 0.24 0.24 0.24 |>.scale glossy)) := by
+  simp only [Kernel.sample, Kernel.sampleLight, Option.map_map] <;> rfl
 
 /-- One shared phase 2: for stride 8,4,2,1 the congruences are
 2 mod 8, 2 mod 4, 0 mod 2, 0 mod 1. They are nested final-pixel indices. -/
@@ -58,13 +90,15 @@ structure State where
   foreground : Nat
   pixels : Array (Option Nat)
   visited : ByteArray
+  lights : Array (Option Lighting)
 
 @[noinline] def start (gen : Nat) (f : CAD.Field) (size : Float) (material : String)
     (n : Nat) : Option State := Id.run do
   if !CAD.finite size || !(size > 0) || n < 8 || n > 160 || n%8 != 0 then return none
   let mut mask := ByteArray.empty
   for _ in [:n*n] do mask := mask.push 0
-  return some ⟨gen,Kernel.of f size material n,n,8,0,0,0,Array.replicate (n*n) none,mask⟩
+  return some ⟨gen,Kernel.of f size material n,n,8,0,0,0,
+    Array.replicate (n*n) none,mask,Array.replicate (n*n) none⟩
 
 def State.width (s : State) : Nat := s.n/s.stride
 def State.done (s : State) : Bool := s.cursor == s.width*s.width
@@ -86,9 +120,11 @@ Mask is one byte per final pixel, not an expensive ray cache. -/
     let j := offset+(cursor/width)*s.stride
     let index := j*s.n+i
     if s.visited[index]! == 0 then
-      let color := s.kernel.sample i j
+      let light := s.kernel.sampleLight i j
+      let color := light.map (Lighting.shade s.kernel.base)
       s := {s with
         pixels := s.pixels.set! index color
+        lights := s.lights.set! index light
         visited := s.visited.set! index 1
         rays := s.rays+1
         foreground := s.foreground+(if color.isSome then 1 else 0)}
@@ -126,6 +162,21 @@ private def appendColor (bytes : ByteArray) (c : Option Nat) : ByteArray :=
   let color := c.getD 0x151d2c
   bytes.push ((color/65536)%256).toUInt8 |>.push ((color/256)%256).toUInt8
     |>.push (color%256).toUInt8 |>.push 255
+
+/-- Only the completed exact final lattice is eligible for retention.
+A transparent ray has no lighting but is still a visited pixel. -/
+def State.completeLights (s : State) : Option (Array (Option Lighting)) :=
+  if s.complete && s.rays == s.n*s.n && s.lights.size == s.n*s.n &&
+      s.visited.size == s.n*s.n && s.visited.data.all (· == 1) then
+    some s.lights
+  else none
+
+/-- Same exact final row-major pixel packing as frame, without recasting
+a ray or recomputing its normal; no nearest-neighbor approximation. -/
+@[noinline] def recolor (lights : Array (Option Lighting)) (material : String) : ByteArray :=
+  let base := CAD.materialColor material
+  lights.foldl (fun bytes light =>
+    appendColor bytes (light.map (Lighting.shade base))) ByteArray.empty
 
 private def nearest (s : State) (i : Nat) : Nat :=
   let offset := 2%s.stride

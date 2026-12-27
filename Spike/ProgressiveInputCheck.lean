@@ -77,17 +77,20 @@ unsafe def firstPartial (ctx : Context) (initial : Boxed.Window) :
     w ← tick ctx w
   throw (IO.userError "Native first partial timeout")
 
-unsafe def editSize (ctx : Context) (w : Boxed.Window) (old next : String) : IO Boxed.Window := do
+unsafe def editControl (ctx : Context) (w : Boxed.Window) (name old next : String) : IO Boxed.Window := do
   let hits := texts ⟨0,0⟩ w.scene
-  let some label := hits.find? (fun h => h.text == "size · mm")
-    | throw (IO.userError "Size control is not drawn")
-  let some number := hits.find? (fun h => h.text == old && h.x ≥ label.x &&
+  let some label := hits.find? (fun h => h.text == name)
+    | throw (IO.userError s!"{name} control is not drawn")
+  let some number := hits.find? (fun h => (h.text == old || h.text == "\"" ++ old ++ "\"") && h.x ≥ label.x &&
       (h.y-label.y).abs < 2)
-    | throw (IO.userError s!"Size value {old} is not drawn")
+    | throw (IO.userError s!"{name} value {old} is not drawn")
   let x := number.x+3
   let y := number.y-number.size/2
   let w ← tick ctx w [.press x y 0 true,.press x y 0 false]
   tick ctx w [.key 97 true 2,.key 97 false 2,.text next,.key 13 true 0,.key 13 false 0]
+
+unsafe def editSize (ctx : Context) (w : Boxed.Window) (old next : String) : IO Boxed.Window :=
+  editControl ctx w "size · mm" old next
 
 unsafe def undo (ctx : Context) (w : Boxed.Window) : IO Boxed.Window :=
   tick ctx w [.key 122 true 2,.key 122 false 2]
@@ -119,9 +122,73 @@ def nativeFirstChoice : IO Unit := do
     | throw (IO.userError "Injected native bytes invalid")
   check (decide (actual = some [image]) && (← notices.get) == 0) "Native result wasted a Lean draft"
 
+def sameMemo (m : NativeField.AnalyticLightMemo) (hits misses count : Nat) : Bool :=
+  m.hits == hits && m.misses == misses && m.entries.length == count
+
+/-- Cheap deterministic boundary tests. Real 96² field/raster edits are
+separately driven through actual UI below. -/
+unsafe def analyticBoundary (rt : Run.Runtime) (doc : Document) : IO Unit := do
+  let authored ← CamExport.eval rt doc "analytic field view" [] Prelude.AnalyticFieldRequest
+    (mkConst ``Prelude.AnalyticFieldRequest)
+  let r := {authored with resolution := 8}
+  let k := NativeField.AnalyticLightKey.of r
+  let plus := Float.ofBits 0
+  let minus := Float.ofBits 0x8000000000000000
+  let fplus := Symbolic.reify (fun _ _ _ => Symbolic.Expr.lit plus)
+  let fminus := Symbolic.reify (fun _ _ _ => Symbolic.Expr.lit minus)
+  let f1 := Symbolic.reify (fun x y z => x + y * z)
+  let f2 := Symbolic.reify (fun x y z => (x + y) * z)
+  let key := NativeField.AnalyticLightKey.of
+  check (decide (key {r with size := plus} ≠ key {r with size := minus}) &&
+    decide (key {r with field := fplus} ≠ key {r with field := fminus}) &&
+    decide (key {r with field := f1} ≠ key {r with field := f2}) &&
+    decide (key {r with resolution := 16} ≠ k) &&
+    decide (key {r with material := "Brass C360"} = k))
+    "Analytic lighting key lost exact inputs or included material"
+  let fail : NativeField.Renderer := fun _ _ _ _ => throw (IO.userError "Injected renderer unavailable")
+  let run := fun m request =>
+    NativeField.fulfillCachedWith fail request m none
+  let empty : NativeField.AnalyticLightMemo := {}
+  let some (a,m) ← run empty r | throw (IO.userError "Missing pure analytic image")
+  check (sameMemo m 0 1 1) "No complete fallback memo"
+  let some (b,m) ← run m {r with material := "Brass C360"}
+    | throw (IO.userError "Missing recolored analytic image")
+  check (sameMemo m 1 1 1 && decide (a ≠ b)) "Material miss instead of exact recolor"
+  let some (_,m) ← run m {r with size := r.size+1} | throw (IO.userError "Missing second geometry")
+  let some (again,m) ← run m r | throw (IO.userError "Missing former geometry")
+  check (sameMemo m 2 2 2 && decide (again = a)) "Analytic undo missed retained geometry"
+  let some (_,m) ← run m {r with size := r.size+2} | throw (IO.userError "Missing third geometry")
+  check (sameMemo m 2 3 2 && m.entries.any (fun e => decide (e.1 = k)) &&
+    !m.entries.any (fun e => decide (e.1 = key {r with size := r.size+1})))
+    "Analytic two-entry MRU eviction"
+  let active ← IO.mkRef true
+  let notices ← IO.mkRef 0
+  let cancel : NativeField.Progress := ⟨10,active.get,fun _ _ _ => do
+    notices.modify (·+1)
+    active.set false⟩
+  let obsolete ← NativeField.fulfillCachedWith fail {r with resolution := 16} m (some cancel)
+  check (obsolete.isNone && (← notices.get) == 1) "Cancelled partial returned a memo"
+  -- A real successful renderer is always preferred even with a memo hit.
+  let mut bytes := ByteArray.empty
+  for _ in [:8*8*4] do bytes := bytes.push 42
+  let some nativeImage := Prelude.compactRaster 0 0 360 360 8 8 bytes
+    | throw (IO.userError "Invalid injected native result")
+  let some (gs,nativeMemo) ← NativeField.fulfillCachedWith
+      (fun _ _ _ _ => pure bytes) r m none
+    | throw (IO.userError "Native success cancelled")
+  check (decide (gs = [nativeImage]) && sameMemo nativeMemo 2 3 2 &&
+    decide (nativeMemo.entries.map Prod.fst = m.entries.map Prod.fst))
+    "Native shader was replaced with Lean memo"
+  let some (_,badMemo) ← run m {r with size := minus} | throw (IO.userError "Invalid request disappeared")
+  check (sameMemo badMemo 2 3 2) "Invalid analytic request changed memo"
+  let some (_,oddMemo) ← run m {r with resolution := 9} | throw (IO.userError "Odd lattice disappeared")
+  check (sameMemo oddMemo 2 3 2) "Uncacheable lattice changed memo"
+  IO.println "Analytic complete-light exact keys, MRU, invalid/odd requests, cancellation and native priority checked."
+
 unsafe def run (doc : Document) : IO Unit := do
   nativeFirstChoice
   let rt ← Run.Runtime.load
+  analyticBoundary rt doc
   let async ← Outside.AsyncEval.new
   let files ← Outside.Files.inMemory
   let cache ← IO.mkRef ({} : Outside.Projections)
@@ -136,6 +203,34 @@ unsafe def run (doc : Document) : IO Unit := do
   let original := exported a
   let (pixels,code) ← exactReference rt a.m.doc
   check (matchesRaster a pixels) "Initial native exact raster"
+  check (sameMemo (← cache.get).analytic 0 1 1) "Initial complete pure Lean lighting not retained"
+  -- Deliberately lag the early cancellation callback; the real production
+  -- commit mutex must still refuse the stale result after a memo hit.
+  let expr ← match CamExport.namedCall doc "analytic field view" [] with
+    | .ok v => pure v
+    | .error e => throw (IO.userError e)
+  let q ← match Skinny.layer doc Builtin.library expr with
+    | .ok (commands,term) => pure (⟨commands,term⟩ : Evaluation.Request)
+    | .error e => throw (IO.userError e.message)
+  let active ← Std.Mutex.new (2 : Nat)
+  let late : NativeField.Progress := ⟨1,pure true,fun _ _ _ => pure ()⟩
+  let stale ← Outside.runLayerMaybeProgress rt cache q (some late) (some active)
+  check (stale.isNone && sameMemo (← cache.get).analytic 0 1 1)
+    "Obsolete analytic answer changed production memo after generation advance"
+  let t ← IO.monoMsNow
+  let brass ← settle ctx (← editControl ctx a "material" "Aluminum 6061" "Brass C360")
+  let brassMs := (← IO.monoMsNow)-t
+  let (brassPixels,brassCode) ← exactReference rt brass.m.doc
+  check (sameMemo (← cache.get).analytic 1 1 1 &&
+    matchesRaster brass brassPixels && brassPixels.data != pixels.data &&
+    brassCode == code && exported brass != original)
+    "Actual material edit must recolor exact already-computed analytic light without a ray miss"
+  let t ← IO.monoMsNow
+  let a ← settle ctx (← undo ctx brass)
+  let materialUndoMs := (← IO.monoMsNow)-t
+  check (sameMemo (← cache.get).analytic 2 1 1 && exported a == original &&
+    matchesRaster a pixels) "Actual material undo retraced or changed original analytic raster"
+  IO.println s!"Actual material settle={brassMs}ms material undo={materialUndoMs}ms (two analytic light hits, no misses)"
   let t ← IO.monoMsNow
   let b ← editSize ctx a "30" "36"
   let ack := (← IO.monoMsNow)-t
@@ -145,9 +240,14 @@ unsafe def run (doc : Document) : IO Unit := do
   let full := (← IO.monoMsNow)-t
   let (bPixels,_) ← exactReference rt b.m.doc
   check (matchesRaster b bPixels && bPixels.data != pixels.data &&
-    exported b != original && !(inScene b "Progressive")) "Completed native B parity"
+    exported b != original && !(inScene b "Progressive") &&
+    sameMemo (← cache.get).analytic 2 2 2) "Completed native B parity and analytic miss"
+  let tUndo ← IO.monoMsNow
   let a ← settle ctx (← undo ctx b)
-  check (exported a == original && matchesRaster a pixels) "Native undo parity"
+  let geometryUndoMs := (← IO.monoMsNow)-tUndo
+  check (exported a == original && matchesRaster a pixels &&
+    sameMemo (← cache.get).analytic 3 2 2) "Native undo parity and exact retained geometry"
+  IO.println s!"Actual size settle={full}ms size undo={geometryUndoMs}ms (one analytic miss then exact hit)"
   let c ← editSize ctx a "30" "34"
   let (c,obsolete,_) ← firstPartial ctx c
   check (obsolete > g) "Generation did not advance"

@@ -1,0 +1,87 @@
+[
+  {
+    "file": "Progred/ProgressiveRaster.lean",
+    "old": "/-- Exact original CAD.render operation order at the final (i,j).\nIdentical trace steps, finite-difference normals, coefficients and packing. -/\n@[noinline] def Kernel.sample (k : Kernel) (i j : Nat) : Option Nat :=",
+    "next": "/-- Color-independent part of the original pure Lean shading. Retain the\ntwo binary64 values before color multiplication and packing, not a rounded\nnormal/color and not a native Fidget shader result. -/\nstructure Lighting where\n  intensity : Float\n  glossy : Float\n\ndef Lighting.shade (base : CAD.Point) (l : Lighting) : Nat :=\n  CAD.packColor ((base.scale l.intensity).add (CAD.Point.mk 0.24 0.24 0.24 |>.scale l.glossy))\n\n/-- Exact original CAD.render operation order at the final (i,j).\nIdentical trace steps, finite-difference normals and coefficients. -/\n@[noinline] def Kernel.sampleLight (k : Kernel) (i j : Nat) : Option Lighting :="
+  },
+  {
+    "file": "Progred/ProgressiveRaster.lean",
+    "old": "    CAD.packColor ((k.base.scale intensity).add (CAD.Point.mk 0.24 0.24 0.24 |>.scale glossy))\n\n/-- One shared phase",
+    "next": "    ⟨intensity,glossy⟩\n\n@[noinline] def Kernel.sample (k : Kernel) (i j : Nat) : Option Nat :=\n  (k.sampleLight i j).map (Lighting.shade k.base)\n\n/-- One shared phase"
+  },
+  {
+    "file": "Progred/ProgressiveRaster.lean",
+    "old": "  visited : ByteArray\n\n@[noinline] def start",
+    "next": "  visited : ByteArray\n  lights : Array (Option Lighting)\n\n@[noinline] def start"
+  },
+  {
+    "file": "Progred/ProgressiveRaster.lean",
+    "old": "  return some ⟨gen,Kernel.of f size material n,n,8,0,0,0,Array.replicate (n*n) none,mask⟩",
+    "next": "  return some ⟨gen,Kernel.of f size material n,n,8,0,0,0,\n    Array.replicate (n*n) none,mask,Array.replicate (n*n) none⟩"
+  },
+  {
+    "file": "Progred/ProgressiveRaster.lean",
+    "old": "      let color := s.kernel.sample i j\n      s := {s with\n        pixels := s.pixels.set! index color\n        visited := s.visited.set! index 1",
+    "next": "      let light := s.kernel.sampleLight i j\n      let color := light.map (Lighting.shade s.kernel.base)\n      s := {s with\n        pixels := s.pixels.set! index color\n        lights := s.lights.set! index light\n        visited := s.visited.set! index 1"
+  },
+  {
+    "file": "Progred/ProgressiveRaster.lean",
+    "old": "private def nearest (s : State)",
+    "next": "/-- Only the completed exact final lattice is eligible for retention.\nA transparent ray has no lighting but is still a visited pixel. -/\ndef State.completeLights (s : State) : Option (Array (Option Lighting)) :=\n  if s.complete && s.rays == s.n*s.n && s.lights.size == s.n*s.n &&\n      s.visited.size == s.n*s.n && s.visited.data.all (· == 1) then\n    some s.lights\n  else none\n\n/-- Same exact final row-major pixel packing as frame, without recasting\na ray or recomputing its normal; no nearest-neighbor approximation. -/\n@[noinline] def recolor (lights : Array (Option Lighting)) (material : String) : ByteArray :=\n  let base := CAD.materialColor material\n  lights.foldl (fun bytes light =>\n    appendColor bytes (light.map (Lighting.shade base))) ByteArray.empty\n\nprivate def nearest (s : State)"
+  },
+  {
+    "file": "Progred/NativeField.lean",
+    "old": "private def progressiveFallback (r : Prelude.AnalyticFieldRequest) (p : Progress) :\n    IO (Option (List Graphic)) := do",
+    "next": "private def progressiveFallbackSamples (r : Prelude.AnalyticFieldRequest) (p : Progress) :\n    IO (Option (List Graphic × Option (Array (Option ProgressiveRaster.Lighting)))) := do"
+  },
+  {
+    "file": "Progred/NativeField.lean",
+    "old": "    | return some (fallback r)\n  let mut state := initial",
+    "next": "    | return some (fallback r,none)\n  let mut state := initial"
+  },
+  {
+    "file": "Progred/NativeField.lean",
+    "old": "    if frame.complete then return some [image,fallbackLabel]",
+    "next": "    if frame.complete then return some ([image,fallbackLabel],done.completeLights)"
+  },
+  {
+    "file": "Progred/NativeField.lean",
+    "old": "/-- Native Fidget stays the first choice",
+    "next": "private def progressiveFallback (r : Prelude.AnalyticFieldRequest) (p : Progress) :\n    IO (Option (List Graphic)) := do\n  return (← progressiveFallbackSamples r p).map Prod.fst\n\n/-- Native Fidget stays the first choice"
+  },
+  {
+    "file": "Progred/NativeField.lean",
+    "old": "end Progred.NativeField",
+    "next": "/-! The retained exact pure-Lean final lighting, independent of material.\nNo native backend result, preview approximation, or tool target enters it. -/\n\nstructure AnalyticLightKey where\n  graph : String\n  sizeBits : UInt64\n  requestedResolution : Nat\n  resolution : Nat\n  -- This private in-process memo has one fixed backend/camera/lattice\n  -- policy. Include its identity explicitly; no disk cache/version mixing.\n  policy : String\n  deriving DecidableEq\n\ndef AnalyticLightKey.of (r : Prelude.AnalyticFieldRequest) : AnalyticLightKey :=\n  ⟨Symbolic.exportExpr r.field.expression,r.size.toBits,r.resolution,min r.resolution 96,\n    \"pure-lean-orthographic-trace32-bisect10-central-normal-fixed-light-v1\"⟩\n\nstructure AnalyticLightMemo where\n  entries : List (AnalyticLightKey × Array (Option ProgressiveRaster.Lighting)) := []\n  hits : Nat := 0\n  misses : Nat := 0\n\nprivate def fallbackCached (m : AnalyticLightMemo) (r : Prelude.AnalyticFieldRequest)\n    (p : Progress) : IO (Option (List Graphic × AnalyticLightMemo)) := do\n  if !(← p.isCurrent) then return none\n  let key := AnalyticLightKey.of r\n  let retain := decide (key.graph.length ≤ 262144 ∧\n    8 ≤ key.resolution ∧ key.resolution ≤ 96 ∧ key.resolution % 8 = 0)\n  if retain then\n    if let some (_,lights) := m.entries.find? (fun e => decide (e.1 = key)) then\n      if lights.size == key.resolution*key.resolution then\n        let bytes := ProgressiveRaster.recolor lights r.material\n        if let some image := Prelude.compactRaster 0 0 360 360 key.resolution key.resolution bytes then\n          if !(← p.isCurrent) then return none\n          let rest := m.entries.filter (fun e => decide (e.1 ≠ key))\n          return some ([image,fallbackLabel],\n            {m with entries := ((key,lights)::rest).take 2, hits := m.hits+1})\n  let some (gs,samples) ← progressiveFallbackSamples r p | return none\n  if !(← p.isCurrent) then return none\n  if retain then\n    if let some lights := samples then\n      if lights.size == key.resolution*key.resolution then\n        let rest := m.entries.filter (fun e => decide (e.1 ≠ key))\n        return some (gs,{m with entries := ((key,lights)::rest).take 2, misses := m.misses+1})\n  return some (gs,m)\n\n/-- Native renderer remains first choice, including when a pure fallback\nmemo could hit. A native success is never shaded using cached Lean light.\nCancellation yields neither a final answer nor a modified memo; caller\ninstalls the new memo only for the generation still current. -/\ndef fulfillCachedWith (render : Renderer) (r : Prelude.AnalyticFieldRequest)\n    (memo : AnalyticLightMemo) (progress : Option Progress) :\n    IO (Option (List Graphic × AnalyticLightMemo)) := do\n  let p := progress.getD ⟨0,pure true,fun _ _ _ => pure ()⟩\n  if !(← p.isCurrent) then return none\n  if !valid r then return some (invalid,memo)\n  try\n    let gs ← nativeImage render r\n    if ← p.isCurrent then return some (gs,memo) else return none\n  catch e =>\n    IO.eprintln s!\"Native field preview: {e}; using Lean fallback\"\n    fallbackCached memo r p\n\ndef fulfillCached (r : Prelude.AnalyticFieldRequest) (memo : AnalyticLightMemo)\n    (progress : Option Progress) : IO (Option (List Graphic × AnalyticLightMemo)) :=\n  fulfillCachedWith renderNative r memo progress\n\nend Progred.NativeField"
+  },
+  {
+    "file": "Progred/Outside.lean",
+    "old": "  machining : MachiningMemo := {}\n  stock : StockBaseMemo := {}",
+    "next": "  machining : MachiningMemo := {}\n  stock : StockBaseMemo := {}\n  analytic : NativeField.AnalyticLightMemo := {}"
+  },
+  {
+    "file": "Progred/Outside.lean",
+    "old": "  | .ok (.analytic request) =>\n    match progress with\n    | none => return some (.ok (← NativeField.fulfill request))\n    | some p => return (← NativeField.fulfillProgressive request p).map Except.ok",
+    "next": "  | .ok (.analytic request) =>\n    let current ← cache.get\n    let some (gs,next) ← NativeField.fulfillCached request current.analytic progress | return none\n    if let some p := progress then\n      if !(← p.isCurrent) then return none\n    cache.modify fun p => {p with analytic := next}\n    return some (.ok gs)"
+  },
+  {
+    "file": "Progred/Outside.lean",
+    "old": "    (q : Evaluation.Request) (progress : Option NativeField.Progress) :\n    IO (Option LayerAnswer) := do",
+    "next": "    (q : Evaluation.Request) (progress : Option NativeField.Progress)\n    (generationLock : Option (Std.Mutex Nat) := none) :\n    IO (Option LayerAnswer) := do"
+  },
+  {
+    "file": "Progred/Outside.lean",
+    "old": "    if let some p := progress then\n      if !(← p.isCurrent) then return none\n    cache.modify fun p => {p with analytic := next}\n    return some (.ok gs)",
+    "next": "    -- Production passes supply the owner's generation mutex, so even\n    -- the narrow interval between checking and installing is covered.\n    -- No ray, shading or key-comparison work runs under that mutex.\n    match progress,generationLock with\n    | some p,some active =>\n      let installed ← active.atomically do\n        if (← get) != p.generation then return false\n        cache.modify fun old => {old with analytic := next}\n        return true\n      if !installed then return none\n    | _,_ =>\n      if let some p := progress then\n        if !(← p.isCurrent) then return none\n      cache.modify fun old => {old with analytic := next}\n    return some (.ok gs)"
+  },
+  {
+    "file": "Progred/Outside.lean",
+    "old": "                  let answer ← runLayerMaybeProgress rt cache q (some ctx)",
+    "next": "                  let answer ← runLayerMaybeProgress rt cache q (some ctx) (some p.active)"
+  },
+  {
+    "file": "Progred/ProgressiveRaster.lean",
+    "old": "/-- One shared phase 2: for stride 8,4,2,1 the congruences are",
+    "next": "/-- The original one-shot shading law, stated directly in the kernel's\npointwise inputs. Factoring out retained binary64 lighting does not\nreassociate any ray, normal or color arithmetic. -/\ntheorem Kernel.sample_original (k : Kernel) (i j : Nat) :\n    k.sample i j =\n      let u := -k.side/2+(i.toFloat+0.5)*k.pixel\n      let v := k.side/2-(j.toFloat+0.5)*k.pixel\n      let origin := (k.right.scale u).add (k.up.scale v)\n      let hit := CAD.trace k.field origin k.direction (k.size*0.95) 32\n      hit.map fun p =>\n        let n := CAD.normal k.field p (k.size/2000)\n        let diffuse := max 0 (n.dot k.light)\n        let halfVector := (k.light.add k.direction).normalized\n        let spec := max 0 (n.dot halfVector)\n        let glossy := spec*spec*spec*spec*spec*spec*spec*spec\n        let intensity := 0.22 + 0.70*diffuse\n        CAD.packColor ((k.base.scale intensity).add (CAD.Point.mk 0.24 0.24 0.24 |>.scale glossy)) := by\n  simp only [Kernel.sample, Kernel.sampleLight, Option.map_map] <;> rfl\n\n/-- One shared phase 2: for stride 8,4,2,1 the congruences are"
+  }
+]

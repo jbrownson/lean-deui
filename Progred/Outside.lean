@@ -291,11 +291,13 @@ structure Projections where
   layers : Evaluation.Answers LayerAnswer := []
   machining : MachiningMemo := {}
   stock : StockBaseMemo := {}
+  analytic : NativeField.AnalyticLightMemo := {}
 
 /-- Decode once, on the worker. A malformed result fails just this layer.
 An optional absent result is cancellation, never a cacheable failure. -/
 unsafe def runLayerMaybeProgress (rt : Run.Runtime) (cache : IO.Ref Projections)
-    (q : Evaluation.Request) (progress : Option NativeField.Progress) :
+    (q : Evaluation.Request) (progress : Option NativeField.Progress)
+    (generationLock : Option (Std.Mutex Nat) := none) :
     IO (Option LayerAnswer) := do
   let type := Lean.mkConst ``Prelude.LayerOutput
   match ← rt.typed Prelude.LayerOutput type q.commands q.term with
@@ -305,9 +307,23 @@ unsafe def runLayerMaybeProgress (rt : Run.Runtime) (cache : IO.Ref Projections)
     return some (.error [⟨0, "Expected a list of drawing shapes"⟩])
   | .ok (.compact graphics) => return some (.ok graphics)
   | .ok (.analytic request) =>
-    match progress with
-    | none => return some (.ok (← NativeField.fulfill request))
-    | some p => return (← NativeField.fulfillProgressive request p).map Except.ok
+    let current ← cache.get
+    let some (gs,next) ← NativeField.fulfillCached request current.analytic progress | return none
+    -- Production passes supply the owner's generation mutex, so even
+    -- the narrow interval between checking and installing is covered.
+    -- No ray, shading or key-comparison work runs under that mutex.
+    match progress,generationLock with
+    | some p,some active =>
+      let installed ← active.atomically do
+        if (← get) != p.generation then return false
+        cache.modify fun old => {old with analytic := next}
+        return true
+      if !installed then return none
+    | _,_ =>
+      if let some p := progress then
+        if !(← p.isCurrent) then return none
+      cache.modify fun old => {old with analytic := next}
+    return some (.ok gs)
   | .ok (.idealSweep request) =>
     match progress with
     | none => return some (.ok (← IdealField.fulfill request))
@@ -383,7 +399,7 @@ unsafe def projectMaybe (rt : Run.Runtime) (run : Evaluation.Request → IO Laye
                   let priorErrors := errs.toList
                   let ctx : NativeField.Progress := ⟨p.generation,p.current,fun count total gs =>
                     p.publish (prior ++ [.layer kind request (.progress p.generation count total gs)]) priorErrors⟩
-                  let answer ← runLayerMaybeProgress rt cache q (some ctx)
+                  let answer ← runLayerMaybeProgress rt cache q (some ctx) (some p.active)
                   pure (answer.map (fun a => (a,(q,a) :: layers)))
             | none => some <$> Evaluation.ask run layers q
           let some (answer, next) := maybeAnswer | return none
