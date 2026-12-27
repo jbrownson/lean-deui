@@ -1,0 +1,83 @@
+name: Progred private actual v7 demo capture
+on:
+  push:
+    branches: [dot/complete-progred]
+    paths: ['.github/workflows/progred-demo-v2.yml','studies/progred-demo-v2/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: progred-demo-v2-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  capture:
+    if: github.ref == 'refs/heads/dot/complete-progred'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - name: Obtain exact six-domain release and evidence (no rebuild)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p capture-work/{release,evidence,compiler,video}
+          for pair in '17951090473 static.zip' '17950488540 evidence.zip' '17949283592 compiler.zip'; do
+            read -r id file <<< "$pair"
+            curl --fail --location --retry 3 -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" -o "capture-work/$file"
+          done
+          cd capture-work
+          printf '%s  %s\n' \
+            600e560d035092fb48ffd0e0caf375c2b278c661c49e3405f1a32dca5b766fc9 static.zip \
+            893bc651b059f2ebca6dbb2f590a85e541ea20a3eee364d23f905a01477d498c evidence.zip \
+            235cd317ad06eb0b2c8d74574b947e5bbc8f69d6f5cc2f804f87f181cfdedd07 compiler.zip | tee video/artifact-source-sha256.txt | sha256sum -c -
+          unzip -q static.zip -d release
+          unzip -q evidence.zip -d evidence
+          unzip -q compiler.zip -d compiler
+          python3 - <<'PY'
+          from pathlib import Path
+          import json
+          root=Path('release/wasm-v1')
+          text=(root/'browser-spike/release-config.js').read_text().strip()
+          pin=json.loads(text.removeprefix('self.PROGRED_RELEASE=').removesuffix(';'))
+          assert pin['version']=='ci-52043961450-4d62c0a9edb1'
+          assert pin['sha256']=='2cf836d6ca61a30f7aae23cdbccc6af5db5f0dcf55fcca4c3fb5b0ce60694122'
+          assert pin['fixtures']==['odd-squares','fidget-cube','nonogram','evidence','programmable-slice','editor-source']
+          assert pin['profile']=='current' and pin['sourceReader'] and pin['domainFixtures'] and not pin['ciHarness']
+          for name in ('verified.txt','mixed-module-verified.txt','scoped-macro-mixed-verified.txt'):
+              matches=list(Path('compiler').rglob(name))
+              assert len(matches)==1 and matches[0].read_text().strip()=='true',name
+          Path('video/release-provenance.json').write_text(json.dumps(pin,indent=2))
+          PY
+      - name: Install actual Chromium capture renderer
+        run: |
+          python3 -m venv "$RUNNER_TEMP/demo-venv"
+          "$RUNNER_TEMP/demo-venv/bin/pip" install 'playwright==1.55.0'
+          "$RUNNER_TEMP/demo-venv/bin/playwright" install --with-deps chromium
+          echo "$RUNNER_TEMP/demo-venv/bin" >> "$GITHUB_PATH"
+      - name: Record actual private six-domain editor actions
+        run: |
+          set -o pipefail
+          python3 -u studies/progred-demo-v2/capture.py 2>&1 | tee capture-work/video/capture.log
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          root=Path('capture-work/video')
+          report=json.loads((root/'capture-evidence.json').read_text())
+          assert report['verified']
+          for name in ('odd','evidence','nonogram','source','cad','slice'):
+              r=json.loads((root/name/'recording.json').read_text())
+              assert len(r['frames'])>=2 and r['duration']>0,name
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: progred-demo-v2-actual-capture
+          retention-days: 3
+          compression-level: 0
+          if-no-files-found: warn
+          path: |
+            capture-work/video/
+            capture-work/compiler/

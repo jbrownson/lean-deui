@@ -79,6 +79,7 @@ theorem SweepKernel.prepare_correct (s : CAD.BallSweep) (x y : Float) :
     by_cases hlen : (!decide (Float.sqrt ((s.centres.stop.x-s.centres.start.x)*(s.centres.stop.x-s.centres.start.x)+(s.centres.stop.y-s.centres.start.y)*(s.centres.stop.y-s.centres.start.y)) > 0)) = true
     · simp only [hlen, if_true, SweepKernel.lower]
     · simp only [hlen, if_false, SweepKernel.lower]
+  all_goals simp
 
 /-- Same conservative rectangle and row order, exact precomputed grid
 coordinates, same persistent Option(Float) lattice updates and min. -/

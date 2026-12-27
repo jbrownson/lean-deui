@@ -127,7 +127,9 @@ unsafe def verifyEditor (src editorPath out : System.FilePath) : IO Unit := do
   check (!(← evaluateDirection compiled.env)) "Original actual scientific tolerance semantics"
 
   let (commandPath,tokenPath) ← getOK (spellingPath doc)
-  let editable ← getOK (cellOf (← fieldOf (← rootOf doc) editableKey))
+  let root ← getOK (rootOf doc)
+  let editableValue ← getOK (fieldOf root editableKey)
+  let editable ← getOK (cellOf editableValue)
   let rootFocus ← getOK (focusAt doc commandPath)
   let rt ← Run.Runtime.load
   let memo ← IO.mkRef []
