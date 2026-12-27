@@ -2,7 +2,7 @@ name: Progred experimental WebAssembly
 on:
   push:
     branches: [dot/complete-progred]
-    paths: ['.github/workflows/progred-wasm.yml', 'studies/wasm-port/**', '!studies/wasm-port/text-port/**', '!studies/wasm-port/recovery/WasmDomainChecks.lean', '!studies/wasm-port/recovery/domain-compatibility.py', 'studies/browser-text/core.js', 'studies/browser-text/library.js', 'studies/browser-text/lean-bridge.c', 'Progred/CAD.lean', 'Progred/ColumnSpecialization.lean', 'Progred/Symbolic.lean', 'Progred/Prelude.lean', 'Progred/Builtin.lean', 'Progred/Skinny.lean', 'Progred/Outside.lean', 'Progred/GidText/Token.lean', 'examples/fidget-cube.gid']
+    paths: ['.github/workflows/progred-wasm.yml', 'studies/wasm-port/**', '!studies/wasm-port/text-port/**', '!studies/wasm-port/recovery/WasmDomainChecks.lean', '!studies/wasm-port/recovery/domain-compatibility.py', 'studies/browser-text/core.js', 'studies/browser-text/library.js', 'studies/browser-text/lean-bridge.c', 'Progred/Cards.lean', 'Progred/CAD.lean', 'Progred/ColumnSpecialization.lean', 'Progred/Symbolic.lean', 'Progred/Prelude.lean', 'Progred/Builtin.lean', 'Progred/Skinny.lean', 'Progred/Outside.lean', 'Progred/GidText/Token.lean', 'examples/fidget-cube.gid']
   workflow_dispatch:
     inputs:
       profile:
@@ -159,10 +159,13 @@ jobs:
           test "$(cat project/wasm-domain-fixtures)" = "$PROGRED_WASM_DOMAINS"
           if [ "$PROGRED_WASM_PROFILE" = current ]; then
             test -s project/wasm-production-overlay.json
+            test -s project/wasm-projection-overlay.json
+            cmp project/Progred/Cards.lean "$GITHUB_WORKSPACE/Progred/Cards.lean"
             cmp project/examples/fidget-cube.gid "$GITHUB_WORKSPACE/examples/fidget-cube.gid"
             python3 recovery/verify-token-source.py "$GITHUB_WORKSPACE/Progred/GidText/Token.lean" project/Progred/GidText/Token.lean
           else
             test ! -e project/wasm-production-overlay.json
+            test ! -e project/wasm-projection-overlay.json
           fi
           test -s project/ci-closure.json
           test -s project/out/Progred/WasmExecutable.olean
@@ -273,6 +276,7 @@ jobs:
             ${{ env.PROGRED_WASM_DOMAINS == '1' && 'studies/wasm-port/project/examples/evidence.gid' || '' }}
             ${{ env.PROGRED_WASM_DOMAINS == '1' && 'studies/wasm-port/project/examples/programmable-slice.gid' || '' }}
             studies/wasm-port/project/wasm-production-overlay.json
+            studies/wasm-port/project/wasm-projection-overlay.json
             studies/wasm-port/recovery/ci-source-sha256.txt
             studies/wasm-port/project/wasm-source-tree
             studies/wasm-port/project/wasm-profile

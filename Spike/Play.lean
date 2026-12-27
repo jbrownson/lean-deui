@@ -743,6 +743,32 @@ private def checkCards (check : Bool → String → IO Unit)
     visible dirty
     check (dirty.m.prompt.isSome && (← click dirty (.prompt Prompt.cancelTag)).m.dirty)
       "Cancel discard in a narrow window"
+  -- The active projection is visible in the real menu bar and View card.
+  -- Changing display mode must not change the document or undo history.
+  let texts (w : Boxed.Window) :=
+    w.laid.overs.flatMap fun o =>
+      o.placed.leaves.flatMap fun (origin, _, shapes) =>
+        shapes.filterMap fun
+          | .text at_ _ _ _ s => some (o.at_ + origin + at_, s)
+          | _ => none
+  for (keys, preset, label) in [("<c-1>", Preset.all, "All Projections"),
+      ("<c-8>", .slim, "Slim code"), ("<c-2>", .plain, "Plain"), ("<c-3>", .raw, "Raw GID")] do
+    let switched ← play tour ("%1050,600 " ++ keys)
+    check (switched.m.preset == preset && sameDocument switched.m.doc tour.m.doc &&
+      switched.m.dirty == tour.m.dirty && switched.m.undo.length == tour.m.undo.length)
+      s!"Projection {label} must not edit the GID"
+    check ((texts switched).any fun (_, s) => s.startsWith (Boxed.presetTitle preset ++ " · "))
+      s!"Missing active projection in the title: {label}"
+    let view ← play switched "<f10> <right> <right>"
+    let words := texts view
+    let markers := words.filter fun (_, s) => s == "•"
+    check (view.m.menu.map Prod.fst == some 2 && markers.length == 1 &&
+      markers.any fun (p, _) => words.any fun (q, s) => p.y == q.y && s == label)
+      s!"The active View marker must identify {label}, not the hover row"
+    visible view
+  check (Boxed.presetTitle (.exceptKinds [Kinds.section_]) == "Custom" &&
+    Boxed.commandPreset .presetAll != some (.exceptKinds [Kinds.section_]))
+    "A per-kind projection override is not All"
   let raw ← play tour "<f10> <end> <c-3>"
   let prompt ← play raw "<f10> <c-s-s>"
   check (raw.m.menu.isNone && raw.m.preset == .raw && !raw.m.quitAsked &&
@@ -1138,6 +1164,25 @@ private def checkLabels (check : Bool → String → IO Unit) (text : Boxed.Wind
   let picked ← play refs s!"@{q.x.count},{q.y.count}"
   check (picked.m.selectedCell == some other && picked.m.selectedField? == some age &&
     picked.m.selection.any (·.editing.isNone)) "Selecting a reference gives no caret in the shared name"
+  -- The Navigate card states which cell each action will inspect. The
+  -- selected reference and the field's key are deliberately different.
+  let nav ← play picked "<f10> <right> <right> <right>"
+  let words := nav.laid.overs.flatMap fun o =>
+    o.placed.leaves.flatMap fun (_, _, shapes) =>
+      shapes.filterMap fun
+        | .text _ _ _ _ s => some s
+        | _ => none
+  check (nav.m.menu.map Prod.fst == some 3 &&
+    words.contains "Go to Definition · years" &&
+    words.contains "Find References… · years" &&
+    words.contains "Field Definition… · age")
+    "Show the actual reference and field targets separately in Navigate"
+  let some (at_, room) := nav.laid.roomOf (.menu (Menu.entryTag + 3)) |
+    throw (IO.userError "Missing Field Definition target")
+  let fieldViaMenu ← play nav s!"@{(at_.x + room.width.half).count},{at_.y.count}"
+  check ((browser? fieldViaMenu).any (·.view == .definition age) &&
+    sameDocument fieldViaMenu.m.doc picked.m.doc && fieldViaMenu.m.undo.length == picked.m.undo.length)
+    "The annotated command still inspects the original field key without writing"
   let lib := unseen {doc := {root := some (field (.u64 1))}, extraLib := ⟨[(age, Builtin.named "age")]⟩}
   check (!(Graph.details lib.m age []).any (·.name == "Rename…") &&
     sameDocument (lib.m.renameDefinition age "years").doc lib.m.doc) "Keep library definitions read-only"

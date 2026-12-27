@@ -33,8 +33,9 @@ git -C "$repo" archive "$base" "${paths[@]}" | tar -xf - -C project
 # exact checked production memo migration, before compatibility or elaboration.
 if [ "$profile" = current ]; then
   python3 recovery/production-cam-overlay.py "$repo" project
+  python3 recovery/projection-ui-overlay.py "$repo" project
 else
-  rm -f project/wasm-production-overlay.json
+  rm -f project/wasm-production-overlay.json project/wasm-projection-overlay.json
 fi
 printf '%s\n' "$profile" > project/wasm-profile
 printf '%s\n' "$actual" > project/wasm-source-tree

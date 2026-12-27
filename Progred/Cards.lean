@@ -187,6 +187,22 @@ private def compactHeadings (l : Look) (room : Pixels) (m : Model) (back : Box T
     [control (Menu.switchTag + (i + n - 1) % n) arrow "←",
      control i width title true, control (Menu.switchTag + (i + 1) % n) arrow "→"]
 
+/-- A stable, brief label for the projection currently drawn in the active pane. -/
+def presetTitle : Preset → String
+  | .all => "All"
+  | .slim => "Slim"
+  | .plain => "Plain"
+  | .raw => "Raw GID"
+  | .exceptKinds _ => "Custom"
+
+/-- Only the exact current preset is indicated; a per-kind override is not All. -/
+def commandPreset : Command → Option Preset
+  | .presetAll => some .all
+  | .presetSlim => some .slim
+  | .presetPlain => some .plain
+  | .presetRaw => some .raw
+  | _ => none
+
 /-- Keep full headings where they fit. The file name yields space to
 the controls, with the unsaved indicator visible whenever it fits. -/
 def menuBar (l : Look) (width : Pixels) (m : Model) : Box Target :=
@@ -208,6 +224,7 @@ def menuBar (l : Look) (width : Pixels) (m : Model) : Box Target :=
       let readOnly := if (m.doc.definition? c).isSome then "" else " (read-only)"
       m.doc.shown m.library c ++ readOnly ++ "  ·  " ++ name
     | _ => name
+  let name := presetTitle m.preset ++ " · " ++ name
   let nameRoom := width - used - d.px 42
   let name := if nameRoom < d.px 48 then "" else shortened l nameRoom name
   let nameAt := width - l.wide name - d.px 14
@@ -263,8 +280,24 @@ def menuCard (l : Look) (available height : Pixels) (m : Model) (menu : Menu)
         if m.preset.hiddenKinds.contains k then "Use Projection · " ++ name else "Show Fields · " ++ name
       | none => Command.toggleProjection.label
     else Command.toggleProjection.label
-  let label := fun (c : Command) => if c == .toggleProjection then toggleLabel else c.label
-  let wide := (commands.map fun c => l.wide (label c) + l.wide c.shortcutLabel + d.px 52).foldl max (d.px 140)
+  -- These are the actual targets of the three navigation commands.
+  -- A field's key may be a different cell from the reference in its value.
+  let navTarget (c : Command) : Option CellId :=
+    match c with
+    | .goDefinition => m.selectedCell
+    | .findUses => m.referenceCell?
+    | .fieldDefinition => m.selectedField?
+    | _ => none
+  let label (c : Command) :=
+    if c == .toggleProjection then toggleLabel
+    else match navTarget c with
+      | none => c.label
+      | some cell =>
+        let name := m.doc.shown m.library cell
+        let name := if l.wide name > d.px 160 || name.contains '\n' then cell.short else name
+        c.label ++ " · " ++ name
+  let modeRoom := if commands.any (fun c => (commandPreset c).isSome) then d.px 18 else 0
+  let wide := (commands.map fun c => l.wide (label c) + l.wide c.shortcutLabel + d.px 52 + modeRoom).foldl max (d.px 140)
   let border := d.px 1 + d.px 1
   let inside := min wide (available - border)
   let high := bandHeight l Model.lineHeight
@@ -281,7 +314,9 @@ def menuCard (l : Look) (available height : Pixels) (m : Model) (menu : Menu)
     let can := enabled.getD k false
     let band : Box Target := l.band width Model.lineHeight fun given =>
       let gap := d.px 10
-      let space := given.width - gap - gap
+      let markerRoom := if given.width < d.px 64 then 0 else modeRoom
+      let labelAt := gap + markerRoom
+      let space := given.width - labelAt - gap
       let text := shortened l space (label c)
       let hint := if l.wide text + l.wide c.shortcutLabel + gap ≤ space then
           [l.words (given.width - l.wide c.shortcutLabel - gap) (if can then .dim else .delimiter) c.shortcutLabel]
@@ -289,7 +324,9 @@ def menuCard (l : Look) (available height : Pixels) (m : Model) (menu : Menu)
       (if cursor == some k && can then
           [Shape.fill (rectangle (d.px 2) (-(given.ascent : Offset)) (given.width - d.px 4) given.height)
             Editor.chosen]
-        else []) ++ [l.words gap (if can then .ink else .delimiter) text] ++ hint
+        else []) ++
+       (if markerRoom > 0 && commandPreset c == some m.preset then [l.words gap .name "•"] else []) ++
+       [l.words labelAt (if can then .ink else .delimiter) text] ++ hint
     if can then .marked (.menu (Menu.entryTag + k)) band else band
   let body : Box Target := if pages then
       let arrow (text : String) (index : Nat) (active : Bool) : Box Target :=

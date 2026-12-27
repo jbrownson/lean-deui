@@ -1,0 +1,32 @@
+[
+  {
+    "file": "Progred/Cards.lean",
+    "old": "/-- Keep full headings where they fit. The file name yields space to\nthe controls, with the unsaved indicator visible whenever it fits. -/\n",
+    "next": "/-- A stable, brief label for the projection currently drawn in the active pane. -/\ndef presetTitle : Preset → String\n  | .all => \"All\"\n  | .slim => \"Slim\"\n  | .plain => \"Plain\"\n  | .raw => \"Raw GID\"\n  | .exceptKinds _ => \"Custom\"\n\n/-- Only the exact current preset is indicated; a per-kind override is not All. -/\ndef commandPreset : Command → Option Preset\n  | .presetAll => some .all\n  | .presetSlim => some .slim\n  | .presetPlain => some .plain\n  | .presetRaw => some .raw\n  | _ => none\n\n/-- Keep full headings where they fit. The file name yields space to\nthe controls, with the unsaved indicator visible whenever it fits. -/\n"
+  },
+  {
+    "file": "Progred/Cards.lean",
+    "old": "  let nameRoom := width - used - d.px 42\n",
+    "next": "  let name := presetTitle m.preset ++ \" · \" ++ name\n  let nameRoom := width - used - d.px 42\n"
+  },
+  {
+    "file": "Progred/Cards.lean",
+    "old": "  let wide := (commands.map fun c => l.wide (label c) + l.wide c.shortcutLabel + d.px 52).foldl max (d.px 140)\n",
+    "next": "  let modeRoom := if commands.any (fun c => (commandPreset c).isSome) then d.px 18 else 0\n  let wide := (commands.map fun c => l.wide (label c) + l.wide c.shortcutLabel + d.px 52 + modeRoom).foldl max (d.px 140)\n"
+  },
+  {
+    "file": "Progred/Cards.lean",
+    "old": "      let space := given.width - gap - gap\n      let text := shortened l space (label c)\n",
+    "next": "      let markerRoom := if given.width < d.px 64 then 0 else modeRoom\n      let labelAt := gap + markerRoom\n      let space := given.width - labelAt - gap\n      let text := shortened l space (label c)\n"
+  },
+  {
+    "file": "Progred/Cards.lean",
+    "old": "        else []) ++ [l.words gap (if can then .ink else .delimiter) text] ++ hint\n",
+    "next": "        else []) ++\n       (if markerRoom > 0 && commandPreset c == some m.preset then [l.words gap .name \"•\"] else []) ++\n       [l.words labelAt (if can then .ink else .delimiter) text] ++ hint\n"
+  },
+  {
+    "file": "Progred/Cards.lean",
+    "old": "  let label := fun (c : Command) => if c == .toggleProjection then toggleLabel else c.label\n",
+    "next": "  -- These are the actual targets of the three navigation commands.\n  -- A field's key may be a different cell from the reference in its value.\n  let navTarget (c : Command) : Option CellId :=\n    match c with\n    | .goDefinition => m.selectedCell\n    | .findUses => m.referenceCell?\n    | .fieldDefinition => m.selectedField?\n    | _ => none\n  let label (c : Command) :=\n    if c == .toggleProjection then toggleLabel\n    else match navTarget c with\n      | none => c.label\n      | some cell =>\n        let name := m.doc.shown m.library cell\n        let name := if l.wide name > d.px 160 || name.contains '\\n' then cell.short else name\n        c.label ++ \" · \" ++ name\n"
+  }
+]
