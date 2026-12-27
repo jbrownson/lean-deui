@@ -65,7 +65,9 @@ jobs:
           compact="$GITHUB_WORKSPACE/source-library-fixtures"
           mkdir -p "$evidence"
           git rev-parse HEAD > "$evidence/native-tool-source-commit.txt"
-          lake build progred_lean source_library_probe 2>&1 | tee "$evidence/build.log"
+          # The importer elaborates the actual source header, not only the CLI/probe dependency closure.
+          lake build progred_lean source_library_probe +Progred.LeanData:olean +Progred.ProjectionFields:olean +Progred.Display:olean 2>&1 | tee "$evidence/build.log"
+          for module in LeanData ProjectionFields Display ViewLaws; do test -s ".lake/build/lib/lean/Progred/$module.olean"; done
           python3 studies/progred-source-library/prepare-source-library.py --repo "$PWD" \
             --source-commit 1c30609006e8c4f6db0e87a42b276d66f58c4ec5 --project-dir "$pretty" \
             --evidence-dir "$evidence/pretty" 2>&1 | tee "$evidence/native-import.log"
