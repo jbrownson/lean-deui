@@ -23,6 +23,13 @@ if mode=="lean":
     replace(root/"project/Progred/NativeField.lean",'"Fidget · browser Wasm"','"Fidget · browser Wasm (F32 preview)"')
     assert (root/"project/examples/woven-orb.gid").exists()
 elif mode=="host":
+    # Preserve exact direct-byte contract guard, but distinguish its heredoc from
+    # the earlier export-generation anchor used by the pinned analytic ABI overlay.
+    link=root/"recovery/link-aot-app.sh"
+    replace(link,"python3 - <<\'PY\'\nfrom pathlib import Path\nimport re\n",
+                 "python3 - <<\'WASM_BINARY_CONTRACT\'\nfrom pathlib import Path\nimport re\n")
+    replace(link,"print(\'Verified Emscripten incoming wasmBinary hook\')\nPY\n",
+                 "print(\'Verified Emscripten incoming wasmBinary hook\')\nWASM_BINARY_CONTRACT\n")
     subprocess.run([sys.executable,str(study/"apply.py"),"host",str(root)],check=True)
     # Only use verified ABI/link changes. Keep original responsive front end
     # for static packaging; never ship raw CI overrides or dynamic loader.
