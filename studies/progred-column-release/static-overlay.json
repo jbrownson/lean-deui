@@ -1,0 +1,154 @@
+{
+  "worker.js": {
+    "baseBlob": "53fad834dff8ae280abe095f9ecab2fcd4dcbc1e",
+    "transforms": [
+      [
+        "/* IDEAL_OWNER_SOURCE */",
+        "/* IDEAL_OWNER_SOURCE */\n/* COLUMN_OWNER_SOURCE */\n/* COLUMN_MODE_DECL */"
+      ],
+      [
+        "   check(Module._progred_ideal_configure(runtime.idealSweep?1:0),'ideal configuration');",
+        "   check(Module._progred_ideal_configure(runtime.idealSweep?1:0),'ideal configuration');\n   if(typeof Module._progred_columns_configure!=='function'||typeof Module._progred_columns_copy_origins!=='function'||typeof Module._progred_columns_ingest!=='function')throw Error('Column externs unavailable');\n   check(Module._progred_columns_configure(columnMode()),'column configuration');"
+      ],
+      [
+        "if(fieldOwner.active||fieldOwner.latest||idealOwner.active||idealOwner.latest)",
+        "if(fieldOwner.active||fieldOwner.latest||idealOwner.active||idealOwner.latest||columnOwner.active||columnOwner.latest)"
+      ],
+      [
+        "Module._progred_switch_with_backend(mk(gid),request.discard?1:0,mode)",
+        "Module._progred_switch_with_backend(mk(gid),request.discard?1:0,mode,columnMode())"
+      ],
+      [
+        "if(p.idealSweep){idealOwner.frame(p.idealSweep);p.idealSweep.request=null;}}",
+        "if(p.idealSweep){idealOwner.frame(p.idealSweep);p.idealSweep.request=null;}if(p.columns){columnOwner.frame(p.columns);p.columns.request=null;}}"
+      ],
+      [
+        "idealSweep:runtime.idealSweep,fixtures:runtime.fixtures",
+        "idealSweep:runtime.idealSweep,columnPreview:runtime.columnPreview,fixtures:runtime.fixtures"
+      ]
+    ]
+  },
+  "pack.py": {
+    "baseBlob": "e6d9dddf3356cb4001313f39a0b15e7d5b13e274",
+    "transforms": [
+      [
+        "z.read('browser-spike/ideal-assets/probe.mjs').decode()) if args.ci_harness",
+        "z.read('browser-spike/ideal-assets/probe.mjs').decode()+'\\n'+z.read('browser-spike/column-assets/probe.mjs').decode()) if args.ci_harness"
+      ],
+      [
+        "            worker=replace_once(worker,'/* IDEAL_OWNER_SOURCE */',ideal_owner)",
+        "            worker=replace_once(worker,'/* IDEAL_OWNER_SOURCE */',ideal_owner)\n            column_owner=(HERE/('column-owner-ci.js' if args.ci_harness else 'column-owner.js')).read_text()\n            worker=replace_once(worker,'/* COLUMN_OWNER_SOURCE */',column_owner)\n            worker=replace_once(worker,'/* COLUMN_MODE_DECL */',\"const columnMode=()=>runtime.columnPreview?(fieldAudit==='column-pure'?0:fieldAudit.startsWith('column-')?2:1):0;\" if args.ci_harness else \"const columnMode=()=>runtime.columnPreview?1:0;\")"
+      ],
+      [
+        "'ideal-audit','ideal-stale','ideal-corrupt'].includes(open.audit)",
+        "'ideal-audit','ideal-stale','ideal-corrupt','column-pure','column-audit','column-stale','column-corrupt','column-echo','column-bracket'].includes(open.audit)"
+      ],
+      [
+        "'checkProgressiveReference','checkIdealReference'].includes(op)",
+        "'checkProgressiveReference','checkIdealReference','checkColumnReference'].includes(op)"
+      ],
+      [
+        "'checkIdealReference','testHeld','idealDelay'))",
+        "'checkIdealReference','checkColumnReference','columnHold','columnFault','testHeld','idealDelay'))"
+      ],
+      [
+        "            (root/ideal_asset['path']).write_bytes(b)\n            raw,packed=",
+        "            (root/ideal_asset['path']).write_bytes(b)\n            cm=json.loads(z.read('browser-spike/column-assets/manifest.json'))\n            fname='browser-spike/column-assets/column-worker.mjs'\n            b=z.read(fname)\n            if cm!={'path':'/'+fname,'bytes':len(b),'sha256':hashlib.sha256(b).hexdigest()} or len(b)!=15317 or cm['sha256']!='1ca31f3b180ff64c76ea9cf6db4deb517194d6ebc46080ca8398f1ed4bc1637b':raise ValueError('Verified column worker pin mismatch')\n            column_asset={'path':'runtime/column-worker-'+cm['sha256'][:24]+'.mjs','bytes':cm['bytes'],'sha256':cm['sha256']}\n            (root/column_asset['path']).write_bytes(b)\n            raw,packed="
+      ],
+      [
+        "'idealSweep':True,'idealAsset':ideal_asset}",
+        "'idealSweep':True,'idealAsset':ideal_asset,'columnPreview':True,'columnAsset':column_asset}"
+      ],
+      [
+        "'idealSweep':True,'path':manifest_name",
+        "'idealSweep':True,'columnPreview':True,'path':manifest_name"
+      ]
+    ]
+  },
+  "chunk-stream.js": {
+    "baseBlob": "422602627f6e5608497a3993ecfcc595e66bd638",
+    "transforms": [
+      [
+        " asset(base,m.idealAsset.path);",
+        " asset(base,m.idealAsset.path);\n requireOk(m.columnPreview===true&&release.columnPreview===true&&m.columnAsset&&m.columnAsset.bytes===15317&&m.columnAsset.sha256==='1ca31f3b180ff64c76ea9cf6db4deb517194d6ebc46080ca8398f1ed4bc1637b'&&m.columnAsset.path==='runtime/column-worker-'+m.columnAsset.sha256.slice(0,24)+'.mjs','invalid verified column worker descriptor');\n asset(base,m.columnAsset.path);"
+      ],
+      [
+        "idealAsset:m.idealAsset,rendererModes:",
+        "idealAsset:m.idealAsset,columnPreview:m.columnPreview,columnAsset:m.columnAsset,rendererModes:"
+      ]
+    ]
+  },
+  "profiles.py": {
+    "baseBlob": "7f904f8b6f2a96f3571ee0686b6a3523afbeeab9",
+    "transforms": [
+      [
+        "pin.idealSweep!==true)throw Error",
+        "pin.idealSweep!==true||pin.columnPreview!==true)throw Error"
+      ],
+      [
+        "m.idealSweep!==true){error",
+        "m.idealSweep!==true||m.columnPreview!==true){error"
+      ],
+      [
+        "if library:new_ready=replace_once(new_ready,\"m.idealSweep!==true)\",\"m.idealSweep!==true||JSON.stringify(m.sourceLibrary)!==JSON.stringify(pin.sourceLibrary))\")",
+        "if library:new_ready=replace_once(new_ready,\"m.columnPreview!==true)\",\"m.columnPreview!==true||JSON.stringify(m.sourceLibrary)!==JSON.stringify(pin.sourceLibrary))\")"
+      ],
+      [
+        "const fidgetEvents=[],idealEvents=[];",
+        "const columnStudy=docName==='fidget-cube'&&fieldAudit.startsWith('column-');\nconst fidgetEvents=[],idealEvents=[],columnEvents=[];"
+      ],
+      [
+        "'idealDelay':fieldAudit==='ideal-stale'?'1':'0'}[k]",
+        "'idealDelay':fieldAudit==='ideal-stale'?'1':'0','columnBackend':fieldAudit==='column-pure'?'lean':'exact-f64','columnDelay':fieldAudit==='column-stale'?'1':'0','columnFault':fieldAudit==='column-echo'?'echo':fieldAudit==='column-bracket'?'bracket':'','expectColumnFallback':fieldAudit==='column-corrupt'?'1':'0'}[k]"
+      ],
+      [
+        "    s=replace_once(s,\"case 'phase':\",event+\"case 'phase':\")",
+        "    event+=\"case 'columnsReady':\\n\"\n    event+=(\"  columnEvents.push(m.event);if(columnEvents.length>128)columnEvents.shift();\\n\" if ci else \"\")\n    event+=\"  if(!switching&&m.event.session===frame?.columns?.session&&m.event.generation===frame?.columns?.generation&&!m.event.stale&&typeof m.event.ok==='boolean'&&ready&&frame?.busy)void send().catch(error);\\n  break;\\n\"\n    s=replace_once(s,\"case 'phase':\",event+\"case 'phase':\")"
+      ],
+      [
+        "'checkIdealReference' in s or 'fieldAudit'",
+        "'checkIdealReference' in s or 'checkColumnReference' in s or 'columnEvents' in s or 'columnStudy' in s or 'fieldAudit'"
+      ]
+    ]
+  },
+  "create-archive.py": {
+    "baseBlob": "33b4bfdf2157604d0fcb4da5512e8359bf005f92",
+    "transforms": [
+      [
+        "files.extend('browser-spike/ideal-assets/'+name for name in ('manifest.json','ideal-worker.mjs','probe.mjs'))",
+        "files.extend('browser-spike/ideal-assets/'+name for name in ('manifest.json','ideal-worker.mjs','probe.mjs'))\nfiles.extend('browser-spike/column-assets/'+name for name in ('manifest.json','column-worker.mjs','probe.mjs'))"
+      ]
+    ]
+  },
+  "test-loader.mjs": {
+    "baseBlob": "69c2511bf32d20c8d30bbb8f95d1c5b3a5adec7e",
+    "transforms": [
+      [
+        "badPath='/wasm-v1/'+desc.idealAsset.path;await assert.rejects(ProgredChunks.verifiedBytes(base,desc.idealAsset,1000000),/SHA-256 mismatch/);badPath=null;",
+        "badPath='/wasm-v1/'+desc.idealAsset.path;await assert.rejects(ProgredChunks.verifiedBytes(base,desc.idealAsset,1000000),/SHA-256 mismatch/);badPath=null;\nassert.equal(ctx.columnPreview,true);const col=await ProgredChunks.verifiedBytes(base,desc.columnAsset,1000000);\nassert.equal(col.byteLength,15317);assert.equal(createHash('sha256').update(col).digest('hex'),desc.columnAsset.sha256);\nbadPath='/wasm-v1/'+desc.columnAsset.path;await assert.rejects(ProgredChunks.verifiedBytes(base,desc.columnAsset,1000000),/SHA-256 mismatch/);badPath=null;"
+      ],
+      [
+        "!worker.includes('idealDelay'));}",
+        "!worker.includes('idealDelay')&&!worker.includes('checkColumnReference')&&!page.includes('checkColumnReference')&&!worker.includes('columnHold')&&!worker.includes('columnFault')&&!page.includes('columnStudy'));}"
+      ]
+    ]
+  },
+  "run-switch.py": {
+    "baseBlob": "b024e06450d2fafce1dd21c2742051afd88f652d",
+    "transforms": [
+      [
+        "    field_paths={\"/wasm-v1/\"+v[\"path\"] for v in manifest[\"fieldAssets\"].values() if isinstance(v,dict) and \"path\" in v}\n",
+        "    field_paths={\"/wasm-v1/\"+v[\"path\"] for v in manifest[\"fieldAssets\"].values() if isinstance(v,dict) and \"path\" in v}\n    field_paths.add('/wasm-v1/'+manifest['columnAsset']['path'])\n"
+      ]
+    ]
+  },
+  "run-ideal-production.py": {
+    "baseBlob": "497c9988bf2fbe90a6cf4ac32e51087d7258aaaa",
+    "transforms": [
+      [
+        "    excluded.add('/wasm-v1/'+manifest['idealAsset']['path'])\n",
+        "    excluded.add('/wasm-v1/'+manifest['idealAsset']['path'])\n    excluded.add('/wasm-v1/'+manifest['columnAsset']['path'])\n"
+      ]
+    ]
+  }
+}

@@ -1,0 +1,445 @@
+name: Progred unified v11 editor release candidate
+on:
+  push:
+    branches: [dot/complete-progred]
+    paths: ['.github/workflows/progred-v11-release.yml', 'studies/progred-source-library-host/**', 'studies/progred-column-release/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  PROGRED_WASM_PROFILE: current
+  PROGRED_WASM_TEXT: browser
+  PROGRED_WASM_DOMAINS: '1'
+  PROGRED_WASM_SOURCE_READER: '1'
+concurrency:
+  group: progred-v11-release-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+
+  native-source-library:
+    if: github.ref == 'refs/heads/dot/complete-progred'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      LEAN_NUM_THREADS: '2'
+    defaults:
+      run: {shell: bash, working-directory: source-native}
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0, persist-credentials: false}
+      - uses: actions/checkout@v4
+        with: {ref: '173366779a560fdb7deba5ae956e93ff7d8e7854', path: source-native, fetch-depth: 0, persist-credentials: false}
+      - name: Host prerequisites for the exact native importer
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends build-essential zstd libharfbuzz-dev libicu-dev pkg-config
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/lean-4.34.0-linux.tar.zst
+          key: lean-native-caaa98356098c85dc0fcbbd28e1ec66f39eb6551829972b752ff20e1286b646b
+      - name: Verify exact native tools and source module Git identities
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '173366779a560fdb7deba5ae956e93ff7d8e7854'
+          test "$(cat lean-toolchain)" = 'leanprover/lean4:v4.34.0'
+          test "$(git rev-parse HEAD:Progred/LeanData.lean)" = '40160135be97376b9df18863667546ec7ccbeb6f'
+          test "$(git rev-parse HEAD:Progred/ProjectionFields.lean)" = '65a1dfa6bbe82ad4e36d06ebe2e6342a7b211519'
+          test "$(git rev-parse HEAD:Progred/Display.lean)" = 'ace303b8a04fb77e7d4ca42bcae04f6cf55f82fe'
+          for file in Progred/LeanData.lean Progred/ProjectionFields.lean Progred/Display.lean; do
+            test "$(git rev-parse "HEAD:$file")" = "$(git rev-parse "1c30609006e8c4f6db0e87a42b276d66f58c4ec5:$file")"
+          done
+          archive="$RUNNER_TEMP/lean-4.34.0-linux.tar.zst"
+          if [ ! -f "$archive" ]; then
+            curl --fail --location --retry 3 https://github.com/leanprover/lean4/releases/download/v4.34.0/lean-4.34.0-linux.tar.zst --output "$archive"
+          fi
+          echo "caaa98356098c85dc0fcbbd28e1ec66f39eb6551829972b752ff20e1286b646b  $archive" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/lean-native"
+          tar --zstd -xf "$archive" -C "$RUNNER_TEMP/lean-native" --strip-components=1
+          "$RUNNER_TEMP/lean-native/bin/lean" --version | grep -F 'version 4.34.0'
+          echo "$RUNNER_TEMP/lean-native/bin" >> "$GITHUB_PATH"
+      - name: Native actual import, checked source export, compact graph and read-only navigation
+        run: |
+          set -euo pipefail
+          evidence="$GITHUB_WORKSPACE/source-library-evidence"
+          pretty="$RUNNER_TEMP/source-library-pretty"
+          compact="$GITHUB_WORKSPACE/source-library-fixtures"
+          mkdir -p "$evidence"
+          git rev-parse HEAD > "$evidence/native-tool-source-commit.txt"
+          lake build progred_lean source_library_probe 2>&1 | tee "$evidence/build.log"
+          python3 studies/progred-source-library/prepare-source-library.py --repo "$PWD" \
+            --source-commit 1c30609006e8c4f6db0e87a42b276d66f58c4ec5 --project-dir "$pretty" \
+            --evidence-dir "$evidence/pretty" 2>&1 | tee "$evidence/native-import.log"
+          python3 "$GITHUB_WORKSPACE/studies/progred-source-library-host/prepare-compact-source-library.py" \
+            --repo "$PWD" --pretty "$pretty" --out "$compact" --evidence "$evidence/compact" 2>&1 | tee "$evidence/compact.log"
+          for slug in editor-source-lean-data editor-source-projection-fields editor-source-display; do
+            test "$(cat "$evidence/pretty/$slug/verified.txt")" = true
+            test "$(cat "$evidence/compact/$slug/verified.txt")" = true
+            grep -F 'verified ' "$evidence/compact/$slug/graph.log"
+            test -s "$compact/$slug.gid"
+          done
+          cp "$compact/source-library.json" "$evidence/source-library.json"
+          printf 'import Spike.SourceLibraryProbe\n#print axioms Progred.SourceLibraryProbe.focusModel_readOnly\n' > "$RUNNER_TEMP/FocusAxioms.lean"
+          lake env lean "$RUNNER_TEMP/FocusAxioms.lean" 2>&1 | tee "$evidence/focus-axioms.log"
+          python3 - "$evidence" <<'PY'
+          import json,re,sys
+          from pathlib import Path
+          out=Path(sys.argv[1])
+          txt=(out/'focus-axioms.log').read_text()
+          assert 'Progred.SourceLibraryProbe.focusModel_readOnly' in txt and 'sorryAx' not in txt
+          axioms=re.search(r'depends on axioms:\s*\[([^]]*)\]',txt)
+          assert ('does not depend on any axioms' in txt) or (axioms and set(x.strip() for x in axioms.group(1).split(',') if x.strip()) <= {'propext','Classical.choice','Quot.sound'}), txt
+          m=json.loads((out/'source-library.json').read_text())
+          assert m['sourceCommit']=='1c30609006e8c4f6db0e87a42b276d66f58c4ec5' and m['gidLayout']=='compact'
+          assert [r['id'] for r in m['modules']]==['editor-source-lean-data','editor-source-projection-fields','editor-source-display']
+          assert m['schema']=='imported-source-snapshot' and m['proofCheckedInBrowser'] is False
+          assert all(0<r['gidBytes']<=2*1024*1024 and r['canonicalGidBytes']>r['gidBytes'] for r in m['modules'])
+          PY
+          (
+            cd "$compact"
+            sha256sum source-library.json editor-source-lean-data.gid editor-source-projection-fields.gid editor-source-display.gid > fixture-sha256.txt
+            sha256sum -c fixture-sha256.txt
+          )
+          cp "$compact/fixture-sha256.txt" "$evidence/fixture-sha256.txt"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: v11-native-source-library-evidence
+          overwrite: true
+          retention-days: 3
+          compression-level: 3
+          if-no-files-found: warn
+          path: source-library-evidence
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: v11-native-source-library-fixtures
+          overwrite: true
+          retention-days: 3
+          compression-level: 6
+          if-no-files-found: error
+          path: source-library-fixtures
+
+  lean32:
+    if: github.ref == 'refs/heads/dot/complete-progred'
+    needs: native-source-library
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    defaults:
+      run: {shell: bash, working-directory: field-host/studies/wasm-port}
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0, persist-credentials: false}
+      - uses: actions/checkout@v4
+        with: {ref: '1c30609006e8c4f6db0e87a42b276d66f58c4ec5', path: field-host, fetch-depth: 0, persist-credentials: false}
+      - uses: actions/download-artifact@v4
+        with: {name: v11-native-source-library-fixtures, path: source-library-fixtures}
+      - name: Verify transferred exact native compact fixtures
+        working-directory: source-library-fixtures
+        run: sha256sum -c fixture-sha256.txt
+      - name: Host prerequisites
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends zstd unzip python3-venv binutils patch
+          python3 -m venv "$RUNNER_TEMP/progred-venv"
+          "$RUNNER_TEMP/progred-venv/bin/pip" install 'fonttools==4.59.2'
+          echo "$RUNNER_TEMP/progred-venv/bin" >> "$GITHUB_PATH"
+          df -h .; free -h
+      - uses: actions/cache@v4
+        id: native-toolchain
+        with:
+          path: |
+            field-host/studies/wasm-port/toolchain32
+            field-host/studies/wasm-port/deb32
+            field-host/studies/wasm-port/qemu
+          key: progred-i386-5d69741-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('field-host/studies/wasm-port/recovery/fetch-toolchains.sh', 'field-host/studies/wasm-port/recovery/fetch-i386.sh') }}
+      - name: Obtain pinned native compiler
+        if: steps.native-toolchain.outputs.cache-hit != 'true'
+        run: |
+          bash recovery/fetch-toolchains.sh native
+          bash recovery/fetch-i386.sh
+          find toolchain32 -type f ! -name ci-file-sha256.txt -print0 | sort -z | xargs -0 sha256sum > toolchain32/ci-file-sha256.txt
+      - name: Select direct i386 or QEMU
+        run: |
+          sha256sum -c toolchain32/ci-file-sha256.txt --quiet
+          chmod +x lean32
+          mode=$(python3 recovery/probe-lean32.py 2> recovery/ci-lean32-mode.log)
+          cat recovery/ci-lean32-mode.log
+          echo "PROGRED_LEAN32_MODE=$mode" >> "$GITHUB_ENV"
+          if [ "$mode" = direct ]; then jobs=2; else jobs=1; fi
+          echo "PROGRED_NATIVE_JOBS=$jobs" >> "$GITHUB_ENV"
+      - name: Reconstruct exact pinned source and current production overlay
+        run: |
+          python3 "$GITHUB_WORKSPACE/studies/progred-field-release/prepare.py" overlay "$PWD"
+          bash recovery/prepare-project.sh "$GITHUB_WORKSPACE/field-host"
+          python3 "$GITHUB_WORKSPACE/studies/progred-field-release/prepare.py" lean "$PWD"
+          python3 "$GITHUB_WORKSPACE/studies/progred-source-library-host/apply-unified.py" lean "$PWD" --repo "$GITHUB_WORKSPACE"
+          python3 "$GITHUB_WORKSPACE/studies/progred-column-release/apply-unified.py" lean "$PWD" --repo "$GITHUB_WORKSPACE"
+          python3 "$GITHUB_WORKSPACE/studies/progred-source-library-host/apply-unified.py" install "$PWD" --repo "$GITHUB_WORKSPACE" --fixtures "$GITHUB_WORKSPACE/source-library-fixtures"
+          find project -type f \( -name '*.lean' -o -name '*.gid' -o -name '*.ttf' \) -not -path 'project/out/*' -print0 | sort -z | xargs -0 sha256sum > recovery/ci-source-sha256.txt
+          sha256sum project/wasm-source-library project/source-library.json >> recovery/ci-source-sha256.txt
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            field-host/studies/wasm-port/project/out
+            field-host/studies/wasm-port/project/build-stamps
+            field-host/studies/wasm-port/aot-spike/generated
+          key: progred-field-release-source-${{ env.PROGRED_WASM_PROFILE }}-${{ env.PROGRED_WASM_TEXT }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            progred-field-release-source-${{ env.PROGRED_WASM_PROFILE }}-${{ env.PROGRED_WASM_TEXT }}-
+      - name: Elaborate proofs and generate actual C
+        run: |
+          set -o pipefail
+          targets=(Progred.WasmExecutable)
+          if [ "$PROGRED_WASM_PROFILE" = current ]; then targets+=(Progred.SlimChecks); fi
+          python3 -u recovery/measured.py python3 -u build32.py -j "$PROGRED_NATIVE_JOBS" --emit-c "${targets[@]}" 2>&1 | tee recovery/ci-build32.log
+          sha256sum -c recovery/ci-source-sha256.txt
+          test -s project/out/Progred/WasmExecutable.olean
+          test -s aot-spike/generated/Progred.WasmExecutable.c
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: |
+            field-host/studies/wasm-port/project/out
+            field-host/studies/wasm-port/project/build-stamps
+            field-host/studies/wasm-port/aot-spike/generated
+          key: progred-field-release-source-${{ env.PROGRED_WASM_PROFILE }}-${{ env.PROGRED_WASM_TEXT }}-${{ github.run_id }}-${{ github.run_attempt }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: lean32-v11-release-closure
+          overwrite: true
+          retention-days: 3
+          compression-level: 3
+          path: |
+            field-host/studies/wasm-port/project/out
+            field-host/studies/wasm-port/project/logs
+            field-host/studies/wasm-port/project/build-stamps
+            field-host/studies/wasm-port/aot-spike/generated
+            field-host/studies/wasm-port/recovery/ci-*.log
+            field-host/studies/wasm-port/recovery/ci-source-sha256.txt
+            field-host/studies/wasm-port/project/ci-closure.json
+            field-host/studies/wasm-port/project/wasm-profile
+            field-host/studies/wasm-port/project/wasm-source-tree
+            field-host/studies/wasm-port/project/wasm-text-backend
+            field-host/studies/wasm-port/project/wasm-domain-fixtures
+            field-host/studies/wasm-port/project/wasm-source-reader
+            field-host/studies/wasm-port/project/wasm-source-library
+            field-host/studies/wasm-port/project/source-library.json
+  wasm:
+    if: github.ref == 'refs/heads/dot/complete-progred'
+    needs: [native-source-library, lean32]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    defaults:
+      run: {shell: bash, working-directory: field-host/studies/wasm-port}
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0, persist-credentials: false}
+      - uses: actions/checkout@v4
+        with: {ref: '1c30609006e8c4f6db0e87a42b276d66f58c4ec5', path: field-host, fetch-depth: 0, persist-credentials: false}
+      - uses: actions/download-artifact@v4
+        with: {name: v11-native-source-library-fixtures, path: source-library-fixtures}
+      - name: Verify transferred exact native compact fixtures
+        working-directory: source-library-fixtures
+        run: sha256sum -c fixture-sha256.txt
+      - name: Host prerequisites and Chromium
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends zstd unzip python3-venv cmake patch
+          python3 -m venv "$RUNNER_TEMP/progred-venv"
+          "$RUNNER_TEMP/progred-venv/bin/pip" install 'fonttools==4.59.2' 'playwright==1.55.0'
+          "$RUNNER_TEMP/progred-venv/bin/playwright" install --with-deps chromium webkit
+          echo "$RUNNER_TEMP/progred-venv/bin" >> "$GITHUB_PATH"
+          df -h .; free -h
+      - run: |
+          python3 "$GITHUB_WORKSPACE/studies/progred-field-release/prepare.py" overlay "$PWD"
+          bash recovery/prepare-project.sh "$GITHUB_WORKSPACE/field-host"
+          python3 "$GITHUB_WORKSPACE/studies/progred-field-release/prepare.py" lean "$PWD"
+          python3 "$GITHUB_WORKSPACE/studies/progred-source-library-host/apply-unified.py" lean "$PWD" --repo "$GITHUB_WORKSPACE"
+          python3 "$GITHUB_WORKSPACE/studies/progred-column-release/apply-unified.py" lean "$PWD" --repo "$GITHUB_WORKSPACE"
+          python3 "$GITHUB_WORKSPACE/studies/progred-source-library-host/apply-unified.py" install "$PWD" --repo "$GITHUB_WORKSPACE" --fixtures "$GITHUB_WORKSPACE/source-library-fixtures"
+      - uses: actions/download-artifact@v4
+        with: {name: lean32-v11-release-closure, path: field-host/studies/wasm-port}
+      - name: Verify exact same source bytes
+        run: |
+          sha256sum -c recovery/ci-source-sha256.txt
+          test "$(cat project/wasm-profile)" = "$PROGRED_WASM_PROFILE"
+          test "$(cat project/wasm-text-backend)" = "$PROGRED_WASM_TEXT"
+          test "$(cat project/wasm-domain-fixtures)" = 1
+          test "$(cat project/wasm-source-reader)" = 1
+          test "$(cat project/wasm-source-library)" = 1
+          cmp project/source-library.json "$GITHUB_WORKSPACE/source-library-fixtures/source-library.json"
+          if [ "$PROGRED_WASM_PROFILE" = current ]; then
+            test -s project/wasm-production-overlay.json
+            cmp project/examples/fidget-cube.gid "$GITHUB_WORKSPACE/field-host/examples/fidget-cube.gid"
+            python3 recovery/verify-token-source.py "$GITHUB_WORKSPACE/field-host/Progred/GidText/Token.lean" project/Progred/GidText/Token.lean
+          else
+            test ! -e project/wasm-production-overlay.json
+          fi
+          test -s project/ci-closure.json
+          test -s project/out/Progred/WasmExecutable.olean
+          test -s aot-spike/generated/Progred.WasmExecutable.c
+      - uses: actions/cache@v4
+        id: wasm-toolchain
+        with:
+          path: |
+            field-host/studies/wasm-port/toolchain-wasm
+            field-host/studies/wasm-port/emsdk/upstream
+          key: progred-wasm-5d69741-em4.0.22-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('field-host/studies/wasm-port/recovery/fetch-toolchains.sh', 'field-host/studies/wasm-port/recovery/fetch-emsdk.sh') }}
+      - name: Obtain pinned Wasm compiler and SDK
+        if: steps.wasm-toolchain.outputs.cache-hit != 'true'
+        run: |
+          bash recovery/fetch-toolchains.sh wasm
+          bash recovery/fetch-emsdk.sh
+          find toolchain-wasm -type f ! -name ci-file-sha256.txt -print0 | sort -z | xargs -0 sha256sum > toolchain-wasm/ci-file-sha256.txt
+      - name: Configure SDK for this checkout
+        run: |
+          sha256sum -c toolchain-wasm/ci-file-sha256.txt --quiet
+          cat > emsdk/local-config.py <<CONFIG
+          LLVM_ROOT = '$PWD/emsdk/upstream/bin'
+          BINARYEN_ROOT = '$PWD/emsdk/upstream'
+          EMSCRIPTEN_ROOT = '$PWD/emsdk/upstream/emscripten'
+          NODE_JS = ['$(command -v node)']
+          CACHE = '$PWD/emsdk/upstream/emscripten/cache'
+          CONFIG
+          EM_CONFIG="$PWD/emsdk/local-config.py" emsdk/upstream/emscripten/emcc --version
+      - name: Fix runtime and build libuv
+        run: |
+          set -o pipefail
+          python3 -u recovery/measured.py bash recovery/fix-runtime.sh 2>&1 | tee recovery/ci-runtime-fix.log
+          python3 -u recovery/measured.py bash recovery/build-libuv.sh 2>&1 | tee recovery/ci-libuv.log
+      - name: Original and corrected runtime regression
+        run: |
+          set -o pipefail
+          python3 -u recovery/measured.py bash recovery/verify-wasm-runtime.sh 2>&1 | tee recovery/ci-runtime-regression.log
+      - name: Corrected compiler and actual dynamic Lean control
+        run: |
+          set -o pipefail
+          python3 -u recovery/measured.py bash recovery/relink-fixed-shell.sh 2>&1 | tee recovery/ci-slim-link.log
+          python3 recovery/check-link-symbols.py recovery/ci-slim-link.log
+          python3 browser-spike/prepare-manifests.py --require-aot
+          python3 browser-spike/pack.py init
+          WASM_PAGE='probe.html?kind=init&assetBase=/aot-spike/fixed-shell' python3 -u recovery/measured.py python3 -u browser-spike/run.py 2>&1 | tee recovery/ci-browser-init.log
+          cp browser-spike/probe-result.png browser-spike/fixed-init-verified.png
+      - name: Apply isolated link/page probe overlay
+        run: |
+          python3 "$GITHUB_WORKSPACE/studies/progred-field-release/prepare.py" host "$PWD"
+          python3 "$GITHUB_WORKSPACE/studies/progred-source-library-host/apply-unified.py" host "$PWD" --repo "$GITHUB_WORKSPACE"
+          python3 "$GITHUB_WORKSPACE/studies/progred-column-release/apply-unified.py" host "$PWD" --repo "$GITHUB_WORKSPACE"
+      - name: Build pinned actual serial Fidget module
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/fidget-rust"
+          git -C "$GITHUB_WORKSPACE/field-host" archive d58fe55ad5e3dadf6b14091e4aba4b6409afeecf native/fidget-bridge | tar -xf - -C "$RUNNER_TEMP/fidget-rust"
+          python3 "$GITHUB_WORKSPACE/field-host/studies/fidget-editor/apply.py" rust "$RUNNER_TEMP/fidget-rust"
+          rustup toolchain install 1.95.0 --profile minimal
+          rustup target add --toolchain 1.95.0 wasm32-unknown-unknown
+          export CARGO_BUILD_JOBS=2
+          /usr/bin/time -v cargo +1.95.0 install wasm-bindgen-cli --version '=0.2.131' --locked --root "$RUNNER_TEMP/fidget-tools" 2>&1 | tee recovery/ci-fidget-bindgen-build.log
+          sha256sum "$RUNNER_TEMP/fidget-rust/native/fidget-bridge/Cargo.lock" > recovery/ci-fidget-cargo-lock.sha256
+          (
+            cd "$RUNNER_TEMP/fidget-rust/native/fidget-bridge"
+            /usr/bin/time -v cargo +1.95.0 build --locked --release --lib --target wasm32-unknown-unknown
+            "$RUNNER_TEMP/fidget-tools/bin/wasm-bindgen" --target web --no-typescript --out-dir "$RUNNER_TEMP/fidget-pkg" --out-name geometry_spike target/wasm32-unknown-unknown/release/geometry_spike.wasm
+          ) 2>&1 | tee recovery/ci-fidget-rust-build.log
+          sha256sum -c recovery/ci-fidget-cargo-lock.sha256
+          python3 "$GITHUB_WORKSPACE/studies/progred-field-release/prepare.py" assets "$PWD" "$RUNNER_TEMP/fidget-pkg" | tee recovery/ci-fidget-assets.log
+          python3 "$GITHUB_WORKSPACE/studies/progred-column-release/apply-unified.py" assets "$PWD" --repo "$GITHUB_WORKSPACE" | tee recovery/ci-column-assets.log
+      - name: Build actual editor objects and bounded AOT link
+        run: |
+          set -o pipefail
+          python3 -u recovery/measured.py python3 -u aot-spike/compile-objects.py --strict 2>&1 | tee recovery/ci-aot-objects.log
+          python3 -u recovery/measured.py bash recovery/link-aot-app.sh 2>&1 | tee recovery/ci-aot-link.log
+          python3 recovery/check-link-symbols.py recovery/ci-aot-link.log
+          if grep -Eq 'function signature mismatch: progred_(fidget_accept|ideal_|columns_|switch_with_backend)' recovery/ci-aot-link.log; then echo 'Analytic/SWEEP1/column/switch ABI mismatch' >&2; exit 1; fi
+          python3 browser-spike/prepare-manifests.py --require-aot
+          python3 browser-spike/pack.py aot | tee recovery/ci-aot-package.log
+      - name: Actual latest stock production probe in explicit raw Lean mode
+        run: |
+          set -euo pipefail
+          WASM_PAGE="editor.html?aot=1&forward=1&document=fidget-cube&text=browser&stockProduction=1" python3 -u recovery/measured.py python3 -u browser-spike/run.py 2>&1 | tee recovery/ci-stock-production-browser.log
+          python3 -c 'import json; r=json.load(open("browser-spike/editor-stock-production-evidence.json")); assert r["verified"] and r["exactStockReference"] and r["exactTypedGcode"] and r["exactGidUndo"] and r["boundedLightMemo"] and r["exactAnalyticReference"] and r["boundedAnalyticLightMemo"]'
+      # Independent raw cold-column proof (same pinned source) must pass before dispatch of this successor; static audit below exercises the combined host.
+      - name: Build integrity-checked static audit pack
+        run: |
+          set -euo pipefail
+          version="unified-v11-ci-${GITHUB_RUN_ID}-${GITHUB_SHA:0:12}"
+          python3 "$GITHUB_WORKSPACE/field-host/studies/fidget-editor/verify-assets.py" "$PWD" | tee recovery/ci-fidget-asset-integrity.log
+          python3 static-pack/create-archive.py static-input.zip
+          python3 static-pack/pack.py static-input.zip static-ci-dist --version "$version" --profile current --text-backend browser --ci-harness | tee recovery/ci-static-pack.log
+          node static-pack/test-loader.mjs static-ci-dist | tee recovery/ci-static-bytes.log
+          python3 static-pack/verify-produced-fixtures.py project static-ci-dist
+      - name: Six actual domain regressions and direct-loader corruption rejection
+        run: |
+          set -euo pipefail
+          python3 -u recovery/measured.py python3 -u static-pack/run-static.py static-ci-dist static-evidence 2>&1 | tee recovery/ci-static-browser.log
+          python3 -c 'import json; r=json.load(open("static-evidence/static-pack-evidence.json")); assert r["verified"] and len(r["fixtures"])==6'
+      - name: Static analytic audit across actual cube and orbit, exact stale ticket and corrupt fallback
+        run: |
+          set -euo pipefail
+          python3 -u recovery/measured.py python3 -u static-pack/run-field.py static-ci-dist field-audit 2>&1 | tee recovery/ci-static-fields.log
+          python3 -c 'import json; assert json.load(open("field-audit/field-audit-evidence.json"))["verified"]'
+      - name: Static actual SWEEP1 96/160 audit, stale held current result and corruption fallback
+        run: |
+          set -euo pipefail
+          python3 -u recovery/measured.py python3 -u static-pack/run-ideal.py static-ci-dist ideal-audit 2>&1 | tee recovery/ci-static-ideal.log
+          python3 -c 'import json; r=json.load(open("ideal-audit/ideal-audit-evidence.json")); assert r["verified"] and r["results"]["stale"]["staleDropped"] and r["results"]["corrupt"]["exactFinalPaint"]'
+      - name: Static actual exact CAM-column audit and independent pure comparison
+        run: |
+          set -euo pipefail
+          python3 -u recovery/measured.py python3 -u static-pack/run-column.py static-ci-dist column-audit 2>&1 | tee recovery/ci-static-columns.log
+          python3 -c 'import json; r=json.load(open("column-audit/column-audit-evidence.json")); assert r["verified"] and r["wholeRasterPolylineGcodeGidParity"] and r["results"]["column-stale"]["exactGidUndo"] and all(r["results"][k]["fallbackExact"] for k in ("column-echo","column-bracket","column-corrupt"))'
+      - name: Harness-free static release package and actual production acceptance
+        run: |
+          set -euo pipefail
+          version="unified-v11-ci-${GITHUB_RUN_ID}-${GITHUB_SHA:0:12}"
+          python3 static-pack/pack.py static-input.zip static-release --version "$version" --profile current --text-backend browser --live-switch | tee recovery/ci-static-release.log
+          node static-pack/test-loader.mjs static-release | tee recovery/ci-static-release-bytes.log
+          python3 static-pack/verify-produced-fixtures.py project static-release
+          python3 -u recovery/measured.py python3 -u static-pack/run-responsive.py static-release static-evidence/responsive 2>&1 | tee recovery/ci-responsive-production.log
+          python3 -u recovery/measured.py python3 -u static-pack/run-field-production.py static-release field-audit/field-audit-evidence.json field-production 2>&1 | tee recovery/ci-field-production.log
+          python3 -c 'import json; assert json.load(open("static-evidence/responsive/responsive-evidence.json"))["verified"] and json.load(open("field-production/field-production-evidence.json"))["verified"]'
+          python3 -u recovery/measured.py python3 -u static-pack/run-switch.py static-release static-evidence/live-switch 2>&1 | tee recovery/ci-static-live-switch.log
+          python3 -c 'import json; assert json.load(open("static-evidence/live-switch/switch-evidence.json"))["verified"]'
+          python3 -u recovery/measured.py python3 -u static-pack/run-ideal-production.py static-release ideal-audit/ideal-audit-evidence.json ideal-production 2>&1 | tee recovery/ci-static-ideal-production.log
+          python3 -c 'import json; r=json.load(open("ideal-production/ideal-production-evidence.json")); assert r["verified"] and r["dirtyGuard"] and r["liveSwitch"]["sameWorker"] and r["liveSwitch"]["freshIdealSession"] and r["liveSwitch"]["noRuntimeRefetch"]'
+          python3 -u recovery/measured.py python3 -u static-pack/run-source-library.py static-release source-library-production 2>&1 | tee recovery/ci-static-source-library.log
+          python3 -c 'import json; r=json.load(open("source-library-production/source-library.json")); assert r["verified"] and all(x in r for x in ["editor-source-lean-data","editor-source-projection-fields","editor-source-display"])'
+          python3 -u recovery/measured.py python3 -u static-pack/run-column-production.py static-release column-audit/column-audit-evidence.json column-production 2>&1 | tee recovery/ci-static-columns-production.log
+          python3 -u recovery/measured.py python3 -u static-pack/run-column-production.py static-release column-audit/column-audit-evidence.json column-webkit-production --browser webkit 2>&1 | tee recovery/ci-static-columns-webkit.log
+          python3 -c 'import json; rs=[json.load(open(p+"/column-production-evidence.json")) for p in ("column-production","column-webkit-production")]; assert all(r["verified"] and r["dirtyGuard"] and r["liveSwitch"]["sameWorker"] and r["liveSwitch"]["freshAllSessions"] and r["liveSwitch"]["idleSourceColumns"] and r["liveSwitch"]["noRuntimeRefetch"] for r in rs)'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: wasm-v11-release-evidence
+          overwrite: true
+          retention-days: 3
+          compression-level: 3
+          path: |
+            field-host/studies/wasm-port/recovery/ci-*.log
+            field-host/studies/wasm-port/aot-spike/runtime-fixed/*.log
+            field-host/studies/wasm-port/aot-spike/object-logs
+            field-host/studies/wasm-port/aot-spike/app/exports.txt
+            field-host/studies/wasm-port/browser-spike/*.png
+            field-host/studies/wasm-port/browser-spike/*evidence*.json
+            field-host/studies/wasm-port/static-evidence
+            field-host/studies/wasm-port/field-audit
+            field-host/studies/wasm-port/field-production
+            field-host/studies/wasm-port/ideal-audit
+            field-host/studies/wasm-port/ideal-production
+            field-host/studies/wasm-port/source-library-production
+            field-host/studies/wasm-port/column-audit
+            field-host/studies/wasm-port/column-production
+            field-host/studies/wasm-port/column-webkit-production
+            field-host/studies/wasm-port/browser-spike/column-assets/manifest.json
+            field-host/studies/wasm-port/project/source-library.json
+            field-host/studies/wasm-port/browser-spike/ideal-assets/manifest.json
+            field-host/studies/wasm-port/browser-spike/fidget-assets/manifest.json
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: progred-v11-static-release
+          retention-days: 3
+          compression-level: 3
+          if-no-files-found: error
+          path: field-host/studies/wasm-port/static-release

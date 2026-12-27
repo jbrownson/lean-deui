@@ -1,0 +1,170 @@
+{
+  "create-archive.py": {
+    "baseBlob": "04f98902deb0e1a663eab5eda24f487feee351b3",
+    "transforms": [
+      [
+        "if (root/'project/wasm-text-backend').exists():",
+        "library_marker=root/'project/wasm-source-library'\nif library_marker.exists():\n    if library_marker.read_text().strip()!='1' or not source_marker.exists() or source_marker.read_text().strip()!='1':\n        raise SystemExit('Invalid source library profile')\n    files.extend(['project/wasm-source-library','project/source-library.json'])\n    files.extend('project/examples/'+slug+'.gid' for slug in ('editor-source-lean-data','editor-source-projection-fields','editor-source-display'))\nif (root/'project/wasm-text-backend').exists():"
+      ]
+    ]
+  },
+  "pack.py": {
+    "baseBlob": "27457064350bda3939f37678d5390373d1f96915",
+    "transforms": [
+      [
+        "from profiles import fixture_ids, validate_artifact_profile, transform_editor",
+        "from profiles import fixture_ids, validate_artifact_profile, transform_editor\nfrom source_library_profile import source_library"
+      ],
+      [
+        "            validate_artifact_profile(z,args.profile,domains,source_reader)",
+        "            library=source_library(z,source_reader)\n            validate_artifact_profile(z,args.profile,domains,source_reader,library)"
+      ],
+      [
+        "            (root/'browser-spike/editor.html').write_text(page,encoding='utf-8')",
+        "            if library:\n                page=replace_once(page,'<button id=\"type\"','<select id=\"source-outline\" aria-label=\"Implementation declaration\" hidden disabled></select><select id=\"source-reference\" aria-label=\"Stored local reference\" hidden disabled></select><button id=\"source-back\" type=\"button\" hidden disabled>Back</button><button id=\"type\"')\n                page=replace_once(page,'<span id=\"source-note\"','<span id=\"source-library-note\" role=\"status\" hidden></span><span id=\"source-note\"')\n                page=replace_once(page,'</style>','body.implementation-source .controls{flex-wrap:wrap} body.implementation-source #type{display:none!important} #source-outline,#source-reference{max-width:240px} #source-library-note{font-size:12px;color:#53665b} @media(max-width:760px),(pointer:coarse){.controls:has(#source-outline:not([hidden])){flex-wrap:wrap} #source-outline,#source-reference{max-width:none;min-width:0;flex:1 1 100%} #source-library-note{order:2;flex:1 1 100%}} </style>')\n                shutil.copyfile(HERE/'source-library-outline.mjs',root/'browser-spike/source-library-outline.mjs')\n            (root/'browser-spike/editor.html').write_text(page,encoding='utf-8')"
+      ],
+      [
+        "args.profile,domains,source_reader,audit_script),encoding='utf-8')",
+        "args.profile,domains,source_reader,audit_script,library),encoding='utf-8')"
+      ],
+      [
+        "            for slug in fixture_ids(args.profile,domains,source_reader):",
+        "            for slug in fixture_ids(args.profile,domains,source_reader,library):"
+      ],
+      [
+        "        # Pin the exact version + hash in direct worker config. Hash covers all runtime paths and bytes.",
+        "        if library:desc['sourceLibrary']=library\n        # Pin the exact version + hash in direct worker config. Hash covers all runtime paths and bytes."
+      ],
+      [
+        "'fixtures':list(fixture_ids(args.profile,domains,source_reader)),'textBackend':text_backend",
+        "'fixtures':list(fixture_ids(args.profile,domains,source_reader,library)),'textBackend':text_backend"
+      ],
+      [
+        "        (root/'browser-spike/release-config.js').write_text(",
+        "        if library:config['sourceLibrary']=library\n        (root/'browser-spike/release-config.js').write_text("
+      ],
+      [
+        "'fixtures':list(fixture_ids(args.profile,domains,source_reader))},indent=2)",
+        "'fixtures':list(fixture_ids(args.profile,domains,source_reader,library))},indent=2)"
+      ]
+    ]
+  },
+  "chunk-stream.js": {
+    "baseBlob": "c08f5b812965fe733f115aad3a9f6175e32e1c5a",
+    "transforms": [
+      [
+        "async function manifest(base,release){",
+        "function sourceLibraryRows(data){\n if(data===undefined||data===null)return [];\n const modules=[['editor-source-lean-data','Progred/LeanData.lean','LeanData · source graph'],['editor-source-projection-fields','Progred/ProjectionFields.lean','ProjectionFields · layout laws'],['editor-source-display','Progred/Display.lean','Display · projection vocabulary']];\n requireOk(data.format===1&&data.schema==='imported-source-snapshot'&&data.proofCheckedInBrowser===false&&data.gidLayout==='compact'&&data.sourceCommit==='1c30609006e8c4f6db0e87a42b276d66f58c4ec5'&&Array.isArray(data.modules)&&data.modules.length===modules.length,'invalid implementation source profile');\n for(let i=0;i<modules.length;i++){\n  const r=data.modules[i];\n  requireOk(JSON.stringify([r.id,r.file,r.title])===JSON.stringify(modules[i])&&/^[0-9a-f]{40}$/.test(r.sourceBlob)&&\n   ['sourceSha256','gidSha256','canonicalGidSha256','outlineSha256'].every(k=>typeof r[k]==='string'&&HEX.test(r[k]))&&\n   ['sourceBytes','gidBytes','canonicalGidBytes','blocks','sameModuleReferences','referenceBlocks','resolvedImportOccurrences'].every(k=>size(r[k]))&&\n   r.gidBytes<=2*1024*1024&&r.canonicalGidBytes<=PART&&r.sourceBytes<=128*1024&&r.blocks<=512&&r.sameModuleReferences<=8192&&r.referenceBlocks<=r.blocks,'invalid implementation source descriptor');\n }\n return data.modules;\n}\nasync function manifest(base,release){"
+      ],
+      [
+        " const expected=['odd-squares','fidget-cube','nonogram','evidence','programmable-slice','editor-source','woven-orb','fidget-cube-ideal','fidget-cube-ideal-160'];",
+        " const lib=sourceLibraryRows(m.sourceLibrary);\n requireOk(JSON.stringify(m.sourceLibrary)===JSON.stringify(release.sourceLibrary)&&(!lib.length||sourceReader),'source library profile mismatch');\n const expected=['odd-squares','fidget-cube','nonogram','evidence','programmable-slice','editor-source','woven-orb','fidget-cube-ideal','fidget-cube-ideal-160',...lib.map(r=>r.id)];"
+      ],
+      [
+        " const textBackend=m.textBackend||'fallback';",
+        " for(const r of lib){const f=m.fixtures.find(f=>f.id===r.id);requireOk(f&&f.bytes===r.gidBytes&&f.sha256===r.gidSha256,'source library GID descriptor mismatch');}\n const textBackend=m.textBackend||'fallback';"
+      ],
+      [
+        "sourceReader:m.sourceReader===true,liveSwitch:m.liveSwitch,text",
+        "sourceReader:m.sourceReader===true,sourceLibrary:m.sourceLibrary,liveSwitch:m.liveSwitch,text"
+      ],
+      [
+        "g.ProgredChunks={prepare,prepareText,manifest,verifiedStream,verifiedBytes};",
+        "g.ProgredChunks={prepare,prepareText,manifest,verifiedStream,verifiedBytes,sourceLibraryRows};"
+      ]
+    ]
+  },
+  "worker.js": {
+    "baseBlob": "4f7c5c57e0a275e1d9b10e75277320fd2f696d25",
+    "transforms": [
+      [
+        "   if(!['events','export','resetScene','pasteText'].includes(op)&&!(runtime.sourceReader&&activeFixture==='editor-source'&&op==='exportLeanSource')/* FIELD_AUDIT_OPS */)throw Error('Unknown editor step operation');",
+        "   const moduleReader=runtime.sourceReader&&runtime.sourceLibrary?.modules.some(r=>r.id===activeFixture);\n   if(op==='checkSourceFixture'&&moduleReader)throw Error('Toolpaths regression belongs only to Toolpaths');\n   if(!['events','export','resetScene','pasteText'].includes(op)&&!(runtime.sourceReader&&(activeFixture==='editor-source'||moduleReader)&&op==='exportLeanSource')&&!(moduleReader&&['sourceOutline','sourceFocus','sourceBack'].includes(op))/* FIELD_AUDIT_OPS */)throw Error('Unknown editor step operation');"
+      ],
+      [
+        "sourceReader:runtime.sourceReader,liveSwitch:runtime.liveSwitch",
+        "sourceReader:runtime.sourceReader,sourceLibrary:runtime.sourceLibrary,liveSwitch:runtime.liveSwitch"
+      ]
+    ]
+  },
+  "profiles.py": {
+    "baseBlob": "c917046af155e83762f5b141866247d2a5f160f7",
+    "transforms": [
+      [
+        "PROFILES={'baseline':('odd-squares',),'current':('odd-squares','fidget-cube')}",
+        "PROFILES={'baseline':('odd-squares',),'current':('odd-squares','fidget-cube')}\nfrom source_library_profile import source_library_ids"
+      ],
+      [
+        "def fixture_ids(profile,domains=False,source_reader=False):",
+        "def fixture_ids(profile,domains=False,source_reader=False,library=None):"
+      ],
+      [
+        "return ('odd-squares','fidget-cube','nonogram','evidence','programmable-slice','editor-source','woven-orb','fidget-cube-ideal','fidget-cube-ideal-160')",
+        "return ('odd-squares','fidget-cube','nonogram','evidence','programmable-slice','editor-source','woven-orb','fidget-cube-ideal','fidget-cube-ideal-160')+source_library_ids(library)"
+      ],
+      [
+        "def validate_artifact_profile(z,profile,domains=False,source_reader=False):",
+        "def validate_artifact_profile(z,profile,domains=False,source_reader=False,library=None):"
+      ],
+      [
+        "for slug in fixture_ids(profile,domains,source_reader):",
+        "for slug in fixture_ids(profile,domains,source_reader,library):"
+      ],
+      [
+        "def transform_editor(s,ci,profile,domains=False,source_reader=False,audit_script=''):",
+        "def transform_editor(s,ci,profile,domains=False,source_reader=False,audit_script='',library=None):"
+      ],
+      [
+        "    head=HEAD\n",
+        "    head=HEAD\n    if library:\n        head=\"import {sourceLibraryOutline,checkSourceExport} from './source-library-outline.mjs';\\n\"+head\n        head=replace_once(head,\"const allowed=['odd-squares','fidget-cube','nonogram','evidence','programmable-slice','editor-source','woven-orb','fidget-cube-ideal','fidget-cube-ideal-160'];\",\n            \"const sourceModules=ProgredChunks.sourceLibraryRows(pin.sourceLibrary);\\nconst sourceModuleById=new Map(sourceModules.map(r=>[r.id,r]));\\nconst allowed=['odd-squares','fidget-cube','nonogram','evidence','programmable-slice','editor-source','woven-orb','fidget-cube-ideal','fidget-cube-ideal-160',...sourceModules.map(r=>r.id)];\")\n        head=replace_once(head,\"if(JSON.stringify(pin.fixtures)!==JSON.stringify(allowed))\",\n            \"for(const r of sourceModules)fixtureTitles[r.id]=r.title;\\nif(JSON.stringify(pin.fixtures)!==JSON.stringify(allowed))\")\n        head=replace_once(head,\" documentSelect.replaceChildren(...allowed.map(id=>{const e=document.createElement('option');e.value=id;e.textContent=fixtureTitles[id];return e;}));\",\n            \"\"\" const option=id=>{const e=document.createElement('option');e.value=id;e.textContent=fixtureTitles[id];return e;};\n const group=document.createElement('optgroup');group.label='Implementation source snapshots';\n group.replaceChildren(...sourceModules.map(r=>option(r.id)));\n documentSelect.replaceChildren(...allowed.filter(id=>!sourceModuleById.has(id)).map(option),group);\"\"\")\n"
+      ],
+      [
+        "    s=replace_region(s,'async function boot(){','function send(words=',boot)",
+        "    if library:boot=replace_once(boot,\"setEditorFocus(true);schedulePoll()\",\"setEditorFocus(true);await openSourceOutline();schedulePoll()\")\n    s=replace_region(s,'async function boot(){','function send(words=',boot)"
+      ],
+      [
+        "    s=replace_once(s,browser_ready if browser_ready in s else old_ready,new_ready)",
+        "    if library:new_ready=replace_once(new_ready,\"m.idealSweep!==true)\",\"m.idealSweep!==true||JSON.stringify(m.sourceLibrary)!==JSON.stringify(pin.sourceLibrary))\")\n    s=replace_once(s,browser_ready if browser_ready in s else old_ready,new_ready)"
+      ],
+      [
+        "    if not ci:\n        marker=",
+        "    if library:\n        s=replace_once(s,\"const leanExport=document.querySelector('#export-lean'),sourceNote=document.querySelector('#source-note');\", \"\"\"const leanExport=document.querySelector('#export-lean'),sourceNote=document.querySelector('#source-note');\nconst sourceLibraryNote=document.querySelector('#source-library-note');\nconst sourceOutlineController=sourceLibraryOutline({\n select:document.querySelector('#source-outline'),reference:document.querySelector('#source-reference'),back:document.querySelector('#source-back'),note:sourceLibraryNote,\n send,onError:e=>{sourceLibraryNote.textContent='Source navigation unavailable: '+String(e?.message||e);},focusEditor:()=>{cv.focus({preventScroll:true});setEditorFocus(true);},\n canNavigate:()=>ready&&!switching&&!frame?.busy&&!frame?.quit\n});\nasync function openSourceOutline(){await sourceOutlineController.open(sourceModuleById.get(docName));}\ncv.addEventListener('pointerup',()=>sourceOutlineController.scheduleRefresh());\ncv.addEventListener('keyup',()=>sourceOutlineController.scheduleRefresh());\n\"\"\")\n        s=replace_once(s,\"const isSource=docName==='editor-source';\",\"const isSource=docName==='editor-source'||sourceModuleById.has(docName);\\n document.body.classList.toggle('implementation-source',sourceModuleById.has(docName));\")\n        s=replace_once(s,\"if(sourceNote)sourceNote.hidden=!isSource;\",\"if(sourceNote)sourceNote.hidden=!isSource||sourceModuleById.has(docName);\")\n        s=replace_once(s,\"if(!ready||docName!=='editor-source')return;\",\"if(!ready||(docName!=='editor-source'&&!sourceModuleById.has(docName)))return;\")\n        s=replace_once(s,\"  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([bytes],{type:'application/octet-stream'}));\",\n            \"\"\"  const descriptor=sourceModuleById.get(docName);\n  if(descriptor){try{await checkSourceExport(r,descriptor);}catch(e){sourceLibraryNote.textContent=String(e?.message||e);return;}}\n  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([bytes],{type:'application/octet-stream'}));\"\"\")\n        s=replace_once(s,\" if(documentSelect)documentSelect.disabled=switching;\",\" if(documentSelect)documentSelect.disabled=switching;\\n sourceOutlineController.updateEnabled();\")\n        s=replace_once(s,\" ready=true;updateStatus();updateControls();cv.focus({preventScroll:true});setEditorFocus(true);schedulePoll();\",\n            \" ready=true;updateStatus();updateControls();cv.focus({preventScroll:true});setEditorFocus(true);await openSourceOutline();schedulePoll();\")\n        s=replace_once(s,\"  // Arbitrary Lean code may not be cancellable.\",\"  sourceOutlineController.clear();\\n  // Arbitrary Lean code may not be cancellable.\")\n    if not ci:\n        marker="
+      ]
+    ]
+  },
+  "verify-produced-fixtures.py": {
+    "baseBlob": "29bcef8032b0f096e67577adb329bfe6bf69d147",
+    "transforms": [
+      [
+        "assert manifest.get(\"sourceReader\",False)==source_reader",
+        "assert manifest.get(\"sourceReader\",False)==source_reader\nlibrary_marker=project/\"wasm-source-library\"\nif library_marker.exists():\n    assert library_marker.read_text().strip()==\"1\"\n    library=json.loads((project/\"source-library.json\").read_text())\n    assert manifest.get(\"sourceLibrary\")==library\n    expected.extend(r[\"id\"] for r in library[\"modules\"])\nelse:assert \"sourceLibrary\" not in manifest"
+      ]
+    ]
+  },
+  "run-static.py": {
+    "baseBlob": "221ab86cf7caf45360c741fb90f0d3762501c5c2",
+    "transforms": [
+      [
+        "assert profile=='current' and fixture_ids==expected+['woven-orb','fidget-cube-ideal','fidget-cube-ideal-160'] and manifest['ciHarness'] is True,",
+        "assert profile=='current' and fixture_ids==expected+['woven-orb','fidget-cube-ideal','fidget-cube-ideal-160']+[r['id'] for r in manifest.get('sourceLibrary',{}).get('modules',[])] and manifest['ciHarness'] is True,"
+      ]
+    ]
+  },
+  "test-loader.mjs": {
+    "baseBlob": "da8a2c6916b45325773e3377a58ae1d818bf9dcc",
+    "transforms": [
+      [
+        "let badPath=null;",
+        "let badPath=null;const fetched=[];"
+      ],
+      [
+        "const u=new URL(url);assert.notEqual(u.protocol,'blob:'",
+        "const u=new URL(url);fetched.push(u.pathname);assert.notEqual(u.protocol,'blob:'"
+      ],
+      [
+        "const expected=['odd-squares','fidget-cube','nonogram','evidence','programmable-slice','editor-source','woven-orb','fidget-cube-ideal','fidget-cube-ideal-160'];assert.deepEqual(ctx.fixtures,expected);",
+        "const library=ProgredChunks.sourceLibraryRows(pin.sourceLibrary);\nassert.deepEqual(ctx.sourceLibrary,pin.sourceLibrary);\nconst expected=['odd-squares','fidget-cube','nonogram','evidence','programmable-slice','editor-source','woven-orb','fidget-cube-ideal','fidget-cube-ideal-160',...library.map(r=>r.id)];assert.deepEqual(ctx.fixtures,expected);\nif(library.length){\n const paths=library.map(r=>'/wasm-v1/'+desc.fixtures.find(f=>f.id===r.id).path);\n assert(paths.every(p=>!fetched.includes(p)),'Source library was fetched at runtime startup');\n await assert.rejects(ProgredChunks.manifest(base,{...pin,sourceLibrary:undefined}),/source library profile mismatch/);\n const selected=library.at(-1),selectedPath=paths.at(-1);\n const text=await ctx.fixture(selected.id);\n assert.equal(createHash('sha256').update(text).digest('hex'),selected.gidSha256);\n assert(fetched.includes(selectedPath)&&paths.slice(0,-1).every(p=>!fetched.includes(p)),'Unselected source module fetched');\n badPath=selectedPath;await assert.rejects(ctx.fixture(selected.id),/SHA-256 mismatch/);badPath=null;\n}"
+      ]
+    ]
+  }
+}
