@@ -1,0 +1,22 @@
+{
+  "snapshot": "1c30609006e8c4f6db0e87a42b276d66f58c4ec5",
+  "repository": "jbrownson/lean-deui",
+  "files": [
+    {
+      "path": "Progred/Prelude.lean",
+      "base_blob_sha": "b0990f781975a25dd936894839b2e3ab5441e389",
+      "new_blob_sha": "ce4bc2491653fe2a2161c08210d2370c55db0f9d",
+      "transforms": [
+        {
+          "old": "/-- A source declaration projects its syntax tree as readable code. The\nsame tree remains an accessible part (fold it out to edit exact tokens). -/\ndef leanSourceProjection",
+          "next": "/-- Only compiler-authoritative blocks carry this nested compiler syntax\nsection. The stored block name is a descriptive label from import; it is\nnot the Lean identifier and need not change with an authoritative edit. -/\nprivate def compilerSourceBlock (v : Value) : Bool :=\n  let marked : Option Unit := do\n    guard (v.kind? == some LeanData.block)\n    let sec ← v.field? LeanData.syntaxTree\n    let .list body ← sec.field? Kinds.sectionBody | none\n    let [(_,piece)] := body.toList | none\n    let compiler ← piece.field? LeanData.compilerSyntaxField\n    guard (compiler.kind? == some Kinds.section_)\n    let .list ast ← compiler.field? Kinds.sectionBody | none\n    guard (ast.size == 1)\n  marked.isSome\n\n/-- A source declaration projects its syntax tree as readable code. The\nsame tree remains an accessible part (fold it out to edit exact tokens). -/\ndef leanSourceProjection"
+        },
+        {
+          "old": "    match LeanData.theoremParts? tree with\n    | some (statement, proof) =>\n      let source := column [theoremStatement statement,\n        indent (disclose \"Proof body\" (column (sourceLines (LeanData.piecesRuns proof))))]\n      -- The real name remains selectable, but mathematical text leads.\n      column ([pad 4 source, row [faint \"Declaration:\", part Kinds.name.hex]] ++ refs ++\n        [part LeanData.syntaxTree.hex])\n    | none =>\n      column ([part Kinds.name.hex, pad 4 (column (sourceLines tree.runs))] ++ refs ++\n        [part LeanData.syntaxTree.hex])",
+          "next": "    let authoritative := compilerSourceBlock v\n    let importedLabel := row [faint \"Imported label:\", part Kinds.name.hex]\n    match LeanData.theoremParts? tree with\n    | some (statement, proof) =>\n      let source := column [theoremStatement statement,\n        indent (disclose \"Proof body\" (column (sourceLines (LeanData.piecesRuns proof))))]\n      -- The graph label remains selectable, but mathematical text leads.\n      let title := if authoritative then importedLabel else row [faint \"Declaration:\", part Kinds.name.hex]\n      column ([pad 4 source, title] ++ refs ++ [part LeanData.syntaxTree.hex])\n    | none =>\n      let title := if authoritative then importedLabel else part Kinds.name.hex\n      column ([title, pad 4 (column (sourceLines tree.runs))] ++ refs ++ [part LeanData.syntaxTree.hex])"
+        }
+      ]
+    }
+  ],
+  "notes": "Only compiler-authoritative blocks have their independent stored notebook label explicitly identified as imported metadata. The source bytes, actual editable graph fields, ordinary snapshot projection and the prior Slim disclosure transformations are unchanged."
+}

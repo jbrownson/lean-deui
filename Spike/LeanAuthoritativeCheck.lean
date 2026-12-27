@@ -310,6 +310,205 @@ unsafe def numericEditor (path out : System.FilePath) : IO Unit := do
   check (sameDoc reread expected) "Natural save changed graph"
   IO.println "Verified generic natural literal editor event and direct GID semantics 7→8."
 
+/-- Find an actual encoded identifier without using source spelling to
+infer its semantic identity. This is used only for negative codec probes. -/
+partial def encodedIdent (name : Name) (v : Value) : Option Value := do
+  match (tagOf v).toOption with
+  | some ("ident",[_,_,n,_]) => if (decodeName n).toOption == some name then some v else none
+  | some ("node",[_,_,args]) => (← (listOf args).toOption).findSome? (encodedIdent name)
+  | _ => none
+
+unsafe def verifyIdentCodec (m : DecodedModule) (header : Syntax) (commands : Array Captured) :
+    IO Unit := do
+  let v1 ← makeDocument m.file m.moduleName m.decoded.source header commands
+  let anchors ← getOK (anchorCells v1)
+  let ids ← getOK (commandCells v1)
+  let some ident := ids.findSome? (fun id => do
+    let cmd ← (defnOf v1 id).toOption
+    let ("command",[_,stx]) ← (tagOf cmd).toOption | none
+    encodedIdent `seed stx)
+    | throw (IO.userError "Missing actual compiler identifier")
+  let ("ident",[info,raw,name,pre]) ← getOK (tagOf ident)
+    | throw (IO.userError "Expected exact encoded identifier")
+  check ((candidateIdentifier v1 anchors ident).isSome) "Actual original identifier not eligible"
+  let e ← getOK (sourceInfoEdit info "" "")
+  for bad in [
+      tagged "ident" [info,raw,name,Value.listOf [encPreresolved (.decl `seed [])]],
+      tagged "ident" [info,raw,name,Value.listOf [encPreresolved (.namespace `IdentifierAuthoring)]],
+      tagged "ident" [tagged "synthetic" [.cell e.start,.cell e.stop,Value.text "true"],raw,name,pre],
+      tagged "ident" [info,tagged "detached" [Value.text "«seed»",natVal 0,natVal 8],name,pre],
+      tagged "ident" [info,raw,encodeName `IdentifierAuthoring.seed,pre],
+      tagged "ident" [info,raw,encodeName (.num (.str .anonymous "seed") 1),pre],
+      tagged "ident" [info,raw,encodeName `different,pre]] do
+    check ((candidateIdentifier v1 anchors bad).isNone) "Unsafe identifier shape was marked editable"
+
+/-- Independently change a declaration and ordinary references through
+actual graph-backed editor fields. The direct frontend sees derived
+Syntax.ident constructors, not an edited source reparse. -/
+unsafe def identifierEditor (source path out : System.FilePath) : IO Unit := do
+  let piece : LeanData.Piece := .leaf "identifier" "snapshotName".toUTF8.data.toList
+  let snapshot := LeanData.blockValue "Snapshot label" piece
+  let originalSnapshotLayout := Prelude.column [Prelude.part Kinds.name.hex,
+    Prelude.pad 4 (Prelude.column (Prelude.sourceLines piece.runs)), Prelude.part LeanData.syntaxTree.hex]
+  check (Prelude.leanSourceProjection snapshot == originalSnapshotLayout)
+    "Imported source snapshot projection must remain unchanged"
+  let doc ← loadGid path
+  let initial ← getOK (decodeEditor doc)
+  checkByteExport initial (← IO.FS.readBinFile source)
+  let (header,commands) ← captureTrusted initial.file initial.decoded.source initial.moduleName
+  assertCommands header commands initial
+  verifyIdentCodec initial header commands
+  let actual ← compileDecoded initial
+  check (!actual.messages.hasErrors) "Original identifier fixture failed direct elaboration"
+  check ((← evaluateNat actual.env `IdentifierAuthoring.seed) == 7) "Original declaration semantics"
+  let paths ← getOK (editablePaths doc)
+  let selectedPaths := paths.filterMap fun (id,cmd,p) => do
+    let text ← (doc.find? Builtin.library p).bind Value.text?
+    let new ← if text == "«seed»" then some "«renamedValue»"
+      else if text == "plain" then some "«if»" else none
+    return (id,cmd,p,text,new)
+  check (selectedPaths.length == 5) s!"Expected five ordinary declaration/use identifiers; got {selectedPaths.length}"
+  let keys := selectedPaths.map (fun (id,_,_,_,_) => id)
+  check (keys.eraseDups == keys) "Source-backed identifier anchors must be distinct"
+  let selectedAnchors := keys
+  let rt ← Run.Runtime.load
+  let clipboard ← Outside.Clipboard.inMemory
+  let files ← Outside.Files.inMemory (some (GidText.write doc Builtin.library))
+  let give := Outside.edits rt (← IO.mkRef {}) (← IO.mkRef []) (← IO.mkRef {}) files .none clipboard
+  let m : Model := {
+    doc, preset := .slim, file := some "IdentifierAuthoring.lean.gid"
+    folds := ⟨LeanData.initialFolds doc, []⟩ }
+  let (w,left) ← Outside.given give (unseen m)
+  check (!left) "Identifier authoring window not navigable"
+  let mut w := w.sent
+  let mut expected := doc
+  let mut changedDocs : Array Document := #[doc]
+  for (id,cmd,token,old,new) in selectedPaths do
+    -- Focus the real source block, open its actual source disclosure,
+    -- then click its graph-backed text field. No special edit handler.
+    w ← refocus give w cmd
+    let sourcePath := cmd ++ [.key LeanData.syntaxTree]
+    if Display.containerClosed w.m.paneFolds sourcePath then
+      let arrow ← arrowAt w sourcePath
+      w ← play give w s!"@{arrow.x.count},{arrow.y.count}"
+    w ← refocus give w token.dropLast
+    let pt ← spellingPoint w token
+    w ← play give w s!"@{pt.x.count},{pt.y.count}"
+    check (w.m.selection.any (·.path == token) && w.m.at? token == some (.text old))
+      "Pointer failed to select actual identifier field"
+    let some next := expected.set token (.text new) | throw (IO.userError "Missing identifier field")
+    let undoLength := w.m.undo.length
+    w ← play give w s!"<c-a> {new} <enter>"
+    check (sameDoc w.m.doc next && w.m.undo.length == undoLength+1)
+      s!"Identifier edit changed something other than source anchor {id.hex}"
+    expected := next
+    changedDocs := changedDocs.push expected
+  let changed ← getOK (decodeEditor w.m.doc)
+  check (changed.decoded.anchors.map (·.2) == initial.decoded.anchors.map (·.2) &&
+    (← getOK (rootEntries w.m.doc)) == (← getOK (rootEntries doc)))
+    "Identifier edit replaced stable source anchors or declaration identities"
+  let oldBytes := initial.decoded.source.toUTF8
+  let mut actualBytes : Array UInt8 := #[]
+  for i in [:initial.decoded.anchors.length] do
+    let (a,id) := initial.decoded.anchors[i]!
+    let b := (initial.decoded.anchors[i+1]?).map (·.1) |>.getD oldBytes.size
+    if let some (_,_,_,_,new) := selectedPaths.find? (fun (c,_,_,_,_) => id == c) then
+      actualBytes := actualBytes ++ new.toUTF8.data
+    else
+      actualBytes := actualBytes ++ (oldBytes.extract a b).data
+  check (changed.decoded.source.toUTF8.data == actualBytes) "Non-identifier source bytes changed"
+  let compiled ← compileDecoded changed
+  reportErrors compiled
+  check (!compiled.messages.hasErrors) "Edited direct identifier graph failed elaboration"
+  check (compiled.env.find? `IdentifierAuthoring.seed |>.isNone) "Old declaration still exists"
+  check (compiled.env.find? `IdentifierAuthoring.plain |>.isNone) "Old plain declaration still exists"
+  for (name,value) in [(`IdentifierAuthoring.renamedValue,7),(`IdentifierAuthoring.copied,7),
+      (`IdentifierAuthoring.applied,8),(`IdentifierAuthoring.if,11),(`IdentifierAuthoring.plainUse,11),
+      (`IdentifierAuthoring.untouched,0)] do
+    check ((← evaluateNat compiled.env name) == value) s!"Edited direct declaration semantics differ for {name}"
+  -- Independent test only: stock Lean's parser and frontend must recover
+  -- exactly the direct edited Syntax (including source info and raw/name).
+  let (normalHeader,normalCommands) ← captureTrusted changed.file changed.decoded.source changed.moduleName
+  assertCommands normalHeader normalCommands changed
+  enableInitializersExecution
+  let some normal ← Lean.Elab.runFrontend changed.decoded.source opts changed.file changed.moduleName
+    | throw (IO.userError "Export failed ordinary Lean frontend")
+  for name in [`IdentifierAuthoring.renamedValue,`IdentifierAuthoring.copied,`IdentifierAuthoring.applied,
+      `IdentifierAuthoring.if,`IdentifierAuthoring.plainUse,`IdentifierAuthoring.untouched] do
+    let a ← constantOf normal name
+    let b ← constantOf compiled.env name
+    check (a.type == b.type && a.value? true == b.value? true)
+      s!"Stock/export and direct identifier semantics differ: {name}"
+    let ax ← axiomsOf compiled.env name
+    check (!ax.contains `sorryAx) s!"Unexpected sorry axiom: {name}"
+
+  -- Unknown macro island, qualified name and dotted escaped component
+  -- remain fixed, as well as every other unsupported lexical shape.
+  let mut fixed := 0
+  for id in ← getOK (rootEntries doc) do
+    let chunks ← getOK (collectChunks (← getOK (blockPieceValue (← getOK (defnOf doc id)))))
+    for chunk in chunks do
+      let text := (String.fromUTF8? ⟨chunk.raw.toArray⟩).getD ""
+      if ["Nat.succ","«a.b»","«seed»"].contains text && !selectedAnchors.contains chunk.anchor then
+        fixed := fixed+1
+        check (!(paths.any (fun (id,_,_) => id == chunk.anchor))) "Unsupported identifier unexpectedly editable"
+        let (_,p) ← getOK (spellingPathFor doc chunk.anchor)
+        let some bad := doc.set p (.text "«other»") | throw (IO.userError "Fixed field missing")
+        match decodeEditor bad with
+        | .ok _ => throw (IO.userError "Unsupported identifier edit accepted")
+        | .error e => check (e.contains chunk.anchor.hex) "Fixed edit diagnostic lacks anchor"
+  check (fixed >= 4) "Expected tested qualified/dotted/macro identifiers"
+
+  let (badAnchor,_,badPath,_,_) := selectedPaths.head!
+  for invalid in ["renamedValue","«a.b»","«»","«_»","«a b»","«a»»","«a\nb»","«a>;»","«open» \n def x := 0"] do
+    let some bad := expected.set badPath (.text invalid) | throw (IO.userError "Missing invalid test path")
+    match decodeEditor bad with
+    | .ok _ => throw (IO.userError s!"Invalid identifier accepted: {invalid}")
+    | .error e => check (e.contains badAnchor.hex) "Invalid identifier diagnostic lacks stable anchor"
+
+  -- A lexically valid explicit quote can nevertheless be a registered
+  -- syntax token. The real direct command environment must reject it
+  -- before elaboration, without reparsing source or guessing hygiene.
+  let some collisionDoc := expected.set badPath (.text "«blockedName»")
+    | throw (IO.userError "Missing collision test path")
+  let collision ← getOK (decodeEditor collisionDoc)
+  let problem ← try
+      let _ ← compileDecoded collision
+      pure none
+    catch e => pure (some e.toString)
+  check (problem.any (fun e => e.contains badAnchor.hex && e.contains "active Lean syntax token"))
+    "Quoted identifier conflicting with registered syntax was not rejected"
+
+  -- Actual UI undo/redo of each independent token and then persisted save.
+  for i in [:selectedPaths.length] do
+    w ← play give w "<c-z>"
+    check (sameDoc w.m.doc changedDocs[selectedPaths.length-i-1]!)
+      "Identifier undo did not restore exactly one independent graph edit"
+  check (sameDoc w.m.doc doc) "Identifier undo did not restore initial graph"
+  for i in [:selectedPaths.length] do
+    w ← play give w "<c-s-z>"
+    check (sameDoc w.m.doc changedDocs[i+1]!) "Identifier redo differs"
+  -- The stored notebook label is independent descriptive metadata. Do
+  -- not present it as the editable Lean declaration name after a rename.
+  let (_,firstCommand,_,_,_) := selectedPaths.head!
+  let labelPath := firstCommand ++ [.key Kinds.name]
+  check (w.m.doc.find? Builtin.library labelPath == doc.find? Builtin.library labelPath)
+    "Identifier authoring unexpectedly rewrote the notebook label"
+  w ← refocus give w firstCommand
+  check ((visibleText w).contains "Imported label:" && (visibleText w).contains "«renamedValue»")
+    "Authoritative projection must show updated code and distinguish its imported label"
+  w ← play give w "<c-s>"
+  check (!w.m.dirty) "Identifier editor Save failed"
+  IO.FS.createDirAll out
+  let savedPath := out / "IdentifierAuthoring.lean.gid"
+  IO.FS.writeFile savedPath (← getOK (← files.read "IdentifierAuthoring.lean.gid"))
+  let reread ← loadGid savedPath
+  check (sameDoc reread expected) "Saved identifier graph differs from actual editor edits"
+  IO.FS.writeBinFile (out / "IdentifierAuthoring-export.lean") changed.decoded.source.toUTF8
+  writeGid (out / "collision.lean.gid") collisionDoc
+  IO.FS.writeFile (out / "identifiers-verified.txt") "true\n"
+  IO.println "Verified five actual editor identifier edits, independent stable anchors, exact exported Syntax/raw Name, direct semantic and axiom parity, reserved quoted identifier, fixed macro/qualified names, undo/redo/save."
+
 end Progred.LeanAuthoritativeCheck
 
 open Progred.LeanAuthoritativeCheck
@@ -321,4 +520,6 @@ unsafe def main (args : List String) : IO Unit := do
     verifyEditor sourcePath gidPath outPath
   | ["natural",gidPath,outPath] =>
     numericEditor gidPath outPath
-  | _ => throw (IO.userError "lean_authoritative_check verify SOURCE GID OUTDIR | natural GID OUT-GID")
+  | ["identifiers",sourcePath,gidPath,outPath] =>
+    identifierEditor sourcePath gidPath outPath
+  | _ => throw (IO.userError "lean_authoritative_check verify SOURCE GID OUTDIR | natural GID OUT-GID | identifiers SOURCE GID OUTDIR")

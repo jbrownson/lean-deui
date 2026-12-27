@@ -273,7 +273,51 @@ for entry in disclosure_transforms["files"]:
     assert disclosure_blob(source) == entry["new_blob_sha"], name
     updated[name] = source
 
-assert set(updated) == expected | {"Progred/CAD.lean", column_module, symbolic, stock_checks, progressive_module, schedule_checks, stock_render_module} | progressive_names | theorem_names | set(ideal_modules) | disclosure_names
+# Preserve the previously verified disclosure source exactly, then apply
+# the small authoritative-only notebook-label clarification. Native compiler
+# modules are not part of this lightweight browser source projection.
+label_snapshot = "1c30609006e8c4f6db0e87a42b276d66f58c4ec5"
+label_path = "studies/wasm-port/recovery/production-authoritative-label-transforms.json"
+label_bytes = git("show", "HEAD:" + label_path)
+assert label_bytes == (repo / label_path).read_bytes()
+label_manifest = json.loads(label_bytes)
+assert label_manifest["snapshot"] == label_snapshot
+assert len(label_manifest["files"]) == 1
+entry = label_manifest["files"][0]
+name = entry["path"]
+assert name == "Progred/Prelude.lean"
+source = updated[name]
+assert source == git("show", label_snapshot + ":" + name)
+assert disclosure_blob(source) == entry["base_blob_sha"]
+for t in entry["transforms"]:
+    old, new = t["old"].encode(), t["next"].encode()
+    assert source.count(old) == 1, "Authoritative imported-label transform anchor differs: " + name
+    source = source.replace(old, new, 1)
+assert disclosure_blob(source) == entry["new_blob_sha"]
+updated[name] = source
+
+# Compact is an optional second layout of the same proved GID writer,
+# with no change to the current browser editor's default pretty save.
+compact_name = "Progred/GidText.lean"
+compact_path = "studies/wasm-port/recovery/production-compact-gid-transforms.json"
+compact_bytes = git("show", "HEAD:" + compact_path)
+assert compact_bytes == (repo / compact_path).read_bytes()
+compact_manifest = json.loads(compact_bytes)
+assert compact_manifest["snapshot"] == base
+assert len(compact_manifest["files"]) == 1
+entry = compact_manifest["files"][0]
+assert entry["path"] == compact_name
+source = (project / compact_name).read_bytes()
+assert source == git("show", base + ":" + compact_name)
+assert disclosure_blob(source) == entry["base_blob_sha"]
+for t in entry["transforms"]:
+    old, new = t["old"].encode(), t["next"].encode()
+    assert source.count(old) == 1, "Compact GID writer transform anchor differs"
+    source = source.replace(old, new, 1)
+assert disclosure_blob(source) == entry["new_blob_sha"]
+updated[compact_name] = source
+
+assert set(updated) == expected | {"Progred/CAD.lean", column_module, symbolic, stock_checks, progressive_module, schedule_checks, stock_render_module} | progressive_names | theorem_names | set(ideal_modules) | disclosure_names | {compact_name}
 
 # Validate the entire transaction before writing any changed file.
 for name, result in updated.items():
@@ -300,6 +344,9 @@ manifest = {
     "idealSweepFixtureNativeOnly": True,
     "slimDisclosureSnapshot": disclosure_snapshot,
     "slimDisclosureTransforms": sha256(disclosure_bytes).hexdigest(),
+    "authoritativeLabelSnapshot": label_snapshot,
+    "authoritativeLabelTransforms": sha256(label_bytes).hexdigest(),
+    "compactGidTransforms": sha256(compact_bytes).hexdigest(),
     "productionCommit": git("rev-parse", "HEAD").decode().strip(),
     "files": {name: sha256(result).hexdigest() for name, result in sorted(updated.items())}
 }

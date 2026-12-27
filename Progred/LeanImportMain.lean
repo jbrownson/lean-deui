@@ -32,13 +32,12 @@ def compilerDocument (doc : Document) : IO (Option (Document × DecodedModule)) 
       throw (IO.userError "Malformed authoritative Lean graph version")
     else return none
   | some "Lean4.34/EditorSyntax1" =>
-    let normalized ← getOK (toCompiler doc)
-    let decoded ← getOK (decodeDocument normalized)
-    return some (normalized,decoded)
+    return some (← getOK (decodeEditorWithCompiler doc))
   | some v => throw (IO.userError s!"Unsupported authoritative Lean graph schema: {v}")
 
 unsafe def importAuthoritative (input output : String) (flags : List String) : IO UInt32 := do
-  let rootDir ← trustedRoot flags
+  let compact := flags.contains "--compact"
+  let rootDir ← trustedRoot (flags.filter (· != "--compact"))
   unless input.endsWith ".lean" && output.endsWith ".lean.gid" do
     throw (IO.userError "Import-authoritative expects INPUT.lean OUTPUT.lean.gid")
   freshOutput output
@@ -51,16 +50,32 @@ unsafe def importAuthoritative (input output : String) (flags : List String) : I
   let complete ← makeDocument input moduleName source header commands
   let editor ← getOK (toEditor complete)
   -- Validate actual serialized graph before writing the requested output.
-  let gid := GidText.write editor Builtin.library
+  let gid := if compact then GidText.writeCompact editor Builtin.library else GidText.write editor Builtin.library
   let back ← getOK (← GidText.parse gid)
   let decoded ← getOK (decodeEditor back)
   assertCommands header commands decoded
   checkByteExport decoded bytes
-  let paths ← getOK (editablePaths back)
+  let ids ← getOK (editableAnchors (← getOK (rootOf back)))
+  let mut names := 0
+  for id in ids do
+    let (mode,_) ← getOK (tagOf (← getOK (fieldOf (← getOK (defnOf back id)) modeKey)))
+    if mode == "identifier" then names := names + 1
   IO.FS.writeFile output gid
-  IO.println s!"Imported authoritative module {moduleName}: {commands.size} complete Syntax commands, {paths.length} editable numeric tokens, exact bytes verified."
+  IO.println s!"Imported authoritative module {moduleName}: {commands.size} complete Syntax commands, {ids.length-names} editable numeric tokens, {names} editable identifier tokens, exact bytes verified."
   IO.println "Open with progred --slim; checked compilation requires progred_lean check or compile --trusted."
   IO.println "The .lean input is not changed. Remove/select it separately before using .lean.gid as sole compile authority."
+  return 0
+
+/-- Explicit lossless graph-format conversion. Do not check or elaborate
+Lean source merely to choose compact GID text. -/
+def compactSource (input output : String) : IO UInt32 := do
+  unless input.endsWith ".gid" && output.endsWith ".gid" do
+    throw (IO.userError "Compact expects INPUT.gid OUTPUT.gid")
+  freshOutput output
+  let doc ← loadGid input
+  let compact := GidText.writeCompact doc Builtin.library
+  IO.FS.writeFile output compact
+  IO.println s!"Wrote compact GID {output}: {compact.utf8ByteSize} bytes, unchanged graph."
   return 0
 
 def exportSource (input output : String) : IO UInt32 := do
@@ -146,7 +161,8 @@ unsafe def main (args : List String) : IO UInt32 := do
     let doc ← LeanImport.asDocument input result
     let .ok restored := LeanData.exportBytes doc | throw (IO.userError "Source graph export failed")
     if restored != bytes.data.toList then throw (IO.userError "Source graph did not roundtrip")
-    IO.FS.writeFile output (GidText.write doc Builtin.library)
+    let gid := if flags.contains "--compact" then GidText.writeCompact doc Builtin.library else GidText.write doc Builtin.library
+    IO.FS.writeFile output gid
     IO.println s!"Imported {result.blocks.length} structured source blocks; exact byte roundtrip verified."
     IO.println s!"{result.recoveredRegions} raw recovery blocks; {result.diagnostics.length} parser/elaboration messages; {result.refs.length} resolved reference occurrences."
     for msg in result.diagnostics.take 10 do IO.eprintln msg
@@ -155,15 +171,18 @@ unsafe def main (args : List String) : IO UInt32 := do
     Progred.LeanSourceCLI.importAuthoritative input output flags
   | ["export", input, output] =>
     Progred.LeanSourceCLI.exportSource input output
+  | ["compact", input, output] =>
+    Progred.LeanSourceCLI.compactSource input output
   | ["check", input, "--trusted"] =>
     Progred.LeanSourceCLI.checkSource input
   | "compile" :: input :: output :: flags =>
     Progred.LeanSourceCLI.compileSource input output flags
   | _ =>
     IO.eprintln "Usage:"
-    IO.eprintln "  progred_lean import INPUT.lean OUTPUT.gid [--elaborate]  (snapshot)"
-    IO.eprintln "  progred_lean import-authoritative INPUT.lean OUTPUT.lean.gid --trusted [--root DIR]"
+    IO.eprintln "  progred_lean import INPUT.lean OUTPUT.gid [--elaborate] [--compact]  (snapshot)"
+    IO.eprintln "  progred_lean import-authoritative INPUT.lean OUTPUT.lean.gid --trusted [--root DIR] [--compact]"
     IO.eprintln "  progred_lean export INPUT.gid OUTPUT.lean"
+    IO.eprintln "  progred_lean compact INPUT.gid OUTPUT.gid"
     IO.eprintln "  progred_lean check INPUT.gid --trusted"
     IO.eprintln "  progred_lean compile INPUT.lean|INPUT.lean.gid OUTPUT.olean --trusted [--root DIR]"
     return 2

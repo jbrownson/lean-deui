@@ -45,6 +45,49 @@ def hex (bytes : List UInt8) : String := String.ofList (Tok.blob bytes).chars
 def write (d : Document) (lib : Library) : String :=
   String.ofList (spell (File.of d lib).pieces)
 
+/-- A compact layout changes only the indentation of a formatting line,
+never a token (including the characters of quoted text). Retain all line
+breaks, separators, binders and positioned list elements. -/
+private def Piece.unindented : Piece → Piece
+  | .line _ => .line 0
+  | p => p
+
+/-- The same GID grammar and graph as `write`, without formatting
+indentation. The normal human-readable writer is unchanged. -/
+def writeCompact (d : Document) (lib : Library) : String :=
+  String.ofList (spell ((File.of d lib).pieces.map Piece.unindented))
+
+private theorem toks_unindented (ps : List Piece) : toks (ps.map Piece.unindented) = toks ps := by
+  induction ps with
+  | nil => rfl
+  | cons p rest ih =>
+    cases p <;> simp [Piece.unindented, toks, ih]
+
+private theorem unindented_names (ps : List Piece)
+    (names : ∀ n, Piece.tok (.name n) ∈ ps → nameOk n = true) :
+    ∀ n, Piece.tok (.name n) ∈ ps.map Piece.unindented → nameOk n = true := by
+  intro n here
+  obtain ⟨p, hp, he⟩ := List.mem_map.mp here
+  have same : p = .tok (.name n) := by
+    cases p with
+    | tok t => exact he
+    | space => cases he
+    | line i => cases he
+  exact names n (same ▸ hp)
+
+/-- Compact and pretty documents have exactly the same lexical tokens. -/
+theorem compact_tokens (d : Document) (lib : Library) :
+    lex (writeCompact d lib).toList = lex (write d lib).toList := by
+  let ps := (File.of d lib).pieces
+  have names := File.of_names d lib
+  have a : lex (writeCompact d lib).toList = .ok (toks ps) := by
+    rw [writeCompact, String.toList_ofList]
+    exact (lex_spell _ (unindented_names ps names)).trans (congrArg Except.ok (toks_unindented ps))
+  have b : lex (write d lib).toList = .ok (toks ps) := by
+    rw [write, String.toList_ofList]
+    exact lex_spell _ names
+  exact a.trans b.symm
+
 /-- The file a text is: its characters as tokens, the tokens as a tree. -/
 def read (text : String) : Except String File := do
   let tokens ← lex text.toList
@@ -84,6 +127,14 @@ theorem load_write (d : Document) (lib : Library) (others : List (String × Cell
   -- Step 3: the tree is read back as the document.
   simp only [load, asTree]
   exact File.document_of d lib others
+
+/-- A compact document saved and loaded is exactly the document, with its
+actual cells and positions, not merely an equivalent presentation. -/
+theorem load_writeCompact (d : Document) (lib : Library) (others : List (String × CellId)) :
+    load others (writeCompact d lib) = .ok d := by
+  have same : read (writeCompact d lib) = read (write d lib) := by
+    simp only [read, compact_tokens]
+  simpa only [load, same] using load_write d lib others
 
 
 private theorem no_null_piece (p : Piece)
@@ -130,5 +181,10 @@ a suffix, including for text values with embedded NUL characters. -/
 theorem write_no_null (d : Document) (lib : Library) : '\x00' ∉ (write d lib).toList := by
   rw [write, String.toList_ofList]
   exact no_null_spell _ (File.of_names d lib)
+
+/-- The compact writer also preserves embedded NUL by escaping it. -/
+theorem writeCompact_no_null (d : Document) (lib : Library) : '\x00' ∉ (writeCompact d lib).toList := by
+  rw [writeCompact, String.toList_ofList]
+  exact no_null_spell _ (unindented_names _ (File.of_names d lib))
 
 end Progred.GidText

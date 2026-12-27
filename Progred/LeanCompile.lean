@@ -64,6 +64,21 @@ structure Compilation where
   messages : MessageLog
   trees : Array InfoTree
 
+/-- A quoted name can itself be a dynamic syntax token. Check the real
+token table in the current command environment, using Lean's lexer
+precedence comparison (Parser.Basic.mkIdResult/isToken). This is a trie
+lookup, not a parser call. Only anchored editor identifiers participate. -/
+partial def checkIdentifierTokens (tokens : Parser.TokenTable) (source : String)
+    (anchors : Std.ExtTreeMap Nat CellId) : Syntax → IO Unit
+  | .ident _ raw _ _ => do
+    if raw.str == source && raw.toString.startsWith "«" then
+      if let some id := anchors.get? raw.startPos.byteIdx then
+        if let some token := tokens.matchPrefix source raw.startPos then
+          if token.utf8ByteSize ≥ raw.startPos.byteDistance raw.stopPos then
+            throw (IO.userError s!"Quoted identifier conflicts with active Lean syntax token at source anchor {id.hex}")
+  | .node _ _ args => args.forM (checkIdentifierTokens tokens source anchors)
+  | _ => pure ()
+
 -- Actual direct compiler frontend. Construct the virtual FileMap and
 -- reuse Lean's header processor + full command state, not a sequence of
 -- separate elaboration environments. No parseHeader/parseCommand here.
@@ -80,7 +95,10 @@ unsafe def compileDecoded (m : DecodedModule) : IO Compilation := do
   let mut state := Command.mkState env msgs opts
   let mut trees : Array InfoTree := #[]
   let mut prior : Array Syntax := #[]
+  let identifiers := m.authoredIdentifiers.foldl (fun (a : Std.ExtTreeMap Nat CellId) (p,id) => a.insert p id) {}
   for cmd in m.commands do
+    unless identifiers.isEmpty do
+      checkIdentifierTokens (Parser.getTokenTable state.env) m.decoded.source identifiers cmd.stx
     state ← step ictx state cmd prior
     messages := messages ++ state.messages
     trees := trees ++ state.infoState.trees.toArray

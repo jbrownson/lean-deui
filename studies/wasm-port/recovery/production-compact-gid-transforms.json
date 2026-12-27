@@ -1,0 +1,26 @@
+{
+  "snapshot": "c6f3f2252dfd396efe005465c267bc69faa5a5b8",
+  "repository": "jbrownson/lean-deui",
+  "files": [
+    {
+      "path": "Progred/GidText.lean",
+      "base_blob_sha": "76da0fe0848e15bd8df6b3bf9e793781b6f200e9",
+      "new_blob_sha": "e177c40e8be955ddafe3e9e9a683000144eac8c4",
+      "transforms": [
+        {
+          "old": "def write (d : Document) (lib : Library) : String :=\n  String.ofList (spell (File.of d lib).pieces)\n\n/-- The file a text is:",
+          "next": "def write (d : Document) (lib : Library) : String :=\n  String.ofList (spell (File.of d lib).pieces)\n\n/-- A compact layout changes only the indentation of a formatting line,\nnever a token (including the characters of quoted text). Retain all line\nbreaks, separators, binders and positioned list elements. -/\nprivate def Piece.unindented : Piece → Piece\n  | .line _ => .line 0\n  | p => p\n\n/-- The same GID grammar and graph as `write`, without formatting\nindentation. The normal human-readable writer is unchanged. -/\ndef writeCompact (d : Document) (lib : Library) : String :=\n  String.ofList (spell ((File.of d lib).pieces.map Piece.unindented))\n\nprivate theorem toks_unindented (ps : List Piece) : toks (ps.map Piece.unindented) = toks ps := by\n  induction ps with\n  | nil => rfl\n  | cons p rest ih =>\n    cases p <;> simp [Piece.unindented, toks, ih]\n\nprivate theorem unindented_names (ps : List Piece)\n    (names : ∀ n, Piece.tok (.name n) ∈ ps → nameOk n = true) :\n    ∀ n, Piece.tok (.name n) ∈ ps.map Piece.unindented → nameOk n = true := by\n  intro n here\n  obtain ⟨p, hp, he⟩ := List.mem_map.mp here\n  have same : p = .tok (.name n) := by\n    cases p with\n    | tok t => exact he\n    | space => cases he\n    | line i => cases he\n  exact names n (same ▸ hp)\n\n/-- Compact and pretty documents have exactly the same lexical tokens. -/\ntheorem compact_tokens (d : Document) (lib : Library) :\n    lex (writeCompact d lib).toList = lex (write d lib).toList := by\n  let ps := (File.of d lib).pieces\n  have names := File.of_names d lib\n  have a : lex (writeCompact d lib).toList = .ok (toks ps) := by\n    rw [writeCompact, String.toList_ofList]\n    exact (lex_spell _ (unindented_names ps names)).trans (congrArg Except.ok (toks_unindented ps))\n  have b : lex (write d lib).toList = .ok (toks ps) := by\n    rw [write, String.toList_ofList]\n    exact lex_spell _ names\n  exact a.trans b.symm\n\n/-- The file a text is:"
+        },
+        {
+          "old": "  exact File.document_of d lib others\n\n\nprivate theorem no_null_piece",
+          "next": "  exact File.document_of d lib others\n\n/-- A compact document saved and loaded is exactly the document, with its\nactual cells and positions, not merely an equivalent presentation. -/\ntheorem load_writeCompact (d : Document) (lib : Library) (others : List (String × CellId)) :\n    load others (writeCompact d lib) = .ok d := by\n  have same : read (writeCompact d lib) = read (write d lib) := by\n    simp only [read, compact_tokens]\n  simpa only [load, same] using load_write d lib others\n\n\nprivate theorem no_null_piece"
+        },
+        {
+          "old": "  exact no_null_spell _ (File.of_names d lib)\n\nend Progred.GidText",
+          "next": "  exact no_null_spell _ (File.of_names d lib)\n\n/-- The compact writer also preserves embedded NUL by escaping it. -/\ntheorem writeCompact_no_null (d : Document) (lib : Library) : '\\x00' ∉ (writeCompact d lib).toList := by\n  rw [writeCompact, String.toList_ofList]\n  exact no_null_spell _ (unindented_names _ (File.of_names d lib))\n\nend Progred.GidText"
+        }
+      ]
+    }
+  ],
+  "notes": "The actual current and pinned archive GidText.lean base blobs are identical. Add optional typed formatting-only writer and kernel-checked exact token/graph/NUL laws; no browser default Save or grammar change. Current-profile exact source transaction retains all earlier compiled overlays; historical baseline unchanged."
+}

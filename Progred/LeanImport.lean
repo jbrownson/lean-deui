@@ -80,12 +80,35 @@ structure ImportResult where
   recoveredRegions : Nat
   hasErrors : Bool
 
+/-- A declaration heading comes from the actual command's direct parser
+declaration identifier, not from its first source line. In particular,
+doc comments and attributes may precede the keyword, and an anonymous
+or unfamiliar command falls back rather than guessing a name. -/
+private def declarationHeading? (source : ByteArray) (stx : Syntax) : Option String := do
+  guard (stx.isOfKind ``Parser.Command.declaration)
+  let declaration ← stx.getArgs.find? (fun child =>
+    child.getArgs.any (·.isOfKind ``Parser.Command.declId))
+  let keywords := ["def","theorem","lemma","abbrev","structure","inductive","class","instance","axiom","opaque"]
+  let keyword ← declaration.getArgs.findSome? fun
+    | .atom _ token => if keywords.contains token then some token else none
+    | _ => none
+  let declarationId ← declaration.getArgs.find? (·.isOfKind ``Parser.Command.declId)
+  let identifier ← declarationId.getArgs.find? fun
+    | .ident .. => true
+    | _ => false
+  let (a,b) ← posRange identifier
+  guard (a < b && b ≤ source.size)
+  let name ← String.fromUTF8? ⟨(slice source a b).toArray⟩
+  guard (!name.isEmpty)
+  return keyword ++ " " ++ name
+
 private def summary (source : ByteArray) (a b : Nat) (stx : Syntax) : String :=
   let text := (String.fromUTF8? ⟨(slice source a b).toArray⟩).getD (category stx)
   let first := (text.trimAscii.toString.splitOn "\n").head?.getD (category stx)
   let words := (first.splitOn " ").filter (!·.isEmpty)
   let declarations := ["def","theorem","lemma","abbrev","structure","inductive","class","instance","axiom","opaque","namespace","section"]
   if stx.isOfKind ``Parser.Module.header then "Module imports"
+  else if let some heading := declarationHeading? source stx then heading
   else if first.startsWith "/-!" then "Module documentation"
   else if first.startsWith "/--" then "Documentation"
   else if let some i := words.findIdx? (declarations.contains ·) then

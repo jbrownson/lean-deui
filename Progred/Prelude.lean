@@ -518,6 +518,21 @@ def theoremStatement (statement : List LeanData.Piece) : Value :=
     | _, _ => fallback
   | none => fallback
 
+/-- Only compiler-authoritative blocks carry this nested compiler syntax
+section. The stored block name is a descriptive label from import; it is
+not the Lean identifier and need not change with an authoritative edit. -/
+private def compilerSourceBlock (v : Value) : Bool :=
+  let marked : Option Unit := do
+    guard (v.kind? == some LeanData.block)
+    let sec ← v.field? LeanData.syntaxTree
+    let .list body ← sec.field? Kinds.sectionBody | none
+    let [(_,piece)] := body.toList | none
+    let compiler ← piece.field? LeanData.compilerSyntaxField
+    guard (compiler.kind? == some Kinds.section_)
+    let .list ast ← compiler.field? Kinds.sectionBody | none
+    guard (ast.size == 1)
+  marked.isSome
+
 /-- A source declaration projects its syntax tree as readable code. The
 same tree remains an accessible part (fold it out to edit exact tokens). -/
 def leanSourceProjection (v : Value) : Value :=
@@ -526,16 +541,18 @@ def leanSourceProjection (v : Value) : Value :=
   | some tree =>
     let refs := if (v.field? LeanData.references).isSome then
       [row [faint "Uses at import:", part LeanData.references.hex]] else []
+    let authoritative := compilerSourceBlock v
+    let importedLabel := row [faint "Imported label:", part Kinds.name.hex]
     match LeanData.theoremParts? tree with
     | some (statement, proof) =>
       let source := column [theoremStatement statement,
         indent (disclose "Proof body" (column (sourceLines (LeanData.piecesRuns proof))))]
-      -- The real name remains selectable, but mathematical text leads.
-      column ([pad 4 source, row [faint "Declaration:", part Kinds.name.hex]] ++ refs ++
-        [part LeanData.syntaxTree.hex])
+      -- The graph label remains selectable, but mathematical text leads.
+      let title := if authoritative then importedLabel else row [faint "Declaration:", part Kinds.name.hex]
+      column ([pad 4 source, title] ++ refs ++ [part LeanData.syntaxTree.hex])
     | none =>
-      column ([part Kinds.name.hex, pad 4 (column (sourceLines tree.runs))] ++ refs ++
-        [part LeanData.syntaxTree.hex])
+      let title := if authoritative then importedLabel else part Kinds.name.hex
+      column ([title, pad 4 (column (sourceLines tree.runs))] ++ refs ++ [part LeanData.syntaxTree.hex])
 
 def indexedMachiningProgram (f : CAD.Field) (stock radius stepover stepdown floor allowance clearance : Float)
     (faceNumber : Nat) (feed plunge : Float) (rpm : Nat) (paths : CAD.PathAnswer) : CAD.ProgramResult := do

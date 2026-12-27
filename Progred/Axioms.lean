@@ -48,6 +48,9 @@ or a new axiom. -/
 /-- info: 'Progred.GidText.write_no_null' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.GidText.write_no_null
 
+/-- info: 'Progred.GidText.writeCompact_no_null' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.GidText.writeCompact_no_null
+
 /-- info: 'Progred.Protocol.paste_plain' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Protocol.paste_plain
 
@@ -735,6 +738,12 @@ or a new axiom. -/
 
 /-- info: 'Progred.GidText.load_write' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.GidText.load_write
+
+/-- info: 'Progred.GidText.compact_tokens' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.GidText.compact_tokens
+
+/-- info: 'Progred.GidText.load_writeCompact' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.GidText.load_writeCompact
 
 /-- info: 'Progred.GidText.Syn.itemsValue_order' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.GidText.Syn.itemsValue_order

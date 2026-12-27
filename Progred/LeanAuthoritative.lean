@@ -3,7 +3,7 @@ import Progred.LeanImport
 
 /-! Bounded editable module encoding. Existing LeanData.block source projection
 renders the true source chunk leaves. Complete compiler Syntax is preserved
-inside the same command cell, with source-backed numeric literal markers.
+inside the same command cell, with source-backed numeric and identifier markers.
 There is no stored second source string or independently editable atom value.
 Original v1 byte-cell definitions move to leaf spellings, not copies. -/
 
@@ -77,19 +77,21 @@ partial def anchoredPiece (original : Document) (anchors : Anchors)
       at_ := stop
     return (nodeValue category out.toList,at_)
 
-/-- Constrained native authoring for exact source-backed numerals. Preserve
+/-- Constrained native authoring of exact source-backed tokens. Preserve
 the parent parser kind; other syntax remains the full generic graph. -/
 inductive LiteralMode where
-  | natural | scientific
+  | natural | scientific | identifier
   deriving DecidableEq, Inhabited
 
 def LiteralMode.name : LiteralMode → String
   | .natural => "natural"
   | .scientific => "scientific"
+  | .identifier => "identifier"
 
 def LiteralMode.marker : LiteralMode → String
   | .natural => "sourceNatural"
   | .scientific => "sourceScientific"
+  | .identifier => "sourceIdentifier"
 
 def LiteralMode.ofKind (n : Name) : Option LiteralMode :=
   if n == Lean.numLitKind then some .natural
@@ -107,10 +109,25 @@ def scientific (s : String) : Bool :=
       (b.toNat?).any (· ≤ 300)
   | _ => false
 
+/-- A deliberately small lexical subset, not a Lean parser: exactly one
+simple ASCII name component, optionally between Lean identifier escapes.
+Quoted edits avoid accidental ordinary reserved-word spellings. No dots,
+whitespace, delimiters, anonymous placeholder or macro scopes are admitted. -/
+def simpleIdentifier (s : String) : Option (Bool × Name) := do
+  let (quoted, chars) := match s.toList with
+    | '«' :: rest =>
+      if rest.getLast? == some '»' then (true, rest.dropLast) else (true, [])
+    | chars => (false, chars)
+  let first :: rest := chars | none
+  guard (chars.length ≤ 128 && (first.isAlpha || first == '_') && chars != ['_'])
+  guard (rest.all fun c => c.isAlpha || c.isDigit || c == '_' || c == '\'')
+  return (quoted, .str .anonymous (String.ofList chars))
+
 def LiteralMode.accepts (m : LiteralMode) (s : String) : Bool :=
   match m with
   | .natural => Progred.LeanAuthoritative.natural s
   | .scientific => Progred.LeanAuthoritative.scientific s
+  | .identifier => (simpleIdentifier s).isSome
 
 structure EditableLiteral where
   token : TokenEdit
@@ -130,16 +147,52 @@ def candidateLiteral (original : Document) (anchors : List CellId) (mode : Liter
   guard ((chunkBytes original e.start).toOption == some text.toUTF8.data.toList)
   return (tagged mode.marker [info],⟨e,mode⟩)
 
-partial def markLiterals (original : Document) (anchors : List CellId) (v : Value) :
-    Except String (Value × List EditableLiteral) := do
+/-- Only well-understood ordinary declaration grammar. Do not descend
+into quotation, custom notation/macro syntax, tactics or declaration
+modifiers to infer identifier meaning. Unknown subtrees stay exact and
+fixed; ordinary literal support there is unchanged. -/
+def identifierContainer (k : Name) : Bool :=
+  [`Lean.Parser.Command.declaration,`Lean.Parser.Command.definition,
+   `Lean.Parser.Command.theorem,`Lean.Parser.Command.abbrev,
+   `Lean.Parser.Command.opaque,`Lean.Parser.Command.declId,
+   `Lean.Parser.Command.declSig,`Lean.Parser.Command.optDeclSig,
+   `Lean.Parser.Command.declValSimple,`Lean.Parser.Term.typeSpec,
+   `Lean.Parser.Term.app,`Lean.Parser.Term.paren,`Lean.Parser.Term.explicitBinder,
+   `Lean.Parser.Term.implicitBinder,`Lean.Parser.Term.strictImplicitBinder,
+   `Lean.Parser.Term.instBinder,`null].contains k
+
+/-- Match the actual original raw source slice, semantic one-component
+Name, and empty preresolution before replacing them with a source marker.
+The marker retains the source info and raw slice identities, not a second
+editable Name or original spelling. -/
+def candidateIdentifier (original : Document) (anchors : List CellId) (v : Value) :
+    Option (Value × EditableLiteral) := do
+  let ("ident",[info,raw,name,pre]) ← (tagOf v).toOption | none
+  guard ((listOf pre).toOption == some [])
+  let e ← (sourceInfoEdit info "" "").toOption
+  let ("slice",[a,b]) ← (tagOf raw).toOption | none
+  guard ((cellOf a).toOption == some e.start && (cellOf b).toOption == some e.stop)
+  guard ((anchors.zip (anchors.drop 1)).any (fun (a,b) => a == e.start && b == e.stop))
+  let bytes ← (chunkBytes original e.start).toOption
+  let text ← String.fromUTF8? ⟨bytes.toArray⟩
+  let (_,n) ← simpleIdentifier text
+  guard ((decodeName name).toOption == some n)
+  return (tagged "sourceIdentifier" [info,raw],⟨{e with old := text,new := text},.identifier⟩)
+
+partial def markLiterals (original : Document) (anchors : List CellId) (v : Value)
+    (ordinary : Bool := true) : Except String (Value × List EditableLiteral) := do
+  if ordinary then
+    if let some (marked,edit) := candidateIdentifier original anchors v then
+      return (marked,[edit])
   match ← tagOf v with
   | ("node",[info,k,args]) =>
     let children ← listOf args
-    if let some mode := LiteralMode.ofKind (← decodeName k) then
+    let kind ← decodeName k
+    if let some mode := LiteralMode.ofKind kind then
       if let [child] := children then
         if let some (marked,edit) := candidateLiteral original anchors mode child then
           return (tagged "node" [info,k,Value.listOf [marked]],[edit])
-    let rs ← children.mapM (markLiterals original anchors)
+    let rs ← children.mapM fun v => markLiterals original anchors v (ordinary && identifierContainer kind)
     return (tagged "node" [info,k,Value.listOf (rs.map (·.1))],rs.flatMap (·.2))
   | _ => return (v,[])
 
@@ -159,6 +212,17 @@ def editableAnchors (root : Value) : Except String (List CellId) := do
 partial def restoreLiterals (spellings : List Spelling) (anchors : List CellId)
     (v : Value) : Except String (Value × List CellId) := do
   match ← tagOf v with
+  | ("sourceIdentifier",[info,raw]) =>
+    let e ← sourceInfoEdit info "" ""
+    let ("slice",[a,b]) ← tagOf raw | throw "Identifier needs its original raw slice"
+    let some s := spellings.find? (·.id == e.start)
+      | throw "Source-backed identifier has no authorized spelling"
+    unless s.mode == .identifier && (← cellOf a) == e.start && (← cellOf b) == e.stop &&
+        (anchors.zip (anchors.drop 1)).any (fun (a,b) => a == e.start && b == e.stop) do
+      throw "Source-backed identifier no longer points to its single authorized source anchor"
+    let some (_,name) := simpleIdentifier s.text
+      | throw s!"Invalid identifier at source anchor {s.id.hex}"
+    return (tagged "ident" [info,raw,encodeName name,Value.listOf []],[s.id])
   | (marker,[info]) =>
     if marker == "sourceScientific" || marker == "sourceNatural" then
       let e ← sourceInfoEdit info "" ""
@@ -198,7 +262,11 @@ def heading (source : String) (stx : Syntax) (fallback : String) : String :=
 
 def sealAnchor (id : CellId) (raw : List UInt8) (edits : List EditableLiteral) : Value :=
   let mode := match edits.find? (fun e => e.token.start == id) with
-    | some e => tagged e.mode.name
+    | some e =>
+      -- Unquoted original spellings round-trip unchanged. Any changed
+      -- spelling must use the explicit quoted-name grammar.
+      if e.mode == .identifier then tagged "identifier" [natVal raw.length,natVal (byteSeal raw).toNat]
+      else tagged e.mode.name
     | none => tagged "fixed" [natVal raw.length,natVal (byteSeal raw).toNat]
   Value.ofKind Kinds.valueWrapper [(Kinds.name, Value.text ("Source anchor " ++ id.hex)),
     (modeKey,mode)]
@@ -237,7 +305,7 @@ def blockDefinitions : List (CellId × Value) := [
   (LeanData.spelling,Builtin.named "exact spelling"),(LeanData.syntaxTree,Builtin.named "syntax"),
   (LeanData.references,Builtin.named "uses"),(anchorKey,Builtin.named "stable source anchor"),
   (astKey,Builtin.named "compiler syntax"),(astSealKey,Builtin.named "compiler structure guard"),
-  (modeKey,Builtin.named "source edit guard"),(editableKey,Builtin.named "editable literal anchors")]
+  (modeKey,Builtin.named "source edit guard"),(editableKey,Builtin.named "editable token anchors")]
 
 def blockPieceValue (v : Value) : Except String Value := do
   let sec ← fieldOf v LeanData.syntaxTree
@@ -282,12 +350,12 @@ def toEditor (original : Document) : Except String Document := do
   let mut edits : List EditableLiteral := []
   for (cmd,id) in m.commands.toList.zip ids do
     let ("command",[beginPos,stx]) ← tagOf (← defnOf original id) | throw "Malformed v1 command"
-    let (stx,es) ← markLiterals original originalIds stx
+    let (stx,es) ← markLiterals original originalIds stx (cmd.stx.isOfKind ``Parser.Command.declaration)
     edits := edits ++ es
     blocks := blocks.push ⟨id,cmd.beginPos.byteIdx,cmd.stx,tagged "command" [beginPos,stx],
       heading m.decoded.source cmd.stx "End of input"⟩
   let editableIds := edits.map (fun e => e.token.start)
-  unless editableIds.eraseDups == editableIds do throw "One source chunk backed multiple editable atoms"
+  unless editableIds.eraseDups == editableIds do throw "One source chunk backed multiple editable tokens"
   let finalId ← match originalIds.getLast? with
     | some id => pure id
     | none => throw "No source anchors"
@@ -329,6 +397,16 @@ def checkChunk (doc : Document) (editable : List CellId) (chunk : Chunk) : Excep
     unless m.accepts s do
       throw s!"Invalid {m.name} literal at source anchor {chunk.anchor.hex}"
     return some ⟨chunk.anchor,m,s⟩
+  | ("identifier",[len,expectedSeal]) =>
+    unless editable.contains chunk.anchor do throw "Unexpected editable identifier anchor"
+    let some text := String.fromUTF8? ⟨chunk.raw.toArray⟩
+      | throw s!"Invalid identifier at source anchor {chunk.anchor.hex}"
+    let some (quoted,_) := simpleIdentifier text
+      | throw s!"Invalid identifier at source anchor {chunk.anchor.hex}"
+    unless quoted || ((← natOf len) == chunk.raw.length &&
+        (← natOf expectedSeal) == (byteSeal chunk.raw).toNat) do
+      throw s!"Edited identifier must use explicit «name» at source anchor {chunk.anchor.hex}"
+    return some ⟨chunk.anchor,.identifier,text⟩
   | ("fixed",[len,expectedSeal]) =>
     unless !editable.contains chunk.anchor && (← natOf len) == chunk.raw.length &&
         (← natOf expectedSeal) == (byteSeal chunk.raw).toNat do
@@ -365,7 +443,7 @@ def toCompiler (editor : Document) : Except String Document := do
     cells := cells.insert ch.anchor (.blob ch.raw)
   let found := spellings.toList.map (·.id)
   unless found.length == editable.length && editable.all found.contains do
-    throw "Missing authoritative literal spelling"
+    throw "Missing authoritative token spelling"
   let originalHeader ← blockAst (← defnOf editor header)
   cells := cells.insert header originalHeader
   let mut marked : List CellId := []
@@ -382,8 +460,19 @@ def toCompiler (editor : Document) : Except String Document := do
     (moduleKey,← fieldOf root moduleKey),(headerKey,.cell header),
     (chunksKey,Value.listOf (anchors.map .cell)),(Kinds.entries,Value.listOf (commands.map .cell))]),cells}
 
+/-- Keep the transient identifier-anchor guard alongside the actual
+direct compiler module. The normalized V1 graph has no second token store. -/
+def decodeEditorWithCompiler (doc : Document) : Except String (Document × DecodedModule) := do
+  let normalized ← toCompiler doc
+  let m ← decodeDocument normalized
+  let mut names : Std.ExtTreeMap CellId Unit := {}
+  for id in ← editableAnchors (← rootOf doc) do
+    let (mode,_) ← tagOf (← fieldOf (← defnOf doc id) modeKey)
+    if mode == "identifier" then names := names.insert id ()
+  return (normalized,{m with authoredIdentifiers := m.decoded.anchors.filter (fun (_,id) => names.contains id)})
+
 def decodeEditor (doc : Document) : Except String DecodedModule := do
-  decodeDocument (← toCompiler doc)
+  return (← decodeEditorWithCompiler doc).2
 
 -- Path of the actual spelling field in the general GID graph, below
 -- a declaration's source tree. No special input handler or shadow buffer.
@@ -406,7 +495,7 @@ def spellingPathFor (doc : Document) (editable : CellId) : Except String (Path �
     let cmd : Path := [.key Kinds.entries,.element p,.follow]
     let piecePath := cmd ++ [.key LeanData.syntaxTree,.key Kinds.sectionBody,.element pos]
     if let some path := findSpelling editable piecePath piece then return (cmd,path)
-  throw "Missing actual editable scientific leaf"
+  throw "Missing actual editable source leaf"
 
 /-- The actual editable occurrence paths, keyed by durable anchors. -/
 def editablePaths (doc : Document) : Except String (List (CellId × Path × Path)) := do

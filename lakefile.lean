@@ -272,3 +272,7 @@ lean_exe raster_bench where
 lean_exe runtime_imports_check where
   root := `Spike.RuntimeImportsCheck
   supportInterpreter := true
+
+lean_exe source_library_probe where
+  root := `Spike.SourceLibraryProbe
+  supportInterpreter := true

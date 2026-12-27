@@ -43,9 +43,10 @@ jobs:
           set -euo pipefail
           mkdir -p authoritative-evidence
           git rev-parse HEAD > authoritative-evidence/source-commit.txt
-          lake build progred_lean progred_play lean_authoritative_check toolpath_check 2>&1 | tee authoritative-evidence/build.log
+          lake build progred_lean progred_play lean_authoritative_check toolpath_check gid_round_trip 2>&1 | tee authoritative-evidence/build.log
           lake build 2>&1 | tee authoritative-evidence/library-build.log
           .lake/build/bin/toolpath_check 2>&1 | tee authoritative-evidence/normal-toolpath.log
+          .lake/build/bin/gid_round_trip examples/*.gid 2>&1 | tee authoritative-evidence/compact-fixture-roundtrip.log
       - name: Production import, snapshot compatibility, native editor interaction
         run: |
           set -euo pipefail
@@ -72,6 +73,9 @@ jobs:
           "$cli" import Progred/Toolpaths.lean evidence/snapshot.gid 2>&1 | tee evidence/snapshot-import.log
           "$cli" export evidence/snapshot.gid evidence/snapshot-export.lean
           cmp Progred/Toolpaths.lean evidence/snapshot-export.lean
+          "$cli" import Progred/Toolpaths.lean evidence/snapshot-compact.gid --compact
+          "$cli" export evidence/snapshot-compact.gid evidence/snapshot-compact-export.lean
+          cmp Progred/Toolpaths.lean evidence/snapshot-compact-export.lean
           "$cli" check evidence/snapshot.gid --trusted 2>&1 | tee evidence/snapshot-check.log
           grep -F 'normal text frontend' evidence/snapshot-check.log
           # Ambiguous source authority is rejected for both compile paths.
@@ -107,7 +111,7 @@ jobs:
           def another : Float := 1e-6
           end AuthoritativeLiterals
           EOF
-          "$cli" import-authoritative AuthoritativeLiterals.lean AuthoritativeLiterals.lean.gid --trusted 2>&1 | tee evidence/natural-import.log
+          "$cli" import-authoritative AuthoritativeLiterals.lean AuthoritativeLiterals.lean.gid --trusted --compact 2>&1 | tee evidence/natural-import.log
           "$editor" natural AuthoritativeLiterals.lean.gid evidence/natural/AuthoritativeLiterals.lean.gid 2>&1 | tee evidence/natural-test.log
           mv AuthoritativeLiterals.lean evidence/natural/normal-source.lean
           mv AuthoritativeLiterals.lean.gid evidence/natural/original.lean.gid
@@ -180,6 +184,148 @@ jobs:
           ) 2>&1 | tee evidence/plain-compile.log
           LEAN_PATH="$lib" lean evidence/Downstream.lean 2>&1 | tee evidence/downstream-plain.log
           printf 'true\n' > evidence/production-verified.txt
+      - name: Quoted identifier authoring, dynamic-token guard and actual module imports
+        run: |
+          set -euo pipefail
+          base="$PWD"
+          cd "$base/.authoritative-work"
+          cli="$base/.lake/build/bin/progred_lean"
+          editor="$base/.lake/build/bin/lean_authoritative_check"
+          evidence="$PWD/evidence/identifiers"
+          mkdir -p "$evidence/editor" "$evidence/direct" "$evidence/plain" "$evidence/compact"
+          # The low-level token registration is an intentionally unusual,
+          # trusted Lean extension; ordinary syntax atoms reject «...».
+          cat > IdentifierAuthoring.lean <<'EOF'
+          import Lean.Elab.Command
+          
+          namespace IdentifierAuthoring
+          
+          run_cmd Lean.Elab.Command.liftCoreM (Lean.Parser.addToken "«blockedName»" .global)
+          
+          def «seed» : Nat := 7
+          def copied : Nat := «seed»
+          def applied : Nat := Nat.succ «seed»
+          
+          def plain : Nat := 11
+          def plainUse : Nat := plain
+          
+          def «a.b» : Nat := 9
+          def dotted : Nat := «a.b»
+          
+          syntax "discardIdent! " ident : term
+          macro_rules
+            | `(discardIdent! $i:ident) => `(0)
+          
+          def untouched : Nat := discardIdent! «seed»
+          
+          end IdentifierAuthoring
+          EOF
+          "$cli" import-authoritative IdentifierAuthoring.lean IdentifierAuthoring.lean.gid --trusted 2>&1 | tee "$evidence/import.log"
+          "$cli" export IdentifierAuthoring.lean.gid "$evidence/original-export.lean"
+          cmp IdentifierAuthoring.lean "$evidence/original-export.lean"
+          "$editor" identifiers IdentifierAuthoring.lean IdentifierAuthoring.lean.gid "$evidence/editor" 2>&1 | tee "$evidence/editor-test.log"
+          test "$(cat "$evidence/editor/identifiers-verified.txt")" = true
+          mv IdentifierAuthoring.lean "$evidence/original.lean"
+          mv IdentifierAuthoring.lean.gid "$evidence/original.lean.gid"
+          cp "$evidence/editor/IdentifierAuthoring.lean.gid" IdentifierAuthoring.lean.gid
+          test ! -e IdentifierAuthoring.lean
+          "$cli" check IdentifierAuthoring.lean.gid --trusted 2>&1 | tee "$evidence/check-direct.log"
+          grep -F 'No source reparse' "$evidence/check-direct.log"
+          "$cli" compile IdentifierAuthoring.lean.gid "$evidence/direct/IdentifierAuthoring.olean" --trusted 2>&1 | tee "$evidence/compile-direct.log"
+          grep -F 'no source parser' "$evidence/compile-direct.log"
+          "$cli" export IdentifierAuthoring.lean.gid "$evidence/plain/IdentifierAuthoring.lean"
+          cmp "$evidence/plain/IdentifierAuthoring.lean" "$evidence/editor/IdentifierAuthoring-export.lean"
+          "$cli" compact IdentifierAuthoring.lean.gid "$evidence/compact/IdentifierAuthoring.lean.gid"
+          "$base/.lake/build/bin/gid_round_trip" "$evidence/compact/IdentifierAuthoring.lean.gid" 2>&1 | tee "$evidence/compact-roundtrip.log"
+          "$cli" export "$evidence/compact/IdentifierAuthoring.lean.gid" "$evidence/compact-export.lean"
+          cmp "$evidence/compact-export.lean" "$evidence/plain/IdentifierAuthoring.lean"
+          "$cli" compile "$evidence/compact/IdentifierAuthoring.lean.gid" "$evidence/compact/IdentifierAuthoring.olean" --trusted 2>&1 | tee "$evidence/compile-compact.log"
+          grep -F 'no source parser' "$evidence/compile-compact.log"
+          cat > "$evidence/Downstream.lean" <<'EOF'
+          import IdentifierAuthoring
+          
+          example : IdentifierAuthoring.renamedValue = 7 := rfl
+          example : IdentifierAuthoring.copied = IdentifierAuthoring.renamedValue := rfl
+          example : IdentifierAuthoring.applied = 8 := rfl
+          example : IdentifierAuthoring.«if» = 11 := rfl
+          example : IdentifierAuthoring.plainUse = IdentifierAuthoring.«if» := rfl
+          example : IdentifierAuthoring.dotted = 9 := rfl
+          example : IdentifierAuthoring.untouched = 0 := rfl
+          #guard IdentifierAuthoring.applied == 8
+          #guard IdentifierAuthoring.«if» == 11
+          EOF
+          LEAN_PATH="$evidence/direct" lean "$evidence/Downstream.lean" 2>&1 | tee "$evidence/downstream-direct.log"
+          (
+            cd "$evidence/plain"
+            lean -o IdentifierAuthoring.olean IdentifierAuthoring.lean
+          ) 2>&1 | tee "$evidence/compile-stock.log"
+          LEAN_PATH="$evidence/plain" lean "$evidence/Downstream.lean" 2>&1 | tee "$evidence/downstream-stock.log"
+          LEAN_PATH="$evidence/compact" lean "$evidence/Downstream.lean" 2>&1 | tee "$evidence/downstream-compact.log"
+          if "$cli" compile "$evidence/editor/collision.lean.gid" "$evidence/collision.olean" --trusted > "$evidence/collision.log" 2>&1; then
+            echo 'Quoted active syntax token incorrectly compiled'; exit 1
+          fi
+          grep -F 'active Lean syntax token at source anchor' "$evidence/collision.log"
+          test ! -e "$evidence/collision.olean"
+          sha256sum "$evidence/direct/IdentifierAuthoring.olean" "$evidence/plain/IdentifierAuthoring.olean" "$evidence/plain/IdentifierAuthoring.lean" > "$evidence/artifact-hashes.txt"
+          printf 'true\n' > "$evidence/verified.txt"
+      - name: Native implementation source library, exact snapshots and read-only outline
+        run: |
+          set -euo pipefail
+          out="$PWD/authoritative-evidence/source-library"
+          work="$(mktemp -d "$RUNNER_TEMP/progred-source-library.XXXXXX")"
+          mkdir -p "$out" "$work"
+          lake build progred_lean source_library_probe 2>&1 | tee "$out/build.log"
+          # This is native imported-source snapshot verification, not the
+          # authoritative frontend and not a separate Wasm profile.
+          python3 studies/progred-source-library/prepare-source-library.py \
+            --repo "$PWD" --source-commit "$(git rev-parse HEAD)" \
+            --project-dir "$work/project" --evidence-dir "$work/evidence" 2>&1 | tee "$out/generation.log"
+          # All large generated GIDs stay under RUNNER_TEMP. The existing
+          # native artifact receives only compact proof/outline evidence.
+          cp "$work/project/source-library.json" "$out/source-library.json"
+          for slug in editor-source-lean-data editor-source-projection-fields editor-source-display; do
+            test "$(cat "$work/evidence/$slug/verified.txt")" = true
+            mkdir -p "$out/$slug"
+            for file in verified-module.json import.log check.log export.log probe.log outline.json verified.txt; do
+              cp "$work/evidence/$slug/$file" "$out/$slug/$file"
+            done
+          done
+          cp "$work/evidence/editor-source-projection-fields/source-focused-scene.json" "$out/projection-fields-focused-scene.json"
+          printf 'import Spike.SourceLibraryProbe\n#print axioms Progred.SourceLibraryProbe.focusModel_readOnly\n' > "$work/FocusAxioms.lean"
+          lake env lean "$work/FocusAxioms.lean" 2>&1 | tee "$out/focus-axioms.log"
+          python3 - "$out" <<'PY'
+          import json,re,sys
+          from pathlib import Path
+          out=Path(sys.argv[1])
+          txt=(out/'focus-axioms.log').read_text()
+          assert 'Progred.SourceLibraryProbe.focusModel_readOnly' in txt and 'sorryAx' not in txt
+          axioms=re.search(r'depends on axioms:\s*\[([^]]*)\]',txt)
+          assert ('does not depend on any axioms' in txt) or (axioms and set(x.strip() for x in axioms.group(1).split(',') if x.strip()) <= {'propext','Classical.choice','Quot.sound'}), txt
+          data=json.loads((out/'source-library.json').read_text())
+          expected=['editor-source-lean-data','editor-source-projection-fields','editor-source-display']
+          assert data['schema']=='imported-source-snapshot' and data['proofCheckedInBrowser'] is False
+          assert [x['id'] for x in data['modules']]==expected
+          for module in data['modules']:
+              d=out/module['id']
+              assert json.loads((d/'verified-module.json').read_text())==module
+              assert (d/'verified.txt').read_text().strip()=='true'
+              assert 0<module['gidBytes']<=16*1024*1024
+              assert module['sameModuleReferences']>0 and module['blocks']>0
+          assert not list(out.rglob('*.gid'))
+          PY
+          # Direct parser declId extraction preserves quoted source spelling.
+          cli="$PWD/.lake/build/bin/progred_lean"
+          quoted="$PWD/studies/progred-source-library/QuotedHeadings.lean"
+          "$cli" import "$quoted" "$work/QuotedHeadings.gid" --elaborate 2>&1 | tee "$out/quoted-import.log"
+          grep -F '0 raw recovery blocks; 0 parser/elaboration messages;' "$out/quoted-import.log"
+          "$cli" check "$work/QuotedHeadings.gid" --trusted 2>&1 | tee "$out/quoted-check.log"
+          grep -F 'normal text frontend' "$out/quoted-check.log"
+          "$cli" export "$work/QuotedHeadings.gid" "$work/QuotedHeadings-export.lean" 2>&1 | tee "$out/quoted-export.log"
+          cmp "$quoted" "$work/QuotedHeadings-export.lean"
+          lake env lean --run studies/progred-source-library/CheckQuotedHeadings.lean "$work/QuotedHeadings.gid" 2>&1 | tee "$out/quoted-headings.log"
+          cp "$work/QuotedHeadings-export.lean" "$out/QuotedHeadings-export.lean"
+          test -z "$(find "$out" -name '*.gid' -print -quit)"
+          printf 'true\n' > "$out/verified.txt"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
