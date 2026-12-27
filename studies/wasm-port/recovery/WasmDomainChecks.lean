@@ -32,7 +32,7 @@ private def elements (v : Value) : IO (List Value) :=
 
 private def natOf (v : Value) : IO Nat :=
   match v.u64? with
-  | some n => pure n.toNat
+  | some n => pure n
   | none => throw (IO.userError "Expected natural in fixture")
 
 private def cellOf (v : Value) : IO CellId :=
