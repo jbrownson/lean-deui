@@ -1,0 +1,338 @@
+name: Progred isolated live Worker switch study
+on:
+  push:
+    branches: [dot/complete-progred]
+    paths: ['.github/workflows/progred-live-worker-switch-study.yml', 'studies/progred-live-worker-switch/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  PROGRED_WASM_PROFILE: current
+  PROGRED_WASM_TEXT: browser
+  PROGRED_WASM_DOMAINS: '1'
+  PROGRED_WASM_SOURCE_READER: '1'
+  PROGRED_WASM_LIVE_SWITCH_STUDY: '1'
+concurrency:
+  group: progred-live-worker-switch-study-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  lean32:
+    if: github.ref == 'refs/heads/dot/complete-progred'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    defaults:
+      run: {shell: bash, working-directory: studies/wasm-port}
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0, persist-credentials: false}
+      - name: Exact pinned base plus isolated study overlay
+        working-directory: ${{ github.workspace }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/live-switch-overlay"
+          cp studies/progred-live-worker-switch/{apply-overlay.py,overlay.json} "$RUNNER_TEMP/live-switch-overlay/"
+          git checkout --detach d58fe55ad5e3dadf6b14091e4aba4b6409afeecf
+          test "$(git rev-parse HEAD)" = d58fe55ad5e3dadf6b14091e4aba4b6409afeecf
+          python3 "$RUNNER_TEMP/live-switch-overlay/apply-overlay.py" "$GITHUB_WORKSPACE" "$RUNNER_TEMP/live-switch-overlay/overlay.json"
+          cp studies/wasm-port/recovery/ci-live-switch-overlay.json "$RUNNER_TEMP/live-switch-overlay-provenance.json"
+      - name: Host prerequisites
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends zstd unzip python3-venv binutils patch
+          python3 -m venv "$RUNNER_TEMP/progred-venv"
+          "$RUNNER_TEMP/progred-venv/bin/pip" install 'fonttools==4.59.2'
+          echo "$RUNNER_TEMP/progred-venv/bin" >> "$GITHUB_PATH"
+          df -h .; free -h
+      - uses: actions/cache/restore@v4
+        id: native-toolchain
+        with:
+          path: |
+            studies/wasm-port/toolchain32
+            studies/wasm-port/deb32
+            studies/wasm-port/qemu
+          key: progred-i386-5d69741-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('studies/wasm-port/recovery/fetch-toolchains.sh', 'studies/wasm-port/recovery/fetch-i386.sh') }}
+      - name: Obtain pinned native compiler
+        if: steps.native-toolchain.outputs.cache-hit != 'true'
+        run: |
+          bash recovery/fetch-toolchains.sh native
+          bash recovery/fetch-i386.sh
+          find toolchain32 -type f ! -name ci-file-sha256.txt -print0 | sort -z | xargs -0 sha256sum > toolchain32/ci-file-sha256.txt
+      - name: Select direct i386 or QEMU
+        run: |
+          sha256sum -c toolchain32/ci-file-sha256.txt --quiet
+          chmod +x lean32
+          mode=$(python3 recovery/probe-lean32.py 2> recovery/ci-lean32-mode.log)
+          cat recovery/ci-lean32-mode.log
+          echo "PROGRED_LEAN32_MODE=$mode" >> "$GITHUB_ENV"
+          if [ "$mode" = direct ]; then jobs=2; else jobs=1; fi
+          echo "PROGRED_NATIVE_JOBS=$jobs" >> "$GITHUB_ENV"
+      - name: Reconstruct exact pinned source and current production overlay
+        run: |
+          bash recovery/prepare-project.sh "$GITHUB_WORKSPACE"
+          find project -type f \( -name '*.lean' -o -name '*.gid' -o -name '*.ttf' \) -not -path 'project/out/*' -print0 | sort -z | xargs -0 sha256sum > recovery/ci-source-sha256.txt
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            studies/wasm-port/project/out
+            studies/wasm-port/project/build-stamps
+            studies/wasm-port/aot-spike/generated
+          key: progred-live-switch-study-readonly-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            progred-source-reader-source-current-browser-
+      - name: Elaborate proofs and generate actual C
+        run: |
+          set -o pipefail
+          targets=(Progred.WasmExecutable)
+          if [ "$PROGRED_WASM_PROFILE" = current ]; then targets+=(Progred.SlimChecks); fi
+          python3 -u recovery/measured.py python3 -u build32.py -j "$PROGRED_NATIVE_JOBS" --emit-c "${targets[@]}" 2>&1 | tee recovery/ci-build32.log
+          sha256sum -c recovery/ci-source-sha256.txt
+          test -s project/out/Progred/WasmExecutable.olean
+          test -s aot-spike/generated/Progred.WasmExecutable.c
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: live-switch-study-lean32-closure
+          overwrite: true
+          retention-days: 3
+          compression-level: 3
+          path: |
+            studies/wasm-port/project/out
+            studies/wasm-port/project/logs
+            studies/wasm-port/project/build-stamps
+            studies/wasm-port/aot-spike/generated
+            studies/wasm-port/recovery/ci-*.log
+            studies/wasm-port/recovery/ci-source-sha256.txt
+            studies/wasm-port/recovery/ci-live-switch-overlay.json
+            studies/wasm-port/project/ci-closure.json
+            studies/wasm-port/project/wasm-profile
+            studies/wasm-port/project/wasm-source-tree
+            studies/wasm-port/project/wasm-text-backend
+            studies/wasm-port/project/wasm-domain-fixtures
+            studies/wasm-port/project/wasm-source-reader
+  wasm:
+    if: github.ref == 'refs/heads/dot/complete-progred'
+    needs: lean32
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    defaults:
+      run: {shell: bash, working-directory: studies/wasm-port}
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0, persist-credentials: false}
+      - name: Exact pinned base plus isolated study overlay
+        working-directory: ${{ github.workspace }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/live-switch-overlay"
+          cp studies/progred-live-worker-switch/{apply-overlay.py,overlay.json} "$RUNNER_TEMP/live-switch-overlay/"
+          git checkout --detach d58fe55ad5e3dadf6b14091e4aba4b6409afeecf
+          test "$(git rev-parse HEAD)" = d58fe55ad5e3dadf6b14091e4aba4b6409afeecf
+          python3 "$RUNNER_TEMP/live-switch-overlay/apply-overlay.py" "$GITHUB_WORKSPACE" "$RUNNER_TEMP/live-switch-overlay/overlay.json"
+          cp studies/wasm-port/recovery/ci-live-switch-overlay.json "$RUNNER_TEMP/live-switch-overlay-provenance.json"
+      - name: Host prerequisites and Chromium
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends zstd unzip python3-venv cmake patch
+          python3 -m venv "$RUNNER_TEMP/progred-venv"
+          "$RUNNER_TEMP/progred-venv/bin/pip" install 'fonttools==4.59.2' 'playwright==1.55.0'
+          "$RUNNER_TEMP/progred-venv/bin/playwright" install --with-deps chromium
+          echo "$RUNNER_TEMP/progred-venv/bin" >> "$GITHUB_PATH"
+          df -h .; free -h
+      - run: bash recovery/prepare-project.sh "$GITHUB_WORKSPACE"
+      - uses: actions/download-artifact@v4
+        with: {name: live-switch-study-lean32-closure, path: studies/wasm-port}
+      - name: Verify exact same source bytes
+        run: |
+          cmp recovery/ci-live-switch-overlay.json "$RUNNER_TEMP/live-switch-overlay-provenance.json"
+          sha256sum -c recovery/ci-source-sha256.txt
+          test "$(cat project/wasm-profile)" = "$PROGRED_WASM_PROFILE"
+          test "$(cat project/wasm-text-backend)" = "$PROGRED_WASM_TEXT"
+          test "$(cat project/wasm-domain-fixtures)" = "$PROGRED_WASM_DOMAINS"
+          test "$(cat project/wasm-source-reader)" = "$PROGRED_WASM_SOURCE_READER"
+          if [ "$PROGRED_WASM_PROFILE" = current ]; then
+            test -s project/wasm-production-overlay.json
+            test -s project/wasm-projection-overlay.json
+            cmp project/Progred/Cards.lean "$GITHUB_WORKSPACE/Progred/Cards.lean"
+            cmp project/examples/fidget-cube.gid "$GITHUB_WORKSPACE/examples/fidget-cube.gid"
+            python3 recovery/verify-token-source.py "$GITHUB_WORKSPACE/Progred/GidText/Token.lean" project/Progred/GidText/Token.lean
+          else
+            test ! -e project/wasm-production-overlay.json
+            test ! -e project/wasm-projection-overlay.json
+          fi
+          test -s project/ci-closure.json
+          test -s project/out/Progred/WasmExecutable.olean
+          test -s aot-spike/generated/Progred.WasmExecutable.c
+      - uses: actions/cache/restore@v4
+        id: wasm-toolchain
+        with:
+          path: |
+            studies/wasm-port/toolchain-wasm
+            studies/wasm-port/emsdk/upstream
+          key: progred-wasm-5d69741-em4.0.22-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('studies/wasm-port/recovery/fetch-toolchains.sh', 'studies/wasm-port/recovery/fetch-emsdk.sh') }}
+      - name: Obtain pinned Wasm compiler and SDK
+        if: steps.wasm-toolchain.outputs.cache-hit != 'true'
+        run: |
+          bash recovery/fetch-toolchains.sh wasm
+          bash recovery/fetch-emsdk.sh
+          find toolchain-wasm -type f ! -name ci-file-sha256.txt -print0 | sort -z | xargs -0 sha256sum > toolchain-wasm/ci-file-sha256.txt
+      - name: Configure SDK for this checkout
+        run: |
+          sha256sum -c toolchain-wasm/ci-file-sha256.txt --quiet
+          cat > emsdk/local-config.py <<CONFIG
+          LLVM_ROOT = '$PWD/emsdk/upstream/bin'
+          BINARYEN_ROOT = '$PWD/emsdk/upstream'
+          EMSCRIPTEN_ROOT = '$PWD/emsdk/upstream/emscripten'
+          NODE_JS = ['$(command -v node)']
+          CACHE = '$PWD/emsdk/upstream/emscripten/cache'
+          CONFIG
+          EM_CONFIG="$PWD/emsdk/local-config.py" emsdk/upstream/emscripten/emcc --version
+      - name: Fix runtime and build libuv
+        run: |
+          set -o pipefail
+          python3 -u recovery/measured.py bash recovery/fix-runtime.sh 2>&1 | tee recovery/ci-runtime-fix.log
+          python3 -u recovery/measured.py bash recovery/build-libuv.sh 2>&1 | tee recovery/ci-libuv.log
+      - name: Original and corrected runtime regression
+        run: |
+          set -o pipefail
+          python3 -u recovery/measured.py bash recovery/verify-wasm-runtime.sh 2>&1 | tee recovery/ci-runtime-regression.log
+      - name: Corrected compiler and actual dynamic Lean control
+        run: |
+          set -o pipefail
+          python3 -u recovery/measured.py bash recovery/relink-fixed-shell.sh 2>&1 | tee recovery/ci-slim-link.log
+          python3 recovery/check-link-symbols.py recovery/ci-slim-link.log
+          python3 browser-spike/prepare-manifests.py --require-aot
+          python3 browser-spike/pack.py init
+          WASM_PAGE='probe.html?kind=init&assetBase=/aot-spike/fixed-shell' python3 -u recovery/measured.py python3 -u browser-spike/run.py 2>&1 | tee recovery/ci-browser-init.log
+          cp browser-spike/probe-result.png browser-spike/fixed-init-verified.png
+      - name: Build actual editor objects and bounded AOT link
+        run: |
+          set -o pipefail
+          python3 -u recovery/measured.py python3 -u aot-spike/compile-objects.py --strict 2>&1 | tee recovery/ci-aot-objects.log
+          python3 -u recovery/measured.py bash recovery/link-aot-app.sh 2>&1 | tee recovery/ci-aot-link.log
+          python3 recovery/check-link-symbols.py recovery/ci-aot-link.log
+          python3 browser-spike/prepare-manifests.py --require-aot
+          python3 browser-spike/pack.py aot | tee recovery/ci-aot-package.log
+      - name: Real structured editor edit, evaluation, export and undo
+        run: |
+          set -o pipefail
+          page="editor.html?aot=1&text=$PROGRED_WASM_TEXT"
+          if [ "$PROGRED_WASM_PROFILE" = current ]; then page="$page&forward=1"; fi
+          WASM_PAGE="$page" python3 -u recovery/measured.py python3 -u browser-spike/run.py 2>&1 | tee recovery/ci-browser-editor.log
+          python3 -c 'import json; assert json.load(open("browser-spike/editor-evidence.json"))["verified"]'
+      - name: Current CNC fidget actual edit, paths, offline G-code and undo
+        if: env.PROGRED_WASM_PROFILE == 'current'
+        run: |
+          set -o pipefail
+          WASM_PAGE="editor.html?aot=1&forward=1&document=fidget-cube&text=$PROGRED_WASM_TEXT" python3 -u recovery/measured.py python3 -u browser-spike/run.py 2>&1 | tee recovery/ci-browser-cnc.log
+          python3 -c 'import json; assert json.load(open("browser-spike/editor-cnc-evidence.json"))["verified"]'
+      - name: Current real progressive fallback, rapid edits and exact final image
+        if: env.PROGRED_WASM_PROFILE == 'current'
+        run: |
+          set -o pipefail
+          WASM_PAGE="editor.html?aot=1&forward=1&document=fidget-cube&text=$PROGRED_WASM_TEXT&progressive=1" python3 -u recovery/measured.py python3 -u browser-spike/run.py 2>&1 | tee recovery/ci-browser-progressive.log
+          python3 -c 'import json; r=json.load(open("browser-spike/editor-progressive-evidence.json")); assert r["verified"] and r["actualProgressive"] and r["exactFinalRaster"] and r["exactTypedGcode"]'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: live-switch-study-raw-evidence
+          overwrite: true
+          retention-days: 3
+          compression-level: 3
+          path: |
+            studies/wasm-port/recovery/ci-*.log
+            studies/wasm-port/aot-spike/runtime-fixed/*.log
+            studies/wasm-port/aot-spike/object-logs
+            studies/wasm-port/aot-spike/app/exports.txt
+            studies/wasm-port/browser-spike/*.png
+            studies/wasm-port/browser-spike/*evidence*.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: live-switch-study-raw-editor
+          overwrite: true
+          retention-days: 3
+          compression-level: 3
+          if-no-files-found: error
+          path: |
+            studies/wasm-port/aot-spike/app/lean.js
+            studies/wasm-port/aot-spike/app/lean.wasm
+            studies/wasm-port/aot-spike/app/package.json
+            studies/wasm-port/browser-spike/library-aot.tar.gz
+            studies/wasm-port/browser-spike/manifest-aot.json
+            studies/wasm-port/browser-spike/editor.html
+            studies/wasm-port/browser-spike/editor.mjs
+            studies/wasm-port/browser-spike/worker.js
+            studies/wasm-port/browser-spike/scene.mjs
+            studies/wasm-port/browser-spike/events.mjs
+            studies/wasm-port/browser-spike/text-assets.js
+            studies/wasm-port/browser-spike/browser-text-core.js
+            studies/wasm-port/aot-spike/app/browser-text.json
+            studies/wasm-port/browser-spike/stream-archive.js
+            studies/wasm-port/browser-spike/serve.py
+            studies/wasm-port/project/examples/odd-squares.gid
+            studies/wasm-port/project/examples/fidget-cube.gid
+            ${{ env.PROGRED_WASM_DOMAINS == '1' && 'studies/wasm-port/project/examples/nonogram.gid' || '' }}
+            ${{ env.PROGRED_WASM_DOMAINS == '1' && 'studies/wasm-port/project/examples/evidence.gid' || '' }}
+            ${{ env.PROGRED_WASM_DOMAINS == '1' && 'studies/wasm-port/project/examples/programmable-slice.gid' || '' }}
+            ${{ env.PROGRED_WASM_SOURCE_READER == '1' && 'studies/wasm-port/project/examples/editor-source.gid' || '' }}
+            studies/wasm-port/project/wasm-production-overlay.json
+            studies/wasm-port/project/wasm-projection-overlay.json
+            studies/wasm-port/recovery/ci-source-sha256.txt
+            studies/wasm-port/project/wasm-source-tree
+            studies/wasm-port/project/wasm-profile
+            studies/wasm-port/project/wasm-text-backend
+            studies/wasm-port/project/wasm-domain-fixtures
+            studies/wasm-port/project/wasm-source-reader
+            studies/wasm-port/project/assets/NotoSans-Regular.ttf
+            studies/wasm-port/project/assets/NotoSansMono-Regular.ttf
+      - name: Repack and verify real static browser editor
+        run: |
+          set -o pipefail
+          sha_short="${GITHUB_SHA:0:12}"
+          version="live-switch-study-${GITHUB_RUN_ID}-${sha_short}"
+          python3 static-pack/create-archive.py static-input.zip
+          python3 static-pack/pack.py static-input.zip static-ci-dist --version "$version" --profile "$PROGRED_WASM_PROFILE" --text-backend "$PROGRED_WASM_TEXT" --ci-harness | tee recovery/ci-static-pack.log
+          node static-pack/test-loader.mjs static-ci-dist | tee recovery/ci-static-bytes.log
+          python3 recovery/verify-produced-fixtures.py project static-ci-dist
+          python3 -u recovery/measured.py python3 -u static-pack/run-static.py static-ci-dist static-evidence 2>&1 | tee recovery/ci-static-browser.log
+          python3 -c 'import json; assert json.load(open("static-evidence/static-pack-evidence.json"))["verified"]'
+          python3 static-pack/pack.py static-input.zip static-release --version "$version" --profile "$PROGRED_WASM_PROFILE" --text-backend "$PROGRED_WASM_TEXT" | tee recovery/ci-static-release.log
+          node static-pack/test-loader.mjs static-release | tee recovery/ci-static-release-bytes.log
+          python3 recovery/verify-produced-fixtures.py project static-release
+          if [ "$PROGRED_WASM_PROFILE" = current ] && [ "$PROGRED_WASM_TEXT" = browser ]; then
+            python3 -u recovery/measured.py python3 -u static-pack/run-responsive.py static-release static-evidence/responsive 2>&1 | tee recovery/ci-responsive-production.log
+            python3 -c 'import json; assert json.load(open("static-evidence/responsive/responsive-evidence.json"))["verified"]'
+          fi
+          if [ "$PROGRED_WASM_LIVE_SWITCH_STUDY" = 1 ]; then
+            test "$PROGRED_WASM_PROFILE" = current && test "$PROGRED_WASM_TEXT" = browser && test "$PROGRED_WASM_SOURCE_READER" = 1
+            python3 static-pack/pack.py static-input.zip live-switch-study --version "$version-live-switch" --profile current --text-backend browser --live-switch | tee recovery/ci-static-switch-pack.log
+            node static-pack/test-loader.mjs live-switch-study | tee recovery/ci-static-switch-bytes.log
+            python3 recovery/verify-produced-fixtures.py project live-switch-study
+            python3 -u recovery/measured.py python3 -u static-pack/run-switch.py live-switch-study static-evidence/live-switch 2>&1 | tee recovery/ci-static-switch.log
+            python3 -c 'import json; assert json.load(open("static-evidence/live-switch/switch-evidence.json"))["verified"]'
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: live-switch-study-static-evidence
+          retention-days: 3
+          compression-level: 3
+          if-no-files-found: warn
+          path: |
+            studies/wasm-port/static-evidence
+            studies/wasm-port/recovery/ci-static-*.log
+            studies/wasm-port/recovery/ci-live-switch-overlay.json
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: live-switch-study-baseline-release
+          retention-days: 3
+          compression-level: 3
+          if-no-files-found: error
+          path: studies/wasm-port/static-release
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: live-switch-study-opt-in-release
+          retention-days: 1
+          compression-level: 0
+          path: studies/wasm-port/live-switch-study
