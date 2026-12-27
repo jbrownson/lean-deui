@@ -12,6 +12,7 @@ on:
       - 'Spike/ColumnCheck.lean'
       - 'Spike/StockMemoCheck.lean'
       - 'Spike/StockMemoChecks.lean'
+      - 'Spike/ProgressiveInputCheck.lean'
       - 'Spike/Play.lean'
       - 'examples/fidget-cube.gid'
   workflow_dispatch:
@@ -55,13 +56,14 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p native-cam-evidence
-          lake build cad_check cam_memo_check column_check stock_memo_check progred_play 2>&1 | tee native-cam-evidence/build.log
+          lake build cad_check cam_memo_check column_check stock_memo_check progred_play progressive_input_check 2>&1 | tee native-cam-evidence/build.log
           lake build 2>&1 | tee native-cam-evidence/laws.log
           .lake/build/bin/cam_memo_check examples/fidget-cube.gid 2>&1 | tee native-cam-evidence/memo.log
           .lake/build/bin/stock_memo_check examples/fidget-cube.gid 2>&1 | tee native-cam-evidence/stock-memo.log
           .lake/build/bin/cad_check examples/fidget-cube.gid preview 2>&1 | tee native-cam-evidence/cad.log
           .lake/build/bin/column_check examples/fidget-cube.gid 2>&1 | tee native-cam-evidence/column.log
           .lake/build/bin/progred_play smoke 2>&1 | tee native-cam-evidence/editor-smoke.log
+          .lake/build/bin/progressive_input_check examples/fidget-cube.gid 2>&1 | tee native-cam-evidence/progressive.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:

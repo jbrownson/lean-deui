@@ -122,6 +122,9 @@ def transform_editor(s,ci,profile,domains=False,source_reader=False):
         s=replace_once(s,"window.editor={get timing(){return {...timing}},get ready(){return ready},get held(){return held},get frame(){return frame},get failed(){return window.failure||null}};\n",'')
         s=replace_once(s,'const error=e=>','let failure=null;const error=e=>')
         s=s.replace('window.failure','failure')
-        if 'window.editor' in s or 'checkCncFixture' in s or 'checkBrowserText' in s or any(x in s for x in ('checkNonogramFixture','checkEvidenceFixture','checkSliceFixture','checkSourceFixture')):raise ValueError('production test API leaked')
+        if 'let progressObserver=null;' in s:
+            s=replace_once(s,'let progressObserver=null;\n','')
+            s=replace_once(s,'  if(progressObserver)progressObserver(r);\n','')
+        if 'window.editor' in s or 'checkCncFixture' in s or 'checkBrowserText' in s or 'checkProgressiveReference' in s or 'progressObserver' in s or any(x in s for x in ('checkNonogramFixture','checkEvidenceFixture','checkSliceFixture','checkSourceFixture')):raise ValueError('production test API leaked')
     if 'URLSearchParams' in s or 'assetBase' in s or 'header+`#eval' in s:raise ValueError('runtime query override leaked')
     return s

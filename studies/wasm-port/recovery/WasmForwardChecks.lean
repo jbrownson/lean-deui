@@ -2,6 +2,7 @@ import Progred.CamExport
 import Progred.Outside
 import Spike.StockMemoChecks
 import Lean.Data.Json
+import Deui.WebWire
 
 /-! Read-only verification of the actual current CNC example from the
 editor session, by its authored cell identities and typed Lean evaluation.
@@ -70,5 +71,19 @@ unsafe def checkCncFixture (rt : Run.Runtime) (doc : Document) : IO Json := do
     ("gcodeLines", toJson lines.length), ("sampledPreviewOK", toJson sampledPreviewOK),
     ("verified", toJson (fieldOK && uniform && codeOK && sampledPreviewOK && points == 73 &&
       (rows.length != 18 || stockMemoChecked)))]
+
+/-- Read-only exact reference for the actual current GID; no progressive
+path, no machine IO. CI retains only byte-equality evidence, not raw code. -/
+unsafe def checkProgressiveReference (rt : Run.Runtime) (doc : Document) : IO Json := do
+  let r ← CamExport.eval rt doc "analytic field view" [] Prelude.AnalyticFieldRequest
+    (mkConst ``Prelude.AnalyticFieldRequest)
+  let some rgba := Prelude.implicitRGBA r.field.run r.size r.material (min r.resolution 96)
+    | throw (IO.userError "Invalid analytic reference")
+  let result ← CamExport.eval rt doc "machining program" [Value.u64 0]
+    CAD.ProgramResult (mkConst ``CAD.ProgramResult)
+  let program ← match result with
+    | .ok p => pure p
+    | .error e => throw (IO.userError e)
+  return Json.mkObj [("rgba",toJson (WebWire.hexBytes rgba)),("gcode",toJson program.gcode)]
 
 end Progred.WasmForwardChecks

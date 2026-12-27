@@ -48,6 +48,7 @@ function updateStatus(){
  else setStatus(frame.dirty?'Modified':'Ready');
  updateControls();
 }
+let progressObserver=null;
 function accept(r){
  if(r.packet){
   held=applyPacket(held,r.packet);
@@ -56,6 +57,7 @@ function accept(r){
    if(fixedCapture)cv.style.width='min(100vw,'+r.width+'px)';
   }
   draw(cv,held,textBackend);frame=r;
+  if(progressObserver)progressObserver(r);
   if(!r.busy&&viewportReady)timing.firstSettledMs??=performance.now()-started;
   updateStatus();
  }
@@ -582,7 +584,77 @@ async function sourceProbe(){
  requireCheck(restored.document===initial.document&&!initial.dirty&&!restored.dirty,'browsing altered canonical source graph');
  return {verified:true,domain:'editor-source',browsingOnly:true,timing:window.editor.timing,initial:initial.document,restored:restored.document,dirtyAfter:false,dirtyUndo:restored.dirty,sourceHex:check.bytesHex,sourceBytes:check.byteCount,sourceBlocks:check.blocks,referenceBlocks:check.referenceBlocks,importReferences:check.importReferences,proofChecked:false,expanded:!opened.firstClosed,refolded:refold.firstClosed,navigatedCell:focused.focusCell,backSelection:back.selectedCell};
 }
+// Exercise actual owner/worker scene frames and structured input, not a
+// synchronous numerical diagnostic. The reference check runs only settled.
+async function progressiveProbe(){
+ await window.editor.waitReady();
+ const events=[];
+ progressObserver=r=>events.push({at:performance.now(),items:r.progressive||[],busy:r.busy});
+ const edit=async(old,next)=>{
+  const t=literal('size · mm',old),x=t.x+3,y=t.y-t.size/2,start=performance.now();
+  await send([...E.press(x,y,0,true),...E.press(x,y,0,false)]);
+  await send([...E.key(97,true,2),...E.key(97,false,2),...E.text(String(next)),...E.key(13,true,0),...E.key(13,false,0)]);
+  return {start,ack:performance.now()-start};
+ };
+ const undo=async()=>{
+  const start=performance.now();
+  await send([...E.key(122,true,2),...E.key(122,false,2)]);
+  return performance.now()-start;
+ };
+ const firstPartial=async()=>{
+  const deadline=performance.now()+120000;
+  while(performance.now()<deadline){
+   const p=(frame?.progressive||[])[0];
+   if(p){
+    requireCheck([144,576,2304].includes(p.samples)&&p.total===9216&&frame.busy,'bad actual partial metadata');
+    requireCheck(window.editor.texts().some(t=>t.text.includes('Progressive')),'partial label not drawn');
+    return {...p,at:performance.now()};
+   }
+   if(!frame?.busy)throw Error('No actual progressive frame');
+   await new Promise(r=>setTimeout(r,30));
+  }
+  throw Error('First partial timeout');
+ };
+ const exact=async()=>{
+  const r=await send([],'checkProgressiveReference');
+  requireCheck(images().some(im=>im.cols===96&&im.rows===96&&im.hex===r.rgba),'actual final analytic bytes differ');
+  requireCheck(!(frame.progressive||[]).length&&!window.editor.texts().some(t=>t.text.includes('Progressive')),'final still provisional');
+  return r;
+ };
+ try{
+  const initial=await send([],'export'),reference=await exact();
+  const b=await edit(30,36),first=await firstPartial();
+  if(window.editor.harnessPause){window.editor.testStage='after-edit';await new Promise(r=>window.editor.resumeProbe=r);}
+  await window.editor.waitReady();
+  const settled=performance.now()-b.start,changed=await send([],'export'),other=await exact();
+  requireCheck(changed.document!==initial.document&&other.rgba!==reference.rgba,'completed edit did not change geometry');
+  await undo();await window.editor.waitReady();
+  requireCheck((await send([],'export')).document===initial.document,'undo did not restore size');
+  const c=await edit(30,34),obsolete=await firstPartial();
+  requireCheck(obsolete.generation>first.generation,'generation not advanced');
+  const undoAck=await undo(),cut=events.length;
+  requireCheck((frame.progressive||[]).every(p=>p.generation>obsolete.generation),'old frame survived undo event');
+  await window.editor.waitReady();
+  const restored=await send([],'export'),final=await exact();
+  requireCheck(events.slice(cut).every(e=>e.items.every(p=>p.generation>obsolete.generation)),'obsolete frame published after undo');
+  requireCheck(restored.document===initial.document&&final.rgba===reference.rgba&&final.gcode===reference.gcode,
+    'rapid undo exact GID/raster/typed G-code mismatch');
+  const last=new Map();
+  for(const e of events)for(const p of e.items){
+   requireCheck(p.samples>=(last.get(p.generation)||0),'progress regressed in same generation');
+   last.set(p.generation,p.samples);
+  }
+  requireCheck(b.ack<5000&&undoAck<5000,'input blocked on renderer');
+  return {verified:true,actualProgressive:true,exactFinalRaster:true,exactGidUndo:true,exactTypedGcode:true,
+    inputAckMs:b.ack,firstPartialMs:first.at-b.start,firstSamples:first.samples,settledMs:settled,
+    rapidInputAckMs:c.ack,rapidUndoAckMs:undoAck,obsoleteGeneration:obsolete.generation,
+    observedStages:events.filter(e=>e.items.length).map(e=>e.items)};
+ }finally{progressObserver=null;}
+}
 window.editor.probe=async()=>{
+ if(typeof qp!=='undefined'&&qp.get('progressive')==='1'&&docName==='fidget-cube'){
+  const result=await progressiveProbe();result.textBackend=textBackend;return result;
+ }
  const domainProbes={nonogram:nonogramProbe,evidence:evidenceProbe,'programmable-slice':sliceProbe,'editor-source':sourceProbe};
  const result=await (domainProbes[docName]?domainProbes[docName]():docName==='fidget-cube'?cncProbe():mathProbe());
  result.textBackend=textBackend;

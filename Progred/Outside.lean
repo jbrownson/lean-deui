@@ -5,6 +5,7 @@ import Progred.Completion
 import Progred.Protocol
 import Progred.ExampleSources
 import Progred.Evaluation
+import Std.Sync.Mutex
 
 /-!
 What reaches the editor from outside its pure update: fresh cell ids, what
@@ -227,27 +228,38 @@ structure Projections where
   machining : MachiningMemo := {}
   stock : StockBaseMemo := {}
 
-/-- Decode once, on the worker. A malformed result fails just this layer. -/
-unsafe def runLayerCached (rt : Run.Runtime) (cache : IO.Ref Projections)
-    (q : Evaluation.Request) : IO LayerAnswer := do
+/-- Decode once, on the worker. A malformed result fails just this layer.
+An optional absent result is cancellation, never a cacheable failure. -/
+unsafe def runLayerMaybeProgress (rt : Run.Runtime) (cache : IO.Ref Projections)
+    (q : Evaluation.Request) (progress : Option NativeField.Progress) :
+    IO (Option LayerAnswer) := do
   let type := Lean.mkConst ``Prelude.LayerOutput
   match ← rt.typed Prelude.LayerOutput type q.commands q.term with
-  | .error ps => return .error ps
+  | .error ps => return some (.error ps)
   | .ok (.graphics values) =>
-    if let some graphics := values.mapM Graphic.read then return .ok graphics
-    return .error [⟨0, "Expected a list of drawing shapes"⟩]
-  | .ok (.compact graphics) => return .ok graphics
-  | .ok (.analytic request) => return .ok (← NativeField.fulfill request)
+    if let some graphics := values.mapM Graphic.read then return some (.ok graphics)
+    return some (.error [⟨0, "Expected a list of drawing shapes"⟩])
+  | .ok (.compact graphics) => return some (.ok graphics)
+  | .ok (.analytic request) =>
+    match progress with
+    | none => return some (.ok (← NativeField.fulfill request))
+    | some p => return (← NativeField.fulfillProgressive request p).map Except.ok
   | .ok (.machining request) =>
     let current ← cache.get
     let (answer, next) := current.machining.ask request
     cache.modify fun p => {p with machining := next}
-    return answer
+    return some answer
   | .ok (.stock request) =>
     let current ← cache.get
     let (answer,next) := current.stock.ask request
     cache.modify fun p => {p with stock := next}
-    return answer
+    return some answer
+
+unsafe def runLayerCached (rt : Run.Runtime) (cache : IO.Ref Projections)
+    (q : Evaluation.Request) : IO LayerAnswer := do
+  let some answer ← runLayerMaybeProgress rt cache q none
+    | throw (IO.userError "Non-progressive layer was cancelled")
+  return answer
 
 /-- Standalone callers still get exactly the same drawing, without sharing
 a session's memo. -/
@@ -256,10 +268,18 @@ unsafe def runLayer (rt : Run.Runtime) (q : Evaluation.Request) : IO LayerAnswer
 
 /-- Run one projection pass. The first group can be published before any
 deferred work starts. Both groups use the same answers and pruning rule. -/
-unsafe def project (rt : Run.Runtime) (run : Evaluation.Request → IO LayerAnswer)
+structure PassProgress where
+  generation : Nat
+  active : Std.Mutex Nat
+  publish : List ProjectionAnswer → List (CellId × String) → IO Unit
+
+def PassProgress.current (p : PassProgress) : IO Bool := do
+  p.active.atomically do return (← get) == p.generation
+
+unsafe def projectMaybe (rt : Run.Runtime) (run : Evaluation.Request → IO LayerAnswer)
     (cache : IO.Ref Projections) (m : Model) (now later : List Job)
-    (publish : List ProjectionAnswer → List (CellId × String) → IO Unit) :
-    IO (List ProjectionAnswer × List (CellId × String)) := do
+    (publish : List ProjectionAnswer → List (CellId × String) → IO Unit)
+    (progress : Option PassProgress) : IO (Option (List ProjectionAnswer × List (CellId × String))) := do
   let known ← cache.get
   let mut functions := known.functions
   let mut layers := known.layers
@@ -269,12 +289,29 @@ unsafe def project (rt : Run.Runtime) (run : Evaluation.Request → IO LayerAnsw
   let mut errs := #[]
   for (immediate, group) in [(true, now), (false, later)] do
     for job in group do
+      if let some p := progress then
+        if !(← p.current) then return none
       match job with
       | .layer kind request =>
         match Skinny.layer m.doc m.library request.expression with
         | .error f => out := out.push (.layer kind request (.failed f.message))
         | .ok (commands, term) =>
-          let (answer, next) ← Evaluation.ask run layers ⟨commands, term⟩
+          let q : Evaluation.Request := ⟨commands, term⟩
+          let maybeAnswer ← match progress with
+            | some p =>
+              if immediate then some <$> Evaluation.ask run layers q
+              else
+                match layers.find? (fun x => decide (x.1 = q)) with
+                | some (_,answer) => pure (some (answer,(q,answer) :: layers))
+                | none => do
+                  let prior := out.toList
+                  let priorErrors := errs.toList
+                  let ctx : NativeField.Progress := ⟨p.generation,p.current,fun count total gs =>
+                    p.publish (prior ++ [.layer kind request (.progress p.generation count total gs)]) priorErrors⟩
+                  let answer ← runLayerMaybeProgress rt cache q (some ctx)
+                  return answer.map (fun a => (a,(q,a) :: layers))
+            | none => some <$> Evaluation.ask run layers q
+          let some (answer, next) := maybeAnswer | return none
           layers := next
           layerCount := layerCount + 1
           let result : LayerResult := match answer with
@@ -299,10 +336,22 @@ unsafe def project (rt : Run.Runtime) (run : Evaluation.Request → IO LayerAnsw
               out := out.push (.computed source v (f v))
     if immediate && !group.isEmpty then
       publish out.toList errs.toList
+  if let some p := progress then
+    if !(← p.current) then return none
   cache.modify fun p => {p with
     functions := Evaluation.keep functions functionCount
     layers := Evaluation.keep layers layerCount}
-  return (out.toList, errs.toList)
+  return some (out.toList, errs.toList)
+
+/-- Existing synchronous and standalone callers retain the original final
+answer API, with no progressive effect or cancellation. -/
+unsafe def project (rt : Run.Runtime) (run : Evaluation.Request → IO LayerAnswer)
+    (cache : IO.Ref Projections) (m : Model) (now later : List Job)
+    (publish : List ProjectionAnswer → List (CellId × String) → IO Unit) :
+    IO (List ProjectionAnswer × List (CellId × String)) := do
+  let some result ← projectMaybe rt run cache m now later publish none
+    | throw (IO.userError "Synchronous projection was cancelled")
+  return result
 
 /-- A clipboard: the window's, or one that stands in for it. -/
 structure Clipboard where
@@ -535,10 +584,26 @@ projection work gets the first frame. Waiting for arbitrary Lean code is
 bounded so even a diverging partial definition leaves the window usable.
 Explicit async work and notebook evaluations never delay that frame. -/
 
+/-- A partial image is never carried across model generations. -/
+def isProgress : ProjectionAnswer → Bool
+  | .layer _ _ (.progress ..) => true
+  | _ => false
+
+/-- Ephemeral layout removal, not a document or undo change. -/
+def clearProgress (m : Model) : Model × Bool :=
+  Protocol.applyEval m m.results (m.layouts.val.filter fun a => !isProgress a) m.projectionErrors.val
+
+structure ProgressReply where
+  sequence : Nat
+  output : Protocol.EvalOutput
+
 structure Running where
   sampleUntil : Nat
   first : Option (Task (Option Protocol.EvalOutput))
-  final : Task (Except IO.Error Protocol.EvalOutput)
+  final : Task (Except IO.Error (Option Protocol.EvalOutput))
+  generation : Nat
+  progress : Std.Mutex (Option ProgressReply)
+  lastProgress : Nat := 0
 
 /-- Only one worker writes the definition index. An obsolete worker can
 still finish indexing. Its picker answer is discarded. -/
@@ -551,9 +616,10 @@ structure AsyncEval where
   queued : IO.Ref (Option Model)
   index : IO.Ref Completion.Index
   picker : IO.Ref (Option PickerWork)
+  generation : Std.Mutex Nat
 
 def AsyncEval.new : IO AsyncEval := do
-  return ⟨← IO.mkRef none, ← IO.mkRef none, ← IO.mkRef {}, ← IO.mkRef none⟩
+  return ⟨← IO.mkRef none, ← IO.mkRef none, ← IO.mkRef {}, ← IO.mkRef none, ← Std.Mutex.new 0⟩
 
 def AsyncEval.busy (a : AsyncEval) : IO Bool := do
   return (← a.task.get).isSome || (← a.queued.get).isSome || (← a.picker.get).isSome
@@ -590,22 +656,35 @@ def AsyncEval.withPicker (a : AsyncEval) (rt : Run.Runtime) (pass : Model × Boo
     a.picker.set (some ⟨task, true⟩)
   return ({ m with pickerReply := .checking }, changed || (m.pickerReply matches .waiting))
 
-/-- Take a reply at most once. A final reply also retires any unconsumed
-first frame for that pass. -/
+/-- Take a reply at most once. Completion supersedes the latest mailbox;
+only the worker writes it, and the owner remembers the consumed sequence.
+Each publication also crosses the existing stale-document guard. -/
 def AsyncEval.poll (a : AsyncEval) (m : Model) : IO (Model × Bool) := do
   let some running ← a.task.get | return (m, false)
+  let mut running := running
+  let current := (← a.generation.atomically get) == running.generation
   if ← IO.hasFinished running.final then
     a.task.set none
     match running.final.get with
-    | .ok out => return Protocol.finished m (← a.queued.get) out
+    | .ok (some out) =>
+      if current then return Protocol.finished m (← a.queued.get) out
+      else return (m,false)
+    | .ok none => return if current then clearProgress m else (m,false)
     | .error e =>
       IO.eprintln s!"Evaluation failed: {e}"
-      return (m, false)
+      return if current then clearProgress m else (m,false)
   if let some first := running.first then
     if ← IO.hasFinished first then
-      a.task.set (some { running with first := none })
-      if let some out := first.get then
-        return Protocol.finished m (← a.queued.get) out
+      running := {running with first := none}
+      a.task.set (some running)
+      if current then
+        if let some out := first.get then
+          return Protocol.finished m (← a.queued.get) out
+  if current then
+    if let some reply ← running.progress.atomically get then
+      if reply.sequence > running.lastProgress then
+        a.task.set (some {running with lastProgress := reply.sequence})
+        return Protocol.finished m (← a.queued.get) reply.output
   return (m, false)
 
 /-- Collect motion while the current picture finishes. Always break for
@@ -641,34 +720,49 @@ unsafe def AsyncEval.sample (a : AsyncEval) (give : Effects)
   let outside ← give.respond moved
   return ((w.edited (moved.emitted ++ outside)).settled, true)
 
-/-- Preserve the last picture of a deferred job while its new inputs
-are being evaluated. Opening another document clears these answers. -/
+/-- Complete deferred pictures retain the previous-picture behavior. -/
+def sameProjection (a b : ProjectionAnswer) : Bool :=
+  match a,b with
+  | .layer ka ja _, .layer kb jb _ => ka == kb && ja == jb
+  | .computed sa ra _, .computed sb rb _ => sa == sb && ra == rb
+  | _,_ => false
+
 def interim (m : Model) (layouts : List ProjectionAnswer) (errors : List (CellId × String)) :
     Protocol.EvalOutput :=
-  let previous := m.layouts.val.filter fun
+  let previous := m.layouts.val.filter fun answer =>
+    !isProgress answer && !(layouts.any (sameProjection answer)) &&
+    (match answer with
     | .layer _ job _ => job.deferred
-    | .computed source .. => source.kind? == some Kinds.async
+    | .computed source .. => source.kind? == some Kinds.async)
   ⟨m.results, layouts ++ previous, errors⟩
 
 unsafe def startPass (rt : Run.Runtime) (memo : Memo) (cache : IO.Ref Projections)
-    (m : Model) : IO Running := do
+    (m : Model) (active : Std.Mutex Nat) (generation : Nat) : IO Running := do
   let (now, later) := (jobs m).partition (!·.deferred)
-  -- During a number drag give a deferred picture a chance to land.
-  -- The budget belongs to the pass, even if it spans several frames.
   let sampleUntil ← if m.scrub.isSome && later.any (· matches .layer ..) then
       pure ((← IO.monoMsNow) + 55)
     else pure 0
   let first ← IO.Promise.new
+  let progress ← Std.Mutex.new (none : Option ProgressReply)
+  let sequence ← IO.mkRef 0
+  let pass : PassProgress := ⟨generation,active,fun layouts errors => do
+    if (← active.atomically get) == generation then
+      let n := (← sequence.get)+1
+      sequence.set n
+      let reply : ProgressReply := ⟨n,interim m layouts errors⟩
+      progress.atomically (set (some reply))⟩
   let final ← IO.asTask do
-    let (layouts, errors) ← project rt (runLayerCached rt cache) cache m now later fun layouts errors =>
-      first.resolve (interim m layouts errors)
+    let some (layouts, errors) ← projectMaybe rt (runLayerCached rt cache) cache m now later
+        (fun layouts errors => first.resolve (interim m layouts errors)) (some pass) | return none
+    if !(← pass.current) then return none
     let results ← evaluate rt memo m
-    return (⟨results, layouts, errors⟩ : Protocol.EvalOutput)
-  if now.isEmpty then return ⟨sampleUntil, none, final⟩
+    if !(← pass.current) then return none
+    return some (⟨results, layouts, errors⟩ : Protocol.EvalOutput)
+  if now.isEmpty then return ⟨sampleUntil, none, final,generation,progress,0⟩
   let untilMs := (← IO.monoMsNow) + 32
   while !(← first.isResolved) && !(← IO.hasFinished final) && (← IO.monoMsNow) < untilMs do
     IO.sleep 1
-  return ⟨sampleUntil, some first.result?, final⟩
+  return ⟨sampleUntil, some first.result?, final,generation,progress,0⟩
 
 /-- Coalesce edits while a pass is running. Both its first and its final
 reply cross the same supersession check. -/
@@ -676,14 +770,17 @@ unsafe def editsAsync (rt : Run.Runtime) (memo : Memo) (cache : IO.Ref Projectio
     (files : Files) (dialogs : Dialogs) (clipboard : Clipboard) : Effects := ⟨clipboard.set, fun m => do
   let pass ← syncPass files dialogs clipboard m
   let (m, changed) ← async.withPicker rt pass
+  let (m, cleared) := if m.stale then clearProgress m else (m,false)
+  if m.stale then
+    async.generation.atomically (modify (·+1))
+    async.queued.set (some m)
   let (m, received) ← async.poll m
-  if m.stale then async.queued.set (some m)
-  let changed := changed || received || m.stale
+  let changed := changed || cleared || received || m.stale
   let m := { m with stale := false }
   if (← async.task.get).isNone then
     if let some qm ← async.queued.get then
       async.queued.set none
-      let running ← startPass rt memo cache qm
+      let running ← startPass rt memo cache qm async.generation (← async.generation.atomically get)
       async.task.set (some running)
       if running.first.isSome then
         let (m, ready) ← async.poll m

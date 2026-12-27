@@ -22,6 +22,9 @@ column_module = "Progred/ColumnSpecialization.lean"
 links_path = "studies/wasm-port/recovery/production-column-links.json"
 stock_path = "studies/wasm-port/recovery/production-stock-transforms.json"
 stock_checks = "Spike/StockMemoChecks.lean"
+progressive_path = "studies/wasm-port/recovery/production-progressive-transforms.json"
+progressive_module = "Progred/ProgressiveRaster.lean"
+progressive_tested = "0f363af206d5087e814d8bf5c2ba6f239640ea83"
 
 def git(*args):
     return subprocess.check_output(["git", "-C", str(repo), *args])
@@ -34,13 +37,18 @@ links = json.loads(links_bytes)
 stock_bytes = git("show", "HEAD:" + stock_path)
 assert stock_bytes == (repo / stock_path).read_bytes()
 stock_transforms = json.loads(stock_bytes)
+progressive_bytes = git("show", "HEAD:" + progressive_path)
+assert progressive_bytes == (repo / progressive_path).read_bytes()
+progressive_transforms = json.loads(progressive_bytes)
+progressive_names = {"Progred/Display.lean", "Progred/Boxed.lean", "Progred/NativeField.lean", "Progred/Outside.lean"}
+assert {t["file"] for t in progressive_transforms} == progressive_names
 assert {t["file"] for t in stock_transforms} == expected | {"Progred/CAD.lean"}
 assert {t["file"] for t in memo_transforms} == expected | {"lakefile.lean"}
 assert {t["file"] for t in column_transforms} == {"Progred/CAD.lean", "lakefile.lean"}
 assert {t["file"] for t in links} == {"Progred/Prelude.lean", "Progred/Outside.lean"}
 updated = {}
 
-for t in memo_transforms + column_transforms + links + stock_transforms:
+for t in memo_transforms + column_transforms + links + stock_transforms + progressive_transforms:
     name = t["file"]
     if name == "lakefile.lean":
         continue  # the 32-bit source archive does not include Lake
@@ -65,16 +73,37 @@ assert updated[symbolic] == git("show", base + ":" + symbolic)
 # The same exact native regression module runs on the generated Wasm Worker.
 updated[stock_checks] = git("show", "HEAD:" + stock_checks)
 assert updated[stock_checks] == (repo / stock_checks).read_bytes()
-assert set(updated) == expected | {"Progred/CAD.lean", column_module, symbolic, stock_checks}
+# Exact independently verified stage kernel and generation/coverage helpers.
+# Production uses the same core before study-only require/tests.
+stage_source = git("show", progressive_tested + ":studies/progred-progressive-profile/ProgressiveBench.lean")
+marker = b"def require"
+assert stage_source.count(marker) == 1
+stage_core = stage_source.split(marker, 1)[0]
+stage_core = stage_core.replace(b"import Progred.CamExport\nimport Lean.Data.Json\n", b"import Progred.CAD\n", 1)
+stage_core = stage_core.replace(b"open Lean Progred\nnamespace Progred.ProgressiveBench", b"namespace Progred.ProgressiveRaster", 1)
+# The production cancellation callback is mutex-guarded by the owner,
+# unlike the isolated sequential benchmark's plain generation Ref.
+old = b"def finishStage (active : IO.Ref Nat) (state : State)"
+new = b"def finishStage (isCurrent : IO Bool) (state : State)"
+assert stage_core.count(old) == 1
+stage_core = stage_core.replace(old, new, 1)
+old = b"if (\xe2\x86\x90 active.get) != s.generation then return none"
+new = b"if !(\xe2\x86\x90 isCurrent) then return none"
+assert stage_core.count(old) == 3
+stage_core = stage_core.replace(old, new)
+updated[progressive_module] = stage_core + b"\nend Progred.ProgressiveRaster\n"
+assert set(updated) == expected | {"Progred/CAD.lean", column_module, symbolic, stock_checks, progressive_module} | progressive_names
 
 # Validate the entire transaction before writing any changed file.
 for name, result in updated.items():
     production = git("show", "HEAD:" + name)
-    assert result == production == (repo / name).read_bytes(), "Production memo/columns differ: " + name
+    assert result == production == (repo / name).read_bytes(), "Production memo/columns/stock/progressive differ: " + name
 manifest = {
     "base": base, "testedMigration": tested, "testedColumnMigration": column_tested,
     "productionColumnLinks": sha256(links_bytes).hexdigest(),
     "productionStockTransforms": sha256(stock_bytes).hexdigest(),
+    "testedProgressiveSource": progressive_tested,
+    "productionProgressiveTransforms": sha256(progressive_bytes).hexdigest(),
     "productionCommit": git("rev-parse", "HEAD").decode().strip(),
     "files": {name: sha256(result).hexdigest() for name, result in sorted(updated.items())}
 }

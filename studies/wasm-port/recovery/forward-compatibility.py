@@ -26,8 +26,19 @@ replace_exact('Progred/WasmSession.lean','''      ("dirty", toJson s.window.m.di
     let w ← Outside.batch''','''      ("dirty", toJson s.window.m.dirty)])
   else if op == "checkCncFixture" then
     emit (← WasmForwardChecks.checkCncFixture s.runtime s.window.m.doc)
+  else if op == "checkProgressiveReference" then
+    emit (← WasmForwardChecks.checkProgressiveReference s.runtime s.window.m.doc)
   else
     let w ← Outside.batch''')
+# Current-only actual scene metadata. Historical baseline has no progress variant.
+replace_exact('Progred/WasmSession.lean',
+  '   ("slim", toJson (w.m.preset == .slim)), ("busy", toJson busy),\n',
+  '''   ("slim", toJson (w.m.preset == .slim)), ("busy", toJson busy),
+   ("progressive", .arr ((w.m.layouts.val.filterMap fun
+      | .layer _ _ (.progress g n total _) => some (Json.mkObj
+          [("generation",toJson g),("samples",toJson n),("total",toJson total)])
+      | _ => none).toArray)),
+''')
 
 # Diagnostic, current profile only: distinguish parsing, canonical file
 # serialization, effect evaluation/layout, packet construction and JSON output.

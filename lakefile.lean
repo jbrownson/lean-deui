@@ -210,6 +210,10 @@ lean_exe stock_memo_check where
   root := `Spike.StockMemoCheck
   supportInterpreter := true
 
+lean_exe progressive_input_check where
+  root := `Spike.ProgressiveInputCheck
+  supportInterpreter := true
+
 /-- Native editor process with JSON/Canvas screen transport. -/
 lean_exe progred_web where
   root := `Progred.WebMain

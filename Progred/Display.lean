@@ -168,6 +168,8 @@ inductive DrawingLayer where
 
 inductive LayerResult where
   | ready (shapes : List Graphic)
+  /-- Ephemeral labelled picture; never a final syntax answer. -/
+  | progress (generation samples total : Nat) (shapes : List Graphic)
   | failed (message : String)
   deriving DecidableEq, Inhabited
 

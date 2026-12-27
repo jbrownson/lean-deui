@@ -27,7 +27,8 @@ cad=slug=='fidget-cube'
 reader=slug=='editor-source'
 domain=slug in ('nonogram','evidence','programmable-slice') or reader
 text_backend='browser' if parse_qs(urlsplit(target).query).get('text')==['browser'] else 'fallback'
-prefix='editor-cnc' if cad else 'editor-'+slug if domain else 'editor'
+progressive=parse_qs(urlsplit(target).query).get('progressive')==['1']
+prefix='editor-progressive' if progressive else ('editor-cnc' if cad else 'editor-'+slug if domain else 'editor')
 with sync_playwright() as p:
     local=Path.cwd()/'browser-deb/root/usr/lib/chromium/chromium-headless-shell'
     exe=os.getenv('CHROMIUM',str(local) if local.exists() else p.chromium.executable_path)

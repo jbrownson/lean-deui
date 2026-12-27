@@ -441,6 +441,7 @@ def drawingLayers (answers : List ProjectionAnswer) (width height : Nat)
   let results := layers.map (layerResult answers)
   let graphics := results.flatMap fun
     | some (.ready gs) => gs
+    | some (.progress _ _ _ gs) => gs
     | _ => []
   let problem := results.findSome? fun
     | some (.failed message) => some (Display.brief message)
