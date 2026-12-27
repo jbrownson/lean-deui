@@ -1,0 +1,104 @@
+name: Progred exact analytic Wasm F64 CPU kernel study
+on:
+  push:
+    branches: [dot/complete-progred]
+    paths:
+      - '.github/workflows/progred-field-wasm-kernel.yml'
+      - 'studies/progred-field-wasm-kernel/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: progred-field-wasm-kernel-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  native:
+    if: github.ref == 'refs/heads/dot/complete-progred'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      LEAN_NUM_THREADS: "2"
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0, persist-credentials: false}
+      - name: Generated Wasm binary self-test before native compilation
+        run: |
+          node --version
+          node studies/progred-field-wasm-kernel/compare.cjs --self-test
+      - name: Stage pinned actual editor source
+        run: |
+          set -euo pipefail
+          snapshot=0f363af206d5087e814d8bf5c2ba6f239640ea83
+          mkdir kernel-native
+          git archive "$snapshot" | tar -xf - -C kernel-native
+          mkdir -p kernel-native/kernel-evidence
+          printf '%s\n' "$snapshot" > kernel-native/kernel-evidence/source-commit.txt
+          git rev-parse "$snapshot^{tree}" > kernel-native/kernel-evidence/source-tree.txt
+          git show "$snapshot:examples/fidget-cube.gid" | cmp - kernel-native/examples/fidget-cube.gid
+          test ! -e kernel-native/Spike/GeometryKernelExport.lean
+          cp studies/progred-field-wasm-kernel/GeometryKernelExport.lean kernel-native/Spike/GeometryKernelExport.lean
+          cat >> kernel-native/lakefile.lean <<'EOF'
+
+          /-- Isolated native analytic F64 field and raster reference exporter. -/
+          lean_exe geometry_kernel_export where
+            root := `Spike.GeometryKernelExport
+            supportInterpreter := true
+          EOF
+          (
+            cd kernel-native
+            sha256sum lean-toolchain lakefile.lean Spike/GeometryKernelExport.lean Progred/CamExport.lean Progred/Symbolic.lean Progred/CAD.lean Progred/Prelude.lean examples/fidget-cube.gid > kernel-evidence/input-sha256.txt
+          )
+      - name: Host prerequisites
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends build-essential zstd libharfbuzz-dev libicu-dev pkg-config
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/lean-4.34.0-linux.tar.zst
+          key: lean-native-caaa98356098c85dc0fcbbd28e1ec66f39eb6551829972b752ff20e1286b646b
+      - name: Verify exact official native toolchain
+        run: |
+          set -euo pipefail
+          test "$(cat kernel-native/lean-toolchain)" = 'leanprover/lean4:v4.34.0'
+          archive="$RUNNER_TEMP/lean-4.34.0-linux.tar.zst"
+          if [ ! -f "$archive" ]; then
+            curl --fail --location --retry 3 https://github.com/leanprover/lean4/releases/download/v4.34.0/lean-4.34.0-linux.tar.zst --output "$archive"
+          fi
+          echo "caaa98356098c85dc0fcbbd28e1ec66f39eb6551829972b752ff20e1286b646b  $archive" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/lean-native"
+          tar --zstd -xf "$archive" -C "$RUNNER_TEMP/lean-native" --strip-components=1
+          "$RUNNER_TEMP/lean-native/bin/lean" --version | grep -F 'version 4.34.0'
+          echo "$RUNNER_TEMP/lean-native/bin" >> "$GITHUB_PATH"
+      - name: Build actual structured field and exact Lean reference
+        working-directory: kernel-native
+        run: |
+          set -euo pipefail
+          lean --version | tee kernel-evidence/lean-version.txt
+          lake build geometry_kernel_export 2>&1 | tee kernel-evidence/native-build.log
+          .lake/build/bin/geometry_kernel_export examples/fidget-cube.gid kernel-evidence 2>&1 | tee kernel-evidence/native-export.log
+          sha256sum -c kernel-evidence/input-sha256.txt
+      - name: Actual FIELD1 direct JS versus generated Wasm CPU comparison
+        run: |
+          set -euo pipefail
+          node --version | tee kernel-native/kernel-evidence/node-version.txt
+          sha256sum studies/progred-field-wasm-kernel/kernel.cjs studies/progred-field-wasm-kernel/compare.cjs > kernel-native/kernel-evidence/study-sha256.txt
+          node studies/progred-field-wasm-kernel/compare.cjs kernel-native/kernel-evidence 2>&1 | tee kernel-native/kernel-evidence/comparison.log
+          python3 - <<'PY'
+          import json
+          p=json.load(open("kernel-native/kernel-evidence/verified-wasm.json"))
+          assert p["verified"] and len(p["cases"])==3
+          for c in p["cases"]:
+            assert c["samplesChecked"]==304128 and c["bracketsChecked"]==18432
+            assert len(c["materialChecks"])==2 and c["binaryBytes"]>0
+            assert all(x[k]["pixelsChecked"]==9216 and x[k]["rgbaBytesChecked"]==36864
+                       for x in c["materialChecks"] for k in ["js","wasm"])
+            assert len(c["trace"]["js"]["allMs"])==7 and len(c["raster"]["wasm"]["allMs"])==7
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: progred-field-wasm-kernel-evidence
+          retention-days: 3
+          compression-level: 3
+          if-no-files-found: warn
+          path: kernel-native/kernel-evidence/
