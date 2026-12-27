@@ -454,7 +454,7 @@ private def referenceLine (l : Look) (inside : Pixels) (m : Model) (u : Graph.Us
 rows as fit. The footer and extra padding yield to the first result. -/
 def browserCapacity (l : Look) (height : Pixels) (view : BrowseView) : Nat :=
   let row := bandHeight l 26 + (if showLocation l height view then bandHeight l 20 else 0)
-  let room := if view == .sourceWorkspace then browserRoom l height - l.density.px 52
+  let room := if view == .sourceWorkspace || view.isCheck then browserRoom l height - l.density.px 52
     else browserRoom l height
   min 12 (max 1 (room.count / row.count))
 
@@ -473,6 +473,11 @@ def browserCard (l : Look) (width height : Pixels) (m : Model) (b : Browser) : B
       let source := (m.doc.root.bind (·.field? LeanData.sourceFile)).bind Value.text?
       (source.map (· ++ " · ")).getD "" ++ "Outline"
     | .sourceWorkspace => "Trusted Lean workspace · import snapshot"
+    | .checkLean => "Check current authoritative GID"
+    | .checkResults report => Graph.checkTitle report
+    | .checkDiagnostic report index =>
+      (report.diagnostics[index]?.map fun diagnostic =>
+        Graph.severityLabel diagnostic.severity ++ " · " ++ Graph.diagnosticLocation diagnostic).getD "Diagnostic"
     | .libraries => "Libraries"
     | .libraryFile path => Graph.fileName path ++ "  ·  Read-only"
     | .definition c steps =>
@@ -483,11 +488,12 @@ def browserCard (l : Look) (width height : Pixels) (m : Model) (b : Browser) : B
     | .rename _ => "Rename"
     | .references c => "References to " ++ m.doc.shown m.library c
   let gap := d.px 4
-  let back := if b.history.isEmpty && (b.view == .catalog || b.view == .outline || b.view == .sourceWorkspace)
+  let back := if b.history.isEmpty && (b.view == .catalog || b.view == .outline || b.view == .sourceWorkspace || b.view == .checkLean ||
+    (b.view matches .checkResults _))
     then [] else [("Back", Model.browserBack)]
   let buttons := if b.view == .catalog then [("Libraries", Model.browserLibraries)]
     else if b.view == .libraries then [("All", Model.browserCatalog)] else []
-  let actions := back ++ buttons ++ [("Close", Prompt.cancelTag)]
+  let actions := back ++ buttons ++ [(if b.view == .checkLean then "Cancel" else "Close", Prompt.cancelTag)]
   let limit := Pixels.ofDevice ((inside.count - (actions.length - 1) * gap.count) / actions.length)
   let controls := actions.map fun (text, tag) => button l text tag false limit
   let controlsWidth := (Extent.beside .baseline gap (Box.naturals controls)).width
@@ -508,25 +514,43 @@ def browserCard (l : Look) (width height : Pixels) (m : Model) (b : Browser) : B
       let name := shortened l room row.name
       .marked (.prompt (Model.browserRow + i)) <| l.band inside 26 fun given =>
         (if active then [filled given Editor.chosen] else []) ++
-          [l.words (d.px 8) (if active then .name else .ink) name,
+          [l.words (d.px 8) (if active && !(row.target matches .messageLine) then .name else .ink) name,
            l.words (inside - d.px 8 - l.wide detail) .dim detail]
   let entries := if rows.isEmpty then
       [l.band inside 26 fun _ =>
-        [l.words (d.px 8) .dim (if b.query.text.isEmpty then "No entries" else "No matches")]]
+        [l.words (d.px 8) .dim (if b.query.text.isEmpty then
+          if b.view matches .checkResults _ then "No diagnostics" else "No entries"
+        else "No matches")]]
     else ((rows.drop first).take capacity).zipIdx.map fun (row, i) => line row (first + i)
   let count := if rows.isEmpty then "0" else s!"{b.choice + 1} / {rows.length}"
   let hint := if b.view == .sourceWorkspace then "Type to filter · ↑ ↓ select · Return import · Esc close"
+    else if b.view == .checkLean then "Return to check · Esc cancel"
+    else if b.view.isCheck then "Type to filter · ↑ ↓ select · Return open · Esc close"
     else "Type to filter   ·   ↑ ↓ select   ·   Return open   ·   Esc close"
-  let notice := if b.view == .sourceWorkspace then
-    [l.band inside 20 fun _ => [l.words 0 .dim
-      (shortened l inside "Import runs trusted Lean code. Opens an untitled GID snapshot.")]]
-    else []
+  let note (text : String) : Box Target :=
+    l.band inside 20 fun _ => [l.words 0 .dim (shortened l inside text)]
+  let notice := match b.view with
+    | .sourceWorkspace => [note "Import runs trusted Lean code. Opens an untitled GID snapshot."]
+    | .checkLean =>
+      [note "Trusted Lean elaboration can execute compile-time code.",
+       note "Checks the unsaved graph directly. No document write or .olean output."]
+    | .checkResults report =>
+      [note (Graph.checkSummary report),
+       note ((report.moduleName.getD "Unknown module") ++ " · graph snapshot, not live verification")]
+    | .checkDiagnostic report index =>
+      match report.diagnostics[index]? with
+      | some diagnostic =>
+        [note ((diagnostic.range.map (·.file)).getD "No reliable source location"),
+         note (if diagnostic.truncated then "Message was bounded at the compiler reply." else "Copy diagnostic for exact full message.")]
+      | none => []
+    | _ => []
   let problem := b.problem.toList.map fun text =>
     l.band inside 20 fun _ => [l.words 0 .error (shortened l inside text)]
   let footer := l.band inside 20 fun _ =>
     [l.words 0 .dim (shortened l (inside - l.wide count - d.px 12) hint),
      l.words (inside - l.wide count) .dim count]
-  let content := [header, pathField l inside b.query] ++ (if short then [] else notice ++ problem) ++ [stack 0 entries]
+  let query := if b.view.searchable then [pathField l inside b.query] else []
+  let content := [header] ++ query ++ (if short then [] else notice ++ problem) ++ [stack 0 entries]
   if short then l.carded (.pad pad 0 pad 0 (stack (d.px 2) content))
   else l.carded (.pad pad (d.px 10) pad (d.px 8) (stack (d.px 6) (content ++ [footer])))
 

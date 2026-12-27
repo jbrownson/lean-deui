@@ -62,7 +62,7 @@ jobs:
           mkdir -p evidence
           lean --version | tee evidence/lean-version.txt
           brew list --versions harfbuzz icu4c@78 | tee evidence/text-versions.txt
-          lake build progred progred_play progred_lean progred_integrity native_deps_check native_source_workspace_check Progred native_exact_field_check
+          lake build progred progred_play progred_lean progred_integrity native_deps_check native_source_workspace_check Progred native_exact_field_check native_check_ui_check
           file .lake/build/bin/{progred,progred_play,progred_lean,native_deps_check} | tee evidence/architecture.txt
           lipo .lake/build/bin/progred -verify_arch arm64
           otool -L .lake/build/bin/progred | tee evidence/editor-links.txt
@@ -80,6 +80,8 @@ jobs:
           tail -n +2 "$work/response" > "$work/reader.gid"
           .lake/build/bin/progred_lean export "$work/reader.gid" "$work/ProjectionFields.lean"
           cmp Progred/ProjectionFields.lean "$work/ProjectionFields.lean"
+          check_work="$(mktemp -d "$RUNNER_TEMP/progred-native-check.XXXXXX")"
+          bash scripts/native-lean-check-test.sh "$PWD/evidence/native-lean-check" "$check_work" linked-main
           # No SDL video init or Metal adapter in mandatory acceptance.
           # Actual GUI proof requires a graphical Mac, not a dummy driver.
       - uses: actions/upload-artifact@v4

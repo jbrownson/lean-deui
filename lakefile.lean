@@ -304,3 +304,8 @@ lean_exe nat_append_ui_check where
 lean_exe native_source_workspace_check where
   root := `Spike.NativeSourceWorkspaceCheck
   supportInterpreter := true
+
+/-- Actual native explicit authoritative check, dirty graph and diagnostics. -/
+lean_exe native_check_ui_check where
+  root := `Spike.NativeCheckUICheck
+  supportInterpreter := true

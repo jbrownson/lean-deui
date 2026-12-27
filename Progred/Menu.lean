@@ -1,6 +1,7 @@
 import Deui.Field
 import Progred.Gid
 import Progred.AppendNatDraft
+import Progred.CheckReport
 
 /-!
 What the editor can be asked to do, by a key or from the menu bar: the
@@ -65,6 +66,7 @@ inductive Command where
   | goBack
   | switchPane
   | appendNat
+  | checkLean
   | sourceWorkspace
   | browseOutline
   | example (which : Example)
@@ -101,6 +103,7 @@ def label : Command → String
   | .openBeside => "Open Selection Beside"
   | .switchPane => "Switch Pane"
   | .appendNat => "Append Nat declaration…"
+  | .checkLean => "Check authoritative Lean document…"
   | .sourceWorkspace => "Read trusted Lean workspace…"
   | .browseOutline => "Notebook Outline…"
   | .example .tour => "Editor Tour"
@@ -144,6 +147,7 @@ def shortcut : Command → Char × Bool
   | .splitPane => ('\\', false)
   | .switchPane => ('\\', true)
   | .appendNat => ('n', true)
+  | .checkLean => ('k', true)
   | .sourceWorkspace => ('o', true)
   | .browseOutline => ('j', false)
   | .example .tour => ('4', false)
@@ -183,7 +187,7 @@ def all : List Menu := [
   ⟨"File", [.command .new, .command .open_, .command .sourceWorkspace, .separator, .command .save, .command .saveAs, .separator,
     .command .quit]⟩,
   ⟨"Edit", [.command .undo, .command .redo, .separator, .command .cut, .command .copy, .command .paste,
-    .separator, .command .selectParent, .command .selectAll, .separator, .command .appendNat]⟩,
+    .separator, .command .selectParent, .command .selectAll, .separator, .command .appendNat, .command .checkLean]⟩,
   ⟨"View", [.command .presetAll, .command .presetPlain, .command .presetRaw,
     .command .toggleProjection, .separator,
     .command .splitPane, .command .switchPane, .command .openBeside, .separator, .command .collapse, .command .expand, .separator, .command .presetSlim]⟩,
@@ -234,12 +238,24 @@ inductive BrowseView where
   | catalog
   | outline
   | sourceWorkspace
+  | checkLean
+  | checkResults (report : CheckReport)
+  | checkDiagnostic (report : CheckReport) (index : Nat)
   | libraries
   | libraryFile (path : String)
   | definition (cell : CellId) (steps : TreePath := [])
   | references (cell : CellId)
   | rename (cell : CellId)
   deriving DecidableEq
+
+/-- A trusted check confirmation is a choice, not a search field. -/
+def BrowseView.searchable : BrowseView → Bool
+  | .checkLean => false
+  | _ => true
+
+def BrowseView.isCheck : BrowseView → Bool
+  | .checkLean | .checkResults _ | .checkDiagnostic _ _ => true
+  | _ => false
 
 structure BrowsePage where
   view : BrowseView := .catalog
@@ -254,7 +270,8 @@ structure Browser extends BrowsePage where
   deriving DecidableEq
 
 def Browser.typed (b : Browser) (f : Deui.Field) : Browser :=
-  if f.text == b.query.text then { b with query := f }
+  if !b.view.searchable then b
+  else if f.text == b.query.text then { b with query := f }
   else { b with query := f, choice := 0, start := 0, problem := none }
 
 def Browser.firstRow (b : Browser) (capacity count : Nat) : Nat :=

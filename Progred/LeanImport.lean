@@ -84,7 +84,7 @@ structure ImportResult where
 declaration identifier, not from its first source line. In particular,
 doc comments and attributes may precede the keyword, and an anonymous
 or unfamiliar command falls back rather than guessing a name. -/
-private def declarationHeading? (source : ByteArray) (stx : Syntax) : Option String := do
+def declarationHeading? (source : ByteArray) (stx : Syntax) : Option String := do
   guard (stx.isOfKind ``Parser.Command.declaration)
   let declaration ← stx.getArgs.find? (fun child =>
     child.getArgs.any (·.isOfKind ``Parser.Command.declId))

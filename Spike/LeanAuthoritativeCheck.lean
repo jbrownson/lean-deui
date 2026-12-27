@@ -171,6 +171,10 @@ unsafe def verifyEditor (src editorPath out : System.FilePath) : IO Unit := do
     doc.find? Builtin.library p == some (.text "1e-12"))
     | throw (IO.userError "Missing actual source-backed tolerance")
   let rootFocus ← getOK (focusAt doc commandPath)
+  let .cell declarationId := rootFocus.place.start
+    | throw (IO.userError "Expected stable imported declaration cell")
+  check ((doc.definition? declarationId).bind (·.field? Kinds.name) == some (.text "def unitDirection"))
+    "Actual doc-commented declaration must have canonical initial Outline label"
   let rt ← Run.Runtime.load
   let memo ← IO.mkRef []
   let projections ← IO.mkRef ({} : Outside.Projections)

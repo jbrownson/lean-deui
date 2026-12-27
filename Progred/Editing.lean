@@ -1726,6 +1726,7 @@ structure BrowseReply where
   copy : Option String := none
   paste : Bool := false
   source : Option String := none
+  check : Bool := false
 
 def browseReply (r : Reading) (m : Model) (answer : BrowseReply) : Model :=
   match answer.visit with
@@ -1736,7 +1737,8 @@ def browseReply (r : Reading) (m : Model) (answer : BrowseReply) : Model :=
   | none =>
     { m with prompt := some (.browse answer.browser), menu := none, drag := none,
              copied := answer.copy.map Clip.plain <|> m.copied, pasteAsked := answer.paste || m.pasteAsked,
-             openAsked := answer.source.map OpenRequest.source <|> m.openAsked }
+             openAsked := answer.source.map OpenRequest.source <|> m.openAsked,
+             checkAsked := answer.check || m.checkAsked }
 
 def browseRows (m : Model) (b : Browser) : List Graph.Row :=
   let rows := Graph.rows m b.view
@@ -1776,11 +1778,13 @@ def chooseRow (r : Reading) (m : Model) (b : Browser) (index : Nat) : BrowseRepl
       { browser := { b.enter (.rename c) with query := field } }
     | .inspect view => { browser := b.enter view }
     | .openDefinition f =>
-      let selection := if b.view == .outline then none else some f.path
+      let selection := if b.view == .outline || b.view.isCheck then none else some f.path
       { browser := b, visit := some ⟨some f, selection⟩ }
     | .showUse u => { browser := b, visit := some (useVisit r m u.path) }
     | .copy text => { browser := b, copy := some text }
     | .openSource path => { browser := { b with problem := none }, source := some path }
+    | .runCheck => { browser := b, check := m.nativeCheck && LeanData.isAuthoritative m.doc }
+    | .messageLine => { browser := b }
 
 def browserBack : Nat := 3
 def browserCatalog : Nat := 4
@@ -1810,7 +1814,9 @@ def browseKey (r : Reading) (m : Model) (b : Browser) (code mods : UInt32) : Bro
     else match fieldKey b.query code mods with
       | some (field, copy) => { browser := b.typed field, copy }
       | none => { browser := b }
-  if b.view matches .rename _ then edit ()
+  if b.view == .checkLean then
+    if code == keyReturn then chooseRow r m b b.choice else { browser := b }
+  else if b.view matches .rename _ then edit ()
   else if code == keyReturn then chooseRow r m b b.choice
   else if code == keyUp || code == keyDown then
     let last := (m.browseRows b).length - 1
@@ -1819,7 +1825,7 @@ def browseKey (r : Reading) (m : Model) (b : Browser) (code mods : UInt32) : Bro
   else if code == keyBackspace && b.query.text.isEmpty || command && code == '['.toNat.toUInt32 then
     { browser := b.back }
   else if code == keyTab then
-    if b.view == .outline || b.view == .sourceWorkspace then
+    if b.view == .outline || b.view == .sourceWorkspace || b.view.isCheck then
       { browser := { b with choice := min ((m.browseRows b).length - 1) (b.choice + 1) } }
     else { browser := b.enter (if b.view == .libraries then .catalog else .libraries) }
   else edit ()
@@ -1876,6 +1882,7 @@ def can (m : Model) : Command → Bool
   | .splitPane => true
   | .switchPane => m.split.isSome
   | .appendNat => m.canAppendNat && m.appendAsked.isNone
+  | .checkLean => m.nativeCheck && LeanData.isAuthoritative m.doc && !m.checkAsked
   | .sourceWorkspace => !m.sourceModules.isEmpty
   | .browseOutline => (Display.notebookEntries? m.doc.root).isSome
 
@@ -1986,6 +1993,7 @@ def perform (r : Reading) (m : Model) : Command → Model
     | none => m
   | .browseCells => { m with prompt := some (.browse {}) }
   | .appendNat => if m.can .appendNat then { m with prompt := some (.appendNat {}) } else m
+  | .checkLean => if m.can .checkLean then { m with prompt := some (.browse { view := .checkLean }) } else m
   | .findUses =>
     match m.referenceCell? with
     | none => m
@@ -2165,7 +2173,10 @@ def fileChosen (m : Model) (saving : Bool) (path : String) : Model :=
   else { m with prompt := none, openAsked := some (.file path) }
 
 def promptClosed (m : Model) : Model :=
-  { m with prompt := none, appendAsked := if m.prompt matches some (.appendNat _) then none else m.appendAsked }
+  { m with prompt := none, appendAsked := if m.prompt matches some (.appendNat _) then none else m.appendAsked,
+           checkAsked := if m.prompt.any (fun
+             | .browse b => b.view.isCheck
+             | _ => false) then false else m.checkAsked }
 
 /-- A draft is a pair of small fields and a typed body choice. Return or
 Tab moves between its fields; only Ctrl/Cmd+Return or the labelled trusted

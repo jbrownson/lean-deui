@@ -561,6 +561,14 @@ jobs:
           grep -F 'error: Type mismatch' "$out/sabotage.log"
           test -z "$(find "$out" -name '*.gid' -print -quit)"
           printf 'true\n' > "$out/verified.txt"
+      - name: Explicit native authoritative Lean check and real diagnostic navigation
+        run: |
+          set -euo pipefail
+          out="$PWD/authoritative-evidence/native-lean-check"
+          work="$(mktemp -d "$RUNNER_TEMP/progred-native-check.XXXXXX")"
+          mkdir -p "$out"
+          lake build native_check_ui_check Progred +Progred.Main:olean 2>&1 | tee "$out/build.log"
+          bash scripts/native-lean-check-test.sh "$out" "$work" probe
       - uses: actions/upload-artifact@v4
         if: always()
         with:

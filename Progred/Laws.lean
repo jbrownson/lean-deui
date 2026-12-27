@@ -1057,7 +1057,7 @@ theorem perform_valid (r : Model.Reading) (m : Model) (c : Command) (hmenu : m.m
     split
     · exact ValidStep.refl m
     · split <;> exact ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun _ => Or.inl hmenu⟩
-  | browseOutline =>
+  | browseOutline | checkLean =>
     simp only [Model.perform]
     split
     · exact ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun _ => Or.inl hmenu⟩
@@ -1592,7 +1592,7 @@ theorem promptAccepted_valid (m : Model) (p : Prompt) (hp : m.prompt = some p) :
       · intro _ hpn _; rw [hp] at hpn; cases hpn
       · intro _; exact Or.inr rfl
     | save | saveAs | undo | redo | cut | copy | paste
-    | goBack | goDefinition | fieldDefinition | findUses | browseCells | appendNat | browseOutline
+    | goBack | goDefinition | fieldDefinition | findUses | browseCells | appendNat | browseOutline | checkLean
     | selectParent | selectAll | collapse | expand | toggleProjection | presetAll | presetPlain | presetRaw | presetSlim | openBeside | splitPane | switchPane =>
       refine ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, ?_, ?_⟩
       · intro _ hpn _; rw [hp] at hpn; cases hpn

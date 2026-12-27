@@ -208,6 +208,12 @@ structure Model extends Read where
   /-- A native-only trusted append capability supplied by the native host,
   never by a graph or browser session. -/
   nativeAppend : Bool := false
+  /-- Native capability to check an explicit trusted authoritative graph.
+  The browser and ordinary headless models never install it. -/
+  nativeCheck : Bool := false
+  /-- Submitted by the trusted-check confirmation, consumed outside once.
+  No check result or validity flag becomes document or edit history. -/
+  checkAsked : Bool := false
   /-- Available paths in the explicitly trusted native source workspace.
   This host capability is not document data and is empty on other hosts. -/
   sourceModules : List String := []
@@ -552,7 +558,7 @@ def opened (m : Model) (doc : Document) (file : Option String) (libraries : Libr
     .folds {}, .focus none, .results [], .layouts ⟨[]⟩, .projectionErrors ⟨[]⟩].foldl noting m
   { made with
     documentSources := sources, otherFocus := none, trail := [], otherTrail := [], undo := [], redo := [],
-    typingRun := false, stale := true, stepsFromSave := some 0, file, toTop := true, appendAsked := none }
+    typingRun := false, stale := true, stepsFromSave := some 0, file, toTop := true, appendAsked := none, checkAsked := false }
 
 /-- A document opened is the model's document, with nothing selected and no
 steps to take back or make again. -/

@@ -43,6 +43,7 @@ source scripts/native-macos-env.sh
 .lake/build/bin/native_deps_check --window  # real GPU/window; must be a graphical Mac
 .lake/build/bin/progred --slim examples/odd-squares.gid
 .lake/build/bin/progred examples/fidget-cube.gid
+.lake/build/bin/progred --slim --source-root .  # trusted implementation-source workspace
 ```
 
 The optional first command creates a real window, calls the ordinary draw
@@ -57,8 +58,10 @@ machine programs as authorization to run CNC hardware.
 
 The GUI depends on Cocoa/Metal, whereas text/projection/graph manipulation
 and compiler checks are native headless tasks. The browser is a separate
-Canvas backend. The default native build keeps the existing pure Lean
-analytic field fallback; optional Fidget Rust support is not required here.
+Canvas backend. The default native build uses the exact binary64 field
+evaluator for supported analytic and CAM preview expressions and retains
+the original pure Lean interpreter as the fallback. The optional Fidget
+Rust preview is not required here.
 
 Do not relocate only the `progred` binary: keep its sibling
 `.lake/build/lib/lean` and the exact Lean runtime on PATH. A future

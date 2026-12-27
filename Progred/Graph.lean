@@ -81,6 +81,8 @@ inductive Destination where
   | showUse (occurrence : Use)
   | copy (text : String)
   | openSource (path : String)
+  | runCheck
+  | messageLine
 
 structure Row where
   name : String
@@ -203,11 +205,50 @@ def outline (m : Model) : List Row :=
       else summary m body
     return ⟨name, detail, .openDefinition ⟨path, place⟩, cell⟩
 
+def severityLabel : CheckSeverity → String
+  | .error => "Error"
+  | .warning => "Warning"
+  | .information => "Information"
+
+def diagnosticLocation (diagnostic : CheckDiagnostic) : String :=
+  (diagnostic.range.map fun r => s!"{r.start.line}:{r.start.column + 1}").getD "No source location"
+
+def checkSummary (report : CheckReport) : String :=
+  s!"{report.errors} errors · {report.warnings} warnings · {report.information} notes" ++
+    (if report.truncated then " · bounded display" else "")
+
+def checkTitle (report : CheckReport) : String :=
+  if !report.checked then "Direct Lean check · rejected"
+  else if report.warnings > 0 then "Direct Lean check · elaborated with warnings"
+  else "Direct Lean check · elaborated"
+
+def diagnosticRows (m : Model) (report : CheckReport) (index : Nat) : List Row :=
+  match report.diagnostics[index]? with
+  | none => []
+  | some diagnostic =>
+    -- A compiler command link is used only where its actual stored
+    -- canonical occurrence still exists. Never guess a location from text.
+    let jump := (diagnostic.command.bind (sourceDeclaration? m)).toList.map fun target =>
+      (⟨"Go to declaration", (diagnostic.command.map (m.doc.shown m.library)).getD "", .openDefinition target,
+        diagnostic.command⟩ : Row)
+    jump ++ [⟨"Copy diagnostic", if diagnostic.truncated then "Bounded message" else "Full message",
+      .copy diagnostic.message, none⟩] ++
+      ((diagnostic.message.splitOn "\n").map fun line => ⟨line, "", .messageLine, none⟩)
+
 def rows (m : Model) : BrowseView → List Row
   | .catalog => catalog m false
   | .outline => outline m
   | .sourceWorkspace =>
     m.sourceModules.map fun path => ⟨path, "", .openSource path, none⟩
+  | .checkLean =>
+    if m.nativeCheck && LeanData.isAuthoritative m.doc then
+      [⟨"Run trusted Lean check", "Current unsaved graph", .runCheck, none⟩]
+    else []
+  | .checkResults report =>
+    report.diagnostics.zipIdx.map fun (diagnostic, i) =>
+      ⟨severityLabel diagnostic.severity ++ ": " ++ (diagnostic.message.splitOn "\n").headD "",
+        diagnosticLocation diagnostic, .inspect (.checkDiagnostic report i), diagnostic.command⟩
+  | .checkDiagnostic report index => diagnosticRows m report index
   | .libraries =>
     let files := (m.sessionSources ++ m.documentSources).map (·.path) |>.eraseDups
     (files.map fun path => ⟨fileName path, path, .inspect (.libraryFile path), none⟩) ++ catalog m true

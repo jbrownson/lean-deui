@@ -594,6 +594,11 @@ applying every state transition through the pure `Progred.Protocol`. -/
 def syncPass (files : Files) (dialogs : Dialogs) (clipboard : Clipboard) (m : Model) : IO (Model × Bool) := do
   let mut m' := m.taken
   let mut changed := false
+  -- A generic host has no trusted compiler. NativeCheck consumes this
+  -- before the ordinary outside pass; a forged request is inert here.
+  if m'.checkAsked then
+    m' := { m' with checkAsked := false }
+    changed := true
   if m.ids.length < 32 then
     let more ← (List.range 64).mapM fun _ => CellId.new
     m' := Protocol.addIds m' more
@@ -708,7 +713,7 @@ unsafe def batch (give : Effects) (w : Boxed.Window) (inputs : List App.Batch) :
     -- A paste can make the document dirty. An open changes which document
     -- a following keystroke edits, even within one frame.
     -- Save also belongs to this snapshot.
-    if next.m.pasteAsked || next.m.openAsked.isSome || next.m.saveAsked.isSome then
+    if next.m.pasteAsked || next.m.openAsked.isSome || next.m.saveAsked.isSome || next.m.checkAsked then
       next := (← given give next).1
     -- A single text event can contain several constructor shortcuts.
     let needed := match input with

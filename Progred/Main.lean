@@ -2,6 +2,7 @@ import Progred.Outside
 import Progred.Clipboard
 import Progred.NativeAuthoring
 import Progred.NativeSourceWorkspace
+import Progred.NativeCheck
 
 /-! Progred, in a window: `progred [--slim] [file.gid|file.lean.gid]`. The File menu opens another
 file, saves to this one or another, and quits. -/
@@ -67,6 +68,9 @@ unsafe def main (args : List String) : IO Unit := do
   if let ["--trusted-source-worker", absolute, label, output] := args then
     NativeSourceWorkspace.worker absolute label output
     return
+  if let ["--trusted-check-worker", input, output] := args then
+    NativeCheck.worker input output
+    return
   let (benchDraw, cliLibs, file) := parseArgs args
   let workspace ← match NativeSourceWorkspace.rootArg args with
     | .error e => throw (IO.userError e)
@@ -97,12 +101,13 @@ unsafe def main (args : List String) : IO Unit := do
     answer := Screen.fileAnswer
     ask := fun question accept => Screen.ask "Progred" question accept "Cancel" }
   let give := NativeAuthoring.withAppend (Outside.editsAsync rt memo projections async Outside.Files.onDisk dialogs systemClipboard)
+  let give := NativeCheck.withCheck give
   let give := workspace.map (fun ws => NativeSourceWorkspace.withWorkspace ws give) |>.getD give
   let screen ← Screen.Window.open "Progred" 1000 720 true
   let (width, height) ← screen.size
   let initModel : Model := {
     doc, folds := {left := LeanData.initialFolds doc}, preset := (if args.contains "--slim" then .slim else .all), sessionLib := flagLibs.cells, sessionSources := flagLibs.sources,
-    documentSources := docLibs.sources, extraLib := ⟨extraLib⟩, file, nativeAppend := true,
+    documentSources := docLibs.sources, extraLib := ⟨extraLib⟩, file, nativeAppend := true, nativeCheck := true,
     sourceModules := (workspace.map (·.modules)).getD [] }
   let w : Boxed.Window := { m := initModel.taken, d := ← screen.density, width, height }
   if benchDraw then

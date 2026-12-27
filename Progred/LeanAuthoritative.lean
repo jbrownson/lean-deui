@@ -249,16 +249,18 @@ structure BlockInput where
   deriving Inhabited
 
 def heading (source : String) (stx : Syntax) (fallback : String) : String :=
-  match stx.getRange? with
-  | none => fallback
-  | some r =>
-    let bytes := source.toUTF8.extract r.start.byteIdx r.stop.byteIdx
-    let first := (((String.fromUTF8? bytes).getD "").trimAscii.toString.splitOn "\n").headD ""
-    let words := (first.splitOn " ").filter (!·.isEmpty)
-    if first.isEmpty then fallback
-    else if ["def","theorem","lemma","abbrev","structure","inductive","namespace","end"].contains (words.headD "") then
-      " ".intercalate (words.take 2)
-    else (first.take 70).toString
+  if let some name := LeanImport.declarationHeading? source.toUTF8 stx then name
+  else
+    match stx.getRange? with
+    | none => fallback
+    | some r =>
+      let bytes := source.toUTF8.extract r.start.byteIdx r.stop.byteIdx
+      let first := (((String.fromUTF8? bytes).getD "").trimAscii.toString.splitOn "\n").headD ""
+      let words := (first.splitOn " ").filter (!·.isEmpty)
+      if first.isEmpty then fallback
+      else if ["def","theorem","lemma","abbrev","structure","inductive","namespace","end"].contains (words.headD "") then
+        " ".intercalate (words.take 2)
+      else (first.take 70).toString
 
 def sealAnchor (id : CellId) (raw : List UInt8) (edits : List EditableLiteral) : Value :=
   let mode := match edits.find? (fun e => e.token.start == id) with
