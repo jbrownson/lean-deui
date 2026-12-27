@@ -9,7 +9,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
 from playwright.sync_api import sync_playwright
-import argparse, hashlib, json, os, time
+import argparse, base64, hashlib, json, os, struct, time
 
 p=argparse.ArgumentParser()
 p.add_argument("dist",type=Path)
@@ -136,12 +136,33 @@ def hit_literal(page,touch=None):
         touch.send("Input.dispatchTouchEvent",{"type":"touchEnd","touchPoints":[]})
     else:page.mouse.click(hit["x"],hit["y"])
 
+def assert_viewport(page,width,height,density,stage):
+    observed=page.evaluate("()=>[innerWidth,innerHeight,devicePixelRatio]")
+    assert observed==[width,height,density], (stage,observed,[width,height,density])
+
+def capture(page,path,width,height,density,cdp=None):
+    # Playwright owns its own emulation state. Its screenshot path may
+    # restore the tracked desktop device metrics after raw CDP overrides.
+    # For the emulated narrow viewport capture the actual surface directly.
+    assert_viewport(page,width,height,density,"before capture")
+    if cdp is None:
+        page.screenshot(path=str(path))
+    else:
+        data=base64.b64decode(cdp.send("Page.captureScreenshot",{
+            "format":"png","fromSurface":True,"captureBeyondViewport":False
+        })["data"],validate=True)
+        assert data[:8]==b"\x89PNG\r\n\x1a\n" and data[12:16]==b"IHDR","Invalid CDP screenshot"
+        print("narrow screenshot",path.name,struct.unpack(">II",data[16:24]),flush=True)
+        path.write_bytes(data)
+    assert_viewport(page,width,height,density,"after capture")
+
 def edit_undo(page,name,width,height,density,narrow,expected,touch=None):
     before=wait_frame(page,width,height,density)
     check_controls(page,width,height,narrow)
-    page.screenshot(path=str(out/(name+"-before.png")))
+    capture(page,out/(name+"-before.png"),width,height,density,touch)
     initial=export_gid(page)
     assert initial==expected,"Resize changed the canonical GID"
+    assert_viewport(page,width,height,density,"after initial export")
     frames_before=page.evaluate("window.__responsiveEvidence.frames.length")
     hit_literal(page,touch)
     if narrow:
@@ -156,21 +177,26 @@ def edit_undo(page,name,width,height,density,narrow,expected,touch=None):
             return {ok:true,value:at};
         return {ok:false,frames,before,inputAt:at??null};
     }""",arg=frames_before,timeout=15,label="actual typing anchor after physical selection")
+    assert_viewport(page,width,height,density,"after physical selection and keyboard focus")
     page.keyboard.press("Control+a")
     if narrow:page.keyboard.insert_text("14")  # actual native DOM textarea input
     else:page.keyboard.type("14")
     page.keyboard.press("Enter")
+    assert_viewport(page,width,height,density,"after actual edit input")
     edited=wait_frame(page,width,height,density,14,455,True)
-    page.screenshot(path=str(out/(name+"-edited.png")))
+    capture(page,out/(name+"-edited.png"),width,height,density,touch)
     changed=export_gid(page)
     assert changed!=initial and b"0x0e00000000000000" in changed
+    assert_viewport(page,width,height,density,"after edited export")
     # Export took keyboard focus; return focus to the real editor transport.
     if narrow:page.get_by_role("button",name="Open keyboard").click()
     else:page.locator("#cv").focus()
+    assert_viewport(page,width,height,density,"before physical undo")
     page.keyboard.press("Control+z")
     restored=wait_frame(page,width,height,density)
-    page.screenshot(path=str(out/(name+"-undo.png")))
+    capture(page,out/(name+"-undo.png"),width,height,density,touch)
     assert export_gid(page)==initial,"Actual undo did not restore exact GID"
+    assert_viewport(page,width,height,density,"after restored export")
     return {"before":before,"edited":edited,"undo":restored,"exactUndo":True,
         "initialSha256":hashlib.sha256(initial).hexdigest(),"changedSha256":hashlib.sha256(changed).hexdigest()}
 
@@ -192,6 +218,8 @@ try:
         results["desktop"]=edit_undo(page,"responsive-desktop",1200,850,1,False,initial)
         # Same live worker, real changed browser viewport and pixel density.
         # The mobile textarea remains a native DOM control, not a fake input.
+        # Synchronize Playwright's tracked CSS viewport before overriding actual DPR/mobile metrics.
+        page.set_viewport_size({"width":390,"height":844})
         cdp=page.context.new_cdp_session(page)
         cdp.send("Emulation.setDeviceMetricsOverride",{"width":390,"height":844,"deviceScaleFactor":2,"mobile":True,"screenWidth":390,"screenHeight":844})
         cdp.send("Emulation.setTouchEmulationEnabled",{"enabled":True,"maxTouchPoints":1})
