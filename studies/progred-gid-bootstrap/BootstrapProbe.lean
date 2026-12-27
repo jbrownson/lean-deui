@@ -32,6 +32,7 @@ unsafe def captureTrusted (file source : String) (moduleName : Name) :
     IO (Syntax × Array Captured) := do
   let ictx := Parser.mkInputContext source file
   let (header, initialParser, msgs) ← Parser.parseHeader ictx
+  enableInitializersExecution
   let (env, msgs) ← Elab.processHeader header opts msgs ictx (mainModule := moduleName)
   check (!msgs.hasErrors) "Source header import failed"
   let mut ps := initialParser
@@ -69,6 +70,7 @@ unsafe def compileDecoded (m : DecodedModule) : IO Compilation := do
   check (last.stx.isOfKind ``Parser.Command.eoi) "Expected actual end-of-input command"
   check (!(m.commands.toList.dropLast.any (fun c => Parser.isTerminalCommand c.stx))) "Early terminal command in GID"
   let ictx := Parser.mkInputContext m.decoded.source m.file
+  enableInitializersExecution
   let (env,msgs) ← Elab.processHeader header opts {} ictx (mainModule := m.moduleName)
   let mut messages := msgs
   let mut state := Command.mkState env msgs opts
@@ -261,6 +263,7 @@ unsafe def verify (sourcePath basePath out : System.FilePath) : IO Unit := do
   checkByteExport m bytes
   let (header,commands) ← captureTrusted m.file source m.moduleName
   assertCommands header commands m
+  enableInitializersExecution
   let some normal ← Elab.runFrontend source opts m.file m.moduleName
     | throw (IO.userError "Normal Lean source frontend failed")
   let direct ← compileDecoded m
@@ -288,6 +291,7 @@ unsafe def verify (sourcePath basePath out : System.FilePath) : IO Unit := do
   check (← evaluateDirection changed.env) "Edited tolerance did not change actual evaluated declaration"
   -- Independent source export comparison on the verification path, not
   -- part of the direct compile command.
+  enableInitializersExecution
   let some editedNormal ← Elab.runFrontend em.decoded.source opts em.file em.moduleName
     | throw (IO.userError "Edited exact source export did not elaborate")
   compareEnvs editedNormal changed.env
@@ -357,6 +361,7 @@ unsafe def main (args : List String) : IO Unit := do
     else if inputPath.endsWith ".lean" then
       check (!(← (input.addExtension "gid").pathExists)) "Ambiguous authoritative module: both .lean and .lean.gid"
       let source ← IO.FS.readFile input
+      enableInitializersExecution
       let some _ ← Elab.runFrontend source opts inputPath `Progred.Toolpaths
           (oleanFileName? := some (System.FilePath.mk oleanPath))
         | throw (IO.userError "Normal Lean source did not elaborate")
