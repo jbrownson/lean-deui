@@ -89,8 +89,10 @@ Mask is one byte per final pixel, not an expensive ray cache. -/
     let index := j*s.n+i
     if s.visited[index]! == 0 then
       let color := s.kernel.sample i j
-      s := {s with pixels := s.pixels.set! index color,
-        visited := s.visited.set! index 1, rays := s.rays+1,
+      s := {s with
+        pixels := s.pixels.set! index color
+        visited := s.visited.set! index 1
+        rays := s.rays+1
         foreground := s.foreground+(if color.isSome then 1 else 0)}
       made := made+1
     s := {s with cursor := cursor+1}
@@ -182,12 +184,12 @@ def must (opt : Option α) (message : String) : IO α :=
 def cancellationCheck (f : CAD.Field) (size : Float) : IO Unit := do
   let active ← IO.mkRef 100
   let s ← must (start 100 f size "Aluminum 6061" 96) "start"
-  let partial := chunk s 64
-  require (partial.rays == 64 && !partial.done && (frame partial).isNone) "bounded quantum"
-  let done ← must (← finishStage active partial) "first stage"
+  let inFlight := chunk s 64
+  require (inFlight.rays == 64 && !inFlight.done && (frame inFlight).isNone) "bounded quantum"
+  let done ← must (← finishStage active inFlight) "first stage"
   let old ← must (frame done) "old frame"
   active.set 101
-  require ((← finishStage active partial).isNone && (← finishStage active done).isNone) "stale task continued"
+  require ((← finishStage active inFlight).isNone && (← finishStage active done).isNone) "stale task continued"
   require ((accept (← active.get) old).isNone) "stale frame accepted"
   let fresh ← must (start 101 f size "Aluminum 6061" 96) "fresh state"
   require (fresh.rays == 0 && fresh.generation == 101) "cross-request reuse"
