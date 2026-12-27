@@ -145,7 +145,7 @@ static int run(const char *path) {
   for(size_t i=0;i<sizeof samples/sizeof samples[0];i++){
     lean_object *s=lean_mk_string(samples[i].s);
     if(!breaks(samples[i].id,s))return 1;
-    for(uint8_t f=0;f<2;f++)for(size_t z=0;z<sizeof sizes/sizeof sizes[0];z++)
+    for(uint8_t f=0;f<3;f++)for(size_t z=0;z<sizeof sizes/sizeof sizes[0];z++)
       if(!shape(samples[i].id,samples[i].s,s,f,sizes[z]))return 1;
     lean_dec(s);
   }
@@ -155,7 +155,11 @@ static int run(const char *path) {
   lean_dec(a);lean_dec(v);lean_dec(av);
   if(!require(kerned<sum,"Noto Sans AV kerning must actually occur"))return 1;
   printf("{\"kind\":\"kerning\",\"sum\":%u,\"kerned\":%u}\n",sum,kerned);
-  printf("{\"kind\":\"done\",\"samples\":%zu,\"shapes\":%zu}\n",sizeof samples/sizeof samples[0],8*(sizeof samples/sizeof samples[0]));
+  lean_object *heading=lean_mk_string("Modern heading");
+  uint32_t regular=deui_text_width(0,26,heading),strong=deui_text_width(2,26,heading);
+  lean_dec(heading);
+  if(!require(regular!=strong,"semibold must be the real distinct bundled face"))return 1;
+  printf("{\"kind\":\"done\",\"samples\":%zu,\"shapes\":%zu}\n",sizeof samples/sizeof samples[0],12*(sizeof samples/sizeof samples[0]));
   return 0;
 }
 LEAN_EXPORT int deui_probe_run(void) {return run("/icudt76l.dat");}

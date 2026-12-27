@@ -43,14 +43,15 @@ with (out/'native-editor-stderr.log').open('w') as log:
                 for a in v:walk(a)
         walk(scene)
         assert any(r['columns']==96 and r['rows']==96 and r['sha256']==expected for r in rasters),rasters
-        texts=' '.join(str(x) for x in texts)
-        visibility={'ideal': 'IDEAL' in texts and 'KNURLED' in texts,
-                    'sampled': 'SAMPLED' in texts}
+        ideal_heading='CAD · IDEAL KNURLED SURFACE (SPHERICAL SWEEPS)'
+        sampled_heading='Sampled six-face stock'
+        visibility={'ideal': ideal_heading in texts, 'sampled': sampled_heading in texts}
+        assert all(visibility.values()),(visibility,texts)
         exported=call({'op':'export'})
         assert not exported['dirty'] and 'ideal knurled surface preview' in exported['document']
         assert 'machined cube preview' in exported['document']
-        assert 'IDEAL KNURLED SURFACE (SPHERICAL SWEEPS)' in exported['document']
-        assert 'SAMPLED SIX-FACE STOCK' in exported['document']
+        assert ideal_heading in exported['document']
+        assert sampled_heading in exported['document']
         (out/'native-editor-scene.json').write_text(json.dumps(frame))
         (out/'native-editor-export.gid').write_text(exported['document'])
         evidence={'verified':True,'polls':polls,'seconds':time.monotonic()-begin,'rasters':rasters,

@@ -116,13 +116,14 @@ def parse(s):
     # All stdout lines must be actual JSON records, not stubbed/synthetic text.
     rows=[json.loads(l) for l in s.splitlines() if l.strip()]
     assert rows and rows[0]=={"kind":"versions","hb":"10.2.0","icu":"76.1","data":"76.1","unicode":"16.0"}
-    assert rows[-1]=={"kind":"done","samples":25,"shapes":200}
+    assert rows[-1]=={"kind":"done","samples":25,"shapes":300}
     breaks=[x for x in rows if x["kind"]=="breaks"]
     shapes=[x for x in rows if x["kind"]=="shape"]
     kern=[x for x in rows if x["kind"]=="kerning"]
-    assert len(rows)==228 and len(breaks)==25 and len(shapes)==200 and len(kern)==1
+    assert len(rows)==328 and len(breaks)==25 and len(shapes)==300 and len(kern)==1
     assert len({x["id"] for x in breaks})==25
-    assert len({(x["id"],x["font"],x["size"]) for x in shapes})==200
+    assert len({(x["id"],x["font"],x["size"]) for x in shapes})==300
+    assert {x["font"] for x in shapes}=={0,1,2}
     assert kern[0]["kerned"]<kern[0]["sum"]
     assert any(x["commands"] and x["points"] for x in shapes)
     for s in shapes:
@@ -152,7 +153,7 @@ direct=parse(native("direct"))
 native_delta=compare(dynamic,direct,"native dlopen vs direct",0.0)
 wasm=parse(chromium())
 wasm_delta=compare(dynamic,wasm,"native dlopen vs Chromium Wasm",1/256)
-summary={"verified":True,"samples":25,"shapes_per_backend":200,
+summary={"verified":True,"samples":25,"shapes_per_backend":300,
          "native_max_outline_delta_px":native_delta,"wasm_max_outline_delta_px":wasm_delta,
          "max_allowed_wasm_outline_delta_px":1/256,
          "bad_data_refused_native_and_wasm":True,

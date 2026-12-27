@@ -370,9 +370,9 @@ unsafe def identifierEditor (source path out : System.FilePath) : IO Unit := do
   let label := Prelude.part Kinds.name.hex
   let syntaxField := Prelude.part LeanData.syntaxTree.hex
   let expectedSnapshotLayout := Prelude.column [
-    Prelude.pad 4 (Prelude.column (Prelude.addressedSourceLines piece.readingRuns)),
-    Prelude.either [Prelude.row [label, Prelude.faint "   ·   ", syntaxField],
-      Prelude.column [label, syntaxField]]]
+    Prelude.column (Prelude.addressedSourceLines piece.readingRuns),
+    Prelude.indent (Prelude.either [Prelude.row [label, Prelude.faint "   ·   ", syntaxField],
+      Prelude.column [label, syntaxField]])]
   check (Prelude.leanSourceProjection snapshot == expectedSnapshotLayout &&
     (LeanData.blockPiece? snapshot).any (fun p => p.bytes == piece.bytes))
     "Imported source snapshot must lead with original source and retain independent editable fields"
@@ -519,8 +519,10 @@ unsafe def identifierEditor (source path out : System.FilePath) : IO Unit := do
   check (w.m.doc.find? Builtin.library labelPath == doc.find? Builtin.library labelPath)
     "Identifier authoring unexpectedly rewrote the notebook label"
   w ← refocus give w firstCommand
-  check ((visibleText w).contains "Outline label" && (visibleText w).contains "«renamedValue»")
-    "Authoritative projection must show updated code and a distinct label affordance"
+  let shown := visibleText w
+  check ((shown.splitOn "\n").any (fun line => (line.splitOn " ").contains "Outline") &&
+    shown.contains "«renamedValue»")
+    s!"Authoritative projection must show updated code and a distinct label affordance: {shown}"
   let labelPoint ← metadataPoint w labelPath
   let revealed ← play give w s!"@{labelPoint.x.count},{labelPoint.y.count}"
   check (revealed.m.selection.any (·.path == labelPath) && sameDoc revealed.m.doc w.m.doc)
