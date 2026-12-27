@@ -153,6 +153,71 @@ def MachiningMemo.ask (m : MachiningMemo) (request : Prelude.MachiningPreviewReq
     | .error _ => m.entries
   return (answer, {m with entries, misses := m.misses+1})
 
+/-- Exact immutable uncut stock grid key. The FIELD1 serialization includes
+all operator identities, ordered DAG edges, Float literal bits and root. The
+format uses ASCII, so length is also the byte count. No hash-only key. -/
+structure StockBaseKey where
+  graph : String
+  sizeBits : UInt64
+  n : Nat
+  deriving DecidableEq
+
+def StockBaseKey.of (f : Symbolic.Field) (size : Float) (n : Nat) : StockBaseKey :=
+  ⟨Symbolic.exportExpr f.expression,size.toBits,n⟩
+
+structure StockBaseMemo where
+  entries : List (StockBaseKey × Array (Option Float)) := []
+  hits : Nat := 0
+  misses : Nat := 0
+
+/-- Four bounded entries: two sizes and the two original sampling lattices.
+Invalid sampling domains do not create entries; large graphs are sampled
+without retention. Only the immutable base array is shared. -/
+def StockBaseMemo.base (m : StockBaseMemo) (f : Symbolic.Field) (size : Float)
+    (n : Nat) : Array (Option Float) × StockBaseMemo := Id.run do
+  if !CAD.stockBaseValid size n then return (#[],m)
+  let key := StockBaseKey.of f size n
+  let retain := decide (key.graph.length ≤ 262144)
+  if retain then
+    if let some (_, grid) := m.entries.find? (fun e => decide (e.1 = key)) then
+      let rest := m.entries.filter (fun e => decide (e.1 ≠ key))
+      return (grid,{m with entries := ((key,grid) :: rest).take 4, hits := m.hits+1})
+  let grid := CAD.stockBaseGrid f.run size n
+  let entries := if retain then ((key,grid) :: m.entries).take 4 else m.entries
+  return (grid,{m with entries, misses := m.misses+1})
+
+/-- A path error, malformed rows, invalid dimensions or pixel resolution,
+and the six-face empty-path fallback retain the original drawing without
+invoking or mutating the base memo. This is not machine validation. -/
+def stockCacheable (r : Prelude.StockPreviewRequest) : Bool :=
+  if !CAD.stockGridValid r.size r.radius r.view.gridSize then false
+  else
+    match r.paths with
+    | .error _ => false
+    | .ok rows =>
+      match CAD.checkedRows rows with
+      | .error _ => false
+      | .ok _ =>
+        match r.view with
+        | .passes => true
+        | .sixFace resolution => !rows.isEmpty && resolution != 0 && decide (resolution ≤ 160)
+
+def stockGraphics (r : Prelude.StockPreviewRequest)
+    (base : Option (Array (Option Float)) := none) : LayerAnswer :=
+  match (Prelude.stockPreviewValues r base).mapM Graphic.read with
+  | some gs => .ok gs
+  | none => .error [⟨0, "Expected a list of drawing shapes"⟩]
+
+/-- Every request that needs a grid stamps the current authored radius and
+rows, even on a base hit. No sampled cut, raster or controller program is
+reused by this memo. The existing independent syntax cache is unchanged. -/
+def StockBaseMemo.ask (m : StockBaseMemo) (r : Prelude.StockPreviewRequest) :
+    LayerAnswer × StockBaseMemo :=
+  if !stockCacheable r then (stockGraphics r,m)
+  else
+    let (grid,next) := m.base r.field r.size r.view.gridSize
+    (stockGraphics r (some grid),next)
+
 /-- Raw answers for the preceding pass, each under the exact commands and
 term that produced it (Evaluation.answers_ok). The small additional memo
 belongs to this session's outside evaluator; neither cache is persisted. -/
@@ -160,6 +225,7 @@ structure Projections where
   functions : Evaluation.Answers (Except (List Run.Problem) (Value → Value)) := []
   layers : Evaluation.Answers LayerAnswer := []
   machining : MachiningMemo := {}
+  stock : StockBaseMemo := {}
 
 /-- Decode once, on the worker. A malformed result fails just this layer. -/
 unsafe def runLayerCached (rt : Run.Runtime) (cache : IO.Ref Projections)
@@ -176,6 +242,11 @@ unsafe def runLayerCached (rt : Run.Runtime) (cache : IO.Ref Projections)
     let current ← cache.get
     let (answer, next) := current.machining.ask request
     cache.modify fun p => {p with machining := next}
+    return answer
+  | .ok (.stock request) =>
+    let current ← cache.get
+    let (answer,next) := current.stock.ask request
+    cache.modify fun p => {p with stock := next}
     return answer
 
 /-- Standalone callers still get exactly the same drawing, without sharing

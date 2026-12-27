@@ -144,19 +144,19 @@
     "isa": dbd7e1a38e30425fb1b408b2e446bb1b,
     "knurl_density": b7d685c44f722ac5216bfffccbcf6aa4,
     "knurl_preview": 49bff6a476d5d80b8efb04c8d7f2ad96,
-    "knurl_preview_primitive": 3e21729081444bb83d37a353c98fc9c9,
-    "knurl_preview_primitive_material": 0743437b906a4d76148c98d8fbededa9,
-    "knurl_preview_primitive_paths": 63ef5f5d7df230e36dc178e06b478ba1,
-    "knurl_preview_primitive_radius": dad715a351f5bf4573c9cb35158bd070,
-    "knurl_preview_primitive_size": f2b0bf90056eabe47b6f862b9d239577,
-    "knurl_preview_primitive_solid": a444aade1c51eea8460c0cd2970f1a47,
-    "knurled_stock_preview": 7d8274213c7c55eee291f2a5cade273f,
-    "knurled_stock_preview_material": 41ec567ae98e9276a0c10e52b868bc5b,
-    "knurled_stock_preview_paths": 07483bcfb6d7f36306e74c1fd8af772c,
-    "knurled_stock_preview_radius": 874f45e1ac7672ee9068189964139888,
-    "knurled_stock_preview_resolution": 33b515b67dbb1c790b240eba359ce306,
-    "knurled_stock_preview_size": 7105873fd9c3545faafae6754d12431d,
-    "knurled_stock_preview_solid": fe3aa45d414eb86ea892c8a839ea58eb,
+    "knurl_preview_primitive": 8f5a7c91d8d54b9ea11c570c00000001,
+    "knurl_preview_primitive_material": 8f5a7c91d8d54b9ea11c570c00000005,
+    "knurl_preview_primitive_paths": 8f5a7c91d8d54b9ea11c570c00000006,
+    "knurl_preview_primitive_radius": 8f5a7c91d8d54b9ea11c570c00000004,
+    "knurl_preview_primitive_size": 8f5a7c91d8d54b9ea11c570c00000003,
+    "knurl_preview_primitive_solid": 8f5a7c91d8d54b9ea11c570c00000002,
+    "knurled_stock_preview": 8f5a7c91d8d54b9ea11c570c00000007,
+    "knurled_stock_preview_material": 8f5a7c91d8d54b9ea11c570c0000000b,
+    "knurled_stock_preview_paths": 8f5a7c91d8d54b9ea11c570c0000000c,
+    "knurled_stock_preview_radius": 8f5a7c91d8d54b9ea11c570c0000000a,
+    "knurled_stock_preview_resolution": 8f5a7c91d8d54b9ea11c570c0000000d,
+    "knurled_stock_preview_size": 8f5a7c91d8d54b9ea11c570c00000009,
+    "knurled_stock_preview_solid": 8f5a7c91d8d54b9ea11c570c00000008,
     "knurling_paths": e12a698ec436446355eea97870167d2c,
     "label": a10000214026143f1a60fb665f5d0021,
     "label_color": a10000264026143f1a60fb665f5d0026,
@@ -1421,7 +1421,7 @@
           knurled_stock_preview_paths: {isa: call, function: knurling_paths},
           knurled_stock_preview_resolution: {isa: u64, bytes: 0x6000000000000000},
         },
-        if_else: [
+        if_else: {isa: call, function: drawing_layer, drawing_layer_values: [
           {
             isa: call,
             function: label,
@@ -1431,7 +1431,7 @@
             label_size: {isa: u64, bytes: 0x0f00000000000000},
             label_color: {isa: u64, bytes: 0x4657de0000000000},
           },
-        ],
+        ]},
       },
     },
     cam_preview: {
@@ -1485,7 +1485,7 @@
           knurl_preview_primitive_material: material,
           knurl_preview_primitive_paths: {isa: call, function: knurling_paths},
         },
-        if_else: [
+        if_else: {isa: call, function: drawing_layer, drawing_layer_values: [
           {
             isa: call,
             function: label,
@@ -1495,7 +1495,7 @@
             label_size: {isa: u64, bytes: 0x0f00000000000000},
             label_color: {isa: u64, bytes: 0x4657de0000000000},
           },
-        ],
+        ]},
       },
     },
     param_machining_program_face: {

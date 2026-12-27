@@ -1,5 +1,6 @@
 import Progred.CamExport
 import Progred.Outside
+import Spike.StockMemoChecks
 import Lean.Data.Json
 
 /-! Read-only verification of the actual current CNC example from the
@@ -56,9 +57,18 @@ unsafe def checkCncFixture (rt : Run.Runtime) (doc : Document) : IO Json := do
     code.startsWith "(PROGRED - SAMPLED CAM" &&
     (code.splitOn "DIAGONAL KNURL").length == 2 &&
     lines.all (fun s => !(s.contains "NaN") && !(s.contains "Inf"))
+  -- Initial CNC fixture also exercises the very same production stock
+  -- memo regression as native. The edited fixture has 30 rows and keeps
+  -- the existing lightweight program check, avoiding a repeated study.
+  let stockMemoChecked ← if rows.length == 18 then do
+    StockMemoChecks.run rt doc
+    pure true
+  else pure false
   return Json.mkObj [("paths", toJson rows.length), ("pointsPerPass", toJson points),
+    ("stockMemoChecked", toJson stockMemoChecked),
     ("fieldOK", toJson fieldOK), ("uniform", toJson uniform), ("gcodeOK", toJson codeOK),
     ("gcodeLines", toJson lines.length), ("sampledPreviewOK", toJson sampledPreviewOK),
-    ("verified", toJson (fieldOK && uniform && codeOK && sampledPreviewOK && points == 73))]
+    ("verified", toJson (fieldOK && uniform && codeOK && sampledPreviewOK && points == 73 &&
+      (rows.length != 18 || stockMemoChecked)))]
 
 end Progred.WasmForwardChecks

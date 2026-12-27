@@ -168,7 +168,8 @@ lean_exe progred_measure where
 candidate laws (`Spike/Candidates.lean`): statements with no proofs, built
 so that each still means something of the code as it is. -/
 lean_lib Spike where
-  roots := #[`Spike.Walk, `Spike.Script, `Spike.Notebook, `Spike.Shown, `Spike.Candidates]
+  roots := #[`Spike.Walk, `Spike.Script, `Spike.Notebook, `Spike.Shown, `Spike.Candidates,
+    `Spike.StockMemoChecks]
 
 /-- Prints how wide some texts are in each font. -/
 lean_exe text_widths where
@@ -202,6 +203,11 @@ lean_exe cam_memo_check where
 /-- Exact native per-column grid, reference plan and G-code parity. -/
 lean_exe column_check where
   root := `Spike.ColumnCheck
+  supportInterpreter := true
+
+/-- Exact authored stock preview base memo, shared native and Wasm. -/
+lean_exe stock_memo_check where
+  root := `Spike.StockMemoCheck
   supportInterpreter := true
 
 /-- Native editor process with JSON/Canvas screen transport. -/

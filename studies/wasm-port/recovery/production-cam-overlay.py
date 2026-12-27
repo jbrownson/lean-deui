@@ -1,4 +1,4 @@
-"""Apply tested native memo and exact column-sampling deltas to current Wasm.
+"""Apply tested memo/column deltas and native stock-base delta to current Wasm.
 
 The archived c6 source has already passed exact Git tree verification.
 Immutable tested migrations plus a checked production-link delta are
@@ -20,6 +20,8 @@ expected = {"Progred/Prelude.lean", "Progred/Builtin.lean",
             "examples/fidget-cube.gid"}
 column_module = "Progred/ColumnSpecialization.lean"
 links_path = "studies/wasm-port/recovery/production-column-links.json"
+stock_path = "studies/wasm-port/recovery/production-stock-transforms.json"
+stock_checks = "Spike/StockMemoChecks.lean"
 
 def git(*args):
     return subprocess.check_output(["git", "-C", str(repo), *args])
@@ -29,12 +31,16 @@ column_transforms = json.loads(git("show", column_tested + ":studies/progred-col
 links_bytes = git("show", "HEAD:" + links_path)
 assert links_bytes == (repo / links_path).read_bytes()
 links = json.loads(links_bytes)
+stock_bytes = git("show", "HEAD:" + stock_path)
+assert stock_bytes == (repo / stock_path).read_bytes()
+stock_transforms = json.loads(stock_bytes)
+assert {t["file"] for t in stock_transforms} == expected | {"Progred/CAD.lean"}
 assert {t["file"] for t in memo_transforms} == expected | {"lakefile.lean"}
 assert {t["file"] for t in column_transforms} == {"Progred/CAD.lean", "lakefile.lean"}
 assert {t["file"] for t in links} == {"Progred/Prelude.lean", "Progred/Outside.lean"}
 updated = {}
 
-for t in memo_transforms + column_transforms + links:
+for t in memo_transforms + column_transforms + links + stock_transforms:
     name = t["file"]
     if name == "lakefile.lean":
         continue  # the 32-bit source archive does not include Lake
@@ -56,7 +62,10 @@ updated[column_module] = module.replace(prints, b"", 1)
 symbolic = "Progred/Symbolic.lean"
 updated[symbolic] = (project / symbolic).read_bytes()
 assert updated[symbolic] == git("show", base + ":" + symbolic)
-assert set(updated) == expected | {"Progred/CAD.lean", column_module, symbolic}
+# The same exact native regression module runs on the generated Wasm Worker.
+updated[stock_checks] = git("show", "HEAD:" + stock_checks)
+assert updated[stock_checks] == (repo / stock_checks).read_bytes()
+assert set(updated) == expected | {"Progred/CAD.lean", column_module, symbolic, stock_checks}
 
 # Validate the entire transaction before writing any changed file.
 for name, result in updated.items():
@@ -65,6 +74,7 @@ for name, result in updated.items():
 manifest = {
     "base": base, "testedMigration": tested, "testedColumnMigration": column_tested,
     "productionColumnLinks": sha256(links_bytes).hexdigest(),
+    "productionStockTransforms": sha256(stock_bytes).hexdigest(),
     "productionCommit": git("rev-parse", "HEAD").decode().strip(),
     "files": {name: sha256(result).hexdigest() for name, result in sorted(updated.items())}
 }

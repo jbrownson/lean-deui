@@ -40,12 +40,34 @@ structure MachiningPreviewRequest where
   setup : CAD.Setup
   faceNumber : Nat
 
+/-- Two original stock drawings, with fixed base lattices and an independently
+chosen image resolution for the six-face view. -/
+inductive StockView where
+  | passes
+  | sixFace (resolution : Nat)
+  deriving Inhabited
+
+def StockView.gridSize : StockView → Nat
+  | .passes => 36
+  | .sixFace _ => 64
+
+/-- Pure request, retaining the entire actual field and authored path answer.
+Only the uncut grid is reusable; neither material, cutter nor cuts are cached. -/
+structure StockPreviewRequest where
+  field : Symbolic.Field
+  size : Float
+  radius : Float
+  material : String
+  paths : CAD.PathAnswer
+  view : StockView
+
 inductive LayerOutput where
   | graphics (values : List Value)
   /-- An ephemeral computed drawing output; never part of persisted Value. -/
   | compact (shapes : List Graphic)
   | analytic (request : AnalyticFieldRequest)
   | machining (request : MachiningPreviewRequest)
+  | stock (request : StockPreviewRequest)
   deriving Inhabited
 
 class ToLayer (α : Type) where
@@ -64,6 +86,16 @@ def machiningPreviewRequest (f : Symbolic.Field)
     (stock radius stepover stepdown floor allowance clearance : Float)
     (faceNumber : Nat) : LayerOutput :=
   .machining ⟨f,⟨stock,radius,stepover,stepdown,floor,allowance,clearance⟩,faceNumber⟩
+
+/-- Explicit request primitives avoid changing the generic scalar-function
+preview API. Authored guards can still return ordinary drawing values. -/
+def knurlPreviewRequest (f : Symbolic.Field) (size radius : Float) (material : String)
+    (paths : CAD.PathAnswer) : LayerOutput :=
+  .stock ⟨f,size,radius,material,paths,.passes⟩
+
+def knurledStockPreviewRequest (f : Symbolic.Field) (size radius : Float)
+    (material : String) (paths : CAD.PathAnswer) (resolution : Nat) : LayerOutput :=
+  .stock ⟨f,size,radius,material,paths,.sixFace resolution⟩
 
 def layerOutput [ToLayer α] (v : α) : LayerOutput := ToLayer.output v
 
@@ -331,15 +363,16 @@ def diagonalPaths (surface normal : CAD.Surface) (density samples : Nat) (radius
     Except String (List CAD.Row) :=
   CAD.crosshatch surface normal density samples radius engagement
 
-/-- Display the same authored knurl output as a sampled stock surface and
-optionally draw its cutter centerline projection. -/
-def knurlPreview (f : CAD.Field) (size radius : Float) (material : String)
-    (paths : Except String (List CAD.Row)) : List Value := Id.run do
+/-- Shared drawing of authored rows and an already sampled cut grid.
+The original labels, shading and exact raster geometry remain here. -/
+def knurlPreviewWithGrid (size : Float) (material : String)
+    (paths : CAD.PathAnswer) (gridFor : List CAD.Row → Array (Option Float)) :
+    List Value := Id.run do
   match paths with
   | .error msg => return [label 12 25 msg 12 0xde5746]
   | .ok rows =>
     let n := 36
-    let heights := CAD.stockPreview f size radius rows n
+    let heights := gridFor rows
     let at_ := fun x y => (heights[y*n+x]?).join
     let mut shapes := #[rect 0 0 360 260 0x131d29]
     let mut rgba := ByteArray.empty
@@ -362,17 +395,41 @@ def knurlPreview (f : CAD.Field) (size radius : Float) (material : String)
     shapes := shapes.push (label 12 248 s!"{rows.length} diagonal passes  •  sampled cut stock" 12 0xd6e7ee)
     return shapes.toList
 
-/-- A three-quarter view of the sampled six-face stock. The model field
-and the crosshatch path generator remain independently editable. -/
-def knurledStockPreview (f : CAD.Field) (size radius : Float) (material : String)
-    (paths : Except String (List CAD.Row)) (resolution : Nat) : List Value :=
+def knurlPreview (f : CAD.Field) (size radius : Float) (material : String)
+    (paths : CAD.PathAnswer) : List Value :=
+  knurlPreviewWithGrid size material paths fun rows => CAD.stockPreview f size radius rows 36
+
+/-- Same six-face drawing, with either a fresh or already sampled cut grid.
+Empty rows still render the original field directly, and path errors retain
+their original labelled drawing. -/
+def knurledStockPreviewWithGrid (f : CAD.Field) (size : Float) (material : String)
+    (paths : CAD.PathAnswer) (resolution : Nat)
+    (gridFor : List CAD.Row → Array (Option Float)) : List Value :=
   match paths with
   | .error msg => [label 12 30 msg 12 0xde5746]
   | .ok rows =>
     if rows.isEmpty then implicitPreview f size material resolution
     else
-      let stock := CAD.symmetricStock f size radius rows
+      let stock := CAD.symmetricStockFromGrid size 64 (gridFor rows)
       implicitPreview stock.field size material resolution
+
+def knurledStockPreview (f : CAD.Field) (size radius : Float) (material : String)
+    (paths : CAD.PathAnswer) (resolution : Nat) : List Value :=
+  knurledStockPreviewWithGrid f size material paths resolution
+    fun rows => CAD.stockPreview f size radius rows 64
+
+/-- Fulfill a typed request using the original drawing. A retained base is not
+a retained cut: each use stamps the current radius and authored rows. -/
+def stockPreviewValues (r : StockPreviewRequest)
+    (base : Option (Array (Option Float)) := none) : List Value :=
+  let gridFor := fun rows =>
+    match base with
+    | none => CAD.stockPreview r.field.run r.size r.radius rows r.view.gridSize
+    | some grid => CAD.stampStockGrid grid r.size r.radius rows r.view.gridSize
+  match r.view with
+  | .passes => knurlPreviewWithGrid r.size r.material r.paths gridFor
+  | .sixFace resolution =>
+    knurledStockPreviewWithGrid r.field.run r.size r.material r.paths resolution gridFor
 
 def machiningCodeWithKnurl (f : CAD.Field) (stock radius stepover stepdown floor allowance clearance : Float)
     (faceNumber : Nat) (feed plunge : Float) (rpm : Nat)

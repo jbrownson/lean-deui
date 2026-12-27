@@ -1,0 +1,167 @@
+[
+  {
+    "file": "Progred/CAD.lean",
+    "old": "/-- Top-face stock after the selected crosshatch, sampled from the actual\ncontinuous polyline path output. All views consume the same immutable\npaths; a heightfield is still an upper surface approximation, not a full\nvolumetric stock or collision simulation. -/\ndef stockPreview (f : Field) (size radius : Float) (paths : List Row) (n : Nat) :\n    Array (Option Float) := Id.run do\n  if n == 0 || n > 100 || !(size > 0) || !(radius > 0) || !finite size || !finite radius then return #[]\n  let step := size/n.toFloat\n  let coord := fun i : Nat => -size/2+(i.toFloat+0.5)*step\n  let index := fun x : Float => (max 0 (min (n-1).toFloat ((x+size/2)/step))).toUInt64.toNat\n  let mut out := #[]\n  for j in [:n] do\n    for i in [:n] do\n      out := out.push (surfaceHeight f (size*0.51) (coord i) (coord j) 24)\n  -- Every continuous segment affects only its expanded XY rectangle.\n  -- As with ball stamps, using that conservative bound avoids checking\n  -- every segment for every pixel; the exact lower envelope inside the\n  -- footprint is evaluated by BallSweep.lower.\n  for segment in pathSegments paths do\n    let sweep := BallSweep.fromTips segment radius\n    let a := segment.start\n    let b := segment.stop\n    let imin := index (min a.x b.x-radius-step)\n    let imax := index (max a.x b.x+radius+step)\n    let jmin := index (min a.y b.y-radius-step)\n    let jmax := index (max a.y b.y+radius+step)\n    for j in [jmin:jmax+1] do\n      for i in [imin:imax+1] do\n        if let some bottom := sweep.lower (coord i) (coord j) then\n          let k := j*n+i\n          if let some (some h) := out[k]? then\n            out := out.set! k (some (min h bottom))\n  return out\n\n",
+    "next": "/-- Exact shared sampling budget. Bad size/radius still returns an empty\nstock grid before evaluating the field, as in the original implementation. -/\ndef stockBaseValid (size : Float) (n : Nat) : Bool :=\n  n != 0 && n <= 100 && size > 0 && finite size\n\ndef stockGridValid (size radius : Float) (n : Nat) : Bool :=\n  stockBaseValid size n && radius > 0 && finite radius\n\n/-- The uncut top-face sample grid. Radius, authored paths and material are\nnot inputs. This is immutable data, not a controller or a machine model. -/\n@[noinline] def stockBaseGrid (f : Field) (size : Float) (n : Nat) :\n    Array (Option Float) := Id.run do\n  if !stockBaseValid size n then return #[]\n  let step := size/n.toFloat\n  let coord := fun i : Nat => -size/2+(i.toFloat+0.5)*step\n  let mut out := #[]\n  for j in [:n] do\n    for i in [:n] do\n      out := out.push (surfaceHeight f (size*0.51) (coord i) (coord j) 24)\n  return out\n\n/-- Stamp the actual continuous paths into a supplied immutable base grid.\nArray updates are persistent; a reuse of the base does not reuse prior cuts.\nThe original arithmetic, footprint and row order are unchanged. -/\n@[noinline] def stampStockGrid (initial : Array (Option Float)) (size radius : Float)\n    (paths : List Row) (n : Nat) : Array (Option Float) := Id.run do\n  if !stockGridValid size radius n || initial.size != n*n then return #[]\n  let step := size/n.toFloat\n  let coord := fun i : Nat => -size/2+(i.toFloat+0.5)*step\n  let index := fun x : Float => (max 0 (min (n-1).toFloat ((x+size/2)/step))).toUInt64.toNat\n  let mut out := initial\n  -- Every continuous segment affects only its expanded XY rectangle.\n  -- As with ball stamps, using that conservative bound avoids checking\n  -- every segment for every pixel; the exact lower envelope inside the\n  -- footprint is evaluated by BallSweep.lower.\n  for segment in pathSegments paths do\n    let sweep := BallSweep.fromTips segment radius\n    let a := segment.start\n    let b := segment.stop\n    let imin := index (min a.x b.x-radius-step)\n    let imax := index (max a.x b.x+radius+step)\n    let jmin := index (min a.y b.y-radius-step)\n    let jmax := index (max a.y b.y+radius+step)\n    for j in [jmin:jmax+1] do\n      for i in [imin:imax+1] do\n        if let some bottom := sweep.lower (coord i) (coord j) then\n          let k := j*n+i\n          if let some (some h) := out[k]? then\n            out := out.set! k (some (min h bottom))\n  return out\n\n/-- Top-face stock after the selected crosshatch, sampled from the actual\ncontinuous polyline path output. The reference path and typed outside\npreview share the same sampler and stamp. A heightfield is still an upper\nsurface approximation, not a volumetric stock or collision simulation. -/\ndef stockPreview (f : Field) (size radius : Float) (paths : List Row) (n : Nat) :\n    Array (Option Float) :=\n  if !stockGridValid size radius n then #[]\n  else stampStockGrid (stockBaseGrid f size n) size radius paths n\n\n"
+  },
+  {
+    "file": "Progred/Prelude.lean",
+    "old": "inductive LayerOutput where",
+    "next": "/-- Two original stock drawings, with fixed base lattices and an independently\nchosen image resolution for the six-face view. -/\ninductive StockView where\n  | passes\n  | sixFace (resolution : Nat)\n  deriving Inhabited\n\ndef StockView.gridSize : StockView → Nat\n  | .passes => 36\n  | .sixFace _ => 64\n\n/-- Pure request, retaining the entire actual field and authored path answer.\nOnly the uncut grid is reusable; neither material, cutter nor cuts are cached. -/\nstructure StockPreviewRequest where\n  field : Symbolic.Field\n  size : Float\n  radius : Float\n  material : String\n  paths : CAD.PathAnswer\n  view : StockView\n\ninductive LayerOutput where"
+  },
+  {
+    "file": "Progred/Prelude.lean",
+    "old": "  | machining (request : MachiningPreviewRequest)\n  deriving Inhabited",
+    "next": "  | machining (request : MachiningPreviewRequest)\n  | stock (request : StockPreviewRequest)\n  deriving Inhabited"
+  },
+  {
+    "file": "Progred/Prelude.lean",
+    "old": "def layerOutput [ToLayer α]",
+    "next": "/-- Explicit request primitives avoid changing the generic scalar-function\npreview API. Authored guards can still return ordinary drawing values. -/\ndef knurlPreviewRequest (f : Symbolic.Field) (size radius : Float) (material : String)\n    (paths : CAD.PathAnswer) : LayerOutput :=\n  .stock ⟨f,size,radius,material,paths,.passes⟩\n\ndef knurledStockPreviewRequest (f : Symbolic.Field) (size radius : Float)\n    (material : String) (paths : CAD.PathAnswer) (resolution : Nat) : LayerOutput :=\n  .stock ⟨f,size,radius,material,paths,.sixFace resolution⟩\n\ndef layerOutput [ToLayer α]"
+  },
+  {
+    "file": "Progred/Prelude.lean",
+    "old": "/-- Display the same authored knurl output as a sampled stock surface and\noptionally draw its cutter centerline projection. -/\ndef knurlPreview (f : CAD.Field) (size radius : Float) (material : String)\n    (paths : Except String (List CAD.Row)) : List Value := Id.run do\n  match paths with\n  | .error msg => return [label 12 25 msg 12 0xde5746]\n  | .ok rows =>\n    let n := 36\n    let heights := CAD.stockPreview f size radius rows n\n    let at_ := fun x y => (heights[y*n+x]?).join\n    let mut shapes := #[rect 0 0 360 260 0x131d29]\n    let mut rgba := ByteArray.empty\n    let base := CAD.materialColor material\n    for j in [:n] do\n      for i in [:n] do\n        if let some h := at_ i j then\n          let dx := (at_ (min (n-1) (i+1)) j).getD h - (at_ (i-1) j).getD h\n          let dy := (at_ i (min (n-1) (j+1))).getD h - (at_ i (j-1)).getD h\n          let normal := (CAD.Point.mk (-dx) (-dy) (2*size/n.toFloat)).normalized\n          let diffuse := max 0 (normal.dot (CAD.Point.mk (-0.6) 0.4 0.8).normalized)\n          let color := CAD.packColor (base.scale (0.25+0.75*diffuse))\n          rgba := appendRGBA rgba color\n        else\n          rgba := appendRGBA rgba 0 0\n    shapes := shapes.push (rasterBytes 70 9 220 220 n n rgba)\n    let scale := 220/size\n    for row in rows do\n      shapes := shapes.push (polyline (row.map fun p => point (180+p.x*scale) (119+p.y*scale)) 0.5 0x9bd9c1)\n    shapes := shapes.push (label 12 248 s!\"{rows.length} diagonal passes  •  sampled cut stock\" 12 0xd6e7ee)\n    return shapes.toList\n\n/-- A three-quarter view of the sampled six-face stock. The model field\nand the crosshatch path generator remain independently editable. -/\ndef knurledStockPreview (f : CAD.Field) (size radius : Float) (material : String)\n    (paths : Except String (List CAD.Row)) (resolution : Nat) : List Value :=\n  match paths with\n  | .error msg => [label 12 30 msg 12 0xde5746]\n  | .ok rows =>\n    if rows.isEmpty then implicitPreview f size material resolution\n    else\n      let stock := CAD.symmetricStock f size radius rows\n      implicitPreview stock.field size material resolution\n\n",
+    "next": "/-- Shared drawing of authored rows and an already sampled cut grid.\nThe original labels, shading and exact raster geometry remain here. -/\ndef knurlPreviewWithGrid (size : Float) (material : String)\n    (paths : CAD.PathAnswer) (gridFor : List CAD.Row → Array (Option Float)) :\n    List Value := Id.run do\n  match paths with\n  | .error msg => return [label 12 25 msg 12 0xde5746]\n  | .ok rows =>\n    let n := 36\n    let heights := gridFor rows\n    let at_ := fun x y => (heights[y*n+x]?).join\n    let mut shapes := #[rect 0 0 360 260 0x131d29]\n    let mut rgba := ByteArray.empty\n    let base := CAD.materialColor material\n    for j in [:n] do\n      for i in [:n] do\n        if let some h := at_ i j then\n          let dx := (at_ (min (n-1) (i+1)) j).getD h - (at_ (i-1) j).getD h\n          let dy := (at_ i (min (n-1) (j+1))).getD h - (at_ i (j-1)).getD h\n          let normal := (CAD.Point.mk (-dx) (-dy) (2*size/n.toFloat)).normalized\n          let diffuse := max 0 (normal.dot (CAD.Point.mk (-0.6) 0.4 0.8).normalized)\n          let color := CAD.packColor (base.scale (0.25+0.75*diffuse))\n          rgba := appendRGBA rgba color\n        else\n          rgba := appendRGBA rgba 0 0\n    shapes := shapes.push (rasterBytes 70 9 220 220 n n rgba)\n    let scale := 220/size\n    for row in rows do\n      shapes := shapes.push (polyline (row.map fun p => point (180+p.x*scale) (119+p.y*scale)) 0.5 0x9bd9c1)\n    shapes := shapes.push (label 12 248 s!\"{rows.length} diagonal passes  •  sampled cut stock\" 12 0xd6e7ee)\n    return shapes.toList\n\ndef knurlPreview (f : CAD.Field) (size radius : Float) (material : String)\n    (paths : CAD.PathAnswer) : List Value :=\n  knurlPreviewWithGrid size material paths fun rows => CAD.stockPreview f size radius rows 36\n\n/-- Same six-face drawing, with either a fresh or already sampled cut grid.\nEmpty rows still render the original field directly, and path errors retain\ntheir original labelled drawing. -/\ndef knurledStockPreviewWithGrid (f : CAD.Field) (size : Float) (material : String)\n    (paths : CAD.PathAnswer) (resolution : Nat)\n    (gridFor : List CAD.Row → Array (Option Float)) : List Value :=\n  match paths with\n  | .error msg => [label 12 30 msg 12 0xde5746]\n  | .ok rows =>\n    if rows.isEmpty then implicitPreview f size material resolution\n    else\n      let stock : CAD.SymmetricStock := ⟨size,64,gridFor rows⟩\n      implicitPreview stock.field size material resolution\n\ndef knurledStockPreview (f : CAD.Field) (size radius : Float) (material : String)\n    (paths : CAD.PathAnswer) (resolution : Nat) : List Value :=\n  knurledStockPreviewWithGrid f size material paths resolution\n    fun rows => CAD.stockPreview f size radius rows 64\n\n/-- Fulfill a typed request using the original drawing. A retained base is not\na retained cut: each use stamps the current radius and authored rows. -/\ndef stockPreviewValues (r : StockPreviewRequest)\n    (base : Option (Array (Option Float)) := none) : List Value :=\n  let gridFor := fun rows =>\n    match base with\n    | none => CAD.stockPreview r.field.run r.size r.radius rows r.view.gridSize\n    | some grid => CAD.stampStockGrid grid r.size r.radius rows r.view.gridSize\n  match r.view with\n  | .passes => knurlPreviewWithGrid r.size r.material r.paths gridFor\n  | .sixFace resolution =>\n    knurledStockPreviewWithGrid r.field.run r.size r.material r.paths resolution gridFor\n\n"
+  },
+  {
+    "file": "Progred/Builtin.lean",
+    "old": "  ⟨cell! \"3e21729081444bb83d37a353c98fc9c9\", \"knurl preview\", [(cell! \"a444aade1c51eea8460c0cd2970f1a47\", \"solid\"), (cell! \"f2b0bf90056eabe47b6f862b9d239577\", \"size\"), (cell! \"dad715a351f5bf4573c9cb35158bd070\", \"radius\"), (cell! \"0743437b906a4d76148c98d8fbededa9\", \"material\"), (cell! \"63ef5f5d7df230e36dc178e06b478ba1\", \"paths\")], none⟩,",
+    "next": "  ⟨cell! \"3e21729081444bb83d37a353c98fc9c9\", \"knurl preview\", [(cell! \"a444aade1c51eea8460c0cd2970f1a47\", \"solid\"), (cell! \"f2b0bf90056eabe47b6f862b9d239577\", \"size\"), (cell! \"dad715a351f5bf4573c9cb35158bd070\", \"radius\"), (cell! \"0743437b906a4d76148c98d8fbededa9\", \"material\"), (cell! \"63ef5f5d7df230e36dc178e06b478ba1\", \"paths\")], none⟩,\n  ⟨cell! \"8f5a7c91d8d54b9ea11c570c00000001\", \"knurl preview request\", [(cell! \"8f5a7c91d8d54b9ea11c570c00000002\", \"solid\"), (cell! \"8f5a7c91d8d54b9ea11c570c00000003\", \"size\"), (cell! \"8f5a7c91d8d54b9ea11c570c00000004\", \"radius\"), (cell! \"8f5a7c91d8d54b9ea11c570c00000005\", \"material\"), (cell! \"8f5a7c91d8d54b9ea11c570c00000006\", \"paths\")], none⟩,"
+  },
+  {
+    "file": "Progred/Builtin.lean",
+    "old": "  ⟨cell! \"7d8274213c7c55eee291f2a5cade273f\", \"knurled stock preview\", [(cell! \"fe3aa45d414eb86ea892c8a839ea58eb\", \"solid\"), (cell! \"7105873fd9c3545faafae6754d12431d\", \"size\"), (cell! \"874f45e1ac7672ee9068189964139888\", \"radius\"), (cell! \"41ec567ae98e9276a0c10e52b868bc5b\", \"material\"), (cell! \"07483bcfb6d7f36306e74c1fd8af772c\", \"paths\"), (cell! \"33b515b67dbb1c790b240eba359ce306\", \"resolution\")], none⟩,",
+    "next": "  ⟨cell! \"7d8274213c7c55eee291f2a5cade273f\", \"knurled stock preview\", [(cell! \"fe3aa45d414eb86ea892c8a839ea58eb\", \"solid\"), (cell! \"7105873fd9c3545faafae6754d12431d\", \"size\"), (cell! \"874f45e1ac7672ee9068189964139888\", \"radius\"), (cell! \"41ec567ae98e9276a0c10e52b868bc5b\", \"material\"), (cell! \"07483bcfb6d7f36306e74c1fd8af772c\", \"paths\"), (cell! \"33b515b67dbb1c790b240eba359ce306\", \"resolution\")], none⟩,\n  ⟨cell! \"8f5a7c91d8d54b9ea11c570c00000007\", \"knurled stock preview request\", [(cell! \"8f5a7c91d8d54b9ea11c570c00000008\", \"solid\"), (cell! \"8f5a7c91d8d54b9ea11c570c00000009\", \"size\"), (cell! \"8f5a7c91d8d54b9ea11c570c0000000a\", \"radius\"), (cell! \"8f5a7c91d8d54b9ea11c570c0000000b\", \"material\"), (cell! \"8f5a7c91d8d54b9ea11c570c0000000c\", \"paths\"), (cell! \"8f5a7c91d8d54b9ea11c570c0000000d\", \"resolution\")], none⟩,"
+  },
+  {
+    "file": "Progred/Skinny.lean",
+    "old": "  | \"knurl preview\", #[f, s, r, m, p] => `((Progred.Prelude.knurlPreview $f $s $r $m $p))",
+    "next": "  | \"knurl preview\", #[f, s, r, m, p] => `((Progred.Prelude.knurlPreview $f $s $r $m $p))\n  | \"knurl preview request\", #[f, s, r, m, p] => `((Progred.Prelude.knurlPreviewRequest $f $s $r $m $p))"
+  },
+  {
+    "file": "Progred/Skinny.lean",
+    "old": "  | \"knurled stock preview\", #[f, s, r, m, p, n] => `((Progred.Prelude.knurledStockPreview $f $s $r $m $p $n))",
+    "next": "  | \"knurled stock preview\", #[f, s, r, m, p, n] => `((Progred.Prelude.knurledStockPreview $f $s $r $m $p $n))\n  | \"knurled stock preview request\", #[f, s, r, m, p, n] => `((Progred.Prelude.knurledStockPreviewRequest $f $s $r $m $p $n))"
+  },
+  {
+    "file": "examples/fidget-cube.gid",
+    "old": "3e21729081444bb83d37a353c98fc9c9",
+    "next": "8f5a7c91d8d54b9ea11c570c00000001"
+  },
+  {
+    "file": "examples/fidget-cube.gid",
+    "old": "a444aade1c51eea8460c0cd2970f1a47",
+    "next": "8f5a7c91d8d54b9ea11c570c00000002"
+  },
+  {
+    "file": "examples/fidget-cube.gid",
+    "old": "f2b0bf90056eabe47b6f862b9d239577",
+    "next": "8f5a7c91d8d54b9ea11c570c00000003"
+  },
+  {
+    "file": "examples/fidget-cube.gid",
+    "old": "dad715a351f5bf4573c9cb35158bd070",
+    "next": "8f5a7c91d8d54b9ea11c570c00000004"
+  },
+  {
+    "file": "examples/fidget-cube.gid",
+    "old": "0743437b906a4d76148c98d8fbededa9",
+    "next": "8f5a7c91d8d54b9ea11c570c00000005"
+  },
+  {
+    "file": "examples/fidget-cube.gid",
+    "old": "63ef5f5d7df230e36dc178e06b478ba1",
+    "next": "8f5a7c91d8d54b9ea11c570c00000006"
+  },
+  {
+    "file": "examples/fidget-cube.gid",
+    "old": "7d8274213c7c55eee291f2a5cade273f",
+    "next": "8f5a7c91d8d54b9ea11c570c00000007"
+  },
+  {
+    "file": "examples/fidget-cube.gid",
+    "old": "fe3aa45d414eb86ea892c8a839ea58eb",
+    "next": "8f5a7c91d8d54b9ea11c570c00000008"
+  },
+  {
+    "file": "examples/fidget-cube.gid",
+    "old": "7105873fd9c3545faafae6754d12431d",
+    "next": "8f5a7c91d8d54b9ea11c570c00000009"
+  },
+  {
+    "file": "examples/fidget-cube.gid",
+    "old": "874f45e1ac7672ee9068189964139888",
+    "next": "8f5a7c91d8d54b9ea11c570c0000000a"
+  },
+  {
+    "file": "examples/fidget-cube.gid",
+    "old": "41ec567ae98e9276a0c10e52b868bc5b",
+    "next": "8f5a7c91d8d54b9ea11c570c0000000b"
+  },
+  {
+    "file": "examples/fidget-cube.gid",
+    "old": "07483bcfb6d7f36306e74c1fd8af772c",
+    "next": "8f5a7c91d8d54b9ea11c570c0000000c"
+  },
+  {
+    "file": "examples/fidget-cube.gid",
+    "old": "33b515b67dbb1c790b240eba359ce306",
+    "next": "8f5a7c91d8d54b9ea11c570c0000000d"
+  },
+  {
+    "file": "examples/fidget-cube.gid",
+    "old": "name: \"machined cube preview\",\n      params: [],\n      body: {\n        isa: call,\n        function: if,\n        if_condition: {isa: call, function: valid},\n        if_then: {\n          isa: call,\n          function: knurled_stock_preview,\n          knurled_stock_preview_solid: {isa: call, function: cube, param_cube_size: size_mm, param_cube_chamfer: chamfer_mm, param_cube_control_depth: control_depth},\n          knurled_stock_preview_size: size_mm,\n          knurled_stock_preview_radius: tool_radius,\n          knurled_stock_preview_material: material,\n          knurled_stock_preview_paths: {isa: call, function: knurling_paths},\n          knurled_stock_preview_resolution: {isa: u64, bytes: 0x6000000000000000},\n        },\n        if_else: [\n          {\n            isa: call,\n            function: label,\n            label_x: {isa: f64, bytes: 0x0000000000002440},\n            label_y: {isa: f64, bytes: 0x0000000000003940},\n            label_text: \"Invalid dimensions\",\n            label_size: {isa: u64, bytes: 0x0f00000000000000},\n            label_color: {isa: u64, bytes: 0x4657de0000000000},\n          },\n        ],\n      },\n    },\n",
+    "next": "name: \"machined cube preview\",\n      params: [],\n      body: {\n        isa: call,\n        function: if,\n        if_condition: {isa: call, function: valid},\n        if_then: {\n          isa: call,\n          function: knurled_stock_preview,\n          knurled_stock_preview_solid: {isa: call, function: cube, param_cube_size: size_mm, param_cube_chamfer: chamfer_mm, param_cube_control_depth: control_depth},\n          knurled_stock_preview_size: size_mm,\n          knurled_stock_preview_radius: tool_radius,\n          knurled_stock_preview_material: material,\n          knurled_stock_preview_paths: {isa: call, function: knurling_paths},\n          knurled_stock_preview_resolution: {isa: u64, bytes: 0x6000000000000000},\n        },\n        if_else: {isa: call, function: drawing_layer, drawing_layer_values: [\n          {\n            isa: call,\n            function: label,\n            label_x: {isa: f64, bytes: 0x0000000000002440},\n            label_y: {isa: f64, bytes: 0x0000000000003940},\n            label_text: \"Invalid dimensions\",\n            label_size: {isa: u64, bytes: 0x0f00000000000000},\n            label_color: {isa: u64, bytes: 0x4657de0000000000},\n          },\n        ]},\n      },\n    },\n"
+  },
+  {
+    "file": "examples/fidget-cube.gid",
+    "old": "name: \"knurl passes preview\",\n      params: [],\n      body: {\n        isa: call,\n        function: if,\n        if_condition: {isa: call, function: valid},\n        if_then: {\n          isa: call,\n          function: knurl_preview_primitive,\n          knurl_preview_primitive_solid: {isa: call, function: cube, param_cube_size: size_mm, param_cube_chamfer: chamfer_mm, param_cube_control_depth: control_depth},\n          knurl_preview_primitive_size: size_mm,\n          knurl_preview_primitive_radius: tool_radius,\n          knurl_preview_primitive_material: material,\n          knurl_preview_primitive_paths: {isa: call, function: knurling_paths},\n        },\n        if_else: [\n          {\n            isa: call,\n            function: label,\n            label_x: {isa: f64, bytes: 0x0000000000002440},\n            label_y: {isa: f64, bytes: 0x0000000000003940},\n            label_text: \"Invalid dimensions\",\n            label_size: {isa: u64, bytes: 0x0f00000000000000},\n            label_color: {isa: u64, bytes: 0x4657de0000000000},\n          },\n        ],\n      },\n    },\n",
+    "next": "name: \"knurl passes preview\",\n      params: [],\n      body: {\n        isa: call,\n        function: if,\n        if_condition: {isa: call, function: valid},\n        if_then: {\n          isa: call,\n          function: knurl_preview_primitive,\n          knurl_preview_primitive_solid: {isa: call, function: cube, param_cube_size: size_mm, param_cube_chamfer: chamfer_mm, param_cube_control_depth: control_depth},\n          knurl_preview_primitive_size: size_mm,\n          knurl_preview_primitive_radius: tool_radius,\n          knurl_preview_primitive_material: material,\n          knurl_preview_primitive_paths: {isa: call, function: knurling_paths},\n        },\n        if_else: {isa: call, function: drawing_layer, drawing_layer_values: [\n          {\n            isa: call,\n            function: label,\n            label_x: {isa: f64, bytes: 0x0000000000002440},\n            label_y: {isa: f64, bytes: 0x0000000000003940},\n            label_text: \"Invalid dimensions\",\n            label_size: {isa: u64, bytes: 0x0f00000000000000},\n            label_color: {isa: u64, bytes: 0x4657de0000000000},\n          },\n        ]},\n      },\n    },\n"
+  },
+  {
+    "file": "Progred/Outside.lean",
+    "old": "/-- Raw answers for the preceding pass, each under the exact commands",
+    "next": "/-- Exact immutable uncut stock grid key. The FIELD1 serialization includes\nall operator identities, ordered DAG edges, Float literal bits and root. The\nformat uses ASCII, so length is also the byte count. No hash-only key. -/\nstructure StockBaseKey where\n  graph : String\n  sizeBits : UInt64\n  n : Nat\n  deriving DecidableEq\n\ndef StockBaseKey.of (f : Symbolic.Field) (size : Float) (n : Nat) : StockBaseKey :=\n  ⟨Symbolic.exportExpr f.expression,size.toBits,n⟩\n\nstructure StockBaseMemo where\n  entries : List (StockBaseKey × Array (Option Float)) := []\n  hits : Nat := 0\n  misses : Nat := 0\n\n/-- Four bounded entries: two sizes and the two original sampling lattices.\nInvalid sampling domains do not create entries; large graphs are sampled\nwithout retention. Only the immutable base array is shared. -/\ndef StockBaseMemo.base (m : StockBaseMemo) (f : Symbolic.Field) (size : Float)\n    (n : Nat) : Array (Option Float) × StockBaseMemo := Id.run do\n  if !CAD.stockBaseValid size n then return (#[],m)\n  let key := StockBaseKey.of f size n\n  let retain := key.graph.length <= 262144\n  if retain then\n    if let some (_, grid) := m.entries.find? (fun e => decide (e.1 = key)) then\n      let rest := m.entries.filter (fun e => decide (e.1 ≠ key))\n      return (grid,{m with entries := ((key,grid) :: rest).take 4, hits := m.hits+1})\n  let grid := CAD.stockBaseGrid f.run size n\n  let entries := if retain then ((key,grid) :: m.entries).take 4 else m.entries\n  return (grid,{m with entries, misses := m.misses+1})\n\n/-- A path error, malformed rows, invalid dimensions or pixel resolution,\nand the six-face empty-path fallback retain the original drawing without\ninvoking or mutating the base memo. This is not machine validation. -/\ndef stockCacheable (r : Prelude.StockPreviewRequest) : Bool :=\n  if !CAD.stockGridValid r.size r.radius r.view.gridSize then false\n  else\n    match r.paths with\n    | .error _ => false\n    | .ok rows =>\n      match CAD.checkedRows rows with\n      | .error _ => false\n      | .ok _ =>\n        match r.view with\n        | .passes => true\n        | .sixFace resolution => !rows.isEmpty && resolution != 0 && resolution <= 160\n\ndef stockGraphics (r : Prelude.StockPreviewRequest)\n    (base : Option (Array (Option Float)) := none) : LayerAnswer :=\n  match (Prelude.stockPreviewValues r base).mapM Graphic.read with\n  | some gs => .ok gs\n  | none => .error [⟨0, \"Expected a list of drawing shapes\"⟩]\n\n/-- Every request that needs a grid stamps the current authored radius and\nrows, even on a base hit. No sampled cut, raster or controller program is\nreused by this memo. The existing independent syntax cache is unchanged. -/\ndef StockBaseMemo.ask (m : StockBaseMemo) (r : Prelude.StockPreviewRequest) :\n    LayerAnswer × StockBaseMemo :=\n  if !stockCacheable r then (stockGraphics r,m)\n  else\n    let (grid,next) := m.base r.field r.size r.view.gridSize\n    (stockGraphics r (some grid),next)\n\n/-- Raw answers for the preceding pass, each under the exact commands"
+  },
+  {
+    "file": "Progred/Outside.lean",
+    "old": "  machining : MachiningMemo := {}\n",
+    "next": "  machining : MachiningMemo := {}\n  stock : StockBaseMemo := {}\n"
+  },
+  {
+    "file": "Progred/Outside.lean",
+    "old": "    cache.modify fun p => {p with machining := next}\n    return answer",
+    "next": "    cache.modify fun p => {p with machining := next}\n    return answer\n  | .ok (.stock request) =>\n    let current ← cache.get\n    let (answer,next) := current.stock.ask request\n    cache.modify fun p => {p with stock := next}\n    return answer"
+  },
+  {
+    "file": "Progred/CAD.lean",
+    "old": "@[noinline] def symmetricStock (base : Field)",
+    "next": "/-- A concrete immutable stock record, never a function returning a stock\nfield. Keep this construction separate to avoid eta expansion repeating the\nwhole path stamp for every ray sample. -/\n@[noinline] def symmetricStockFromGrid (size : Float) (n : Nat)\n    (heights : Array (Option Float)) : SymmetricStock := ⟨size,n,heights⟩\n\n@[noinline] def symmetricStock (base : Field)"
+  },
+  {
+    "file": "Progred/Prelude.lean",
+    "old": "      let stock : CAD.SymmetricStock := ⟨size,64,gridFor rows⟩",
+    "next": "      let stock := CAD.symmetricStockFromGrid size 64 (gridFor rows)"
+  },
+  {
+    "file": "Progred/CAD.lean",
+    "old": "  n != 0 && n <= 100 && size > 0 && finite size",
+    "next": "  n != 0 && decide (n ≤ 100) && decide (size > 0) && finite size"
+  },
+  {
+    "file": "Progred/CAD.lean",
+    "old": "  stockBaseValid size n && radius > 0 && finite radius",
+    "next": "  stockBaseValid size n && decide (radius > 0) && finite radius"
+  },
+  {
+    "file": "Progred/Outside.lean",
+    "old": "  let retain := key.graph.length <= 262144",
+    "next": "  let retain := decide (key.graph.length ≤ 262144)"
+  },
+  {
+    "file": "Progred/Outside.lean",
+    "old": "        | .sixFace resolution => !rows.isEmpty && resolution != 0 && resolution <= 160",
+    "next": "        | .sixFace resolution => !rows.isEmpty && resolution != 0 && decide (resolution ≤ 160)"
+  }
+]

@@ -561,20 +561,37 @@ def stockHeight (initial radius x y : Float) (segments : Array Segment) : Float 
       height := min height lower
   return height
 
-/-- Top-face stock after the selected crosshatch, sampled from the actual
-continuous polyline path output. All views consume the same immutable
-paths; a heightfield is still an upper surface approximation, not a full
-volumetric stock or collision simulation. -/
-def stockPreview (f : Field) (size radius : Float) (paths : List Row) (n : Nat) :
+/-- Exact shared sampling budget. Bad size/radius still returns an empty
+stock grid before evaluating the field, as in the original implementation. -/
+def stockBaseValid (size : Float) (n : Nat) : Bool :=
+  n != 0 && decide (n ≤ 100) && decide (size > 0) && finite size
+
+def stockGridValid (size radius : Float) (n : Nat) : Bool :=
+  stockBaseValid size n && decide (radius > 0) && finite radius
+
+/-- The uncut top-face sample grid. Radius, authored paths and material are
+not inputs. This is immutable data, not a controller or a machine model. -/
+@[noinline] def stockBaseGrid (f : Field) (size : Float) (n : Nat) :
     Array (Option Float) := Id.run do
-  if n == 0 || n > 100 || !(size > 0) || !(radius > 0) || !finite size || !finite radius then return #[]
+  if !stockBaseValid size n then return #[]
   let step := size/n.toFloat
   let coord := fun i : Nat => -size/2+(i.toFloat+0.5)*step
-  let index := fun x : Float => (max 0 (min (n-1).toFloat ((x+size/2)/step))).toUInt64.toNat
   let mut out := #[]
   for j in [:n] do
     for i in [:n] do
       out := out.push (surfaceHeight f (size*0.51) (coord i) (coord j) 24)
+  return out
+
+/-- Stamp the actual continuous paths into a supplied immutable base grid.
+Array updates are persistent; a reuse of the base does not reuse prior cuts.
+The original arithmetic, footprint and row order are unchanged. -/
+@[noinline] def stampStockGrid (initial : Array (Option Float)) (size radius : Float)
+    (paths : List Row) (n : Nat) : Array (Option Float) := Id.run do
+  if !stockGridValid size radius n || initial.size != n*n then return #[]
+  let step := size/n.toFloat
+  let coord := fun i : Nat => -size/2+(i.toFloat+0.5)*step
+  let index := fun x : Float => (max 0 (min (n-1).toFloat ((x+size/2)/step))).toUInt64.toNat
+  let mut out := initial
   -- Every continuous segment affects only its expanded XY rectangle.
   -- As with ball stamps, using that conservative bound avoids checking
   -- every segment for every pixel; the exact lower envelope inside the
@@ -595,6 +612,15 @@ def stockPreview (f : Field) (size radius : Float) (paths : List Row) (n : Nat) 
             out := out.set! k (some (min h bottom))
   return out
 
+/-- Top-face stock after the selected crosshatch, sampled from the actual
+continuous polyline path output. The reference path and typed outside
+preview share the same sampler and stamp. A heightfield is still an upper
+surface approximation, not a volumetric stock or collision simulation. -/
+def stockPreview (f : Field) (size radius : Float) (paths : List Row) (n : Nat) :
+    Array (Option Float) :=
+  if !stockGridValid size radius n then #[]
+  else stampStockGrid (stockBaseGrid f size n) size radius paths n
+
 /-- A symmetric six-face stock visualization derived from one sampled
 crosshatch pass set. Bilinear height interpolation makes the stock field
 continuous inside the sampled lattice. This is strictly for visualization;
@@ -607,6 +633,12 @@ structure SymmetricStock where
 -- Keep construction separate from sampling. Lean eta-expands definitions
 -- returning functions, so returning a field directly would recompute the
 -- entire stock grid on *every* ray sample.
+/-- A concrete immutable stock record, never a function returning a stock
+field. Keep this construction separate to avoid eta expansion repeating the
+whole path stamp for every ray sample. -/
+@[noinline] def symmetricStockFromGrid (size : Float) (n : Nat)
+    (heights : Array (Option Float)) : SymmetricStock := ⟨size,n,heights⟩
+
 @[noinline] def symmetricStock (base : Field) (size radius : Float) (paths : List Row)
     (n : Nat := 64) : SymmetricStock :=
   ⟨size,n,stockPreview base size radius paths n⟩
