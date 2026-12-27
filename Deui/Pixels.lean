@@ -116,6 +116,7 @@ private opaque textRise (font : UInt8) (size : UInt32) : UInt32
 private def Font.code : Font → UInt8
   | .sans => 0
   | .mono => 1
+  | .strong => 2
 
 /-- How far text set in a font goes, at a size in pixels: to the nearest
 pixel. A function of what it's given, as `Font.width` is. -/

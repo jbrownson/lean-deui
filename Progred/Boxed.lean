@@ -121,22 +121,24 @@ def diagnostic (message : String) : Form :=
 
 /-- The value at a path drawn as a line: text in quotes, a number as its
 digits; or, in its place, what's typed there that the document hasn't. -/
-def line (path : Path) (v : Value) (typed : Option String) : Form :=
+def line (path : Path) (v : Value) (typed : Option String) (control : Bool := false) : Form :=
+  let numberFace := if control then Face.controlNumber else Face.number
+  let textFace := if control then Face.controlText else Face.string
   let content (face : Face) (shown : String) : Form := .line path (typed.getD shown) face
   match v.text? with
   | some str =>
     let shown := typed.getD str
-    let quote := t "\"" .string
+    let quote := t "\"" .delimiter
     -- A sibling would sit on the first baseline. Include the closing
     -- quote in the last displayed row. Carets still use the field's text.
-    if shown.contains '\n' then .row [quote, .line path (shown ++ "\"") .string]
-    else .row [quote, .line path shown .string, quote]
+    if shown.contains '\n' then .row [quote, .line path (shown ++ "\"") textFace]
+    else .row [quote, .line path shown textFace, quote]
   | none =>
     match v.u64? with
-    | some n => content .number (toString n)
+    | some n => content numberFace (toString n)
     | none =>
       match v.f64? with
-      | some x => .row [content .number (Display.number x), .space 2, .subscript "f64"]
+      | some x => .row [content numberFace (Display.number x), .space 2, .subscript "f64"]
       | none => content .ink ""
 
 /-- Decimal points disambiguate integral Float values in an expression.
@@ -171,7 +173,7 @@ def literalForm (preset : Preset) (role : ValueRole) (path : Path) (v : Value)
   if role.expressionIn preset then codeLine path v typed
   else if role.proseIn preset && v.text?.isSome then
     .line path (typed.getD (v.text?.getD "")) .ink
-  else line path v typed
+  else line path v typed (role matches .namedValue _)
 
 /-- A list's elements as they're drawn: each with the place to insert
 before it, where there's one, and the place after the last. -/
@@ -322,7 +324,8 @@ def cell (path : Path) (opened : Bool) (c : CellId) (role : ValueRole := .ordina
   else if w.preset == .raw then dim c.short
   else
     match name? look c with
-    | some n => if (slotRole look w.preset role).expressionIn w.preset then codeReference path n c else t n .name
+    | some n => if (slotRole look w.preset role).expressionIn w.preset then codeReference path n c
+      else t n (if slotRole look w.preset role == .sourceReference then .sourceMeta else .name)
     | none =>
       match (look c).bind (·.kind?) with
       | some k => .around .paren (.row [t (shown look k) .name, dim (" " ++ c.short)])
@@ -441,7 +444,7 @@ def notebook (path : Path) (fields : List (CellId × Value)) : Form :=
 /-- The arrow and name remain when the section hides its body. -/
 def section_ (path : Path) (fields : List (CellId × Value)) : Form :=
   let header := Form.row [.disclosure w.containerClosed, nameAt w path fields "section"]
-  if w.containerClosed then header else .col [header, .indent (at_ w path fields Kinds.sectionBody)]
+  if w.containerClosed then header else .col [header, .rule, .indent (at_ w path fields Kinds.sectionBody)] 4
 
 /-- A literal shape is available immediately. A request uses only its
 own answer in the layouts already narrowed to this kind. -/
@@ -548,13 +551,14 @@ fields, so they're edited where they're drawn. -/
 def layout (path : Path) (fields : List (CellId × Value)) : Node → Form
   | .panes left right => .panes (layout path fields left) (layout path fields right)
   | .row children => .row (children.map (layout path fields))
-  | .column children => .col (children.map (layout path fields))
+  | .column children => .col (children.map (layout path fields)) 3
   | .indent child => .indent (layout path fields child)
   | .either children =>
     let keys := children.flatMap layoutFields
     alternatives (children.map fun child =>
       completeBranch look w path fields keys (layoutFields child) (layout path fields child))
   | .words content => .caption content .ink
+  | .heading content primary => .caption content (if primary then .title else .sectionHeading)
   | .faint content => .caption content .dim
   | .mono content tone => monoForm content tone
   | .linkedMono content tone address =>
@@ -879,7 +883,7 @@ def shape (l : Label) : Form :=
       let codeName := owner.any fun k => k != LeanData.block && registeredActive look w.preset k
       let bare (text : String) : Form :=
         if codeName then identifier text (.line l.path text .binding)
-        else .line l.path text .name
+        else .line l.path text (if missing == "section" then .ink else .name)
       match editingAt w l.path .edge, editingAt w l.path .pending with
       | some (typed, _), _ => occ w l.path .value (bare typed)
       | _, some (typed, _) => occ w l.path .hole (bare typed)
@@ -900,7 +904,7 @@ def shape (l : Label) : Form :=
           -- occurrence. On selecting it the ordinary text line is shown,
           -- with its normal editor and caret. Raw/Plain show full names.
           let shown := if compact then
-            t (if sourceLabel then "Outline label" else "Syntax") .sourceMeta
+            t (if sourceLabel then "Outline" else "Syntax") .sourceMeta
             else if n.isEmpty then .row [bare "", dim missing] else bare n
           occ w l.path .value shown
         | none => value look w l
@@ -931,7 +935,7 @@ def shape (l : Label) : Form :=
     else
       -- A section's body, one under another.
       match l.value with
-      | .list items => .col (elements w l.path items.toList).beside
+      | .list items => .col (elements w l.path items.toList).beside 1
       | _ => value look w l
   | .entry p =>
     -- A part that's an entry of the root notebook: the place to add an

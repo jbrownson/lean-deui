@@ -53,8 +53,9 @@ async function loadFonts(fonts,trace=()=>{}){
 }
 function fontsReady(){return loaded&&faces.length===2&&faces.every(f=>f.status==='loaded');}
 function style(c,f,z){
- requireOk(fontsReady()&&(f===0||f===1)&&Number.isInteger(z)&&z>=0&&z<=0xffffffff,'Browser text before font load or invalid style');
- c.font=z+'px "'+families[f]+'", "'+families[1-f]+'", '+(f===1?'monospace':'sans-serif');
+ requireOk(fontsReady()&&(f===0||f===1||f===2)&&Number.isInteger(z)&&z>=0&&z<=0xffffffff,'Browser text before font load or invalid style');
+ const primary=f===2?0:f;
+ c.font=(f===2?'600 ':'')+z+'px "'+families[primary]+'", "'+families[1-primary]+'", '+(f===1?'monospace':'sans-serif');
  c.direction='ltr';c.textAlign='left';c.textBaseline='alphabetic';
  if('fontKerning' in c)c.fontKerning='normal';
  if('letterSpacing' in c)c.letterSpacing='0px';

@@ -34,6 +34,9 @@ def either := cell! "e24ae9b61d89db4f2b470dfcf317ffd2"
 def eitherChildren := cell! "c070b8abdd234f8729e424cd01030ef0"
 def words := cell! "fa6f68b37b42c5e9ed2fd9a7dbb91bc3"
 def wordsContent := cell! "a8c7d9ed588d9a78dc2293c3d0e57052"
+def heading := cell! "ea0a7389398136bdb609fd2c5e30a479"
+def headingLevel := cell! "61078fa844949a652fe77d2d1fe5e7da"
+def headingContent := cell! "067df355d657ec8524ea395e8f255b9b"
 def faint := cell! "709f8d0e2fbed1e7c95b11adcbebbae3"
 def faintContent := cell! "c5888843bed3e0f22edda8c069dee4e5"
 def part := cell! "649d359c0bed68672c1f858fcbead6e6"
@@ -184,6 +187,7 @@ def functions : List Function := [
   ⟨Layout.indent, "indent", [(Layout.indentChild, "child")], none⟩,
   ⟨Layout.either, "either", [(Layout.eitherChildren, "children")], none⟩,
   ⟨Layout.words, "words", [(Layout.wordsContent, "content")], none⟩,
+  ⟨Layout.heading, "heading", [(Layout.headingLevel, "level"), (Layout.headingContent, "content")], none⟩,
   ⟨Layout.faint, "faint", [(Layout.faintContent, "content")], none⟩,
   ⟨Layout.center, "center", [(Layout.centerChild, "child")], none⟩,
   ⟨Layout.rule, "rule", [], none⟩,

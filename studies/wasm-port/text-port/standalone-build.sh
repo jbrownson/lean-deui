@@ -113,6 +113,9 @@ gen="$work/generated/text-port"
 cp "$tp/prepare.py" "$gen/prepare.py"
 cp "$repo/native/text.c" "$repo/native/text.h" "$gen/"
 cp "$repo/assets/NotoSans-Regular.ttf" "$repo/assets/NotoSansMono-Regular.ttf" "$work/generated/project/assets/"
+if [ -f "$repo/assets/NotoSans-SemiBold.ttf" ]; then
+  cp "$repo/assets/NotoSans-SemiBold.ttf" "$work/generated/project/assets/"
+fi
 python3 "$gen/prepare.py"
 # Direct-link adapter explicitly refuses ICU failures; original native_dynamic
 # baseline retains native behavior. Missing ICU data must not produce fallback.
@@ -137,6 +140,7 @@ for variant in dynamic direct; do
   if [ "$variant" = dynamic ]; then
     src="$gen/text.c"
     fontdefs=(-DDEUI_FONT_SANS="\"$assets/NotoSans-Regular.ttf\"" -DDEUI_FONT_MONO="\"$assets/NotoSansMono-Regular.ttf\"")
+    if [ -f "$assets/NotoSans-SemiBold.ttf" ]; then fontdefs+=(-DDEUI_FONT_STRONG="\"$assets/NotoSans-SemiBold.ttf\""); fi
   else
     src="$gen/text-static.c"; fontdefs=()
   fi

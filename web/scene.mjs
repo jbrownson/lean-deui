@@ -35,7 +35,7 @@ export const rgba=c=>{
   return 'rgba('+((c>>>16)&255)+','+((c>>>8)&255)+','+(c&255)+','+(1-(c>>>24)/255)+')';
 };
 const path=(ctx,o)=>{ctx.beginPath();for(const s of o){switch(s[0]){case 'M':ctx.moveTo(s[1],s[2]);break;case 'L':ctx.lineTo(s[1],s[2]);break;case 'C':ctx.bezierCurveTo(...s.slice(1));break;case 'Z':ctx.closePath();break;}}};
-const fontName=f=>f==='mono'?'"Deui Mono","Deui Sans",monospace':'"Deui Sans","Deui Mono",sans-serif';
+const fontName=f=>f==='strong'?'"Deui Strong","Deui Sans","Deui Mono",sans-serif':f==='mono'?'"Deui Mono","Deui Sans",monospace':'"Deui Sans","Deui Mono",sans-serif';
 // Delimiter outline uses matching Deui bearing/advance and minimum height.
 // Approximate Canvas curves, not the exact native Metafont profiles.
 function delimiter(ctx,s){

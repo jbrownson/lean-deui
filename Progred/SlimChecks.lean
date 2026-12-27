@@ -146,7 +146,9 @@ private def testDefinition (keyword spelling : String)
 #guard (definitionParts? (testDefinition "def" ":=")).any (fun (signature, body) =>
   piecesBytes signature == "/-- A useful fact. -/\ndef sample (n : Nat := 1) : Nat :=".toUTF8.data.toList &&
   piecesBytes body == " n".toUTF8.data.toList &&
-  ((readingPiecesRuns signature).take 2).all (·.tag == "comment"))
+  ((readingPiecesRuns signature).head?.any (fun run =>
+    run.tag == "comment" && run.spelling == "A useful fact." && run.origin.isNone)) &&
+  ((addressedPiecesRuns signature).take 2).map (·.spelling) == ["/--", " A useful fact. -/"])
 #guard (definitionParts? (testDefinition "theorem" ":=")).isNone
 #guard (definitionParts? (testDefinition "def" "=")).isNone
 #guard (definitionParts? (testDefinition "def" ":=" "Lean.Parser.Command.declValEqns")).isNone

@@ -72,8 +72,8 @@ function shape(ctx,s,textBackend){
     case 'fill':path(ctx,s[1]);ctx.fillStyle=rgba(s[2]);ctx.fill('nonzero');break;
     case 'stroke':path(ctx,s[1]);ctx.lineWidth=s[2];ctx.strokeStyle=rgba(s[3]);ctx.lineJoin='round';ctx.lineCap='round';ctx.stroke();break;
     case 'text':
-      if(textBackend==='browser')globalThis.ProgredBrowserText.style(ctx,s[3]==='mono'?1:0,s[4]);
-      else{if(textBackend!=='fallback')throw Error('Unknown text backend');ctx.font=s[4]+'px '+fontName(s[3]);ctx.textBaseline='alphabetic';ctx.textAlign='left';}
+      if(textBackend==='browser')globalThis.ProgredBrowserText.style(ctx,s[3]==='mono'?1:s[3]==='strong'?2:0,s[4]);
+      else{if(textBackend!=='fallback')throw Error('Unknown text backend');ctx.font=(s[3]==='strong'?'600 ':'')+s[4]+'px '+fontName(s[3]);ctx.textBaseline='alphabetic';ctx.textAlign='left';}
       ctx.fillStyle=rgba(s[5]);ctx.fillText(s[6],s[1],s[2]);break;
     case 'delimiter':delimiter(ctx,s);break;
     case 'raster':raster(ctx,s);break;

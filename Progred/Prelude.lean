@@ -137,6 +137,11 @@ visible in the returned call instead of wrapping to an unrelated size or color. 
 private def layoutNumber (n : Nat) : Value :=
   if n < UInt64.size then Value.u64 n.toUInt64 else Value.text s!"{n} exceeds u64"
 
+/-- Semantic headings of level 1 (title) or 2 (section). Styling is
+chosen by the editor, rather than by the authored projection. -/
+def heading (level : Nat) (content : String) : Value :=
+  call Layout.heading [(Layout.headingLevel, layoutNumber level), (Layout.headingContent, Value.text content)]
+
 def pad (amount : Nat) (child : Value) : Value :=
   call Layout.pad [(Layout.padAmount, layoutNumber amount), (Layout.padChild, child)]
 def panes (left right : Value) : Value :=
@@ -587,7 +592,9 @@ def leanSourceProjection (v : Value) : Value :=
       [row [faint "Uses at import: ", part LeanData.references.hex]] else []
     let label := part Kinds.name.hex
     let syntaxField := part LeanData.syntaxTree.hex
-    let tools := either [row [label, faint "   ·   ", syntaxField], column [label, syntaxField]]
+    let related := if refs.isEmpty then [] else faint "   ·   " :: refs
+    let tools := either [row ([label, faint "   ·   ", syntaxField] ++ related),
+      column ([label, syntaxField] ++ refs)]
     let source := match LeanData.theoremParts? tree with
       | some (statement, proof) =>
         column [theoremStatement statement,
@@ -599,7 +606,7 @@ def leanSourceProjection (v : Value) : Value :=
             indent (column (addressedSourceLines (LeanData.readingPiecesRuns body)))]
         | none => column (addressedSourceLines tree.readingRuns
             (if tree.category == "Lean.Parser.Command.declaration" then .leading else .standard))
-    column ([pad 4 source, tools] ++ refs)
+    column [source, indent tools]
 
 def indexedMachiningProgram (f : CAD.Field) (stock radius stepover stepdown floor allowance clearance : Float)
     (faceNumber : Nat) (feed plunge : Float) (rpm : Nat) (paths : CAD.PathAnswer) : CAD.ProgramResult := do

@@ -18,7 +18,7 @@ typedef struct {
 } DeuiOutline;
 
 // Adds to `out` the outlines of `utf8` set in a font (0: the proportional
-// one, 1: the monospace one) at `size` pixels, its left end at x and its
+// one, 1: the monospace one, 2: the semibold one) at `size` pixels, its left end at x and its
 // baseline at y, down the screen.
 void deui_text_outline(uint8_t font, float size, const char* utf8, float x, float y, DeuiOutline* out);
 

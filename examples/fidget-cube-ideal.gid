@@ -1,5 +1,13 @@
 {
   "binders": {
+    "pad": 04731b1a2994c245ed073df157fe27bb,
+    "pad_amount": 8149756f2e2ebbab4f242074e6eeca54,
+    "pad_child": 80cea4ab182d432a26d6dc6ad31c9533,
+    "border": 306349a54026143f1a60fb665f5dffe1,
+    "border_child": 0412e3a3d9c9bb6740038768599b3afa,
+    "view_heading": ea0a7389398136bdb609fd2c5e30a479,
+    "view_heading_level": 61078fa844949a652fe77d2d1fe5e7da,
+    "view_heading_content": 067df355d657ec8524ea395e8f255b9b,
     "cam_request": a40001014026143f1a60fb665f5d0101,
     "cam_request_solid": a40001024026143f1a60fb665f5d0102,
     "cam_request_stock": a40001034026143f1a60fb665f5d0103,
@@ -1577,88 +1585,112 @@
       isa: def_,
       name: "Fidget Cube Studio · ideal sweep",
       fields: [controls, machining, program],
-      projection: {
-        isa: call,
-        function: panes,
-        panes_left: {
+      projection: {isa: call, function: column, column_children: [
+        {isa: call, function: view_heading, view_heading_level: {isa: u64, bytes: 0x0100000000000000}, view_heading_content: "Fidget cube"},
+        {
           isa: call,
-          function: column,
-          column_children: [
-            {isa: call, function: faint, faint_content: "CAD · ANALYTIC FIELD (512×512 FIDGET)"},
-            {
-              isa: call,
-              function: drawing,
-              drawing_width: {isa: u64, bytes: 0x6801000000000000},
-              drawing_height: {isa: u64, bytes: 0x6801000000000000},
-              drawing_shapes: [
-                {isa: async, expression: {isa: call, function: analytic_preview_cell}},
-              ],
-            },
-            {isa: call, function: faint, faint_content: "CAD · IDEAL KNURLED SURFACE (SPHERICAL SWEEPS)"},
-            {
-              isa: call,
-              function: drawing,
-              drawing_width: {isa: u64, bytes: 0x6801000000000000},
-              drawing_height: {isa: u64, bytes: 0x6801000000000000},
-              drawing_shapes: [
-                {
-                  isa: async,
-                  expression: {isa: call, function: ideal_preview},
-                },
-              ],
-            },
-            {isa: call, function: faint, faint_content: "Ideal finishing geometry, not a stock or fixture simulation."},
-            {isa: call, function: faint, faint_content: "CAD/CAM · SAMPLED SIX-FACE STOCK"},
-            {
-              isa: call,
-              function: drawing,
-              drawing_width: {isa: u64, bytes: 0x6801000000000000},
-              drawing_height: {isa: u64, bytes: 0x6801000000000000},
-              drawing_shapes: [
-                {
-                  isa: async,
-                  expression: {isa: call, function: design_preview},
-                },
-              ],
-            },
-            {isa: call, function: faint, faint_content: "KNURL · AUTHORED DIAGONAL PASSES"},
-            {
-              isa: call,
-              function: drawing,
-              drawing_width: {isa: u64, bytes: 0x6801000000000000},
-              drawing_height: {isa: u64, bytes: 0x0401000000000000},
-              drawing_shapes: [
-                {
-                  isa: async,
-                  expression: {isa: call, function: knurl_preview},
-                },
-              ],
-            },
-            {isa: call, function: faint, faint_content: "CAM · INDEXED BALL-END RASTER"},
-            {
-              isa: call,
-              function: drawing,
-              drawing_width: {isa: u64, bytes: 0x6801000000000000},
-              drawing_height: {isa: u64, bytes: 0xfa00000000000000},
-              drawing_shapes: [
-                {isa: async, expression: {isa: call, function: cam_preview}},
-              ],
-            },
-            {isa: call, function: faint, faint_content: "Sampled preview only. Review fixtures and simulate before machining."},
-          ],
+          function: panes,
+          panes_left: {
+            isa: call,
+            function: column,
+            column_children: [
+              {isa: call, function: border, border_child: {
+                isa: call, function: pad, pad_amount: {isa: u64, bytes: 0x0a00000000000000},
+                pad_child: {isa: call, function: column, column_children: [
+                  {isa: call, function: view_heading, view_heading_level: {isa: u64, bytes: 0x0200000000000000}, view_heading_content: "Analytic field"},
+                  {
+                    isa: call,
+                    function: drawing,
+                    drawing_width: {isa: u64, bytes: 0x6801000000000000},
+                    drawing_height: {isa: u64, bytes: 0x6801000000000000},
+                    drawing_shapes: [
+                      {isa: async, expression: {isa: call, function: analytic_preview_cell}},
+                    ],
+                  },
+                ]},
+              }},
+              {isa: call, function: faint, faint_content: "CAD · IDEAL KNURLED SURFACE (SPHERICAL SWEEPS)"},
+              {
+                isa: call,
+                function: drawing,
+                drawing_width: {isa: u64, bytes: 0x6801000000000000},
+                drawing_height: {isa: u64, bytes: 0x6801000000000000},
+                drawing_shapes: [
+                  {
+                    isa: async,
+                    expression: {isa: call, function: ideal_preview},
+                  },
+                ],
+              },
+              {isa: call, function: faint, faint_content: "Ideal finishing geometry, not a stock or fixture simulation."},
+              {isa: call, function: border, border_child: {
+                isa: call, function: pad, pad_amount: {isa: u64, bytes: 0x0a00000000000000},
+                pad_child: {isa: call, function: column, column_children: [
+                  {isa: call, function: view_heading, view_heading_level: {isa: u64, bytes: 0x0200000000000000}, view_heading_content: "Sampled six-face stock"},
+                  {
+                    isa: call,
+                    function: drawing,
+                    drawing_width: {isa: u64, bytes: 0x6801000000000000},
+                    drawing_height: {isa: u64, bytes: 0x6801000000000000},
+                    drawing_shapes: [
+                      {
+                        isa: async,
+                        expression: {isa: call, function: design_preview},
+                      },
+                    ],
+                  },
+                ]},
+              }},
+              {isa: call, function: border, border_child: {
+                isa: call, function: pad, pad_amount: {isa: u64, bytes: 0x0a00000000000000},
+                pad_child: {isa: call, function: column, column_children: [
+                  {isa: call, function: view_heading, view_heading_level: {isa: u64, bytes: 0x0200000000000000}, view_heading_content: "Authored diagonal knurl passes"},
+                  {
+                    isa: call,
+                    function: drawing,
+                    drawing_width: {isa: u64, bytes: 0x6801000000000000},
+                    drawing_height: {isa: u64, bytes: 0x0401000000000000},
+                    drawing_shapes: [
+                      {
+                        isa: async,
+                        expression: {isa: call, function: knurl_preview},
+                      },
+                    ],
+                  },
+                ]},
+              }},
+              {isa: call, function: border, border_child: {
+                isa: call, function: pad, pad_amount: {isa: u64, bytes: 0x0a00000000000000},
+                pad_child: {isa: call, function: column, column_children: [
+                  {isa: call, function: view_heading, view_heading_level: {isa: u64, bytes: 0x0200000000000000}, view_heading_content: "Indexed ball-end raster"},
+                  {
+                    isa: call,
+                    function: drawing,
+                    drawing_width: {isa: u64, bytes: 0x6801000000000000},
+                    drawing_height: {isa: u64, bytes: 0xfa00000000000000},
+                    drawing_shapes: [
+                      {isa: async, expression: {isa: call, function: cam_preview}},
+                    ],
+                  },
+                ]},
+              }},
+              {isa: call, function: faint, faint_content: "Sampled preview only. Review fixtures."},
+              {isa: call, function: faint, faint_content: "Simulate before machining."},
+            ],
+          },
+          panes_right: {
+            isa: call,
+            function: column,
+            column_children: [
+              {isa: call, function: part, part_field: controls},
+              {isa: call, function: faint, faint_content: "Ctrl-drag any number to change the model."},
+              {isa: call, function: part, part_field: machining},
+              {isa: call, function: faint, faint_content: "CAM coordinates are local to each indexed setup."},
+              {isa: call, function: part, part_field: program},
+            ],
+          },
         },
-        panes_right: {
-          isa: call,
-          function: column,
-          column_children: [
-            {isa: call, function: part, part_field: controls},
-            {isa: call, function: faint, faint_content: "Ctrl-drag any number to change the model."},
-            {isa: call, function: part, part_field: machining},
-            {isa: call, function: faint, faint_content: "CAM coordinates are local to each indexed setup."},
-            {isa: call, function: part, part_field: program},
-          ],
-        },
-      },
+      ]},
     },
   },
   "root": {

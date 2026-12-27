@@ -32,7 +32,7 @@ lean_lib Deui
 
 /-- The text's native side (native/text.c): how wide text is, and the
 outlines it's drawn by, through HarfBuzz, which is opened with `dlopen` when
-text is first measured; only its header is needed to build. The two fonts
+text is first measured; only its header is needed to build. The three fonts
 (assets/) are assembled into it, so they're part of every program. -/
 target text.o pkg : System.FilePath := do
   let src ← inputTextFile (pkg.dir / "native" / "text.c")
@@ -40,11 +40,13 @@ target text.o pkg : System.FilePath := do
   -- .incbin reads the raw font bytes, not merely these filenames.
   let sans ← inputFile (pkg.dir / "assets" / "NotoSans-Regular.ttf") false
   let mono ← inputFile (pkg.dir / "assets" / "NotoSansMono-Regular.ttf") false
-  let src := src.zipWith (fun path _ => path) (Job.mixArray #[header, sans, mono])
+  let strong ← inputFile (pkg.dir / "assets" / "NotoSans-SemiBold.ttf") false
+  let src := src.zipWith (fun path _ => path) (Job.mixArray #[header, sans, mono, strong])
   let font (name : String) : String := "\"" ++ (pkg.dir / "assets" / name).toString ++ "\""
   buildO (pkg.buildDir / "native" / "text.o") src
     #["-I", (← getLeanIncludeDir).toString,
-      s!"-DDEUI_FONT_SANS={font "NotoSans-Regular.ttf"}", s!"-DDEUI_FONT_MONO={font "NotoSansMono-Regular.ttf"}"]
+      s!"-DDEUI_FONT_SANS={font "NotoSans-Regular.ttf"}", s!"-DDEUI_FONT_MONO={font "NotoSansMono-Regular.ttf"}",
+      s!"-DDEUI_FONT_STRONG={font "NotoSans-SemiBold.ttf"}"]
     #["-fPIC", "-O2"] "cc" (extraDepTrace := macosNativeTrace)
 
 target save.o pkg : System.FilePath := do
@@ -357,4 +359,9 @@ lean_exe native_check_ui_check where
 /-- Actual source and generic nested-list addressed projection links. -/
 lean_exe linked_text_check where
   root := `Spike.LinkedTextCheck
+  supportInterpreter := true
+
+/-- Renders actual native editor Scenes for visual regression at common viewport sizes. -/
+lean_exe visual_design_probe where
+  root := `Spike.VisualDesignProbe
   supportInterpreter := true

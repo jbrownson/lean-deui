@@ -26,7 +26,7 @@ if(existsSync(join(managed,'lean')))leanEnv.PATH=managed+':'+(leanEnv.PATH||'');
 const deps=resolve(root,'../../deps/usr/lib/x86_64-linux-gnu');
 if(existsSync(deps))leanEnv.LD_LIBRARY_PATH=deps+':'+(leanEnv.LD_LIBRARY_PATH||'');
 const prefix='@@PROGRED@@';
-const assets=new Set(['index.html','style.css','client.mjs','transport.mjs','shell.mjs','events.mjs','scene.mjs','cad.png','nonogram.png','evidence.png','source.png','math.png','slice.png','woven.png','NotoSans-Regular.ttf','NotoSansMono-Regular.ttf']);
+const assets=new Set(['index.html','style.css','client.mjs','transport.mjs','shell.mjs','events.mjs','scene.mjs','cad.png','nonogram.png','evidence.png','source.png','math.png','slice.png','woven.png','NotoSans-Regular.ttf','NotoSansMono-Regular.ttf','NotoSans-SemiBold.ttf']);
 const types={'.html':'text/html; charset=utf-8','.mjs':'application/javascript; charset=utf-8','.ttf':'font/ttf','.css':'text/css; charset=utf-8','.png':'image/png'};
 function response(res,value,status=200){res.writeHead(status,{'content-type':'application/json; charset=utf-8','cache-control':'no-store'});res.end(JSON.stringify(value));}
 function validWords(a){if(!Array.isArray(a)||a.length>80000||a.some(v=>!Number.isInteger(v)||v<0||v>4294967295))return false;let at=0;while(at<a.length){let n=a[at];if(n<1||at+n>=a.length)return false;at+=n+1;}return true;}

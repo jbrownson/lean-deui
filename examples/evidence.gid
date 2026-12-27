@@ -1,5 +1,8 @@
 {
   "binders": {
+    "view_heading": ea0a7389398136bdb609fd2c5e30a479,
+    "view_heading_level": 61078fa844949a652fe77d2d1fe5e7da,
+    "view_heading_content": 067df355d657ec8524ea395e8f255b9b,
     "b_append_item": 00b19adeb26c314690b997c2f2706147,
     "b_append_item_fields": 00b19adeb26c314690b997c2f2706148,
     "b_append_item_value": 00b19adeb26c314690b997c2f2706149,
@@ -925,7 +928,7 @@
                   isa: call,
                   function: b_column,
                   b_column_children: [
-                    {isa: call, function: b_words, b_words_content: "EVIDENCE BRIEF  /  Shade trial"},
+                    {isa: call, function: view_heading, view_heading_level: {isa: u64, bytes: 0x0100000000000000}, view_heading_content: "Shade trial"},
                     {isa: call, function: b_faint, b_faint_content: "Illustrative synthetic study · structured claims, observations and references"},
                     {isa: call, function: b_drawing, b_drawing_width: {isa: u64, bytes: 0xfe00000000000000}, b_drawing_height: {isa: u64, bytes: 0x2300000000000000},
                       b_drawing_shapes: [
@@ -963,7 +966,7 @@
                         isa: call,
                         function: b_column,
                         b_column_children: [
-                          {isa: call, function: b_faint, b_faint_content: "PROPOSITIONS  ·  editable reasoning"},
+                          {isa: call, function: view_heading, view_heading_level: {isa: u64, bytes: 0x0200000000000000}, view_heading_content: "Propositions"},
                           {
                             isa: call,
                             function: b_pad,
@@ -983,7 +986,7 @@
                             b_pad_child: {isa: call, function: b_part, b_part_field: claim3},
                           },
                           {isa: call, function: b_rule},
-                          {isa: call, function: b_faint, b_faint_content: "OBSERVATIONS  ·  editable evidence"},
+                          {isa: call, function: view_heading, view_heading_level: {isa: u64, bytes: 0x0200000000000000}, view_heading_content: "Observations"},
                           {
                             isa: call,
                             function: b_pad,

@@ -96,6 +96,7 @@ def supplied (name : String) (args : Array Term) : M Term := do
   | "indent", #[c] => `((Progred.Prelude.indent $c))
   | "either", #[c] => `((Progred.Prelude.either $c))
   | "words", #[t] => `((Progred.Prelude.words $t))
+  | "heading", #[n, t] => `((Progred.Prelude.heading $n $t))
   | "faint", #[t] => `((Progred.Prelude.faint $t))
   | "center", #[c] => `((Progred.Prelude.center $c))
   | "rule", #[] => `(Progred.Prelude.rule)

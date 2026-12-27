@@ -130,14 +130,14 @@ module does.
   window, its events, the clipboard and the platform's dialogs, [wgpu-native](https://github.com/gfx-rs/wgpu-native)
   WebGPU, and [ThorVG](https://www.thorvg.org)'s WebGPU engine draws. Outside
   the proofs: what's proved stops at the scene edits sent to the screen.
-- `Font.lean`, `native/text.c`: text. A text shape names one of two fonts, a
-  proportional one and a monospace one, and `Font.width` says how wide a
+- `Font.lean`, `native/text.c`: text. A text shape names a bundled
+  proportional, monospace or semibold face, and `Font.width` says how wide a
   text is set in one, in pixels: what a layout measures with, and the same
   shaping the screen then draws. [HarfBuzz](https://harfbuzz.github.io)
   shapes (kerning, ligatures, marks) and gives the glyphs' outlines, which
   ThorVG fills as paths. The fonts are
-  [Noto Sans and Noto Sans Mono](https://notofonts.github.io), built into
-  the program from `assets/`, so a width is a function of the text alone;
+  [Noto Sans, Noto Sans SemiBold and Noto Sans Mono](https://notofonts.github.io), built into
+  the program from `assets/`, so a width is a function of the font, size and text alone;
   a character one of them lacks is taken from the other. Nothing here
   remembers a width; what asks for one keeps it, as Progred's spans do,
   each with a proof that the width it keeps is its text's. Not here: text

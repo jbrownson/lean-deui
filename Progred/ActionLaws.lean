@@ -2111,7 +2111,7 @@ theorem revealing_shows (w : Window) : shows w.revealing := by
     have hmargin : (w.scrolled (w.withinHeight w.layout.height shown) (w.revealAcross pr.1 pr.2)).margin = w.margin := by
       unfold Window.margin; rw [hd]
     have hbar : (w.scrolled (w.withinHeight w.layout.height shown) (w.revealAcross pr.1 pr.2)).bar = w.bar := by
-      unfold Window.bar; rw [hd]
+      unfold Window.bar Window.barUnits; rw [hd, hh]
     rw [hmargin, hbar, hh] at hfits ⊢
     rw [hd] at hfits
     rw [hscroll]
@@ -2174,7 +2174,7 @@ theorem scrolledTo_reveal_shows (w : Window) (top : Bool) : shows (w.scrolledTo 
     have hsame : w2.within w2.page = w1.within w1.page := by
       funext s
       rw [Window.revealing_page]
-      unfold Window.within Window.withinHeight Window.margin Window.bar
+      unfold Window.within Window.withinHeight Window.margin Window.bar Window.barUnits
       have hd' : w2.d = w1.d := by rw [hw2_eq]; exact hd2
       have hh' : w2.height = w1.height := by rw [hw2_eq]; exact hh2
       rw [hd', hh']

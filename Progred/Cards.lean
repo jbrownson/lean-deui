@@ -40,8 +40,8 @@ def carded (l : Look) (kid : Box M) : Box M :=
   .layers [
     .leaf ⟨0, 0, 0⟩ fun given =>
       let top : Offset := -(given.ascent : Offset)
-      [.fill (rectangle 0 top given.width given.height) (l.color .delimiter),
-       .fill (rectangle line (top + line) (given.width - line - line) (given.height - line - line)) Editor.card],
+      [.fill (rounded 0 top given.width given.height (l.density.px 8)) Editor.card,
+       Deui.frame 0 top given.width given.height (l.density.px 8) line Editor.cardEdge],
     .pad line line line line kid]
 
 end Look
@@ -76,10 +76,17 @@ def fitting (l : Look) (width : Pixels) (text : String) (size : Pixels := l.size
     | n + 1 => if Font.sans.advance size (text.take (n + 1)).toString ≤ width then (text.take (n + 1)).toString else go n
   if Font.sans.advance size text ≤ width then text else go text.length
 
-private def shortened (l : Look) (width : Pixels) (s : String) (size : Pixels := l.size) : String :=
+private def shortened (l : Look) (width : Pixels) (s : String) (size : Pixels := l.size)
+    (font : Font := .sans) : String :=
   let text := ((s.take 160).toString.replace "\n" " ").replace "\r" " "
-  if s.length ≤ 160 && Font.sans.advance size text ≤ width then text else
-  if width < Font.sans.advance size "…" then "" else fitting l (width - Font.sans.advance size "…") text size ++ "…"
+  if s.length ≤ 160 && font.advance size text ≤ width then text else
+  if width < font.advance size "…" then "" else
+    let rec takeFit : Nat → String
+      | 0 => ""
+      | n + 1 =>
+        let part := (text.take (n + 1)).toString
+        if font.advance size (part ++ "…") ≤ width then part else takeFit n
+    takeFit text.length ++ "…"
 
 private def bandHeight (l : Look) (high : Nat) : Pixels :=
   max (l.density.px high) (Font.sans.ascent l.size + Font.sans.descent l.size)
@@ -158,23 +165,23 @@ where
 
 /-- A heading of the bar's: the menu's name, marked when it's the one
 that's open. -/
-def heading (l : Look) (i : Nat) (menu : Menu) (opened : Bool) : Box Target :=
-  .marked (.menu i) <| l.band (l.wide menu.label + l.density.px 18) Model.bar fun given =>
+def heading (l : Look) (i : Nat) (menu : Menu) (opened : Bool) (barHeight : Nat) : Box Target :=
+  .marked (.menu i) <| l.band (l.wide menu.label + l.density.px 18) barHeight fun given =>
     (if opened then
-        [Shape.fill (rectangle 0 (l.density.px 2 - (given.ascent : Offset)) given.width
-          (given.height - l.density.px 5)) Editor.chosen]
+        [Shape.fill (rounded (l.density.px 2) (l.density.px 4 - (given.ascent : Offset))
+          (given.width - l.density.px 4) (given.height - l.density.px 8) (l.density.px 6)) Editor.chromeSelected]
       else []) ++
-      [l.words (l.density.px 9) .ink menu.label]
+      [.text ⟨l.density.px 9,0⟩ .sans l.size Editor.chromeInk menu.label]
 
 /-- When the full bar cannot fit, Menu opens File. While open, the
 arrows on either side of the title visit the same menus as Left and Right. -/
-private def compactHeadings (l : Look) (room : Pixels) (m : Model) (back : Box Target) (canBack : Bool) : List (Box Target) :=
+private def compactHeadings (l : Look) (room : Pixels) (m : Model) (back : Box Target) (canBack : Bool) (barHeight : Nat) : List (Box Target) :=
   let d := l.density
   let control (tag : Nat) (width : Pixels) (text : String) (active := false) : Box Target :=
-    .marked (.menu tag) <| l.band width Model.bar fun given =>
+    .marked (.menu tag) <| l.band width barHeight fun given =>
       let label := shortened l width text
-      (if active then [filled given Editor.chosen] else []) ++
-        [l.words (width - l.wide label).half .ink label]
+      (if active then [.fill (rounded 0 (-(given.ascent : Offset)) given.width given.height (d.px 5)) Editor.chromeSelected] else []) ++
+        [.text ⟨(width - l.wide label).half,0⟩ .sans l.size Editor.chromeInk label]
   match m.menu with
   | none =>
     let button := control 0 (min room (l.wide "Menu" + d.px 18)) "Menu"
@@ -201,43 +208,50 @@ def commandPreset : Command → Option Preset
   | .presetRaw => some .raw
   | _ => none
 
-/-- Keep full headings where they fit. The file name yields space to
-the controls, with the unsaved indicator visible whenever it fits. -/
-def menuBar (l : Look) (width : Pixels) (m : Model) : Box Target :=
+/-- Keep the document's identity to hand, not at the far end of a busy
+menu strip. The menu occupies its own measured row, becoming compact
+before it can squeeze out the title. Narrow windows keep every command
+reachable on that same row. -/
+def menuBar (l : Look) (width : Pixels) (m : Model) (barHeight : Nat) : Box Target :=
   let d := l.density
-  let headings := Menu.all.zipIdx.map fun (menu, i) => heading l i menu (m.menu.map (·.1) == some i)
+  let headings := Menu.all.zipIdx.map fun (menu, i) => heading l i menu (m.menu.map (·.1) == some i) barHeight
   let back := Box.marked (Target.menu Menu.backTag) <|
-    l.band (l.wide "← Back" + d.px 18) Model.bar fun _ => [l.words (d.px 9) .name "← Back"]
+    l.band (l.wide "← Back" + d.px 18) barHeight fun _ => [.text ⟨d.px 9,0⟩ .sans l.size Editor.chromeMuted "← Back"]
   let canBack := m.can .goBack
-  let headings := if canBack then back :: headings else headings
-  let inset := min width (d.px 4)
-  let room := width - inset
-  let full := Box.row .baseline 0 headings
-  let row := if full.natural.width ≤ room then full else
-    .row .baseline 0 (compactHeadings l room m back canBack)
-  let used := inset + row.natural.width
-  let name := (m.file.map Model.nameOf).getD "untitled"
-  let name := match m.focus.map (·.place.start) with
-    | some (.cell c) =>
-      let readOnly := if (m.doc.definition? c).isSome then "" else " (read-only)"
-      m.doc.shown m.library c ++ readOnly ++ "  ·  " ++ name
-    | _ => name
-  let name := if m.preset == .all then name else presetTitle m.preset ++ " · " ++ name
-  let nameRoom := width - used - d.px 42
-  let name := if nameRoom < d.px 48 then "" else shortened l nameRoom name
-  let nameAt := width - l.wide name - d.px 14
+  let full := Box.row .baseline 0 (if canBack then back :: headings else headings)
+  let inset := min (d.px 18) (width.part 1 20)
+  let room := width - inset - inset
+  let reserve := if width < d.px 360 then 0 else min (d.px 180) room.half
+  let menuRoom := room - reserve
+  let row := if full.natural.width ≤ menuRoom then full
+    else .row .baseline 0 (compactHeadings l menuRoom m back canBack barHeight)
+  let menuAt := width - inset - row.natural.width
+  let titleAt := if width < d.px 640 then inset else min (d.px 56) (width.part 5 100)
+  let titleRoom := menuAt - titleAt - d.px 12
+  let source := m.doc.root.bind (·.field? LeanData.sourceFile) |>.bind Value.text?
+  let fileName := (m.file.map Model.nameOf).getD (source.map Model.nameOf |>.getD "Untitled")
+  let title := if m.preset == .all then fileName else presetTitle m.preset ++ " · " ++ fileName
+  let context := match m.focus.map (·.place.start) with
+    | some (.cell c) => if (m.doc.definition? c).isSome then "Focused entry" else "Focused entry · read-only"
+    | _ => if m.file.isNone && source.isSome then "Imported Lean · unsaved GID"
+      else if m.file.isNone then (if m.doc.root.isNone then "New document" else "Unsaved graph") else if m.dirty then "Edited" else ""
+  let context := if m.dirty && context != "Edited" then
+    if context.isEmpty then "Edited" else context ++ " · edited"
+    else context
+  let titleSize := d.px (if barHeight < 38 then 15 else 17)
+  let detailSize := d.px 12
+  let title := shortened l titleRoom title titleSize .strong
+  let context := shortened l titleRoom context detailSize
   .marked (.menu Menu.barTag) <| .layers [
-    l.band width Model.bar fun given =>
+    l.band width barHeight fun given =>
       let top : Offset := -(given.ascent : Offset)
       [filled given Editor.barColor,
-       .fill (rectangle 0 (top + given.height - d.px 1) given.width (d.px 1)) (l.color .delimiter)] ++
-        (if nameAt < used + d.px 14 then []
-          else
-            (if m.dirty then
-                [Shape.fill (rectangle ((nameAt : Offset) - d.px 14) (top + d.px 10) (d.px 7) (d.px 7)) (l.color .dim)]
-              else []) ++
-              [l.words nameAt .dim name]),
-    .pad inset 0 0 0 row]
+       .fill (rectangle 0 (top + given.height - d.px 1) given.width (d.px 1)) Editor.ruleColor] ++
+        (if titleRoom < d.px 38 then [] else
+          if context.isEmpty || barHeight < 38 then [.text ⟨titleAt, 0⟩ .strong titleSize Editor.chromeInk title]
+          else [.text ⟨titleAt, top + d.px 17⟩ .strong titleSize Editor.chromeInk title,
+                .text ⟨titleAt, top + d.px 32⟩ .sans detailSize Editor.chromeMuted context]),
+    .pad menuAt 0 0 0 row]
 
 /-- The page starts at a multiple of its capacity. Hovering another
 command on this page cannot move the menu out from under the pointer. -/
@@ -320,8 +334,8 @@ def menuCard (l : Look) (available height : Pixels) (m : Model) (menu : Menu)
           [l.words (given.width - l.wide c.shortcutLabel - gap) (if can then .dim else .delimiter) c.shortcutLabel]
         else []
       (if cursor == some k && can then
-          [Shape.fill (rectangle (d.px 2) (-(given.ascent : Offset)) (given.width - d.px 4) given.height)
-            Editor.chosen]
+          [Shape.fill (rounded (d.px 2) (-(given.ascent : Offset)) (given.width - d.px 4) given.height
+              (d.px 5)) Editor.chosen]
         else []) ++
        (if markerRoom > 0 && commandPreset c == some m.preset then [l.words gap .name "•"] else []) ++
        [l.words labelAt (if can then .ink else .delimiter) text] ++ hint
@@ -341,7 +355,7 @@ def menuCard (l : Look) (available height : Pixels) (m : Model) (menu : Menu)
         | .separator =>
           if separators then
             (acc.1 ++ [.leaf ⟨width, 0, d.px 9⟩ fun given =>
-              [.fill (rectangle (d.px 6) (d.px 4) (given.width - d.px 12) (d.px 1)) (l.color .delimiter)]], acc.2)
+              [.fill (rectangle (d.px 6) (d.px 4) (given.width - d.px 12) (d.px 1)) Editor.ruleColor]], acc.2)
           else acc
         | .command c => (acc.1 ++ [row c acc.2], acc.2 + 1)) ([], 0)).1
       stack 0 rows
@@ -356,9 +370,8 @@ def button (l : Look) (label : String) (on : Nat) (main : Bool) (limit : Pixels)
   let text := shortened l (width - d.px 4) label
   .marked (.prompt on) <| l.band width (Model.lineHeight + 4) fun given =>
     let top : Offset := -(given.ascent : Offset)
-    [filled given (l.color .delimiter),
-     .fill (rectangle (d.px 1) (top + d.px 1) (given.width - d.px 2) (given.height - d.px 2))
-       (if main then Editor.chosen else Editor.paper),
+    [.fill (rounded 0 top given.width given.height (d.px 6)) (if main then Editor.chosen else Editor.card),
+     Deui.frame 0 top given.width given.height (d.px 6) (d.px 1) (if main then Editor.accent else Editor.cardEdge),
      l.words (width - l.wide text).half .ink text]
 
 /-- What's inside a prompt's card stands in from its sides by this. -/
@@ -398,8 +411,8 @@ def pathField (l : Look) (width : Pixels) (typed : Deui.Field) : Box Target :=
     let top : Offset := -(given.ascent : Offset)
     let line := Font.sans.ascent l.size
     let left : Offset := d.px fieldPad
-    [filled given (l.color .delimiter),
-     .fill (rectangle (d.px 1) (top + d.px 1) (given.width - d.px 2) (given.height - d.px 2)) Editor.paper,
+    [.fill (rounded 0 top given.width given.height (d.px 5)) Editor.card,
+     Deui.frame 0 top given.width given.height (d.px 5) (d.px 1) Editor.cardEdge,
      .fill (rectangle (left + within typed.lo) (-(line : Offset)) (within typed.hi - within typed.lo)
        (line + Font.sans.descent l.size)) Editor.picked,
      l.words left .ink shown,

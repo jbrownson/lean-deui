@@ -473,6 +473,14 @@ theorem whitespace (piece : Boxed.Piece) (p : Point) (sound : piece.fitted.place
     Boxed.occAt piece p = none :=
   Laws.whitespace piece p sound gap
 
+private theorem markedCaptionText_no_target (owner : Occ) (stop : Bool) (font : Font)
+    (size : Pixels) (color : UInt32) (text : String) (given : Extent)
+    (piece : Boxed.Piece) (p : Point) :
+    Boxed.pointerTarget piece p
+      ((Box.marked (Mark.occ owner stop) (Box.text font size color text)).place given |>.roomsAt p) = none := by
+  simp only [Box.text, Box.place, Box.natural, Bool.false_eq_true, ↓reduceIte, Placed.roomsAt]
+  split <;> rfl
+
 /-- Text a projection supplies through `words` or `faint` gives the
 pointer no target, even when the enclosing value is selectable. -/
 theorem caption_no_target (look : CellId → Option Value) (w : Derived.View) (path : Path) (fields : List (CellId × Value))
@@ -482,8 +490,20 @@ theorem caption_no_target (look : CellId → Option Value) (w : Derived.View) (p
       let form := Form.marked owner (Boxed.layout look w path fields n)
       Boxed.pointerTarget piece p (((form.box l kids).place given).roomsAt p)
     hit (.words text) = none ∧ hit (.faint text) = none := by
-  simp only [Boxed.layout, Form.box, Box.text, Box.place, Box.natural, Bool.false_eq_true, ↓reduceIte, Placed.roomsAt]
-  split <;> exact ⟨rfl, rfl⟩
+  constructor <;>
+    simp only [Boxed.layout, Form.box] <;>
+    apply markedCaptionText_no_target
+
+/-- An authored heading introduces no pointer target, just like prose or
+faint captions: only the actual editable value slots can own a press. -/
+theorem heading_no_target (look : CellId → Option Value) (w : Derived.View) (path : Path)
+    (fields : List (CellId × Value)) (l : Look) (kids : Array (Box Mark)) (owner : Occ)
+    (text : String) (primary : Bool) (given : Extent) (piece : Boxed.Piece) (p : Point) :
+    let form := Form.marked owner (Boxed.layout look w path fields (.heading text primary))
+    Boxed.pointerTarget piece p (((form.box l kids).place given).roomsAt p) = none := by
+  cases primary <;>
+    simp only [Boxed.layout, Form.box, Bool.false_eq_true, ↓reduceIte] <;>
+    apply markedCaptionText_no_target
 
 /-- **Escape, four times, leaves everything**: from any window state,
 four Escape presses leave nothing selected, no menu open, and no prompt asking. -/

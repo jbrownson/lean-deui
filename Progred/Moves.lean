@@ -417,7 +417,7 @@ structure Outline where
 washed, and ringed from just outside that inward. It takes no room: it's
 drawn under the page. -/
 def Outline.shapes (o : Outline) (d : Density) (origin : Point) (room : Extent) : List Shape :=
-  let out := d.px 3
+  let out := d.px 2
   let thick := (d.px o.halves).part 1 2
   let left : Offset := origin.x - out
   let top : Offset := origin.y - room.ascent - out

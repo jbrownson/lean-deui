@@ -1,5 +1,9 @@
 Copyright 2018 The Noto Project Authors (github.com/googlei18n/noto-fonts)
 
+NotoSans-SemiBold.ttf (v2.008, unmodified) copyright 2015–2021 Google LLC.
+Upstream: https://github.com/notofonts/noto-fonts/raw/refs/heads/main/hinted/ttf/NotoSans/NotoSans-SemiBold.ttf
+SHA-256: 87a8b90ece1e89746b544e4e086f85a3710e41485a8078f9be874837dfad45d5
+
 This Font Software is licensed under the SIL Open Font License,
 Version 1.1.
 

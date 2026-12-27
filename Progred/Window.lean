@@ -29,12 +29,21 @@ namespace Progred.Boxed
 
 open Deui Deui.Boxes
 
-/-- The margin round the page. -/
+/-- The vertical clearance of the document from the window chrome. -/
 def marginAt (d : Density) : Pixels := d.px 20
+
+/-- A restrained reading gutter grows with its own pane, not the whole
+window. Keep a short or split pane useful rather than enforcing desktop
+margins on it. -/
+def sideMarginAt (d : Density) (width : Pixels) : Pixels :=
+  if width < d.px 640 then d.px 20
+  else min (d.px 56) (width.part 5 100)
 
 /-- What the page is laid out for in a window: its density, the room
 between its margins, and the ribbon. -/
-def settingOf (d : Density) (width : Pixels) : Setting := ⟨d, width - marginAt d - marginAt d, d.px 720⟩
+def settingOf (d : Density) (width : Pixels) : Setting :=
+  let gutter := sideMarginAt d width
+  ⟨d, width - gutter - gutter, d.px 720⟩
 
 /-- The width of one pane: the whole window when unsplit, or half when split. -/
 def paneWidth (width : Pixels) (split : Bool) : Pixels :=
@@ -84,9 +93,12 @@ def setting (w : Window) : Setting := paneSetting w.d w.width w.m.split.isSome
 def look (w : Window) : Look := w.setting.look
 
 def margin (w : Window) : Pixels := marginAt w.d
+def sideMargin (w : Window) : Pixels := sideMarginAt w.d (paneWidth w.width w.m.split.isSome)
 
 /-- The menu bar's height. -/
-def bar (w : Window) : Pixels := w.d.px Model.bar
+def barUnits (w : Window) : Nat := if w.height < w.d.px 260 then 26 else Model.bar
+
+def bar (w : Window) : Pixels := w.d.px w.barUnits
 
 /-- The window's active page. -/
 def page (w : Window) : Page := ⟨w.layout.pieces⟩
@@ -113,11 +125,11 @@ def inOtherPane (w : Window) (p : Point) : Bool :=
 
 /-- Where the active page's top left is, from the window's. -/
 def origin (w : Window) : Point :=
-  ⟨((w.activeX + w.margin : Pixels) : Offset) - w.across, ((w.bar + w.margin : Pixels) : Offset) - w.scroll⟩
+  ⟨((w.activeX + w.sideMargin : Pixels) : Offset) - w.across, ((w.bar + w.margin : Pixels) : Offset) - w.scroll⟩
 
 /-- Where the inactive page's top left is, from the window's. -/
 def otherOrigin (w : Window) : Point :=
-  ⟨((w.otherX + w.margin : Pixels) : Offset) - w.otherAcross, ((w.bar + w.margin : Pixels) : Offset) - w.otherScroll⟩
+  ⟨((w.otherX + w.sideMargin : Pixels) : Offset) - w.otherAcross, ((w.bar + w.margin : Pixels) : Offset) - w.otherScroll⟩
 
 /-- What of a page at `orig` the window shows: what's in it, and a little past
 its edges, for an outline of something just out of it. -/
@@ -336,7 +348,7 @@ def laid (w : Window) : Laid :=
   let l := w.look
   let page := w.presented
   let origin := w.origin
-  let bar := over 0 0 (menuBar l w.width w.m)
+  let bar := over 0 0 (menuBar l w.width w.m w.barUnits)
   let offers := if w.m.menu.isSome || w.m.prompt.isSome then [] else (w.completion page).toList
   -- The open menu, under its heading.
   let menu : List Over :=
@@ -1092,9 +1104,9 @@ theorem start_grounded (w : Window) (none : w.m.selection = none) : w.Grounded :
 /-- What's selected, outlined: washed and ringed; or where it's being
 typed in, ringed, to show where the text ends. -/
 def selectedOutline (typing : Bool) : Outline :=
-  { wash := if typing then none else some Editor.wash, ring := some Editor.accent, halves := 5 }
+  { wash := if typing then none else some Editor.wash, ring := some Editor.accent, halves := 2 }
 
-def hoverOutline : Outline := { wash := some Editor.hoverWash, ring := some Editor.hoverRing, halves := 3 }
+def hoverOutline : Outline := { wash := some Editor.hoverWash, ring := some Editor.hoverRing, halves := 2 }
 
 inductive Hover where
   | occurrence (occ : Occ) (origin : Point) (room : Extent)
@@ -1256,7 +1268,7 @@ def paneHighlights (w : Window) (page : Page) (v : View) (active : Bool)
     if active && w.commandHeld && w.m.menu.isNone && w.m.prompt.isNone && w.m.scrub.isNone &&
         !w.m.selection.any (·.stage == .pending) then
       shown.flatMap fun (at_, _, rooms) =>
-        outlines { ring := some Editor.hoverRing, halves := 3 } w.d at_ rooms fun o =>
+        outlines { ring := some Editor.hoverRing, halves := 2 } w.d at_ rooms fun o =>
           (w.m.scrubNumber o).isSome
     else []
   let whole := page.notebookSelected

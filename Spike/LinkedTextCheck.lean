@@ -109,6 +109,7 @@ unsafe def toolpath (rt : Run.Runtime) (doc : Document) (out : System.FilePath) 
     !selected.m.dirty && selected.m.undo.isEmpty) "Command-click did not enter actual live field without a write"
   snapshot out s!"toolpaths-{width}-focused-token" selected
   let edited ← play give selected "<c-a> 1e-8 <enter>"
+  snapshot out s!"toolpaths-{width}-typed-token" edited
   let some expected := doc.set token (.text "1e-8") | throw (IO.userError "Missing original source field")
   check (sameDoc edited.m.doc expected && edited.m.undo.length == 1 && edited.m.dirty &&
     !LeanData.textLinkAllowed edited.m.doc edited.m.library link) "Wrong exact graph change, history or stale-link authorization"

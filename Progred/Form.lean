@@ -1,5 +1,6 @@
 import Deui.Breaks
 import Progred.Occ
+import Progred.Colors
 import Progred.AddressedText
 import Deui.Slots
 
@@ -363,8 +364,11 @@ def tokenArea (font : Font) (size : Pixels) (s : String) : PointerArea :=
 /-- These faces apply to read-only or addressed projection runs, not the
 editable spelling line. Measurement and draw use the same scaled size. -/
 def tokenSize (l : Look) : Face → Pixels
-  | .sourceHeading | .sourceHeadingKeyword | .sourceHeadingName => l.density.px 17
-  | .sourceNote | .sourceProof => l.density.px 14
+  | .title => l.density.px 26
+  | .sectionHeading => l.density.px 18
+  | .sourceHeading | .sourceHeadingKeyword | .sourceHeadingName => l.density.px 18
+  | .sourceNote => l.density.px 15
+  | .sourceProof => l.density.px 14
   | .sourceMeta => l.density.px 12
   | _ => l.size
 
@@ -375,11 +379,22 @@ def token (l : Look) (font : Font) (face : Face) (s : String) : Box Mark :=
 editable field metrics unchanged. -/
 def readingToken (l : Look) (font : Font) (face : Face) (s : String) : Box Mark :=
   let size := l.tokenSize face
+  -- Parser comments read as prose, rather than as a second code listing.
+  let font := if face == .sourceNote then Font.sans else font
   .marked (.target (tokenArea font size s)) (.text font size (l.color face) s)
+
+/-- A named value gets one quiet underline, not a field-shaped box.
+Its exact text room, glyph metrics and target are unchanged. -/
+def fieldInk (l : Look) (face : Face) (s : String) (room : Extent) : List Shape :=
+  [.text ⟨0,0⟩ .sans l.size (l.color face) s] ++
+    if (face == .controlNumber || face == .controlText) && !s.isEmpty then
+      [.fill (rectangle 0 ((room.descent - l.density.px 1 : Pixels) : Offset)
+        (Font.sans.advance l.size s) (l.density.px 1)) Editor.controlRule]
+    else []
 
 def textRow (l : Look) (face : Face) (s : String) : Box Mark :=
   .marked (.target .whole) (l.line (Font.sans.advance l.size s)
-    fun _ => [.text ⟨0, 0⟩ .sans l.size (l.color face) s])
+    fun given => l.fieldInk face s given)
 
 /-- One side of a delimiter: it asks for what one beside a line of text
 takes, and is drawn as tall as the room it's given, which in a row is the
@@ -521,7 +536,9 @@ def Form.box (l : Look) (kids : Array (Box Mark)) : Form → Box Mark
     let drop := l.size.part 23 100
     let room := Extent.mk (Font.sans.advance size s) (Font.sans.ascent size - drop) (Font.sans.descent size + drop)
     .marked (.target .whole) (.leaf room fun _ => [.text ⟨0, drop⟩ .sans size (l.color .dim) s])
-  | .caption s face => .text .sans l.size (l.color face) s
+  | .caption s face =>
+    let font := if face == .title || face == .sectionHeading then Font.strong else Font.sans
+    .text font (if face == .dim then l.density.px 13 else l.tokenSize face) (l.color face) s
   | .disclosure closed =>
     .marked (.target .disclosure) (.text .sans l.size (l.color .dim) (if closed then "▸ " else "▾ "))
   | .line path s face query =>
@@ -533,7 +550,7 @@ def Form.box (l : Look) (kids : Array (Box Mark)) : Form → Box Mark
     else
       let wide := Font.sans.advance l.size s
       .marked (.text path) (.marked (.target .whole)
-        (l.line (if query then max wide l.frameWidth else wide) fun _ => [.text ⟨0, 0⟩ .sans l.size (l.color face) s]))
+        (l.line (if query then max wide l.frameWidth else wide) fun given => l.fieldInk face s given))
   | .frame =>
     .marked (.target .whole) <| l.line l.frameWidth fun given =>
       [Deui.frame 0 (-(given.ascent : Offset)) given.width given.height (l.density.px 3) (l.density.px 1)
@@ -544,7 +561,7 @@ def Form.box (l : Look) (kids : Array (Box Mark)) : Form → Box Mark
     let b := right.box l kids
     if l.sideBySide then
       let pane (body : Box Mark) := Box.marked .pane (.marked .paneBody (.column 0 [] body [])) true
-      .rowTop l.inset [] (pane a) [pane b]
+      .rowTop (l.density.px 28) [] (pane a) [pane b]
     else .column l.inset [] a [b]
   | .row parts => .row .baseline 0 (Form.boxes l kids parts)
   | .flow gap lineGap parts => .flow (l.density.px gap) (l.density.px lineGap) (Form.boxes l kids parts)
@@ -563,7 +580,7 @@ def Form.box (l : Look) (kids : Array (Box Mark)) : Form → Box Mark
   | .center form => .center (form.box l kids)
   | .rule =>
     .marked (.target .whole) (.leaf ⟨0, l.density.px 2, l.density.px 2⟩ fun given =>
-      [.fill (rectangle 0 (-(l.density.px 1 : Offset)) given.width (l.density.px 1)) (l.color .delimiter)]) true
+      [.fill (rectangle 0 (-(l.density.px 1 : Offset)) given.width (l.density.px 1)) Editor.ruleColor]) true
   | .pad amount form =>
     let p := l.density.px amount
     .pad p p p p (form.box l kids)
@@ -572,13 +589,13 @@ def Form.box (l : Look) (kids : Array (Box Mark)) : Form → Box Mark
     let py := l.density.px 2
     .layers [
       .marked (.target (.border py)) (.leaf ⟨0, 0, 0⟩ fun given =>
-        [Deui.frame 0 (-(given.ascent : Offset)) given.width given.height (l.density.px 3) (l.density.px 1)
-          (l.color .delimiter)]) true,
+        [Deui.frame 0 (-(given.ascent : Offset)) given.width given.height (l.density.px 6) (l.density.px 1)
+          Editor.cardEdge]) true,
       .pad px py px py (form.box l kids)]
   | .drawing width height graphics =>
     let cw := l.density.px width
     let ch := l.density.px height
-    let borderShape := Deui.frame 0 0 cw ch (l.density.px 4) (l.density.px 1) (l.color .delimiter)
+    let borderShape := Deui.frame 0 0 cw ch (l.density.px 4) (l.density.px 1) Editor.ruleColor
     let shapes := graphics.flatMap (l.graphicShapes)
     let canvas : Box Mark := .leaf ⟨cw, 0, ch⟩ fun _ => shapes ++ [borderShape]
     let links := graphics.filterMap (l.graphicLink cw ch)

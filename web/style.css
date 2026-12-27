@@ -1,4 +1,4 @@
-@font-face{font-family:"Deui Sans";src:url("NotoSans-Regular.ttf")} @font-face{font-family:"Deui Mono";src:url("NotoSansMono-Regular.ttf")}
+@font-face{font-family:"Deui Sans";src:url("NotoSans-Regular.ttf")} @font-face{font-family:"Deui Mono";src:url("NotoSansMono-Regular.ttf")} @font-face{font-family:"Deui Strong";src:url("NotoSans-SemiBold.ttf")}
 :root{--paper:#f6f4ee;--ink:#252928;--muted:#626863;--line:#deddd5;--accent:#bd3f34;--dark:#26312e;--card:#fffdf8}
 *{box-sizing:border-box}
 [hidden]{display:none!important}

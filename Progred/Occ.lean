@@ -15,6 +15,10 @@ namespace Progred
 inductive Face where
   | ink | name | label | string | number | dim | delimiter | result | error
   | code | keyword | reference | binding | typeName | operator
+  /-- Ordinary named values are editable controls, independent of focus. -/
+  | controlNumber | controlText
+  /-- Authored document and section headings, independent of any domain. -/
+  | title | sectionHeading
   /-- Reading typography is only for projection-supplied text. Editable
   lines retain the ordinary font and caret metrics. -/
   | sourceHeading | sourceHeadingKeyword | sourceHeadingName | sourceNote | sourceProof | sourceMeta

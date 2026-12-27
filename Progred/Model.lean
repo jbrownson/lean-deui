@@ -269,7 +269,7 @@ def dirty (m : Model) : Bool := m.stepsFromSave != some 0
 /-- How high a row of a card is, in pixels. -/
 def lineHeight : Nat := 22
 /-- The menu bar's height, at the window's top; the document is under it. -/
-def bar : Nat := 26
+def bar : Nat := 38
 
 def onRight (m : Model) : Bool := m.split.any (·.2)
 

@@ -89,7 +89,7 @@ jobs:
           "$player" Progred/Toolpaths.lean.gid "%1200,900" > evidence/headless-open.log
           test "$(grep -Fxc '  | import Progred.CAD' evidence/headless-open.log)" = 1
           test "$(grep -Fxc '  | def mapPaths (f : Point → Point) (rows : Rows) : Rows :=' evidence/headless-open.log)" = 1
-          grep -Fxq '  | Outline label   ·   ▸ Syntax' evidence/headless-open.log
+          grep -Fxq '  |   Outline   ·   ▸ Syntax' evidence/headless-open.log
           if grep -Fxq -e '  | Module imports' -e '  | def mapPaths' evidence/headless-open.log ||
               grep -Fq 'Imported label:' evidence/headless-open.log; then
             echo 'Source projection still duplicates declaration headings'; exit 1

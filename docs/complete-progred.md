@@ -253,3 +253,23 @@ The project remains experimental and deliberately leaves arbitrary Lean
 authorship, whole-editor GID self-hosting, live browser theorem checking,
 a signed Mac app, machine simulation and general incremental mixed
 project cache outside the current verified scope.
+
+
+### Native reading design
+
+A projection can use `heading 1 text` for its document title and
+`heading 2 text` for a section title. These are ordinary graph-defined
+layout expressions: their visual treatment is the editor's, while a
+heading has no pointer target or editable field of its own. Use `words`
+for prose captions, `faint` for explanatory metadata, and `part` for
+actual stored, editable fields. The example CAD and evidence projections
+use these same primitives to group related views.
+
+The native text engine embeds the OFL Noto Sans Semibold face
+(version 2.008, SHA-256
+`87a8b90ece1e89746b544e4e086f85a3710e41485a8078f9be874837dfad45d5`).
+It uses actual HarfBuzz measurements and outlines; the pre-existing
+regular/mono faces and editable caret positions are unchanged. The local
+native bridge serves the same face. The older experimental browser-native
+text backend uses its own consistent browser weight and does not claim
+pixel-identical native rendering.

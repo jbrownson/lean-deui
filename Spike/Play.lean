@@ -563,6 +563,32 @@ private def firstTextPoint (w : Boxed.Window) (value : Value) (inPath : Path →
   throw (IO.userError "Missing editable value")
 
 
+/-- Use the actual placed text for pointer tests, including captions that
+deliberately do not own a selection target. -/
+private def shownPointIn (page : Boxed.Page) (origin : Point) (wanted : String → Bool) : IO Point := do
+  for (base, piece) in page.placed do
+    for (at_, _, shapes) in piece.fitted.placed.leaves do
+      for shape in shapes do
+        if let .text p font size _ words := shape then
+          if wanted words then
+            return origin + base + at_ + p + ⟨(font.advance size words).half,0⟩
+  throw (IO.userError "Missing drawn caption")
+
+private def shownPoint (w : Boxed.Window) (wanted : String → Bool) : IO Point :=
+  shownPointIn w.presented w.origin wanted
+
+private def placedMarkPoint (w : Boxed.Window) (wanted : Mark → Bool) : IO Point := do
+  for (base, piece) in w.presented.placed do
+    for (mark, at_, room) in piece.fitted.placed.rooms do
+      if wanted mark then return w.origin + base + at_ + ⟨room.width.half,0⟩
+  throw (IO.userError "Missing actual marked control")
+
+private def overPoint (w : Boxed.Window) (target : Boxed.Target) : IO Point := do
+  let some (at_, room) := w.laid.roomOf target | throw (IO.userError "Missing overlay control")
+  return at_ + ⟨room.width.half,0⟩
+
+private def tap (p : Point) : String := s!"@{p.x.count},{p.y.count}"
+
 private unsafe def checkRefusedCut (give : Outside.Effects) (check : Bool → String → IO Unit)
     (play : Boxed.Window → String → IO Boxed.Window) (blank : Boxed.Window) : IO Unit := do
   let attempts ← IO.mkRef 0
@@ -678,7 +704,10 @@ private def checkFocusedPane (check : Bool → String → IO Unit)
   let side ← play byTab "<c-e>"
   check (side.m.otherFocus.isSome && sameDocument side.m.doc byTab.m.doc &&
     side.m.undo.length == byTab.m.undo.length) "Inspect the second operand without an edit"
-  let zoomed ← play side "@345,53 <c-a> 36 <enter> <enter>"
+  let some sideLayout := side.other | throw (IO.userError "Missing focused secondary pane")
+  let sidePage : Boxed.Page := ⟨sideLayout.pieces⟩
+  let p ← shownPointIn (sidePage.presented (side.viewAt side.otherOrigin)) side.otherOrigin (· == "3")
+  let zoomed ← play side (tap p ++ " <c-a> 36 <enter> <enter>")
   check (text zoomed == "36" && zoomed.m.selection.isSome)
     "Edit the focused operand without opening a sibling outside its pane"
   let updated ← play zoomed "<c-s-\\>"
@@ -700,7 +729,9 @@ private def checkFocusedPane (check : Bool → String → IO Unit)
   check (unsplit.m.focus.isNone && unsplit.m.split.isNone && text unsplit == text byTab)
     "Closing a focused split returns to the document"
   let fruit ← play blank "%1200,600 <enter> <enter> section <enter> Fruit <enter>"
-  let folded ← play fruit "<c-\\> <c-s-\\> <c-1> <c-s-\\> @23,53"
+  let fruitPanes ← play fruit "<c-\\> <c-s-\\> <c-1> <c-s-\\>"
+  let arrow ← placedMarkPoint fruitPanes (· == .target .disclosure)
+  let folded ← play fruitPanes (tap arrow)
   Walk.navigation folded
   let expanded ← play folded "<c-s-\\>"
   let again ← play expanded "<c-s-\\>"
@@ -1362,7 +1393,9 @@ private def checkGraph (check : Bool → String → IO Unit)
   check (split.m.focus.isSome && previous.m.focus.isNone && other.m.focus == definition.m.focus)
     "Each pane follows its own Back history"
   let point ← firstTextPoint definition (.text "subtotal")
-  let renamed ← play definition s!"@{point.x.count},{point.y.count} <c-a> total @35,12"
+  let renamed ← play definition s!"@{point.x.count},{point.y.count} <c-a> total"
+  let back ← overPoint renamed (.menu Menu.backTag)
+  let renamed ← play renamed (tap back)
   check (renamed.m.focus.isNone && (text renamed).contains "def total (" && !(text renamed).contains "subtotal" &&
     sameDocument (← play renamed "<c-z>").m.doc shop.m.doc)
     "The Back button preserves a rename and Undo still reverses the edit"
@@ -1522,7 +1555,7 @@ private def checkDiagnostics (check : Bool → String → IO Unit)
   let projected := unseen {
     doc := {root := some (.ofKind kind []), cells := ({} : Std.ExtTreeMap CellId Value).insert kind broken},
     projectionErrors := ⟨[(kind, problem)]⟩ }
-  let margin := Boxed.marginAt projected.d
+  let margin := Boxed.sideMarginAt projected.d (projected.page.width + projected.d.px 112)
   let exactWidth := margin + projected.page.width + margin
   let atLimit := projected.sized projected.d exactWidth projected.height
   let below := atLimit.sized projected.d (.ofDevice (exactWidth.count - 1)) projected.height
@@ -1862,6 +1895,116 @@ private def checkAuthoring (check : Bool → String → IO Unit) (text : Boxed.W
   check (sameDocument both.m.doc changed.m.doc && (text changed).contains "\"Design\"⇒\"Ravi\"" &&
     (text changed).contains "\"Implement\"⇒\"Jo\"") "Reopening picks up a new layout without editing the instances"
 
+private unsafe def checkDomainDesign (rt : Run.Runtime) (give : Outside.Effects)
+    (check : Bool → String → IO Unit) (text : Boxed.Window → String)
+    (play : Boxed.Window → String → IO Boxed.Window) (blank : Boxed.Window)
+    (openExample : String → IO Boxed.Window) : IO Unit := do
+  let tally ← openExample "<c-5>"
+  Walk.presets tally
+  let caption ← shownPoint tally (·.startsWith "Count")
+  check ((← play tally (tap caption)).m.selection.isNone) "Count is a caption"
+  let num ← firstTextPoint tally (.u64 1)
+  let amount ← firstTextPoint tally (.u64 7)
+  let numerator ← play tally (tap num)
+  let fractions ← play numerator "<c-p>"
+  check ((text fractions).contains "fraction {over: 1, under: 2}" &&
+    (text fractions).contains "fraction {over: 3, under: _}" && (text fractions).contains "Count  7" &&
+    fractions.m.selection == numerator.m.selection && !fractions.m.dirty)
+    "Inspect both fractions without disturbing the tally or moving the caret"
+  let viaMenu ← play numerator "<f10> <right> <right> <down> <down> <enter>"
+  check (text viaMenu == text fractions && viaMenu.m.menu.isNone)
+    "The View menu and Ctrl+P inspect the same kind"
+  let plain ← play numerator "<c-2> <c-p>"
+  check (!(plain.m.can .toggleProjection) && plain.m.preset == .plain)
+    "The kind toggle leaves the Plain preset alone"
+  let copied ← play tally (tap amount ++ " <c-u> <c-c>")
+  let num ← firstTextPoint copied (.u64 1)
+  let label ← play copied (tap num ++ " <c-u> <c-enter> note <enter>")
+  let nestedTally ← play label "<c-v> <c-p>"
+  check ((text nestedTally).contains "note: tally {amount: 7}" && !(text nestedTally).contains "fraction")
+    "Inspect the nested tally without changing its enclosing fraction"
+  for width in [320, 480, 1000, 1600] do
+    let sized := nestedTally.step (.resize width 720)
+    let hit := sized.page.pieces.any fun piece =>
+      piece.fitted.placed.rooms.any fun (mark, at_, room) => Id.run do
+        let some o := mark.stop? | return false
+        unless o.kind == .label do return false
+        let some (.key key) := o.path.getLast? | return false
+        unless sized.m.doc.name? sized.m.library key == some "note" do return false
+        let point : Point := ⟨at_.x + room.width.half, at_.y⟩
+        return (Boxed.hitAt piece point).any fun h => h.target.path == o.path && h.target.kind == .value
+    check (hit && (text sized).contains "note:" && wrong sized == []) s!"Expose the extra field at {width}"
+  let outer ← play nestedTally "<c-u> <c-p>"
+  check ((text outer).contains "fraction {over: 1, under: 2, note: tally {amount: 7}}")
+    "Select the enclosing fraction and inspect both kinds"
+  let both ← play outer "<c-z>"
+  check (sameDocument label.m.doc tally.m.doc && sameDocument both.m.doc tally.m.doc &&
+    both.m.preset == outer.m.preset && !(text both).contains "note:")
+    "Undo the paste and its fresh label without undoing the view choices"
+  let projected ← play both "<c-\\> <c-s-\\> <c-1>"
+  check (projected.m.split == some (both.m.preset, true) && text projected == text tally)
+    "Show the same document fully projected in the other pane"
+  let justTally ← play projected "<c-s-\\> <c-p>"
+  check ((text justTally).contains "tally {amount: 7}" && !(text justTally).contains "fraction" &&
+    (← play justTally "<c-1>").m.preset == .all) "Restore one kind or reset the whole pane"
+  let live ← play tally (tap amount ++ " <c-p> <c-a> 3 <c-p>")
+  check (live.m.preset == .all && (text live).contains "Count  3  • • •" &&
+    sameDocument (← play live "<c-z>").m.doc tally.m.doc) "Edit the record and restore its live projection"
+  let changed ← play tally (tap amount ++ " <c-a> 3")
+  check ((text changed).contains "Count  3  • • •" && !(text changed).contains "• • • •") "Redraw the tally"
+  check (sameDocument (← play changed "<c-z>").m.doc tally.m.doc) "Undo a projected edit"
+  let tree ← openExample "<c-6>"
+  Walk.presets tree
+  checkLayers rt check text tree
+  let controls ← sectionArrow tree "Flowering tree"
+  let closed ← play tree s!"@{controls.x.count},{controls.y.count}"
+  check ((text closed).contains "▸ Flowering tree" && !(text closed).contains "trunk length =" &&
+    (text closed).contains "▾ Program" && !closed.m.dirty && closed.m.undo.isEmpty) "Fold only the controls"
+  let opened ← play closed "<space>"
+  check (text opened == text tree && !opened.m.dirty) "Space reopens the section"
+  let arrow ← sectionArrow opened "Program"
+  let program ← play opened s!"@{arrow.x.count},{arrow.y.count}"
+  check ((text program).contains "▸ Program" && (text program).contains "trunk length =" &&
+    !(text program).contains "def sky (") "Fold only the program"
+  let heading ← firstTextPoint closed (.text "Flowering tree")
+  let title ← play closed s!"@{heading.x.count},{heading.y.count} <end> !"
+  check ((text title).contains "▸ Flowering tree!") "Edit the folded title"
+  let links := closed.presented.placed.flatMap fun (base,piece) =>
+    piece.fitted.placed.rooms.flatMap fun (mark, at_, _) =>
+      match mark with
+      | .drawing links => links.filterMap fun l => do
+        let .cell c := l.target | none
+        guard (closed.m.doc.name? closed.m.library c == some "branch length")
+        let .line x y x' y' .. := l.graphic | none
+        let center : Point := ⟨Look.coordOffset l.density ((x+x')/2),
+          Look.coordOffset l.density ((y+y')/2)⟩
+        let p := base + at_ + center
+        let screen := closed.origin + p
+        guard (screen.x.count ≥ 0 && screen.y.count ≥ closed.bar.count &&
+          screen.x.count < closed.width.count && screen.y.count < closed.height.count)
+        guard ((Boxed.linkUnder closed.presented p).any (fun (target,_,_) => target == l.target))
+        return screen
+      | _ => []
+  let some branch := links.head? | throw (IO.userError "Missing actual drawn branch link")
+  let jumped ← play closed s!"@c:{branch.x.count},{branch.y.count}"
+  let some header := closed.m.selection | throw (IO.userError "Section was not selected")
+  check (jumped.m.selection.any (fun s => (header.path ++ [Step.key Kinds.sectionBody]).isPrefixOf s.path)
+    && (text jumped).contains "▾ Flowering tree") "Follow a branch into the folded controls"
+  check (text (← play jumped "<esc>") == text closed) "Restore the fold on leaving the body"
+  let trunk ← firstTextPoint tree (.f64 97)
+  let (x, y) := (trunk.x.count, trunk.y.count)
+  let dragged ← play tree s!"@ch:{x},{y} ~{x+20},{y} ~{x+40},{y} ^"
+  check (dragged.m.undo.length == 1 && !sameDocument dragged.m.doc tree.m.doc) "Scrub a number"
+  check (sameDocument (← play dragged "<c-z>").m.doc tree.m.doc) "Undo the whole drag"
+  checkScrubbing give check text play tree
+  checkRefusedCut give check play blank
+  checkCutTargets check play blank
+  checkFields check text play
+  checkLabels check text play
+  checkSearch check play blank
+  checkListGaps check play
+  checkTracker give check text play
+
 /-- Exercise the bundled examples at a fixed window size, including
 pointer hits on the text and shapes they actually draw. Fail the run on
 a missed interaction, a stranded selection or a stale page or scene. -/
@@ -1869,7 +2012,9 @@ unsafe def smoke (rt : Run.Runtime) (give : Outside.Effects) (start : Boxed.Wind
   let check (ok : Bool) (what : String) : IO Unit := do
     unless ok do throw (IO.userError what)
   let play (w : Boxed.Window) (keys : String) : IO Boxed.Window := do
-    let mut w := w
+    -- The helper starts from the supplied snapshot already drawn. A
+    -- fixture may have obtained it by a direct resize or edit.
+    let mut w := w.sent
     for event in script keys do
       let (next, problems) ← played give w [event]
       for problem in problems ++ wrong next do
@@ -1895,7 +2040,8 @@ unsafe def smoke (rt : Run.Runtime) (give : Outside.Effects) (start : Boxed.Wind
   let emptyBook ← play blank "<enter> <enter> <esc>"
   check ((text emptyBook).contains "+ Add entry" && emptyBook.m.selection.isNone)
     "Leave a way back into the empty notebook after Escape"
-  let first ← play emptyBook "@43,53"
+  let p ← shownPoint emptyBook (·.contains "Add entry")
+  let first ← play emptyBook (tap p)
   check ((first.laid.roomOf (.offer 0)).isSome && (← play emptyBook "<enter>").m.selection == first.m.selection)
     "Click or press Return to resume the notebook"
   checkOfferScroll check first
@@ -1922,7 +2068,8 @@ unsafe def smoke (rt : Run.Runtime) (give : Outside.Effects) (start : Boxed.Wind
     "An oversized integer remains editable without wrapping or creating a named cell"
   let maximum ← play tooBig "<back> 5 <enter>"
   check ((text maximum).contains "18446744073709551615") "Accept the largest unsigned integer"
-  let clicked ← play blank "@40,55"
+  let p ← shownPoint blank (·.contains "Click")
+  let clicked ← play blank (tap p)
   check ((clicked.laid.roomOf (.offer 0)).isSome && !(text clicked).contains "Tab")
     "Click the starting prompt to open the picker"
   let sum ← play clicked "<enter> \"Shopping <enter> <enter> eva <enter> add <enter> 1 <enter> <tab> 2 <enter>"
@@ -1964,7 +2111,9 @@ unsafe def smoke (rt : Run.Runtime) (give : Outside.Effects) (start : Boxed.Wind
   check (selected.m.typedSelected == some "ACME \"East\" desk" && !selected.m.dirty)
     "Preserve interior quotes and keep the text selected on empty paste"
   let spelling ← play blank "<tab> <enter> = <tab> add"
-  let slot ← play blank "<enter> <enter> \"hello <enter> <c-x> @35,53"
+  let cut ← play blank "<enter> <enter> \"hello <enter> <c-x>"
+  let p ← placedMarkPoint cut (fun mark => mark.stop?.any (fun o => o.kind == .hole || o.kind == .entryPoint))
+  let slot ← play cut (tap p)
   check (!slot.m.offers.isEmpty && slot.m.selection.any (·.anchor.isSome))
     "Click the hole left by cutting a notebook entry to reopen its picker"
   let replaced ← play slot "\"world <enter>"
@@ -2147,13 +2296,14 @@ unsafe def smoke (rt : Run.Runtime) (give : Outside.Effects) (start : Boxed.Wind
   check (fresh.scroll == 0 && fresh.otherScroll == 0 && fresh.m.split.isSome) "New resets both panes"
   let resized ← play wheeled "%640,2000"
   check (resized.otherScroll == 0) "A resized pane cannot scroll past the end"
-  let overStart ← play fresh "~40,55"
-  let some k := overStart.other | throw (IO.userError "Missing second pane")
+  let some k := fresh.other | throw (IO.userError "Missing second pane")
   let otherPage : Boxed.Page := ⟨k.pieces⟩
-  let inactive := otherPage.presented (overStart.viewAt overStart.otherOrigin)
+  let inactive := otherPage.presented (fresh.viewAt fresh.otherOrigin)
+  let p ← shownPointIn inactive fresh.otherOrigin (·.contains "Click")
+  let overStart ← play fresh s!"~{p.x.count},{p.y.count}"
   let hover := overStart.hovered ⟨inactive, overStart.otherOrigin, overStart.laid.overs⟩ true
   check (hover.isSome && (overStart.hovered overStart.laid).isNone) "Preview a click in the inactive pane"
-  let switched ← play overStart "@40,55"
+  let switched ← play overStart (tap p)
   check (switched.m.preset == .all && (switched.laid.roomOf (.offer 0)).isSome)
     "Click a starting prompt in the inactive pane"
   let wide ← play blank "<c-\\> <c-s-\\> <c-1> <tab> <enter> \"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz <enter>"
@@ -2163,7 +2313,11 @@ unsafe def smoke (rt : Run.Runtime) (give : Outside.Effects) (start : Boxed.Wind
   check (wide.across.count > 0 && wide.otherAcross == 0 && caretVisible wide) "Keep typing in the right pane"
   let panned ← play wide "<wheel-right>"
   check (panned.otherAcross.count > 0 && panned.across == wide.across) "Pan only the inactive pane"
-  let other ← play panned "@45,55 <end>"
+  let some k := panned.other | throw (IO.userError "Missing panned pane")
+  let page : Boxed.Page := ⟨k.pieces⟩
+  let at_ ← shownPointIn (page.presented (panned.viewAt panned.otherOrigin)) panned.otherOrigin (·.contains "abcdefghijklmnopqrstuvwxyz")
+  let inText : Point := ⟨panned.otherX + panned.sideMargin + panned.d.px 25, at_.y⟩
+  let other ← play panned (tap inText ++ " <end>")
   check (other.activeX == 0 && caretVisible other && other.otherAcross == wide.across)
     "Keep the previous pane's position when clicking across the divider"
   let home ← play other "<home>"
@@ -2183,89 +2337,7 @@ unsafe def smoke (rt : Run.Runtime) (give : Outside.Effects) (start : Boxed.Wind
     let picked ← play w s!"@{x},{at_.y.count}"
     check (picked.m.dirty && !picked.m.undo.isEmpty) "Click the chosen offer"
     check (sameDocument (← play picked "<c-z>").m.doc tour.m.doc) "Undo the insertion"
-  let tally ← openExample "<c-5>"
-  Walk.presets tally
-  check ((← play tally "@39,122").m.selection.isNone) "Count is a caption"
-  let numerator ← play tally "@26,55"
-  let fractions ← play numerator "<c-p>"
-  check ((text fractions).contains "fraction {over: 1, under: 2}" &&
-    (text fractions).contains "fraction {over: 3, under: _}" && (text fractions).contains "Count  7" &&
-    fractions.m.selection == numerator.m.selection && !fractions.m.dirty)
-    "Inspect both fractions without disturbing the tally or moving the caret"
-  let viaMenu ← play numerator "<f10> <right> <right> <down> <down> <enter>"
-  check (text viaMenu == text fractions && viaMenu.m.menu.isNone)
-    "The View menu and Ctrl+P inspect the same kind"
-  let plain ← play numerator "<c-2> <c-p>"
-  check (!(plain.m.can .toggleProjection) && plain.m.preset == .plain)
-    "The kind toggle leaves the Plain preset alone"
-  let label ← play tally "@75,122 <c-u> <c-c> @26,55 <c-u> <c-enter> note <enter>"
-  let nestedTally ← play label "<c-v> <c-p>"
-  check ((text nestedTally).contains "note: tally {amount: 7}" && !(text nestedTally).contains "fraction")
-    "Inspect the nested tally without changing its enclosing fraction"
-  for width in [320, 480, 1000, 1600] do
-    let sized := nestedTally.step (.resize width 720)
-    let hit := sized.page.pieces.any fun piece =>
-      piece.fitted.placed.rooms.any fun (mark, at_, room) => Id.run do
-        let some o := mark.stop? | return false
-        unless o.kind == .label do return false
-        let some (.key key) := o.path.getLast? | return false
-        unless sized.m.doc.name? sized.m.library key == some "note" do return false
-        let point : Point := ⟨at_.x + room.width.half, at_.y⟩
-        return (Boxed.hitAt piece point).any fun h => h.target.path == o.path && h.target.kind == .value
-    check (hit && (text sized).contains "note:" && wrong sized == []) s!"Expose the extra field at {width}"
-  let outer ← play nestedTally "<c-u> <c-p>"
-  check ((text outer).contains "fraction {over: 1, under: 2, note: tally {amount: 7}}")
-    "Select the enclosing fraction and inspect both kinds"
-  let both ← play outer "<c-z>"
-  check (sameDocument label.m.doc tally.m.doc && sameDocument both.m.doc tally.m.doc &&
-    both.m.preset == outer.m.preset && !(text both).contains "note:")
-    "Undo the paste and its fresh label without undoing the view choices"
-  let projected ← play both "<c-\\> <c-s-\\> <c-1>"
-  check (projected.m.split == some (both.m.preset, true) && text projected == text tally)
-    "Show the same document fully projected in the other pane"
-  let justTally ← play projected "<c-s-\\> <c-p>"
-  check ((text justTally).contains "tally {amount: 7}" && !(text justTally).contains "fraction" &&
-    (← play justTally "<c-1>").m.preset == .all) "Restore one kind or reset the whole pane"
-  let live ← play tally "@75,122 <c-p> <c-a> 3 <c-p>"
-  check (live.m.preset == .all && (text live).contains "Count  3  • • •" &&
-    sameDocument (← play live "<c-z>").m.doc tally.m.doc) "Edit the record and restore its live projection"
-  let changed ← play tally "@75,122 <c-a> 3"
-  check ((text changed).contains "Count  3  • • •" && !(text changed).contains "• • • •") "Redraw the tally"
-  check (sameDocument (← play changed "<c-z>").m.doc tally.m.doc) "Undo a projected edit"
-  let tree ← openExample "<c-6>"
-  Walk.presets tree
-  checkLayers rt check text tree
-  let controls ← sectionArrow tree "Flowering tree"
-  let closed ← play tree s!"@{controls.x.count},{controls.y.count}"
-  check ((text closed).contains "▸ Flowering tree" && !(text closed).contains "trunk length =" &&
-    (text closed).contains "▾ Program" && !closed.m.dirty && closed.m.undo.isEmpty) "Fold only the controls"
-  let opened ← play closed "<space>"
-  check (text opened == text tree && !opened.m.dirty) "Space reopens the section"
-  let arrow ← sectionArrow opened "Program"
-  let program ← play opened s!"@{arrow.x.count},{arrow.y.count}"
-  check ((text program).contains "▸ Program" && (text program).contains "trunk length =" &&
-    !(text program).contains "def sky (") "Fold only the program"
-  let heading ← firstTextPoint closed (.text "Flowering tree")
-  let title ← play closed s!"@{heading.x.count},{heading.y.count} <end> !"
-  check ((text title).contains "▸ Flowering tree!") "Edit the folded title"
-  let jumped ← play closed "@c:170,390"
-  let some header := closed.m.selection | throw (IO.userError "Section was not selected")
-  check (jumped.m.selection.any (fun s => (header.path ++ [Step.key Kinds.sectionBody]).isPrefixOf s.path)
-    && (text jumped).contains "▾ Flowering tree") "Follow a branch into the folded controls"
-  check (text (← play jumped "<esc>") == text closed) "Restore the fold on leaving the body"
-  let trunk ← firstTextPoint tree (.f64 97)
-  let (x, y) := (trunk.x.count, trunk.y.count)
-  let dragged ← play tree s!"@ch:{x},{y} ~{x+20},{y} ~{x+40},{y} ^"
-  check (dragged.m.undo.length == 1 && !sameDocument dragged.m.doc tree.m.doc) "Scrub a number"
-  check (sameDocument (← play dragged "<c-z>").m.doc tree.m.doc) "Undo the whole drag"
-  checkScrubbing give check text play tree
-  checkRefusedCut give check play blank
-  checkCutTargets check play blank
-  checkFields check text play
-  checkLabels check text play
-  checkSearch check play blank
-  checkListGaps check play
-  checkTracker give check text play
+  checkDomainDesign rt give check text play blank openExample
   IO.println "Editor examples passed"
 
 /-- With arguments, plays each as a step, from an empty document, or from

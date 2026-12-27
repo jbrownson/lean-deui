@@ -214,6 +214,8 @@ inductive Node where
   /-- The first of its children that fits. -/
   | either (children : List Node)
   | words (content : String)
+  /-- Semantic hierarchy, with level one as the document title. -/
+  | heading (content : String) (primary : Bool)
   | faint (content : String)
   | mono (content : String) (tone : String)
   | linkedMono (content tone : String) (address : TextAddress)
@@ -359,7 +361,7 @@ def Node.fieldKeys : Node → List CellId
   | .part key => [key]
   | .row children | .column children | .either children => children.flatMap Node.fieldKeys
   | .indent child | .center child | .pad _ child | .border child | .disclose _ child => child.fieldKeys
-  | .words _ | .faint _ | .mono .. | .linkedMono .. | .rule | .drawing .. => []
+  | .words _ | .heading .. | .faint _ | .mono .. | .linkedMono .. | .rule | .drawing .. => []
 
 /-- A disclosure is enabled only for a body without any editable part.
 Nested valid controls share the host record's fold state. -/
@@ -368,7 +370,7 @@ def Node.hasDisclosure : Node → Bool
   | .panes left right => left.hasDisclosure || right.hasDisclosure
   | .row children | .column children | .either children => (children.map Node.hasDisclosure).any id
   | .indent child | .center child | .pad _ child | .border child => child.hasDisclosure
-  | .part _ | .words _ | .faint _ | .mono .. | .linkedMono .. | .rule | .drawing .. => false
+  | .part _ | .words _ | .heading .. | .faint _ | .mono .. | .linkedMono .. | .rule | .drawing .. => false
 
 /-- Jobs in painter's order, including drawings nested in panes. -/
 def Node.requests : Node → List LayerRequest
@@ -378,7 +380,7 @@ def Node.requests : Node → List LayerRequest
   | .panes left right => left.requests ++ right.requests
   | .row children | .column children | .either children => children.flatMap Node.requests
   | .indent child | .center child | .pad _ child | .border child | .disclose _ child => child.requests
-  | .part _ | .words _ | .faint _ | .mono .. | .linkedMono .. | .rule => []
+  | .part _ | .words _ | .heading .. | .faint _ | .mono .. | .linkedMono .. | .rule => []
 
 /-- A layout as written in a projection, with any drawing jobs still pending. -/
 partial def Node.readProjection (v : Value) : Option Node := do
@@ -400,6 +402,11 @@ partial def Node.readProjection (v : Value) : Option Node := do
     return .panes left right
   else if function == Builtin.Layout.indent then .indent <$> ((v.field? Builtin.Layout.indentChild).bind Node.readProjection)
   else if function == Builtin.Layout.words then .words <$> text Builtin.Layout.wordsContent
+  else if function == Builtin.Layout.heading then do
+    let content ← text Builtin.Layout.headingContent
+    let level ← (v.field? Builtin.Layout.headingLevel).bind Value.u64?
+    guard (level == 1 || level == 2)
+    return .heading content (level == 1)
   else if function == Builtin.Layout.faint then .faint <$> text Builtin.Layout.faintContent
   else if function == Builtin.Layout.mono then do
     let content ← text Builtin.Layout.monoContent
@@ -454,12 +461,14 @@ inductive ValueRole where
   | ordinary
   | expression (owner : CellId)
   | prose (owner : CellId)
+  | namedValue (owner : CellId)
+  | sourceReference
   | sourceSection
   deriving DecidableEq, Inhabited
 
 def ValueRole.owner : ValueRole → Option CellId
-  | .expression k | .prose k => some k
-  | .sourceSection => some LeanData.block
+  | .expression k | .prose k | .namedValue k => some k
+  | .sourceReference | .sourceSection => some LeanData.block
   | .ordinary => none
 
 def ValueRole.expressionIn (r : ValueRole) (p : Preset) : Bool :=
@@ -520,6 +529,7 @@ def Hint.item : Hint → Hint
   | .entry _ | .entries => .value false (.prose Kinds.notebook)
   | .body => .value false (.prose Kinds.section_)
   | .value _ (.expression k) => .value false (.expression k)
+  | .value _ .sourceReference => .value false .sourceReference
   | _ => .value false
 
 def Hint.isList : Value → Bool
@@ -564,9 +574,11 @@ def Hint.field (hint : Hint) (kind : Option CellId) (l : CellId) (kid : Value) :
       else if k == Kinds.call then
         -- A call's non-kind fields are its real function/argument slots.
         if l != Kinds.isa then .value false (.expression k) else .value false
+      else if k == Kinds.valueWrapper && l == Kinds.value then .value false (.namedValue k)
       -- The imported source block's name is independent outline metadata.
       else if k == LeanData.block && l == Kinds.name then .name "Outline label" (some k)
       else if k == LeanData.block && l == LeanData.syntaxTree then .value false .sourceSection
+      else if k == LeanData.block && l == LeanData.references then .value false .sourceReference
       else if l == Kinds.name then .name "name"
       else .value false
 

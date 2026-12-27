@@ -1,5 +1,8 @@
 {
   "binders": {
+    "view_heading": ea0a7389398136bdb609fd2c5e30a479,
+    "view_heading_level": 61078fa844949a652fe77d2d1fe5e7da,
+    "view_heading_content": 067df355d657ec8524ea395e8f255b9b,
     "all_column_clues": ae79dc9199de85378a5221e15dbc902c,
     "all_column_clues_p0": 6da5cb7d82faf3c31fe9026f6f5542aa,
     "b_List": c49f205d823111a4b541e0f0063b64d6,
@@ -1420,7 +1423,7 @@
                             isa: call,
                             function: b_column,
                             b_column_children: [
-                              {isa: call, function: b_words, b_words_content: "NONOGRAM  /  Logic notebook"},
+                              {isa: call, function: view_heading, view_heading_level: {isa: u64, bytes: 0x0100000000000000}, view_heading_content: "Nonogram · logic notebook"},
                               {
                                 isa: call,
                                 function: b_faint,
@@ -1522,7 +1525,7 @@
                                     {isa: call, function: b_part, b_part_field: r6},
                                     {isa: call, function: b_part, b_part_field: r7},
                                     {isa: call, function: b_rule},
-                                    {isa: call, function: b_faint, b_faint_content: "EDIT COLUMN CLUES"},
+                                    {isa: call, function: view_heading, view_heading_level: {isa: u64, bytes: 0x0200000000000000}, view_heading_content: "Column clues"},
                                     {isa: call, function: b_part, b_part_field: column_clues},
                                     {isa: call, function: b_faint, b_faint_content: "Ctrl+2 reveals records; Ctrl+1 restores projections."},
                                   ],

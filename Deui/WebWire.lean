@@ -27,6 +27,7 @@ private def outline (o : List Segment) : Json := arr (o.map segment)
 private def font : Font → Json
   | .sans => str "sans"
   | .mono => str "mono"
+  | .strong => str "strong"
 private def delim : Delim → Json
   | .paren => str "paren"
   | .bracket => str "bracket"

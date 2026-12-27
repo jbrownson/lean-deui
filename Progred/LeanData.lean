@@ -132,6 +132,15 @@ def addressedPiecesRuns : List Piece → List SourceRun
   | p :: rest => p.addressedRuns ++ addressedPiecesRuns rest
 end
 
+/-- Only a parser-recognized documentation node receives prose typography.
+The original exact leaves, including delimiters and all trivia, remain
+available to the compiler, export and Syntax. If a graph-edited node no
+longer has the expected delimiters, the projection keeps its spelling. -/
+private def docProse (runs : List SourceRun) : Option SourceRun := do
+  let text := (String.intercalate "" (runs.map (·.spelling))).trimAscii.toString
+  guard ((text.startsWith "/--" || text.startsWith "/-!") && text.endsWith "-/")
+  return ⟨"comment", ((text.drop 3).toString.dropEnd 2).toString.trimAscii.toString, none⟩
+
 mutual
 /-- A doc comment's complete parser region is commentary, including its
 body tokens. This does not alter the leaf data or source-address identity. -/
@@ -139,9 +148,11 @@ def Piece.readingRuns (p : Piece) (inDoc : Bool := false) : List SourceRun :=
   match p with
   | .leaf .. => p.addressedRuns.map fun run =>
     if inDoc then { run with tag := "comment" } else run
-  | .node tag parts => readingPiecesRuns parts
-      (inDoc || ["Lean.Parser.Command.docComment", "Lean.Parser.Command.plainDocComment",
-        "Lean.Parser.Command.moduleDoc"].contains tag)
+  | .node tag parts =>
+    let doc := ["Lean.Parser.Command.docComment", "Lean.Parser.Command.plainDocComment",
+        "Lean.Parser.Command.moduleDoc"].contains tag
+    let runs := readingPiecesRuns parts (inDoc || doc)
+    if doc && !inDoc then (docProse runs).map (· :: []) |>.getD runs else runs
 def readingPiecesRuns (parts : List Piece) (inDoc : Bool := false) : List SourceRun :=
   match parts with
   | [] => []

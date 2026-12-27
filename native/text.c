@@ -7,11 +7,11 @@
 // each glyph's outline. It's opened with dlopen on first use; only its
 // header is needed to build.
 //
-// There are two fonts, Noto Sans and Noto Sans Mono, and they're part of
+// Noto Sans, Noto Sans Mono and Noto Sans Semibold are part of
 // the program: their files are assembled into it (see lakefile.lean). So
 // the width of a text is a function of the text, and Lean calls it as one.
 //
-// A character one font lacks is set in the other, if it has it: Noto Sans
+// A character one font lacks falls back to a regular face if it has it: Noto Sans
 // has no arrows, and Noto Sans Mono does.
 //
 // Where a caret can stand, where words are and where lines may break is
@@ -60,9 +60,11 @@
 
 DT_EMBED("deui_font_sans", DEUI_FONT_SANS)
 DT_EMBED("deui_font_mono", DEUI_FONT_MONO)
+DT_EMBED("deui_font_strong", DEUI_FONT_STRONG)
 
 extern const char deui_font_sans[], deui_font_sans_end[];
 extern const char deui_font_mono[], deui_font_mono_end[];
+extern const char deui_font_strong[], deui_font_strong_end[];
 
 // HarfBuzz, by dlopen
 // -------------------
@@ -91,11 +93,11 @@ static __typeof__(hb_draw_funcs_set_close_path_func)* dt_hb_draw_funcs_set_close
 static struct {
   pthread_mutex_t  lock;
   bool             ready;
-  hb_font_t*       font[2];
-  float            upem[2];
+  hb_font_t*       font[3];
+  float            upem[3];
   hb_buffer_t*     buffer;
   hb_draw_funcs_t* draw;
-} dt = { PTHREAD_MUTEX_INITIALIZER, false, { NULL, NULL }, { 1000, 1000 }, NULL, NULL };
+} dt = { PTHREAD_MUTEX_INITIALIZER, false, { NULL, NULL, NULL }, { 1000, 1000, 1000 }, NULL, NULL };
 
 static void dt_die(const char* why) {
   fprintf(stderr, "text: %s\n", why);
@@ -115,7 +117,7 @@ static void dt_quad(hb_draw_funcs_t*, void*, hb_draw_state_t*, float, float, flo
 static void dt_cubic(hb_draw_funcs_t*, void*, hb_draw_state_t*, float, float, float, float, float, float, void*);
 static void dt_close(hb_draw_funcs_t*, void*, hb_draw_state_t*, void*);
 
-// Opens HarfBuzz and the two fonts, once. Without them there's no text to
+// Opens HarfBuzz and the three fonts, once. Without them there's no text to
 // lay out, and the program stops: the lock is held.
 static void dt_ready(void) {
   if (dt.ready) {
@@ -162,9 +164,9 @@ static void dt_ready(void) {
   if (!ok) {
     dt_die("this HarfBuzz is too old: 4.0 or later is needed");
   }
-  const char* data[2] = { deui_font_sans, deui_font_mono };
-  size_t size[2] = { (size_t)(deui_font_sans_end - deui_font_sans), (size_t)(deui_font_mono_end - deui_font_mono) };
-  for (int i = 0; i < 2; i += 1) {
+  const char* data[3] = { deui_font_sans, deui_font_mono, deui_font_strong };
+  size_t size[3] = { (size_t)(deui_font_sans_end - deui_font_sans), (size_t)(deui_font_mono_end - deui_font_mono), (size_t)(deui_font_strong_end - deui_font_strong) };
+  for (int i = 0; i < 3; i += 1) {
     hb_blob_t* blob = dt_hb_blob_create(data[i], (unsigned int)size[i], HB_MEMORY_MODE_READONLY, NULL, NULL);
     hb_face_t* face = dt_hb_face_create(blob, 0);
     dt.font[i] = dt_hb_font_create(face);
@@ -205,15 +207,19 @@ static uint32_t dt_code(const unsigned char* s, size_t left, size_t* took) {
   return c;
 }
 
-// The font a character is set in: the one asked for if it has the
-// character, or else the other if that does.
+// The requested face if it contains the character. Keep the original
+// regular/mono fallback order; strong falls back to regular then mono.
 static int dt_font_for(int font, uint32_t code) {
   hb_codepoint_t glyph;
   if (dt_hb_font_get_nominal_glyph(dt.font[font], code, &glyph)) {
     return font;
   }
-  if (dt_hb_font_get_nominal_glyph(dt.font[1 - font], code, &glyph)) {
-    return 1 - font;
+  int fallback = font == 1 ? 0 : 1;
+  if (font == 2 && dt_hb_font_get_nominal_glyph(dt.font[0], code, &glyph)) {
+    return 0;
+  }
+  if (dt_hb_font_get_nominal_glyph(dt.font[fallback], code, &glyph)) {
+    return fallback;
   }
   return font;
 }
@@ -381,14 +387,14 @@ static void dt_close(hb_draw_funcs_t* f, void* pen, hb_draw_state_t* st, void* u
 void deui_text_outline(uint8_t font, float size, const char* utf8, float x, float y, DeuiOutline* out) {
   pthread_mutex_lock(&dt.lock);
   dt_ready();
-  dt_shape(font == 1 ? 1 : 0, size, utf8, x, y, out, NULL);
+  dt_shape(font < 3 ? font : 0, size, utf8, x, y, out, NULL);
   pthread_mutex_unlock(&dt.lock);
 }
 
 float deui_text_ascent(uint8_t font, float size) {
   pthread_mutex_lock(&dt.lock);
   dt_ready();
-  int i = font == 1 ? 1 : 0;
+  int i = font < 3 ? font : 0;
   hb_font_extents_t e;
   float ascent = size;
   if (dt_hb_font_get_h_extents(dt.font[i], &e)) {
@@ -408,7 +414,7 @@ void deui_outline_free(DeuiOutline* out) {
 // ------
 
 // The width of text set in a font (0: the proportional one, 1: the
-// monospace one) at `size` pixels, to the nearest pixel. A function of what
+// monospace one, 2: the semibold one) at `size` pixels, to the nearest pixel. A function of what
 // it's given: the fonts are part of the program. Nothing's remembered here:
 // what asks keeps what it's told (`Progred/Layout.lean`'s spans do).
 // How tall a font's text is at a size: its ascent and its descent, to the
@@ -416,7 +422,7 @@ void deui_outline_free(DeuiOutline* out) {
 uint32_t deui_text_height(uint8_t font, uint32_t size) {
   pthread_mutex_lock(&dt.lock);
   dt_ready();
-  int i = font == 1 ? 1 : 0;
+  int i = font < 3 ? font : 0;
   hb_font_extents_t e;
   float height = (float)size * 1.25f;
   if (dt_hb_font_get_h_extents(dt.font[i], &e)) {
@@ -443,7 +449,7 @@ uint32_t deui_text_width(uint8_t font, uint32_t size, b_lean_obj_arg text) {
   }
   pthread_mutex_lock(&dt.lock);
   dt_ready();
-  float w = dt_shape(font == 1 ? 1 : 0, (float)size, lean_string_cstr(text), 0, 0, NULL, NULL);
+  float w = dt_shape(font < 3 ? font : 0, (float)size, lean_string_cstr(text), 0, 0, NULL, NULL);
   pthread_mutex_unlock(&dt.lock);
   return w <= 0 ? 0 : (uint32_t)(w + 0.5f);
 }
@@ -456,7 +462,7 @@ lean_obj_res deui_text_carets(uint8_t font, uint32_t size, b_lean_obj_arg text) 
   float* carets = dt_mem(calloc(len + 1, sizeof(float)));
   pthread_mutex_lock(&dt.lock);
   dt_ready();
-  dt_shape(font == 1 ? 1 : 0, (float)size, utf8, 0, 0, NULL, carets);
+  dt_shape(font < 3 ? font : 0, (float)size, utf8, 0, 0, NULL, carets);
   pthread_mutex_unlock(&dt.lock);
   lean_object* out = lean_mk_empty_array();
   size_t took;
