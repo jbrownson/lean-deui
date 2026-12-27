@@ -47,7 +47,9 @@ The fold and focus facts are read from the actual model after browser
 pointer/key input, not written by this check. -/
 def check (m : Model) : IO Json := do
   let file ← fileOf m.doc
-  let bytes ← bytesOf m.doc
+  let bytes : List UInt8 ← bytesOf m.doc
+  let byteCount : Nat := List.length bytes
+  let bytesHex : String := WebWire.hexBytes ⟨List.toArray bytes⟩
   let pieces ← match LeanData.documentPieces m.doc with
     | .ok p => pure p
     | .error e => throw (IO.userError e)
@@ -66,10 +68,10 @@ def check (m : Model) : IO Json := do
   let selection := m.selectedCell.map CellId.hex
   return Json.mkObj [
     ("verified", toJson (file == "Progred/Toolpaths.lean" &&
-      pieces.length == 25 && bytes.length == 4787 &&
+      pieces.length == 25 && byteCount == 4787 &&
       nRefBlocks == 16 && nRefs == 28 && refs.all (fun rs => rs.all ids.contains))),
-    ("file", toJson file), ("byteCount", toJson bytes.length),
-    ("bytesHex", toJson (WebWire.hexBytes ⟨bytes.toArray⟩)),
+    ("file", toJson file), ("byteCount", toJson byteCount),
+    ("bytesHex", toJson bytesHex),
     ("blocks", toJson pieces.length), ("referenceBlocks", toJson nRefBlocks),
     ("importReferences", toJson nRefs), ("proofChecked", toJson false),
     ("initialFoldCount", toJson defaults.length), ("closedCount", toJson totalClosed),
