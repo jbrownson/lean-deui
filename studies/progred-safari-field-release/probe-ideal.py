@@ -23,10 +23,10 @@ CANONICAL_IDEAL={
     HI:(65495,"91fe257206ce70da7645465c71b743e2d69cf5c52e4a8ec6279ce64eca06dce6"),
 }
 OBSERVE="""() => {
- const Native=window.Worker,q={workers:0,results:[],events:[],idealEvents:[],next:0,frame:null,held:null,gen:0,fixture:null,resets:[],failure:null};
+ const Native=window.Worker,q={pageToken:crypto.randomUUID(),workerTokens:[],workers:0,results:[],events:[],idealEvents:[],next:0,frame:null,held:null,gen:0,fixture:null,resets:[],failure:null};
  window.Worker=class extends Native{
   constructor(...args){
-   super(...args);q.workers++;
+   super(...args);q.workers++;q.workerTokens.push(crypto.randomUUID());
    this.addEventListener('message',({data:m})=>{
     if(m.type==='error'||m.type==='result'&&!m.success){q.failure=m.data||m.error;}
     if(m.type==='idealReady')q.idealEvents.push(m.event);
@@ -77,7 +77,8 @@ def wait(page,slug,gen,mode,expected,dirty=False,corrupt=False):
       const status=document.querySelector('#status').textContent;
       if(status==='Failed')return {ok:false,failed:document.querySelector('#overlay').textContent};
       const snapshot={fixture:q.fixture,generation:q.generation,busy:f?.busy,dirty:f?.dirty,width:f?.width,height:f?.height,status,
-        ms:performance.now(),timeOrigin:performance.timeOrigin,field:f?.field,ideal:f?.idealSweep,workers:window.__switchEvidence.workers};
+        ms:performance.now(),timeOrigin:performance.timeOrigin,field:f?.field,ideal:f?.idealSweep,workers:window.__switchEvidence.workers,
+        pageToken:window.__switchEvidence.pageToken,workerTokens:[...window.__switchEvidence.workerTokens]};
       if(!f||q.fixture!==slug||q.generation!==gen||f.busy||f.dirty!==dirty||!f.slim||stage.dataset.resizing!=='false'||status!==(dirty?'Modified':'Ready'))return {ok:false,snapshot};
       const fragment='#'+slug+(mode==='exact-f64'?'':'~'+mode);
       if(document.querySelector('#document').value!==slug||document.querySelector('#document').disabled||location.hash!==fragment)return {ok:false,snapshot};
@@ -111,6 +112,14 @@ def export_gid(page,slug):
     assert d.value.suggested_filename==slug+'.gid'
     return d.value.path().read_bytes()
 
+
+def same_page_worker(base,current):
+    # A token created by this document's init script and a token from the
+    # actual main Worker constructor are stricter identity evidence than
+    # floating-point timestamps (which WebKit can expose at variable precision).
+    assert current["workers"]==base["workers"]==1,("Main Worker count",base,current)
+    assert current["pageToken"]==base["pageToken"],("Document reloaded",base,current)
+    assert len(base["workerTokens"])==1 and current["workerTokens"]==base["workerTokens"],("Main Worker changed",base,current)
 
 def runtime_paths(s):
     excluded={'/wasm-v1/'+d['path'] for d in manifest['fieldAssets'].values()}
@@ -150,21 +159,26 @@ try:
     initial_runtime=runtime_paths(s)
     original=check_canonical(page,SLUG);page.screenshot(path=str(out/"ideal-96.png"))
     page.locator("#document").select_option(HI)
-    high=wait(page,HI,2,"exact-f64",HIGH)
-    assert high["workers"]==1 and high["timeOrigin"]==base["timeOrigin"] and high["ideal"]["session"]!=base["ideal"]["session"]
+    high=wait(page,HI,2,"exact-f64",HIGH);result["high"]=high
+    same_page_worker(base,high)
+    assert high["ideal"]["session"]!=base["ideal"]["session"],("Ideal mailbox not refreshed",base,high)
+    assert high["field"]["session"]!=base["field"]["session"],("Field mailbox not refreshed",base,high)
     assert check_canonical(page,HI)!=original
     page.screenshot(path=str(out/"ideal-160.png"))
     page.locator("#document").select_option("odd-squares")
-    math=wait(page,"odd-squares",3,"exact-f64",None)
+    math=wait(page,"odd-squares",3,"exact-f64",None);result["math"]=math
+    same_page_worker(base,math)
     assert math["ideal"]["session"]!=high["ideal"]["session"]
     fixture=next(f for f in manifest["fixtures"] if f["id"]=="odd-squares")
     assert export_gid(page,"odd-squares")== (root/"wasm-v1"/fixture["path"]).read_bytes()
     page.locator("#document").select_option(SLUG)
-    back=wait(page,SLUG,4,"exact-f64",DEFAULT)
-    assert check_canonical(page,SLUG)==original and back["workers"]==1 and back["timeOrigin"]==base["timeOrigin"]
+    back=wait(page,SLUG,4,"exact-f64",DEFAULT);result["back"]=back
+    same_page_worker(base,back)
+    assert check_canonical(page,SLUG)==original
     assert len({v["ideal"]["session"] for v in (base,high,math,back)})==4
     assert len({v["field"]["session"] for v in (base,high,math,back)})==4
     assert runtime_paths(s)==initial_runtime,"Lean runtime assets fetched again across settled switches"
+    assert sum(r["path"]=="/wasm-v1/browser-spike/editor.html" for r in s.audit)==1,"More than one actual document request"
     events=page.evaluate("window.__switchEvidence.events")
     phases=[e["phase"] for e in events if e["type"]=="phase"]
     expected=["checking-isolation","preparing-runtime","wasm-verified","browser-text-bootstrap","runtime-script-executing","runtime-initialized","loading-modules","initializing-lean","editor-ready"]
