@@ -297,7 +297,7 @@ unsafe def projectMaybe (rt : Run.Runtime) (run : Evaluation.Request → IO Laye
         | .error f => out := out.push (.layer kind request (.failed f.message))
         | .ok (commands, term) =>
           let q : Evaluation.Request := ⟨commands, term⟩
-          let maybeAnswer ← match progress with
+          let maybeAnswer : Option (LayerAnswer × Evaluation.Answers LayerAnswer) ← match progress with
             | some p =>
               if immediate then some <$> Evaluation.ask run layers q
               else
@@ -309,7 +309,7 @@ unsafe def projectMaybe (rt : Run.Runtime) (run : Evaluation.Request → IO Laye
                   let ctx : NativeField.Progress := ⟨p.generation,p.current,fun count total gs =>
                     p.publish (prior ++ [.layer kind request (.progress p.generation count total gs)]) priorErrors⟩
                   let answer ← runLayerMaybeProgress rt cache q (some ctx)
-                  return answer.map (fun a => (a,(q,a) :: layers))
+                  pure (answer.map (fun a => (a,(q,a) :: layers)))
             | none => some <$> Evaluation.ask run layers q
           let some (answer, next) := maybeAnswer | return none
           layers := next
