@@ -83,7 +83,7 @@ def tabStop (m : Mark) : Bool := m.stop?.any fun o => Model.isTabStop o.kind
 def _root_.Progred.Mark.path? : Mark → Option Path
   | .occ o _ => some o.path
   | .text path => some path
-  | .target _ | .drawing _ | .pane | .paneBody => none
+  | .target _ | .drawing _ | .textLink _ | .pane | .paneBody => none
 
 /-- Whether an occurrence is what's selected, by a selection if there's
 one. -/
@@ -270,13 +270,13 @@ theorem selected_at (sel : Selection) (m : Mark) (h : selected sel m = true) : m
       simp only [selected, Mark.stop?, Option.any_some, Model.isSelected, Bool.and_eq_true] at h
       exact congrArg some (eq_of_beq h.1)
   | text path => simp [selected, Mark.stop?] at h
-  | target _ | drawing _ | pane | paneBody => simp [selected, Mark.stop?] at h
+  | target _ | drawing _ | textLink _ | pane | paneBody => simp [selected, Mark.stop?] at h
 
 theorem isText_at (path : Path) (m : Mark) (h : Mark.isText path m = true) : m.path? = some path := by
   cases m with
   | occ o stop => simp [Mark.isText] at h
   | text p => exact congrArg some (eq_of_beq h)
-  | target _ | drawing _ | pane | paneBody => simp [Mark.isText] at h
+  | target _ | drawing _ | textLink _ | pane | paneBody => simp [Mark.isText] at h
 
 /-- The selection is drawn in a part when one of the occurrences the
 keys stop at in it, whole, is what it selects. -/

@@ -1,5 +1,6 @@
 import Deui.Breaks
 import Progred.Occ
+import Progred.AddressedText
 import Deui.Slots
 
 /-!
@@ -19,6 +20,9 @@ open Deui Deui.Boxes
 
 inductive Form where
   | text (text : String) (face : Face) (mono : Bool := false)
+  /-- A read-only token with an addressed command-click target, not a
+      second selectable occurrence or a second editor. -/
+  | linkedText (link : TextLink) (face : Face)
   /-- One read-only line allowed to wrap at Unicode line breaks. -/
   | wrapped (text : String) (face : Face)
   /-- A smaller, lowered tag beside a value, outside the editable text. -/
@@ -87,7 +91,7 @@ mutual
 kid's, or a deeper occurrence's. An occurrence that does is where the
 arrow keys stop for it. -/
 def own : Form → Bool
-  | .text .. | .wrapped .. | .subscript .. | .caption .. | .disclosure .. | .line .. | .frame | .point | .around .. | .rule | .border .. | .drawing .. => true
+  | .text .. | .linkedText .. | .wrapped .. | .subscript .. | .caption .. | .disclosure .. | .line .. | .frame | .point | .around .. | .rule | .border .. | .drawing .. => true
   | .space _ | .strip .. => false
   | .row parts | .col parts _ _ | .flow _ _ parts => owns parts
   | .indent form | .center form | .pad _ form => form.own
@@ -112,6 +116,10 @@ def same : Form → Form → Bool
   | .text s face mono, b =>
     match b with
     | .text s' face' mono' => decide (s = s' ∧ face = face' ∧ mono = mono')
+    | _ => false
+  | .linkedText link face, b =>
+    match b with
+    | .linkedText other f => decide (link = other ∧ face = f)
     | _ => false
   | .wrapped s face, b =>
     match b with
@@ -215,7 +223,7 @@ end
 mutual
 /-- Forms that `same` says are the same are. -/
 theorem same_sound : ∀ a b : Form, a.same b = true → a = b
-  | .text .., b, h | .wrapped .., b, h | .subscript .., b, h | .caption .., b, h | .disclosure .., b, h => by
+  | .text .., b, h | .linkedText .., b, h | .wrapped .., b, h | .subscript .., b, h | .caption .., b, h | .disclosure .., b, h => by
     cases b <;> simp_all [same]
   | .line .., b, h => by
     cases b <;> simp_all [same]
@@ -307,6 +315,8 @@ inductive Mark where
   | text (path : Path)
   /-- The canvas's source links, topmost first. -/
   | drawing (links : List GraphicLink)
+  /-- A projection's text navigation target, never a stop. -/
+  | textLink (link : TextLink)
   /-- The full height of a pane and the natural height of its contents. -/
   | pane
   | paneBody
@@ -489,6 +499,8 @@ mutual
 /-- A form's boxes, its kids' in their places. -/
 def Form.box (l : Look) (kids : Array (Box Mark)) : Form → Box Mark
   | .text s face mono => l.token (fontOf mono) face s
+  | .linkedText link face =>
+    .marked (.textLink link) (l.token .mono face link.expected) false
   | .wrapped s face => .flow 0 (l.density.px 2) ((Breaks.linePieces s).map (l.token .sans face))
   | .subscript s =>
     let size := l.size.part 70 100
@@ -580,7 +592,7 @@ filled. -/
 theorem Form.box_fill (l : Look) (slots fulls : Array (Box Mark)) (kid : Nat → Option (Box Mark))
     (h : ∀ i : Nat, (slots[i]?.getD (l.line 0 fun _ => [])).fill kid = fulls[i]?.getD (l.line 0 fun _ => [])) :
     ∀ f : Form, (f.box l slots).fill kid = f.box l fulls
-  | .text .. | .subscript .. | .caption .. | .disclosure .. => by simp only [Form.box, Look.token, Box.text, Box.fill]
+  | .text .. | .linkedText .. | .subscript .. | .caption .. | .disclosure .. => by simp only [Form.box, Look.token, Box.text, Box.fill]
   | .wrapped .. => by
     simp only [Form.box, Box.fill, Box.fillEach_eq, List.map_map]
     rfl
@@ -659,6 +671,7 @@ every slot in its boxes: it has no other. -/
 theorem Form.box_every (l : Look) (slots : Array (Box Mark)) (R : Slot → Prop)
     (h : ∀ i : Nat, (slots[i]?.getD (l.line 0 fun _ => [])).Every R) : ∀ f : Form, (f.box l slots).Every R
   | .text .. | .subscript .. | .disclosure .. => by exact Box.every_marked.mpr (Box.every_leaf _ _)
+  | .linkedText .. => by exact Box.every_marked.mpr (Box.every_marked.mpr (Box.every_leaf _ _))
   | .wrapped .. => by
     refine Box.every_flow.mpr fun b hb => ?_
     obtain ⟨_, _, rfl⟩ := List.mem_map.mp hb

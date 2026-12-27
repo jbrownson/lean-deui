@@ -309,3 +309,8 @@ lean_exe native_source_workspace_check where
 lean_exe native_check_ui_check where
   root := `Spike.NativeCheckUICheck
   supportInterpreter := true
+
+/-- Actual source and generic nested-list addressed projection links. -/
+lean_exe linked_text_check where
+  root := `Spike.LinkedTextCheck
+  supportInterpreter := true

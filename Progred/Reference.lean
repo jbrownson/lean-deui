@@ -27,6 +27,7 @@ mutual
 Columns become space-separated phrases. Slots retain their original paths. -/
 private def runs (u : Use) (slots : Array Run) : Form → List Run
   | .text s .. | .caption s .. | .line _ s .. | .wrapped s .. | .subscript s => [⟨oneLine s, false⟩]
+  | .linkedText link _ => [⟨oneLine link.expected,false⟩]
   | .marked o f =>
     let parts := runs u slots f
     if o.path == u.path && o.kind == (if u.key then .label else .value) then

@@ -210,6 +210,7 @@ inductive Node where
   | words (content : String)
   | faint (content : String)
   | mono (content : String) (tone : String)
+  | linkedMono (content tone : String) (address : TextAddress)
   /-- Owner-scoped disclosure of derived content. A body naming actual
   editable parts cannot disappear. -/
   | disclose (title : String) (body : Node)
@@ -352,7 +353,7 @@ def Node.fieldKeys : Node → List CellId
   | .part key => [key]
   | .row children | .column children | .either children => children.flatMap Node.fieldKeys
   | .indent child | .center child | .pad _ child | .border child | .disclose _ child => child.fieldKeys
-  | .words _ | .faint _ | .mono .. | .rule | .drawing .. => []
+  | .words _ | .faint _ | .mono .. | .linkedMono .. | .rule | .drawing .. => []
 
 /-- A disclosure is enabled only for a body without any editable part.
 Nested valid controls share the host record's fold state. -/
@@ -361,7 +362,7 @@ def Node.hasDisclosure : Node → Bool
   | .panes left right => left.hasDisclosure || right.hasDisclosure
   | .row children | .column children | .either children => (children.map Node.hasDisclosure).any id
   | .indent child | .center child | .pad _ child | .border child => child.hasDisclosure
-  | .part _ | .words _ | .faint _ | .mono .. | .rule | .drawing .. => false
+  | .part _ | .words _ | .faint _ | .mono .. | .linkedMono .. | .rule | .drawing .. => false
 
 /-- Jobs in painter's order, including drawings nested in panes. -/
 def Node.requests : Node → List LayerRequest
@@ -371,7 +372,7 @@ def Node.requests : Node → List LayerRequest
   | .panes left right => left.requests ++ right.requests
   | .row children | .column children | .either children => children.flatMap Node.requests
   | .indent child | .center child | .pad _ child | .border child | .disclose _ child => child.requests
-  | .part _ | .words _ | .faint _ | .mono .. | .rule => []
+  | .part _ | .words _ | .faint _ | .mono .. | .linkedMono .. | .rule => []
 
 /-- A layout as written in a projection, with any drawing jobs still pending. -/
 partial def Node.readProjection (v : Value) : Option Node := do
@@ -397,6 +398,12 @@ partial def Node.readProjection (v : Value) : Option Node := do
   else if function == Builtin.Layout.mono then do
     let content ← text Builtin.Layout.monoContent
     return .mono content ((text Builtin.Layout.monoTone).getD "ink")
+  else if function == Builtin.Layout.linkedMono then do
+    let content ← text Builtin.Layout.monoContent
+    let tone := (text Builtin.Layout.monoTone).getD "ink"
+    match (v.field? Builtin.Layout.monoAddress).bind TextAddress.decode with
+    | some address => return .linkedMono content tone address
+    | none => return .mono content tone
   else if function == Builtin.Layout.disclose then do
     let title ← text Builtin.Layout.discloseTitle
     let body ← (v.field? Builtin.Layout.discloseBody).bind Node.readProjection

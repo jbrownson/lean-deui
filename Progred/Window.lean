@@ -606,6 +606,15 @@ def pointOffer (w : Window) (laid : Unit → Laid) (p : Point) : Option Model :=
     | _ => none
   | _, _ => none
 
+/-- Addressed text uses the same command modifier as graphic links, but
+    focuses the existing stored value rather than opening a raw source tree.
+    Plain presses keep all existing selection rules. -/
+def pressDocument (w : Window) (page : Page) (p : Point) (clicks mods : UInt32)
+    (device : App.Motion) : Model :=
+  let command := App.Mods.has mods App.Mods.super || App.Mods.has mods App.Mods.control
+  let linked := if command then focusTextLink w.reading w.m page p else none
+  linked.getD (pressed w.look w.m page p clicks mods w.linkSources device)
+
 /-- What an event does with no prompt asking. While a menu is open the keys
 and the pointer are its own: a press off it closes it, and does nothing
 else. -/
@@ -628,7 +637,7 @@ def unasked (w : Window) (laid : Unit → Laid) : App.Event → Option Model
     | some (.prompt _) => none
     | none =>
       some (if w.m.menu.isSome then Model.menuClosed w.m
-        else pressed w.look w.m laid.page (App.pointAt x y - laid.origin) clicks mods w.linkSources ⟨x, y⟩)
+        else w.pressDocument laid.page (App.pointAt x y - laid.origin) clicks mods ⟨x, y⟩)
   | .press _ _ 0 false _ _ =>
     if w.m.drag.isSome || w.m.scrub.isSome then
       if w.m.scrub.isSome then
@@ -725,7 +734,7 @@ def respond (w : Window) : App.Event → Window × Option Model
     | none =>
       if w.m.menu.isNone && w.inOtherPane p && ((laid ()).targetAt p).isNone then
         let sw := (w.edited (Model.perform w.reading w.m .switchPane).emitted).settled
-        (sw, some (pressed sw.look sw.m sw.presented (p - sw.origin) clicks mods sw.linkSources ⟨x, y⟩))
+        (sw, some (sw.pressDocument sw.presented (p - sw.origin) clicks mods ⟨x, y⟩))
       else (w, unasked w laid (.press x y 0 true clicks mods))
   | e =>
     let next := match e with
@@ -1173,6 +1182,12 @@ def paneHighlights (w : Window) (page : Page) (v : View) (active : Bool)
     | some (.occurrence o origin room) => some (o, origin, room)
     | _ => none
   let l := w.look
+  let textHover : Option (TextLink × Point × Extent) := do
+    guard (active && w.commandHeld && w.m.menu.isNone && w.m.prompt.isNone &&
+      w.m.drag.isNone && w.m.scrub.isNone)
+    let p ← w.pointer
+    guard (!w.inOtherPane p && (w.laid.targetAt p).isNone)
+    textLinkUnder w.m page (p - w.origin)
   let chosen := w.m.selectedCell
   let cellAt (path : Path) : Option CellId :=
     match w.m.doc.location? path with
@@ -1201,8 +1216,9 @@ def paneHighlights (w : Window) (page : Page) (v : View) (active : Bool)
         outlines { wash := some Editor.hoverSame } w.d at_ rooms fun o =>
           h.cell.isSome && cellOf o == h.cell && h.cell != chosen && o != h && !piece.isSelected o
     | none => []
-  let pointed := match hover with
-    | some (o, at_, room) =>
+  let pointed := match textHover, hover with
+    | some (_,at_,room), _ => hoverOutline.shapes w.d at_ room
+    | none, some (o, at_, room) =>
       -- The blank strip between stacked items has its baseline at the
       -- top. An inline comma has an ascent and keeps its token outline.
       if o.kind == .insertion && room.ascent == 0 then
@@ -1210,7 +1226,7 @@ def paneHighlights (w : Window) (page : Page) (v : View) (active : Bool)
         let top := at_.y + (room.descent - height).half
         [.fill (rectangle at_.x top room.width height) Editor.hoverRing]
       else hoverOutline.shapes w.d at_ room
-    | none => []
+    | none, none => []
   -- Drawing → Source: hovering a linked graphic highlights its source cell/path.
   let fromLink := match pointedAt with
     | some (.graphic link _) =>

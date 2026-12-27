@@ -1007,3 +1007,9 @@ or a new axiom. -/
 
 /-- info: 'Progred.Spec.outline_visit' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Spec.outline_visit
+
+/-- info: 'Progred.Laws.focusTextLink_silent' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Laws.focusTextLink_silent
+
+/-- info: 'Progred.Laws.pressDocument_valid' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Laws.pressDocument_valid

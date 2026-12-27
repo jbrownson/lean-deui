@@ -61,6 +61,8 @@ that the syntax snapshot (especially after editing) elaborates or proves
 anything. Exact source export is independent of this presentation; Plain
 and Raw continue to expose the original graph.
 
+Native compiler-authoritative documents additionally support Ctrl/Cmd-click on a visible editable numeral or identifier to focus its actual source leaf. Back returns to the declaration after ordinary edits and Undo/Redo. The addressed monospace layout is a generic projection primitive: it names a descendant by stable field keys/list positions, checks exact displayed text against the bound current record, and navigates without writing. Lean source also requires its unique active source anchor. Parser-only snapshots have no such authoring links, and Plain/Raw still expose the graph. This is direct navigation to the existing editor, not arbitrary inline source editing.
+
 The theorem byte-recombination law and actual imported Toolpaths fixture
 were tested in the isolated native theorem study: 25 declaration blocks,
 four theorem partitions, exact 4,787-byte export, and multi-width

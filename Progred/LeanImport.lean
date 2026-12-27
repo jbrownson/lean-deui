@@ -149,7 +149,7 @@ unsafe def importSource (path : System.FilePath) (source : ByteArray) (elaborate
         let gap := if cursor < a then [.leaf "trivia" (slice source cursor a)] else []
         let piece := checked (slice source cursor b)
           (.node (category stx) (gap ++ [syntaxPiece source a b stx]))
-        if let .leaf "unparsed" _ := piece then recovered := recovered+1
+        if let .leaf "unparsed" _ _ := piece then recovered := recovered+1
         blocks := blocks.push ⟨summary source a b stx, piece, cursor, b⟩
         cursor := b
   if cursor < source.size then

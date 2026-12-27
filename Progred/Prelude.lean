@@ -475,6 +475,12 @@ Projections supply its tone, not a hardcoded language lexer in the GUI. -/
 def mono (content tone : String) : Value :=
   call Layout.mono [(Layout.monoContent,Value.text content),(Layout.monoTone,Value.text tone)]
 
+/-- A literal address in an owner's graph, not an instruction to write.
+    Invalid or stale addresses are rendered as ordinary mono text. -/
+def linkedMono (content tone : String) (address : Value) : Value :=
+  call Layout.linkedMono [(Layout.monoContent,Value.text content),
+    (Layout.monoTone,Value.text tone),(Layout.monoAddress,address)]
+
 def leanTone (category text : String) : String :=
   if category == "trivia" || text.startsWith "/-" || text.startsWith "--" then "comment"
   else if category == "identifier" then "name"
@@ -490,11 +496,13 @@ def leanTone (category text : String) : String :=
 /-- Render the exact spelling from structured parser leaves. A row contains
 ordinary styled monospace runs, so indentation, mathematical Unicode and
 comments are the actual source, not a generated imitation. -/
-def sourceLines (runs : List (String × String)) : List Value := Id.run do
+def addressedSourceLines (runs : List LeanData.SourceRun) : List Value := Id.run do
   let mut result : Array (Bool × Value) := #[]
   let mut current := #[]
   let mut visible := false
-  for (tag,text) in runs do
+  for run in runs do
+    let tag := run.tag
+    let text := run.spelling
     let pieces := (text.splitOn "\n").toArray
     for i in [:pieces.size] do
       if i > 0 then
@@ -503,27 +511,36 @@ def sourceLines (runs : List (String × String)) : List Value := Id.run do
         visible := false
       let part := pieces[i]!
       if !part.isEmpty then
-        current := current.push (mono part (leanTone tag text))
+        let tone := leanTone tag text
+        let value := if pieces.size == 1 && (tone == "number" || tone == "name") then
+          match run.origin with
+          | some origin => linkedMono part tone origin.encode
+          | none => mono part tone
+          else mono part tone
+        current := current.push value
         visible := visible || part.toList.any (!·.isWhitespace)
   if !current.isEmpty then result := result.push (visible,row current.toList)
   -- Declaration spacing belongs to the projection; exact outer trivia
   -- remains in the graph and appears on export.
   return ((result.toList.dropWhile (!·.1)).reverse.dropWhile (!·.1)).reverse.map Prod.snd
 
+def sourceLines (runs : List (String × String)) : List Value :=
+  addressedSourceLines (runs.map fun (tag,text) => ⟨tag,text,none⟩)
+
 /-- A long theorem reads as a declaration prefix, ordered binder cluster,
 and conclusion. Only parser structure and whitespace-only boundaries
 permit this reflow. Implicit binders still have their original spelling. -/
 def theoremStatement (statement : List LeanData.Piece) : Value :=
-  let fallback := column (sourceLines (LeanData.piecesRuns statement))
+  let fallback := column (addressedSourceLines (LeanData.addressedPiecesRuns statement))
   match LeanData.theoremSignature? statement with
   | some sig =>
     match LeanData.signatureBinderNodes? sig.binders, LeanData.signatureConclusionTerm? sig.conclusion with
     | some binders, some conclusion =>
-      let compact := column (sourceLines (LeanData.piecesRuns sig.binders))
-      let stacked := column (binders.map fun binder => column (sourceLines binder.runs))
-      column [column (sourceLines (LeanData.piecesRuns sig.opening)),
+      let compact := column (addressedSourceLines (LeanData.addressedPiecesRuns sig.binders))
+      let stacked := column (binders.map fun binder => column (addressedSourceLines binder.addressedRuns))
+      column [column (addressedSourceLines (LeanData.addressedPiecesRuns sig.opening)),
         indent (either [compact, stacked]),
-        indent (row [mono ": " "ink", column (sourceLines conclusion.runs)])]
+        indent (row [mono ": " "ink", column (addressedSourceLines conclusion.addressedRuns)])]
     | _, _ => fallback
   | none => fallback
 
@@ -555,13 +572,13 @@ def leanSourceProjection (v : Value) : Value :=
     match LeanData.theoremParts? tree with
     | some (statement, proof) =>
       let source := column [theoremStatement statement,
-        indent (disclose "Proof body" (column (sourceLines (LeanData.piecesRuns proof))))]
+        indent (disclose "Proof body" (column (addressedSourceLines (LeanData.addressedPiecesRuns proof))))]
       -- The graph label remains selectable, but mathematical text leads.
       let title := if authoritative then importedLabel else row [faint "Declaration:", part Kinds.name.hex]
       column ([pad 4 source, title] ++ refs ++ [part LeanData.syntaxTree.hex])
     | none =>
       let title := if authoritative then importedLabel else part Kinds.name.hex
-      column ([title, pad 4 (column (sourceLines tree.runs))] ++ refs ++ [part LeanData.syntaxTree.hex])
+      column ([title, pad 4 (column (addressedSourceLines tree.addressedRuns))] ++ refs ++ [part LeanData.syntaxTree.hex])
 
 def indexedMachiningProgram (f : CAD.Field) (stock radius stepover stepdown floor allowance clearance : Float)
     (faceNumber : Nat) (feed plunge : Float) (rpm : Nat) (paths : CAD.PathAnswer) : CAD.ProgramResult := do

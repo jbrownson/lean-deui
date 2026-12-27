@@ -11,11 +11,11 @@ open Lean Progred
 open Progred.LeanSyntax Progred.LeanCompile
 namespace Progred.LeanAuthoritative
 
-def anchorKey := cell! "e169ed7868f4472284df0253a4c81a06"
+def anchorKey := LeanData.anchorKey
 def astKey := LeanData.compilerSyntaxField
 def astSealKey := cell! "e169ed7868f4472284df0253a4c81a08"
-def modeKey := cell! "e169ed7868f4472284df0253a4c81a09"
-def editableKey := cell! "e169ed7868f4472284df0253a4c81a0a"
+def modeKey := LeanData.modeKey
+def editableKey := LeanData.editableKey
 
 -- Accidental unsupported-edit guards, not a cryptographic authenticity
 -- claim. No original source bytes live in the guards.
@@ -51,7 +51,7 @@ def nodeValue (category : String) (parts : List Value) : Value :=
 -- There must be a boundary at each Piece split; never guess alignment.
 partial def anchoredPiece (original : Document) (anchors : Anchors)
     (start : Nat) : LeanData.Piece → Except String (Value × Nat)
-  | .leaf category bs => do
+  | .leaf category bs _ => do
     let stop := start+bs.length
     let pairs := (anchors.zip (anchors.drop 1)).filter
       (fun ((a,_),_) => start ≤ a && a < stop)

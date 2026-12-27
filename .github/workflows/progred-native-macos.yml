@@ -62,7 +62,7 @@ jobs:
           mkdir -p evidence
           lean --version | tee evidence/lean-version.txt
           brew list --versions harfbuzz icu4c@78 | tee evidence/text-versions.txt
-          lake build progred progred_play progred_lean progred_integrity native_deps_check native_source_workspace_check Progred native_exact_field_check native_check_ui_check
+          lake build progred progred_play progred_lean progred_integrity native_deps_check native_source_workspace_check Progred native_exact_field_check native_check_ui_check linked_text_check
           file .lake/build/bin/{progred,progred_play,progred_lean,native_deps_check} | tee evidence/architecture.txt
           lipo .lake/build/bin/progred -verify_arch arm64
           otool -L .lake/build/bin/progred | tee evidence/editor-links.txt
@@ -82,6 +82,13 @@ jobs:
           cmp Progred/ProjectionFields.lean "$work/ProjectionFields.lean"
           check_work="$(mktemp -d "$RUNNER_TEMP/progred-native-check.XXXXXX")"
           bash scripts/native-lean-check-test.sh "$PWD/evidence/native-lean-check" "$check_work" linked-main
+          link_work="$(mktemp -d "$RUNNER_TEMP/progred-native-links.XXXXXX")"
+          mkdir -p evidence/native-linked-text
+          .lake/build/bin/progred_lean import-authoritative Progred/Toolpaths.lean "$link_work/Toolpaths.lean.gid" --trusted --compact 2>&1 | tee evidence/native-linked-text/import.log
+          .lake/build/bin/linked_text_check "$link_work/Toolpaths.lean.gid" "$link_work/physical" 2>&1 | tee evidence/native-linked-text/physical.log
+          test "$(cat "$link_work/physical/verified.txt")" = true
+          cmp "$link_work/physical/toolpaths-1440-export.lean" "$link_work/physical/toolpaths-1000-export.lean"
+          cp "$link_work/physical/"*-scene.json "$link_work/physical/toolpaths-1000-export.lean" "$link_work/physical/verified.txt" evidence/native-linked-text/
           # No SDL video init or Metal adapter in mandatory acceptance.
           # Actual GUI proof requires a graphical Mac, not a dummy driver.
       - uses: actions/upload-artifact@v4

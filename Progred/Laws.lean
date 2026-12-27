@@ -1776,6 +1776,27 @@ theorem pointOffer_silent (w : Window) (laid : Unit → Window.Laid) (p : Point)
   subst h
   exact selecting_silent _ _
 
+/-- An addressed text jump is precisely the existing silent visit. -/
+theorem focusTextLink_silent (r : Model.Reading) (m made : Model) (page : Page) (p : Point)
+    (h : focusTextLink r m page p = some made) : SilentStep m made := by
+  unfold focusTextLink at h
+  obtain ⟨⟨link,_,_⟩,_,h⟩ := Option.bind_eq_some_iff.mp h
+  obtain ⟨loc,_,h⟩ := Option.bind_eq_some_iff.mp h
+  obtain ⟨_,_,h⟩ := Option.bind_eq_some_iff.mp h
+  injection h with h
+  subst made
+  exact visit_silent r m _ _
+
+theorem pressDocument_valid (w : Window) (page : Page) (p : Point) (clicks mods : UInt32)
+    (device : App.Motion) : ValidStep w.m (w.pressDocument page p clicks mods device) := by
+  unfold Window.pressDocument
+  dsimp only
+  split
+  · cases h : focusTextLink w.reading w.m page p with
+    | none => exact pressed_valid w.look w.m page p clicks mods _ _
+    | some made => exact (focusTextLink_silent w.reading w.m made page p h).toValid
+  · exact pressed_valid w.look w.m page p clicks mods _ _
+
 theorem unasked_valid (w : Window) (laid : Unit → Window.Laid) (e : App.Event) (made : Model)
     (hs : single e) (hp : w.m.prompt = none) (h : Window.unasked w laid e = some made) :
     ValidStep w.m made := by
@@ -1832,7 +1853,7 @@ theorem unasked_valid (w : Window) (laid : Unit → Window.Laid) (e : App.Event)
     · simp only [Option.some.injEq] at h; subst h
       split
       · exact menuClosed_valid w.m
-      · exact pressed_valid w.look w.m _ _ clicks mods _ _
+      · exact pressDocument_valid w _ _ clicks mods _
   · split at h
     · split at h
       · injection h with h; subst made
@@ -1982,7 +2003,7 @@ theorem respond_press_left (w : Window) (x y : Float) (clicks mods : UInt32) :
       | none =>
         if w.m.menu.isNone && w.inOtherPane p && ((laid ()).targetAt p).isNone then
           let sw := (w.edited (Model.perform w.reading w.m .switchPane).emitted).settled
-          (sw, some (pressed sw.look sw.m sw.presented (p - sw.origin) clicks mods sw.linkSources ⟨x, y⟩))
+          (sw, some (sw.pressDocument sw.presented (p - sw.origin) clicks mods ⟨x, y⟩))
         else (w, Window.unasked w laid (.press x y 0 true clicks mods)) := rfl
 
 private theorem perform_switchPane_silent (r : Model.Reading) (m : Model) :
@@ -2071,7 +2092,7 @@ theorem step_invariants (w : Window) (e : App.Event) (hs : single e) :
             exact ⟨hpv.doc, hpv.folds, hpv.undo, hpv.redo, hpv.dirty, hpv.quitAsked, hpv.menu, hpv.prompt, hpv.typingRun⟩
           have hds : DocSame w.m (w.edited (Model.perform w.reading w.m .switchPane).emitted).settled.m :=
             hds0.trans (settled_docSame _)
-          exact EventOk.docSame_trans hds (edited_settled_ok _ _ (pressed_valid _ _ _ _ clicks mods _ _))
+          exact EventOk.docSame_trans hds (edited_settled_ok _ _ (pressDocument_valid _ _ _ clicks mods _))
         · simp only [hcond, Bool.false_eq_true, ↓reduceIte]
           cases hu : Window.unasked w (fun _ => w.laid) (.press x y 0 true clicks mods) with
           | none => exact EventOk.refl w.m

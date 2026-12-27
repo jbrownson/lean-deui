@@ -43,7 +43,7 @@ jobs:
           set -euo pipefail
           mkdir -p authoritative-evidence
           git rev-parse HEAD > authoritative-evidence/source-commit.txt
-          lake build progred_lean progred_play lean_authoritative_check toolpath_check gid_round_trip 2>&1 | tee authoritative-evidence/build.log
+          lake build progred_lean progred_play lean_authoritative_check linked_text_check toolpath_check gid_round_trip 2>&1 | tee authoritative-evidence/build.log
           lake build 2>&1 | tee authoritative-evidence/library-build.log
           .lake/build/bin/toolpath_check 2>&1 | tee authoritative-evidence/normal-toolpath.log
           .lake/build/bin/gid_round_trip examples/*.gid 2>&1 | tee authoritative-evidence/compact-fixture-roundtrip.log
@@ -90,6 +90,12 @@ jobs:
           grep -F 'Module imports' evidence/headless-open.log
           "$editor" verify Progred/Toolpaths.lean Progred/Toolpaths.lean.gid evidence/editor 2>&1 | tee evidence/editor-test.log
           test "$(cat evidence/editor/verified.txt)" = true
+          "$base/.lake/build/bin/linked_text_check" Progred/Toolpaths.lean.gid evidence/linked-text 2>&1 | tee evidence/linked-text.log
+          test "$(cat evidence/linked-text/verified.txt)" = true
+          cmp evidence/linked-text/toolpaths-1440-export.lean evidence/linked-text/toolpaths-1000-export.lean
+          cmp evidence/linked-text/toolpaths-1440-export.lean evidence/editor/Toolpaths-export.lean
+          # The probe already checked exact saved graph identity; keep scenes/export, not duplicate large GIDs.
+          rm evidence/linked-text/toolpaths-1440.lean.gid evidence/linked-text/toolpaths-1000.lean.gid
           # A production import need not have a tolerance literal, or any
           # editable token at all; ordinary source libraries are not rewritten.
           cat > NoNumeric.lean <<'EOF'

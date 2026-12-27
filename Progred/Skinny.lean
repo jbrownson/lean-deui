@@ -168,6 +168,7 @@ def supplied (name : String) (args : Array Term) : M Term := do
   | "knurled stock preview request", #[f, s, r, m, p, n] => `((Progred.Prelude.knurledStockPreviewRequest $f $s $r $m $p $n))
   | "ideal swept surface preview", #[f, s, r, m, p, n] => `((Progred.Prelude.idealSweptSurfacePreview $f $s $r $m $p $n))
   | "mono text", #[t, c] => `((Progred.Prelude.mono $t $c))
+  | "linked mono text", #[t, c, a] => `((Progred.Prelude.linkedMono $t $c $a))
   | "disclose", #[title, body] => `((Progred.Prelude.disclose $title $body))
   | "Lean source projection", #[v] => `((Progred.Prelude.leanSourceProjection $v))
   | "indexed machining program", #[a, s, r, o, d, f, n, c, i, feed, plunge, rpm, p] => `((Progred.Prelude.indexedMachiningProgram $a $s $r $o $d $f $n $c $i $feed $plunge $rpm $p))

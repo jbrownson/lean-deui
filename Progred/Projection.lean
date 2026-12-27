@@ -243,7 +243,7 @@ private theorem layout_eq (h : Agrees a b w l) (hv : l.value = .record fs) (node
     simp only [completeBranch, ih child mem, ordered_eq _ (h.fields hv), h.adding hv, h.rest hv]
   | panes x y hx hy => simp only [layout, hx, hy]
   | indent _ ih | center _ ih | pad _ _ ih | border _ ih | disclose _ _ ih => simp only [layout, ih]
-  | words | faint | mono | rule | part | drawing => simp only [layout]
+  | words | faint | mono | linkedMono | rule | part | drawing => simp only [layout]
 
 private theorem evaluation_eq (h : Agrees a b w l) (hv : l.value = .record fs) :
     evaluationWithFields a w l.path fs.toList w.outcome =

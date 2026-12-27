@@ -93,8 +93,8 @@ def codeSpelling (name : String) : String :=
   | "Lean source projection" => "leanSourceProjection"
   | _ => name
 
-def monoForm (content tone : String) : Form :=
-  let face := match tone with
+def monoFace (tone : String) : Face :=
+  match tone with
     | "keyword" => Face.keyword
     | "name" => Face.reference
     | "operator" => Face.operator
@@ -104,7 +104,9 @@ def monoForm (content tone : String) : Form :=
     | "comment" => Face.dim
     | "error" => Face.error
     | _ => Face.code
-  .col ((content.splitOn "\n").map (fun line => t (if line.isEmpty then " " else line) face true))
+
+def monoForm (content tone : String) : Form :=
+  .col ((content.splitOn "\n").map (fun line => t (if line.isEmpty then " " else line) (monoFace tone) true))
 
 
 /-- Each line of the diagnostic keeps its own indentation, including
@@ -536,6 +538,17 @@ def layout (path : Path) (fields : List (CellId × Value)) : Node → Form
   | .words content => .caption content .ink
   | .faint content => .caption content .dim
   | .mono content tone => monoForm content tone
+  | .linkedMono content tone address =>
+    let linked : Option TextLink := do
+      let record ← w.layouts.findSome? fun
+        | .computed _ (.record fields) _ => some (.record fields)
+        | _ => none
+      guard (!address.steps.isEmpty && record.at? address.steps == some (Value.text content) &&
+        !content.isEmpty && !(content.contains '\n') && !(content.toList.any Char.isWhitespace))
+      return ⟨path,address,content,record⟩
+    match linked with
+    | some link => .linkedText link (monoFace tone)
+    | none => monoForm content tone
   | .disclose title body =>
     if body.fieldKeys.isEmpty then
       let head := Form.row [.disclosure w.containerClosed, .caption title .dim]

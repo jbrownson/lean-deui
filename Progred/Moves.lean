@@ -288,6 +288,33 @@ def linkUnder (page : Page) (p : Point) : Option (LinkTarget × Point × Extent)
   let (link, corner) ← drawingHit at_ p (piece.fitted.placed.roomsAt (p - at_))
   return (link.target, link.origin + corner, link.room)
 
+/-- A command-click target is one actually drawn run. A computed
+    alternative may draw different arrangements, but never lets a second
+    copy of the same address silently choose an occurrence. -/
+def textLinkUnder (m : Model) (page : Page) (p : Point) : Option (TextLink × Point × Extent) := do
+  let (at_,piece) ← page.pieceAt p
+  let hits := (piece.fitted.placed.roomsAt (p - at_)).filterMap fun
+    | (.textLink link, origin, room) => some (link, origin + at_, room)
+    | _ => none
+  let [(link,origin,room)] := hits | none
+  guard (LeanData.textLinkAllowed m.doc m.library link)
+  let copies := piece.fitted.placed.rooms.filter fun (mark,_,_) =>
+    match mark with
+    | .textLink other => other.path == link.path
+    | _ => false
+  guard (copies.length == 1)
+  return (link,origin,room)
+
+/-- Enter the existing live text field in its own focus. No projection
+    writes or changes its graph, and Back returns to the previous view. -/
+def focusTextLink (r : Model.Reading) (m : Model) (page : Page) (p : Point) :
+    Option Model := do
+  let (link,_,_) ← textLinkUnder m page p
+  let loc ← m.doc.location? link.path
+  let focus : Display.Focus := ⟨link.path,loc⟩
+  guard (m.focus != some focus)
+  return m.visit r ⟨some focus,some link.path⟩ (m.here :: m.trail)
+
 /-- Whether an occurrence matches a drawing link target: either its cell
 matches `.cell c`, or its path matches `.path p`. -/
 def matchesLink (doc : Document) (target : LinkTarget) (o : Occ) : Bool :=

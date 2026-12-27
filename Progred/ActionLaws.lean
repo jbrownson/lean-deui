@@ -1121,7 +1121,7 @@ private theorem unasked_press_left (w : Window) (laid : Unit → Window.Laid) (x
       | some (.prompt _) => none
       | none =>
         some (if w.m.menu.isSome then Model.menuClosed w.m
-          else pressed w.look w.m laid.page (App.pointAt x y - laid.origin) clicks mods w.linkSources ⟨x, y⟩) := rfl
+          else w.pressDocument laid.page (App.pointAt x y - laid.origin) clicks mods ⟨x, y⟩) := rfl
 
 /-- **A press on nothing selects nothing** (Candidate 3.6b): with no menu or
 prompt open, pressing outside the overlay cards, in the active pane, and off
@@ -1157,11 +1157,11 @@ theorem press_nothing (w : Window) (x y : Float)
         rw [hpa] at hoff
         simp only [Option.bind_some, occAt, Option.map_eq_none_iff] at hoff ⊢
         exact hoff
-    unfold pressed
+    unfold Window.pressDocument pressed
     have hcmd : (App.Mods.has 0 App.Mods.super || App.Mods.has 0 App.Mods.control) = false := by decide
     have hlp : w.laid.page = w.presented := rfl
     have hlo : w.laid.origin = w.origin := rfl
-    simp only [hcmd, Bool.false_eq_true, ↓reduceIte, hlp, hlo, hnone, cycled]
+    simp only [hcmd, Bool.false_eq_true, ↓reduceIte, Option.getD_none, hlp, hlo, hnone, cycled]
   rw [hun]
   apply settled_selection_none
   have hbase : cycled.base = w.m.base := by
