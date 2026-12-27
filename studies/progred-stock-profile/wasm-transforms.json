@@ -1,0 +1,22 @@
+[
+  {
+    "file": "project/Progred/WasmSession.lean",
+    "old": "import Progred.WasmForwardChecks\n",
+    "next": "import Progred.WasmForwardChecks\nimport Progred.StockBench\n"
+  },
+  {
+    "file": "project/Progred/WasmSession.lean",
+    "old": "  else if op == \"checkCncFixture\" then\n    emit (← WasmForwardChecks.checkCncFixture s.runtime s.window.m.doc)\n  else",
+    "next": "  else if op == \"checkCncFixture\" then\n    emit (← WasmForwardChecks.checkCncFixture s.runtime s.window.m.doc)\n  else if op == \"benchStock\" then\n    emit (← StockBench.run s.runtime s.window.m.doc)\n  else"
+  },
+  {
+    "file": "browser-spike/editor.mjs",
+    "old": " const result=await (docName==='fidget-cube'?cncProbe():mathProbe());",
+    "next": " const stockBench=new URLSearchParams(location.search).get('stockBench')==='1';\n const result=await (stockBench&&docName==='fidget-cube'?send([],'benchStock'):(docName==='fidget-cube'?cncProbe():mathProbe()));"
+  },
+  {
+    "file": "browser-spike/run.py",
+    "old": "prefix='editor-cnc' if cad else 'editor'",
+    "next": "stock_bench=parse_qs(urlsplit(target).query).get('stockBench')==['1']\nprefix='stock-bench' if stock_bench else ('editor-cnc' if cad else 'editor')"
+  }
+]
