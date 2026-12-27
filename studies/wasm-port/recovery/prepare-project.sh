@@ -37,12 +37,21 @@ python3 recovery/compatibility.py
 if [ "$profile" = baseline ] && [ "${WASM_NARROW_CAD:-1}" = 1 ]; then
   patch -d project -p1 < recovery/cad-narrow-import.patch
 fi
-python3 recovery/prepare-fallback-text.py
+text_backend=${PROGRED_WASM_TEXT:-fallback}
+case "$text_backend" in
+  fallback)
+    rm -f project/Progred/WasmTextChecks.lean
+    python3 recovery/prepare-fallback-text.py ;;
+  browser) rm -f project/Deui/WasmText.lean ;; # original native externs stay
+  *) echo "Unknown text backend: $text_backend" >&2; exit 2;;
+esac
+printf '%s\n' "$text_backend" > project/wasm-text-backend
 cp recovery/WasmSession.lean project/Progred/WasmSession.lean
 cp recovery/WasmExecutable.lean project/Progred/WasmExecutable.lean
 if [ "$profile" = current ]; then
   cp recovery/WasmForwardChecks.lean project/Progred/WasmForwardChecks.lean
   python3 recovery/forward-compatibility.py
 fi
+if [ "$text_backend" = browser ]; then python3 recovery/browser-text-compatibility.py; fi
 git -C "$repo" show "$base":native/text.c > text-port/text.c
 git -C "$repo" show "$base":native/text.h > text-port/text.h

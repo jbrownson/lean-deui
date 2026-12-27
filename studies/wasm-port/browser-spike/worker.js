@@ -1,6 +1,7 @@
 Error.stackTraceLimit=60;
-importScripts('/browser-spike/stream-archive.js');
+importScripts('/browser-spike/stream-archive.js','/browser-spike/text-assets.js');
 const qp=new URLSearchParams(location.search),base=qp.get('assetBase')||'/toolchain-wasm/bin',bundle=qp.get('bundle'),aot=qp.get('aot')==='1';
+const textBackend=qp.get('text')==='browser'?'browser':'fallback';
 let capture=null,ready=false,busy=false;
 const diag=[],packets=[];
 const post=(type,data={})=>self.postMessage({type,...data});
@@ -25,13 +26,16 @@ self.Module={
   try{
    Module._emscripten_runtime_keepalive_push?.();
    if(bundle)await loadLibraryArchive(Module.FS,bundle,(files,bytes)=>post('progress',{data:`Loaded ${files} files / ${Math.round(bytes/1048576)} MiB`}));
+   if(textBackend==='browser'){
+    if(Module._deui_browser_text_ready?.()!==1)throw Error('Actual Wasm browser text externs not ready');
+   }else if(typeof Module._deui_browser_text_ready==='function')throw Error('Wasm text backend mismatch');
    Module._lean_initialize_runtime_module();
    Module._lean_initialize();
    if(aot)check(Module._initialize_Progred_WasmExecutable(1),'app init');
    Module._lean_io_mark_end_initialization();
    if(Module._lean_init_task_manager_using)Module._lean_init_task_manager_using(2);else Module._lean_init_task_manager?.();
    Module._lean_enable_initializer_execution?.();check(Module._lean_init_search_path(),'search path');
-   ready=true;post('ready');
+   ready=true;post('ready',{textBackend});
   }catch(e){post('error',{data:String(e?.message||e)})}
  },
  onAbort:e=>post('error',{data:String(e)})
@@ -46,4 +50,14 @@ self.onmessage=({data:m})=>{
  }catch(e){const stack=String(e?.stack||'');console.error(stack);post('result',{id:m.id,success:false,error:String(e?.message||e),stack,...capture});}
  finally{capture=null;busy=false}
 };
-try{importScripts(base+'/lean.js')}catch(e){post('error',{data:String(e?.message||e)})}
+async function boot(){
+ if(textBackend==='browser'){
+  if(!aot)throw Error('Browser native text requires the AOT editor');
+  const assets=await ProgredTextAssets.raw(base);
+  importScripts(assets.core);
+  await ProgredBrowserText.loadFonts(assets.fonts);
+  Module.mainScriptUrlOrBlob=ProgredBrowserText.pthreadBootstrap({core:assets.core,glue:base+'/lean.js',fonts:assets.fonts});
+ }
+ importScripts(base+'/lean.js');
+}
+boot().catch(e=>post('error',{data:String(e?.message||e)}));

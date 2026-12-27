@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
-"""Make the exact verified runtime input ZIP from this CI build, no network."""
+"""Create exact static-pack input from an existing CI build/download. No network."""
 from pathlib import Path
-import sys,zipfile
-root=Path(__file__).resolve().parent.parent
+import argparse,zipfile
+p=argparse.ArgumentParser();p.add_argument('output',type=Path);p.add_argument('--root',type=Path)
+args=p.parse_args();root=(args.root or Path(__file__).resolve().parent.parent).resolve()
 profile=(root/'project/wasm-profile').read_text().strip()
 if profile not in ('baseline','current'):raise SystemExit('Unexpected source profile')
+text_backend=(root/'project/wasm-text-backend').read_text().strip() if (root/'project/wasm-text-backend').exists() else 'fallback'
+if text_backend not in ('browser','fallback'):raise SystemExit('Unexpected text backend')
 files=['aot-spike/app/lean.js','aot-spike/app/lean.wasm','aot-spike/app/package.json',
  'browser-spike/library-aot.tar.gz','browser-spike/manifest-aot.json',
  'browser-spike/editor.html','browser-spike/editor.mjs','browser-spike/worker.js',
@@ -13,7 +16,14 @@ files=['aot-spike/app/lean.js','aot-spike/app/lean.wasm','aot-spike/app/package.
  'project/wasm-source-tree','project/wasm-profile','project/assets/NotoSans-Regular.ttf',
  'project/assets/NotoSansMono-Regular.ttf']
 if profile=='current':files.append('project/examples/fidget-cube.gid')
-with zipfile.ZipFile(sys.argv[1],'x',compression=zipfile.ZIP_DEFLATED,compresslevel=6) as z:
+if (root/'project/wasm-text-backend').exists():files.append('project/wasm-text-backend')
+if (root/'browser-spike/text-assets.js').is_file():files.append('browser-spike/text-assets.js')
+if text_backend=='browser':files.extend(['browser-spike/browser-text-core.js','aot-spike/app/browser-text.json'])
+if args.root:
+    observed={str(path.relative_to(root)) for path in root.rglob('*') if path.is_file()}
+    if observed!=set(files):raise SystemExit('Unexpected artifact file inventory: '+str(observed^set(files)))
+with zipfile.ZipFile(args.output,'x',compression=zipfile.ZIP_DEFLATED,compresslevel=6) as z:
     for path in files:
-        if not (root/path).is_file():raise SystemExit('Missing verified input '+path)
-        z.write(root/path,path)
+        src=root/path
+        if src.is_symlink() or not src.is_file() or not src.resolve().is_relative_to(root):raise SystemExit('Missing or unsafe verified input '+path)
+        z.write(src,path)

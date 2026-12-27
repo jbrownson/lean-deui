@@ -18,6 +18,7 @@ Thread(target=s.serve_forever,daemon=True).start()
 verified=False
 target=os.getenv('WASM_PAGE','probe.html')
 cad=parse_qs(urlsplit(target).query).get('document')==['fidget-cube']
+text_backend='browser' if parse_qs(urlsplit(target).query).get('text')==['browser'] else 'fallback'
 prefix='editor-cnc' if cad else 'editor'
 with sync_playwright() as p:
     local=Path.cwd()/'browser-deb/root/usr/lib/chromium/chromium-headless-shell'
@@ -27,6 +28,15 @@ with sync_playwright() as p:
     page.on('console',lambda m:print('console',m.type,m.text[:700],flush=True))
     page.on('pageerror',lambda e:(errors.append(str(e)),print('pageerror',e,flush=True)))
     try:
+        if target.startswith('editor.html'):
+            page.add_init_script("""(() => {
+                const c={browser:0,other:0};window.__actualTextDraws=c;
+                const old=CanvasRenderingContext2D.prototype.fillText;
+                CanvasRenderingContext2D.prototype.fillText=function(...a){
+                    if(this.font.includes('Progred Browser'))c.browser++;else c.other++;
+                    return old.apply(this,a);
+                };
+            })();""")
         page.goto(f'http://127.0.0.1:{s.server_port}/browser-spike/{target}')
         isolated=page.evaluate('crossOriginIsolated');print('isolated',isolated,flush=True)
         if not isolated:raise RuntimeError('SharedArrayBuffer requires cross-origin isolation')
@@ -39,18 +49,26 @@ with sync_playwright() as p:
                 st=page.evaluate('({ready:window.editor?.ready,busy:window.editor?.frame?.busy,failed:window.editor?.failed})')
                 if st.get('failed'):raise RuntimeError(st['failed'])
                 if not st.get('ready') or st.get('busy'):continue
+                label=page.locator('header em').inner_text()
+                assert ('browser-native text' if text_backend=='browser' else 'unshaped') in label
                 print('READY',time.monotonic()-start,flush=True);page.screenshot(path=f'browser-spike/{prefix}-before.png')
                 page.evaluate('''() => {window.editor.harnessPause=true;window.probeResult=null;window.editor.probe().then(r=>window.probeResult=r,e=>window.probeResult={verified:false,error:String(e)});}''')
                 deadline=time.monotonic()+(1200 if cad else 480)
                 while time.monotonic()<deadline:
                     state=page.evaluate('({stage:window.editor.testStage,result:window.probeResult})')
-                    if state.get('stage')=='after-edit':
-                        page.screenshot(path=f'browser-spike/{prefix}-after-edit.png')
+                    if state.get('stage') in ('after-edit','browser-text','browser-newline'):
+                        stage=state['stage'];page.screenshot(path=f'browser-spike/{prefix}-{stage}.png')
                         page.evaluate('()=>{window.editor.testStage=null;window.editor.resumeProbe()}')
                     if state.get('result') is not None:r=state['result'];break
                     if errors:raise RuntimeError(errors[-1])
                     page.wait_for_timeout(150)
                 else:r={'verified':False,'error':'edit/undo probe timeout'}
+                if r.get('verified'):
+                    draws=page.evaluate('window.__actualTextDraws')
+                    assert (draws['browser']>0 and draws['other']==0) if text_backend=='browser' else (draws['other']>0 and draws['browser']==0),draws
+                    r['actualTextDraws']=draws
+                    assert r.get('textBackend')==text_backend,r
+                    if text_backend=='browser' and not cad:assert r['browserText']['verified'],r
                 print(json.dumps(r),flush=True);verified=bool(r.get('verified'))
                 Path(f'browser-spike/{prefix}-evidence.json').write_text(json.dumps(r,indent=2))
                 page.screenshot(path=f'browser-spike/{prefix}-undo.png' if verified else f'browser-spike/{prefix}-probe-failed.png');break

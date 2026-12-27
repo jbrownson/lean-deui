@@ -67,28 +67,31 @@ function raster(ctx,s){
   ctx.imageSmoothingEnabled=true;
   ctx.drawImage(cached.source,x,y,w,h);
 }
-function shape(ctx,s){
+function shape(ctx,s,textBackend){
   switch(s[0]){
     case 'fill':path(ctx,s[1]);ctx.fillStyle=rgba(s[2]);ctx.fill('nonzero');break;
     case 'stroke':path(ctx,s[1]);ctx.lineWidth=s[2];ctx.strokeStyle=rgba(s[3]);ctx.lineJoin='round';ctx.lineCap='round';ctx.stroke();break;
-    case 'text':ctx.font=s[4]+'px '+fontName(s[3]);ctx.fillStyle=rgba(s[5]);ctx.textBaseline='alphabetic';ctx.textAlign='left';ctx.fillText(s[6],s[1],s[2]);break;
+    case 'text':
+      if(textBackend==='browser')globalThis.ProgredBrowserText.style(ctx,s[3]==='mono'?1:0,s[4]);
+      else{if(textBackend!=='fallback')throw Error('Unknown text backend');ctx.font=s[4]+'px '+fontName(s[3]);ctx.textBaseline='alphabetic';ctx.textAlign='left';}
+      ctx.fillStyle=rgba(s[5]);ctx.fillText(s[6],s[1],s[2]);break;
     case 'delimiter':delimiter(ctx,s);break;
     case 'raster':raster(ctx,s);break;
   }
 }
-function drawScene(ctx,s){
+function drawScene(ctx,s,textBackend){
   switch(s[0]){
     case 'target':break;
-    case 'shape':ctx.save();shape(ctx,s[1]);ctx.restore();break;
+    case 'shape':ctx.save();shape(ctx,s[1],textBackend);ctx.restore();break;
     case 'group':case 'clip':
       ctx.save();ctx.translate(s[1],s[2]);if(s[0]==='clip'){ctx.beginPath();ctx.rect(0,0,s[4],s[5]);ctx.clip();}
-      for(let c of s[3])drawScene(ctx,c);ctx.restore();break;
+      for(let c of s[3])drawScene(ctx,c,textBackend);ctx.restore();break;
   }
 }
-export function draw(canvas,held){
+export function draw(canvas,held,textBackend='fallback'){
   if(!held)return;
   const ctx=canvas.getContext('2d',{alpha:false});
   ctx.setTransform(1,0,0,1,0,0);
   ctx.fillStyle=rgba(held.background);ctx.fillRect(0,0,canvas.width,canvas.height);
-  drawScene(ctx,held.scene);
+  drawScene(ctx,held.scene,textBackend);
 }

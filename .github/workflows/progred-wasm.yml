@@ -2,7 +2,7 @@ name: Progred experimental WebAssembly
 on:
   push:
     branches: [dot/complete-progred]
-    paths: ['.github/workflows/progred-wasm.yml', 'studies/wasm-port/**', '!studies/wasm-port/text-port/**']
+    paths: ['.github/workflows/progred-wasm.yml', 'studies/wasm-port/**', '!studies/wasm-port/text-port/**', 'studies/browser-text/core.js', 'studies/browser-text/library.js', 'studies/browser-text/lean-bridge.c']
   workflow_dispatch:
     inputs:
       profile:
@@ -10,10 +10,16 @@ on:
         type: choice
         options: [baseline, current]
         default: baseline
+      text_backend:
+        description: 'Browser text or historical unshaped fallback'
+        type: choice
+        options: [browser, fallback]
+        default: fallback
 permissions:
   contents: read
 env:
   PROGRED_WASM_PROFILE: ${{ inputs.profile || 'current' }}
+  PROGRED_WASM_TEXT: ${{ inputs.text_backend || 'browser' }}
 concurrency:
   group: progred-wasm-${{ github.ref }}
   cancel-in-progress: false
@@ -68,10 +74,9 @@ jobs:
             studies/wasm-port/project/out
             studies/wasm-port/project/build-stamps
             studies/wasm-port/aot-spike/generated
-          key: progred-source-${{ env.PROGRED_WASM_PROFILE }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: progred-source-${{ env.PROGRED_WASM_PROFILE }}-${{ env.PROGRED_WASM_TEXT }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
-            progred-source-${{ env.PROGRED_WASM_PROFILE }}-
-            progred-source-3061544-
+            progred-source-${{ env.PROGRED_WASM_PROFILE }}-${{ env.PROGRED_WASM_TEXT }}-
       - name: Elaborate proofs and generate actual C
         run: |
           set -o pipefail
@@ -88,7 +93,7 @@ jobs:
             studies/wasm-port/project/out
             studies/wasm-port/project/build-stamps
             studies/wasm-port/aot-spike/generated
-          key: progred-source-${{ env.PROGRED_WASM_PROFILE }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: progred-source-${{ env.PROGRED_WASM_PROFILE }}-${{ env.PROGRED_WASM_TEXT }}-${{ github.run_id }}-${{ github.run_attempt }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -106,6 +111,7 @@ jobs:
             studies/wasm-port/project/ci-closure.json
             studies/wasm-port/project/wasm-profile
             studies/wasm-port/project/wasm-source-tree
+            studies/wasm-port/project/wasm-text-backend
   wasm:
     if: github.ref == 'refs/heads/dot/complete-progred'
     needs: lean32
@@ -132,6 +138,7 @@ jobs:
         run: |
           sha256sum -c recovery/ci-source-sha256.txt
           test "$(cat project/wasm-profile)" = "$PROGRED_WASM_PROFILE"
+          test "$(cat project/wasm-text-backend)" = "$PROGRED_WASM_TEXT"
           test -s project/ci-closure.json
           test -s project/out/Progred/WasmExecutable.olean
           test -s aot-spike/generated/Progred.WasmExecutable.c
@@ -188,7 +195,7 @@ jobs:
       - name: Real structured editor edit, evaluation, export and undo
         run: |
           set -o pipefail
-          page='editor.html?aot=1'
+          page="editor.html?aot=1&text=$PROGRED_WASM_TEXT"
           if [ "$PROGRED_WASM_PROFILE" = current ]; then page="$page&forward=1"; fi
           WASM_PAGE="$page" python3 -u recovery/measured.py python3 -u browser-spike/run.py 2>&1 | tee recovery/ci-browser-editor.log
           python3 -c 'import json; assert json.load(open("browser-spike/editor-evidence.json"))["verified"]'
@@ -196,7 +203,7 @@ jobs:
         if: env.PROGRED_WASM_PROFILE == 'current'
         run: |
           set -o pipefail
-          WASM_PAGE='editor.html?aot=1&forward=1&document=fidget-cube' python3 -u recovery/measured.py python3 -u browser-spike/run.py 2>&1 | tee recovery/ci-browser-cnc.log
+          WASM_PAGE="editor.html?aot=1&forward=1&document=fidget-cube&text=$PROGRED_WASM_TEXT" python3 -u recovery/measured.py python3 -u browser-spike/run.py 2>&1 | tee recovery/ci-browser-cnc.log
           python3 -c 'import json; assert json.load(open("browser-spike/editor-cnc-evidence.json"))["verified"]'
       - uses: actions/upload-artifact@v4
         if: always()
@@ -230,12 +237,16 @@ jobs:
             studies/wasm-port/browser-spike/worker.js
             studies/wasm-port/browser-spike/scene.mjs
             studies/wasm-port/browser-spike/events.mjs
+            studies/wasm-port/browser-spike/text-assets.js
+            studies/wasm-port/browser-spike/browser-text-core.js
+            studies/wasm-port/aot-spike/app/browser-text.json
             studies/wasm-port/browser-spike/stream-archive.js
             studies/wasm-port/browser-spike/serve.py
             studies/wasm-port/project/examples/odd-squares.gid
             studies/wasm-port/project/examples/fidget-cube.gid
             studies/wasm-port/project/wasm-source-tree
             studies/wasm-port/project/wasm-profile
+            studies/wasm-port/project/wasm-text-backend
             studies/wasm-port/project/assets/NotoSans-Regular.ttf
             studies/wasm-port/project/assets/NotoSansMono-Regular.ttf
       - name: Repack and verify real static browser editor
@@ -244,11 +255,11 @@ jobs:
           sha_short="${GITHUB_SHA:0:12}"
           version="ci-${GITHUB_RUN_ID}-${sha_short}"
           python3 static-pack/create-archive.py static-input.zip
-          python3 static-pack/pack.py static-input.zip static-ci-dist --version "$version" --profile "$PROGRED_WASM_PROFILE" --ci-harness | tee recovery/ci-static-pack.log
+          python3 static-pack/pack.py static-input.zip static-ci-dist --version "$version" --profile "$PROGRED_WASM_PROFILE" --text-backend "$PROGRED_WASM_TEXT" --ci-harness | tee recovery/ci-static-pack.log
           node static-pack/test-loader.mjs static-ci-dist | tee recovery/ci-static-bytes.log
           python3 -u recovery/measured.py python3 -u static-pack/run-static.py static-ci-dist static-evidence 2>&1 | tee recovery/ci-static-browser.log
           python3 -c 'import json; assert json.load(open("static-evidence/static-pack-evidence.json"))["verified"]'
-          python3 static-pack/pack.py static-input.zip static-release --version "$version" --profile "$PROGRED_WASM_PROFILE" | tee recovery/ci-static-release.log
+          python3 static-pack/pack.py static-input.zip static-release --version "$version" --profile "$PROGRED_WASM_PROFILE" --text-backend "$PROGRED_WASM_TEXT" | tee recovery/ci-static-release.log
           node static-pack/test-loader.mjs static-release | tee recovery/ci-static-release-bytes.log
       - uses: actions/upload-artifact@v4
         if: always()

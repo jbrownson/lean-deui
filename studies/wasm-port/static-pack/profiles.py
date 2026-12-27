@@ -29,10 +29,13 @@ def replace_region(s,start,end,new):
     return s[:a]+new+s[b:]
 
 HEAD="""import './release-config.js';
+import './chunk-stream.js';
 const pin=globalThis.PROGRED_RELEASE;
 const cv=document.querySelector('#cv'),status=document.querySelector('#status'),overlay=document.querySelector('#overlay');
 if(!pin||!['baseline','current'].includes(pin.profile))throw Error('Unknown static runtime profile');
 const forward=pin.profile==='current';
+const textBackend=pin.textBackend||'fallback';
+if(!['browser','fallback'].includes(textBackend))throw Error('Unknown static text backend');
 const allowed=forward?['odd-squares','fidget-cube']:['odd-squares'];
 if(JSON.stringify(pin.fixtures)!==JSON.stringify(allowed))throw Error('Static fixture profile mismatch');
 const selected=location.hash.slice(1),docName=allowed.includes(selected)?selected:'odd-squares';
@@ -55,7 +58,10 @@ const worker=new Worker(new URL('./worker.js',import.meta.url));
 """
 
 BOOT="""async function boot(){try{
- await document.fonts.ready;
+ if(textBackend==='browser'){
+  const assets=await ProgredChunks.prepareText(new URL('../',location.href),pin);
+  await import(assets.core);await ProgredBrowserText.loadFonts(assets.fonts);
+ }else await document.fonts.ready;
  // Only a pinned named fixture crosses the worker start boundary; the worker
  // fetches and validates the actual GID before calling Lean _progred_start.
  accept(await call('start',docName));ready=true;timing.firstFrameMs=performance.now()-started;
@@ -70,16 +76,24 @@ def transform_editor(s,ci,profile):
     forward_shape="const forward=qp.get('forward')==='1';" in s
     if profile=='current' and not forward_shape:raise ValueError('current profile requires current frontend')
     if forward_shape:
-        if "window.editor.probe=async()=>docName==='fidget-cube'?cncProbe():mathProbe();" not in s or "send([],'checkCncFixture')" not in s:
+        if not (("window.editor.probe=async()=>docName==='fidget-cube'?cncProbe():mathProbe();" in s or "const result=await (docName==='fidget-cube'?cncProbe():mathProbe());" in s) and "send([],'checkCncFixture')" in s):
             raise ValueError('current frontend missing typed CNC regression')
         s=replace_once(s,"a.download=docName+'.gid';","a.download=docName+'.gid';")
     else:
         if "a.download='odd-squares.gid';" not in s:raise ValueError('unknown historical frontend')
         s=replace_once(s,"a.download='odd-squares.gid';","a.download=docName+'.gid';")
+    if "import './text-assets.js';" in s:s=replace_once(s,"import './text-assets.js';","")
     s=replace_region(s,"const cv=document.querySelector('#cv')","let held=null,frame=null",HEAD)
     s=replace_once(s,"worker.postMessage({id:++seq,op,arg,code:header+`#eval ProgredHost.${op} ${JSON.stringify(arg)}`,path:'wasm-editor.lean'});","worker.postMessage({id:++seq,op,arg});")
     s=replace_region(s,'async function boot(){','function send(words=',BOOT)
-    s=replace_once(s,"case 'ready':timing.runtimeReadyMs=performance.now()-started;boot();break;","case 'ready':if(m.version!==pin.version||m.profile!==pin.profile||JSON.stringify(m.fixtures)!==JSON.stringify(allowed)){error('Worker fixture/version mismatch');worker.terminate();break;}timing.runtimeReadyMs=performance.now()-started;boot();break;")
+    old_ready="case 'ready':timing.runtimeReadyMs=performance.now()-started;boot();break;"
+    browser_ready="case 'ready':if(m.textBackend!==textBackend){error('Worker text backend mismatch');worker.terminate();break;}document.querySelector('header em').textContent=textBackend==='browser'?'experimental Wasm · browser-native text':'experimental Wasm · unshaped text metrics';timing.runtimeReadyMs=performance.now()-started;boot();break;"
+    new_ready="case 'ready':if(m.version!==pin.version||m.profile!==pin.profile||JSON.stringify(m.fixtures)!==JSON.stringify(allowed)||m.textBackend!==textBackend){error('Worker fixture/version/text mismatch');worker.terminate();break;}document.querySelector('header em').textContent=textBackend==='browser'?'experimental Wasm · browser-native text':'experimental Wasm · unshaped text metrics';timing.runtimeReadyMs=performance.now()-started;boot();break;"
+    s=replace_once(s,browser_ready if browser_ready in s else old_ready,new_ready)
+    s=replace_once(s,"worker.onerror=e=>error(e.message);","let startupFailure=null;const startupPhases=[];worker.onerror=e=>{startupFailure={phase:'worker-error',code:'WORKER_ERROR',data:String(e.message||e)};error(e.message||e);};")
+    s=replace_once(s,"case 'error':error(m.data);break;","case 'phase':startupPhases.push(m.phase);break;\ncase 'error':startupFailure={phase:m.phase,code:m.code,path:m.path,expected:m.expected,actual:m.actual,data:m.data};error(m.data);break;")
+    if ci:
+        s=replace_once(s,"window.editor={get timing(){return {...timing}},get ready(){return ready},get held(){return held},get frame(){return frame},get failed(){return window.failure||null}};","window.editor={get timing(){return {...timing}},get ready(){return ready},get held(){return held},get frame(){return frame},get failed(){return window.failure||null},get startup(){return {phases:[...startupPhases],failure:startupFailure}}};")
     if not ci:
         marker='function texts(s,x=0,y=0,out=[]){'
         if s.count(marker)!=1:raise ValueError('unknown test harness marker')
@@ -87,6 +101,6 @@ def transform_editor(s,ci,profile):
         s=replace_once(s,"window.editor={get timing(){return {...timing}},get ready(){return ready},get held(){return held},get frame(){return frame},get failed(){return window.failure||null}};\n",'')
         s=replace_once(s,'const error=e=>','let failure=null;const error=e=>')
         s=s.replace('window.failure','failure')
-        if 'window.editor' in s or 'checkCncFixture' in s:raise ValueError('production test API leaked')
+        if 'window.editor' in s or 'checkCncFixture' in s or 'checkBrowserText' in s:raise ValueError('production test API leaked')
     if 'URLSearchParams' in s or 'assetBase' in s or 'header+`#eval' in s:raise ValueError('runtime query override leaked')
     return s

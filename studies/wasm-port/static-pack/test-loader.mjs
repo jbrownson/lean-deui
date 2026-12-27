@@ -6,15 +6,33 @@ globalThis.fetch=async url=>{const u=new URL(url);if(u.protocol==='blob:')return
 await import('./chunk-stream.js');await import('file://'+dir+'/wasm-v1/browser-spike/release-config.js');
 const pin=globalThis.PROGRED_RELEASE;
 const desc=await ProgredChunks.manifest(base,pin);assert.equal(desc.version,pin.version);
-const ctx=await ProgredChunks.prepare(base,pin);assert.equal(ctx.version,pin.version);assert.equal(ctx.profile,pin.profile);assert.equal(ctx.ciHarness,pin.ciHarness);assert.deepEqual(ctx.fixtures,pin.fixtures);assert(ctx.script.startsWith(base.href));
+const ctx=await ProgredChunks.prepare(base,pin);assert.equal(ctx.textBackend,pin.textBackend||'fallback');assert.equal(ctx.version,pin.version);assert.equal(ctx.profile,pin.profile);assert.equal(ctx.ciHarness,pin.ciHarness);assert.deepEqual(ctx.fixtures,pin.fixtures);assert(ctx.script.startsWith(base.href));
 const expected=pin.profile==='current'?['odd-squares','fidget-cube']:['odd-squares'];assert.deepEqual(ctx.fixtures,expected);
 for(const item of desc.fixtures){const src=await ctx.fixture(item.id);const b=new TextEncoder().encode(src);assert.equal(b.length,item.bytes);assert.equal(createHash('sha256').update(b).digest('hex'),item.sha256);}
 await assert.rejects(ctx.fixture('../project/examples/odd-squares.gid'),/unknown named fixture/);
+if(ctx.textBackend==='browser'){
+ const t=await ProgredChunks.prepareText(base,pin);assert.equal(t.fonts.length,2);assert(t.core.startsWith(base.href));
+ for(const d of [desc.textCore,...desc.fonts]){
+  const b=await ProgredChunks.verifiedBytes(base,d,4*1024*1024);
+  assert.equal(createHash('sha256').update(b).digest('hex'),d.sha256);
+ }
+}else assert.equal(ctx.text,null);
 const hash=async stream=>{const h=createHash('sha256');let bytes=0;for await(const b of stream){h.update(b);bytes+=b.byteLength;}return {bytes,sha256:h.digest('hex')};};
 assert.deepEqual(await hash((await fetch(ctx.wasm)).body),desc.wasmRaw);assert.deepEqual(await hash(ctx.modules()),{bytes:desc.modules.bytes,sha256:desc.modules.sha256});ctx.dispose();
 await assert.rejects(ProgredChunks.manifest(base,{...pin,version:'wrong'}),/version\/profile mismatch/);
 await assert.rejects(ProgredChunks.manifest(base,{...pin,profile:pin.profile==='current'?'baseline':'current'}),/version\/profile mismatch/);
 await assert.rejects(ProgredChunks.manifest(base,{...pin,sha256:'0'.repeat(64)}),/SHA-256 mismatch/);
-badPath='/wasm-v1/'+desc.wasmGzip.parts[0].path;await assert.rejects(ProgredChunks.prepare(base,pin),/SHA-256 mismatch/);
-const page=await readFile(dir+'/wasm-v1/browser-spike/editor.mjs','utf8'),worker=await readFile(dir+'/wasm-v1/browser-spike/worker.js','utf8');assert(!page.includes('URLSearchParams')&&!worker.includes('URLSearchParams'));assert(!worker.includes('_lean_wasm_compile'));if(!pin.ciHarness)assert(!page.includes('window.editor')&&!page.includes('checkCncFixture'));else if(pin.profile==='current')assert(page.includes('checkCncFixture')&&page.includes('cncProbe')&&page.includes('mathProbe'));
+const badPart=desc.wasmGzip.parts[0];badPath='/wasm-v1/'+badPart.path;
+const original=await readFile(dir+badPath);original[0]^=1;const badHash=createHash('sha256').update(original).digest('hex');
+const exactFailure=e=>e.code==='HASH_MISMATCH'&&e.path===badPart.path&&e.expected===badPart.sha256&&e.actual===badHash&&/SHA-256 mismatch/.test(e.message);
+await assert.rejects(ProgredChunks.prepare(base,pin),exactFailure);
+// Model browsers that normalize body-stream errors instead of preserving the source Error object.
+const NativeResponse=globalThis.Response;
+globalThis.Response=class ErasingResponse extends NativeResponse{async blob(){try{return await super.blob()}catch{throw new TypeError('normalized body-stream failure')}}};
+try{await assert.rejects(ProgredChunks.prepare(base,pin),exactFailure);}finally{globalThis.Response=NativeResponse;}
+if(ctx.textBackend==='browser'){
+ badPath='/wasm-v1/'+desc.textCore.path;await assert.rejects(ProgredChunks.prepareText(base,pin),/SHA-256 mismatch/);
+ badPath='/wasm-v1/'+desc.fonts[0].path;await assert.rejects(ProgredChunks.verifiedBytes(base,desc.fonts[0],4*1024*1024),/SHA-256 mismatch/);
+}
+const page=await readFile(dir+'/wasm-v1/browser-spike/editor.mjs','utf8'),worker=await readFile(dir+'/wasm-v1/browser-spike/worker.js','utf8');assert(!page.includes('URLSearchParams')&&!worker.includes('URLSearchParams'));assert(!worker.includes('_lean_wasm_compile'));if(!pin.ciHarness)assert(!page.includes('window.editor')&&!page.includes('checkCncFixture')&&!page.includes('checkBrowserText'));else if(pin.profile==='current')assert(page.includes('checkCncFixture')&&page.includes('cncProbe')&&page.includes('mathProbe'));
 console.log('PASS exact raw Wasm SHA256 and complete module stream, pinned manifest version/hash, corruption rejection, no runtime query overrides.');
