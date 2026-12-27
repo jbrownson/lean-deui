@@ -1,0 +1,96 @@
+name: Progred exact analytic slab CPU study
+on:
+  push:
+    branches: [dot/complete-progred]
+    paths:
+      - '.github/workflows/progred-geometry-slab.yml'
+      - 'studies/progred-geometry-slab/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: progred-geometry-slab-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  native:
+    if: github.ref == 'refs/heads/dot/complete-progred'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      LEAN_NUM_THREADS: "2"
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0, persist-credentials: false}
+      - name: Stage pinned actual editor source
+        run: |
+          set -euo pipefail
+          snapshot=0f363af206d5087e814d8bf5c2ba6f239640ea83
+          mkdir slab-native
+          git archive "$snapshot" | tar -xf - -C slab-native
+          mkdir -p slab-native/slab-evidence
+          printf '%s\n' "$snapshot" > slab-native/slab-evidence/source-commit.txt
+          git rev-parse "$snapshot^{tree}" > slab-native/slab-evidence/source-tree.txt
+          git show "$snapshot:examples/fidget-cube.gid" | cmp - slab-native/examples/fidget-cube.gid
+          test ! -e slab-native/Spike/GeometrySlabExport.lean
+          cp studies/progred-geometry-slab/GeometrySlabExport.lean slab-native/Spike/GeometrySlabExport.lean
+          cat >> slab-native/lakefile.lean <<'EOF'
+
+          /-- Isolated native analytic slab reference exporter. -/
+          lean_exe geometry_slab_export where
+            root := `Spike.GeometrySlabExport
+            supportInterpreter := true
+          EOF
+          (
+            cd slab-native
+            sha256sum lean-toolchain lakefile.lean Spike/GeometrySlabExport.lean Progred/CamExport.lean Progred/Symbolic.lean Progred/CAD.lean examples/fidget-cube.gid > slab-evidence/input-sha256.txt
+          )
+      - name: Host prerequisites
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends build-essential zstd libharfbuzz-dev libicu-dev pkg-config
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/lean-4.34.0-linux.tar.zst
+          key: lean-native-caaa98356098c85dc0fcbbd28e1ec66f39eb6551829972b752ff20e1286b646b
+      - name: Verify exact official native toolchain
+        run: |
+          set -euo pipefail
+          test "$(cat slab-native/lean-toolchain)" = 'leanprover/lean4:v4.34.0'
+          archive="$RUNNER_TEMP/lean-4.34.0-linux.tar.zst"
+          if [ ! -f "$archive" ]; then
+            curl --fail --location --retry 3 https://github.com/leanprover/lean4/releases/download/v4.34.0/lean-4.34.0-linux.tar.zst --output "$archive"
+          fi
+          echo "caaa98356098c85dc0fcbbd28e1ec66f39eb6551829972b752ff20e1286b646b  $archive" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/lean-native"
+          tar --zstd -xf "$archive" -C "$RUNNER_TEMP/lean-native" --strip-components=1
+          "$RUNNER_TEMP/lean-native/bin/lean" --version | grep -F 'version 4.34.0'
+          echo "$RUNNER_TEMP/lean-native/bin" >> "$GITHUB_PATH"
+      - name: Build actual structured field and exact Lean reference
+        working-directory: slab-native
+        run: |
+          set -euo pipefail
+          lean --version | tee slab-evidence/lean-version.txt
+          lake build geometry_slab_export 2>&1 | tee slab-evidence/native-build.log
+          .lake/build/bin/geometry_slab_export examples/fidget-cube.gid slab-evidence 2>&1 | tee slab-evidence/native-export.log
+          sha256sum -c slab-evidence/input-sha256.txt
+      - name: Actual FIELD1 specialized-versus-slab CPU comparison
+        run: |
+          set -euo pipefail
+          node --version | tee slab-native/slab-evidence/node-version.txt
+          sha256sum studies/progred-geometry-slab/compare.cjs > slab-native/slab-evidence/study-sha256.txt
+          node studies/progred-geometry-slab/compare.cjs slab-native/slab-evidence 2>&1 | tee slab-native/slab-evidence/comparison.log
+          python3 - <<'PY'
+          import json
+          p=json.load(open("slab-native/slab-evidence/verified.json"))
+          assert p["verified"] and len(p["cases"])==3
+          assert all(c["samplesChecked"]==304128 and c["bracketsChecked"]==18432 and c["eliminatedPointCalls"]>0 for c in p["cases"])
+          assert p["parameterEnvelope"]["reusableCertain"]>0 and p["parameterEnvelope"]["exactLeanEndpointChecks"]>0
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: progred-geometry-slab-evidence
+          retention-days: 3
+          compression-level: 3
+          if-no-files-found: warn
+          path: slab-native/slab-evidence/
