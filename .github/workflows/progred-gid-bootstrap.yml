@@ -1,0 +1,150 @@
+name: Progred mixed Lean text and GID bootstrap study
+on:
+  push:
+    branches: [dot/complete-progred]
+    paths:
+      - '.github/workflows/progred-gid-bootstrap.yml'
+      - 'studies/progred-gid-bootstrap/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: progred-gid-bootstrap-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  study:
+    if: github.ref == 'refs/heads/dot/complete-progred'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    env:
+      LEAN_NUM_THREADS: "2"
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0, persist-credentials: false}
+      - name: Stage exact pinned source and isolated bootstrap
+        run: |
+          set -euo pipefail
+          snapshot=0f363af206d5087e814d8bf5c2ba6f239640ea83
+          mkdir bootstrap-native
+          git archive "$snapshot" | tar -xf - -C bootstrap-native
+          mkdir -p bootstrap-native/evidence
+          printf '%s\n' "$snapshot" > bootstrap-native/evidence/source-commit.txt
+          git rev-parse "$snapshot^{tree}" > bootstrap-native/evidence/source-tree.txt
+          git show "$snapshot:Progred/Toolpaths.lean" | cmp - bootstrap-native/Progred/Toolpaths.lean
+          cp studies/progred-gid-bootstrap/BootstrapSyntax.lean bootstrap-native/Spike/BootstrapSyntax.lean
+          cp studies/progred-gid-bootstrap/BootstrapProbe.lean bootstrap-native/Spike/BootstrapProbe.lean
+          cat >> bootstrap-native/lakefile.lean <<'EOF'
+
+          lean_exe bootstrap_probe where
+            root := `Spike.BootstrapProbe
+            supportInterpreter := true
+          EOF
+      - name: Host prerequisites
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends build-essential zstd libharfbuzz-dev libicu-dev pkg-config
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/lean-4.34.0-linux.tar.zst
+          key: lean-native-caaa98356098c85dc0fcbbd28e1ec66f39eb6551829972b752ff20e1286b646b
+      - name: Verify pinned official Lean native archive
+        run: |
+          set -euo pipefail
+          test "$(cat bootstrap-native/lean-toolchain)" = 'leanprover/lean4:v4.34.0'
+          archive="$RUNNER_TEMP/lean-4.34.0-linux.tar.zst"
+          if [ ! -f "$archive" ]; then
+            curl --fail --location --retry 3 https://github.com/leanprover/lean4/releases/download/v4.34.0/lean-4.34.0-linux.tar.zst --output "$archive"
+          fi
+          echo "caaa98356098c85dc0fcbbd28e1ec66f39eb6551829972b752ff20e1286b646b  $archive" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/lean-native"
+          tar --zstd -xf "$archive" -C "$RUNNER_TEMP/lean-native" --strip-components=1
+          "$RUNNER_TEMP/lean-native/bin/lean" --version | grep -F 'version 4.34.0'
+          echo "$RUNNER_TEMP/lean-native/bin" >> "$GITHUB_PATH"
+      - name: Actual source import, complete syntax roundtrip, direct elaboration and structural edit
+        working-directory: bootstrap-native
+        run: |
+          set -euo pipefail
+          lake build bootstrap_probe toolpath_check 2>&1 | tee evidence/build.log
+          .lake/build/bin/toolpath_check 2>&1 | tee evidence/normal-toolpath.log
+          probe=.lake/build/bin/bootstrap_probe
+          "$probe" import Progred/Toolpaths.lean Progred/Toolpaths.lean.gid --trusted 2>&1 | tee evidence/import.log
+          "$probe" verify Progred/Toolpaths.lean Progred/Toolpaths.lean.gid evidence --trusted 2>&1 | tee evidence/verify.log
+          test "$(cat evidence/verified.txt)" = true
+          cmp Progred/Toolpaths.lean evidence/original-export.lean
+          cp Progred/Toolpaths.lean.gid evidence/Toolpaths.lean.gid
+          if "$probe" compile Progred/Toolpaths.lean.gid evidence/collision.olean --trusted >evidence/collision.log 2>&1; then
+            echo 'Duplicate source authority was accepted'; exit 1
+          fi
+          grep -F 'Ambiguous authoritative module' evidence/collision.log
+          test ! -e evidence/collision.olean
+          if "$probe" compile Progred/Toolpaths.lean evidence/collision-text.olean --trusted >evidence/collision-text.log 2>&1; then
+            echo 'Duplicate source authority was accepted on text route'; exit 1
+          fi
+          grep -F 'Ambiguous authoritative module' evidence/collision-text.log
+          test ! -e evidence/collision-text.olean
+      - name: GID is authoritative and creates actual importable Lean modules
+        working-directory: bootstrap-native
+        run: |
+          set -euo pipefail
+          probe=.lake/build/bin/bootstrap_probe
+          # Remove the text source and normal artifact from module lookup.
+          # These are disposable copies, not edits to the real checkout.
+          mkdir -p evidence/normal-artifacts evidence/direct-original/Progred evidence/direct-edited/Progred evidence/direct-bad/Progred
+          mv Progred/Toolpaths.lean evidence/normal-source.lean
+          find .lake/build/lib/lean/Progred -maxdepth 1 -type f -name 'Toolpaths.*' -exec mv -t evidence/normal-artifacts {} +
+          test ! -e Progred/Toolpaths.lean
+          test ! -e .lake/build/lib/lean/Progred/Toolpaths.olean
+          "$probe" compile Progred/Toolpaths.lean.gid evidence/direct-original/Progred/Toolpaths.olean --trusted 2>&1 | tee evidence/direct-original.log
+          mkdir -p evidence/edited-module/Progred evidence/rejected-module/Progred
+          cp evidence/tolerance.lean.gid evidence/edited-module/Progred/Toolpaths.lean.gid
+          cp evidence/bad-identifier.lean.gid evidence/rejected-module/Progred/Toolpaths.lean.gid
+          "$probe" compile evidence/edited-module/Progred/Toolpaths.lean.gid evidence/direct-edited/Progred/Toolpaths.olean --trusted 2>&1 | tee evidence/direct-edited.log
+          if "$probe" compile evidence/rejected-module/Progred/Toolpaths.lean.gid evidence/direct-bad/Progred/Toolpaths.olean --trusted >evidence/direct-bad.log 2>&1; then
+            echo 'Invalid identifier was accepted'; exit 1
+          fi
+          grep -F 'missing_progred_bootstrap_probe' evidence/direct-bad.log
+          test ! -e evidence/direct-bad/Progred/Toolpaths.olean
+          test -s evidence/direct-original/Progred/Toolpaths.olean
+          test -s evidence/direct-edited/Progred/Toolpaths.olean
+      - name: Ordinary Lean downstream imports direct GID artifacts and edited exported source
+        working-directory: bootstrap-native
+        run: |
+          set -euo pipefail
+          probe=.lake/build/bin/bootstrap_probe
+          base="$PWD"
+          lib="$base/.lake/build/lib/lean"
+          cat > evidence/DownstreamOriginal.lean <<'EOF'
+          import Progred.Toolpaths
+          open Progred.CAD
+          example (f : Point → Point) (rows : Rows) :
+              (mapPaths f rows).length = rows.length := mapPaths_rows f rows
+          #guard !(unitDirection ⟨1.000000001,0,0⟩)
+          EOF
+          cat > evidence/DownstreamEdited.lean <<'EOF'
+          import Progred.Toolpaths
+          open Progred.CAD
+          example (f : Point → Point) (rows : Rows) :
+              (mapPaths f rows).length = rows.length := mapPaths_rows f rows
+          #guard (unitDirection ⟨1.000000001,0,0⟩)
+          EOF
+          LEAN_PATH="$base/evidence/direct-original:$lib" lean evidence/DownstreamOriginal.lean 2>&1 | tee evidence/downstream-original.log
+          LEAN_PATH="$base/evidence/direct-edited:$lib" lean evidence/DownstreamEdited.lean 2>&1 | tee evidence/downstream-edited.log
+          mkdir -p evidence/exported-module/Progred evidence/text-frontend/Progred
+          "$probe" export evidence/edited-module/Progred/Toolpaths.lean.gid evidence/exported-module/Progred/Toolpaths.lean
+          cmp evidence/exported-module/Progred/Toolpaths.lean evidence/edited-export.lean
+          "$probe" compile evidence/exported-module/Progred/Toolpaths.lean evidence/text-frontend/Progred/Toolpaths.olean --trusted 2>&1 | tee evidence/text-frontend.log
+          LEAN_PATH="$base/evidence/text-frontend:$lib" lean evidence/DownstreamEdited.lean 2>&1 | tee evidence/downstream-text-frontend.log
+          (
+            cd evidence/exported-module
+            LEAN_PATH="$lib" lean -o Progred/Toolpaths.olean Progred/Toolpaths.lean
+          ) 2>&1 | tee evidence/plain-lean-export-build.log
+          LEAN_PATH="$base/evidence/exported-module:$lib" lean evidence/DownstreamEdited.lean 2>&1 | tee evidence/downstream-plain-lean.log
+          printf 'true\n' > evidence/mixed-module-verified.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: progred-gid-bootstrap-evidence
+          retention-days: 3
+          compression-level: 3
+          if-no-files-found: warn
+          path: bootstrap-native/evidence/
