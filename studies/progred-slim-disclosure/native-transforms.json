@@ -54,7 +54,7 @@
     {
       "path": "Progred/Display.lean",
       "base_blob_sha": "2cb94bd140e7811084c1643a5f5ea1ba9c272948",
-      "new_blob_sha": "1c0c603bf7b93e9f6eb09e16fc6eeb2620ec6656",
+      "new_blob_sha": "ace303b8a04fb77e7d4ca42bcae04f6cf55f82fe",
       "transforms": [
         {
           "old": "  | mono (content : String) (tone : String)\n",
@@ -62,7 +62,7 @@
         },
         {
           "old": "/-- Jobs in painter's order, including drawings nested in panes. -/",
-          "next": "/-- Actual editable field names supplied by a layout, including every\nwidth alternative and the body of any disclosure. This is independent\nof selection, fitting and fold state. -/\ndef Node.fieldKeys : Node → List CellId\n  | .panes left right => left.fieldKeys ++ right.fieldKeys\n  | .part key => [key]\n  | .row children | .column children | .either children => children.flatMap Node.fieldKeys\n  | .indent child | .center child | .pad _ child | .border child | .disclose _ child => child.fieldKeys\n  | .words _ | .faint _ | .mono .. | .rule | .drawing .. => []\n\n/-- A disclosure is enabled only for a body without any editable part.\nNested valid controls share the host record's fold state. -/\ndef Node.hasDisclosure : Node → Bool\n  | .disclose _ child => child.fieldKeys.isEmpty || child.hasDisclosure\n  | .panes left right => left.hasDisclosure || right.hasDisclosure\n  | .row children | .column children | .either children => children.any Node.hasDisclosure\n  | .indent child | .center child | .pad _ child | .border child => child.hasDisclosure\n  | .part _ | .words _ | .faint _ | .mono .. | .rule | .drawing .. => false\n\n/-- Jobs in painter's order, including drawings nested in panes. -/"
+          "next": "/-- Actual editable field names supplied by a layout, including every\nwidth alternative and the body of any disclosure. This is independent\nof selection, fitting and fold state. -/\ndef Node.fieldKeys : Node → List CellId\n  | .panes left right => left.fieldKeys ++ right.fieldKeys\n  | .part key => [key]\n  | .row children | .column children | .either children => children.flatMap Node.fieldKeys\n  | .indent child | .center child | .pad _ child | .border child | .disclose _ child => child.fieldKeys\n  | .words _ | .faint _ | .mono .. | .rule | .drawing .. => []\n\n/-- A disclosure is enabled only for a body without any editable part.\nNested valid controls share the host record's fold state. -/\ndef Node.hasDisclosure : Node → Bool\n  | .disclose _ child => child.fieldKeys.isEmpty || child.hasDisclosure\n  | .panes left right => left.hasDisclosure || right.hasDisclosure\n  | .row children | .column children | .either children => (children.map Node.hasDisclosure).any id\n  | .indent child | .center child | .pad _ child | .border child => child.hasDisclosure\n  | .part _ | .words _ | .faint _ | .mono .. | .rule | .drawing .. => false\n\n/-- Jobs in painter's order, including drawings nested in panes. -/"
         },
         {
           "old": "  | .indent child | .center child | .pad _ child | .border child => child.requests",

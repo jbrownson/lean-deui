@@ -1,0 +1,79 @@
+name: Native exact analytic light memo study
+on:
+  push:
+    branches: [dot/complete-progred]
+    paths:
+      - '.github/workflows/progred-analytic-light-study.yml'
+      - 'studies/progred-analytic-light/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: progred-analytic-light-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  native:
+    if: github.ref == 'refs/heads/dot/complete-progred'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      LEAN_NUM_THREADS: "2"
+      SNAPSHOT: 89ffc673851cd81ad5786d1dc556b98c98fae451
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0, persist-credentials: false}
+      - name: Native prerequisites
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends build-essential zstd libharfbuzz-dev libicu-dev pkg-config
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/lean-4.34.0-linux.tar.zst
+          key: lean-native-caaa98356098c85dc0fcbbd28e1ec66f39eb6551829972b752ff20e1286b646b
+      - name: Verify pinned Lean release and unpack source study
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/lean-4.34.0-linux.tar.zst"
+          if [ ! -f "$archive" ]; then
+            curl --fail --location --retry 3 https://github.com/leanprover/lean4/releases/download/v4.34.0/lean-4.34.0-linux.tar.zst --output "$archive"
+          fi
+          echo "caaa98356098c85dc0fcbbd28e1ec66f39eb6551829972b752ff20e1286b646b  $archive" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/lean-native" "$RUNNER_TEMP/analytic-study" analytic-light-evidence
+          tar --zstd -xf "$archive" -C "$RUNNER_TEMP/lean-native" --strip-components=1
+          "$RUNNER_TEMP/lean-native/bin/lean" --version | grep -F 'version 4.34.0'
+          echo "$RUNNER_TEMP/lean-native/bin" >> "$GITHUB_PATH"
+          git rev-parse "$SNAPSHOT^{commit}" | tee analytic-light-evidence/source-commit.txt
+          test "$(cat analytic-light-evidence/source-commit.txt)" = "$SNAPSHOT"
+          git archive "$SNAPSHOT" | tar -x -C "$RUNNER_TEMP/analytic-study"
+          test "$(cat "$RUNNER_TEMP/analytic-study/lean-toolchain")" = 'leanprover/lean4:v4.34.0'
+      - name: Baseline actual editor and identical authored edit sequence
+        run: |
+          set -euo pipefail
+          evidence="$PWD/analytic-light-evidence"
+          study="$PWD/studies/progred-analytic-light"
+          project="$RUNNER_TEMP/analytic-study"
+          cp "$project/Spike/ProgressiveInputCheck.lean" "$RUNNER_TEMP/analytic-original-test.lean"
+          python3 "$study/apply.py" "$project" "$study/baseline-transforms.json" | tee "$evidence/baseline-source.txt"
+          cd "$project"
+          lake build progressive_input_check 2>&1 | tee "$evidence/baseline-build.log"
+          .lake/build/bin/progressive_input_check examples/fidget-cube.gid 2>&1 | tee "$evidence/baseline.log"
+      - name: Candidate exact source and same native editor regression
+        run: |
+          set -euo pipefail
+          evidence="$PWD/analytic-light-evidence"
+          study="$PWD/studies/progred-analytic-light"
+          project="$RUNNER_TEMP/analytic-study"
+          cp "$RUNNER_TEMP/analytic-original-test.lean" "$project/Spike/ProgressiveInputCheck.lean"
+          python3 "$study/apply.py" "$project" "$study/candidate-transforms.json" | tee "$evidence/candidate-source.txt"
+          cd "$project"
+          lake build progressive_input_check 2>&1 | tee "$evidence/candidate-build.log"
+          .lake/build/bin/progressive_input_check examples/fidget-cube.gid 2>&1 | tee "$evidence/candidate.log"
+          lake build 2>&1 | tee "$evidence/library-build.log"
+          python3 "$study/summarize.py" "$evidence"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: progred-analytic-light-native-evidence
+          path: analytic-light-evidence/
+          if-no-files-found: error
+          retention-days: 3

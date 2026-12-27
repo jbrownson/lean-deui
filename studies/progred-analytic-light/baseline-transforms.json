@@ -1,0 +1,22 @@
+[
+  {
+    "file": "Spike/ProgressiveInputCheck.lean",
+    "old": "unsafe def editSize (ctx : Context) (w : Boxed.Window) (old next : String) : IO Boxed.Window := do\n  let hits := texts ⟨0,0⟩ w.scene\n  let some label := hits.find? (fun h => h.text == \"size · mm\")\n    | throw (IO.userError \"Size control is not drawn\")\n  let some number := hits.find? (fun h => h.text == old && h.x ≥ label.x &&\n      (h.y-label.y).abs < 2)\n    | throw (IO.userError s!\"Size value {old} is not drawn\")",
+    "next": "unsafe def editControl (ctx : Context) (w : Boxed.Window) (name old next : String) : IO Boxed.Window := do\n  let hits := texts ⟨0,0⟩ w.scene\n  let some label := hits.find? (fun h => h.text == name)\n    | throw (IO.userError s!\"{name} control is not drawn\")\n  let some number := hits.find? (fun h => (h.text == old || h.text == \"\\\"\" ++ old ++ \"\\\"\") && h.x ≥ label.x &&\n      (h.y-label.y).abs < 2)\n    | throw (IO.userError s!\"{name} value {old} is not drawn\")"
+  },
+  {
+    "file": "Spike/ProgressiveInputCheck.lean",
+    "old": "unsafe def undo (ctx : Context) (w : Boxed.Window) : IO Boxed.Window :=",
+    "next": "unsafe def editSize (ctx : Context) (w : Boxed.Window) (old next : String) : IO Boxed.Window :=\n  editControl ctx w \"size · mm\" old next\n\nunsafe def undo (ctx : Context) (w : Boxed.Window) : IO Boxed.Window :="
+  },
+  {
+    "file": "Spike/ProgressiveInputCheck.lean",
+    "old": "  check (matchesRaster a pixels) \"Initial native exact raster\"\n  let t ← IO.monoMsNow",
+    "next": "  check (matchesRaster a pixels) \"Initial native exact raster\"\n  let t ← IO.monoMsNow\n  let brass ← settle ctx (← editControl ctx a \"material\" \"Aluminum 6061\" \"Brass C360\")\n  let brassMs := (← IO.monoMsNow)-t\n  let (brassPixels,brassCode) ← exactReference rt brass.m.doc\n  check (matchesRaster brass brassPixels && brassPixels.data != pixels.data &&\n    brassCode == code && exported brass != original)\n    \"Actual material edit did not change exact analytic raster or preserve typed code\"\n  let t ← IO.monoMsNow\n  let a ← settle ctx (← undo ctx brass)\n  let materialUndoMs := (← IO.monoMsNow)-t\n  check (exported a == original && matchesRaster a pixels)\n    \"Actual material undo did not restore exact original analytic raster\"\n  IO.println s!\"Actual material settle={brassMs}ms material undo={materialUndoMs}ms\"\n  let t ← IO.monoMsNow"
+  },
+  {
+    "file": "Spike/ProgressiveInputCheck.lean",
+    "old": "  check (matchesRaster b bPixels && bPixels.data != pixels.data &&\n    exported b != original && !(inScene b \"Progressive\")) \"Completed native B parity\"\n  let a ← settle ctx (← undo ctx b)\n  check (exported a == original && matchesRaster a pixels) \"Native undo parity\"",
+    "next": "  check (matchesRaster b bPixels && bPixels.data != pixels.data &&\n    exported b != original && !(inScene b \"Progressive\")) \"Completed native B parity\"\n  let tUndo ← IO.monoMsNow\n  let a ← settle ctx (← undo ctx b)\n  let geometryUndoMs := (← IO.monoMsNow)-tUndo\n  check (exported a == original && matchesRaster a pixels) \"Native undo parity\"\n  IO.println s!\"Actual size settle={full}ms size undo={geometryUndoMs}ms\""
+  }
+]
