@@ -2,7 +2,7 @@ name: Progred experimental WebAssembly
 on:
   push:
     branches: [dot/complete-progred]
-    paths: ['.github/workflows/progred-wasm.yml', 'studies/wasm-port/**', '!studies/wasm-port/text-port/**', 'studies/browser-text/core.js', 'studies/browser-text/library.js', 'studies/browser-text/lean-bridge.c', 'Progred/Prelude.lean', 'Progred/Builtin.lean', 'Progred/Skinny.lean', 'Progred/Outside.lean', 'Progred/GidText/Token.lean', 'examples/fidget-cube.gid']
+    paths: ['.github/workflows/progred-wasm.yml', 'studies/wasm-port/**', '!studies/wasm-port/text-port/**', 'studies/browser-text/core.js', 'studies/browser-text/library.js', 'studies/browser-text/lean-bridge.c', 'Progred/CAD.lean', 'Progred/ColumnSpecialization.lean', 'Progred/Symbolic.lean', 'Progred/Prelude.lean', 'Progred/Builtin.lean', 'Progred/Skinny.lean', 'Progred/Outside.lean', 'Progred/GidText/Token.lean', 'examples/fidget-cube.gid']
   workflow_dispatch:
     inputs:
       profile:

@@ -227,7 +227,8 @@ def HeightGrid.get (g : HeightGrid) (i j : Nat) : Option Float :=
 
 /-- Sample the upper visible surface on the stock lattice plus a cutter
 margin; the cutter-neighbourhood can therefore extend past the stock. -/
-def sampleGrid (f : Field) (s : Setup) : Except String HeightGrid := do
+def sampleGridWith (ray : Float → Float → Float → Except String (Option RayEntry))
+    (s : Setup) : Except String HeightGrid := do
   if !s.valid then throw "Invalid stock, cutter, step, floor or clearance."
   let extent := s.stockSize/2+s.radius
   let requested := min (s.stepover/2) (s.radius/4)
@@ -241,7 +242,7 @@ def sampleGrid (f : Field) (s : Setup) : Except String HeightGrid := do
     for i in [:n+1] do
       let x := -extent+spacing*i.toFloat
       let y := -extent+spacing*j.toFloat
-      let hit ← traceChecked f ⟨x,y,0⟩ ⟨0,0,1⟩ extent 96
+      let hit ← ray extent x y
       let height ← match hit with
         | none => pure none
         | some h => do
@@ -256,6 +257,10 @@ def sampleGrid (f : Field) (s : Setup) : Except String HeightGrid := do
       heights := heights.push height
   if !heights.any Option.isSome then throw "No target surface found in the declared stock."
   return ⟨extent,n,spacing,heights⟩
+
+/-- Original reference route: same arithmetic, samples, and bracket checks. -/
+def sampleGrid (f : Field) (s : Setup) : Except String HeightGrid :=
+  sampleGridWith (fun extent x y => traceChecked f ⟨x,y,0⟩ ⟨0,0,1⟩ extent 96) s
 
 /-- The spherical cap relative to the tip. At a sample horizontally d from
 the cutter centre, the tool's bottom lies this far above its tip. -/
@@ -291,8 +296,8 @@ structure Plan where
 
 /-- Each raster row is a list of tool-tip targets; reverse alternate rows
 and keep the grid's actual row spacing no larger than requested. -/
-def plan (f : Field) (s : Setup) (face : Face) : Except String Plan := do
-  let g ← sampleGrid (face.field f) s
+def planFromGrid (grid : Except String HeightGrid) (s : Setup) : Except String Plan := do
+  let g ← grid
   let levels := (Float.ceil ((s.stockSize/2-s.floor)/s.stepdown)).toUInt64.toNat
   if levels > 64 then throw "Too many depth levels (maximum 64)."
   let stride := max 1 (s.stepover/g.spacing).toUInt64.toNat
@@ -313,6 +318,9 @@ def plan (f : Field) (s : Setup) (face : Face) : Except String Plan := do
   if !resultRows.all (fun row => row.all (fun p => finite p.z && p.z ≤ clearanceZ)) then
     throw "A sampled cutter target is nonfinite or above the commanded clearance."
   return ⟨clearanceZ,s.stockSize/2,resultRows,levels,g.spacing*stride.toFloat⟩
+
+def plan (f : Field) (s : Setup) (face : Face) : Except String Plan :=
+  planFromGrid (sampleGrid (face.field f) s) s
 
 /-- The typed movement vocabulary makes independent Z retraction and XY
 traversal explicit. Only feed motions contain three coordinates. -/
@@ -690,15 +698,19 @@ def checkFinish (s : Setup) (p : Plan) (paths : List Row) : Except String Unit :
 /-- Construct the typed output consumed by the offline postprocessor. The
 two strategies remain independently authored and no cut connects rows.
 Validation is deliberately finite/sampled; it is not a safe-motion proof. -/
-def reviewProgram (f : Field) (s : Setup) (face : Face) (c : Cutting)
-    (knurlPaths : PathAnswer := .ok []) : ProgramResult := do
-  if !c.valid then throw "Feed, plunge and spindle speed must be positive."
-  let p ← plan f s face
+private def checkedReviewFromPlan (s : Setup) (face : Face) (c : Cutting)
+    (p : Plan) (knurlPaths : PathAnswer) : ProgramResult := do
   let finish ← knurlPaths
   checkFinish s p finish
   if h : checkedProgram s c p finish = true then
     return ⟨s,face,c,p,finish,h⟩
   else throw "Program failed declared numerical bounds."
+
+def reviewProgram (f : Field) (s : Setup) (face : Face) (c : Cutting)
+    (knurlPaths : PathAnswer := .ok []) : ProgramResult := do
+  if !c.valid then throw "Feed, plunge and spindle speed must be positive."
+  let p ← plan f s face
+  checkedReviewFromPlan s face c p knurlPaths
 
 /-- Every authored finishing target in a constructed review program
 satisfies its declared *numerical* bounds. This establishes neither
@@ -728,6 +740,15 @@ def ReviewProgram.gcode (p : ReviewProgram) : String :=
   String.intercalate "
 " (header ++ (p.raster.moves p.setup).map (Move.gcode p.cutting) ++
     finishHeader ++ cutMoves.map (Move.gcode p.cutting) ++ ["M5", "M30", ""])
+
+/-- Study-only comparator: the candidate is subjected to the same review
+constructor/checks and exact postprocessor. Return parity, never a new
+exportable program or a machining approval. The ordinary API still plans
+from the original checked field. -/
+def sampledPlanGcodeParity (original : ReviewProgram) (candidate : Plan) : Except String Bool := do
+  let checked ← checkedReviewFromPlan original.setup original.face original.cutting
+    candidate (.ok original.finish)
+  return checked.gcode == original.gcode
 
 def gcode (f : Field) (s : Setup) (face : Face) (c : Cutting) : Except String String :=
   ReviewProgram.gcode <$> reviewProgram f s face c

@@ -94,6 +94,12 @@ unsafe def main (args : List String) : IO Unit := do
   let cache ← IO.mkRef ({} : Outside.Projections)
   let first ← timedLayer rt cache doc "default miss"
   checkMemo (sameGraphics first (directGraphics a)) "new request differs from original pure preview"
+  -- Actual graphics parity on every indexed face, including the invalid
+  -- face diagnostic. The reference route is intentionally unspecialized.
+  for faceNumber in List.range 7 do
+    let request := {a with faceNumber}
+    checkMemo (sameGraphics (Outside.machiningGraphics request) (directGraphics request))
+      s!"Specialized indexed preview differs at face {faceNumber}"
   let second ← timedLayer rt cache density "density hit"
   checkMemo (sameGraphics first second) "density changed independent base view"
   let grooveHit ← timedLayer rt cache groove "groove hit"

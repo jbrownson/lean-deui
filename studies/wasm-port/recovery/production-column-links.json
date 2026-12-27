@@ -1,0 +1,22 @@
+[
+  {
+    "file": "Progred/Prelude.lean",
+    "old": "import Progred.Symbolic\n",
+    "next": "import Progred.Symbolic\nimport Progred.ColumnSpecialization\n"
+  },
+  {
+    "file": "Progred/Prelude.lean",
+    "old": "/-- CAM operates on the same field as the CAD preview. Display finishing\ntarget rows in the local indexed setup, not all repeated roughing moves. -/\ndef machiningPreview (f : CAD.Field) (stock radius stepover stepdown floor allowance clearance : Float)\n    (faceNumber : Nat) : List Value := Id.run do\n  let some face := CAD.Face.ofNat? faceNumber | return [label 16 32 \"Face must be 0..5\" 14 0xde5746]\n  let setup : CAD.Setup := ⟨stock,radius,stepover,stepdown,floor,allowance,clearance⟩\n  match CAD.plan f setup face with",
+    "next": "/-- Shared drawing of the checked sampled finishing plan. The generic\nfield and the explicitly reified request share these exact shapes; neither\na plan nor a machine instruction is recovered from a drawing. -/\ndef machiningPlanPreview (planned : Except String CAD.Plan) (stock floor : Float)\n    (face : CAD.Face) : List Value := Id.run do\n  match planned with"
+  },
+  {
+    "file": "Progred/Prelude.lean",
+    "old": "/-- G-code is an explicit pure result, never a direct machine action. A\npostprocessor emits one local three-axis setup for review and simulation. -/",
+    "next": "/-- Arbitrary scalar functions retain the original checked reference sampler. -/\ndef machiningPreview (f : CAD.Field) (stock radius stepover stepdown floor allowance clearance : Float)\n    (faceNumber : Nat) : List Value :=\n  match CAD.Face.ofNat? faceNumber with\n  | none => [label 16 32 \"Face must be 0..5\" 14 0xde5746]\n  | some face =>\n    let setup : CAD.Setup := ⟨stock,radius,stepover,stepdown,floor,allowance,clearance⟩\n    machiningPlanPreview (CAD.plan f setup face) stock floor face\n\n/-- Only a typed request with an explicit symbolic graph takes the exact\nspecialized column route. The original generic checked planner remains\nthe review/export path. No lower-quality or native approximation here. -/\ndef machiningPreviewSymbolic (r : MachiningPreviewRequest) : List Value :=\n  match CAD.Face.ofNat? r.faceNumber with\n  | none => [label 16 32 \"Face must be 0..5\" 14 0xde5746]\n  | some face =>\n    let setup := r.setup\n    let grid := Symbolic.sampleGridFrozen r.field setup face\n    machiningPlanPreview (CAD.planFromGrid grid setup) setup.stockSize setup.floor face\n\n/-- G-code is an explicit pure result, never a direct machine action. A\npostprocessor emits one local three-axis setup for review and simulation. -/"
+  },
+  {
+    "file": "Progred/Outside.lean",
+    "old": "/-- The legacy pure preview is still the single source of its exact shapes.\nNo machining plan, cutter target, validation or G-code is recovered from\nthe output graphic. -/\ndef machiningGraphics (r : Prelude.MachiningPreviewRequest) : LayerAnswer :=\n  let s := r.setup\n  match (Prelude.machiningPreview r.field.run s.stockSize s.radius s.stepover\n      s.stepdown s.floor s.allowance s.clearance r.faceNumber).mapM Graphic.read with",
+    "next": "/-- A typed graph allows exact per-column specialization on a memo miss.\nThe drawing and sampled envelope remain common with the generic reference\npreview; no machining validation or G-code is recovered from graphics. -/\ndef machiningGraphics (r : Prelude.MachiningPreviewRequest) : LayerAnswer :=\n  match (Prelude.machiningPreviewSymbolic r).mapM Graphic.read with"
+  }
+]

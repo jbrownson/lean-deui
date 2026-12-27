@@ -1,11 +1,12 @@
 import Progred.CamExport
+import Progred.Outside
 import Lean.Data.Json
 
 /-! Read-only verification of the actual current CNC example from the
 editor session, by its authored cell identities and typed Lean evaluation.
 Nothing here constructs a second geometry model, writes a file or connects
 to a machine. Assertions use the same source fixture as Spike.CADCheck. -/
-open Lean Progred
+open Lean Progred Deui
 namespace Progred.WasmForwardChecks
 
 private def near (a b : Float) (tol : Float := 0.0001) : Bool :=
@@ -34,6 +35,21 @@ unsafe def checkCncFixture (rt : Run.Runtime) (doc : Document) : IO Json := do
   let program ← match result with
     | .ok p => pure p
     | .error e => throw (IO.userError e)
+  -- The actual indexed drawing request must use the same explicit graph,
+  -- setup and face as the unchanged, checked offline reference review.
+  let layer ← CamExport.eval rt doc "CAM preview" [] Prelude.LayerOutput
+    (mkConst ``Prelude.LayerOutput)
+  let request ← match layer with
+    | .machining r => pure r
+    | _ => throw (IO.userError "Expected typed indexed preview request")
+  let requested := Outside.MachiningKey.ofRequest request
+  let reference := Outside.MachiningKey.ofRequest ⟨field,program.setup,0⟩
+  let sameInputs := decide (requested = reference)
+  let originalGraphics := (Prelude.machiningPlanPreview (.ok program.raster)
+    program.setup.stockSize program.setup.floor program.face).mapM Graphic.read
+  let sampledPreviewOK := match Outside.machiningGraphics request, originalGraphics with
+    | .ok xs, some ys => sameInputs && decide (xs = ys)
+    | _,_ => false
   let code := program.gcode
   let lines := code.splitOn "\n"
   let codeOK := program.face == .top &&
@@ -42,7 +58,7 @@ unsafe def checkCncFixture (rt : Run.Runtime) (doc : Document) : IO Json := do
     lines.all (fun s => !(s.contains "NaN") && !(s.contains "Inf"))
   return Json.mkObj [("paths", toJson rows.length), ("pointsPerPass", toJson points),
     ("fieldOK", toJson fieldOK), ("uniform", toJson uniform), ("gcodeOK", toJson codeOK),
-    ("gcodeLines", toJson lines.length),
-    ("verified", toJson (fieldOK && uniform && codeOK && points == 73))]
+    ("gcodeLines", toJson lines.length), ("sampledPreviewOK", toJson sampledPreviewOK),
+    ("verified", toJson (fieldOK && uniform && codeOK && sampledPreviewOK && points == 73))]
 
 end Progred.WasmForwardChecks

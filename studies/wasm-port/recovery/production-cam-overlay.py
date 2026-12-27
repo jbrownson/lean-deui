@@ -1,10 +1,9 @@
-"""Apply only the proven native memo delta to the pinned current Wasm base.
+"""Apply tested native memo and exact column-sampling deltas to current Wasm.
 
 The archived c6 source has already passed exact Git tree verification.
-The tested migration is read from an immutable repository commit rather
-than a mutable profiling script. A byte comparison to the real production
-checkout prevents an accidental stale or divergent Wasm implementation.
-Never touches the native checkout, and never runs on the historical profile.
+Immutable tested migrations plus a checked production-link delta are
+compared to the actual native checkout before writing anything. Never
+touches native files, never runs on the historical profile.
 """
 from hashlib import sha256
 import json
@@ -14,18 +13,28 @@ import sys
 
 repo, project = (Path(p).resolve() for p in sys.argv[1:])
 tested = "4e272fc378282eefa3928f8b564be0b90df5271d"
+column_tested = "d9a824358b0151851992e5bead470f70314b3376"
 base = "c6f3f2252dfd396efe005465c267bc69faa5a5b8"
 expected = {"Progred/Prelude.lean", "Progred/Builtin.lean",
             "Progred/Skinny.lean", "Progred/Outside.lean",
             "examples/fidget-cube.gid"}
+column_module = "Progred/ColumnSpecialization.lean"
+links_path = "studies/wasm-port/recovery/production-column-links.json"
 
 def git(*args):
     return subprocess.check_output(["git", "-C", str(repo), *args])
 
-transforms = json.loads(git("show", tested + ":studies/progred-cam-optimize/native-transforms.json"))
-assert {t["file"] for t in transforms} == expected | {"lakefile.lean"}
+memo_transforms = json.loads(git("show", tested + ":studies/progred-cam-optimize/native-transforms.json"))
+column_transforms = json.loads(git("show", column_tested + ":studies/progred-column-specialization/native-transforms.json"))
+links_bytes = git("show", "HEAD:" + links_path)
+assert links_bytes == (repo / links_path).read_bytes()
+links = json.loads(links_bytes)
+assert {t["file"] for t in memo_transforms} == expected | {"lakefile.lean"}
+assert {t["file"] for t in column_transforms} == {"Progred/CAD.lean", "lakefile.lean"}
+assert {t["file"] for t in links} == {"Progred/Prelude.lean", "Progred/Outside.lean"}
 updated = {}
-for t in transforms:
+
+for t in memo_transforms + column_transforms + links:
     name = t["file"]
     if name == "lakefile.lean":
         continue  # the 32-bit source archive does not include Lake
@@ -37,12 +46,25 @@ for t in transforms:
     assert updated[name].count(old) == 1, "Unexpected source: " + name
     updated[name] = updated[name].replace(old, new, 1)
 
+# The new source is the exact tested proof module, excluding only the
+# two diagnostic print commands (still present in the native regression).
+module = git("show", column_tested + ":studies/progred-column-specialization/ColumnSpecialization.lean")
+prints = b"\n#print axioms Expr.freezeCoords_correct\n#print axioms Expr.freezeInterpret_correct\n"
+assert module.count(prints) == 1
+updated[column_module] = module.replace(prints, b"", 1)
+# The proof's interpreter dependency is also an exact source invariant.
+symbolic = "Progred/Symbolic.lean"
+updated[symbolic] = (project / symbolic).read_bytes()
+assert updated[symbolic] == git("show", base + ":" + symbolic)
+assert set(updated) == expected | {"Progred/CAD.lean", column_module, symbolic}
+
 # Validate the entire transaction before writing any changed file.
 for name, result in updated.items():
     production = git("show", "HEAD:" + name)
-    assert result == production == (repo / name).read_bytes(), "Production memo differs: " + name
+    assert result == production == (repo / name).read_bytes(), "Production memo/columns differ: " + name
 manifest = {
-    "base": base, "testedMigration": tested,
+    "base": base, "testedMigration": tested, "testedColumnMigration": column_tested,
+    "productionColumnLinks": sha256(links_bytes).hexdigest(),
     "productionCommit": git("rev-parse", "HEAD").decode().strip(),
     "files": {name: sha256(result).hexdigest() for name, result in sorted(updated.items())}
 }

@@ -3,6 +3,7 @@ import Progred.Occ
 import Progred.CAD
 import Progred.Slicing
 import Progred.Symbolic
+import Progred.ColumnSpecialization
 
 /-!
 Skinny's prelude: what a document's code is run against, besides Lean's
@@ -275,13 +276,12 @@ def implicitPreviewCompact (f : CAD.Field) (size : Float) (material : String)
   | some image => [image]
   | none => [.label (18*16) (32*16) "Invalid model bounds or resolution" 15 0xde5746]
 
-/-- CAM operates on the same field as the CAD preview. Display finishing
-target rows in the local indexed setup, not all repeated roughing moves. -/
-def machiningPreview (f : CAD.Field) (stock radius stepover stepdown floor allowance clearance : Float)
-    (faceNumber : Nat) : List Value := Id.run do
-  let some face := CAD.Face.ofNat? faceNumber | return [label 16 32 "Face must be 0..5" 14 0xde5746]
-  let setup : CAD.Setup := ⟨stock,radius,stepover,stepdown,floor,allowance,clearance⟩
-  match CAD.plan f setup face with
+/-- Shared drawing of the checked sampled finishing plan. The generic
+field and the explicitly reified request share these exact shapes; neither
+a plan nor a machine instruction is recovered from a drawing. -/
+def machiningPlanPreview (planned : Except String CAD.Plan) (stock floor : Float)
+    (face : CAD.Face) : List Value := Id.run do
+  match planned with
   | .error msg => return [label 12 32 msg 12 0xde5746]
   | .ok plan =>
     let scale := 198/stock
@@ -294,6 +294,26 @@ def machiningPreview (f : CAD.Field) (stock radius stepover stepdown floor allow
       shapes := shapes.push (polyline (row.map toPoint) 1.05 color)
     shapes := shapes.push (label 12 229 s!"{face.name}  •  {plan.rows.length} rows  •  {plan.levels} depth levels" 12 0xd6e7ee)
     return shapes.toList
+
+/-- Arbitrary scalar functions retain the original checked reference sampler. -/
+def machiningPreview (f : CAD.Field) (stock radius stepover stepdown floor allowance clearance : Float)
+    (faceNumber : Nat) : List Value :=
+  match CAD.Face.ofNat? faceNumber with
+  | none => [label 16 32 "Face must be 0..5" 14 0xde5746]
+  | some face =>
+    let setup : CAD.Setup := ⟨stock,radius,stepover,stepdown,floor,allowance,clearance⟩
+    machiningPlanPreview (CAD.plan f setup face) stock floor face
+
+/-- Only a typed request with an explicit symbolic graph takes the exact
+specialized column route. The original generic checked planner remains
+the review/export path. No lower-quality or native approximation here. -/
+def machiningPreviewSymbolic (r : MachiningPreviewRequest) : List Value :=
+  match CAD.Face.ofNat? r.faceNumber with
+  | none => [label 16 32 "Face must be 0..5" 14 0xde5746]
+  | some face =>
+    let setup := r.setup
+    let grid := Symbolic.sampleGridFrozen r.field setup face
+    machiningPlanPreview (CAD.planFromGrid grid setup) setup.stockSize setup.floor face
 
 /-- G-code is an explicit pure result, never a direct machine action. A
 postprocessor emits one local three-axis setup for review and simulation. -/

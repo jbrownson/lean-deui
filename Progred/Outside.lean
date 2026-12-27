@@ -122,13 +122,11 @@ def MachiningKey.ofRequest (r : Prelude.MachiningPreviewRequest) : MachiningKey 
     #[s.stockSize.toBits, s.radius.toBits, s.stepover.toBits, s.stepdown.toBits,
       s.floor.toBits, s.allowance.toBits, s.clearance.toBits], r.faceNumber⟩
 
-/-- The legacy pure preview is still the single source of its exact shapes.
-No machining plan, cutter target, validation or G-code is recovered from
-the output graphic. -/
+/-- A typed graph allows exact per-column specialization on a memo miss.
+The drawing and sampled envelope remain common with the generic reference
+preview; no machining validation or G-code is recovered from graphics. -/
 def machiningGraphics (r : Prelude.MachiningPreviewRequest) : LayerAnswer :=
-  let s := r.setup
-  match (Prelude.machiningPreview r.field.run s.stockSize s.radius s.stepover
-      s.stepdown s.floor s.allowance s.clearance r.faceNumber).mapM Graphic.read with
+  match (Prelude.machiningPreviewSymbolic r).mapM Graphic.read with
   | some gs => .ok gs
   | none => .error [⟨0, "Expected a list of drawing shapes"⟩]
 

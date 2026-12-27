@@ -9,6 +9,7 @@ on:
       - 'Progred/**'
       - 'Spike/CADCheck.lean'
       - 'Spike/CAMMemoCheck.lean'
+      - 'Spike/ColumnCheck.lean'
       - 'examples/fidget-cube.gid'
   workflow_dispatch:
 permissions:
@@ -51,10 +52,11 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p native-cam-evidence
-          lake build cad_check cam_memo_check 2>&1 | tee native-cam-evidence/build.log
+          lake build cad_check cam_memo_check column_check 2>&1 | tee native-cam-evidence/build.log
           lake build 2>&1 | tee native-cam-evidence/laws.log
           .lake/build/bin/cam_memo_check examples/fidget-cube.gid 2>&1 | tee native-cam-evidence/memo.log
           .lake/build/bin/cad_check examples/fidget-cube.gid preview 2>&1 | tee native-cam-evidence/cad.log
+          .lake/build/bin/column_check examples/fidget-cube.gid 2>&1 | tee native-cam-evidence/column.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
