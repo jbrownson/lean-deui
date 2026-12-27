@@ -101,7 +101,7 @@ jobs:
       - name: Actual native Boxed/Outside editor scene and unchanged export
         run: |
           set -euo pipefail
-          python3 -u studies/progred-ideal-sweep-editor/scene-probe.py ideal-native ideal-native/ideal-evidence 2>&1 | tee ideal-native/ideal-evidence/native-editor.log
+          python3 -u studies/progred-ideal-sweep-editor/scene-probe.py ideal-native ideal-native/ideal-evidence --legacy-fixture 2>&1 | tee ideal-native/ideal-evidence/native-editor.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:

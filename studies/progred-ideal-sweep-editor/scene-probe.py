@@ -3,6 +3,9 @@
 from pathlib import Path
 from hashlib import sha256
 import json,subprocess,sys,time,signal
+if len(sys.argv) not in (3,4) or (len(sys.argv)==4 and sys.argv[3]!="--legacy-fixture"):
+    raise SystemExit("Usage: scene-probe.py EDITOR_ROOT OUTPUT_DIR [--legacy-fixture]")
+legacy=sys.argv[3:]==["--legacy-fixture"]
 root=Path(sys.argv[1]).resolve();out=Path(sys.argv[2]).resolve()
 out.mkdir(exist_ok=True)
 expected='9c5ee6bf9c5b596487928bdee823a0dcfd7214918bdc6c773b018800b6e07623'
@@ -44,7 +47,7 @@ with (out/'native-editor-stderr.log').open('w') as log:
         walk(scene)
         assert any(r['columns']==96 and r['rows']==96 and r['sha256']==expected for r in rasters),rasters
         ideal_heading='CAD · IDEAL KNURLED SURFACE (SPHERICAL SWEEPS)'
-        sampled_heading='Sampled six-face stock'
+        sampled_heading='CAD/CAM · SAMPLED SIX-FACE STOCK' if legacy else 'Sampled six-face stock'
         visibility={'ideal': ideal_heading in texts, 'sampled': sampled_heading in texts}
         assert all(visibility.values()),(visibility,texts)
         exported=call({'op':'export'})
@@ -55,7 +58,7 @@ with (out/'native-editor-stderr.log').open('w') as log:
         (out/'native-editor-scene.json').write_text(json.dumps(frame))
         (out/'native-editor-export.gid').write_text(exported['document'])
         evidence={'verified':True,'polls':polls,'seconds':time.monotonic()-begin,'rasters':rasters,
-                  'idealSha':expected,'sceneLabelVisibility':visibility}
+                  'idealSha':expected,'sceneLabelVisibility':visibility,'legacyFixture':legacy}
         (out/'native-editor-verified.json').write_text(json.dumps(evidence,indent=2))
         print(json.dumps(evidence,indent=2))
     finally:
