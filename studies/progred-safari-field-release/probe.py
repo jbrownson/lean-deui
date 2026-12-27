@@ -291,8 +291,10 @@ def audit_all_blobs(root,manifest,origin,requests,responses,mode):
     early=set(r["url"] for i,r in enumerate(requests) if i<library_first and r["event"]=="request" and r["url"].startswith("blob:"))
     assert not later.intersection(early)
     pthread=audit_pthread_blob(root,manifest,origin,[r for r in requests if r["url"] not in later],[r for r in responses if r.url not in later])
-    keys={"exact-f64":["exact"],"fidget":["worker","glue"],"math":[]}[mode]
+    keys={"exact-f64":["exact"],"fidget":["worker","glue"],"math":[],"ideal":["exact"]}[mode]
     permitted={k:(manifest["fieldAssets"][k],(root/"wasm-v1"/manifest["fieldAssets"][k]["path"]).read_bytes()) for k in keys}
+    if mode=="ideal":
+        d=manifest["idealAsset"];permitted["ideal"]=(d,(root/"wasm-v1"/d["path"]).read_bytes())
     seen=[]
     for url in later:
         reqs=[(i,r) for i,r in enumerate(requests) if r["event"]=="request" and r["url"]==url]
@@ -393,17 +395,18 @@ def trial(pw,engine,root,out,slug='odd-squares',mode='math'):
         print(json.dumps({k:result[k] for k in ("version","engine","browserVersion","startupVerified","interactionVerified","verified","startupMs","error","visibleStatus") if k in result},indent=2),flush=True)
     return result
 
-p=argparse.ArgumentParser(description=__doc__)
-p.add_argument("--browser",choices=("webkit","chromium"),required=True)
-p.add_argument("--release",type=Path,required=True)
-p.add_argument("--out",type=Path,required=True)
-a=p.parse_args();a.out.mkdir(parents=True,exist_ok=False)
-with sync_playwright() as pw:
-    math=trial(pw,a.browser,a.release.resolve(),a.out/"math")
-    exact=trial(pw,a.browser,a.release.resolve(),a.out/"exact-cube","fidget-cube","exact-f64")
-    orb=trial(pw,a.browser,a.release.resolve(),a.out/"fidget-orb","woven-orb","fidget")
-summary={"engine":a.browser,"mathVerified":math["verified"],"exactCubeVerified":exact["verified"],"fidgetOrbVerified":orb["verified"],
-         "standardBytesVerified":all(x["verified"] for x in (math,exact,orb)),"verified":all(x["verified"] for x in (math,exact,orb))}
-(a.out/"summary.json").write_text(json.dumps(summary,indent=2))
-print(json.dumps(summary,indent=2),flush=True)
-raise SystemExit(0 if summary["verified"] else 1)
+if __name__=='__main__':
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--browser",choices=("webkit","chromium"),required=True)
+    p.add_argument("--release",type=Path,required=True)
+    p.add_argument("--out",type=Path,required=True)
+    a=p.parse_args();a.out.mkdir(parents=True,exist_ok=False)
+    with sync_playwright() as pw:
+        math=trial(pw,a.browser,a.release.resolve(),a.out/"math")
+        exact=trial(pw,a.browser,a.release.resolve(),a.out/"exact-cube","fidget-cube","exact-f64")
+        orb=trial(pw,a.browser,a.release.resolve(),a.out/"fidget-orb","woven-orb","fidget")
+    summary={"engine":a.browser,"mathVerified":math["verified"],"exactCubeVerified":exact["verified"],"fidgetOrbVerified":orb["verified"],
+             "standardBytesVerified":all(x["verified"] for x in (math,exact,orb)),"verified":all(x["verified"] for x in (math,exact,orb))}
+    (a.out/"summary.json").write_text(json.dumps(summary,indent=2))
+    print(json.dumps(summary,indent=2),flush=True)
+    raise SystemExit(0 if summary["verified"] else 1)

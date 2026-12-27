@@ -1,4 +1,4 @@
-name: Progred exact analytic release WebKit compatibility
+name: Progred exact unified release WebKit compatibility
 on:
   workflow_call:
 permissions:
@@ -29,6 +29,7 @@ jobs:
             python -m playwright install "${{ matrix.browser }}"
           fi
       - name: Verify and unpack pinned production artifact without modifying it
+        id: verify-release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -36,6 +37,10 @@ jobs:
       - name: Actual math and F64 CNC physical edits, exact undo, Fidget orbital raster
         run: |
           python -u studies/progred-safari-field-release/probe.py --browser "${{ matrix.browser }}" --release safari-field-release/release --out safari-field-release/evidence
+      - name: Actual SWEEP1 exact 96/160 and settled one-Worker document switch
+        if: always() && steps.verify-release.outcome == 'success'
+        run: |
+          python -u studies/progred-safari-field-release/probe-ideal.py --browser "${{ matrix.browser }}" --release safari-field-release/release --out safari-field-release/evidence/ideal
       - uses: actions/upload-artifact@v4
         if: always()
         with:
