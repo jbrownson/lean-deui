@@ -16,7 +16,7 @@ button:hover:not(:disabled),select:hover{background:#edf5ef}
 button:disabled{opacity:.55;cursor:default}
 button:focus-visible,select:focus-visible{outline:2px solid #007aff;outline-offset:2px}
 #document{min-width:0;max-width:230px;flex:0 1 auto}
-#status{margin-left:auto;font:12px/1.3 system-ui;color:#52685a;white-space:nowrap;min-width:65px;text-align:right}
+#status{margin-left:auto;font:12px/1.3 system-ui;color:#52685a;white-space:nowrap;flex:0 0 104px;width:104px;min-width:104px;overflow:hidden;text-overflow:ellipsis;text-align:right}
 #status[data-state="busy"]{color:#76571e}#status[data-state="error"]{color:#a42f2a}
 #source-note{font-size:12px;color:#6a5d38;white-space:normal}
 #type{display:none}
@@ -29,7 +29,7 @@ main[data-resizing="true"] canvas{cursor:progress}
  header{gap:7px 12px;padding:8px 10px}
  .brand{flex:1 1 auto;gap:8px}
  header em{font-size:11px;white-space:normal}
- #status{order:0;min-width:0}
+ #status{order:0}
  .controls{order:1;flex:1 1 100%;gap:6px}
  #document{flex:1 1 0;max-width:none}
  button,select{min-height:44px;font-size:14px;padding:6px 8px}

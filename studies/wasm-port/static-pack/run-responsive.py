@@ -184,6 +184,7 @@ def edit_undo(page,name,width,height,density,narrow,expected,touch=None):
     page.keyboard.press("Enter")
     assert_viewport(page,width,height,density,"after actual edit input")
     edited=wait_frame(page,width,height,density,14,455,True)
+    assert abs(edited["cssHeight"]-before["cssHeight"])<1, ("status changed stage layout",before,edited)
     capture(page,out/(name+"-edited.png"),width,height,density,touch)
     changed=export_gid(page)
     assert changed!=initial and b"0x0e00000000000000" in changed
@@ -194,9 +195,12 @@ def edit_undo(page,name,width,height,density,narrow,expected,touch=None):
     assert_viewport(page,width,height,density,"before physical undo")
     page.keyboard.press("Control+z")
     restored=wait_frame(page,width,height,density)
+    assert abs(restored["cssHeight"]-before["cssHeight"])<1, ("undo status changed stage layout",before,restored)
     capture(page,out/(name+"-undo.png"),width,height,density,touch)
     assert export_gid(page)==initial,"Actual undo did not restore exact GID"
     assert_viewport(page,width,height,density,"after restored export")
+    final=wait_frame(page,width,height,density)
+    assert abs(final["cssHeight"]-before["cssHeight"])<1, ("export focus changed stage layout",before,final)
     return {"before":before,"edited":edited,"undo":restored,"exactUndo":True,
         "initialSha256":hashlib.sha256(initial).hexdigest(),"changedSha256":hashlib.sha256(changed).hexdigest()}
 

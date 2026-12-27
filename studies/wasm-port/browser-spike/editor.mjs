@@ -60,6 +60,10 @@ function accept(r){
   if(progressObserver)progressObserver(r);
   if(!r.busy&&viewportReady)timing.firstSettledMs??=performance.now()-started;
   updateStatus();
+  // A frame can change chrome state (Evaluating/Modified/Ready), or
+  // coincide with a browser keyboard/layout change. Never leave the
+  // scene on stale bounds while waiting for a ResizeObserver delivery.
+  if(!fixedCapture&&viewportApplied&&!sameViewport(measureViewport(),viewportApplied))queueViewport();
  }
  return r;
 }
@@ -97,40 +101,60 @@ function markViewport(usable){
  updateStatus();
 }
 function refreshViewport(){
- if(fixedCapture||window.failure)return Promise.resolve();
+ if(fixedCapture||window.failure||frame?.quit)return Promise.resolve();
  const next=measureViewport();
  if(!next)return viewportTask||Promise.resolve();
  viewportTarget=next;
- if(sameViewport(viewportTarget,viewportApplied)&&!viewportTask){markViewport(true);return Promise.resolve();}
- // New viewport is not a license to send coordinates measured against
- // the old scene. End an in-flight gesture in order, then resize.
- if(ready){flushMotion();if(pointerId!==null)interruptPointer();}
- markViewport(false);
  if(viewportTask)return viewportTask;
+ // A new viewport is not a license to send coordinates against the old
+ // scene. End an in-flight gesture in order, then resize.
+ if(!sameViewport(viewportTarget,viewportApplied)){
+  if(ready&&viewportReady){flushMotion();if(pointerId!==null)interruptPointer();}
+  markViewport(false);
+ }
  viewportTask=(async()=>{
-  while(!sameViewport(viewportTarget,viewportApplied)){
-   const wanted=viewportTarget,words=[];
-   if(!viewportApplied||wanted.d!==viewportApplied.d)words.push(...E.density(wanted.d));
-   if(!viewportApplied||wanted.w!==viewportApplied.w||wanted.h!==viewportApplied.h)words.push(...E.resize(wanted.w,wanted.h));
-   const r=await send(words);
-   if(r.width!==wanted.w||r.height!==wanted.h)throw Error('Editor returned unexpected viewport bounds');
-   if(r.densityPixels!=null&&r.densityPer!=null&&r.densityPixels/r.densityPer!==wanted.d)throw Error('Editor returned unexpected viewport density');
-   viewportApplied=wanted;
+  for(;;){
+   const wanted=viewportTarget;
+   if(!sameViewport(wanted,viewportApplied)){
+    const words=[];
+    if(!viewportApplied||wanted.d!==viewportApplied.d)words.push(...E.density(wanted.d));
+    if(!viewportApplied||wanted.w!==viewportApplied.w||wanted.h!==viewportApplied.h)words.push(...E.resize(wanted.w,wanted.h));
+    const r=await send(words);
+    if(r.width!==wanted.w||r.height!==wanted.h)throw Error('Editor returned unexpected viewport bounds');
+    if(r.densityPixels!=null&&r.densityPer!=null&&r.densityPixels/r.densityPer!==wanted.d)throw Error('Editor returned unexpected viewport density');
+    viewportApplied=wanted;
+   }
+   // Reconcile the actual stage after the result's DOM updates, even if
+   // ResizeObserver coalesced or delayed an intermediate notification.
+   const current=measureViewport();
+   if(current&&!sameViewport(current,viewportApplied)){
+    viewportTarget=current;markViewport(false);continue;
+   }
+   markViewport(true);
+   // Updating Ready/Modified must not silently invalidate the frame.
+   // A fixed-width status slot avoids feedback through header wrapping.
+   const settled=measureViewport();
+   if(!settled||sameViewport(settled,viewportApplied))break;
+   viewportTarget=settled;markViewport(false);
   }
-  markViewport(true);
   if(frame&&!frame.busy)timing.firstSettledMs??=performance.now()-started;
- })().finally(()=>{viewportTask=null;});
+ })().finally(()=>{viewportTask=null;if(viewportReady&&!sameViewport(measureViewport(),viewportApplied))queueViewport();});
  return viewportTask;
 }
 function queueViewport(){
- if(fixedCapture||viewportRAF!==null||window.failure)return;
- // Immediately stop coordinate input until measured geometry is accepted.
- // In particular, a pointer event can arrive before ResizeObserver.
+ if(fixedCapture||window.failure||frame?.quit)return;
+ // Track the latest actual bounds synchronously, including changes
+ // during an outstanding worker resize. Never let an existing RAF mask
+ // a newer measurement or permit coordinate input against stale bounds.
  const next=measureViewport();
- if(next&&!sameViewport(next,viewportApplied)){
+ if(!next)return;
+ viewportTarget=next;
+ if(!sameViewport(next,viewportApplied)&&viewportReady){
   if(ready){flushMotion();if(pointerId!==null)interruptPointer();}
   markViewport(false);
  }
+ if(viewportTask||viewportRAF!==null)return;
+ if(sameViewport(next,viewportApplied)&&viewportReady)return;
  viewportRAF=requestAnimationFrame(()=>{viewportRAF=null;refreshViewport().catch(error);});
 }
 function watchDpr(){
