@@ -111,6 +111,7 @@ class FieldOwner{
         renderMs:r.renderMs,auditMs:r.auditMs,bootMs:this.bootMs,ingestMs:performance.now()-t,
         effectMs:performance.now()-start,memory:r.memory}});
     }catch(e){
+      console.error('Analytic worker/ingress failure',msg(e),String(e?.stack||'').slice(0,2000));
       this.worker?.terminate();this.worker=null;this.disabled=true;
       if(this.current(q)){
         try{this.ingest(q,false,null,msg(e))}

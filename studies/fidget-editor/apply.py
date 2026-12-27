@@ -41,6 +41,8 @@ elif mode=="host":
     # C accepted IO world argument ABI confirmed by generated C on actual run.
     # Fail rather than linking an ambiguous ABI if exported name absent.
     replace(f,"python3 - <<'PY'\n",'''grep -n 'progred_fidget_accept' aot-spike/generated/Progred.BrowserField.c
+grep -F 'progred_fidget_accept(lean_object*, lean_object*);' aot-spike/generated/Progred.BrowserField.c
+grep -n 'progred_fidget_configure' aot-spike/generated/Progred.BrowserField.c
 "$cc" -I "$PWD/toolchain-wasm/include" -DLEAN_EMSCRIPTEN -pthread -fwasm-exceptions -O2 -c aot-spike/fidget-ingest.c -o aot-spike/fidget-ingest.o
 python3 - <<'PY'
 ''')
@@ -109,7 +111,7 @@ elif mode=="assets":
               """if(aot){
    if(m.op==='start'){
      if(typeof Module._progred_fidget_configure!=='function'||typeof Module._progred_fidget_ingest!=='function')throw Error('Study browser Fidget externs unavailable');
-     check(Module._progred_fidget_configure(fidgetEnabled?1:0,1),'analytic configuration');
+     check(Module._progred_fidget_configure(fidgetEnabled?1:0),'analytic configuration');
    }
    const fn=m.op==='start'?Module._progred_start:Module._progred_step;check(fn(mk(m.arg)));
   }""")

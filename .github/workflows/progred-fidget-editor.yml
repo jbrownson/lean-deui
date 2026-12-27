@@ -216,6 +216,7 @@ jobs:
           python3 -u recovery/measured.py python3 -u aot-spike/compile-objects.py --strict 2>&1 | tee recovery/ci-aot-objects.log
           python3 -u recovery/measured.py bash recovery/link-aot-app.sh 2>&1 | tee recovery/ci-aot-link.log
           python3 recovery/check-link-symbols.py recovery/ci-aot-link.log
+          if grep -Fq 'function signature mismatch: progred_fidget_accept' recovery/ci-aot-link.log; then echo 'Analytic ingress ABI mismatch' >&2; exit 1; fi
           python3 browser-spike/prepare-manifests.py --require-aot
           python3 browser-spike/pack.py aot | tee recovery/ci-aot-package.log
       - name: Check all packed analytic worker assets and embedded manifest
