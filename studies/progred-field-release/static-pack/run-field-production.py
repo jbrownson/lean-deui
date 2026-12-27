@@ -6,6 +6,7 @@ from pathlib import Path
 from threading import Thread
 from http.server import SimpleHTTPRequestHandler,ThreadingHTTPServer
 from playwright.sync_api import sync_playwright
+from field_navigation import choose_reload,wait_controls
 
 p=argparse.ArgumentParser();p.add_argument('dist',type=Path);p.add_argument('audit',type=Path);p.add_argument('out',type=Path);args=p.parse_args()
 root=args.dist.resolve();out=args.out.resolve();out.mkdir(parents=True,exist_ok=False)
@@ -94,7 +95,9 @@ def hit(page,name,value):
     page.keyboard.press('Control+a');page.keyboard.type('36');page.keyboard.press('Enter')
 
 def choose(page,sel,val):
-    with page.expect_navigation(wait_until='domcontentloaded',timeout=30000):page.locator(sel).select_option(val)
+    slug=val if sel=='#document' else page.locator('#document').input_value()
+    mode=val if sel=='#renderer' else page.locator('#renderer').input_value()
+    choose_reload(page,sel,val,slug,mode,False)
     assert page.locator(sel).input_value()==val
     assert not page.evaluate('location.search')
     assert page.evaluate('!window.editor')
@@ -111,6 +114,7 @@ with sync_playwright() as pw:
     page.add_init_script(OBSERVE)
     try:
         page.goto(origin+'/wasm-v1/browser-spike/editor.html?fieldBackend=fidget&exactDelay=1800#fidget-cube')
+        wait_controls(page,'fidget-cube','exact-f64',False,require_clean_query=False)
         assert page.locator('#renderer').input_value()=='exact-f64' # ignored raw CI query
         assert page.locator('#renderer option').evaluate_all('(xs)=>xs.map(x=>x.value)')==['exact-f64','fidget','lean']
         cube=ref['fidget-cube-exact-f64'];base=wait(page,'exact-f64','exact-f64',expected=cube['base']['hash'])

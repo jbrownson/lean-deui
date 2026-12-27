@@ -8,6 +8,7 @@ from threading import Thread,Lock
 from pathlib import Path
 from urllib.parse import urlparse
 from playwright.sync_api import sync_playwright
+from field_navigation import choose_reload
 import argparse,json,os,time,hashlib,sys
 sys.path.insert(0,str(Path(__file__).resolve().parent.parent/'browser-spike'))
 from pointer_probe import pointer_probe
@@ -170,10 +171,7 @@ def wait_cnc_renderer(page,mode):
     raise RuntimeError(f'{mode} CNC renderer failed verification: {last}')
 
 def choose_cnc_renderer(page,mode):
-    with page.expect_navigation(wait_until='domcontentloaded',timeout=30000):
-        page.locator('#renderer').select_option(mode)
-    assert not urlparse(page.url).query
-    assert urlparse(page.url).fragment==('fidget-cube' if mode=='exact-f64' else 'fidget-cube~'+mode)
+    choose_reload(page,'#renderer',mode,'fidget-cube',mode,True)
     return wait_cnc_renderer(page,mode)
 
 def corruption_probe(browser,part,label='corruption'):
@@ -232,8 +230,7 @@ try:
         # Every fixture is selected through the real pinned dropdown; no
         # arbitrary URL overrides or separate JavaScript domain application.
         for slug in expected[1:]:
-            with page.expect_navigation(wait_until='domcontentloaded',timeout=30000):
-                page.locator('#document').select_option(slug)
+            choose_reload(page,'#document',slug,slug,'exact-f64',True)
             assert urlparse(page.url).fragment==slug and not urlparse(page.url).query
             if slug=='fidget-cube':
                 assert manifest['defaultRenderer']=='exact-f64'

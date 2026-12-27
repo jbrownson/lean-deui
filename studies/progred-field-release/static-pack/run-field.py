@@ -7,6 +7,7 @@ from threading import Thread
 from urllib.parse import urlparse
 from http.server import SimpleHTTPRequestHandler,ThreadingHTTPServer
 from playwright.sync_api import sync_playwright
+from field_navigation import wait_controls
 
 p=argparse.ArgumentParser();p.add_argument('dist',type=Path);p.add_argument('out',type=Path);args=p.parse_args()
 root=args.dist.resolve();out=args.out.resolve();out.mkdir(parents=True,exist_ok=False)
@@ -52,6 +53,7 @@ def run(browser,doc,mode,audit='audit',corrupt=None):
         # Default exact mode uses no extra fragment. Fidget explicitly selected.
         page.goto(origin+'/wasm-v1/browser-spike/editor.html#'+doc+('~'+mode if mode!='exact-f64' else ''))
         assert page.evaluate('crossOriginIsolated&&typeof SharedArrayBuffer==="function"')
+        wait_controls(page,doc,mode,True)
         assert page.locator('#renderer').input_value()==mode
         deadline=time.monotonic()+1200
         while time.monotonic()<deadline:
