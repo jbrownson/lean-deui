@@ -14,6 +14,16 @@ namespace Deui.Screen
 
 open Deui App
 
+/-- Check the native startup thread and finish its process-local setup,
+before the application can launch headless workers. On macOS this is
+required for Cocoa. The window-open boundary also performs the check. -/
+@[extern "deui_screen_check_entry"]
+opaque checkNativeEntry : IO Unit
+
+/-- Report the actual native entry thread/stack without requiring a display. -/
+@[extern "deui_screen_entry_report"]
+opaque nativeEntryReport : IO String
+
 opaque WindowPointed : NonemptyType
 
 /-- A window, closed when it's dropped or by `close`. -/

@@ -34,6 +34,12 @@ make check-deps    # check only, no provisioning
 make run           # build as needed and open the editor
 ```
 
+The native executable itself selects the macOS process main thread before
+Lean starts its entry point (Cocoa requires this). No environment override
+or launch flag is needed. Trusted compiler subprocesses keep Lean's
+ordinary headless worker execution; the GUI does not export its startup
+override to them.
+
 The window works without launch arguments. Open your GID or ordinary
 Lean source through File → Open; use File → Open Lean workspace to browse
 a trusted source folder after launch. Use the Examples menu for the

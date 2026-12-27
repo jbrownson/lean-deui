@@ -11,6 +11,8 @@ private def check (condition : Bool) (why : String) : IO Unit :=
   unless condition do throw (IO.userError why)
 
 def main (args : List String) : IO Unit := do
+  Screen.checkNativeEntry
+  IO.println (← Screen.nativeEntryReport)
   checkDependencies
   -- These exercise the real embedded fonts, HarfBuzz and ICU, not mocks.
   let text := "office AV"

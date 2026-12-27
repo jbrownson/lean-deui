@@ -5,6 +5,12 @@ open Lake DSL
 private def nativeDlLinkArgs : Array String :=
   if System.Platform.isOSX then #[] else #["-ldl"]
 
+/-- Cocoa requires the process's original OS thread. The Darwin screen
+entry calls Lean's generated main after selecting its same-thread mode.
+Only executables that can actually open native windows use this entry. -/
+private def nativeGuiLinkArgs : Array String :=
+  if System.Platform.isOSX then #["-Wl,-e,_deui_macos_main"] else nativeDlLinkArgs
+
 /-- Native graphics/text headers are selected by the Mac setup receipt.
 Keep the ordinary headless and other-platform targets unchanged, but
 rebuild the C object when the sourced Mac SDK configuration changes. -/
@@ -95,19 +101,19 @@ target libscreen pkg : System.FilePath := do
 lean_exe todo_window where
   root := `Examples.TodoWindow
   moreLinkObjs := #[libscreen]
-  moreLinkArgs := nativeDlLinkArgs
+  moreLinkArgs := nativeGuiLinkArgs
 
 /-- The to-do list with 10,000 items, in a window. -/
 lean_exe todo_long where
   root := `Examples.TodoLong
   moreLinkObjs := #[libscreen]
-  moreLinkArgs := nativeDlLinkArgs
+  moreLinkArgs := nativeGuiLinkArgs
 
 /-- Boxes in a window: forms chosen for its width. -/
 lean_exe boxes_window where
   root := `Examples.Boxes
   moreLinkObjs := #[libscreen]
-  moreLinkArgs := nativeDlLinkArgs
+  moreLinkArgs := nativeGuiLinkArgs
 
 /-- Embedded inputs belong only to the leaf modules that read them with
 `include_str`. Trace the actual bytes, including line endings, because
@@ -186,7 +192,7 @@ lean_exe progred where
   needs := #[sourceWorkspaceOleans]
   supportInterpreter := true
   moreLinkObjs := #[libscreen]
-  moreLinkArgs := nativeDlLinkArgs
+  moreLinkArgs := nativeGuiLinkArgs
 
 /-- Times the editor on files, with no window. -/
 lean_exe progred_measure where
@@ -209,11 +215,13 @@ lean_exe text_widths where
 lean_exe progred_integrity where
   root := `Spike.Integrity
   moreLinkObjs := #[libscreen]
+  moreLinkArgs := if System.Platform.isOSX then #["-Wl,-e,_deui_macos_integrity_main"] else nativeDlLinkArgs
 
 /-- Headless validation of the real desktop dylib loader, and an optional window probe. -/
 lean_exe native_deps_check where
   root := `Spike.NativeDependencies
   moreLinkObjs := #[libscreen]
+  moreLinkArgs := nativeGuiLinkArgs
 
 /-- An isolated experiment in compiler-assisted completion. -/
 lean_exe completion_probe where
@@ -272,7 +280,7 @@ lean_exe progred_web where
 lean_exe raster_window where
   root := `Spike.RasterWindow
   moreLinkObjs := #[libscreen]
-  moreLinkArgs := nativeDlLinkArgs
+  moreLinkArgs := nativeGuiLinkArgs
 
 /-- Import actual Lean syntax trees as editable, lossless GID source blocks. -/
 lean_exe progred_lean where

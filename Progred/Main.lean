@@ -71,6 +71,12 @@ unsafe def main (args : List String) : IO Unit := do
   if let ["--trusted-check-worker", input, output] := args then
     NativeCheck.worker input output
     return
+  Screen.checkNativeEntry
+  -- Private headless regression of this very executable's native entry.
+  if args == ["--native-entry-check"] then
+    IO.println (← Screen.nativeEntryReport)
+    IO.println s!"LEAN_MAIN_USE_THREAD={(← IO.getEnv "LEAN_MAIN_USE_THREAD").getD "<unset>"}"
+    return
   let (benchDraw, cliLibs, file) := parseArgs args
   if args.contains "--source-root" then
     throw (IO.userError "Open Lean workspaces directly from the File menu; no source-root option is needed.")

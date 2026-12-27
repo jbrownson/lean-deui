@@ -31,11 +31,75 @@
 #include <SDL3/SDL.h>
 #ifdef __APPLE__
 #include <SDL3/SDL_metal.h>
+#include <sys/resource.h>
 #endif
 #include <webgpu/webgpu.h>
 #include <thorvg-1/thorvg_capi.h>
 #include "text.h"
 #include "delim.h"
+
+#ifdef __APPLE__
+// Lean 4.34 runs main on an lthread by default. Cocoa's video device
+// refuses that thread. For window-capable targets Lake selects this LC_MAIN
+// entry, before Lean's generated C main chooses its execution thread.
+// The actual compiler subprocesses are headless and keep Lean's ordinary
+// large-stack worker. Keep the OS main stack at the platform's normal limit.
+extern int main(int argc, char** argv);
+static char* ds_previous_main_thread_env;
+static bool ds_main_thread_env_changed;
+
+static int ds_run_gui_main(int argc, char** argv) {
+  const char* previous = getenv("LEAN_MAIN_USE_THREAD");
+  if (!previous || strcmp(previous, "0") != 0) {
+    if (previous && !(ds_previous_main_thread_env = strdup(previous))) {
+      fprintf(stderr, "screen: cannot save Lean startup environment\n");
+      return EXIT_FAILURE;
+    }
+    if (setenv("LEAN_MAIN_USE_THREAD", "0", 1) != 0) {
+      perror("screen: cannot select the macOS main thread");
+      free(ds_previous_main_thread_env);
+      return EXIT_FAILURE;
+    }
+    ds_main_thread_env_changed = true;
+  }
+  return main(argc, argv);
+}
+
+int deui_macos_main(int argc, char** argv) {
+  if ((argc == 5 && strcmp(argv[1], "--trusted-source-worker") == 0) ||
+      (argc == 4 && strcmp(argv[1], "--trusted-check-worker") == 0))
+    return main(argc, argv);
+  return ds_run_gui_main(argc, argv);
+}
+
+// Integrity's save/path checks are headless. Only its optional private
+// clipboard display needs to be on the original process thread.
+int deui_macos_integrity_main(int argc, char** argv) {
+  if (argc == 2 && strcmp(argv[1], "private-display") == 0)
+    return ds_run_gui_main(argc, argv);
+  return main(argc, argv);
+}
+
+// Restore the caller's environment as soon as Lean reaches the GUI entry,
+// before it can spawn compiler subprocesses. This is not a shell or global
+// environment setting. No change is made to headless executable entry.
+static const char* ds_check_entry(void) {
+  if (!pthread_main_np())
+    return "screen: Cocoa windows require the macOS process main thread (native GUI entry not selected)";
+  if (ds_main_thread_env_changed) {
+    int rc = ds_previous_main_thread_env
+      ? setenv("LEAN_MAIN_USE_THREAD", ds_previous_main_thread_env, 1)
+      : unsetenv("LEAN_MAIN_USE_THREAD");
+    if (rc != 0) return "screen: cannot restore Lean startup environment";
+    free(ds_previous_main_thread_env);
+    ds_previous_main_thread_env = NULL;
+    ds_main_thread_env_changed = false;
+  }
+  return NULL;
+}
+#else
+static const char* ds_check_entry(void) { return NULL; }
+#endif
 
 typedef uint32_t u32;
 typedef uint64_t u64;
@@ -54,6 +118,8 @@ static __typeof__(SDL_SetCursor)* ds_SDL_SetCursor;
 static __typeof__(SDL_CreateSystemCursor)* ds_SDL_CreateSystemCursor;
 static __typeof__(SDL_DestroyWindow)* ds_SDL_DestroyWindow;
 #ifdef __APPLE__
+static __typeof__(SDL_GetNumVideoDrivers)* ds_SDL_GetNumVideoDrivers;
+static __typeof__(SDL_GetVideoDriver)* ds_SDL_GetVideoDriver;
 static __typeof__(SDL_Metal_CreateView)* ds_SDL_Metal_CreateView;
 static __typeof__(SDL_Metal_GetLayer)* ds_SDL_Metal_GetLayer;
 static __typeof__(SDL_Metal_DestroyView)* ds_SDL_Metal_DestroyView;
@@ -171,6 +237,8 @@ static bool ds_load(void) {
   ok = ok && (ds_SDL_CreateSystemCursor = (__typeof__(SDL_CreateSystemCursor)*)dlsym(libsdl, "SDL_CreateSystemCursor"));
   ok = ok && (ds_SDL_DestroyWindow = (__typeof__(SDL_DestroyWindow)*)dlsym(libsdl, "SDL_DestroyWindow"));
 #ifdef __APPLE__
+  ok = ok && (ds_SDL_GetNumVideoDrivers = (__typeof__(SDL_GetNumVideoDrivers)*)dlsym(libsdl, "SDL_GetNumVideoDrivers"));
+  ok = ok && (ds_SDL_GetVideoDriver = (__typeof__(SDL_GetVideoDriver)*)dlsym(libsdl, "SDL_GetVideoDriver"));
   ok = ok && (ds_SDL_Metal_CreateView = (__typeof__(SDL_Metal_CreateView)*)dlsym(libsdl, "SDL_Metal_CreateView"));
   ok = ok && (ds_SDL_Metal_GetLayer = (__typeof__(SDL_Metal_GetLayer)*)dlsym(libsdl, "SDL_Metal_GetLayer"));
   ok = ok && (ds_SDL_Metal_DestroyView = (__typeof__(SDL_Metal_DestroyView)*)dlsym(libsdl, "SDL_Metal_DestroyView"));
@@ -284,6 +352,43 @@ static lean_obj_res ds_unit(void) {
   return lean_io_result_mk_ok(lean_box(0));
 }
 
+// Called at the native application's Lean entry, before launching workers;
+// also checked by every actual window-open path.
+lean_obj_res deui_screen_check_entry(void) {
+  const char* error = ds_check_entry();
+  return error ? ds_fail(error) : ds_unit();
+}
+
+lean_obj_res deui_screen_entry_report(void) {
+  const char* error = ds_check_entry();
+  if (error) return ds_fail(error);
+#ifdef __APPLE__
+  struct rlimit limit;
+  if (getrlimit(RLIMIT_STACK, &limit) != 0)
+    return ds_fail("screen: cannot inspect the macOS main stack limit");
+  char report[256];
+  snprintf(report, sizeof report,
+           "macOS process main thread verified; pthread stack %zu bytes; RLIMIT_STACK %llu bytes",
+           pthread_get_stacksize_np(pthread_self()), (unsigned long long)limit.rlim_cur);
+  return lean_io_result_mk_ok(lean_mk_string(report));
+#else
+  return lean_io_result_mk_ok(lean_mk_string("Native entry verified"));
+#endif
+}
+
+static const char* ds_video_driver_error(void) {
+#ifdef __APPLE__
+  int n = ds_SDL_GetNumVideoDrivers();
+  for (int i = 0; i < n; ++i) {
+    const char* driver = ds_SDL_GetVideoDriver(i);
+    if (driver && strcmp(driver, "cocoa") == 0) return NULL;
+  }
+  return "screen: loaded SDL3 has no Cocoa video driver";
+#else
+  return NULL;
+#endif
+}
+
 static lean_obj_res ds_dependency_failure(void) {
 #ifdef __APPLE__
   return ds_fail("screen: SDL3, wgpu-native and ThorVG (libSDL3.0.dylib, libwgpu_native.dylib, libthorvg-1.1.dylib) not all found or compatible");
@@ -295,7 +400,9 @@ static lean_obj_res ds_dependency_failure(void) {
 // Headless diagnostic: run the *same* loader as opening a window, without
 // creating SDL's video context, requesting a GPU or opening a display.
 lean_obj_res deui_screen_check_dependencies(void) {
-  return ds_load() ? ds_unit() : ds_dependency_failure();
+  if (!ds_load()) return ds_dependency_failure();
+  const char* error = ds_video_driver_error();
+  return error ? ds_fail(error) : ds_unit();
 }
 
 static void* ds_mem(void* p) {
@@ -442,9 +549,13 @@ static u32 ds_density(void) {
 // with a WebGPU device for its surface and a ThorVG canvas drawing onto
 // it.
 lean_obj_res deui_window_open(b_lean_obj_arg title, uint32_t width, uint32_t height, uint8_t composition) {
+  const char* entry_error = ds_check_entry();
+  if (entry_error) return ds_fail(entry_error);
   if (!ds_load()) {
     return ds_dependency_failure();
   }
+  const char* driver_error = ds_video_driver_error();
+  if (driver_error) return ds_fail(driver_error);
   if (ds.open || width < 1 || height < 1 || width > 16384 || height > 16384) {
     return ds_fail("screen: one window at a time, and of a sensible size");
   }
