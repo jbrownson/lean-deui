@@ -320,6 +320,121 @@ unsafe def verify (sourcePath basePath out : System.FilePath) : IO Unit := do
   IO.println s!"Verified complete Syntax/source-info for {m.commands.size} commands; {constants.length} normal/direct declarations, type/body/axiom parity; {refs} actual cross-command references; edited semantic false→true; exact diagnostic anchor on invalid identifier."
   IO.FS.writeFile (out / "verified.txt") "true\n"
 
+
+/-! Scoped-import and local-macro compatibility extension. Keep the exact
+same codec and direct compiler; only fixture identity and checks differ. -/
+
+def compatModule : Name := `BootstrapCompat.Consumer
+def compatNames : List Name := [
+  `BootstrapCompat.Consumer.input, `BootstrapCompat.Consumer.score,
+  `BootstrapCompat.Consumer.directNotation, `BootstrapCompat.Consumer.score_law,
+  `BootstrapCompat.Consumer.notation_law]
+
+def compareCompatEnvs (normal direct : Environment) : IO Unit := do
+  for name in compatNames do
+    let a ← constantOf normal name
+    let b ← constantOf direct name
+    check (a.type == b.type && a.levelParams == b.levelParams &&
+      a.value? true == b.value? true) s!"Scoped/macro declaration differs: {name}"
+    let ax ← axiomsOf normal name
+    let bx ← axiomsOf direct name
+    check (ax.all bx.contains && bx.all ax.contains && !bx.contains `sorryAx)
+      s!"Scoped/macro axiom set differs: {name}"
+
+unsafe def evaluateNat (env : Environment) (name : Name) : IO Nat := do
+  let ictx := Parser.mkInputContext "" "<compatibility-semantic-query>"
+  let (value,_) ← commandAction (cmdContext ictx 0) (Command.mkState env {} opts) <|
+    Command.liftTermElabM do
+      let e ← Term.elabTerm (mkIdent name) (some (mkConst ``Nat))
+      Term.synthesizeSyntheticMVarsNoPostponing
+      let e ← instantiateMVars e
+      Meta.evalExpr Nat (mkConst ``Nat) e
+  return value
+
+def editCompatLiteral (doc : Document) : Except String (Document × TokenEdit) := do
+  let mut result := doc
+  let mut edits : List TokenEdit := []
+  for c in ← commandCells doc do
+    let ("command",[p,stx]) ← tagOf (← defnOf doc c) | throw "Malformed compatibility command"
+    let (stx,es) ← rewriteAtom "7" "12" stx
+    if !es.isEmpty then
+      result := {result with cells := result.cells.insert c (tagged "command" [p,stx])}
+      edits := edits ++ es
+  let [e] := edits | throw "Expected one structural input numeral"
+  return (← applyToken result e,e)
+
+unsafe def importCompat (sourcePath outPath : System.FilePath) : IO Unit := do
+  let bytes ← IO.FS.readBinFile sourcePath
+  let some source := String.fromUTF8? bytes | throw (IO.userError "Invalid UTF-8")
+  let (header,commands) ← captureTrusted sourcePath.toString source compatModule
+  let doc ← makeDocument sourcePath.toString compatModule source header commands
+  writeGid outPath doc
+  let decoded ← getOK (decodeDocument (← loadGid outPath))
+  assertCommands header commands decoded
+  checkByteExport decoded bytes
+  IO.println s!"Scoped imports and local macros: complete pre-expansion syntax roundtrip for {commands.size} commands."
+
+unsafe def verifyCompat (sourcePath gidPath out : System.FilePath) : IO Unit := do
+  let bytes ← IO.FS.readBinFile sourcePath
+  let some source := String.fromUTF8? bytes | throw (IO.userError "Invalid UTF-8")
+  let doc ← loadGid gidPath
+  let m ← getOK (decodeDocument doc)
+  check (m.moduleName == compatModule) "Wrong compatibility module identity"
+  checkByteExport m bytes
+  let (header,commands) ← captureTrusted m.file source m.moduleName
+  assertCommands header commands m
+  enableInitializersExecution
+  let some normal ← Elab.runFrontend source opts m.file m.moduleName
+    | throw (IO.userError "Normal scoped/macro source frontend failed")
+  let direct ← compileDecoded m
+  reportErrors direct
+  check (!direct.messages.hasErrors) "Direct scoped/macro GID compilation failed"
+  compareCompatEnvs normal direct.env
+  check ((← evaluateNat direct.env `BootstrapCompat.Consumer.input) == 7 &&
+    (← evaluateNat direct.env `BootstrapCompat.Consumer.score) == 20 &&
+    (← evaluateNat direct.env `BootstrapCompat.Consumer.directNotation) == 15)
+    "Original imported notation / nested macro semantics changed"
+
+  let (changed,edit) ← getOK (editCompatLiteral doc)
+  let editedPath := out / "Consumer.edited.lean.gid"
+  writeGid editedPath changed
+  let edited ← loadGid editedPath
+  let em ← getOK (decodeDocument edited)
+  check (em.decoded.source == source.replace "7" "12") "Unexpected source bytes changed"
+  check ((← getOK (commandCells doc)) == (← getOK (commandCells edited)))
+    "Compatibility edit replaced command identities"
+  check ((← getOK (chunkBytes edited edit.start)) == "12".toUTF8.data.toList)
+    "Edited source anchor did not retain its identity/spelling"
+  let actual ← compileDecoded em
+  reportErrors actual
+  check (!actual.messages.hasErrors) "Edited scoped/macro GID did not elaborate"
+  check ((← evaluateNat actual.env `BootstrapCompat.Consumer.input) == 12 &&
+    (← evaluateNat actual.env `BootstrapCompat.Consumer.score) == 30 &&
+    (← evaluateNat actual.env `BootstrapCompat.Consumer.directNotation) == 20)
+    "Direct edit did not change actual nested macro and notation semantics"
+  enableInitializersExecution
+  let some stock ← Elab.runFrontend em.decoded.source opts em.file em.moduleName
+    | throw (IO.userError "Edited exported stock source failed")
+  compareCompatEnvs stock actual.env
+  check ((← evaluateNat stock `BootstrapCompat.Consumer.score) == 30 &&
+    (← evaluateNat stock `BootstrapCompat.Consumer.directNotation) == 20)
+    "Edited stock semantics did not agree"
+  IO.FS.writeBinFile (out / "original-export.lean") m.decoded.source.toUTF8
+  IO.FS.writeBinFile (out / "edited-export.lean") em.decoded.source.toUTF8
+  IO.FS.writeFile (out / "scoped-macro-verified.txt") "true\n"
+  IO.println "Exact imported scoped notation/local macro syntax, five declaration/type/body/axiom checks, structural input 7→12, nested macro score 20→30, direct notation 15→20."
+
+unsafe def compileCompat (inputPath oleanPath : System.FilePath) : IO Unit := do
+  check (inputPath.toString.endsWith ".lean.gid") "Expected authoritative .lean.gid"
+  check (!(← (inputPath.withExtension "").pathExists)) "Ambiguous authoritative module: both .lean and .lean.gid"
+  let m ← getOK (decodeDocument (← loadGid inputPath))
+  check (m.moduleName == compatModule) "Wrong compatibility logical module identity"
+  let result ← compileDecoded m
+  reportErrors result
+  check (!result.messages.hasErrors) "GID scoped/macro module did not elaborate"
+  Lean.writeModule result.env oleanPath
+  IO.println s!"Wrote checked compatibility module {m.moduleName} directly from GID Syntax."
+
 end GidBootstrap
 
 open GidBootstrap
@@ -367,7 +482,19 @@ unsafe def main (args : List String) : IO Unit := do
         | throw (IO.userError "Normal Lean source did not elaborate")
       IO.println "Wrote actual checked module Progred.Toolpaths using standard Lean text frontend."
     else throw (IO.userError "Expected .lean or .lean.gid")
+  | ["import-compat",sourcePath,gidPath,"--trusted"] =>
+    enableInitializersExecution
+    initSearchPath (← findSysroot) [".lake/build/lib/lean"]
+    importCompat sourcePath gidPath
+  | ["verify-compat",sourcePath,gidPath,outPath,"--trusted"] =>
+    enableInitializersExecution
+    initSearchPath (← findSysroot) [".lake/build/lib/lean"]
+    verifyCompat sourcePath gidPath outPath
+  | ["compile-compat",gidPath,oleanPath,"--trusted"] =>
+    enableInitializersExecution
+    initSearchPath (← findSysroot) [".lake/build/lib/lean"]
+    compileCompat gidPath oleanPath
   | ["export",gidPath,outPath] =>
     let m ← getOK (decodeDocument (← loadGid gidPath))
     IO.FS.writeBinFile outPath m.decoded.source.toUTF8
-  | _ => throw (IO.userError "bootstrap_probe import SOURCE GID --trusted | verify SOURCE GID OUTDIR --trusted | compile SOURCE.lean|SOURCE.lean.gid OLEAN --trusted | export GID SOURCE")
+  | _ => throw (IO.userError "bootstrap_probe import SOURCE GID --trusted | verify SOURCE GID OUTDIR --trusted | compile SOURCE.lean|SOURCE.lean.gid OLEAN --trusted | import-compat SOURCE GID --trusted | verify-compat SOURCE GID OUTDIR --trusted | compile-compat GID OLEAN --trusted | export GID SOURCE")

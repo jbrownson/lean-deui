@@ -8,8 +8,9 @@ structures, computed projections and transformations; programming is a useful
 application of the editor, not its definition.
 
 The goal of Slim is to make formal expressions pleasant to **read**, even
-when an LLM writes them. Its Lean-like notation retains occurrence identity
-and structural editing. The Plain and Raw modes show the underlying graph
+when an LLM writes them. Its notation retains occurrence identity and structural editing. The
+projection is distinct from the source language: richer visual forms can be
+introduced without redefining Lean. The Plain and Raw modes show the underlying graph
 instead of requiring notation to carry every implementation detail.
 
 ## Try the examples
@@ -66,10 +67,31 @@ See [Fidget](fidget-backend.md), [choices](choice-controls.md) and
 
 Source import uses Lean's real parser and, only with trusted elaboration,
 its resolved reference information. The source graph is exact and export
-does not rely on a hidden copy of the original input. It is not yet a
-self-hosted graph elaborator for every Lean construct; the elaborated
-reference graph is a snapshot until re-imported. A source check exports the
-current graph and checks that spelling using the real Lean frontend.
+does not rely on a hidden copy of the original input. The editor's imported
+source-reader reference graph is a snapshot until re-imported; it does not
+re-elaborate source in the browser. A source check exports the current graph
+and checks that spelling using the real Lean frontend.
+
+### Mixed `.lean` and `.lean.gid` (compiler study)
+
+The goal is another encoding of Lean, not another language. Source authority
+is per module: ordinary `.lean` remains supported; `Foo.lean.gid` can hold a
+GID encoding of pre-expansion Lean command syntax (including source information,
+identifiers and stable cell identities). Both routes reach the real Lean
+elaborator. Ambiguous simultaneous authority is rejected. Ordinary `.olean`
+artifacts connect the two source encodings; ordinary Lean tools need no GID
+support to import compiled modules or build an exported plain `.lean` file.
+
+The isolated [bootstrap study](../studies/progred-gid-bootstrap/README.md)
+verified this on the actual `Progred/Toolpaths.lean`: complete syntax roundtrip
+for 24 commands, 20 declaration types/bodies/axioms matched, 41 actual references,
+one structural tolerance literal edit, precise invalid-identifier diagnostics,
+ordinary downstream import of direct `.olean` outputs, and independent stock
+Lean compilation of the clean edited export. See [the checked run](https://github.com/jbrownson/lean-deui/actions/runs/52043356757).
+This is not yet a full Lake source-discovery integration or a self-hosted editor.
+Support for every macro, notation, tactic and module configuration is not implied.
+The clean source export preserves untouched spelling; Progred-specific stable
+IDs and projection settings need separate optional metadata to round-trip.
 
 ## Test the code
 

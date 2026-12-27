@@ -192,8 +192,10 @@ module does.
 ## Progred
 
 `Progred/` is a projectional editor on deui: the core of
-[Progred](https://github.com/jbrownson/progred), in Lean, with Skinny, a
-subset of Lean, as its language in place of Grap. It's a separate library that depends
+[Progred](https://github.com/jbrownson/progred), in Lean. Slim is a read-first structured projection; the existing Skinny
+notebook encoding covers a practical subset of Lean forms. A separate
+bootstrap study encodes ordinary Lean's parser syntax in GID and feeds it
+directly to the same Lean elaborator, rather than defining a new language. It's a separate library that depends
 on `Deui`, never the reverse. `docs/progred-port.md` says what the Rust
 version does, what this one decides, and what isn't here yet. `docs/laws.md`
 is a draft of laws the editor might be held to, as Lean statements with

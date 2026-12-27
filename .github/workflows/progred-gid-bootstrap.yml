@@ -169,6 +169,82 @@ jobs:
           stage_import "$base/evidence/exported-module" "$RUNNER_TEMP/gid-import-exported-module"
           LEAN_PATH="$RUNNER_TEMP/gid-import-exported-module:$lib" lean evidence/DownstreamEdited.lean 2>&1 | tee evidence/downstream-plain-lean.log
           printf 'true\n' > evidence/mixed-module-verified.txt
+      - name: Imported scoped notation and local macro compatibility
+        working-directory: bootstrap-native
+        run: |
+          set -euo pipefail
+          base="$PWD"
+          lib="$base/.lake/build/lib/lean"
+          probe=.lake/build/bin/bootstrap_probe
+          src="$GITHUB_WORKSPACE/studies/progred-gid-bootstrap/compat"
+          mkdir -p BootstrapCompat "$lib/BootstrapCompat" evidence/compat
+          cp "$src/Provider.lean" BootstrapCompat/Provider.lean
+          cp "$src/Consumer.lean" BootstrapCompat/Consumer.lean
+          test ! -e "$lib/BootstrapCompat/Consumer.olean"
+          LEAN_PATH="$lib" lean -o "$lib/BootstrapCompat/Provider.olean" BootstrapCompat/Provider.lean 2>&1 | tee evidence/compat/provider-stock.log
+          test -s "$lib/BootstrapCompat/Provider.olean"
+          cp BootstrapCompat/Provider.lean evidence/compat/Provider.lean
+          sha256sum BootstrapCompat/Provider.lean BootstrapCompat/Consumer.lean "$lib/BootstrapCompat/Provider.olean" > evidence/compat/provider-input-sha256.txt
+          "$probe" import-compat BootstrapCompat/Consumer.lean BootstrapCompat/Consumer.lean.gid --trusted 2>&1 | tee evidence/compat/import.log
+          "$probe" verify-compat BootstrapCompat/Consumer.lean BootstrapCompat/Consumer.lean.gid evidence/compat --trusted 2>&1 | tee evidence/compat/verify.log
+          test "$(cat evidence/compat/scoped-macro-verified.txt)" = true
+          cmp BootstrapCompat/Consumer.lean evidence/compat/original-export.lean
+          cp BootstrapCompat/Consumer.lean.gid evidence/compat/Consumer.lean.gid
+          if "$probe" compile-compat BootstrapCompat/Consumer.lean.gid evidence/compat/collision.olean --trusted > evidence/compat/collision.log 2>&1; then
+            echo 'Duplicate compatibility source authority was accepted'; exit 1
+          fi
+          grep -F 'Ambiguous authoritative module' evidence/compat/collision.log
+          test ! -e evidence/compat/collision.olean
+          mv BootstrapCompat/Consumer.lean evidence/compat/normal-source.lean
+          test ! -e BootstrapCompat/Consumer.lean
+          mkdir -p evidence/compat/direct-original/BootstrapCompat evidence/compat/direct-edited/BootstrapCompat
+          mkdir -p evidence/compat/edited-module/BootstrapCompat evidence/compat/exported/BootstrapCompat
+          cp evidence/compat/Consumer.edited.lean.gid evidence/compat/edited-module/BootstrapCompat/Consumer.lean.gid
+          "$probe" compile-compat BootstrapCompat/Consumer.lean.gid evidence/compat/direct-original/BootstrapCompat/Consumer.olean --trusted 2>&1 | tee evidence/compat/direct-original.log
+          "$probe" compile-compat evidence/compat/edited-module/BootstrapCompat/Consumer.lean.gid evidence/compat/direct-edited/BootstrapCompat/Consumer.olean --trusted 2>&1 | tee evidence/compat/direct-edited.log
+          test -s evidence/compat/direct-original/BootstrapCompat/Consumer.olean
+          test -s evidence/compat/direct-edited/BootstrapCompat/Consumer.olean
+          test ! -e "$lib/BootstrapCompat/Consumer.olean"
+          "$probe" export evidence/compat/edited-module/BootstrapCompat/Consumer.lean.gid evidence/compat/exported/BootstrapCompat/Consumer.lean
+          cmp evidence/compat/exported/BootstrapCompat/Consumer.lean evidence/compat/edited-export.lean
+          (
+            cd evidence/compat/exported
+            LEAN_PATH="$lib" lean -o BootstrapCompat/Consumer.olean BootstrapCompat/Consumer.lean
+          ) 2>&1 | tee evidence/compat/plain-lean-export-build.log
+          test -s evidence/compat/exported/BootstrapCompat/Consumer.olean
+          cat > evidence/compat/DownstreamOriginal.lean <<'EOF'
+          import BootstrapCompat.Consumer
+          open scoped BootstrapCompat
+          open BootstrapCompat.Consumer
+          example : input = 7 := rfl
+          example : score = 20 := rfl
+          example : directNotation = 15 := rfl
+          example : score = (input + input) + 2*3 := score_law
+          example : directNotation = input + 2*4 := notation_law
+          example : (2 <+> 4) = 10 := rfl
+          example : (providerTwice! 9) = 18 := rfl
+          example : (consumerBoost! 5) = 16 := rfl
+          EOF
+          cat > evidence/compat/DownstreamEdited.lean <<'EOF'
+          import BootstrapCompat.Consumer
+          open scoped BootstrapCompat
+          open BootstrapCompat.Consumer
+          example : input = 12 := rfl
+          example : score = 30 := rfl
+          example : directNotation = 20 := rfl
+          example : score = (input + input) + 2*3 := score_law
+          example : directNotation = input + 2*4 := notation_law
+          example : (2 <+> 4) = 10 := rfl
+          example : (providerTwice! 9) = 18 := rfl
+          example : (consumerBoost! 5) = 16 := rfl
+          EOF
+          # The same ordinary provider artifact is used, and no alternate
+          # source authority or Consumer artifact exists in the base import path.
+          LEAN_PATH="$base/evidence/compat/direct-original:$lib" lean evidence/compat/DownstreamOriginal.lean 2>&1 | tee evidence/compat/downstream-direct-original.log
+          LEAN_PATH="$base/evidence/compat/direct-edited:$lib" lean evidence/compat/DownstreamEdited.lean 2>&1 | tee evidence/compat/downstream-direct-edited.log
+          LEAN_PATH="$base/evidence/compat/exported:$lib" lean evidence/compat/DownstreamEdited.lean 2>&1 | tee evidence/compat/downstream-stock-edited.log
+          sha256sum "$lib/BootstrapCompat/Provider.olean" evidence/compat/direct-original/BootstrapCompat/Consumer.olean evidence/compat/direct-edited/BootstrapCompat/Consumer.olean evidence/compat/exported/BootstrapCompat/Consumer.olean > evidence/compat/artifact-sha256.txt
+          printf 'true\n' > evidence/compat/scoped-macro-mixed-verified.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:
