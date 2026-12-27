@@ -77,7 +77,7 @@ meson compile -C "$base/thorvg-build" -j 2
 meson install -C "$base/thorvg-build"
 for library in libSDL3.0.dylib libwgpu_native.dylib libthorvg-1.1.dylib; do
   test -f "$prefix/lib/$library"
-  lipo -verify_arch arm64 "$prefix/lib/$library"
+  lipo "$prefix/lib/$library" -verify_arch arm64
   otool -L "$prefix/lib/$library"
 done
 # The ThorVG library must link the same dynamic WebGPU implementation.

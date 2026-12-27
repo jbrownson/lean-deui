@@ -50,7 +50,7 @@ jobs:
           brew list --versions harfbuzz icu4c@78 | tee evidence/text-versions.txt
           lake build progred progred_play progred_lean progred_integrity native_deps_check
           file .lake/build/bin/{progred,progred_play,progred_lean,native_deps_check} | tee evidence/architecture.txt
-          lipo -verify_arch arm64 .lake/build/bin/progred
+          lipo .lake/build/bin/progred -verify_arch arm64
           otool -L .lake/build/bin/progred | tee evidence/editor-links.txt
           .lake/build/bin/native_deps_check | tee evidence/native-deps.txt
           .lake/build/bin/progred_integrity | tee evidence/integrity.txt
