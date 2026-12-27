@@ -1,8 +1,6 @@
 name: Progred actual browser SWEEP1 ideal-surface study
 on:
-  push:
-    branches: [dot/complete-progred]
-    paths: ['.github/workflows/progred-ideal-sweep-web.yml', 'studies/progred-ideal-sweep-web/**']
+  workflow_call:
   workflow_dispatch:
 permissions:
   contents: read

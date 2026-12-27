@@ -1,0 +1,90 @@
+{
+  "jobs": {
+    "native_cam": [
+      ".github/workflows/progred-native-cam.yml",
+      "lakefile.lean",
+      "lean-toolchain",
+      "Progred/**",
+      "Spike/CADCheck.lean",
+      "Spike/CAMMemoCheck.lean",
+      "Spike/ColumnCheck.lean",
+      "Spike/StockMemoCheck.lean",
+      "Spike/StockMemoChecks.lean",
+      "Spike/ProgressiveInputCheck.lean",
+      "Spike/ProgressiveScheduleCheck.lean",
+      "Spike/Play.lean",
+      "examples/fidget-cube.gid",
+      "examples/fidget-cube-ideal.gid",
+      "Spike/IdealSweepChecks.lean",
+      "studies/progred-ideal-sweep-editor/scene-probe.py"
+    ],
+    "authoritative": [
+      ".github/workflows/progred-lean-authoritative.yml",
+      "Progred/LeanSyntax.lean",
+      "Progred/LeanCompile.lean",
+      "Progred/LeanAuthoritative.lean",
+      "Progred/LeanImportMain.lean",
+      "Progred/LeanData.lean",
+      "Progred/Main.lean",
+      "Progred/Outside.lean",
+      "Progred/StockRender.lean",
+      "Progred/Skinny.lean",
+      "Progred/Boxed.lean",
+      "Spike/LeanAuthoritativeCheck.lean",
+      "Spike/Play.lean",
+      "lakefile.lean"
+    ],
+    "wasm": [
+      ".github/workflows/progred-wasm.yml",
+      "studies/wasm-port/**",
+      "!studies/wasm-port/text-port/**",
+      "!studies/wasm-port/recovery/WasmDomainChecks.lean",
+      "!studies/wasm-port/recovery/domain-compatibility.py",
+      "!studies/wasm-port/recovery/WasmSourceChecks.lean",
+      "!studies/wasm-port/recovery/source-reader-compatibility.py",
+      "studies/browser-text/core.js",
+      "studies/browser-text/library.js",
+      "studies/browser-text/lean-bridge.c",
+      "Progred/Cards.lean",
+      "Progred/Display.lean",
+      "Progred/LeanData.lean",
+      "Progred/Boxed.lean",
+      "Progred/NativeField.lean",
+      "Progred/ProgressiveRaster.lean",
+      "Spike/ProgressiveScheduleCheck.lean",
+      "Progred/CAD.lean",
+      "Progred/ColumnSpecialization.lean",
+      "Progred/StockRender.lean",
+      "Progred/IdealSweep.lean",
+      "Progred/IdealField.lean",
+      "Progred/Toolpaths.lean",
+      "Progred/Symbolic.lean",
+      "Progred/Prelude.lean",
+      "Progred/Builtin.lean",
+      "Progred/Skinny.lean",
+      "Progred/Outside.lean",
+      "Progred/GidText/Token.lean",
+      "Spike/StockMemoChecks.lean",
+      "examples/fidget-cube.gid"
+    ]
+  },
+  "forceAll": [
+    ".github/workflows/progred-production-gate.yml",
+    "studies/ci-routing/route.py",
+    "studies/ci-routing/production.json"
+  ],
+  "ignoreExactTriggerMigration": {
+    ".github/workflows/progred-native-cam.yml": {
+      "beforeBlob": "05b3c1c4fc98c5b1e31c4839ce31a0a13fe7d097",
+      "afterBlob": "6767d56921b747d9a29b4e2e62553a26182bf968"
+    },
+    ".github/workflows/progred-lean-authoritative.yml": {
+      "beforeBlob": "b10bed296d0734354954802ce8fb10b5ac8a8680",
+      "afterBlob": "6cebc2aaa4ea427ad041e1a795b4dcef042f5777"
+    },
+    ".github/workflows/progred-wasm.yml": {
+      "beforeBlob": "47d595472567e41676a97551b4c552bd04b735c8",
+      "afterBlob": "7781f067893a86c7fa82f25c2e586902e0361c3d"
+    }
+  }
+}

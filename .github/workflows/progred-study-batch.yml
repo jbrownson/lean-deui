@@ -1,0 +1,52 @@
+name: Progred selected studies
+on:
+  push:
+    branches: [dot/complete-progred]
+    paths:
+      - '.github/workflows/progred-analytic-light-study.yml'
+      - 'studies/progred-analytic-light/**'
+      - '.github/workflows/progred-slim-disclosure.yml'
+      - 'studies/progred-slim-disclosure/**'
+      - '.github/workflows/progred-ideal-sweep-web.yml'
+      - 'studies/progred-ideal-sweep-web/**'
+      - 'studies/progred-safari-field-release/**'
+      - '.github/workflows/progred-safari-field-release.yml'
+      - '.github/workflows/progred-study-batch.yml'
+      - 'studies/ci-routing/route.py'
+      - 'studies/ci-routing/studies.json'
+      - 'studies/ci-routing/request.json'
+permissions:
+  contents: read
+  actions: read # actual pinned Safari artifact retrieval already requires this
+# Keep each study's existing job/concurrency/artifact rules exactly.
+jobs:
+  route:
+    if: github.ref == 'refs/heads/dot/complete-progred'
+    runs-on: ubuntu-24.04
+    outputs:
+      analytic_light: ${{ steps.paths.outputs.analytic_light }}
+      slim_disclosure: ${{ steps.paths.outputs.slim_disclosure }}
+      ideal_web: ${{ steps.paths.outputs.ideal_web }}
+      safari_field: ${{ steps.paths.outputs.safari_field }}
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0, persist-credentials: false}
+      - name: Select changed or explicitly requested studies
+        id: paths
+        run: python3 studies/ci-routing/route.py studies
+  analytic-light:
+    needs: route
+    if: needs.route.outputs.analytic_light == 'true'
+    uses: ./.github/workflows/progred-analytic-light-study.yml
+  slim-disclosure:
+    needs: route
+    if: needs.route.outputs.slim_disclosure == 'true'
+    uses: ./.github/workflows/progred-slim-disclosure.yml
+  ideal-web:
+    needs: route
+    if: needs.route.outputs.ideal_web == 'true'
+    uses: ./.github/workflows/progred-ideal-sweep-web.yml
+  safari-field:
+    needs: route
+    if: needs.route.outputs.safari_field == 'true'
+    uses: ./.github/workflows/progred-safari-field-release.yml

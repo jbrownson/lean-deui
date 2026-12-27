@@ -1,24 +1,6 @@
 name: Progred native typed CAD/CAM regression
 on:
-  push:
-    branches: [dot/complete-progred]
-    paths:
-      - '.github/workflows/progred-native-cam.yml'
-      - 'lakefile.lean'
-      - 'lean-toolchain'
-      - 'Progred/**'
-      - 'Spike/CADCheck.lean'
-      - 'Spike/CAMMemoCheck.lean'
-      - 'Spike/ColumnCheck.lean'
-      - 'Spike/StockMemoCheck.lean'
-      - 'Spike/StockMemoChecks.lean'
-      - 'Spike/ProgressiveInputCheck.lean'
-      - 'Spike/ProgressiveScheduleCheck.lean'
-      - 'Spike/Play.lean'
-      - 'examples/fidget-cube.gid'
-      - 'examples/fidget-cube-ideal.gid'
-      - 'Spike/IdealSweepChecks.lean'
-      - 'studies/progred-ideal-sweep-editor/scene-probe.py'
+  workflow_call:
   workflow_dispatch:
 permissions:
   contents: read

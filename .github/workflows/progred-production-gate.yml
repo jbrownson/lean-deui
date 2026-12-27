@@ -1,0 +1,102 @@
+name: Progred production gates
+on:
+  push:
+    branches: [dot/complete-progred]
+permissions:
+  contents: read
+# No additional parent concurrency group: preserve each strict reusable
+# child's existing distinct group, without cancelling unrelated pending gates.
+jobs:
+  route:
+    if: github.ref == 'refs/heads/dot/complete-progred'
+    runs-on: ubuntu-24.04
+    outputs:
+      native_cam: ${{ steps.paths.outputs.native_cam }}
+      authoritative: ${{ steps.paths.outputs.authoritative }}
+      wasm: ${{ steps.paths.outputs.wasm }}
+      preflight: ${{ steps.paths.outputs.preflight }}
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0, persist-credentials: false}
+      - name: Select exact original production gate paths
+        id: paths
+        run: python3 studies/ci-routing/route.py production
+  preflight:
+    needs: route
+    if: needs.route.outputs.preflight == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      LEAN_NUM_THREADS: "2"
+      PREFLIGHT_NATIVE_CAM: ${{ needs.route.outputs.native_cam }}
+      PREFLIGHT_AUTHORITATIVE: ${{ needs.route.outputs.authoritative }}
+      PREFLIGHT_WASM: ${{ needs.route.outputs.wasm }}
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - name: Native Lean prerequisites
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends build-essential zstd libharfbuzz-dev libicu-dev pkg-config
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/lean-4.34.0-linux.tar.zst
+          key: lean-native-caaa98356098c85dc0fcbbd28e1ec66f39eb6551829972b752ff20e1286b646b
+      - name: Exact official Lean toolchain
+        run: |
+          set -euo pipefail
+          test "$(cat lean-toolchain)" = 'leanprover/lean4:v4.34.0'
+          archive="$RUNNER_TEMP/lean-4.34.0-linux.tar.zst"
+          if [ ! -f "$archive" ]; then
+            curl --fail --location --retry 3 https://github.com/leanprover/lean4/releases/download/v4.34.0/lean-4.34.0-linux.tar.zst --output "$archive"
+          fi
+          echo "caaa98356098c85dc0fcbbd28e1ec66f39eb6551829972b752ff20e1286b646b  $archive" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/lean-native"
+          tar --zstd -xf "$archive" -C "$RUNNER_TEMP/lean-native" --strip-components=1
+          "$RUNNER_TEMP/lean-native/bin/lean" --version | grep -F 'version 4.34.0'
+          echo "$RUNNER_TEMP/lean-native/bin" >> "$GITHUB_PATH"
+      - name: Shared native elaboration/proof preflight before expensive gates
+        run: |
+          set -euo pipefail
+          mkdir -p production-preflight-evidence
+          git rev-parse HEAD > production-preflight-evidence/source-commit.txt
+          targets=(Progred +Progred.Main:olean +Progred.SlimChecks:olean)
+          if [ "$PREFLIGHT_NATIVE_CAM" = true ]; then
+            targets+=(+Spike.CADCheck:olean +Spike.CAMMemoCheck:olean +Spike.ColumnCheck:olean +Spike.StockMemoCheck:olean +Spike.StockMemoChecks:olean +Spike.ProgressiveInputCheck:olean +Spike.ProgressiveScheduleCheck:olean +Spike.IdealSweepChecks:olean +Spike.Play:olean +Progred.WebMain:olean)
+          fi
+          if [ "$PREFLIGHT_AUTHORITATIVE" = true ]; then
+            targets+=(+Progred.LeanImportMain:olean +Spike.LeanAuthoritativeCheck:olean +Spike.ToolpathCheck:olean +Spike.Play:olean)
+          fi
+          if [ "$PREFLIGHT_WASM" = true ]; then
+            targets+=(+Progred.Outside:olean +Progred.Prelude:olean)
+          fi
+          printf '%s\n' "${targets[@]}" > production-preflight-evidence/targets.txt
+          # OLean facets are real elaboration/proof checking, not text lint.
+          # Native/Wasm runtime and release checks still run independently.
+          lake build "${targets[@]}" 2>&1 | tee production-preflight-evidence/build.log
+          ! grep -Ei 'warning:.*declaration uses .sorry.' production-preflight-evidence/build.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: progred-production-preflight-evidence
+          retention-days: 3
+          if-no-files-found: warn
+          path: production-preflight-evidence/
+  native-cam:
+    needs: [route,preflight]
+    if: always() && !cancelled() && needs.route.result == 'success' && (needs.preflight.result == 'success' || needs.preflight.result == 'skipped') && needs.route.outputs.native_cam == 'true'
+    uses: ./.github/workflows/progred-native-cam.yml
+  authoritative:
+    needs: [route,preflight]
+    if: always() && !cancelled() && needs.route.result == 'success' && (needs.preflight.result == 'success' || needs.preflight.result == 'skipped') && needs.route.outputs.authoritative == 'true'
+    uses: ./.github/workflows/progred-lean-authoritative.yml
+  wasm:
+    needs: [route,preflight]
+    if: always() && !cancelled() && needs.route.result == 'success' && (needs.preflight.result == 'success' || needs.preflight.result == 'skipped') && needs.route.outputs.wasm == 'true'
+    uses: ./.github/workflows/progred-wasm.yml
+    with:
+      profile: current
+      text_backend: browser
+      domain_fixtures: false
+      source_reader: false
+      aot_object_cache: false

@@ -1,22 +1,6 @@
 name: Native authoritative Lean graph CLI and editor
 on:
-  push:
-    branches: [dot/complete-progred]
-    paths:
-      - '.github/workflows/progred-lean-authoritative.yml'
-      - 'Progred/LeanSyntax.lean'
-      - 'Progred/LeanCompile.lean'
-      - 'Progred/LeanAuthoritative.lean'
-      - 'Progred/LeanImportMain.lean'
-      - 'Progred/LeanData.lean'
-      - 'Progred/Main.lean'
-      - 'Progred/Outside.lean'
-      - 'Progred/StockRender.lean'
-      - 'Progred/Skinny.lean'
-      - 'Progred/Boxed.lean'
-      - 'Spike/LeanAuthoritativeCheck.lean'
-      - 'Spike/Play.lean'
-      - 'lakefile.lean'
+  workflow_call:
   workflow_dispatch:
 permissions:
   contents: read

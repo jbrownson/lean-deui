@@ -1,15 +1,12 @@
 name: Progred exact analytic release WebKit compatibility
 on:
-  push:
-    branches: [dot/complete-progred]
-    paths:
-      - 'studies/progred-safari-field-release/**'
-      - '.github/workflows/progred-safari-field-release.yml'
+  workflow_call:
 permissions:
   contents: read
   actions: read
 jobs:
   production-bytes:
+    if: github.ref == 'refs/heads/dot/complete-progred'
     strategy:
       fail-fast: false
       matrix:

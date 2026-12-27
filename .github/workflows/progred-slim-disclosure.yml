@@ -1,10 +1,6 @@
 name: Progred isolated Slim disclosure and signature hierarchy study
 on:
-  push:
-    branches: [dot/complete-progred]
-    paths:
-      - '.github/workflows/progred-slim-disclosure.yml'
-      - 'studies/progred-slim-disclosure/**'
+  workflow_call:
   workflow_dispatch:
 permissions:
   contents: read

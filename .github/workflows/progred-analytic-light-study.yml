@@ -1,10 +1,6 @@
 name: Native exact analytic light memo study
 on:
-  push:
-    branches: [dot/complete-progred]
-    paths:
-      - '.github/workflows/progred-analytic-light-study.yml'
-      - 'studies/progred-analytic-light/**'
+  workflow_call:
   workflow_dispatch:
 permissions:
   contents: read

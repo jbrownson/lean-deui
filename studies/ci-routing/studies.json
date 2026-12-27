@@ -1,0 +1,44 @@
+{
+  "jobs": {
+    "analytic_light": [
+      ".github/workflows/progred-analytic-light-study.yml",
+      "studies/progred-analytic-light/**"
+    ],
+    "slim_disclosure": [
+      ".github/workflows/progred-slim-disclosure.yml",
+      "studies/progred-slim-disclosure/**"
+    ],
+    "ideal_web": [
+      ".github/workflows/progred-ideal-sweep-web.yml",
+      "studies/progred-ideal-sweep-web/**"
+    ],
+    "safari_field": [
+      "studies/progred-safari-field-release/**",
+      ".github/workflows/progred-safari-field-release.yml"
+    ]
+  },
+  "forceAll": [
+    ".github/workflows/progred-study-batch.yml",
+    "studies/ci-routing/route.py",
+    "studies/ci-routing/studies.json"
+  ],
+  "marker": "studies/ci-routing/request.json",
+  "ignoreExactTriggerMigration": {
+    ".github/workflows/progred-analytic-light-study.yml": {
+      "beforeBlob": "0d9e68b0ecacced0616646b2b625edac84a55798",
+      "afterBlob": "ff25cd4c69816548ee1f54b969af3d29f3a0b759"
+    },
+    ".github/workflows/progred-slim-disclosure.yml": {
+      "beforeBlob": "438831c58cfd0a92319b90c6403aeb61755c8747",
+      "afterBlob": "a021916eff5e0457ec951a9851b81be8a2499bf1"
+    },
+    ".github/workflows/progred-ideal-sweep-web.yml": {
+      "beforeBlob": "2f4ff28787bf37533067478e322ab119b371e132",
+      "afterBlob": "399a3eaa91597e1c44d5f87b089a28f0a8a5176c"
+    },
+    ".github/workflows/progred-safari-field-release.yml": {
+      "beforeBlob": "6a2f681600af8021fc7c2eb2f6ca31c85eb54dc3",
+      "afterBlob": "0baf5dc605e4dab541f1082b0c1ab5a988d4f3ce"
+    }
+  }
+}
