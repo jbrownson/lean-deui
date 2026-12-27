@@ -66,6 +66,18 @@ jobs:
           set -euo pipefail
           mkdir -p evidence
           time make 2>&1 | tee evidence/launcher-cold.txt
+          # Even a successful concurrent build may have raced writes to the
+          # same module files. A cold build must elaborate each module once.
+          python3 - <<'PYMODULES'
+          import collections, pathlib, re
+          log = pathlib.Path("evidence/launcher-cold.txt").read_text()
+          names = re.findall(r"\bBuilt ((?:Deui|Progred|Embedded)(?:\.[\w]+)*) \(", log)
+          counts = collections.Counter(names)
+          assert counts, "No module builds found in cold build log"
+          duplicates = {name: n for name, n in counts.items() if n != 1}
+          assert not duplicates, f"Duplicate module builds: {duplicates}"
+          print(f"Cold build: {len(counts)} modules, each elaborated once")
+          PYMODULES
           make check-deps | tee evidence/launcher-deps-check.txt
           test -x .lake/build/bin/progred
           # These imported artifacts are outside Main's ordinary closure.

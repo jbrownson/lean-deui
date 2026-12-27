@@ -176,13 +176,23 @@ Lean's compiler. Ensure the proof libraries and the remaining direct
 source imports have their Lean artifacts, without linking auxiliary
 executables. These are runtime files, not static inputs to Main, so
 changing an unrelated proof must not by itself recompile or relink Main.
-Every job must succeed before we supply the order-only trace. -/
+Every job must succeed before we supply the order-only trace.
+Resolve and fetch the typed facets in the calling FetchM, so Lake's
+memoization of recursive module jobs is single-threaded. In Lake 4.34,
+PartialBuildKey.fetchIn of an explicit facet uses an asynchronous
+Job.bindM; overlapping import graphs can schedule the same module
+twice. This only changes discovery: the compiler jobs remain parallel. -/
 target sourceWorkspaceOleans pkg : Unit := do
-  let keys : Array PartialBuildKey := #[
-    `@/Deui, `@/Progred, `+Deui.WebWire:olean, `+Progred.CamExport:olean,
-    `+Progred.LeanMixedPlan:olean, `+Progred.LeanSidecar:olean]
-  let jobs ← keys.mapM (fun key => key.fetchIn pkg)
-  (Job.mixArray jobs).mapM fun _ => do
+  let mut job := Job.nil
+  for name in #[`Deui, `Progred] do
+    let some lib := pkg.findLeanLib? name
+      | error s!"source workspace library not found: {name}"
+    job := job.mix (← lib.leanArts.fetch)
+  for name in #[`Deui.WebWire, `Progred.CamExport, `Progred.LeanMixedPlan, `Progred.LeanSidecar] do
+    let some mod := pkg.findModule? name
+      | error s!"source workspace module not found: {name}"
+    job := job.mix (← mod.leanArts.fetch)
+  job.mapM fun _ => do
     newTrace "source workspace available"
     pure ()
 
