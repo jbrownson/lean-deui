@@ -42,7 +42,8 @@ partial def tagOuter (id : Nat) (stx : Syntax) : Syntax :=
   | .ident i r v p => .ident (fresh i) r v p
   | .missing => .missing
 
-/-- Lean's core library, loaded, and Skinny's prelude if it was found. -/
+/-- Lean's core library with Skinny's prelude in the ordinary runtime.
+A deliberately core-only experiment may omit the document prelude. -/
 structure Runtime where
   env : Environment
   prelude : Bool
@@ -55,20 +56,62 @@ def Runtime.imports (found fullLean : Bool) : Array Import :=
   #[{ module := `Init }] ++ (if fullLean then #[{ module := `Lean }] else #[]) ++
     (if found then #[{ module := `Progred.Prelude }] else #[])
 
-/-- Loads Lean's core library, from the toolchain this program was built
-with, and Skinny's prelude, from beside this program: the library its
-build made (`.lake/build/lib/lean`, with the program in `.lake/build/bin`).
-Without the prelude, code runs that doesn't use it. Takes a few hundred
-milliseconds. -/
+/-- The module tree is relative to the actual native executable, not the
+current directory. In particular, launching an executable from a source
+workspace must not silently fetch a different Progred library from there. -/
+def Runtime.moduleRoot : IO System.FilePath := do
+  let app ← IO.appPath
+  let some base := app.parent.bind (·.parent)
+    | throw (IO.userError s!"Cannot locate Progred runtime modules beside {app}")
+  return base / "lib" / "lean"
+
+/-- Locate the exact installed Lean runtime. Keep the original error in a
+diagnostic that explains the executable's required module layout. Lean's
+actual module reader still checks artifact versions and dependencies. -/
+def Runtime.sysroot : IO System.FilePath := do
+  let root ← try findSysroot catch e =>
+    throw (IO.userError s!"Cannot locate the Lean runtime (install the pinned Lean toolchain or set LEAN_SYSROOT to its absolute install root): {e}")
+  let lib ← getLibDir root
+  for module in ["Init.olean", "Lean.olean"] do
+    let path := lib / module
+    unless ← path.pathExists do
+      throw (IO.userError s!"Incomplete Lean runtime: missing {path}. Use the matching installed Lean toolchain, not a lone executable.")
+  return root
+
+/-- Native editor and compiler workers use the same required sibling
+module tree. Missing Prelude cannot be rescued by an unrelated LEAN_PATH
+or mistaken for a successful, degraded application startup. Trusted
+compiler work may still use extra project dependency roots in LEAN_PATH. -/
+def Runtime.initRequiredSearchPath : IO (System.FilePath × System.FilePath) := do
+  let modules ← Runtime.moduleRoot
+  let prelude := modules / "Progred" / "Prelude.olean"
+  unless ← prelude.pathExists do
+    throw (IO.userError s!"Incomplete Progred installation: missing {prelude}. Build with make run from the checkout, or keep the matching lib/lean tree beside bin/progred.")
+  let root ← Runtime.sysroot
+  initSearchPath root [modules]
+  return (modules,root)
+
+/-- Load the ordinary notebook runtime. Never open a partially functional
+editor when required deployed modules are missing or fail to import.
+The module reader validates the entire transitive Prelude closure. -/
 unsafe def Runtime.load : IO Runtime := do
+  let (modules, root) ← Runtime.initRequiredSearchPath
   enableInitializersExecution
-  let beside := (← IO.appPath).parent.bind (·.parent) |>.map (· / "lib" / "lean")
-  let found ← match beside with
-    | some dir => (dir / "Progred" / "Prelude.olean").pathExists
-    | none => pure false
-  initSearchPath (← findSysroot) (if found then beside.toList else [])
   let full := (← IO.getEnv "PROGRED_FULL_LEAN") == some "1"
-  return ⟨← importModules (Runtime.imports found full) {} (loadExts := true), found⟩
+  try
+    return ⟨← importModules (Runtime.imports true full) {} (loadExts := true), true⟩
+  catch e =>
+    throw (IO.userError s!"Cannot load the Progred runtime modules from {modules} with Lean at {root}: {e}")
+
+/-- Explicit core-only Lean experiment. This does not load the Progred
+prelude and cannot evaluate document-defined projections. Ordinary editor,
+browser bridge and native workers never use this entry. -/
+unsafe def Runtime.loadCore : IO Runtime := do
+  let root ← Runtime.sysroot
+  enableInitializersExecution
+  initSearchPath root
+  let full := (← IO.getEnv "PROGRED_FULL_LEAN") == some "1"
+  return ⟨← importModules (Runtime.imports false full) {} (loadExts := true), false⟩
 
 /-- One long line stands in for a source file, so a position's column is the
 node id it was tagged with. -/

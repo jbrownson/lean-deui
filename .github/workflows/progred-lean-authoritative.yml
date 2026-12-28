@@ -549,7 +549,9 @@ jobs:
           out="$PWD/authoritative-evidence/native-source-workspace"
           work="$(mktemp -d "$RUNNER_TEMP/progred-native-reader.XXXXXX")"
           mkdir -p "$out"
-          lake build native_source_workspace_check compiler_store_check Progred +Progred.Main:olean 2>&1 | tee "$out/build.log"
+          lake build native_source_workspace_check compiler_store_check runtime_layout_check Progred +Progred.Main:olean 2>&1 | tee "$out/build.log"
+          bash tests/runtime_layout_test.sh 2>&1 | tee "$out/runtime-layout.log"
+          grep -F 'native worker self-spawn passed' "$out/runtime-layout.log"
           .lake/build/bin/compiler_store_check "$PWD/Progred/ProjectionFields.lean" "$work/detached" 2>&1 | tee "$out/compiler-store.log"
           test "$(cat "$work/detached/verified.txt")" = true
           original="$work/detached/original.lean.gid"
@@ -683,6 +685,14 @@ jobs:
           mkdir -p "$out"
           lake build native_check_ui_check Progred +Progred.Main:olean 2>&1 | tee "$out/build.log"
           bash scripts/native-lean-check-test.sh "$out" "$work" probe
+      - name: Native saved GID Open and exact page preparation
+        run: |
+          set -euo pipefail
+          out="$PWD/authoritative-evidence/native-saved-open"
+          mkdir -p "$out"
+          lake build native_saved_open_check native_layout_prepare_check 2>&1 | tee "$out/build.log"
+          .lake/build/bin/native_saved_open_check "$out" 2>&1 | tee "$out/acceptance.log"
+          .lake/build/bin/native_layout_prepare_check Progred/Completion.lean.gid examples/projections.gid 2>&1 | tee "$out/layout-preparation.log"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

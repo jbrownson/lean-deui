@@ -25,7 +25,10 @@ is held in ordinary referenced graph cells (the V2 encoding). The migration
 from the first V1 authorities used the lossless detach-compiler command,
 not a source recapture: exact original source, compiler Syntax, graph
 identities and occurrence positions were independently reconstructed.
-The first two graphs retain their exact existing IDs and storage bytes.
+The first two graphs retain their exact existing IDs, stored values and
+exported source bytes. Their earlier text transport was normalized once to
+the compact selective writer used by ordinary native Save; that format-only
+change did not recapture or change the graph.
 The repository build exporter accepts both authoritative versions through
 the normal decoder; the third uses V2 and genuine typed hex tokens.
 

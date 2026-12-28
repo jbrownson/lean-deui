@@ -16,6 +16,7 @@ on:
       - 'native/text.c'
       - 'native/text.h'
       - 'native/screen.c'
+      - 'native/wake_gate.h'
       - 'native/delim.c'
       - 'native/delim.h'
       - 'assets/NotoSans-Regular.ttf'

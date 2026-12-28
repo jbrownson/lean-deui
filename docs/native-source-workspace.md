@@ -87,14 +87,14 @@ refactoring results or synthesized cross-module references.
 
 For a supported source token, Ctrl/Cmd-click its visible spelling to
 focus its existing editable graph field, edit normally, then Back to
-return to the declaration. **Edit → Check Lean…** explicitly checks
+return to the declaration. **Edit → Check authoritative Lean document…** explicitly checks
 the current unsaved authoritative graph directly through the real Lean
 compiler without parsing exported text. This is not continuous typechecking
 or arbitrary structural Lean authoring. See [authoritative graph
 editing](authoritative-lean.md) for the supported token/structural subset.
 
 To read an actual proof, focus its declaration through the Outline, then
-run **Edit → Check Lean…**. A successfully checked declaration containing
+run **Edit → Check authoritative Lean document…**. A successfully checked declaration containing
 Lean `by` tactics has an additional list of genuine compiler tactic states.
 Open a tactic row to inspect the local hypotheses and target before and
 after execution, including solved goals and branches, or copy the bounded

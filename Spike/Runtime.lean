@@ -6,7 +6,7 @@ open Lean Progred.Run
 
 unsafe def main : IO Unit := do
   let t0 ← IO.monoMsNow
-  let rt ← Runtime.load
+  let rt ← Runtime.loadCore
   let t1 ← IO.monoMsNow
   IO.println s!"loaded Init in {t1 - t0} ms"
   let f := mkIdent `f

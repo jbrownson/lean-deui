@@ -24,6 +24,7 @@ import Progred.ActionLaws
 import Progred.Storage
 import Progred.Evaluation
 import Progred.Protocol
+import Progred.SavedOpen
 import Progred.ViewLaws
 import Progred.ProjectionFields
 import Progred.Spec

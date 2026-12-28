@@ -1,0 +1,29 @@
+name: Native developer launcher fixtures
+on:
+  push:
+    branches: [main, dot/complete-progred]
+    paths:
+      - '.github/workflows/progred-native-launcher.yml'
+      - 'run'
+      - 'Makefile'
+      - 'lean-toolchain'
+      - 'lakefile.lean'
+      - 'scripts/native-linux-*'
+      - 'scripts/native-macos-*'
+      - 'tests/native_linux_launcher_test.py'
+      - 'tests/native_macos_launcher_test.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  linux-shell:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - name: Controlled launcher dependencies and argument forwarding
+        run: |
+          # Tiny fixture ELF libraries; not actual SDL or graphical acceptance.
+          python3 tests/native_linux_launcher_test.py
+          python3 tests/native_macos_launcher_test.py

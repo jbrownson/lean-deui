@@ -12,13 +12,15 @@ Only executables that can actually open native windows use this entry. -/
 private def nativeGuiLinkArgs : Array String :=
   if System.Platform.isOSX then #["-Wl,-e,_deui_macos_main"] else nativeDlLinkArgs
 
-/-- Native graphics/text headers are selected by the Mac setup receipt.
-Keep the ordinary headless and other-platform targets unchanged, but
-rebuild the C object when the sourced Mac SDK configuration changes. -/
-private def macosNativeTrace : JobM BuildTrace := do
+/-- Native graphics/text headers are selected by each developer launcher.
+Keep direct Lake/headless targets unchanged, but rebuild the C object
+when the sourced native SDK configuration changes. -/
+private def nativeSdkTrace : JobM BuildTrace := do
   if System.Platform.isOSX then
     if let some signature ← IO.getEnv "PROGRED_MACOS_NATIVE_TRACE" then
       return .ofHash (pureHash signature) "macOS native dependencies"
+  else if let some signature ← IO.getEnv "PROGRED_LINUX_NATIVE_TRACE" then
+    return .ofHash (pureHash signature) "Linux native dependencies"
   return .nil
 
 package «lean-deui» where
@@ -48,7 +50,7 @@ target text.o pkg : System.FilePath := do
     #["-I", (← getLeanIncludeDir).toString,
       s!"-DDEUI_FONT_SANS={font "NotoSans-Regular.ttf"}", s!"-DDEUI_FONT_MONO={font "NotoSansMono-Regular.ttf"}",
       s!"-DDEUI_FONT_STRONG={font "NotoSans-SemiBold.ttf"}"]
-    #["-fPIC", "-O2"] "cc" (extraDepTrace := macosNativeTrace)
+    #["-fPIC", "-O2"] "cc" (extraDepTrace := nativeSdkTrace)
 
 target save.o pkg : System.FilePath := do
   let src ← inputTextFile (pkg.dir / "native" / "save.c")
@@ -84,10 +86,11 @@ target screen.o pkg : System.FilePath := do
   let src ← inputTextFile (pkg.dir / "native" / "screen.c")
   let textHeader ← inputTextFile (pkg.dir / "native" / "text.h")
   let delimHeader ← inputTextFile (pkg.dir / "native" / "delim.h")
-  let src := src.zipWith (fun path _ => path) (Job.mixArray #[textHeader, delimHeader])
+  let wakeHeader ← inputTextFile (pkg.dir / "native" / "wake_gate.h")
+  let src := src.zipWith (fun path _ => path) (Job.mixArray #[textHeader, delimHeader, wakeHeader])
   buildO (pkg.buildDir / "native" / "screen.o") src
     #["-I", (← getLeanIncludeDir).toString] #["-fPIC", "-O2"] "cc"
-    (extraDepTrace := macosNativeTrace)
+    (extraDepTrace := nativeSdkTrace)
 
 /-- The delimiters the screen draws (native/delim.c). -/
 target delim.o pkg : System.FilePath := do
@@ -425,6 +428,13 @@ lean_exe runtime_imports_check where
   root := `Spike.RuntimeImportsCheck
   supportInterpreter := true
 
+/-- Native runtime completeness and actual relocated worker self-spawn.
+No SDL or renderer objects are linked into this headless regression. -/
+lean_exe runtime_layout_check where
+  root := `Spike.RuntimeLayoutCheck
+  needs := #[sourceWorkspaceOleans]
+  supportInterpreter := true
+
 lean_exe source_library_probe where
   root := `Spike.SourceLibraryProbe
   supportInterpreter := true
@@ -502,4 +512,22 @@ lean_exe ideal_locality_check where
 /-- Exact pinned Lean number lexer oracle and bounded syntax validation. -/
 lean_exe lean_numeric_check where
   root := `Spike.LeanNumericCheck
+  supportInterpreter := true
+
+target wakeLatencyHost.o pkg : System.FilePath := do
+  let src ← inputTextFile (pkg.dir / "native" / "wake_latency_host.c")
+  buildO (pkg.buildDir / "native" / "wake_latency_host.o") src
+    #["-I", (← getLeanIncludeDir).toString] #["-fPIC", "-O2", "-pthread"] "cc"
+
+lean_exe native_wake_latency_check where
+  root := `Spike.NativeWakeLatencyCheck
+  supportInterpreter := true
+  moreLinkObjs := #[wakeLatencyHost.o]
+
+lean_exe native_saved_open_check where
+  root := `Spike.NativeSavedOpenCheck
+  supportInterpreter := true
+
+lean_exe native_layout_prepare_check where
+  root := `Spike.NativeLayoutPrepareCheck
   supportInterpreter := true

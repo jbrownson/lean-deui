@@ -24,6 +24,10 @@ opaque checkNativeEntry : IO Unit
 @[extern "deui_screen_entry_report"]
 opaque nativeEntryReport : IO String
 
+/-- Private native regression using SDL events without a visible window. -/
+@[extern "deui_native_wake_check"]
+opaque nativeWakeCheck : IO String
+
 opaque WindowPointed : NonemptyType
 
 /-- A window, closed when it's dropped or by `close`. -/
@@ -105,6 +109,12 @@ opaque clipboardSet (text : @& String) : IO Unit
 /-- The clipboard's text: empty when it holds none. A window must be open. -/
 @[extern "deui_clipboard_get"]
 opaque clipboardGet : IO String
+
+/-- Wake the native event wait from a background reply. This is only a
+hint: no model or display state is touched, and unavailable event queues
+fall back to normal host polling. Safe before opening or after closing. -/
+@[extern "deui_window_wake"]
+opaque wake : IO Unit
 
 /-- Sets the window's title. -/
 @[extern "deui_window_title"]

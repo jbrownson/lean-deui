@@ -116,8 +116,7 @@ Only a bounded compact GID response or diagnostic crosses back. -/
 unsafe def worker (absolute label output : String) : IO Unit := do
   try
     Lean.enableInitializersExecution
-    let beside := (← IO.appPath).parent.bind (·.parent) |>.map (· / "lib" / "lean")
-    Lean.initSearchPath (← Lean.findSysroot) beside.toList
+    discard <| Run.Runtime.initRequiredSearchPath
     unless (← (System.FilePath.mk absolute).metadata).byteSize.toNat ≤ sourceLimit do
       throw (IO.userError "Source module exceeds the native reader's 1 MiB limit")
     let bytes ← IO.FS.readBinFile absolute
@@ -353,9 +352,10 @@ structure SourceWork where
   next : IO.Ref Nat
   running : IO.Ref (Option SourceRunning)
   queued : IO.Ref (Option SourceJob)
+  wake : AsyncWake.Callback
 
-def SourceWork.new : IO SourceWork := do
-  return ⟨← IO.mkRef 0, ← IO.mkRef none, ← IO.mkRef none⟩
+def SourceWork.new (wake : AsyncWake.Callback := none) : IO SourceWork := do
+  return ⟨← IO.mkRef 0, ← IO.mkRef none, ← IO.mkRef none,wake⟩
 
 def SourceWork.busy (work : SourceWork) : IO Bool := do
   return (← work.running.get).isSome || (← work.queued.get).isSome
@@ -391,6 +391,7 @@ def SourceWork.poll (work : SourceWork) (m : Model) : IO (Model × Bool) := do
     if !job.current current then work.queued.set none
     else if (← work.running.get).isNone then
       let task ← IO.asTask job.load
+      AsyncWake.after work.wake (.source job.generation) task
       work.running.set (some ⟨job,task,true⟩)
       work.queued.set none
   return (current,changed)

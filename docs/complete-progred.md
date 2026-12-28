@@ -15,60 +15,44 @@ fields. Richer visual forms need not redefine Lean.
 
 ## Try it
 
-The native desktop editor is the product; the browser is a convenient demonstration of its model.
-Both use the actual Lean document and UI architecture. The desktop uses SDL3, WebGPU and ThorVG; the browser-resident build runs
-Lean WebAssembly in a Worker and draws through Canvas with browser-native
-text. There is also a local-process Canvas bridge, not a server intended
-for public exposure.
+The native desktop is the product. Start with the
+[native quick start](native-first-use.md): after manually installing the
+appropriate platform prerequisites, run `make run` and choose a document
+or example inside the window. No filename or projection flag is needed.
+The guide walks through a genuinely authored kind/projection, shared
+library, CAD and Lean reading workflow. For developer setup see [Apple
+silicon](native-macos.md) and [x86-64 Linux](native-linux.md). The native
+application uses SDL3, WebGPU and ThorVG. A headless editor/compile/link
+check, even on a real ARM64 runner, does not verify a presented Cocoa or
+Linux window or physical GPU performance.
 
-For Apple silicon, see the [native macOS developer build](native-macos.md).
-Real ARM64 CI built all 276 jobs, linked the native binaries, loaded the
-graphics and text dependencies, and passed integrity, editor smoke, exact
-native geometry, workspace navigation and source export tests
-([result](https://github.com/jbrownson/lean-deui/actions/runs/52083057281)).
-A real Cocoa/Metal window presentation still needs checking on a graphical
-Mac; the CI result is not a screenshot or GPU validation.
+The browser is a separate pinned experiment using the actual Lean graph
+editor, a Worker and Canvas with browser-native text. Historical
+[v11 CI](https://github.com/jbrownson/lean-deui/actions/runs/52077537261)
+produced a candidate from an exact older source profile. Normal browser
+acceptance passed, but fresh Mac WebKit corrupted-column fallback failed;
+that candidate was not promoted as a fully verified replacement for v10.
+New native features are not automatically covered by either browser pin.
+There is also a [local-process Canvas bridge](../web/README.md), strictly
+for loopback development, not a public website backend.
 
-On Linux with the prerequisites in the root README:
-
-```sh
-lake build
-lake build progred progred_web progred_lean progred_play
-.lake/build/bin/progred
-# Open a bundled notebook through the Examples menu.
-# Or use the actual native Lean editor through local browser Canvas:
-lake env node web/server.mjs
-# Open http://127.0.0.1:4174/
-```
-
-The [verified browser release workflow](https://github.com/jbrownson/lean-deui/actions/runs/52077537261)
-produced the combined v11 static artifact, using an explicit pinned source
-profile. It is a real compiled editor, not a JavaScript recreation of the
-examples. The artifact requires an isolated HTTPS or localhost context and
-verified runtime assets. Native source evolves independently of this
-pinned demo profile.
-
-| Example | What to try |
+| Native example (Examples menu) | What to try |
 | --- | --- |
-| Odd squares | Change the range in a small functional calculation. |
-| Fidget cube | Inspect the authored implicit field, size/density/material, indexed CAM paths and sampled stock. |
-| Ideal cutter sweep | Compare continuous ideal finishing geometry at two resolutions with sampled stock and authored paths. |
-| Woven orb | Change an implicit textured field's frequency or material. |
-| Nonogram | Cycle a tile; stored marks drive the board and contradiction checks. |
-| Evidence map | Edit a challenge reference or use the projection's append action; the genuine represented relationship changes. |
-| Programmable slicing | Change hatch spacing, layer pitch or selected layer; inspect contours, infill and ideal deposition. Add a selected layer to a separate ordered review queue using a projection-authored action. |
-| Toolpaths source | Read an imported real Lean module, mathematical statements, syntax and collapsed proofs. |
-| Implementation source library | Browse the real LeanData, ProjectionFields and Display modules as read-only source snapshots, navigate stored references and export exact ordinary Lean. |
+| Editor Tour / Custom Projections | Experiment with structured edits and inspecting the same graph. |
+| Fidget Cube CAD/CAM | Change size, density or material; inspect functional geometry, actual paths and sampled stock. |
+| Ideal swept-volume timeline | Scrub selected cuts and orbit before exact refinement. |
+| Woven orb · implicit field | Change the textured field's frequency or material. |
+| Nonogram / Evidence Map | Change a stored choice or append a real review item through its authored projection. |
+| Programmable slicing / layer strategy examples | Change layer pitch, hatch, region, or ordered review; inspect actual path groups and ideal deposition. |
+| Read the editor source | Read an imported source snapshot, not live-checked compiler authority. |
 
-The native editor uses the Examples menu, automatic graph-defined projections, optional Plain/Raw inspection,
-ordinary clicks for editable values, and standard Undo/Redo/Save. A projection
-can author a reusable typed structural action, such as appending a value to
-an owned list. The graph edit has a current-value guard and one transaction;
-existing cells and positions are not rebuilt. Evidence and the slicing review
-queue use the same mechanism, rather than separate domain-specific forms. Browser
-documents can be exported as GID. Settled fixture switches reuse the Lean
-runtime; active evaluation may require restarting it, and unsaved edits
-require explicit discard or export.
+The native editor uses automatic graph-defined projections, optional field
+and raw inspection, ordinary clicks and Undo/Redo/Save. A projection can
+author reusable typed structural actions, such as appending a value to an
+owned list. These are edits to the same graph, with current-value guards
+and ordinary transactions. Source import/explicit check and native library
+operations are distinct host capabilities; the browser does not acquire
+those capabilities by displaying similar projections.
 
 ## One model, checked UI changes
 
@@ -86,7 +70,7 @@ can be reified for optional Fidget or specialized exact evaluation, while
 an original Lean reference interpreter remains. The actual runtime commits
 progressive work only for the current generation; retained geometry memo
 keys distinguish geometry-affecting changes from presentation-only changes.
-The current browser keeps analytic, ideal-sweep and column requests separate.
+The historical combined browser candidate keeps analytic, ideal-sweep and column requests separate.
 See [Fidget](fidget-backend.md), [choices](choice-controls.md) and
 [programmable slicing](programmable-slicing.md).
 
@@ -104,8 +88,9 @@ The normal native launch needs no parameters. Use File → Open for an
 existing `.gid` artifact or File → Import for an individual `.lean` file, or File → Open Lean workspace, choose a local
 folder, confirm trust, then select an ordinary Lean source or existing
 `.lean.gid` module. Compilable ordinary source becomes an untitled
-authoritative graph. The cancellable importing/opening card retains the previous
-document while a fresh child captures real Lean syntax. A failed capture
+authoritative graph. The cancellable Importing card retains the previous document while a
+fresh child captures real Lean syntax. The normal saved-GID Opening card
+uses data-only validation without a source compiler. A failed capture
 still opens an exact reading snapshot with an explicit historical failure,
 never as compiler authority. Saved GIDs reopen without source execution.
 Navigate → Notebook Outline uses actual document occurrences, with real
@@ -125,10 +110,11 @@ transient result leaves no misleading persistent validity badge; the check
 does not modify the graph, saved file or history. See the [native check
 workflow](native-authoritative-check.md). This is a deliberately bounded
 authoring path, not arbitrary inline editing of all Lean syntax categories
-or a live Lean language server. The authoring path currently requires an
-explicit CLI import of an authoritative file; the native trusted source
-workspace opens readable snapshots rather than silently making all text
-modules authoritative.
+or a live Lean language server. A successful native trusted import opens
+an untitled authoritative graph; a failed capture remains an exact readable snapshot. Native Save preserves
+the graph without overwriting the ordinary text source. File → Export Lean
+Source creates a fresh ordinary .lean from the compiler-authoritative
+graph; it is not Save or an elaboration claim.
 The native Slim projection carries exact source provenance on supported
 visible numerals and identifiers. Hold Ctrl/Cmd and click the spelling to
 focus its ordinary live graph field; edit it, then Back returns to the code.
@@ -140,7 +126,10 @@ ordinary structural selection. Undo is exact, though the existing reveal
 behavior can scroll to a deep selection; Outline returns to the declaration.
 
 See [authoritative Lean GID editing](authoritative-lean.md) and
-[native typed append](native-typed-append.md). A standard workflow is:
+[native typed append](native-typed-append.md). In the GUI, use File → Import
+(or Open for saved GID), Check, Save and Export as appropriate. The following
+optional CLI workflow is useful for scripted compiler review; it is not
+required for opening the native editor:
 
 ```sh
 lake build progred progred_lean
@@ -248,7 +237,7 @@ lane uses a named, verified donor revision with the real Lean32 compilation
 and actual Wasm editor interaction tests; native development is not held
 back by that compatibility profile. The separate browser release lane
 verifies the exact static artifact for the demo. See
-[the final merged native production run](https://github.com/jbrownson/lean-deui/actions/runs/52083057276).
+[an earlier merged native production run](https://github.com/jbrownson/lean-deui/actions/runs/52083057276).
 Use `lake test` for the ordinary headless editor smoke; the native
 development guides and individual workflow files document reproduction.
 

@@ -19,6 +19,8 @@ on:
       - 'Spike/IdealTimelineEditorCheck.lean'
       - 'tests/fixtures/asymmetric-ideal.gid'
       - 'Spike/NativeDependencies.lean'
+      - 'Spike/NativeSavedOpenCheck.lean'
+      - 'Spike/NativeLayoutPrepareCheck.lean'
       - 'lakefile.lean'
       - 'lean-toolchain'
       - 'Progred/**'
@@ -109,6 +111,10 @@ jobs:
           env -u LEAN_MAIN_USE_THREAD make run ARGS=--native-entry-check | tee evidence/launcher-entry.txt
           grep -F 'macOS process main thread verified' evidence/launcher-entry.txt
           grep -Fx 'LEAN_MAIN_USE_THREAD=<unset>' evidence/launcher-entry.txt
+          cc -std=c11 -O2 -Wall -Wextra -Werror -pthread native/wake_gate_check.c -o "$RUNNER_TEMP/progred-wake-gate-check"
+          "$RUNNER_TEMP/progred-wake-gate-check" | tee evidence/wake-gate.txt
+          env -u LEAN_MAIN_USE_THREAD .lake/build/bin/progred --native-wake-check | tee evidence/native-wake.txt
+          grep -Fx 'SDL headless cross-thread wake and coalescing PASS' evidence/native-wake.txt
       - name: Warm developer launcher and actual linked source worker
         shell: bash
         run: |
@@ -128,7 +134,7 @@ jobs:
           mkdir -p evidence
           lean --version | tee evidence/lean-version.txt
           brew list --versions harfbuzz icu4c@78 | tee evidence/text-versions.txt
-          lake build progred_play progred_lean progred_integrity native_deps_check native_source_workspace_check native_exact_field_check stock_timeline_check ideal_timeline_core_check ideal_timeline_editor_check orbit_interaction_check stock_orbit_editor_check ideal_locality_check native_check_ui_check linked_text_check slicing_check slicing_graph_check slicing_editor_check
+          lake build progred_play progred_lean progred_integrity native_deps_check native_source_workspace_check native_exact_field_check stock_timeline_check ideal_timeline_core_check ideal_timeline_editor_check orbit_interaction_check stock_orbit_editor_check ideal_locality_check native_check_ui_check linked_text_check slicing_check slicing_graph_check slicing_editor_check native_wake_latency_check
           file .lake/build/bin/{progred,progred_play,progred_lean,native_deps_check} | tee evidence/architecture.txt
           lipo .lake/build/bin/progred -verify_arch arm64
           otool -L .lake/build/bin/progred | tee evidence/editor-links.txt
@@ -139,6 +145,7 @@ jobs:
           .lake/build/bin/stock_timeline_check evidence/timeline 2>&1 | tee evidence/stock-timeline.txt
           .lake/build/bin/ideal_timeline_core_check 2>&1 | tee evidence/ideal-timeline-core.txt
           .lake/build/bin/ideal_timeline_editor_check evidence/ideal-timeline 2>&1 | tee evidence/ideal-timeline-editor.txt
+          .lake/build/bin/native_wake_latency_check 2>&1 | tee evidence/native-wake-latency.txt
           .lake/build/bin/orbit_interaction_check evidence/orbit 2>&1 | tee evidence/orbit.txt
           .lake/build/bin/stock_orbit_editor_check evidence/stock-orbit 2>&1 | tee evidence/stock-orbit.txt
           .lake/build/bin/ideal_locality_check 2>&1 | tee evidence/ideal-locality.txt
@@ -152,6 +159,9 @@ jobs:
           python3 tests/native_macos_entry_test.py .lake/build/bin/progred_integrity _deui_macos_integrity_main | tee evidence/integrity-entry-symbol.txt
           .lake/build/bin/progred_integrity | tee evidence/integrity.txt
           .lake/build/bin/progred_play smoke | tee evidence/editor-smoke.txt
+          lake build native_saved_open_check native_layout_prepare_check 2>&1 | tee evidence/saved-open-build.txt
+          .lake/build/bin/native_saved_open_check evidence/saved-open 2>&1 | tee evidence/saved-open.txt
+          .lake/build/bin/native_layout_prepare_check Progred/Completion.lean.gid examples/projections.gid 2>&1 | tee evidence/layout-preparation.txt
           work="$(mktemp -d "$RUNNER_TEMP/progred-native-reader.XXXXXX")"
           .lake/build/bin/native_source_workspace_check "$PWD" "$work/physical" | tee evidence/source-workspace.txt
           test "$(cat "$work/physical/verified.txt")" = true

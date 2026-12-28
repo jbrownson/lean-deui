@@ -2,12 +2,14 @@
 
 This is a developer build, not a signed app or a standalone distribution.
 The supported first gate is native ARM64 compile/link and a headless editor
-smoke. An actual Cocoa/Metal window requires a graphical Mac and is checked
-separately below. Do not infer GPU availability from the GitHub VM.
+smoke. An actual Cocoa/Metal window requires a graphical Mac; the graphical
+verification instructions are separate below. Do not infer GPU availability
+from the GitHub VM.
 
 ## Build and run
 
-From the Progred checkout that contains this file:
+From the Progred checkout that contains this file. See also the
+[native first-use guide](native-first-use.md).
 
 ```sh
 make run
@@ -122,7 +124,9 @@ the original pure Lean interpreter as the fallback. The optional Fidget
 Rust preview is not required here.
 
 Do not relocate only the `progred` binary: keep its sibling
-`.lake/build/lib/lean` and the exact Lean runtime on PATH. A future
+`.lake/build/lib/lean` and the exact Lean runtime on PATH (or use the
+absolute matching `LEAN_SYSROOT`). Missing required modules fail
+startup explicitly. See [the runtime layout](runtime-layout.md). A future
 relocatable package needs dylibs, license notices, validated install names,
 rpaths, a launch wrapper, and the matching Lean runtime and module data.
 An app bundle and distribution signing/notarization are deliberately

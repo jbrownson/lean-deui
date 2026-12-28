@@ -10,7 +10,14 @@ exec xvfb-run -a -s '-screen 0 1440x960x24' timeout 90 bash -eu <<'TEST'
 test -n "$DISPLAY" && test "$DISPLAY" != "$original_display" || exit 1
 test -n "$XAUTHORITY"
 .lake/build/bin/progred_integrity private-display
-dir=$(mktemp -d)
+if [[ -n "${PROGRED_WINDOW_EVIDENCE:-}" ]]; then
+  # An explicit new CI evidence directory; never overwrite a prior test.
+  [[ "$PROGRED_WINDOW_EVIDENCE" == /* ]]
+  dir="$PROGRED_WINDOW_EVIDENCE"
+  mkdir "$dir"
+else
+  dir=$(mktemp -d)
+fi
 echo "Window test files in $dir"
 
 start() {

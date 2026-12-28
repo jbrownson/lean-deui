@@ -1216,8 +1216,11 @@ def mapUnderAtU {K : Type} (g : UnderCached cc (runs ca) (runs cb))
     Cached (prod cc (runs (editStructure (runs ca)))) (runs (editStructure (runs cb))) where
   Cache := cc.Value × Array g.Cache × Nat × Array Nat
   f a :=
-    let ks := (a.2.map fun x => (g.f (a.1, x)).2).toArray
-    (a.2.map fun x => (g.f (a.1, x)).1, (a.1, ks, countBad adj (ks.toList.map key), allBlocks mask ks))
+    -- Keep each answer and its cache together. Separate maps of g.f's
+    -- projections repeated the entire element computation in native code.
+    let made := a.2.map fun x => g.f (a.1, x)
+    let ks := (made.map Prod.snd).toArray
+    (made.map Prod.fst, (a.1, ks, countBad adj (ks.toList.map key), allBlocks mask ks))
   df k d :=
     let r : List (Edit.of (runs cb)) × Array g.Cache × Array Nat :=
       if quiet k.1 d.1 then ([], k.2.1, k.2.2.2)
@@ -1230,6 +1233,20 @@ def mapUnderAtU {K : Type} (g : UnderCached cc (runs ca) (runs cb))
     let c' := cc.apply d.1 k.1
     let l := underU.editsArr g key adj mask c' (idle c') d.2 r.2.1 k.2.2.1 r.2.2
     (r.1 ++ l.1, (c', l.2))
+
+/-- Sharing the element computation changes neither answer nor any cache
+field, including order, adjacency count, or the block masks. This is the
+unfused mathematical specification used by the derivative law. -/
+theorem mapUnderAtU_f {K : Type} (g : UnderCached cc (runs ca) (runs cb))
+    (idle : cc.Value → cc.Edit) (quiet : cc.Value → cc.Edit → Bool)
+    (key : g.Cache → K) (adj : K → K → Bool) (mask : g.Cache → Nat)
+    (targets : cc.Value → cc.Edit → Array g.Cache → Nat → Array Nat → Option (List Nat))
+    (a : cc.Value × List ca.Value) :
+    (mapUnderAtU g idle quiet key adj mask targets).f a =
+      let ks := (a.2.map fun x => (g.f (a.1, x)).2).toArray
+      (a.2.map fun x => (g.f (a.1, x)).1,
+        (a.1, ks, countBad adj (ks.toList.map key), allBlocks mask ks)) := by
+  simp only [mapUnderAtU, List.map_map, Function.comp_def]
 
 private theorem underU_refreshAt_ok (g : UnderCached cc (runs ca) (runs cb)) (hg : g.ok)
     (mask : g.Cache → Nat) (c : cc.Value) (d : cc.Edit) (xs : List ca.Value)
@@ -1588,6 +1605,7 @@ theorem mapUnderAtU_ok {K : Type} (g : UnderCached cc (runs ca) (runs cb))
   intro a d
   obtain ⟨c, xs⟩ := a
   obtain ⟨dc, es⟩ := d
+  simp only [mapUnderAtU_f]
   let ks0 := (xs.map fun x => (g.f (c, x)).2).toArray
   let bad0 := countBad adj (ks0.toList.map key)
   let blk0 := allBlocks mask ks0
@@ -1654,6 +1672,8 @@ theorem mapUnderAtU_ok {K : Type} (g : UnderCached cc (runs ca) (runs cb))
       allBlocks mask ((patch (runs ca) es xs).map fun x => (g.f (cc.apply dc c, x)).2).toArray := by
     rw [← hks_final]
     simpa [ks1] using l3
+  change _ = (mapUnderAtU g idle quiet key adj mask targets).f (cc.apply dc c, patch (runs ca) es xs)
+  rw [mapUnderAtU_f]
   refine Prod.ext ((congrArg (patch (runs cb) _) hr_out).trans l4)
     (Prod.ext rfl (Prod.ext hks_final (Prod.ext hbad_final hblk_final)))
 

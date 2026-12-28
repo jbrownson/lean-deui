@@ -15,6 +15,7 @@ import Progred.Spec
 import Progred.LibraryAttach
 import Progred.StaticLibraryCheck
 import Progred.Protocol
+import Progred.SavedOpen
 
 /-! Progred's laws' axioms, checked by `lake build`: it fails on a `sorry`
 or a new axiom. -/
@@ -1300,3 +1301,33 @@ or a new axiom. -/
 
 /-- info: 'Progred.Protocol.exported_preservesRead' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Protocol.exported_preservesRead
+
+/-- info: 'Progred.SavedOpen.sameDocument_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.SavedOpen.sameDocument_iff
+
+/-- info: 'Progred.SavedOpen.sameHistory_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.SavedOpen.sameHistory_iff
+
+/-- info: 'Progred.SavedOpen.Snapshot.matches_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.SavedOpen.Snapshot.matches_sound
+
+/-- info: 'Progred.SavedOpen.failed_keeps' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.SavedOpen.failed_keeps
+
+/-- info: 'Progred.SavedOpen.Job.stale_inert' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.SavedOpen.Job.stale_inert
+
+/-- info: 'Progred.SavedOpen.Job.cancelled_inert' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.SavedOpen.Job.cancelled_inert
+
+/-- info: 'Progred.SavedOpen.loaded_installs' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.SavedOpen.loaded_installs
+
+/-- info: 'Progred.Boxed.PreparedPage.assemble_exact' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Boxed.PreparedPage.assemble_exact
+
+/-- info: 'Progred.Boxed.PreparedPage.projectionEdits_run' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Boxed.PreparedPage.projectionEdits_run
+
+/-- info: 'Progred.SavedOpen.compatibleRead_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.SavedOpen.compatibleRead_sound

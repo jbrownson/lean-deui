@@ -345,6 +345,8 @@ inductive BrowseView where
   /-- Native worker operation; generation prevents an earlier reply from
       installing a document after cancellation or another source choice. -/
   | sourceLoading (intent : FileIntent) (label : String) (generation : Nat)
+  /-- Ordinary saved GID reading, no trusted source elaboration. -/
+  | fileLoading (path : String) (generation : Nat) (progress : Option (Nat × Nat) := none)
   | equationSwap (owner : CellId)
   | equationSwapWorking (request : LeanEquationEdit.Request) (generation : Nat)
   | checkLean
@@ -361,7 +363,7 @@ inductive BrowseView where
 
 /-- A trusted check confirmation is a choice, not a search field. -/
 def BrowseView.searchable : BrowseView → Bool
-  | .checkLean | .equationSwap _ | .equationSwapWorking _ _ | .sourceFile _ | .sourceLoading _ _ _ => false
+  | .checkLean | .equationSwap _ | .equationSwapWorking _ _ | .sourceFile _ | .sourceLoading _ _ _ | .fileLoading _ _ _ => false
   | _ => true
 
 def BrowseView.isCheck : BrowseView → Bool

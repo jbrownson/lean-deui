@@ -1078,6 +1078,10 @@ theorem paged_ok : paged.ok :=
 /-- What the layout gives from nothing is the document's parts, each laid
 out from nothing. -/
 theorem paged_pieces (s : Setting) (m : Model) : (paged.f (s, m)).1 = pieces s m.doc m.seen m.selection := by
+  simp only [paged, compose, cached]
+  change ((Lists.mapUnderAtU pieceU idle quiet pieceKind adjKind pieceMask targets).f
+    ((s, m.selection, m.seen, m.doc.cells), m.viewEntries)).1 = _
+  rw [Lists.mapUnderAtU_f]
   show (m.viewEntries).map (fun e => (pieceU.f ((s, m.selection, (m.seen, m.doc.cells)), e)).1) = _
   exact List.map_congr_left fun e _ => pieceU_of s m.selection m.seen m.doc.cells e
 

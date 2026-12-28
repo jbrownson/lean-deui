@@ -15,8 +15,8 @@ open Progred Deui
 in, the screen's scene is taken to the window's by the edits the window
 noted (`Boxed.Window.frame`), it's drawn, and the events that came are
 answered. The screen holds the scene of the window given, as it was sent.
-While background Skinny evaluation is in flight, events wait up to 16 ms
-so results land promptly without burning CPU when idle. -/
+Background reply publication wakes the native event wait; its existing
+16 ms polling remains a fallback and drives playback. Idle waits indefinitely. -/
 unsafe def loop (screen : Screen.Window) (give : Outside.Effects) (async : Outside.AsyncEval)
     (sourceWork : NativeSourceWorkspace.SourceWork) (swapWork : NativeEquationSwap.Work) (titled : IO.Ref String) (w : Boxed.Window) (redraw : Bool := true)
     (collected : Bool := false) : IO Unit := do
@@ -24,13 +24,18 @@ unsafe def loop (screen : Screen.Window) (give : Outside.Effects) (async : Outsi
   if w.m.quitAsked then
     sourceWork.stop
     swapWork.stop
+    async.stopSavedOpen
     IO.Process.exit 0
+  async.savedViewport w
   let edits ← if collected then pure [] else give.respond w.m
+  let prepared ← async.takeSavedReady
   let (w, outsideChanged) :=
-    if edits.isEmpty then (w, false) else ((w.edited edits).settled.pruneView, true)
+    if edits.isEmpty then (w, false)
+    else ((SavedOpen.installOrEdit w edits prepared).1.settled.pruneView, true)
   if w.m.quitAsked then
     sourceWork.stop
     swapWork.stop
+    async.stopSavedOpen
     IO.Process.exit 0
   -- The window's title is the file's name, marked while there are changes that aren't saved.
   let source := LeanData.sourcePath? w.m.doc
@@ -89,15 +94,19 @@ unsafe def main (args : List String) : IO Unit := do
     IO.println (← Screen.nativeEntryReport)
     IO.println s!"LEAN_MAIN_USE_THREAD={(← IO.getEnv "LEAN_MAIN_USE_THREAD").getD "<unset>"}"
     return
+  if args == ["--native-wake-check"] then
+    IO.println (← Screen.nativeWakeCheck)
+    return
   let (benchDraw, cliLibs, file) := parseArgs args
   if args.contains "--source-root" then
     throw (IO.userError "Open Lean workspaces directly from the File menu; no source-root option is needed.")
   let sourceBase := (← IO.currentDir).toString
-  let flagLibs ← Outside.loadLibraries Outside.Files.onDisk "" cliLibs
   let rt ← Run.Runtime.load
+  let flagLibs ← Outside.loadLibraries Outside.Files.onDisk "" cliLibs
   let memo ← IO.mkRef []
   let projections ← IO.mkRef ({} : Outside.Projections)
-  let async ← Outside.AsyncEval.new
+  let savedOpen ← SavedOpen.Work.new
+  let async ← Outside.AsyncEval.new (wake := some fun _ => Screen.wake) (savedOpen := some savedOpen)
   -- The platform's dialogs, for files of the document's kind. A dialog starts from a whole path.
   let dialogs : Outside.Dialogs := {
     file := fun intent from_ => do
@@ -116,7 +125,7 @@ unsafe def main (args : List String) : IO Unit := do
   let give := NativeCheck.withCheck give
   let swapWork ← NativeEquationSwap.Work.new
   let give := NativeEquationSwap.withSwap swapWork give
-  let sourceWork ← NativeSourceWorkspace.SourceWork.new
+  let sourceWork ← NativeSourceWorkspace.SourceWork.new (some fun _ => Screen.wake)
   let give := NativeSourceWorkspace.withWorkspace (← IO.mkRef none) sourceWork give
   let screen ← Screen.Window.open "Progred" 1000 720 true
   let (width, height) ← screen.size

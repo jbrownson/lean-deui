@@ -29,8 +29,7 @@ private def waitFor (child : IO.Process.Child cfg) : IO UInt32 := do
     by explicit native consent; process separation is not a security sandbox. -/
 unsafe def worker (input output owner left right revision : String) : IO Unit := do
   let reply ← try
-    let beside := (← IO.appPath).parent.bind (·.parent) |>.map (· / "lib" / "lean")
-    Lean.initSearchPath (← Lean.findSysroot) beside.toList
+    discard <| Run.Runtime.initRequiredSearchPath
     unless (← (System.FilePath.mk input).metadata).byteSize.toNat ≤ graphLimit do
       throw (IO.userError "Equation move exceeds the graph transfer limit")
     let some owner := CellId.ofHex? owner | throw (IO.userError "Invalid declaration identity")

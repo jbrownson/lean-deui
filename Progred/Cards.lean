@@ -490,7 +490,7 @@ rows as fit. The footer and extra padding yield to the first result. -/
 def browserCapacity (l : Look) (height : Pixels) (view : BrowseView) : Nat :=
   let row := bandHeight l 26 + (if showLocation l height view then bandHeight l 20 else 0)
   let room := if view == .sourceWorkspace || view == .sourceWorkspacePath ||
-      (view matches .sourceFile _ | .sourceLoading _ _ _ | .equationSwap _ | .equationSwapWorking _ _) || view.isCheck then browserRoom l height - l.density.px 52
+      (view matches .sourceFile _ | .sourceLoading _ _ _ | .fileLoading _ _ _ | .equationSwap _ | .equationSwapWorking _ _) || view.isCheck then browserRoom l height - l.density.px 52
     else browserRoom l height
   let cap := match view with
     | .checkDiagnostic report i => if i ≥ report.diagnostics.length then 24 else 12
@@ -519,6 +519,7 @@ def browserCard (l : Look) (width height : Pixels) (m : Model) (b : Browser) : B
     | .sourceWorkspacePath => "Open Lean workspace"
     | .sourceFile path => "Import " ++ Model.nameOf path
     | .sourceLoading intent label _ => (if intent == .import_ then "Importing " else "Opening ") ++ Model.nameOf label
+    | .fileLoading path _ _ => "Opening " ++ Model.nameOf path
     | .equationSwap _ => "Swap adjacent Lean equations"
     | .equationSwapWorking _ _ => "Checking moved equations…"
     | .checkLean => "Check current authoritative GID"
@@ -537,14 +538,14 @@ def browserCard (l : Look) (width height : Pixels) (m : Model) (b : Browser) : B
     | .references c => "References to " ++ m.doc.shown m.library c
   let gap := d.px 4
   let back := if b.history.isEmpty && (b.view == .catalog || b.view == .outline || b.view == .sourceWorkspace ||
-    b.view == .sourceWorkspacePath || (b.view matches .sourceFile _ | .sourceLoading _ _ _) || b.view == .checkLean ||
+    b.view == .sourceWorkspacePath || (b.view matches .sourceFile _ | .sourceLoading _ _ _ | .fileLoading _ _ _) || b.view == .checkLean ||
     (b.view matches .checkResults _ | .equationSwap _ | .equationSwapWorking _ _))
     then [] else [("Back", Model.browserBack)]
   let buttons := if b.view == .catalog then [("Libraries", Model.browserLibraries)]
     else if b.view == .libraries then [("All", Model.browserCatalog)]
     else if b.view == .sourceWorkspace then [("Change folder", Model.browserSourceFolder)] else []
   let actions := back ++ buttons ++ [(if b.view == .checkLean || b.view == .sourceWorkspacePath ||
-    (b.view matches .sourceFile _ | .sourceLoading _ _ _ | .equationSwap _ | .equationSwapWorking _ _) then "Cancel" else "Close", Prompt.cancelTag)]
+    (b.view matches .sourceFile _ | .sourceLoading _ _ _ | .fileLoading _ _ _ | .equationSwap _ | .equationSwapWorking _ _) then "Cancel" else "Close", Prompt.cancelTag)]
   let limit := Pixels.ofDevice ((inside.count - (actions.length - 1) * gap.count) / actions.length)
   let controls := actions.map fun (text, tag) => button l text tag false limit
   let controlsWidth := (Extent.beside .baseline gap (Box.naturals controls)).width
@@ -574,16 +575,18 @@ def browserCard (l : Look) (width height : Pixels) (m : Model) (b : Browser) : B
   let entries := if rows.isEmpty then
       [l.band inside 26 fun _ =>
         [l.words (d.px 8) .dim (if b.query.text.isEmpty then
-          if b.view matches .sourceLoading _ _ _ then "Reading graph…"
+          if let .fileLoading _ _ (some (done,total)) := b.view then s!"Preparing page · {done} / {total}"
+          else if b.view matches .sourceLoading _ _ _ | .fileLoading _ _ _ then "Reading graph…"
           else if b.view matches .equationSwapWorking _ _ then "Checking current module; no graph changes yet…"
           else if b.view matches .equationSwap _ then "No supported adjacent pair (comments or unfamiliar syntax)"
           else if b.view matches .checkResults _ then "No diagnostics" else "No entries"
         else "No matches")]]
     else ((rows.drop first).take capacity).zipIdx.map fun (row, i) => line row (first + i)
-  let count := if rows.isEmpty then "0" else s!"{b.choice + 1} / {rows.length}"
+  let count := if b.view matches .sourceLoading _ _ _ | .fileLoading _ _ _ then ""
+    else if rows.isEmpty then "0" else s!"{b.choice + 1} / {rows.length}"
   let hint := if b.view == .sourceWorkspace then "Type to filter · ↑ ↓ select · Return open · Esc close"
     else if b.view == .sourceWorkspacePath then "Enter a folder path · Return to trust · Esc cancel"
-    else if b.view matches .sourceLoading _ _ _ | .equationSwapWorking _ _ then "Esc cancel"
+    else if b.view matches .sourceLoading _ _ _ | .fileLoading _ _ _ | .equationSwapWorking _ _ then "Esc cancel"
     else if b.view matches .sourceFile _ then "Return to import · Esc cancel"
     else if b.view == .checkLean then "Return to check · Esc cancel"
     else if b.view matches .equationSwap _ then "Up/down select · Return swap and check · Esc cancel"
@@ -597,7 +600,7 @@ def browserCard (l : Look) (width height : Pixels) (m : Model) (b : Browser) : B
     | .sourceWorkspacePath => [note "Choose a local folder you trust.",
       note "Importing its Lean modules can execute compile-time code."]
     | .sourceFile path => [note path, note "Import creates a new graph. Lean can execute trusted compile-time code."]
-    | .sourceLoading _ label _ => [note label, note "Cancel keeps the current document and its edits."]
+    | .sourceLoading _ label _ | .fileLoading label _ _ => [note label, note "Cancel keeps the current document and its edits."]
     | .outline => (LeanData.importProblem? m.doc).toList.map (fun problem =>
       note ("Reading snapshot · " ++ problem))
     | .equationSwap _ =>

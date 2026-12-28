@@ -23,11 +23,13 @@
 #include <lean/lean.h>
 #include <dlfcn.h>
 #include <pthread.h>
+#include "wake_gate.h"
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <SDL3/SDL.h>
 #ifdef __APPLE__
 #include <SDL3/SDL_metal.h>
@@ -338,6 +340,26 @@ static struct {
   int            height;
 } ds;
 
+// Background-reply wake is separate from the existing file dialog wake
+// (SDL_EVENT_USER, code zero). No Lean event/model edit is generated.
+#define DS_BACKGROUND_WAKE_CODE 0x50524752
+static DsWakeGate ds_background_wake = DS_WAKE_GATE_INIT;
+
+static bool ds_enqueue_background_wake(void* ignored) {
+  (void)ignored;
+  if (ds_SDL_PushEvent == NULL) return false;
+  SDL_Event ev;
+  memset(&ev, 0, sizeof ev);
+  ev.type = SDL_EVENT_USER;
+  ev.user.code = DS_BACKGROUND_WAKE_CODE;
+  return ds_SDL_PushEvent(&ev);
+}
+
+lean_obj_res deui_window_wake(lean_obj_arg world) {
+  ds_wake_gate_notify(&ds_background_wake, ds_enqueue_background_wake, NULL);
+  return lean_io_result_mk_ok(lean_box(0));
+}
+
 static lean_obj_res ds_fail(const char* msg) {
   return lean_io_result_mk_error(lean_mk_io_user_error(lean_mk_string(msg)));
 }
@@ -629,6 +651,7 @@ lean_obj_res deui_window_open(b_lean_obj_arg title, uint32_t width, uint32_t hei
   ds.width = 0;
   ds.height = 0;
   ds.open = true;
+  ds_wake_gate_open(&ds_background_wake);
   if (ds_window_class == NULL) {
     ds_window_class = lean_register_external_class(ds_window_finalize, ds_no_foreach);
   }
@@ -1052,6 +1075,9 @@ lean_obj_res deui_window_wait(b_lean_obj_arg w, uint32_t ms, lean_obj_arg world)
   SDL_Event ev;
   bool any = ds_SDL_WaitEventTimeout(&ev, ms == 4294967295u ? -1 : (Sint32)ms);
   while (any) {
+    if (ev.type == SDL_EVENT_USER && ev.user.code == DS_BACKGROUND_WAKE_CODE) {
+      ds_wake_gate_consume(&ds_background_wake);
+    }
     if (ev.type == SDL_EVENT_KEY_DOWN || ev.type == SDL_EVENT_KEY_UP) {
       mods = ds_mods(ev.key.mod);
     } else if (ev.type == SDL_EVENT_WINDOW_FOCUS_LOST) {
@@ -1066,6 +1092,53 @@ lean_obj_res deui_window_wait(b_lean_obj_arg w, uint32_t ms, lean_obj_arg world)
   }
   free(b.w);
   return lean_io_result_mk_ok(arr);
+}
+
+// Headless check on the same real SDL event API used by the editor. No
+// video device, window, GPU or ThorVG canvas is initialized. The event
+// wait really blocks the original process main thread until a worker
+// pushes a coalesced wake. Keep a broad timing bound for loaded CI.
+static void* ds_wake_test_worker(void* ignored) {
+  (void)ignored;
+  struct timespec delay = { 0, 20*1000*1000 };
+  nanosleep(&delay, NULL);
+  ds_wake_gate_notify(&ds_background_wake, ds_enqueue_background_wake, NULL);
+  return NULL;
+}
+
+static bool ds_test_take_background_wake(void) {
+  SDL_Event ev;
+  const int max_unrelated = 100;
+  for (int i=0;i<max_unrelated;++i) {
+    if (!ds_SDL_WaitEventTimeout(&ev, 300)) return false;
+    if (ev.type == SDL_EVENT_USER && ev.user.code == DS_BACKGROUND_WAKE_CODE) {
+      ds_wake_gate_consume(&ds_background_wake);
+      return true;
+    }
+  }
+  return false;
+}
+
+lean_obj_res deui_native_wake_check(lean_obj_arg world) {
+  if (ds.open) return ds_fail("wake check requires no open window");
+  if (!ds_load()) return ds_dependency_failure();
+  if (!ds_SDL_Init(SDL_INIT_EVENTS)) return ds_sdl_fail("SDL_Init events");
+  ds_wake_gate_open(&ds_background_wake);
+  bool ok = ds_wake_gate_notify(&ds_background_wake,ds_enqueue_background_wake,NULL);
+  for (unsigned i=0;i<64;++i) {
+    if (ds_wake_gate_notify(&ds_background_wake,ds_enqueue_background_wake,NULL)) ok=false;
+  }
+  if (!ds_test_take_background_wake()) ok=false;
+  pthread_t worker;
+  if (pthread_create(&worker,NULL,ds_wake_test_worker,NULL)==0) {
+    if (!ds_test_take_background_wake()) ok=false;
+    pthread_join(worker,NULL);
+  } else ok=false;
+  ds_wake_gate_close(&ds_background_wake);
+  if (ds_wake_gate_notify(&ds_background_wake,ds_enqueue_background_wake,NULL)) ok=false;
+  ds_SDL_Quit();
+  if (!ok) return ds_fail("SDL background wake check failed");
+  return lean_io_result_mk_ok(lean_mk_string("SDL headless cross-thread wake and coalescing PASS"));
 }
 
 // The kept scene
@@ -1474,6 +1547,7 @@ lean_obj_res deui_window_size(b_lean_obj_arg w, lean_obj_arg world) {
 }
 
 static void ds_close(void) {
+  ds_wake_gate_close(&ds_background_wake);
   ds_free(ds.root);
   ds.root = NULL;
   ds_tvg_canvas_destroy(ds.canvas);

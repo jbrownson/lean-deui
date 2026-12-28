@@ -19,6 +19,10 @@ Apple silicon Mac: install system prerequisites manually. Missing
 Homebrew formulas are reported, never installed. The build provisions
 pinned native dependencies in the checkout's ignored .native-macos/.
 Later runs reuse them and build incrementally. No sudo or shell changes.
+
+Linux x86-64: install the Lean toolchain and native SDKs yourself (see
+docs/native-linux.md). The launcher checks them and builds locally;
+make deps checks the installed SDKs, and never downloads or installs them.
 HELP
     exit 0 ;;
   --build) mode=build; shift ;;
@@ -31,10 +35,12 @@ if [[ "$mode" != run && $# != 0 ]]; then
   echo "Build, setup and dependency-check modes don't take editor arguments." >&2
   exit 2
 fi
-if [[ "$(uname -s)" != Darwin || "$(uname -m)" != arm64 ]]; then
-  echo "This launcher is for native Apple silicon. For other platforms see Building in README.md." >&2
+if [[ "$(uname -s)" == Linux && "$(uname -m)" == x86_64 ]]; then
+  source "$root/scripts/native-linux-env.sh"
+elif [[ "$(uname -s)" != Darwin || "$(uname -m)" != arm64 ]]; then
+  echo "Supported developer launchers: Apple silicon Mac and x86-64 Linux. See Building in README.md." >&2
   exit 1
-fi
+else
 if ! command -v brew >/dev/null && [[ -x /opt/homebrew/bin/brew ]]; then
   export PATH="/opt/homebrew/bin:$PATH"
 fi
@@ -77,6 +83,8 @@ fi
 bash "$root/scripts/native-macos-deps.sh" --ensure
 [[ "$mode" == setup ]] && exit 0
 source "$root/scripts/native-macos-env.sh"
+fi
+[[ "$mode" == check || "$mode" == setup ]] && exit 0
 (cd "$root" && lake build progred)
 [[ "$mode" == build ]] && exit 0
 

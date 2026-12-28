@@ -1939,7 +1939,7 @@ def browseKey (r : Reading) (m : Model) (b : Browser) (code mods : UInt32) : Bro
     else match fieldKey b.query code mods with
       | some (field, copy) => { browser := b.typed field, copy }
       | none => { browser := b }
-  if b.view matches .sourceLoading _ _ _ | .equationSwapWorking _ _ then { browser := b }
+  if b.view matches .sourceLoading _ _ _ | .fileLoading _ _ _ | .equationSwapWorking _ _ then { browser := b }
   else if b.view == .checkLean || (b.view matches .sourceFile _) then
     if code == keyReturn then chooseRow r m b b.choice else { browser := b }
   else if b.view == .sourceWorkspacePath then

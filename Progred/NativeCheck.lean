@@ -55,8 +55,7 @@ the graph and runs the actual direct compiler; never exports source to
 be parsed or writes an ordinary Lean module. -/
 unsafe def worker (input output : String) : IO Unit := do
   let report ← try
-    let beside := (← IO.appPath).parent.bind (·.parent) |>.map (· / "lib" / "lean")
-    Lean.initSearchPath (← Lean.findSysroot) beside.toList
+    discard <| Run.Runtime.initRequiredSearchPath
     if (← (System.FilePath.mk input).metadata).byteSize.toNat > graphLimit then
       pure (CheckReport.rejected "Authoritative graph exceeds the 64 MiB check limit")
     else

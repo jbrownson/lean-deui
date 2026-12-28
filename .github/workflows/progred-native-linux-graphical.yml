@@ -1,0 +1,104 @@
+name: Native Linux actual graphical acceptance (opt-in)
+# Opt-in until the first full graphical run verifies this exact CI recipe.
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  linux-graphical:
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dot/complete-progred'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    env:
+      LEAN_NUM_THREADS: '2'
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - name: Ephemeral runner prerequisites only
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends build-essential cmake ninja-build meson pkg-config zstd unzip \
+            libharfbuzz-dev libicu-dev libvulkan1 libvulkan-dev mesa-vulkan-drivers vulkan-tools \
+            libx11-dev libx11-xcb-dev libxcb1-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev libxss-dev libxtst-dev libxkbcommon-dev libgl1-mesa-dev libegl1-mesa-dev \
+            xvfb xauth xdotool imagemagick
+          mkdir -p graphical-evidence
+          git rev-parse HEAD > graphical-evidence/source-commit.txt
+          dpkg-query -W libharfbuzz-dev libicu-dev mesa-vulkan-drivers xvfb xdotool > graphical-evidence/versions.txt
+          mapfile -t icds < <(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json')
+          test "${#icds[@]}" = 1
+          printf 'VK_DRIVER_FILES=%s\nVK_ICD_FILENAMES=%s\n' "${icds[0]}" "${icds[0]}" >> "$GITHUB_ENV"
+          mkdir -m 700 "$RUNNER_TEMP/xdg-runtime"
+          printf 'XDG_RUNTIME_DIR=%s/xdg-runtime\nPROGRED_LINUX_SDK=%s/progred-linux-sdk/prefix\n' "$RUNNER_TEMP" "$RUNNER_TEMP" >> "$GITHUB_ENV"
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/lean-4.34.0-linux.tar.zst
+          key: lean-native-caaa98356098c85dc0fcbbd28e1ec66f39eb6551829972b752ff20e1286b646b
+      - name: Exact native Lean toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(cat lean-toolchain)" = 'leanprover/lean4:v4.34.0'
+          archive="$RUNNER_TEMP/lean-4.34.0-linux.tar.zst"
+          if [[ ! -f "$archive" ]]; then
+            curl --fail --location --retry 3 https://github.com/leanprover/lean4/releases/download/v4.34.0/lean-4.34.0-linux.tar.zst --output "$archive"
+          fi
+          printf 'caaa98356098c85dc0fcbbd28e1ec66f39eb6551829972b752ff20e1286b646b  %s\n' "$archive" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/lean-native"
+          tar --zstd -xf "$archive" -C "$RUNNER_TEMP/lean-native" --strip-components=1
+          "$RUNNER_TEMP/lean-native/bin/lean" --version | grep -F 'version 4.34.0'
+          echo "$RUNNER_TEMP/lean-native/bin" >> "$GITHUB_PATH"
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/progred-linux-sdk/downloads
+          key: linux-x86_64-sdk-sdl3420-wgpu29011-thorvg114-v1
+      - name: Missing SDK diagnostics before setup; then pinned SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          test ! -e "$PROGRED_LINUX_SDK"
+          if make check-deps > graphical-evidence/missing-sdk.txt 2>&1; then
+            echo 'Unexpected success before SDK setup' >&2; exit 1
+          fi
+          grep -F 'existing absolute SDK directory' graphical-evidence/missing-sdk.txt
+          test ! -d .lake/build
+          bash scripts/ci-native-linux-sdk.sh 2>&1 | tee graphical-evidence/sdk-build.log
+          make check-deps | tee graphical-evidence/deps-check.txt
+          make deps | tee graphical-evidence/deps.txt
+          test ! -d .lake/build
+      - name: Cold native launch build, unchanged no-op rebuild
+        shell: bash
+        run: |
+          set -euo pipefail
+          time make 2>&1 | tee graphical-evidence/cold-build.txt
+          test -x .lake/build/bin/progred
+          files=(.lake/build/bin/progred .lake/build/native/text.o .lake/build/native/screen.o)
+          stat -L -c '%n|%s|%Y|%Z|%i' "${files[@]}" > graphical-evidence/build-before.txt
+          sha256sum "${files[@]}" > graphical-evidence/build-hash.txt
+          time make 2>&1 | tee graphical-evidence/warm-build.txt
+          stat -L -c '%n|%s|%Y|%Z|%i' "${files[@]}" > graphical-evidence/build-after.txt
+          cmp graphical-evidence/build-before.txt graphical-evidence/build-after.txt
+          sha256sum -c graphical-evidence/build-hash.txt
+      - name: Actual no-argument make run in private Xvfb
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/ci-native-linux-first-window.sh "$PWD/graphical-evidence" | tee graphical-evidence/first-window.log
+          sha256sum -c graphical-evidence/build-hash.txt
+      - name: Actual native pixel, clipboard, save, reopen and independent pane regression
+        shell: bash
+        run: |
+          set -euo pipefail
+          source scripts/native-linux-env.sh
+          lake build progred_integrity native_deps_check
+          .lake/build/bin/native_deps_check | tee graphical-evidence/native-deps.txt
+          PROGRED_WINDOW_EVIDENCE="$PWD/graphical-evidence/window-regression" bash Spike/window.sh | tee graphical-evidence/window-regression.log
+          grep -F 'Window test passed' graphical-evidence/window-regression.log
+          printf 'true\n' > graphical-evidence/verified.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: progred-linux-actual-graphical-evidence
+          path: graphical-evidence/
+          if-no-files-found: warn

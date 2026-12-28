@@ -10,9 +10,11 @@ import Progred.LeanData
 import Progred.Window
 import Progred.Completion
 import Progred.Protocol
+import Progred.SavedOpen
 import Progred.ExampleSources
 import Progred.Evaluation
 import Std.Sync.Mutex
+import Progred.AsyncWake
 
 /-!
 What reaches the editor from outside its pure update: fresh cell ids, what
@@ -1172,13 +1174,53 @@ def publishExport (files : Files) (payload : ExportPayload) (m : Model) (request
     | .ok text => files.create request.path text
   catch e => return .error (problemOf e)
 
+/-- One ordinary GID reader for synchronous and native asynchronous Open.
+All declared static libraries cross the current strict data-only validation
+before an answer exists; no compiler/runtime is used by this worker.
+Native open additionally verifies the selected file did not change during
+the decode, and checks cancellation before each subsequent read. -/
+def readSaved (files : Files) (path : String) (session : Library)
+    (verifyCurrent : Bool := false) : IO (Except String SavedOpen.Loaded) := do
+  let files' : Files := if verifyCurrent then {files with
+    read := fun p => do
+      if ← IO.checkCanceled then return .error "Open cancelled" else files.read p
+    canonical := fun p => do
+      if ← IO.checkCanceled then return .error "Open cancelled" else files.canonical p}
+    else files
+  match ← files'.read path with
+  | .error e => return .error e
+  | .ok text =>
+    if verifyCurrent && (← IO.checkCanceled) then return .error "Open cancelled"
+    let read ← GidText.parse text
+    if verifyCurrent && (← IO.checkCanceled) then return .error "Open cancelled"
+    match read with
+    | .error e => return .error e
+    | .ok doc =>
+      match ← loadDocumentLibraries files' path doc session with
+      | .error e => return .error e
+      | .ok libraries =>
+        let verify : IO (Except String Unit) := if verifyCurrent then do
+          if ← IO.checkCanceled then return .error "Open cancelled"
+          match ← files'.read path with
+          | .ok after => return if text == after then .ok () else .error "Saved file changed during open. Choose it again."
+          | .error e => return .error e
+          else pure (.ok ())
+        match ← verify with
+        | .error e => return .error e
+        | .ok _ => return .ok ⟨doc,libraries.cells,libraries.sources,verify⟩
+
+
 /-- Synchronous outside I/O pass shared by `edits` and `editsAsync`: fetches
 fresh IDs, clipboard, platform dialog answers, and file read/write outcomes,
 applying every state transition through the pure `Progred.Protocol`. -/
 def syncPass (files : Files) (dialogs : Dialogs) (clipboard : Clipboard) (m : Model)
-    (exportPayload : ExportPayload := unavailableExport) : IO (Model × Bool) := do
-  let mut m' := m.taken
-  let mut changed := false
+    (exportPayload : ExportPayload := unavailableExport)
+    (savedOpen : Option SavedOpen.Work := none) : IO (Model × Bool) := do
+  let (initial,polled) ← match savedOpen with
+    | none => pure (m.taken,false)
+    | some work => work.poll m.taken
+  let mut m' := initial
+  let mut changed := polled
   -- A generic host has no trusted compiler. NativeCheck consumes this
   -- before the ordinary outside pass; a forged request is inert here.
   if m'.checkAsked then
@@ -1215,19 +1257,10 @@ def syncPass (files : Files) (dialogs : Dialogs) (clipboard : Clipboard) (m : Mo
         -- an untitled graph.
         m' := { m'.askingPath .open_ path (some "Ordinary Lean source is imported, not opened; use File → Import…") with
           openAsked := none }
+      else if let some work := savedOpen then
+        m' ← work.begin m' path (readSaved files path m'.sessionLib true)
       else
-        let read ← match ← files.read path with
-          | .ok text => GidText.parse text
-          | .error e => pure (.error e)
-        match read with
-        | .error e => m' := Protocol.opened m' path (.error e)
-        | .ok doc =>
-          match ← loadDocumentLibraries files path doc m'.sessionLib with
-          | .error e => m' := Protocol.opened m' path (.error e)
-          | .ok libraries =>
-            m' := Protocol.opened m' path (.ok doc) libraries.cells libraries.sources
-            let folds := LeanData.initialFolds doc
-            if !folds.isEmpty then m' := m'.folding folds
+        m' := SavedOpen.applyLoaded m' path (← readSaved files path m'.sessionLib)
     | .importFile path =>
       if m'.nativeSource && path.endsWith ".lean" then
         m' := { m' with openAsked := none, prompt := some (.browse { view := .sourceFile path }), drag := none }
@@ -1392,9 +1425,11 @@ structure AsyncEval where
   picker : IO.Ref (Option PickerWork)
   generation : Std.Mutex Nat
   playing : IO.Ref Bool
+  wake : AsyncWake.Callback
+  savedOpen : Option SavedOpen.Work
 
-def AsyncEval.new : IO AsyncEval := do
-  return ⟨← IO.mkRef none, ← IO.mkRef none, ← IO.mkRef {}, ← IO.mkRef none, ← Std.Mutex.new 0, ← IO.mkRef false⟩
+def AsyncEval.new (wake : AsyncWake.Callback := none) (savedOpen : Option SavedOpen.Work := none) : IO AsyncEval := do
+  return ⟨← IO.mkRef none, ← IO.mkRef none, ← IO.mkRef {}, ← IO.mkRef none, ← Std.Mutex.new 0, ← IO.mkRef false,wake,savedOpen⟩
 
 def AsyncEval.workBusy (a : AsyncEval) : IO Bool := do
   return (← a.task.get).isSome || (← a.queued.get).isSome || (← a.picker.get).isSome
@@ -1402,7 +1437,22 @@ def AsyncEval.workBusy (a : AsyncEval) : IO Bool := do
 /-- Hosts, including the existing Wasm session, already poll while this
 is true. Playback also needs ticks during the gap between rendered frames. -/
 def AsyncEval.busy (a : AsyncEval) : IO Bool := do
-  return (← a.workBusy) || (← a.playing.get)
+  let reading ← match a.savedOpen with
+    | none => pure false
+    | some work => work.busy
+  return (← a.workBusy) || (← a.playing.get) || reading
+
+def AsyncEval.stopSavedOpen (a : AsyncEval) : IO Unit := do
+  if let some work := a.savedOpen then work.stop
+
+def AsyncEval.savedViewport (a : AsyncEval) (w : Boxed.Window) : IO Unit := do
+  if let some work := a.savedOpen then
+    work.setViewport (if w.m.split.isNone then some w.setting else none)
+
+def AsyncEval.takeSavedReady (a : AsyncEval) : IO (Option SavedOpen.Ready) := do
+  match a.savedOpen with
+  | none => pure none
+  | some work => work.takeReady
 
 /-- Changing the document or leaving the site resets checking. If a
 second picker opens before the old worker finishes, only the latest
@@ -1433,6 +1483,7 @@ def AsyncEval.withPicker (a : AsyncEval) (rt : Run.Runtime) (pass : Model × Boo
       return ({ m with pickerReply := .answered none }, true)
   if running.isNone then
     let task ← IO.asTask (pickerAnswer rt a.index m path)
+    AsyncWake.after a.wake .picker task
     a.picker.set (some ⟨task, true⟩)
   return ({ m with pickerReply := .checking }, changed || (m.pickerReply matches .waiting))
 
@@ -1517,7 +1568,7 @@ def interim (m : Model) (layouts : List ProjectionAnswer) (errors : List (CellId
   ⟨m.results, layouts ++ previous, errors⟩
 
 unsafe def startPass (rt : Run.Runtime) (memo : Memo) (cache : IO.Ref Projections)
-    (m : Model) (active : Std.Mutex Nat) (generation : Nat) : IO Running := do
+    (m : Model) (active : Std.Mutex Nat) (generation : Nat) (wake : AsyncWake.Callback := none) : IO Running := do
   let (now, later) := (jobs m).partition (!·.deferred)
   let sampleUntil ← if later.any (· matches .layer ..) then
       if m.viewDrag.isSome then pure ((← IO.monoMsNow) + 12)
@@ -1532,14 +1583,20 @@ unsafe def startPass (rt : Run.Runtime) (memo : Memo) (cache : IO.Ref Projection
       let n := (← sequence.get)+1
       sequence.set n
       let reply : ProgressReply := ⟨n,interim m layouts errors⟩
-      progress.atomically (set (some reply))⟩
+      progress.atomically (set (some reply))
+      AsyncWake.signal wake (.progress generation n)⟩
   let final ← IO.asTask do
     let some (layouts, errors) ← projectMaybe rt (runLayerCached rt cache) cache m now later
-        (fun layouts errors => first.resolve (interim m layouts errors)) (some pass) | return none
+        (fun layouts errors => do
+          first.resolve (interim m layouts errors)
+          if (← active.atomically get) == generation then AsyncWake.signal wake (.first generation)) (some pass) | return none
     if !(← pass.current) then return none
     let results ← evaluate rt memo m
     if !(← pass.current) then return none
     return some (⟨results, layouts, errors⟩ : Protocol.EvalOutput)
+  -- Even an obsolete completion wakes cleanup so the latest queued pass
+  -- can start; only AsyncEval.poll decides which model answer is current.
+  AsyncWake.after wake (.finished generation) final
   if now.isEmpty then return ⟨sampleUntil, none, final,generation,progress,0⟩
   let untilMs := (← IO.monoMsNow) + 32
   while !(← first.isResolved) && !(← IO.hasFinished final) && (← IO.monoMsNow) < untilMs do
@@ -1575,7 +1632,7 @@ def playbackTick (m : Model) (now : Nat) : Model :=
 reply cross the same supersession check. -/
 unsafe def editsAsync (rt : Run.Runtime) (memo : Memo) (cache : IO.Ref Projections) (async : AsyncEval)
     (files : Files) (dialogs : Dialogs) (clipboard : Clipboard) (exportPayload : ExportPayload := unavailableExport) : Effects := ⟨clipboard.set, fun m => do
-  let pass ← syncPass files dialogs clipboard m exportPayload
+  let pass ← syncPass files dialogs clipboard m exportPayload async.savedOpen
   let (m, changed) ← async.withPicker rt pass
   let busy ← async.workBusy
   let now ← IO.monoMsNow
@@ -1591,7 +1648,7 @@ unsafe def editsAsync (rt : Run.Runtime) (memo : Memo) (cache : IO.Ref Projectio
   if (← async.task.get).isNone then
     if let some qm ← async.queued.get then
       async.queued.set none
-      let running ← startPass rt memo cache qm async.generation (← async.generation.atomically get)
+      let running ← startPass rt memo cache qm async.generation (← async.generation.atomically get) async.wake
       async.task.set (some running)
       if running.first.isSome then
         let (m, ready) ← async.poll m

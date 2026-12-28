@@ -18,8 +18,10 @@ mathematical code, a parametric implicit fidget cube and real CAM path
 strategy, a woven analytic surface, a constraint puzzle, linked evidence,
 programmable slicing and the editor's own Lean source.
 
-See [the Progred guide](docs/complete-progred.md) for the examples,
-verification boundaries, and native or browser Canvas startup.
+**Start with [the native quick start](docs/native-first-use.md).** After
+installing the platform prerequisites, `make run` opens the editor without
+arguments. The [technical Progred guide](docs/complete-progred.md) describes
+the examples, measured results and verification boundaries.
 For the native direct Lean GID compiler and its bounded editing workflow,
 see [authoritative Lean GID editing](docs/authoritative-lean.md).
 For the actual GID-authoritative implementation modules and ordinary Lake
@@ -433,10 +435,13 @@ its field names. Tab past the empty insertion point to reach
 `faint` for a caption. A part offers this definition's fields first.
 The library's functions list accepts named lambdas.
 
-To use it in another notebook, select the root with Ctrl+A, press
-Ctrl+Return and choose **libraries**. Enter a list of text paths relative
-to the notebook file. Save and reopen the notebook to load the files.
-Reopen it again after changing the library.
+For a static reusable definition, use **File → Attach Library…** in the
+consumer and **Reload Libraries** after editing the source file. A selected
+local static definition can also be exported as a small standalone library
+rather than saving a whole notebook. See [static libraries](docs/static-libraries.md)
+for closure, readonly source and validation rules. The older manually authored
+`libraries` path-list format is still a document encoding, not the preferred
+first-use workflow.
 
 A library can contribute a template with a **starting point** cell.
 Give it a name and a value. Choosing it puts that value at the root in
@@ -676,20 +681,23 @@ where to save your copy.
 
 ## Building
 
-On an Apple-silicon Mac, the simplest developer launch after installing
-Homebrew and Xcode Command Line Tools is:
+On an Apple-silicon Mac or x86-64 Linux, after installing the prerequisites
+for your platform, launch the editor without parameters:
 
 ```bash
 make run
 ```
 
-Choose a document using File → Open, a workspace through File → Open Lean
-workspace, or a bundled document through Examples. Missing system prerequisites are reported, not installed. The build
-provisions pinned, project-local native dependencies and builds the
-`progred` target incrementally. Use `make deps` to do only the local
-dependency setup, or see [the native Mac instructions](docs/native-macos.md)
-for explicit Lake commands and dependency checks. On other platforms, or for ordinary headless proof and
-development targets, use the commands below.
+Choose an existing GID using File → Open, ordinary Lean with File → Import,
+a workspace through File → Open Lean workspace, or a bundled document through
+Examples. Missing system prerequisites are reported, not installed. The Mac launcher
+provisions pinned project-local native dependencies; Linux checks a
+manually installed compatible SDK. Both build the `progred` target
+incrementally. Use `make check-deps` to check prerequisites without
+installing or building anything. See [native Mac](docs/native-macos.md)
+or [native Linux](docs/native-linux.md) for the platform prerequisites.
+Other platforms are not supported by the developer launcher. For ordinary
+headless proof and development targets, use the Lake commands below.
 
 ```bash
 lake build                                   # checks Deui and Progred, including both sets of axiom guards
@@ -697,8 +705,7 @@ lake build todo && .lake/build/bin/todo      # plays events through the to-do li
 lake build todo_window && .lake/build/bin/todo_window   # the to-do list in a window
 lake build todo_long && .lake/build/bin/todo_long       # with 10,000 items
 lake build boxes_window && .lake/build/bin/boxes_window # boxes, in pixels
-lake build progred && .lake/build/bin/progred examples/tour.gid # Progred, on a notebook that says what to try
-.lake/build/bin/progred                                # File → Open, or save a new document
+make run                                              # native Progred; choose Examples → Editor Tour
 lake test                                    # edit, save, reopen and exercise the editor examples
 lake exe completion_probe                    # experiment with Lean's expected types and candidate checking
 lake build progred progred_integrity && bash Spike/window.sh   # check the native window under Xvfb
@@ -722,8 +729,10 @@ in `lean-toolchain`. Progred runs Lean at run time, so `lean` has to be on
 the `PATH` when it starts: it loads the toolchain's own library from there.
 Its binary is large (about 235 MB), since Lean itself is linked in. Skinny's
 prelude is loaded from the build's library, beside the program
-(`.lake/build/lib/lean`); moved away from it, the program runs, without
-the projections that are functions.
+(`.lake/build/lib/lean`); a missing or incomplete runtime module tree
+is a startup error, never a partially functional editor. The same required
+layout applies to native source/check workers. See the
+[local runtime staging plan](docs/runtime-layout.md).
 `gid_show` prints files as Progred shows them, and `gid_round_trip` reads
 files, writes them and reads them again, and says whether that's the same
 document: what `load_write` proves, seen in the built program.
