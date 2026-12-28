@@ -448,14 +448,14 @@ unsafe def groupedGate (rt : Run.Runtime) (doc : Document) (r : Prelude.IdealTim
   snapshot folder "group-all" w
   let beforeCache ← cache.get
   let mut ordinary := 0
-  let mut scoped := 0
+  let mut scopedCount := 0
   for (k,answer) in beforeCache.viewAnswers do
     let newer := {k with view := {k.view with reviewRevision := k.view.reviewRevision+1}}
     let revisionScoped := Outside.revisionScopedAnswer answer
     check (k.compatible newer answer == !revisionScoped)
       "Revision-scoped group action reused or ordinary exact cache rejected"
-    if revisionScoped then scoped := scoped+1 else ordinary := ordinary+1
-  check (scoped > 0 && ordinary > 0) "Actual drawn ordinary and grouped answers missing from cache"
+    if revisionScoped then scopedCount := scopedCount+1 else ordinary := ordinary+1
+  check (scopedCount > 0 && ordinary > 0) "Actual drawn ordinary and grouped answers missing from cache"
   let changed ← settle ctx (← editControl ctx w "independent blank · mm" "32" "34")
   let afterCache ← cache.get
   check (changed.m.reviewRevision != revision &&
