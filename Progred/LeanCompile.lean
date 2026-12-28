@@ -246,9 +246,6 @@ unsafe def compileEditedCommand (m : DecodedModule) (index : Nat)
     (validate : Syntax → IO Unit) : IO (Compilation × Array Captured) :=
   compileCore m (some index) validate
 
-def writeGid (file : System.FilePath) (doc : Document) : IO Unit :=
-  IO.FS.writeFile file (GidText.write doc Builtin.library)
-
 def loadGid (file : System.FilePath) : IO Document := do
   getOK (← GidText.parse (← IO.FS.readFile file))
 

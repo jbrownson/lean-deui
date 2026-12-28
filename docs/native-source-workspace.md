@@ -108,6 +108,19 @@ external environment changes require another check. Failed elaboration
 shows diagnostics, never a checked proof state. There is no proof-inspection
 launch mode or persisted proof-state cache.
 
+Ordinary definitions also have a compiler-directed reading layout for
+actual parameter telescopes, let-binding values/continuations, and
+indented do sequences (including real final do arguments such as
+`Id.run do`). Wide signatures can stay compact; narrow views stack
+the original binders and binding RHS below the actual separator. The
+same graph-owned code remains editable through existing linked numeric
+and identifier occurrences. Real do items, loop/if/else children,
+pattern-failure branches and their same-level successful continuation
+retain their true hierarchy. Comment trivia is retained, not assigned
+to an invented statement. Unknown bracketed/recovered/ambiguous forms
+use ordinary source; the generic Syntax/Raw projection still shows the
+original graph. No launch setting or editor-wide Slim mode is needed.
+
 To move an actual equation rather than edit its tokens, focus an ordinary
 equation declaration via the Outline and choose **Edit → Swap adjacent
 Lean equations…** (Ctrl/Cmd+Shift+M). The card lists adjacent actual
@@ -142,6 +155,33 @@ lexical boundary, stale request, original/active path or existing
 destination is rejected; exports create fresh files only. Cancel leaves
 the document and disk unchanged. Ordinary source snapshots and non-Lean
 graphs cannot invoke this export. Save and Save As still save GID.
+
+To **insert** a genuine equation, use **Edit → Insert Lean equation…**
+(Ctrl/Cmd+Shift+T), select the existing case before which to insert, and
+write one new `| …` clause (one line, at most 512 UTF-8 bytes). Selecting
+**Insert and check** explicitly trusts Lean to check the candidate in the
+real preceding scope. Existing alternatives, positions, identities, and
+source bytes are retained; only the new clause and a cloned whitespace
+separator receive fresh anchors. Newly added numeric tokens participate
+in the ordinary typed edit path. Existing ambiguous comment gaps, new
+comment trivia, multiple inserted clauses, and unreachable cases are
+rejected; the draft remains available for correction. Escape cancels
+without modifying the graph or history. Success is one Undo/Redo step;
+normal Save/Open and exact ordinary Lean export include the new clause.
+
+For a genuine ordinary definition or let-binding **value**, use **Edit →
+Replace Lean term…** (Ctrl/Cmd+Shift+H). Choose one actual parser-owned
+complete RHS, not an arbitrary line or textual offset. The draft starts
+with the exact current value selected in a mono-spaced field. Replace it
+with one complete term, one line (at most 512 UTF-8 bytes), and select
+**Replace and check**. The old selected material is retired, new source
+anchors allocated only for the accepted replacement; every unaffected
+source byte, graph slot, command and cell identity stays intact. The
+same asynchronous checked structural transaction protects cancellation,
+scope and lexical boundaries, comments, Undo/Redo, and Save/Open.
+Currently multiline values, comments inside the selected term, and
+trailing-deletion ownership conflicts are refused. Compiler elaboration
+must succeed for the entire module, not just the selected term.
 
 Save As proposes the ordinary module filename with `.lean.gid`. Save
 retains all graph identities; an authoritative graph cannot be saved over
@@ -252,3 +292,12 @@ elaboration, or a solution to full graph traversal/layout scaling.
 Run `lake build selective_gid_check`, then `lake exe selective_gid_check
 FILE.gid /tmp/selective-evidence` to compare caps and verify exact graph
 identities. The ordinary readable GID writer remains unchanged.
+
+
+**Read a checked type and local context.** Click an actual linked source
+identifier or numeric token, then use **Check authoritative Lean
+document…** (Ctrl/Cmd+Shift+K) and confirm the trusted check. The native
+result can show the compiler’s actual term type and local declarations
+at that occurrence. It is intentionally a bounded checked snapshot, not
+an inferred type from displayed text. Unavailable or ambiguous compiler
+information is labeled, and changes or Undo require rechecking.

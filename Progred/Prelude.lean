@@ -5,6 +5,7 @@ import Progred.Toolpaths
 import Progred.Slicing
 import Progred.Symbolic
 import Progred.ColumnSpecialization
+import Progred.LeanSequence
 
 /-!
 Skinny's prelude: what a document's code is run against, besides Lean's
@@ -656,6 +657,107 @@ def equationDeclaration (d : LeanData.EquationDeclaration) : Value :=
   column [theoremStatement d.signature,
     indent (if d.proof then disclose "Proof cases" (equationBody d) else equationBody d)]
 
+/-- The exact source partition's trivial outer whitespace belongs to
+the layout, not a second text file. Internal whitespace, comments and
+original editable addresses remain in the actual Piece runs. -/
+private def regionLines (ps : List LeanData.Piece) (style : SourceStyle := .standard) : List Value :=
+  addressedSourceLines (trimCaseRuns (LeanData.readingPiecesRuns ps)) style
+
+private def regionReading (ps : List LeanData.Piece) (style : SourceStyle := .standard) : Value :=
+  column (regionLines ps style)
+
+private def regionFlow (read : LeanData.Piece → Value) (ps : List LeanData.Piece) : List Value :=
+  ps.filterMap fun p =>
+    if LeanSequence.white p then none
+    else some (if p.category == "trivia" then regionReading [p] else read p)
+
+private def bindingReading (read : LeanData.Piece → Value) (ps : List LeanData.Piece) : Value :=
+  let compact := regionReading ps
+  match LeanSequence.binding? ps with
+  | some [left,right] =>
+    let rhs := match right.parts.filter (!LeanSequence.white ·) with
+      | [term] => read term
+      | _ => regionReading right.parts
+    either [compact,column [regionReading left.parts,indent rhs]]
+  | _ => compact
+
+/-- Direct actual child sequence rows have independent reading layouts.
+A one-line branch may stay inline when it fits, or expand beneath its
+own real heading. Never align a branch by guessed source indentation. -/
+private def commentFree (ps : List LeanData.Piece) : Bool :=
+  (LeanData.readingPiecesRuns ps).all (fun r =>
+    r.tag != "comment" && (r.tag != "trivia" || r.spelling.toList.all Char.isWhitespace))
+
+private def semanticRows (read : LeanData.Piece → Value) : List LeanSequence.Region → List Value
+  | a :: b :: rest =>
+    if a.role == .inline_ && b.role == .nested && !((regionLines a.parts).isEmpty) then
+      let head := regionLines a.parts
+      let inner := column (regionFlow read b.parts)
+      let stacked := column [column head,indent inner]
+      -- Avoid constructing a second giant raw layout for a nested block.
+      -- A compact branch is useful only when its actual text is one line.
+      let single := (trimCaseRuns (LeanData.readingPiecesRuns b.parts)).all
+        (fun r => !r.spelling.contains '\n')
+      let combined := if head.length == 1 && single && commentFree (a.parts++b.parts) then
+        let flat := regionLines b.parts
+        if flat.length == 1 then either [row [column head,mono " " "ink",column flat],stacked]
+        else stacked
+      else stacked
+      combined :: semanticRows read rest
+    else
+      let rendered := match a.role with
+        | .inline_ => regionLines a.parts
+        | .binding => [bindingReading read a.parts]
+        | .nested => [indent (column (regionFlow read a.parts))]
+        | .flow => regionFlow read a.parts
+      rendered ++ semanticRows read (b :: rest)
+  | [a] => match a.role with
+    | .inline_ => regionLines a.parts
+    | .binding => [bindingReading read a.parts]
+    | .nested => [indent (column (regionFlow read a.parts))]
+    | .flow => regionFlow read a.parts
+  | [] => []
+
+/-- Bounded recursive reading through genuine parser partitions only. A
+custom/malformed node and a long unknown expression keep ordinary source
+runs, not a guessed visual syntax or a separate editable AST. -/
+private def semanticPiece : Nat → LeanData.Piece → Value
+  | 0,p => regionReading [p]
+  | n+1,p =>
+    let read := semanticPiece n
+    match LeanSequence.plan? p with
+    | some plan => column (semanticRows read plan)
+    | none =>
+      if ["Lean.Parser.Term.doLet","Lean.Parser.Term.doLetArrow"].contains p.category then
+        bindingReading read [p]
+      else regionReading [p]
+
+/-- A genuine ordinary function signature is one compact row when it
+fits; the alternative exposes the original ordered telescope and actual
+type/assignment suffix as distinct typographic regions. -/
+private def definitionSignature (signature : List LeanData.Piece) : Value :=
+  let compact := column (addressedSourceLines (LeanData.readingPiecesRuns signature) .leading)
+  match LeanSequence.telescope? signature with
+  | some [opening,binders,suffix] =>
+    let lines := (binders.parts.filter (!LeanSequence.white ·)).map (fun p => regionReading [p])
+    either [compact,column [regionReading opening.parts .leading,indent (column lines),
+      indent (regionReading suffix.parts .statement)]]
+  | _ => compact
+
+private def definitionReading (signature body : List LeanData.Piece) : Value :=
+  match LeanSequence.body? body with
+  | some [before,{ parts := [term], .. },after] =>
+    let read := semanticPiece 32
+    -- A real := do belongs to the declaration's header, followed by
+    -- actual ordered statements. Do not duplicate the keyword as a title.
+    match LeanSequence.headedDo? term with
+    | some [head,inner,tail] =>
+      column ([definitionSignature (signature++before.parts++head.parts),
+        indent (column (regionFlow read inner.parts))] ++ regionLines (tail.parts++after.parts))
+    | _ => column ([definitionSignature signature,indent (read term)] ++ regionLines after.parts)
+  | _ => column [definitionSignature signature,
+      indent (column (addressedSourceLines (LeanData.readingPiecesRuns body)))]
+
 /-- A source declaration projects the actual code first. The independent
 outline label and syntax tree are ordinary selectable fields in the quiet
 footer: neither masquerades as the declaration's heading. -/
@@ -679,9 +781,7 @@ def leanSourceProjection (v : Value) : Value :=
         | some equations => equationDeclaration equations
         | none =>
           match LeanData.definitionParts? tree with
-          | some (signature, body) =>
-            column [column (addressedSourceLines (LeanData.readingPiecesRuns signature) .leading),
-              indent (column (addressedSourceLines (LeanData.readingPiecesRuns body)))]
+          | some (signature, body) => definitionReading signature body
           | none => column (addressedSourceLines tree.readingRuns
               (if tree.category == "Lean.Parser.Command.declaration" then .leading else .standard))
     column [source, indent tools]

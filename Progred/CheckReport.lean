@@ -64,6 +64,30 @@ structure ProofInspection where
   problem : Option String := none
   deriving DecidableEq, Inhabited
 
+/-- A checked scalar source occurrence, not a text-match or generated term. -/
+structure TermRequest where
+  owner : CellId
+  anchor : CellId
+  revision : Nat
+  nonce : CellId
+  deriving DecidableEq, Inhabited
+
+structure TermState where
+  spelling : String
+  type : String
+  expected : Option String := none
+  binder : Bool := false
+  locals : List String := []
+  localCount : Nat := 0
+  truncated : Bool := false
+  deriving DecidableEq, Inhabited
+
+structure TermInspection where
+  request : TermRequest
+  state : Option TermState := none
+  problem : Option String := none
+  deriving DecidableEq, Inhabited
+
 structure CheckReport where
   checked : Bool
   moduleName : Option String := none
@@ -73,6 +97,7 @@ structure CheckReport where
   diagnostics : List CheckDiagnostic := []
   truncated : Bool := false
   proof : Option ProofInspection := none
+  term : Option TermInspection := none
   deriving DecidableEq, Inhabited
 
 namespace CheckReport
@@ -83,6 +108,8 @@ def maxTactics : Nat := 24
 def maxGoals : Nat := 4
 def maxGoalText : Nat := 2048
 def maxTacticText : Nat := 512
+def maxLocals : Nat := 12
+def maxTermText : Nat := 2048
 
 /-- A rejected request without a reliable source occurrence. -/
 def rejected (message : String) (moduleName : Option String := none) : CheckReport :=

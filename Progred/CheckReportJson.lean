@@ -114,12 +114,53 @@ private def readProof (j : Json) : Except String ProofInspection := do
   return ⟨request,tactics,← (← j.getObjVal? "omitted").getNat?,
     ← readOption boundedText (← j.getObjVal? "problem")⟩
 
+private def termRequestJson (r : TermRequest) : Json :=
+  Json.mkObj [("owner",toJson r.owner.hex),("anchor",toJson r.anchor.hex),
+    ("revision",toJson r.revision),("nonce",toJson r.nonce.hex)]
+
+private def readTermRequest (j : Json) : Except String TermRequest := do
+  return ⟨← readCell (← j.getObjVal? "owner"),← readCell (← j.getObjVal? "anchor"),
+    ← (← j.getObjVal? "revision").getNat?,← readCell (← j.getObjVal? "nonce")⟩
+
+private def termStateJson (s : TermState) : Json :=
+  Json.mkObj [("spelling",toJson s.spelling),("type",toJson s.type),("expected",optionJson toJson s.expected),
+    ("binder",toJson s.binder),("locals",toJson s.locals),("localCount",toJson s.localCount),
+    ("truncated",toJson s.truncated)]
+
+private def readTermText (j : Json) : Except String String := do
+  let s ← boundedText j
+  unless s.length ≤ maxTermText do throw "Oversized term text"
+  return s
+
+private def readTermState (j : Json) : Except String TermState := do
+  let spelling ← readTermText (← j.getObjVal? "spelling")
+  let type ← readTermText (← j.getObjVal? "type")
+  let expected ← readOption readTermText (← j.getObjVal? "expected")
+  let items ← (← j.getObjVal? "locals").getArr?
+  let total ← (← j.getObjVal? "localCount").getNat?
+  let truncated ← (← j.getObjVal? "truncated").getBool?
+  unless !spelling.isEmpty && !type.isEmpty && items.size ≤ maxLocals && items.size ≤ total &&
+      (truncated || items.size == total) do throw "Malformed term inspection"
+  return ⟨spelling,type,expected,← (← j.getObjVal? "binder").getBool?,
+    ← items.toList.mapM readTermText,total,truncated⟩
+
+private def termJson (t : TermInspection) : Json :=
+  Json.mkObj [("request",termRequestJson t.request),("state",optionJson termStateJson t.state),
+    ("problem",optionJson toJson t.problem)]
+
+private def readTerm (j : Json) : Except String TermInspection := do
+  let request ← readTermRequest (← j.getObjVal? "request")
+  let state ← readOption readTermState (← j.getObjVal? "state")
+  let problem ← readOption boundedText (← j.getObjVal? "problem")
+  unless state.isSome != problem.isSome do throw "Malformed term inspection availability"
+  return ⟨request,state,problem⟩
+
 def toWire (r : CheckReport) : Json :=
   Json.mkObj [("schema",toJson "ProgredCheck/1"),("checked",toJson r.checked),
     ("module",optionJson toJson r.moduleName),("errors",toJson r.errors),
     ("warnings",toJson r.warnings),("information",toJson r.information),
     ("diagnostics",.arr (r.diagnostics.map diagnosticJson).toArray),
-    ("truncated",toJson r.truncated),("proof",optionJson proofJson r.proof)]
+    ("truncated",toJson r.truncated),("proof",optionJson proofJson r.proof),("term",optionJson termJson r.term)]
 
 def fromWire (j : Json) : Except String CheckReport := do
   unless (← (← j.getObjVal? "schema").getStr?) == "ProgredCheck/1" do
@@ -142,9 +183,13 @@ def fromWire (j : Json) : Except String CheckReport := do
   let proof ← match j.getObjVal? "proof" with
     | .error _ => pure none -- older diagnostics-only wire replies
     | .ok value => readOption readProof value
-  unless checked || proof.isNone do throw "Failed checks cannot claim proof states"
+  let term ← match j.getObjVal? "term" with
+    | .error _ => pure none
+    | .ok value => readOption readTerm value
+  unless checked || (proof.isNone && term.isNone) do throw "Failed checks cannot claim inspection states"
+  unless proof.isNone || term.isNone do throw "Unexpected multiple inspection kinds"
   return {
     checked, moduleName := ← readOption boundedText (← j.getObjVal? "module")
-    errors, warnings, information, diagnostics, truncated, proof }
+    errors, warnings, information, diagnostics, truncated, proof, term }
 
 end Progred.CheckReport

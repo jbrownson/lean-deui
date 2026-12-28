@@ -1,3 +1,4 @@
+import Progred.LeanImport
 import Progred.LeanAuthoritative
 import Progred.LeanInsertionSpec
 

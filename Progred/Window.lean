@@ -540,7 +540,7 @@ def settled (w : Window) : Window :=
 how far along the whole path a point is. -/
 def pathAt (w : Window) (laid : Laid) (typed : Deui.Field) (p : Point) : Option (Array Nat × Nat) :=
   (laid.roomOf (.prompt Prompt.fieldTag)).map fun (at_, room) =>
-    pathAlong w.look room.width typed (p.x - at_.x).count.toNat
+    pathAlong w.look room.width typed (p.x - at_.x).count.toNat ((w.m.prompt.map promptFieldFont).getD .sans)
 
 def _root_.Progred.Prompt.field? : Prompt → Option Deui.Field
   | .path _ field _ => some field
@@ -555,7 +555,7 @@ def inputAt (w : Window) : Option Point := do
   if let some prompt := w.m.prompt then
     let f ← prompt.field?
     let (at_, room) ← w.laid.roomOf (.prompt Prompt.fieldTag)
-    let (carets, start) := pathStretch w.look room.width f
+    let (carets, start) := pathStretch w.look room.width f (promptFieldFont prompt)
     let x := carets.getD f.caret 0 - carets.getD start 0
     return ⟨at_.x + w.d.px fieldPad + x, at_.y⟩
   let (f, at_, _) ← typing w.m w.presented

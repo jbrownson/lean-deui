@@ -1,4 +1,4 @@
-# Progred builds three of its implementation modules from GID
+# Progred builds seven of its implementation modules from GID
 
 This is the first repository-level self-hosting milestone, not a new
 example or a claim that the whole editor is self-hosted. The tracked source
@@ -13,22 +13,22 @@ of these modules is now the actual editable compiler graph:
   palette, including the same paper color consumed by native screen draws.
   All 40 genuine hexadecimal numeric tokens are source-backed editable
   fields; the original 37 identifier tokens remain editable as well.
+- [Progred/OrbitCamera.lean.gid](../Progred/OrbitCamera.lean.gid): the actual camera basis and orbit law.
+- [Progred/Toolpaths.lean.gid](../Progred/Toolpaths.lean.gid): actual shared path algebra, independent rows, face equations, and proofs.
+- [Progred/LeanImport.lean.gid](../Progred/LeanImport.lean.gid): the actual source reader, parser-derived projection partitioning, headings and reference import.
+- [Progred/LeanBuildMain.lean.gid](../Progred/LeanBuildMain.lean.gid): the actual Stage1 graph-to-compiler-input exporter itself; see the [staged root study](../studies/progred-staged-root/README.md).
 
 None of these modules has a tracked ordinary `.lean` twin. Open each `.lean.gid`
 directly in Progred, edit the supported structured source, and save the
 graph. Import is the separate operation for ordinary `.lean` text. All
 usual text modules import the same module names as before. The migration
-preserves their original 4,212, 11,580 and 1,888 source bytes exactly, and records
-actual compiler reference metadata when available. The checked-in files use the same
-stable-ID GID writer as native authoritative Save. Their sealed compiler Syntax
+preserves their original 4,212, 11,580, 1,888, 1,430, 5,631, 10,333 and 1,294 source bytes exactly, and records
+actual compiler reference metadata when available. The OrbitCamera and Toolpaths authorities use the stable bounded-alias writer now used by native authoritative Save. Scrub, Completion and Colors retain the exact stable transport bytes from the already-reviewed source release. Their sealed compiler Syntax
 is held in ordinary referenced graph cells (the V2 encoding). The migration
 from the first V1 authorities used the lossless detach-compiler command,
 not a source recapture: exact original source, compiler Syntax, graph
 identities and occurrence positions were independently reconstructed.
-The first two graphs retain their exact existing IDs, stored values and
-exported source bytes. Their earlier text transport was normalized once to
-the compact selective writer used by ordinary native Save; that format-only
-change did not recapture or change the graph.
+The first three product graphs retain their exact approved normalized storage bytes and identities. The staged exporter root retains its previously verified detached authority.
 The repository build exporter accepts both authoritative versions through
 the normal decoder; the third uses V2 and genuine typed hex tokens.
 
@@ -42,8 +42,7 @@ parameter, environment mode, generated project checkout, or system install:
     lake build progred_play progred_lean
 
 The pinned Lake 4.34 module-input facet detects `.lean.gid` authority before
-import-header discovery. It builds the small native graph exporter from
-the ordinary Lean bootstrap island. It decodes the same checked compiler
+import-header discovery. It builds the native graph exporter through a restricted, checked staged root from the remaining ordinary Lean bootstrap island. It decodes the same checked compiler
 encoding as the editor, verifies the stored logical module name, and
 nonexecutingly validates authored numeric token boundaries using Lean's
 actual lexer before producing exact text into the ignored `.lake/build/gid-source/Progred/`
@@ -122,18 +121,21 @@ independent checks.
       --invalid-boundary .lake/physical/NumericMath-invalid-boundary.lean.gid \
       --out .lake/palette-evidence
 
-Three real modules are a small first step towards making the implementation
-GID-authoritative. Most of Progred and Deui remain ordinary text source,
-including the graph decoder/exporter bootstrap closure itself. The actual
-text compiler must be able to build that closure without a circular need
-for the GID exporter; any attempted cyclic migration should fail in Lake.
-The current serialization is substantially larger than ordinary Lean
-source: the three source modules total 17,680 bytes, versus 5,706,888 bytes
-of current compiler-graph representation (about 323× raw expansion).
-Colors alone is 548,749 bytes versus 1,888 source bytes. This is an
-explicit scaling limitation, not justification to bulk-convert the rest. Detaching sealed Syntax into
-ordinary referenced definitions reduces native projection allocation
-but barely changes raw payload size. Same headless native executable, two
+Seven real modules are a concrete first step towards making the implementation
+GID-authoritative. Most of Progred and Deui remain ordinary text source.
+The restricted Stage0 uses the existing canonical validation closure to
+produce the actual graph-owned Stage1 exporter; its direct stored-Syntax
+check and exact source self-export must pass before ordinary downstream
+GID compilation. Any attempted cyclic migration should fail in Lake.
+The current representation remains substantially larger than ordinary Lean
+source: seven modules total 36,368 exact source bytes, compared with 8,103,585
+bytes of checked graph authority (~223× raw expansion). In this repository
+revision, those are seven of 150 Progred/Deui implementation modules
+(36,368 of 3,159,133 actual source bytes, about 1.15% by byte count). The stable writer
+reduces storage and edit churn but does not solve all graph scaling. This
+is an explicit limitation, not justification to bulk-convert the rest.
+Detaching sealed Syntax reduces native projection allocation without a
+comparable raw payload change. Same headless native executable, two
 opens of each actual document on a cloud CPU: Scrub 4.60 → 2.70 s, sampled
 peak RSS ~0.97 → 0.78 GiB; Completion 14.05 → 7.26 s, peak ~1.63 → 1.05
 GiB. This is editor replay timing, not physical Mac UI latency. The
@@ -161,3 +163,21 @@ to 2,758,788 bytes. The normal Lake build regenerates their source
 intermediates but does not rebuild unchanged downstream artifacts.
 The new Colors authority starts in this stable representation; ordinary
 non-authoritative graph saving continues to use its existing format.
+The actual camera and path regression opens both repository GIDs as saved graph artifacts, not text imports. Native source-linked edits change only the camera angle denominator and the pure path direction tolerance. The test saves separate edited GIDs, checks exact stable IDs and direct compiler elaboration, then temporarily builds them into ordinary native linked consumers. Readable one-line graph and ordinary-source diffs are verified independently. The camera sign change at yaw 360 and the pure near-unit predicate establish actual changed native behavior without any machine-control execution. Undo/Redo, restoration, ordinary mixed imports and proofs are checked; these disposable edits aren't part of the shipped implementations.
+
+The source reader itself is now the next checked authority, outside both fourteen-module stage0/stage1 validation closures. Its exact 10,333 source bytes become 2,176,441 bytes of V2 stable transport (17 commands, 2,594 anchors). Existing six graph blobs are unchanged. The scoped native acceptance opens the actual saved reader, changes the fallback summary limit from 72 to 40 through its linked source field, independently checks stored Syntax, verifies Undo/Redo and Save As, and tests downstream ordinary and directly compiled imports plus the actual native linked fallback behavior. A format-only graph edit leaves compiled consumers unchanged. The temporary behavioral edit is restored; the repository still defaults to 72.
+
+    .lake/build/bin/native_source_workspace_check --leanimport-only "$PWD" "$PWD/.lake/leanimport-physical"
+    python3 tests/repository_leanimport_bootstrap_test.py \
+      --physical .lake/leanimport-physical --out .lake/leanimport-build-evidence
+
+On the cloud headless native host, normal File Open read this 2.18 MB saved
+graph in 318 ms and settled its actual projection in 1.39 s (2,648 cells).
+This measures the native headless editor route, not Mac display latency.
+The complete native/Lean incremental target re-exported a format-only edit
+in 0.843 s with no selected downstream artifact change; the actual
+body edit and rebuild took 14.113 s including native link, restoration
+14.001 s, no-op 0.424 s. The native fallback observation and ordinary
+`#guard` are executable checks (the parser-tree traversal is partial);
+the byte-preservation law `LeanData.checked_bytes` is independently
+kernel-checked and depends on no axioms. No actual source edit ships.

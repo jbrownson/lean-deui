@@ -1,4 +1,5 @@
 import Progred.LeanAuthoritative
+import Progred.Builtin
 import Progred.Writes
 
 /-! Complete compiler Syntax can be sizable. Preserve all source anchors

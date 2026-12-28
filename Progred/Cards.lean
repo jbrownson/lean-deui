@@ -407,41 +407,49 @@ def fieldPad : Nat := 6
 /-- The path a prompt is asking for, in a field `width` wide: where its
 carets stand, and the character the stretch that's shown starts at, which
 is where what's before the caret first fits. -/
-def pathStretch (l : Look) (width : Pixels) (typed : Deui.Field) : Array Pixels × Nat :=
+def pathStretch (l : Look) (width : Pixels) (typed : Deui.Field) (font : Font := .sans) : Array Pixels × Nat :=
   let room := width - l.density.px fieldPad - l.density.px fieldPad
-  let carets := Font.sans.caretsAt l.size typed.text
+  let carets := font.caretsAt l.size typed.text
   let at_ (i : Nat) : Pixels := carets.getD (min i (carets.size - 1)) 0
   (carets, ((List.range (typed.caret + 1)).find? fun i => at_ typed.caret - at_ i ≤ room).getD typed.caret)
 
 /-- Where a point `x` pixels of the screen's along a path's field is along
 the whole of the path, with where its carets stand: what
 `Model.promptFieldPressed` is told. -/
-def pathAlong (l : Look) (width : Pixels) (typed : Deui.Field) (x : Nat) : Array Nat × Nat :=
-  let (carets, from_) := pathStretch l width typed
+def pathAlong (l : Look) (width : Pixels) (typed : Deui.Field) (x : Nat) (font : Font := .sans) : Array Nat × Nat :=
+  let (carets, from_) := pathStretch l width typed font
   (carets.map (·.count), x - (l.density.px fieldPad).count + (carets.getD (min from_ (carets.size - 1)) 0).count)
 
 /-- The field a path is typed in: as much of it as fits from where the
 stretch the caret is in starts, what's selected of it washed, and the
 caret. -/
-def pathField (l : Look) (width : Pixels) (typed : Deui.Field) : Box Target :=
+def pathField (l : Look) (width : Pixels) (typed : Deui.Field) (font : Font := .sans) : Box Target :=
   let d := l.density
   .marked (.prompt Prompt.fieldTag) <| l.band width (Model.lineHeight + 6) fun given =>
-    let (carets, from_) := pathStretch l given.width typed
+    let (carets, from_) := pathStretch l given.width typed font
     let room := given.width - d.px fieldPad - d.px fieldPad
     let at_ (i : Nat) : Pixels := carets.getD (min i (carets.size - 1)) 0
     let within (i : Nat) : Pixels := min room (at_ i - at_ from_)
     let fits := ((List.range (typed.text.length + 1)).filter fun i => from_ ≤ i && at_ i - at_ from_ ≤ room).getLast?
     let shown := ((typed.text.drop from_).take ((fits.getD from_) - from_)).toString
     let top : Offset := -(given.ascent : Offset)
-    let line := Font.sans.ascent l.size
+    let line := font.ascent l.size
     let left : Offset := d.px fieldPad
     [.fill (rounded 0 top given.width given.height (d.px 5)) Editor.card,
      Deui.frame 0 top given.width given.height (d.px 5) (d.px 1) Editor.cardEdge,
      .fill (rectangle (left + within typed.lo) (-(line : Offset)) (within typed.hi - within typed.lo)
-       (line + Font.sans.descent l.size)) Editor.picked,
-     l.words left .ink shown,
+       (line + font.descent l.size)) Editor.picked,
+     .text ⟨left,0⟩ font l.size (l.color .ink) shown,
      .fill (rectangle (left + within typed.caret - d.px 1) (-(line : Offset)) (d.px 2)
-       (line + Font.sans.descent l.size)) Editor.accent]
+       (line + font.descent l.size)) Editor.accent]
+
+/-- The Lean clause draft is real code, with the bundled mathematical
+    monospace glyphs. Use the same font for native drawing, caret/hit
+    measurement and IME placement; other generic fields remain sans. -/
+def promptFieldFont (p : Prompt) : Font :=
+  match p with
+  | .browse b => if b.view matches .equationInsertDraft _ _ _ _ then .mono else .sans
+  | _ => .sans
 
 /-- Reserve the header, search field and (on taller windows) footer. -/
 private def browserRoom (l : Look) (height : Pixels) : Pixels :=
@@ -490,7 +498,7 @@ rows as fit. The footer and extra padding yield to the first result. -/
 def browserCapacity (l : Look) (height : Pixels) (view : BrowseView) : Nat :=
   let row := bandHeight l 26 + (if showLocation l height view then bandHeight l 20 else 0)
   let room := if view == .sourceWorkspace || view == .sourceWorkspacePath ||
-      (view matches .sourceFile _ | .sourceLoading _ _ _ | .fileLoading _ _ _ | .equationSwap _ | .equationSwapWorking _ _) || view.isCheck then browserRoom l height - l.density.px 52
+      (view matches .sourceFile _ | .sourceLoading _ _ _ | .fileLoading _ _ _ | .equationSwap _ | .equationSwapWorking _ _ | .equationInsert _ _ | .equationInsertDraft _ _ _ _ | .equationInsertWorking _ _) || view.isCheck then browserRoom l height - l.density.px 52
     else browserRoom l height
   let cap := match view with
     | .checkDiagnostic report i => if i ≥ report.diagnostics.length then 24 else 12
@@ -507,9 +515,13 @@ def browserCard (l : Look) (width height : Pixels) (m : Model) (b : Browser) : B
   let proofDetail := match b.view with
     | .checkDiagnostic report i => (Graph.tacticAt? m report i).isSome
     | _ => false
-  let equationSwap := b.view matches .equationSwap _ | .equationSwapWorking _ _
-  let inside := min (d.px (if proofDetail || equationSwap then 900 else 640)) (width - (if narrow then d.px 4 else d.px 16)) - pad - pad - d.px 1 - d.px 1
+  let termDetail := match b.view with
+    | .checkResults report => (Graph.currentTerm? m report).isSome
+    | _ => false
+  let equationSwap := b.view matches .equationSwap _ | .equationSwapWorking _ _ | .equationInsert _ _ | .equationInsertDraft _ _ _ _ | .equationInsertWorking _ _
   let rows := m.browseRows b
+  let wideTerm := termDetail && rows.any (fun row => row.name.length > 70)
+  let inside := min (d.px (if proofDetail || wideTerm || equationSwap then 900 else 640)) (width - (if narrow then d.px 4 else d.px 16)) - pad - pad - d.px 1 - d.px 1
   let title := match b.view with
     | .catalog => "Cells and libraries"
     | .outline =>
@@ -522,6 +534,9 @@ def browserCard (l : Look) (width height : Pixels) (m : Model) (b : Browser) : B
     | .fileLoading path _ _ => "Opening " ++ Model.nameOf path
     | .equationSwap _ => "Swap adjacent Lean equations"
     | .equationSwapWorking _ _ => "Checking moved equations…"
+    | .equationInsert _ kind => if kind == .term then "Replace Lean term…" else "Insert Lean equation before…"
+    | .equationInsertDraft _ _ _ kind => if kind == .term then "Replacement Lean term" else "New Lean equation"
+    | .equationInsertWorking req _ => if req.kind == .term then "Checking replacement…" else "Checking inserted equation…"
     | .checkLean => "Check current authoritative GID"
     | .checkResults report => Graph.checkTitle report
     | .checkDiagnostic report index =>
@@ -539,13 +554,13 @@ def browserCard (l : Look) (width height : Pixels) (m : Model) (b : Browser) : B
   let gap := d.px 4
   let back := if b.history.isEmpty && (b.view == .catalog || b.view == .outline || b.view == .sourceWorkspace ||
     b.view == .sourceWorkspacePath || (b.view matches .sourceFile _ | .sourceLoading _ _ _ | .fileLoading _ _ _) || b.view == .checkLean ||
-    (b.view matches .checkResults _ | .equationSwap _ | .equationSwapWorking _ _))
+    (b.view matches .checkResults _ | .equationSwap _ | .equationSwapWorking _ _ | .equationInsert _ _ | .equationInsertDraft _ _ _ _ | .equationInsertWorking _ _))
     then [] else [("Back", Model.browserBack)]
   let buttons := if b.view == .catalog then [("Libraries", Model.browserLibraries)]
     else if b.view == .libraries then [("All", Model.browserCatalog)]
     else if b.view == .sourceWorkspace then [("Change folder", Model.browserSourceFolder)] else []
   let actions := back ++ buttons ++ [(if b.view == .checkLean || b.view == .sourceWorkspacePath ||
-    (b.view matches .sourceFile _ | .sourceLoading _ _ _ | .fileLoading _ _ _ | .equationSwap _ | .equationSwapWorking _ _) then "Cancel" else "Close", Prompt.cancelTag)]
+    (b.view matches .sourceFile _ | .sourceLoading _ _ _ | .fileLoading _ _ _ | .equationSwap _ | .equationSwapWorking _ _ | .equationInsert _ _ | .equationInsertDraft _ _ _ _ | .equationInsertWorking _ _) then "Cancel" else "Close", Prompt.cancelTag)]
   let limit := Pixels.ofDevice ((inside.count - (actions.length - 1) * gap.count) / actions.length)
   let controls := actions.map fun (text, tag) => button l text tag false limit
   let controlsWidth := (Extent.beside .baseline gap (Box.naturals controls)).width
@@ -563,13 +578,14 @@ def browserCard (l : Look) (width height : Pixels) (m : Model) (b : Browser) : B
         (l.wide (row.detail.take 160).toString)
       let detail := shortened l detailWidth row.detail
       let room := inside - detailWidth - d.px 28
-      let proofLine := proofDetail && (row.target matches .messageLine)
-      let heading := proofLine && (row.name.startsWith "Before tactic ·" || row.name.startsWith "After tactic ·")
+      let proofLine := (proofDetail || termDetail) && (row.target matches .messageLine)
+      let heading := proofLine && (row.name.startsWith "Before tactic ·" || row.name.startsWith "After tactic ·" ||
+        row.name == "Expected type" || row.name.startsWith "Local context ·")
       let face := if active && !(row.target matches .messageLine) then Face.name else Face.ink
       let nameFont : Font := if heading then .strong else if proofLine || equationSwap then .mono else .sans
       let name := shortened l room row.name l.size nameFont
       .marked (.prompt (Model.browserRow + i)) <| l.band inside 26 fun given =>
-        (if active then [filled given Editor.chosen] else []) ++
+        (if active && !(termDetail && (row.target matches .messageLine)) then [filled given Editor.chosen] else []) ++
           [.text ⟨d.px 8,0⟩ nameFont l.size (l.color face) name,
            l.words (inside - d.px 8 - l.wide detail) .dim detail]
   let entries := if rows.isEmpty then
@@ -577,19 +593,28 @@ def browserCard (l : Look) (width height : Pixels) (m : Model) (b : Browser) : B
         [l.words (d.px 8) .dim (if b.query.text.isEmpty then
           if let .fileLoading _ _ (some (done,total)) := b.view then s!"Preparing page · {done} / {total}"
           else if b.view matches .sourceLoading _ _ _ | .fileLoading _ _ _ then "Reading graph…"
-          else if b.view matches .equationSwapWorking _ _ then "Checking current module; no graph changes yet…"
+          else if b.view matches .equationSwapWorking _ _ | .equationInsertWorking _ _ then "Checking current module; no graph changes yet…"
+          else if b.view matches .equationInsert _ _ then "No supported insertion site (comments or unfamiliar syntax)"
+          else if b.view matches .equationInsertDraft _ _ _ .term then "Enter one complete Lean term"
+          else if b.view matches .equationInsertDraft _ _ _ _ then "Enter one complete equation starting with |"
           else if b.view matches .equationSwap _ then "No supported adjacent pair (comments or unfamiliar syntax)"
           else if b.view matches .checkResults _ then "No diagnostics" else "No entries"
+        else if b.view matches .equationInsertDraft _ _ _ .term then "Draft must be one complete term on one line (max 512 UTF-8 bytes)"
+        else if b.view matches .equationInsertDraft _ _ _ _ then "Draft must be one line beginning with | (max 512 UTF-8 bytes)"
         else "No matches")]]
     else ((rows.drop first).take capacity).zipIdx.map fun (row, i) => line row (first + i)
   let count := if b.view matches .sourceLoading _ _ _ | .fileLoading _ _ _ then ""
     else if rows.isEmpty then "0" else s!"{b.choice + 1} / {rows.length}"
   let hint := if b.view == .sourceWorkspace then "Type to filter · ↑ ↓ select · Return open · Esc close"
     else if b.view == .sourceWorkspacePath then "Enter a folder path · Return to trust · Esc cancel"
-    else if b.view matches .sourceLoading _ _ _ | .fileLoading _ _ _ | .equationSwapWorking _ _ then "Esc cancel"
+    else if b.view matches .sourceLoading _ _ _ | .fileLoading _ _ _ | .equationSwapWorking _ _ | .equationInsertWorking _ _ then "Esc cancel"
     else if b.view matches .sourceFile _ then "Return to import · Esc cancel"
     else if b.view == .checkLean then "Return to check · Esc cancel"
     else if b.view matches .equationSwap _ then "Up/down select · Return swap and check · Esc cancel"
+    else if b.view matches .equationInsert _ _ then "Up/down select · Return choose site · Esc cancel"
+    else if b.view matches .equationInsertDraft _ _ _ .term then "Edit term · Return replace and check · Esc cancel"
+    else if b.view matches .equationInsertDraft _ _ _ _ then "Type one equation · Return insert and check · Esc cancel"
+    else if termDetail && !b.view.searchable then "↑ ↓ select · Return copy · Esc close"
     else if b.view.isCheck then "Type to filter · ↑ ↓ select · Return open · Esc close"
     else "Type to filter   ·   ↑ ↓ select   ·   Return open   ·   Esc close"
   let note (text : String) : Box Target :=
@@ -608,11 +633,26 @@ def browserCard (l : Look) (width height : Pixels) (m : Model) (b : Browser) : B
        note "Order can change overlapping patterns. Commit only if the module elaborates."]
     | .equationSwapWorking _ _ =>
       [note "The current graph remains unchanged while checking the new order.", note "Cancel discards this candidate."]
+    | .equationInsert _ .term =>
+      [note "Choose an actual complete definition or let value.",
+       note "Only the chosen value is replaced; outside source and graph positions stay intact."]
+    | .equationInsert _ _ =>
+      [note "Select an actual existing case; the new equation is inserted immediately before it.",
+       note "Original cases, source anchors and whitespace stay in place."]
+    | .equationInsertDraft _ _ _ .term =>
+      [note "One complete term on one line; original context stays unchanged.",
+       note "Replace and check runs trusted Lean (can execute compile-time code)."]
+    | .equationInsertDraft _ _ _ _ =>
+      [note "One line, beginning with | and containing the complete pattern and body.",
+       note "Insert and check runs trusted Lean (can execute compile-time code)."]
+    | .equationInsertWorking _ _ =>
+      [note "The current graph remains unchanged while checking the candidate.", note "Cancel discards this candidate."]
     | .checkLean =>
       [note "Trusted Lean elaboration can execute compile-time code.",
-       note "Checks the unsaved graph directly. No document write or .olean output."]
+       note "Checks the unsaved graph directly. No document write or .olean output."] ++
+      (if (Graph.termTarget? m).isSome then [note "The selected token’s checked type and local context will be shown."] else [])
     | .checkResults report =>
-      [note (Graph.checkSummary report ++ Graph.proofSummary m report),
+      [note (Graph.checkSummary report ++ Graph.proofSummary m report ++ Graph.termSummary m report),
        note ((report.moduleName.getD "Unknown module") ++ " · graph snapshot, not live verification")]
     | .checkDiagnostic report index =>
       match report.diagnostics[index]? with
@@ -630,7 +670,7 @@ def browserCard (l : Look) (width height : Pixels) (m : Model) (b : Browser) : B
   let footer := l.band inside 20 fun _ =>
     [l.words 0 .dim (shortened l (inside - l.wide count - d.px 12) hint),
      l.words (inside - l.wide count) .dim count]
-  let query := if b.view.searchable then [pathField l inside b.query] else []
+  let query := if b.view.searchable then [pathField l inside b.query (promptFieldFont (.browse b))] else []
   let content := [header] ++ query ++ (if short then [] else notice ++ problem) ++ [stack 0 entries]
   if short then l.carded (.pad pad 0 pad 0 (stack (d.px 2) content))
   else l.carded (.pad pad (d.px 10) pad (d.px 8) (stack (d.px 6) (content ++ [footer])))

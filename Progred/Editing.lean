@@ -1836,6 +1836,7 @@ structure BrowseReply where
   source : Option OpenRequest := none
   check : Bool := false
   equationSwap : Option LeanEquationEdit.Request := none
+  equationInsert : Option LeanEquationEdit.InsertRequest := none
 
 def browseReply (r : Reading) (m : Model) (answer : BrowseReply) : Model :=
   match answer.visit with
@@ -1848,17 +1849,26 @@ def browseReply (r : Reading) (m : Model) (answer : BrowseReply) : Model :=
              copied := answer.copy.map Clip.plain <|> m.copied, pasteAsked := answer.paste || m.pasteAsked,
              openAsked := answer.source <|> m.openAsked,
              checkAsked := answer.check || m.checkAsked,
-             equationSwapAsked := answer.equationSwap <|> m.equationSwapAsked }
+             equationSwapAsked := answer.equationSwap <|> m.equationSwapAsked,
+             equationInsertAsked := answer.equationInsert <|> m.equationInsertAsked }
 
 def browseRows (m : Model) (b : Browser) : List Graph.Row :=
-  if b.view == .sourceWorkspacePath then
+  if let .equationInsertDraft owner target revision kind := b.view then
+    if Graph.draftOwner? m kind == some owner && revision == m.documentRevision &&
+      LeanEquationEdit.validFor kind b.query.text &&
+      (m.doc.definition? owner).any (fun v => LeanEquationEdit.targetExists v target kind) then
+      [⟨if kind == .term then "Replace and check" else "Insert and check",
+        if kind == .term then "One complete Lean term" else "One actual Lean equation",
+        .insertEquation ⟨owner,target,b.query.text,revision,kind⟩, some owner⟩]
+    else []
+  else if b.view == .sourceWorkspacePath then
     if m.nativeSource && !b.query.text.trimAscii.isEmpty then
       [⟨"Trust & open folder", "", .openSourceRoot b.query.text, none⟩]
     else []
   else
   let rows := Graph.rows m b.view
   let query := b.query.text
-  if query.isEmpty then rows else
+  if query.isEmpty || !b.view.searchable then rows else
     let operator := (m.operatorFor? query).map (·.id)
     let scores := rows.filterMap fun row => do
       if row.name == query || row.cell.any (·.hex == query) then return (row, 0)
@@ -1902,6 +1912,11 @@ def chooseRow (r : Reading) (m : Model) (b : Browser) (index : Nat) : BrowseRepl
     | .openSourceFile path => { browser := { b with problem := none }, source := some (.sourceFile path) }
     | .runCheck => { browser := b, check := m.nativeCheck && LeanData.isAuthoritative m.doc }
     | .swapEquations req => { browser := { b with problem := none }, equationSwap := some req }
+    | .insertEquationBefore owner target kind =>
+      let entered := b.enter (.equationInsertDraft owner target m.documentRevision kind)
+      let previous := (m.doc.definition? owner).bind (fun v => LeanEquationEdit.findTermSite v target)
+      { browser := if kind == .term then {entered with query := (Deui.Field.of (previous.map (·.text) |>.getD "")).all} else entered }
+    | .insertEquation req => { browser := { b with problem := none }, equationInsert := some req }
     | .messageLine => { browser := b }
 
 def browserBack : Nat := 3
@@ -1939,7 +1954,7 @@ def browseKey (r : Reading) (m : Model) (b : Browser) (code mods : UInt32) : Bro
     else match fieldKey b.query code mods with
       | some (field, copy) => { browser := b.typed field, copy }
       | none => { browser := b }
-  if b.view matches .sourceLoading _ _ _ | .fileLoading _ _ _ | .equationSwapWorking _ _ then { browser := b }
+  if b.view matches .sourceLoading _ _ _ | .fileLoading _ _ _ | .equationSwapWorking _ _ | .equationInsertWorking _ _ then { browser := b }
   else if b.view == .checkLean || (b.view matches .sourceFile _) then
     if code == keyReturn then chooseRow r m b b.choice else { browser := b }
   else if b.view == .sourceWorkspacePath then
@@ -1953,10 +1968,10 @@ def browseKey (r : Reading) (m : Model) (b : Browser) (code mods : UInt32) : Bro
   else if code == keyBackspace && b.query.text.isEmpty || command && code == '['.toNat.toUInt32 then
     { browser := b.back }
   else if code == keyTab then
-    if b.view == .outline || b.view == .sourceWorkspace || b.view.isCheck || (b.view matches .equationSwap _) then
+    if b.view == .outline || b.view == .sourceWorkspace || b.view.isCheck || (b.view matches .equationSwap _ | .equationInsert _ _ | .equationInsertDraft _ _ _ _) then
       { browser := { b with choice := min ((m.browseRows b).length - 1) (b.choice + 1) } }
     else { browser := b.enter (if b.view == .libraries then .catalog else .libraries) }
-  else edit ()
+  else if b.view.searchable then edit () else { browser := b }
 
 /-- Select a field first, unless its entire contents are already selected.
 An empty field has no text to select. -/
@@ -2012,6 +2027,8 @@ def can (m : Model) : Command → Bool
   | .switchPane => m.split.isSome
   | .appendNat => m.canAppendNat && m.appendAsked.isNone
   | .swapEquations => (Graph.equationOwner? m).isSome && m.equationSwapAsked.isNone
+  | .insertEquation => (Graph.equationOwner? m).isSome && m.equationInsertAsked.isNone
+  | .replaceTerm => (Graph.draftOwner? m .term).isSome && m.equationInsertAsked.isNone
   | .checkLean => m.nativeCheck && LeanData.isAuthoritative m.doc && !m.checkAsked
   | .sourceWorkspace | .import_ => m.nativeSource
   | .attachLibrary => m.nativeLibraries && !LeanData.compilerGraphMarked m.doc && m.libraryDraft.isNone
@@ -2186,6 +2203,14 @@ def perform (r : Reading) (m : Model) : Command → Model
   | .swapEquations =>
     match Graph.equationOwner? m with
     | some owner => if m.can .swapEquations then {m with prompt := some (.browse {view := .equationSwap owner})} else m
+    | none => m
+  | .insertEquation =>
+    match Graph.equationOwner? m with
+    | some owner => if m.can .insertEquation then {m with prompt := some (.browse {view := .equationInsert owner .equation})} else m
+    | none => m
+  | .replaceTerm =>
+    match Graph.draftOwner? m .term with
+    | some owner => if m.can .replaceTerm then {m with prompt := some (.browse {view := .equationInsert owner .term})} else m
     | none => m
   | .checkLean => if m.can .checkLean then { m with prompt := some (.browse { view := .checkLean }) } else m
   | .findUses =>
@@ -2481,6 +2506,7 @@ def promptTyped (m : Model) (t : String) : Model :=
     let t := String.ofList (t.toList.takeWhile fun c => c != '\n' && c != '\r')
     if t.isEmpty then m else { m with prompt := some (.path saving (typed.put t) none) }
   | some (.browse b) =>
+    if !b.view.searchable then m else
     let t := String.ofList (t.toList.takeWhile fun c => c != '\n' && c != '\r')
     { m with prompt := some (.browse (b.typed (b.query.put t))) }
   | some (.appendNat draft) =>
@@ -2597,6 +2623,9 @@ def promptClosed (m : Model) : Model :=
            equationSwapAsked := if m.prompt.any (fun
              | .browse b => (b.view matches .equationSwap _ | .equationSwapWorking _ _)
              | _ => false) then none else m.equationSwapAsked,
+           equationInsertAsked := if m.prompt.any (fun
+             | .browse b => (b.view matches .equationInsert _ _ | .equationInsertDraft _ _ _ _ | .equationInsertWorking _ _)
+             | _ => false) then none else m.equationInsertAsked,
            appendAsked := if m.prompt matches some (.appendNat _) then none else m.appendAsked,
            checkAsked := if m.prompt.any (fun
              | .browse b => b.view.isCheck

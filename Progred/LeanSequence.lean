@@ -1,0 +1,296 @@
+import Progred.LeanData
+
+/-! Lossless semantic reading regions over actual captured Lean parser
+pieces. These partition existing graph-owned values; no new parser,
+source tree, or language is introduced. Unknown/ambiguous forms keep the
+ordinary source projection. -/
+namespace Progred.LeanSequence
+open LeanData
+
+def white (p : Piece) : Bool :=
+  p.category == "trivia" && (String.fromUTF8? ⟨p.bytes.toArray⟩).any
+    (fun s => s.toList.all Char.isWhitespace)
+
+private def token (p : Piece) (s : String) : Bool :=
+  p.category == "token" && p.bytes == s.toUTF8.data.toList
+
+private def visible (ps : List Piece) : List Piece := ps.filter (!white ·)
+
+private def splitFirst (ps : List Piece) (pred : Piece → Bool) :
+    Option (List Piece × Piece × List Piece) := do
+  let before := ps.takeWhile (!pred ·)
+  let p :: after := ps.drop before.length | none
+  return (before,p,after)
+
+/-- Inline headings, responsive bindings and actual nested regions. Flow
+means same-level continuation (for example a pattern-let's success path),
+not a new semantic effect or a nested indentation invented from text. -/
+inductive Role where | inline_ | binding | nested | flow
+  deriving DecidableEq, Inhabited
+
+structure Region where
+  role : Role
+  parts : List Piece
+
+def bytes (rs : List Region) : List UInt8 :=
+  rs.flatMap (fun r => piecesBytes r.parts)
+
+/-- Byte spelling, parser leaf tag and full original graph provenance.
+    A semantic plan may rearrange *layout*, never these ordered leaves. -/
+abbrev OriginLeaf := String × List UInt8 × Option LeanData.LeafOrigin
+
+mutual
+def pieceLeaves : Piece → List OriginLeaf
+  | .leaf tag raw origin => [(tag,raw,origin)]
+  | .node _ ps => piecesLeaves ps
+def piecesLeaves : List Piece → List OriginLeaf
+  | [] => []
+  | p::ps => pieceLeaves p ++ piecesLeaves ps
+end
+
+def regionLeaves (rs : List Region) : List OriginLeaf :=
+  rs.flatMap (fun r => piecesLeaves r.parts)
+
+set_option synthInstance.maxSize 512 in
+def checked (original : List Piece) (rs : List Region) : Option (List Region) :=
+  if bytes rs = piecesBytes original ∧ regionLeaves rs = piecesLeaves original then some rs else none
+
+theorem checked_exact (original : List Piece) (rs result : List Region)
+    (h : checked original rs = some result) :
+    bytes result = piecesBytes original ∧ regionLeaves result = piecesLeaves original := by
+  unfold checked at h
+  split at h
+  · injection h with he
+    cases he
+    assumption
+  · contradiction
+
+theorem checked_option_exact (original : List Piece) (candidate : Option (List Region))
+    (rs : List Region) (h : candidate.bind (checked original) = some rs) :
+    bytes rs = piecesBytes original ∧ regionLeaves rs = piecesLeaves original := by
+  cases candidate with
+  | none => simp at h
+  | some plan => exact checked_exact original plan rs h
+
+private def regions (p : Piece) (r : List Region) : Option (List Region) :=
+  checked [p] r
+
+/-- The actual top-level definition signature can be read as an opening,
+ordered binders and unchanged suffix (return type and := if present).
+Comments at a reflow boundary are deliberately not inferred. -/
+private def telescopeCandidate (signature : List Piece) : Option (List Region) := do
+  let (opening,sig,suffix) ← splitFirst signature (fun p =>
+    ["Lean.Parser.Command.declSig","Lean.Parser.Command.optDeclSig"].contains p.category)
+  let .node _ parts := sig | none
+  -- The actual null binder list must be the first non-trivia child.
+  let (leading,binder,trailing) ← splitFirst parts (!white ·)
+  let bindings ← LeanData.signatureBinderNodes? [binder]
+  let binderParts := match binder with | .node _ ps => ps | _ => []
+  guard (!bindings.isEmpty && leading.all white)
+  -- Retain all original whitespace, type and assignment tokens.
+  return [⟨.inline_,opening++leading⟩,
+      ⟨.flow,binderParts⟩,⟨.inline_,trailing++suffix⟩]
+
+def telescope? (signature : List Piece) : Option (List Region) :=
+  (telescopeCandidate signature).bind (checked signature)
+
+theorem telescope_exact (signature : List Piece) (rs : List Region)
+    (h : telescope? signature = some rs) :
+    bytes rs = piecesBytes signature ∧ regionLeaves rs = piecesLeaves signature :=
+  checked_option_exact signature _ rs h
+
+/-- A simple function body has one exact parser term under declValSimple.
+Outer command suffixes, trailing comments or recovered nodes use raw
+reading, rather than losing trivia or guessing a term boundary. -/
+private def bodyCandidate (body : List Piece) : Option (List Region) := do
+  let (lead,wrapper,trail) ← splitFirst body (·.category == "Lean.Parser.Command.declValSimple")
+  let .node _ parts := wrapper | none
+  let (before,term,after) ← splitFirst parts (!white ·)
+  guard (after.all white && before.all white && lead.all white &&
+    trail.all (fun c => c.category == "trivia"))
+  return [⟨.inline_,lead++before⟩,⟨.flow,[term]⟩,⟨.inline_,after++trail⟩]
+
+def body? (body : List Piece) : Option (List Region) :=
+  (bodyCandidate body).bind (checked body)
+
+theorem body_exact (body : List Piece) (rs : List Region)
+    (h : body? body = some rs) :
+    bytes rs = piecesBytes body ∧ regionLeaves rs = piecesLeaves body :=
+  checked_option_exact body _ rs h
+
+private def bindWrappers : List String :=
+  ["Lean.Parser.Term.letDecl","Lean.Parser.Term.letIdDecl",
+    "Lean.Parser.Term.doLet","Lean.Parser.Term.doLetArrow",
+    "Lean.Parser.Term.doIdDecl","Lean.Parser.Term.doPatDecl"]
+
+private def flattenBinding : Nat → List Piece → List Piece
+  | 0, ps => ps
+  | n+1, ps => ps.flatMap fun p =>
+    match p with
+    | .node tag children =>
+      if bindWrappers.contains tag then flattenBinding n children else [p]
+    | _ => [p]
+
+/-- A binding may be stacked precisely at its genuine direct := or ←
+separator, never by searching a nested expression or its text. -/
+private def bindingCandidate (ps : List Piece) : Option (List Region) := do
+  let flat := flattenBinding 5 ps
+  let (left,op,right) ← splitFirst flat (fun p => token p ":=" || token p "←")
+  let rhs := visible right
+  guard (!left.isEmpty && !rhs.isEmpty && (rhs.length == 1 ||
+    (rhs.length == 2 && rhs.getLast?.any (fun p => token p ";" || token p "in"))))
+  return [⟨.inline_,left++[op]⟩,⟨.flow,right⟩]
+
+def binding? (ps : List Piece) : Option (List Region) :=
+  (bindingCandidate ps).bind (checked ps)
+
+theorem binding_exact (ps : List Piece) (rs : List Region)
+    (h : binding? ps = some rs) :
+    bytes rs = piecesBytes ps ∧ regionLeaves rs = piecesLeaves ps :=
+  checked_option_exact ps _ rs h
+
+/-- The binder precedes exactly one actual let body, including the
+optional genuine semicolon/in separator. Whitespace-only boundaries or
+explicit separator tokens permit reflow; ambiguous comments stay raw. -/
+def letPlan? (p : Piece) : Option (List Region) := do
+  let .node "Lean.Parser.Term.let" ps := p | none
+  let (lead,decl,after) ← splitFirst ps (·.category == "Lean.Parser.Term.letDecl")
+  let [intro] := visible lead | none
+  guard (token intro "let")
+  let (gap,body,tail) ← splitFirst after (fun x => !white x && !token x ";" && !token x "in")
+  guard (tail.all white && body.category != "trivia")
+  let head := lead++[decl]++gap
+  regions p [⟨.binding,head⟩,⟨.flow,[body]⟩,⟨.inline_,tail⟩]
+
+/-- Actual do syntax has a direct indentation sequence. Bracket/unknown
+forms still use the original syntax rendering. -/
+def doPlan? (p : Piece) : Option (List Region) := do
+  let .node "Lean.Parser.Term.do" ps := p | none
+  let (head,body,tail) ← splitFirst ps (·.category == "Lean.Parser.Term.doSeqIndent")
+  let [intro] := visible head | none
+  guard (token intro "do" && tail.all white)
+  regions p [⟨.inline_,head⟩,⟨.nested,[body]⟩,⟨.inline_,tail⟩]
+
+/-- An ordinary application whose final genuine argument is an indented
+do term, e.g. Id.run do. Preserve its actual function/argument prefix;
+there is no string match on names like Id.run or inferred application. -/
+def applicationDo? (p : Piece) : Option (List Region) := do
+  let .node "Lean.Parser.Term.app" ps := p | none
+  let (head,args,tail) ← splitFirst ps (·.category == "null")
+  let .node "null" children := args | none
+  let (prior,term,rest) ← splitFirst children (·.category == "Lean.Parser.Term.do")
+  guard (!(visible head).isEmpty && rest.all white && tail.all white)
+  let [intro,inner,finish] ← doPlan? term | none
+  regions p [⟨.inline_,head++prior++intro.parts⟩,inner,
+    ⟨.inline_,finish.parts++rest++tail⟩]
+
+/-- Both the ordinary do term and its final-argument application share the
+same actual heading/body structure in declaration and nested layouts. -/
+def headedDo? (p : Piece) : Option (List Region) := doPlan? p <|> applicationDo? p
+
+/-- A doExpr is the parser's ordinary expression statement wrapper.
+Only a genuine single child can inherit its semantic reading. -/
+def expressionItem? (p : Piece) : Option (List Region) := do
+  let .node "Lean.Parser.Term.doExpr" ps := p | none
+  let (before,child,after) ← splitFirst ps (!white ·)
+  guard (after.all white && child.category != "trivia")
+  regions p [⟨.inline_,before⟩,⟨.flow,[child]⟩,⟨.inline_,after⟩]
+
+/-- The actual parser's sequence list: item nodes and exact gaps, including
+comments. White gaps may disappear visually, but are still in the plan. -/
+def items? (p : Piece) : Option (List Region) := do
+  let .node "Lean.Parser.Term.doSeqIndent" ps := p | none
+  let (before,wrapper,after) ← splitFirst ps (!white ·)
+  let .node "null" children := wrapper | none
+  guard (after.all white && children.any (·.category == "Lean.Parser.Term.doSeqItem") &&
+    children.all (fun c => ["trivia","Lean.Parser.Term.doSeqItem"].contains c.category))
+  regions p ([⟨.inline_,before⟩] ++ children.map (fun c =>
+    ⟨if c.category == "trivia" then .inline_ else .flow,[c]⟩) ++ [⟨.inline_,after⟩])
+
+def item? (p : Piece) : Option (List Region) := do
+  let .node "Lean.Parser.Term.doSeqItem" ps := p | none
+  let (before,child,after) ← splitFirst ps (!white ·)
+  guard (after.all white && child.category != "trivia")
+  regions p [⟨.inline_,before⟩,⟨.flow,[child]⟩,⟨.inline_,after⟩]
+
+private def seq (p : Piece) : Bool := p.category == "Lean.Parser.Term.doSeqIndent"
+
+private def elseParts (p : Piece) : List Piece :=
+  match p with
+  | .node "null" ps =>
+    match visible ps with
+    | [otherwise,body] => if token otherwise "else" && seq body then ps else [p]
+    | _ => [p]
+  | _ => [p]
+
+/-- Genuine branch children of known do controls, with their actual
+keyword headings. The optional parser else wrapper is only unwrapped if
+it contains precisely the else token and one sequence. -/
+def control? (p : Piece) : Option (List Region) := do
+  let .node tag ps := p | none
+  guard (["Lean.Parser.Term.doIf","Lean.Parser.Term.doFor",
+    "Lean.Parser.Term.doUnless","Lean.Parser.Term.doWhile"].contains tag)
+  let flat := ps.flatMap elseParts
+  guard (flat.any seq)
+  let mut rs : List Region := []
+  let mut pending : List Piece := []
+  for c in flat do
+    if seq c then
+      rs := rs ++ [⟨.inline_,pending⟩,⟨.nested,[c]⟩]
+      pending := []
+    else pending := pending ++ [c]
+  regions p (rs++[⟨.inline_,pending⟩])
+
+/-- A pattern-let failure has its own branch and a real same-level
+continuation. The parser encodes that continuation in a null wrapper,
+not a sibling after the whole let node. Neither branch is guessed. -/
+def letElse? (p : Piece) : Option (List Region) := do
+  let .node "Lean.Parser.Term.doLetElse" ps := p | none
+  let (head,failure,after) ← splitFirst ps seq
+  guard ((visible head).getLast?.any (fun c => token c "|"))
+  let (gap,continuation,tail) ← splitFirst after (!white ·)
+  let .node "null" success := continuation | none
+  let [body] := visible success | none
+  guard (seq body && tail.all white)
+  regions p [⟨.inline_,head⟩,⟨.nested,[failure]⟩,⟨.inline_,gap⟩,
+    ⟨.flow,success⟩,⟨.inline_,tail⟩]
+
+/-- Monadic pattern binds use the same failure/continuation structure,
+but place the optional failure region under doPatDecl's actual null child.
+Only that recognized wrapper is expanded. -/
+def arrowElse? (p : Piece) : Option (List Region) := do
+  let .node "Lean.Parser.Term.doLetArrow" ps := p | none
+  let (lead,decl,tail) ← splitFirst ps (·.category == "Lean.Parser.Term.doPatDecl")
+  let .node _ children := decl | none
+  let (binding,optional,suffix) ← splitFirst children (·.category == "null")
+  let .node "null" parts := optional | none
+  guard (tail.all white && suffix.all white)
+  let (head,failure,after) ← splitFirst parts seq
+  guard ((visible head).getLast?.any (fun c => token c "|"))
+  let (gap,continuation,rest) ← splitFirst after (!white ·)
+  let .node "null" success := continuation | none
+  let [body] := visible success | none
+  guard (seq body && rest.all white)
+  regions p [⟨.inline_,lead++binding++head⟩,⟨.nested,[failure]⟩,⟨.inline_,gap⟩,
+    ⟨.flow,success⟩,⟨.inline_,rest++suffix++tail⟩]
+
+/-- One semantic plan, selected solely by recognized parser structure.
+    The final byte guard gives callers a uniform kernel-checked law. -/
+private def planCandidate (p : Piece) : Option (List Region) :=
+  letPlan? p <|> headedDo? p <|> items? p <|> item? p <|> expressionItem? p <|> control? p <|> letElse? p <|> arrowElse? p
+
+def plan? (p : Piece) : Option (List Region) :=
+  (planCandidate p).bind (checked [p])
+
+/-- Every successful semantic plan retains every exact source byte,
+    as well as each original leaf's actual graph path and stable anchor. -/
+theorem plan_exact (p : Piece) (rs : List Region)
+    (h : plan? p = some rs) : bytes rs = p.bytes ∧ regionLeaves rs = pieceLeaves p := by
+  unfold plan? at h
+  cases hp : planCandidate p with
+  | none => simp [hp] at h
+  | some candidate =>
+    have exactness := checked_exact [p] candidate rs (by simpa [hp] using h)
+    simpa [piecesBytes,piecesLeaves] using exactness
+
+end Progred.LeanSequence

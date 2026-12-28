@@ -85,6 +85,8 @@ inductive Destination where
   | openSourceFile (path : String)
   | runCheck
   | swapEquations (request : LeanEquationEdit.Request)
+  | insertEquationBefore (owner target : CellId) (kind : LeanEquationEdit.DraftKind)
+  | insertEquation (request : LeanEquationEdit.InsertRequest)
   | messageLine
 
 structure Row where
@@ -183,18 +185,49 @@ def sourceDeclaration? (m : Model) (id : CellId) : Option Display.Focus := do
   guard (place.start == .cell id)
   return ⟨path, place⟩
 
+/-- The selected source token is the actual focused, active scalar graph
+field; a text match, declaration heading or other occurrence cannot stand in
+for it. No semantic information is guessed here. -/
+def termTarget? (m : Model) : Option (CellId × CellId) := do
+  guard (LeanData.isAuthoritative m.doc)
+  let f ← m.focus
+  let .cell owner := f.place.start | none
+  let canonical ← sourceDeclaration? m owner
+  guard (canonical.path.isPrefixOf f.path)
+  guard (f.path.getLast? == some (.key LeanData.spelling))
+  let leaf ← m.doc.at? f.path.dropLast
+  guard (leaf.kind? == some LeanData.leaf)
+  let .cell anchor ← leaf.field? LeanData.anchorKey | none
+  guard (LeanData.activeEditableSpelling? m.doc anchor == some f.path)
+  return (owner,anchor)
+
 /-- The operation belongs to one canonical focused declaration, never the
     whole editor mode or an arbitrary text/token selection. -/
-def equationOwner? (m : Model) : Option CellId := do
+def structuralOwner? (m : Model) : Option CellId := do
   guard (m.nativeEquationSwap && LeanData.isAuthoritative m.doc)
   let f ← m.focus
   let .cell owner := f.place.start | none
   let canonical ← sourceDeclaration? m owner
   guard (canonical.path == f.path)
   let record ← m.doc.definition? owner
+  guard ((LeanData.blockPiece? record).isSome)
+  return owner
+
+def equationOwner? (m : Model) : Option CellId := do
+  let owner ← structuralOwner? m
+  let record ← m.doc.definition? owner
   let piece ← LeanData.blockPiece? record
   discard <| LeanData.equationDeclaration? piece
   return owner
+
+def draftOwner? (m : Model) (kind : LeanEquationEdit.DraftKind) : Option CellId :=
+  match kind with
+  | .equation => equationOwner? m
+  | .term => do
+    let owner ← structuralOwner? m
+    let record ← m.doc.definition? owner
+    guard ((LeanData.blockPiece? record).any (fun p => (LeanData.definitionParts? p).isSome))
+    return owner
 
 def equationRows (m : Model) (owner : CellId) : List Row :=
   if equationOwner? m != some owner then [] else
@@ -203,6 +236,20 @@ def equationRows (m : Model) (owner : CellId) : List Row :=
   | some record => (LeanEquationEdit.choices record).map fun c =>
     ⟨c.leftText ++ "   ↔   " ++ c.rightText, s!"Cases {c.index+1} and {c.index+2}",
       .swapEquations ⟨owner,c.left,c.right,m.documentRevision⟩, some owner⟩
+
+def insertionRows (m : Model) (owner : CellId) : List Row :=
+  if equationOwner? m != some owner then [] else
+  match m.doc.definition? owner with
+  | none => []
+  | some record => (LeanEquationEdit.insertionSites record).map fun s =>
+    ⟨"Before " ++ s.targetText, s!"Case {s.index+1}", .insertEquationBefore owner s.target .equation, some owner⟩
+
+def termRows (m : Model) (owner : CellId) : List Row :=
+  if draftOwner? m .term != some owner then [] else
+  match m.doc.definition? owner with
+  | none => []
+  | some record => (LeanEquationEdit.termSites record).map fun s =>
+    ⟨s.text,s.context,.insertEquationBefore owner s.target .term,some owner⟩
 
 /-- An outline is the ordered notebook's actual occurrences, not a flat
 catalog or a separate source index. Inline entries can also be focused.
@@ -268,6 +315,53 @@ def currentProof? (m : Model) (report : CheckReport) : Option ProofInspection :=
   discard <| sourceDeclaration? m p.request.owner
   return p
 
+/-- No document mutation (including exact Undo) may revive this snapshot. -/
+def currentTerm? (m : Model) (report : CheckReport) : Option TermInspection :=
+  if report.checked then
+    match report.term with
+    | some t => if t.request.revision == m.documentRevision && (sourceDeclaration? m t.request.owner).isSome
+      then some t else none
+    | none => none
+  else none
+
+theorem currentTerm_revision (m : Model) (report : CheckReport) (t : TermInspection)
+    (h : currentTerm? m report = some t) : t.request.revision = m.documentRevision := by
+  unfold currentTerm? at h
+  split at h
+  · split at h
+    · split at h
+      · rename_i found _ hguard
+        have eq : found = t := Option.some.inj h
+        subst t
+        simp at hguard
+        exact hguard.1
+      · contradiction
+    · contradiction
+  · contradiction
+
+def termSummary (m : Model) (report : CheckReport) : String :=
+  match report.term, currentTerm? m report with
+  | none,_ => ""
+  | some _,none => " · Term inspection expired; check again"
+  | _,some t => " · " ++ (if t.state.isSome then "Checked term context" else "Exact term context unavailable")
+
+def checkedTermRows (m : Model) (report : CheckReport) : List Row := Id.run do
+  let some t := currentTerm? m report | return []
+  let some state := t.state |
+    return (t.problem.toList.map fun problem => ⟨problem,"",.messageLine,none⟩)
+  let heading := if state.binder then "Binder" else "Term"
+  let typeLines := state.type.splitOn "\n"
+  let primary := state.spelling ++ " : " ++ typeLines.headD ""
+  let expectedLines := if state.expected == some state.type then [] else
+    state.expected.toList.flatMap (fun e => ["Expected type"] ++ e.splitOn "\n")
+  let contextLines := [s!"Local context · {state.localCount}"] ++
+    (if state.localCount == 0 then ["No local declarations"] else state.locals.flatMap (·.splitOn "\n"))
+  let lines := typeLines.tail ++ expectedLines ++ contextLines ++
+    (if state.truncated then ["Some context or text omitted"] else [])
+  return [⟨primary,heading,.messageLine,none⟩] ++
+    lines.map (fun line => ⟨line,"",.messageLine,none⟩) ++
+    [⟨"Copy checked context","Snapshot",.copy (String.intercalate "\n" (primary :: lines)),none⟩]
+
 def tacticAt? (m : Model) (report : CheckReport) (index : Nat) : Option TacticState := do
   guard (index ≥ report.diagnostics.length)
   let p ← currentProof? m report
@@ -324,13 +418,15 @@ def rows (m : Model) : BrowseView → List Row
       [⟨"Trust & import source", "", .openSourceFile path, none⟩]
     else []
   | .equationSwap owner => equationRows m owner
-  | .equationSwapWorking _ _ => []
+  | .equationInsert owner .equation => insertionRows m owner
+  | .equationInsert owner .term => termRows m owner
+  | .equationInsertDraft _ _ _ _ | .equationSwapWorking _ _ | .equationInsertWorking _ _ => []
   | .checkLean =>
     if m.nativeCheck && LeanData.isAuthoritative m.doc then
       [⟨"Run trusted Lean check", "Current unsaved graph", .runCheck, none⟩]
     else []
   | .checkResults report =>
-    (report.diagnostics.zipIdx.map fun (diagnostic, i) =>
+    checkedTermRows m report ++ (report.diagnostics.zipIdx.map fun (diagnostic, i) =>
       ⟨severityLabel diagnostic.severity ++ ": " ++ (diagnostic.message.splitOn "\n").headD "",
         diagnosticLocation diagnostic, .inspect (.checkDiagnostic report i), diagnostic.command⟩) ++ proofRows m report
   | .checkDiagnostic report index =>

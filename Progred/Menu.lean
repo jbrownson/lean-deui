@@ -83,6 +83,8 @@ inductive Command where
   | switchPane
   | appendNat
   | swapEquations
+  | insertEquation
+  | replaceTerm
   | checkLean
   | sourceWorkspace
   | browseOutline
@@ -130,6 +132,8 @@ def label : Command → String
   | .switchPane => "Switch Pane"
   | .appendNat => "Append Nat declaration…"
   | .swapEquations => "Swap adjacent Lean equations…"
+  | .insertEquation => "Insert Lean equation…"
+  | .replaceTerm => "Replace Lean term…"
   | .checkLean => "Check authoritative Lean document…"
   | .sourceWorkspace => "Open Lean workspace…"
   | .browseOutline => "Notebook Outline…"
@@ -189,6 +193,8 @@ def shortcut : Command → Char × Bool
   | .switchPane => ('\\', true)
   | .appendNat => ('n', true)
   | .swapEquations => ('m', true)
+  | .insertEquation => ('t', true)
+  | .replaceTerm => ('h', true)
   | .checkLean => ('k', true)
   | .sourceWorkspace => ('o', true)
   | .browseOutline => ('j', false)
@@ -239,7 +245,7 @@ def all : List Menu := [
   ⟨"File", [.command .new, .command .open_, .command .import_, .command .sourceWorkspace, .separator, .command .attachLibrary, .command .reloadLibraries, .command .exportLibrary, .separator, .command .save, .command .saveAs, .command .exportLean, .separator,
     .command .quit]⟩,
   ⟨"Edit", [.command .undo, .command .redo, .separator, .command .cut, .command .copy, .command .paste,
-    .separator, .command .selectParent, .command .selectAll, .separator, .command .appendNat, .command .swapEquations, .command .checkLean, .separator, .command .defineKind, .command .createProjectionStarter, .separator, .command .moveEarlier, .command .moveLater]⟩,
+    .separator, .command .selectParent, .command .selectAll, .separator, .command .appendNat, .command .swapEquations, .command .insertEquation, .command .replaceTerm, .command .checkLean, .separator, .command .defineKind, .command .createProjectionStarter, .separator, .command .moveEarlier, .command .moveLater]⟩,
   ⟨"View", [.command .presetAll, .command .presetPlain, .command .presetRaw,
     .command .toggleProjection, .separator,
     .command .splitPane, .command .switchPane, .command .openBeside, .separator, .command .collapse, .command .expand]⟩,
@@ -349,6 +355,9 @@ inductive BrowseView where
   | fileLoading (path : String) (generation : Nat) (progress : Option (Nat × Nat) := none)
   | equationSwap (owner : CellId)
   | equationSwapWorking (request : LeanEquationEdit.Request) (generation : Nat)
+  | equationInsert (owner : CellId) (kind : LeanEquationEdit.DraftKind)
+  | equationInsertDraft (owner target : CellId) (revision : Nat) (kind : LeanEquationEdit.DraftKind)
+  | equationInsertWorking (request : LeanEquationEdit.InsertRequest) (generation : Nat)
   | checkLean
   | checkResults (report : CheckReport)
   | checkDiagnostic (report : CheckReport) (index : Nat)
@@ -363,7 +372,9 @@ inductive BrowseView where
 
 /-- A trusted check confirmation is a choice, not a search field. -/
 def BrowseView.searchable : BrowseView → Bool
-  | .checkLean | .equationSwap _ | .equationSwapWorking _ _ | .sourceFile _ | .sourceLoading _ _ _ | .fileLoading _ _ _ => false
+  | .checkLean | .equationSwap _ | .equationSwapWorking _ _ | .equationInsert _ _ | .equationInsertWorking _ _
+  | .sourceFile _ | .sourceLoading _ _ _ | .fileLoading _ _ _ => false
+  | .checkResults report => report.term.isNone || !report.diagnostics.isEmpty
   | _ => true
 
 def BrowseView.isCheck : BrowseView → Bool

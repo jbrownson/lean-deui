@@ -48,6 +48,19 @@ jobs:
           .lake/build/bin/lean_numeric_check 2>&1 | tee authoritative-evidence/typed-numeric-lexer-oracle.log
           .lake/build/bin/toolpath_check 2>&1 | tee authoritative-evidence/normal-toolpath.log
           .lake/build/bin/gid_round_trip examples/*.gid 2>&1 | tee authoritative-evidence/compact-fixture-roundtrip.log
+      - name: Staged compiler authority and fixed-ID anchor index laws
+        run: |
+          set -euo pipefail
+          lake build gidStage1Verified +Progred.LeanAuthoritative.Capture:olean +Progred.LeanCompilerStore:olean 2>&1 | tee authoritative-evidence/staged-anchor-build.log
+          test ! -e Progred/LeanBuildMain.lean
+          cmp .lake/build/gid-source/Progred/LeanBuildMain.lean .lake/build/gid-stage1-verified/Progred/LeanBuildMain.lean
+          .lake/build/bin/gid_seed_export --check-stage1-root Progred/LeanBuildMain.lean.gid 2>&1 | tee authoritative-evidence/staged-direct-root.log
+          export LEAN_PATH="$PWD/.lake/build/lib/lean"
+          lean --run studies/progred-staged-root/AnchorIndexCheck.lean --small 2>&1 | tee authoritative-evidence/anchor-index-small.log
+          lean --run studies/progred-staged-root/AnchorIndexCheck.lean --tail 2>&1 | tee authoritative-evidence/anchor-index-tail.log
+          lean --run studies/progred-staged-root/AnchorIndexCheck.lean Progred/LeanBuildMain.lean.gid Progred/OrbitCamera.lean.gid Progred/Toolpaths.lean.gid Progred/Colors.lean.gid Progred/Scrub.lean.gid Progred/Completion.lean.gid Progred/LeanImport.lean.gid 2>&1 | tee authoritative-evidence/anchor-index-fixed-graph.log
+          lean --run studies/progred-staged-root/PieceCursorCheck.lean --small 2>&1 | tee authoritative-evidence/piece-cursor-small.log
+          lean --run studies/progred-staged-root/PieceCursorCheck.lean Progred/LeanBuildMain.lean.gid Progred/OrbitCamera.lean.gid Progred/Toolpaths.lean.gid Progred/Colors.lean.gid Progred/Scrub.lean.gid Progred/Completion.lean.gid Progred/LeanImport.lean.gid 2>&1 | tee authoritative-evidence/piece-cursor-fixed-graph.log
       - name: Real repository GID authority, graph edit and native linking
         run: |
           set -euo pipefail
@@ -60,7 +73,8 @@ jobs:
           work="$base/.authoritative-work"
           mkdir -p "$work/Progred" "$work/.lake/build/lib" "$work/evidence/editor" "$work/evidence/natural"
           cp -a "$base/.lake/build/lib/lean" "$work/.lake/build/lib/lean"
-          cp Progred/Toolpaths.lean "$work/Progred/Toolpaths.lean"
+          test ! -e Progred/Toolpaths.lean
+          cp .lake/build/gid-source/Progred/Toolpaths.lean "$work/Progred/Toolpaths.lean"
           cd "$work"
           cli="$base/.lake/build/bin/progred_lean"
           editor="$base/.lake/build/bin/lean_authoritative_check"
@@ -570,6 +584,12 @@ jobs:
           .lake/build/bin/native_source_workspace_check "$PWD" "$work/physical" 2>&1 | tee "$out/physical.log"
           test "$(cat "$work/physical/verified.txt")" = true
           bash tests/native_lean_export.sh "$out/native-lean-export"
+          .lake/build/bin/native_source_workspace_check --lean-sequences-splice "$PWD" "$work/sequences" "$work/physical/Scrub-term-replaced.lean.gid" | tee "$out/semantic-sequences.log"
+          test "$(cat "$work/sequences/sequence-verified.txt")" = true
+          .lake/build/bin/native_source_workspace_check --term-context-only "$PWD" "$work/term-context" | tee "$out/term-context.log"
+          test "$(cat "$work/term-context/term-context-verified.txt")" = true
+          cp "$work/term-context/"*-scene.json "$work/term-context/"*-report.json "$out/"
+          cp "$work/sequences/"*-scene.json "$out/"
           test -s "$work/physical/proof-math-report.json"
           test -s "$work/physical/proof-production-report.json"
           cp "$work/physical/"*-scene.json "$work/physical/"proof-*-report.json "$out/"
@@ -612,6 +632,11 @@ jobs:
           LEAN_PATH="$work/numeric-direct" lean "$work/NumericConsumer.lean" 2>&1 | tee "$out/numeric-downstream-direct.log"
           LEAN_PATH="$work/numeric-stock" lean "$work/NumericConsumer.lean" 2>&1 | tee "$out/numeric-downstream-stock.log"
           python3 -u tests/repository_colors_bootstrap_test.py --edited-gid "$work/physical/Colors-typed.lean.gid" --invalid-boundary "$work/physical/NumericMath-invalid-boundary.lean.gid" --out "$out/repository-colors"
+          python3 -u tests/repository_geometry_bootstrap_test.py --physical "$work/physical" --out "$out/repository-geometry"
+          .lake/build/bin/native_source_workspace_check --leanimport-only "$PWD" "$work/leanimport" 2>&1 | tee "$out/leanimport-physical.log"
+          test "$(cat "$work/leanimport/leanimport-verified.txt")" = true
+          cp "$work/leanimport/"*-scene.json "$out/"
+          python3 -u tests/repository_leanimport_bootstrap_test.py --physical "$work/leanimport" --out "$out/repository-leanimport"
           git diff --exit-code
           # Both edited production and math equation graphs must export exact
           # ordinary source and produce directly importable checked artifacts.
@@ -642,6 +667,71 @@ jobs:
           EOF
           LEAN_PATH="$work/equation-direct" lean "$work/EquationConsumer.lean" | tee "$out/equation-downstream-direct.log"
           LEAN_PATH="$work/equation-stock" lean "$work/EquationConsumer.lean" | tee "$out/equation-downstream-stock.log"
+          for name in Slim Math; do
+            .lake/build/bin/progred_lean check "$work/physical/$name-equation-inserted.lean.gid" --trusted | tee "$out/$name-equation-insert-check.log"
+            grep -F 'No source reparse' "$out/$name-equation-insert-check.log"
+            .lake/build/bin/progred_lean export "$work/physical/$name-equation-inserted.lean.gid" "$work/physical/$name-equation-insert-clean.lean"
+            cmp "$work/physical/$name-equation-inserted-export.lean" "$work/physical/$name-equation-insert-clean.lean"
+          done
+          mkdir -p "$work/equation-insert-direct" "$work/equation-insert-stock" "$work/equation-insert-source/Progred" "$work/equation-insert-source/examples"
+          cp -as "$(realpath .lake/build/lib/lean)/." "$work/equation-insert-direct/"
+          cp -as "$(realpath .lake/build/lib/lean)/." "$work/equation-insert-stock/"
+          find "$work/equation-insert-direct/Progred" "$work/equation-insert-stock/Progred" -maxdepth 1 -type l -name 'Slim.*' -delete
+          mkdir -p "$work/equation-insert-direct/examples" "$work/equation-insert-stock/examples"
+          .lake/build/bin/progred_lean compile "$work/physical/Slim-equation-inserted.lean.gid" "$work/equation-insert-direct/Progred/Slim.olean" --trusted | tee "$out/equation-insert-production-compile.log"
+          .lake/build/bin/progred_lean compile "$work/physical/Math-equation-inserted.lean.gid" "$work/equation-insert-direct/examples/EquationInsertMath.olean" --trusted | tee "$out/equation-insert-math-compile.log"
+          cp "$work/physical/Slim-equation-insert-clean.lean" "$work/equation-insert-source/Progred/Slim.lean"
+          cp "$work/physical/Math-equation-insert-clean.lean" "$work/equation-insert-source/examples/EquationInsertMath.lean"
+          (cd "$work/equation-insert-source"; LEAN_PATH="$work/equation-insert-stock" lean -o "$work/equation-insert-stock/Progred/Slim.olean" Progred/Slim.lean)
+          (cd "$work/equation-insert-source"; LEAN_PATH="$work/equation-insert-stock" lean -o "$work/equation-insert-stock/examples/EquationInsertMath.olean" examples/EquationInsertMath.lean)
+          cat > "$work/EquationInsertConsumer.lean" <<'EOF'
+          import Progred.Slim
+          import examples.EquationInsertMath
+          open Progred.Slim
+          example : Operator.ofName "power" = some ⟨"^", 80, .right⟩ := rfl
+          example : Operator.ofName "add" = some ⟨"+", 65, .left⟩ := rfl
+          example : classify 1 = 11 := rfl
+          example : classify 0 = 7 := classify_zero
+          EOF
+          LEAN_PATH="$work/equation-insert-direct" lean "$work/EquationInsertConsumer.lean" | tee "$out/equation-insert-downstream-direct.log"
+          LEAN_PATH="$work/equation-insert-stock" lean "$work/EquationInsertConsumer.lean" | tee "$out/equation-insert-downstream-stock.log"
+          for name in Scrub Math; do
+            .lake/build/bin/progred_lean check "$work/physical/$name-term-replaced.lean.gid" --trusted | tee "$out/$name-term-splice-check.log"
+            grep -F 'No source reparse' "$out/$name-term-splice-check.log"
+            .lake/build/bin/progred_lean export "$work/physical/$name-term-replaced.lean.gid" "$work/physical/$name-term-clean.lean"
+            cmp "$work/physical/$name-term-replaced-export.lean" "$work/physical/$name-term-clean.lean"
+          done
+          mkdir -p "$work/term-splice-direct" "$work/term-splice-stock" "$work/term-splice-source/Progred" "$work/term-splice-source/examples"
+          cp -as "$(realpath .lake/build/lib/lean)/." "$work/term-splice-direct/"
+          cp -as "$(realpath .lake/build/lib/lean)/." "$work/term-splice-stock/"
+          find "$work/term-splice-direct/Progred" "$work/term-splice-stock/Progred" -maxdepth 1 -type l -name 'Scrub.*' -delete
+          mkdir -p "$work/term-splice-direct/examples" "$work/term-splice-stock/examples"
+          .lake/build/bin/progred_lean compile "$work/physical/Scrub-term-replaced.lean.gid" "$work/term-splice-direct/Progred/Scrub.olean" --trusted | tee "$out/term-splice-production-compile.log"
+          .lake/build/bin/progred_lean compile "$work/physical/Math-term-replaced.lean.gid" "$work/term-splice-direct/examples/TermSpliceMath.olean" --trusted | tee "$out/term-splice-math-compile.log"
+          cp "$work/physical/Scrub-term-clean.lean" "$work/term-splice-source/Progred/Scrub.lean"
+          cp "$work/physical/Math-term-clean.lean" "$work/term-splice-source/examples/TermSpliceMath.lean"
+          (cd "$work/term-splice-source"; LEAN_PATH="$work/term-splice-stock" lean -o "$work/term-splice-stock/Progred/Scrub.olean" Progred/Scrub.lean)
+          (cd "$work/term-splice-source"; LEAN_PATH="$work/term-splice-stock" lean -o "$work/term-splice-stock/examples/TermSpliceMath.olean" examples/TermSpliceMath.lean)
+          cat > "$work/TermSpliceConsumer.lean" <<'EOF'
+          import Progred.Scrub
+          import examples.TermSpliceMath
+          open Progred
+          example (s : Scrub) : s.travel [] = s.motion := rfl
+          example (n : Nat) : total n = n + 3 := total_eq n
+          EOF
+          LEAN_PATH="$work/term-splice-direct" lean "$work/TermSpliceConsumer.lean" | tee "$out/term-splice-downstream-direct.log"
+          LEAN_PATH="$work/term-splice-stock" lean "$work/TermSpliceConsumer.lean" | tee "$out/term-splice-downstream-stock.log"
+          cat > "$work/ScrubSpliceBehavior.lean" <<'EOF'
+          import Progred.Scrub
+          open Progred
+          #eval Float.ofBits ((Scrub.beginAt [] 0 0 ⟨1,1⟩ (10.0 : Float).toBits true).travel [⟨40,60⟩]).bits
+          #eval Float.ofBits ((Scrub.beginAt [] 0 0 ⟨1,1⟩ (10.0 : Float).toBits true).travel [⟨40,-60⟩]).bits
+          EOF
+          LEAN_PATH="$(realpath .lake/build/lib/lean)" lean "$work/ScrubSpliceBehavior.lean" | tee "$out/term-splice-behavior-original.log"
+          LEAN_PATH="$work/term-splice-direct" lean "$work/ScrubSpliceBehavior.lean" | tee "$out/term-splice-behavior-direct.log"
+          LEAN_PATH="$work/term-splice-stock" lean "$work/ScrubSpliceBehavior.lean" | tee "$out/term-splice-behavior-stock.log"
+          cmp "$out/term-splice-behavior-direct.log" "$out/term-splice-behavior-stock.log"
+          ! cmp -s "$out/term-splice-behavior-original.log" "$out/term-splice-behavior-direct.log"
           .lake/build/bin/progred_play smoke 2>&1 | tee "$out/smoke.log"
           .lake/build/bin/progred_play examples/odd-squares.gid fuzz 20 1 2>&1 | tee "$out/fuzz.log"
           grep -F '20 runs of forty steps, 0 with something wrong' "$out/fuzz.log"
@@ -657,8 +747,15 @@ jobs:
           #print axioms Progred.LeanCompilerStore.restoreOccurrence
           #print axioms Progred.Spec.outline_visit
           #print axioms Progred.NativeSourceWorkspace.opened_clean
+          #print axioms Progred.LeanSequence.plan_exact
+          #print axioms Progred.LeanSequence.telescope_exact
+          #print axioms Progred.LeanSequence.body_exact
+          #print axioms Progred.LeanSequence.binding_exact
           EOF
           lake env lean "$work/ReaderAxioms.lean" 2>&1 | tee "$out/axioms.log"
+          for law in plan_exact telescope_exact body_exact binding_exact; do
+            grep -F "'Progred.LeanSequence.$law' depends on axioms: [propext, Classical.choice, Quot.sound]" "$out/axioms.log"
+          done
           grep -F "'Progred.LeanNumeric.natural_leanValue' depends on axioms: [propext, Classical.choice, Quot.sound]" "$out/axioms.log"
           grep -F "'Progred.LeanNumeric.scientific_leanValue' depends on axioms: [propext, Classical.choice, Quot.sound]" "$out/axioms.log"
           grep -F "'Progred.Spec.outline_visit' depends on axioms: [propext, Classical.choice, Quot.sound]" "$out/axioms.log"

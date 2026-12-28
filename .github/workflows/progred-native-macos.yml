@@ -166,6 +166,12 @@ jobs:
           .lake/build/bin/native_source_workspace_check "$PWD" "$work/physical" | tee evidence/source-workspace.txt
           test "$(cat "$work/physical/verified.txt")" = true
           bash tests/native_lean_export.sh "$PWD/evidence/native-lean-export"
+          .lake/build/bin/native_source_workspace_check --lean-sequences-splice "$PWD" "$work/sequences" "$work/physical/Scrub-term-replaced.lean.gid" | tee evidence/semantic-sequences.txt
+          test "$(cat "$work/sequences/sequence-verified.txt")" = true
+          .lake/build/bin/native_source_workspace_check --term-context-only "$PWD" "$work/term-context" | tee evidence/term-context.txt
+          test "$(cat "$work/term-context/term-context-verified.txt")" = true
+          cp "$work/term-context/"*-scene.json "$work/term-context/"*-report.json evidence/
+          cp "$work/sequences/"*-scene.json evidence/
           test -s "$work/physical/proof-math-report.json"
           test -s "$work/physical/proof-production-report.json"
           cp "$work/physical/"*-scene.json "$work/physical/"proof-*-report.json evidence/
@@ -176,6 +182,24 @@ jobs:
           test "$(head -n 1 "$work/equation-reply")" = ok
           tail -n +2 "$work/equation-reply" > "$work/equation-main.gid"
           cmp "$work/equation-main.gid" "$work/physical/Toolpaths-equation-moved.lean.gid"
+          # An independent insertion allocates different fresh IDs, but must
+          # check directly and export the identical inserted source.
+          read -r owner target revision < "$work/physical/Slim-equation-insert-request.txt"
+          .lake/build/bin/progred --trusted-equation-insert-worker "$work/physical/Slim-equation-original.lean.gid" "$work/equation-insert-reply" "$owner" "$target" "$revision" "$(cat "$work/physical/Slim-equation-draft.txt")"
+          test "$(head -n 1 "$work/equation-insert-reply")" = ok
+          tail -n +2 "$work/equation-insert-reply" > "$work/equation-insert-main.gid"
+          .lake/build/bin/progred_lean export "$work/equation-insert-main.gid" "$work/equation-insert-main.lean"
+          cmp "$work/equation-insert-main.lean" "$work/physical/Slim-equation-inserted-export.lean"
+          .lake/build/bin/progred_lean check "$work/equation-insert-main.gid" --trusted | tee evidence/equation-insert-main-check.txt
+          # Independently authored term gets fresh IDs, but exact source
+          # export and direct checked module must match the native transaction.
+          read -r owner target revision < "$work/physical/Scrub-term-request.txt"
+          .lake/build/bin/progred --trusted-term-replace-worker "$work/physical/Scrub-term-original.lean.gid" "$work/term-reply" "$owner" "$target" "$revision" "$(cat "$work/physical/Scrub-term-draft.txt")"
+          test "$(head -n 1 "$work/term-reply")" = ok
+          tail -n +2 "$work/term-reply" > "$work/term-main.gid"
+          .lake/build/bin/progred_lean export "$work/term-main.gid" "$work/term-main.lean"
+          cmp "$work/term-main.lean" "$work/physical/Scrub-term-replaced-export.lean"
+          .lake/build/bin/progred_lean check "$work/term-main.gid" --trusted | tee evidence/term-main-check.txt
           # Exercise the linked native Main worker itself without opening SDL.
           .lake/build/bin/progred --trusted-source-worker "$PWD/Progred/ProjectionFields.lean" Progred/ProjectionFields.lean "$work/response"
           test "$(head -n 1 "$work/response")" = ok
@@ -184,7 +208,7 @@ jobs:
           cmp Progred/ProjectionFields.lean "$work/ProjectionFields.lean"
           .lake/build/bin/progred_lean check "$work/reader.gid" --trusted 2>&1 | tee evidence/source-direct-check.txt
           # The same normal launcher built real repository GID authorities.
-          for mod in Scrub Completion Colors; do
+          for mod in Scrub Completion Colors OrbitCamera Toolpaths LeanBuildMain LeanImport; do
             test ! -e "Progred/$mod.lean"
             test -s ".lake/build/gid-source/Progred/$mod.lean"
             .lake/build/bin/progred_lean export "Progred/$mod.lean.gid" "$work/$mod-export.lean"
@@ -196,7 +220,7 @@ jobs:
           bash scripts/native-lean-check-test.sh "$PWD/evidence/native-lean-check" "$check_work" linked-main
           link_work="$(mktemp -d "$RUNNER_TEMP/progred-native-links.XXXXXX")"
           mkdir -p evidence/native-linked-text
-          .lake/build/bin/progred_lean import-authoritative Progred/Toolpaths.lean "$link_work/Toolpaths.lean.gid" --trusted --compact 2>&1 | tee evidence/native-linked-text/import.log
+          cp Progred/Toolpaths.lean.gid "$link_work/Toolpaths.lean.gid"
           .lake/build/bin/linked_text_check "$link_work/Toolpaths.lean.gid" "$link_work/physical" 2>&1 | tee evidence/native-linked-text/physical.log
           test "$(cat "$link_work/physical/verified.txt")" = true
           cmp "$link_work/physical/toolpaths-1440-export.lean" "$link_work/physical/toolpaths-1000-export.lean"

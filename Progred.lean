@@ -1,3 +1,4 @@
+import Progred.LeanAuthoritative.Capture
 import Progred.Gid
 import Progred.Kinds
 import Progred.Cells

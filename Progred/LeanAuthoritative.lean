@@ -1,6 +1,5 @@
 import Progred.LeanCompile
 import Progred.LeanNumeric
-import Progred.LeanImport
 
 /-! Bounded editable module encoding. Existing LeanData.block source projection
 renders the true source chunk leaves. Complete compiler Syntax is preserved
@@ -48,28 +47,35 @@ def nodeValue (category : String) (parts : List Value) : Value :=
   Value.ofKind LeanData.node [(LeanData.tag,Value.text category),
     (LeanData.children,Value.listOf parts)]
 
--- Convert the original *projection* Piece tree (actual parser categories)
--- to the one authoritative byte store, with V1's stable anchor IDs.
--- There must be a boundary at each Piece split; never guess alignment.
+abbrev AnchorPair := (Nat × CellId) × (Nat × CellId)
+
+-- Both the capture cursor and independent insertion path check identical
+-- byte coverage and construct the same stable leaf occurrences.
+def anchoredLeaf (original : Document) (start : Nat)
+    (category : String) (bs : List UInt8) (pairs : List AnchorPair) :
+    Except String (Value × Nat) := do
+  let stop := start+bs.length
+  let mut parts : Array Value := #[]
+  let mut observed : List UInt8 := []
+  let mut at_ := start
+  for ((a,id),(b,_)) in pairs do
+    unless a == at_ && b ≤ stop do throw "Projection leaf does not align with original source anchors"
+    let raw ← chunkBytes original id
+    unless raw.length == b-a do throw "Wrong original chunk length"
+    observed := observed ++ raw
+    parts := parts.push (leafValue category id raw)
+    at_ := b
+  unless at_ == stop && observed == bs do throw "Projection leaves changed original bytes"
+  let value := if parts.size == 1 then parts[0]! else nodeValue category parts.toList
+  return (value,stop)
+
+-- Independent random-access alignment (used by insertion). Initial
+-- full-module capture uses the ordered cursor below.
 partial def anchoredPiece (original : Document) (anchors : Anchors)
     (start : Nat) : LeanData.Piece → Except String (Value × Nat)
-  | .leaf category bs _ => do
-    let stop := start+bs.length
-    let pairs := (anchors.zip (anchors.drop 1)).filter
-      (fun ((a,_),_) => start ≤ a && a < stop)
-    let mut parts : Array Value := #[]
-    let mut observed : List UInt8 := []
-    let mut at_ := start
-    for ((a,id),(b,_)) in pairs do
-      unless a == at_ && b ≤ stop do throw "Projection leaf does not align with original source anchors"
-      let raw ← chunkBytes original id
-      unless raw.length == b-a do throw "Wrong original chunk length"
-      observed := observed ++ raw
-      parts := parts.push (leafValue category id raw)
-      at_ := b
-    unless at_ == stop && observed == bs do throw "Projection leaves changed original bytes"
-    let value := if parts.size == 1 then parts[0]! else nodeValue category parts.toList
-    return (value,stop)
+  | .leaf category bs _ =>
+    anchoredLeaf original start category bs ((anchors.zip (anchors.drop 1)).filter
+      (fun ((a,_),_) => start ≤ a && a < start+bs.length))
   | .node category parts => do
     let mut out : Array Value := #[]
     let mut at_ := start
@@ -78,6 +84,108 @@ partial def anchoredPiece (original : Document) (anchors : Anchors)
       out := out.push v
       at_ := stop
     return (nodeValue category out.toList,at_)
+
+namespace PieceCursor
+
+/-- Validate the monotone capture domain once. This is not used for
+decoding edited documents, whose retired anchors may share byte positions. -/
+def initial (source : String) (anchors : Anchors) : Except String (List AnchorPair) := do
+  unless anchors.head?.map Prod.fst == some 0 &&
+      anchors.getLast?.map Prod.fst == some source.utf8ByteSize do
+    throw "Missing or out-of-range capture boundary"
+  let pairs := anchors.zip (anchors.drop 1)
+  unless pairs.all (fun (a,b) => a.1 < b.1) do
+    throw "Capture anchor positions are not strictly increasing"
+  unless anchors.all (fun a => (⟨a.1⟩ : String.Pos.Raw).isValid source) do
+    throw "Capture anchor is not a UTF-8 boundary"
+  return pairs
+
+def before (stop : Nat) (p : AnchorPair) : Bool := p.1.1 < stop
+
+/-- Once the already-consumed prefix lies strictly before the request,
+the remaining ordered pairs are an exact substitute for global filtering. -/
+theorem select_eq_filter (consumed rest : List AnchorPair) (start stop : Nat)
+    (old : ∀ p ∈ consumed, p.1.1 < start)
+    (future : ∀ p ∈ rest, start ≤ p.1.1)
+    (sorted : rest.Pairwise (fun a b => a.1.1 ≤ b.1.1)) :
+    rest.takeWhile (before stop) =
+      (consumed ++ rest).filter (fun p => start ≤ p.1.1 && p.1.1 < stop) := by
+  rw [List.filter_append]
+  have h₁ : consumed.filter (fun p : AnchorPair => start ≤ p.1.1 && p.1.1 < stop) = [] := by
+    apply List.filter_eq_nil_iff.mpr
+    intro p hp
+    simp [show ¬start ≤ p.1.1 from Nat.not_le.mpr (old p hp)]
+  have h₂ : rest.filter (fun p : AnchorPair => start ≤ p.1.1 && p.1.1 < stop) =
+      rest.filter (before stop) := by
+    apply List.filter_congr
+    intro p hp
+    simp [before, future p hp]
+  rw [h₁, List.nil_append, h₂]
+  clear h₂ future h₁ old consumed start
+  induction rest with
+  | nil => simp
+  | cons a rest ih =>
+    rw [List.takeWhile_cons, List.filter_cons]
+    split <;> rename_i ha
+    · rw [ih sorted.tail]
+    · rw [eq_comm, List.filter_eq_nil_iff]
+      intro p hp
+      have hab := List.rel_of_pairwise_cons sorted hp
+      simp only [before, decide_eq_true_eq] at ha ⊢
+      omega
+
+/-- Advancing the cursor preserves the ordered split: the exact
+consumed prefix precedes the new boundary and every remaining pair
+starts at or after it. No pair can disappear between adjacent leaves. -/
+theorem advance (rest : List AnchorPair) (stop : Nat)
+    (sorted : rest.Pairwise (fun a b => a.1.1 ≤ b.1.1)) :
+    rest.takeWhile (before stop) ++ rest.dropWhile (before stop) = rest ∧
+    (∀ p ∈ rest.takeWhile (before stop), p.1.1 < stop) ∧
+    (∀ p ∈ rest.dropWhile (before stop), stop ≤ p.1.1) := by
+  refine ⟨List.takeWhile_append_dropWhile, ?_, ?_⟩
+  · induction rest with
+    | nil => simp
+    | cons a tail ih =>
+      rw [List.takeWhile_cons]
+      split <;> rename_i ha
+      · intro p hp
+        rcases List.mem_cons.mp hp with rfl | hp
+        · simpa [before] using ha
+        · exact ih sorted.tail p hp
+      · simp
+  · induction rest with
+    | nil => simp
+    | cons a tail ih =>
+      rw [List.dropWhile_cons]
+      split <;> rename_i ha
+      · exact ih sorted.tail
+      · intro p hp
+        have h : stop ≤ a.1.1 := by simpa [before] using ha
+        rcases List.mem_cons.mp hp with rfl | hp
+        · exact h
+        · exact Nat.le_trans h (List.rel_of_pairwise_cons sorted hp)
+
+/-- Traverse the source projection in its existing byte order. Every
+nonempty leaf consumes exactly the next adjacent pairs; an empty leaf
+consumes none. Final empty anchor ownership remains with the caller. -/
+partial def piece (original : Document) (remaining : List AnchorPair)
+    (start : Nat) : LeanData.Piece → Except String (Value × Nat × List AnchorPair)
+  | .leaf category bs _ => do
+    let stop := start + bs.length
+    let (v,finish) ← anchoredLeaf original start category bs (remaining.takeWhile (before stop))
+    return (v,finish,remaining.dropWhile (before stop))
+  | .node category parts => do
+    let mut out : Array Value := #[]
+    let mut at_ := start
+    let mut rest := remaining
+    for p in parts do
+      let (v,finish,next) ← piece original rest at_ p
+      out := out.push v
+      at_ := finish
+      rest := next
+    return (nodeValue category out.toList,at_,rest)
+
+end PieceCursor
 
 /-- Constrained native authoring of exact source-backed tokens. Preserve
 the parent parser kind; other syntax remains the full generic graph. -/
@@ -247,20 +355,6 @@ structure BlockInput where
   heading : String
   deriving Inhabited
 
-def heading (source : String) (stx : Syntax) (fallback : String) : String :=
-  if let some name := LeanImport.declarationHeading? source.toUTF8 stx then name
-  else
-    match stx.getRange? with
-    | none => fallback
-    | some r =>
-      let bytes := source.toUTF8.extract r.start.byteIdx r.stop.byteIdx
-      let first := (((String.fromUTF8? bytes).getD "").trimAscii.toString.splitOn "\n").headD ""
-      let words := (first.splitOn " ").filter (!·.isEmpty)
-      if first.isEmpty then fallback
-      else if ["def","theorem","lemma","abbrev","structure","inductive","namespace","end"].contains (words.headD "") then
-        " ".intercalate (words.take 2)
-      else (first.take 70).toString
-
 def sealAnchor (id : CellId) (raw : List UInt8) (edits : List EditableLiteral) : Value :=
   let mode := match edits.find? (fun e => e.token.start == id) with
     | some e =>
@@ -294,19 +388,6 @@ def blockValue (b : BlockInput) (source : Value) (last : Option Value) : Value :
     (astSealKey,natVal (valueSeal b.ast).toNat)]
   Value.ofKind LeanData.block [(Kinds.name,Value.text b.heading),
     (LeanData.syntaxTree,mkSection "Syntax tree / editable source" wrapped)]
-
-def blockDefinitions : List (CellId × Value) := [
-  (LeanData.block,Value.ofKind Kinds.def_ [
-    (Kinds.name,Value.text "Lean declaration"),
-    (Kinds.fields,Value.listOf [Value.cell Kinds.name,Value.cell LeanData.references,Value.cell LeanData.syntaxTree]),
-    (Kinds.projection,.cell LeanData.sourceProjection)]),
-  (LeanData.node,Builtin.kind "Syntax node" [LeanData.tag,LeanData.children]),
-  (LeanData.leaf,Builtin.kind "Source leaf" [LeanData.tag,LeanData.spelling,anchorKey]),
-  (LeanData.tag,Builtin.named "syntax kind"),(LeanData.children,Builtin.named "children"),
-  (LeanData.spelling,Builtin.named "exact spelling"),(LeanData.syntaxTree,Builtin.named "syntax"),
-  (LeanData.references,Builtin.named "uses"),(anchorKey,Builtin.named "stable source anchor"),
-  (astKey,Builtin.named "compiler syntax"),(astSealKey,Builtin.named "compiler structure guard"),
-  (modeKey,Builtin.named "source edit guard"),(editableKey,Builtin.named "editable token anchors")]
 
 def blockPieceValue (v : Value) : Except String Value := do
   let sec ← fieldOf v LeanData.syntaxTree
@@ -542,85 +623,6 @@ def activeEditableAnchors (doc : Document) : Except String (List CellId) := do
 
 -- Import/convert is a one-time v1 compatibility migration. Compiler build
 -- of the resulting document uses decodeEditor, not original source parse.
-def toEditor (original : Document) (refs : List (Nat × Nat) := [])
-    (sourceLabel : Option String := none) : Except String Document := do
-  let m ← decodeDocument original
-  let root ← rootOf original
-  let headerId ← cellOf (← fieldOf root headerKey)
-  let headerAst ← defnOf original headerId
-  let mut blocks : Array BlockInput := #[⟨headerId,0,m.header,headerAst,"Module imports"⟩]
-  let ids ← commandCells original
-  let anchors := m.decoded.anchors
-  let originalIds := anchors.map (·.2)
-  let mut edits : List EditableLiteral := []
-  for (cmd,id) in m.commands.toList.zip ids do
-    let ("command",[beginPos,stx]) ← tagOf (← defnOf original id) | throw "Malformed v1 command"
-    let (stx,es) ← markLiterals original originalIds stx (cmd.stx.isOfKind ``Parser.Command.declaration)
-    edits := edits ++ es
-    blocks := blocks.push ⟨id,cmd.beginPos.byteIdx,cmd.stx,tagged "command" [beginPos,stx],
-      heading m.decoded.source cmd.stx "End of input"⟩
-  let editableIds := edits.map (fun e => e.token.start)
-  unless editableIds.eraseDups == editableIds do throw "One source chunk backed multiple editable tokens"
-  let finalId ← match originalIds.getLast? with
-    | some id => pure id
-    | none => throw "No source anchors"
-  let mut cells := original.cells
-  for (_,id) in anchors do
-    cells := cells.insert id (sealAnchor id (← chunkBytes original id) edits)
-  let bytes := m.decoded.source.toUTF8
-  -- The reading links are real compiler info-tree positions mapped into
-  -- the stable command cells. This is import metadata, not compiler
-  -- authority or a promise that edited identifiers still resolve there.
-  let reverseBlocks := blocks.toList.reverse
-  let owner := fun (p : Nat) =>
-    if p ≥ bytes.size then none
-    else (reverseBlocks.find? (fun b => b.beginPos ≤ p)).map (·.id)
-  let mut uses : Std.ExtTreeMap CellId (List CellId) := {}
-  for (from_,to_) in refs do
-    if let (some a,some b) := (owner from_,owner to_) then
-      if a != b then
-        let old := (uses[a]?).getD []
-        if !old.contains b then uses := uses.insert a (old ++ [b])
-  let mut observed : List CellId := []
-  for i in [:blocks.size] do
-    let b := blocks[i]!
-    let isFinal := i+1 == blocks.size
-    let stop := if isFinal then bytes.size else blocks[i+1]!.beginPos
-    let piece := LeanImport.syntaxPiece bytes b.beginPos stop b.stx
-    let (source,finish) ← anchoredPiece original anchors b.beginPos piece
-    unless finish == stop do throw "Incorrect projected command range"
-    let record := blockValue b source (if isFinal then some (leafValue "trivia" finalId []) else none)
-    let record ← match uses[b.id]? with
-      | some rs => match record.setStep (.key LeanData.references) (Value.listOf (rs.map .cell)) with
-        | some linked => pure linked
-        | none => throw "Cannot attach compiler reference metadata"
-      | none => pure record
-    let chunks ← collectChunks (← blockPieceValue record)
-    observed := observed ++ chunks.map (·.anchor)
-    cells := cells.insert b.id record
-  unless observed == originalIds do throw "Editor source chunks reordered or omitted an anchor"
-  for (id,value) in blockDefinitions do cells := cells.insert id value
-  let entries := blocks.toList.map (fun b => .cell b.id)
-  let mut orderBody := [Value.listOf (originalIds.map .cell)]
-  if let some i := tailDeclaration m then
-    let id := ids[i]!
-    if let some record := cells[id]? then
-      let piece ← blockPieceValue record
-      let owned ← collectChunks piece
-      if whitespaceTrivia piece && !owned.isEmpty then
-        orderBody := orderBody ++ [tailRemovalPermit id entries (owned.map (·.anchor))]
-  let orderSection := Value.ofKind Kinds.section_ [
-    (Kinds.name,Value.text "Compiler source-anchor order"),(Kinds.sectionBody,Value.listOf orderBody)]
-  if sourceLabel.isSome then
-    cells := cells.insert LeanData.sourceFile (Builtin.named "Lean source file")
-  let newRoot := Value.ofKind Kinds.notebook ([
-    (versionKey,Value.text "Lean4.34/EditorSyntax1"),(fileKey,Value.text m.file),
-    (moduleKey,encodeName m.moduleName),(headerKey,.cell headerId),
-    (editableKey,Value.listOf (editableIds.map .cell)),(chunksKey,orderSection),
-    (Kinds.entries,Value.listOf entries)] ++
-      sourceLabel.toList.map (fun label => (LeanData.sourceFile,Value.text label)))
-  return {root := some newRoot,cells}
-
 def checkChunk (doc : Document) (editable : List CellId) (chunk : Chunk) : Except String (Option Spelling) := do
   let mode ← fieldOf (← defnOf doc chunk.anchor) modeKey
   match ← tagOf mode with

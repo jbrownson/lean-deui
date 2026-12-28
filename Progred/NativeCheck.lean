@@ -17,18 +17,28 @@ def childLimitMs : Nat := 60 * 1000
 /-- A proof query travels next to, not inside, the exact GID transport.
 The old plain-graph worker input stays valid. The echoed fresh request
 identifies the one immutable selected declaration+editor revision. -/
-private def proofInput (text : String) : Except String (Option ProofRequest × String) := do
-  if !text.startsWith "ProgredProofRequest/1 " then return (none,text)
+private def proofInput (text : String) : Except String (Option ProofRequest × Option TermRequest × String) := do
+  if text.startsWith "ProgredTermRequest/1 " then
+    let header := (text.takeWhile (· != '\n')).toString
+    let ["ProgredTermRequest/1",owner,anchor,revision,nonce] := header.splitOn " " |
+      throw "Malformed term inspection request"
+    let some owner := CellId.ofHex? owner | throw "Malformed term owner"
+    let some anchor := CellId.ofHex? anchor | throw "Malformed term anchor"
+    let some nonce := CellId.ofHex? nonce | throw "Malformed term request identity"
+    let some revision := revision.toNat? | throw "Malformed term document revision"
+    return (none,some ⟨owner,anchor,revision,nonce⟩,(text.drop (header.length+1)).toString)
+  if !text.startsWith "ProgredProofRequest/1 " then return (none,none,text)
   let header := (text.takeWhile (· != '\n')).toString
   let ["ProgredProofRequest/1",owner,revision,nonce] := header.splitOn " " |
     throw "Malformed proof inspection request"
   let some owner := CellId.ofHex? owner | throw "Malformed proof owner"
   let some nonce := CellId.ofHex? nonce | throw "Malformed proof request identity"
   let some revision := revision.toNat? | throw "Malformed proof document revision"
-  return (some ⟨owner,revision,nonce⟩,(text.drop (header.length+1)).toString)
+  return (some ⟨owner,revision,nonce⟩,none,(text.drop (header.length+1)).toString)
 
-private def proofTransport (graph : String) (request : Option ProofRequest) : String :=
-  match request with
+private def proofTransport (graph : String) (request : Option ProofRequest) (term : Option TermRequest) : String :=
+  if let some t := term then s!"ProgredTermRequest/1 {t.owner.hex} {t.anchor.hex} {t.revision} {t.nonce.hex}\n" ++ graph
+  else match request with
   | none => graph
   | some r => s!"ProgredProofRequest/1 {r.owner.hex} {r.revision} {r.nonce.hex}\n" ++ graph
 
@@ -61,10 +71,10 @@ unsafe def worker (input output : String) : IO Unit := do
     else
       match proofInput (← IO.FS.readFile input) with
       | .error e => pure (CheckReport.rejected e)
-      | .ok (request,graph) =>
+      | .ok (request,term,graph) =>
         match ← GidText.parse graph with
         | .error e => pure (CheckReport.rejected ("Graph read failed: " ++ e))
-        | .ok doc => LeanCheck.checkDocument doc request
+        | .ok doc => LeanCheck.checkDocument doc request term
   catch e => pure (CheckReport.rejected (toString e))
   let response := (CheckReport.toWire report).compress
   if response.utf8ByteSize > replyLimit then
@@ -89,7 +99,9 @@ The standard compact writer is lossless; validate the exact graph at
 the process boundary as well, especially when working unsaved. A
 trusted child can execute compile-time IO: this is process separation,
 not a security sandbox. No arbitrary console output is captured. -/
-unsafe def checkCurrent (doc : Document) (request : Option ProofRequest := none) : IO CheckReport := do
+unsafe def checkCurrent (doc : Document) (request : Option ProofRequest := none)
+    (term : Option TermRequest := none) : IO CheckReport := do
+  unless request.isNone || term.isNone do throw (IO.userError "Choose a single inspection kind")
   let graph := GidText.writeCompactSelective doc
   unless graph.utf8ByteSize ≤ graphLimit do
     throw (IO.userError "Authoritative graph exceeds the 64 MiB check limit")
@@ -97,7 +109,7 @@ unsafe def checkCurrent (doc : Document) (request : Option ProofRequest := none)
   unless sameDoc restored doc do throw (IO.userError "Current graph did not round trip exactly")
   IO.FS.withTempFile fun _ input =>
     IO.FS.withTempFile fun _ output => do
-      IO.FS.writeFile input (proofTransport graph request)
+      IO.FS.writeFile input (proofTransport graph request term)
       let child ← IO.Process.spawn {
         cmd := (← IO.appPath).toString,
         args := #["--trusted-check-worker", input.toString, output.toString],
@@ -109,6 +121,14 @@ unsafe def checkCurrent (doc : Document) (request : Option ProofRequest := none)
       let result := (Lean.Json.parse (← IO.FS.readFile output)).bind CheckReport.fromWire
       match result with
       | .ok report =>
+        match term,report.term with
+        | none,none => pure ()
+        | some t,some actual =>
+          unless report.checked && t == actual.request do
+            throw (IO.userError "Term context reply does not identify the checked graph revision")
+        | some _,none =>
+          if report.checked then throw (IO.userError "Checked term reply lost its request identity")
+        | none,some _ => throw (IO.userError "Unexpected term inspection reply")
         match request, report.proof with
         | none, none => pure report
         | some r, some proof =>
@@ -147,7 +167,11 @@ unsafe def respond (m : Model) : IO Model := do
   let request ← match focusedProofOwner m with
     | none => pure none
     | some owner => pure (some ⟨owner,m.documentRevision,← CellId.new⟩)
-  let report ← try checkCurrent m.doc request catch e => pure (CheckReport.rejected (toString e))
+  let term ← match Graph.termTarget? m with
+    | none => pure none
+    | some (owner,anchor) => pure (some ⟨owner,anchor,m.documentRevision,← CellId.new⟩)
+  let report ← try checkCurrent m.doc (if term.isSome then none else request) term
+    catch e => pure (CheckReport.rejected (toString e))
   return completed m report
 
 unsafe def withCheck (give : Outside.Effects) : Outside.Effects :=

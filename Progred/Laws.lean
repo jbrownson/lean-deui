@@ -1203,7 +1203,7 @@ theorem perform_valid (r : Model.Reading) (m : Model) (c : Command) (hmenu : m.m
     · exact (visit_silent r m _ _).toValid
   | browseCells =>
     exact ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun _ => Or.inl hmenu⟩
-  | swapEquations =>
+  | swapEquations | insertEquation | replaceTerm =>
     simp only [Model.perform]
     split
     · split
@@ -1594,6 +1594,9 @@ theorem promptTyped_valid (m : Model) (t : String) (hp : m.prompt.isSome) :
   | some p =>
     cases p with
     | browse _ =>
+      dsimp only
+      split
+      · exact ValidStep.refl m
       refine ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun ho => ?_⟩
       rcases ho with hm | hpn
       · exact Or.inl hm
@@ -1708,7 +1711,7 @@ theorem promptAccepted_valid (m : Model) (p : Prompt) (hp : m.prompt = some p) :
       · intro _ hpn _; rw [hp] at hpn; cases hpn
       · intro _; exact Or.inr rfl
     | save | saveAs | exportLean | exportLibrary | undo | redo | cut | copy | paste | attachLibrary | reloadLibraries
-    | goBack | goDefinition | fieldDefinition | findUses | browseCells | appendNat | swapEquations | browseOutline | checkLean | defineKind | createProjectionStarter | editKind | moveEarlier | moveLater
+    | goBack | goDefinition | fieldDefinition | findUses | browseCells | appendNat | swapEquations | insertEquation | replaceTerm | browseOutline | checkLean | defineKind | createProjectionStarter | editKind | moveEarlier | moveLater
     | selectParent | selectAll | collapse | expand | toggleProjection | presetAll | presetPlain | presetRaw | openBeside | splitPane | switchPane =>
       refine ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, ?_, ?_⟩
       · intro _ hpn _; rw [hp] at hpn; cases hpn

@@ -1,5 +1,5 @@
 import Progred.NativeCheck
-import Progred.LeanAuthoritative
+import Progred.LeanAuthoritative.Capture
 import Progred.Spec
 import Spike.Shown
 import Spike.Script

@@ -33,4 +33,30 @@ theorem swapSlots_back (xs : Elements) (p q : Position) (a b : Value) (different
 /-- info: 'Progred.LeanEquationEdit.swapSlots_back' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.LeanEquationEdit.swapSlots_back
 
+/-- Adding a fresh clause and separator to the two new ordered slots leaves
+    every previous key's value unchanged. Erasing just the new slots returns
+    the exact old list, hence Undo can remove only newly authored material. -/
+theorem insertSlots_back (xs : Elements) (p q : Position) (clause gap : Value)
+    (different : p ≠ q) (freshP : xs.get? p = none) (freshQ : xs.get? q = none) :
+    (((xs.set p trivial clause).set q trivial gap).erase (fun _ _ _ _ => trivial) q).erase
+      (fun _ _ _ _ => trivial) p = xs := by
+  have stillFresh : (xs.set p trivial clause).get? q = none := by
+    rw [Ordered.get?_set_other _ _ _ _ _ (Ne.symm different),freshQ]
+  rw [Ordered.erase_set _ _ _ _ _ stillFresh, Ordered.erase_set _ _ _ _ _ freshP]
+
+/-- info: 'Progred.LeanEquationEdit.insertSlots_back' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.LeanEquationEdit.insertSlots_back
+
+/-- Removing the retired positions in a source splice leaves every
+    surviving positioned value exactly as it was. -/
+theorem retireSlots_reads (xs : Elements) (retired : List Position) (k : Position)
+    (outside : k ∉ retired) :
+    (retired.foldl (fun a p => a.erase (fun _ _ _ _ => trivial) p) xs).get? k = xs.get? k := by
+  induction retired generalizing xs with
+  | nil => rfl
+  | cons p ps ih =>
+    simp only [List.mem_cons, not_or] at outside
+    simp only [List.foldl_cons]
+    rw [ih _ outside.2, Ordered.get?_erase_other _ _ _ _ outside.1]
+
 end Progred.LeanEquationEdit

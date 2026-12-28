@@ -1,3 +1,4 @@
+import Progred.LeanAuthoritative.Capture
 import Progred.LeanCompilerStore
 
 open Lean Progred

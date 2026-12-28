@@ -1,6 +1,6 @@
 import Progred.GidText.Selective
 import Progred.Outside
-import Progred.LeanAuthoritative
+import Progred.LeanAuthoritative.Capture
 import Progred.LeanCompilerStore
 
 /-!

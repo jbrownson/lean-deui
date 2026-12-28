@@ -1,4 +1,4 @@
-import Progred.LeanAuthoritative
+import Progred.LeanAuthoritative.Capture
 import Progred.LeanInsertion
 import Lean.Util.CollectAxioms
 import Lean.Meta.Eval

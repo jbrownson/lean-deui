@@ -1,4 +1,5 @@
 import Progred.NativeEquationSwap
+import Progred.LeanSequence
 import Progred.NativeSourceWorkspace
 import Progred.SourceLibrary
 import Progred.NativeAuthoring
@@ -225,13 +226,16 @@ private unsafe def verifyAuthoritativeEdit (give : Outside.Effects) (files : Out
   -- workspace. Edit its actual compiler-owned tolerance through a visible
   -- linked source run, check the unsaved graph, and save/reopen it.
   let toolChooser ← play give other "<c-s-o>"
-  let toolPath := "Progred/Toolpaths.lean"
-  let tool ← chooseSource give toolChooser "Toolpaths" toolPath
+  let toolPath := "Progred/Toolpaths.lean.gid"
+  let tool ← chooseSource give toolChooser "Toolpaths.lean.gid" toolPath
   check (LeanData.isAuthoritative tool.m.doc && tool.m.can .checkLean) "Toolpaths did not open authoritatively"
   let toolOriginal ← IO.FS.readBinFile (ws.root / toolPath)
+  let originalDoc ← get (← GidText.parse ((String.fromUTF8? toolOriginal).getD ""))
+  check (sameDoc tool.m.doc originalDoc && tool.m.file == some (ws.root / toolPath).toString)
+    "Actual Toolpaths authority did not open exactly"
   let toolModule ← get (LeanAuthoritative.decodeEditor tool.m.doc)
   check (toolModule.moduleName == `Progred.Toolpaths &&
-    toolModule.decoded.source.toUTF8 == toolOriginal) "Toolpaths source capture differs"
+    toolModule.decoded.source.toUTF8 == (← IO.FS.readBinFile (ws.root / ".lake/build/gid-source/Progred/Toolpaths.lean"))) "Toolpaths source capture differs"
   verifyEquationSource give tool out
   verifyMetadataFollow give tool out
   let paths ← get (LeanAuthoritative.editablePaths tool.m.doc)
@@ -276,7 +280,7 @@ private unsafe def verifyAuthoritativeEdit (give : Outside.Effects) (files : Out
   check (sameDoc undone.m.doc tool.m.doc && undone.m.redo.length == 1) "Undo did not restore actual imported graph"
   let redone ← play give undone "<c-s-z>"
   check (sameDoc redone.m.doc expected) "Redo did not restore actual imported graph edit"
-  let toolSave ← play give redone "<c-s>"
+  let toolSave ← chooseMenu give redone .saveAs
   let toolSaved ← enterPath give toolSave "Toolpaths.lean.gid"
   let .ok toolSerialized ← files.read "Toolpaths.lean.gid" | throw (IO.userError "Native imported graph save did not write")
   let .ok toolRestored ← GidText.parse toolSerialized | throw (IO.userError "Native saved graph unreadable")
@@ -603,6 +607,89 @@ private unsafe def verifyNumericColors (give : Outside.Effects) (files : Outside
   IO.FS.writeFile (out / "Colors-typed-export.lean") result.decoded.source
   IO.println s!"Actual Colors: all {count} hex tokens editable; live paper 0xFCFBF8 → 0X00A0B0, direct check, exact Undo/Redo/Save and unchanged input passed"
 
+private unsafe def verifyOrbitAuthority (give : Outside.Effects) (files : Outside.Files)
+    (start : Boxed.Window) (ws : NativeSourceWorkspace.Workspace) (out : System.FilePath) : IO Unit := do
+  let path := ws.root / "Progred/OrbitCamera.lean.gid"
+  let original ← IO.FS.readFile path
+  let originalDoc ← get (← GidText.parse original)
+  let chooser ← chooseMenu give start .sourceWorkspace
+  let picker ← if (← browser chooser).view == .sourceWorkspacePath then enterPath give chooser ws.root.toString
+    else if chooser.m.sourceFolder == some ws.root.toString then pure chooser
+    else do
+      let folder ← click give chooser (.prompt Model.browserSourceFolder)
+      enterPath give folder ws.root.toString
+  let orbit ← chooseSource give picker "OrbitCamera.lean.gid" "Progred/OrbitCamera.lean.gid"
+  check (sameDoc orbit.m.doc originalDoc && orbit.m.file == some path.toString)
+    "Actual saved OrbitCamera authority was not opened exactly"
+  let originalModule ← get (LeanAuthoritative.decodeEditor orbit.m.doc)
+  let (edited,_,_) ← editNumericSource give orbit "def OrbitCamera.of" "720" "360"
+  let back ← play give edited "<c-[>"
+  snap out "orbit-authority-edited" back
+  let (checked,report) ← reportNumericCheck give back
+  check (report.checked && report.errors == 0) "Actual edited OrbitCamera did not directly check"
+  let finished ← play give checked "<esc>"
+  let undone ← play give finished "<c-z>"
+  check (sameDoc undone.m.doc orbit.m.doc) "Undo changed actual OrbitCamera identity"
+  let redone ← play give undone "<c-s-z>"
+  check (sameDoc redone.m.doc edited.m.doc) "Redo did not restore actual OrbitCamera edit"
+  let saved ← enterPath give (← chooseMenu give redone .saveAs) "OrbitCamera-edited.lean.gid"
+  let .ok text ← files.read "OrbitCamera-edited.lean.gid" | throw (IO.userError "Actual OrbitCamera Save As failed")
+  let stored ← get (← GidText.parse text)
+  let after ← get (LeanAuthoritative.decodeEditor stored)
+  check (sameDoc saved.m.doc edited.m.doc && sameDoc stored edited.m.doc &&
+    after.decoded.source == originalModule.decoded.source.replace "/720" "/360" &&
+    after.decoded.anchors.map Prod.snd == originalModule.decoded.anchors.map Prod.snd &&
+    (← IO.FS.readFile path) == original) "OrbitCamera export or original authority changed unexpectedly"
+  IO.FS.writeFile (out / "OrbitCamera-edited.lean.gid") text
+  IO.FS.writeFile (out / "OrbitCamera-edited-export.lean") after.decoded.source
+  IO.println "Actual OrbitCamera: visible angle 720 → 360, direct check, exact Undo/Redo/Save, original authority unchanged"
+
+/-- Dogfood the source reader's own implementation, now a saved graph.
+The fallback summary limit is an ordinary source-backed numeric field,
+not a special setting or copied fixture. -/
+private unsafe def verifyLeanImportAuthority (give : Outside.Effects) (files : Outside.Files)
+    (start : Boxed.Window) (ws : NativeSourceWorkspace.Workspace) (out : System.FilePath) : IO Unit := do
+  let path := ws.root / "Progred/LeanImport.lean.gid"
+  let original ← IO.FS.readFile path
+  let originalDoc ← get (← GidText.parse original)
+  let chooser ← chooseMenu give start .sourceWorkspace
+  let picker ← if (← browser chooser).view == .sourceWorkspacePath then enterPath give chooser ws.root.toString
+    else if chooser.m.sourceFolder == some ws.root.toString then pure chooser
+    else do
+      let folder ← click give chooser (.prompt Model.browserSourceFolder)
+      enterPath give folder ws.root.toString
+  let t ← IO.monoMsNow
+  let imported ← chooseSource give picker "LeanImport.lean.gid" "Progred/LeanImport.lean.gid"
+  check (sameDoc imported.m.doc originalDoc && imported.m.file == some path.toString &&
+    imported.m.undo.isEmpty && imported.m.can .checkLean)
+    "Actual saved LeanImport authority did not open with exact identity"
+  IO.println s!"Actual saved LeanImport workspace open and scene: {(← IO.monoMsNow)-t}ms"
+  let originalModule ← get (LeanAuthoritative.decodeEditor imported.m.doc)
+  let some entry := outlineEntry? imported "def summary" |
+    throw (IO.userError "Missing real fallback summary definition")
+  let view ← focusEntry give imported entry
+  snap out "leanimport-authority-before" view
+  let (edited,_,_) ← editNumericSource give imported "def summary" "72" "40"
+  snap out "leanimport-authority-edited" edited
+  let (checked,report) ← reportNumericCheck give edited
+  check (report.checked && report.errors == 0) "Actual edited LeanImport did not directly check"
+  let finished ← play give checked "<esc>"
+  let undone ← play give finished "<c-z>"
+  check (sameDoc undone.m.doc imported.m.doc) "Undo changed actual LeanImport identity"
+  let redone ← play give undone "<c-s-z>"
+  check (sameDoc redone.m.doc edited.m.doc) "Redo did not restore actual LeanImport edit"
+  let saved ← enterPath give (← chooseMenu give redone .saveAs) "LeanImport-edited.lean.gid"
+  let .ok text ← files.read "LeanImport-edited.lean.gid" | throw (IO.userError "Actual LeanImport Save As failed")
+  let stored ← get (← GidText.parse text)
+  let after ← get (LeanAuthoritative.decodeEditor stored)
+  check (sameDoc saved.m.doc edited.m.doc && sameDoc stored edited.m.doc &&
+    after.decoded.source == originalModule.decoded.source.replace "first.take 72" "first.take 40" &&
+    after.decoded.anchors.map Prod.snd == originalModule.decoded.anchors.map Prod.snd &&
+    (← IO.FS.readFile path) == original) "LeanImport export or original authority changed unexpectedly"
+  IO.FS.writeFile (out / "LeanImport-edited.lean.gid") text
+  IO.FS.writeFile (out / "LeanImport-edited-export.lean") after.decoded.source
+  IO.println "Actual LeanImport: visible fallback summary limit 72 → 40, direct check, exact Undo/Redo/Save, original authority unchanged"
+
 private unsafe def verifyNumericMath (give : Outside.Effects) (files : Outside.Files)
     (start : Boxed.Window) (ws : NativeSourceWorkspace.Workspace) (out : System.FilePath) : IO Unit := do
   let file := (ws.root / "examples/NumericMath.lean").toString
@@ -872,9 +959,19 @@ private unsafe def verifyProtectedReorder (give : Outside.Effects) (whole focuse
 private unsafe def verifyEquationSwaps (give : Outside.Effects) (work : NativeEquationSwap.Work)
     (files : Outside.Files) (initial : Boxed.Window) (ws : NativeSourceWorkspace.Workspace)
     (out : System.FilePath) : IO Unit := do
-  let toolPath := (ws.root / "Progred/Toolpaths.lean").toString
-  let original ← IO.FS.readBinFile toolPath
-  let tool ← importNumericSource give initial toolPath
+  let toolPath := (ws.root / "Progred/Toolpaths.lean.gid").toString
+  let originalGraph ← IO.FS.readFile toolPath
+  let expectedDoc ← get (← GidText.parse originalGraph)
+  let original ← IO.FS.readBinFile (ws.root / ".lake/build/gid-source/Progred/Toolpaths.lean")
+  let chooser ← chooseMenu give initial .sourceWorkspace
+  let picker ← if (← browser chooser).view == .sourceWorkspacePath then enterPath give chooser ws.root.toString
+    else if chooser.m.sourceFolder == some ws.root.toString then pure chooser
+    else do
+      let folder ← click give chooser (.prompt Model.browserSourceFolder)
+      enterPath give folder ws.root.toString
+  let tool ← chooseSource give picker "Toolpaths.lean.gid" "Progred/Toolpaths.lean.gid"
+  check (sameDoc tool.m.doc expectedDoc && tool.m.file == some toolPath)
+    "Actual saved Toolpaths authority did not open with exact graph identities"
   let (focused,entry) ← focusEquation give tool "def Face.inverse"
   verifyProtectedReorder give tool focused entry out
   let (chooser,_req) ← chooseFirstPair give focused entry
@@ -912,7 +1009,7 @@ private unsafe def verifyEquationSwaps (give : Outside.Effects) (work : NativeEq
   let wanted := text.replace "| .top => .top | .bottom => .bottom" "| .bottom => .bottom | .top => .top"
   let exported ← get (LeanData.exportBytes moved.m.doc)
   check (wanted != text && wanted.toUTF8.data.toList == exported &&
-    (← IO.FS.readBinFile toolPath) == original) "Production swap didn't preserve exact bytes outside the two clauses"
+    (← IO.FS.readFile toolPath) == originalGraph) "Production swap didn't preserve exact bytes outside the two clauses or original authority"
   let oldPlan ← get (LeanAuthoritative.sourcePlan focused.m.doc)
   let newPlan ← get (LeanAuthoritative.sourcePlan moved.m.doc)
   check (oldPlan.activeEntries == newPlan.activeEntries && oldPlan.anchors.length == newPlan.anchors.length &&
@@ -978,6 +1075,355 @@ private unsafe def verifyEquationSwaps (give : Outside.Effects) (work : NativeEq
   IO.FS.writeFile (out / "Math-equation-moved.lean.gid") (GidText.writeCompactSelective edited.m.doc)
   IO.FS.writeFile (out / "Math-equation-moved-export.lean") mathWanted
   IO.println "Actual math first-command swap: true/false laws directly checked; ordered wildcard rejected atomically; comment ambiguity unavailable; exact Undo/source bytes passed"
+
+private unsafe def awaitInsert (give : Outside.Effects) (start : Boxed.Window) : IO Boxed.Window := do
+  let deadline := (← IO.monoMsNow) + 65000
+  let mut w := start
+  while w.m.prompt.any (fun | .browse b => (b.view matches .equationInsertWorking _ _) | _ => false) do
+    check ((← IO.monoMsNow) < deadline) "Actual native insertion worker did not finish"
+    IO.sleep 10
+    w := (← Outside.given give w).1.sent
+    checkWindow w
+  return w
+
+private unsafe def openInsertSite (give : Outside.Effects) (focused : Boxed.Window)
+    (entry : SourceLibrary.Entry) (targetText : String) (shortcut : Bool := false) : IO Boxed.Window := do
+  let picker ← if shortcut then play give focused "<c-s-t>" else chooseMenu give focused .insertEquation
+  let browserState ← browser picker
+  check (browserState.view == .equationInsert entry.id .equation) "Expected real insertion site chooser"
+  let rows := picker.m.browseRows browserState
+  let some i := rows.findIdx? (fun row => row.name.contains targetText) | throw (IO.userError "Missing actual insertion target case")
+  let moved ← play give picker (String.intercalate " " (List.replicate i "<down>"))
+  let b ← browser moved
+  check (b.choice == i && i < rows.length) "Actual insertion site keyboard navigation failed"
+  let draft ← click give moved (.prompt (Model.browserRow+i))
+  let .equationInsertDraft owner _ revision .equation := (← browser draft).view |
+    throw (IO.userError "Actual insertion site did not open typed draft")
+  check (owner == entry.id && revision == focused.m.documentRevision) "Draft anchored to wrong revision or declaration"
+  sameReading focused draft
+  return draft
+
+private unsafe def typeInsert (give : Outside.Effects) (draft : Boxed.Window) (text : String) :
+    IO (Boxed.Window × LeanEquationEdit.InsertRequest) := do
+  let field ← click give draft (.prompt Prompt.fieldTag)
+  let typed ← playEvents give field (script "<c-a>" ++ [.text text]) "actual Lean equation draft"
+  let b ← browser typed
+  check (b.query.text == text && typed.inputAt.isSome) "Native draft did not keep exact authored text and visible caret"
+  let some row := (typed.m.browseRows b).head? | throw (IO.userError "Missing actual Insert and check action")
+  let .insertEquation req := row.target | throw (IO.userError "Wrong typed insertion request")
+  check (req.text == text) "Native draft request changed its actual text"
+  return (typed,req)
+
+private unsafe def successfulInsert (give : Outside.Effects) (before pending : Boxed.Window)
+    (req : LeanEquationEdit.InsertRequest) : IO Boxed.Window := do
+  check ((← browser pending).view matches .equationInsertWorking _ _)
+    "Insertion was not acknowledged as cancellable checking"
+  sameReading before pending
+  let inserted ← awaitInsert give pending
+  if let some (.browse b) := inserted.m.prompt then
+    throw (IO.userError (b.problem.getD "Actual insertion left a modal card open"))
+  get (NativeEquationSwap.verifyInserted before.m.doc inserted.m.doc req)
+  check (inserted.m.undo.length == before.m.undo.length+1 && inserted.m.dirty &&
+    inserted.m.documentRevision > before.m.documentRevision && inserted.m.focus == before.m.focus)
+    "Actual checked insertion was not one ordinary history step with focus retained"
+  return inserted
+
+private unsafe def verifyEquationInserts (give : Outside.Effects) (work : NativeEquationSwap.Work)
+    (files : Outside.Files) (initial : Boxed.Window) (ws : NativeSourceWorkspace.Workspace)
+    (out : System.FilePath) : IO Unit := do
+  let path := (ws.root / "Progred/Slim.lean").toString
+  let original ← IO.FS.readBinFile path
+  let slim ← importNumericSource give initial path
+  let (focused,entry) ← focusEquation give slim "def Operator.ofName"
+  let draftText := "| \"power\" => some ⟨\"^\", 80, .right⟩"
+  let draft ← openInsertSite give focused entry "| _ => none"
+  let (typed,req) ← typeInsert give draft draftText
+  snap out "equation-insert-draft" typed
+  let pending ← click give typed (.prompt Model.browserRow)
+  sameReading focused pending
+  snap out "equation-insert-checking" pending
+  let running := (← Outside.given give pending).1.sent
+  check (← work.running.get).isSome "Actual insertion task did not start"
+  let cancelled ← play give running "<esc>"
+  sameReading focused cancelled
+  let mut stable := cancelled
+  let deadline := (← IO.monoMsNow) + 65000
+  while ← work.busy do
+    check ((← IO.monoMsNow) < deadline) "Cancelled insertion task was not reaped"
+    IO.sleep 10
+    stable := (← Outside.given give stable).1.sent
+  sameReading focused stable
+  let draft ← openInsertSite give stable entry "| _ => none"
+  let (typed,req) ← typeInsert give draft draftText
+  -- Request identity is checked against exact current text and revision.
+  let stale := typed.edited (← give.respond { typed.m with equationInsertAsked := some {req with revision := req.revision+1} })
+  check (!(← work.busy) && sameDoc stale.m.doc focused.m.doc && stale.m.equationInsertAsked.isNone)
+    "Stale insertion request started a graph-changing task"
+  let started ← IO.monoMsNow
+  let pending ← click give stale.sent (.prompt Model.browserRow)
+  let ack := (← IO.monoMsNow)-started
+  let inserted ← successfulInsert give focused pending req
+  let elapsed := (← IO.monoMsNow)-started
+  let text := (String.fromUTF8? original).getD ""
+  let wanted := text.replace "| _ => none" (draftText ++ "\n  | _ => none")
+  check (wanted != text && wanted.toUTF8.data.toList == (← get (LeanData.exportBytes inserted.m.doc)) &&
+    (← IO.FS.readBinFile path) == original) "Production insertion changed bytes beyond the new clause"
+  let oldPlan ← get (LeanAuthoritative.sourcePlan focused.m.doc)
+  let newPlan ← get (LeanAuthoritative.sourcePlan inserted.m.doc)
+  let fresh := newPlan.anchors.filter (!oldPlan.anchors.contains ·)
+  check (oldPlan.activeEntries == newPlan.activeEntries && !fresh.isEmpty &&
+    newPlan.anchors.filter (!fresh.contains ·) == oldPlan.anchors &&
+    inserted.m.doc.cells.size == focused.m.doc.cells.size+fresh.length)
+    "Insertion changed surviving source/command identities or created unrelated cells"
+  snap out "equation-insert-production" inserted
+  -- Newly parsed numeric literal is a genuine ordinary editable anchor.
+  let (numeric,anchor,_) ← editNumericSource give inserted "def Operator.ofName" "80" "81"
+  check (fresh.contains anchor) "New equation numeric was not its fresh source-backed token"
+  let (numericChecked,nReport) ← reportNumericCheck give numeric
+  check (nReport.checked && nReport.errors == 0) "Newly authored numeric token cannot directly check after normal editing"
+  let numericUndo ← play give (← play give numericChecked "<esc>") "<c-z>"
+  check (sameDoc numericUndo.m.doc inserted.m.doc) "New token Undo did not restore insertion"
+  let undone ← play give numericUndo "<c-z>"
+  check (sameDoc undone.m.doc focused.m.doc && fresh.all (fun c => !undone.m.doc.cells.contains c))
+    "Insertion Undo did not restore all old graph values or remove new cells"
+  let redone ← play give undone "<c-s-z>"
+  check (sameDoc redone.m.doc inserted.m.doc) "Redo recreated or lost new stable identities"
+  let saved ← enterPath give (← chooseMenu give redone .saveAs) "Slim-equation-inserted.lean.gid"
+  let .ok serialized ← files.read "Slim-equation-inserted.lean.gid" | throw (IO.userError "Actual inserted graph Save missing")
+  let .ok restored ← GidText.parse serialized | throw (IO.userError "Saved inserted graph unreadable")
+  check (sameDoc restored inserted.m.doc && sameDoc saved.m.doc inserted.m.doc) "Insertion Save changed graph"
+  let reopened ← enterPath give (← chooseMenu give saved .open_) "Slim-equation-inserted.lean.gid"
+  check (sameDoc reopened.m.doc inserted.m.doc && reopened.m.undo.isEmpty) "Insertion Open lost identities"
+  let (checked,report) ← reportNumericCheck give reopened
+  check (report.checked && report.errors == 0) "Saved inserted production graph failed independent direct check"
+  IO.FS.writeFile (out / "Slim-equation-original.lean.gid") (GidText.writeCompactSelective focused.m.doc)
+  IO.FS.writeFile (out / "Slim-equation-insert-request.txt") s!"{req.owner.hex} {req.target.hex} {req.revision}\n"
+  IO.FS.writeFile (out / "Slim-equation-draft.txt") draftText
+  IO.FS.writeFile (out / "Slim-equation-inserted.lean.gid") serialized
+  IO.FS.writeFile (out / "Slim-equation-inserted-export.lean") wanted
+  IO.println s!"Actual production equation insertion: ack {ack}ms, checked commit {elapsed}ms, {fresh.length} genuine fresh source anchors; new numeric token live edit, cancel/stale, exact Undo/Redo, Save/Open and direct check passed"
+  let done ← play give checked "<esc>"
+  let mathPath := (ws.root / "examples/EquationInsertMath.lean").toString
+  let mathBytes ← IO.FS.readBinFile mathPath
+  let math ← importNumericSource give done mathPath
+  let (classify,cEntry) ← focusEquation give math "def classify"
+  let draft ← openInsertSite give classify cEntry "| 0 => 7" true
+  let (typed,mathReq) ← typeInsert give draft "| 1 => 11"
+  let edited ← successfulInsert give classify (← click give typed (.prompt Model.browserRow)) mathReq
+  let mathText := (String.fromUTF8? mathBytes).getD ""
+  let mathWanted := mathText.replace "| 0 => 7" "| 1 => 11\n  | 0 => 7"
+  check (mathWanted != mathText && (← get (LeanData.exportBytes edited.m.doc)) == mathWanted.toUTF8.data.toList)
+    "First-case insertion changed source outside the intended new equation"
+  let (verified,report) ← reportNumericCheck give edited
+  check (report.checked && report.errors == 0) "New mathematical case and old proof did not directly check"
+  let good ← play give verified "<esc>"
+  let (view,cEntry) ← focusEquation give good "def classify"
+  let draft ← openInsertSite give view cEntry "| _ => 99"
+  let (typed,_) ← typeInsert give draft "| 0 => 123"
+  let rejected ← awaitInsert give (← click give typed (.prompt Model.browserRow))
+  let b ← browser rejected
+  check (b.problem.any (·.contains "Redundant alternative") && rejected.m.documentRevision == view.m.documentRevision)
+    "Unreachable duplicate case was not rejected by actual Lean"
+  sameReading view rejected
+  snap out "equation-insert-rejected" rejected
+  -- The same typed draft is corrigible. Extra actual parser clauses and
+  -- comment ownership are refused before the selected command executes.
+  let (multi,_) ← typeInsert give rejected "| 2 => 12 | 3 => 13"
+  let refused ← awaitInsert give (← click give multi (.prompt Model.browserRow))
+  check ((← browser refused).problem.any (·.contains "exactly one equation")) "Multiple parser alternatives escaped single-clause guard"
+  sameReading view refused
+  let (comment,_) ← typeInsert give refused "| 2 /- commentary -/ => 12"
+  let commentRefused ← awaitInsert give (← click give comment (.prompt Model.browserRow))
+  check ((← browser commentRefused).problem.any (·.contains "Comments in new equations")) "New comment ownership was guessed"
+  sameReading view commentRefused
+  let afterReject ← play give commentRefused "<esc>"
+  let (comments,commentEntry) ← focusEquation give afterReject "def commented"
+  let unavailable ← chooseMenu give comments .insertEquation
+  check ((← browser unavailable).view == .equationInsert commentEntry.id .equation &&
+    (unavailable.m.browseRows (← browser unavailable)).isEmpty && !(← work.busy))
+    "Comment-owned existing gap offered unsafe insertion"
+  sameReading comments unavailable
+  let restored ← play give (← play give unavailable "<esc>") "<c-z>"
+  check (sameDoc restored.m.doc math.m.doc && (← get (LeanData.exportBytes restored.m.doc)) == mathBytes.data.toList &&
+    (← IO.FS.readBinFile mathPath) == mathBytes) "Math insertion Undo or rejection changed original graph/source"
+  IO.FS.writeFile (out / "Math-equation-inserted.lean.gid") (GidText.writeCompactSelective edited.m.doc)
+  IO.FS.writeFile (out / "Math-equation-inserted-export.lean") mathWanted
+  IO.println "Actual math first-case insertion: old proof checked; duplicate, extra parser clauses, and comment ambiguity rejected; exact original graph/source Undo passed"
+
+private unsafe def focusTerm (give : Outside.Effects) (w : Boxed.Window) (heading : String) :
+    IO (Boxed.Window × SourceLibrary.Entry) := do
+  let some entry := outlineEntry? w heading | throw (IO.userError s!"Missing definition {heading}")
+  let focused ← focusEntry give w entry
+  check (Graph.draftOwner? focused.m .term == some entry.id && focused.m.can .replaceTerm)
+    "Expected actual ordinary declaration focus"
+  return (focused,entry)
+
+private unsafe def openTermSite (give : Outside.Effects) (focused : Boxed.Window)
+    (entry : SourceLibrary.Entry) (target : String) (shortcut : Bool := false) : IO Boxed.Window := do
+  let picker ← if shortcut then play give focused "<c-s-h>" else chooseMenu give focused .replaceTerm
+  let b ← browser picker
+  check (b.view == .equationInsert entry.id .term) "Expected actual term chooser"
+  let rows := picker.m.browseRows b
+  let some i := rows.findIdx? (fun row => row.name == target) | throw (IO.userError s!"No term target {target}")
+  let moved ← play give picker (String.intercalate " " (List.replicate i "<down>"))
+  let draft ← click give moved (.prompt (Model.browserRow+i))
+  let .equationInsertDraft owner _ revision .term := (← browser draft).view |
+    throw (IO.userError "Expected actual replacement draft")
+  check (owner == entry.id && revision == focused.m.documentRevision && (← browser draft).query.text == target)
+    "Replacement draft did not retain selected real source and revision"
+  sameReading focused draft
+  return draft
+
+private unsafe def successfulTerm (give : Outside.Effects) (before pending : Boxed.Window)
+    (req : LeanEquationEdit.InsertRequest) : IO Boxed.Window := do
+  check ((← browser pending).view matches .equationInsertWorking _ _)
+    "Term splice not acknowledged as cancellable checking"
+  sameReading before pending
+  let edited ← awaitInsert give pending
+  if let some (.browse b) := edited.m.prompt then throw (IO.userError (b.problem.getD "Term splice left prompt open"))
+  get (NativeEquationSwap.verifyReplaced before.m.doc edited.m.doc req)
+  check (edited.m.undo.length == before.m.undo.length+1 && edited.m.dirty &&
+    edited.m.documentRevision > before.m.documentRevision && edited.m.focus == before.m.focus)
+    "Term splice must be one ordinary history step, retaining focus"
+  return edited
+
+private unsafe def verifyTermSplices (give : Outside.Effects) (work : NativeEquationSwap.Work)
+    (files : Outside.Files) (initial : Boxed.Window) (ws : NativeSourceWorkspace.Workspace)
+    (out : System.FilePath) : IO Unit := do
+  let path := ws.root / "Progred/Scrub.lean.gid"
+  let originalGraph ← IO.FS.readBinFile path
+  let originalDoc ← get (← GidText.parse (← IO.FS.readFile path))
+  let original : ByteArray := ⟨(← get (LeanData.exportBytes originalDoc)).toArray⟩
+  check (!(← (ws.root / "Progred/Scrub.lean").pathExists) &&
+    original == (← IO.FS.readBinFile (ws.root / ".lake/build/gid-source/Progred/Scrub.lean")))
+    "Term splice fixture must be the actual sole-authority Scrub graph"
+  let chooser ← chooseMenu give initial .sourceWorkspace
+  let picker ← if (← browser chooser).view == .sourceWorkspacePath then enterPath give chooser ws.root.toString
+    else if chooser.m.sourceFolder == some ws.root.toString then pure chooser
+    else do
+      let folder ← click give chooser (.prompt Model.browserSourceFolder)
+      enterPath give folder ws.root.toString
+  let w ← chooseSource give picker "Scrub.lean.gid" "Progred/Scrub.lean.gid"
+  check (sameDoc w.m.doc originalDoc && w.m.file == some path.toString &&
+    w.m.undo.isEmpty && w.m.can .checkLean)
+    "Actual saved Scrub authority was not opened exactly"
+  let (view,entry) ← focusTerm give w "def gain"
+  let target := "(1 + y.abs / 48).log / Float.log 1.5"
+  let draftText := "Float.log (1 + y.abs / 60) / Float.log 2"
+  let draft ← openTermSite give view entry target
+  let (typed,req) ← typeInsert give draft draftText
+  check (req.kind == .term) "Term chooser returned an equation request"
+  snap out "term-splice-draft" typed
+  let pending ← click give typed (.prompt Model.browserRow)
+  sameReading view pending
+  let running := (← Outside.given give pending).1.sent
+  check (← work.running.get).isSome "Replacement worker did not start"
+  let cancelled ← play give running "<esc>"
+  let mut stable := cancelled
+  let deadline := (← IO.monoMsNow)+65000
+  while ← work.busy do
+    check ((← IO.monoMsNow)<deadline) "Cancelled term worker was not reaped"
+    IO.sleep 10
+    stable := (← Outside.given give stable).1.sent
+  sameReading view stable
+  let (typed,req) ← typeInsert give (← openTermSite give stable entry target true) draftText
+  let stale := typed.edited (← give.respond {typed.m with equationInsertAsked := some {req with revision := req.revision+1}})
+  sameReading view stale
+  check (!(← work.busy) && stale.m.equationInsertAsked.isNone) "Stale term draft started a worker"
+  let started ← IO.monoMsNow
+  let pending ← click give stale.sent (.prompt Model.browserRow)
+  let ack := (← IO.monoMsNow)-started
+  let changed ← successfulTerm give view pending req
+  let elapsed := (← IO.monoMsNow)-started
+  let expected := ((String.fromUTF8? original).getD "").replace target draftText
+  check ((← get (LeanData.exportBytes changed.m.doc)) == expected.toUTF8.data.toList &&
+    (← IO.FS.readBinFile path) == originalGraph) "Term splice changed unrelated source or original authority"
+  let oldPlan ← get (LeanAuthoritative.sourcePlan view.m.doc)
+  let newPlan ← get (LeanAuthoritative.sourcePlan changed.m.doc)
+  let retired := oldPlan.anchors.filter (!newPlan.anchors.contains ·)
+  let fresh := newPlan.anchors.filter (!oldPlan.anchors.contains ·)
+  check (oldPlan.activeEntries == newPlan.activeEntries && !fresh.isEmpty && !retired.isEmpty &&
+    newPlan.anchors.filter (!fresh.contains ·) == oldPlan.anchors.filter (!retired.contains ·) &&
+    retired.all (fun id => !changed.m.doc.cells.contains id)) "Term splice did not precisely retire and allocate source anchors"
+  snap out "term-splice-production" changed
+  let (numeric,anchor,_) ← editNumericSource give changed "def gain" "60" "61"
+  check (fresh.contains anchor) "Newly authored number was not backed by a fresh term anchor"
+  let (numericChecked,nReport) ← reportNumericCheck give numeric
+  check (nReport.checked && nReport.errors == 0) "New term numeric edit did not directly check"
+  let numericUndo ← play give (← play give numericChecked "<esc>") "<c-z>"
+  check (sameDoc numericUndo.m.doc changed.m.doc) "New numeric Undo lost replacement identities"
+  let undone ← play give numericUndo "<c-z>"
+  check (sameDoc undone.m.doc view.m.doc && fresh.all (fun id => !undone.m.doc.cells.contains id))
+    "Term splice Undo lost retired identities or retained new ones"
+  let redone ← play give undone "<c-s-z>"
+  check (sameDoc redone.m.doc changed.m.doc) "Term splice Redo regenerated identities"
+  let saved ← enterPath give (← chooseMenu give redone .saveAs) "Scrub-term-replaced.lean.gid"
+  let .ok serialized ← files.read "Scrub-term-replaced.lean.gid" | throw (IO.userError "Term graph Save missing")
+  let reopened ← enterPath give (← chooseMenu give saved .open_) "Scrub-term-replaced.lean.gid"
+  check (sameDoc reopened.m.doc changed.m.doc && reopened.m.undo.isEmpty) "Term graph Open lost identities"
+  let (checked,report) ← reportNumericCheck give reopened
+  check (report.checked && report.errors == 0) "Saved term graph failed independent direct check"
+  IO.FS.writeBinFile (out / "Scrub-term-original.lean.gid") originalGraph
+  IO.FS.writeFile (out / "Scrub-term-replaced.lean.gid") serialized
+  IO.FS.writeFile (out / "Scrub-term-replaced-export.lean") expected
+  IO.FS.writeFile (out / "Scrub-term-request.txt") s!"{req.owner.hex} {req.target.hex} {req.revision}
+"
+  IO.FS.writeFile (out / "Scrub-term-draft.txt") draftText
+  IO.println s!"Actual native Scrub.gain let replacement: ack {ack}ms, commit {elapsed}ms; {retired.length} retired/{fresh.length} fresh anchors, exact unaffected source, cancellation/stale, one-step Undo/Redo, Save/Open checked"
+  let mathPath := (ws.root / "examples/TermSpliceMath.lean").toString
+  let mathSource ← IO.FS.readFile mathPath
+  let math ← importNumericSource give (← play give checked "<esc>") mathPath
+  let (view,entry) ← focusTerm give math "def total"
+  let draft ← openTermSite give view entry "n + 1"
+  let (typed,req) ← typeInsert give draft "Nat.succ n"
+  let edited ← successfulTerm give view (← click give typed (.prompt Model.browserRow)) req
+  let mathWanted := mathSource.replace "let x := n + 1" "let x := Nat.succ n"
+  check ((← get (LeanData.exportBytes edited.m.doc)) == mathWanted.toUTF8.data.toList) "Math replacement changed unrelated bytes"
+  let (checked,report) ← reportNumericCheck give edited
+  check (report.checked && report.errors == 0) "Original mathematical theorem does not check after equivalent term splice"
+  let ready ← play give checked "<esc>"
+  let (view,entry) ← focusTerm give ready "def total"
+  let draft ← openTermSite give view entry "Nat.succ n"
+  let (typed,_) ← typeInsert give draft "unknownLocal"
+  let rejected ← awaitInsert give (← click give typed (.prompt Model.browserRow))
+  check ((← browser rejected).problem.isSome) "Ill-scoped term accepted"
+  sameReading view rejected
+  snap out "term-splice-rejected" rejected
+  let (typed,_) ← typeInsert give rejected "n +"
+  let rejected ← awaitInsert give (← click give typed (.prompt Model.browserRow))
+  check ((← browser rejected).problem.isSome) "Incomplete lexical/parser term accepted"
+  sameReading view rejected
+  let (typed,_) ← typeInsert give rejected "n; n + 1"
+  let rejected ← awaitInsert give (← click give typed (.prompt Model.browserRow))
+  check ((← browser rejected).problem.isSome) "Draft escaped chosen term context"
+  sameReading view rejected
+  let (typed,_) ← typeInsert give rejected "n /- trivia -/ + 1"
+  let rejected ← awaitInsert give (← click give typed (.prompt Model.browserRow))
+  check ((← browser rejected).problem.any (·.contains "Comments in replacement")) "Comment ownership was guessed"
+  sameReading view rejected
+  let (typed,_) ← typeInsert give rejected "n + 2"
+  let rejected ← awaitInsert give (← click give typed (.prompt Model.browserRow))
+  check ((← browser rejected).problem.isSome) "Replacement breaking original theorem committed"
+  sameReading view rejected
+  let back ← play give rejected "<esc>"
+  let (base,baseEntry) ← focusTerm give back "def base"
+  let draft ← openTermSite give base baseEntry "6"
+  let (typed,baseReq) ← typeInsert give draft "3 + 3"
+  let baseEdited ← successfulTerm give base (← click give typed (.prompt Model.browserRow)) baseReq
+  check ((← get (LeanData.exportBytes baseEdited.m.doc)) == (mathWanted.replace "def base : Nat := 6" "def base : Nat := 3 + 3").toUTF8.data.toList)
+    "Simple definition splice changed unrelated source"
+  let baseUndo ← play give baseEdited "<c-z>"
+  check (sameDoc baseUndo.m.doc edited.m.doc) "Simple definition Undo lost previous let replacement"
+  let (comments,commentEntry) ← focusTerm give baseUndo "def noCommentGuess"
+  let picker ← chooseMenu give comments .replaceTerm
+  check ((← browser picker).view == .equationInsert commentEntry.id .term &&
+    (picker.m.browseRows (← browser picker)).isEmpty) "Comment-owned value offered unsafe replacement"
+  sameReading comments picker
+  let restored ← play give (← play give picker "<esc>") "<c-z>"
+  check (sameDoc restored.m.doc math.m.doc && (← IO.FS.readFile mathPath) == mathSource) "Rejected math replacement or Undo changed original graph/source"
+  IO.FS.writeFile (out / "Math-term-replaced.lean.gid") (GidText.writeCompactSelective edited.m.doc)
+  IO.FS.writeFile (out / "Math-term-replaced-export.lean") mathWanted
+  IO.println "Actual math let replacement: equivalent changed Syntax retains original proof; ill-scoped, escaped context, comment and theorem-breaking drafts rejected atomically"
 
 private def checkSelectiveSave (doc : Document) (serialized : String) : IO Unit := do
   let written ← get (GidText.read serialized)
@@ -1304,10 +1750,13 @@ unsafe def main (args : List String) : IO Unit := do
   check (backMath.m.focus.isNone && backMath.m.trail.isEmpty) "Ordinary outline Back changed reading state"
   verifyEquationMath give directStart ws out
   verifyNumericColors give files directStart ws out
+  verifyOrbitAuthority give files directStart ws out
   verifyNumericMath give files directStart ws out
   verifyTacticProduction give opened out
   verifyTacticMath give directStart ws out
   verifyEquationSwaps give swapWork files directStart ws out
+  verifyEquationInserts give swapWork files directStart ws out
+  verifyTermSplices give swapWork files directStart ws out
   IO.FS.writeFile (out / "verified.txt") "true\n"
   IO.println s!"Native workspace: {ws.modules.length} modules discovered; {entries.length} actual ordered declarations, exact {source.length} source bytes, local focus/reference/Back, duplicate focus, discard/cancel, module switch, direct source authority/edit/check, exact failed-source fallback, mixed catalog, no re-execution, generic outline and Save/Open passed"
 
@@ -1327,9 +1776,9 @@ unsafe def equationsOnly (root outPath : String) : IO Unit := do
   let m := NativeSourceWorkspace.available {} ws.root.toString
   let w : Boxed.Window := {m := m.taken,d := ⟨1,1⟩,width := .ofDevice 1200,height := .ofDevice 900}
   let initial := (← Outside.given give w).1.sent
-  let form ← chooseMenu give initial .import_
-  let trust ← enterPath give form (ws.root / "Progred/Toolpaths.lean").toString
-  let tool ← awaitSource give (← click give trust (.prompt Model.browserRow))
+  let chooser ← chooseMenu give initial .sourceWorkspace
+  let picker ← if (← browser chooser).view == .sourceWorkspacePath then enterPath give chooser ws.root.toString else pure chooser
+  let tool ← chooseSource give picker "Toolpaths.lean.gid" "Progred/Toolpaths.lean.gid"
   verifyEquationSource give tool out
   verifyEquationMath give tool ws out
   IO.FS.writeFile (out / "equations-verified.txt") "true\n"
@@ -1349,6 +1798,34 @@ unsafe def numericOnly (root outPath : String) : IO Unit := do
   verifyNumericColors give files initial ws out
   verifyNumericMath give files initial ws out
   IO.FS.writeFile (out / "numeric-verified.txt") "true\n"
+
+/-- The native executable calls the real compiled parser-reader function.
+An independent ordinary Lean consumer makes the same observation after a
+GID-only source edit; no editor preview is substituted for behavior. -/
+def leanImportLinkedProbe (expected : Nat) : IO Unit := do
+  let text := String.ofList (List.replicate 100 'x')
+  let stx := Lean.Syntax.atom (.synthetic ⟨0⟩ ⟨text.utf8ByteSize⟩ true) text
+  let r := LeanImport.fromSyntax text.toUTF8 .missing #[stx] [] [] false
+  let heading := r.blocks.head?.map (·.heading) |>.getD ""
+  check (heading.length == expected && heading == (text.take expected).toString &&
+    r.blocks.flatMap (·.piece.bytes) == text.toUTF8.data.toList)
+    s!"Actual native LeanImport fallback has length {heading.length}, expected {expected}"
+  IO.println s!"Actual native linked LeanImport fallback: {heading.length} characters, source bytes unchanged."
+
+unsafe def leanImportOnly (root outPath : String) : IO Unit := do
+  let out := System.FilePath.mk outPath
+  IO.FS.createDirAll out
+  let ws ← NativeSourceWorkspace.discover root
+  let rt ← Run.Runtime.load
+  let files ← Outside.Files.inMemory
+  let host := NativeCheck.withCheck (Outside.edits rt (← IO.mkRef {}) (← IO.mkRef []) (← IO.mkRef {}) files .none
+    (← Outside.Clipboard.inMemory))
+  let give := NativeSourceWorkspace.withWorkspace (← IO.mkRef none) (← NativeSourceWorkspace.SourceWork.new) host
+  let m := NativeSourceWorkspace.available {} ws.root.toString
+  let w : Boxed.Window := {m := m.taken,d := ⟨1,1⟩,width := .ofDevice 1200,height := .ofDevice 900}
+  let initial := (← Outside.given give w).1.sent
+  verifyLeanImportAuthority give files initial ws out
+  IO.FS.writeFile (out / "leanimport-verified.txt") "true\n"
 
 unsafe def proofOnly (root outPath : String) : IO Unit := do
   let out := System.FilePath.mk outPath
@@ -1523,6 +2000,348 @@ unsafe def exportStorage (path : String) (existing : List String) : IO Unit := d
   check (bytes == (if p.isOk then a else b).toUTF8) "Fresh export visible bytes were partial or mixed"
   IO.println "Exclusive publication: regular, hardlink, symlink, dangling symlink and directory rejected; concurrent fresh output exact, one winner"
 
+unsafe def insertOnly (root outPath : String) (terms : Bool := false) : IO Unit := do
+  let out := System.FilePath.mk outPath
+  IO.FS.createDirAll out
+  let ws ← NativeSourceWorkspace.discover root
+  let rt ← Run.Runtime.load
+  let files ← Outside.Files.inMemory
+  let host := NativeCheck.withCheck (Outside.edits rt (← IO.mkRef {}) (← IO.mkRef []) (← IO.mkRef {}) files .none
+    (← Outside.Clipboard.inMemory))
+  let work ← NativeEquationSwap.Work.new
+  let host := NativeEquationSwap.withSwap work host
+  let give := NativeSourceWorkspace.withWorkspace (← IO.mkRef none) (← NativeSourceWorkspace.SourceWork.new) host
+  let m := NativeSourceWorkspace.available {} ws.root.toString
+  let w : Boxed.Window := {m := m.taken,d := ⟨1,1⟩,width := .ofDevice 1200,height := .ofDevice 900}
+  let initial := (← Outside.given give w).1.sent
+  if terms then verifyTermSplices give work files initial ws out
+  else verifyEquationInserts give work files initial ws out
+  IO.FS.writeFile (out / "equation-insert-verified.txt") "true\n"
+
+private def rowAt (w : Boxed.Window) (text : String) : Option Point := do
+  let bits := w.presented.placed.flatMap fun (base,piece) =>
+    (bitsOf piece.fitted.placed).map (fun (p,s) => (base+p,s))
+  let ys := (bits.map (·.1.y.count)).eraseDups
+  let y ← ys.find? fun y =>
+    let row := (bits.filter (·.1.y.count == y)).mergeSort (fun a b => a.1.x.count ≤ b.1.x.count)
+    (String.join (row.map Prod.snd)).contains text
+  let first ← ((bits.filter (fun (p,s) => p.y.count == y && !s.trimAscii.isEmpty)).mergeSort
+    (fun a b => a.1.x.count ≤ b.1.x.count)).head?
+  return first.1
+
+private def requireRow (w : Boxed.Window) (text : String) : IO Point := do
+  let some row := rowAt w text | throw (IO.userError s!"Missing actual semantic row {text}: {reprStr (sourceRows w)}")
+  return row
+
+private unsafe def savedSequence (give : Outside.Effects) (start : Boxed.Window)
+    (file : System.FilePath) : IO Boxed.Window := do
+  let w ← enterPath give (← chooseMenu give start .open_) file.toString
+  check (w.m.prompt.isNone && LeanData.isAuthoritative w.m.doc && w.m.file == some file.toString)
+    "Actual saved source graph could not open"
+  let original ← LeanSyntax.getOK (← GidText.parse (← IO.FS.readFile file))
+  check (sameDoc original w.m.doc) "Saved source reading changed identities"
+  return w
+
+set_option synthInstance.maxSize 512 in
+private def bodyPlanCount (record : Value) : IO Nat := do
+  let some p := LeanData.blockPiece? record | throw (IO.userError "Missing actual source tree")
+  let some (signature,body) := LeanData.definitionParts? p | throw (IO.userError "Expected ordinary definition")
+  let some tel := LeanSequence.telescope? signature | throw (IO.userError "Actual definition has no telescope")
+  check (LeanSequence.bytes tel == LeanData.piecesBytes signature &&
+    LeanSequence.regionLeaves tel == LeanSequence.piecesLeaves signature) "Telescope changed original leaves"
+  let some rs := LeanSequence.body? body | throw (IO.userError "Actual definition has no complete body")
+  check (LeanSequence.bytes rs == LeanData.piecesBytes body &&
+    LeanSequence.regionLeaves rs == LeanSequence.piecesLeaves body) "Body partition changed source provenance"
+  return (rs.filter (·.role == .flow)).length
+
+/-- Real saved repository graphs and a checked math source, on the ordinary
+native File/Open/Outline and linked-token path. No alternate projection mode
+or source file is introduced by the semantic layout. -/
+unsafe def sequencesOnly (root outPath : String) (splice : Option String := none) : IO Unit := do
+  let out := System.FilePath.mk outPath
+  IO.FS.createDirAll out
+  let ws ← NativeSourceWorkspace.discover root
+  let rt ← Run.Runtime.load
+  let host := NativeCheck.withCheck (Outside.edits rt (← IO.mkRef {}) (← IO.mkRef []) (← IO.mkRef {})
+    .onDisk .none (← Outside.Clipboard.inMemory))
+  let give := NativeSourceWorkspace.withWorkspace (← IO.mkRef none) (← NativeSourceWorkspace.SourceWork.new) host
+  let m := NativeSourceWorkspace.available {} ws.root.toString
+  let initial : Boxed.Window := {m := m.taken,d := ⟨1,1⟩,width := .ofDevice 1200,height := .ofDevice 900}
+  let initial := (← Outside.given give initial).1.sent
+  let scrubPath := ws.root / "Progred/Scrub.lean.gid"
+  let scrubBytes ← IO.FS.readBinFile scrubPath
+  let start ← IO.monoMsNow
+  let scrub ← savedSequence give initial scrubPath
+  let opened := (← IO.monoMsNow)-start
+  let some gain := outlineEntry? scrub "def gain" | throw (IO.userError "Missing actual gain")
+  let some record := scrub.m.doc.definition? gain.id | throw (IO.userError "Missing actual gain record")
+  check ((← bodyPlanCount record) == 1) "Actual gain term is not one graph-owned body"
+  let view ← focusEntry give scrub gain
+  let letLine ← requireRow view "let decades :="
+  let tail ← requireRow view "Float.pow 10"
+  check (letLine.y.count < tail.y.count && letLine.x.count == tail.x.count)
+    "Actual let continuation not a same-level sequential reading"
+  check (((sourceRows view).filter (·.contains "private def gain")).length == 1)
+    "Semantic source introduced a duplicate declaration heading"
+  sameReading scrub view
+  snap out "sequence-scrub-wide" view
+  let narrow ← play give view "%360,900"
+  let head ← requireRow narrow "let decades :="
+  let rhs ← requireRow narrow "(1 + y.abs / 48)"
+  let tail ← requireRow narrow "Float.pow 10"
+  check (head.y.count < rhs.y.count && head.x.count < rhs.x.count &&
+    rhs.y.count < tail.y.count && tail.x.count == head.x.count)
+    "Narrow body failed to stack the actual binding RHS above its same-level continuation"
+  sameReading view narrow
+  snap out "sequence-scrub-narrow" narrow
+  let (edited,_,_) ← editNumericSource give narrow "def gain" "48" "60"
+  let back ← play give edited "<c-[>"
+  check ((sourceRows back).any (·.contains "y.abs / 60") && edited.m.undo.length == 1)
+    "Linked source edit did not update genuine reflowed term"
+  snap out "sequence-scrub-edited-narrow" back
+  -- Narrow chrome collapses into a single Menu button. The actual linked
+  -- token is edited while narrow; return wide for existing Check menu helper.
+  let back ← play give back "%1200,900"
+  let (checked,report) ← reportNumericCheck give back
+  check (report.checked && report.errors == 0) "Edited actual reflowed source did not directly compile"
+  let restored ← play give (← play give checked "<esc>") "<c-z>"
+  check (sameDoc restored.m.doc scrub.m.doc && (← IO.FS.readBinFile scrubPath) == scrubBytes)
+    "Exact original saved source graph or undo identity changed"
+  IO.println s!"Actual Scrub saved graph opened {opened}ms; wide/narrow real binding and same-level continuation, linked source edit/Undo/direct check passed"
+  let ready ← play give restored "%1200,900"
+  let completionPath := ws.root / "Progred/Completion.lean.gid"
+  let completionBytes ← IO.FS.readBinFile completionPath
+  let start ← IO.monoMsNow
+  let completion ← savedSequence give ready completionPath
+  let opened := (← IO.monoMsNow)-start
+  let some enclosing := outlineEntry? completion "def enclosing" | throw (IO.userError "Missing actual enclosing")
+  let some enclosingRecord := completion.m.doc.definition? enclosing.id |
+    throw (IO.userError "Missing actual enclosing record")
+  let some enclosingPiece := LeanData.blockPiece? enclosingRecord |
+    throw (IO.userError "Missing actual enclosing syntax")
+  let some (_,body) := LeanData.definitionParts? enclosingPiece |
+    throw (IO.userError "Actual enclosing no definition body")
+  let some [_,{ parts := [app], .. },_] := LeanSequence.body? body |
+    throw (IO.userError "Actual enclosing no genuine application")
+  check ((LeanSequence.applicationDo? app).isSome) "Actual Id.run do fell back to raw"
+  let view ← focusEntry give completion enclosing
+  check ((sourceRows view).any (fun line => line.contains ":=" && line.contains "Id.run do"))
+    "Actual final do argument did not stay with the definition's real heading"
+  let forRow ← requireRow view "for step in path do"
+  let first ← requireRow view "let some v := current"
+  let cont ← requireRow view "let kind := v.kind?"
+  let last ← requireRow view "return context"
+  check (forRow.y.count < first.y.count && first.y.count < cont.y.count && cont.y.count < last.y.count &&
+    first.x.count > forRow.x.count && cont.x.count == first.x.count && last.x.count == forRow.x.count)
+    "Actual pattern-let failure/continuation nested at the wrong semantic level"
+  check (((sourceRows view).filter (·.contains "def enclosing")).length == 1)
+    "Definition header duplicated"
+  sameReading completion view
+  snap out "sequence-completion-enclosing" view
+  let some signature := outlineEntry? completion "def signature" | throw (IO.userError "Missing actual signature")
+  let view ← focusEntry give view signature
+  let bind ← requireRow view "let some e ← resolveId? name"
+  let cont ← requireRow view "let type ← instantiateMVars"
+  let result ← requireRow view "return some"
+  check (bind.y.count < cont.y.count && cont.y.count < result.y.count &&
+    bind.x.count == cont.x.count && result.x.count == bind.x.count)
+    "Actual monadic pattern continuation not preserved at its true level"
+  let narrow ← play give view "%560,900"
+  sameReading view narrow
+  snap out "sequence-completion-signature-narrow" narrow
+  let wide ← play give narrow "%1200,900"
+  snap out "sequence-completion-signature-wide" wide
+  let raw ← chooseMenu give wide .presetRaw
+  check (raw.m.preset == .raw && sameDoc raw.m.doc completion.m.doc) "Actual Raw fallback unavailable"
+  let normal ← chooseMenu give raw .presetAll
+  sameReading wide normal
+  check ((← IO.FS.readBinFile completionPath) == completionBytes) "Reading mutated sole-authority source file"
+  IO.println s!"Actual Completion saved graph opened {opened}ms; ordered do items, nested branch, pattern failure and correct same-level continuation, Raw/normal exact graph"
+  let file := ws.root / "examples/SequenceMath.lean"
+  let source ← IO.FS.readBinFile file
+  let math ← importNumericSource give normal file.toString
+  let some scaled := outlineEntry? math "def scaled" | throw (IO.userError "Missing actual math telescope")
+  let view ← focusEntry give math scaled
+  snap out "sequence-math-telescope-wide" view
+  let narrow ← play give view "%430,900"
+  let intro ← requireRow narrow "def scaled"
+  let binder ← requireRow narrow "(left right : Nat)"
+  let binder2 ← requireRow narrow "(scale : Nat)"
+  let binder3 ← requireRow narrow "(offset : Nat)"
+  check (intro.y.count < binder.y.count && binder.y.count < binder2.y.count && binder2.y.count < binder3.y.count &&
+    intro.x.count < binder.x.count && binder.x.count == binder2.x.count && binder2.x.count == binder3.x.count)
+    "Narrow actual telescope did not stack original ordered binders"
+  check ((sourceRows narrow).any (·.contains "subtotal * scale;"))
+    "Actual semicolon separator disappeared from semantic reading"
+  sameReading view narrow
+  snap out "sequence-math-telescope-narrow" narrow
+  let wide ← play give narrow "%1200,900"
+  let some staged := outlineEntry? math "def staged" | throw (IO.userError "Missing actual math do declaration")
+  let doView ← focusEntry give wide staged
+  let first ← requireRow doView "let doubled := n * 2"
+  let comment ← requireRow doView "The next bind may fail"
+  let bind ← requireRow doView "let some extra"
+  let branch ← requireRow doView "if n = 0 then"
+  check (first.y.count < comment.y.count && comment.y.count < bind.y.count && bind.y.count < branch.y.count &&
+    first.x.count == bind.x.count && bind.x.count == branch.x.count)
+    "Actual comment or monadic continuation misplaced"
+  snap out "sequence-math-do" doView
+  let (checked,report) ← reportNumericCheck give doView
+  check (report.checked && report.errors == 0 && sameDoc checked.m.doc math.m.doc &&
+    (← IO.FS.readBinFile file) == source) "Actual original mathematical proofs or exact source failed"
+  let restored ← play give checked "<esc>"
+  let some bracketed := outlineEntry? math "def bracketed" | throw (IO.userError "Missing bracketed control")
+  let fallback ← focusEntry give restored bracketed
+  check ((sourceRows fallback).any (·.contains "do { let x := 1; return x }"))
+    "Unknown bracketed source not kept in exact ordinary source reading"
+  sameReading math fallback
+  if let some path := splice then
+    -- An actual saved graph from the independently checked term-splice
+    -- candidate, not a text re-import or a regenerated graph.
+    let file := System.FilePath.mk path
+    let bytes ← IO.FS.readBinFile file
+    let replaced ← savedSequence give fallback file
+    let some entry := outlineEntry? replaced "def gain" | throw (IO.userError "Missing spliced gain")
+    let view ← focusEntry give replaced entry
+    check ((sourceRows view).any (·.contains "Float.log (1 + y.abs / 60) / Float.log 2"))
+      "Actual saved term splice not read as its new graph syntax"
+    snap out "sequence-post-splice" view
+    let (edited,_,_) ← editNumericSource give view "def gain" "60" "61"
+    let (checked,report) ← reportNumericCheck give (← play give edited "<c-[>")
+    check (report.checked && report.errors == 0) "New term-splice anchor cannot be edited/check directly"
+    let undo ← play give (← play give checked "<esc>") "<c-z>"
+    check (sameDoc undo.m.doc replaced.m.doc && (← IO.FS.readBinFile file) == bytes)
+      "Saved term splice reading/edit/Undo changed identity or underlying disk"
+    IO.println "Actual independently saved term-splice graph: semantic let reading, live new numeric anchor, direct check and exact Undo"
+  IO.FS.writeFile (out / "sequence-verified.txt") "true\n"
+  IO.println "Actual math telescope responsive, complete semicolon/comment/branch reading, checked proofs and generic bracketed fallback exact"
+
+/-- Actual live text link, no synthesized UI selection. -/
+private unsafe def selectTermToken (give : Outside.Effects) (start : Boxed.Window)
+    (declaration spelling : String) : IO (Boxed.Window × CellId) := do
+  let some entry := outlineEntry? start declaration | throw (IO.userError s!"Missing term declaration {declaration}")
+  let view ← focusEntry give start entry
+  let paths ← get (LeanAuthoritative.editablePaths view.m.doc)
+  let some (anchor,_,path) := paths.find? (fun (_,owner,p) =>
+    owner == entry.path && view.m.doc.at? p == some (.text spelling)) |
+    throw (IO.userError s!"No actual scalar spelling {spelling}")
+  let mut target := none
+  for (base,piece) in view.presented.placed do
+    for (mark,origin,room) in piece.fitted.placed.rooms do
+      if let .textLink link := mark then
+        if link.path == path && link.address.anchor == some anchor then
+          let point := view.origin + base + origin + (⟨room.width.half,0⟩ : Point)
+          if (Boxed.textLinkUnder view.m view.presented (point-view.origin)).any
+              (fun (l,_,_) => l == link) then target := some point
+  let some point := target | throw (IO.userError s!"Actual term token {spelling} not visible")
+  let selected ← play give view s!"@c:{point.x.count},{point.y.count}"
+  check (Graph.termTarget? selected.m == some (entry.id,anchor)) "Actual source token target lost identity"
+  sameReading start selected
+  return (selected,anchor)
+
+private unsafe def checkedTerm (give : Outside.Effects) (w : Boxed.Window) (anchor : CellId) :
+    IO (Boxed.Window × CheckReport × TermState) := do
+  let checkCard ← play give w "<c-s-k>"
+  let checked ← click give checkCard (.prompt Model.browserRow)
+  let .checkResults report := (← browser checked).view | throw (IO.userError "Missing actual term check")
+  let some t := Graph.currentTerm? checked.m report | throw (IO.userError s!"Missing term context: {report.checked}")
+  let some state := t.state | throw (IO.userError s!"Unavailable term context: {t.problem}")
+  check (report.checked && t.request.anchor == anchor && t.request.revision == w.m.documentRevision &&
+    checked.m.documentRevision == w.m.documentRevision && sameExportState checked.m w.m &&
+    (← get (CheckReport.fromWire (CheckReport.toWire report))) == report)
+    "Term inspection changed document or lost exact checked identity"
+  let b ← browser checked
+  let rows := checked.m.browseRows b
+  if report.diagnostics.isEmpty then
+    let unfiltered ← playEvents give checked [.text "no hidden query"] "term-only report ignores hidden text input"
+    check ((← browser unfiltered).query.text.isEmpty && (unfiltered.m.browseRows (← browser unfiltered)).map (·.name) == rows.map (·.name))
+      "Invisible check filter swallowed term context"
+  check (rows.any (·.name.startsWith "Local context ·") &&
+    rows.any (·.name == state.spelling ++ " : " ++ (state.type.splitOn "\n").headD "")) "Actual term type/context not displayed"
+  return (checked,report,state)
+
+unsafe def termContextOnly (root outPath : String) : IO Unit := do
+  let out := System.FilePath.mk outPath
+  IO.FS.createDirAll out
+  let ws ← NativeSourceWorkspace.discover root
+  let rt ← Run.Runtime.load
+  let host := NativeCheck.withCheck (Outside.edits rt (← IO.mkRef {}) (← IO.mkRef []) (← IO.mkRef {})
+    .onDisk .none (← Outside.Clipboard.inMemory))
+  let give := NativeSourceWorkspace.withWorkspace (← IO.mkRef none) (← NativeSourceWorkspace.SourceWork.new) host
+  let m := NativeSourceWorkspace.available {} ws.root.toString
+  let initial : Boxed.Window := {m := m.taken,d := ⟨1,1⟩,width := .ofDevice 1200,height := .ofDevice 900}
+  let initial := (← Outside.given give initial).1.sent
+  let scrubPath := ws.root / "Progred/Scrub.lean.gid"
+  let completionPath := ws.root / "Progred/Completion.lean.gid"
+  let scrubBytes ← IO.FS.readBinFile scrubPath
+  let completionBytes ← IO.FS.readBinFile completionPath
+  let scrub ← savedSequence give initial scrubPath
+  let (selected,anchor) ← selectTermToken give scrub "def gain" "48"
+  let (checked,report,state) ← checkedTerm give selected anchor
+  check (state.type == "Float" && !state.binder && state.locals.contains "y : Float")
+    "Actual Scrub.gain numeric term did not have Float type and y context"
+  snap out "term-scrub" checked
+  IO.FS.writeFile (out / "term-scrub-report.json") (CheckReport.toWire report).compress
+  let ready ← play give (← play give checked "<esc>") "<c-[>"
+  -- A real overlapping elaborator observation is not guessed from text.
+  let (ambiguous,anchor) ← selectTermToken give ready "def beginAt" "y"
+  let card ← play give ambiguous "<c-s-k>"
+  let unavailable ← click give card (.prompt Model.browserRow)
+  let .checkResults ambiguousReport := (← browser unavailable).view |
+    throw (IO.userError "Missing ambiguous term report")
+  let some inspection := Graph.currentTerm? unavailable.m ambiguousReport |
+    throw (IO.userError "Missing unavailable compiler context")
+  check (inspection.request.anchor == anchor && inspection.state.isNone &&
+    inspection.problem.any (·.contains "Multiple elaborated interpretations"))
+    "Ambiguous genuine term info was silently chosen"
+  snap out "term-ambiguous" unavailable
+  let ready ← play give (← play give unavailable "<esc>") "<c-[>"
+  let completion ← savedSequence give ready completionPath
+  let (selected,anchor) ← selectTermToken give completion "def enclosing" "path"
+  let (checked,report,state) ← checkedTerm give selected anchor
+  check (state.type == "Path" && state.binder && state.locals.contains "m : Model")
+    "Actual Completion.enclosing binder context missing"
+  snap out "term-completion" checked
+  IO.FS.writeFile (out / "term-completion-report.json") (CheckReport.toWire report).compress
+  let ready ← play give (← play give checked "<esc>") "<c-[>"
+  let mathPath := ws.root / "examples/TermContextMath.lean"
+  let original ← IO.FS.readBinFile mathPath
+  let math ← importNumericSource give ready mathPath.toString
+  let (selected,anchor) ← selectTermToken give math "def keep" "v"
+  let (checked,dependent,depState) ← checkedTerm give selected anchor
+  check (depState.type == "Fin (n + 1)" && depState.binder && depState.locals.contains "n : Nat")
+    "Actual dependent mathematics binder did not expose the real type"
+  snap out "term-dependent-binder" checked
+  IO.FS.writeFile (out / "term-dependent-report.json") (CheckReport.toWire dependent).compress
+  let ready ← play give (← play give checked "<esc>") "<c-[>"
+  let (selected,anchor) ← selectTermToken give ready "def area" "2"
+  let (checked,report,state) ← checkedTerm give selected anchor
+  check (state.type == "Nat" && state.locals.contains "n : Nat" && !state.binder) "Actual math context missing"
+  snap out "term-math" checked
+  IO.FS.writeFile (out / "term-math-report.json") (CheckReport.toWire report).compress
+  let ready ← play give (← play give checked "<esc>") "<c-[>"
+  let (edited,_,_) ← editNumericSource give ready "def area" "2" "3"
+  check ((Graph.currentTerm? edited.m report).isNone && (Graph.checkedTermRows edited.m report).isEmpty)
+    "Edited graph exposed stale checked term context"
+  let card ← play give edited "<c-s-k>"
+  let failed ← click give card (.prompt Model.browserRow)
+  let .checkResults bad := (← browser failed).view | throw (IO.userError "Missing invalid edit report")
+  check (!bad.checked && bad.term.isNone) "Invalid proof reported checked term context"
+  let restored ← play give (← play give failed "<esc>") "<c-z>"
+  check (sameDoc restored.m.doc math.m.doc && (Graph.currentTerm? restored.m report).isNone)
+    "Undo revived stale context or changed graph"
+  let ready ← play give restored "<c-[>"
+  let (selected,anchor) ← selectTermToken give ready "def area" "2"
+  let (checked,fresh,again) ← checkedTerm give selected anchor
+  check (again == state && fresh.term.map (·.request.nonce) != report.term.map (·.request.nonce) &&
+    (← get (LeanData.exportBytes checked.m.doc)) == original.data.toList &&
+    (← IO.FS.readBinFile mathPath) == original &&
+    (← IO.FS.readBinFile scrubPath) == scrubBytes &&
+    (← IO.FS.readBinFile completionPath) == completionBytes)
+    "Fresh checked context after Undo failed exact bytes or identity"
+  IO.FS.writeFile (out / "term-context-verified.txt") "true\n"
+  IO.println "Actual native Scrub Float term, Completion Path binder, Nat term context, invalid proof/no context, stale edit/Undo and exact recheck all passed"
+
 /-- Isolate one ordinary source open through the actual native AsyncEval
     host, without retaining earlier source documents in a regression stack. -/
 unsafe def openBench (absolute : String) : IO Unit := do
@@ -1649,10 +2468,29 @@ unsafe def main (args : List String) : IO Unit := do
     Progred.NativeSourceWorkspaceCheck.exportStorage path existing
   else if let ["--lean-export-only", root, out] := args then
     Progred.NativeSourceWorkspaceCheck.exportOnly root out
+  else if let ["--trusted-equation-insert-worker", input, output, owner, target, revision, text] := args then
+    Progred.NativeEquationSwap.insertWorker input output owner target revision text
+  else if let ["--trusted-term-replace-worker", input, output, owner, target, revision, text] := args then
+    Progred.NativeEquationSwap.replaceWorker input output owner target revision text
+  else if let ["--term-splice-only", root, out] := args then
+    Progred.NativeSourceWorkspaceCheck.insertOnly root out true
+  else if let ["--equation-insert-only", root, out] := args then
+    Progred.NativeSourceWorkspaceCheck.insertOnly root out
+  else if let ["--lean-sequences-splice", root, out, file] := args then
+    Progred.NativeSourceWorkspaceCheck.sequencesOnly root out (some file)
+  else if let ["--term-context-only", root, out] := args then
+    Progred.NativeSourceWorkspaceCheck.termContextOnly root out
+  else if let ["--lean-sequences-only", root, out] := args then
+    Progred.NativeSourceWorkspaceCheck.sequencesOnly root out
   else if let ["--equation-swap-only", root, out] := args then
     Progred.NativeSourceWorkspaceCheck.swapOnly root out
   else if let ["--proof-goals-only", root, out] := args then
     Progred.NativeSourceWorkspaceCheck.proofOnly root out
+  else if let ["--leanimport-linked-probe", expected] := args then
+    let some n := expected.toNat? | throw (IO.userError "Expected numeric heading length")
+    Progred.NativeSourceWorkspaceCheck.leanImportLinkedProbe n
+  else if let ["--leanimport-only", root, out] := args then
+    Progred.NativeSourceWorkspaceCheck.leanImportOnly root out
   else if let ["--numeric-only", root, out] := args then
     Progred.NativeSourceWorkspaceCheck.numericOnly root out
   else if let ["--equations-only", root, out] := args then

@@ -1,6 +1,6 @@
 import Progred.GidText.Selective
 import Progred.LeanImport
-import Progred.LeanAuthoritative
+import Progred.LeanAuthoritative.Capture
 import Progred.LeanCompilerStore
 import Progred.LeanInsertion
 import Progred.LeanMixedPlan

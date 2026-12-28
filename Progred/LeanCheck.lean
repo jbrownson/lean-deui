@@ -1,6 +1,7 @@
 import Progred.LeanAuthoritative
 import Progred.CheckReport
 import Progred.LeanGoals
+import Progred.LeanTermContext
 
 /-! Read-only direct compiler check of an authoritative editor graph.
 This intentionally does not accept snapshot/text import, produce a module
@@ -98,7 +99,8 @@ private def report (m : DecodedModule) (rs : Array Region) (c : Compilation) : I
     diagnostics
     truncated := selected.length != messages.length || diagnostics.any (·.truncated) || moduleName.isNone }
 
-unsafe def checkDocument (doc : Document) (proofRequest : Option ProofRequest := none) : IO CheckReport := do
+unsafe def checkDocument (doc : Document) (proofRequest : Option ProofRequest := none)
+    (termRequest : Option TermRequest := none) : IO CheckReport := do
   unless LeanData.isAuthoritative doc do
     return CheckReport.rejected "Check requires a current authoritative Lean GID, not a source snapshot."
   let m ← match decodeEditor doc with
@@ -119,6 +121,11 @@ unsafe def checkDocument (doc : Document) (proofRequest : Option ProofRequest :=
         let proof ← try LeanGoals.inspect doc m checked request catch _ =>
           pure {request,tactics := [],problem := some "Exact proof context could not be rendered."}
         return {result with proof := some proof}
+    if let some request := termRequest then
+      if result.checked then
+        let term ← try LeanTermContext.inspect doc m checked request catch _ =>
+          pure {request,problem := some "Exact term context could not be rendered."}
+        return {result with term := some term}
     return result
   catch e =>
     -- A compiler exception may contain a formatted anchor from an older

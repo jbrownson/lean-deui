@@ -88,6 +88,12 @@ unsafe def main (args : List String) : IO Unit := do
   if let ["--trusted-equation-swap-worker", input, output, owner, left, right, revision] := args then
     NativeEquationSwap.worker input output owner left right revision
     return
+  if let ["--trusted-equation-insert-worker", input, output, owner, target, revision, text] := args then
+    NativeEquationSwap.insertWorker input output owner target revision text
+    return
+  if let ["--trusted-term-replace-worker", input, output, owner, target, revision, text] := args then
+    NativeEquationSwap.replaceWorker input output owner target revision text
+    return
   Screen.checkNativeEntry
   -- Private headless regression of this very executable's native entry.
   if args == ["--native-entry-check"] then

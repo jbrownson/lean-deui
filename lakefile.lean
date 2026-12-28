@@ -311,8 +311,14 @@ lean_exe progred_lean where
   root := `Progred.LeanImportMain
   supportInterpreter := true
 
-/-- The text bootstrap island: lossless graph decoding/export without
-running the module's commands or linking the full editor/interpreter. -/
+/-- Scoped first stage: previously approved textual validation closure,
+without the now graph-authoritative real exporter root. -/
+lean_exe gid_seed_export where
+  root := `Bootstrap.SeedMain
+  supportInterpreter := true
+
+/-- Stage1: lossless full graph decoding/export, compiled from its own
+authoritative graph via the restricted stage0. -/
 lean_exe gid_build_export where
   root := `Progred.LeanBuildMain
 
@@ -327,13 +333,72 @@ private def gidReceiptValid (inputHash : Hash) (source receipt : System.FilePath
     return (← IO.FS.readFile receipt) == (← gidExportSeal inputHash source)
   catch _ => return false
 
+/-- Stage1 must independently validate and reproduce the exact source
+used to compile its own real sole-authority GID root. The normal downstream
+graph-input facet depends on this checked receipt, never on a cached
+unverified Stage1 binary. No new tracked generated source. -/
+target gidStage1Verified pkg : System.FilePath := do
+  let gid := pkg.dir / "Progred" / "LeanBuildMain.lean.gid"
+  let seedSource := pkg.buildDir / "gid-source" / "Progred" / "LeanBuildMain.lean"
+  let verified := pkg.buildDir / "gid-stage1-verified" / "Progred" / "LeanBuildMain.lean"
+  let dep ← inputBinFile gid
+  let some exporter := pkg.findLeanExe? `gid_build_export
+    | error "Stage1 exporter missing"
+  let some seedChecker := pkg.findLeanExe? `gid_seed_export
+    | error "Stage0 direct checker missing"
+  let tool ← exporter.exe.fetch
+  let checker ← seedChecker.exe.fetch
+  ((dep.zipWith (·, ·) tool).zipWith (·, ·) checker).mapM fun ((graph,exe),checkExe) => do
+    unless (← seedSource.pathExists) do error "Missing actual stage0 compiler input"
+    addTrace (← (computeTrace seedSource : IO BuildTrace))
+    let trace ← getTrace
+    let receipt := verified.addExtension "seal"
+    let valid ← gidReceiptValid trace.hash verified receipt
+    let build := do
+      createParentDirs verified
+      removeFileIfExists receipt
+      removeFileIfExists verified
+      try
+        -- Before executing the newly built Stage1 binary, directly
+        -- elaborate the stored root Syntax through the independently
+        -- built trusted seed, with the real active command token table.
+        proc {cmd := checkExe.toString, args := #["--check-stage1-root",graph.toString]}
+        proc {cmd := exe.toString, args := #[graph.toString,verified.toString,"Progred.LeanBuildMain"]}
+        unless (← IO.FS.readBinFile verified) == (← IO.FS.readBinFile seedSource) do
+          removeFileIfExists verified
+          error "Stage1 source differs from the actual stage0 compiler input"
+        unless (← (computeTrace gid : IO BuildTrace)).hash == dep.getTrace.hash do
+          removeFileIfExists verified
+          error "Exporter graph changed during stage1 verification"
+        IO.FS.writeFile receipt (← gidExportSeal trace.hash verified)
+      catch e =>
+        removeFileIfExists verified
+        removeFileIfExists receipt
+        throw e
+    if valid then
+      buildFileUnlessUpToDate' verified build
+    else
+      buildAction trace (verified.addExtension "trace") do
+        build
+        clearFileHash verified
+    unless (← IO.FS.readBinFile verified) == (← IO.FS.readBinFile seedSource) do
+      error "Stale stage1 source verification"
+    return verified
+
 private def gidExport (mod : Module) (gid source : System.FilePath) :
     FetchM (Job System.FilePath) := withRegisterJob s!"{mod.name}:gid-source" do
-  let some exporter := mod.pkg.findLeanExe? `gid_build_export
-    | error s!"GID module {mod.name} requires its package's Progred exporter"
+  let isSeed := mod.name == `Progred.LeanBuildMain
+  let toolName := if isSeed then `gid_seed_export else `gid_build_export
+  let some exporter := mod.pkg.findLeanExe? toolName
+    | error s!"GID module {mod.name} requires its scoped Progred exporter"
   let dep ← inputBinFile gid
   let tool ← exporter.exe.fetch
-  (dep.zipWith (·, ·) tool).mapM fun (input, exe) => do
+  let checked : Job Unit ← if isSeed then pure Job.nil else do
+    let job : Job System.FilePath ← gidStage1Verified.fetch
+    pure (job.map (fun _ => ()))
+  let inputs : Job (System.FilePath × System.FilePath) :=
+    (dep.zipWith (·, ·) tool).zipWith (fun args (_ : Unit) => args) checked
+  inputs.mapM fun (input, exe) => do
     let trace ← getTrace
     let receipt := source.addExtension "seal"
     let valid ← gidReceiptValid trace.hash source receipt
@@ -487,6 +552,10 @@ lean_exe repository_scrub_probe where
 /-- Actual native linked editor palette and its screen background wire value. -/
 lean_exe repository_colors_probe where
   root := `Spike.RepositoryColorsProbe
+
+/-- Actual linked camera and pure path geometry consumers. -/
+lean_exe repository_geometry_probe where
+  root := `Spike.RepositoryGeometryProbe
 
 /-- Exact source-compiler sharing and storage verification. Native only. -/
 lean_exe compiler_store_check where

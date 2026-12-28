@@ -184,6 +184,134 @@ compiles the resulting ordinary source with stock Lean, checks downstream
 proofs, rejects a contextual number merge, and exercises invalid/path
 cancellation, exact saved/dirty states, and the no-clobber publisher.
 
+## Checked equation insertion
+
+**Edit → Insert Lean equation…** (Ctrl/Cmd+Shift+T) inserts a genuine
+immediate equation before an existing case. A bounded one-line draft
+begins with `|` and is parsed by Lean, not a second syntax grammar. The
+selected compiler command must gain precisely one immediate match
+alternative within the authored byte range; after removing it the
+parser shape must exactly recover the prior command, with surviving
+source ranges shifted by exactly the inserted bytes. Only after that
+structural check may the selected command elaborate. This catches
+drafts that attempt to introduce another clause or alter an enclosing
+declaration.
+
+All old positioned alternative values and anchor identities remain.
+Only the new clause and exact cloned whitespace separator obtain fresh
+anchors. The stored selected command and source order are reconciled
+against real compiler Syntax, and the final direct decoder must match
+the elaborated candidate. The native host independently verifies the
+fresh-anchor delta and unchanged unrelated records before one atomic
+document transaction. Failed, abandoned or superseded checks never
+commit. Comments with ambiguous ownership (including draft comments)
+remain outside the supported subset. This is insertion, not arbitrary
+binder, nested-match, or comment editing.
+
+Regression tests insert a new operator case in actual
+`Progred.Slim.Operator.ofName` and a first mathematical case in
+`examples/EquationInsertMath.lean`; preserve existing cases and the
+original zero theorem, reject unreachable, multi-clause and comment
+drafts, edit the new numeric literal, Undo/Redo and Save/Open, and check
+ordinary source export and downstream direct and stock builds.
+
+## Checked selected-term splice
+
+**Edit → Replace Lean term…** (Ctrl/Cmd+Shift+H) chooses an actual simple
+definition RHS or an ordinary let-binding value, using real source
+piece positions and exact canonical compiler Syntax boundaries. The
+selected one-line term draft is only temporary authoring input. The same
+native checked structural worker used for equation insertion parses the
+selected command in its real preceding elaboration context. Its selected
+subtree must occupy exactly the authored byte range, and all surrounding
+parser constructors, siblings' spellings, names, preresolution and
+canonical ranges (including nested siblings) must match the old command
+after only the calculated offset shift. The rest of the module compiles
+directly from stored Syntax; all commands elaborate once.
+
+The source order is a positioned splice: remove just the selected old
+contiguous source anchors, insert fresh ones at actual new parser
+boundaries, preserve every surviving source/list position, and replace
+only the existing selected graph slot. The native host independently
+verifies the precise changed/retired/fresh sets, source export and root
+metadata before an ordinary atomic graph write/delete history step.
+Selected old cells are removed, not retained as hidden garbage; Undo
+restores precisely those old identities and Redo restores the new ones.
+A surviving graph reference to an anchor proposed for retirement also
+rejects the edit rather than leaving a dangling reference.
+A parser range that crosses outside a selected value, ambiguous comment
+trivia, structural changes to unrelated syntax, errors in local scope or
+downstream proofs, invalid lexical extent, or a trailing-deletion
+ownership conflict rejects the transaction without mutation. This is a
+reusable bounded graph splice mechanism; it is not arbitrary command,
+binder, macro or tactic editing.
+
+The regression replaces a genuine let value in actual
+`Progred.Scrub.gain` with a different parser form and a mathematical
+let value with an equivalent new expression that preserves the original
+theorem. The real native menu/keyboard path, canceled and stale requests,
+live newly inserted numeric token, direct check, Undo/Redo, Save/Open,
+ordinary Lean export and downstream direct/stock compilation are tested.
+Public scrub gestures return identical changed results in the direct and
+stock builds; successful compilation does not claim semantic equivalence
+of modified production code.
+
+## Semantic ordinary definition and sequence reading
+
+The ordinary native source projection recognizes actual
+`declSig`/`optDeclSig` binder lists, `declValSimple` bodies,
+`letDecl` value and continuation, `doSeqIndent` item lists, and known
+direct loop/if/else and pattern-failure/continuation parser regions.
+The semantic layout is a partition of the already captured parser
+pieces, not another text grammar. Kernel-checked
+`LeanSequence.plan_exact`, `telescope_exact`, `body_exact` and
+`binding_exact` guarantee every successful partition preserves the
+complete ordered leaf byte spelling, tag, original graph path and
+stable source anchor. Whitespace-only boundary reflow may change
+presentation, never graph or exported source.
+
+Compact/stacked alternatives keep a definition's one real heading and
+actual assignment/separator; narrow binding values indent naturally.
+An ordinary `:= do`, or an actual final do-argument application such as
+`:= Id.run do`, keeps its genuine heading at the signature and the ordered
+body below. Pattern failure and successful continuation
+have distinct parser boundaries; success resumes at the containing
+sequence level, not under the failure branch. Original comment trivia
+is visible; unfamiliar syntax and ambiguous boundaries fall back to
+normal exact source reading and Raw. Only already authorized live
+source tokens receive ordinary graph edit links, so a readable region
+is not a claim of unrestricted structured Lean editing.
+
+Actual saved Progred.Scrub and Completion graphs and the checked
+`examples/SequenceMath.lean` regression exercise wide/narrow real
+layout, true scope indentation, complete comments/separators, linked
+numeric edit, direct check and exact Undo; bracketed do syntax remains
+ordinary source. Existing term-splice graph format is unchanged.
+
+## Checked term context
+
+Select a live scalar source token in the native semantic projection or
+its source-backed field, then use **Check authoritative Lean document…**
+(Ctrl/Cmd+Shift+K). Confirm the existing trusted check. A successful
+direct compiler check can show the selected token’s actual elaborated
+type, expected type when distinct, and bounded local declaration context.
+Binder status comes from Lean itself. Context is formatted from the
+actual `TermInfo`, saved local context and metavariable state of the
+checked selected command; no second parser or speculative evaluation is
+used.
+
+The inspection request carries the existing stable command/source anchor,
+current document revision and fresh request identity. Only an exact
+original scalar syntax span matches. Generated, missing, ambiguous or
+budget-exceeded information is reported as unavailable, not guessed.
+The existing proof-state check still works when a declaration itself is
+focused. Current coverage is editable scalar identifiers and numbers,
+not arbitrary rendered expressions or all custom syntax. Compiler
+implementation details are omitted from the local context and bounded
+output is marked. The displayed check report is read-only; editing or
+Undo requires a fresh check, and failed checks show no term context.
+The graph, Save state and source bytes remain unchanged.
+
 ## Optional compact GID text
 
 Ordinary graph Save and the CLI writer default to readable indented GID.
@@ -216,7 +344,7 @@ When the .lean.gid is authoritative, keep no sibling .lean as competing compiler
 
 The native compiler writes ordinary Lean .olean/IR with the logical module identity stored in the GID, using Lean.writeModule and actual full command state. Ordinary external Lean text can import it. Upstream modules stay normal Lean text-built .olean files, without reencoding. The destination artifact tree must contain the ordinary upstream Progred package artifacts too: Lean chooses a package root by namespace, not a per-module fallback through later LEAN_PATH entries. Use a separate disposable complete artifact tree (copy original upstream artifacts except the replaced module), or a correctly managed package build tree. Do not overwrite a different module accidentally. The CLI refuses existing output paths.
 
-The same explicit CLI compile command accepts ordinary INPUT.lean with optional --root DIR, using Lean's normal source compiler frontend unchanged. The dedicated compiler-GID check/compile does not read a .lean copy or reparse source text. Existing source snapshots cannot be compiled directly; use import-authoritative instead. The [repository bootstrap](repository-bootstrap.md) now provides three real GID-authoritative implementation modules through a stock Lake build-only exact source intermediate. A direct GID-only Lake compiler with full native C/link artifact parity, live incremental compiler service, and arbitrary structural authoring remain follow-on steps.
+The same explicit CLI compile command accepts ordinary INPUT.lean with optional --root DIR, using Lean's normal source compiler frontend unchanged. The dedicated compiler-GID check/compile does not read a .lean copy or reparse source text. Existing source snapshots cannot be compiled directly; use import-authoritative instead. The [repository bootstrap](repository-bootstrap.md) now provides seven real GID-authoritative implementation modules (including the staged exporter root) through a stock Lake build-only exact source intermediate. A direct GID-only Lake compiler with full native C/link artifact parity, live incremental compiler service, and arbitrary structural authoring remain follow-on steps.
 
 ## Optional stable-identity sidecar for ordinary Lean interchange
 

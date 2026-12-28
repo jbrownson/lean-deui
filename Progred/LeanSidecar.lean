@@ -1,4 +1,5 @@
 import Progred.LeanAuthoritative
+import Progred.Builtin
 
 /-! Optional sidecar for clean ordinary Lean interchange. The sidecar is
 the complete stored GID graph, not a table of guessed byte positions.
