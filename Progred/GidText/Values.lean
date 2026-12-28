@@ -243,12 +243,23 @@ def cellOrder (d : Document) (lib : Library) : List (CellId × Value) :=
   let key (x : CellId × Value) : String := d.shown lib x.1 ++ " " ++ x.1.hex
   (d.cells.toList.filter named).mergeSort (fun a b => key a ≤ key b) ++ d.cells.toList.filter fun x => !named x
 
+/-- A file's values depend only on the chosen references/order.
+    Both human-friendly and machine transport writers use this tree. -/
+def File.withNames (d : Document) (defs : List (CellId × Value))
+    (table : List (CellId × String)) : File :=
+  { binders := bindersOf table
+    cells := Value.defsSyn (refFor table) defs
+    root := d.root.map (·.syn (refFor table)) }
+
 /-- A document as the file it's written as. -/
 def File.of (d : Document) (lib : Library) : File :=
-  let table := namesFor d lib
-  { binders := bindersOf table
-    cells := Value.defsSyn (refFor table) (cellOrder d lib)
-    root := d.root.map (·.syn (refFor table)) }
+  File.withNames d (cellOrder d lib) (namesFor d lib)
+
+/-- The same ordinary file grammar, using full cell IDs instead of
+    discovering a human-readable binder for every cell. Useful when
+    moving large exact graphs across a local process boundary. -/
+def File.ofIds (d : Document) : File :=
+  File.withNames d d.cells.toList []
 
 /-! ## A value, written, is read back
 
@@ -464,18 +475,19 @@ theorem definitions_written (ref : CellId → Ref) (cell : Ref → Except String
           · exact h
 
 /-- **A document, as a file's tree, is read back as the document.** -/
-theorem File.document_of (d : Document) (lib : Library) (others : List (String × CellId)) :
-    (File.of d lib).document others = .ok d := by
-  have unique := bindersOf_distinct (namesFor_usable d lib)
-  have perm := cellOrder_perm d lib
+theorem File.document_withNames (d : Document) (defs : List (CellId × Value))
+    (names : List (CellId × String)) (perm : defs.Perm d.cells.toList)
+    (ok : usable names = true) (others : List (String × CellId)) :
+    (File.withNames d defs names).document others = .ok d := by
+  have unique := bindersOf_distinct ok
   -- Each cell's reference is read back as the cell.
-  have back := cellOf_refFor (namesFor d lib) (namesFor_usable d lib) others
+  have back := cellOf_refFor names ok others
   -- No cell is written twice: a table holds each cell once.
-  have distinct : (cellOrder d lib).Pairwise fun a b => a.1 ≠ b.1 := by
+  have distinct : defs.Pairwise fun a b => a.1 ≠ b.1 := by
     rw [perm.pairwise_iff (fun h => Ne.symm h)]
     have keys := Std.ExtTreeMap.distinct_keys_toList (t := d.cells)
     simpa [Std.LawfulEqCmp.compare_eq_iff_eq] using keys
-  obtain ⟨table, read, holds⟩ := definitions_written (refFor (namesFor d lib)) _ back (cellOrder d lib) distinct
+  obtain ⟨table, read, holds⟩ := definitions_written (refFor names) _ back defs distinct
   -- The table read holds what the document's does, so it is the document's.
   have same : table = d.cells := Std.ExtTreeMap.ext_getElem? fun c => by
     apply Option.ext
@@ -485,15 +497,25 @@ theorem File.document_of (d : Document) (lib : Library) (others : List (String �
   cases root : d.root with
   | none =>
     have whole : d = { cells := d.cells } := by cases d; cases root; rfl
-    simp only [File.document, File.of, unique, not_true_eq_false, ↓reduceIte, read, root, Option.map_none]
+    simp only [File.document, File.withNames, unique, not_true_eq_false, ↓reduceIte, read, root, Option.map_none]
     rw [whole]
     rfl
   | some r =>
-    have value := Value.syn_value (refFor (namesFor d lib)) _ back r
+    have value := Value.syn_value (refFor names) _ back r
     have whole : d = { root := some r, cells := d.cells } := by cases d; cases root; rfl
-    simp only [File.document, File.of, unique, not_true_eq_false, ↓reduceIte, read, root, Option.map_some, value]
+    simp only [File.document, File.withNames, unique, not_true_eq_false, ↓reduceIte, read, root, Option.map_some, value]
     rw [whole]
     rfl
+
+/-- The human-readable writer and the binderless transport use the same
+    lossless proof, independent of selection of usable names. -/
+theorem File.document_of (d : Document) (lib : Library) (others : List (String × CellId)) :
+    (File.of d lib).document others = .ok d :=
+  File.document_withNames d _ _ (cellOrder_perm d lib) (namesFor_usable d lib) others
+
+theorem File.document_ofIds (d : Document) (others : List (String × CellId)) :
+    (File.ofIds d).document others = .ok d :=
+  File.document_withNames d _ [] (List.Perm.refl _) rfl others
 
 /-! ## The names written are ones a file can hold
 
@@ -602,11 +624,13 @@ theorem bindersPieces_names (bs : List (String × CellId)) (n : String) : Piece.
   | cons b bs ih => obtain ⟨m, c⟩ := b; simp [bindersPieces, ih]
 
 /-- **Every name in a document's file is one a file can hold.** -/
-theorem File.of_names (d : Document) (lib : Library) (n : String) (here : Piece.tok (.name n) ∈ (File.of d lib).pieces) :
+theorem File.withNames_names (d : Document) (defs : List (CellId × Value))
+    (names : List (CellId × String)) (ok : usable names = true)
+    (n : String) (here : Piece.tok (.name n) ∈ (File.withNames d defs names).pieces) :
     nameOk n = true := by
-  have good : ∀ c m, refFor (namesFor d lib) c = .name m → nameOk m = true :=
-    fun c m h => refFor_name (namesFor_usable d lib) h
-  simp only [File.pieces, File.of, List.mem_cons, List.mem_append, List.not_mem_nil, or_false, reduceCtorEq,
+  have good : ∀ c m, refFor names c = .name m → nameOk m = true :=
+    fun c m h => refFor_name ok h
+  simp only [File.pieces, File.withNames, List.mem_cons, List.mem_append, List.not_mem_nil, or_false, reduceCtorEq,
     Piece.tok.injEq, false_or, bindersPieces_names] at here
   rcases here with cells | root
   · exact Value.defsSyn_names _ good _ 4 n cells
@@ -616,5 +640,13 @@ theorem File.of_names (d : Document) (lib : Library) (n : String) (here : Piece.
       simp only [at_root, Option.map, List.mem_cons, List.mem_append, List.not_mem_nil, or_false, reduceCtorEq,
         Piece.tok.injEq, false_or] at root
       exact Value.syn_names _ good r 2 n root
+
+theorem File.of_names (d : Document) (lib : Library) (n : String)
+    (here : Piece.tok (.name n) ∈ (File.of d lib).pieces) : nameOk n = true :=
+  File.withNames_names d _ _ (namesFor_usable d lib) n here
+
+theorem File.ofIds_names (d : Document) (n : String)
+    (here : Piece.tok (.name n) ∈ (File.ofIds d).pieces) : nameOk n = true :=
+  File.withNames_names d _ [] rfl n here
 
 end Progred.GidText

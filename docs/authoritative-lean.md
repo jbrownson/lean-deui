@@ -6,7 +6,7 @@ Progred supports two different Lean source documents:
 - Imported snapshot: the existing progred_lean import command preserves source and its syntax-reading projection. Its check command re-elaborates exported text through the normal Lean frontend. It remains useful for browsing existing source, including the browser source-reader fixture.
 - Authoritative .lean.gid: complete pre-expansion Lean Syntax is stored in the graph and rebuilt directly for the real Lean header/command elaborator. Lean still does the ordinary dependent elaboration, macro expansion, tactics and proof checking. There is no source-text parser on the GID-only compile path, no second source-language implementation and no hidden duplicate source string.
 
-The native editor opens authoritative GID as an ordinary document, draws its actual code with the existing Slim source projection, and initially folds the complete compiler AST and source-order metadata. It does **not** continuously check Lean proofs as you edit; its native window title makes that clear. Use the explicit trusted check/compile commands. The browser imported source fixture remains a snapshot, not the native complete compiler frontend.
+The normal native File → Open and trusted Lean workspace now capture ordinary compilable source as authoritative GID directly (see [native source workspace](native-source-workspace.md)); failed capture opens an explicitly non-authoritative exact reading snapshot. The native editor opens authoritative GID as an ordinary document, draws its actual code with the existing Slim source projection, and initially folds the complete compiler AST and source-order metadata. It does **not** continuously check Lean proofs as you edit; its native window title makes that clear. Use the explicit trusted check/compile commands. The browser imported source fixture remains a snapshot, not the native complete compiler frontend.
 
 ## Get started
 
@@ -63,12 +63,18 @@ The regression tests the native API's output as one ordinary atomic editor model
 
 ## Optional compact GID text
 
-The ordinary writer and editor Save still default to readable indented GID. For large source graphs, use the same exact grammar without formatting indentation:
+Ordinary graph Save and the CLI writer default to readable indented GID.
+For native authoritative graphs, Save and the native worker/check transport
+instead use compact full cell IDs. This bypasses quadratic optional binder
+selection for large source graphs. The same grammar and exact graph
+roundtrip are proved by `GidText.load_writeCompactIds`; the regular
+reader accepts either representation. The CLI's explicit compact option
+uses the same exact grammar without formatting indentation:
 
     .lake/build/bin/progred_lean import-authoritative Progred/Toolpaths.lean /tmp/Toolpaths.lean.gid --trusted --compact
     .lake/build/bin/progred_lean compact /tmp/Toolpaths.lean.gid /tmp/Toolpaths-compact.lean.gid
 
-The snapshot `import` command also accepts `--compact`. Explicit conversion works on ordinary and authoritative GID files, does not execute Lean source, and refuses an existing destination. Compact input loads/checks/compiles normally; cell identities, positions, tokens, exact source bytes and complete compiler syntax are unchanged. Quoted text (including its own whitespace and escapes) is not reformatted. Normal editor Save may return a compact file to pretty formatting. Compression is separate from this formatting option.
+The snapshot `import` command also accepts `--compact`. Explicit conversion works on ordinary and authoritative GID files, does not execute Lean source, and refuses an existing destination. Compact input loads/checks/compiles normally; cell identities, positions, tokens, exact source bytes and complete compiler syntax are unchanged. Quoted text (including its own whitespace and escapes) is not reformatted. Normal editor Save may return an ordinary non-compiler compact file to pretty formatting; native authoritative Save uses the compact full-ID form. Compression is separate from this formatting option.
 
 ## Direct checked module artifact and mixed-source modules
 

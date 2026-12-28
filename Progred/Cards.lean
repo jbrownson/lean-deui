@@ -228,12 +228,14 @@ def menuBar (l : Look) (width : Pixels) (m : Model) (barHeight : Nat) : Box Targ
   let menuAt := width - inset - row.natural.width
   let titleAt := if width < d.px 640 then inset else min (d.px 56) (width.part 5 100)
   let titleRoom := menuAt - titleAt - d.px 12
-  let source := m.doc.root.bind (·.field? LeanData.sourceFile) |>.bind Value.text?
+  let source := LeanData.sourcePath? m.doc
   let fileName := (m.file.map Model.nameOf).getD (source.map Model.nameOf |>.getD "Untitled")
   let title := if m.preset == .all then fileName else presetTitle m.preset ++ " · " ++ fileName
   let context := match m.focus.map (·.place.start) with
     | some (.cell c) => if (m.doc.definition? c).isSome then "Focused entry" else "Focused entry · read-only"
-    | _ => if m.file.isNone && source.isSome then "Imported Lean · unsaved GID"
+    | _ => if (LeanData.importProblem? m.doc).isSome then "Source snapshot · direct check unavailable"
+      else if m.file.isNone && LeanData.isAuthoritative m.doc then "Authoritative Lean · unsaved GID"
+      else if m.file.isNone && source.isSome then "Imported Lean · unsaved GID"
       else if m.file.isNone then (if m.doc.root.isNone then "New document" else "Unsaved graph") else if m.dirty then "Edited" else ""
   let context := if m.dirty && context != "Edited" then
     if context.isEmpty then "Edited" else context ++ " · edited"
@@ -466,7 +468,7 @@ rows as fit. The footer and extra padding yield to the first result. -/
 def browserCapacity (l : Look) (height : Pixels) (view : BrowseView) : Nat :=
   let row := bandHeight l 26 + (if showLocation l height view then bandHeight l 20 else 0)
   let room := if view == .sourceWorkspace || view == .sourceWorkspacePath ||
-      (view matches .sourceFile _) || view.isCheck then browserRoom l height - l.density.px 52
+      (view matches .sourceFile _ | .sourceLoading _ _) || view.isCheck then browserRoom l height - l.density.px 52
     else browserRoom l height
   min 12 (max 1 (room.count / row.count))
 
@@ -482,11 +484,12 @@ def browserCard (l : Look) (width height : Pixels) (m : Model) (b : Browser) : B
   let title := match b.view with
     | .catalog => "Cells and libraries"
     | .outline =>
-      let source := (m.doc.root.bind (·.field? LeanData.sourceFile)).bind Value.text?
+      let source := LeanData.sourcePath? m.doc
       (source.map (· ++ " · ")).getD "" ++ "Outline"
-    | .sourceWorkspace => "Lean workspace · import snapshot"
+    | .sourceWorkspace => "Lean workspace"
     | .sourceWorkspacePath => "Open Lean workspace"
     | .sourceFile path => "Import " ++ Model.nameOf path
+    | .sourceLoading label _ => "Opening " ++ Model.nameOf label
     | .checkLean => "Check current authoritative GID"
     | .checkResults report => Graph.checkTitle report
     | .checkDiagnostic report index =>
@@ -503,14 +506,14 @@ def browserCard (l : Look) (width height : Pixels) (m : Model) (b : Browser) : B
     | .references c => "References to " ++ m.doc.shown m.library c
   let gap := d.px 4
   let back := if b.history.isEmpty && (b.view == .catalog || b.view == .outline || b.view == .sourceWorkspace ||
-    b.view == .sourceWorkspacePath || (b.view matches .sourceFile _) || b.view == .checkLean ||
+    b.view == .sourceWorkspacePath || (b.view matches .sourceFile _ | .sourceLoading _ _) || b.view == .checkLean ||
     (b.view matches .checkResults _))
     then [] else [("Back", Model.browserBack)]
   let buttons := if b.view == .catalog then [("Libraries", Model.browserLibraries)]
     else if b.view == .libraries then [("All", Model.browserCatalog)]
     else if b.view == .sourceWorkspace then [("Change folder", Model.browserSourceFolder)] else []
   let actions := back ++ buttons ++ [(if b.view == .checkLean || b.view == .sourceWorkspacePath ||
-    (b.view matches .sourceFile _) then "Cancel" else "Close", Prompt.cancelTag)]
+    (b.view matches .sourceFile _ | .sourceLoading _ _) then "Cancel" else "Close", Prompt.cancelTag)]
   let limit := Pixels.ofDevice ((inside.count - (actions.length - 1) * gap.count) / actions.length)
   let controls := actions.map fun (text, tag) => button l text tag false limit
   let controlsWidth := (Extent.beside .baseline gap (Box.naturals controls)).width
@@ -536,12 +539,14 @@ def browserCard (l : Look) (width height : Pixels) (m : Model) (b : Browser) : B
   let entries := if rows.isEmpty then
       [l.band inside 26 fun _ =>
         [l.words (d.px 8) .dim (if b.query.text.isEmpty then
-          if b.view matches .checkResults _ then "No diagnostics" else "No entries"
+          if b.view matches .sourceLoading _ _ then "Reading graph…"
+          else if b.view matches .checkResults _ then "No diagnostics" else "No entries"
         else "No matches")]]
     else ((rows.drop first).take capacity).zipIdx.map fun (row, i) => line row (first + i)
   let count := if rows.isEmpty then "0" else s!"{b.choice + 1} / {rows.length}"
-  let hint := if b.view == .sourceWorkspace then "Type to filter · ↑ ↓ select · Return import · Esc close"
+  let hint := if b.view == .sourceWorkspace then "Type to filter · ↑ ↓ select · Return open · Esc close"
     else if b.view == .sourceWorkspacePath then "Enter a folder path · Return to trust · Esc cancel"
+    else if b.view matches .sourceLoading _ _ then "Esc cancel"
     else if b.view matches .sourceFile _ then "Return to import · Esc cancel"
     else if b.view == .checkLean then "Return to check · Esc cancel"
     else if b.view.isCheck then "Type to filter · ↑ ↓ select · Return open · Esc close"
@@ -550,10 +555,13 @@ def browserCard (l : Look) (width height : Pixels) (m : Model) (b : Browser) : B
     l.band inside 20 fun _ => [l.words 0 .dim (shortened l inside text)]
   let notice := match b.view with
     | .sourceWorkspace => [note (m.sourceFolder.getD "Trusted local folder"),
-      note "Choose a module to elaborate; opens an untitled GID snapshot."]
+      note "Lean source imports as a compiler graph; saved GIDs reopen unchanged."]
     | .sourceWorkspacePath => [note "Choose a local folder you trust.",
       note "Importing its Lean modules can execute compile-time code."]
     | .sourceFile path => [note path, note "Only import source you trust: Lean can execute compile-time code."]
+    | .sourceLoading label _ => [note label, note "Cancel keeps the current document and its edits."]
+    | .outline => (LeanData.importProblem? m.doc).toList.map (fun problem =>
+      note ("Reading snapshot · " ++ problem))
     | .checkLean =>
       [note "Trusted Lean elaboration can execute compile-time code.",
        note "Checks the unsaved graph directly. No document write or .olean output."]

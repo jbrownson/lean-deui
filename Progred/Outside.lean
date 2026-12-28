@@ -852,10 +852,9 @@ def syncPass (files : Files) (dialogs : Dialogs) (clipboard : Clipboard) (m : Mo
     let request := Protocol.save m' path
     -- A Lean snapshot or authoritative module is still a GID document.
     -- Do not let the fallback path field overwrite ordinary Lean source.
-    let source := (m'.doc.root.bind (·.field? LeanData.sourceFile)).bind Value.text?
-    let result ← if source.isSome && !path.endsWith ".gid" then
-      pure (.error "Save the Lean graph to a .gid file, not ordinary source")
-      else files.write path request.1
+    let result ← match LeanData.savePathProblem? m'.doc path with
+      | some problem => pure (.error problem)
+      | none => files.write path request.1
     m' := request.2 result
     changed := true
   if let some request := m'.openAsked then

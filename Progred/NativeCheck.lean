@@ -51,7 +51,7 @@ the process boundary as well, especially when working unsaved. A
 trusted child can execute compile-time IO: this is process separation,
 not a security sandbox. No arbitrary console output is captured. -/
 unsafe def checkCurrent (doc : Document) : IO CheckReport := do
-  let graph := GidText.writeCompact doc Builtin.library
+  let graph := GidText.writeCompactIds doc
   unless graph.utf8ByteSize ≤ graphLimit do
     throw (IO.userError "Authoritative graph exceeds the 64 MiB check limit")
   let .ok restored ← GidText.parse graph | throw (IO.userError "Current graph cannot round trip")

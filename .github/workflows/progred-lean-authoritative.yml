@@ -547,6 +547,10 @@ jobs:
           .lake/build/bin/native_source_workspace_check "$PWD" "$work/physical" 2>&1 | tee "$out/physical.log"
           test "$(cat "$work/physical/verified.txt")" = true
           cp "$work/physical/"*-scene.json "$out/"
+          .lake/build/bin/progred_lean check "$work/physical/Toolpaths.lean.gid" --trusted 2>&1 | tee "$out/imported-edit-check.log"
+          grep -F 'No source reparse' "$out/imported-edit-check.log"
+          .lake/build/bin/progred_lean export "$work/physical/Toolpaths.lean.gid" "$work/physical/Toolpaths-clean-export.lean"
+          cmp "$work/physical/Toolpaths-export.lean" "$work/physical/Toolpaths-clean-export.lean"
           .lake/build/bin/progred_play smoke 2>&1 | tee "$out/smoke.log"
           .lake/build/bin/progred_play examples/odd-squares.gid fuzz 20 1 2>&1 | tee "$out/fuzz.log"
           grep -F '20 runs of forty steps, 0 with something wrong' "$out/fuzz.log"

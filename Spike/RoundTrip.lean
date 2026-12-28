@@ -19,8 +19,11 @@ private def roundTrip (label : String) (doc : Document) : IO Unit := do
   let compact := GidText.writeCompact doc []
   let reread ← parseChecked pretty
   let rereadCompact ← parseChecked compact
-  check (same doc reread && same doc rereadCompact) s!"{label}: graph round trip DIFFERENT"
-  check (GidText.write rereadCompact [] == pretty) s!"{label}: canonical pretty spelling changed"
+  let ids := GidText.writeCompactIds doc
+  let rereadIds ← parseChecked ids
+  check (same doc reread && same doc rereadCompact && same doc rereadIds &&
+    !ids.toList.contains '\x00') s!"{label}: graph round trip DIFFERENT"
+  check (GidText.write rereadCompact [] == pretty && GidText.write rereadIds [] == pretty) s!"{label}: canonical pretty spelling changed"
   check (compact.utf8ByteSize ≤ pretty.utf8ByteSize && !compact.toList.contains '\x00')
     s!"{label}: compact layout expanded the file or retained a raw NUL"
   IO.println s!"{label}: {doc.cells.size} cells, {pretty.utf8ByteSize} bytes, round trip same; compact {compact.utf8ByteSize} bytes"

@@ -515,7 +515,8 @@ def activeEditableAnchors (doc : Document) : Except String (List CellId) := do
 
 -- Import/convert is a one-time v1 compatibility migration. Compiler build
 -- of the resulting document uses decodeEditor, not original source parse.
-def toEditor (original : Document) : Except String Document := do
+def toEditor (original : Document) (refs : List (Nat × Nat) := [])
+    (sourceLabel : Option String := none) : Except String Document := do
   let m ← decodeDocument original
   let root ← rootOf original
   let headerId ← cellOf (← fieldOf root headerKey)
@@ -540,6 +541,19 @@ def toEditor (original : Document) : Except String Document := do
   for (_,id) in anchors do
     cells := cells.insert id (sealAnchor id (← chunkBytes original id) edits)
   let bytes := m.decoded.source.toUTF8
+  -- The reading links are real compiler info-tree positions mapped into
+  -- the stable command cells. This is import metadata, not compiler
+  -- authority or a promise that edited identifiers still resolve there.
+  let reverseBlocks := blocks.toList.reverse
+  let owner := fun (p : Nat) =>
+    if p ≥ bytes.size then none
+    else (reverseBlocks.find? (fun b => b.beginPos ≤ p)).map (·.id)
+  let mut uses : Std.ExtTreeMap CellId (List CellId) := {}
+  for (from_,to_) in refs do
+    if let (some a,some b) := (owner from_,owner to_) then
+      if a != b then
+        let old := (uses[a]?).getD []
+        if !old.contains b then uses := uses.insert a (old ++ [b])
   let mut observed : List CellId := []
   for i in [:blocks.size] do
     let b := blocks[i]!
@@ -549,6 +563,11 @@ def toEditor (original : Document) : Except String Document := do
     let (source,finish) ← anchoredPiece original anchors b.beginPos piece
     unless finish == stop do throw "Incorrect projected command range"
     let record := blockValue b source (if isFinal then some (leafValue "trivia" finalId []) else none)
+    let record ← match uses[b.id]? with
+      | some rs => match record.setStep (.key LeanData.references) (Value.listOf (rs.map .cell)) with
+        | some linked => pure linked
+        | none => throw "Cannot attach compiler reference metadata"
+      | none => pure record
     let chunks ← collectChunks (← blockPieceValue record)
     observed := observed ++ chunks.map (·.anchor)
     cells := cells.insert b.id record
@@ -565,11 +584,14 @@ def toEditor (original : Document) : Except String Document := do
         orderBody := orderBody ++ [tailRemovalPermit id entries (owned.map (·.anchor))]
   let orderSection := Value.ofKind Kinds.section_ [
     (Kinds.name,Value.text "Compiler source-anchor order"),(Kinds.sectionBody,Value.listOf orderBody)]
-  let newRoot := Value.ofKind Kinds.notebook [
+  if sourceLabel.isSome then
+    cells := cells.insert LeanData.sourceFile (Builtin.named "Lean source file")
+  let newRoot := Value.ofKind Kinds.notebook ([
     (versionKey,Value.text "Lean4.34/EditorSyntax1"),(fileKey,Value.text m.file),
     (moduleKey,encodeName m.moduleName),(headerKey,.cell headerId),
     (editableKey,Value.listOf (editableIds.map .cell)),(chunksKey,orderSection),
-    (Kinds.entries,Value.listOf entries)]
+    (Kinds.entries,Value.listOf entries)] ++
+      sourceLabel.toList.map (fun label => (LeanData.sourceFile,Value.text label)))
   return {root := some newRoot,cells}
 
 def checkChunk (doc : Document) (editable : List CellId) (chunk : Chunk) : Except String (Option Spelling) := do

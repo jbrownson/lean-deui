@@ -53,6 +53,12 @@ or a new axiom. -/
 /-- info: 'Progred.GidText.writeCompact_no_null' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.GidText.writeCompact_no_null
 
+/-- info: 'Progred.GidText.load_writeCompactIds' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.GidText.load_writeCompactIds
+
+/-- info: 'Progred.GidText.writeCompactIds_no_null' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.GidText.writeCompactIds_no_null
+
 /-- info: 'Progred.Protocol.paste_plain' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Protocol.paste_plain
 

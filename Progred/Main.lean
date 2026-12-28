@@ -16,17 +16,22 @@ answered. The screen holds the scene of the window given, as it was sent.
 While background Skinny evaluation is in flight, events wait up to 16 ms
 so results land promptly without burning CPU when idle. -/
 unsafe def loop (screen : Screen.Window) (give : Outside.Effects) (async : Outside.AsyncEval)
-    (titled : IO.Ref String) (w : Boxed.Window) (redraw : Bool := true)
+    (sourceWork : NativeSourceWorkspace.SourceWork) (titled : IO.Ref String) (w : Boxed.Window) (redraw : Bool := true)
     (collected : Bool := false) : IO Unit := do
   -- The command or a confirmed discard ends the program.
-  if w.m.quitAsked then IO.Process.exit 0
+  if w.m.quitAsked then
+    sourceWork.stop
+    IO.Process.exit 0
   let edits ← if collected then pure [] else give.respond w.m
   let (w, outsideChanged) :=
     if edits.isEmpty then (w, false) else ((w.edited edits).settled.pruneView, true)
-  if w.m.quitAsked then IO.Process.exit 0
+  if w.m.quitAsked then
+    sourceWork.stop
+    IO.Process.exit 0
   -- The window's title is the file's name, marked while there are changes that aren't saved.
-  let source := (w.m.doc.root.bind (·.field? LeanData.sourceFile)).bind Value.text?
+  let source := LeanData.sourcePath? w.m.doc
   let kind := if LeanData.isAuthoritative w.m.doc then " · authoritative Lean GID (not live checked)"
+    else if (LeanData.importProblem? w.m.doc).isSome then " · source snapshot (authoritative import unavailable)"
     else if source.isSome then " · imported Lean snapshot" else ""
   let name := (w.m.file.map Model.nameOf).getD (source.getD "untitled")
   let title := s!"{if w.m.dirty then "* " else ""}{name} - Progred{kind}"
@@ -43,10 +48,10 @@ unsafe def loop (screen : Screen.Window) (give : Outside.Effects) (async : Outsi
       screen.draw Editor.paper
       pure w.sent
     else pure w
-  let waitMs : UInt32 := if (← async.busy) || w.m.viewPlaying.isSome then 16 else 4294967295
+  let waitMs : UInt32 := if (← async.busy) || (← sourceWork.busy) || w.m.viewPlaying.isSome then 16 else 4294967295
   let es ← screen.eventsWithin waitMs
   let (next, collected) ← async.sample give screen.eventsWithin w es
-  loop screen give async titled next (!es.isEmpty) collected
+  loop screen give async sourceWork titled next (!es.isEmpty) collected
 
 /-- Parse CLI arguments: `--bench-draw`, repeatable `--lib <file.gid>`, and an
 optional document path. -/
@@ -97,7 +102,8 @@ unsafe def main (args : List String) : IO Unit := do
     ask := fun question accept => Screen.ask "Progred" question accept "Cancel" }
   let give := NativeAuthoring.withAppend (Outside.editsAsync rt memo projections async Outside.Files.onDisk dialogs systemClipboard)
   let give := NativeCheck.withCheck give
-  let give := NativeSourceWorkspace.withWorkspace (← IO.mkRef none) give
+  let sourceWork ← NativeSourceWorkspace.SourceWork.new
+  let give := NativeSourceWorkspace.withWorkspace (← IO.mkRef none) sourceWork give
   let screen ← Screen.Window.open "Progred" 1000 720 true
   let (width, height) ← screen.size
   let initModel := NativeSourceWorkspace.available {
@@ -143,5 +149,5 @@ unsafe def main (args : List String) : IO Unit := do
     return
   -- The scene is set once; from here on the screen is given what changes.
   screen.setScene w.scene
-  loop screen give async (← IO.mkRef "Progred") w
+  loop screen give async sourceWork (← IO.mkRef "Progred") w
   screen.close

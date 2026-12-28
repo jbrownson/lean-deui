@@ -102,14 +102,17 @@ performs elaboration, macro expansion, tactics and proof checking.
 
 The normal native launch needs no parameters. Use File → Open for an
 individual `.lean` file, or File → Open Lean workspace, choose a local
-folder, confirm trust, then select a module. Navigate → Notebook Outline
-works with the imported source and other structured notebooks. The
-native importer runs in a fresh child process, checks the actual source,
-and opens an untitled GID snapshot. Actual Linux and ARM64 tests discover 115 implementation
-modules and open ProjectionFields (25 declarations, 13,254 exact source
-bytes) in 1.96 and 2.56 seconds respectively; stored local reference navigation and Back preserve
-occurrence identity. It never writes over the ordinary `.lean` input. Trusted elaboration
-can run compile-time code, so confirm trust only for source or a folder you trust.
+folder, confirm trust, then select an ordinary Lean source or existing
+`.lean.gid` module. Compilable ordinary source becomes an untitled
+authoritative graph. The cancellable opening card retains the previous
+document while a fresh child captures real Lean syntax. A failed capture
+still opens an exact reading snapshot with an explicit historical failure,
+never as compiler authority. Saved GIDs reopen without source execution.
+Navigate → Notebook Outline uses actual document occurrences, with real
+same-module reference navigation and Back. The graph is edited, checked
+and saved without overwriting the ordinary `.lean`. Trusted elaboration
+can run compile-time code; confirm trust only for source or folders you
+trust. See [native source workspace](native-source-workspace.md).
 
 The native graph editor supports actual numeric and identifier token
 edits, bounded trailing-definition removal and a checked typed Nat

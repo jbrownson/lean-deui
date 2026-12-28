@@ -997,7 +997,7 @@ theorem example_copy (r : Model.Reading) (m : Model) (doc : Document) :
       copy.undo = [] ∧ copy.redo = [] ∧ copy.selection = none ∧ copy.preset = .all ∧
       copy.stale = true ∧ copy.results = [] ∧ copy.layouts.val = [] ∧ copy.projectionErrors.val = [] ∧
       copy.openAsked = none ∧ copy.saveAsked = none ∧
-      (Model.perform r copy .save).prompt = some (.file true "untitled.gid" false) :=
+      (Model.perform r copy .save).prompt = some (.file true copy.suggestedSaveName false) :=
   ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 /-- If an example cannot be parsed, only the request is consumed. -/

@@ -17,6 +17,9 @@ def syntaxTree := cell! "b896114965d532680061139fee75ad2c"
 def sourceProjection := cell! "9df178c7f6dd2cf9d07300f1e83b7bf1"
 def sourceProjectionRecord := cell! "1f2d763cc5a67082c74395bd92332202"
 def sourceFile := cell! "f2ddcee6719301e8a215fa629cb55a41"
+/-- Historical import failure on a readable, non-authoritative snapshot.
+It is a graph metadata field, never a current compiler result. -/
+def sourceImportProblem := cell! "e169ed7868f4472284df0253a4c81a0b"
 
 def references := cell! "dada2ca752cf6a5f12eb594deab5afdf"
 
@@ -366,6 +369,7 @@ def exportBytes (doc : Document) : Except String (List UInt8) := do
 /-- Imported source opens as readable code. Its actual syntax trees
 remain ordinary collapsible sections; the initial fold is display state,
 never part of the source or the saved declaration data. -/
+def compilerFileField := cell! "e169ed7868f4472284df0253a4c81a02"
 def compilerGraphVersionField := cell! "e169ed7868f4472284df0253a4c81a01"
 def compilerSourceOrderField := cell! "e169ed7868f4472284df0253a4c81a04"
 def compilerSyntaxField := cell! "e169ed7868f4472284df0253a4c81a07"
@@ -375,6 +379,26 @@ def compilerGraphVersion? (doc : Document) : Option String :=
 
 def isAuthoritative (doc : Document) : Bool :=
   compilerGraphVersion? doc == some "Lean4.34/EditorSyntax1"
+
+def sourcePath? (doc : Document) : Option String :=
+  let root := doc.root
+  ((root.bind (·.field? sourceFile)).bind Value.text?).orElse fun _ =>
+    (root.bind (·.field? compilerFileField)).bind Value.text?
+
+def importProblem? (doc : Document) : Option String :=
+  (doc.root.bind (·.field? sourceImportProblem)).bind Value.text?
+
+/-- File actions know the stored graph kind, not just its extension.
+Even an older authoritative document without the source label must not
+be saved over ordinary Lean source. Unknown compiler schemas also remain
+GID documents rather than silently becoming text. -/
+def savePathProblem? (doc : Document) (path : String) : Option String :=
+  if doc.root.any (fun r => (r.field? compilerGraphVersionField).isSome) then
+    if path.endsWith ".lean.gid" then none
+    else some "Save the authoritative Lean graph as .lean.gid, not ordinary .lean source"
+  else if (sourcePath? doc).isSome && !path.endsWith ".gid" then
+    some "Save the Lean graph to a .gid file, not ordinary source"
+  else none
 
 /-- A complete active owner walk, not an authorization inferred from a
     label or from source text. This is a UI guard, not a replacement for

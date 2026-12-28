@@ -101,7 +101,11 @@ def dialog (m : Model) (answer : DialogAnswer) : Model :=
 
 /-- The serialized `.gid` text written to disk when saving a model. -/
 def savePayload (m : Model) : String :=
-  GidText.write m.doc m.library
+  -- Compiler Syntax graphs need no human-readable aliases for tens of
+  -- thousands of source anchors. The normal editor format is unchanged
+  -- for all other graph kinds; both transports have exact roundtrip laws.
+  if LeanData.isAuthoritative m.doc then GidText.writeCompactIds m.doc
+  else GidText.write m.doc m.library
 
 /-- Apply the outcome of writing `savePayload` to `path`. -/
 def saved (m : Model) (path : String) (result : Except String Unit) : Model :=
@@ -119,7 +123,11 @@ theorem save_snapshot (m : Model) (path : String) (others : List (String × Cell
     let request := save m path
     let after := request.2 (.ok ())
     after.doc = m.doc ∧ after.dirty = false ∧ GidText.load others request.1 = .ok after.doc :=
-  ⟨rfl, rfl, GidText.load_write m.doc m.library others⟩
+  ⟨rfl, rfl, by
+    simp only [save, savePayload, saved]
+    split
+    · exact GidText.load_writeCompactIds m.doc others
+    · exact GidText.load_write m.doc m.library others⟩
 
 /-- Apply the outcome of reading and parsing a document from `path`. -/
 def opened (m : Model) (path : String) (result : Except String Document)
@@ -193,7 +201,12 @@ theorem save_then_open_doc (m m' : Model) (path : String) (others : List (String
     let out := openText m' path (.ok (savePayload m)) others
     out.doc = m.doc ∧ out.dirty = false ∧ out.file = some path ∧
       out.prompt = none ∧ out.openAsked = none := by
-  simp only [openText, opened, savePayload, Except.bind, GidText.load_write]
+  have same : GidText.load others (savePayload m) = .ok m.doc := by
+    unfold savePayload
+    split
+    · exact GidText.load_writeCompactIds m.doc others
+    · exact GidText.load_write m.doc m.library others
+  simp only [openText, opened, Except.bind, same]
   exact ⟨(Model.opened_doc m' m.doc (some path)).1, rfl, rfl, trivial, trivial⟩
 
 /-- **Successful save clears `dirty` and preserves `doc`**. -/

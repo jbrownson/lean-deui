@@ -117,6 +117,36 @@ private def summary (source : ByteArray) (a b : Nat) (stx : Syntax) : String :=
     if name.isEmpty then word else word ++ " " ++ name
   else if first.isEmpty then category stx else first.take 72 |>.toString
 
+/-- Build the exact reading representation from *actual* parsed Syntax.
+The caller may provide an incomplete prefix; undecoded remainder is retained
+as source, never re-elaborated. A parser or import failure therefore cannot
+lose bytes or fabricate a checked compiler graph. -/
+def fromSyntax (source : ByteArray) (header : Syntax) (commands : Array Syntax)
+    (refs : List (Nat × Nat)) (diagnostics : List String) (hasErrors : Bool) : ImportResult := Id.run do
+  let mut cursor := 0
+  let mut blocks := #[]
+  let mut recovered := 0
+  for stx in #[header] ++ commands do
+    if let some (a,b) := posRange stx then
+      if a ≥ cursor && b ≥ a && b ≤ source.size && a < b then
+        let gap := if cursor < a then [.leaf "trivia" (slice source cursor a)] else []
+        let piece := checked (slice source cursor b)
+          (.node (category stx) (gap ++ [syntaxPiece source a b stx]))
+        if let .leaf "unparsed" _ _ := piece then recovered := recovered+1
+        blocks := blocks.push ⟨summary source a b stx, piece, cursor, b⟩
+        cursor := b
+  if cursor < source.size then
+    if hasErrors then
+      blocks := blocks.push ⟨"Unparsed remainder", .leaf "unparsed" (slice source cursor source.size), cursor, source.size⟩
+      recovered := recovered+1
+    else
+      blocks := blocks.push ⟨"Trailing source", .leaf "trivia" (slice source cursor source.size), cursor, source.size⟩
+  -- Validate the exported source boundary separately from the local check.
+  if blocks.toList.flatMap (fun p => p.piece.bytes) != source.data.toList then
+    blocks := #[⟨"Unparsed source", .leaf "unparsed" source.data.toList,0,source.size⟩]
+    recovered := recovered+1
+  return ⟨blocks.toList,refs,diagnostics,recovered,hasErrors⟩
+
 /-- Produce exact declaration blocks from the actual Lean parser, using
 the file's real imported environment. Full elaboration is opt-in because
 trusted Lean source can run IO with `#eval` or custom elaborators. -/
@@ -140,26 +170,8 @@ unsafe def importSource (path : System.FilePath) (source : ByteArray) (elaborate
     else
       let (cmds,logs) := parseRest ictx env state msgs
       pure (cmds,logs,[])
-  let mut cursor := 0
-  let mut blocks := #[]
-  let mut recovered := 0
-  for stx in #[header.raw] ++ commands do
-    if let some (a,b) := posRange stx then
-      if a ≥ cursor && b ≥ a && b ≤ source.size && a < b then
-        let gap := if cursor < a then [.leaf "trivia" (slice source cursor a)] else []
-        let piece := checked (slice source cursor b)
-          (.node (category stx) (gap ++ [syntaxPiece source a b stx]))
-        if let .leaf "unparsed" _ _ := piece then recovered := recovered+1
-        blocks := blocks.push ⟨summary source a b stx, piece, cursor, b⟩
-        cursor := b
-  if cursor < source.size then
-    blocks := blocks.push ⟨"Trailing source", .leaf "trivia" (slice source cursor source.size), cursor, source.size⟩
-  -- Validate the exported source boundary separately from the local check.
-  if blocks.toList.flatMap (fun p => p.piece.bytes) != source.data.toList then
-    blocks := #[⟨"Unparsed source", .leaf "unparsed" source.data.toList,0,source.size⟩]
-    recovered := recovered+1
   let diagnostics ← messages.toList.mapM (·.toString)
-  return ⟨blocks.toList,refs,diagnostics,recovered,messages.hasErrors⟩
+  return fromSyntax source header.raw commands refs diagnostics messages.hasErrors
 
 /-- Each declaration is a durable random-identity cell. Its path position
 and identifier are independent of its heading or Lean spelling. -/

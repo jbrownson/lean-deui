@@ -243,6 +243,9 @@ inductive BrowseView where
   | sourceWorkspace
   | sourceWorkspacePath
   | sourceFile (path : String)
+  /-- Native worker operation; generation prevents an earlier reply from
+      installing a document after cancellation or another source choice. -/
+  | sourceLoading (label : String) (generation : Nat)
   | checkLean
   | checkResults (report : CheckReport)
   | checkDiagnostic (report : CheckReport) (index : Nat)
@@ -255,7 +258,7 @@ inductive BrowseView where
 
 /-- A trusted check confirmation is a choice, not a search field. -/
 def BrowseView.searchable : BrowseView → Bool
-  | .checkLean | .sourceFile _ => false
+  | .checkLean | .sourceFile _ | .sourceLoading _ _ => false
   | _ => true
 
 def BrowseView.isCheck : BrowseView → Bool

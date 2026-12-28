@@ -1,4 +1,4 @@
-# Read the implementation in the native editor
+# Read and edit the implementation in the native editor
 
 Launch the native editor normally, with no parameters:
 
@@ -14,64 +14,149 @@ trust; Cancel leaves the current document and its history intact.
 **File → Open Lean workspace… (Ctrl/Cmd+Shift+O)** opens a folder choice
 inside the editor. The current working directory is filled in initially,
 but can be replaced by another local path. **Trust & open folder** lists
-ordinary `.lean` files within that folder (bounded recursive discovery;
+ordinary `.lean` and saved `.lean.gid` files (bounded recursive discovery;
 hidden and symbolic files/directories are skipped). No source is read
-or elaborated during discovery. Type a module name and select the source.
-The chooser's **Change folder** action can replace the session's trusted
-folder. Trust does not travel with a saved graph or persist on restart.
+or elaborated during discovery. Type a module name and select the actual
+path. Both representations remain visible if they share a stem; there
+is no hidden preference. The mixed compiler still refuses competing
+source authorities for the same logical module. The chooser's **Change
+folder** action can replace the session's trusted folder. Trust does
+not travel with a saved graph or persist on restart.
 
-One selected source file is elaborated in a fresh native process of the
-same editor executable, using the actual Lean frontend and the editor's
-compiled dependencies. This keeps Lean's global initializer state
-separate from normal editor evaluation, and the temporary response is
-removed after import. Lean elaboration can execute compile-time code;
-process separation is not a security sandbox. Only import code you trust.
-Use source with imports available in the editor's built Lean environment,
-such as its own built checkout. Importing arbitrary projects with
-incompatible dependencies is not a package-manager or compiler service.
+## Ordinary source becomes an editable compiler graph
 
-Start with `ProjectionFields` to read the projection/field laws or
+A successful import opens **complete pre-expansion Lean Syntax as an
+untitled authoritative GID**, not a disposable syntax-reading snapshot
+or a separate editor mode. The native worker captures source with Lean's
+actual parser and elaborator, preserving every source byte, all compiler
+Syntax and source positions, stable independently named graph cells, and
+real same-module reference edges from per-command info trees. It uses
+the selected workspace root for module identity; ordinary File Open in
+the launched checkout uses that root, or the file's parent as a standalone
+root outside it. The virtual source filename is absolute, so the filename
+context is retained when the authoritative graph is checked.
+
+The previous document remains visible while the cancellable **Opening**
+card is shown. A fresh child process owns each trusted import. Lean's
+global initializer state stays separate from ordinary editor evaluation.
+The native host admits at most one running source task and one latest
+queued request after cancellation; only the matching current loading
+card can install a result. Escape/Cancel preserves the previous graph,
+dirty state, selection and history; it stops the child where possible
+and ignores a stale decode. This is process separation, **not** a security
+sandbox; trusted Lean can execute compile-time code and cancelling cannot
+undo code that already ran. A worker has a 60-second deadline; the reader
+limits source to 1 MiB and a compact graph response to 64 MiB.
+
+If parsing, elaboration, imports or the supported authoritative encoding
+fail, the same captured parser prefix opens as a clearly labelled
+**source snapshot · direct check unavailable**. The outline shows the
+historical import problem. Any unread suffix stays verbatim, including
+comments, Unicode and whitespace. It is not a checked compiler graph;
+the source is not executed a second time for that fallback. File or
+transport failure without a readable response leaves the old document
+unchanged. Open the module after fixing its source/dependency issue to
+capture authority. Use trusted source with imports available in the
+built editor environment. This is not a project package resolver or
+Lean server for unrelated toolchains.
+
+A saved `.lean.gid` chosen in the workspace opens as the actual saved
+graph with its existing path and identities, rather than reimporting
+ordinary source or executing it. A saved legacy source snapshot is
+also readable; it does not acquire compiler authority merely by name.
+
+## Read, navigate, edit, check
+
+Start with `ProjectionFields` to read projection/field laws or
 `LeanData` to read the exact source-block representation. Use
 **Navigate → Notebook Outline… (Ctrl/Cmd+J)** for a searchable list
-of the live notebook's ordered occurrences. This command also works
-for other notebook domains; it is not a separate IDE structure.
+of the live notebook's actual ordered occurrences. This command also
+works for other notebook domains, not a separate IDE structure.
 Choose a declaration to focus its actual occurrence without a full-block
-selection highlight. Click or press Tab to enter its editable structure.
-A second visit to the
-same focus adds no redundant Back entry. Select a real "Uses at
-import" reference and use Go to Definition (Ctrl/Cmd+G); Go Back
-(Ctrl/Cmd+[) returns to the actual reference site, then to the module. Definition
-following takes the canonical notebook occurrence, so its syntax folds
-are preserved rather than expanding an alias path.
-A local use is from Lean's elaboration info trees, not inferred from
-identifier spelling. Cross-module links are not synthesized.
+selection highlight; a second visit to the same focus adds no redundant
+Back entry. Select a real **Uses at import** reference and use Go to
+Definition (Ctrl/Cmd+G); Go Back (Ctrl/Cmd+[) returns to the actual reference
+site, then to the module. A local use is from Lean's elaboration info
+trees, not a spelling guess. These are historical links, not live
+refactoring results or synthesized cross-module references.
 
-Source opens as an **untitled GID snapshot** using its structure’s source projection. It has exact
-original bytes and fresh graph identities for this import; Save As
-creates a GID and preserves those identities when reopened. Save paths
-for Lean graphs must end in `.gid`. The ordinary `.lean` file is not
-edited. The CLI `progred_lean export saved.gid output.lean` exports the
-current stored source; it will not overwrite an existing destination.
-This reader is separate from the authoritative direct Lean GID
-compiler, and snapshot changes are not live typechecked. Importing a
-module can take seconds, especially large modules; it currently uses
-the ordinary synchronous document-open boundary, with a 60-second worker limit. The chooser does not
-pre-import or cache all modules. The native reader accepts up to 1 MiB
-of source and 64 MiB of compact graph response. If a source file changes or
-fails to elaborate, import failure preserves the previous document and
-its history. The existing discard guard protects unsaved edits before
-a different module can be opened.
+For a supported source token, Ctrl/Cmd-click its visible spelling to
+focus its existing editable graph field, edit normally, then Back to
+return to the declaration. **Edit → Check Lean…** explicitly checks
+the current unsaved authoritative graph directly through the real Lean
+compiler without parsing exported text. This is not continuous typechecking
+or arbitrary structural Lean authoring. See [authoritative graph
+editing](authoritative-lean.md) for the supported token/structural subset.
 
-Native interaction regression:
+Save As proposes the ordinary module filename with `.lean.gid`. Save
+retains all graph identities; an authoritative graph cannot be saved over
+ordinary `.lean` or to an ambiguous extension. Native authoritative
+Save, source worker transport and trusted Check use the same normal GID
+grammar with full cell IDs instead of discovering a name for every
+compiler anchor. This is a proved exact roundtrip, not a different data
+model. Other document saves and the CLI's ordinary human-readable writer
+are unchanged. To share ordinary Lean source without Progred:
+
+```sh
+.lake/build/bin/progred_lean export saved.lean.gid exported.lean
+```
+
+The original `.lean` remains untouched. If migrating source authority
+for a mixed project, resolve duplicate source forms explicitly and use
+the [checked mixed-source compiler](authoritative-lean.md).
+
+## Actual native acceptance
 
 ```sh
 lake build native_source_workspace_check Progred progred
 lake exe native_source_workspace_check . /tmp/progred-reader-evidence
 ```
 
-This starts the genuine native editor window model without a workspace and drives physical
-marked menu/card targets, folder and file choices, explicit trust, cancellation, text/key events,
-the real module importer and
-ordinary file effects (in-memory for save/open testing). The scene
-captures are native scene packets for replay. Actual macOS window,
-font, input and dialog behavior require graphical testing on macOS.
+The runner uses the genuine native editor model and same asynchronous
+source worker bridge as Main. It drives physical marked menu/card targets,
+folder and file trust, cancellation of a pending slow module, another
+module choice, actual proof/reference/Back navigation, a visible token
+edit in production Toolpaths, unsaved direct check, Undo/Redo, exact
+Save/Open, rejected source overwrite, Unicode/comments and missing-import
+fallback, and mixed same-stem file choices with no repeated compilation.
+It records native scene packets for visual replay. The regression uses
+an in-memory save host when exercising editor Save/Open; it also opens
+saved real fixture GIDs from the workspace. Actual Cocoa window and
+Metal behavior still require graphical macOS testing.
+
+An optional internal benchmark compares exactly the same captured graph
+with the named compact and full-ID transport (no different semantics):
+
+```sh
+.lake/build/bin/native_source_workspace_check --source-transport-bench "$PWD/Progred/ProjectionFields.lean"
+```
+
+This is a verification executable argument, not an editor launch mode.
+It records capture, graph conversion, exact decode, serialization/read
+time and byte size. Both transports must reproduce all cells and list
+positions.
+
+
+### Measured source opening and transport
+
+On the isolated Linux native host, importing existing
+`Progred/ProjectionFields.lean` produced 4,879 cells and 76 actual resolved
+use positions. Capturing Lean took 1.014 s, encoding complete Syntax
+0.320 s, converting to the anchored editable graph 1.090 s, and decoding
+and verifying exact Syntax/bytes 0.505 s. The old named compact writer
+took 12.234 s plus 3.508 s to read back; the full-ID writer took 1.363 s
+plus 0.684 s to read the identical graph. Their payloads were 5.12 MB
+and 5.44 MB respectively. The actual native source worker alone took
+4.562 s and peaked at roughly 863 MiB RSS. Opening one ordinary file
+through the same asynchronous host as Main acknowledged input in 1 ms,
+installed the document in 8.878 s, and settled the projection in 10.278 s,
+with a sampled parent peak of 1.93 GiB RSS. These are separate runs,
+not a simultaneous memory budget, not Jake's Mac, and not a claim of
+constant-time or live interactive Lean checking.
+
+The ordinary source is usable without blocking on the capture, but the
+large full-Syntax graph and initial view remain expensive. Improving
+the compactness of source-backed compiler structures (interned names,
+syntax kinds and source info) and incremental dependency-aware projection
+traversal are the next performance work, rather than adding more
+source-reader modes.

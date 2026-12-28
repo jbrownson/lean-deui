@@ -29,35 +29,88 @@ def requireNoErrors (log : MessageLog) (message : String) : IO Unit := do
     for msg in log.toList do IO.eprintln (← msg.toString)
     throw (IO.userError message)
 
+/-- Captured source commands are real Lean parser Syntax, including an
+incomplete prefix on failure. Retain only actually resolved local uses;
+a failed capture never becomes authoritative merely by being readable. -/
+structure SourceCapture where
+  header : Syntax
+  commands : Array Captured
+  refs : List (Nat × Nat) := []
+  problem : Option String := none
+
+private def firstError (log : MessageLog) (message : String) : IO String := do
+  let detail ← (log.toList.find? (fun m => m.severity == .error)).mapM (·.toString)
+  return message ++ (detail.map (fun d => ": " ++ d)).getD ""
+
+private def resolvedUses (ictx : Parser.InputContext) (trees : Array InfoTree) :
+    List (Nat × Nat) := Id.run do
+  let refs := Server.findModuleRefs ictx.fileMap trees false
+  let mut out := #[]
+  for (_,info) in refs.toList do
+    if let some definition := info.definition then
+      if let some dest := definition.stx.getPos? then
+        for use in info.usages do
+          if let some source := use.stx.getPos? then
+            out := out.push (source.byteIdx,dest.byteIdx)
+  return out.toList
+
 -- Capture source is an explicitly trusted one-time operation. Dynamic
--- notation/syntax introduced by earlier commands is available to Lean's
--- real parser. No parser is invoked by compileDecoded below.
-unsafe def captureTrusted (file source : String) (moduleName : Name) :
-    IO (Syntax × Array Captured) := do
+-- notation introduced by earlier commands is available to the real parser.
+-- On failure return the parsed prefix, with exact source handled by the
+-- caller; never run the source a second time for a fallback reading view.
+unsafe def captureSource (file source : String) (moduleName : Name)
+    (readReferences : Bool := false) : IO SourceCapture := do
   let ictx := Parser.mkInputContext source file
   let (header, initialParser, msgs) ← Parser.parseHeader ictx
+  if msgs.hasErrors then
+    return ⟨header.raw,#[],[],some (← firstError msgs "Source header parsing failed")⟩
   enableInitializersExecution
-  let (env, msgs) ← Elab.processHeader header opts msgs ictx (mainModule := moduleName)
-  requireNoErrors msgs "Source header import failed"
+  let imported : Except String (Environment × MessageLog) ← try
+    pure (.ok (← Elab.processHeader header opts msgs ictx (mainModule := moduleName)))
+    catch e => pure (.error (toString e))
+  let .ok (env,msgs) := imported | return ⟨header.raw,#[],[],some
+    (match imported with | .error e => "Source header import failed: " ++ e | _ => "Source header import failed")⟩
+  if msgs.hasErrors then
+    return ⟨header.raw,#[],[],some (← firstError msgs "Source header import failed")⟩
   let mut ps := initialParser
   let mut state := Command.mkState env msgs opts
   let mut prior : Array Syntax := #[]
   let mut commands : Array Captured := #[]
+  let mut trees : Array InfoTree := #[]
+  let finish := fun commands trees problem =>
+    (⟨header.raw,commands,(if readReferences then resolvedUses ictx trees else []),problem⟩ : SourceCapture)
   repeat
     let scope := state.scopes.head!
     let (stx,next,parseMsgs) := Parser.parseCommand ictx
       {env := state.env, options := scope.opts,
         currNamespace := scope.currNamespace, openDecls := scope.openDecls} ps {}
-    requireNoErrors parseMsgs "Original source failed parsing"
     let cmd : Captured := ⟨ps.pos,stx⟩
-    state ← step ictx state cmd prior
-    requireNoErrors state.messages "Original source failed elaboration during capture"
     commands := commands.push cmd
+    if parseMsgs.hasErrors then
+      return finish commands trees (some (← firstError parseMsgs "Original source failed parsing"))
+    try
+      state ← step ictx state cmd prior
+    catch e => return finish commands trees (some ("Original source failed elaboration during capture: " ++ toString e))
+    -- Lean clears InfoState at every top-level command. Retain each
+    -- command's genuine trees once; the EOF command alone has no uses.
+    if readReferences then trees := trees ++ state.infoState.trees.toArray
+    if state.messages.hasErrors then
+      return finish commands trees (some (← firstError state.messages "Original source failed elaboration during capture"))
     prior := prior.push stx
-    if Parser.isTerminalCommand stx then return (header.raw,commands)
-    check (next.pos != ps.pos) "Source parser made no progress"
+    if Parser.isTerminalCommand stx then return finish commands trees none
+    if next.pos == ps.pos then
+      return finish commands trees (some "Source parser made no progress")
     ps := next
-  return (header.raw,commands)
+  return finish commands trees none
+
+/-- The strict compiler import API retains its fail-closed contract. The
+native editor can additionally use the captured prefix for a visibly
+non-authoritative, exact reading snapshot when compilation fails. -/
+unsafe def captureTrusted (file source : String) (moduleName : Name) :
+    IO (Syntax × Array Captured) := do
+  let capture ← captureSource file source moduleName
+  if let some problem := capture.problem then throw (IO.userError problem)
+  return (capture.header,capture.commands)
 
 structure Compilation where
   env : Environment

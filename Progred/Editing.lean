@@ -1838,7 +1838,8 @@ def browseKey (r : Reading) (m : Model) (b : Browser) (code mods : UInt32) : Bro
     else match fieldKey b.query code mods with
       | some (field, copy) => { browser := b.typed field, copy }
       | none => { browser := b }
-  if b.view == .checkLean || (b.view matches .sourceFile _) then
+  if b.view matches .sourceLoading _ _ then { browser := b }
+  else if b.view == .checkLean || (b.view matches .sourceFile _) then
     if code == keyReturn then chooseRow r m b b.choice else { browser := b }
   else if b.view == .sourceWorkspacePath then
     if code == keyReturn then chooseRow r m b b.choice else edit ()
@@ -1963,6 +1964,17 @@ def restIfHidden (r : Reading) (m : Model) : Model :=
   | some sel => if r.drawn m then m else restDrawn r m sel.path
   | none => m
 
+/-- Offer the imported module's ordinary graph filename. An unsaved
+compiler graph should not start the Save dialog at an extension it
+cannot use; no file is assigned or overwritten until Save is confirmed. -/
+def suggestedSaveName (m : Model) : String :=
+  if LeanData.isAuthoritative m.doc then
+    let name := (LeanData.sourcePath? m.doc).map nameOf |>.getD ""
+    if name.endsWith ".lean" then name ++ ".gid" else "untitled.lean.gid"
+  else if let some source := LeanData.sourcePath? m.doc then
+    nameOf source ++ ".snapshot.gid"
+  else "untitled.gid"
+
 /-- A command done, whether a key asked for it or a menu. One that would
 lose changes not saved asks first. Saving a document that has no file asks
 where to, as saving it as another does. -/
@@ -1982,8 +1994,8 @@ def perform (r : Reading) (m : Model) : Command → Model
   | .save =>
     match m.file with
     | some file => { m with saveAsked := some file }
-    | none => m.askingFile true "untitled.gid"
-  | .saveAs => m.askingFile true (m.file.getD "untitled.gid")
+    | none => m.askingFile true m.suggestedSaveName
+  | .saveAs => m.askingFile true (m.file.getD m.suggestedSaveName)
   | .undo => restStepped r m.undone
   | .redo => restStepped r m.redone
   -- With some of the text being typed selected, that's what's copied or

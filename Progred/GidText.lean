@@ -57,6 +57,11 @@ indentation. The normal human-readable writer is unchanged. -/
 def writeCompact (d : Document) (lib : Library) : String :=
   String.ofList (spell ((File.of d lib).pieces.map Piece.unindented))
 
+/-- A local transport can omit optional names without losing any graph
+    identity or changing the ordinary GID grammar. -/
+def writeCompactIds (d : Document) : String :=
+  String.ofList (spell ((File.ofIds d).pieces.map Piece.unindented))
+
 private theorem toks_unindented (ps : List Piece) : toks (ps.map Piece.unindented) = toks ps := by
   induction ps with
   | nil => rfl
@@ -137,6 +142,21 @@ theorem load_writeCompact (d : Document) (lib : Library) (others : List (String 
   simpa only [load, same] using load_write d lib others
 
 
+/-- The binderless compact encoding has precisely the same lossless
+    graph boundary as the human-readable one. -/
+theorem load_writeCompactIds (d : Document) (others : List (String × CellId)) :
+    load others (writeCompactIds d) = .ok d := by
+  let ps := (File.ofIds d).pieces
+  have names := File.ofIds_names d
+  have asTokens : lex (writeCompactIds d).toList = .ok (toks ps) := by
+    rw [writeCompactIds, String.toList_ofList]
+    exact (lex_spell _ (unindented_names ps names)).trans (congrArg Except.ok (toks_unindented ps))
+  have asTree : read (writeCompactIds d) = .ok (File.ofIds d) := by
+    simp only [read, asTokens]
+    exact File.read_pieces _
+  simp only [load, asTree]
+  exact File.document_ofIds d others
+
 private theorem no_null_piece (p : Piece)
     (names : ∀ s, Piece.tok (.name s) = p → nameOk s = true) : '\x00' ∉ p.chars := by
   have bad : Hex.wordChar '\x00' ≠ true := by decide
@@ -186,5 +206,9 @@ theorem write_no_null (d : Document) (lib : Library) : '\x00' ∉ (write d lib).
 theorem writeCompact_no_null (d : Document) (lib : Library) : '\x00' ∉ (writeCompact d lib).toList := by
   rw [writeCompact, String.toList_ofList]
   exact no_null_spell _ (unindented_names _ (File.of_names d lib))
+
+theorem writeCompactIds_no_null (d : Document) : '\x00' ∉ (writeCompactIds d).toList := by
+  rw [writeCompactIds, String.toList_ofList]
+  exact no_null_spell _ (unindented_names _ (File.ofIds_names d))
 
 end Progred.GidText
