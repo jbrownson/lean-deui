@@ -98,7 +98,7 @@ private def report (m : DecodedModule) (rs : Array Region) (c : Compilation) : I
     truncated := selected.length != messages.length || diagnostics.any (·.truncated) || moduleName.isNone }
 
 unsafe def checkDocument (doc : Document) : IO CheckReport := do
-  unless LeanData.compilerGraphVersion? doc == some "Lean4.34/EditorSyntax1" do
+  unless LeanData.isAuthoritative doc do
     return CheckReport.rejected "Check requires a current authoritative Lean GID, not a source snapshot."
   let m ← match decodeEditor doc with
     | .ok value => pure value

@@ -1,5 +1,6 @@
 import Progred.LeanImport
 import Progred.LeanAuthoritative
+import Progred.LeanCompilerStore
 import Progred.LeanInsertion
 import Progred.LeanMixedPlan
 import Progred.LeanSidecar
@@ -34,7 +35,7 @@ def compilerDocument (doc : Document) : IO (Option (Document × DecodedModule)) 
     if doc.root.any (fun r => (r.field? LeanData.compilerGraphVersionField).isSome) then
       throw (IO.userError "Malformed authoritative Lean graph version")
     else return none
-  | some "Lean4.34/EditorSyntax1" =>
+  | some "Lean4.34/EditorSyntax1" | some "Lean4.34/EditorSyntax2" =>
     return some (← getOK (decodeEditorWithCompiler doc))
   | some v => throw (IO.userError s!"Unsupported authoritative Lean graph schema: {v}")
 
@@ -86,6 +87,32 @@ def compactSource (input output : String) : IO UInt32 := do
   let compact := GidText.writeCompact doc Builtin.library
   IO.FS.writeFile output compact
   IO.println s!"Wrote compact GID {output}: {compact.utf8ByteSize} bytes, unchanged graph."
+  return 0
+
+/-- Explicit migration of an already authoritative V1 graph, without
+    opening ordinary source or invoking Lean elaboration. The destination
+    is a separate new file, and every original source/command identity
+    remains the same. -/
+def detachCompiler (input output : String) : IO UInt32 := do
+  unless input.endsWith ".lean.gid" && output.endsWith ".lean.gid" do
+    throw (IO.userError "Detach-compiler expects INPUT.lean.gid OUTPUT.lean.gid")
+  freshOutput output
+  let inputDoc ← loadGid input
+  let before ← getOK (decodeEditor inputDoc)
+  let result ← LeanCompilerStore.detach inputDoc
+  let encoded := GidText.writeCompactIds result.graph
+  let reread ← getOK (← GidText.parse encoded)
+  check (equal reread.root result.graph.root && reread.cells.toList == result.graph.cells.toList)
+    "Detached transport changed stored graph identities or values"
+  let after ← getOK (decodeEditor reread)
+  assertCommands before.header before.commands after
+  checkByteExport after before.decoded.source.toUTF8
+  check (before.moduleName == after.moduleName && before.file == after.file &&
+    before.decoded.anchors == after.decoded.anchors &&
+    before.authoredIdentifiers == after.authoredIdentifiers)
+    "Detached graph changed module or source identities"
+  IO.FS.writeFile output encoded
+  IO.println s!"Detached {result.compilerCells.length} complete compiler Syntax values into ordinary referenced GID cells; exact source, Syntax, and original identities preserved. Input unchanged."
   return 0
 
 /-- A typed append (not source text) checks the existing and resulting
@@ -214,6 +241,8 @@ unsafe def main (args : List String) : IO UInt32 := do
     Progred.LeanSidecar.exportPair input output sidecarFile
   | ["compact", input, output] =>
     Progred.LeanSourceCLI.compactSource input output
+  | ["detach-compiler", input, output] =>
+    Progred.LeanSourceCLI.detachCompiler input output
   | "append-nat" :: input :: output :: name :: mode :: argument :: flags =>
     Progred.LeanSourceCLI.appendNat input output name mode argument flags
   | ["check", input, "--trusted"] =>
@@ -229,6 +258,7 @@ unsafe def main (args : List String) : IO UInt32 := do
     IO.eprintln "  progred_lean export INPUT.gid OUTPUT.lean"
     IO.eprintln "  progred_lean export INPUT.lean.gid OUTPUT.lean --sidecar META.progred-meta.gid"
     IO.eprintln "  progred_lean compact INPUT.gid OUTPUT.gid"
+    IO.eprintln "  progred_lean detach-compiler INPUT.lean.gid OUTPUT.lean.gid"
     IO.eprintln "  progred_lean append-nat INPUT.lean.gid OUTPUT.lean.gid NAME numeral|succ VALUE|REFERENCE --trusted [--compact]"
     IO.eprintln "  progred_lean check INPUT.gid --trusted"
     IO.eprintln "  progred_lean mixed-plan ROOT EXTERNAL --trusted INPUT.lean|INPUT.lean.gid ..."

@@ -1,4 +1,5 @@
 import Lake
+import Lean.Elab.ParseImportsFast
 open Lake DSL
 
 /-- Darwin exposes dlopen/dlsym via libSystem; ELF needs libdl. -/
@@ -304,6 +305,79 @@ lean_exe progred_lean where
   root := `Progred.LeanImportMain
   supportInterpreter := true
 
+/-- The text bootstrap island: lossless graph decoding/export without
+running the module's commands or linking the full editor/interpreter. -/
+lean_exe gid_build_export where
+  root := `Progred.LeanBuildMain
+
+/-- An integrity receipt binds the ignored compiler input to exactly the
+graph/exporter dependency trace and produced bytes. A stale or manually
+edited intermediate can never become source authority. -/
+private def gidExportSeal (inputHash : Hash) (source : System.FilePath) : IO String := do
+  return s!"{inputHash.hex}:{(Hash.ofByteArray (← IO.FS.readBinFile source)).hex}"
+
+private def gidReceiptValid (inputHash : Hash) (source receipt : System.FilePath) : IO Bool := do
+  try
+    return (← IO.FS.readFile receipt) == (← gidExportSeal inputHash source)
+  catch _ => return false
+
+private def gidExport (mod : Module) (gid source : System.FilePath) :
+    FetchM (Job System.FilePath) := withRegisterJob s!"{mod.name}:gid-source" do
+  let some exporter := mod.pkg.findLeanExe? `gid_build_export
+    | error s!"GID module {mod.name} requires its package's Progred exporter"
+  let dep ← inputBinFile gid
+  let tool ← exporter.exe.fetch
+  (dep.zipWith (·, ·) tool).mapM fun (input, exe) => do
+    let trace ← getTrace
+    let receipt := source.addExtension "seal"
+    let valid ← gidReceiptValid trace.hash source receipt
+    let build := do
+      createParentDirs source
+      removeFileIfExists receipt
+      removeFileIfExists source
+      proc {cmd := exe.toString, args := #[input.toString, source.toString, mod.name.toString]}
+        (quiet := true)
+      -- An edit during generation must not publish a source under an old trace.
+      unless (← (computeTrace gid : IO BuildTrace)).hash == dep.getTrace.hash do
+        error s!"GID changed during build: {gid}; retry"
+      IO.FS.writeFile receipt (← gidExportSeal trace.hash source)
+    if valid then
+      buildFileUnlessUpToDate' source build
+    else
+      buildAction trace (source.addExtension "trace") do
+        build
+        clearFileHash source
+    return source
+
+/-- Read a module from exactly one authority. For a compiler GID, export
+its validated graph into an ignored, dependency-traced source intermediate
+before header discovery. The ordinary Lake module facets still own imports,
+elaboration, native C/object/link artifacts, and their incremental traces. -/
+private def gidModuleInputJob (mod : Module) : FetchM (Job ModuleInput) := do
+  let lean := mod.leanFile
+  let gid := lean.addExtension "gid"
+  if !(← gid.pathExists) then
+    return ← Module.inputFacetConfig.run mod
+  if ← lean.pathExists then
+    error s!"Competing .lean and .lean.gid module authorities: {lean}"
+  let source := mod.filePath (mod.pkg.buildDir / "gid-source") "lean"
+  let generated ← gidExport mod gid source
+  generated.mapM (sync := true) fun path => do
+    let contents ← IO.FS.readFile path
+    -- Match Lake's regular input trace, so graph-only metadata edits need
+    -- not re-elaborate the module when the actual source bytes agree.
+    let trace := {caption := path.toString, mtime := ← getMTime path, hash := .ofText contents}
+    setTrace trace
+    let header ← Lean.parseImports' contents path.toString
+    let imports ← header.imports.mapM fun imp => do
+      return ⟨imp, (← findModule? imp.module)⟩
+    return {path, header, imports, trace}
+
+/-- Lake 4.34's registered module-input facet is the dependency-discovery
+extension point. Unconverted modules use the stock implementation exactly. -/
+@[«module_facet»] def gidModuleInput : ModuleFacetDecl :=
+  ⟨Module.facetKind ++ `input, mkFacetJobConfig gidModuleInputJob (buildable := false)⟩
+
 /-- Real source graph authoring through the native editor and compiler. -/
 lean_exe lean_authoritative_check where
   root := `Spike.LeanAuthoritativeCheck
@@ -382,4 +456,16 @@ lean_exe ideal_timeline_editor_check where
 /-- Native editor orbit, retained proxy and exact released-camera regression. -/
 lean_exe orbit_interaction_check where
   root := `Spike.OrbitInteractionCheck
+  supportInterpreter := true
+/-- Edit the real sole-authority source through the headless native editor. -/
+lean_exe repository_bootstrap_check where
+  root := `Spike.RepositoryBootstrapCheck
+  supportInterpreter := true
+
+lean_exe repository_scrub_probe where
+  root := `Spike.RepositoryScrubProbe
+
+/-- Exact source-compiler sharing and storage verification. Native only. -/
+lean_exe compiler_store_check where
+  root := `Spike.CompilerStoreCheck
   supportInterpreter := true

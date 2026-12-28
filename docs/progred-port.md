@@ -672,7 +672,7 @@ first row of a blank argument picker. Return takes a selection. Escape
 dismisses the query. To try a replacement without deleting first, type
 over the reference and erase the query. Escape restores the reference.
 
-[Completion](../Progred/Completion.lean) asks [Skinny](../Progred/Skinny.lean)
+[Completion](../Progred/Completion.lean.gid) asks [Skinny](../Progred/Skinny.lean)
 for the enclosing expression with a named Lean hole at the selected path.
 Ordinary evaluation still rejects missing arguments. For completion,
 other missing arguments can be anonymous holes. Lean provides the
@@ -1240,7 +1240,7 @@ driven under Xvfb):
   (`App.batches_events`). Hover reads the last point. Text selection,
   menus and prompts step through each point. Outside scrubbing the
   resulting window equals handling the positions singly (`Window.moves_ok`).
-- Ctrl/Cmd-drag follows the Rust number gesture in `Progred/Scrub.lean`.
+- Ctrl/Cmd-drag follows the Rust number gesture in `Progred/Scrub.lean.gid`.
   A drag starts at three logical pixels of travel. Four horizontal pixels
   move a step at the starting scale, the second significant digit up to
   one for floats and one for integers. Each sample contributes its own

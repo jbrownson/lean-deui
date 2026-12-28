@@ -47,6 +47,11 @@ jobs:
           lake build 2>&1 | tee authoritative-evidence/library-build.log
           .lake/build/bin/toolpath_check 2>&1 | tee authoritative-evidence/normal-toolpath.log
           .lake/build/bin/gid_round_trip examples/*.gid 2>&1 | tee authoritative-evidence/compact-fixture-roundtrip.log
+      - name: Real repository GID authority, graph edit and native linking
+        run: |
+          set -euo pipefail
+          python3 -u tests/repository_gid_bootstrap_test.py --out authoritative-evidence/repository-bootstrap
+          git diff --exit-code
       - name: Production import, snapshot compatibility, native editor interaction
         run: |
           set -euo pipefail
@@ -543,7 +548,17 @@ jobs:
           out="$PWD/authoritative-evidence/native-source-workspace"
           work="$(mktemp -d "$RUNNER_TEMP/progred-native-reader.XXXXXX")"
           mkdir -p "$out"
-          lake build native_source_workspace_check Progred +Progred.Main:olean 2>&1 | tee "$out/build.log"
+          lake build native_source_workspace_check compiler_store_check Progred +Progred.Main:olean 2>&1 | tee "$out/build.log"
+          .lake/build/bin/compiler_store_check "$PWD/Progred/ProjectionFields.lean" "$work/detached" 2>&1 | tee "$out/compiler-store.log"
+          test "$(cat "$work/detached/verified.txt")" = true
+          original="$work/detached/original.lean.gid"
+          sha256sum "$original" > "$work/original.sha"
+          .lake/build/bin/progred_lean detach-compiler "$original" "$work/detached/migrated.lean.gid" 2>&1 | tee "$out/migration.log"
+          sha256sum -c "$work/original.sha"
+          .lake/build/bin/progred_lean export "$work/detached/migrated.lean.gid" "$work/detached/migrated.lean"
+          cmp Progred/ProjectionFields.lean "$work/detached/migrated.lean"
+          .lake/build/bin/progred_lean check "$work/detached/migrated.lean.gid" --trusted 2>&1 | tee "$out/detached-check.log"
+          grep -F "No source reparse" "$out/detached-check.log"
           .lake/build/bin/native_source_workspace_check "$PWD" "$work/physical" 2>&1 | tee "$out/physical.log"
           test "$(cat "$work/physical/verified.txt")" = true
           cp "$work/physical/"*-scene.json "$out/"
@@ -557,6 +572,8 @@ jobs:
           cat > "$work/ReaderAxioms.lean" <<'EOF'
           import Progred.Spec
           import Progred.NativeSourceWorkspace
+          import Progred.LeanCompilerStore
+          #print axioms Progred.LeanCompilerStore.restoreOccurrence
           #print axioms Progred.Spec.outline_visit
           #print axioms Progred.NativeSourceWorkspace.opened_clean
           EOF

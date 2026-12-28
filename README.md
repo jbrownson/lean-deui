@@ -22,6 +22,8 @@ See [the Progred guide](docs/complete-progred.md) for the examples,
 verification boundaries, and native or browser Canvas startup.
 For the native direct Lean GID compiler and its bounded editing workflow,
 see [authoritative Lean GID editing](docs/authoritative-lean.md).
+For the actual GID-authoritative implementation modules and ordinary Lake
+build, see [repository bootstrap](docs/repository-bootstrap.md).
 To read the actual implementation natively, see the [trusted source workspace](docs/native-source-workspace.md).
 For explicit native Lean proof feedback, see [check the current authoritative graph](docs/native-authoritative-check.md).
 

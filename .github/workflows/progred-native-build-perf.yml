@@ -8,6 +8,8 @@ on:
       - 'studies/native-build-scaling/**'
       - 'lakefile.lean'
       - 'Progred/GidText.lean'
+      - 'Progred/**/*.lean.gid'
+      - 'Progred/LeanBuildMain.lean'
       - 'Progred/GidText/**'
       - 'lean-toolchain'
       - 'native/field.c'

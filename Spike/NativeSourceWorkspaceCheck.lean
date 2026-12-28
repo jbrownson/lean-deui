@@ -136,6 +136,45 @@ private def referencePoint (w : Boxed.Window) (cell : CellId) : IO Point := do
               return screen
   throw (IO.userError "No clickable real local reference in focused declaration")
 
+/-- The compiler metadata is an ordinary first-class graph definition.
+    Use the existing browser and Open Definition action, then the generic raw
+    projection. No private source-only metadata inspection path is needed. -/
+private unsafe def verifyMetadataFollow (give : Outside.Effects) (tool : Boxed.Window)
+    (out : System.FilePath) : IO Unit := do
+  let moduleDoc := tool.m.doc
+  check (LeanData.compilerGraphVersion? moduleDoc == some "Lean4.34/EditorSyntax2")
+    "Native source import did not choose detached compiler metadata"
+  let some (_,entryValue) := (Display.notebookEntries? moduleDoc.root).bind (·.nth? 0) |
+    throw (IO.userError "Missing actual notebook header")
+  let .cell blockId := entryValue | throw (IO.userError "Missing actual header cell")
+  let some record := moduleDoc.definition? blockId | throw (IO.userError "Missing actual header block")
+  let (_,metadata) ← get (LeanAuthoritative.astSlot record)
+  let .cell metadataId := metadata | throw (IO.userError "Compiler syntax still inline")
+  let some expected := moduleDoc.definition? metadataId | throw (IO.userError "Missing actual detached compiler value")
+  let picker ← chooseMenu give tool .browseCells
+  let queried ← playEvents give picker [.text metadataId.hex] "exact compiler cell identity"
+  let b ← browser queried
+  let rows := queried.m.browseRows b
+  let some index := rows.findIdx? (fun row => row.cell == some metadataId) |
+    throw (IO.userError "Detached metadata omitted from ordinary graph catalog")
+  let detail ← click give queried (.prompt (Model.browserRow + index))
+  let b ← browser detail
+  check (b.view == .definition metadataId []) "Ordinary graph catalog did not inspect stored metadata"
+  let some index := (detail.m.browseRows b).findIdx? (fun row => row.name == "Open definition") |
+    throw (IO.userError "Detached AST has no generic reachable definition")
+  let focused ← click give detail (.prompt (Model.browserRow + index))
+  let some focus := focused.m.focus | throw (IO.userError "Raw metadata definition not focused")
+  check (focus.place.start == .cell metadataId && focus.path.getLast? == some .follow &&
+    moduleDoc.at? focus.path == some expected &&
+    moduleDoc.at? focus.path.dropLast == some (.cell metadataId))
+    "Generic Follow did not resolve the actual stored metadata occurrence"
+  let raw ← chooseMenu give focused .presetRaw
+  check (raw.m.preset == .raw && raw.m.at? focus.path == some expected &&
+    !raw.presented.pieces.isEmpty) "Generic raw projection could not read detached compiler value"
+  sameReading tool raw
+  snap out "detached-compiler-raw" raw
+  IO.println "Detached compiler metadata: ordinary catalog → Open definition → raw projection, exact value and graph unchanged"
+
 private unsafe def verifyAuthoritativeEdit (give : Outside.Effects) (files : Outside.Files)
     (other : Boxed.Window) (ws : NativeSourceWorkspace.Workspace) (out : System.FilePath) : IO Unit := do
   -- Open another real implementation source directly through the same
@@ -149,6 +188,7 @@ private unsafe def verifyAuthoritativeEdit (give : Outside.Effects) (files : Out
   let toolModule ← get (LeanAuthoritative.decodeEditor tool.m.doc)
   check (toolModule.moduleName == `Progred.Toolpaths &&
     toolModule.decoded.source.toUTF8 == toolOriginal) "Toolpaths source capture differs"
+  verifyMetadataFollow give tool out
   let paths ← get (LeanAuthoritative.editablePaths tool.m.doc)
   let some (anchor,owner,token) := paths.find? (fun (_,_,p) => tool.m.doc.at? p == some (.text "1e-12"))
     | throw (IO.userError "Missing actual source-bound editable numeric tolerance")
@@ -654,6 +694,47 @@ unsafe def openBench (absolute : String) : IO Unit := do
   checkWindow w
   IO.println s!"Async native graph and projection settled: {(← IO.monoMsNow) - t}ms"
 
+/-- Measure the actual saved-graph File → Open flow in a fresh native process.
+Only the path-entry key triggers the load; time the real host, layout update,
+selection settle and frame independently, not a simulated sparse document. -/
+unsafe def savedOpenBench (absolute : String) : IO Unit := do
+  let rt ← Run.Runtime.load
+  let async ← Outside.AsyncEval.new
+  let work ← NativeSourceWorkspace.SourceWork.new
+  let host := Outside.editsAsync rt (← IO.mkRef []) (← IO.mkRef {}) async .onDisk .none
+    (← Outside.Clipboard.inMemory)
+  let give := NativeSourceWorkspace.withWorkspace (← IO.mkRef none) work host
+  let m := NativeSourceWorkspace.available {} (← IO.currentDir).toString
+  let start : Boxed.Window := {m := m.taken,d := ⟨1,1⟩,width := .ofDevice 1200,height := .ofDevice 900}
+  let initial := (← Outside.given give start).1.sent
+  let dialog ← chooseMenu give initial .open_
+  let typed ← playEvents give dialog (script "<c-a>" ++ [.text absolute]) "type saved path"
+  let [enter] := script "<enter>" | throw (IO.userError "Expected a single enter event")
+  let t ← IO.monoMsNow
+  let candidate ← give.input typed enter
+  let submitted ← IO.monoMsNow
+  let edits ← give.respond candidate.m
+  let loaded ← IO.monoMsNow
+  let edited := candidate.edited edits
+  let laid ← IO.monoMsNow
+  -- Force the result by accessing the model and the derived pieces.
+  let w := edited.settled.pruneView
+  let scene := w.scene
+  let sceneCount := (WebWire.resetPacket scene Editor.paper).compress.utf8ByteSize
+  let initialMs := (← IO.monoMsNow)-t
+  check (LeanData.isAuthoritative w.m.doc && w.m.file == some absolute && w.m.prompt.isNone)
+    "Actual File Open did not preserve authoritative saved graph"
+  IO.println s!"Saved graph: event {submitted-t}ms; host read {loaded-submitted}ms; derived layout {laid-loaded}ms; first scene {initialMs}ms; {w.m.doc.cells.size} cells; frame bytes {sceneCount}"
+  let mut w := w.sent
+  while ← async.busy do
+    check ((← IO.monoMsNow)-t < 65000) "Saved graph projection did not settle"
+    IO.sleep 10
+    w := (← Outside.given give w).1.sent
+  checkWindow w
+  IO.println s!"Saved graph settled: {(← IO.monoMsNow)-t}ms"
+  let source ← get (LeanData.exportBytes w.m.doc)
+  IO.println s!"Exact exported source length: {source.length}"
+
 /-- Compare the existing human-readable compact encoding and the
     binderless *same grammar* transport on an actual captured implementation
     module. Exact graph and decoded compiler semantics are the gate; timings
@@ -702,6 +783,8 @@ unsafe def main (args : List String) : IO Unit := do
     Progred.NativeCheck.worker input output
   else if let ["--source-open-bench", absolute] := args then
     Progred.NativeSourceWorkspaceCheck.openBench absolute
+  else if let ["--saved-graph-open-bench", absolute] := args then
+    Progred.NativeSourceWorkspaceCheck.savedOpenBench absolute
   else if let ["--source-transport-bench", absolute] := args then
     Progred.NativeSourceWorkspaceCheck.transportBench absolute
   else Progred.NativeSourceWorkspaceCheck.main args

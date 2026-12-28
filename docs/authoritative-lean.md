@@ -61,6 +61,31 @@ Insertion preserves previous command and source anchor identities and list posit
 
 The regression tests the native API's output as one ordinary atomic editor model transaction per insertion, exact Undo/Redo and Save, independent stock-captured Syntax and source positions, clean text export, direct .olean output and real downstream proofs. The current CLI and native typed API provide explicit insertion; the generic interactive editor does not yet expose a dedicated insertion affordance. Existing graph snapshots and ordinary editor behavior are unchanged.
 
+## Scalable compiler metadata as ordinary graph cells
+
+New native imports store complete sealed per-command compiler syntax in
+ordinary referenced GID cells (EditorSyntax2). The reference occupies the
+same metadata slot; original declaration cells, source anchors, their
+occurrence paths, and list positions do not change. This avoids constructing
+huge invisible derived layout trees for inline metadata even when the
+ordinary source projection is folded. Use **Browse Cells and Libraries**
+to inspect a compiler cell and **Open definition** or Raw GID to see the
+complete stored value. Compiler validation still checks its existing
+structure guard; direct unsupported edits and cycles are rejected.
+
+Previously saved EditorSyntax1 documents open, export and compile directly
+without migration. For explicit migration of an existing authoritative
+graph, preserving the original graph identities without recapturing source:
+
+    .lake/build/bin/progred_lean detach-compiler Original.lean.gid Detached.lean.gid
+
+This creates a new output, checks the exact direct Syntax, bytes and anchor
+identities, and refuses an existing destination. It never reads ordinary
+source or runs Lean elaboration. A migrated graph remains a normal GID
+document. Its full-ID textual storage size is essentially unchanged;
+detachment optimizes derived layout and memory rather than compressing the
+graph. CLI import-authoritative still produces the compatible V1 form.
+
 ## Optional compact GID text
 
 Ordinary graph Save and the CLI writer default to readable indented GID.
@@ -87,7 +112,7 @@ When the .lean.gid is authoritative, keep no sibling .lean as competing compiler
 
 The native compiler writes ordinary Lean .olean/IR with the logical module identity stored in the GID, using Lean.writeModule and actual full command state. Ordinary external Lean text can import it. Upstream modules stay normal Lean text-built .olean files, without reencoding. The destination artifact tree must contain the ordinary upstream Progred package artifacts too: Lean chooses a package root by namespace, not a per-module fallback through later LEAN_PATH entries. Use a separate disposable complete artifact tree (copy original upstream artifacts except the replaced module), or a correctly managed package build tree. Do not overwrite a different module accidentally. The CLI refuses existing output paths.
 
-The same explicit CLI compile command accepts ordinary INPUT.lean with optional --root DIR, using Lean's normal source compiler frontend unchanged. The dedicated compiler-GID check/compile does not read a .lean copy or reparse source text. Existing source snapshots cannot be compiled directly; use import-authoritative instead. Full mixed-source Lake dependency discovery, live incremental compiler service, arbitrary structural authoring, and native C/link driver parity remain follow-on steps.
+The same explicit CLI compile command accepts ordinary INPUT.lean with optional --root DIR, using Lean's normal source compiler frontend unchanged. The dedicated compiler-GID check/compile does not read a .lean copy or reparse source text. Existing source snapshots cannot be compiled directly; use import-authoritative instead. The [repository bootstrap](repository-bootstrap.md) now provides two real GID-authoritative implementation modules through a stock Lake build-only exact source intermediate. A direct GID-only Lake compiler with full native C/link artifact parity, live incremental compiler service, and arbitrary structural authoring remain follow-on steps.
 
 ## Optional stable-identity sidecar for ordinary Lean interchange
 

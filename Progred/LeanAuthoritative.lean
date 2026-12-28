@@ -3,7 +3,8 @@ import Progred.LeanImport
 
 /-! Bounded editable module encoding. Existing LeanData.block source projection
 renders the true source chunk leaves. Complete compiler Syntax is preserved
-inside the same command cell, with source-backed numeric and identifier markers.
+at the same command occurrence, inline (V1) or by ordinary GID reference
+(V2), with source-backed numeric and identifier markers.
 There is no stored second source string or independently editable atom value.
 Original v1 byte-cell definitions move to leaf spellings, not copies. -/
 
@@ -314,13 +315,26 @@ def blockPieceValue (v : Value) : Except String Value := do
   let [p] ← listOf (← fieldOf sec Kinds.sectionBody) | throw "Malformed source section"
   return p
 
-def blockAst (v : Value) : Except String Value := do
+def astSlot (record : Value) : Except String (TreePath × Value) := do
+  let sourceSection ← fieldOf record LeanData.syntaxTree
+  let .list body ← fieldOf sourceSection Kinds.sectionBody | throw "Malformed source section"
+  let [(p,piece)] := body.toList | throw "Wrong source body"
+  let ast ← fieldOf piece astKey
+  let .list body ← fieldOf ast Kinds.sectionBody | throw "Malformed AST section"
+  let [(q,v)] := body.toList | throw "Wrong AST body"
+  return ([.key LeanData.syntaxTree,.key Kinds.sectionBody,.element p,
+    .key astKey,.key Kinds.sectionBody,.element q],v)
+
+private def sealAst (v ast : Value) : Except String Value := do
   let p ← blockPieceValue v
-  let sec ← fieldOf p astKey
-  let [ast] ← listOf (← fieldOf sec Kinds.sectionBody) | throw "Malformed compiler syntax section"
   let expectedSeal ← natOf (← fieldOf p astSealKey)
   unless expectedSeal == (valueSeal ast).toNat do throw "Unsupported direct edit to sealed compiler syntax (use supported token field)"
   return ast
+
+def blockAst (v : Value) : Except String Value := do
+  let (_,ast) ← astSlot v
+  sealAst v ast
+
 
 structure Chunk where
   anchor : CellId
@@ -499,6 +513,21 @@ def sourcePlan (doc : Document) : Except String SourcePlan := do
     else throw "Unsupported structural edit: only removing the allowed original trailing declaration is supported"
   | _ => throw "Malformed source anchor/removal order"
 
+/-- V2 keeps the same sealed metadata occurrence in each command, but
+large compiler syntax is held in an ordinary cell. Follow that cell exactly
+once; never follow arbitrary original source references or graph cycles.
+Small commands inserted into a v2 document may retain inline Syntax.
+The same existing structural guard authenticates edits in either form. -/
+def storedBlockAst (doc : Document) (sourceIds : Std.HashSet CellId)
+    (record : Value) : Except String Value := do
+  let (_,v) ← astSlot record
+  let value ← match v with
+    | .cell c =>
+      unless !sourceIds.contains c do throw "Compiler AST slot points into source identities"
+      defnOf doc c
+    | _ => pure v
+  sealAst record value
+
 def activeEditableAnchors (doc : Document) : Except String (List CellId) := do
   let root ← rootOf doc
   let ids ← editableAnchors root
@@ -629,7 +658,7 @@ def checkChunk (doc : Document) (editable : List CellId) (chunk : Chunk) : Excep
 -- No original file, no parser, no persistent duplicate bytes.
 def toCompiler (editor : Document) : Except String Document := do
   let root ← rootOf editor
-  unless (← textOf (← fieldOf root versionKey)) == "Lean4.34/EditorSyntax1" do
+  unless LeanData.isAuthoritative editor do
     throw "Unsupported editor compiler schema"
   let header ← cellOf (← fieldOf root headerKey)
   let editable ← editableAnchors root
@@ -652,11 +681,14 @@ def toCompiler (editor : Document) : Except String Document := do
   let found := spellings.toList.map (·.id)
   unless found.length == editable.length && editable.all found.contains do
     throw "Missing authoritative token spelling"
-  let originalHeader ← blockAst (← defnOf editor header)
+  let version2 := LeanData.compilerGraphVersion? editor == some "Lean4.34/EditorSyntax2"
+  let sourceIds := (plan.anchors ++ plan.originalEntries).foldl (fun (s : Std.HashSet CellId) c => s.insert c) {}
+  let decodeAst := if version2 then storedBlockAst editor sourceIds else blockAst
+  let originalHeader ← decodeAst (← defnOf editor header)
   cells := cells.insert header originalHeader
   let mut marked : List CellId := []
   for id in commands do
-    let ast ← blockAst (← defnOf editor id)
+    let ast ← decodeAst (← defnOf editor id)
     let ("command",[pos,stx]) ← tagOf ast | throw "Malformed compiler command"
     let (stx,seen) ← restoreLiterals spellings.toList anchors stx
     marked := marked ++ seen

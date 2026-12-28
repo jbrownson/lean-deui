@@ -40,8 +40,9 @@ or launch flag is needed. Trusted compiler subprocesses keep Lean's
 ordinary headless worker execution; the GUI does not export its startup
 override to them.
 
-The window works without launch arguments. Open your GID or ordinary
-Lean source through File → Open; use File → Open Lean workspace to browse
+The window works without launch arguments. Open an existing GID through
+File → Open, or convert ordinary Lean source through File → Import;
+use File → Open Lean workspace to browse
 a trusted source folder after launch. Use the Examples menu for the
 bundled Fidget Cube, nonogram, evidence and other documents. Native Lean
 source import explicitly asks for trust before compiling; no source is

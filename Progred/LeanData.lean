@@ -378,7 +378,8 @@ def compilerGraphVersion? (doc : Document) : Option String :=
   (doc.root.bind (·.field? compilerGraphVersionField)).bind Value.text?
 
 def isAuthoritative (doc : Document) : Bool :=
-  compilerGraphVersion? doc == some "Lean4.34/EditorSyntax1"
+  compilerGraphVersion? doc == some "Lean4.34/EditorSyntax1" ||
+    compilerGraphVersion? doc == some "Lean4.34/EditorSyntax2"
 
 def sourcePath? (doc : Document) : Option String :=
   let root := doc.root

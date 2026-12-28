@@ -154,6 +154,14 @@ jobs:
           .lake/build/bin/progred_lean export "$work/reader.gid" "$work/ProjectionFields.lean"
           cmp Progred/ProjectionFields.lean "$work/ProjectionFields.lean"
           .lake/build/bin/progred_lean check "$work/reader.gid" --trusted 2>&1 | tee evidence/source-direct-check.txt
+          # The same normal launcher built real repository GID authorities.
+          for mod in Scrub Completion; do
+            test ! -e "Progred/$mod.lean"
+            test -s ".lake/build/gid-source/Progred/$mod.lean"
+            .lake/build/bin/progred_lean export "Progred/$mod.lean.gid" "$work/$mod-export.lean"
+            cmp "$work/$mod-export.lean" ".lake/build/gid-source/Progred/$mod.lean"
+            .lake/build/bin/progred_lean check "Progred/$mod.lean.gid" --trusted 2>&1 | tee "evidence/bootstrap-$mod-direct-check.txt"
+          done
           grep -F 'No source reparse' evidence/source-direct-check.txt
           check_work="$(mktemp -d "$RUNNER_TEMP/progred-native-check.XXXXXX")"
           bash scripts/native-lean-check-test.sh "$PWD/evidence/native-lean-check" "$check_work" linked-main

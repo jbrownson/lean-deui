@@ -26,7 +26,7 @@ Lean adopts the source link. Hover over a mapped evaluation error to preview the
 
 ### Scrub motion
 
-[Scrub.advance](../../Progred/Scrub.lean) follows Rust's threshold, precision and directional rounding. The starting value fixes the scale. Each horizontal movement uses the sensitivity at that sample. Pure vertical motion can change the displayed precision without a write. Preserve fractional movement across frames and process the full path before one commit.
+[Scrub.advance](../../Progred/Scrub.lean.gid) follows Rust's threshold, precision and directional rounding. The starting value fixes the scale. Each horizontal movement uses the sensitivity at that sample. Pure vertical motion can change the displayed precision without a write. Preserve fractional movement across frames and process the full path before one commit.
 
 In the [sky divisor replay](cases.md#scrub-trajectory), drag right 40, down 24, then left 40. The value goes from 98 to 108, stays at 108, then ends at 107. Undo restores 98. The old return-to-column law has been replaced by `scrub_vertical` and `scrub_batches`. The [editor tests](../../Spike/Play.lean#L979) cover those numbers, reversal, density, unsigned bounds, redraw and undo.
 

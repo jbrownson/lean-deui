@@ -1,5 +1,6 @@
 import Progred.Outside
 import Progred.LeanAuthoritative
+import Progred.LeanCompilerStore
 
 /-!
 Native implementation reading. The opt-in workspace supplies the actual
@@ -136,7 +137,8 @@ unsafe def worker (absolute label output : String) : IO Unit := do
           unless capture.commands.back?.any (fun c => c.stx.isOfKind ``Lean.Parser.Command.eoi) do
             throw (IO.userError "Capture does not end at the compiler's end-of-input command")
           let raw ← LeanSyntax.makeDocument absolute moduleName source capture.header capture.commands
-          let editor ← LeanSyntax.getOK (LeanAuthoritative.toEditor raw capture.refs (some label))
+          let original ← LeanSyntax.getOK (LeanAuthoritative.toEditor raw capture.refs (some label))
+          let editor := (← LeanCompilerStore.detach original).graph
           let decoded ← LeanSyntax.getOK (LeanAuthoritative.decodeEditor editor)
           LeanCompile.assertCommands capture.header capture.commands decoded
           LeanCompile.checkByteExport decoded bytes

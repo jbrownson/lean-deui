@@ -30,7 +30,7 @@ def readGraph (path : System.FilePath) : IO (ByteArray × Document × DecodedMod
   let raw ← IO.FS.readBinFile path
   let some text := String.fromUTF8? raw | throw (IO.userError "Sidecar graph is not valid UTF-8")
   let graph ← getOK (← GidText.parse text)
-  check (LeanData.compilerGraphVersion? graph == some "Lean4.34/EditorSyntax1")
+  check (LeanData.isAuthoritative graph)
     "Sidecar requires the current authoritative compiler graph, not a source snapshot"
   let module_ ← getOK (decodeEditor graph)
   return (raw,graph,module_)
