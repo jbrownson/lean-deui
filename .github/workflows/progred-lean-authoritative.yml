@@ -508,7 +508,6 @@ jobs:
           "$cli" import-authoritative "$work/fixture/TailAppendUI.lean" "$work/fixture/TailAppendUI.lean.gid" --trusted --root "$work/fixture" 2>&1 | tee "$out/import.log"
           "$base/.lake/build/bin/nat_append_ui_check" "$work/fixture/TailAppendUI.lean" "$work/fixture/TailAppendUI.lean.gid" "$work/physical" 2>&1 | tee "$out/physical.log"
           test "$(cat "$work/physical/verified.txt")" = true
-          bash tests/native_lean_export.sh "$out/native-lean-export"
           grep -F 'Physical typed-menu append: cancel, invalid number, collision, unknown Nat reference, literal, successor, undo/redo, File Save/Open and direct authoritative compilation passed' "$out/physical.log"
           cp "$work/physical/TailAppendUI.lean.gid" "$work/direct/TailAppendUI.lean.gid"
           test ! -e "$work/direct/TailAppendUI.lean"
@@ -568,6 +567,7 @@ jobs:
           grep -F "No source reparse" "$out/selective-check.log"
           .lake/build/bin/native_source_workspace_check "$PWD" "$work/physical" 2>&1 | tee "$out/physical.log"
           test "$(cat "$work/physical/verified.txt")" = true
+          bash tests/native_lean_export.sh "$out/native-lean-export"
           test -s "$work/physical/proof-math-report.json"
           test -s "$work/physical/proof-production-report.json"
           cp "$work/physical/"*-scene.json "$work/physical/"proof-*-report.json "$out/"
