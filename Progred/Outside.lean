@@ -1,5 +1,6 @@
 import Progred.NativeField
 import Progred.IdealField
+import Progred.IdealTimelineRender
 import Progred.StockRender
 import Progred.StockTimeline
 import Progred.LeanData
@@ -371,7 +372,8 @@ private def StockBaseMemo.prefix (m : StockBaseMemo) (r : Prelude.StockPreviewRe
 /-- Draw the control as part of the authored layer, not as a globally
 selected mode or a toolbar belonging to a specific document. The hit area
 is an ordinary linked graphic, with a view action rather than graph path. -/
-def timelineControls (q : ViewQuery) (completed total : Nat) : List Graphic :=
+def timelineControls (q : ViewQuery) (completed total : Nat)
+    (description : String := "Sampled symmetric stock · not machine time") : List Graphic :=
   let left : Nat := 8*16
   let width : Nat := 344*16
   let fill := width*completed/max 1 total
@@ -384,7 +386,7 @@ def timelineControls (q : ViewQuery) (completed total : Nat) : List Graphic :=
     .rect (8*16) (402*16) (54*16) (16*16) (4*16) 0x29374a none
       (if total > 0 then some (.viewControl q.key .play total completed) else none),
     .label (16*16) (414*16) (if q.playing then "Pause" else "Play") 11 0xd7e4f2,
-    .label (72*16) (414*16) "Sampled symmetric stock · not machine time" 11 0x637082,
+    .label (72*16) (414*16) description 11 0x637082,
     .label (8*16) (433*16) "Click track · Left/Right step · Home/End · Enter play/pause" 10 0x637082]
 
 private def stockShapes (q : ViewQuery) (completed total resolution : Nat)
@@ -467,6 +469,8 @@ structure Projections where
   stock : StockBaseMemo := {}
   analytic : NativeField.AnalyticLightMemo := {}
   timelineRequests : Evaluation.Answers Prelude.StockPreviewRequest := []
+  idealTimeline : IdealTimeline.Memo := {}
+  idealTimelineRequests : Evaluation.Answers Prelude.IdealTimelineRequest := []
 
 /-- Decode once, on the worker. A malformed result fails just this layer.
 An optional absent result is cancellation, never a cacheable failure. -/
@@ -478,7 +482,10 @@ unsafe def runLayerMaybeProgress (rt : Run.Runtime) (cache : IO.Ref Projections)
   let known ← cache.get
   let typed ← match known.timelineRequests.find? (fun e => decide (e.1 = q)), view with
     | some (_,r), some _ => pure (.ok (.stock r))
-    | _,_ => rt.typed Prelude.LayerOutput type q.commands q.term
+    | _,_ =>
+      match known.idealTimelineRequests.find? (fun e => decide (e.1 = q)),view with
+      | some (_,r),some _ => pure (.ok (.idealTimeline r))
+      | _,_ => rt.typed Prelude.LayerOutput type q.commands q.term
   match typed with
   | .error ps => return some (.error ps)
   | .ok (.graphics values) =>
@@ -503,6 +510,43 @@ unsafe def runLayerMaybeProgress (rt : Run.Runtime) (cache : IO.Ref Projections)
         if !(← p.isCurrent) then return none
       cache.modify fun old => {old with analytic := next}
     return some (.ok gs)
+  | .ok (.idealTimeline request) =>
+    let live := (progress.map (·.isCurrent)).getD (pure true)
+    if !(← live) then return none
+    let world ← match IdealTimeline.prepare request with
+      | .ok world => pure world
+      | .error e => return some (.ok (IdealField.invalid e))
+    let total := world.sweeps.length
+    let completed := min total (view.bind (·.completed) |>.getD total)
+    let partialFrame := fun count all bytes => do
+      if let some p := progress then
+        if (view.map (·.allowPartial)).getD true && (← live) then
+          if let some image := Prelude.compactRaster 0 0 360 360 request.resolution request.resolution bytes then
+            p.publish count all [image,
+              .label (8*16) (375*16) s!"Completed segments  {completed} / {total}" 12 0x37495d,
+              .label (8*16) (396*16) s!"Rendering {count}/{all} exact rays…" 12 0x637082]
+    let some result ← IdealTimeline.render known.idealTimeline request world (some completed)
+        live partialFrame | return none
+    let .ok rendered := result | return some (.ok (IdealField.invalid "Invalid ideal timeline raster"))
+    let some image := Prelude.compactRaster 0 0 360 360 request.resolution request.resolution rendered.bytes
+      | return some (.ok (IdealField.invalid "Invalid ideal timeline raster"))
+    let controls := (view.map fun v => timelineControls v rendered.completed rendered.total
+      "Ideal swept volume · not machine time").getD []
+    let install := fun old : Projections =>
+      let saved := if view.isSome then ((q,request)::old.idealTimelineRequests.filter
+        (fun p => decide (p.1 ≠ q))).take 2 else old.idealTimelineRequests
+      {old with idealTimeline := rendered.memo,idealTimelineRequests := saved}
+    match progress,generationLock with
+    | some p,some active =>
+      let installed ← active.atomically do
+        if (← get) != p.generation then return false
+        cache.modify install
+        return true
+      if !installed then return none
+    | _,_ =>
+      if !(← live) then return none
+      cache.modify install
+    return some (.ok (image::controls))
   | .ok (.idealSweep request) =>
     match progress with
     | none => return some (.ok (← IdealField.fulfill request))

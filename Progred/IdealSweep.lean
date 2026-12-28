@@ -271,4 +271,46 @@ def SweepRows.pack (v : SweepRows) : ByteArray :=
 def SweepRows.rowCounts (v : SweepRows) : Array Nat :=
   v.rows.toArray.map List.length
 
+/-- Validate general ordered world sweeps, without imposing setup symmetry. -/
+def prepareWorldRows (rows : List (List BallSweep)) : Except String SweepRows := do
+  if rows.length > 4096 || rows.foldl (fun n row => n+row.length) 0 > 100000 then
+    throw "World swept volume exceeds row/segment budget"
+  let flat := rows.flatten
+  if !flat.all (fun s =>
+      boundedPoint s.centres.start && boundedPoint s.centres.stop &&
+      finite s.radius && decide (0 < s.radius ∧ s.radius ≤ coordinateLimit)) then
+    throw "Invalid finite world sweep"
+  return ⟨rows,flat⟩
+
+def prepareOriented (groups : List (OrientedPaths × Float)) : Except String SweepRows := do
+  if groups.length > 4096 then throw "World swept volume exceeds group budget"
+  let mut rows : List (List BallSweep) := []
+  let mut count : Nat := 0
+  for (g,radius) in groups do
+    if !finite radius || !(0 < radius ∧ radius ≤ coordinateLimit) then throw "Invalid ball radius"
+    let checked ← checkedRows g.rows
+    if rows.length+checked.length > 4096 then throw "World swept volume exceeds row budget"
+    count := count+checked.foldl (fun n row => n+(if row.isEmpty then 0 else max 1 (row.length-1))) 0
+    if count > 100000 then throw "World swept volume exceeds segment budget"
+    rows := rows ++ rowSweeps g.axis checked radius
+  prepareWorldRows rows
+
+def prefixRows {α : Type} : List (List α) → Nat → List (List α)
+  | [],_ => []
+  | row::rest,n => row.take n :: prefixRows rest (n-row.length)
+
+theorem prefixRows_flatten {α : Type} (rows : List (List α)) (n : Nat) :
+    (prefixRows rows n).flatten = rows.flatten.take n := by
+  induction rows generalizing n with
+  | nil => simp [prefixRows]
+  | cons row rest ih =>
+    simp [prefixRows,List.take_append,ih]
+
+def SweepRows.prefix (r : SweepRows) (n : Nat) : SweepRows :=
+  let rows := prefixRows r.rows n
+  ⟨rows,rows.flatten⟩
+
+theorem SweepRows.prefix_sweeps (r : SweepRows) (n : Nat) :
+    (r.prefix n).sweeps = r.rows.flatten.take n := prefixRows_flatten r.rows n
+
 end Progred.CAD.IdealSweep

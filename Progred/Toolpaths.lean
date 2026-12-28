@@ -60,6 +60,26 @@ def OrientedPaths.ofIndexed (f : Face) (localRows : Rows) : Except String Orient
   let rows ← checkedRows (mapPaths f.point localRows)
   return ⟨axis, rows⟩
 
+/-- A checked authored setup and its spherical cutter radius. The
+outer list retains order across tool/setup changes. -/
+abbrev SweepGroupAnswer := Except String (OrientedPaths × Float)
+
+def worldSweepGroup (direction : Point) (paths : PathAnswer) (radius : Float) :
+    SweepGroupAnswer := do
+  let axis ← ToolAxis.ofDirection direction
+  let rows ← paths
+  let rows ← checkedRows rows
+  if !finite radius || !(radius > 0) then throw "Invalid swept ball radius"
+  return (⟨axis, rows⟩, radius)
+
+def indexedSweepGroup (face : Nat) (paths : PathAnswer) (radius : Float) :
+    SweepGroupAnswer := do
+  let some f := Face.ofNat? face | throw "Invalid indexed setup"
+  let rows ← paths
+  let group ← OrientedPaths.ofIndexed f rows
+  if !finite radius || !(radius > 0) then throw "Invalid swept ball radius"
+  return (group, radius)
+
 /-- Radius compensation in world coordinates. This extends the local +Z
 construction to arbitrary fixed orientations. It is a geometric primitive,
 not a machine trajectory or a certified contact calculation. -/

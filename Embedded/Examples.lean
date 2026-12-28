@@ -12,6 +12,7 @@ def nonogram : String := include_str "../examples/nonogram.gid"
 def evidence : String := include_str "../examples/evidence.gid"
 def editorSource : String := include_str "../examples/editor-source.gid"
 def programmableSlice : String := include_str "../examples/programmable-slice.gid"
+def idealTimeline : String := include_str "../examples/fidget-cube-ideal-timeline.gid"
 def wovenOrb : String := include_str "../examples/woven-orb.gid"
 
 end Progred.Embedded

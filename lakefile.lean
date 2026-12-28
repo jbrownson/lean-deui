@@ -126,7 +126,7 @@ input_dir menuExampleFiles where
   filter := .fileName #[
     "tour.gid", "projections.gid", "iop-tree.gid", "fidget-cube.gid",
     "nonogram.gid", "evidence.gid", "editor-source.gid",
-    "programmable-slice.gid", "woven-orb.gid"]
+    "programmable-slice.gid", "woven-orb.gid", "fidget-cube-ideal-timeline.gid"]
 
 input_file oddSquaresFile where
   path := "examples/odd-squares.gid"
@@ -369,4 +369,12 @@ lean_exe linked_text_check where
 /-- Renders actual native editor Scenes for visual regression at common viewport sizes. -/
 lean_exe visual_design_probe where
   root := `Spike.VisualDesignProbe
+  supportInterpreter := true
+
+lean_exe ideal_timeline_core_check where
+  root := `Spike.IdealTimelineCoreCheck
+  supportInterpreter := true
+
+lean_exe ideal_timeline_editor_check where
+  root := `Spike.IdealTimelineEditorCheck
   supportInterpreter := true

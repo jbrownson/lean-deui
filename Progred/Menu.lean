@@ -23,6 +23,7 @@ inductive Example where
   | editorSource
   | programmableSlice
   | wovenOrb
+  | idealTimeline
   deriving DecidableEq, Repr, Inhabited
 
 /-- A file keeps its path when opened. A bundled example opens as a copy. -/
@@ -115,6 +116,7 @@ def label : Command → String
   | .example .evidence => "Evidence Map"
   | .example .editorSource => "Read the editor source"
   | .example .programmableSlice => "Programmable slicing"
+  | .example .idealTimeline => "Ideal swept-volume timeline"
   | .example .wovenOrb => "Woven orb · implicit field"
 
 /-- The key that asks for a command, with Ctrl or Cmd held, and whether
@@ -158,6 +160,7 @@ def shortcut : Command → Char × Bool
   | .example .evidence => ('0', false)
   | .example .editorSource => ('i', false)
   | .example .programmableSlice => ('7', true)
+  | .example .idealTimeline => ('9', true)
   | .example .wovenOrb => ('8', true)
 
 /-- The key, as a menu shows it. -/
@@ -193,7 +196,7 @@ def all : List Menu := [
     .command .splitPane, .command .switchPane, .command .openBeside, .separator, .command .collapse, .command .expand]⟩,
   ⟨"Navigate", [.command .goBack, .command .goDefinition, .command .findUses,
     .command .fieldDefinition, .separator, .command .browseOutline, .command .browseCells]⟩,
-  ⟨"Examples", [.command (.example .tour), .command (.example .projections), .command (.example .tree), .command (.example .fidgetCube), .command (.example .wovenOrb), .command (.example .programmableSlice), .separator, .command (.example .nonogram), .command (.example .evidence), .command (.example .editorSource)]⟩]
+  ⟨"Examples", [.command (.example .tour), .command (.example .projections), .command (.example .tree), .command (.example .fidgetCube), .command (.example .idealTimeline), .command (.example .wovenOrb), .command (.example .programmableSlice), .separator, .command (.example .nonogram), .command (.example .evidence), .command (.example .editorSource)]⟩]
 
 /-- A menu's commands, in order. An entry is counted among these: the
 lines between aren't entries to be on. -/

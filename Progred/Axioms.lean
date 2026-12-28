@@ -1,5 +1,6 @@
 import Progred.Toolpaths
 import Progred.StockTimeline
+import Progred.IdealTimelineRender
 import Progred.CAD
 import Progred.Completion
 import Progred.Editor
@@ -1032,3 +1033,21 @@ or a new axiom. -/
 
 /-- info: 'Progred.Model.seekView_doc' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Model.seekView_doc
+
+
+/-! ## General oriented ideal volume time and bounded retained intervals -/
+
+/-- info: 'Progred.CAD.IdealSweep.prefixRows_flatten' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Progred.CAD.IdealSweep.prefixRows_flatten
+
+/-- info: 'Progred.CAD.IdealSweep.SweepRows.prefix_sweeps' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Progred.CAD.IdealSweep.SweepRows.prefix_sweeps
+
+/-- info: 'Progred.IdealTimeline.classify_keeps_anchor' depends on axioms: [propext] -/
+#guard_msgs in #print axioms Progred.IdealTimeline.classify_keeps_anchor
+
+/-- info: 'Progred.IdealTimeline.classify_constant' depends on axioms: [propext] -/
+#guard_msgs in #print axioms Progred.IdealTimeline.classify_constant
+
+/-- info: 'Progred.IdealTimeline.insert_withinBudget' depends on axioms: [propext] -/
+#guard_msgs in #print axioms Progred.IdealTimeline.insert_withinBudget

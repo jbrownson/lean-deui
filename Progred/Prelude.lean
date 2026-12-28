@@ -1,6 +1,7 @@
 import Progred.Builtin
 import Progred.Occ
 import Progred.CAD
+import Progred.Toolpaths
 import Progred.Slicing
 import Progred.Symbolic
 import Progred.ColumnSpecialization
@@ -72,6 +73,15 @@ structure IdealSweepRequest where
   paths : CAD.PathAnswer
   resolution : Nat
 
+/-- General world-space subtractive ideal preview. A completed segment
+cursor is view-local, never a parameter of the authored geometry. -/
+structure IdealTimelineRequest where
+  field : Symbolic.Field
+  size : Float
+  material : String
+  groups : List CAD.SweepGroupAnswer
+  resolution : Nat
+
 inductive LayerOutput where
   | graphics (values : List Value)
   /-- An ephemeral computed drawing output; never part of persisted Value. -/
@@ -80,6 +90,7 @@ inductive LayerOutput where
   | machining (request : MachiningPreviewRequest)
   | stock (request : StockPreviewRequest)
   | idealSweep (request : IdealSweepRequest)
+  | idealTimeline (request : IdealTimelineRequest)
   deriving Inhabited
 
 class ToLayer (α : Type) where
@@ -119,6 +130,10 @@ def stockTimelineRequest (f : Symbolic.Field) (size radius : Float)
 def idealSweptSurfacePreview (f : Symbolic.Field) (size radius : Float)
     (material : String) (paths : CAD.PathAnswer) (resolution : Nat) : LayerOutput :=
   .idealSweep ⟨f,size,radius,material,paths,resolution⟩
+
+def idealTimelineRequest (f : Symbolic.Field) (size : Float)
+    (material : String) (groups : List CAD.SweepGroupAnswer) (resolution : Nat) : LayerOutput :=
+  .idealTimeline ⟨f,size,material,groups,resolution⟩
 
 def layerOutput [ToLayer α] (v : α) : LayerOutput := ToLayer.output v
 
