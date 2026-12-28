@@ -1,5 +1,25 @@
 {
   "binders": {
+    "sample_plane_policy": 55d0d1aed0241b57aad820edcec835ea,
+    "sample_policy_field": 5c9987885ea8176a5bbea851b9122c1b,
+    "sample_policy_extent": 0cadb726c9c01260497c7b8a56dc7356,
+    "sample_policy_z": cc35ffd7876962474486b23cba1b27f3,
+    "sample_policy_intervals": 23079054d71990515d3b417dc234f23f,
+    "sample_policy_choice": b2e5023273f0eaf7682a00e7e0c51111,
+    "review_paths": 4dfdad90cc42742d5e1c70c6e0cbb671,
+    "review_count": ca793a245303e6cdc399f82a4394a1f5,
+    "review_queue_values": ad0b948c6af756ffaf917ff33f6eb6b4,
+    "review_strategy": cd425230718e6b9641a14a6848ac8fd0,
+    "queue_preview": dfc5d6234af98fbc070cc8513bd5fa81,
+    "queue_preview_queue": 605310ef0933fcffbcd92394fa5d0ed6,
+    "queue_preview_paths": 3cfd332682a426eda8f47160bf54150e,
+    "queue_preview_extent": 665bb62552539b4f4effbc7062f22727,
+    "queue_preview_radius": 971208a9a173269d514c8d8e7350bb88,
+    "queue_preview_resolution": 3c82fbd31f905e7d4d0c9c4bdfdb52ae,
+    "contour_policy": 887a22bdc1c7bb1dd1ffe248ea63126b,
+    "queued_paths": 27d6112a3788846ba2a8aac16b0e240a,
+    "queued_values": 06bea1bb9cd245e58176b3d445d3b1c0,
+    "queue_value_binding": 9c343fa5cc31882fde12c67e36b756ac,
     "append_item": 00b19adeb26c314690b997c2f2706147,
     "append_item_fields": 00b19adeb26c314690b997c2f2706148,
     "append_item_value": 00b19adeb26c314690b997c2f2706149,
@@ -248,6 +268,11 @@
         isa: u64,
         bytes: 0x6000000000000000,
       },
+    },
+    contour_policy: {
+      isa: valueWrapper,
+      name: "contour policy · centre 0, inside 1, outside 2",
+      value: {isa: u64, bytes: 0x0000000000000000},
     },
     pitch: {
       isa: valueWrapper,
@@ -584,10 +609,10 @@
         },
         if_then: {
           isa: call,
-          function: sample_plane,
-          sample_plane_field: profile,
-          sample_plane_extent: extent,
-          sample_plane_z: {
+          function: sample_plane_policy,
+          sample_policy_field: profile,
+          sample_policy_extent: extent,
+          sample_policy_z: {
             isa: call,
             function: layer_center,
             layer_center_bottom: {
@@ -615,7 +640,8 @@
             layer_center_pitch: pitch,
             layer_center_index: plane_i,
           },
-          sample_plane_intervals: grid,
+          sample_policy_intervals: grid,
+          sample_policy_choice: contour_policy,
         },
         if_else: {
           isa: call,
@@ -863,13 +889,25 @@
         },
       },
     },
+    queued_values: {name: "indices"},
+    queued_paths: {
+      isa: lambda,
+      name: "paths for ordered review",
+      params: [queued_values],
+      body: {isa: call, function: review_paths,
+        review_count: {isa: call, function: num_layers},
+        review_queue_values: queued_values, review_strategy: paths_for_layer},
+      returns: {isa: call, function: Toolpaths},
+    },
+    queue_value_binding: {name: "authored queue indices"},
     queue_layers: {name: "Layer indices to review"},
     queue_param: {name: "review queue", type_: {isa: call, function: Value}},
     queue_kind: {
       isa: def_, name: "Layer review queue", fields: [queue_layers],
       projection: {
-        isa: lambda, params: [queue_param], returns: {isa: call, function: Value},
-        body: {isa: call, function: column, column_children: [
+        isa: async,
+        expression: {isa: lambda, params: [queue_param], returns: {isa: call, function: Value},
+          body: {isa: call, function: column, column_children: [
           {isa: call, function: faint, faint_content: {isa: call, function: append_text,
             append_text_a: "Review queue · ",
             append_text_b: {isa: call, function: show, show_value: {isa: call, function: length,
@@ -886,8 +924,19 @@
               {isa: call, function: label, label_x: {isa: u64, bytes: 0x0800000000000000}, label_y: {isa: u64, bytes: 0x1600000000000000},
                 label_text: "+ Queue selected layer", label_size: {isa: u64, bytes: 0x0d00000000000000}, label_color: {isa: u64, bytes: 0xffffff0000000000}},
             ]},
-          {isa: call, function: faint, faint_content: "Review order only · does not alter deposit preview."},
-        ]},
+          {isa: call, function: faint, faint_content: "Ordered review · geometric union of these layers"},
+          {isa: call, function: drawing,
+            drawing_width: {isa: u64, bytes: 0x6801000000000000},
+            drawing_height: {isa: u64, bytes: 0x5401000000000000},
+            drawing_shapes: {isa: let_, binding: queue_value_binding,
+              value: {isa: call, function: field,
+                field_of: queue_param, field_field: queue_layers},
+              body: {isa: call, function: queue_preview, queue_preview_queue: queue_value_binding,
+                queue_preview_paths: {isa: call, function: queued_paths, queued_values: queue_value_binding},
+                queue_preview_extent: extent, queue_preview_radius: envelope,
+                queue_preview_resolution: {isa: u64, bytes: 0x8000000000000000}}}},
+          {isa: call, function: faint, faint_content: "Repeated indices are review steps, not deposited extra material."},
+        ]}},
       },
     },
     design_controls: {
@@ -934,7 +983,7 @@
           }, {
             isa: call,
             function: faint,
-            faint_content: "IDEAL DEPOSIT · UPPER HEIGHT",
+            faint_content: "AUTOMATIC PREFIX · IDEAL UPPER HEIGHT",
           }, {
             isa: call,
             function: drawing,
@@ -993,13 +1042,13 @@
     strategy_controls: {
       isa: section_,
       name: "Path strategy",
-      sectionBody: [pitch, spacing, baseangle, phase, selected_layer, preview_layers, envelope,
+      sectionBody: [pitch, spacing, baseangle, phase, contour_policy, selected_layer, preview_layers, envelope,
         {isa: queue_kind, queue_layers: [{isa: u64, bytes: 0x0000000000000000}, {isa: u64, bytes: 0x0100000000000000}]}],
     },
     functions: {
       isa: section_,
       name: "Expressions",
-      sectionBody: [profile, radius_at, valid_shape, num_layers, plane_for_layer, angle_for_layer, paths_for_layer, preview_count, preview_paths, layer_view, deposit_view],
+      sectionBody: [profile, radius_at, valid_shape, num_layers, plane_for_layer, angle_for_layer, paths_for_layer, preview_count, preview_paths, queued_paths, layer_view, deposit_view],
     },
   },
 }

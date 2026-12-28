@@ -99,11 +99,24 @@ def crossing (s : Samples) (vertical : Bool) (i j : Nat) : Option Crossing := do
 private def edge (a b : Crossing) : List Edge :=
   if a.id == b.id || a.p == b.p then [] else [⟨a,b⟩]
 
-/-- March one grid cell. With four crossing edges the centre's observed
-sign chooses the two connections. Exactly-zero centres count inside.
-This is a stated sampling policy, not a claim about an unsampled saddle.
-Degenerate zero-length segments are omitted. -/
-def cellEdges (f : CAD.Field) (s : Samples) (i j : Nat) : Except String (List Edge) := do
+/-- The only ambiguous marching-square case is four edge crossings.
+The policy states which connection to use. None certifies unsampled topology. -/
+inductive ContourPolicy
+  | sampleCenter
+  | connectInside
+  | connectOutside
+  deriving Inhabited, Repr, BEq
+
+def ContourPolicy.ofNat : Nat → Except String ContourPolicy
+  | 0 => .ok .sampleCenter
+  | 1 => .ok .connectInside
+  | 2 => .ok .connectOutside
+  | _ => .error "Contour policy must be 0 (sample centre), 1 (join inside), or 2 (join outside)."
+
+/-- March one grid cell with an explicit four-crossing policy. The sampled
+centre counts zero as inside. Degenerate zero-length segments are omitted. -/
+def cellEdgesWith (policy : ContourPolicy) (f : CAD.Field) (s : Samples)
+    (i j : Nat) : Except String (List Edge) := do
   let crossings := [crossing s false i j, crossing s true (i+1) j,
     crossing s false i (j+1), crossing s true i j].filterMap id
   match crossings with
@@ -111,19 +124,32 @@ def cellEdges (f : CAD.Field) (s : Samples) (i j : Nat) : Except String (List Ed
   | [a,b] => return edge a b
   | [a,b,c,d] =>
     let p := interpolate (s.grid.point i j) (s.grid.point (i+1) (j+1)) 0.5
-    let center := f.at p
-    if !CAD.finite center then throw "Nonfinite ambiguous-cell center sample."
-    if signInside center == signInside (s.at i j) then
+    let joinInside ← match policy with
+      | .sampleCenter => do
+        let center := f.at p
+        if !CAD.finite center then throw "Nonfinite ambiguous-cell center sample."
+        pure (signInside center)
+      | .connectInside => pure true
+      | .connectOutside => pure false
+    if joinInside == signInside (s.at i j) then
       return edge a b ++ edge c d
     else return edge a d ++ edge b c
   | _ => throw "Invalid marching-square crossing parity."
 
-def contourEdges (f : CAD.Field) (s : Samples) : Except String (Array Edge) := do
+/-- Backward-compatible centre-sampling policy. -/
+def cellEdges (f : CAD.Field) (s : Samples) (i j : Nat) : Except String (List Edge) :=
+  cellEdgesWith .sampleCenter f s i j
+
+def contourEdgesWith (policy : ContourPolicy) (f : CAD.Field) (s : Samples) :
+    Except String (Array Edge) := do
   let mut es := #[]
   for j in [:s.grid.ny] do
     for i in [:s.grid.nx] do
-      es := es ++ (← cellEdges f s i j).toArray
+      es := es ++ (← cellEdgesWith policy f s i j).toArray
   return es
+
+def contourEdges (f : CAD.Field) (s : Samples) : Except String (Array Edge) :=
+  contourEdgesWith .sampleCenter f s
 
 abbrev Adjacency := Std.HashMap CrossingId (Array Nat)
 
@@ -207,10 +233,12 @@ structure Slice where
   touchesBoundary : Bool
   deriving Inhabited
 
-/-- Extract an explicit planar contour sample of any implicit field. -/
-def slice (f : CAD.Field) (g : PlaneGrid) : Except String Slice := do
-  let samples ← samplePlane f g
-  let edges ← contourEdges f samples
+/-- Extract contours from a plane whose field samples are already present.
+The caller must supply the same field for the optional centre samples. -/
+private def sliceSamples (policy : ContourPolicy) (f : CAD.Field) (samples : Samples) :
+    Except String Slice := do
+  let g := samples.grid
+  let edges ← contourEdgesWith policy f samples
   -- If a sampled boundary vertex is inside, the sampling rectangle
   -- does not establish a closed region, even when no contours were seen.
   let touches := (List.range (g.nx+1)).any (fun i =>
@@ -219,6 +247,14 @@ def slice (f : CAD.Field) (g : PlaneGrid) : Except String Slice := do
       signInside (samples.at 0 j) || signInside (samples.at g.nx j))
   return ⟨g,stitch edges,touches⟩
 
+/-- Extract an explicit planar contour sample of any implicit field. -/
+def sliceWith (policy : ContourPolicy) (f : CAD.Field) (g : PlaneGrid) :
+    Except String Slice := do
+  sliceSamples policy f (← samplePlane f g)
+
+def slice (f : CAD.Field) (g : PlaneGrid) : Except String Slice :=
+  sliceWith .sampleCenter f g
+
 abbrev SliceResult := Except String Slice
 
 def invalidSlice (message : String) : SliceResult := .error message
@@ -226,9 +262,114 @@ def invalidSlice (message : String) : SliceResult := .error message
 def squareSlice (f : CAD.Field) (halfExtent z : Float) (intervals : Nat) : SliceResult :=
   slice f ⟨-halfExtent,halfExtent,-halfExtent,halfExtent,z,intervals,intervals⟩
 
+/-- Graph-facing numeric policy selection. An invalid selector does not
+silently choose another sampling policy. Existing squareSlice stays exact. -/
+def squareSliceWith (f : CAD.Field) (halfExtent z : Float) (intervals policy : Nat) :
+    SliceResult := do
+  sliceWith (← ContourPolicy.ofNat policy) f
+    ⟨-halfExtent,halfExtent,-halfExtent,halfExtent,z,intervals,intervals⟩
+
 def contours (s : SliceResult) : CAD.PathAnswer := do
   let s ← s
   CAD.checkedRows s.contours.rows
+
+/-- A sampled contour set retains its explicit field isovalue. These are
+levels of the supplied scalar field, not necessarily distances in mm. -/
+structure LevelSlice where
+  level : Float
+  sample : Slice
+  deriving Inhabited
+
+abbrev LevelSlicesResult := Except String (List LevelSlice)
+
+def invalidLevels (message : String) : LevelSlicesResult := .error message
+
+/-- Shift only observed vertex samples; optional ambiguous-cell centre
+values are sampled from the same shifted field. This is exactly the
+ordinary interpolation/stitching pipeline, not a new offset algorithm. -/
+private def sliceAtLevel (policy : ContourPolicy) (f : CAD.Field)
+    (base : Samples) (level : Float) : SliceResult := do
+  let vs := base.values.map (· - level)
+  if !vs.all CAD.finite then throw "Nonfinite shifted field sample."
+  let shifted : CAD.Field := fun x y z => f x y z - level
+  sliceSamples policy shifted ⟨base.grid,vs⟩
+
+private def levelsFromSamples (policy : ContourPolicy) (f : CAD.Field)
+    (base : Samples) : Nat → Nat → List Float → LevelSlicesResult
+  | _,_,[] => .ok []
+  | rows,points,level::rest =>
+    match sliceAtLevel policy f base level with
+    | .error e => .error e
+    | .ok sample =>
+      let nextRows := rows + sample.contours.paths.length
+      let nextPoints := sample.contours.paths.foldl (fun n c => n+c.points.length) points
+      if nextRows > 10000 || nextPoints > 100000 then
+        .error "Contour level sequence exceeded the review budget."
+      else
+        match levelsFromSamples policy f base nextRows nextPoints rest with
+        | .error e => .error e
+        | .ok tail => .ok (⟨level,sample⟩::tail)
+
+private theorem levelsFromSamples_order (policy : ContourPolicy) (f : CAD.Field)
+    (base : Samples) (rows points : Nat) (levels : List Float) (answer : List LevelSlice)
+    (h : levelsFromSamples policy f base rows points levels = .ok answer) :
+    answer.map (·.level) = levels := by
+  induction levels generalizing rows points answer with
+  | nil =>
+    simp [levelsFromSamples] at h
+    subst answer
+    rfl
+  | cons level rest ih =>
+    simp only [levelsFromSamples] at h
+    split at h
+    · contradiction
+    · split at h
+      · contradiction
+      · split at h
+        · contradiction
+        · rename_i tail hr
+          have hh := Except.ok.inj h
+          rw [← hh]
+          simp [ih _ _ tail hr]
+
+/-- Ordered, bounded field-isovalue sampling. Sample the model lattice once
+for all chosen levels. Empty levels yield an empty sequence for a valid
+plane. Bound cumulative contour rows/points after each level, not after
+constructing the entire collection. No sorting, deduplication, or inferred
+physical offsets. -/
+def sampleLevels (policy : ContourPolicy) (f : CAD.Field) (g : PlaneGrid)
+    (levels : List Float) : LevelSlicesResult :=
+  if levels.length > 16 || !levels.all CAD.finite then
+    .error "At most 16 finite contour levels required."
+  else
+    match samplePlane f g with
+    | .error e => .error e
+    | .ok base => levelsFromSamples policy f base 0 0 levels
+
+/-- Successful sampling retains the exact authored label order and
+multiplicity, including a valid empty sequence. -/
+theorem sampleLevels_order (policy : ContourPolicy) (f : CAD.Field) (g : PlaneGrid)
+    (levels : List Float) (answer : List LevelSlice)
+    (h : sampleLevels policy f g levels = .ok answer) :
+    answer.map (·.level) = levels := by
+  unfold sampleLevels at h
+  split at h
+  · contradiction
+  · split at h
+    · contradiction
+    · exact levelsFromSamples_order _ _ _ _ _ _ _ h
+
+def squareSliceLevels (f : CAD.Field) (halfExtent z : Float) (intervals policy : Nat)
+    (levels : List Float) : LevelSlicesResult := do
+  sampleLevels (← ContourPolicy.ofNat policy) f
+    ⟨-halfExtent,halfExtent,-halfExtent,halfExtent,z,intervals,intervals⟩ levels
+
+/-- Select one authored level for another strategy such as hatch. Index
+errors are explicit, not a fallback to the first or last slice. -/
+def levelSliceAt (levels : LevelSlicesResult) (index : Nat) : SliceResult := do
+  let some slice := (← levels)[index]?
+    | throw "Contour level index is out of range."
+  return slice.sample
 
 structure Hatch where
   spacing : Float
@@ -316,11 +457,140 @@ def collectPaths (groups : List CAD.PathAnswer) : CAD.PathAnswer := do
     rows := rows ++ part.toArray
   CAD.checkedRows rows.toList
 
+/-- Preserve the exact level order and disconnected contour rows. -/
+def levelContours (levels : LevelSlicesResult) : CAD.PathAnswer := do
+  collectPaths ((← levels).map fun s => contours (.ok s.sample))
+
+/-- The review queue is authored order, not a sorted set or a machine
+schedule. Repeated indices are allowed for inspection. Validate the entire
+queue before any geometry is sampled, and bound the preview to 16 planes. -/
+def validateLayerOrder (total : Nat) (order : List Nat) : Except String (List Nat) :=
+  if total == 0 then .error "Invalid layer sequence."
+  else if order.length > 16 then .error "Review queue limited to 16 entries."
+  else if !order.all (fun i => i < total) then .error "Review queue contains an out-of-range layer."
+  else .ok order
+
+/-- A successful validation preserves every authored index, its order,
+and multiplicity; it rejects all over-budget or out-of-range indices. -/
+theorem validateLayerOrder_exact (total : Nat) (order accepted : List Nat)
+    (h : validateLayerOrder total order = .ok accepted) :
+    accepted = order ∧ order.length ≤ 16 ∧ ∀ i ∈ order, i < total := by
+  unfold validateLayerOrder at h
+  split at h
+  · contradiction
+  split at h
+  · contradiction
+  split at h
+  · contradiction
+  · rename_i hlen hi
+    have ha : order = accepted := Except.ok.inj h
+    exact ⟨ha.symm, by omega, by simpa using hi⟩
+
+/-- Evaluate ordered independent layer strategies with a cumulative
+review budget, stopping immediately at invalid or excessive geometry.
+This never invents connector segments between rows. -/
+def orderedLayerPaths (total : Nat) (order : List Nat)
+    (strategy : Nat → CAD.PathAnswer) : CAD.PathAnswer := do
+  let accepted ← validateLayerOrder total order
+  let mut rows : Array CAD.Row := #[]
+  let mut points := 0
+  for index in accepted do
+    let part ← strategy index
+    points := part.foldl (fun n r => n+r.length) points
+    if rows.size + part.length > 10000 || points > 100000 then
+      throw "Layer path collection exceeded the review/preview budget."
+    rows := rows ++ part.toArray
+  CAD.checkedRows rows.toList
+
 structure LayerSlab where
   lower : Float
   upper : Float
   sampleZ : Float
   deriving Inhabited, Repr
+
+abbrev LayerScheduleResult := Except String (List LayerSlab)
+
+/-- An explicit adjacent pair of authored boundaries. Reject even a
+positive-height slab if its floating midpoint cannot be distinguished
+from either endpoint. This keeps every selected sample strictly interior. -/
+def slabBetween (lo hi : Float) : Except String LayerSlab :=
+  let z := lo+(hi-lo)/2
+  if ![lo,hi,hi-lo].all CAD.finite || !(lo < hi) then
+    .error "Layer boundaries must be finite and strictly increasing."
+  else if !CAD.finite z || !(lo < z && z < hi) then
+    .error "No distinct finite midpoint at this floating precision."
+  else .ok ⟨lo,hi,z⟩
+
+theorem slabBetween_exact (lo hi : Float) (slab : LayerSlab)
+    (h : slabBetween lo hi = .ok slab) :
+    (slab.lower,slab.upper) = (lo,hi) := by
+  unfold slabBetween at h
+  split at h
+  · contradiction
+  dsimp only at h
+  split at h
+  · contradiction
+  · have h' := Except.ok.inj h
+    rw [← h']
+
+private def slabsFromPairs : List (Float × Float) → LayerScheduleResult
+  | [] => .ok []
+  | (lo,hi)::rest =>
+    match slabBetween lo hi with
+    | .error e => .error e
+    | .ok slab =>
+      match slabsFromPairs rest with
+      | .error e => .error e
+      | .ok tail => .ok (slab::tail)
+
+/-- An authored variable-height sequence has one slab for every adjacent
+boundary pair. No sorting, duplicate removal or uniform-pitch fallback. -/
+def layerSlabsFromBoundaries (cuts : List Float) : LayerScheduleResult :=
+  if cuts.length < 2 || cuts.length > 513 then
+    .error "Between two and 513 layer boundaries required."
+  else slabsFromPairs (cuts.zip cuts.tail)
+
+private theorem slabsFromPairs_exact (pairs : List (Float × Float)) (slabs : List LayerSlab)
+    (h : slabsFromPairs pairs = .ok slabs) :
+    slabs.map (fun s => (s.lower,s.upper)) = pairs := by
+  induction pairs generalizing slabs with
+  | nil =>
+    simp [slabsFromPairs] at h
+    subst slabs
+    rfl
+  | cons pair rest ih =>
+    obtain ⟨lo,hi⟩ := pair
+    simp only [slabsFromPairs] at h
+    split at h
+    · contradiction
+    · rename_i slab hm
+      split at h
+      · contradiction
+      · rename_i tail hr
+        have hh := Except.ok.inj h
+        rw [← hh]
+        simp [slabBetween_exact lo hi slab hm, ih tail hr]
+
+/-- The complete adjacent endpoint sequence is unchanged from the input.
+This law rejects implementations that silently sort, clamp or reverse it. -/
+theorem layerSlabsFromBoundaries_exact (cuts : List Float) (slabs : List LayerSlab)
+    (h : layerSlabsFromBoundaries cuts = .ok slabs) :
+    slabs.map (fun s => (s.lower,s.upper)) = cuts.zip cuts.tail := by
+  unfold layerSlabsFromBoundaries at h
+  split at h
+  · contradiction
+  · exact slabsFromPairs_exact _ _ h
+
+def scheduleCount (schedule : LayerScheduleResult) : Nat :=
+  match schedule with | .ok slabs => slabs.length | .error _ => 0
+
+/-- Combine an authored layer schedule with the multiple-level sampling
+primitive. Preserve original schedule/policy errors and selected index. -/
+def sampleScheduledLevels (f : CAD.Field) (halfExtent : Float) (intervals policy : Nat)
+    (schedule : LayerScheduleResult) (index : Nat) (levels : List Float) : LevelSlicesResult := do
+  let some slab := (← schedule)[index]?
+    | throw "Sample layer index is out of range."
+  squareSliceLevels f halfExtent slab.sampleZ intervals policy levels
 
 /-- Build a bounded list of layer slabs. The final slab clips to top and
 samples its own midpoint. These are geometric sample levels, not

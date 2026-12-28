@@ -216,17 +216,20 @@ def tile (s : PackedStock) (resolution first last : Nat) (material : String) :
 /-- Same row-major final lattice as the Lean progressive kernel. Old
 samples occupy zero-filled placeholders, never re-evaluated. The visited
 mask, rather than a sentinel color, establishes which samples are exact. -/
-@[extern "progred_stock_lattice_tile"]
+@[extern "progred_stock_camera_lattice_tile"]
 private opaque latticeTileNative (heights : @& FloatArray) (size : Float)
-    (n res stride first last : UInt32) (r g b : Float) : IO ByteArray
+    (n res stride first last : UInt32) (r g b : Float)
+    (dx dy dz rx ry rz ux uy uz : Float) : IO ByteArray
 
 private def latticeTile (stock : PackedStock) (res stride first last : Nat)
-    (material : String) : IO (Option ByteArray) := do
+    (material : String) (camera : OrbitCamera) : IO (Option ByteArray) := do
   if (← IO.getEnv "PROGRED_DISABLE_STOCK_TILE") == some "1" then return none
   let color := CAD.materialColor material
   try
     let b ← latticeTileNative stock.heights stock.size stock.n.toUInt32 res.toUInt32
       stride.toUInt32 first.toUInt32 last.toUInt32 color.x color.y color.z
+      camera.direction.x camera.direction.y camera.direction.z
+      camera.right.x camera.right.y camera.right.z camera.up.x camera.up.y camera.up.z
     let width := (res+stride-1-(2%stride))/stride
     return if b.size == (last-first)*width*4 then some b else none
   catch _ => return none
@@ -236,11 +239,18 @@ share the same coordinate/order policy. A disabled or failed native tile
 computes only as-yet-unknown rays by the pure reference. -/
 def progressive (stock : PackedStock) (material : String) (resolution : Nat)
     (live : IO Bool := pure true)
-    (publish : Nat → Nat → ByteArray → IO Unit := fun _ _ _ => pure ()) :
+    (publish : Nat → Nat → ByteArray → IO Unit := fun _ _ _ => pure ())
+    (camera : OrbitCamera := .home) :
     IO (Option ByteArray) := do
-  let some initial := ProgressiveRaster.start 0 stock.field stock.size material resolution
-    | return some (StockRender.rgba (StockRender.recolor
-        (StockRender.lightGrid stock.field stock.size resolution) material))
+  let some initial := ProgressiveRaster.start 0 stock.field stock.size material resolution camera
+    | if !(CAD.finite stock.size) || !(stock.size > 0) || resolution == 0 || resolution > 512 then return some ByteArray.empty
+      else
+        let k := ProgressiveRaster.Kernel.of stock.field stock.size material resolution camera
+        let mut pixels := #[]
+        for j in [:resolution] do
+          if !(← live) then return none
+          for i in [:resolution] do pixels := pixels.push (k.sample i j)
+        return some (StockRender.rgba pixels)
   let mut state := initial
   let mut nativeAvailable := !System.Platform.isEmscripten
   for _ in [:5] do
@@ -250,7 +260,7 @@ def progressive (stock : PackedStock) (material : String) (resolution : Nat)
       if !(← live) then return none
       let first := row*8
       let last := min width (first+8)
-      let tile ← if nativeAvailable then latticeTile stock resolution state.stride first last material else pure none
+      let tile ← if nativeAvailable then latticeTile stock resolution state.stride first last material camera else pure none
       if tile.isNone then nativeAvailable := false
       for j in [first:last] do
         if !(← live) then return none

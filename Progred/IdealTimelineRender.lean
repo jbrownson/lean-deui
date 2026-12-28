@@ -18,11 +18,16 @@ structure Key where
   graph : String
   sizeBits : UInt64
   resolution : Nat
+  angles : Progred.OrbitAngles
   rows : Array (Array UInt64)
   deriving DecidableEq
 
-def Key.of (r : Prelude.IdealTimelineRequest) (world : SweepRows) : Key :=
-  ⟨Symbolic.exportExpr r.field.expression,r.size.toBits,r.resolution,world.rows.toArray.map rowKey⟩
+def Key.of (r : Prelude.IdealTimelineRequest) (world : SweepRows)
+    (angles : Progred.OrbitAngles := .home) : Key :=
+  ⟨Symbolic.exportExpr r.field.expression,r.size.toBits,r.resolution,angles,world.rows.toArray.map rowKey⟩
+
+def Key.sameGeometry (a b : Key) : Bool :=
+  a.graph == b.graph && a.sizeBits == b.sizeBits && a.rows == b.rows
 
 /-- Only the proved classification interval and compiled binary64 lighting
 words are retained. Temporary boundary and normal probe data is released. -/
@@ -123,13 +128,18 @@ def init (key : Key) (world : SweepRows) (old : Option Entry) :
     Except String (Entry × Bool) := do
   if let some e := old then
     if e.key = key then return (e,true)
-  let scene ← compile world.rows ((old.map (·.scene.rows)).getD #[])
+  let scene : Scene ← match old with
+    | some e =>
+      if e.key.sameGeometry key then
+        pure {e.scene with reused := e.scene.rows.size}
+      else compile world.rows e.scene.rows
+    | none => compile world.rows
   return (⟨key,scene,Array.replicate (key.resolution*key.resolution) #[],0,0⟩,false)
 
-def rasterState (r : Prelude.IdealTimelineRequest) : ProgressiveRaster.State :=
+def rasterState (r : Prelude.IdealTimelineRequest) (camera : Progred.OrbitCamera := .home) : ProgressiveRaster.State :=
   let n := r.resolution
   let stride := if n ≥ 256 then 16 else if n ≥ 8 then 8 else 1
-  ⟨0,ProgressiveRaster.Kernel.of r.field.run r.size r.material n,n,stride,0,0,0,
+  ⟨0,ProgressiveRaster.Kernel.of r.field.run r.size r.material n camera,n,stride,0,0,0,
     Array.replicate (n*n) none,⟨Array.replicate (n*n) 0⟩,Array.replicate (n*n) none⟩
 
 /-- Render only the selected time. Exact final-lattice rays are reused
@@ -139,13 +149,14 @@ same selected spatial volume, not a heightfield or a guessed sign. -/
 def render (m : Memo) (r : Prelude.IdealTimelineRequest) (world : SweepRows)
     (requested : Option Nat) (live : IO Bool := pure true)
     (partialFrame : Nat → Nat → ByteArray → IO Unit := fun _ _ _ => pure ())
-    (draftOnly : Bool := false) (retainTemporal : Bool := true) :
-    IO (Option (Except String Rendered)) := do
+    (draftOnly : Bool := false) (retainTemporal : Bool := true)
+    (angles : Progred.OrbitAngles := .home) : IO (Option (Except String Rendered)) := do
   if !(← live) then return none
   if !finite r.size || !(r.size > 0) || r.size > coordinateLimit/4 ||
       r.resolution == 0 || r.resolution > 512 then return some (.error "Invalid ideal model bounds or resolution")
   let clock ← IO.monoNanosNow
-  let key := Key.of r world
+  let key := Key.of r world angles
+  let camera := Progred.OrbitCamera.of angles
   let retain := retainTemporal && key.graph.length ≤ 262144
   let prior := if retain then m.entry else none
   let .ok (initial,hit) := init key world prior | return some (.error "Invalid temporal sweep index")
@@ -156,7 +167,7 @@ def render (m : Memo) (r : Prelude.IdealTimelineRequest) (world : SweepRows)
   if !(← live) then return none
   let setupNs := (← IO.monoNanosNow)-clock
   let clock ← IO.monoNanosNow
-  let mut state := rasterState r
+  let mut state := rasterState r camera
   let mut resumed := 0
   if hit then
     if let some selected := m.selected then
@@ -192,15 +203,15 @@ def render (m : Memo) (r : Prelude.IdealTimelineRequest) (world : SweepRows)
         let keepHistory := retain && (r.resolution ≤ 160 ||
           (ProgressiveRaster.onLattice 4 i && ProgressiveRaster.onLattice 4 j))
         let computed := do
-          let o := origin r.size r.resolution i j
+          let o := origin r.size r.resolution i j camera
           if keepHistory then
-            let cert ← anchor entry.scene base o direction (r.size*0.95) completed
-            let ray ← attachNormal entry.scene base cert r.size
+            let cert ← anchor entry.scene base o camera.direction (r.size*0.95) completed
+            let ray ← attachNormal entry.scene base cert r.size camera.direction
             let compact := RayInterval.of ray
             return (compact.light completed,some compact)
           else
-            let cert ← selectedAnchor entry.scene base o direction (r.size*0.95) completed
-            return (← selectedLighting entry.scene base cert r.size completed,none)
+            let cert ← selectedAnchor entry.scene base o camera.direction (r.size*0.95) completed
+            return (← selectedLighting entry.scene base cert r.size completed camera.direction,none)
         match computed with
         | .ok (value,compact) =>
           light := value
@@ -210,7 +221,7 @@ def render (m : Memo) (r : Prelude.IdealTimelineRequest) (world : SweepRows)
           if fallback.isNone then
             let volume := (world.prefix completed).build
             fallback := some (ProgressiveRaster.Kernel.of (volume.field r.field.run)
-              r.size r.material r.resolution)
+              r.size r.material r.resolution camera)
           light := fallback.bind (fun kernel => kernel.sampleLight i j)
       let color := light.map (ProgressiveRaster.Lighting.shade state.kernel.base)
       state := {state with

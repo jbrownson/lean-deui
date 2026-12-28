@@ -1,6 +1,9 @@
 import Progred.Slicing
 open Progred CAD Additive
 
+/-- info: 'Progred.Additive.validateLayerOrder_exact' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Additive.validateLayerOrder_exact
+
 def check (b : Bool) (s : String) : IO Unit :=
   unless b do throw (IO.userError s)
 
@@ -95,6 +98,20 @@ def main : IO Unit := do
     check (a.a.id == .horizontal 0 0) "Unexpected saddle starting edge"
     check (a.b.id == if delta > 0 then .vertical 1 0 else .vertical 0 0)
       "Centre-sample ambiguity rule or zero tie changed"
+  -- The explicit policy, rather than the field centre, determines the
+  -- pairing in an ambiguous square. Default sampling is unchanged.
+  for delta in ([0.1,-0.1,0] : List Float) do
+    let saddle : CAD.Field := fun x y _ => x*y+delta
+    let sm ← require (samplePlane saddle ambiguous)
+    let inside ← require (cellEdgesWith .connectInside saddle sm 0 0)
+    let outside ← require (cellEdgesWith .connectOutside saddle sm 0 0)
+    let observed ← require (cellEdges saddle sm 0 0)
+    let explicit ← require (cellEdgesWith .sampleCenter saddle sm 0 0)
+    check (inside != outside && inside[0]!.b.id == .vertical 0 0 &&
+      outside[0]!.b.id == .vertical 1 0 && observed == explicit)
+      "Explicit saddle pairing or default compatibility failed"
+  check (failed (squareSliceWith (sphere 2) 5 0 16 3))
+    "Unknown contour selector did not fail"
   let badCenter : CAD.Field := fun x y _ => if x == 0 && y == 0 then 0/0 else x*y
   check (failed (slice badCenter ambiguous)) "Nonfinite ambiguous centre accepted"
   check (failed (squareSlice (fun _ _ _ => 0/0) 3 0 4)) "Nonfinite field accepted"
@@ -114,6 +131,19 @@ def main : IO Unit := do
   let allRows ← require (collectPaths [.ok normalHatch,.ok diagonal,.ok donutHatch])
   check (allRows.length == normalHatch.length+diagonal.length+donutHatch.length)
     "Layer collection flattened row breaks"
+  let review := fun n => (.ok [[⟨0,0,n.toFloat⟩,⟨1,0,n.toFloat⟩]] : CAD.PathAnswer)
+  let scheduled ← require (orderedLayerPaths 3 [2,0,2,1] review)
+  check ((scheduled.map fun row => row.head!.z) == [2,0,2,1] &&
+    (pathSegments scheduled).length == 4)
+    "Authored review order, multiplicity or independent path boundary was lost"
+  check (failed (orderedLayerPaths 3 [0,3] review) &&
+    failed (orderedLayerPaths 3 (List.replicate 17 0) review) &&
+    failed (orderedLayerPaths 0 [] review) &&
+    (← require (orderedLayerPaths 3 [] review)).isEmpty)
+    "Review accepted invalid/cumulative queue or rejected a valid empty queue"
+  let excessive := fun _ => (.ok (List.replicate 6000 [⟨0,0,0⟩,⟨1,0,0⟩]) : CAD.PathAnswer)
+  check (failed (orderedLayerPaths 3 [0,1] excessive))
+    "Combined review row budget was ignored"
   let deposit ← require (depositField disconnected 0.25)
   check (deposit (-1.5) 0 0 < 0 && deposit 0 0 0 > 0 && deposit 0 0 1 > 0)
     "Ideal deposit created a connecting or overextended capsule"
@@ -129,4 +159,45 @@ def main : IO Unit := do
       check (match actual,reference with
         | none,none => true | some a,some b => near a b 1e-7 | _,_ => false)
         "Accelerated ideal deposit differs from all-sweep maximum"
-  IO.println s!"Rectangle {edges.size} edges, rotated hatch, circle, annulus hole, three ambiguity policies, four-way branch, clipped/empty slices, finite budgets, layer slabs, disconnected ideal deposits and 900 upper-height parity samples checked."
+  let boundaries : List Float := [-3,-2.8,-2,-0.9,0,0.25,1.75,3]
+  let custom ← require (layerSlabsFromBoundaries boundaries)
+  check (custom.length == 7 && near custom[4]!.sampleZ 0.125 &&
+    custom.map (fun s => (s.lower.toBits,s.upper.toBits)) ==
+      (boundaries.zip boundaries.tail).map (fun (lo,hi) => (lo.toBits,hi.toBits)))
+    "Explicit variable layer boundary sequence was changed"
+  check (failed (layerSlabsFromBoundaries [0,1,0]) &&
+    failed (layerSlabsFromBoundaries [0,0,1]) &&
+    failed (layerSlabsFromBoundaries [0,1/0]) &&
+    failed (layerSlabsFromBoundaries [1e16,1e16+2]) &&
+    failed (layerSlabsFromBoundaries (List.replicate 514 0)))
+    "Invalid or precision-collapsed variable layer sequence accepted"
+  let isoLevels : List Float := [0,-0.1,-0.4,-0.1]
+  for policy in [:3] do
+    let shared ← require (squareSliceLevels (ring 4 2) 5 0 100 policy isoLevels)
+    check (shared.map (fun s => s.level.toBits) == isoLevels.map Float.toBits)
+      "Field level order or multiplicity changed"
+    for (s,l) in shared.zip isoLevels do
+      let direct ← require (squareSliceWith (fun x y z => ring 4 2 x y z-l) 5 0 100 policy)
+      let bits := fun (r : Slice) => r.contours.paths.map fun c =>
+        (c.closed,c.points.map fun p => (p.x.toBits,p.y.toBits,p.z.toBits))
+      check (s.sample.touchesBoundary == direct.touchesBoundary &&
+        s.sample.contours.branches == direct.contours.branches && bits s.sample == bits direct)
+        "Shared level slice differs from separate actual shifted-field samples"
+      check (s.sample.contours.paths.length == 2 && s.sample.contours.closed)
+        "Shared annulus level lost a contour"
+    let all ← require (levelContours (.ok shared))
+    check (all.length == 8 && failed (levelSliceAt (.ok shared) 4))
+      "Level contour order or selected-index guard failed"
+  check (failed (squareSliceLevels (ring 4 2) 5 0 100 0 [0/0]) &&
+    failed (squareSliceLevels (ring 4 2) 5 0 100 0 (List.replicate 17 0)) &&
+    failed (squareSliceLevels (fun _ _ _ => 1e308) 5 0 10 0 [-1e308]) &&
+    failed (sampleScheduledLevels (ring 4 2) 5 100 0 (.ok custom) 7 isoLevels) &&
+    (← require (squareSliceLevels (ring 4 2) 5 0 100 0 [])).isEmpty)
+    "Invalid or unbounded isovalue sequence accepted"
+  let checker : CAD.Field := fun x y _ =>
+    if x.round.toInt64.toInt % 2 == y.round.toInt64.toInt % 2 then -1 else 1
+  let dense := squareSliceLevels checker 32 0 64 1 (List.replicate 16 0)
+  check (match dense with
+    | .error message => message.contains "Contour level sequence exceeded"
+    | _ => false) "Cumulative contour-level retention budget was ignored"
+  IO.println s!"Rectangle {edges.size} edges, rotated hatch, circle, annulus hole, three ambiguity policies, four-way branch, clipped/empty slices, finite budgets, layer slabs, disconnected ideal deposits and 900 upper-height parity samples, variable boundaries and exact shared contour levels checked."

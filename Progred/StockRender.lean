@@ -135,9 +135,11 @@ structure Axis where
     let i := u.toUInt64.toNat
     ⟨true,i,min (s.n-1) (i+1),u-i.toFloat⟩
 
-@[inline] private def at_ (s : PackedStock) (i j : Nat) : Float :=
-  let k := j*s.n+i
+@[inline] def PackedStock.readIndex (s : PackedStock) (k : Nat) : Float :=
   if h : k < s.heights.size then s.heights.get k h else -s.size
+
+@[inline] private def at_ (s : PackedStock) (i j : Nat) : Float :=
+  s.readIndex (j*s.n+i)
 
 @[inline] private def height (s : PackedStock) (a b : Axis) : Float :=
   if !a.valid || !b.valid then -s.size
@@ -159,6 +161,58 @@ finite-difference sampling remain untouched. -/
     let az := axis s z
     max (Float.abs x-height s ay az)
       (max (Float.abs y-height s az ax) (Float.abs z-height s ax ay))
+
+/-- Exact packed height indices read by this bilinear pair. The invalid
+pair has a constant height and reads no packed value. Keep even repeated
+or zero-weight inputs: the field's Float operation order is unchanged. -/
+def PackedStock.pairIndices (s : PackedStock) (x y : Float) : List Nat :=
+  let a := axis s x
+  let b := axis s y
+  if !a.valid || !b.valid then []
+  else [b.i*s.n+a.i,b.i*s.n+a.next,b.next*s.n+a.i,b.next*s.n+a.next]
+
+private theorem axis_eq (s t : PackedStock) (x : Float)
+    (sz : s.size = t.size) (n : s.n = t.n) : axis s x = axis t x := by
+  simp [axis,sz,n]
+
+/-- Equal actual values at precisely the pair's support are sufficient for
+the existing bilinear operation to return exactly the same value. The
+runtime compares packed IEEE words and separately tests that boundary. -/
+theorem pairHeight_eq_of_support (s t : PackedStock) (x y : Float)
+    (sz : s.size = t.size) (n : s.n = t.n)
+    (h : ∀ i ∈ s.pairIndices x y, s.readIndex i = t.readIndex i) :
+    height s (axis s x) (axis s y) = height t (axis t x) (axis t y) := by
+  rw [← axis_eq s t x sz n, ← axis_eq s t y sz n]
+  by_cases invalid : (! (axis s x).valid || !(axis s y).valid) = true
+  · simp [height,invalid,sz]
+  · let a := axis s x
+    let b := axis s y
+    have h₁ := h (b.i*s.n+a.i) (by simp [PackedStock.pairIndices,a,b,invalid])
+    have h₂ := h (b.i*s.n+a.next) (by simp [PackedStock.pairIndices,a,b,invalid])
+    have h₃ := h (b.next*s.n+a.i) (by simp [PackedStock.pairIndices,a,b,invalid])
+    have h₄ := h (b.next*s.n+a.next) (by simp [PackedStock.pairIndices,a,b,invalid])
+    simp [height,at_,invalid,← n,a,b,h₁,h₂,h₃,h₄]
+
+def PackedStock.support (s : PackedStock) (x y z : Float) : List Nat :=
+  s.pairIndices y z ++ s.pairIndices z x ++ s.pairIndices x y
+
+/-- A point whose three paired support sets read the same values evaluates
+to the same scalar, with no change to the original Float arithmetic. -/
+theorem PackedStock.field_eq_of_support (s t : PackedStock) (x y z : Float)
+    (sz : s.size = t.size) (n : s.n = t.n)
+    (h : ∀ i ∈ s.support x y z, s.readIndex i = t.readIndex i) :
+    s.field x y z = t.field x y z := by
+  have hyz := pairHeight_eq_of_support s t y z sz n
+    (fun i hi => h i (by simp [PackedStock.support,hi]))
+  have hzx := pairHeight_eq_of_support s t z x sz n
+    (fun i hi => h i (by simp [PackedStock.support,hi]))
+  have hxy := pairHeight_eq_of_support s t x y sz n
+    (fun i hi => h i (by simp [PackedStock.support,hi]))
+  simp only [PackedStock.field]
+  rw [← sz,← n]
+  split
+  · rfl
+  · rw [hyz,hzx,hxy]
 
 structure Lighting where
   intensity : Float

@@ -71,6 +71,12 @@ unsafe def main (args : List String) : IO Unit := do
   let depositShape ← CamExport.eval rt doc "ideal deposit preview" [] (List Value) type
   checkGraph (layerShape.length > 4 && depositShape.length == 4)
     "Actual projection functions must render geometric layer and deposit"
+  checkGraph (match Prelude.reviewLayerIndices (Value.listOf [Value.text "2"]) with
+    | .error _ => true | _ => false) "Text queue silently coerced to a layer index"
+  checkGraph (match Prelude.reviewLayerIndices (Value.listOf [Value.f64 1.0]) with
+    | .error _ => true | _ => false) "Float queue silently coerced to a whole-number layer index"
+  checkGraph (match Prelude.reviewLayerIndices (Value.u64 2) with
+    | .error _ => true | _ => false) "Non-list queue silently coerced to an empty queue"
   let parsed ← GidText.parse (GidText.write doc Builtin.library)
   checkGraph (match parsed with | .ok d => d.root == doc.root && d.cells.toList == doc.cells.toList | _ => false)
     "Structured slice document roundtrip failed"

@@ -214,27 +214,34 @@ def fulfillOrbitCached (r : Prelude.AnalyticFieldRequest) (memo : AnalyticLightM
 
 /-- If a sampled proxy is unavailable or a cap is exceeded, active motion
 uses a small independent exact-ray draft, never an incorrect final. -/
-def orbitDraft (r : Prelude.AnalyticFieldRequest) (angles : OrbitAngles)
+def orbitDraftField (field : Unit → IO CAD.Field) (size : Float) (material : String)
+    (resolution : Nat) (angles : OrbitAngles)
     (surface : Option OrbitSurface.Surface) (live : IO Bool) : IO (Option (List Graphic)) := do
   if !(← live) then return none
-  if !valid r then return some invalid
+  if !CAD.finite size || !(size > 0) || resolution == 0 || resolution > 1024 then return some invalid
   let camera := OrbitCamera.of angles
-  let proxySize := min 288 (fallbackResolution r)
+  let proxySize := min 288 resolution
   if let some s := surface then
-    if let some bytes ← s.draw camera r.material proxySize then
+    if let some bytes ← s.draw camera material proxySize then
       if !(← live) then return none
       if let some image := Prelude.compactRaster 0 0 360 360 proxySize proxySize bytes then
         return some [image,.label (8*16) (17*16) "Mesh preview · release for detail" 11 0xd4e6f0]
-  let f := (← NativeExactField.prepare r.field).getD r.field.run
-  let n := min 32 r.resolution
-  let k := ProgressiveRaster.Kernel.of f r.size r.material n camera
+  let f ← field ()
+  let n := min 32 resolution
+  let k := ProgressiveRaster.Kernel.of f size material n camera
   let mut lights := #[]
   for j in [:n] do
     if !(← live) then return none
     for i in [:n] do lights := lights.push (k.sampleLight i j)
-  let bytes := ProgressiveRaster.recolor lights r.material
+  let bytes := ProgressiveRaster.recolor lights material
   if !(← live) then return none
   let some image := Prelude.compactRaster 0 0 360 360 n n bytes | return some invalid
   return some [image,.label (8*16) (17*16) s!"Ray draft · {n}² · release for detail" 11 0xd4e6f0]
+
+def orbitDraft (r : Prelude.AnalyticFieldRequest) (angles : OrbitAngles)
+    (surface : Option OrbitSurface.Surface) (live : IO Bool) : IO (Option (List Graphic)) := do
+  if !valid r then return some invalid
+  orbitDraftField (fun _ => do return (← NativeExactField.prepare r.field).getD r.field.run)
+    r.size r.material (fallbackResolution r) angles surface live
 
 end Progred.NativeField

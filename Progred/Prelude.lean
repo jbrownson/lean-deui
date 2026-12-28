@@ -639,6 +639,21 @@ def indexedMachiningProgram (f : CAD.Field) (stock radius stepover stepdown floo
 def invalidMachiningProgram (message : String) : CAD.ProgramResult := .error message
 
 
+/-- A review list comes from actual editable GID list elements. Unlike
+count, this does not coerce a malformed item, negative float or text to zero. -/
+def reviewLayerIndices (queue : Value) : Except String (List Nat) := do
+  let .list items := queue | throw "Review queue must be a list."
+  if items.size > 16 then throw "Review queue limited to 16 entries."
+  items.toList.mapM fun (_, item) =>
+    match item.u64? with
+    | some n => .ok n
+    | none => .error "Review queue needs whole-number layer indices."
+
+/-- Reusable strategy function over an explicitly authored review queue. -/
+def reviewLayerPaths (total : Nat) (queue : Value) (strategy : Nat → CAD.PathAnswer) :
+    CAD.PathAnswer := do
+  Additive.orderedLayerPaths total (← reviewLayerIndices queue) strategy
+
 private def additiveErrorMessage (r : Except String α) : String :=
   match r with | .error e => e | .ok _ => ""
 
@@ -669,6 +684,44 @@ def slicePathPreview (slice : Additive.SliceResult) (outline hatch : CAD.PathAns
     shapes := shapes.push (label 12 297 "Clipped sample window" 11 0xde5746)
   return shapes.toList
 
+/-- Display the exact contours by authored field-level order and one
+independently chosen hatch result. Colours identify the level indices,
+not physical shells or offsets; a failed hatch is labeled, never replaced
+by a plausible alternative. -/
+def levelPathPreview (levels : Additive.LevelSlicesResult) (hatchIndex : Nat)
+    (hatch : CAD.PathAnswer) : List Value := Id.run do
+  let .ok layers := levels | return [label 10 26 (additiveErrorMessage levels) 12 0xde5746]
+  let some first := layers.head? | return [label 10 26 "No contour levels in this review." 12 0xcadce9]
+  let g := first.sample.grid
+  let gx := g.xMax-g.xMin
+  let gy := g.yMax-g.yMin
+  let scale := 248/max gx gy
+  let centerX := (g.xMin+g.xMax)/2
+  let centerY := (g.yMin+g.yMax)/2
+  let uv := fun (p : CAD.Point) => point (180+(p.x-centerX)*scale) (132-(p.y-centerY)*scale)
+  let colors := #[0xeaf3f9,0xeba861,0xb6a7eb,0x90b6e3]
+  let mut shapes := #[rect 0 0 360 400 0x151d2c,
+    rect (180-gx*scale/2) (132-gy*scale/2) (gx*scale) (gy*scale) 0x263547]
+  for row in hatch.toOption.getD [] do
+    shapes := shapes.push (polyline (row.map uv) 1.1 0x7ccdc6)
+  for (layer,i) in layers.zipIdx do
+    let color := colors[i % colors.size]!
+    for row in layer.sample.contours.rows do
+      shapes := shapes.push (polyline (row.map uv) 1.5 color)
+    let x := 12+(i%4).toFloat*84
+    let y := 300+(i/4).toFloat*19
+    let flagged := layer.sample.touchesBoundary || !layer.sample.contours.closed
+    shapes := shapes.push (rect x (y-8) 9 6 color)
+    shapes := shapes.push (label (x+13) y
+      (s!"{i}: {layer.sample.contours.paths.length}" ++ if flagged then " !" else "") 11 0xcadce9)
+  shapes := shapes.push (label 12 281
+    s!"z {g.z} mm  ·  {layers.length} field levels  ·  hatch index {hatchIndex}" 12 0xcadce9)
+  let noteY := 301+((layers.length+3)/4).toFloat*19
+  shapes := shapes.push (label 12 noteY "Observed contour rows by index; ! = open/clipped/branch." 11 0x9fb5c7)
+  shapes := shapes.push (label 12 (noteY+16) "Field level values are not metric offsets." 11 0x9fb5c7)
+  if let .error e := hatch then shapes := shapes.push (label 12 (noteY+32) e 11 0xde5746)
+  return shapes.toList
+
 /-- Height-color projection of a true sampled ideal capsule union. The
 radius is just the geometric envelope used for visualization; there is
 no claim about actual extrusion, printability, bead widths or bonding. -/
@@ -697,5 +750,20 @@ def idealDepositPreview (paths : CAD.PathAnswer) (halfExtent radius : Float) (re
     label 12 278 s!"{rows.length} independent paths · ideal capsule union" 12 0xcadce9,
     label 12 295 "Upper height only; not a printer or bead-flow simulation." 11 0x9fb5c7]
 
+
+/-- An ordered review and geometric upper-height union, with both derived
+from the same authored list and path result. The union itself is independent
+of order; repeated layers are inspection steps, not extra extrusion. -/
+def layerQueuePreview (queue : Value) (paths : CAD.PathAnswer)
+    (halfExtent radius : Float) (resolution : Nat) : List Value :=
+  let image := idealDepositPreview paths halfExtent radius resolution
+  let order := match reviewLayerIndices queue with
+    | .error _ => []
+    | .ok indices =>
+      let line := fun xs => String.intercalate ", " (xs.map toString)
+      [label 12 315 (if indices.isEmpty then "Review order: empty" else
+        "Review order: " ++ line (indices.take 8)) 12 0xcadce9] ++
+      (if indices.length > 8 then [label 12 332 (line (indices.drop 8)) 12 0xcadce9] else [])
+  image ++ [rect 0 304 360 36 0x263547] ++ order
 
 end Progred.Prelude

@@ -22,6 +22,7 @@ inductive Example where
   | evidence
   | editorSource
   | programmableSlice
+  | adaptiveSlice
   | wovenOrb
   | idealTimeline
   deriving DecidableEq, Repr, Inhabited
@@ -123,6 +124,7 @@ def label : Command → String
   | .example .evidence => "Evidence Map"
   | .example .editorSource => "Read the editor source"
   | .example .programmableSlice => "Programmable slicing"
+  | .example .adaptiveSlice => "Variable layers and contour levels"
   | .example .idealTimeline => "Ideal swept-volume timeline"
   | .example .wovenOrb => "Woven orb · implicit field"
 
@@ -170,6 +172,7 @@ def shortcut : Command → Char × Bool
   | .example .evidence => ('0', false)
   | .example .editorSource => ('i', false)
   | .example .programmableSlice => ('7', true)
+  | .example .adaptiveSlice => ('6', true)
   | .example .idealTimeline => ('9', true)
   | .example .wovenOrb => ('8', true)
 
@@ -206,7 +209,7 @@ def all : List Menu := [
     .command .splitPane, .command .switchPane, .command .openBeside, .separator, .command .collapse, .command .expand]⟩,
   ⟨"Navigate", [.command .goBack, .command .goDefinition, .command .findUses,
     .command .fieldDefinition, .separator, .command .browseOutline, .command .browseCells, .separator, .command .editKind]⟩,
-  ⟨"Examples", [.command (.example .tour), .command (.example .projections), .command (.example .tree), .command (.example .fidgetCube), .command (.example .idealTimeline), .command (.example .wovenOrb), .command (.example .programmableSlice), .separator, .command (.example .nonogram), .command (.example .evidence), .command (.example .editorSource)]⟩]
+  ⟨"Examples", [.command (.example .tour), .command (.example .projections), .command (.example .tree), .command (.example .fidgetCube), .command (.example .idealTimeline), .command (.example .wovenOrb), .command (.example .programmableSlice), .command (.example .adaptiveSlice), .separator, .command (.example .nonogram), .command (.example .evidence), .command (.example .editorSource)]⟩]
 
 /-- A menu's commands, in order. An entry is counted among these: the
 lines between aren't entries to be on. -/

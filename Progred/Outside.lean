@@ -3,6 +3,8 @@ import Progred.IdealField
 import Progred.IdealTimelineRender
 import Progred.StockRender
 import Progred.StockTimeline
+import Progred.StockOrbitSurface
+import Progred.IdealOrbitSurface
 import Progred.LeanData
 import Progred.Window
 import Progred.Completion
@@ -242,6 +244,18 @@ structure ViewQuery where
   orbiting : Bool := false
   deriving DecidableEq
 
+/-- Plain pointer input on the model drawing owns a view-local orbit; the
+same authored expression may appear more than once under the same view key.
+Keep the raster's true dimensions and do not make it an authored path. -/
+def orbitGraphics (v : ViewQuery) (gs : List Graphic) : List Graphic :=
+  if !gs.any (· matches .raster ..) then gs else
+    gs.map (fun g => match g with
+      | .raster .. => g.withLink (.orbitControl v.key v.camera)
+      | _ => g) ++ [.label (210*16) (345*16) "Drag · double-click reset" 11 0xd4e6f0]
+
+def nativeOrbitGraphics (q : ViewQuery) (gs : List Graphic) : List Graphic :=
+  if System.Platform.isEmscripten then gs else orbitGraphics q gs
+
 structure StockBaseMemo where
   entries : List (StockBaseKey × Array (Option Float)) := []
   hits : Nat := 0
@@ -257,6 +271,7 @@ structure StockBaseMemo where
   timelineBaseNs : Nat := 0
   timelinePrefixNs : Nat := 0
   timelineRasterNs : Nat := 0
+  orbit : OrbitSurface.Memo := {}
 
 /-- Four bounded entries: two sizes and the two original sampling lattices.
 Invalid sampling domains do not create entries; large graphs are sampled
@@ -450,6 +465,13 @@ def StockBaseMemo.askTimeline (m : StockBaseMemo) (r : Prelude.StockPreviewReque
   let prefixNs := (← IO.monoNanosNow)-t
   let t ← IO.monoNanosNow
   let stock := StockRender.PackedStock.of (CAD.symmetricStockFromGrid r.size n cut)
+  if !System.Platform.isEmscripten && q.orbiting then
+    let some (surface,orbit) ← StockOrbitSurface.ask next.orbit stock live | return none
+    let some draft ← NativeField.orbitDraftField (fun _ => pure stock.field)
+      r.size r.material resolution q.camera surface live | return none
+    let gs := orbitGraphics q (draft ++ timelineControls q completed total)
+    let rasterNs := (← IO.monoNanosNow)-t
+    return some (.ok gs,{next with orbit := orbit, timelineBaseNs := baseNs, timelinePrefixNs := prefixNs, timelineRasterNs := rasterNs})
   let publish := fun count totalPixels interim => do
     if let some p := progress then
       if ← live then
@@ -458,14 +480,14 @@ def StockBaseMemo.askTimeline (m : StockBaseMemo) (r : Prelude.StockPreviewReque
             [.label (8*16) (375*16) s!"Completed segments  {completed} / {total}" 12 0x37495d]
           else timelineControls q completed total
           let quality := NativeField.qualityBadge requestedResolution resolution (some count)
-          p.publish count totalPixels (image::controls ++ [quality])
-  let some finalBytes ← StockTimeline.progressive stock r.material resolution live publish | return none
+          p.publish count totalPixels (nativeOrbitGraphics q (image::controls ++ [quality]))
+  let some finalBytes ← StockTimeline.progressive stock r.material resolution live publish (OrbitCamera.of q.camera) | return none
   if !(← live) then return none
   let gs := stockShapes q completed total resolution finalBytes ++
     [NativeField.qualityBadge requestedResolution resolution]
   if gs.isEmpty then return some (.error [⟨0,"Invalid sampled stock raster"⟩],next)
   let rasterNs := (← IO.monoNanosNow)-t
-  return some (.ok gs,{next with
+  return some (.ok (nativeOrbitGraphics q gs),{next with
     timelineBaseNs := baseNs, timelinePrefixNs := prefixNs, timelineRasterNs := rasterNs})
 
 /-- A previous interactive answer may be kept across a pure camera gesture
@@ -493,16 +515,15 @@ structure Projections where
   viewAnswers : List (ViewAnswerKey × LayerAnswer) := []
   timelineRequests : Evaluation.Answers Prelude.StockPreviewRequest := []
   idealTimeline : IdealTimeline.Memo := {}
-  idealTimelineRequests : Evaluation.Answers Prelude.IdealTimelineRequest := []
-
-/-- Plain pointer input on the model drawing owns a view-local orbit; the
-same authored expression may appear more than once under the same view key.
-Keep the raster's true dimensions and do not make it an authored path. -/
-def orbitGraphics (v : ViewQuery) (gs : List Graphic) : List Graphic :=
-  if !gs.any (· matches .raster ..) then gs else
-    gs.map (fun g => match g with
-      | .raster .. => g.withLink (.orbitControl v.key v.camera)
-      | _ => g) ++ [.label (210*16) (345*16) "Drag · double-click reset" 11 0xd4e6f0]
+  idealOrbit : IdealOrbitSurface.Memo := {}
+  -- A typed request and its validated world sweep rows have identical
+  -- request ownership. Neither camera nor cursor changes rebuild them.
+  idealTimelineRequests : Evaluation.Answers (Prelude.IdealTimelineRequest × CAD.IdealSweep.SweepRows) := []
+  idealWorldHits : Nat := 0
+  idealPrepareNs : Nat := 0
+  idealSceneNs : Nat := 0
+  idealProxyNs : Nat := 0
+  idealDrawNs : Nat := 0
 
 /-- Decode once, on the worker. A malformed result fails just this layer.
 An optional absent result is cancellation, never a cacheable failure. -/
@@ -512,11 +533,13 @@ unsafe def runLayerMaybeProgress (rt : Run.Runtime) (cache : IO.Ref Projections)
     IO (Option LayerAnswer) := do
   let type := Lean.mkConst ``Prelude.LayerOutput
   let known ← cache.get
+  let knownIdeal := if view.isSome then known.idealTimelineRequests.find? (fun e => decide (e.1 = q))
+    else none
   let typed ← match known.timelineRequests.find? (fun e => decide (e.1 = q)), view with
     | some (_,r), some _ => pure (.ok (.stock r))
     | _,_ =>
-      match known.idealTimelineRequests.find? (fun e => decide (e.1 = q)),view with
-      | some (_,r),some _ => pure (.ok (.idealTimeline r))
+      match knownIdeal,view with
+      | some (_,(r,_)),some _ => pure (.ok (.idealTimeline r))
       | _,_ =>
         match known.analyticRequests.find? (fun e => decide (e.1 = q)),view with
         | some (_,r),some _ => pure (.ok (.analytic r))
@@ -572,11 +595,59 @@ unsafe def runLayerMaybeProgress (rt : Run.Runtime) (cache : IO.Ref Projections)
     let request := {authored with resolution := NativeField.presentationResolution authored.resolution}
     let live := (progress.map (·.isCurrent)).getD (pure true)
     if !(← live) then return none
-    let world ← match IdealTimeline.prepare request with
-      | .ok world => pure world
-      | .error e => return some (.ok (IdealField.invalid e))
+    let prepareClock ← IO.monoNanosNow
+    let world ← match knownIdeal with
+      | some (_,( _,world)) => pure world
+      | none => match IdealTimeline.prepare request with
+        | .ok world => pure world
+        | .error e => return some (.ok (IdealField.invalid e))
+    let prepareNs := (← IO.monoNanosNow)-prepareClock
+    let worldHit := if knownIdeal.isSome then 1 else 0
     let total := world.sweeps.length
     let completed := min total (view.bind (·.completed) |>.getD total)
+    let nativeView := if System.Platform.isEmscripten then none else view
+    let camera := (nativeView.map (·.camera)).getD .home
+    let decorate := fun gs => (nativeView.map fun v => orbitGraphics v gs).getD gs
+    let save := fun old : Projections =>
+      if view.isSome then ((q,(authored,world))::old.idealTimelineRequests.filter
+        (fun p => decide (p.1 ≠ q))).take 2 else old.idealTimelineRequests
+    if let some v := nativeView.filter (·.orbiting) then
+      let sceneClock ← IO.monoNanosNow
+      let key := IdealTimeline.Key.of request world camera
+      let scene : Except String IdealTimeline.Scene := match known.idealTimeline.entry with
+        | some e =>
+          if e.key.sameGeometry key then .ok e.scene
+          else IdealTimeline.compile world.rows e.scene.rows
+        | none => IdealTimeline.compile world.rows
+      let .ok scene := scene | return some (.ok (IdealField.invalid "Invalid world swept volume"))
+      let sceneNs := (← IO.monoNanosNow)-sceneClock
+      let clock ← IO.monoNanosNow
+      let some (surface,next) ← IdealOrbitSurface.ask known.idealOrbit request world scene completed live | return none
+      let proxyNs := (← IO.monoNanosNow)-clock
+      let clock ← IO.monoNanosNow
+      let some draft ← NativeField.orbitDraftField (fun _ => IdealOrbitSurface.field request scene completed)
+        request.size request.material request.resolution camera surface live | return none
+      let drawNs := (← IO.monoNanosNow)-clock
+      let install := fun old : Projections => {old with
+        idealOrbit := next
+        idealTimelineRequests := save old
+        idealWorldHits := old.idealWorldHits+worldHit
+        idealPrepareNs := prepareNs
+        idealSceneNs := sceneNs
+        idealProxyNs := proxyNs
+        idealDrawNs := drawNs}
+      match progress,generationLock with
+      | some p,some active =>
+        let installed ← active.atomically do
+          if (← get) != p.generation then return false
+          cache.modify install
+          return true
+        if !installed then return none
+      | _,_ =>
+        if !(← live) then return none
+        cache.modify install
+      return some (.ok (decorate (draft ++ timelineControls v completed total
+        "Ideal swept volume · not machine time")))
     let partialFrame := fun count all bytes => do
       if let some p := progress then
         if ← live then
@@ -586,19 +657,21 @@ unsafe def runLayerMaybeProgress (rt : Run.Runtime) (cache : IO.Ref Projections)
                   "Ideal swept volume · not machine time"
                 else [.label (8*16) (375*16) s!"Completed segments  {completed} / {total}" 12 0x37495d]
               | none => []
-            p.publish count all (image::controls ++ [
-              NativeField.qualityBadge authored.resolution request.resolution (some count)])
+            p.publish count all (decorate (image::controls ++ [
+              NativeField.qualityBadge authored.resolution request.resolution (some count)]))
     let some result ← IdealTimeline.render known.idealTimeline request world (some completed)
-        live partialFrame ((view.map (·.interactiveDraft)).getD false && request.resolution > 160) | return none
+        live partialFrame ((view.map (·.interactiveDraft)).getD false && request.resolution > 160) true camera | return none
     let .ok rendered := result | return some (.ok (IdealField.invalid "Invalid ideal timeline raster"))
     let some image := Prelude.compactRaster 0 0 360 360 request.resolution request.resolution rendered.bytes
       | return some (.ok (IdealField.invalid "Invalid ideal timeline raster"))
     let controls := (view.map fun v => timelineControls v rendered.completed rendered.total
       "Ideal swept volume · not machine time" (!rendered.complete)).getD []
     let install := fun old : Projections =>
-      let saved := if view.isSome then ((q,authored)::old.idealTimelineRequests.filter
-        (fun p => decide (p.1 ≠ q))).take 2 else old.idealTimelineRequests
-      {old with idealTimeline := rendered.memo,idealTimelineRequests := saved}
+      {old with
+        idealTimeline := rendered.memo
+        idealTimelineRequests := save old
+        idealWorldHits := old.idealWorldHits+worldHit
+        idealPrepareNs := prepareNs}
     match progress,generationLock with
     | some p,some active =>
       let installed ← active.atomically do
@@ -611,7 +684,7 @@ unsafe def runLayerMaybeProgress (rt : Run.Runtime) (cache : IO.Ref Projections)
       cache.modify install
     let quality := if rendered.complete then NativeField.qualityText authored.resolution request.resolution
       else s!"Draft · {Nat.sqrt rendered.samples}² of {request.resolution}²"
-    return some (.ok (image::controls ++ [.label (8*16) (17*16) quality 11 0xd4e6f0]))
+    return some (.ok (decorate (image::controls ++ [.label (8*16) (17*16) quality 11 0xd4e6f0])))
   | .ok (.idealSweep authored) =>
     let request := {authored with resolution := NativeField.presentationResolution authored.resolution}
     match progress with

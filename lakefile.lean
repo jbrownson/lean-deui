@@ -127,7 +127,7 @@ input_dir menuExampleFiles where
   filter := .fileName #[
     "tour.gid", "projections.gid", "iop-tree.gid", "fidget-cube.gid",
     "nonogram.gid", "evidence.gid", "editor-source.gid",
-    "programmable-slice.gid", "woven-orb.gid", "fidget-cube-ideal-timeline.gid"]
+    "programmable-slice.gid", "adaptive-slice.gid", "woven-orb.gid", "fidget-cube-ideal-timeline.gid"]
 
 input_file oddSquaresFile where
   path := "examples/odd-squares.gid"
@@ -399,6 +399,11 @@ lean_exe slicing_graph_check where
   root := `Spike.SlicingGraphCheck
   supportInterpreter := true
 
+/-- Actual native graph input, ordered slice review and exact preview. -/
+lean_exe slicing_editor_check where
+  root := `Spike.SlicingEditorCheck
+  supportInterpreter := true
+
 /-- Evaluate the authored textured implicit model and its parameter edits. -/
 lean_exe orb_check where
   root := `Spike.OrbCheck
@@ -457,6 +462,7 @@ lean_exe ideal_timeline_editor_check where
 lean_exe orbit_interaction_check where
   root := `Spike.OrbitInteractionCheck
   supportInterpreter := true
+
 /-- Edit the real sole-authority source through the headless native editor. -/
 lean_exe repository_bootstrap_check where
   root := `Spike.RepositoryBootstrapCheck
@@ -468,4 +474,20 @@ lean_exe repository_scrub_probe where
 /-- Exact source-compiler sharing and storage verification. Native only. -/
 lean_exe compiler_store_check where
   root := `Spike.CompilerStoreCheck
+  supportInterpreter := true
+
+lean_exe stock_angular_study where
+  root := `Spike.StockAngularStudy
+  supportInterpreter := true
+
+lean_exe ideal_angular_study where
+  root := `Spike.IdealAngularStudy
+  supportInterpreter := true
+
+lean_exe stock_orbit_editor_check where
+  root := `Spike.StockOrbitEditorCheck
+  supportInterpreter := true
+
+lean_exe ideal_locality_check where
+  root := `Spike.IdealLocalityCheck
   supportInterpreter := true

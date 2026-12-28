@@ -48,6 +48,7 @@ def main():
       ("examples/fidget-cube.gid",NATIVE,True),
       ("examples/evidence.gid",NATIVE,True),
       ("examples/programmable-slice.gid",NATIVE,True),
+      ("examples/adaptive-slice.gid",NATIVE,True),
       ("studies/wasm-port/browser-spike/editor.mjs",{"wasm"},False),
       ("studies/wasm-port/recovery/production-stock-transforms.json",{"wasm"},False),
       ("studies/browser-text/core.js",{"wasm"},False),

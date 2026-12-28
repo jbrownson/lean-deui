@@ -59,6 +59,41 @@ def into (at_ : Where) (steps : List Step) : Where := at_.map (· ++ steps)
 
 def ident (pre : String) (c : CellId) : Ident := mkIdent (Name.mkSimple (pre ++ c.hex))
 
+/-- The additive translation vocabulary is a small independent group.
+Keeping these syntax quotations out of the large general match avoids
+LCNF compilation growth; it does not change authored evaluation or dispatch. -/
+private def suppliedAdditive (name : String) (args : Array Term) : M Term := do
+  match name, args with
+  | "sample plane", #[a, b, c, d] => `((Progred.Additive.squareSlice $a $b $c $d))
+  | "sample plane with policy", #[a,b,c,d,e] => `((Progred.Additive.squareSliceWith $a $b $c $d $e))
+  | "review layer paths", #[total, queue, strategy] => `((Progred.Prelude.reviewLayerPaths $total $queue $strategy))
+  | "layer queue preview", #[queue, paths, extent, radius, resolution] =>
+    `((Progred.Prelude.layerQueuePreview $queue $paths $extent $radius $resolution))
+  | "boundary layer schedule", #[cuts] => `((Progred.Additive.layerSlabsFromBoundaries $cuts))
+  | "schedule layer count", #[schedule] => `((Progred.Additive.scheduleCount $schedule))
+  | "sample scheduled levels", #[f, extent, intervals, policy, schedule, index, levels] =>
+    `((Progred.Additive.sampleScheduledLevels $f $extent $intervals $policy $schedule $index $levels))
+  | "sample plane levels", #[f, extent, z, intervals, policy, levels] =>
+    `((Progred.Additive.squareSliceLevels $f $extent $z $intervals $policy $levels))
+  | "ordered level contours", #[a] => `((Progred.Additive.levelContours $a))
+  | "contour level at", #[a,b] => `((Progred.Additive.levelSliceAt $a $b))
+  | "level path preview", #[a,b,c] => `((Progred.Prelude.levelPathPreview $a $b $c))
+  | "invalid contour levels", #[msg] => `((Progred.Additive.invalidLevels $msg))
+  | "Layer Schedule", #[] => `(Progred.Additive.LayerScheduleResult)
+  | "Contour Levels", #[] => `(Progred.Additive.LevelSlicesResult)
+  | "slice contours", #[a] => `((Progred.Additive.contours $a))
+  | "scanline hatch", #[a, b, c, d] => `((Progred.Additive.infill $a $b $c $d))
+  | "combine paths", #[a, b] => `((Progred.Additive.appendPaths $a $b))
+  | "collect paths", #[a] => `((Progred.Additive.collectPaths $a))
+  | "layer count", #[a, b, c] => `((Progred.Additive.layerCount $a $b $c))
+  | "layer center", #[a, b, c, d] => `((Progred.Additive.layerCenter $a $b $c $d))
+  | "invalid slice", #[a] => `((Progred.Additive.invalidSlice $a))
+  | "Sampled Slice", #[] => `(Progred.Additive.SliceResult)
+  | "slice path preview", #[a, b, c] => `((Progred.Prelude.slicePathPreview $a $b $c))
+  | "ideal deposit preview", #[a, b, c, d] => `((Progred.Prelude.idealDepositPreview $a $b $c $d))
+  | _, _ => fail 0 s!"Lean has no function {name} of {args.size} arguments"
+
+
 /-- What a function Lean supplies is, of its arguments. -/
 def supplied (name : String) (args : Array Term) : M Term := do
   match name, args with
@@ -187,18 +222,7 @@ def supplied (name : String) (args : Array Term) : M Term := do
   | "invalid toolpaths", #[msg] => `((Progred.CAD.invalidRows $msg))
   | "Point 3D", #[] => `(Progred.CAD.Point)
   | "Toolpaths", #[] => `(Progred.CAD.PathAnswer)
-  | "sample plane", #[a, b, c, d] => `((Progred.Additive.squareSlice $a $b $c $d))
-  | "slice contours", #[a] => `((Progred.Additive.contours $a))
-  | "scanline hatch", #[a, b, c, d] => `((Progred.Additive.infill $a $b $c $d))
-  | "combine paths", #[a, b] => `((Progred.Additive.appendPaths $a $b))
-  | "collect paths", #[a] => `((Progred.Additive.collectPaths $a))
-  | "layer count", #[a, b, c] => `((Progred.Additive.layerCount $a $b $c))
-  | "layer center", #[a, b, c, d] => `((Progred.Additive.layerCenter $a $b $c $d))
-  | "invalid slice", #[a] => `((Progred.Additive.invalidSlice $a))
-  | "Sampled Slice", #[] => `(Progred.Additive.SliceResult)
-  | "slice path preview", #[a, b, c] => `((Progred.Prelude.slicePathPreview $a $b $c))
-  | "ideal deposit preview", #[a, b, c, d] => `((Progred.Prelude.idealDepositPreview $a $b $c $d))
-  | _, _ => fail 0 s!"Lean has no function {name} of {args.size} arguments"
+  | _, _ => suppliedAdditive name args
 
 variable (doc : Document) (lib : Library)
 

@@ -219,7 +219,7 @@ LEAN_EXPORT double progred_exact_field_sample(b_lean_obj_arg tape,double x,doubl
 // target-independent Lean fallback retains the same operation order.
 #if !defined(__EMSCRIPTEN__)
 typedef struct {double x,y,z;} st_P;
-typedef struct {const double *grid;unsigned n;double size;st_P color;} st_view;
+typedef struct {const double *grid;unsigned n;double size;st_P color,direction,right,up;} st_view;
 static inline double st_min_(double a,double b){return a<=b?a:b;}
 static inline double st_max_(double a,double b){return a<=b?b:a;}
 typedef struct {int valid,i,next;double weight;} st_Axis;
@@ -253,10 +253,10 @@ static const st_P st_direction={0.577350269,0.577350269,0.577350269},
 static st_P st_origin(const st_view *d,int i,int j,int res){
     double side=d->size*1.52,pixel=side/res;
     double u=-side/2+(i+0.5)*pixel,v=side/2-(j+0.5)*pixel;
-    return st_add(st_scale(st_right,u),st_scale(st_up,v));
+    return st_add(st_scale(d->right,u),st_scale(d->up,v));
 }
-static inline st_P st_pos(st_P o,double t){return st_add(o,st_scale(st_direction,t));}
-static inline int st_inside(const st_view *v,st_P o,double t){double f=st_field(v,st_pos(o,t));return f<=0;}
+static inline st_P st_pos(const st_view *v,st_P o,double t){return st_add(o,st_scale(v->direction,t));}
+static inline int st_inside(const st_view *v,st_P o,double t){double f=st_field(v,st_pos(v,o,t));return f<=0;}
 static double st_trace(const st_view *v,st_P o){
     double ext=v->size*0.95,upper=ext;
     if(st_inside(v,o,upper))return upper;
@@ -271,13 +271,13 @@ static double st_trace(const st_view *v,st_P o){
 }
 static uint32_t st_shade(const st_view *v,st_P o,double t){
     if(isnan(t))return 0xff2c1d15;
-    st_P p=st_pos(o,t);double e=v->size/2000;
+    st_P p=st_pos(v,o,t);double e=v->size/2000;
     st_P n=st_norm((st_P){
         st_field(v,(st_P){p.x+e,p.y,p.z})-st_field(v,(st_P){p.x-e,p.y,p.z}),
         st_field(v,(st_P){p.x,p.y+e,p.z})-st_field(v,(st_P){p.x,p.y-e,p.z}),
         st_field(v,(st_P){p.x,p.y,p.z+e})-st_field(v,(st_P){p.x,p.y,p.z-e})
     });
-    st_P light=st_norm((st_P){0.25,0.55,0.85}),half=st_norm(st_add(light,st_direction));
+    st_P light=st_norm((st_P){0.25,0.55,0.85}),half=st_norm(st_add(light,v->direction));
     double diffuse=st_max_(0,st_dot(n,light)),spec=st_max_(0,st_dot(n,half));
     double glossy=spec*spec*spec*spec*spec*spec*spec*spec;
     double intensity=0.22+0.70*diffuse;
@@ -303,7 +303,7 @@ LEAN_EXPORT lean_obj_res progred_stock_tile(b_lean_obj_arg heights,double size,
   const double *grid=lean_float_array_cptr(heights);
   for(size_t k=0;k<(size_t)n*n;k++)
     if(!isfinite(grid[k])||fabs(grid[k])>1e100)return failure("Unsupported stock height");
-  st_view v={grid,n,size,{r,g,b}};
+  st_view v={grid,n,size,{r,g,b},st_direction,st_right,st_up};
   size_t bytes=(size_t)(last-first)*res*4;
   lean_object *result=lean_alloc_sarray(1,bytes,bytes);
   uint8_t *dst=lean_sarray_cptr(result);
@@ -319,12 +319,12 @@ LEAN_EXPORT lean_obj_res progred_stock_tile(b_lean_obj_arg heights,double size,
 
 // Compact batch of new final-lattice rays. Prior lattice coordinates are
 // omitted, not reshaded. The caller owns all previously visited samples.
-LEAN_EXPORT lean_obj_res progred_stock_lattice_tile(b_lean_obj_arg heights,double size,
+LEAN_EXPORT lean_obj_res progred_stock_camera_lattice_tile(b_lean_obj_arg heights,double size,
     uint32_t n,uint32_t res,uint32_t stride,uint32_t first,uint32_t last,
-    double r,double g,double b,lean_obj_arg world) {
+    double r,double g,double b,double dx,double dy,double dz,double rx,double ry,double rz,double ux,double uy,double uz,lean_obj_arg world) {
   (void)world;
 #if defined(__EMSCRIPTEN__)
-  (void)heights;(void)size;(void)n;(void)res;(void)stride;(void)first;(void)last;(void)r;(void)g;(void)b;
+  (void)heights;(void)size;(void)n;(void)res;(void)stride;(void)first;(void)last;(void)r;(void)g;(void)b;(void)dx;(void)dy;(void)dz;(void)rx;(void)ry;(void)rz;(void)ux;(void)uy;(void)uz;
   return failure("Stock lattice tiles unavailable on this target");
 #else
   if(n!=64 || res==0 || res>512 || !stride || stride>16 || (stride&(stride-1)) ||
@@ -335,7 +335,11 @@ LEAN_EXPORT lean_obj_res progred_stock_lattice_tile(b_lean_obj_arg heights,doubl
   const double *grid=lean_float_array_cptr(heights);
   for(size_t k=0;k<(size_t)n*n;k++)
     if(!isfinite(grid[k])||fabs(grid[k])>1e100)return failure("Unsupported stock height");
-  st_view v={grid,n,size,{r,g,b}};
+  st_P d={dx,dy,dz},right={rx,ry,rz},up={ux,uy,uz};
+  if(!isfinite(st_dot(d,d))||!isfinite(st_dot(right,right))||!isfinite(st_dot(up,up))||
+     st_dot(d,d)>2||st_dot(right,right)>2||st_dot(up,up)>2)
+    return failure("Unsupported stock camera");
+  st_view v={grid,n,size,{r,g,b},d,right,up};
   size_t bytes=(size_t)(last-first)*width*4;
   lean_object *result=lean_alloc_sarray(1,bytes,bytes);
   uint8_t *dst=lean_sarray_cptr(result);
@@ -353,6 +357,14 @@ LEAN_EXPORT lean_obj_res progred_stock_lattice_tile(b_lean_obj_arg heights,doubl
   }
   return lean_io_result_mk_ok(result);
 #endif
+}
+
+LEAN_EXPORT lean_obj_res progred_stock_lattice_tile(b_lean_obj_arg heights,double size,
+    uint32_t n,uint32_t res,uint32_t stride,uint32_t first,uint32_t last,
+    double r,double g,double b,lean_obj_arg world) {
+  return progred_stock_camera_lattice_tile(heights,size,n,res,stride,first,last,r,g,b,
+    0.577350269,0.577350269,0.577350269,0.707106781,-0.707106781,0,
+    -0.40824829,-0.40824829,0.81649658,world);
 }
 
 // Native-only interactive surface proxy. Input is a Lean-owned, bounded

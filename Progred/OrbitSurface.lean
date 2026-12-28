@@ -11,14 +11,31 @@ open Progred
 def latticeWidth : Nat := 33
 def refinedWidth : Nat := 65
 
+/-- These are genuinely different model-space scalar sources. Do not use
+a symbolic expression key for a sampled height grid or a time-selected
+world sweep. Keys record only actual immutable inputs, not a camera. -/
+inductive Source where
+  | analytic (graph : String)
+  | sampledStock (n : Nat) (packedHeights : Array UInt64)
+  | idealVolume (baseGraph : String) (worldRows : Array (Array UInt64)) (completed : Nat)
+  deriving DecidableEq
+
 structure Key where
-  graph : String
+  source : Source
   sizeBits : UInt64
   latticeWidth : Nat
   deriving DecidableEq
 
 def Key.of (f : Symbolic.Field) (size : Float) : Key :=
-  ⟨Symbolic.exportExpr f.expression,size.toBits,OrbitSurface.latticeWidth⟩
+  ⟨.analytic (Symbolic.exportExpr f.expression),size.toBits,OrbitSurface.latticeWidth⟩
+
+def Key.canRetain (key : Key) : Bool :=
+  match key.source with
+  | .analytic graph => graph.length ≤ 262144
+  | .sampledStock n heights => n > 0 && n ≤ 128 && heights.size == n*n
+  | .idealVolume graph rows _ =>
+    graph.length ≤ 262144 && rows.size ≤ 4096 &&
+      rows.foldl (fun n row => n+row.size) 0 ≤ 262144
 
 structure Lattice where
   owner : Key
@@ -84,7 +101,7 @@ theorem previousFor_key (key : Key) (previous : Option Lattice) (l : Lattice)
     simp [previousFor] at h
     exact h.2
 
-private def samplePrepared (owner : Key) (f : CAD.Field) (size : Float) (n : Nat) (live : IO Bool)
+def samplePrepared (owner : Key) (f : CAD.Field) (size : Float) (n : Nat) (live : IO Bool)
     (prior : Option Lattice := none) : IO (Option Lattice) := do
   if !(validSize size) || n < 2 || n > 65 then return none
   let previous := previousFor owner prior
@@ -114,7 +131,7 @@ def samples (f : Symbolic.Field) (size : Float) (n : Nat) (live : IO Bool)
 private def read32 (b : ByteArray) (i : Nat) : Nat :=
   b[i]!.toNat + 256*b[i+1]!.toNat + 65536*b[i+2]!.toNat + 16777216*b[i+3]!.toNat
 
-private def mesh (lattice : Lattice) (live : IO Bool) : IO (Option Surface) := do
+def mesh (lattice : Lattice) (live : IO Bool) : IO (Option Surface) := do
   if !(← live) then return none
   if h : lattice.values.size = lattice.width^3 then
     try
@@ -138,17 +155,23 @@ Compare mixed cubes to occupied corner samples: this is an empirical
 quality heuristic, not a certificate. Coarse samples are reused at the
 exact nested positions. A capped finer mesh never destroys the valid
 coarse one; the released exact renderer always uses the original field. -/
+def buildPrepared (key : Key) (field : CAD.Field) (size : Float)
+    (live : IO Bool) (allowRefine : Bool := true) : IO (Option Surface) := do
+  if System.Platform.isEmscripten || !(← live) then return none
+  let some lattice ← samplePrepared key field size key.latticeWidth live | return none
+  let some coarse ← mesh lattice live | return none
+  if allowRefine && key.latticeWidth == latticeWidth &&
+      coarse.mixedCells > coarse.insideSamples && (← live) then
+    if let some fine ← samplePrepared key field size refinedWidth live (some lattice) then
+      if let some refined ← mesh fine live then return some refined
+  if !(← live) then return none
+  return some coarse
+
 def build (f : Symbolic.Field) (size : Float) (live : IO Bool) : IO (Option Surface) := do
   if System.Platform.isEmscripten || !(← live) then return none
   let key := Key.of f size
   let f := (← NativeExactField.prepare f).getD f.run
-  let some lattice ← samplePrepared key f size latticeWidth live | return none
-  let some coarse ← mesh lattice live | return none
-  if coarse.mixedCells > coarse.insideSamples && (← live) then
-    if let some fine ← samplePrepared key f size refinedWidth live (some lattice) then
-      if let some refined ← mesh fine live then return some refined
-  if !(← live) then return none
-  return some coarse
+  buildPrepared key f size live
 
 def Surface.draw (s : Surface) (camera : OrbitCamera) (material : String)
     (n : Nat := 288) : IO (Option ByteArray) := do
@@ -193,21 +216,27 @@ structure Memo where
 /-- At most two complete lattices and two packed meshes are kept; an obsolete
 generation may not install new entries. The representation contains only
 samples from one field and no camera-dependent data. -/
-def Memo.ask (m : Memo) (f : Symbolic.Field) (size : Float) (live : IO Bool) :
-    IO (Option (Option Surface × Memo)) := do
+def Memo.askWith (m : Memo) (key : Key) (live : IO Bool)
+    (build : List Entry → IO (Option Surface)) : IO (Option (Option Surface × Memo)) := do
   if !(← live) then return none
-  if System.Platform.isEmscripten || !validSize size then return some (none,m)
-  let key := Key.of f size
-  -- An unretainable expression would rebuild its mesh on every camera
-  -- move. Skip the proxy instead of defeating the interactive budget.
-  if key.graph.length > 262144 then return some (none,m)
+  if System.Platform.isEmscripten || !key.canRetain then return some (none,m)
   if let some e := find key m.entries then
     return some (e.surface,{m with
       entries := (e::m.entries.filter (·.key != key)).take 2
       hits := m.hits+1})
-  let result ← build f size live
+  let made ← build m.entries
   if !(← live) then return none
+  -- A source-specific builder may transfer exact samples only after it
+  -- has justified their new owner. Refuse a mismatched lattice at this
+  -- boundary as well as checking the entry key during retrieval.
+  let result := made.filter (fun s => decide (s.lattice.owner = key))
   let entries := (⟨key,result⟩::m.entries).take 2
   return some (result,{m with entries, misses := m.misses+1})
+
+def Memo.ask (m : Memo) (f : Symbolic.Field) (size : Float) (live : IO Bool) :
+    IO (Option (Option Surface × Memo)) := do
+  if !(← live) then return none
+  if !validSize size then return some (none,m)
+  m.askWith (Key.of f size) live (fun _ => build f size live)
 
 end Progred.OrbitSurface

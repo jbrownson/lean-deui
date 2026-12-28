@@ -295,12 +295,12 @@ def direction : Point := ⟨0.577350269,0.577350269,0.577350269⟩
 
 /-- The exact normal/light calculation, factored from the six scalar
 streams; material is deliberately absent. -/
-def lightFrom (streams : Array ScalarHistory) (k : Nat) : Lighting :=
+def lightFrom (streams : Array ScalarHistory) (k : Nat) (viewDirection : Point := direction) : Lighting :=
   let at_ := fun i => (streams[i]?.map (·.at k)).getD 0
   let n := (Point.mk (at_ 0-at_ 1) (at_ 2-at_ 3) (at_ 4-at_ 5)).normalized
   let light := (Point.mk 0.25 0.55 0.85).normalized
   let diffuse := max 0 (n.dot light)
-  let halfVector := (light.add direction).normalized
+  let halfVector := (light.add viewDirection).normalized
   let spec := max 0 (n.dot halfVector)
   let glossy := spec*spec*spec*spec*spec*spec*spec*spec
   ⟨0.22+0.70*diffuse,glossy⟩
@@ -308,18 +308,18 @@ def lightFrom (streams : Array ScalarHistory) (k : Nat) : Lighting :=
 def sameLighting (a b : Lighting) : Bool :=
   a.intensity.toBits == b.intensity.toBits && a.glossy.toBits == b.glossy.toBits
 
-def compileLights (streams : Array ScalarHistory) (interval : Interval) :
-    Except String (Array LightingEvent) := do
+def compileLights (streams : Array ScalarHistory) (interval : Interval)
+    (viewDirection : Point := direction) : Except String (Array LightingEvent) := do
   if streams.any (·.overflow) || streams.size != 6 || streams.foldl (fun n s => n+s.events.size) 0 > 32768 then
     throw "Normal envelope event budget"
   let times := streams.toList.flatMap (fun s => s.events.toList.map (·.completed))
   let times := (times.filter fun k => interval.since < k && k < interval.endExclusive).mergeSort (· ≤ ·)
-  let mut last := lightFrom streams interval.since
+  let mut last := lightFrom streams interval.since viewDirection
   let mut events : Array LightingEvent := #[⟨interval.since,last⟩]
   let mut previous := interval.since
   for k in times do
     if k == previous then continue
-    let l := lightFrom streams k
+    let l := lightFrom streams k viewDirection
     if !sameLighting last l then
       if events.size ≥ 4096 then throw "Lighting event budget"
       events := events.push ⟨k,l⟩
@@ -333,8 +333,8 @@ structure AnchoredRay where
   lights : Array LightingEvent
   deriving Inhabited
 
-def attachNormal (scene : Scene) (base : Field) (cert : Certificate) (size : Float) :
-    Except String AnchoredRay := do
+def attachNormal (scene : Scene) (base : Field) (cert : Certificate) (size : Float)
+    (viewDirection : Point := direction) : Except String AnchoredRay := do
   let some hit := cert.hit | return ⟨cert,#[],#[]⟩
   let p := hit.insidePoint
   let e := size/2000
@@ -345,14 +345,14 @@ def attachNormal (scene : Scene) (base : Field) (cert : Certificate) (size : Flo
     let b := base.at p
     if !boundedPoint p || !finite b then throw "Invalid normal probe"
     streams := streams.push (scene.scalar b p)
-  let lights ← compileLights streams cert.valid
+  let lights ← compileLights streams cert.valid viewDirection
   return ⟨cert,streams,lights⟩
 
 /-- For fine display rays whose future interval will not be retained,
 reuse the exact anchored hit but evaluate only the six selected scalar
 probes. No time-stream allocation, and no changed shading arithmetic. -/
 def selectedLighting (scene : Scene) (base : Field) (cert : Certificate) (size : Float)
-    (k : Nat) : Except String (Option Lighting) := do
+    (k : Nat) (viewDirection : Point := direction) : Except String (Option Lighting) := do
   let some hit := cert.hit | return none
   let p := hit.insidePoint
   let e := size/2000
@@ -363,10 +363,10 @@ def selectedLighting (scene : Scene) (base : Field) (cert : Certificate) (size :
     let b := base.at p
     if !boundedPoint p || !finite b then throw "Invalid normal probe"
     streams := streams.push (⟨scene.selectedScalar b p k,#[],false⟩ : ScalarHistory)
-  return some (lightFrom streams k)
+  return some (lightFrom streams k viewDirection)
 
-def directLighting (ray : AnchoredRay) (k : Nat) : Option Lighting :=
-  if ray.certificate.hit.isNone then none else some (lightFrom ray.normals k)
+def directLighting (ray : AnchoredRay) (k : Nat) (viewDirection : Point := direction) : Option Lighting :=
+  if ray.certificate.hit.isNone then none else some (lightFrom ray.normals k viewDirection)
 
 /-- Compact exact lighting words at temporal changes, no repeated normals
 or scalar-field arithmetic on a warm query. -/
@@ -386,9 +386,9 @@ def shade (ray : AnchoredRay) (material : String) (k : Nat) : Option Nat :=
 def directShade (ray : AnchoredRay) (material : String) (k : Nat) : Option Nat :=
   (directLighting ray k).map (Progred.ProgressiveRaster.Lighting.shade (materialColor material))
 
-def origin (size : Float) (res i j : Nat) : Point :=
-  let right : Point := ⟨0.707106781,-0.707106781,0⟩
-  let up : Point := ⟨-0.40824829,-0.40824829,0.81649658⟩
+def origin (size : Float) (res i j : Nat) (camera : Progred.OrbitCamera := .home) : Point :=
+  let right := camera.right
+  let up := camera.up
   let side := size*1.52
   let pixel := side/res.toFloat
   (right.scale (-side/2+(i.toFloat+0.5)*pixel)).add (up.scale (side/2-(j.toFloat+0.5)*pixel))

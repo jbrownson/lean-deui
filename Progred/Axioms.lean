@@ -1,6 +1,8 @@
 import Progred.Toolpaths
+import Progred.Slicing
 import Progred.StockTimeline
 import Progred.IdealTimelineRender
+import Progred.IdealLocality
 import Progred.CAD
 import Progred.Completion
 import Progred.Editor
@@ -1091,7 +1093,7 @@ or a new axiom. -/
 /-- info: 'Progred.OrbitCamera.of_home' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.OrbitCamera.of_home
 
-/-- info: 'Progred.OrbitSurface.find_key' depends on axioms: [propext] -/
+/-- info: 'Progred.OrbitSurface.find_key' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Progred.OrbitSurface.find_key
 
 /-- info: 'Progred.Model.orbitView_doc' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -1100,5 +1102,28 @@ or a new axiom. -/
 /-- info: 'Progred.OrbitSurface.Surface.mesh_bytes' does not depend on any axioms -/
 #guard_msgs in #print axioms Progred.OrbitSurface.Surface.mesh_bytes
 
-/-- info: 'Progred.OrbitSurface.previousFor_key' depends on axioms: [propext] -/
+/-- info: 'Progred.OrbitSurface.previousFor_key' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Progred.OrbitSurface.previousFor_key
+
+/-- info: 'Progred.StockRender.pairHeight_eq_of_support' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.StockRender.pairHeight_eq_of_support
+
+/-- info: 'Progred.StockRender.PackedStock.field_eq_of_support' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.StockRender.PackedStock.field_eq_of_support
+
+
+/-- info: 'Progred.IdealLocality.added_cannot_change' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Progred.IdealLocality.added_cannot_change
+
+/-- info: 'Progred.IdealLocality.removed_cannot_change' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Progred.IdealLocality.removed_cannot_change
+
+/-- info: 'Progred.Additive.validateLayerOrder_exact' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Additive.validateLayerOrder_exact
+
+
+/-- info: 'Progred.Additive.layerSlabsFromBoundaries_exact' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Additive.layerSlabsFromBoundaries_exact
+
+/-- info: 'Progred.Additive.sampleLevels_order' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Additive.sampleLevels_order

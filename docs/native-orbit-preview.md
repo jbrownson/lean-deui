@@ -74,12 +74,23 @@ Retaining truly conservative spatial certificates across rotated views
 is separate future work; the current lattice and indexed mesh already
 avoid reevaluating the field during camera movement.
 
-The first implementation covers all native analytic field requests,
-including complex non-cube implicit fields. Sampled stock and general
-oriented-swept-volume timelines retain their current camera and temporal
-sample semantics; arbitrary-camera support there must key their own
-selected geometry and typed history, not rotate an old picture or
-silently force the ideal field into the sampled display.
+Native analytic field previews, sampled symmetric stock and general
+oriented ideal swept-volume timelines now share the native orbit gesture.
+The latter two keep the temporal cursor independent of camera; the exact
+release traces the selected geometry at the chosen camera. Time playback
+and seeking do not eagerly mesh all prefixes. A selected sampled stock
+proxy begins at 65³; a subsequent orbit after a seek conservatively updates
+only corners whose three bilinear four-point supports read changed packed
+height words. A model-space ideal proxy uses the authored base expression
+and actual oriented sweep rows at the selected prefix, indexed by exact
+world rows; it retains the current 33³ mesh while orbiting, then updates
+only model-space corners whose changed chronological sweep interval may
+affect their old scalar. A 4³ block bound is conservative; uncertain
+points use the identical selected world field. Long jumps beyond 256
+sweeps lazily build a fresh selected lattice. A prepared set of checked
+world sweeps belongs to the exact typed evaluation request, independent
+of selected time/camera, and so is reused during motion. Two bounded proxy entries per
+model family and the independent temporal indexes remain view-local.
 
 ## Native verification
 
@@ -93,3 +104,21 @@ folded source section, focus loss, rapid supersession and reset, and a
 bounded no-mesh fallback. Kernel timings are separate from real editor
 pointer acknowledgement and accepted draft/final timings. This is not a
 physical SDL/Metal test on the user's Mac.
+
+The additional `lake build stock_orbit_editor_check` and
+`.lake/build/bin/stock_orbit_editor_check stock-orbit-evidence` exercise
+real selected-time native stock and ideal projection gestures, independent
+exact rotated release/seek/pause references and packed corner/indexed mesh
+parity under stock time changes. Same-camera interaction and exact final
+render are deliberately different fidelity stages.
+
+`lake build ideal_locality_check` and `.lake/build/bin/ideal_locality_check`
+compare exact corner bits and mesh bytes with an independently built
+world BVH on forward/reverse, long jumps and general asymmetric mixed
+radius/direction paths, including wrong owner and cancellation. The
+complete owner equality is kept outside the pure/noinline numeric worker
+to avoid Lean compiler specialization accidentally repeating it per point.
+
+The sampled-stock actual native orbit test also passes with
+`PROGRED_DISABLE_STOCK_TILE=1`, proving the pure rotated reference path;
+this deliberately slower portability path does not change geometry.

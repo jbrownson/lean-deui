@@ -42,7 +42,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p native-cam-evidence
-          lake build cad_check cam_memo_check column_check stock_memo_check stock_timeline_check progred_play progressive_input_check native_exact_field_check ideal_sweep_check ideal_timeline_core_check ideal_timeline_editor_check orbit_interaction_check progred_web 2>&1 | tee native-cam-evidence/build.log
+          lake build cad_check cam_memo_check column_check stock_memo_check stock_timeline_check progred_play progressive_input_check native_exact_field_check ideal_sweep_check ideal_timeline_core_check ideal_timeline_editor_check orbit_interaction_check stock_orbit_editor_check ideal_locality_check slicing_check slicing_graph_check slicing_editor_check progred_web 2>&1 | tee native-cam-evidence/build.log
           lake build 2>&1 | tee native-cam-evidence/laws.log
           .lake/build/bin/cam_memo_check examples/fidget-cube.gid 2>&1 | tee native-cam-evidence/memo.log
           .lake/build/bin/stock_memo_check examples/fidget-cube.gid 2>&1 | tee native-cam-evidence/stock-memo.log
@@ -55,10 +55,17 @@ jobs:
           .lake/build/bin/progred_play smoke 2>&1 | tee native-cam-evidence/editor-smoke.log
           .lake/build/bin/progred_play examples/evidence.gid append-test evidence 2>&1 | tee native-cam-evidence/evidence-append.log
           .lake/build/bin/progred_play examples/programmable-slice.gid append-test layers 2>&1 | tee native-cam-evidence/layer-append.log
+          .lake/build/bin/slicing_check 2>&1 | tee native-cam-evidence/slicing-kernel.log
+          .lake/build/bin/slicing_graph_check examples/programmable-slice.gid 2>&1 | tee native-cam-evidence/slicing-graph.log
+          .lake/build/bin/slicing_editor_check native-cam-evidence/additive 2>&1 | tee native-cam-evidence/slicing-editor.log
+          .lake/build/bin/slicing_editor_check adaptive native-cam-evidence/adaptive 2>&1 | tee native-cam-evidence/adaptive-editor.log
           .lake/build/bin/progred_play examples/nonogram.gid choice-test 49 2>&1 | tee native-cam-evidence/scalar-choice.log
           .lake/build/bin/progressive_input_check examples/fidget-cube.gid 2>&1 | tee native-cam-evidence/progressive.log
           .lake/build/bin/native_exact_field_check 2>&1 | tee native-cam-evidence/native-exact-field.log
           .lake/build/bin/orbit_interaction_check native-cam-evidence/orbit 2>&1 | tee native-cam-evidence/orbit.log
+          .lake/build/bin/stock_orbit_editor_check native-cam-evidence/stock-orbit 2>&1 | tee native-cam-evidence/stock-orbit.log
+          PROGRED_DISABLE_STOCK_TILE=1 .lake/build/bin/stock_orbit_editor_check native-cam-evidence/stock-orbit-fallback sampled 2>&1 | tee native-cam-evidence/stock-orbit-fallback.log
+          .lake/build/bin/ideal_locality_check 2>&1 | tee native-cam-evidence/ideal-locality.log
       - name: Separate native ideal surface, exact reference and live editor scene
         run: |
           set -euo pipefail
