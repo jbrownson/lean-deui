@@ -173,6 +173,22 @@ def heading (l : Look) (i : Nat) (menu : Menu) (opened : Bool) (barHeight : Nat)
       else []) ++
       [.text ⟨l.density.px 9,0⟩ .sans l.size Editor.chromeInk menu.label]
 
+/-- A quiet, single-occurrence action affordance in the reading gutter.
+The surrounding document geometry is unchanged. -/
+def contextButton (l : Look) (width : Pixels) (opened : Bool) : Box Target :=
+  let d := l.density
+  .marked (.menu Menu.contextIndex) <| l.band width 22 fun given =>
+    let radius := d.px 5
+    let bg := if opened then Editor.chromeSelected else Editor.paper
+    let inset := d.px 1
+    let area := rounded inset (inset - (given.ascent : Offset))
+      (given.width - d.px 2) (given.height - d.px 2) radius
+    let x : Offset := given.width.half
+    let y := (given.height.half : Offset) - given.ascent
+    let dots := [x - d.px 4, x, x + d.px 4].map fun at_ =>
+      Shape.fill (circle at_ y (d.px 1)) Editor.chromeInk
+    [.fill area bg, .stroke area (d.px 1) Editor.ruleColor] ++ dots
+
 /-- When the full bar cannot fit, Menu opens File. While open, the
 arrows on either side of the title visit the same menus as Left and Right. -/
 private def compactHeadings (l : Look) (room : Pixels) (m : Model) (back : Box Target) (canBack : Bool) (barHeight : Nat) : List (Box Target) :=
@@ -182,7 +198,7 @@ private def compactHeadings (l : Look) (room : Pixels) (m : Model) (back : Box T
       let label := shortened l width text
       (if active then [.fill (rounded 0 (-(given.ascent : Offset)) given.width given.height (d.px 5)) Editor.chromeSelected] else []) ++
         [.text ⟨(width - l.wide label).half,0⟩ .sans l.size Editor.chromeInk label]
-  match m.menu with
+  match m.menu.filter (fun p => p.1 != Menu.contextIndex) with
   | none =>
     let button := control 0 (min room (l.wide "Menu" + d.px 18)) "Menu"
     if canBack && button.natural.width + back.natural.width ≤ room then [button, back] else [button]
@@ -216,7 +232,13 @@ def menuBar (l : Look) (width : Pixels) (m : Model) (barHeight : Nat) : Box Targ
   let d := l.density
   let headings := Menu.all.zipIdx.map fun (menu, i) => heading l i menu (m.menu.map (·.1) == some i) barHeight
   let back := Box.marked (Target.menu Menu.backTag) <|
-    l.band (l.wide "← Back" + d.px 18) barHeight fun _ => [.text ⟨d.px 9,0⟩ .sans l.size Editor.chromeMuted "← Back"]
+    l.band (l.wide "Back" + d.px 31) barHeight fun _ =>
+      let y : Offset := -(l.size.part 35 100 : Offset)
+      let x : Offset := d.px 9
+      [Shape.stroke [.move ⟨x + d.px 9,y⟩, .line ⟨x,y⟩,
+        .move ⟨x + d.px 4,y - d.px 4⟩, .line ⟨x,y⟩, .line ⟨x + d.px 4,y + d.px 4⟩]
+        (d.px 1) Editor.chromeMuted,
+       .text ⟨d.px 22,0⟩ .sans l.size Editor.chromeMuted "Back"]
   let canBack := m.can .goBack
   let full := Box.row .baseline 0 (if canBack then back :: headings else headings)
   let inset := min (d.px 18) (width.part 1 20)
@@ -653,6 +675,7 @@ def promptCard (l : Look) (width height : Pixels) (m : Model) (p : Prompt) : Opt
       | .save => if narrow then "Save as" else "Save the document as"
       | .open_ => "Open a graph"
       | .import_ => "Import source"
+      | .attachLibrary => "Attach a static GID library"
     let header := if short && problem.isSome then message (problem.getD "") .error else message title .ink
     let errors := if short then [] else [message (problem.getD "") .error]
     some (card ([header, pathField l inside typed] ++ errors ++ [buttons saving.title]))

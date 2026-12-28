@@ -246,7 +246,7 @@ def edits (m : Model) : Model.Edit → List (Lists.Edit.of Parts)
       | none => [.update 0 [.write steps w]]
       | some _ => whole m.doc.root (after ())
     | _, _ => whole m.doc.root (after ())
-  | .change (.document d _) => Lists.diff Parts (entries m.doc.root) (entries d.root)
+  | .change (.document d _ _) => Lists.diff Parts (entries m.doc.root) (entries d.root)
   | _ => []
 
 /-- A write at an entry's position, or beneath it, is its part's edit. -/
@@ -352,7 +352,8 @@ theorem edits_ok (m : Model) (e : Model.Edit) :
             · simp only [edits, hn, entriesKey]; exact fieldEdit_ok _ _ hn k (.element p :: rel) w
           | .key k :: .key l :: rel => simp only [edits, hn]; exact fieldEdit_ok _ _ hn k (.key l :: rel) w
           | .element _ :: _ :: _ => simp only [edits, hn]; exact other _
-    | document d _ => exact Lists.diff_ok Parts _ _
+    | document d _ _ => exact Lists.diff_ok Parts _ _
+    | libraryView _ _ => rfl
     | select _ => rfl
     | folds _ => rfl
     | results _ => rfl
@@ -373,7 +374,7 @@ def viewEdits (m : Model) (e : Model.Edit) : List (Lists.Edit.of Parts) :=
     | .change (.select s) =>
       if replacingRoot m.selection = replacingRoot s then []
       else Lists.diff Parts m.viewEntries (e.apply m).viewEntries
-    | .change (.write ..) | .change (.document ..) | .change (.focus _) =>
+    | .change (.write ..) | .change (.document ..) | .change (.libraryView ..) | .change (.focus _) =>
       Lists.diff Parts m.viewEntries (e.apply m).viewEntries
     | _ => []
 
@@ -396,7 +397,7 @@ theorem viewEdits_ok (m : Model) (e : Model.Edit) :
             viewEntries m.doc m.extraLib.val s m.focus
           cases m.focus <;> simp [viewEntries, same]
         · exact Lists.diff_ok Parts _ _
-      | write _ _ | document _ _ | focus _ => exact Lists.diff_ok Parts _ _
+      | write _ _ | document _ _ _ | libraryView _ _ | focus _ => exact Lists.diff_ok Parts _ _
       | _ => rfl
 
 end Progred.Entries

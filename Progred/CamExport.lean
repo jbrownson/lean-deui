@@ -60,6 +60,10 @@ directory, precede the built-ins just as in the editor. Unlike a display
 trying to show whatever it can, an export fails if a declared library
 cannot be read, rather than silently using a lower-priority definition. -/
 def readLibrary (file : System.FilePath) (doc : Document) : IO Library := do
+  -- Static attachments carry a distinct validation policy. Do not route
+  -- them through this legacy trusted reader until its strict loader is shared.
+  if (doc.root.bind (·.field? Kinds.staticLibraries)).isSome then
+    throw (IO.userError "Static library attachments are supported by the editor; CAM export cannot validate that metadata yet.")
   let mut library : Library := []
   let parent := file.parent.getD "."
   for name in doc.libraryPaths do

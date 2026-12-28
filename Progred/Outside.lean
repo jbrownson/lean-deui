@@ -1,3 +1,4 @@
+import Progred.LibraryAttach
 import Progred.NativeField
 import Progred.IdealField
 import Progred.IdealTimelineRender
@@ -886,6 +887,10 @@ goes wrong reading or writing one is said, in a line. -/
 structure Files where
   read : String → IO (Except String String)
   write : String → String → IO (Except String Unit)
+  /-- Real paths on disk (including aliases/symlinks); virtual fixtures
+  may provide their own identity function. -/
+  canonical : String → IO (Except String String) :=
+    fun path => pure (.ok (System.FilePath.mk path).normalize.toString)
 
 /-- An error, as the line a prompt shows. -/
 def problemOf (e : IO.Error) : String := ((toString e).splitOn "\n").headD ""
@@ -897,6 +902,7 @@ private opaque replaceFile (path text : @& String) : IO Unit
 def Files.onDisk : Files where
   read path := try return .ok (← IO.FS.readFile path) catch e => return .error (problemOf e)
   write path text := try return .ok (← replaceFile path text) catch e => return .error (problemOf e)
+  canonical path := try return .ok (← IO.FS.realPath path).toString catch e => return .error (problemOf e)
 
 /-- Files that are only a place in memory, for running with no disk to
 write on. One that was never written reads as `else_`, if that's given. -/
@@ -968,6 +974,134 @@ def loadLibraries (files : Files) (baseDir : String) (paths : List String) : IO 
     | .error e => IO.eprintln s!"library {resolved}: {e}"
   return acc
 
+/-! Explicit attachment is deliberately separate from the historical
+Open loader: strict all-or-nothing data validation, canonical identity
+checks, and no source compiler. A failed load cannot replace the active
+readonly snapshot, even if the first files were valid. -/
+
+private abbrev LibraryLoad := ExceptT String IO
+
+private def canonicalLibrary (files : Files) (base path : String) : LibraryLoad String := do
+  if path.isEmpty then throw "Choose a saved GID library path."
+  let resolved := if (System.FilePath.mk path).isAbsolute || base.isEmpty then path else base ++ path
+  let result ← ExceptT.lift (files.canonical resolved)
+  let actual ← liftExcept (result.mapError fun reason => s!"Library {path}: {reason}")
+  unless actual.endsWith ".gid" do throw s!"Library must be a saved .gid file: {path}"
+  return actual
+
+private def canonicalLibraries (files : Files) (base : String) (paths : List String) :
+    LibraryLoad (List String) := do
+  let mut result := []
+  for p in paths do
+    let actual ← canonicalLibrary files base p
+    if result.contains actual then throw s!"Duplicate library path: {actual}"
+    result := result ++ [actual]
+  return result
+
+private def rejectSelfLibrary (files : Files) (m : Model) (path : String) : LibraryLoad Unit := do
+  if let some own := m.file then
+    match ← ExceptT.lift (files.canonical own) with
+    | .ok actual =>
+      if actual == path then throw "A document cannot attach itself as a library."
+    | .error _ => pure ()
+
+private def checkedLibrary (files : Files) (m : Model) (others : Library) (path : String) :
+    LibraryLoad LoadedLibraries := do
+  rejectSelfLibrary files m path
+  let raw ← ExceptT.lift (files.read path)
+  let text ← liftExcept (raw.mapError fun reason => s!"Library {path}: {reason}")
+  -- A library must carry stable explicit cell IDs. Unlike importing a
+  -- hand-written graph, never allocate fresh IDs to unbound names.
+  let d ← liftExcept ((GidText.load [] text).mapError fun reason => s!"Library {path}: {reason}")
+  let cells ← liftExcept ((LibraryAttach.validate d).mapError fun reason => s!"Library {path}: {reason}")
+  liftExcept (LibraryAttach.disjoint m.doc others cells)
+  return ⟨cells, [⟨path, cells.map Prod.fst⟩]⟩
+
+/-- Do not silently reload a path that the user edited or whose previous
+file went away. Explicit Reload is the repair path; until it succeeds
+the old read-only view stays intact. Source attribution and loaded IDs
+must agree with the graph before adding another file. -/
+private def existingLibraries (files : Files) (m : Model) (declared : List String) :
+    LibraryLoad (List String × LoadedLibraries) := do
+  let base := (m.file.map Model.folderOf).getD ""
+  let canonical ← canonicalLibraries files base declared
+  let attribution ← canonicalLibraries files "" (m.documentSources.reverse.map (·.path))
+  unless canonical == attribution do throw "The library path list has changed. Use File → Reload Libraries first."
+  let session := m.sessionLib
+  let actual := m.extraLib.val
+  let documentCells := actual.drop session.length
+  unless actual.take session.length == session &&
+      documentCells.map Prod.fst == m.documentSources.flatMap (·.ids) do
+    throw "The loaded library snapshot is stale. Use File → Reload Libraries first."
+  let ids := documentCells.map Prod.fst
+  unless ids.eraseDups == ids && documentCells.all (fun (_,v) => LibraryAttach.staticData v) do
+    throw "Existing libraries are not a disjoint static snapshot. Reload static libraries explicitly."
+  liftExcept (LibraryAttach.disjoint m.doc session documentCells)
+  return (canonical, ⟨documentCells, m.documentSources⟩)
+
+def attachLibrary (files : Files) (m : Model) (path : String) :
+    IO (Except String (Document × Library × List LibrarySource)) :=
+  (do
+    unless m.currentLibraryDraft && m.openAsked == some (.attachLibrary path) &&
+      !LeanData.compilerGraphMarked m.doc do throw "This library request no longer belongs to the current ordinary GID document."
+    let declared ← liftExcept (LibraryAttach.paths m.doc)
+    let base := (m.file.map Model.folderOf).getD ""
+    -- A dialog usually supplies an absolute path. A typed relative path
+    -- is interpreted from the current document's folder.
+    let actual ← canonicalLibrary files base path
+    rejectSelfLibrary files m actual
+    let (canonical, old) ← existingLibraries files m declared
+    if canonical.contains actual then throw "That library is already attached."
+    let d ← liftExcept (LibraryAttach.appended m.doc actual)
+    let incoming ← checkedLibrary files m (Library.merge m.sessionLib old.cells) actual
+    return (d, Library.merge incoming.cells old.cells, incoming.sources ++ old.sources)
+   : LibraryLoad _).run
+
+def reloadLibraries (files : Files) (m : Model) : IO (Except String (Library × List LibrarySource)) :=
+  (do
+    unless m.currentLibraryDraft && m.openAsked == some .reloadLibraries &&
+      !LeanData.compilerGraphMarked m.doc do throw "This library request no longer belongs to the current ordinary GID document."
+    let declared ← liftExcept (LibraryAttach.paths m.doc)
+    let canonical ← canonicalLibraries files ((m.file.map Model.folderOf).getD "") declared
+    let mut snapshot : LoadedLibraries := {}
+    for path in canonical do
+      let incoming ← checkedLibrary files m (Library.merge m.sessionLib snapshot.cells) path
+      for previous in m.documentSources do
+        let resolved ← ExceptT.lift (files.canonical previous.path)
+        if let .ok previousPath := resolved then
+          if previousPath == path then
+            let ids := (incoming.cells.map Prod.fst).foldl (fun (set : Std.TreeSet CellId) id => set.insert id) {}
+            unless previous.ids.all ids.contains do
+              throw s!"Library {path} removed existing cell identities. Previous readonly snapshot retained."
+      snapshot := ⟨Library.merge incoming.cells snapshot.cells, incoming.sources ++ snapshot.sources⟩
+    return (snapshot.cells,snapshot.sources)
+   : LibraryLoad _).run
+
+/-- Persist the data-only attachment policy in the graph. Legacy lists
+retain their historical behavior. A marked document's explicitly static
+paths are all validated before the opened graph is installed. No partial
+snapshot is returned on error. -/
+def loadDocumentLibraries (files : Files) (path : String) (doc : Document)
+    (session : Library := []) : IO (Except String LoadedLibraries) := do
+  unless LibraryAttach.hasStatic doc do
+    return .ok (← loadLibraries files (Model.folderOf path) doc.libraryPaths)
+  (do
+    if LeanData.compilerGraphMarked doc then throw "Authoritative Lean source graphs cannot attach static GID libraries."
+    let base := Model.folderOf path
+    let legacy ← liftExcept (LibraryAttach.pathsFor doc Kinds.libraries)
+    let staticPaths ← liftExcept (LibraryAttach.pathsFor doc Kinds.staticLibraries)
+    -- In a marked graph prove the two path lists are disjoint as well
+    -- as the static definitions. Legacy-only documents are unchanged.
+    let canonical ← canonicalLibraries files base (legacy ++ staticPaths)
+    let old ← ExceptT.lift (loadLibraries files base legacy)
+    let mut snapshot := old
+    let m : Model := {doc, file := some path, sessionLib := session}
+    for actual in canonical.drop legacy.length do
+      let incoming ← checkedLibrary files m (Library.merge session snapshot.cells) actual
+      snapshot := ⟨Library.merge incoming.cells snapshot.cells, incoming.sources ++ snapshot.sources⟩
+    return snapshot
+   : LibraryLoad _).run
+
 /-- Synchronous outside I/O pass shared by `edits` and `editsAsync`: fetches
 fresh IDs, clipboard, platform dialog answers, and file read/write outcomes,
 applying every state transition through the pure `Progred.Protocol`. -/
@@ -1011,18 +1145,24 @@ def syncPass (files : Files) (dialogs : Dialogs) (clipboard : Clipboard) (m : Mo
         let read ← match ← files.read path with
           | .ok text => GidText.parse text
           | .error e => pure (.error e)
-        let libraries ← match read with
-          | .ok doc => loadLibraries files (Model.folderOf path) doc.libraryPaths
-          | .error _ => pure {}
-        m' := Protocol.opened m' path read libraries.cells libraries.sources
-        if let .ok doc := read then
-          let folds := LeanData.initialFolds doc
-          if !folds.isEmpty then m' := m'.folding folds
+        match read with
+        | .error e => m' := Protocol.opened m' path (.error e)
+        | .ok doc =>
+          match ← loadDocumentLibraries files path doc m'.sessionLib with
+          | .error e => m' := Protocol.opened m' path (.error e)
+          | .ok libraries =>
+            m' := Protocol.opened m' path (.ok doc) libraries.cells libraries.sources
+            let folds := LeanData.initialFolds doc
+            if !folds.isEmpty then m' := m'.folding folds
     | .importFile path =>
       if m'.nativeSource && path.endsWith ".lean" then
         m' := { m' with openAsked := none, prompt := some (.browse { view := .sourceFile path }), drag := none }
       else
         m' := { m'.askingPath .import_ path (some "Choose ordinary Lean source (.lean) to import") with openAsked := none }
+    | .attachLibrary path =>
+      m' := Protocol.libraryAttached m' path (← attachLibrary files m' path)
+    | .reloadLibraries =>
+      m' := Protocol.librariesReloaded m' (← reloadLibraries files m')
     | .example which =>
       let result ← GidText.parse which.source
       if let .error problem := result then IO.eprintln s!"{(Command.example which).label}: {problem}"

@@ -19,6 +19,13 @@ structure PaneFolds where
   right : List (Path × Bool) := []
   deriving DecidableEq
 
+/-- The source of a group of imported definitions, in lookup order. The
+browser uses the original path to distinguish files with the same name. -/
+structure LibrarySource where
+  path : String
+  ids : List CellId
+  deriving DecidableEq
+
 /-- A change to what the view reads of the editor's state. Each says what
 changed, so what's drawn can ask whether it matters to it: the document
 written at a location, which is the root or a cell's definition and steps
@@ -28,7 +35,9 @@ inductive Change where
   /-- The document written at a location: a value there, or none
   (`Document.written`). -/
   | write (place : Location) (value : Option Value)
-  | document (d : Document) (libraries : Shared Library)
+  | document (d : Document) (libraries : Shared Library) (sources : List LibrarySource)
+  /-- Read-only external data refreshed without editing the graph. -/
+  | libraryView (libraries : Shared Library) (sources : List LibrarySource)
   | select (s : Option Selection)
   | folds (fs : PaneFolds)
   | results (rs : List (Value × Outcome))
@@ -57,6 +66,8 @@ structure Read where
   /-- Extra read-only library cells loaded from external `.gid` library
   documents, held as one shared object for O(1) layout comparison. -/
   extraLib : Shared Library := ⟨[]⟩
+  /-- Source attribution accompanies the exact library snapshot. -/
+  documentSources : List LibrarySource := []
 
 /-- Extra definitions precede the built-ins for both editing and drawing. -/
 def Read.library (r : Read) : Library := Library.merge r.extraLib.val Builtin.library
@@ -64,7 +75,8 @@ def Read.library (r : Read) : Library := Library.merge r.extraLib.val Builtin.li
 /-- What the view reads, with a change made to it. -/
 def Change.read : Change → Read → Read
   | .write l w, m => { m with doc := m.doc.written l w }
-  | .document d libs, m => { m with doc := d, extraLib := libs }
+  | .document d libs sources, m => { m with doc := d, extraLib := libs, documentSources := sources }
+  | .libraryView libs sources, m => { m with extraLib := libs, documentSources := sources }
   | .select s, m => { m with selection := s }
   | .folds fs, m => { m with folds := fs }
   | .results rs, m => { m with results := rs }
@@ -105,7 +117,7 @@ def Reply.hints : Reply → Option PickerHints
 
 def advance (old : Option Selection) (a : Reply) (c : Change) : Reply :=
   match c with
-  | .write .. | .document .. => .waiting
+  | .write .. | .document .. | .libraryView .. => .waiting
   | .select s => if site old == site s then a else .waiting
   | _ => a
 
@@ -155,12 +167,6 @@ structure Visit where
   focus : Option Display.Focus
   selection : Option Path
 
-/-- The source of a group of imported definitions, in lookup order. The
-browser uses the original path to distinguish files with the same name. -/
-structure LibrarySource where
-  path : String
-  ids : List CellId
-
 /-- Only a copied value carries the document format. Selected text is
 literal even if it happens to spell a complete document. -/
 inductive Clip where
@@ -189,13 +195,19 @@ def ViewDrag.isOrbit : ViewDrag → Bool
 def ViewDrag.orbitKey (d : ViewDrag) : Option ViewKey :=
   if d.isOrbit then some d.key else none
 
+/-- A file/library operation belongs to the document from which it was
+explicitly initiated. External dialog answers cannot retarget it. -/
+structure LibraryDraft where
+  root : Option Value
+  file : Option String
+  deriving DecidableEq
+
 /-- The editor's state: what the view reads of it (`Read`), and the rest,
 which is set freely. -/
 structure Model extends Read where
   /-- Libraries supplied with --lib persist across documents. -/
   sessionLib : Library := []
   sessionSources : List LibrarySource := []
-  documentSources : List LibrarySource := []
   stale : Bool := true
   pickerReply : PickerHints.Reply := .waiting
   /-- What takes back each step that was made, latest first: its changes,
@@ -255,6 +267,10 @@ structure Model extends Read where
   trust or workspace catalog until the user chooses and confirms a path.
   These are session capabilities, never document data. -/
   nativeSource : Bool := false
+  /-- Native host can read explicitly chosen local GID files. This grants
+  no compiler trust and is never stored in a document. -/
+  nativeLibraries : Bool := false
+  libraryDraft : Option LibraryDraft := none
   sourceBase : String := "."
   sourceFolder : Option String := none
   sourceModules : List String := []
@@ -317,6 +333,11 @@ def paneFolds (m : Model) : List (Path × Bool) :=
 def shown (m : Model) : Shown :=
   { doc := m.doc, library := m.library, selection := m.selection, folds := m.paneFolds, results := m.results,
     layouts := m.layouts.val, preset := m.preset, projectionErrors := m.projectionErrors.val }
+
+def captureLibrary (m : Model) : LibraryDraft := ⟨m.doc.root, m.file⟩
+
+def currentLibraryDraft (m : Model) : Bool :=
+  m.nativeLibraries && m.libraryDraft == some m.captureLibrary
 
 /-- The value at a path. -/
 def at? (m : Model) (path : Path) : Option Value := m.doc.find? m.library path
@@ -425,7 +446,7 @@ def _root_.Progred.Change.apply (c : Change) (m : Model) : Model :=
 change is an aside (`change`) or a step (`enact`). -/
 private def noting (m : Model) (c : Change) : Model :=
   let columnGoal := match c with
-    | .select _ | .write .. | .document .. => none
+    | .select _ | .write .. | .document .. | .libraryView .. => none
     | _ => m.columnGoal
   { m with
     toRead := c.read m.toRead, log := c :: m.log, columnGoal,
@@ -436,7 +457,7 @@ private def noting (m : Model) (c : Change) : Model :=
 can be taken back; the rest, the selection, the folds and what Lean gave,
 are made outright. -/
 def _root_.Progred.Change.ofDocument : Change → Bool
-  | .select _ | .folds _ | .results _ | .layouts _ | .preset _ | .focus _ | .projectionErrors _ => false
+  | .select _ | .folds _ | .results _ | .layouts _ | .preset _ | .focus _ | .projectionErrors _ | .libraryView .. => false
   | _ => true
 
 /-- The model with a change that isn't to the document, the change noted.
@@ -524,7 +545,8 @@ back: `back_ok` says it does. -/
 def back (m : Model) (c : Change) : Change :=
   match c with
   | .write l _ => .write l (m.doc.valueAt l)
-  | .document .. => .document m.doc m.extraLib
+  | .document .. => .document m.doc m.extraLib m.documentSources
+  | .libraryView .. => .libraryView m.extraLib m.documentSources
   | .select _ => .select m.selection
   | .folds _ => .folds m.folds
   | .results _ => .results m.results
@@ -589,6 +611,24 @@ any of them is refused. -/
 def write (m : Model) (writes : List Write) (typing : Bool := false) : Option Model :=
   (Write.places? m.doc writes).map fun places => m.enact (places.map fun (l, v) => .write l v) typing
 
+/-- Attaching a saved library changes the graph's path field and its
+readonly library snapshot in one history step. The selection/folds are
+ordinary history just as for a write. -/
+def attachedLibraries (m : Model) (d : Document) (libraries : Library) (sources : List LibrarySource) : Model :=
+  m.enact [.document d ⟨Library.merge m.sessionLib libraries⟩ sources]
+
+/-- Explicit reload changes only external read-only data. It is not a
+graph edit and cannot change the saved/undo/redo state. -/
+def reloadedLibraries (m : Model) (libraries : Library) (sources : List LibrarySource) : Model :=
+  { m.change (.libraryView ⟨Library.merge m.sessionLib libraries⟩ sources) with
+    stale := true, typingRun := false }
+
+theorem reload_keeps_graph (m : Model) (libraries : Library) (sources : List LibrarySource) :
+    let next := m.reloadedLibraries libraries sources
+    next.doc = m.doc ∧ next.undo = m.undo ∧ next.redo = m.redo ∧ next.dirty = m.dirty ∧
+      next.selection = m.selection ∧ next.folds = m.folds ∧ next.file = m.file := by
+  exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+
 /-- A step taken back, or made again: its changes made, and the step that
 does the opposite, which rests the selection where it was. -/
 private def stepped (m : Model) (step : List Change) : Model × List Change :=
@@ -599,7 +639,7 @@ private def stepped (m : Model) (step : List Change) : Model × List Change :=
 def Edit.cells? : Edit → List CellsEdit
   | .change (.write ⟨.cell c, []⟩ v) => [.set c v]
   | .change (.write ⟨.cell c, s :: more⟩ w) => [.within c (s :: more) w]
-  | .change (.document d _) => [.all d.cells]
+  | .change (.document d _ _) => [.all d.cells]
   | _ => []
 
 def undone (m : Model) : Model :=
@@ -619,6 +659,12 @@ def redone (m : Model) : Model :=
       redo := rest, undo := made.2 :: m.undo,
       stepsFromSave := m.stepsFromSave.map (· + 1) }
   | [] => m
+
+theorem attached_undo_snapshot (m : Model) (d : Document) (libraries : Library) (sources : List LibrarySource) :
+    let undone := (m.attachedLibraries d libraries sources).undone
+    undone.doc = m.doc ∧ undone.extraLib = m.extraLib ∧ undone.documentSources = m.documentSources ∧
+      undone.undo = m.undo ∧ undone.folds = m.folds := by
+  exact ⟨rfl,rfl,rfl,rfl,rfl⟩
 
 /-- Completed segment count, defaulting to the final state. It is clamped
 against the current authored paths, not restored through document undo. -/
@@ -686,10 +732,10 @@ to show its top. This isn't a step, and there are none to take back after
 it: the steps there were are of the document that's gone. -/
 def opened (m : Model) (doc : Document) (file : Option String) (libraries : Library := [])
     (sources : List LibrarySource := []) : Model :=
-  let made := [Change.document doc ⟨Library.merge m.sessionLib libraries⟩, .select none,
+  let made := [Change.document doc ⟨Library.merge m.sessionLib libraries⟩ sources, .select none,
     .folds {}, .focus none, .preset .all, .results [], .layouts ⟨[]⟩, .projectionErrors ⟨[]⟩].foldl noting m
   { made with
-    documentSources := sources, otherFocus := none, trail := [], otherTrail := [], undo := [], redo := [],
+    otherFocus := none, trail := [], otherTrail := [], undo := [], redo := [], libraryDraft := none,
     typingRun := false, stale := true, stepsFromSave := some 0, file, toTop := true, appendAsked := none, equationSwapAsked := none, checkAsked := false, viewCursors := [], viewCameras := [], viewOrbitChanged := none, viewDrag := none, viewFocus := none, viewPlaying := none, viewNextTick := 0 }
 
 /-- A document opened is the model's document, with nothing selected and no
@@ -712,13 +758,20 @@ theorem back_ok (m : Model) (c : Change) :
     refine ⟨?_, rfl, rfl⟩
     show ((m.doc.written l w).written l (m.doc.valueAt l)).root = m.doc.root
     rw [Document.written_back]
-  | document d _ => exact ⟨rfl, rfl, rfl⟩
+  | document d _ _ | libraryView _ _ => exact ⟨rfl, rfl, rfl⟩
   | select sel => exact ⟨rfl, rfl, rfl⟩
   | folds fs => exact ⟨rfl, rfl, rfl⟩
   | results rs => exact ⟨rfl, rfl, rfl⟩
   | layouts ls => exact ⟨rfl, rfl, rfl⟩
   | preset _ | focus _ => exact ⟨rfl, rfl, rfl⟩
   | projectionErrors _ => exact ⟨rfl, rfl, rfl⟩
+
+/-- Source attribution and the exact library cells travel together in
+both graph and view snapshots. -/
+theorem back_libraries (m : Model) (c : Change) :
+    ((m.back c).apply (c.apply m)).extraLib = m.extraLib ∧
+      ((m.back c).apply (c.apply m)).documentSources = m.documentSources := by
+  cases c <;> exact ⟨rfl,rfl⟩
 
 /-- And every cell's definition as it was. -/
 theorem back_cells (m : Model) (c : Change) (x : CellId) :
@@ -727,7 +780,7 @@ theorem back_cells (m : Model) (c : Change) (x : CellId) :
   | write l w =>
     show ((m.doc.written l w).written l (m.doc.valueAt l)).cells[x]? = m.doc.cells[x]?
     rw [Document.written_back]
-  | document d _ => rfl
+  | document d _ _ | libraryView _ _ => rfl
   | select sel => rfl
   | folds fs => rfl
   | results rs => rfl
@@ -770,7 +823,8 @@ theorem apply_sameDoc (c : Change) {a b : Model} (h : a.sameDoc b) : (c.apply a)
       show a.doc.written l w = b.doc.written l w
       rw [same]
     exact ⟨congrArg (·.root) made, fun x => congrArg (·.cells[x]?) made, folds⟩
-  | document d _ => exact ⟨rfl, fun _ => rfl, folds⟩
+  | document d _ _ => exact ⟨rfl, fun _ => rfl, folds⟩
+  | libraryView _ _ => exact ⟨root, cells, folds⟩
   | select sel => exact ⟨root, cells, folds⟩
   | folds fs => exact ⟨root, cells, rfl⟩
   | results rs => exact ⟨root, cells, folds⟩
@@ -1088,8 +1142,8 @@ theorem changing_doc_eq (cs : List Change) : ∀ {a b : Model}, a.doc = b.doc �
     apply ih
     cases c with
     | write l v => show a.doc.written l v = b.doc.written l v; rw [h]
-    | document d _ => rfl
-    | select _ | folds _ | results _ | layouts _ | preset _ | focus _ | projectionErrors _ => exact h
+    | document d _ _ => rfl
+    | select _ | folds _ | results _ | layouts _ | preset _ | focus _ | projectionErrors _ | libraryView _ _ => exact h
 
 theorem changing_menu (cs : List Change) (m : Model) : (m.changing cs).1.menu = m.menu := by
   rw [changing_model]

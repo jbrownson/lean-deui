@@ -182,9 +182,14 @@ theorem stripPreset_read : ∀ (es : List Model.Edit) (m m0 : Model),
     refine stripPreset_read rest _ _ ?_
     show Change.read (.write l w) m0.toRead = { Change.read (.write l w) m.toRead with preset := m0.preset, focus := m0.focus }
     rw [h]; rfl
-  | .change (.document d libs) :: rest, m, m0, h => by
+  | .change (.document d libs sources) :: rest, m, m0, h => by
     refine stripPreset_read rest _ _ ?_
-    show Change.read (.document d libs) m0.toRead = { Change.read (.document d libs) m.toRead with preset := m0.preset, focus := m0.focus }
+    show Change.read (.document d libs sources) m0.toRead = { Change.read (.document d libs sources) m.toRead with preset := m0.preset, focus := m0.focus }
+    rw [h]; rfl
+  | .change (.libraryView libs sources) :: rest, m, m0, h => by
+    refine stripPreset_read rest _ _ ?_
+    show Change.read (.libraryView libs sources) m0.toRead =
+      { Change.read (.libraryView libs sources) m.toRead with preset := m0.preset, focus := m0.focus }
     rw [h]; rfl
   | .change (.select s) :: rest, m, m0, h => by
     refine stripPreset_read rest _ _ ?_

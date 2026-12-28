@@ -962,7 +962,7 @@ theorem key_command_perform (r : Model.Reading) (m : Model) (c : Command) :
 
 /-- Taking a disabled menu entry leaves the model untouched. -/
 theorem menuTaken_disabled (r : Model.Reading) (m : Model) (menu entry : Nat) (c : Command)
-    (hat : (Menu.all[menu]?).bind (fun x => x.commands[entry]?) = some c) (hdis : m.can c = false) :
+    (hat : (m.menuAt? menu).bind (fun x => x.commands[entry]?) = some c) (hdis : m.can c = false) :
     Model.menuTaken r m menu entry = m :=
   ViewLaws.menuTaken_disabled r m menu entry c hat hdis
 

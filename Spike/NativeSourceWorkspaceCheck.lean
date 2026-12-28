@@ -796,6 +796,78 @@ private unsafe def checkSuccessfulSwap (give : Outside.Effects) (before pending 
     "Actual checked swap was not one ordinary history step with focus retained"
   return moved
 
+/-- Generic graph reorder must not offer a second, unchecked path
+through the compiler-owned command/alternative lists. Test the actual
+whole-document keyboard selection and the selected real Raw clause;
+an ordinary extra field does not make an alias writable. -/
+private unsafe def verifyProtectedReorder (give : Outside.Effects) (whole focused : Boxed.Window)
+    (entry : SourceLibrary.Entry) (out : System.FilePath) : IO Unit := do
+  let command ← play give whole "<tab>"
+  let some selected := command.m.selection | throw (IO.userError "No actual source command selection")
+  check ([Step.key Kinds.entries].isPrefixOf selected.path && command.m.focus.isNone &&
+    ((Display.notebookEntries? command.m.doc.root).any (·.size > 1)) &&
+    !command.m.can .moveEarlier && !command.m.can .moveLater)
+    "Generic list reorder advertised an unchecked source command mutation"
+  let denied ← play give command "<c-s-f> <c-s-b>"
+  sameReading command denied
+  check (denied.m.selection == command.m.selection && denied.m.documentRevision == command.m.documentRevision) "Refused source reorder changed selection/revision"
+  let some stored := focused.m.doc.definition? entry.id | throw (IO.userError "Missing actual equation owner")
+  let some choice := (LeanEquationEdit.choices stored).head? | throw (IO.userError "Missing actual clause choice")
+  let listPath := entry.path ++ choice.listPath.map TreeStep.step
+  let clausePath := listPath ++ [.element choice.leftPos]
+  let some holder := focused.m.doc.location? listPath | throw (IO.userError "Missing actual compiler list storage")
+  check (!focused.m.sourceListAllowed listPath holder) "Compiler list path was not protected"
+  let raw ← play give focused "<c-3>"
+  -- Reveal existing Raw ancestors/selection before playing the real command
+  -- key; no graph or source bytes are synthesized for this negative test.
+  let prefixes := (List.range (clausePath.length+1)).map (fun n => (clausePath.take n,false))
+  let expanded := raw.m.folding (prefixes ++ raw.m.paneFolds.filter (fun (p,_) => !p.isPrefixOf clausePath))
+  let selection := { expanded.rest clausePath with reveal := true }
+  let selected := (raw.edited selection.emitted).settled.sent
+  check (selected.m.selection.any (·.path == clausePath) && selected.reading.drawn selected.m &&
+    !selected.m.can .moveEarlier && !selected.m.can .moveLater)
+    "Actual Raw compiler clause not selected/protected"
+  let unchanged ← play give selected "<c-s-f> <c-s-b>"
+  sameReading selected unchanged
+  check (unchanged.m.selection == selected.m.selection && unchanged.m.documentRevision == selected.m.documentRevision) "Refused Raw clause reorder changed selection/revision"
+  let context ← play give unchanged "<s-f10>"
+  let some menu := context.m.contextMenu? | throw (IO.userError "Missing actual selected-clause context menu")
+  check (context.m.menu.any (·.1 == Menu.contextIndex) &&
+    menu.commands.contains .swapEquations && !menu.commands.contains .moveEarlier &&
+    !menu.commands.contains .moveLater && menu.commands.all context.m.can)
+    "Context must offer only checked source Swap, not competing generic Move"
+  snap out "equation-swap-context" context
+  let some swapIndex := menu.commands.findIdx? (· == .swapEquations) | throw (IO.userError "Missing legal checked Swap")
+  let chooser ← click give context (.menu (Menu.entryTag+swapIndex))
+  check ((← browser chooser).view == .equationSwap entry.id) "Context did not dispatch to the existing checked equation chooser"
+  sameReading unchanged chooser
+  let closed ← play give chooser "<esc>"
+  sameReading unchanged closed
+
+  -- Mixed ordinary metadata remains editable, but an ordinary extra
+  -- field referring to a compiler anchor does not acquire write access.
+  let label ← CellId.new
+  let some (.record fields) := focused.m.doc.root | throw (IO.userError "Missing source root")
+  let ordinaryDoc : Document := {root := some (.record (fields.set label trivial (Value.listOf [.text "a",.text "b"]))), cells := focused.m.doc.cells.insert label (Builtin.named "ordinary annotation")}
+  let mixed : Model := {doc := ordinaryDoc}
+  check (mixed.sourceListAllowed [.key label] ⟨.root,[.key label]⟩)
+    "Ordinary extra root list in a known source graph must remain ordinary"
+  let editable ← get (LeanAuthoritative.editablePaths focused.m.doc)
+  let some (anchor,_,_) := editable.head? | throw (IO.userError "Expected actual compiler edit anchor")
+  let some (.record fields) := ordinaryDoc.root | throw (IO.userError "Missing mixed data root")
+  let aliasDoc := {ordinaryDoc with root := some (.record (fields.set label trivial (.cell anchor)))}
+  let alias : Model := {doc := aliasDoc}
+  let aliasPath : Path := [.key label,.follow,.key LeanData.modeKey]
+  let some aliasLocation := aliasDoc.location? aliasPath | throw (IO.userError "Missing real compiler cell alias")
+  check ((alias.at? aliasPath).any (fun | .list _ => true | _ => false) &&
+    !alias.sourceListAllowed aliasPath aliasLocation) "Ordinary alias bypassed compiler cell ownership"
+  let unknownDoc := {ordinaryDoc with root := some (.record (fields.set LeanData.compilerGraphVersionField trivial (.text "unknown compiler version")))}
+  let unknown : Model := {doc := unknownDoc}
+  check (!unknown.sourceListAllowed [.key label] ⟨.root,[.key label]⟩ &&
+    !(LibraryAttach.validate unknownDoc).isOk)
+    "Unknown source schema must not acquire ordinary reorder or static-library trust"
+  IO.println "Compiler-owned actual command/Raw clause reorder inert, ordinary extra data allowed, real compiler anchor alias and unknown schema refused"
+
 private unsafe def verifyEquationSwaps (give : Outside.Effects) (work : NativeEquationSwap.Work)
     (files : Outside.Files) (initial : Boxed.Window) (ws : NativeSourceWorkspace.Workspace)
     (out : System.FilePath) : IO Unit := do
@@ -803,6 +875,7 @@ private unsafe def verifyEquationSwaps (give : Outside.Effects) (work : NativeEq
   let original ← IO.FS.readBinFile toolPath
   let tool ← importNumericSource give initial toolPath
   let (focused,entry) ← focusEquation give tool "def Face.inverse"
+  verifyProtectedReorder give tool focused entry out
   let (chooser,_req) ← chooseFirstPair give focused entry
   let rows := chooser.m.browseRows (← browser chooser)
   check (rows.length == 5 && rows.head?.any (fun r => r.name.contains "| .top" && r.name.contains "| .bottom"))

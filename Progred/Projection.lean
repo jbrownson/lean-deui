@@ -192,6 +192,25 @@ private theorem kinded_eq (h : Agrees a b w l) (hv : l.value = .record fs) (hk :
   unfold declared at hd
   simp only [kinded, he, h.adding hv, ordered_eq _ hf, hd, hr, shown, name?, hk.1]
 
+private theorem definitionField_eq (h : a i = b i) (w : View) (p : Path) (fs : List (CellId × Value)) :
+    definitionField a w p fs i = definitionField b w p fs i := by
+  simp only [definitionField, field_eq h]
+
+private theorem kindDefinition_eq (h : Agrees a b w l) (hv : l.value = .record fs)
+    (hk : ReadsThrough a b Kinds.def_) :
+    kindDefinition a w l.path fs.toList = kindDefinition b w l.path fs.toList := by
+  have hf := h.fields hv
+  let declared := (fieldsOf b Kinds.def_).filter (· != Kinds.name)
+  have hd : declared.map (definitionField a w l.path fs.toList) =
+      declared.map (definitionField b w l.path fs.toList) :=
+    List.map_congr_left fun i hi => definitionField_eq (hk.list _ i (List.mem_filter.mp hi).1) _ _ _
+  have hr := fun (test : CellId × Value → Bool) =>
+    List.map_congr_left (l := (ordered b fs.toList).filter test)
+      (fun x hx => definitionField_eq (hf x (ordered_mem _ _ x (List.mem_filter.mp hx).1)) w l.path fs.toList)
+  have he : fieldsOf a Kinds.def_ = fieldsOf b Kinds.def_ := by rw [fieldsOf, hk.1]; rfl
+  unfold declared at hd
+  simp only [kindDefinition, he, h.adding hv, ordered_eq _ hf, hd, hr, shown, name?, hk.1]
+
 private theorem namedArg_eq (h : a i = b i) (w : View) (p : Path) (fs : List (CellId × Value)) :
     namedArg a w p fs i = namedArg b w p fs i := by
   simp only [namedArg, shown, name?, h]
@@ -293,14 +312,24 @@ private theorem registeredRecord_eq (h : Agrees a b w l) (hv : l.value = .record
   cases he : k == Kinds.notebook with
   | true => simp only [registeredRecord, hv, hk, h.role, he,
       kinded_eq h hv ht, withFields_eq h hv, hn he, ite_true]
-  | false => simp only [registeredRecord, hv, hk, h.role, he,
-      kinded_eq h hv ht, withFields_eq h hv, call_eq h hv, evaluation_eq h hv,
-      Bool.false_eq_true, ite_false]
+  | false =>
+    cases hd : k == Kinds.def_ with
+    | true =>
+      have eq : k = Kinds.def_ := eq_of_beq hd
+      subst k
+      simp only [registeredRecord, hv, hk, h.role, he,
+        kinded_eq h hv ht, withFields_eq h hv, call_eq h hv, evaluation_eq h hv,
+        kindDefinition_eq h hv ht, Bool.false_eq_true, ite_false]
+    | false =>
+      simp only [registeredRecord, hv, hk, h.role, he, hd,
+        kinded_eq h hv ht, withFields_eq h hv, call_eq h hv, evaluation_eq h hv,
+        Bool.false_eq_true, ite_false, Bool.false_and]
 
 private theorem drawn_eq (h : Agrees a b w l) : drawn a w l = drawn b w l := by
   unfold drawn
   cases hv : l.value with
   | cell c => exact cell_eq (h.cell hv) _ _ _ _ h.role
+  | list _ => simp only [h.role]
   | record fs =>
     cases hk : (Value.record fs).kind? with
     | none => simp only [record_eq h hv]

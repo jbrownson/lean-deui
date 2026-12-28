@@ -180,7 +180,7 @@ def edited (w : Window) (es : List Model.Edit) : Window :=
   let m' := run Editor.edits es w.m
   let offerStart := if m'.reveal || es.any (fun
     | .change (.select (some { editing := some (.query _ (some _)), .. })) => false
-    | .change (.select _) | .change (.document ..) => true
+    | .change (.select _) | .change (.document ..) | .change (.libraryView ..) => true
     | _ => false) then none else w.offerStart
   let sSplit := paneSetting w.d w.width true
   let s' := paneSetting w.d w.width m'.split.isSome
@@ -344,17 +344,50 @@ def completion (w : Window) (page : Page) : Option Over := do
   let left := w.origin.x + at_.x + caretAlong w.look f.text f.caret
   return over (kept w left card) (offerTop w.bar w.height above below card.natural.height) card
 
+/-- The action chip is confined to the existing left gutter of the
+active pane, not the selected text or another pane. Hide rather than
+cover panned content or float a chip for an off-screen occurrence. -/
+def contextOver (w : Window) (page : Page) : Option Over := do
+  guard (w.m.prompt.isNone && w.across == 0 &&
+    w.m.menu.all (fun menu => menu.1 == Menu.contextIndex))
+  let (at_, room) ← page.selectedRoom
+  guard w.m.contextAvailable
+  let d := w.d
+  let width := min (d.px 30) (w.sideMargin - d.px 4)
+  guard (width ≥ d.px 16 && w.sideMargin ≤ paneWidth w.width w.m.split.isSome)
+  let card := contextButton w.look width (w.m.menu.isSome)
+  let top := w.origin.y + at_.y - room.ascent
+  guard (w.bar.count ≤ top.count && (top + card.natural.height).count ≤ w.height.count)
+  let left := (w.activeX : Offset) + (w.sideMargin - width).half
+  return over left top card
+
 def laid (w : Window) : Laid :=
   let l := w.look
   let page := w.presented
   let origin := w.origin
   let bar := over 0 0 (menuBar l w.width w.m w.barUnits)
+  let context := (w.contextOver page).toList
   let offers := if w.m.menu.isSome || w.m.prompt.isSome then [] else (w.completion page).toList
   -- The open menu, under its heading.
   let menu : List Over :=
     match w.m.menu with
     | some (i, cursor) =>
-      match Menu.all[i]?, bar.placed.rooms.find? fun (mark, _, _) => mark == .menu i with
+      if i == Menu.contextIndex then
+        match w.m.menuAt? i with
+        | some menu =>
+          let width := paneWidth w.width w.m.split.isSome
+          let card := menuCard l width (w.height - w.bar) w.m menu cursor (Model.menuEnabled w.m i)
+          let left := (w.activeX : Offset) + min w.sideMargin (width - card.natural.width)
+          let bounds := context.head?.bind fun anchor =>
+            (anchor.placed.rooms.find? fun (mark, _, _) => mark == .menu Menu.contextIndex).map
+              fun (_, p, room) => (anchor.at_.y + p.y - room.ascent - w.d.px 2,
+                anchor.at_.y + p.y + room.descent + w.d.px 2)
+          let top := match bounds with
+            | some (above, below) => offerTop w.bar w.height above below card.natural.height
+            | none => (w.bar : Offset)
+          [over left top card]
+        | none => []
+      else match w.m.menuAt? i, bar.placed.rooms.find? fun (mark, _, _) => mark == .menu i with
       | some menu, some (_, at_, _) =>
         let card := menuCard l w.width (w.height - w.bar) w.m menu cursor (Model.menuEnabled w.m i)
         [over (kept w (bar.at_.x + at_.x) card) w.bar card]
@@ -369,7 +402,7 @@ def laid (w : Window) : Laid :=
         | _ => w.d.px 48
       [over ((w.width - card.natural.width).half) (promptTop w.bar w.height offset card.natural.height) card]
     | none => []
-  ⟨page, origin, bar :: offers ++ menu ++ prompt⟩
+  ⟨page, origin, bar :: context ++ offers ++ menu ++ prompt⟩
 
 /-- What of what's over the document a point is on: the topmost's,
 innermost. -/

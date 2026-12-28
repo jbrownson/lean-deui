@@ -137,6 +137,68 @@ def opened (m : Model) (path : String) (result : Except String Document)
   | .ok doc => { m.opened doc (some path) libraries sources with prompt := none, openAsked := none }
   | .error e => { m with prompt := some (.path .open_ (.of path) (some e)), openAsked := none }
 
+/-- Complete a local GID attachment only for the still-current explicit
+request. Failure does not touch the graph, cache, history or selection;
+the path remains editable so the user can correct it. -/
+def libraryAttached (m : Model) (path : String)
+    (result : Except String (Document × Library × List LibrarySource)) : Model :=
+  if m.openAsked != some (.attachLibrary path) then m
+  else if !m.currentLibraryDraft then
+    { m with openAsked := none, libraryDraft := none, prompt := if m.prompt matches some (.path .attachLibrary ..) | some (.file .attachLibrary ..) then none else m.prompt }
+  else match result with
+    | .error e => { m.askingPath .attachLibrary path (some e) with openAsked := none }
+    | .ok (d, libraries, sources) =>
+      { m.attachedLibraries d libraries sources with prompt := none, openAsked := none, libraryDraft := none, drag := none, scrub := none }
+
+/-- Reload a previously declared path list without changing the authored
+document or history. All validation occurs before this one response. -/
+def librariesReloaded (m : Model) (result : Except String (Library × List LibrarySource)) : Model :=
+  if m.openAsked != some .reloadLibraries then m
+  else if !m.currentLibraryDraft then { m with openAsked := none, libraryDraft := none }
+  else match result with
+    | .error e => { m with openAsked := none, libraryDraft := none, prompt := some (.browse {view := .libraries, problem := some e}) }
+    | .ok (libraries,sources) =>
+      { m.reloadedLibraries libraries sources with openAsked := none, libraryDraft := none, prompt := none, drag := none, scrub := none }
+
+theorem attach_failed_preserves (m : Model) (path error : String) :
+    let after := libraryAttached m path (.error error)
+    after.doc = m.doc ∧ after.extraLib = m.extraLib ∧ after.documentSources = m.documentSources ∧
+      after.undo = m.undo ∧ after.redo = m.redo ∧ after.dirty = m.dirty := by
+  unfold libraryAttached
+  split
+  · exact ⟨rfl,rfl,rfl,rfl,rfl,rfl⟩
+  · split <;> exact ⟨rfl,rfl,rfl,rfl,rfl,rfl⟩
+
+theorem reload_result_preserves (m : Model) (answer : Except String (Library × List LibrarySource)) :
+    let after := librariesReloaded m answer
+    after.doc = m.doc ∧ after.undo = m.undo ∧ after.redo = m.redo ∧ after.dirty = m.dirty := by
+  unfold librariesReloaded
+  split
+  · exact ⟨rfl,rfl,rfl,rfl⟩
+  · split
+    · exact ⟨rfl,rfl,rfl,rfl⟩
+    · cases answer
+      · exact ⟨rfl,rfl,rfl,rfl⟩
+      · exact ⟨rfl,rfl,rfl,rfl⟩
+
+theorem reload_failed_cache (m : Model) (error : String) :
+    let after := librariesReloaded m (.error error)
+    after.extraLib = m.extraLib ∧ after.documentSources = m.documentSources := by
+  unfold librariesReloaded
+  split
+  · exact ⟨rfl,rfl⟩
+  · split <;> exact ⟨rfl,rfl⟩
+
+theorem library_unrelated_reply (m : Model) (path : String)
+    (result : Except String (Document × Library × List LibrarySource))
+    (h : (m.openAsked != some (.attachLibrary path)) = true) :
+    libraryAttached m path result = m := by simp [libraryAttached, h]
+
+theorem reload_unrelated_reply (m : Model)
+    (result : Except String (Library × List LibrarySource))
+    (h : (m.openAsked != some .reloadLibraries) = true) :
+    librariesReloaded m result = m := by simp [librariesReloaded, h]
+
 /-- Start an untitled copy in the full view. Forget answers from the old
 document while the new one is being evaluated. -/
 def exampleOpened (m : Model) (result : Except String Document) : Model :=

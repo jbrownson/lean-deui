@@ -301,10 +301,10 @@ theorem new_valid (m : Model) (clean : m.dirty = false) : ValidStep m (m.opened 
 theorem change_silent (m : Model) (c : Change) (h : c.ofDocument = false) (hf : ∀ fs, c ≠ .folds fs) :
     SilentStep m (m.change c h) := by
   cases c with
-  | select _ | results _ | layouts _ | preset _ | focus _ | projectionErrors _ =>
+  | select _ | results _ | layouts _ | preset _ | focus _ | projectionErrors _ | libraryView _ _ =>
     exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, id⟩
   | folds fs => exact absurd rfl (hf fs)
-  | write _ _ | document _ _ => simp [Change.ofDocument] at h
+  | write _ _ | document _ _ _ => simp [Change.ofDocument] at h
 
 theorem selecting_silent (m : Model) (sel : Option Selection) : SilentStep m (m.selecting sel) :=
   ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, id⟩
@@ -1039,6 +1039,52 @@ theorem setFold_fold (m : Model) (closed : Bool) : FoldStep m (m.setFold closed)
   · exact FoldStep.refl m
   · exact folding_fold m _
 
+private theorem moveList_valid (r : Model.Reading) (m : Model) (later : Bool) :
+    ValidStep m (Model.moveList r m later) := by
+  unfold Model.moveList
+  cases hs : m.moveSite? later with
+  | none => exact ValidStep.refl m
+  | some site =>
+    simp only
+    cases hm : ListReorder.move? site.entries site.previous later with
+    | none => exact ValidStep.refl m
+    | some moved =>
+      simp only
+      cases hw : m.write [.set site.path (.list moved.entries)] with
+      | none => exact ValidStep.refl m
+      | some made =>
+        simp only
+        apply write_false_fold_valid hw
+        let fs : PaneFolds := {
+          left := ListReorder.moveFolds m.doc site.holder site.previous moved.position m.folds.left
+          right := ListReorder.moveFolds m.doc site.holder site.previous moved.position m.folds.right }
+        let folded := made.change (.folds fs)
+        let path := ListReorder.readdress m.doc site.holder site.previous moved.position site.selected
+        have hf : FoldStep made folded := ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, id⟩
+        exact hf.trans ((restDrawn_silent r folded path).toFold.trans ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, id⟩)
+
+private theorem createProjectionStarter_valid (r : Model.Reading) (m : Model) :
+    ValidStep m (Model.createProjectionStarter r m) := by
+  unfold Model.createProjectionStarter
+  cases hs : m.starterTarget? with
+  | none => exact ValidStep.refl m
+  | some site =>
+    rcases site with ⟨target, fields⟩
+    simp only
+    let layout := ProjectionStarter.layout (m.doc.shown m.library) fields
+    cases hw : m.write [.set (target.path ++ [.key Kinds.projection]) layout] with
+    | none =>
+      simp [layout, hw] at *
+      exact ValidStep.refl m
+    | some made =>
+      simp only
+      apply write_false_fold_valid hw
+      cases hsel : m.selection with
+      | none => exact FoldStep.refl made
+      | some sel =>
+        exact (restDrawn_silent r made sel.path).toFold.trans
+          ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, id⟩
+
 theorem perform_valid (r : Model.Reading) (m : Model) (c : Command) (hmenu : m.menu = none) :
     ValidStep m (Model.perform r m c) := by
   cases c with
@@ -1057,6 +1103,11 @@ theorem perform_valid (r : Model.Reading) (m : Model) (c : Command) (hmenu : m.m
     split
     · exact ValidStep.refl m
     · split <;> exact ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun _ => Or.inl hmenu⟩
+  | attachLibrary | reloadLibraries =>
+    simp only [Model.perform]
+    split
+    · exact ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun _ => Or.inl hmenu⟩
+    · exact ValidStep.refl m
   | browseOutline | checkLean =>
     simp only [Model.perform]
     split
@@ -1067,6 +1118,9 @@ theorem perform_valid (r : Model.Reading) (m : Model) (c : Command) (hmenu : m.m
     split
     · exact ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun _ => Or.inl hmenu⟩
     · exact ValidStep.refl m
+  | createProjectionStarter => exact createProjectionStarter_valid r m
+  | moveEarlier => exact moveList_valid r m false
+  | moveLater => exact moveList_valid r m true
   | editKind =>
     simp only [Model.perform]
     split
@@ -1226,7 +1280,7 @@ theorem menuCommand_valid (r : Model.Reading) (m : Model) (c : Command) :
 theorem menuTaken_valid (r : Model.Reading) (m : Model) (menu entry : Nat) :
     ValidStep m (Model.menuTaken r m menu entry) := by
   unfold Model.menuTaken
-  cases hc : (Menu.all[menu]?).bind fun x => x.commands[entry]? with
+  cases hc : (m.menuAt? menu).bind fun x => x.commands[entry]? with
   | none => exact ValidStep.refl m
   | some c => exact menuCommand_valid r m c
 
@@ -1275,6 +1329,12 @@ theorem menuPressed_valid (r : Model.Reading) (m : Model) (on : Nat) (hp : m.pro
   · split
     · exact menuClosed_valid m
     · exact menuOpened_valid m on none hp
+  split
+  · split
+    · exact menuClosed_valid m
+    · split
+      · exact menuOpened_valid m on none hp
+      · exact ValidStep.refl m
   split
   · exact perform_closed_valid r m .goBack
   split
@@ -1635,8 +1695,8 @@ theorem promptAccepted_valid (m : Model) (p : Prompt) (hp : m.prompt = some p) :
       refine ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, ?_, ?_⟩
       · intro _ hpn _; rw [hp] at hpn; cases hpn
       · intro _; exact Or.inr rfl
-    | save | saveAs | undo | redo | cut | copy | paste
-    | goBack | goDefinition | fieldDefinition | findUses | browseCells | appendNat | swapEquations | browseOutline | checkLean | defineKind | editKind
+    | save | saveAs | undo | redo | cut | copy | paste | attachLibrary | reloadLibraries
+    | goBack | goDefinition | fieldDefinition | findUses | browseCells | appendNat | swapEquations | browseOutline | checkLean | defineKind | createProjectionStarter | editKind | moveEarlier | moveLater
     | selectParent | selectAll | collapse | expand | toggleProjection | presetAll | presetPlain | presetRaw | openBeside | splitPane | switchPane =>
       refine ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, ?_, ?_⟩
       · intro _ hpn _; rw [hp] at hpn; cases hpn

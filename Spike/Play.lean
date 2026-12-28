@@ -2087,6 +2087,821 @@ private def checkKindAuthoring (check : Bool → String → IO Unit) (text : Box
     IO.FS.writeFile (dir / "field-notebook.gid") (GidText.write reopened.m.doc reopened.m.library)
   IO.println "Kind authoring: actual native creation, reuse, projection-authoring, navigation/history and persistence passed"
 
+private def checkListReorder (check : Bool → String → IO Unit)
+    (play : Boxed.Window → String → IO Boxed.Window) (blank : Boxed.Window)
+    (out : Option System.FilePath := none) : IO Unit := do
+  let snap (name : String) (w : Boxed.Window) : IO Unit := do
+    if let some dir := out then
+      IO.FS.createDirAll dir
+      IO.FS.writeFile (dir / (name ++ "-scene.json")) (WebWire.resetPacket w.scene Editor.paper).compress
+  let pick (w : Boxed.Window) (v : Value) : IO Boxed.Window := do
+    let p ← firstTextPoint w v
+    play w (tap p)
+  let move (w : Boxed.Window) (later : Bool) (keys : String) : IO Boxed.Window := do
+    let some site := w.m.moveSite? later | throw (IO.userError "Expected eligible list occurrence")
+    let some next := ListReorder.move? site.entries site.previous later | throw (IO.userError "Expected checked adjacent insertion")
+    let some target := w.m.doc.set site.path (.list next.entries) | throw (IO.userError "Expected writable list")
+    let moved ← play w keys
+    let path := ListReorder.readdress w.m.doc site.holder site.previous next.position site.selected
+    check (sameDocument moved.m.doc target && moved.m.selection.map (·.path) == some path &&
+      moved.m.at? path == w.m.at? site.selected && moved.m.undo.length == w.m.undo.length + 1)
+      "Adjacent reorder must preserve selected contents and make exactly one history step"
+    return moved
+  let notebook ← play blank "%1100,760 <c-o> field-notebook.gid <enter>"
+  let ridge ← pick notebook (.text "Ridge junction")
+  let some site := ridge.m.moveSite? false | throw (IO.userError "Itinerary stop not movable")
+  check (site.entries.size == 4 && ridge.m.can .moveEarlier && ridge.m.can .moveLater)
+    "All three itinerary stops share the normal notebook list"
+  let beside ← play ridge "<c-e>"
+  let denied ← play beside "<c-s-b>"
+  check (beside.m.otherFocus.isSome && !beside.m.can .moveEarlier &&
+    sameDocument denied.m.doc ridge.m.doc && denied.m.undo.length == ridge.m.undo.length)
+    "Cannot invalidate an independently focused occurrence in the other pane"
+  let active ← play beside "<c-s-\\>"
+  let deniedActive ← play active "<c-s-b>"
+  check (active.m.focus.isSome && !active.m.can .moveEarlier &&
+    sameDocument deniedActive.m.doc ridge.m.doc && deniedActive.m.undo.length == ridge.m.undo.length)
+    "A focused pane cannot reorder its root's enclosing list"
+  snap "07-before-reorder" ridge
+  -- Actual menu route, not a direct model function.
+  let some index := Menu.all.findIdx? (·.commands.contains .moveEarlier)
+    | throw (IO.userError "Missing edit menu")
+  let some row := Menu.all[index]?.bind (fun m => m.commands.findIdx? (· == .moveEarlier))
+    | throw (IO.userError "Missing earlier command")
+  let some (p, room) := ridge.laid.roomOf (.menu index) | throw (IO.userError "Menu not drawn")
+  let opened ← play ridge (tap ⟨p.x + room.width.half, p.y⟩)
+  snap "08-reorder-menu" opened
+  let some (p, room) := opened.laid.roomOf (.menu (Menu.entryTag + row)) | throw (IO.userError "Command not drawn")
+  let earlier ← move opened false (tap ⟨p.x + room.width.half, p.y⟩)
+  let some (.list entries) := earlier.m.at? site.path | throw (IO.userError "Notebook list lost")
+  check (entries.toList.map Prod.snd ==
+    [site.entries.toList[0]!.2, site.entries.toList[2]!.2, site.entries.toList[1]!.2, site.entries.toList[3]!.2])
+    "Actual itinerary order changes, not merely its projection"
+  snap "09-reordered" earlier
+  let undone ← play earlier "<c-z>"
+  check (sameDocument undone.m.doc ridge.m.doc && undone.m.selection.map (·.path) == ridge.m.selection.map (·.path) &&
+    undone.m.folds == ridge.m.folds) "One Undo restores the exact original order, address and folds"
+  let redone ← play undone "<c-s-z>"
+  check (sameDocument redone.m.doc earlier.m.doc && redone.m.selection.map (·.path) == earlier.m.selection.map (·.path))
+    "Redo restores the exact new occurrence"
+  let later ← move redone true "<c-s-f>"
+  check ((later.m.at? site.path).any (fun
+    | .list items => items.toList.map Prod.snd == site.entries.toList.map Prod.snd
+    | _ => false)) "Opposite direction returns values to original order"
+  let tape ← pick later (.text "Tape")
+  let some nested := tape.m.moveSite? false | throw (IO.userError "Nested equipment not movable")
+  check (nested.path != site.path && nested.entries.toList.map Prod.snd == [.text "Tripod",.text "Tape"])
+    "Closest list, not enclosing itinerary, is the target"
+  let supplies ← move tape false "<c-s-b>"
+  check ((supplies.m.at? nested.path).any (fun
+    | .list items => items.toList.map Prod.snd == [.text "Tape",.text "Tripod"]
+    | _ => false)) "Nested equipment order changed"
+  let boundary ← pick supplies (.text "Trail survey")
+  let unchanged ← play boundary "<c-s-b>"
+  check (!boundary.m.can .moveEarlier && sameDocument unchanged.m.doc boundary.m.doc &&
+    unchanged.m.undo.length == boundary.m.undo.length) "At list edge the command is inert"
+  let saved ← play supplies "<c-s>"
+  let reopened ← play saved "<c-n> <c-o> field-notebook.gid <enter>"
+  check (sameDocument reopened.m.doc supplies.m.doc && reopened.m.undo.isEmpty)
+    "Save and ordinary Open preserve exact reordered positions"
+  snap "10-reopened" reopened
+  -- Repeated references are distinct occurrences, even when values match.
+  let shared ← play blank (r#"<tab> <enter> ( <c-enter> { stop <enter> "Creek <enter> "# ++
+    "<enter> name <enter> Site <enter> <c-u> <c-u> <c-c> <enter> <c-v>")
+  let folded ← play shared "<space>"
+  let some occurrence := folded.m.moveSite? false | throw (IO.userError "Shared occurrence not movable")
+  let some (.cell id) := folded.m.at? occurrence.selected | throw (IO.userError "Expected a shared cell")
+  let some next := ListReorder.move? occurrence.entries occurrence.previous false | throw (IO.userError "Cannot move equal reference")
+  let foldedMove ← move folded false "<c-s-b>"
+  let folds := ListReorder.moveFolds folded.m.doc occurrence.holder occurrence.previous next.position folded.m.folds.left
+  check (foldedMove.m.folds.left == folds && foldedMove.m.doc.definition? id == folded.m.doc.definition? id &&
+    occurrence.entries.toList[0]! ∈ next.entries.toList && next.position != occurrence.previous)
+    "Fold follows the moved occurrence; equal peer retains its exact position and shared definition"
+  let foldedBack ← play foldedMove "<c-z>"
+  check (sameDocument foldedBack.m.doc folded.m.doc && foldedBack.m.folds == folded.m.folds &&
+    foldedBack.m.selection.map (·.path) == folded.m.selection.map (·.path))
+    "Undo recovers folded shared occurrence exactly"
+  let foldedAgain ← play foldedBack "<c-s-z>"
+  check (sameDocument foldedAgain.m.doc foldedMove.m.doc && foldedAgain.m.folds == foldedMove.m.folds)
+    "Redo recovers moved shared disclosure"
+  let sharedList ← play blank (r#"<tab> <enter> ( <c-enter> [ "Alpha <enter> <enter> "Beta <enter> "# ++
+    r#"<enter> "Gamma <enter> <c-u> <c-u> <c-c> <enter> <c-v>"#)
+  let some aliasPath := sharedList.m.selection.map (·.path) | throw (IO.userError "Shared list not selected")
+  let some (.cell listId) := sharedList.m.at? aliasPath | throw (IO.userError "Shared list reference missing")
+  let p ← firstTextPoint sharedList (.text "Beta") (aliasPath.isPrefixOf ·)
+  let alias ← play sharedList (tap p)
+  let some aliasSite := alias.m.moveSite? false | throw (IO.userError "Expected shared-list inner occurrence")
+  check (aliasSite.holder.start == .cell listId) "Aliased list has cell storage, rather than view-local copy"
+  let aliasMoved ← move alias false "<c-s-b>"
+  check (aliasMoved.m.doc.root == alias.m.doc.root &&
+    aliasMoved.m.doc.definition? listId != alias.m.doc.definition? listId &&
+    aliasMoved.m.selection.any (fun sel => aliasPath.isPrefixOf sel.path))
+    "Moving through second reference updates the single list definition"
+  let some (.list aliasEntries) := aliasMoved.m.doc.definition? listId | throw (IO.userError "Aliased list lost")
+  check (aliasEntries.toList.map Prod.snd == [.text "Beta", .text "Alpha", .text "Gamma"])
+    "The shared definition has the expected semantic order"
+  let firstAlias ← firstTextPoint aliasMoved (.text "Beta") (fun path => !aliasPath.isPrefixOf path)
+  let firstRead ← play aliasMoved (tap firstAlias)
+  check (firstRead.m.selection.any (fun sel => firstRead.m.at? sel.path == some (.text "Beta")) &&
+    sameDocument firstRead.m.doc aliasMoved.m.doc)
+    "First alias presents the same changed list and is still independently accessible"
+  IO.println "List reorder: actual native menu, shortcuts, nested lists, shared references, history and persistence passed"
+
+private def checkContextActions (check : Bool → String → IO Unit)
+    (play : Boxed.Window → String → IO Boxed.Window) (blank : Boxed.Window)
+    (out : Option System.FilePath := none) : IO Unit := do
+  let snap (name : String) (w : Boxed.Window) : IO Unit := do
+    if let some dir := out then
+      IO.FS.createDirAll dir
+      IO.FS.writeFile (dir / (name ++ "-scene.json")) (WebWire.resetPacket w.scene Editor.paper).compress
+  let click (w : Boxed.Window) (target : Boxed.Target) : IO Boxed.Window := do
+    let some (p, room) := w.laid.roomOf target | throw (IO.userError s!"Context target missing")
+    let point : Point := ⟨p.x + room.width.half, p.y⟩
+    check (w.laid.targetAt point == some target) "Actual context pointer hits intended action"
+    play w (tap point)
+  let commands (w : Boxed.Window) := (w.m.contextMenu?.map Menu.commands).getD []
+  let openContext (w : Boxed.Window) : IO Boxed.Window := do
+    let some (p, room) := w.laid.roomOf (.menu Menu.contextIndex)
+      | throw (IO.userError "No visible occurrence action chip")
+    check (p.x.count ≥ w.activeX.count && (p.x + room.width).count ≤ (w.activeX + w.sideMargin).count &&
+      w.bar.count ≤ (p.y - room.ascent).count && (p.y + room.descent).count ≤ w.height.count)
+      "Actual action affordance is confined to the active pane's existing gutter"
+    let opened ← click w (.menu Menu.contextIndex)
+    check (opened.m.menu.map Prod.fst == some Menu.contextIndex &&
+      sameDocument opened.m.doc w.m.doc && opened.m.undo.length == w.m.undo.length &&
+      opened.m.selection == w.m.selection && (commands opened).all opened.m.can)
+      "Opening occurrence menu is view-only and all offers are eligible"
+    return opened
+  let take (w : Boxed.Window) (c : Command) : IO Boxed.Window := do
+    let some row := (commands w).findIdx? (· == c) | throw (IO.userError "Legal contextual action missing")
+    click w (.menu (Menu.entryTag + row))
+  check ((blank.laid.roomOf (.menu Menu.contextIndex)).isNone) "No orphan actions on empty document"
+  let pending ← play blank "<tab> some-query"
+  check (pending.m.contextMenu?.isNone && (pending.laid.roomOf (.menu Menu.contextIndex)).isNone)
+    "No contextual actions while completing an unfinished value"
+  let raw ← play blank (r#"%1100,760 <tab> <enter> "Trail <space> survey <enter> <enter> { "# ++
+    r#"stop <enter> "Creek <space> crossing <enter> <enter> minutes <enter> 30 <enter> <c-u>"#)
+  check ((commands raw).contains .defineKind && !(commands raw).contains .editKind)
+    "Untyped record offers kind creation, not editing a nonexistent definition"
+  snap "11-untyped-selection" raw
+  let rawOpen ← openContext raw
+  snap "12-context-create" rawOpen
+  let canceled ← play rawOpen "<esc>"
+  check (canceled.m.menu.isNone && sameDocument canceled.m.doc raw.m.doc &&
+    canceled.m.selection == raw.m.selection) "Escape closes only the occurrence menu"
+  let draft ← take rawOpen .defineKind
+  check (draft.m.menu.isNone && (draft.m.prompt matches some (.browse {view := .defineKind _ _ _, ..})))
+    "Context and global Edit use the same kind-authoring prompt"
+  let kinded ← play draft "Stop <enter>"
+  check ((commands kinded).contains .editKind && !(commands kinded).contains .defineKind &&
+    kinded.m.undo.length == raw.m.undo.length + 1) "New instance gets its legal kind-definition action"
+  let kindedOpen ← openContext kinded
+  snap "13-context-kind-edit" kindedOpen
+  let definition ← take kindedOpen .editKind
+  check (definition.m.focus.isSome && sameDocument definition.m.doc kinded.m.doc)
+    "Context opens the actual shared kind cell, not a duplicate definition"
+  let back ← play definition "<c-[>"
+  check (back.m.focus.isNone && back.m.selection.map (·.path) == kinded.m.selection.map (·.path))
+    "Back returns to the originating graph occurrence"
+
+  let notebook ← play blank "%1100,760 <c-o> field-notebook.gid <enter>"
+  let p ← firstTextPoint notebook (.text "Ridge junction")
+  let ridge ← play notebook (tap p)
+  let ridgeMenu ← openContext ridge
+  let keyboardOpen ← play ridge "<s-f10>"
+  check (keyboardOpen.m.menu.map Prod.fst == some Menu.contextIndex &&
+    sameDocument keyboardOpen.m.doc ridgeMenu.m.doc && keyboardOpen.m.selection == ridgeMenu.m.selection)
+    "Shift+F10 opens the same contextual menu without the pointer"
+  check ((commands ridgeMenu).contains .moveEarlier && (commands ridgeMenu).contains .moveLater &&
+    (commands ridgeMenu).contains .editKind)
+    "An authored projected list item exposes both list order and its real kind"
+  snap "14-context-itinerary" ridgeMenu
+  let some row := (commands ridgeMenu).findIdx? (· == .moveEarlier) | throw (IO.userError "Move earlier missing")
+  let keyboard ← play ridgeMenu (String.intercalate " " ((List.replicate (row + 1) "<down>") ++ ["<enter>"]))
+  let shortcut ← play ridge "<c-s-b>"
+  check (sameDocument keyboard.m.doc shortcut.m.doc && keyboard.m.selection == shortcut.m.selection &&
+    keyboard.m.undo.length == ridge.m.undo.length + 1 && keyboard.m.menu.isNone)
+    "Context keyboard dispatch performs exactly the same graph change and history as the existing shortcut"
+  snap "15-context-reordered" keyboard
+  let undone ← play keyboard "<c-z>"
+  check (sameDocument undone.m.doc ridge.m.doc) "Context action undoes atomically"
+  let beside ← play ridge "<c-e>"
+  check (!(commands beside).contains .moveEarlier && !(commands beside).contains .moveLater)
+    "Actions unavailable because of independent pane focus are not offered"
+  let sideMenu ← openContext beside
+  check ((commands sideMenu).all sideMenu.m.can) "Only legal remaining split-pane actions"
+  let narrow ← play ridgeMenu "%180,120"
+  snap "16-context-narrow" narrow
+  check (narrow.m.menu.map Prod.fst == some Menu.contextIndex &&
+    (narrow.laid.roomOf (.menu Menu.popupTag)).isSome && sameDocument narrow.m.doc ridge.m.doc)
+    "Open context menu remains visible during a narrow resize"
+  let panned ← play ridge "%180,650 <wheel-right> <wheel-right> <wheel-right> <wheel-right>"
+  check (panned.across.count > 0 && (panned.laid.roomOf (.menu Menu.contextIndex)).isNone)
+    "Pan hides the gutter affordance rather than covering content"
+
+  let pannedMenu ← play panned "<s-f10>"
+  check (pannedMenu.m.menu.map Prod.fst == some Menu.contextIndex &&
+    (pannedMenu.laid.roomOf (.menu Menu.popupTag)).isSome &&
+    sameDocument pannedMenu.m.doc ridge.m.doc)
+    "Keyboard provides the same menu while panned, without a gutter obstruction"
+  let shared ← play blank (r#"%1000,720 <tab> <enter> ( <c-enter> { stop <enter> "Creek <enter> "# ++
+    "<enter> name <enter> Site <enter> <c-u> <c-u> <c-c> <enter> <c-v> <space>")
+  let some path := shared.m.selection.map (·.path) | throw (IO.userError "Shared occurrence missing")
+  let some (.cell id) := shared.m.at? path | throw (IO.userError "Not a shared graph occurrence")
+  let sharedMenu ← openContext shared
+  check ((commands sharedMenu).contains .goDefinition && (commands sharedMenu).contains .findUses)
+    "Actual shared reference exposes graph link actions"
+  snap "17-context-reference" sharedMenu
+  let followed ← take sharedMenu .goDefinition
+  check (followed.m.focus.any (·.place.start == .cell id) && sameDocument followed.m.doc shared.m.doc)
+    "Context reference navigation follows original cell identity"
+  -- An external read-only record can still be inspected; absent graph
+  -- writes must not be advertised by the contextual menu.
+  let foreign ← CellId.new
+  let key ← CellId.new
+  let value : Value := .record (.cons key trivial (.text "External note") .nil)
+  let imported : Model := {doc := {root := some (.cell foreign)}, extraLib := ⟨[(foreign,value)]⟩, selection := some {path := []}}
+  let readonly := (imported.contextMenu?.map Menu.commands).getD []
+  check (!imported.can .defineKind && !readonly.contains .defineKind &&
+    !readonly.contains .moveEarlier && !readonly.contains .moveLater && readonly.all imported.can)
+    "Read-only imported data never offers destructive graph actions"
+  let importedWindow := unseen imported 1000
+  let importedOpen ← play importedWindow "<s-f10>"
+  check (importedOpen.m.menu.map Prod.fst == some Menu.contextIndex &&
+    (commands importedOpen).contains .goDefinition && !(commands importedOpen).contains .defineKind &&
+    sameDocument importedOpen.m.doc imported.doc)
+    "Actual native readonly reference menu preserves inspection but offers no kind creation"
+  snap "18-context-readonly" importedOpen
+  IO.println "Context actions: native gutter/menu, untyped and kinded authoring, keyboard parity, list and pane guards, readonly and narrow cases passed"
+
+private def checkProjectionStarter (check : Bool → String → IO Unit) (text : Boxed.Window → String)
+    (play : Boxed.Window → String → IO Boxed.Window) (blank : Boxed.Window)
+    (out : Option System.FilePath := none) : IO Unit := do
+  let snap (name : String) (w : Boxed.Window) : IO Unit := do
+    if let some dir := out then
+      IO.FS.createDirAll dir
+      IO.FS.writeFile (dir / (name ++ "-scene.json")) (WebWire.resetPacket w.scene Editor.paper).compress
+  let click (w : Boxed.Window) (target : Boxed.Target) : IO Boxed.Window := do
+    let some (p, room) := w.laid.roomOf target | throw (IO.userError "Missing actual projection starter target")
+    let point : Point := ⟨p.x + room.width.half, p.y⟩
+    check (w.laid.targetAt point == some target) "Starter pointer didn't hit intended target"
+    play w (tap point)
+  let raw ← play blank (r#"%1100,760 <tab> <enter> "Trail <space> survey <enter> <enter> { "# ++
+    r#"stop <enter> "Creek <space> crossing <enter> <enter> minutes <enter> 30 <enter> "# ++
+    r#"<enter> gear <enter> [ "Tripod <enter> <enter> "Tape <enter> <c-u> <c-u>"#)
+  check (!raw.m.can .createProjectionStarter && raw.m.can .defineKind)
+    "An untyped record has no reusable projection to create; kind creation remains explicit"
+  let kinded ← play raw "<c-s-d> Stop <enter>"
+  let some first := kinded.m.selection.map (·.path) | throw (IO.userError "No first instance")
+  let some id := (kinded.m.at? first).bind Value.kind? | throw (IO.userError "No local Stop kind")
+  let some (site, fields) := kinded.m.starterTarget? | throw (IO.userError "Unprojected local kind should be eligible")
+  let [gear,minutes,stop] := fields | throw (IO.userError "Three declared field identities expected")
+  check (site.place == ⟨.cell id, []⟩ && fields.map (kinded.m.doc.shown kinded.m.library) == ["gear","minutes","stop"])
+    "Starter targets the exact real definition and declared field order"
+
+  -- Two independent instances before the projection exists.
+  let copied ← play kinded "<c-c> <enter> <c-v>"
+  let some peer := copied.m.selection.map (·.path) | throw (IO.userError "Copied instance missing")
+  check (peer != first && copied.m.at? peer == copied.m.at? first) "Two actual records of the same kind"
+  let p ← firstTextPoint copied (.text "Creek crossing") (peer.isPrefixOf ·)
+  let renamed ← play copied (tap p ++ " <c-a> Ridge <space> junction <enter>")
+  check (renamed.m.at? (peer ++ [.key stop]) == some (.text "Ridge junction") &&
+    renamed.m.at? (first ++ [.key stop]) == some (.text "Creek crossing"))
+    "Before starter the copied instance can be edited independently"
+  snap "19-before-starter" renamed
+
+  let opened ← click renamed (.menu Menu.contextIndex)
+  let some row := (opened.m.contextMenu?.map Menu.commands).getD [] |>.findIdx? (· == .createProjectionStarter)
+    | throw (IO.userError "Eligible starter not discoverable at the actual instance")
+  snap "20-starter-context" opened
+  let some (target, declared) := opened.m.starterTarget? | throw (IO.userError "Missing actual kind target")
+  let expected := ProjectionStarter.layout (opened.m.doc.shown opened.m.library) declared
+  let some expectedDoc := opened.m.doc.set (target.path ++ [.key Kinds.projection]) expected
+    | throw (IO.userError "Cannot write ordinary projection field")
+  let seeded ← click opened (.menu (Menu.entryTag + row))
+  let some actual := (seeded.m.doc.definition? id).bind (·.field? Kinds.projection)
+    | throw (IO.userError "Projection starter was not installed")
+  check (sameDocument seeded.m.doc expectedDoc && seeded.m.doc.root == opened.m.doc.root &&
+    seeded.m.selection.map (·.path) == opened.m.selection.map (·.path) &&
+    seeded.m.undo.length == opened.m.undo.length + 1 && actual == expected &&
+    (Node.readProjection actual).any (·.fieldKeys == fields) && !seeded.m.can .createProjectionStarter)
+    "Exactly one ordinary graph projection field, live parts in declared order, no instance rewrite"
+  check ((text seeded).contains "gear:" && (text seeded).contains "minutes:" && (text seeded).contains "stop:" &&
+    (text seeded).contains "Ridge junction" && (text seeded).contains "Creek crossing" &&
+    seeded.m.at? (first ++ [.key gear]) == renamed.m.at? (first ++ [.key gear]))
+    "Both actual records get readable captions and retain nested list identities"
+  snap "21-starter-applied" seeded
+  let refused ← play seeded "<c-s-r>"
+  check (sameDocument refused.m.doc seeded.m.doc && refused.m.undo.length == seeded.m.undo.length)
+    "An authored projection is never replaced by the starter"
+  let undone ← play seeded "<c-z>"
+  check (sameDocument undone.m.doc renamed.m.doc && undone.m.can .createProjectionStarter &&
+    undone.m.selection.map (·.path) == renamed.m.selection.map (·.path))
+    "One Undo restores the original local definition and occurrence exactly"
+  let redone ← play undone "<c-s-z>"
+  check (sameDocument redone.m.doc seeded.m.doc && redone.m.selection.map (·.path) == seeded.m.selection.map (·.path))
+    "Redo restores the exact generated ordinary graph"
+
+  -- A new record remains a normal instance with live missing parts.
+  let second ← play redone "<c-u>"
+  let adding ← play second "<enter> Stop <enter>"
+  let some thirdPath := adding.m.selection.map (·.path.dropLast) | throw (IO.userError "New instance missing")
+  check (adding.m.selection.map (·.path) == some (thirdPath ++ [.key gear]) &&
+    adding.m.at? thirdPath == some (Value.ofKind id []))
+    "New record starts on the first actual declared part, without creating hidden field values"
+  snap "22-starter-empty-instance" adding
+  let gearFilled ← play adding r#"[ "Radio <enter> <c-u>"#
+  let p ← placedMarkPoint gearFilled (fun mark => mark.stop?.any (fun o =>
+    o.path == thirdPath ++ [.key minutes] && o.kind == .hole))
+  let timed ← play gearFilled (tap p ++ " 45 <tab>")
+  check (timed.m.selection.map (·.path) == some (thirdPath ++ [.key stop]))
+    "Tab from the minutes part reaches the next declared stop part"
+  let made ← play timed r#""Overlook <enter>"#
+  check (made.m.at? (thirdPath ++ [.key gear]) == some (Value.listOf [.text "Radio"]) &&
+    made.m.at? (thirdPath ++ [.key minutes]) == some (.u64 45) &&
+    made.m.at? (thirdPath ++ [.key stop]) == some (.text "Overlook"))
+    s!"Third instance can be authored through the starter's actual linked parts: {text made}"
+
+  -- The generated layout is simply editable graph source, not a designer.
+  let focused ← play made "<c-s-p>"
+  check (focused.m.focus.any (·.place == ⟨.cell id, []⟩)) "Edit Kind visits the one original kind source"
+  snap "23-starter-ordinary-source" focused
+  let caption ← firstTextPoint focused (.text "gear: ")
+  let edited ← play focused (tap caption ++ " <c-a> Equipment: <space> <enter> <c-[>")
+  check (edited.m.doc.root == made.m.doc.root &&
+    edited.m.doc.definition? id != made.m.doc.definition? id &&
+    ((text edited).splitOn "Equipment: ").length == 4 &&
+    (edited.m.doc.definition? id).bind (·.field? Kinds.fields) ==
+      (made.m.doc.definition? id).bind (·.field? Kinds.fields))
+    "Editing a caption updates every instance; actual field IDs, values and order remain unchanged"
+  snap "24-starter-edited" edited
+  let editedUndo ← play edited "<c-z>"
+  check (sameDocument editedUndo.m.doc made.m.doc) "Ordinary projection source edits undo exactly"
+  let editedRedo ← play editedUndo "<c-s-z>"
+  let rawView ← play editedRedo "<c-3>"
+  check (rawView.m.preset == .raw && sameDocument rawView.m.doc editedRedo.m.doc && text rawView != text editedRedo)
+    "Raw fallback is the same graph, not a separate artifact"
+  snap "25-starter-raw" rawView
+  let saved ← play rawView "<c-1> <c-s> <c-a> starter-notebook.gid <enter>"
+  let reopened ← play saved "<c-n> <c-o> starter-notebook.gid <enter>"
+  check (sameDocument reopened.m.doc saved.m.doc && reopened.m.undo.isEmpty &&
+    (text reopened).contains "Equipment: " && (text reopened).contains "Overlook")
+    "Ordinary Save/Open persists the editable projection and original graph"
+  snap "26-starter-reopened" reopened
+  if let some dir := out then IO.FS.writeFile (dir / "starter-notebook.gid") (GidText.write reopened.m.doc reopened.m.library)
+
+  -- The same command works from the actual kind definition itself.
+  let direct ← play kinded "<c-s-p>"
+  let p ← firstTextPoint direct (.text "Stop")
+  let onDefinition ← play direct (tap p)
+  check (onDefinition.m.starterTarget?.any (fun (f, _) => f.place == ⟨.cell id, []⟩))
+    "A direct selection at the real kind definition can create its projection"
+  let produced ← play onDefinition "<c-s-r> <c-[>"
+  check ((produced.m.doc.definition? id).bind (·.field? Kinds.projection) == some expected &&
+    produced.m.doc.root == kinded.m.doc.root && produced.m.focus.isNone)
+    "Direct source route creates the same graph value and Back shows its projection"
+
+  let inspectRaw ← play kinded "<c-3>"
+  let fromRaw ← play inspectRaw "<c-s-r> <c-1>"
+  check (sameDocument fromRaw.m.doc produced.m.doc && fromRaw.m.preset == .all)
+    "Creating the starter from Raw and from the kind definition writes the exact same graph"
+
+  -- An instance stored in a cell is not copied by creating its projection.
+  let shared ← play blank (r#"<tab> <enter> ( <c-enter> { stop <enter> "Creek <enter> "# ++
+    "<enter> name <enter> Site <enter> <c-u> <c-u> <c-c> <enter> <c-v> <space> <c-s-d> Place <enter>")
+  let some refPath := shared.m.selection.map (·.path) | throw (IO.userError "Shared reference missing")
+  let some (.cell ref) := shared.m.at? refPath | throw (IO.userError "Shared item not a reference")
+  let some refKind := (shared.m.doc.definition? ref).bind Value.kind? | throw (IO.userError "Shared kind missing")
+  let other ← play shared "<c-s-r>"
+  check (other.m.doc.root == shared.m.doc.root &&
+    other.m.doc.definition? ref == shared.m.doc.definition? ref &&
+    (other.m.doc.definition? refKind).any (fun def_ => (def_.field? Kinds.projection).isSome) &&
+    other.m.selection.map (·.path) == some refPath)
+    "Shared cell references retain their identity and one source definition; starter targets only their kind"
+
+  -- No implicit cleanup of malformed declarations or authored projections.
+  let duplicate := Builtin.kind "Duplicate" [gear,gear]
+  let empty := Builtin.kind "Empty" []
+  let forbidden := Builtin.kind "Invalid" [Kinds.isa]
+  let malformed := Value.ofKind Kinds.def_ [(Kinds.fields, Value.listOf [.cell gear,.text "not a reference"])]
+  let authored := Value.ofKind Kinds.def_ [(Kinds.fields,Value.listOf [.cell gear]),(Kinds.projection,.text "existing")]
+  check ([duplicate,empty,forbidden,malformed,authored].all (ProjectionStarter.declared? · |>.isNone) &&
+    (Node.readProjection (ProjectionStarter.layout (fun _ => "same caption") fields)).any (·.fieldKeys == fields))
+    "Reject invalid declarations and preserve unequal identities under equal captions"
+  let foreign ← CellId.new
+  let imported : Model := {doc := {root := some (Value.ofKind foreign [(gear,.text "Read only")])}, extraLib := ⟨[(foreign, Builtin.kind "External" [gear])]⟩, selection := some {path := []}}
+  check (!imported.can .createProjectionStarter &&
+    !((imported.contextMenu?.map Menu.commands).getD []).contains .createProjectionStarter)
+    "Read-only imported kinds cannot receive a starter"
+  let readOnlyAttempt ← play (unseen imported 1000) "<c-s-r>"
+  check (sameDocument readOnlyAttempt.m.doc imported.doc && readOnlyAttempt.m.undo.isEmpty)
+    "Native keyboard starter action on an imported schema is inert"
+  IO.println "Projection starter: actual native generation, direct kind source, shared references, editable parts, raw fallback, history and persistence passed"
+
+private unsafe def checkLibraryAttach (rt : Run.Runtime) (out : System.FilePath) : IO Unit := do
+  let check (ok : Bool) (message : String) : IO Unit := unless ok do throw (IO.userError message)
+  let give := Outside.edits rt (← IO.mkRef {}) (← IO.mkRef []) (← IO.mkRef {}) Outside.Files.onDisk .none (← Outside.Clipboard.inMemory)
+  let play (w : Boxed.Window) (keys : String) : IO Boxed.Window := do
+    let mut w := w.sent
+    for event in script keys do
+      let (next, problems) ← played give w [event]
+      for problem in problems ++ wrong next do throw (IO.userError s!"{keys} — {problem}")
+      w := next
+    return w
+  let text (w : Boxed.Window) := String.intercalate "\n" (w.presented.pieces.flatMap fun p => plainOf p.fitted.placed)
+  let cwd ← IO.currentDir
+  let dir := if out.isAbsolute then out else cwd / out
+  IO.FS.createDirAll dir
+  let sourcePath := (dir / "library-source.gid").toString
+  let consumerPath := (dir / "library-consumer.gid").toString
+  let snap (name : String) (w : Boxed.Window) : IO Unit :=
+    IO.FS.writeFile (dir / (name ++ "-scene.json")) (WebWire.resetPacket w.scene Editor.paper).compress
+  let choose (w : Boxed.Window) (path : String) : IO Boxed.Window :=
+    play w ("<c-a> " ++ path.replace " " " <space> " ++ " <enter>")
+  let attach (w : Boxed.Window) (path : String) : IO Boxed.Window := do
+    choose (← play w "<c-s-a>") path
+  let sameSnapshot (a b : Model) := sameDocument a.doc b.doc && a.extraLib.val == b.extraLib.val &&
+    a.documentSources == b.documentSources && a.undo.length == b.undo.length &&
+    a.redo.length == b.redo.length && a.dirty == b.dirty && a.file == b.file
+  let blank := (← Outside.given give (unseen {nativeLibraries := true})).1.sent
+  let raw ← play blank (r#"%1100,760 <tab> <enter> "Trail <space> survey <enter> <enter> { "# ++
+    r#"stop <enter> "Creek <space> crossing <enter> <enter> minutes <enter> 30 <enter> "# ++
+    r#"<enter> gear <enter> [ "Tripod <enter> <enter> "Tape <enter> <c-u> <c-u>"#)
+  let authored ← play raw "<c-s-d> Stop <enter> <c-s-r>"
+  let some record := authored.m.selection.map (·.path) | throw (IO.userError "No source record")
+  let some kind := (authored.m.at? record).bind Value.kind? | throw (IO.userError "No source kind")
+  let some definition := authored.m.doc.definition? kind | throw (IO.userError "No source definition")
+  let fields := ProjectionStarter.declared? (Value.ofKind Kinds.def_ [(Kinds.fields,(definition.field? Kinds.fields).getD (.list .nil))])
+  let some [gear,minutes,stop] := fields | throw (IO.userError "No source field identities")
+  let saved ← choose (← play authored "<c-s>") sourcePath
+  check (!saved.m.dirty && saved.m.file == some sourcePath) "Source library saved through actual native input"
+  let sourceBytes ← IO.FS.readFile sourcePath
+  let .ok savedDoc := GidText.load [] sourceBytes | throw (IO.userError "Saved library lacks stable IDs")
+  let .ok exported := LibraryAttach.validate savedDoc | throw (IO.userError "Saved library rejected by static validator")
+  check (exported == Library.ofDocument saved.m.doc) "Saved graph exports exact stable definitions"
+  snap "01-source-authored" saved
+  let consumer ← play saved (r#"<c-n> <tab> <enter> "Trip <space> plan <enter>"#)
+  check (consumer.m.dirty && consumer.m.documentSources.isEmpty && (text consumer).contains "Trip plan") "Separate dirty consumer graph"
+  let menu ← play consumer "<f10>"
+  let some index := (Menu.all.head?.map (·.commands)).getD [] |>.findIdx? (· == .attachLibrary)
+    | throw (IO.userError "File attach command unavailable")
+  let some (p,room) := menu.laid.roomOf (.menu (Menu.entryTag + index)) | throw (IO.userError "Attach row missing")
+  let request ← play menu (tap ⟨p.x + room.width.half,p.y⟩)
+  check (request.m.libraryDraft.isSome && request.m.prompt.isSome && request.m.dirty) "Attach opens local path chooser, not discard"
+  snap "02-attach-picker" request
+  let attached ← choose request sourcePath
+  let .ok expected := LibraryAttach.appended consumer.m.doc sourcePath | throw (IO.userError "Cannot append")
+  check (sameDocument attached.m.doc expected && attached.m.doc.cells.toList == consumer.m.doc.cells.toList &&
+    attached.m.doc.definition? kind == none && attached.m.doc.lookup? attached.m.library kind == some definition &&
+    attached.m.undo.length == consumer.m.undo.length + 1 && attached.m.file == consumer.m.file &&
+    attached.m.dirty && attached.m.selection == consumer.m.selection &&
+    attached.m.documentSources == [⟨sourcePath,exported.map Prod.fst⟩])
+    s!"Attach must retain original document and add only one path plus readonly definitions: {text attached}"
+  let undone ← play attached "<c-z>"
+  check (sameSnapshot undone.m {consumer.m with redo := undone.m.redo} && undone.m.doc.definition? kind == none) "Attach one Undo restores graph and attribution"
+  let redone ← play undone "<c-s-z>"
+  check (sameSnapshot redone.m attached.m) "Attach Redo restores exact readonly source"
+  let adding ← play redone "<enter> Stop <enter>"
+  let some item := adding.m.selection.map (·.path.dropLast) | throw (IO.userError "No imported instance")
+  check (adding.m.at? item == some (Value.ofKind kind []) && adding.m.selection.map (·.path) == some (item ++ [.key gear]))
+    s!"Imported static kind instantiates with its live first projected part: {text adding}"
+  let gearFilled ← play adding r#"[ "Radio <enter> <c-u>"#
+  let point ← placedMarkPoint gearFilled (fun mark => mark.stop?.any (fun o => o.path == item ++ [.key minutes] && o.kind == .hole))
+  let filled ← play gearFilled (tap point ++ r#" 45 <tab> "Overlook <enter>"#)
+  check (filled.m.at? (item ++ [.key gear]) == some (Value.listOf [.text "Radio"]) &&
+    filled.m.at? (item ++ [.key minutes]) == some (.u64 45) && filled.m.at? (item ++ [.key stop]) == some (.text "Overlook") &&
+    (text filled).contains "gear:" && filled.m.doc.definition? kind == none && !filled.m.can .createProjectionStarter)
+    "Library projection reads and edits actual consumer parts without copying definitions"
+  snap "03-consumer-projection" filled
+  let readonly ← play filled "<c-s-p>"
+  check (sameSnapshot readonly.m filled.m && readonly.m.focus == filled.m.focus) "Imported kind cannot be edited in the consumer"
+  let rows := Graph.rows filled.m (.libraryFile sourcePath)
+  check (rows.any (fun row => row.cell == some kind)) "Actual source attribution browser lists imported kind"
+  let browser ← play filled "<c-l>"
+  let click (w : Boxed.Window) (target : Boxed.Target) : IO Boxed.Window := do
+    let some (p,room) := w.laid.roomOf target | throw (IO.userError "Expected browser target")
+    play w (tap ⟨p.x + room.width.half,p.y⟩)
+  let libraries ← click browser (.prompt Model.browserLibraries)
+  let some nextRow := (Graph.rows libraries.m .libraries).findIdx? (fun row => match row.target with | .inspect (.libraryFile path) => path == sourcePath | _ => false) | throw (IO.userError "No library path row")
+  let fileBrowser ← click libraries (.prompt (Model.browserRow + nextRow))
+  let some definitionRow := (Graph.rows fileBrowser.m (.libraryFile sourcePath)).findIdx? (fun row => row.cell == some kind) | throw (IO.userError "No source row")
+  let inspected ← click fileBrowser (.prompt (Model.browserRow + definitionRow))
+  snap "04-readonly-source" inspected
+  let inspectedKind := match inspected.m.prompt with | some (.browse b) => b.view == .definition kind [] | _ => false
+  let readonlyPath := (Graph.definition? inspected.m kind).all (fun f => !inspected.m.doc.writable inspected.m.library f.path)
+  check (sameDocument inspected.m.doc filled.m.doc && inspectedKind && readonlyPath &&
+    (Graph.editableName? inspected.m kind).isNone)
+    s!"Native library browser visits readonly original source: inspected={inspectedKind}, readonlyPath={readonlyPath}, rows={(Graph.rows inspected.m (.definition kind [])).map (·.name)}"
+  let sourceOpen ← click inspected (.prompt Model.browserRow)
+  check (sourceOpen.m.focus.any (fun f => f.place == ⟨.cell kind, []⟩ &&
+    !sourceOpen.m.doc.writable sourceOpen.m.library f.path) && sourceOpen.m.prompt.isNone)
+    "The original readonly definition itself can be visited through its actual graph reference"
+  snap "04b-readonly-definition" sourceOpen
+  let attempted ← play sourceOpen "<tab> <c-x> <delete>"
+  check (sameSnapshot attempted.m sourceOpen.m) "Native cut/delete cannot alter the imported definition"
+  let returned ← play attempted "<c-[>"
+  check (returned.m.focus == filled.m.focus && sameDocument returned.m.doc filled.m.doc) "Back returns to the same consumer document"
+  let clean ← choose (← play returned "<c-s>") consumerPath
+  check (!clean.m.dirty && clean.m.file == some consumerPath) "Consumer saved without copying library definitions"
+  let consumerBytes ← IO.FS.readFile consumerPath
+  let .ok diskConsumer := GidText.load [] consumerBytes | throw (IO.userError "Consumer GID does not preserve external IDs")
+  check (sameDocument diskConsumer clean.m.doc && diskConsumer.definition? kind == none &&
+    (LibraryAttach.pathsFor diskConsumer Kinds.staticLibraries).toOption == some [sourcePath] && diskConsumer.libraryPaths.isEmpty) "External path only, exact consumer graph persisted"
+  let rejected (w : Boxed.Window) (path : String) (reason : String) : IO Boxed.Window := do
+    let failed ← attach w path
+    let problem := match failed.m.prompt with | some (.path .attachLibrary _ e) => e | _ => none
+    check (sameSnapshot failed.m w.m && problem.any (·.contains reason))
+      s!"Attach rejection {reason}: {problem}, {text failed}"
+    let canceled ← play failed "<esc>"
+    check (sameSnapshot canceled.m w.m && canceled.m.libraryDraft.isNone) "Cancel failed attach retains snapshot"
+    return canceled
+  let clean ← rejected clean (dir.toString ++ "/./library-source.gid") "already attached"
+  let clean ← rejected clean consumerPath "itself"
+  let clean ← rejected clean (dir / "missing-library.gid").toString "Library"
+  let copy := (dir / "duplicate-identities.gid").toString
+  IO.FS.writeFile copy sourceBytes
+  let clean ← rejected clean copy "already defined"
+  let nested := (dir / "nested-library.gid").toString
+  let .ok nestedDoc := LibraryAttach.appended saved.m.doc sourcePath | throw (IO.userError "Could not make nested test")
+  IO.FS.writeFile nested (GidText.write nestedDoc saved.m.library)
+  let clean ← rejected clean nested "nested library"
+  let executable := (dir / "computed-library.gid").toString
+  let foreign ← CellId.new
+  let bad : Document := {cells := ({} : Std.ExtTreeMap CellId Value).insert foreign (Value.ofKind Kinds.lambda [])}
+  IO.FS.writeFile executable (GidText.write bad Builtin.library)
+  let clean ← rejected clean executable "executable or computed"
+  let missingId ← CellId.new
+  let bad : Document := {cells := ({} : Std.ExtTreeMap CellId Value).insert foreign (.cell missingId)}
+  IO.FS.writeFile executable (GidText.write bad Builtin.library)
+  let clean ← rejected clean executable "unresolved cell"
+  let stale := Protocol.libraryAttached {consumer.m with openAsked := some (.attachLibrary sourcePath)}
+    sourcePath (.ok (expected,exported,[⟨sourcePath,exported.map Prod.fst⟩]))
+  check (sameSnapshot stale consumer.m) "Unsolicited/stale success cannot modify another graph"
+  let unrelated := {consumer.m with openAsked := some (.file "other.gid")}
+  let ignored := Protocol.libraryAttached unrelated sourcePath (.ok (expected,exported,[⟨sourcePath,exported.map Prod.fst⟩]))
+  check (ignored.openAsked == unrelated.openAsked && sameSnapshot ignored unrelated)
+    "Stale response cannot clear another outstanding file request"
+  -- The notebook footer is ordinary editable graph metadata. Changing a
+  -- path behind the loaded cache demands explicit reload, not implicit
+  -- replacement when another library is chosen.
+  let pathPoint ← firstTextPoint clean (.text sourcePath)
+  let changedPath ← play clean (tap pathPoint ++ " <c-a> " ++ copy.replace " " " <space> " ++ " <enter>")
+  check ((LibraryAttach.pathsFor changedPath.m.doc Kinds.staticLibraries).toOption == some [copy] &&
+    changedPath.m.documentSources == clean.m.documentSources && changedPath.m.dirty)
+    "The actual path edit changes graph metadata, not the loaded source attribution"
+  let changedPath ← rejected changedPath executable "path list has changed"
+  let loadedPath ← play changedPath "<c-s-e>"
+  check (sameDocument loadedPath.m.doc changedPath.m.doc && loadedPath.m.dirty &&
+    loadedPath.m.undo.length == changedPath.m.undo.length && loadedPath.m.documentSources.map (·.path) == [copy] &&
+    (text loadedPath).contains "gear:") "Explicit reload repairs a changed path without another history step"
+  let emptyAttached ← attach blank sourcePath
+  check (emptyAttached.m.doc.root.any (fun r => r.kind? == some Kinds.notebook) &&
+    (LibraryAttach.pathsFor emptyAttached.m.doc Kinds.staticLibraries).toOption == some [sourcePath] &&
+    emptyAttached.m.doc.cells.isEmpty && emptyAttached.m.undo.length == 1)
+    "Attach from a new document creates only the normal empty notebook and path"
+  let emptyUndo ← play emptyAttached "<c-z>"
+  check (sameDocument emptyUndo.m.doc blank.m.doc && emptyUndo.m.documentSources.isEmpty && emptyUndo.m.extraLib.val.isEmpty)
+    "Empty notebook attachment undo restores an actually empty document"
+  -- Change the source independently via the original editor's live graph.
+  let original ← play saved "<c-s-p>"
+  let point ← firstTextPoint original (.text "gear: ")
+  let edited ← play original (tap point ++ " <c-a> Equipment: <space> <enter> <c-[> <c-s>")
+  check (!edited.m.dirty && edited.m.doc.definition? kind != some definition) "Source edit and ordinary save"
+  let refreshed ← play clean "<c-s-e>"
+  check (sameDocument refreshed.m.doc clean.m.doc && refreshed.m.extraLib.val != clean.m.extraLib.val &&
+    refreshed.m.documentSources == clean.m.documentSources && refreshed.m.undo.length == clean.m.undo.length &&
+    refreshed.m.redo.length == clean.m.redo.length && !refreshed.m.dirty && (text refreshed).contains "Equipment:" &&
+    (← IO.FS.readFile consumerPath) == consumerBytes)
+    s!"Reload updates only shared readonly projection and preserves clean consumer bytes: {text refreshed}"
+  snap "05-reloaded-projection" refreshed
+  let updatedBytes ← IO.FS.readFile sourcePath
+  IO.FS.rename sourcePath (dir / "library-source-away.gid")
+  let failed ← play refreshed "<c-s-e>"
+  IO.FS.rename (dir / "library-source-away.gid") sourcePath
+  check (sameSnapshot failed.m refreshed.m && failed.m.prompt.isSome) "Missing reload retains full prior cache"
+  let clean ← play failed "<esc>"
+  let safe : Document := {cells := ({} : Std.ExtTreeMap CellId Value).insert foreign (Builtin.named "Different stable identity")}
+  IO.FS.writeFile sourcePath (GidText.write safe Builtin.library)
+  let failed ← play clean "<c-s-e>"
+  IO.FS.writeFile sourcePath updatedBytes
+  check (sameSnapshot failed.m clean.m && (match failed.m.prompt with | some (.browse b) => b.problem.any (·.contains "removed existing cell identities") | _ => false))
+    "Reload rejects replaced identity sets atomically"
+  let reopened ← choose (← play failed "<esc> <c-n> <c-o>") consumerPath
+  check (sameDocument reopened.m.doc refreshed.m.doc && !reopened.m.dirty && reopened.m.undo.isEmpty &&
+    reopened.m.documentSources == refreshed.m.documentSources && (text reopened).contains "Equipment:")
+    "Ordinary Save/Open preserves path and reuses current readonly source"
+  snap "06-reopened-consumer" reopened
+  -- A saved static marker cannot be downgraded to the legacy reader when
+  -- the source file changes after the editor closes.
+  let pristine ← play reopened "<c-n>"
+  let refuseOpen (message : String) : IO Unit := do
+    let failed ← choose (← play pristine "<c-o>") consumerPath
+    let reason := match failed.m.prompt with | some (.path .open_ _ problem) => problem | _ => none
+    check (sameSnapshot failed.m pristine.m && reason.any (·.contains message))
+      s!"Strict reopen should fail closed: {reason}"
+  let computed : Document := { cells := ({} : Std.ExtTreeMap CellId Value).insert foreign (Value.ofKind Kinds.lambda []) }
+  IO.FS.writeFile sourcePath (GidText.write computed Builtin.library)
+  refuseOpen "executable or computed"
+  IO.FS.writeFile sourcePath "{ malformed"
+  refuseOpen "Library"
+  IO.FS.writeFile sourcePath updatedBytes
+  IO.FS.rename sourcePath (dir / "library-source-away.gid")
+  refuseOpen "Library"
+  IO.FS.rename (dir / "library-source-away.gid") sourcePath
+  -- An independently declared legacy path cannot shadow a new static
+  -- library (same resolved file) or its cell identities (different file).
+  let withLegacy (name : String) : Document :=
+    match diskConsumer.root with
+    | some (.record fs) => {diskConsumer with root := some (.record (fs.set Kinds.libraries trivial (Value.listOf [.text name])))}
+    | _ => diskConsumer
+  IO.FS.writeFile consumerPath (GidText.write (withLegacy sourcePath) reopened.m.library)
+  refuseOpen "Duplicate library path"
+  IO.FS.writeFile copy updatedBytes
+  IO.FS.writeFile consumerPath (GidText.write (withLegacy copy) reopened.m.library)
+  refuseOpen "already defined"
+  IO.FS.writeFile consumerPath consumerBytes
+  IO.println "Static library attach: actual disk source authoring, cross-document live projection, readonly source browser, exact history, negative guards, reload and persistence passed"
+
+private def checkLayoutExpression (check : Bool → String → IO Unit) (text : Boxed.Window → String)
+    (play : Boxed.Window → String → IO Boxed.Window) (blank : Boxed.Window)
+    (out : Option System.FilePath := none) : IO Unit := do
+  let snap (name : String) (w : Boxed.Window) : IO Unit := do
+    if let some dir := out then
+      IO.FS.createDirAll dir
+      IO.FS.writeFile (dir / (name ++ "-scene.json")) (WebWire.resetPacket w.scene Editor.paper).compress
+  let headPoint (w : Boxed.Window) (path : Path) (id : CellId) : IO Point :=
+    placedMarkPoint w (fun mark => mark.stop?.any (fun o =>
+      o.path == path ++ [.key Kinds.function] && o.kind == .value && o.cell == some id))
+  let notebook ← play blank "%1100,760 <c-o> starter-notebook.gid <enter>"
+  let p ← firstTextPoint notebook (.text "Ridge junction")
+  let selected ← play notebook (tap p)
+  let source ← play selected "<c-s-p>"
+  let some focus := source.m.focus | throw (IO.userError "Expected actual kind source")
+  let projection := focus.path ++ [.key Kinds.projection]
+  let children := projection ++ [.key Builtin.Layout.columnChildren]
+  let some (.list rows) := source.m.at? children | throw (IO.userError "Immutable real projection rows missing")
+  let [(p1,_),(p2,_),(p3,_)] := rows.toList | throw (IO.userError "Three authored row calls expected")
+  let first := children ++ [.element p1]
+  let second := children ++ [.element p2]
+  let third := children ++ [.element p3]
+  let h1 ← headPoint source first Builtin.Layout.row
+  let h2 ← headPoint source second Builtin.Layout.row
+  let h3 ← headPoint source third Builtin.Layout.row
+  let columnHead ← headPoint source projection Builtin.Layout.column
+  check (columnHead.y.count < h1.y.count && h1.y.count < h2.y.count && h2.y.count < h3.y.count &&
+    h1.x == h2.x && h2.x == h3.x)
+    "Actual column source children are stacked, in declared order, with one selectable constructor each"
+  let label ← placedMarkPoint source (fun mark => mark.stop?.any (fun o =>
+    o.kind == .label && o.path == projection))
+  let offers ← placedMarkPoint source (fun mark => mark.stop?.any (fun o =>
+    o.kind == .label && o.path == focus.path ++ [.key Kinds.offers]))
+  check (label.y.count < columnHead.y.count && label.x.count < columnHead.x.count &&
+    h3.y.count < offers.y.count && columnHead.x.count < 360)
+    "Actual kind source places projection under its own label, offers below it, not after a multiline row"
+  snap "27-layout-source-wide" source
+  let kindPath := projection ++ [.key Kinds.function]
+  let constructor ← play source (tap columnHead)
+  check (constructor.m.selection.map (·.path) == some kindPath &&
+    constructor.m.selectedCell == some Builtin.Layout.column && sameDocument constructor.m.doc source.m.doc)
+    "Click the one displayed column constructor and select its real function cell"
+  let rowChildren := first ++ [.key Builtin.Layout.rowChildren]
+  let some (.list args) := source.m.at? rowChildren | throw (IO.userError "First real row arguments missing")
+  let [(captionPos,_),(partPos,_)] := args.toList | throw (IO.userError "Actual caption and part expected")
+  let captionPath := rowChildren ++ [.element captionPos]
+  let partPath := rowChildren ++ [.element partPos]
+  let caption ← headPoint source captionPath Builtin.Layout.faint
+  let part ← headPoint source partPath Builtin.Layout.part
+  check (caption.y == part.y && caption.x.count < part.x.count)
+    "At ordinary width, actual row caption and part are compact inline source"
+  let argPath := partPath ++ [.key Builtin.Layout.partField]
+  let some (.cell actualField) := source.m.at? argPath | throw (IO.userError "Actual part field reference missing")
+  let actualPoint ← placedMarkPoint source (fun mark => mark.stop?.any (fun o =>
+    o.path == argPath && o.cell == some actualField && o.kind == .value))
+  let actualSelection ← play source (tap actualPoint)
+  check (actualSelection.m.selection.map (·.path) == some argPath &&
+    actualSelection.m.selectedCell == some actualField && sameDocument actualSelection.m.doc source.m.doc)
+    "Part notation leaves the actual declared field-cell reference selectable"
+  let narrow ← play source "%280,1000"
+  let captionN ← headPoint narrow captionPath Builtin.Layout.faint
+  let partN ← headPoint narrow partPath Builtin.Layout.part
+  check (captionN.y.count < partN.y.count && sameDocument narrow.m.doc source.m.doc &&
+    narrow.across == 0 && narrow.page.width ≤ narrow.setting.room)
+    "Narrow source wraps at actual child boundaries; same graph and real function cells"
+  snap "28-layout-source-narrow" narrow
+  let ordinaryA ← firstTextPoint notebook (.text "Tripod")
+  let ordinaryB ← firstTextPoint notebook (.text "Tape")
+  check (ordinaryA.y == ordinaryB.y)
+    "An ordinary list projected as field data remains inline; no ambient layout-source mode"
+  let raw ← play source "<c-3>"
+  let plain ← play source "<c-2>"
+  check (raw.m.preset == .raw && plain.m.preset == .plain &&
+    sameDocument raw.m.doc source.m.doc && sameDocument plain.m.doc source.m.doc &&
+    text raw != text source && text plain != text source)
+    "Raw and Plain preserve the original graph and bypass native layout notation"
+
+  -- Reorder the second actual child call directly from its constructor.
+  let rowSelected ← play source (tap h2)
+  let some site := rowSelected.m.moveSite? false | throw (IO.userError "Layout child not reorderable")
+  check (site.path == children && site.previous == p2)
+    "Selecting the real row function chooses its enclosing column list, not another hidden tree"
+  let some expected := ListReorder.move? site.entries site.previous false | throw (IO.userError "No adjacent move")
+  let some expectedDoc := rowSelected.m.doc.set children (.list expected.entries) | throw (IO.userError "Cannot write layout rows")
+  let moved ← play rowSelected "<c-s-b>"
+  check (sameDocument moved.m.doc expectedDoc && moved.m.doc.root == notebook.m.doc.root &&
+    moved.m.selection.map (·.path) ==
+      some (children ++ [.element expected.position, .key Kinds.function]) &&
+    moved.m.undo.length == rowSelected.m.undo.length + 1)
+    "Move the actual source row and retain its function selection, one atomic edit"
+  snap "29-layout-source-reordered" moved
+  let output ← play moved "<c-[>"
+  check ((((text output).splitOn "Equipment: ").headD "").contains "minutes:" &&
+    output.m.doc.root == notebook.m.doc.root)
+    "Every live record now presents minutes before Equipment without altering any instance"
+  snap "30-layout-output-reordered" output
+  let undone ← play output "<c-z>"
+  check (sameDocument undone.m.doc notebook.m.doc) "Undo restores original source order and all output"
+  let redone ← play undone "<c-s-z>"
+  check (sameDocument redone.m.doc output.m.doc) "Redo restores exact source and display"
+  let saved ← play redone "<c-s-s> <c-a> layout-source-notebook.gid <enter>"
+  let reopened ← play saved "<c-n> <c-o> layout-source-notebook.gid <enter>"
+  check (sameDocument reopened.m.doc saved.m.doc && reopened.m.undo.isEmpty &&
+    (((text reopened).splitOn "Equipment: ").headD "").contains "minutes:")
+    "Normal GID Save/Open retains the exact reordered source and live output"
+  if let some dir := out then IO.FS.writeFile (dir / "layout-source-notebook.gid") (GidText.write reopened.m.doc reopened.m.library)
+
+  -- Author a new actual column child through ordinary list insertion.
+  let afterOne ← play source (tap h1 ++ " <c-u> <enter> faint <enter>")
+  let added ← play afterOne r#""Review <space> note <enter>"#
+  let some (.list appended) := added.m.at? children | throw (IO.userError "Source child list lost")
+  check (appended.size == rows.size + 1 && added.m.doc.root == notebook.m.doc.root &&
+    appended.toList.any (fun (_, v) => v.field? Kinds.function == some (.cell Builtin.Layout.faint) &&
+      v.field? Builtin.Layout.faintContent == some (.text "Review note")))
+    "New layout label authored as an ordinary graph call in the existing column children"
+  snap "31-layout-source-authored" added
+  let newOutput ← play added "<c-[>"
+  check (((text newOutput).splitOn "Review note").length == 4 && newOutput.m.doc.root == notebook.m.doc.root)
+    "All three instances read the actual newly authored label"
+  snap "32-layout-output-authored" newOutput
+  let n := newOutput.m.undo.length - source.m.undo.length
+  let restored ← play newOutput (String.intercalate " " (List.replicate n "<c-z>"))
+  check (sameDocument restored.m.doc source.m.doc) "Ordinary undo operations recover exact original source"
+
+  -- A user function with the same spelling has no special layout role.
+  let custom ← CellId.new
+  let argument ← CellId.new
+  let body := Value.ofKind Kinds.lambda [(Kinds.name,.text "column"),(Kinds.params,Value.listOf [.cell argument]),
+    (Kinds.body,.text "ordinary function")]
+  let values := Value.listOf [.text "Alpha",.text "Beta"]
+  let call := Value.ofKind Kinds.call [(Kinds.function,.cell custom),(argument,values)]
+  let ordinary : Model := {doc := {root := some call, cells := (({} : Std.ExtTreeMap CellId Value).insert custom body).insert argument (Builtin.named "items")}}
+  let ordinaryWindow := unseen ordinary 1000
+  let alpha ← firstTextPoint ordinaryWindow (.text "Alpha")
+  let beta ← firstTextPoint ordinaryWindow (.text "Beta")
+  check (alpha.y == beta.y && Boxed.layoutSourceName? custom [argument] == none &&
+    Boxed.layoutSourceName? Builtin.Layout.column [argument] == none)
+    "Same-spelled user functions and wrong parameter identities use ordinary call/list fallback"
+
+  -- An incomplete known layout call still exposes its ordinary parameter
+  -- label and hole. Completing it via actual pointer/keys becomes a block.
+  let incomplete := unseen {doc := {root := some (Value.ofKind Kinds.call [(Kinds.function,.cell Builtin.Layout.column)])}} 1000
+  check ((text incomplete).contains "children") "Incomplete call uses ordinary labelled fallback"
+  let phole ← placedMarkPoint incomplete (fun mark => mark.stop?.any (fun o =>
+    o.path == [.key Builtin.Layout.columnChildren] && o.kind == .hole))
+  let completed ← play incomplete (tap phole ++ r#" [ "Alpha <enter> <enter> "Beta <enter>"#)
+  let ca ← firstTextPoint completed (.text "Alpha")
+  let cb ← firstTextPoint completed (.text "Beta")
+  check (ca.y.count < cb.y.count &&
+    (completed.m.at? [.key Builtin.Layout.columnChildren]).any (fun
+      | .list values => values.toList.map Prod.snd == [.text "Alpha", .text "Beta"]
+      | _ => false))
+    "Completing an actual missing argument switches to structured source and retains user values"
+
+  -- A registered layout role follows a real shared list definition.
+  let listId ← CellId.new
+  let sharedCall := Value.ofKind Kinds.call [(Kinds.function,.cell Builtin.Layout.column),
+    (Builtin.Layout.columnChildren,.cell listId)]
+  let shared := unseen {doc := {root := some sharedCall, cells := ({} : Std.ExtTreeMap CellId Value).insert listId values}} 1000
+  let refPoint ← placedMarkPoint shared (fun mark => mark.stop?.any (fun o =>
+    o.path == [.key Builtin.Layout.columnChildren] && o.cell == some listId && o.kind == .value))
+  let opened ← play shared (tap refPoint ++ " <space>")
+  let alpha ← firstTextPoint opened (.text "Alpha") (·.contains .follow)
+  let beta ← firstTextPoint opened (.text "Beta") (·.contains .follow)
+  check (alpha.y.count < beta.y.count && opened.m.doc.definition? listId == some values)
+    "Layout role follows a real shared list reference; original stored cell is unchanged"
+
+  -- A graph-authored replacement for Call still wins, including the
+  -- local list hint; unrelated fields are rendered by the normal extra-field fallback.
+  let directCall := Value.ofKind Kinds.call [(Kinds.function,.cell Builtin.Layout.column),(Builtin.Layout.columnChildren,values)]
+  let replacement := Value.ofKind Kinds.def_ [(Kinds.name,.text "call"),(Kinds.fields,Value.listOf [.cell Kinds.function]),
+    (Kinds.projection,Value.ofKind Kinds.call [(Kinds.function,.cell Builtin.Layout.words),
+      (Builtin.Layout.wordsContent,.text "Custom call")])]
+  let overwritten := unseen {doc := {root := some directCall, cells := ({} : Std.ExtTreeMap CellId Value).insert Kinds.call replacement}} 1000
+  let alpha ← firstTextPoint overwritten (.text "Alpha")
+  let beta ← firstTextPoint overwritten (.text "Beta")
+  check ((text overwritten).contains "Custom call" && alpha.y == beta.y)
+    "Graph-authored Call projection takes precedence and suppresses native layout-child role"
+  IO.println "Layout expression: actual responsive column/row source, live constructor and reference identities, generic fallback, graph precedence, author/reorder/history/export passed"
+
 private unsafe def checkDomainDesign (rt : Run.Runtime) (give : Outside.Effects)
     (check : Bool → String → IO Unit) (text : Boxed.Window → String)
     (play : Boxed.Window → String → IO Boxed.Window) (blank : Boxed.Window)
@@ -2226,6 +3041,10 @@ unsafe def smoke (rt : Run.Runtime) (give : Outside.Effects) (start : Boxed.Wind
   check ((text blank).contains "Tab") "Explain how to start an empty document"
   checkAuthoring check text play blank
   checkKindAuthoring check text play blank
+  checkListReorder check play blank
+  checkContextActions check play blank
+  checkProjectionStarter check text play blank
+  checkLayoutExpression check text play blank
   checkContainers check text play blank
   checkBlobs check text play blank
   checkCompletions check play blank
@@ -2567,7 +3386,12 @@ unsafe def main (args : List String) : IO Unit := do
       else pure (({} : Document), remaining)
     | [] => pure (({} : Document), remaining)
   let baseDir := (remaining.head?.map Model.folderOf).getD ""
-  let libraries ← Outside.loadLibraries Outside.Files.onDisk baseDir doc.libraryPaths
+  let libraries ← if LibraryAttach.hasStatic doc then do
+      let some file := remaining.head? | throw (IO.userError "Static libraries require a saved graph")
+      match ← Outside.loadDocumentLibraries Outside.Files.onDisk file doc flags.cells with
+      | .ok libraries => pure libraries
+      | .error e => throw (IO.userError e)
+    else Outside.loadLibraries Outside.Files.onDisk baseDir doc.libraryPaths
   let extra := Library.merge flags.cells libraries.cells
   let words := args.filter (· != "")
   -- Files that are only in memory. In a fuzz, one that was never written reads as the document begun
@@ -2597,7 +3421,8 @@ unsafe def main (args : List String) : IO Unit := do
     return ← Walk.navigation (← start)
   if words.head? == some "smoke" then
     unless args == ["smoke"] do throw (IO.userError "Usage: progred_play smoke")
-    return ← smoke rt give (← start)
+    smoke rt give (← start)
+    return ← checkLibraryAttach rt ".lake/build/library-smoke"
   if words.head? == some "fuzz" then
     let numbers := words.filterMap (·.toNat?)
     let runs := numbers.headD 100
@@ -2651,7 +3476,9 @@ unsafe def main (args : List String) : IO Unit := do
     for (name, tried, failed, first) in (← tally.get).toArray.qsort (fun a b => a.1 < b.1) do
       IO.println s!"{name}: tried {tried}, failed {failed}{if first.isEmpty then "" else "\n    first: " ++ first}"
     return
-  if words.head? == some "kind-test" then
+  if words.head? == some "library-test" then
+    return ← checkLibraryAttach rt ((words[1]?.map System.FilePath.mk).getD ".lake/build/library-evidence")
+  if ["kind-test", "reorder-test", "context-test", "starter-test", "layout-test"].contains (words.headD "") then
     let check (ok : Bool) (message : String) : IO Unit := unless ok do throw (IO.userError message)
     let play (w : Boxed.Window) (keys : String) : IO Boxed.Window := do
       let mut w := w.sent
@@ -2662,7 +3489,12 @@ unsafe def main (args : List String) : IO Unit := do
       return w
     let text (w : Boxed.Window) :=
       String.intercalate "\n" (w.presented.pieces.flatMap fun p => plainOf p.fitted.placed)
-    checkKindAuthoring check text play (← start) (words[1]?.map System.FilePath.mk)
+    let blank ← start
+    checkKindAuthoring check text play blank (words[1]?.map System.FilePath.mk)
+    if words.head? != some "kind-test" then checkListReorder check play blank (words[1]?.map System.FilePath.mk)
+    if ["context-test", "starter-test", "layout-test"].contains (words.headD "") then checkContextActions check play blank (words[1]?.map System.FilePath.mk)
+    if ["starter-test", "layout-test"].contains (words.headD "") then checkProjectionStarter check text play blank (words[1]?.map System.FilePath.mk)
+    if words.head? == some "layout-test" then checkLayoutExpression check text play blank (words[1]?.map System.FilePath.mk)
     return
   if words.head? == some "append-test" then
     let some domain := words[1]? | throw (IO.userError "append-test expects evidence or layers")

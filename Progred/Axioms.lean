@@ -12,6 +12,8 @@ import Progred.Derived.Part
 import Progred.Laid
 import Progred.Window
 import Progred.Spec
+import Progred.LibraryAttach
+import Progred.Protocol
 
 /-! Progred's laws' axioms, checked by `lake build`: it fails on a `sorry`
 or a new axiom. -/
@@ -1135,3 +1137,122 @@ or a new axiom. -/
 
 /-- info: 'Progred.Additive.sampleLevels_order' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Additive.sampleLevels_order
+
+/-- info: 'Progred.ListReorder.Move.destination_valid' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Progred.ListReorder.Move.destination_valid
+
+/-- info: 'Progred.ListReorder.Move.keeps_other' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.ListReorder.Move.keeps_other
+
+/-- info: 'Progred.ListReorder.Move.untouched_order' depends on axioms: [propext] -/
+#guard_msgs in #print axioms Progred.ListReorder.Move.untouched_order
+
+/-- info: 'Progred.ListReorder.Move.same_length' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Progred.ListReorder.Move.same_length
+
+/-- info: 'Progred.ListReorder.Move.at_destination' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.ListReorder.Move.at_destination
+
+/-- info: 'Progred.ListReorder.readdress_unaffected' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.ListReorder.readdress_unaffected
+
+/-- info: 'Progred.Model.contextEntries_legal' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Model.contextEntries_legal
+
+/-- info: 'Progred.Model.contextMenu_legal' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Model.contextMenu_legal
+
+/-- info: 'Progred.Model.contextEntries_complete' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Model.contextEntries_complete
+
+/-- info: 'Progred.Model.contextAvailable_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Model.contextAvailable_sound
+
+/-- info: 'Progred.ProjectionStarter.declared_existing_refused' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.ProjectionStarter.declared_existing_refused
+
+/-- info: 'Progred.ProjectionStarter.slot_field' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.ProjectionStarter.slot_field
+
+/-- info: 'Progred.ProjectionStarter.row_children' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.ProjectionStarter.row_children
+
+/-- info: 'Progred.ProjectionStarter.layout_rows' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.ProjectionStarter.layout_rows
+
+/-- info: 'Progred.ProjectionStarter.ids_exact' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Progred.ProjectionStarter.ids_exact
+
+/-- info: 'Progred.ProjectionStarter.declared_values' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.ProjectionStarter.declared_values
+
+/-- info: 'Progred.ProjectionStarter.installed_other' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.ProjectionStarter.installed_other
+
+/-- info: 'Progred.Model.starter_noTarget' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Model.starter_noTarget
+
+/-- info: 'Progred.Display.Hint.layoutColumn' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Display.Hint.layoutColumn
+
+/-- info: 'Progred.Display.Hint.layoutListItem' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Display.Hint.layoutListItem
+
+/-- info: 'Progred.Display.Hint.layoutListFollow' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Display.Hint.layoutListFollow
+
+/-- info: 'Progred.Boxed.layoutChildren_suppressed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Boxed.layoutChildren_suppressed
+
+/-- info: 'Progred.Boxed.layoutSource_unknown' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Boxed.layoutSource_unknown
+
+/-- info: 'Progred.Boxed.layoutSource_wrongParams' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Boxed.layoutSource_wrongParams
+
+/-! ## Local static library attachment and reload -/
+
+/-- info: 'Progred.LibraryAttach.static_projection_mem' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.LibraryAttach.static_projection_mem
+
+/-- info: 'Progred.LibraryAttach.static_layout_no_requests' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Progred.LibraryAttach.static_layout_no_requests
+
+/-- info: 'Progred.Model.reload_keeps_graph' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Model.reload_keeps_graph
+
+/-- info: 'Progred.Model.attached_undo_snapshot' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Model.attached_undo_snapshot
+
+/-- info: 'Progred.Model.back_libraries' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Model.back_libraries
+
+/-- info: 'Progred.Protocol.attach_failed_preserves' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Protocol.attach_failed_preserves
+
+/-- info: 'Progred.Protocol.reload_result_preserves' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Protocol.reload_result_preserves
+
+/-- info: 'Progred.Protocol.reload_failed_cache' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Protocol.reload_failed_cache
+
+/-- info: 'Progred.LibraryAttach.appended_cells' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.LibraryAttach.appended_cells
+
+/-- info: 'Progred.LibraryAttach.appended_other_field' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.LibraryAttach.appended_other_field
+
+/-- info: 'Progred.Protocol.library_unrelated_reply' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Protocol.library_unrelated_reply
+
+/-- info: 'Progred.Protocol.reload_unrelated_reply' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Protocol.reload_unrelated_reply
+
+/-- info: 'Progred.Model.sourceListAllowed_unmarked' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Model.sourceListAllowed_unmarked
+
+/-- info: 'Progred.Model.sourceListAllowed_compilerRoot' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Model.sourceListAllowed_compilerRoot
+
+/-- info: 'Progred.Model.contextSwap_legal' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Model.contextSwap_legal

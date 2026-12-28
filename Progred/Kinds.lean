@@ -62,6 +62,9 @@ def startingPoint := cell! "d0c3ae5af790046149a890dc44593d65"
 /-- External library documents referenced by a document root: a list of
 `.gid` file paths whose definitions are merged into the read-only library. -/
 def libraries := cell! "5764cb3c03d230997de6bbae85a9894c"
+/-- Explicitly attached data-only libraries. Distinct metadata preserves
+the static import policy across save/open, without changing legacy paths. -/
+def staticLibraries := cell! "d00681f83bad40f6a0698265185fe50f"
 /-- A local `let` binding expression: `{isa: let, binding, value, body}`. -/
 def let_ := cell! "1334f75321fa8ecbddf07da5247bd66d"
 def binding := cell! "db8c95ac5862bbfb4a2e04b1075f6254"

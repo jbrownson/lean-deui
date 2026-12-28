@@ -257,7 +257,7 @@ private def openSaved (absolute : System.FilePath) : IO OpenedSource := do
   let hasCompiler := doc.root.any (fun r => (r.field? LeanData.compilerGraphVersionField).isSome)
   unless LeanData.isAuthoritative doc || (!hasCompiler && (LeanData.sourcePath? doc).isSome) do
     throw (IO.userError "Workspace .lean.gid is not a supported Lean graph or legacy source snapshot")
-  let libraries ← Outside.loadLibraries Outside.Files.onDisk (Model.folderOf absolute.toString) doc.libraryPaths
+  let libraries ← LeanSyntax.getOK (← Outside.loadDocumentLibraries Outside.Files.onDisk absolute.toString doc)
   return ⟨doc,some absolute.toString,libraries⟩
 
 private def workspaceRequestValid (ws : Workspace) (m : Model) (b : Browser) (path : String) : Bool :=

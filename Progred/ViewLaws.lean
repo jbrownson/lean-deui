@@ -55,7 +55,7 @@ theorem key_command_perform (r : Model.Reading) (m : Model) (c : Command) :
   simp only [hshift, hcmd, ite_true, keyed_shortcut]
 
 theorem menuTaken_disabled (r : Model.Reading) (m : Model) (menu entry : Nat) (c : Command)
-    (hat : (Menu.all[menu]?).bind (fun x => x.commands[entry]?) = some c) (hdis : m.can c = false) :
+    (hat : (m.menuAt? menu).bind (fun x => x.commands[entry]?) = some c) (hdis : m.can c = false) :
     Model.menuTaken r m menu entry = m := by
   simp [Model.menuTaken, Model.menuCommand, hat, hdis]
 
@@ -524,9 +524,10 @@ theorem projection_except (look : CellId → Option Value) (w : Derived.View) (l
         (Boxed.layout look w l.path held.toList node) := by
   rw [hv] at hk
   simp at custom
-  obtain ⟨a,b,c,d,e,f,g,h,i,j,r⟩ := custom
-  simp [Boxed.drawn, Boxed.registeredRecord, hv, filtered, Preset.projected, Preset.hiddenKinds,
-    Value.text?, Value.u64?, Value.f64?, Value.literal?, hk, a, b, c, d, e, f, g, h, i, j, r, hp]
+  obtain ⟨a,b,c,d,_⟩ := custom
+  by_cases inHidden : k ∈ hidden <;>
+    simp [Boxed.drawn, Boxed.registeredRecord, hv, filtered, Preset.projected, Preset.hiddenKinds,
+      Value.text?, Value.u64?, Value.f64?, Value.literal?, hk, a, b, c, d, hp, inHidden]
 
 
 theorem controlReturn_field (r : Model.Reading) (m : Model) (p : Path) (held : Record)

@@ -2280,27 +2280,28 @@ theorem key_shows (w : Window) (code mods : UInt32)
     (hq : quiet w) (hq' : quiet (w.step (.key code true mods))) :
     shows (w.step (.key code true mods)) := by
   obtain ⟨hm, hp⟩ := hq
+  let first := w.m.menuStart mods
   have hnotF10 : (code == Model.keyF10) = false := by
     cases hf : (code == Model.keyF10) with
     | false => rfl
     | true =>
       have hmk : Model.menuKey w.reading w.m code mods =
-          some (Model.menuOpened w.m 0 (Menu.step (Model.menuEnabled w.m 0) none true)) := by
+          some (Model.menuOpened w.m first (Menu.step (Model.menuEnabled w.m first) none true)) := by
         unfold Model.menuKey
         rw [hm]
-        simp [hf]
+        simp [hf, first]
       have hstep : w.step (.key code true mods) =
-          (w.edited (Model.menuOpened w.m 0 (Menu.step (Model.menuEnabled w.m 0) none true)).emitted).settled := by
+          (w.edited (Model.menuOpened w.m first (Menu.step (Model.menuEnabled w.m first) none true)).emitted).settled := by
         unfold Window.step Window.respond
         dsimp only
         rw [hp]
         dsimp only [Window.unasked]
         rw [hmk]
       have hmenu' : (w.step (.key code true mods)).m.menu =
-          some (0, Menu.step (Model.menuEnabled w.m 0) none true) := by
+          some (first, Menu.step (Model.menuEnabled w.m first) none true) := by
         rw [hstep, settled_m]
-        have he : (w.edited (Model.menuOpened w.m 0 (Menu.step (Model.menuEnabled w.m 0) none true)).emitted).m =
-            (Model.menuOpened w.m 0 (Menu.step (Model.menuEnabled w.m 0) none true)).taken := by
+        have he : (w.edited (Model.menuOpened w.m first (Menu.step (Model.menuEnabled w.m first) none true)).emitted).m =
+            (Model.menuOpened w.m first (Menu.step (Model.menuEnabled w.m first) none true)).taken := by
           rw [Window.edited_m]
           exact Editor.emitted_all w.m _ w.takenUp
         show (w.edited _).grounding.1.menu = _

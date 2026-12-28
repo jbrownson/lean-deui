@@ -32,6 +32,8 @@ inductive Example where
 inductive OpenRequest where
   | file (path : String)
   | importFile (path : String)
+  | attachLibrary (path : String)
+  | reloadLibraries
   | example (which : Example)
   /-- Session-scoped native imports, submitted by explicit trust cards. -/
   | sourceRoot (path : String)
@@ -48,6 +50,8 @@ inductive Command where
   | new
   | open_
   | import_
+  | attachLibrary
+  | reloadLibraries
   | save
   | saveAs
   | quit
@@ -78,7 +82,10 @@ inductive Command where
   | sourceWorkspace
   | browseOutline
   | defineKind
+  | createProjectionStarter
   | editKind
+  | moveEarlier
+  | moveLater
   | example (which : Example)
   deriving DecidableEq, Repr, Inhabited
 
@@ -88,6 +95,8 @@ def label : Command → String
   | .new => "New"
   | .open_ => "Open…"
   | .import_ => "Import…"
+  | .attachLibrary => "Attach Library…"
+  | .reloadLibraries => "Reload Libraries"
   | .save => "Save"
   | .saveAs => "Save As…"
   | .quit => "Quit"
@@ -118,7 +127,10 @@ def label : Command → String
   | .sourceWorkspace => "Open Lean workspace…"
   | .browseOutline => "Notebook Outline…"
   | .defineKind => "Create Kind from Record…"
+  | .createProjectionStarter => "Create Projection from Fields"
   | .editKind => "Edit Kind Definition"
+  | .moveEarlier => "Move Item Earlier"
+  | .moveLater => "Move Item Later"
   | .example .tour => "Editor Tour"
   | .example .projections => "Custom Projections"
   | .example .tree => "Inventing on Principle Tree"
@@ -137,6 +149,8 @@ def shortcut : Command → Char × Bool
   | .new => ('n', false)
   | .open_ => ('o', false)
   | .import_ => ('i', true)
+  | .attachLibrary => ('a', true)
+  | .reloadLibraries => ('e', true)
   | .save => ('s', false)
   | .saveAs => ('s', true)
   | .quit => ('q', false)
@@ -167,7 +181,10 @@ def shortcut : Command → Char × Bool
   | .sourceWorkspace => ('o', true)
   | .browseOutline => ('j', false)
   | .defineKind => ('d', true)
+  | .createProjectionStarter => ('r', true)
   | .editKind => ('p', true)
+  | .moveEarlier => ('b', true)
+  | .moveLater => ('f', true)
   | .example .tour => ('4', false)
   | .example .projections => ('5', false)
   | .example .tree => ('6', false)
@@ -204,16 +221,29 @@ namespace Menu
 
 /-- The bar's menus, in order. -/
 def all : List Menu := [
-  ⟨"File", [.command .new, .command .open_, .command .import_, .command .sourceWorkspace, .separator, .command .save, .command .saveAs, .separator,
+  ⟨"File", [.command .new, .command .open_, .command .import_, .command .sourceWorkspace, .separator, .command .attachLibrary, .command .reloadLibraries, .separator, .command .save, .command .saveAs, .separator,
     .command .quit]⟩,
   ⟨"Edit", [.command .undo, .command .redo, .separator, .command .cut, .command .copy, .command .paste,
-    .separator, .command .selectParent, .command .selectAll, .separator, .command .appendNat, .command .swapEquations, .command .checkLean, .separator, .command .defineKind]⟩,
+    .separator, .command .selectParent, .command .selectAll, .separator, .command .appendNat, .command .swapEquations, .command .checkLean, .separator, .command .defineKind, .command .createProjectionStarter, .separator, .command .moveEarlier, .command .moveLater]⟩,
   ⟨"View", [.command .presetAll, .command .presetPlain, .command .presetRaw,
     .command .toggleProjection, .separator,
     .command .splitPane, .command .switchPane, .command .openBeside, .separator, .command .collapse, .command .expand]⟩,
   ⟨"Navigate", [.command .goBack, .command .goDefinition, .command .findUses,
     .command .fieldDefinition, .separator, .command .browseOutline, .command .browseCells, .separator, .command .editKind]⟩,
   ⟨"Examples", [.command (.example .tour), .command (.example .projections), .command (.example .tree), .command (.example .fidgetCube), .command (.example .idealTimeline), .command (.example .wovenOrb), .command (.example .programmableSlice), .command (.example .adaptiveSlice), .separator, .command (.example .nonogram), .command (.example .evidence), .command (.example .editorSource)]⟩]
+
+/-- The occurrence's local menu shares the normal menu protocol but
+does not occupy another global menu-bar heading. -/
+def contextIndex : Nat := all.length
+
+/-- Structural actions, in reading order. Availability is determined by
+the very same graph checks as the menu bar and keyboard shortcuts. -/
+def contextGroups : List (List Command) := [
+  [.defineKind, .createProjectionStarter, .editKind, .toggleProjection],
+  [.moveEarlier, .moveLater, .swapEquations],
+  [.goDefinition, .fieldDefinition, .findUses, .openBeside],
+  [.collapse, .expand]
+]
 
 /-- A menu's commands, in order. An entry is counted among these: the
 lines between aren't entries to be on. -/
@@ -255,17 +285,19 @@ end Menu
 /-- File operations carry their purpose, not a boolean whose false case
     conflates opening an existing graph and importing another encoding. -/
 inductive FileIntent where
-  | open_ | import_ | save
+  | open_ | import_ | attachLibrary | save
   deriving DecidableEq, Repr
 
 def FileIntent.verb : FileIntent → String
   | .open_ => "open"
   | .import_ => "import"
+  | .attachLibrary => "attach library"
   | .save => "save"
 
 def FileIntent.title : FileIntent → String
   | .open_ => "Open"
   | .import_ => "Import"
+  | .attachLibrary => "Attach Library"
   | .save => "Save"
 
 /-- The browser follows stored values directly, including definitions that

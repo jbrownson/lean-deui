@@ -460,6 +460,9 @@ presentation; a new record never inherits an ambient expression role. -/
 inductive ValueRole where
   | ordinary
   | expression (owner : CellId)
+  /-- A layout constructor's list-valued parameter, still an expression.
+  Columns/alternatives prefer stacked source; rows remain responsive. -/
+  | layoutChildren (owner : CellId) (stacked : Bool)
   | prose (owner : CellId)
   | namedValue (owner : CellId)
   | sourceReference
@@ -467,13 +470,13 @@ inductive ValueRole where
   deriving DecidableEq, Inhabited
 
 def ValueRole.owner : ValueRole → Option CellId
-  | .expression k | .prose k | .namedValue k => some k
+  | .expression k | .layoutChildren k _ | .prose k | .namedValue k => some k
   | .sourceReference | .sourceSection => some LeanData.block
   | .ordinary => none
 
 def ValueRole.expressionIn (r : ValueRole) (p : Preset) : Bool :=
   match r with
-  | .expression k => p.projected && !p.hiddenKinds.contains k
+  | .expression k | .layoutChildren k _ => p.projected && !p.hiddenKinds.contains k
   | _ => false
 
 def ValueRole.proseIn (r : ValueRole) (p : Preset) : Bool :=
@@ -528,7 +531,7 @@ def Hint.item : Hint → Hint
   | .params => .param
   | .entry _ | .entries => .value false (.prose Kinds.notebook)
   | .body => .value false (.prose Kinds.section_)
-  | .value _ (.expression k) => .value false (.expression k)
+  | .value _ (.expression k) | .value _ (.layoutChildren k _) => .value false (.expression k)
   | .value _ .sourceReference => .value false .sourceReference
   | _ => .value false
 
@@ -572,8 +575,13 @@ def Hint.field (hint : Hint) (kind : Option CellId) (l : CellId) (kid : Value) :
       else if k == Kinds.evaluation then
         if l == Kinds.expression then .value false (.expression k) else .value false
       else if k == Kinds.call then
-        -- A call's non-kind fields are its real function/argument slots.
-        if l != Kinds.isa then .value false (.expression k) else .value false
+        -- These are the stable parameter IDs of the registered layout
+        -- constructors, not names, filenames or ambient notation modes.
+        -- A retained extra field of that same identity still has its role.
+        if l == Builtin.Layout.columnChildren || l == Builtin.Layout.eitherChildren then
+          .value false (.layoutChildren k true)
+        else if l == Builtin.Layout.rowChildren then .value false (.layoutChildren k false)
+        else if l != Kinds.isa then .value false (.expression k) else .value false
       else if k == Kinds.valueWrapper && l == Kinds.value then .value false (.namedValue k)
       -- The imported source block's name is independent outline metadata.
       else if k == LeanData.block && l == Kinds.name then .name "Outline label" (some k)
@@ -582,6 +590,15 @@ def Hint.field (hint : Hint) (kind : Option CellId) (l : CellId) (kid : Value) :
       else if l == Kinds.name then .name "name"
       else .value false
 
+/-- This request belongs to the original registered call and its
+semantic column-children slot, never an ambient document mode. -/
+theorem Hint.layoutColumn (hint : Hint) (kid : Value) :
+    Hint.field (.value false hint.role) (some Kinds.call) Builtin.Layout.columnChildren kid =
+      .value false (.layoutChildren Kinds.call true) := by rfl
+
+theorem Hint.layoutListItem (owner : CellId) (stacked : Bool) :
+    Hint.item (.value false (.layoutChildren owner stacked)) = .value false (.expression owner) := rfl
+
 /-- Following a cell does not turn arbitrary fields into code. A parameter
 opens as a binder definition; a reference in an expression keeps only
 the explicit slot role as it opens. -/
@@ -589,6 +606,9 @@ def Hint.follow : Hint → Hint
   | .param owner => .paramType owner
   | .value _ role => .value false role
   | _ => .value false
+
+theorem Hint.layoutListFollow (owner : CellId) (stacked : Bool) :
+    Hint.follow (.value false (.layoutChildren owner stacked)) = .value false (.layoutChildren owner stacked) := rfl
 
 /-- A value with what's inside it left out. -/
 def emptied : Value → Value

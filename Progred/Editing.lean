@@ -1,6 +1,8 @@
 import Progred.Reference
 import Progred.GidText
 import Progred.KindAuthoring
+import Progred.ProjectionStarter
+import Progred.ListReorder
 import Deui.App
 import Deui.Breaks
 
@@ -707,7 +709,7 @@ def labelOffers (m : Model) (path : Path) (query : String) : List Offer :=
       | _ => none
     let keys := if path.isEmpty then [Kinds.name, Kinds.isa, Kinds.libraries] else [Kinds.name, Kinds.isa]
     let common := (keys.filter fun l => lacks l && !(places m v).contains l).map fun l =>
-      offer l (if l == Kinds.libraries then "paths · reopen to load" else "field")
+      offer l (if l == Kinds.libraries then "legacy paths · reopen to load" else "field")
     let new : List Offer :=
       if query.isEmpty then []
       else [⟨query, "label", .create, none, fun m => m.beginField path query⟩]
@@ -1682,6 +1684,137 @@ def kindTarget? (m : Model) : Option Display.Focus := do
   guard (m.focus != some focus)
   return focus
 
+/-- A projection can be seeded from either the nearest instance's
+authored kind or a selected real kind definition. In both cases the
+actual local cell is the target, not an instance or a copied schema. -/
+def starterTarget? (m : Model) : Option (Display.Focus × List CellId) := do
+  let sel ← m.selection
+  guard (sel.stage == .edge && sel.editing.all (·.inLine) &&
+    m.drag.isNone && m.scrub.isNone && m.viewDrag.isNone)
+  let floor := m.focus.map (·.path.length) |>.getD 0
+  let candidates := (List.range (sel.path.length + 1 - floor)).map fun i => sel.path.take (sel.path.length - i)
+  let direct := candidates.findSome? fun path => do
+    let path := if m.at? path matches some (.cell _) then path ++ [.follow] else path
+    let place ← m.doc.location? path
+    let .cell id := place.start | none
+    guard place.steps.isEmpty
+    let value ← m.doc.definition? id
+    guard (value.kind? == some Kinds.def_ && m.at? path == some value)
+    return (⟨path,place⟩ : Display.Focus)
+  let target ← direct <|> m.kindTarget?
+  let .cell id := target.place.start | none
+  guard (target.place.steps.isEmpty && m.doc.location? target.path == some target.place &&
+    m.doc.writable m.library target.path)
+  let definition ← m.doc.definition? id
+  guard (m.at? target.path == some definition)
+  let fields ← ProjectionStarter.declared? definition
+  return (target, fields)
+
+/-- Install exactly one ordinary projection field. Selection remains on
+the originating occurrence (or its nearest drawn ancestor); all existing
+instances and the kind declaration remain intact. -/
+def createProjectionStarter (r : Reading) (m : Model) : Model :=
+  match m.starterTarget? with
+  | none => m
+  | some (target, fields) =>
+    let layout := ProjectionStarter.layout (m.doc.shown m.library) fields
+    match m.write [.set (target.path ++ [.key Kinds.projection]) layout] with
+    | none => m
+    | some made =>
+      match m.selection with
+      | some sel => { restDrawn r made sel.path with reveal := true }
+      | none => made
+
+theorem starter_noTarget (r : Reading) (m : Model) (h : m.starterTarget? = none) :
+    createProjectionStarter r m = m := by
+  simp [Model.createProjectionStarter, h]
+
+/-- The nearest list occurrence containing the explicit selection.
+An edit cannot escape the focus of either independent pane. -/
+structure MoveSite where
+  path : Path
+  holder : Location
+  previous : Position
+  entries : Elements
+  selected : Path
+
+/-- A generic list edit may operate in ordinary graph data. Compiler
+source/AST ownership is different: active command order, syntax, anchors
+and every actual local cell that those roots reach belong to the checked
+source operations. Refuse aliases to that storage as well as canonical
+occurrences. Unknown schema or unclassified paths fail closed. -/
+def sourceListAllowed (m : Model) (path : Path) (holder : Location) : Bool :=
+  if !LeanData.compilerGraphMarked m.doc then true
+  else if !LeanData.isAuthoritative m.doc then false
+  else match path.head? with
+    | some (.key key) =>
+      if LeanData.compilerRootFields.contains key then false
+      else if !(m.doc.lookup? Builtin.library key).any (fun v => (v.field? Kinds.name).any (·.text?.isSome)) then false
+      else match holder.start with
+        | .root => true
+        | .cell id =>
+          -- A path through an ordinary extra field can still alias a
+          -- compiler-owned cell. The common source path rejects above;
+          -- only an otherwise-ordinary alias needs this closure walk.
+          if !(m.doc.definition? id).isSome ||
+              ((m.doc.definition? id).bind Value.kind?).any
+                ([LeanData.block, LeanData.node, LeanData.leaf].contains ·) then false
+          else
+            let roots := LeanData.compilerRootFields.flatMap fun k =>
+              k :: ((m.doc.root.bind (·.field? k)).map GidText.mentions).getD []
+            !(reach m.doc roots).contains id
+    | _ => false
+
+theorem sourceListAllowed_unmarked (m : Model) (path : Path) (holder : Location)
+    (h : LeanData.compilerGraphMarked m.doc = false) :
+    m.sourceListAllowed path holder = true := by simp [sourceListAllowed, h]
+
+theorem sourceListAllowed_compilerRoot (m : Model) (key : CellId) (rest : Path)
+    (holder : Location) (marked : LeanData.compilerGraphMarked m.doc = true)
+    (protectedKey : LeanData.compilerRootFields.contains key = true) :
+    m.sourceListAllowed (.key key :: rest) holder = false := by
+  have mem : key ∈ LeanData.compilerRootFields := List.contains_iff_mem.mp protectedKey
+  simp [sourceListAllowed, marked, mem]
+
+def moveSite? (m : Model) (later : Bool) : Option MoveSite := do
+  let sel ← m.selection
+  guard (sel.stage == .edge && sel.editing.all (·.inLine))
+  guard (m.drag.isNone && m.scrub.isNone && m.viewDrag.isNone)
+  let _ ← m.at? sel.path
+  let (previous, i) ← sel.path.zipIdx.reverse.findSome? fun
+    | (.element p, i) => some (p, i)
+    | _ => none
+  let path := sel.path.take i
+  guard (m.focus.all fun f => f.path.isPrefixOf path)
+  guard (m.doc.writable m.library path)
+  let holder ← m.doc.location? path
+  guard (m.sourceListAllowed path holder)
+  let some (.list entries) := m.at? path | none
+  let index ← entries.indexOf? previous
+  guard (if later then index + 1 < entries.size else 0 < index)
+  guard (!(m.focus.any fun f => ListReorder.touches m.doc holder previous f.path))
+  guard (!(m.otherFocus.any fun f => ListReorder.touches m.doc holder previous f.path))
+  return ⟨path, holder, previous, entries, sel.path⟩
+
+/-- A single history step moves only the occurrence, preserving its
+contents, selection and explicit disclosure state under the new address. -/
+def moveList (r : Reading) (m : Model) (later : Bool) : Model :=
+  match m.moveSite? later with
+  | none => m
+  | some site =>
+    match ListReorder.move? site.entries site.previous later with
+    | none => m
+    | some moved =>
+      match m.write [.set site.path (.list moved.entries)] with
+      | none => m
+      | some made =>
+        let folds : PaneFolds := {
+          left := ListReorder.moveFolds m.doc site.holder site.previous moved.position m.folds.left
+          right := ListReorder.moveFolds m.doc site.holder site.previous moved.position m.folds.right }
+        let folded := made.change (.folds folds)
+        let path := ListReorder.readdress m.doc site.holder site.previous moved.position site.selected
+        { restDrawn r folded path with reveal := true, columnGoal := none }
+
 /-- A new label belongs to the record at the selection itself. The
 notebook at the root and its entries list have no enclosing marks. -/
 def parentPath? (m : Model) : Option Path := do
@@ -1969,9 +2102,16 @@ def can (m : Model) : Command → Bool
   | .swapEquations => (Graph.equationOwner? m).isSome && m.equationSwapAsked.isNone
   | .checkLean => m.nativeCheck && LeanData.isAuthoritative m.doc && !m.checkAsked
   | .sourceWorkspace | .import_ => m.nativeSource
+  | .attachLibrary => m.nativeLibraries && !LeanData.compilerGraphMarked m.doc && m.libraryDraft.isNone
+  | .reloadLibraries => m.nativeLibraries && !LeanData.compilerGraphMarked m.doc && m.libraryDraft.isNone &&
+      ((m.doc.root.bind (·.field? Kinds.libraries)).isSome ||
+        (m.doc.root.bind (·.field? Kinds.staticLibraries)).isSome || !m.documentSources.isEmpty)
   | .browseOutline => (Display.notebookEntries? m.doc.root).isSome
   | .defineKind => m.kindDraft?.isSome
+  | .createProjectionStarter => m.starterTarget?.isSome
   | .editKind => m.kindTarget?.isSome
+  | .moveEarlier => (m.moveSite? false).isSome
+  | .moveLater => (m.moveSite? true).isSome
 
 /-- The model asking the platform for a file, to save to or to open,
 starting from a folder or file. -/
@@ -2048,6 +2188,15 @@ def perform (r : Reading) (m : Model) : Command → Model
     if !m.can .import_ then m
     else if m.dirty then { m with prompt := some (.discard .import_ false) }
     else m.discarding .import_
+  | .attachLibrary =>
+    if m.can .attachLibrary then
+      { m.askingFile .attachLibrary ((m.file.map folderOf).getD "") with
+        libraryDraft := some m.captureLibrary }
+    else m
+  | .reloadLibraries =>
+    if m.can .reloadLibraries then
+      { m with openAsked := some .reloadLibraries, libraryDraft := some m.captureLibrary }
+    else m
   | .sourceWorkspace =>
     if !m.can .sourceWorkspace then m
     else if m.dirty then { m with prompt := some (.discard .sourceWorkspace false) }
@@ -2058,10 +2207,13 @@ def perform (r : Reading) (m : Model) : Command → Model
     match m.kindDraft? with
     | some (path, place, expected) => {m with prompt := some (.browse {view := .defineKind path place expected})}
     | none => m
+  | .createProjectionStarter => createProjectionStarter r m
   | .editKind =>
     match m.kindTarget? with
     | some f => visit r m ⟨some f, none⟩ (m.here :: m.trail)
     | none => m
+  | .moveEarlier => moveList r m false
+  | .moveLater => moveList r m true
   | .new => if m.dirty then { m with prompt := some (.discard .new false) } else m.discarding .new
   | .open_ => if m.dirty then { m with prompt := some (.discard .open_ false) } else m.discarding .open_
   | .quit => if m.dirty then { m with prompt := some (.discard .quit false) } else m.discarding .quit
@@ -2149,9 +2301,159 @@ def perform (r : Reading) (m : Model) : Command → Model
 
 /-! ## The menu bar -/
 
+/-- Group only commands legal at the current selection, omitting empty
+groups. Separators carry no action identity. -/
+def contextEntries (m : Model) : List Menu.Entry :=
+  let groups := (Menu.contextGroups.map (fun group => (group.filter m.can).map Menu.Entry.command))
+    |>.filter (!·.isEmpty)
+  (groups.intersperse [.separator]).flatten
+
+private theorem command_mem_groups (c : Command) (groups : List (List Menu.Entry))
+    (h : Menu.Entry.command c ∈ (groups.intersperse [.separator]).flatten) :
+    ∃ group ∈ groups, Menu.Entry.command c ∈ group := by
+  induction groups with
+  | nil => simp at h
+  | cons head tail ih =>
+    cases tail with
+    | nil => exact ⟨head, by simp, by simpa using h⟩
+    | cons next rest =>
+      simp only [List.intersperse_cons_cons, List.flatten_cons, List.mem_append, List.mem_cons, List.mem_nil_iff,
+        or_false] at h
+      rcases h with hh | hr
+      · exact ⟨head, by simp, hh⟩
+      · rcases hr with he | hr
+        · cases he
+        · obtain ⟨g, hg, hc⟩ := ih hr
+          exact ⟨g, List.mem_cons_of_mem _ hg, hc⟩
+
+private theorem command_in_groups (c : Command) (groups : List (List Menu.Entry))
+    (h : ∃ group ∈ groups, Menu.Entry.command c ∈ group) :
+    Menu.Entry.command c ∈ (groups.intersperse [.separator]).flatten := by
+  induction groups with
+  | nil => simp at h
+  | cons head tail ih =>
+    obtain ⟨group, hg, hc⟩ := h
+    rcases List.mem_cons.mp hg with rfl | hg
+    · cases tail with
+      | nil => simpa using hc
+      | cons next rest => simp [hc]
+    · cases tail with
+      | nil => cases hg
+      | cons next rest =>
+        have kept := ih ⟨group, hg, hc⟩
+        simp only [List.intersperse_cons_cons, List.flatten_cons, List.mem_append,
+          List.mem_cons, List.mem_nil_iff, or_false]
+        exact Or.inr (Or.inr kept)
+
+theorem contextEntries_complete (m : Model) (c : Command)
+    (member : c ∈ Menu.contextGroups.flatten) (legal : m.can c = true) :
+    Menu.Entry.command c ∈ m.contextEntries := by
+  unfold contextEntries
+  obtain ⟨source, hs, hc⟩ := List.mem_flatten.mp member
+  let group := (source.filter m.can).map Menu.Entry.command
+  have entry : Menu.Entry.command c ∈ group :=
+    List.mem_map.mpr ⟨c, List.mem_filter.mpr ⟨hc, legal⟩, rfl⟩
+  have hne : group.isEmpty = false := by
+    cases hg : group with
+    | nil => simp [hg] at entry
+    | cons _ _ => rfl
+  exact command_in_groups c _ ⟨group,
+    List.mem_filter.mpr ⟨List.mem_map.mpr ⟨source, hs, rfl⟩, by simp [hne]⟩, entry⟩
+
+/-- Filtering the contextual menu never introduces a disabled action,
+and the displayed action is one of the universal structural commands. -/
+theorem contextEntries_legal (m : Model) (c : Command)
+    (h : Menu.Entry.command c ∈ m.contextEntries) : m.can c = true := by
+  unfold contextEntries at h
+  obtain ⟨group, hg, hc⟩ := command_mem_groups c _ h
+  obtain ⟨source, _, rfl⟩ := List.mem_map.mp (List.mem_filter.mp hg).1
+  obtain ⟨chosen, hm, he⟩ := List.mem_map.mp hc
+  cases he
+  exact (List.mem_filter.mp hm).2
+
+/-- A pending query, uncommitted hole, or active drag is not a graph
+action site. Both the visibility check and menu use the same gate. -/
+def contextSite? (m : Model) : Option Selection := do
+  let selected ← m.selection
+  guard (selected.stage == .edge && selected.editing.all (·.inLine) &&
+    m.drag.isNone && m.scrub.isNone && m.viewDrag.isNone)
+  let _ ← m.at? selected.path
+  return selected
+
+/-- For an unopened chip ask for only the existence of an action, not the
+whole menu on every frame. Inspection is almost always available for a
+non-root occurrence; short-circuit before the more expensive list and
+reference tests. The command must still belong to the same groups. -/
+def contextAvailable (m : Model) : Bool :=
+  m.contextSite?.isSome &&
+    let commands := Menu.contextGroups.flatten
+    ((commands.contains .openBeside && m.can .openBeside) || commands.any m.can)
+
+/-- Only actions legal at the actual current graph occurrence. -/
+def contextMenu? (m : Model) : Option Menu := do
+  let _ ← m.contextSite?
+  let entries := m.contextEntries
+  guard (!entries.isEmpty)
+  return ⟨"Actions", entries⟩
+
+theorem contextMenu_legal (m : Model) (menu : Menu) (h : m.contextMenu? = some menu)
+    (c : Command) (hc : c ∈ menu.commands) : m.can c = true := by
+  have hm : menu.entries = m.contextEntries := by
+    unfold contextMenu? at h
+    cases hs : m.contextSite? with
+    | none => simp_all
+    | some sel =>
+      simp only [hs, Option.bind, bind, guard] at h
+      split at h
+      · cases h
+      · cases h
+        rfl
+  simp only [Menu.commands, hm] at hc
+  have he := List.mem_filterMap.mp hc
+  obtain ⟨entry, he, hcmd⟩ := he
+  cases entry with
+  | separator => cases hcmd
+  | command cmd =>
+    have eq : cmd = c := Option.some.inj hcmd
+    subst cmd
+    exact contextEntries_legal m c he
+
+/-- The contextual checked source action has exactly the normal
+source-owner/revision-request applicability; it is not another dispatcher. -/
+theorem contextSwap_legal (m : Model) (menu : Menu) (h : m.contextMenu? = some menu)
+    (hc : Command.swapEquations ∈ menu.commands) :
+    (Graph.equationOwner? m).isSome = true ∧ m.equationSwapAsked.isNone = true := by
+  have legal := contextMenu_legal m menu h .swapEquations hc
+  change ((Graph.equationOwner? m).isSome && m.equationSwapAsked.isNone) = true at legal
+  simpa only [Bool.and_eq_true] using legal
+
+/-- The inexpensive unopened-chip test cannot advertise an empty menu.
+Both branches are membership witnesses of the same legal command set. -/
+theorem contextAvailable_sound (m : Model) (h : m.contextAvailable = true) :
+    m.contextMenu?.isSome = true := by
+  unfold contextAvailable at h
+  simp only [Bool.and_eq_true, Bool.or_eq_true, List.contains_iff_mem, List.any_eq_true] at h
+  obtain ⟨site, actions⟩ := h
+  obtain ⟨c, hc, legal⟩ : ∃ c ∈ Menu.contextGroups.flatten, m.can c = true := by
+    rcases actions with ⟨member, allowed⟩ | any
+    · exact ⟨.openBeside, member, allowed⟩
+    · exact any
+  have entry := contextEntries_complete m c hc legal
+  have hne : m.contextEntries.isEmpty = false := by
+    cases hg : m.contextEntries with
+    | nil => simp [hg] at entry
+    | cons _ _ => rfl
+  unfold contextMenu?
+  cases hs : m.contextSite? with
+  | none => simp_all
+  | some sel => simp [hne, guard]
+
+def menuAt? (m : Model) (index : Nat) : Option Menu :=
+  if index == Menu.contextIndex then m.contextMenu? else Menu.all[index]?
+
 /-- Which of a menu's commands can be done now. -/
 def menuEnabled (m : Model) (menu : Nat) : List Bool :=
-  ((Menu.all[menu]?).map fun x => x.commands.map m.can).getD []
+  ((m.menuAt? menu).map fun x => x.commands.map m.can).getD []
 
 /-- The model with a menu open, on an entry or none. -/
 def menuOpened (m : Model) (menu : Nat) (cursor : Option Nat) : Model :=
@@ -2166,13 +2468,18 @@ def menuCommand (r : Reading) (m : Model) (c : Command) : Model :=
 /-- An entry of the open menu taken: the menu closes, and its command is
 done, if it can be. -/
 def menuTaken (r : Reading) (m : Model) (menu entry : Nat) : Model :=
-  match (Menu.all[menu]?).bind fun x => x.commands[entry]? with
+  match (m.menuAt? menu).bind fun x => x.commands[entry]? with
   | some c => menuCommand r m c
   | none => m
 
 def shortcut? (code mods : UInt32) : Option Command :=
   if Deui.App.Mods.has mods Deui.App.Mods.control || Deui.App.Mods.has mods Deui.App.Mods.super
   then Menu.keyed? code (Deui.App.Mods.has mods Deui.App.Mods.shift) else none
+
+/-- Shift+F10 is the keyboard equivalent of the occurrence chip.
+An absent occurrence falls back to the ordinary File menu. -/
+def menuStart (m : Model) (mods : UInt32) : Nat :=
+  if Deui.App.Mods.has mods Deui.App.Mods.shift && m.contextAvailable then Menu.contextIndex else 0
 
 /-- A key, if the menu bar takes it. F10 opens the first menu, on its
 first entry, or closes the one that's open. Shortcuts still work.
@@ -2181,7 +2488,10 @@ Left and Right to the menus beside; Return takes the entry; Escape and
 Tab close it. -/
 def menuKey (r : Reading) (m : Model) (code mods : UInt32) : Option Model :=
   match m.menu with
-  | none => if code == keyF10 then some (menuOpened m 0 (Menu.step (menuEnabled m 0) none true)) else none
+  | none => if code == keyF10 then
+      let index := m.menuStart mods
+      some (menuOpened m index (Menu.step (menuEnabled m index) none true))
+    else none
   | some (menu, cursor) =>
     let enabled := menuEnabled m menu
     let count := Menu.all.length
@@ -2216,6 +2526,9 @@ def menuPressed (r : Reading) (m : Model) (on : Nat) : Model :=
   else if on ≥ Menu.switchTag then menuOpened m (on - Menu.switchTag) none
   else if on < Menu.all.length then
     if m.menu.map (·.1) == some on then menuClosed m else menuOpened m on none
+  else if on == Menu.contextIndex then
+    if m.menu.map (·.1) == some on then menuClosed m
+    else if m.contextMenu?.isSome then menuOpened m on none else m
   else if on == Menu.backTag then perform r (menuClosed m) .goBack
   else if on == Menu.popupTag then m
   else menuClosed m
@@ -2333,6 +2646,7 @@ def promptAccepted (m : Model) : Prompt → Model
     | .save => { m with saveAsked := some typed.text }
     | .open_ => { m with openAsked := some (.file typed.text) }
     | .import_ => { m with openAsked := some (.importFile typed.text) }
+    | .attachLibrary => { m with openAsked := some (.attachLibrary typed.text) }
   | .discard then_ _ => ({ m with prompt := none } : Model).discarding then_
   | .appendNat draft =>
     if !m.can .appendNat then m else
@@ -2346,9 +2660,11 @@ def fileChosen (m : Model) (intent : FileIntent) (path : String) : Model :=
   | .save => { m with prompt := none, saveAsked := some path }
   | .open_ => { m with prompt := none, openAsked := some (.file path) }
   | .import_ => { m with prompt := none, openAsked := some (.importFile path) }
+  | .attachLibrary => { m with prompt := none, openAsked := some (.attachLibrary path) }
 
 def promptClosed (m : Model) : Model :=
   { m with prompt := none,
+           libraryDraft := if m.prompt matches some (.path .attachLibrary ..) | some (.file .attachLibrary ..) then none else m.libraryDraft,
            equationSwapAsked := if m.prompt.any (fun
              | .browse b => (b.view matches .equationSwap _ | .equationSwapWorking _ _)
              | _ => false) then none else m.equationSwapAsked,

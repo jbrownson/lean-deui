@@ -164,6 +164,14 @@ def registeredActive (look : CellId → Option Value) (preset : Preset) (k : Cel
 def slotRole (look : CellId → Option Value) (preset : Preset) (role : ValueRole) : ValueRole :=
   if role.owner.any (fun k => registeredActive look preset k) then role else .ordinary
 
+/-- A graph-authored replacement (or explicit inspection) can suppress
+the registered request. No descendant list remains in the native layout
+notation merely because it once appeared in a column. -/
+theorem layoutChildren_suppressed (look : CellId → Option Value) (preset : Preset)
+    (owner : CellId) (stacked : Bool) (h : registeredActive look preset owner = false) :
+    slotRole look preset (.layoutChildren owner stacked) = .ordinary := by
+  simp [slotRole, ValueRole.owner, h]
+
 /-- A literal has one ordinary presentation. A registered parent's
 expression/prose slot can locally request other punctuation. Custom
 record fields or unrelated notebook data never inherit a pane's code
@@ -367,8 +375,9 @@ def elements (path : Path) (items : List (Position × Value)) : Elements :=
     | none => some (insertion path none none)
   ⟨elementsFrom w path none places 0, last⟩
 
-def list (path : Path) (items : List (Position × Value)) : Form :=
+def list (path : Path) (items : List (Position × Value)) (stacked : Bool := false) : Form :=
   if w.containerClosed then .row [.disclosure true, dim "[…]"]
+  else if stacked then .around .bracket (elements w path items).stacked
   else container .bracket (elements w path items)
 
 /-- A field: its label, and its value. In `Raw`, labels show short IDs instead of names. -/
@@ -431,6 +440,32 @@ def kinded (path : Path) (k : CellId) (fields : List (CellId × Value))
   let name := if hasName then [t " ", nameAt w path fields "name"] else []
   let head := [heading.getD (t (shown look k) .name)] ++ name
   if parts.isEmpty then .row head else .row (head ++ [t " ", braced parts])
+
+/-- The projection field of a kind definition is itself graph source.
+Give a present source its own indented block, instead of letting a
+tall expression ride in a row of unrelated schema fields. -/
+def definitionField (path : Path) (fields : List (CellId × Value)) (key : CellId) : Form :=
+  let f := field look w path fields key
+  if key == Kinds.projection && (slotOf fields key).isSome then
+    .col [f.label, .indent f.value] 2
+  else f.stacked
+
+/-- The registered kind-definition presentation: one actual definition
+head, with all its ordinary fields below. Extra fields and a pending
+field remain editable; there is no duplicate projection heading. -/
+def kindDefinition (path : Path) (fields : List (CellId × Value))
+    (heading : Option Form := none) : Form :=
+  let declared := (fieldsOf look Kinds.def_).filter (· != Kinds.name)
+  let hasName := (fieldsOf look Kinds.def_).contains Kinds.name || (slotOf fields Kinds.name).isSome
+  let rest := (ordered look fields).filter fun (key, _) =>
+    key != Kinds.isa && key != Kinds.name && !declared.contains key
+  let pending := if selectedAmong w path declared then [] else pendingField look w path fields
+  let parts := declared.map (definitionField look w path fields) ++
+    rest.map (fun (key, _) => definitionField look w path fields key) ++
+    (pending ++ newLabel w path).map Field.stacked
+  let name := if hasName then [t " ", nameAt w path fields "name"] else []
+  let head := .row ([heading.getD (t (shown look Kinds.def_) .name)] ++ name)
+  if parts.isEmpty then head else .col [head, .indent (.col parts 4)] 4
 
 /-- A notebook: its entries; one with no list of them, as a field. -/
 def notebook (path : Path) (fields : List (CellId × Value)) : Form :=
@@ -710,6 +745,32 @@ def application (path : Path) (fields syntaxFields : List (CellId × Value)) (he
   if params.length ≥ 4 then codeApply head (params.map (namedArg look w path fields))
   else codeApply head (params.map fun a => operand w path fields syntaxFields a Slim.applicationParens)
 
+/-- The ordinary document-layout constructors have readable structural
+source. Match exact function and parameter identities: a shadowed,
+unknown or incomplete call remains in the generic call presentation. -/
+def layoutSourceFunctions : List CellId :=
+  [Builtin.Layout.column, Builtin.Layout.row, Builtin.Layout.either,
+    Builtin.Layout.part, Builtin.Layout.faint, Builtin.Layout.words, Builtin.Layout.heading,
+    Builtin.Layout.indent, Builtin.Layout.center, Builtin.Layout.rule, Builtin.Layout.border,
+    Builtin.Layout.pad, Builtin.Layout.panes, Builtin.Layout.disclose]
+
+def layoutSourceName? (fn : CellId) (params : List CellId) : Option String := do
+  guard (layoutSourceFunctions.contains fn)
+  let builtin ← Builtin.function? fn
+  guard (builtin.params.map Prod.fst == params)
+  return builtin.name
+
+/-- The native structural notation never appears merely because another
+function shares its spelling. -/
+theorem layoutSource_unknown (fn : CellId) (params : List CellId)
+    (h : fn ∉ layoutSourceFunctions) : layoutSourceName? fn params = none := by
+  simp [layoutSourceName?, h, guard]
+
+theorem layoutSource_wrongParams (fn : CellId) (params : List CellId) (builtin : Builtin.Function)
+    (h : Builtin.function? fn = some builtin) (wrong : builtin.params.map Prod.fst ≠ params) :
+    layoutSourceName? fn params = none := by
+  simp [layoutSourceName?, h, wrong, guard]
+
 /-- A complete call. Only the function's identity determines notation,
 and the ordered field list determines argument identity. -/
 def codeCall (path : Path) (fields syntaxFields : List (CellId × Value)) (fn : CellId)
@@ -720,7 +781,7 @@ def codeCall (path : Path) (fields syntaxFields : List (CellId × Value)) (fn : 
     if (editingAt w fnPath .edge).isSome then head
     else occ w fnPath .value (t text face) (some fn)
   let name := (Builtin.function? fn).map (·.name)
-  let body : Form :=
+  let ordinary (_ : Unit) : Form :=
     match Slim.Operator.ofCell fn, params with
     | some info, [a, b] =>
       let lhs := operand w path fields syntaxFields a (Slim.infixParens info .left)
@@ -770,6 +831,16 @@ def codeCall (path : Path) (fields syntaxFields : List (CellId × Value)) (fn : 
         | none => application look w path fields syntaxFields head params
       else
         application look w path fields syntaxFields head params
+  let body : Form :=
+    if let some layoutName := layoutSourceName? fn params then
+      let constructor := token layoutName .keyword
+      match params with
+      | [children] =>
+        if fn == Builtin.Layout.column || fn == Builtin.Layout.either then
+          .col [constructor, .indent (at_ w path fields children)] 3
+        else application look w path fields syntaxFields constructor params
+      | _ => application look w path fields syntaxFields constructor params
+    else ordinary ()
   withFields look w path fields (Kinds.function :: params) body
 
 /-- A complete call has the registered expression notation; if its
@@ -824,6 +895,8 @@ def registeredRecord (l : Label) (held : Record) (heading : Option Form) : Form 
       else if k == Kinds.valueWrapper then
         project [Kinds.name, Kinds.value]
           (.row [nameAt w l.path fields "name", t " = ", at_ w l.path fields Kinds.value])
+      else if k == Kinds.def_ && (slotOf fields Kinds.projection).isSome then
+        kindDefinition look w l.path fields heading
       else kinded look w l.path k fields heading
     | none => record look w l.path fields
 
@@ -837,6 +910,8 @@ def drawn (l : Label) (heading : Option Form := none) : Form :=
   | .cell c => cell look w l.path l.opened c l.hint.role
   | .blob b => .line l.path (GidText.hex b) .number
   | .list items => list w l.path items.toList
+      ((l.hint.role matches .layoutChildren _ true) &&
+        (slotRole look w.preset l.hint.role matches .layoutChildren _ true))
   | .record held =>
     let fields := held.toList
     if w.preset == .raw then record look w l.path fields

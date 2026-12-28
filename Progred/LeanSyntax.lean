@@ -13,10 +13,10 @@ open Lean Progred
 namespace Progred.LeanSyntax
 
 def versionKey := LeanData.compilerGraphVersionField
-def fileKey := cell! "e169ed7868f4472284df0253a4c81a02"
-def moduleKey := cell! "e169ed7868f4472284df0253a4c81a03"
+def fileKey := LeanData.compilerFileField
+def moduleKey := LeanData.compilerModuleField
 def chunksKey := LeanData.compilerSourceOrderField
-def headerKey := cell! "e169ed7868f4472284df0253a4c81a05"
+def headerKey := LeanData.compilerHeaderField
 
 def check (ok : Bool) (message : String) : IO Unit :=
   unless ok do throw (IO.userError message)

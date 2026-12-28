@@ -523,8 +523,22 @@ remain ordinary collapsible sections; the initial fold is display state,
 never part of the source or the saved declaration data. -/
 def compilerFileField := cell! "e169ed7868f4472284df0253a4c81a02"
 def compilerGraphVersionField := cell! "e169ed7868f4472284df0253a4c81a01"
+def compilerModuleField := cell! "e169ed7868f4472284df0253a4c81a03"
+def compilerHeaderField := cell! "e169ed7868f4472284df0253a4c81a05"
 def compilerSourceOrderField := cell! "e169ed7868f4472284df0253a4c81a04"
 def compilerSyntaxField := cell! "e169ed7868f4472284df0253a4c81a07"
+
+/-- The schema's actual root ownership edges, not filenames or
+projection choices. The editor may have unrelated ordinary fields too. -/
+def compilerRootFields : List CellId :=
+  [Kinds.isa, Kinds.entries, compilerGraphVersionField, compilerFileField,
+   compilerModuleField, compilerHeaderField, compilerSourceOrderField,
+   editableKey, sourceFile]
+
+/-- Unknown/malformed compiler schema markers remain protected rather than
+silently falling back to ordinary structure-authoring operations. -/
+def compilerGraphMarked (doc : Document) : Bool :=
+  (doc.root.bind (·.field? compilerGraphVersionField)).isSome
 
 def compilerGraphVersion? (doc : Document) : Option String :=
   (doc.root.bind (·.field? compilerGraphVersionField)).bind Value.text?
