@@ -84,6 +84,7 @@ inductive Destination where
   | openSourceRoot (path : String)
   | openSourceFile (path : String)
   | runCheck
+  | swapEquations (request : LeanEquationEdit.Request)
   | messageLine
 
 structure Row where
@@ -182,6 +183,27 @@ def sourceDeclaration? (m : Model) (id : CellId) : Option Display.Focus := do
   guard (place.start == .cell id)
   return ⟨path, place⟩
 
+/-- The operation belongs to one canonical focused declaration, never the
+    whole editor mode or an arbitrary text/token selection. -/
+def equationOwner? (m : Model) : Option CellId := do
+  guard (m.nativeEquationSwap && LeanData.isAuthoritative m.doc)
+  let f ← m.focus
+  let .cell owner := f.place.start | none
+  let canonical ← sourceDeclaration? m owner
+  guard (canonical.path == f.path)
+  let record ← m.doc.definition? owner
+  let piece ← LeanData.blockPiece? record
+  discard <| LeanData.equationDeclaration? piece
+  return owner
+
+def equationRows (m : Model) (owner : CellId) : List Row :=
+  if equationOwner? m != some owner then [] else
+  match m.doc.definition? owner with
+  | none => []
+  | some record => (LeanEquationEdit.choices record).map fun c =>
+    ⟨c.leftText ++ "   ↔   " ++ c.rightText, s!"Cases {c.index+1} and {c.index+2}",
+      .swapEquations ⟨owner,c.left,c.right,m.documentRevision⟩, some owner⟩
+
 /-- An outline is the ordered notebook's actual occurrences, not a flat
 catalog or a separate source index. Inline entries can also be focused.
 For a Lean snapshot the heading and same-module links are already stored
@@ -237,6 +259,58 @@ def diagnosticRows (m : Model) (report : CheckReport) (index : Nat) : List Row :
       .copy diagnostic.message, none⟩] ++
       ((diagnostic.message.splitOn "\n").map fun line => ⟨line, "", .messageLine, none⟩)
 
+/-- Only the immutable checked document revision may expose proof states.
+An exact Undo restores graph values but requires a fresh explicit check. -/
+def currentProof? (m : Model) (report : CheckReport) : Option ProofInspection := do
+  guard report.checked
+  let p ← report.proof
+  guard (p.request.revision == m.documentRevision)
+  discard <| sourceDeclaration? m p.request.owner
+  return p
+
+def tacticAt? (m : Model) (report : CheckReport) (index : Nat) : Option TacticState := do
+  guard (index ≥ report.diagnostics.length)
+  let p ← currentProof? m report
+  p.tactics[index - report.diagnostics.length]?
+
+def proofSummary (m : Model) (report : CheckReport) : String :=
+  match report.proof, currentProof? m report with
+  | none, _ => ""
+  | some _, none => " · Proof inspection expired; check again"
+  | _, some p => " · " ++ (p.problem.getD (s!"{p.tactics.length} tactic states" ++
+      if p.omitted == 0 then "" else s!" · {p.omitted} omitted"))
+
+def tacticLocation (t : TacticState) : String :=
+  s!"{t.range.start.line}:{t.range.start.column + 1}"
+
+def detailTitle (m : Model) (report : CheckReport) (index : Nat) : String :=
+  match tacticAt? m report index with
+  | some t => "Tactic state · " ++ tacticLocation t
+  | none => (report.diagnostics[index]?.map fun d => severityLabel d.severity ++ " · " ++
+      diagnosticLocation d).getD "Proof inspection expired"
+
+private def stateLines (label : String) (state : GoalState) : List String :=
+  [s!"{label} tactic · {state.total} " ++ (if state.total == 1 then "goal" else "goals")] ++
+    (if state.total == 0 then ["No goals"] else
+      (state.goals.zipIdx.flatMap fun (g,i) => (if state.total > 1 then [s!"Goal {i+1}"] else []) ++
+        g.splitOn "\n") ++ (if state.truncated then ["Some goal text or goals omitted"] else []))
+
+def tacticRows (m : Model) (report : CheckReport) (index : Nat) : List Row := Id.run do
+  let some p := currentProof? m report | return []
+  let some tactic := tacticAt? m report index | return []
+  let some target := sourceDeclaration? m p.request.owner | return []
+  let lines := stateLines "Before" tactic.before ++ [""] ++ stateLines "After" tactic.after
+  return [⟨"Go to declaration", m.doc.shown m.library p.request.owner, .openDefinition target, some p.request.owner⟩,
+    ⟨"Copy proof state", "Checked snapshot", .copy (tactic.spelling ++ "\n" ++ String.intercalate "\n" lines), none⟩] ++
+    (lines.map fun line => ⟨line, "", .messageLine, none⟩)
+
+private def proofRows (m : Model) (report : CheckReport) : List Row :=
+  match currentProof? m report with
+  | none => []
+  | some p => p.tactics.zipIdx.map fun (t,i) =>
+    ⟨"Tactic · " ++ (t.spelling.splitOn "\n").headD "", s!"{tacticLocation t} · {t.before.total} to {t.after.total} goals",
+      .inspect (.checkDiagnostic report (report.diagnostics.length + i)), some p.request.owner⟩
+
 def rows (m : Model) : BrowseView → List Row
   | .catalog => catalog m false
   | .outline => outline m
@@ -249,15 +323,18 @@ def rows (m : Model) : BrowseView → List Row
     if m.nativeSource then
       [⟨"Trust & import source", "", .openSourceFile path, none⟩]
     else []
+  | .equationSwap owner => equationRows m owner
+  | .equationSwapWorking _ _ => []
   | .checkLean =>
     if m.nativeCheck && LeanData.isAuthoritative m.doc then
       [⟨"Run trusted Lean check", "Current unsaved graph", .runCheck, none⟩]
     else []
   | .checkResults report =>
-    report.diagnostics.zipIdx.map fun (diagnostic, i) =>
+    (report.diagnostics.zipIdx.map fun (diagnostic, i) =>
       ⟨severityLabel diagnostic.severity ++ ": " ++ (diagnostic.message.splitOn "\n").headD "",
-        diagnosticLocation diagnostic, .inspect (.checkDiagnostic report i), diagnostic.command⟩
-  | .checkDiagnostic report index => diagnosticRows m report index
+        diagnosticLocation diagnostic, .inspect (.checkDiagnostic report i), diagnostic.command⟩) ++ proofRows m report
+  | .checkDiagnostic report index =>
+    if index < report.diagnostics.length then diagnosticRows m report index else tacticRows m report index
   | .libraries =>
     let files := (m.sessionSources ++ m.documentSources).map (·.path) |>.eraseDups
     (files.map fun path => ⟨fileName path, path, .inspect (.libraryFile path), none⟩) ++ catalog m true

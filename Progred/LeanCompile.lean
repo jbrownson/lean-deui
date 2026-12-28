@@ -1,4 +1,5 @@
 import Progred.LeanSyntax
+import Progred.LeanNumeric
 
 open Lean Progred
 open Lean.Elab
@@ -116,6 +117,8 @@ structure Compilation where
   env : Environment
   messages : MessageLog
   trees : Array InfoTree
+  /-- Real per-command trees, shared with the aggregate used for references. -/
+  commandTrees : Array (Array InfoTree) := #[]
 
 /-- A quoted name can itself be a dynamic syntax token. Check the real
 token table in the current command environment, using Lean's lexer
@@ -132,31 +135,116 @@ partial def checkIdentifierTokens (tokens : Parser.TokenTable) (source : String)
   | .node _ _ args => args.forM (checkIdentifierTokens tokens source anchors)
   | _ => pure ()
 
--- Actual direct compiler frontend. Construct the virtual FileMap and
--- reuse Lean's header processor + full command state, not a sequence of
--- separate elaboration environments. No parseHeader/parseCommand here.
-unsafe def compileDecoded (m : DecodedModule) : IO Compilation := do
+/-- Numeric syntax is an actual Lean literal atom. Guard edited spelling
+against the real single-number lexer on the complete source context:
+e.g. a valid isolated hex token cannot absorb following source digits,
+and a bare decimal point cannot absorb a following projection name.
+Check only authored markers with exact original positions. -/
+private partial def numericTokens (env : Environment) (ctx : Parser.InputContext)
+    (anchors : Std.ExtTreeMap Nat CellId) : Syntax → IO Nat
+  | .node _ kind args => do
+    if kind == numLitKind || kind == scientificLitKind then
+      if let [.atom (.original _ start _ stop) text] := args.toList then
+        if let some id := anchors.get? start.byteIdx then
+          unless LeanNumeric.matchesToken env ctx start stop kind text do
+            throw (IO.userError s!"Numeric spelling changes the actual lexical boundary at source anchor {id.hex}")
+          return 1
+    args.foldlM (fun n x => do return n + (← numericTokens env ctx anchors x)) 0
+  | _ => pure 0
+
+/-- Pure source/command semantics remain in the GID. This validator uses
+Lean's token lexer only at the authored atomic spans, not the ordinary
+source term or command frontend. It runs before any trusted elaboration
+and is also available for non-executing exact ordinary source export. -/
+def validateNumericTokens (m : DecodedModule) : IO Unit := do
+  if m.authoredNumerals.isEmpty then return
+  let anchors := m.authoredNumerals.foldl (fun (a : Std.ExtTreeMap Nat CellId) (p,id) => a.insert p id) {}
+  check (anchors.size == m.authoredNumerals.length) "Duplicate numeric source anchor"
+  let env ← mkEmptyEnvironment
+  let ctx := Parser.mkInputContext m.decoded.source m.file (normalizeLineEndings := false)
+  let seen ← m.commands.foldlM (fun n cmd => do return n + (← numericTokens env ctx anchors cmd.stx)) 0
+  check (seen == anchors.size) "Authorized numeric anchors do not match actual compiler syntax"
+
+/-- Parse precisely one intentionally changed command in the real preceding
+    elaboration environment, not its unrelated neighbors. Its terminal
+    cursor must still equal the stored next command boundary. -/
+private def parseOneChanged (ictx : Parser.InputContext) (state : Command.State)
+    (m : DecodedModule) (index : Nat) (cmd : Captured) : IO Captured := do
+  let some following := m.commands[index+1]? | throw (IO.userError "No following command boundary")
+  let ps ← if index == 0 then do
+      let (header,ps,msgs) ← Parser.parseHeader ictx
+      requireNoErrors msgs "Cannot verify the original module header"
+      check (header.raw.eqWithInfo m.header && ps.pos == cmd.beginPos && !ps.recovering)
+        "Changed command lost its original header boundary"
+      pure ps
+    else pure {pos := cmd.beginPos, recovering := false, hasLeading := false : Parser.ModuleParserState}
+  let scope := state.scopes.head!
+  let (stx,next,msgs) := Parser.parseCommand ictx
+    {env := state.env, options := scope.opts, currNamespace := scope.currNamespace, openDecls := scope.openDecls} ps {}
+  requireNoErrors msgs "Edited equation failed genuine Lean parsing"
+  check (!next.recovering && next.pos == following.beginPos && !Parser.isTerminalCommand stx &&
+    stx.getKind == cmd.stx.getKind) "Edited equation changed the command boundary or parser category"
+  return ⟨cmd.beginPos,stx⟩
+
+-- The normal route still never calls parseHeader/parseCommand. The explicit
+-- structural operation is a bounded exception: all commands but the one
+-- selected are existing decoded Syntax, and the selected one is parsed in
+-- the exact preceding direct elaboration state. One pass executes commands.
+private unsafe def compileCore (m : DecodedModule) (edited : Option Nat)
+    (validateEdited : Syntax → IO Unit) : IO (Compilation × Array Captured) := do
+  if edited.isNone then validateNumericTokens m
+  else check (edited.any (· + 1 < m.commands.size)) "Structural edit needs an active non-terminal command"
   check (m.header.isOfKind ``Parser.Module.header) "GID header has wrong syntax kind"
   let header : HeaderSyntax := ⟨m.header⟩
   let some last := m.commands.back? | throw (IO.userError "No module commands")
   check (last.stx.isOfKind ``Parser.Command.eoi) "Expected actual end-of-input command"
   check (!(m.commands.toList.dropLast.any (fun c => Parser.isTerminalCommand c.stx))) "Early terminal command in GID"
   let ictx := Parser.mkInputContext m.decoded.source m.file
+  let numericAnchors := m.authoredNumerals.foldl (fun (a : Std.ExtTreeMap Nat CellId) (p,id) => a.insert p id) {}
+  let numericEnv ← if edited.isSome && !numericAnchors.isEmpty then some <$> mkEmptyEnvironment else pure none
+  if edited.isSome then check (numericAnchors.size == m.authoredNumerals.length) "Duplicate numeric anchor"
   enableInitializersExecution
   let (env,msgs) ← Elab.processHeader header opts {} ictx (mainModule := m.moduleName)
   let mut messages := msgs
   let mut state := Command.mkState env msgs opts
   let mut trees : Array InfoTree := #[]
+  let mut commandTrees : Array (Array InfoTree) := #[]
   let mut prior : Array Syntax := #[]
+  let mut actual : Array Captured := #[]
   let identifiers := m.authoredIdentifiers.foldl (fun (a : Std.ExtTreeMap Nat CellId) (p,id) => a.insert p id) {}
-  for cmd in m.commands do
+  for (stored,i) in m.commands.toList.zipIdx do
+    let cmd ← if edited == some i then do
+        requireNoErrors messages "Prior authoritative commands failed before equation editing"
+        let parsed ← parseOneChanged ictx state m i stored
+        validateEdited parsed.stx
+        pure parsed
+      else pure stored
+    if let some empty := numericEnv then
+      let n ← numericTokens empty ictx numericAnchors cmd.stx
+      let stop := (m.commands[i+1]?.map (·.beginPos.byteIdx)).getD m.decoded.source.utf8ByteSize
+      let expected := (m.authoredNumerals.filter (fun (p,_) => cmd.beginPos.byteIdx ≤ p && p < stop)).length
+      check (n == expected) "Edited command changed authorized numeric occurrences"
     unless identifiers.isEmpty do
       checkIdentifierTokens (Parser.getTokenTable state.env) m.decoded.source identifiers cmd.stx
     state ← step ictx state cmd prior
     messages := messages ++ state.messages
-    trees := trees ++ state.infoState.trees.toArray
+    let current := state.infoState.trees.toArray
+    trees := trees ++ current
+    commandTrees := commandTrees.push current
     prior := prior.push cmd.stx
-  return ⟨state.env,messages,trees⟩
+    actual := actual.push cmd
+  return (⟨state.env,messages,trees,commandTrees⟩,actual)
+
+/-- The normal direct-Syntax compiler remains parser-free. -/
+unsafe def compileDecoded (m : DecodedModule) : IO Compilation := do
+  return (← compileCore m none (fun _ => pure ())).1
+
+/-- Native trusted explicit structural edit: one real parser command,
+    then the same direct compiler. Return exactly the Syntax elaborated
+    so the edited command can be sealed and roundtripped against it. -/
+unsafe def compileEditedCommand (m : DecodedModule) (index : Nat)
+    (validate : Syntax → IO Unit) : IO (Compilation × Array Captured) :=
+  compileCore m (some index) validate
 
 def writeGid (file : System.FilePath) (doc : Document) : IO Unit :=
   IO.FS.writeFile file (GidText.write doc Builtin.library)

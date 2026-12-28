@@ -518,7 +518,7 @@ def leanTone (category text : String) : String :=
     "inductive","class","instance","namespace","section","end","import","open",
     "variable","let","in","fun","match","with","if","then","else","by",
     "where","do","return","private","partial","unsafe","mutual","deriving",
-    "forall","∀","Π","λ","→",":=","→"].contains text then "keyword"
+    "forall","∀","Π","λ","→",":=","=>"].contains text then "keyword"
   else "ink"
 
 /-- Reading styles change the typographic role of complete rows, not
@@ -601,8 +601,60 @@ def theoremStatement (statement : List LeanData.Piece) : Value :=
       column [column (addressedSourceLines (LeanData.readingPiecesRuns sig.opening) .leading),
         indent (either [compact, stacked]),
         indent (row [mono ": " "source-heading", column (addressedSourceLines conclusion.readingRuns .statement)])]
+    | _, some conclusion =>
+      if LeanData.signatureWithoutBinders sig then
+        match LeanData.dependentArrowParts? conclusion with
+        | some (domain, result) =>
+          column [column (addressedSourceLines (LeanData.readingPiecesRuns sig.opening) .leading),
+            indent (row [mono ": " "source-heading", column (addressedSourceLines (LeanData.readingPiecesRuns domain) .statement)]),
+            indent (indent (column (addressedSourceLines (LeanData.readingPiecesRuns result) .statement)))]
+        | none => fallback
+      else fallback
     | _, _ => fallback
   | none => fallback
+
+private def trimCaseRuns (runs : List LeanData.SourceRun) : List LeanData.SourceRun :=
+  let blank := fun (r : LeanData.SourceRun) =>
+    r.tag == "trivia" && r.spelling.toList.all Char.isWhitespace
+  ((runs.dropWhile blank).reverse.dropWhile blank).reverse
+
+private def patternWidth (c : LeanData.EquationClause) : Nat :=
+  let text := String.intercalate "" ((trimCaseRuns (LeanData.readingPiecesRuns c.pattern)).map (·.spelling))
+  -- The column is only a display convenience; long or multiline patterns
+  -- use the ordinary responsive stacked alternative, not huge padding.
+  if text.contains '\n' || text.contains '\t' then 0 else text.length
+
+/-- Each equation is one actual parser case. At wide widths align the
+short patterns with their separators, and at narrow widths place the RHS
+below its own pattern. Both alternatives retain intact linked token runs.
+No case is invented, reordered, or flattened into the adjacent one. -/
+private def equationCase (c : LeanData.EquationClause) (align : Nat) (proof : Bool) : Value :=
+  let left := addressedSourceLines (trimCaseRuns (LeanData.readingPiecesRuns c.pattern))
+  let arrow := addressedSourceLines c.arrow.readingRuns
+  let right := addressedSourceLines (trimCaseRuns (LeanData.readingPiecesRuns c.rhs))
+    (if proof then .proof else .standard)
+  let last := left.getLast?
+  let head := column (left.dropLast ++ [row (last.toList ++ [mono " " "ink", column arrow])])
+  let stacked := column [head, indent (column right)]
+  if left.length == 1 && !right.isEmpty && arrow.length == 1 then
+    let gap := max 1 (align - patternWidth c + 1)
+    either [row [column left, mono ("".pushn ' ' gap) "ink",
+      column arrow, mono " " "ink", column right], stacked]
+  else stacked
+
+private def equationBody (d : LeanData.EquationDeclaration) : Value :=
+  let widest := d.equations.foldl (fun widest i =>
+    match i with | .clause c => max widest (patternWidth c) | .trivia _ => widest) 0
+  let align := if widest ≤ 34 then widest else 0
+  column ((d.equations.flatMap fun i =>
+    match i with
+    | .trivia p => addressedSourceLines p.readingRuns
+    | .clause c => [equationCase c align d.proof]) ++
+      addressedSourceLines (LeanData.readingPiecesRuns d.trailing))
+
+def equationDeclaration (d : LeanData.EquationDeclaration) : Value :=
+  column [theoremStatement d.signature,
+    indent (if d.proof then disclose "Proof cases" (equationBody d) else equationBody d)]
 
 /-- A source declaration projects the actual code first. The independent
 outline label and syntax tree are ordinary selectable fields in the quiet
@@ -623,12 +675,15 @@ def leanSourceProjection (v : Value) : Value :=
         column [theoremStatement statement,
           indent (disclose "Proof body" (column (addressedSourceLines (LeanData.readingPiecesRuns proof) .proof)))]
       | none =>
-        match LeanData.definitionParts? tree with
-        | some (signature, body) =>
-          column [column (addressedSourceLines (LeanData.readingPiecesRuns signature) .leading),
-            indent (column (addressedSourceLines (LeanData.readingPiecesRuns body)))]
-        | none => column (addressedSourceLines tree.readingRuns
-            (if tree.category == "Lean.Parser.Command.declaration" then .leading else .standard))
+        match LeanData.equationDeclaration? tree with
+        | some equations => equationDeclaration equations
+        | none =>
+          match LeanData.definitionParts? tree with
+          | some (signature, body) =>
+            column [column (addressedSourceLines (LeanData.readingPiecesRuns signature) .leading),
+              indent (column (addressedSourceLines (LeanData.readingPiecesRuns body)))]
+          | none => column (addressedSourceLines tree.readingRuns
+              (if tree.category == "Lean.Parser.Command.declaration" then .leading else .standard))
     column [source, indent tools]
 
 def indexedMachiningProgram (f : CAD.Field) (stock radius stepover stepdown floor allowance clearance : Float)

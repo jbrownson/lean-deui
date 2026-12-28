@@ -64,12 +64,62 @@ private def readDiagnostic (j : Json) : Except String CheckDiagnostic := do
   return ⟨← readSeverity (← j.getObjVal? "severity"),← boundedText (← j.getObjVal? "message"),
     range,anchor,command,← (← j.getObjVal? "truncated").getBool?⟩
 
+private def requestJson (r : ProofRequest) : Json :=
+  Json.mkObj [("owner",toJson r.owner.hex),("revision",toJson r.revision),
+    ("nonce",toJson r.nonce.hex)]
+
+private def readRequest (j : Json) : Except String ProofRequest := do
+  return ⟨← readCell (← j.getObjVal? "owner"),← (← j.getObjVal? "revision").getNat?,
+    ← readCell (← j.getObjVal? "nonce")⟩
+
+private def goalJson (g : GoalState) : Json :=
+  Json.mkObj [("total",toJson g.total),("goals",toJson g.goals),("truncated",toJson g.truncated)]
+
+private def readGoal (j : Json) : Except String GoalState := do
+  let total ← (← j.getObjVal? "total").getNat?
+  let gs ← (← j.getObjVal? "goals").getArr?
+  unless gs.size ≤ maxGoals && gs.size ≤ total do throw "Oversized proof goal list"
+  let goals ← gs.toList.mapM boundedText
+  unless goals.all (·.length ≤ maxGoalText) do throw "Oversized proof goal text"
+  let truncated ← (← j.getObjVal? "truncated").getBool?
+  unless truncated || goals.length == total do throw "Unmarked omitted proof goals"
+  return ⟨total,goals,truncated⟩
+
+private def tacticJson (t : TacticState) : Json :=
+  Json.mkObj [("anchor",toJson t.anchor.hex),("range",rangeJson t.range),
+    ("spelling",toJson t.spelling),("before",goalJson t.before),("after",goalJson t.after),
+    ("truncated",toJson t.truncated),("context",optionJson toJson t.contextName)]
+
+private def readTactic (j : Json) : Except String TacticState := do
+  let anchor ← readCell (← j.getObjVal? "anchor")
+  let range ← readRange (← j.getObjVal? "range")
+  let spelling ← boundedText (← j.getObjVal? "spelling")
+  unless spelling.length ≤ maxTacticText && !spelling.isEmpty && range.start.line > 0 &&
+      range.end_.isSome do throw "Malformed proof tactic source span"
+  return ⟨anchor,range,spelling,← readGoal (← j.getObjVal? "before"),
+    ← readGoal (← j.getObjVal? "after"),← (← j.getObjVal? "truncated").getBool?,
+    ← readOption boundedText (← j.getObjVal? "context")⟩
+
+private def proofJson (p : ProofInspection) : Json :=
+  Json.mkObj [("request",requestJson p.request),("tactics",.arr (p.tactics.map tacticJson).toArray),
+    ("omitted",toJson p.omitted),("problem",optionJson toJson p.problem)]
+
+private def readProof (j : Json) : Except String ProofInspection := do
+  let request ← readRequest (← j.getObjVal? "request")
+  let items ← (← j.getObjVal? "tactics").getArr?
+  unless items.size ≤ maxTactics do throw "Oversized proof tactic list"
+  let tactics ← items.toList.mapM readTactic
+  let ids := tactics.map (·.anchor)
+  unless ids.eraseDups == ids do throw "Ambiguous proof tactic anchor"
+  return ⟨request,tactics,← (← j.getObjVal? "omitted").getNat?,
+    ← readOption boundedText (← j.getObjVal? "problem")⟩
+
 def toWire (r : CheckReport) : Json :=
   Json.mkObj [("schema",toJson "ProgredCheck/1"),("checked",toJson r.checked),
     ("module",optionJson toJson r.moduleName),("errors",toJson r.errors),
     ("warnings",toJson r.warnings),("information",toJson r.information),
     ("diagnostics",.arr (r.diagnostics.map diagnosticJson).toArray),
-    ("truncated",toJson r.truncated)]
+    ("truncated",toJson r.truncated),("proof",optionJson proofJson r.proof)]
 
 def fromWire (j : Json) : Except String CheckReport := do
   unless (← (← j.getObjVal? "schema").getStr?) == "ProgredCheck/1" do
@@ -89,8 +139,12 @@ def fromWire (j : Json) : Except String CheckReport := do
     throw "Inconsistent check report counts"
   unless truncated || (ec == errors && wc == warnings && ic == information &&
     !(diagnostics.any (·.truncated))) do throw "Unmarked truncated check report"
+  let proof ← match j.getObjVal? "proof" with
+    | .error _ => pure none -- older diagnostics-only wire replies
+    | .ok value => readOption readProof value
+  unless checked || proof.isNone do throw "Failed checks cannot claim proof states"
   return {
     checked, moduleName := ← readOption boundedText (← j.getObjVal? "module")
-    errors, warnings, information, diagnostics, truncated }
+    errors, warnings, information, diagnostics, truncated, proof }
 
 end Progred.CheckReport

@@ -1,3 +1,4 @@
+import Progred.GidText.Selective
 import Progred.LeanImport
 import Progred.LeanAuthoritative
 import Progred.LeanCompilerStore
@@ -89,6 +90,22 @@ def compactSource (input output : String) : IO UInt32 := do
   IO.println s!"Wrote compact GID {output}: {compact.utf8ByteSize} bytes, unchanged graph."
   return 0
 
+/-- Nonexecuting, explicit conversion to the same compact GID grammar
+    with a bounded set of frequent ID aliases. Existing source and graph
+    remain untouched; the input may use either former representation. -/
+def compactSelective (input output : String) : IO UInt32 := do
+  unless input.endsWith ".gid" && output.endsWith ".gid" do
+    throw (IO.userError "Compact-selective expects INPUT.gid OUTPUT.gid")
+  freshOutput output
+  let doc ← loadGid input
+  let text := GidText.writeCompactSelective doc
+  let back ← getOK (← GidText.parse text)
+  check (equal back.root doc.root && back.cells.toList == doc.cells.toList)
+    "Selective compact GID changed cell identities or values"
+  IO.FS.writeFile output text
+  IO.println s!"Wrote selective compact GID {output}: {text.utf8ByteSize} bytes; exact graph verified, unchanged input."
+  return 0
+
 /-- Explicit migration of an already authoritative V1 graph, without
     opening ordinary source or invoking Lean elaboration. The destination
     is a separate new file, and every original source/command identity
@@ -109,7 +126,8 @@ def detachCompiler (input output : String) : IO UInt32 := do
   checkByteExport after before.decoded.source.toUTF8
   check (before.moduleName == after.moduleName && before.file == after.file &&
     before.decoded.anchors == after.decoded.anchors &&
-    before.authoredIdentifiers == after.authoredIdentifiers)
+    before.authoredIdentifiers == after.authoredIdentifiers &&
+    before.authoredNumerals == after.authoredNumerals)
     "Detached graph changed module or source identities"
   IO.FS.writeFile output encoded
   IO.println s!"Detached {result.compilerCells.length} complete compiler Syntax values into ordinary referenced GID cells; exact source, Syntax, and original identities preserved. Input unchanged."
@@ -149,6 +167,7 @@ def exportSource (input output : String) : IO UInt32 := do
   let doc ← loadGid input
   match ← compilerDocument doc with
   | some (_,m) =>
+    validateNumericTokens m
     IO.FS.writeBinFile output m.decoded.source.toUTF8
     IO.println s!"Exported authoritative graph {m.moduleName}: {m.decoded.source.utf8ByteSize} exact source bytes."
   | none =>
@@ -241,6 +260,8 @@ unsafe def main (args : List String) : IO UInt32 := do
     Progred.LeanSidecar.exportPair input output sidecarFile
   | ["compact", input, output] =>
     Progred.LeanSourceCLI.compactSource input output
+  | ["compact-selective", input, output] =>
+    Progred.LeanSourceCLI.compactSelective input output
   | ["detach-compiler", input, output] =>
     Progred.LeanSourceCLI.detachCompiler input output
   | "append-nat" :: input :: output :: name :: mode :: argument :: flags =>
@@ -258,6 +279,7 @@ unsafe def main (args : List String) : IO UInt32 := do
     IO.eprintln "  progred_lean export INPUT.gid OUTPUT.lean"
     IO.eprintln "  progred_lean export INPUT.lean.gid OUTPUT.lean --sidecar META.progred-meta.gid"
     IO.eprintln "  progred_lean compact INPUT.gid OUTPUT.gid"
+    IO.eprintln "  progred_lean compact-selective INPUT.gid OUTPUT.gid"
     IO.eprintln "  progred_lean detach-compiler INPUT.lean.gid OUTPUT.lean.gid"
     IO.eprintln "  progred_lean append-nat INPUT.lean.gid OUTPUT.lean.gid NAME numeral|succ VALUE|REFERENCE --trusted [--compact]"
     IO.eprintln "  progred_lean check INPUT.gid --trusted"

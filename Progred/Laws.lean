@@ -1137,6 +1137,13 @@ theorem perform_valid (r : Model.Reading) (m : Model) (c : Command) (hmenu : m.m
     · exact (visit_silent r m _ _).toValid
   | browseCells =>
     exact ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun _ => Or.inl hmenu⟩
+  | swapEquations =>
+    simp only [Model.perform]
+    split
+    · split
+      · exact ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun _ => Or.inl hmenu⟩
+      · exact ValidStep.refl m
+    · exact ValidStep.refl m
   | appendNat =>
     simp only [Model.perform]
     split
@@ -1629,7 +1636,7 @@ theorem promptAccepted_valid (m : Model) (p : Prompt) (hp : m.prompt = some p) :
       · intro _ hpn _; rw [hp] at hpn; cases hpn
       · intro _; exact Or.inr rfl
     | save | saveAs | undo | redo | cut | copy | paste
-    | goBack | goDefinition | fieldDefinition | findUses | browseCells | appendNat | browseOutline | checkLean | defineKind | editKind
+    | goBack | goDefinition | fieldDefinition | findUses | browseCells | appendNat | swapEquations | browseOutline | checkLean | defineKind | editKind
     | selectParent | selectAll | collapse | expand | toggleProjection | presetAll | presetPlain | presetRaw | openBeside | splitPane | switchPane =>
       refine ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, ?_, ?_⟩
       · intro _ hpn _; rw [hp] at hpn; cases hpn

@@ -62,6 +62,11 @@ def writeCompact (d : Document) (lib : Library) : String :=
 def writeCompactIds (d : Document) : String :=
   String.ofList (spell ((File.ofIds d).pieces.map Piece.unindented))
 
+/-- Compact ordinary GID using a chosen local alias table. The original
+human-facing name selection and binderless transport remain available. -/
+def writeCompactWithNames (d : Document) (table : List (CellId × String)) : String :=
+  String.ofList (spell ((File.withNames d d.cells.toList table).pieces.map Piece.unindented))
+
 private theorem toks_unindented (ps : List Piece) : toks (ps.map Piece.unindented) = toks ps := by
   induction ps with
   | nil => rfl
@@ -142,6 +147,23 @@ theorem load_writeCompact (d : Document) (lib : Library) (others : List (String 
   simpa only [load, same] using load_write d lib others
 
 
+/-- Any usable local name table has the same exact compact graph inverse,
+independent of the algorithm that proposes the table. -/
+theorem load_writeCompactWithNames (d : Document) (table : List (CellId × String))
+    (good : usable table = true) (others : List (String × CellId)) :
+    load others (writeCompactWithNames d table) = .ok d := by
+  let file := File.withNames d d.cells.toList table
+  let ps := file.pieces
+  have names := File.withNames_names d d.cells.toList table good
+  have asTokens : lex (writeCompactWithNames d table).toList = .ok (toks ps) := by
+    rw [writeCompactWithNames, String.toList_ofList]
+    exact (lex_spell _ (unindented_names ps names)).trans (congrArg Except.ok (toks_unindented ps))
+  have asTree : read (writeCompactWithNames d table) = .ok file := by
+    simp only [read, asTokens]
+    exact File.read_pieces _
+  simp only [load, asTree]
+  exact File.document_withNames d _ table (List.Perm.refl _) good others
+
 /-- The binderless compact encoding has precisely the same lossless
     graph boundary as the human-readable one. -/
 theorem load_writeCompactIds (d : Document) (others : List (String × CellId)) :
@@ -206,6 +228,11 @@ theorem write_no_null (d : Document) (lib : Library) : '\x00' ∉ (write d lib).
 theorem writeCompact_no_null (d : Document) (lib : Library) : '\x00' ∉ (writeCompact d lib).toList := by
   rw [writeCompact, String.toList_ofList]
   exact no_null_spell _ (unindented_names _ (File.of_names d lib))
+
+theorem writeCompactWithNames_no_null (d : Document) (table : List (CellId × String))
+    (good : usable table = true) : '\x00' ∉ (writeCompactWithNames d table).toList := by
+  rw [writeCompactWithNames, String.toList_ofList]
+  exact no_null_spell _ (unindented_names _ (File.withNames_names d _ table good))
 
 theorem writeCompactIds_no_null (d : Document) : '\x00' ∉ (writeCompactIds d).toList := by
   rw [writeCompactIds, String.toList_ofList]

@@ -227,3 +227,83 @@ private def testFoldForm (closed : Bool) (node : Node) : Form :=
 #guard ViewLaws.stopItems (testFoldForm true (.disclose "Editable" (.part Kinds.name))) == [.inr 0]
 
 end Progred.LeanData
+
+namespace Progred.LeanData
+
+/- Equation grouping is based on actual direct parser clauses, not a text
+split at every arrow. Negative controls preserve unsupported forms. -/
+private def eqCase (pattern rhs : List Piece) (arrow := "=>") : Piece :=
+  .node "Lean.Parser.Term.matchAlt" ([testLeaf "token" "|",testLeaf "trivia" " "] ++ pattern ++
+    [testLeaf "trivia" " ",testLeaf "token" arrow,testLeaf "trivia" " "] ++ rhs)
+
+private def equationFixture (keyword : String := "def") (arrow : String := "=>")
+    (extra : List Piece := []) : Piece :=
+  .node "Lean.Parser.Command.declaration" [
+    testLeaf "trivia" "\n",
+    .node (if keyword == "theorem" then "Lean.Parser.Command.theorem" else "Lean.Parser.Command.definition") [
+      testLeaf "token" keyword, testLeaf "trivia" " ",
+      .node "Lean.Parser.Command.declId" [testLeaf "identifier" "sample"],
+      .node "Lean.Parser.Command.optDeclSig" [
+        .node "null" [.node "Lean.Parser.Term.typeSpec" [testLeaf "token" ":",testLeaf "trivia" " ",
+          .node "Lean.Parser.Term.arrow" [testLeaf "identifier" "Nat",testLeaf "trivia" " ",
+          testLeaf "token" "→",testLeaf "trivia" " ",testLeaf "identifier" "Nat"]]]],
+      testLeaf "trivia" "\n  ",
+      .node "Lean.Parser.Command.declValEqns" [
+        .node "Lean.Parser.Term.matchAltsWhereDecls" ([.node "Lean.Parser.Term.matchAlts" [
+          .node "null" [
+            eqCase [testLeaf "token" "0"] [testLeaf "token" "0"] arrow,
+            testLeaf "trivia" " /- retained -/\n ",
+            eqCase [testLeaf "identifier" "n"] [
+              .node "Lean.Parser.Term.fun" [testLeaf "token" "fun",testLeaf "trivia" " ",
+                testLeaf "identifier" "x",testLeaf "trivia" " ",testLeaf "token" "=>",
+                testLeaf "trivia" " ",testLeaf "identifier" "x"]]]]] ++ extra)],
+      testLeaf "trivia" "\n"]]
+
+#guard (equationDeclaration? (equationFixture)).any (fun found =>
+  found.bytes == (equationFixture).bytes && !found.proof &&
+  (found.equations.filterMap fun i => match i with
+    | .clause clause => some clause.bytes | .trivia _ => none) ==
+      ["| 0 => 0".toUTF8.data.toList,"| n => fun x => x".toUTF8.data.toList] &&
+  found.equations.any (fun i => match i with
+    | .trivia p => p.bytes == " /- retained -/\n ".toUTF8.data.toList | _ => false))
+#guard (equationDeclaration? (equationFixture "theorem")).any (·.proof)
+#guard (equationDeclaration? (equationFixture "def" "=")).isNone
+#guard (equationDeclaration? (equationFixture "def" "=>" [.node "Lean.Parser.Command.whereDecls" []])).isNone
+#guard (equationDeclaration? (testLeaf "unparsed" "def x : Nat → Nat | 0 => 0")).isNone
+#guard (equationDeclaration? (testDefinition "def" ":=")).isNone
+
+/-- info: 'Progred.LeanData.equationDeclaration_bytes' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms equationDeclaration_bytes
+
+private partial def containsDisclosureNamed (title : String) : Node → Bool
+  | .disclose label child => label == title || containsDisclosureNamed title child
+  | .row children | .column children | .either children => children.any (containsDisclosureNamed title)
+  | .indent child | .pad _ child | .center child | .border child => containsDisclosureNamed title child
+  | .panes left right => containsDisclosureNamed title left || containsDisclosureNamed title right
+  | _ => false
+
+#guard (Node.read (Prelude.leanSourceProjection (blockValue "def sample" equationFixture [Kinds.name]))).any
+  (fun layout => (Boxed.layoutFields layout).eraseDups == [Kinds.name,syntaxTree,references] &&
+    !containsDisclosureNamed "Proof cases" layout)
+#guard (Node.read (Prelude.leanSourceProjection
+    (blockValue "theorem sample" (equationFixture "theorem") [Kinds.name]))).any
+  (fun layout => (Boxed.layoutFields layout).eraseDups == [Kinds.name,syntaxTree,references] &&
+    containsDisclosureNamed "Proof cases" layout)
+
+end Progred.LeanData
+
+namespace Progred.LeanData
+
+private def testDependentArrow (between : String := " ") : Piece :=
+  .node "Lean.Parser.Term.depArrow" [
+    .node "Lean.Parser.Term.explicitBinder" [testLeaf "token" "(n : Nat)"],
+    testLeaf "trivia" between, testLeaf "token" "→",testLeaf "trivia" " ",
+    .node "«term_=_»" [testLeaf "identifier" "n",testLeaf "token" "=",testLeaf "identifier" "n"]]
+
+#guard (dependentArrowParts? testDependentArrow).any (fun (domain,result) =>
+  piecesBytes domain == "(n : Nat) →".toUTF8.data.toList &&
+  piecesBytes result == " n=n".toUTF8.data.toList)
+#guard (dependentArrowParts? (testDependentArrow " /- do not hide -/ ")).isNone
+#guard (dependentArrowParts? (testLeaf "unparsed" "(n : Nat) → n=n")).isNone
+
+end Progred.LeanData

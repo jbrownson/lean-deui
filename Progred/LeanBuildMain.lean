@@ -20,5 +20,6 @@ def main (args : List String) : IO UInt32 := do
     throw (IO.userError "Repository build requires a supported compiler-authoritative graph")
   let m ← getOK (decodeEditor doc)
   check (m.moduleName.toString == expectedModule) "Compiler GID logical module does not match Lake target"
+  validateNumericTokens m
   IO.FS.writeBinFile output m.decoded.source.toUTF8
   return 0

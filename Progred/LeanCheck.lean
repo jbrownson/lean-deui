@@ -1,5 +1,6 @@
 import Progred.LeanAuthoritative
 import Progred.CheckReport
+import Progred.LeanGoals
 
 /-! Read-only direct compiler check of an authoritative editor graph.
 This intentionally does not accept snapshot/text import, produce a module
@@ -97,7 +98,7 @@ private def report (m : DecodedModule) (rs : Array Region) (c : Compilation) : I
     diagnostics
     truncated := selected.length != messages.length || diagnostics.any (·.truncated) || moduleName.isNone }
 
-unsafe def checkDocument (doc : Document) : IO CheckReport := do
+unsafe def checkDocument (doc : Document) (proofRequest : Option ProofRequest := none) : IO CheckReport := do
   unless LeanData.isAuthoritative doc do
     return CheckReport.rejected "Check requires a current authoritative Lean GID, not a source snapshot."
   let m ← match decodeEditor doc with
@@ -105,12 +106,20 @@ unsafe def checkDocument (doc : Document) : IO CheckReport := do
     | .error e => return CheckReport.rejected ("Authoritative GID rejected: " ++ e)
   let name := m.moduleName.toString
   let moduleName := if name.length ≤ CheckReport.maxText then some name else none
+  if proofRequest.any (fun request => !LeanGoals.validOwner doc request.owner) then
+    return CheckReport.rejected "Selected proof declaration is no longer an active compiler command." moduleName
   let rs ← match regions doc m with
     | .ok value => pure value
     | .error e => return CheckReport.rejected ("Authoritative GID source map rejected: " ++ e) moduleName
   try
     let checked ← compileDecoded m
-    report m rs checked
+    let result ← report m rs checked
+    if let some request := proofRequest then
+      if result.checked then
+        let proof ← try LeanGoals.inspect doc m checked request catch _ =>
+          pure {request,tactics := [],problem := some "Exact proof context could not be rendered."}
+        return {result with proof := some proof}
+    return result
   catch e =>
     -- A compiler exception may contain a formatted anchor from an older
     -- CLI diagnostic, but it is not a structured location. Do not parse it.

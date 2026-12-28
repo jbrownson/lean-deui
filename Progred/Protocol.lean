@@ -1,3 +1,4 @@
+import Progred.GidText.Selective
 import Progred.ActionLaws
 
 /-!
@@ -101,10 +102,10 @@ def dialog (m : Model) (answer : DialogAnswer) : Model :=
 
 /-- The serialized `.gid` text written to disk when saving a model. -/
 def savePayload (m : Model) : String :=
-  -- Compiler Syntax graphs need no human-readable aliases for tens of
-  -- thousands of source anchors. The normal editor format is unchanged
-  -- for all other graph kinds; both transports have exact roundtrip laws.
-  if LeanData.isAuthoritative m.doc then GidText.writeCompactIds m.doc
+  -- Authoritative Syntax graphs reuse a small set of frequent schema
+  -- labels without discovering a name for every source anchor. Ordinary
+  -- graphs retain the existing human-oriented writer.
+  if LeanData.isAuthoritative m.doc then GidText.writeCompactSelective m.doc
   else GidText.write m.doc m.library
 
 /-- Apply the outcome of writing `savePayload` to `path`. -/
@@ -126,7 +127,7 @@ theorem save_snapshot (m : Model) (path : String) (others : List (String × Cell
   ⟨rfl, rfl, by
     simp only [save, savePayload, saved]
     split
-    · exact GidText.load_writeCompactIds m.doc others
+    · exact GidText.load_writeCompactSelective m.doc others
     · exact GidText.load_write m.doc m.library others⟩
 
 /-- Apply the outcome of reading and parsing a document from `path`. -/
@@ -204,7 +205,7 @@ theorem save_then_open_doc (m m' : Model) (path : String) (others : List (String
   have same : GidText.load others (savePayload m) = .ok m.doc := by
     unfold savePayload
     split
-    · exact GidText.load_writeCompactIds m.doc others
+    · exact GidText.load_writeCompactSelective m.doc others
     · exact GidText.load_write m.doc m.library others
   simp only [openText, opened, Except.bind, same]
   exact ⟨(Model.opened_doc m' m.doc (some path)).1, rfl, rfl, trivial, trivial⟩

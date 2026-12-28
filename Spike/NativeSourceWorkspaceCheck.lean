@@ -1,3 +1,4 @@
+import Progred.NativeEquationSwap
 import Progred.NativeSourceWorkspace
 import Progred.SourceLibrary
 import Progred.NativeAuthoring
@@ -136,6 +137,48 @@ private def referencePoint (w : Boxed.Window) (cell : CellId) : IO Point := do
               return screen
   throw (IO.userError "No clickable real local reference in focused declaration")
 
+private def outlineEntry? (w : Boxed.Window) (name : String) : Option SourceLibrary.Entry := do
+  let row ← (Graph.outline w.m).find? (·.name == name)
+  let .openDefinition focus := row.target | none
+  let id ← row.cell
+  return ⟨id,focus.path,row.name,[]⟩
+
+private def sourceRows (w : Boxed.Window) : List String :=
+  w.presented.pieces.flatMap fun p => plainOf p.fitted.placed
+
+private def normalizedLine (s : String) : String :=
+  String.intercalate " " ((s.splitOn " ").filter (!·.isEmpty))
+
+private def equationArrows (w : Boxed.Window) : List Point :=
+  w.presented.placed.flatMap fun (base,piece) =>
+    (bitsOf piece.fitted.placed).filterMap fun (p,s) =>
+      if s == "=>" then some (base + p) else none
+
+/-- Six actual same-line-coded faces are six real parser alternatives, not
+a text split or invented list of cases. The ordinary native outline opens
+the existing declaration; every arrow occupies its own visual baseline. -/
+private unsafe def verifyEquationSource (give : Outside.Effects) (tool : Boxed.Window)
+    (out : System.FilePath) : IO Unit := do
+  let some entry := outlineEntry? tool "def Face.inverse" |
+    throw (IO.userError "Missing actual production equation declaration")
+  let some record := tool.m.doc.definition? entry.id | throw (IO.userError "Missing actual equation record")
+  let some piece := LeanData.blockPiece? record | throw (IO.userError "Malformed equation record")
+  let some equation := LeanData.equationDeclaration? piece |
+    throw (IO.userError "Actual Face.inverse did not match compiler equation shape")
+  check (equation.bytes == piece.bytes && !equation.proof) "Equation parser changed source bytes"
+  let shown ← focusEntry give tool entry
+  let lines := (sourceRows shown).map normalizedLine
+  let cases := lines.filter (·.startsWith "|")
+  check (cases == ["| .top => .top","| .bottom => .bottom","| .right => .left",
+      "| .left => .right","| .front => .back","| .back => .front"])
+    ("Actual equation projection did not retain six ordered case rows: " ++ reprStr cases)
+  let arrows := equationArrows shown
+  check (arrows.length == 6 && (arrows.map (·.y.count)).eraseDups.length == 6 &&
+    (arrows.map (·.x.count)).eraseDups.length == 1) "Actual equation arrows not aligned on six distinct baselines"
+  sameReading tool shown
+  snap out "lean-equation-production" shown
+  IO.println "Actual Face.inverse: six parser-authorized case rows, aligned arrows, exact graph/source unchanged"
+
 /-- The compiler metadata is an ordinary first-class graph definition.
     Use the existing browser and Open Definition action, then the generic raw
     projection. No private source-only metadata inspection path is needed. -/
@@ -188,6 +231,7 @@ private unsafe def verifyAuthoritativeEdit (give : Outside.Effects) (files : Out
   let toolModule ← get (LeanAuthoritative.decodeEditor tool.m.doc)
   check (toolModule.moduleName == `Progred.Toolpaths &&
     toolModule.decoded.source.toUTF8 == toolOriginal) "Toolpaths source capture differs"
+  verifyEquationSource give tool out
   verifyMetadataFollow give tool out
   let paths ← get (LeanAuthoritative.editablePaths tool.m.doc)
   let some (anchor,owner,token) := paths.find? (fun (_,_,p) => tool.m.doc.at? p == some (.text "1e-12"))
@@ -346,6 +390,529 @@ private unsafe def verifyMixed (give : Outside.Effects) (work : NativeSourceWork
     !(← finished.pathExists)) "Cancelled trusted child installed a document or continued later source IO"
   IO.println s!"Actually running source child cancelled and reaped: {(← IO.monoMsNow) - cancelStart}ms"
 
+/-- A real mathematical example imported through the same ordinary source
+flow: the definition, recursive equation proof, and nested RHS lambda
+arrow are actual Lean parser Syntax. Actual physical links and proof
+disclosure exercise the standard native editor, without a separate reader. -/
+private unsafe def verifyEquationMath (give : Outside.Effects) (start : Boxed.Window)
+    (ws : NativeSourceWorkspace.Workspace) (out : System.FilePath) : IO Unit := do
+  let file := (ws.root / "examples/EquationMath.lean").toString
+  let original ← IO.FS.readBinFile file
+  let form ← chooseMenu give start .import_
+  let trust ← enterPath give form file
+  let math ← awaitSource give (← click give trust (.prompt Model.browserRow))
+  check (LeanData.isAuthoritative math.m.doc && math.m.file.isNone &&
+    (← get (LeanData.exportBytes math.m.doc)) == original.data.toList)
+    "Mathematical source failed exact native import"
+  let some tally := outlineEntry? math "def tally" |
+    throw (IO.userError "Missing actual sum declaration")
+  let some law := outlineEntry? math "theorem tally_append" |
+    throw (IO.userError "Missing actual recursive proof")
+  let some twice := outlineEntry? math "def mapTwice" |
+    throw (IO.userError "Missing nested-lambda equation declaration")
+  let defView ← focusEntry give math tally
+  let defLines := (sourceRows defView).map normalizedLine
+  check (defLines.any (·.contains "| [] => 0") &&
+    defLines.any (·.contains "| x :: xs => x + tally xs") &&
+    defLines.any (·.contains "-- Peel one entry"))
+    ("Math equation proof lost a case or inter-case comment: " ++ reprStr defLines)
+  snap out "lean-equation-math-definition" defView
+  let proofView ← focusEntry give math law
+  let proofLines := (sourceRows proofView).map normalizedLine
+  check (proofLines.any (·.contains "Proof cases") &&
+    proofLines.any (·.contains "| [], ys") && proofLines.any (·.contains "| x :: xs, ys") &&
+    proofLines.any (·.contains ": (xs ys : List Nat) →") &&
+    proofLines.any (fun line => line.startsWith "tally (xs ++ ys) = tally xs + tally ys") &&
+    proofLines.any (·.contains "simp [tally, tally_append xs ys, Nat.add_assoc]"))
+    ("Actual recursive equation proof missing case/tactic body: " ++ reprStr proofLines)
+  snap out "lean-equation-math-proof" proofView
+  let disclosure ← proofPoint proofView law.path
+  let closed ← play give proofView s!"@{disclosure.x.count},{disclosure.y.count}"
+  check (Display.containerClosed closed.m.paneFolds law.path &&
+    !(sourceRows closed).any (·.contains "simp [tally, tally_append") &&
+    (sourceRows closed).any (·.contains "theorem tally_append"))
+    "Proof case disclosure did not leave the actual statement visible"
+  sameReading proofView closed
+  snap out "lean-equation-math-proof-collapsed" closed
+  let lambdaView ← focusEntry give math twice
+  check ((equationArrows lambdaView).length == 3)
+    "Nested RHS lambda arrow was lost or interpreted as a third equation case"
+  let some twiceRecord := math.m.doc.definition? twice.id | throw (IO.userError "Missing lambda source")
+  let some twicePiece := LeanData.blockPiece? twiceRecord | throw (IO.userError "Malformed lambda source")
+  let some twiceEq := LeanData.equationDeclaration? twicePiece | throw (IO.userError "Nested lambda did not project")
+  check ((twiceEq.equations.filter fun i => match i with | .clause _ => true | _ => false).length == 2)
+    "Nested lambda arrow was incorrectly counted as a case"
+  let narrow ← play give lambdaView "%450,900"
+  sameReading lambdaView narrow
+  let narrowArrows := (equationArrows narrow).mergeSort (fun a b =>
+    a.y.count < b.y.count || (a.y.count == b.y.count && a.x.count ≤ b.x.count))
+  check (narrowArrows.length == 3 && (narrowArrows[1]!).y.count < (narrowArrows[2]!).y.count)
+    "Narrow equation did not move its nested lambda RHS below the case header"
+  let narrowLines := (sourceRows narrow).map normalizedLine
+  check (narrowLines.any (·.contains "| x :: xs") &&
+    narrowLines.any (·.contains "(fun z => f (f z)) x :: mapTwice f xs"))
+    ("Responsive case layout did not retain the complete RHS: " ++ reprStr narrowLines)
+  snap out "lean-equation-math-narrow" narrow
+  -- The base-case numeral is an actual editable compiler anchor, not a
+  -- number copied into a static illustration of the equation.
+  let editable ← get (LeanAuthoritative.editablePaths math.m.doc)
+  let some (anchor,_,path) := editable.find? (fun (_,owner,p) =>
+      owner == tally.path && math.m.doc.at? p == some (.text "0")) |
+    throw (IO.userError "No source-backed base-case numeral")
+  let mut target := none
+  for (base,piece) in defView.presented.placed do
+    for (mark,origin,room) in piece.fitted.placed.rooms do
+      if let .textLink link := mark then
+        if link.path == path && link.address.anchor == some anchor then
+          let point := defView.origin + base + origin + (⟨room.width.half,0⟩ : Point)
+          if (Boxed.textLinkUnder defView.m defView.presented (point-defView.origin)).any
+              (fun (l,_,_) => l == link) then target := some point
+  let some point := target | throw (IO.userError "Equation case numeral not actually linked in native scene")
+  let selected ← play give defView s!"@c:{point.x.count},{point.y.count}"
+  check (selected.m.focus.any (·.path == path)) "Equation token did not focus its actual source field"
+  let edited ← play give selected "<c-a> 1 <enter>"
+  let some expected := math.m.doc.set path (.text "1") | throw (IO.userError "Expected real equation edit")
+  check (sameDoc edited.m.doc expected && edited.m.undo.length == 1)
+    "Equation source edit changed unrelated graph data"
+  let undone ← play give edited "<c-z>"
+  check (sameDoc undone.m.doc math.m.doc &&
+    (← get (LeanData.exportBytes undone.m.doc)) == original.data.toList &&
+    (← IO.FS.readBinFile file) == original)
+    "Equation edit/Undo altered exact graph or ordinary source"
+  let checkCard ← chooseMenu give undone .checkLean
+  let checked ← click give checkCard (.prompt Model.browserRow)
+  let .checkResults report := (← browser checked).view | throw (IO.userError "Math graph direct compiler check missing")
+  check (report.checked && report.errors == 0 && sameDoc checked.m.doc math.m.doc)
+    "Actual restored equation proof did not elaborate directly"
+  IO.println "Actual mathematical equations: inter-case comment, nested lambda, proof disclosure, responsive layout, live token edit/Undo and direct proof check passed"
+
+private unsafe def importNumericSource (give : Outside.Effects) (start : Boxed.Window)
+    (path : String) : IO Boxed.Window := do
+  let form ← chooseMenu give start .import_
+  let trust ← enterPath give form path
+  let loaded ← awaitSource give (← click give trust (.prompt Model.browserRow))
+  check (LeanData.isAuthoritative loaded.m.doc && loaded.m.file.isNone)
+    "Numeric source did not import as authoritative untitled GID"
+  return loaded
+
+/-- Use the exact existing phase-independent graph source location, clicked
+in the live projection, not a synthetic colour control or fake text. -/
+private unsafe def editNumericSource (give : Outside.Effects) (start : Boxed.Window)
+    (declaration old replacement : String) : IO (Boxed.Window × CellId × Path) := do
+  let some entry := outlineEntry? start declaration |
+    throw (IO.userError s!"Missing actual numeric declaration {declaration}")
+  let view ← focusEntry give start entry
+  let paths ← get (LeanAuthoritative.editablePaths view.m.doc)
+  let some (anchor,_,path) := paths.find? (fun (_,owner,p) =>
+    owner == entry.path && view.m.doc.at? p == some (.text old)) |
+    throw (IO.userError s!"No genuine source-backed numeric spelling {old} in {declaration}")
+  let mut target := none
+  for (base,piece) in view.presented.placed do
+    for (mark,origin,room) in piece.fitted.placed.rooms do
+      if let .textLink link := mark then
+        if link.path == path && link.address.anchor == some anchor then
+          let point := view.origin + base + origin + (⟨room.width.half,0⟩ : Point)
+          if (Boxed.textLinkUnder view.m view.presented (point-view.origin)).any
+              (fun (l,_,_) => l == link) then target := some point
+  let some point := target | throw (IO.userError s!"Actual numeric token {old} not visibly linked")
+  let selected ← play give view s!"@c:{point.x.count},{point.y.count}"
+  check (selected.m.focus.any (·.path == path)) "Numeric token click did not focus its actual source field"
+  let edited ← playEvents give selected (script "<c-a>" ++ [.text replacement] ++ script "<enter>")
+    "actual numeric spelling edit"
+  let some expected := start.m.doc.set path (.text replacement) |
+    throw (IO.userError "Missing expected exact numeric graph edit")
+  check (sameDoc edited.m.doc expected && edited.m.undo.length == start.m.undo.length+1)
+    "Numeric source edit changed unrelated cells or history"
+  return (edited,anchor,path)
+
+private unsafe def reportNumericCheck (give : Outside.Effects) (w : Boxed.Window) :
+    IO (Boxed.Window × CheckReport) := do
+  let checkCard ← chooseMenu give w .checkLean
+  let checked ← click give checkCard (.prompt Model.browserRow)
+  let .checkResults report := (← browser checked).view |
+    throw (IO.userError "Numeric graph direct compiler check missing")
+  sameReading w checked
+  return (checked,report)
+
+private partial def countHexSyntax (stx : Lean.Syntax) : Nat :=
+  if (stx.isLit? Lean.numLitKind).any (fun s => s.startsWith "0x" || s.startsWith "0X") then 1
+  else stx.getArgs.foldl (fun n child => n + countHexSyntax child) 0
+
+private unsafe def verifyNumericColors (give : Outside.Effects) (files : Outside.Files)
+    (start : Boxed.Window) (ws : NativeSourceWorkspace.Workspace) (out : System.FilePath) : IO Unit := do
+  -- This physical regression works both before and after the planned
+  -- actual Colors.lean.gid sole-authority migration. Ordinary source is
+  -- imported; saved graph is opened via the trusted workspace catalogue.
+  let ordinary := ws.root / "Progred/Colors.lean"
+  let gid := ws.root / "Progred/Colors.lean.gid"
+  let hasOrdinary ← ordinary.pathExists
+  let actual := if hasOrdinary then ordinary else gid
+  let original ← IO.FS.readBinFile actual
+  let colors ← if hasOrdinary then importNumericSource give start ordinary.toString
+    else do
+      let chooser ← chooseMenu give start .sourceWorkspace
+      let picker ← if (← browser chooser).view == .sourceWorkspacePath then enterPath give chooser ws.root.toString
+        else if chooser.m.sourceFolder == some ws.root.toString then pure chooser
+        else do
+          let folder ← click give chooser (.prompt Model.browserSourceFolder)
+          enterPath give folder ws.root.toString
+      chooseSource give picker "Colors.lean.gid" "Progred/Colors.lean.gid"
+  let sourceBytes ← get (LeanData.exportBytes colors.m.doc)
+  if hasOrdinary then
+    check (sourceBytes == original.data.toList) "Actual Colors source lost bytes on native import"
+  else
+    let originalGraph ← LeanSyntax.getOK (← GidText.parse ((String.fromUTF8? original).getD ""))
+    check (sameDoc colors.m.doc originalGraph && colors.m.file == some gid.toString)
+      "Actual saved Colors authority did not open with exact identities"
+  let decoded ← get (LeanAuthoritative.decodeEditor colors.m.doc)
+  check (decoded.moduleName == `Progred.Colors) "Wrong actual Colors compiler identity"
+  let paths ← get (LeanAuthoritative.editablePaths colors.m.doc)
+  let hexPaths := paths.filter fun (_,_,path) => (colors.m.doc.at? path).any fun value =>
+    value.text?.any fun s => s.startsWith "0x" || s.startsWith "0X"
+  let count := decoded.commands.foldl (fun n command => n + countHexSyntax command.stx) 0
+  check (count > 0 && hexPaths.length == count && decoded.authoredNumerals.length ≥ count)
+    s!"Actual Colors did not expose all genuine hexadecimal numeric tokens: {hexPaths.length}/{count}"
+  let some paper := outlineEntry? colors "def paper" | throw (IO.userError "Missing actual paper color")
+  let paperView ← focusEntry give colors paper
+  snap out "numeric-colors-original" paperView
+  let (edited,_,_) ← editNumericSource give colors "def paper" "0xFCFBF8" "0X00A0B0"
+  let back ← play give edited "<c-[>"
+  snap out "numeric-colors-edited" back
+  let (checked,report) ← reportNumericCheck give back
+  check (report.checked && report.errors == 0) "Actual edited hexadecimal Colors did not check directly"
+  snap out "numeric-colors-checked" checked
+  let finished ← play give checked "<esc>"
+  let undone ← play give finished "<c-z>"
+  check (sameDoc undone.m.doc colors.m.doc) "Undo changed original Colors graph"
+  let redone ← play give undone "<c-s-z>"
+  check (sameDoc redone.m.doc edited.m.doc) "Redo lost actual hexadecimal spelling"
+  let save ← chooseMenu give redone .saveAs
+  let saved ← enterPath give save "Colors-typed.lean.gid"
+  let .ok text ← files.read "Colors-typed.lean.gid" |
+    throw (IO.userError "Actual numeric Colors Save As failed")
+  let stored ← LeanSyntax.getOK (← GidText.parse text)
+  check (sameDoc saved.m.doc edited.m.doc && sameDoc stored edited.m.doc)
+    "Actual edited Colors Save changed graph identities"
+  let result ← get (LeanAuthoritative.decodeEditor stored)
+  check (result.decoded.source == decoded.decoded.source.replace "0xFCFBF8" "0X00A0B0" &&
+    result.decoded.anchors.map Prod.snd == decoded.decoded.anchors.map Prod.snd &&
+    (← IO.FS.readBinFile actual) == original)
+    "Exact Colors lexeme or source authority changed unexpectedly"
+  IO.FS.writeFile (out / "Colors-typed.lean.gid") text
+  IO.FS.writeFile (out / "Colors-typed-export.lean") result.decoded.source
+  IO.println s!"Actual Colors: all {count} hex tokens editable; live paper 0xFCFBF8 → 0X00A0B0, direct check, exact Undo/Redo/Save and unchanged input passed"
+
+private unsafe def verifyNumericMath (give : Outside.Effects) (files : Outside.Files)
+    (start : Boxed.Window) (ws : NativeSourceWorkspace.Workspace) (out : System.FilePath) : IO Unit := do
+  let file := (ws.root / "examples/NumericMath.lean").toString
+  let original ← IO.FS.readBinFile file
+  let math ← importNumericSource give start file
+  let source ← get (LeanData.exportBytes math.m.doc)
+  check (source == original.data.toList) "Mathematical numeric import lost exact bytes"
+  let paths ← get (LeanAuthoritative.editablePaths math.m.doc)
+  let present := paths.filterMap fun (_,_,p) => (math.m.doc.at? p).bind Value.text?
+  check (["0x2A","0b10_1010","0O52","4_2","1.25","1.25E+0","12_5e-2","0xA"].all present.contains)
+    "Actual mathematical numeric spellings were not source-backed"
+  let (hex,_,_) ← editNumericSource give math "def hexAnswer" "0x2A" "0b101010"
+  let (edited,_,_) ← editNumericSource give hex "def decimalFraction" "1.25" "125e-2"
+  let shown ← play give edited "<c-[>"
+  snap out "numeric-math-edited" shown
+  let (checked,report) ← reportNumericCheck give shown
+  check (report.checked && report.errors == 0) "Equivalent typed numeral/scientific changes broke actual mathematical proof"
+  let finished ← play give checked "<esc>"
+  let saved ← enterPath give (← chooseMenu give finished .saveAs) "NumericMath-typed.lean.gid"
+  let .ok serialized ← files.read "NumericMath-typed.lean.gid" |
+    throw (IO.userError "Actual numeric math save failed")
+  let savedDoc ← LeanSyntax.getOK (← GidText.parse serialized)
+  let after ← get (LeanAuthoritative.decodeEditor savedDoc)
+  let text := (String.fromUTF8? original).getD ""
+  check (sameDoc saved.m.doc edited.m.doc && sameDoc savedDoc edited.m.doc &&
+    after.decoded.source == (text.replace "0x2A" "0b101010").replace "1.25\ndef" "125e-2\ndef" &&
+    (← IO.FS.readBinFile file) == original)
+    "Equivalent numeric edits failed exact ordinary source export"
+  IO.FS.writeFile (out / "NumericMath-typed.lean.gid") serialized
+  IO.FS.writeFile (out / "NumericMath-typed-export.lean") after.decoded.source
+
+  -- Invalid isolated syntax and contextual token merging are different
+  -- failure modes. The former is rejected by the pure typed decoder,
+  -- the latter by the real Lean token scanner on the existing source.
+  let (invalid,anchor,_) ← editNumericSource give saved "def hexAnswer" "0b101010" "0x_"
+  let (rejected,report) ← reportNumericCheck give invalid
+  check (!report.checked && report.errors > 0 && report.diagnostics.any (fun d =>
+    d.message.contains "Invalid natural" && d.message.contains anchor.hex))
+    "Invalid empty-radix numeral was not rejected at its actual anchor"
+  let restore ← play give (← play give rejected "<esc>") "<c-z>"
+  check (sameDoc restore.m.doc savedDoc) "Undo malformed numeral changed exact graph"
+  let (boundary,boundaryAnchor,_) ← editNumericSource give restore "def adjacent" "0xA" "10"
+  check ((LeanAuthoritative.decodeEditor boundary.m.doc).isOk)
+    "Valid isolated decimal spelling should not be misclassified as lexical syntax error"
+  let (badContext,report) ← reportNumericCheck give boundary
+  check (!report.checked && report.errors > 0 && report.diagnostics.any (fun d =>
+    d.message.contains "lexical boundary" && d.message.contains boundaryAnchor.hex))
+    "Actual Lean contextual token merge did not reject with its source anchor"
+  snap out "numeric-context-rejected" badContext
+  IO.FS.writeFile (out / "NumericMath-invalid-boundary.lean.gid") (GidText.writeCompactIds boundary.m.doc)
+  let restored ← play give (← play give badContext "<esc>") "<c-z>"
+  check (sameDoc restored.m.doc savedDoc) "Undo contextual boundary changed exact graph"
+  IO.println "Actual mathematical numerals: real radix and scientific equivalence edits check; malformed and contextual merges rejected; Save and exact Undo passed"
+
+  -- Outside bounded typed editing, real supported Lean numerals remain
+  -- fixed, readable and normally compilable; no decoder or link guesses.
+  let fixed := (out / "NumericUnsupported.lean").toString
+  let huge := String.ofList (List.replicate (LeanNumeric.maxLength+1) '9')
+  let fixedText := "def huge : Nat := " ++ huge ++ "\ndef giantExponent : Float := 1e301\n"
+  IO.FS.writeFile fixed fixedText
+  let unsupported ← importNumericSource give start fixed
+  let paths ← get (LeanAuthoritative.editablePaths unsupported.m.doc)
+  let spellings := paths.filterMap fun (_,_,p) => (unsupported.m.doc.at? p).bind Value.text?
+  check (!spellings.contains huge && !spellings.contains "1e301" &&
+    (← get (LeanData.exportBytes unsupported.m.doc)) == fixedText.toUTF8.data.toList)
+    "Unsupported bounded numeric tokens did not remain fixed and exact"
+  let (_,report) ← reportNumericCheck give unsupported
+  check (report.checked && report.errors == 0)
+    "Unsupported authoring form ceased to be genuine directly compilable Lean"
+  IO.println "Actual oversized natural and exponent outside authoring bounds remain fixed, exact and directly checkable"
+
+private unsafe def checkedProof (give : Outside.Effects) (start : Boxed.Window)
+    (heading : String) : IO (Boxed.Window × CheckReport × ProofInspection) := do
+  let some entry := outlineEntry? start heading | throw (IO.userError s!"Missing actual proof {heading}")
+  let focused ← focusEntry give start entry
+  let (checked,report) ← reportNumericCheck give focused
+  let some proof := Graph.currentProof? checked.m report | throw (IO.userError s!"Missing actual proof report: {report.checked}, {report.proof.map (·.problem)}")
+  check (proof.request.owner == entry.id && proof.request.revision == focused.m.documentRevision &&
+    proof.problem.isNone && !proof.tactics.isEmpty) "Tactic report lost source identity or actual goals"
+  let reread ← get (CheckReport.fromWire (CheckReport.toWire report))
+  check (reread == report) "Actual proof report did not round trip exactly"
+  check (checked.m.documentRevision == focused.m.documentRevision) "Read-only check advanced document revision"
+  return (checked,report,proof)
+
+private unsafe def proofDetail (give : Outside.Effects) (w : Boxed.Window) (report : CheckReport)
+    (tacticIndex : Nat) : IO Boxed.Window := do
+  let rows := w.m.browseRows (← browser w)
+  let index := report.diagnostics.length + tacticIndex
+  let some (_,rowIndex) := rows.zipIdx.find? (fun (row,_) => match row.target with
+    | .inspect view => view == .checkDiagnostic report index
+    | _ => false) |
+    throw (IO.userError "Actual tactic row missing")
+  let detail ← click give w (.prompt (Model.browserRow + rowIndex))
+  check ((← browser detail).view == .checkDiagnostic report index) "Actual tactic row did not open checked state"
+  let shown := detail.m.browseRows (← browser detail)
+  check (shown.any (fun r => r.name.startsWith "Before tactic") && shown.any (fun r => r.name.startsWith "After tactic") &&
+    shown.any (fun r => r.name.contains "⊢")) "Actual goal context not visible to ordinary native browser"
+  sameReading w detail
+  return detail
+
+private unsafe def verifyTacticMath (give : Outside.Effects) (start : Boxed.Window)
+    (ws : NativeSourceWorkspace.Workspace) (out : System.FilePath) : IO Unit := do
+  let file := (ws.root / "examples/EquationMath.lean").toString
+  let original ← IO.FS.readBinFile file
+  let math ← importNumericSource give start file
+  let (checked,report,proof) ← checkedProof give math "theorem tally_append"
+  check (proof.tactics.length == 2 && proof.omitted == 0 && proof.tactics.all (fun t =>
+    t.spelling.startsWith "simp" && t.before.total == 1 && t.after.total == 0 &&
+    t.before.goals.any (fun g => g.contains "⊢ tally" && g.contains "ys : List Nat")))
+    "Expected actual tally_append goals and contexts"
+  snap out "proof-math-list" checked
+  let detail ← proofDetail give checked report 0
+  check ((detail.m.browseRows (← browser detail)).any (·.name == "No goals")) "Actual solved tactic didn't show no goals"
+  snap out "proof-math-detail" detail
+  IO.FS.writeFile (out / "proof-math-report.json") (CheckReport.toWire report).compress
+  let clean ← play give checked "<esc>"
+  let (edited,_,_) ← editNumericSource give clean "def tally" "0" "1"
+  check (edited.m.documentRevision > proof.request.revision && (Graph.currentProof? edited.m report).isNone &&
+    (Graph.rows edited.m (.checkDiagnostic report report.diagnostics.length)).isEmpty)
+    "Stale actual proof state remained available after write"
+  let some entry := outlineEntry? edited "theorem tally_append" | throw (IO.userError "Missing edited theorem")
+  let focused ← focusEntry give edited entry
+  let (rejected,bad) ← reportNumericCheck give focused
+  check (!bad.checked && bad.proof.isNone && bad.errors > 0) "Invalid mathematical edit presented checked proof goals"
+  snap out "proof-math-rejected" rejected
+  let restored ← play give (← play give rejected "<esc>") "<c-z>"
+  check (sameDoc restored.m.doc math.m.doc && (Graph.currentProof? restored.m report).isNone &&
+    restored.m.documentRevision > edited.m.documentRevision) "Exact Undo reused a stale proof request"
+  let (_fresh,freshReport,fresh) ← checkedProof give restored "theorem tally_append"
+  check (fresh.request.nonce != proof.request.nonce && fresh.request.revision > proof.request.revision &&
+    fresh.tactics == proof.tactics && freshReport.checked &&
+    (← get (LeanData.exportBytes restored.m.doc)) == original.data.toList && (← IO.FS.readBinFile file) == original)
+    "Fresh proof after exact Undo failed identity, actual state, or source bytes"
+  IO.println "Actual tally_append: two canonical simp states, 1→0 goals, real context; invalid edit rejected without proof; old state expired after write/Undo; fresh check restored exact states/source"
+
+private unsafe def verifyTacticProduction (give : Outside.Effects) (start : Boxed.Window)
+    (out : System.FilePath) : IO Unit := do
+  let (checked,report,proof) ← checkedProof give start "theorem along"
+  let some (split,i) := proof.tactics.zipIdx.find? (fun (t,_) => t.spelling.startsWith "rcases") |
+    throw (IO.userError "Missing actual production rcases state")
+  check (split.before.total == 1 && split.after.total == 2 && split.after.goals.length == 2 &&
+    proof.tactics.any (fun t => t.spelling.startsWith "simp" && t.before.total == 1 && t.after.total == 1) &&
+    proof.tactics.any (fun t => t.spelling.startsWith "exact" && t.after.total == 0))
+    "Actual production tactic transitions not captured"
+  -- The check-result card includes all diagnostics before tactic rows. Use
+  -- its real filter to reach the nontrivial branch regardless of CI size.
+  let filtered ← playEvents give checked [.text "Tactic · rcases"] "filter actual production tactic"
+  let detail ← proofDetail give filtered report i
+  snap out "proof-production-detail" detail
+  IO.FS.writeFile (out / "proof-production-report.json") (CheckReport.toWire report).compress
+  sameReading start detail
+  IO.println s!"Actual ProjectionFields.along: {proof.tactics.length} canonical tactic states, actual rcases 1→2 local goals, simp 1→1, exact closes"
+
+private unsafe def awaitSwap (give : Outside.Effects) (start : Boxed.Window) : IO Boxed.Window := do
+  let deadline := (← IO.monoMsNow) + 65000
+  let mut w := start
+  while w.m.prompt.any (fun | .browse b => (b.view matches .equationSwapWorking _ _) | _ => false) do
+    check ((← IO.monoMsNow) < deadline) "Actual native equation worker did not finish"
+    IO.sleep 10
+    w := (← Outside.given give w).1.sent
+    checkWindow w
+  return w
+
+private unsafe def focusEquation (give : Outside.Effects) (start : Boxed.Window) (heading : String) :
+    IO (Boxed.Window × SourceLibrary.Entry) := do
+  let some entry := outlineEntry? start heading | throw (IO.userError s!"Missing equation {heading}")
+  let focused ← focusEntry give start entry
+  check (Graph.equationOwner? focused.m == some entry.id && focused.m.can .swapEquations)
+    "Expected native actual equation declaration focus"
+  return (focused,entry)
+
+private unsafe def chooseFirstPair (give : Outside.Effects) (focused : Boxed.Window) (entry : SourceLibrary.Entry) :
+    IO (Boxed.Window × LeanEquationEdit.Request) := do
+  let chooser ← chooseMenu give focused .swapEquations
+  let b ← browser chooser
+  check (b.view == .equationSwap entry.id) "Edit menu did not open actual focused equation chooser"
+  let some row := (chooser.m.browseRows b).head? | throw (IO.userError "Expected adjacent graph equation choices")
+  let .swapEquations req := row.target | throw (IO.userError "Expected actual swap request")
+  return (chooser,req)
+
+private unsafe def checkSuccessfulSwap (give : Outside.Effects) (before pending : Boxed.Window)
+    (req : LeanEquationEdit.Request) : IO Boxed.Window := do
+  check ((← browser pending).view matches .equationSwapWorking _ _)
+    "Equation move was not acknowledged as cancellable checking"
+  sameReading before pending
+  let moved ← awaitSwap give pending
+  if let some (.browse b) := moved.m.prompt then
+    throw (IO.userError (b.problem.getD "Actual graph swap left a modal card open"))
+  get (NativeEquationSwap.verifyReturned before.m.doc moved.m.doc req)
+  check (moved.m.undo.length == before.m.undo.length+1 && moved.m.dirty &&
+    moved.m.documentRevision > before.m.documentRevision && moved.m.focus == before.m.focus)
+    "Actual checked swap was not one ordinary history step with focus retained"
+  return moved
+
+private unsafe def verifyEquationSwaps (give : Outside.Effects) (work : NativeEquationSwap.Work)
+    (files : Outside.Files) (initial : Boxed.Window) (ws : NativeSourceWorkspace.Workspace)
+    (out : System.FilePath) : IO Unit := do
+  let toolPath := (ws.root / "Progred/Toolpaths.lean").toString
+  let original ← IO.FS.readBinFile toolPath
+  let tool ← importNumericSource give initial toolPath
+  let (focused,entry) ← focusEquation give tool "def Face.inverse"
+  let (chooser,_req) ← chooseFirstPair give focused entry
+  let rows := chooser.m.browseRows (← browser chooser)
+  check (rows.length == 5 && rows.head?.any (fun r => r.name.contains "| .top" && r.name.contains "| .bottom"))
+    "Expected the five actual adjacent choices of six production cases"
+  snap out "equation-swap-chooser" chooser
+  -- Cancel a real pending worker without mutating current graph/history.
+  let pending ← click give chooser (.prompt Model.browserRow)
+  sameReading focused pending
+  snap out "equation-swap-checking" pending
+  let w := (← Outside.given give pending).1.sent
+  check (← work.busy) "Real equation worker was not active or queued"
+  let cancelled ← play give w "<esc>"
+  sameReading focused cancelled
+  check cancelled.m.prompt.isNone "Escape did not dismiss checking card"
+  let mut stable := cancelled
+  let deadline := (← IO.monoMsNow) + 65000
+  while ← work.busy do
+    check ((← IO.monoMsNow) < deadline) "Cancelled worker was not reaped"
+    IO.sleep 10
+    stable := (← Outside.given give stable).1.sent
+  sameReading focused stable
+  -- A forged stale revision is not executed, even with the correct owner.
+  let (chooser,req) ← chooseFirstPair give stable entry
+  let rejected := chooser.edited (← give.respond {chooser.m with equationSwapAsked := some {req with revision := req.revision+1}})
+  check (!(← work.busy) && sameDoc rejected.m.doc focused.m.doc && rejected.m.equationSwapAsked.isNone)
+    "Stale proof revision started a graph-changing task"
+  let t ← IO.monoMsNow
+  let pending ← click give rejected.sent (.prompt Model.browserRow)
+  let ack := (← IO.monoMsNow)-t
+  let moved ← checkSuccessfulSwap give focused pending req
+  let elapsed := (← IO.monoMsNow)-t
+  let text := (String.fromUTF8? original).getD ""
+  let wanted := text.replace "| .top => .top | .bottom => .bottom" "| .bottom => .bottom | .top => .top"
+  let exported ← get (LeanData.exportBytes moved.m.doc)
+  check (wanted != text && wanted.toUTF8.data.toList == exported &&
+    (← IO.FS.readBinFile toolPath) == original) "Production swap didn't preserve exact bytes outside the two clauses"
+  let oldPlan ← get (LeanAuthoritative.sourcePlan focused.m.doc)
+  let newPlan ← get (LeanAuthoritative.sourcePlan moved.m.doc)
+  check (oldPlan.activeEntries == newPlan.activeEntries && oldPlan.anchors.length == newPlan.anchors.length &&
+    oldPlan.anchors.all newPlan.anchors.contains && oldPlan.anchors != newPlan.anchors)
+    "Actual production source anchors or command identities were recreated"
+  snap out "equation-swap-production" moved
+  let undone ← play give moved "<c-z>"
+  check (sameDoc undone.m.doc focused.m.doc && undone.m.redo.length == focused.m.redo.length+1)
+    "Equation move Undo did not restore every original graph value"
+  let redone ← play give undone "<c-s-z>"
+  check (sameDoc redone.m.doc moved.m.doc) "Equation move Redo did not restore the checked graph"
+  let saved ← enterPath give (← chooseMenu give redone .saveAs) "Toolpaths-equation-moved.lean.gid"
+  let .ok serialized ← files.read "Toolpaths-equation-moved.lean.gid" | throw (IO.userError "Actual equation graph Save missing")
+  let .ok restored ← GidText.parse serialized | throw (IO.userError "Saved equation graph unreadable")
+  check (sameDoc restored moved.m.doc && sameDoc saved.m.doc moved.m.doc) "Equation Save changed exact graph"
+  let reopened ← enterPath give (← chooseMenu give saved .open_) "Toolpaths-equation-moved.lean.gid"
+  check (sameDoc reopened.m.doc moved.m.doc && reopened.m.undo.isEmpty) "Equation Open changed stored identities"
+  let (checked,report) ← reportNumericCheck give reopened
+  check (report.checked && report.errors == 0) "Direct check of saved moved production equations failed"
+  IO.FS.writeFile (out / "Toolpaths-equation-original.lean.gid") (GidText.writeCompactSelective focused.m.doc)
+  IO.FS.writeFile (out / "Toolpaths-equation-request.txt") s!"{req.owner.hex} {req.left.hex} {req.right.hex} {req.revision}\n"
+  IO.FS.writeFile (out / "Toolpaths-equation-moved.lean.gid") serialized
+  IO.FS.writeFile (out / "Toolpaths-equation-moved-export.lean") wanted
+  IO.println s!"Actual native production equation move: ack {ack}ms, checked commit {elapsed}ms; existing six cases, exact anchors/source, cancel/stale request, one-step Undo/Redo, Save/Open, independent direct check passed"
+  let done ← play give checked "<esc>"
+  let mathPath := (ws.root / "examples/EquationSwapMath.lean").toString
+  let originalMath ← IO.FS.readBinFile mathPath
+  let math ← importNumericSource give done mathPath
+  let (bit,bitEntry) ← focusEquation give math "def bitCode"
+  let picker ← play give bit "<c-s-m>"
+  check ((← browser picker).view == .equationSwap bitEntry.id) "Actual equation swap shortcut didn't open its focused chooser"
+  let some firstRow := (picker.m.browseRows (← browser picker)).head? | throw (IO.userError "Missing real math swap row")
+  let .swapEquations bitReq := firstRow.target | throw (IO.userError "Missing actual math swap intent")
+  let edited ← checkSuccessfulSwap give bit (← click give picker (.prompt Model.browserRow)) bitReq
+  let mathText := (String.fromUTF8? originalMath).getD ""
+  let mathWanted := mathText.replace "| false => 0\n  | true => 1\n\ntheorem bitCode_true" "| true => 1\n  | false => 0\n\ntheorem bitCode_true"
+  check (mathWanted != mathText && (← get (LeanData.exportBytes edited.m.doc)) == mathWanted.toUTF8.data.toList)
+    "First actual math equation command did not preserve exact rest of source"
+  let (verified,report) ← reportNumericCheck give edited
+  check (report.checked && report.errors == 0) "Moved mathematical theorem claims failed direct check"
+  let afterBit ← play give verified "<esc>"
+  let (classifier,entry) ← focusEquation give afterBit "def classifier"
+  let (invalid,_) ← chooseFirstPair give classifier entry
+  let refused ← awaitSwap give (← click give invalid (.prompt Model.browserRow))
+  let b ← browser refused
+  check (b.problem.isSome && b.view == .equationSwap entry.id &&
+    refused.m.documentRevision == classifier.m.documentRevision) "Invalid overlapping equation order committed or lacked compiler rejection"
+  sameReading classifier refused
+  snap out "equation-swap-rejected" refused
+  let afterReject ← play give refused "<esc>"
+  let (comments,cEntry) ← focusEquation give afterReject "def commented"
+  let unavailable ← chooseMenu give comments .swapEquations
+  check ((← browser unavailable).view == .equationSwap cEntry.id &&
+    (unavailable.m.browseRows (← browser unavailable)).isEmpty && !(← work.busy))
+    "Comment-owned ambiguous clauses offered unsafe reordering"
+  sameReading comments unavailable
+  snap out "equation-swap-comments" unavailable
+  let restored ← play give (← play give unavailable "<esc>") "<c-z>"
+  check (sameDoc restored.m.doc math.m.doc &&
+    (← get (LeanData.exportBytes restored.m.doc)) == originalMath.data.toList &&
+    (← IO.FS.readBinFile mathPath) == originalMath)
+    "Math equation Undo or refused swap changed original graph/source"
+  IO.FS.writeFile (out / "Math-equation-moved.lean.gid") (GidText.writeCompactSelective edited.m.doc)
+  IO.FS.writeFile (out / "Math-equation-moved-export.lean") mathWanted
+  IO.println "Actual math first-command swap: true/false laws directly checked; ordered wildcard rejected atomically; comment ambiguity unavailable; exact Undo/source bytes passed"
+
+private def checkSelectiveSave (doc : Document) (serialized : String) : IO Unit := do
+  let written ← get (GidText.read serialized)
+  check (!written.binders.isEmpty && written.binders.length ≤ 12 &&
+    serialized == GidText.writeCompactSelective doc)
+    "Actual authoritative Save did not use bounded deterministic aliases"
+
+-- This physical end-to-end test composes many independent native actions.
+set_option maxRecDepth 4096 in
 unsafe def main (args : List String) : IO Unit := do
   let [root, out] := args | throw (IO.userError "Usage: native_source_workspace_check TRUSTED_REPO EVIDENCE")
   let out : System.FilePath := out
@@ -358,6 +925,8 @@ unsafe def main (args : List String) : IO Unit := do
   let give := NativeAuthoring.withAppend (Outside.edits rt (← IO.mkRef {}) (← IO.mkRef []) (← IO.mkRef {}) files .none
     (← Outside.Clipboard.inMemory))
   let give := NativeCheck.withCheck give
+  let swapWork ← NativeEquationSwap.Work.new
+  let give := NativeEquationSwap.withSwap swapWork give
   let held ← IO.mkRef (none : Option NativeSourceWorkspace.Workspace)
   let work ← NativeSourceWorkspace.SourceWork.new
   let give := NativeSourceWorkspace.withWorkspace held work give
@@ -517,6 +1086,7 @@ unsafe def main (args : List String) : IO Unit := do
   check ((← files.read "imported.gid").isOk == false) "Authoritative save accepted an ambiguous extension"
   let saved ← play give refusedGid "<c-a> imported.lean.gid <enter>"
   let .ok serialized ← files.read "imported.lean.gid" | throw (IO.userError "File Save did not write GID")
+  checkSelectiveSave saved.m.doc serialized
   let .ok loaded ← GidText.parse serialized | throw (IO.userError "Saved graph unreadable")
   check (sameDoc saved.m.doc loaded && (← get (LeanData.exportBytes loaded)) == original.data.toList)
     "Saved graph identity or exact bytes changed"
@@ -658,8 +1228,87 @@ unsafe def main (args : List String) : IO Unit := do
   let backMath ← play give focusedMath "<c-[>"
   sameReading ordinary backMath
   check (backMath.m.focus.isNone && backMath.m.trail.isEmpty) "Ordinary outline Back changed reading state"
+  verifyEquationMath give directStart ws out
+  verifyNumericColors give files directStart ws out
+  verifyNumericMath give files directStart ws out
+  verifyTacticProduction give opened out
+  verifyTacticMath give directStart ws out
+  verifyEquationSwaps give swapWork files directStart ws out
   IO.FS.writeFile (out / "verified.txt") "true\n"
   IO.println s!"Native workspace: {ws.modules.length} modules discovered; {entries.length} actual ordered declarations, exact {source.length} source bytes, local focus/reference/Back, duplicate focus, discard/cancel, module switch, direct source authority/edit/check, exact failed-source fallback, mixed catalog, no re-execution, generic outline and Save/Open passed"
+
+/-- Focused native verification of actual parser equation and proof cases.
+Use the same full editor host; this is a test entry point, not a product
+launch mode or projection flag. -/
+unsafe def equationsOnly (root outPath : String) : IO Unit := do
+  let out := System.FilePath.mk outPath
+  IO.FS.createDirAll out
+  let ws ← NativeSourceWorkspace.discover root
+  let rt ← Run.Runtime.load
+  let files ← Outside.Files.inMemory
+  let host := NativeCheck.withCheck (Outside.edits rt (← IO.mkRef {}) (← IO.mkRef []) (← IO.mkRef {}) files .none
+    (← Outside.Clipboard.inMemory))
+  let work ← NativeSourceWorkspace.SourceWork.new
+  let give := NativeSourceWorkspace.withWorkspace (← IO.mkRef none) work host
+  let m := NativeSourceWorkspace.available {} ws.root.toString
+  let w : Boxed.Window := {m := m.taken,d := ⟨1,1⟩,width := .ofDevice 1200,height := .ofDevice 900}
+  let initial := (← Outside.given give w).1.sent
+  let form ← chooseMenu give initial .import_
+  let trust ← enterPath give form (ws.root / "Progred/Toolpaths.lean").toString
+  let tool ← awaitSource give (← click give trust (.prompt Model.browserRow))
+  verifyEquationSource give tool out
+  verifyEquationMath give tool ws out
+  IO.FS.writeFile (out / "equations-verified.txt") "true\n"
+
+unsafe def numericOnly (root outPath : String) : IO Unit := do
+  let out := System.FilePath.mk outPath
+  IO.FS.createDirAll out
+  let ws ← NativeSourceWorkspace.discover root
+  let rt ← Run.Runtime.load
+  let files ← Outside.Files.inMemory
+  let host := NativeCheck.withCheck (Outside.edits rt (← IO.mkRef {}) (← IO.mkRef []) (← IO.mkRef {}) files .none
+    (← Outside.Clipboard.inMemory))
+  let give := NativeSourceWorkspace.withWorkspace (← IO.mkRef none) (← NativeSourceWorkspace.SourceWork.new) host
+  let m := NativeSourceWorkspace.available {} ws.root.toString
+  let w : Boxed.Window := {m := m.taken,d := ⟨1,1⟩,width := .ofDevice 1200,height := .ofDevice 900}
+  let initial := (← Outside.given give w).1.sent
+  verifyNumericColors give files initial ws out
+  verifyNumericMath give files initial ws out
+  IO.FS.writeFile (out / "numeric-verified.txt") "true\n"
+
+unsafe def proofOnly (root outPath : String) : IO Unit := do
+  let out := System.FilePath.mk outPath
+  IO.FS.createDirAll out
+  let ws ← NativeSourceWorkspace.discover root
+  let rt ← Run.Runtime.load
+  let files ← Outside.Files.inMemory
+  let host := NativeCheck.withCheck (Outside.edits rt (← IO.mkRef {}) (← IO.mkRef []) (← IO.mkRef {}) files .none
+    (← Outside.Clipboard.inMemory))
+  let give := NativeSourceWorkspace.withWorkspace (← IO.mkRef none) (← NativeSourceWorkspace.SourceWork.new) host
+  let m := NativeSourceWorkspace.available {} ws.root.toString
+  let w : Boxed.Window := {m := m.taken,d := ⟨1,1⟩,width := .ofDevice 1200,height := .ofDevice 900}
+  let initial := (← Outside.given give w).1.sent
+  verifyTacticMath give initial ws out
+  let production ← importNumericSource give initial (ws.root / "Progred/ProjectionFields.lean").toString
+  verifyTacticProduction give production out
+  IO.FS.writeFile (out / "proof-verified.txt") "true\n"
+
+unsafe def swapOnly (root outPath : String) : IO Unit := do
+  let out := System.FilePath.mk outPath
+  IO.FS.createDirAll out
+  let ws ← NativeSourceWorkspace.discover root
+  let rt ← Run.Runtime.load
+  let files ← Outside.Files.inMemory
+  let host := NativeCheck.withCheck (Outside.edits rt (← IO.mkRef {}) (← IO.mkRef []) (← IO.mkRef {}) files .none
+    (← Outside.Clipboard.inMemory))
+  let swapWork ← NativeEquationSwap.Work.new
+  let host := NativeEquationSwap.withSwap swapWork host
+  let give := NativeSourceWorkspace.withWorkspace (← IO.mkRef none) (← NativeSourceWorkspace.SourceWork.new) host
+  let m := NativeSourceWorkspace.available {} ws.root.toString
+  let w : Boxed.Window := {m := m.taken,d := ⟨1,1⟩,width := .ofDevice 1200,height := .ofDevice 900}
+  let initial := (← Outside.given give w).1.sent
+  verifyEquationSwaps give swapWork files initial ws out
+  IO.FS.writeFile (out / "equation-swap-verified.txt") "true\n"
 
 /-- Isolate one ordinary source open through the actual native AsyncEval
     host, without retaining earlier source documents in a regression stack. -/
@@ -762,7 +1411,7 @@ unsafe def transportBench (absolute : String) : IO Unit := do
   LeanCompile.checkByteExport decoded bytes
   IO.println s!"Direct Syntax and bytes verified: {(← IO.monoMsNow) - start}ms"
   for (kind,encode) in [("named",fun d => GidText.writeCompact d Builtin.library),
-      ("ids",GidText.writeCompactIds)] do
+      ("ids",GidText.writeCompactIds), ("selective",GidText.writeCompactSelective)] do
     start ← IO.monoMsNow
     let storage ← IO.mkRef (encode editor)
     let payload ← storage.get
@@ -781,6 +1430,16 @@ unsafe def main (args : List String) : IO Unit := do
     Progred.NativeSourceWorkspace.worker absolute label output
   else if let ["--trusted-check-worker", input, output] := args then
     Progred.NativeCheck.worker input output
+  else if let ["--trusted-equation-swap-worker", input, output, owner, left, right, revision] := args then
+    Progred.NativeEquationSwap.worker input output owner left right revision
+  else if let ["--equation-swap-only", root, out] := args then
+    Progred.NativeSourceWorkspaceCheck.swapOnly root out
+  else if let ["--proof-goals-only", root, out] := args then
+    Progred.NativeSourceWorkspaceCheck.proofOnly root out
+  else if let ["--numeric-only", root, out] := args then
+    Progred.NativeSourceWorkspaceCheck.numericOnly root out
+  else if let ["--equations-only", root, out] := args then
+    Progred.NativeSourceWorkspaceCheck.equationsOnly root out
   else if let ["--source-open-bench", absolute] := args then
     Progred.NativeSourceWorkspaceCheck.openBench absolute
   else if let ["--saved-graph-open-bench", absolute] := args then

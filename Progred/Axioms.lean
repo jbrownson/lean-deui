@@ -1,3 +1,5 @@
+import Progred.LeanEquationEditLaws
+import Progred.GidText.Selective
 import Progred.Toolpaths
 import Progred.Slicing
 import Progred.StockTimeline
@@ -57,6 +59,12 @@ or a new axiom. -/
 
 /-- info: 'Progred.GidText.load_writeCompactIds' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.GidText.load_writeCompactIds
+
+/-- info: 'Progred.GidText.load_writeCompactSelective' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.GidText.load_writeCompactSelective
+
+/-- info: 'Progred.GidText.writeCompactSelective_no_null' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.GidText.writeCompactSelective_no_null
 
 /-- info: 'Progred.GidText.writeCompactIds_no_null' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.GidText.writeCompactIds_no_null

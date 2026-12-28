@@ -282,10 +282,11 @@ structure TheoremSignature where
 
 private def signatureCandidate (statement : List Piece) : Option TheoremSignature := do
   let (opening, signature, suffix) ← cutFirst
-    (fun p => p.category == "Lean.Parser.Command.declSig") statement
+    (fun p => ["Lean.Parser.Command.declSig","Lean.Parser.Command.optDeclSig"].contains p.category) statement
   let .node _ children := signature | none
   let (binders, result, trailing) ← cutFirst
-    (fun p => p.category == "Lean.Parser.Term.typeSpec") children
+    (fun p => p.category == "Lean.Parser.Term.typeSpec" ||
+      (match p with | .node "null" [child] => child.category == "Lean.Parser.Term.typeSpec" | _ => false)) children
   return ⟨opening, binders, result :: trailing ++ suffix⟩
 
 def theoremSignature? (statement : List Piece) : Option TheoremSignature :=
@@ -329,10 +330,161 @@ def signatureBinderNodes? (parts : List Piece) : Option (List Piece) := do
 /-- Only the colon/term boundary is reflowed. Do not silently discard
 comments or recovered syntax around it. The term's own spelling is intact. -/
 def signatureConclusionTerm? (parts : List Piece) : Option Piece := do
-  let [.node "Lean.Parser.Term.typeSpec" children] := parts.filter (fun p => !whiteTrivia p) | none
+  let [outer] := parts.filter (fun p => !whiteTrivia p) | none
+  let inner := match outer with | .node "null" [child] => child | _ => outer
+  let .node "Lean.Parser.Term.typeSpec" children := inner | none
   let [colon, term] := children.filter (fun p => !whiteTrivia p) | none
   guard (exactToken ":" colon)
   return term
+
+/-- Equation theorems often put the scrutinees in a dependent-arrow
+return type rather than the declaration's binder list. Reflow this actual
+parser boundary, keeping its domain (including the arrow) and conclusion
+as original pieces. Unknown arrow spellings or comments at the boundary
+remain ordinary source. -/
+private def dependentArrowCandidate (p : Piece) : Option (List Piece × List Piece) := do
+  let .node "Lean.Parser.Term.depArrow" parts := p | none
+  let (before, arrow, after) ← cutFirst (fun p => exactToken "→" p || exactToken "->" p) parts
+  let [binder] := before.filter (!whiteTrivia ·) | none
+  let [_] := after.filter (!whiteTrivia ·) | none
+  guard (["Lean.Parser.Term.explicitBinder","Lean.Parser.Term.implicitBinder",
+    "Lean.Parser.Term.strictImplicitBinder","Lean.Parser.Term.instBinder"].contains binder.category)
+  return (before ++ [arrow],after)
+
+def dependentArrowParts? (p : Piece) : Option (List Piece × List Piece) :=
+  (dependentArrowCandidate p).bind fun pair =>
+    if piecesBytes pair.1 ++ piecesBytes pair.2 = p.bytes then some pair else none
+
+theorem dependentArrowParts_bytes (p : Piece) (pair : List Piece × List Piece)
+    (h : dependentArrowParts? p = some pair) :
+    piecesBytes pair.1 ++ piecesBytes pair.2 = p.bytes := by
+  unfold dependentArrowParts? at h
+  cases hc : dependentArrowCandidate p with
+  | none => simp [hc] at h
+  | some candidate =>
+    simp only [hc, Option.bind_some] at h
+    split at h
+    · rename_i hb
+      have he : candidate = pair := Option.some.inj h
+      rw [← he]
+      exact hb
+    · contradiction
+
+def signatureWithoutBinders (sig : TheoremSignature) : Bool :=
+  sig.binders.all whiteTrivia
+
+/-- A genuine parser equation, with the direct separator kept as its own
+piece. A nested lambda, match, or tactic arrow never splits the clause. -/
+structure EquationClause where
+  pattern : List Piece
+  arrow : Piece
+  rhs : List Piece
+
+def EquationClause.bytes (c : EquationClause) : List UInt8 :=
+  piecesBytes c.pattern ++ c.arrow.bytes ++ piecesBytes c.rhs
+
+inductive EquationItem where
+  | trivia (p : Piece)
+  | clause (c : EquationClause)
+
+def EquationItem.bytes : EquationItem → List UInt8
+  | .trivia p => p.bytes
+  | .clause c => c.bytes
+
+def equationItemsBytes : List EquationItem → List UInt8
+  | [] => []
+  | x :: rest => x.bytes ++ equationItemsBytes rest
+
+structure EquationDeclaration where
+  signature : List Piece
+  equations : List EquationItem
+  trailing : List Piece
+  proof : Bool
+
+def EquationDeclaration.bytes (d : EquationDeclaration) : List UInt8 :=
+  piecesBytes d.signature ++ equationItemsBytes d.equations ++ piecesBytes d.trailing
+
+private def triviaPiece (p : Piece) : Bool :=
+  p.category == "trivia"
+
+private def equationClause? (p : Piece) : Option EquationClause := do
+  let .node "Lean.Parser.Term.matchAlt" parts := p | none
+  let (pattern, arrow, rhs) ← cutFirst (exactToken "=>") parts
+  guard ((pattern.find? (!whiteTrivia ·)).any (exactToken "|"))
+  guard (pattern.any (fun p => !whiteTrivia p && !exactToken "|" p) &&
+    rhs.any (!whiteTrivia ·))
+  return ⟨pattern,arrow,rhs⟩
+
+/-- Peel only the actual bundled equation wrappers in their declared order.
+Do not guess a clause by looking for bars or arrows in an arbitrary text
+or nested term. Every trivia sibling is kept; unknown where/contract forms
+fall back to the literal source view. -/
+private def equationNodes : List String → Piece → Option (List Piece)
+  | [], .node "null" parts => some parts
+  | tag :: tags, .node category parts => do
+    guard (category == tag)
+    let wanted := tags.headD "null"
+    let (before, child, after) ← cutFirst (fun p => p.category == wanted) parts
+    guard (before.all triviaPiece && after.all triviaPiece)
+    let inside ← equationNodes tags child
+    return before ++ inside ++ after
+  | _, _ => none
+
+private def equationItems (body : Piece) : Option (List EquationItem) := do
+  let parts ← equationNodes ["Lean.Parser.Command.declValEqns",
+    "Lean.Parser.Term.matchAltsWhereDecls","Lean.Parser.Term.matchAlts"] body
+  let items ← parts.mapM fun p =>
+    if triviaPiece p then some (.trivia p)
+    else (equationClause? p).map EquationItem.clause
+  guard (items.any (fun i => match i with | .clause _ => true | _ => false))
+  return items
+
+private def equationCandidate : Nat → Piece → Option EquationDeclaration
+  | 0, _ => none
+  | n + 1, .node category parts => do
+    if ["Lean.Parser.Command.definition", "Lean.Parser.Command.abbrev",
+        "Lean.Parser.Command.opaque", "Lean.Parser.Command.theorem"].contains category then
+      let (before, body, after) ← cutFirst
+        (fun p => p.category == "Lean.Parser.Command.declValEqns") parts
+      let proof := category == "Lean.Parser.Command.theorem"
+      guard (before.any (fun p => p.category == "Lean.Parser.Command.declId"))
+      guard (before.any (fun p => ["Lean.Parser.Command.declSig",
+        "Lean.Parser.Command.optDeclSig"].contains p.category))
+      guard (before.any (fun p =>
+        if proof then exactToken "theorem" p || exactToken "lemma" p
+        else exactToken "def" p || exactToken "abbrev" p || exactToken "opaque" p))
+      let cases ← equationItems body
+      return ⟨before,cases,after,proof⟩
+    else if category == "Lean.Parser.Command.declaration" then
+      let (before, child, after) ← cutFirst (fun p =>
+        ["Lean.Parser.Command.declaration", "Lean.Parser.Command.definition",
+         "Lean.Parser.Command.abbrev", "Lean.Parser.Command.opaque",
+         "Lean.Parser.Command.theorem"].contains p.category) parts
+      let found ← equationCandidate n child
+      return ⟨before ++ found.signature,found.equations,found.trailing ++ after,found.proof⟩
+    else none
+  | _, _ => none
+
+/-- Case-oriented mathematical reading projection. Exact source/positions
+are not rewritten. The original parser node's bytes, including inter-case
+comments, modifiers, delimiters and all trailing syntax, are the guard. -/
+def equationDeclaration? (p : Piece) : Option EquationDeclaration :=
+  (equationCandidate 4 p).bind fun found =>
+    if found.bytes = p.bytes then some found else none
+
+theorem equationDeclaration_bytes (p : Piece) (d : EquationDeclaration)
+    (h : equationDeclaration? p = some d) : d.bytes = p.bytes := by
+  unfold equationDeclaration? at h
+  cases hc : equationCandidate 4 p with
+  | none => simp [hc] at h
+  | some candidate =>
+    simp only [hc, Option.bind_some] at h
+    split at h
+    · rename_i hb
+      have he : candidate = d := Option.some.inj h
+      rw [← he]
+      exact hb
+    · contradiction
 
 def blockPiece? (v : Value) : Option Piece := do
   let syntaxSection ← v.field? syntaxTree

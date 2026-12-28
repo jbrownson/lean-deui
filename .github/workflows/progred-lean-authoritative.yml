@@ -43,8 +43,9 @@ jobs:
           set -euo pipefail
           mkdir -p authoritative-evidence
           git rev-parse HEAD > authoritative-evidence/source-commit.txt
-          lake build progred_lean progred_play lean_authoritative_check linked_text_check toolpath_check gid_round_trip 2>&1 | tee authoritative-evidence/build.log
+          lake build progred_lean progred_play lean_authoritative_check linked_text_check toolpath_check gid_round_trip lean_numeric_check 2>&1 | tee authoritative-evidence/build.log
           lake build 2>&1 | tee authoritative-evidence/library-build.log
+          .lake/build/bin/lean_numeric_check 2>&1 | tee authoritative-evidence/typed-numeric-lexer-oracle.log
           .lake/build/bin/toolpath_check 2>&1 | tee authoritative-evidence/normal-toolpath.log
           .lake/build/bin/gid_round_trip examples/*.gid 2>&1 | tee authoritative-evidence/compact-fixture-roundtrip.log
       - name: Real repository GID authority, graph edit and native linking
@@ -559,13 +560,85 @@ jobs:
           cmp Progred/ProjectionFields.lean "$work/detached/migrated.lean"
           .lake/build/bin/progred_lean check "$work/detached/migrated.lean.gid" --trusted 2>&1 | tee "$out/detached-check.log"
           grep -F "No source reparse" "$out/detached-check.log"
+          .lake/build/bin/progred_lean compact-selective "$work/detached/migrated.lean.gid" "$work/detached/selective.lean.gid" | tee "$out/selective-compact.log"
+          .lake/build/bin/progred_lean export "$work/detached/selective.lean.gid" "$work/detached/selective.lean"
+          cmp "$work/detached/migrated.lean" "$work/detached/selective.lean"
+          .lake/build/bin/progred_lean check "$work/detached/selective.lean.gid" --trusted | tee "$out/selective-check.log"
+          grep -F "No source reparse" "$out/selective-check.log"
           .lake/build/bin/native_source_workspace_check "$PWD" "$work/physical" 2>&1 | tee "$out/physical.log"
           test "$(cat "$work/physical/verified.txt")" = true
-          cp "$work/physical/"*-scene.json "$out/"
+          test -s "$work/physical/proof-math-report.json"
+          test -s "$work/physical/proof-production-report.json"
+          cp "$work/physical/"*-scene.json "$work/physical/"proof-*-report.json "$out/"
           .lake/build/bin/progred_lean check "$work/physical/Toolpaths.lean.gid" --trusted 2>&1 | tee "$out/imported-edit-check.log"
           grep -F 'No source reparse' "$out/imported-edit-check.log"
           .lake/build/bin/progred_lean export "$work/physical/Toolpaths.lean.gid" "$work/physical/Toolpaths-clean-export.lean"
           cmp "$work/physical/Toolpaths-export.lean" "$work/physical/Toolpaths-clean-export.lean"
+          for typed in Colors NumericMath; do
+            .lake/build/bin/progred_lean check "$work/physical/$typed-typed.lean.gid" --trusted 2>&1 | tee "$out/$typed-typed-check.log"
+            .lake/build/bin/progred_lean export "$work/physical/$typed-typed.lean.gid" "$work/physical/$typed-typed-clean.lean"
+            cmp "$work/physical/$typed-typed-export.lean" "$work/physical/$typed-typed-clean.lean"
+          done
+          if .lake/build/bin/progred_lean export "$work/physical/NumericMath-invalid-boundary.lean.gid" "$work/physical/invalid-boundary.lean" > "$out/numeric-boundary-rejected.log" 2>&1; then
+            echo "Contextually invalid numeric token was exported"; exit 1
+          fi
+          grep -F "lexical boundary" "$out/numeric-boundary-rejected.log"
+          test ! -e "$work/physical/invalid-boundary.lean"
+          # Test the edited numeric meanings through both actual checked
+          # direct module artifacts and the ordinary source frontend.
+          mkdir -p "$work/numeric-direct" "$work/numeric-stock" "$work/numeric-source/Progred" "$work/numeric-source/examples"
+          cp -as "$(realpath .lake/build/lib/lean)/." "$work/numeric-direct/"
+          cp -as "$(realpath .lake/build/lib/lean)/." "$work/numeric-stock/"
+          find "$work/numeric-direct/Progred" "$work/numeric-stock/Progred" -maxdepth 1 -type l -name 'Colors.*' -delete
+          mkdir -p "$work/numeric-direct/examples" "$work/numeric-stock/examples"
+          .lake/build/bin/progred_lean compile "$work/physical/Colors-typed.lean.gid" "$work/numeric-direct/Progred/Colors.olean" --trusted 2>&1 | tee "$out/typed-color-compile.log"
+          .lake/build/bin/progred_lean compile "$work/physical/NumericMath-typed.lean.gid" "$work/numeric-direct/examples/NumericMath.olean" --trusted 2>&1 | tee "$out/typed-math-compile.log"
+          cp "$work/physical/Colors-typed-clean.lean" "$work/numeric-source/Progred/Colors.lean"
+          cp "$work/physical/NumericMath-typed-clean.lean" "$work/numeric-source/examples/NumericMath.lean"
+          (cd "$work/numeric-source"; LEAN_PATH="$work/numeric-stock" lean -o "$work/numeric-stock/Progred/Colors.olean" Progred/Colors.lean)
+          (cd "$work/numeric-source"; LEAN_PATH="$work/numeric-stock" lean -o "$work/numeric-stock/examples/NumericMath.olean" examples/NumericMath.lean)
+          cat > "$work/NumericConsumer.lean" <<'EOF'
+          import Progred.Colors
+          import examples.NumericMath
+          example : Progred.Editor.paper = 0x00A0B0 := rfl
+          #guard Progred.Editor.paper == 0x00A0B0
+          example : hexAnswer = 42 := rfl
+          example : hexAnswer = binaryAnswer := sameAnswer.1
+          #guard decimalFraction == scientificFraction
+          EOF
+          LEAN_PATH="$work/numeric-direct" lean "$work/NumericConsumer.lean" 2>&1 | tee "$out/numeric-downstream-direct.log"
+          LEAN_PATH="$work/numeric-stock" lean "$work/NumericConsumer.lean" 2>&1 | tee "$out/numeric-downstream-stock.log"
+          python3 -u tests/repository_colors_bootstrap_test.py --edited-gid "$work/physical/Colors-typed.lean.gid" --invalid-boundary "$work/physical/NumericMath-invalid-boundary.lean.gid" --out "$out/repository-colors"
+          git diff --exit-code
+          # Both edited production and math equation graphs must export exact
+          # ordinary source and produce directly importable checked artifacts.
+          for name in Toolpaths Math; do
+            .lake/build/bin/progred_lean check "$work/physical/$name-equation-moved.lean.gid" --trusted | tee "$out/$name-equation-check.log"
+            grep -F 'No source reparse' "$out/$name-equation-check.log"
+            .lake/build/bin/progred_lean export "$work/physical/$name-equation-moved.lean.gid" "$work/physical/$name-equation-clean.lean"
+            cmp "$work/physical/$name-equation-moved-export.lean" "$work/physical/$name-equation-clean.lean"
+          done
+          mkdir -p "$work/equation-direct" "$work/equation-stock" "$work/equation-source/Progred" "$work/equation-source/examples"
+          cp -as "$(realpath .lake/build/lib/lean)/." "$work/equation-direct/"
+          cp -as "$(realpath .lake/build/lib/lean)/." "$work/equation-stock/"
+          find "$work/equation-direct/Progred" "$work/equation-stock/Progred" -maxdepth 1 -type l -name 'Toolpaths.*' -delete
+          mkdir -p "$work/equation-direct/examples" "$work/equation-stock/examples"
+          .lake/build/bin/progred_lean compile "$work/physical/Toolpaths-equation-moved.lean.gid" "$work/equation-direct/Progred/Toolpaths.olean" --trusted | tee "$out/equation-production-compile.log"
+          .lake/build/bin/progred_lean compile "$work/physical/Math-equation-moved.lean.gid" "$work/equation-direct/examples/EquationSwapMath.olean" --trusted | tee "$out/equation-math-compile.log"
+          cp "$work/physical/Toolpaths-equation-clean.lean" "$work/equation-source/Progred/Toolpaths.lean"
+          cp "$work/physical/Math-equation-clean.lean" "$work/equation-source/examples/EquationSwapMath.lean"
+          (cd "$work/equation-source"; LEAN_PATH="$work/equation-stock" lean -o "$work/equation-stock/Progred/Toolpaths.olean" Progred/Toolpaths.lean)
+          (cd "$work/equation-source"; LEAN_PATH="$work/equation-stock" lean -o "$work/equation-stock/examples/EquationSwapMath.olean" examples/EquationSwapMath.lean)
+          cat > "$work/EquationConsumer.lean" <<'EOF'
+          import Progred.Toolpaths
+          import examples.EquationSwapMath
+          open Progred.CAD
+          example (f : Face) : f.inverse.inverse = f := Face.inverse_inverse f
+          example : bitCode true = 1 := bitCode_true
+          example : classifier 0 = 7 := classifier_zero
+          EOF
+          LEAN_PATH="$work/equation-direct" lean "$work/EquationConsumer.lean" | tee "$out/equation-downstream-direct.log"
+          LEAN_PATH="$work/equation-stock" lean "$work/EquationConsumer.lean" | tee "$out/equation-downstream-stock.log"
           .lake/build/bin/progred_play smoke 2>&1 | tee "$out/smoke.log"
           .lake/build/bin/progred_play examples/odd-squares.gid fuzz 20 1 2>&1 | tee "$out/fuzz.log"
           grep -F '20 runs of forty steps, 0 with something wrong' "$out/fuzz.log"
@@ -573,11 +646,18 @@ jobs:
           import Progred.Spec
           import Progred.NativeSourceWorkspace
           import Progred.LeanCompilerStore
+          import Progred.LeanNumeric
+          import Progred.Colors
+          #print axioms Progred.LeanNumeric.natural_leanValue
+          #print axioms Progred.LeanNumeric.scientific_leanValue
+          example : Progred.Editor.paper = 0xFCFBF8 := rfl
           #print axioms Progred.LeanCompilerStore.restoreOccurrence
           #print axioms Progred.Spec.outline_visit
           #print axioms Progred.NativeSourceWorkspace.opened_clean
           EOF
           lake env lean "$work/ReaderAxioms.lean" 2>&1 | tee "$out/axioms.log"
+          grep -F "'Progred.LeanNumeric.natural_leanValue' depends on axioms: [propext, Classical.choice, Quot.sound]" "$out/axioms.log"
+          grep -F "'Progred.LeanNumeric.scientific_leanValue' depends on axioms: [propext, Classical.choice, Quot.sound]" "$out/axioms.log"
           grep -F "'Progred.Spec.outline_visit' depends on axioms: [propext, Classical.choice, Quot.sound]" "$out/axioms.log"
           grep -F "'Progred.NativeSourceWorkspace.opened_clean' depends on axioms: [propext, Classical.choice, Quot.sound]" "$out/axioms.log"
           cat > "$work/OutlineSabotage.lean" <<'EOF'

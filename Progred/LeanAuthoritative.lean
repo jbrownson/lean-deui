@@ -1,4 +1,5 @@
 import Progred.LeanCompile
+import Progred.LeanNumeric
 import Progred.LeanImport
 
 /-! Bounded editable module encoding. Existing LeanData.block source projection
@@ -102,13 +103,10 @@ def LiteralMode.ofKind (n : Name) : Option LiteralMode :=
 def natural (s : String) : Bool :=
   !s.isEmpty && s.length ≤ 18 && s.toList.all Char.isDigit
 
-def scientific (s : String) : Bool :=
-  match s.splitOn "e-" with
-  | [a,b] =>
-    !a.isEmpty && !b.isEmpty && a.length ≤ 9 && b.length ≤ 3 &&
-      a.toList.all Char.isDigit && b.toList.all Char.isDigit &&
-      (b.toNat?).any (· ≤ 300)
-  | _ => false
+/-- The original decimal-only helper remains the typed append CLI's
+semantic bound. Existing compiler-backed num/scientific literal markers,
+however, admit the pinned Lean lexer/decoder's genuine token forms. -/
+def scientific (s : String) : Bool := (LeanNumeric.scientific? s).isSome
 
 /-- A deliberately small lexical subset, not a Lean parser: exactly one
 simple ASCII name component, optionally between Lean identifier escapes.
@@ -126,7 +124,7 @@ def simpleIdentifier (s : String) : Option (Bool × Name) := do
 
 def LiteralMode.accepts (m : LiteralMode) (s : String) : Bool :=
   match m with
-  | .natural => Progred.LeanAuthoritative.natural s
+  | .natural => (LeanNumeric.natural? s).isSome
   | .scientific => Progred.LeanAuthoritative.scientific s
   | .identifier => (simpleIdentifier s).isSome
 
@@ -725,21 +723,24 @@ def toCompiler (editor : Document) : Except String Document := do
       throw "Trailing declaration removal changed source outside its owned suffix"
     return changed
 
-/-- Keep the transient identifier-anchor guard alongside the actual
+/-- Keep the transient authorized token-anchor guards alongside the actual
 direct compiler module. The normalized V1 graph has no second token store. -/
 def decodeEditorWithCompiler (doc : Document) : Except String (Document × DecodedModule) := do
   let normalized ← toCompiler doc
   let m ← decodeDocument normalized
   let mut names : Std.ExtTreeMap CellId Unit := {}
+  let mut numerals : Std.ExtTreeMap CellId Unit := {}
   for id in ← editableAnchors (← rootOf doc) do
     let (mode,_) ← tagOf (← fieldOf (← defnOf doc id) modeKey)
     -- toCompiler already validated the plan. Its transient empty chunks
     -- are the removed suffix; every real identifier spelling is nonempty.
-    if mode == "identifier" && (normalized.definition? id).any (fun v =>
-        match v with
-        | .blob bs => !bs.isEmpty
-        | _ => false) then names := names.insert id ()
-  return (normalized,{m with authoredIdentifiers := m.decoded.anchors.filter (fun (_,id) => names.contains id)})
+    if (normalized.definition? id).any (fun v => match v with
+        | .blob bs => !bs.isEmpty | _ => false) then
+      if mode == "identifier" then names := names.insert id ()
+      else if mode == "natural" || mode == "scientific" then numerals := numerals.insert id ()
+  return (normalized,{m with
+    authoredIdentifiers := m.decoded.anchors.filter (fun (_,id) => names.contains id)
+    authoredNumerals := m.decoded.anchors.filter (fun (_,id) => numerals.contains id)})
 
 def decodeEditor (doc : Document) : Except String DecodedModule := do
   return (← decodeEditorWithCompiler doc).2

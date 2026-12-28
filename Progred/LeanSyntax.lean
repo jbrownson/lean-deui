@@ -262,6 +262,9 @@ structure DecodedModule where
   /-- Transient positions of the editor's authorized identifier tokens.
   V1 captures have none; editor decoding supplies them from stable anchors. -/
   authoredIdentifiers : List (Nat × CellId) := []
+  /-- Authorized numeric token starts for checking the real lexical boundary.
+  Fixed/captured and retired source slices are not authoring permits. -/
+  authoredNumerals : List (Nat × CellId) := []
 
 def commandCells (doc : Document) : Except String (List CellId) := do
   (← listOf (← fieldOf (← rootOf doc) Kinds.entries)).mapM cellOf
@@ -279,6 +282,6 @@ def decodeDocument (doc : Document) : Except String DecodedModule := do
   let commands ← ids.mapM fun c => do
     let ("command",[beginPos,stx]) ← tagOf (← defnOf doc c) | throw "Malformed command cell"
     return { beginPos := ← decodePos d beginPos, stx := ← decodeSyntax d stx : Captured }
-  return ⟨file,moduleName,d,header,commands.toArray,[]⟩
+  return ⟨file,moduleName,d,header,commands.toArray,[],[]⟩
 
 end Progred.LeanSyntax

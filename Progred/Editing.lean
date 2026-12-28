@@ -1792,6 +1792,7 @@ structure BrowseReply where
   paste : Bool := false
   source : Option OpenRequest := none
   check : Bool := false
+  equationSwap : Option LeanEquationEdit.Request := none
 
 def browseReply (r : Reading) (m : Model) (answer : BrowseReply) : Model :=
   match answer.visit with
@@ -1803,7 +1804,8 @@ def browseReply (r : Reading) (m : Model) (answer : BrowseReply) : Model :=
     { m with prompt := some (.browse answer.browser), menu := none, drag := none,
              copied := answer.copy.map Clip.plain <|> m.copied, pasteAsked := answer.paste || m.pasteAsked,
              openAsked := answer.source <|> m.openAsked,
-             checkAsked := answer.check || m.checkAsked }
+             checkAsked := answer.check || m.checkAsked,
+             equationSwapAsked := answer.equationSwap <|> m.equationSwapAsked }
 
 def browseRows (m : Model) (b : Browser) : List Graph.Row :=
   if b.view == .sourceWorkspacePath then
@@ -1856,6 +1858,7 @@ def chooseRow (r : Reading) (m : Model) (b : Browser) (index : Nat) : BrowseRepl
     | .openSourceRoot path => { browser := { b with problem := none }, source := some (.sourceRoot path) }
     | .openSourceFile path => { browser := { b with problem := none }, source := some (.sourceFile path) }
     | .runCheck => { browser := b, check := m.nativeCheck && LeanData.isAuthoritative m.doc }
+    | .swapEquations req => { browser := { b with problem := none }, equationSwap := some req }
     | .messageLine => { browser := b }
 
 def browserBack : Nat := 3
@@ -1893,7 +1896,7 @@ def browseKey (r : Reading) (m : Model) (b : Browser) (code mods : UInt32) : Bro
     else match fieldKey b.query code mods with
       | some (field, copy) => { browser := b.typed field, copy }
       | none => { browser := b }
-  if b.view matches .sourceLoading _ _ _ then { browser := b }
+  if b.view matches .sourceLoading _ _ _ | .equationSwapWorking _ _ then { browser := b }
   else if b.view == .checkLean || (b.view matches .sourceFile _) then
     if code == keyReturn then chooseRow r m b b.choice else { browser := b }
   else if b.view == .sourceWorkspacePath then
@@ -1907,7 +1910,7 @@ def browseKey (r : Reading) (m : Model) (b : Browser) (code mods : UInt32) : Bro
   else if code == keyBackspace && b.query.text.isEmpty || command && code == '['.toNat.toUInt32 then
     { browser := b.back }
   else if code == keyTab then
-    if b.view == .outline || b.view == .sourceWorkspace || b.view.isCheck then
+    if b.view == .outline || b.view == .sourceWorkspace || b.view.isCheck || (b.view matches .equationSwap _) then
       { browser := { b with choice := min ((m.browseRows b).length - 1) (b.choice + 1) } }
     else { browser := b.enter (if b.view == .libraries then .catalog else .libraries) }
   else edit ()
@@ -1963,6 +1966,7 @@ def can (m : Model) : Command → Bool
   | .splitPane => true
   | .switchPane => m.split.isSome
   | .appendNat => m.canAppendNat && m.appendAsked.isNone
+  | .swapEquations => (Graph.equationOwner? m).isSome && m.equationSwapAsked.isNone
   | .checkLean => m.nativeCheck && LeanData.isAuthoritative m.doc && !m.checkAsked
   | .sourceWorkspace | .import_ => m.nativeSource
   | .browseOutline => (Display.notebookEntries? m.doc.root).isSome
@@ -2101,6 +2105,10 @@ def perform (r : Reading) (m : Model) : Command → Model
     | none => m
   | .browseCells => { m with prompt := some (.browse {}) }
   | .appendNat => if m.can .appendNat then { m with prompt := some (.appendNat {}) } else m
+  | .swapEquations =>
+    match Graph.equationOwner? m with
+    | some owner => if m.can .swapEquations then {m with prompt := some (.browse {view := .equationSwap owner})} else m
+    | none => m
   | .checkLean => if m.can .checkLean then { m with prompt := some (.browse { view := .checkLean }) } else m
   | .findUses =>
     match m.referenceCell? with
@@ -2340,7 +2348,11 @@ def fileChosen (m : Model) (intent : FileIntent) (path : String) : Model :=
   | .import_ => { m with prompt := none, openAsked := some (.importFile path) }
 
 def promptClosed (m : Model) : Model :=
-  { m with prompt := none, appendAsked := if m.prompt matches some (.appendNat _) then none else m.appendAsked,
+  { m with prompt := none,
+           equationSwapAsked := if m.prompt.any (fun
+             | .browse b => (b.view matches .equationSwap _ | .equationSwapWorking _ _)
+             | _ => false) then none else m.equationSwapAsked,
+           appendAsked := if m.prompt matches some (.appendNat _) then none else m.appendAsked,
            checkAsked := if m.prompt.any (fun
              | .browse b => b.view.isCheck
              | _ => false) then false else m.checkAsked }

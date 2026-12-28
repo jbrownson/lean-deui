@@ -33,6 +33,7 @@ def readGraph (path : System.FilePath) : IO (ByteArray × Document × DecodedMod
   check (LeanData.isAuthoritative graph)
     "Sidecar requires the current authoritative compiler graph, not a source snapshot"
   let module_ ← getOK (decodeEditor graph)
+  validateNumericTokens module_
   return (raw,graph,module_)
 
 def requireFresh (path : String) : IO Unit := do

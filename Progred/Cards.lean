@@ -468,9 +468,12 @@ rows as fit. The footer and extra padding yield to the first result. -/
 def browserCapacity (l : Look) (height : Pixels) (view : BrowseView) : Nat :=
   let row := bandHeight l 26 + (if showLocation l height view then bandHeight l 20 else 0)
   let room := if view == .sourceWorkspace || view == .sourceWorkspacePath ||
-      (view matches .sourceFile _ | .sourceLoading _ _ _) || view.isCheck then browserRoom l height - l.density.px 52
+      (view matches .sourceFile _ | .sourceLoading _ _ _ | .equationSwap _ | .equationSwapWorking _ _) || view.isCheck then browserRoom l height - l.density.px 52
     else browserRoom l height
-  min 12 (max 1 (room.count / row.count))
+  let cap := match view with
+    | .checkDiagnostic report i => if i ≥ report.diagnostics.length then 24 else 12
+    | _ => 12
+  min cap (max 1 (room.count / row.count))
 
 /-- A searchable list and its trail of inspected cells. The row labels,
 keyboard choices and pointer targets come from the same ordered list. -/
@@ -479,7 +482,11 @@ def browserCard (l : Look) (width height : Pixels) (m : Model) (b : Browser) : B
   let short := height < d.px 150
   let narrow := width < d.px 260
   let pad := if narrow then d.px 4 else d.px 12
-  let inside := min (d.px 640) (width - (if narrow then d.px 4 else d.px 16)) - pad - pad - d.px 1 - d.px 1
+  let proofDetail := match b.view with
+    | .checkDiagnostic report i => (Graph.tacticAt? m report i).isSome
+    | _ => false
+  let equationSwap := b.view matches .equationSwap _ | .equationSwapWorking _ _
+  let inside := min (d.px (if proofDetail || equationSwap then 900 else 640)) (width - (if narrow then d.px 4 else d.px 16)) - pad - pad - d.px 1 - d.px 1
   let rows := m.browseRows b
   let title := match b.view with
     | .catalog => "Cells and libraries"
@@ -490,11 +497,12 @@ def browserCard (l : Look) (width height : Pixels) (m : Model) (b : Browser) : B
     | .sourceWorkspacePath => "Open Lean workspace"
     | .sourceFile path => "Import " ++ Model.nameOf path
     | .sourceLoading intent label _ => (if intent == .import_ then "Importing " else "Opening ") ++ Model.nameOf label
+    | .equationSwap _ => "Swap adjacent Lean equations"
+    | .equationSwapWorking _ _ => "Checking moved equations…"
     | .checkLean => "Check current authoritative GID"
     | .checkResults report => Graph.checkTitle report
     | .checkDiagnostic report index =>
-      (report.diagnostics[index]?.map fun diagnostic =>
-        Graph.severityLabel diagnostic.severity ++ " · " ++ Graph.diagnosticLocation diagnostic).getD "Diagnostic"
+      Graph.detailTitle m report index
     | .libraries => "Libraries"
     | .libraryFile path => Graph.fileName path ++ "  ·  Read-only"
     | .definition c steps =>
@@ -508,13 +516,13 @@ def browserCard (l : Look) (width height : Pixels) (m : Model) (b : Browser) : B
   let gap := d.px 4
   let back := if b.history.isEmpty && (b.view == .catalog || b.view == .outline || b.view == .sourceWorkspace ||
     b.view == .sourceWorkspacePath || (b.view matches .sourceFile _ | .sourceLoading _ _ _) || b.view == .checkLean ||
-    (b.view matches .checkResults _))
+    (b.view matches .checkResults _ | .equationSwap _ | .equationSwapWorking _ _))
     then [] else [("Back", Model.browserBack)]
   let buttons := if b.view == .catalog then [("Libraries", Model.browserLibraries)]
     else if b.view == .libraries then [("All", Model.browserCatalog)]
     else if b.view == .sourceWorkspace then [("Change folder", Model.browserSourceFolder)] else []
   let actions := back ++ buttons ++ [(if b.view == .checkLean || b.view == .sourceWorkspacePath ||
-    (b.view matches .sourceFile _ | .sourceLoading _ _ _) then "Cancel" else "Close", Prompt.cancelTag)]
+    (b.view matches .sourceFile _ | .sourceLoading _ _ _ | .equationSwap _ | .equationSwapWorking _ _) then "Cancel" else "Close", Prompt.cancelTag)]
   let limit := Pixels.ofDevice ((inside.count - (actions.length - 1) * gap.count) / actions.length)
   let controls := actions.map fun (text, tag) => button l text tag false limit
   let controlsWidth := (Extent.beside .baseline gap (Box.naturals controls)).width
@@ -532,24 +540,31 @@ def browserCard (l : Look) (width height : Pixels) (m : Model) (b : Browser) : B
         (l.wide (row.detail.take 160).toString)
       let detail := shortened l detailWidth row.detail
       let room := inside - detailWidth - d.px 28
-      let name := shortened l room row.name
+      let proofLine := proofDetail && (row.target matches .messageLine)
+      let heading := proofLine && (row.name.startsWith "Before tactic ·" || row.name.startsWith "After tactic ·")
+      let face := if active && !(row.target matches .messageLine) then Face.name else Face.ink
+      let nameFont : Font := if heading then .strong else if proofLine || equationSwap then .mono else .sans
+      let name := shortened l room row.name l.size nameFont
       .marked (.prompt (Model.browserRow + i)) <| l.band inside 26 fun given =>
         (if active then [filled given Editor.chosen] else []) ++
-          [l.words (d.px 8) (if active && !(row.target matches .messageLine) then .name else .ink) name,
+          [.text ⟨d.px 8,0⟩ nameFont l.size (l.color face) name,
            l.words (inside - d.px 8 - l.wide detail) .dim detail]
   let entries := if rows.isEmpty then
       [l.band inside 26 fun _ =>
         [l.words (d.px 8) .dim (if b.query.text.isEmpty then
           if b.view matches .sourceLoading _ _ _ then "Reading graph…"
+          else if b.view matches .equationSwapWorking _ _ then "Checking current module; no graph changes yet…"
+          else if b.view matches .equationSwap _ then "No supported adjacent pair (comments or unfamiliar syntax)"
           else if b.view matches .checkResults _ then "No diagnostics" else "No entries"
         else "No matches")]]
     else ((rows.drop first).take capacity).zipIdx.map fun (row, i) => line row (first + i)
   let count := if rows.isEmpty then "0" else s!"{b.choice + 1} / {rows.length}"
   let hint := if b.view == .sourceWorkspace then "Type to filter · ↑ ↓ select · Return open · Esc close"
     else if b.view == .sourceWorkspacePath then "Enter a folder path · Return to trust · Esc cancel"
-    else if b.view matches .sourceLoading _ _ _ then "Esc cancel"
+    else if b.view matches .sourceLoading _ _ _ | .equationSwapWorking _ _ then "Esc cancel"
     else if b.view matches .sourceFile _ then "Return to import · Esc cancel"
     else if b.view == .checkLean then "Return to check · Esc cancel"
+    else if b.view matches .equationSwap _ then "Up/down select · Return swap and check · Esc cancel"
     else if b.view.isCheck then "Type to filter · ↑ ↓ select · Return open · Esc close"
     else "Type to filter   ·   ↑ ↓ select   ·   Return open   ·   Esc close"
   let note (text : String) : Box Target :=
@@ -563,18 +578,27 @@ def browserCard (l : Look) (width height : Pixels) (m : Model) (b : Browser) : B
     | .sourceLoading _ label _ => [note label, note "Cancel keeps the current document and its edits."]
     | .outline => (LeanData.importProblem? m.doc).toList.map (fun problem =>
       note ("Reading snapshot · " ++ problem))
+    | .equationSwap _ =>
+      [note "Choose a pair to exchange and run trusted Lean (may execute compile-time code).",
+       note "Order can change overlapping patterns. Commit only if the module elaborates."]
+    | .equationSwapWorking _ _ =>
+      [note "The current graph remains unchanged while checking the new order.", note "Cancel discards this candidate."]
     | .checkLean =>
       [note "Trusted Lean elaboration can execute compile-time code.",
        note "Checks the unsaved graph directly. No document write or .olean output."]
     | .checkResults report =>
-      [note (Graph.checkSummary report),
+      [note (Graph.checkSummary report ++ Graph.proofSummary m report),
        note ((report.moduleName.getD "Unknown module") ++ " · graph snapshot, not live verification")]
     | .checkDiagnostic report index =>
       match report.diagnostics[index]? with
       | some diagnostic =>
         [note ((diagnostic.range.map (·.file)).getD "No reliable source location"),
          note (if diagnostic.truncated then "Message was bounded at the compiler reply." else "Copy diagnostic for exact full message.")]
-      | none => []
+      | none =>
+        match Graph.tacticAt? m report index with
+        | some tactic => [note ((tactic.spelling.splitOn "\n").headD ""),
+            note s!"{tactic.before.total} before / {tactic.after.total} after · Actual compiler goals, checked snapshot"]
+        | none => [note "Proof inspection expired; check again"]
     | _ => []
   let problem := b.problem.toList.map fun text =>
     l.band inside 20 fun _ => [l.words 0 .error (shortened l inside text)]

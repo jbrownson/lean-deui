@@ -234,12 +234,17 @@ structure Model extends Read where
   /-- Steps since opening or saving. Negative before that point, and none
   once a new edit has discarded the redo path to it. -/
   stepsFromSave : Option Int := some 0
+  /-- Monotonic session identity for the exact document. Undo/Redo, any
+  graph write and document/library replacement invalidate checked proof
+  views. This value is not saved and does not affect layout. -/
+  documentRevision : Nat := 0
   /-- A file to save to, and a file or bundled example to open. -/
   saveAsked : Option String := none
   openAsked : Option OpenRequest := none
   /-- A native-only trusted append capability supplied by the native host,
   never by a graph or browser session. -/
   nativeAppend : Bool := false
+  nativeEquationSwap : Bool := false
   /-- Native capability to check an explicit trusted authoritative graph.
   The browser and ordinary headless models never install it. -/
   nativeCheck : Bool := false
@@ -257,6 +262,7 @@ structure Model extends Read where
   host consumes it once and either commits one checked graph edit or
   returns a problem to the still-editable draft. -/
   appendAsked : Option LeanInsertion.TailNatDeclaration := none
+  equationSwapAsked : Option LeanEquationEdit.Request := none
   /-- What the window is asking, if anything. -/
   prompt : Option Prompt := none
   /-- Text waiting to go to the clipboard, and whether a paste was asked. -/
@@ -404,10 +410,16 @@ the proof that what the view reads of it is what was read when it was taken
 up with the changes noted made to it (`noted`), so one of those fields set
 directly doesn't compile. -/
 
+private def documentRevisionAfter (revision : Nat) : Change → Nat
+  | .write .. | .document .. => revision + 1
+  | _ => revision
+
 /-- A model with a change made to what the view reads, taken up anew: the
 window's state, which an edit is made to. -/
 def _root_.Progred.Change.apply (c : Change) (m : Model) : Model :=
-  { m with toRead := c.read m.toRead, log := [], base := c.read m.toRead, noted := rfl }
+  { m with
+    toRead := c.read m.toRead, log := [], base := c.read m.toRead
+    documentRevision := documentRevisionAfter m.documentRevision c, noted := rfl }
 
 /-- The model changed, the change noted. Not for other files: what they
 change is an aside (`change`) or a step (`enact`). -/
@@ -417,6 +429,7 @@ private def noting (m : Model) (c : Change) : Model :=
     | _ => m.columnGoal
   { m with
     toRead := c.read m.toRead, log := c :: m.log, columnGoal,
+    documentRevision := documentRevisionAfter m.documentRevision c,
     pickerReply := PickerHints.advance m.selection m.pickerReply c, noted := by rw [List.foldr_cons, ← m.noted] }
 
 /-- Whether a change is to the document. Those are made as steps, which
@@ -565,6 +578,11 @@ def enact (m : Model) (changes : List Change) (typing : Bool := false) : Model :
        (m.stepsFromSave.filter (· ≥ 0)).map (· + 1))
   { made.1 with redo := [], stale := true, stepsFromSave, typingRun := typing, undo }
 
+/-- A genuine authored write always moves past a checked document
+revision. Undo restores values, not a stale proof-state capability. -/
+theorem write_advancesDocumentRevision (m : Model) (place : Location) (v : Option Value) :
+    (m.enact [.write place v]).documentRevision = m.documentRevision + 1 := rfl
+
 /-- The model with writes made, as a step: each lands in the document
 the ones before it leave (`Write.places?`). None, and nothing made, if
 any of them is refused. -/
@@ -672,7 +690,7 @@ def opened (m : Model) (doc : Document) (file : Option String) (libraries : Libr
     .folds {}, .focus none, .preset .all, .results [], .layouts ⟨[]⟩, .projectionErrors ⟨[]⟩].foldl noting m
   { made with
     documentSources := sources, otherFocus := none, trail := [], otherTrail := [], undo := [], redo := [],
-    typingRun := false, stale := true, stepsFromSave := some 0, file, toTop := true, appendAsked := none, checkAsked := false, viewCursors := [], viewCameras := [], viewOrbitChanged := none, viewDrag := none, viewFocus := none, viewPlaying := none, viewNextTick := 0 }
+    typingRun := false, stale := true, stepsFromSave := some 0, file, toTop := true, appendAsked := none, equationSwapAsked := none, checkAsked := false, viewCursors := [], viewCameras := [], viewOrbitChanged := none, viewDrag := none, viewFocus := none, viewPlaying := none, viewNextTick := 0 }
 
 /-- A document opened is the model's document, with nothing selected and no
 steps to take back or make again. -/

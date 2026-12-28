@@ -1,3 +1,4 @@
+import Progred.GidText.Selective
 import Progred.Outside
 import Progred.LeanAuthoritative
 import Progred.LeanCompilerStore
@@ -130,9 +131,9 @@ unsafe def worker (absolute label output : String) : IO Unit := do
       | some problem => fallback (problem.replace absolute label)
       | none =>
         -- Complete graph capture, exact decoded Syntax and bytes before
-        -- treating it as authority. The binderless transport has a generic
-        -- load/write inverse theorem; parsing once in the receiving process
-        -- is sufficient. Do not repeat quadratic human-readable binder work.
+        -- treating it as authority. The bounded local-alias transport has
+        -- a generic exact inverse; parsing once in the receiving process is
+        -- sufficient. Do not repeat quadratic human-readable binder work.
         try
           unless capture.commands.back?.any (fun c => c.stx.isOfKind ``Lean.Parser.Command.eoi) do
             throw (IO.userError "Capture does not end at the compiler's end-of-input command")
@@ -142,7 +143,7 @@ unsafe def worker (absolute label output : String) : IO Unit := do
           let decoded ← LeanSyntax.getOK (LeanAuthoritative.decodeEditor editor)
           LeanCompile.assertCommands capture.header capture.commands decoded
           LeanCompile.checkByteExport decoded bytes
-          let graph := GidText.writeCompactIds editor
+          let graph := GidText.writeCompactSelective editor
           unless graph.utf8ByteSize ≤ graphLimit do
             throw (IO.userError "Authoritative graph exceeds the native reader's 64 MiB limit")
           pure (editor,graph)

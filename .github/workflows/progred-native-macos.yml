@@ -152,7 +152,16 @@ jobs:
           work="$(mktemp -d "$RUNNER_TEMP/progred-native-reader.XXXXXX")"
           .lake/build/bin/native_source_workspace_check "$PWD" "$work/physical" | tee evidence/source-workspace.txt
           test "$(cat "$work/physical/verified.txt")" = true
-          cp "$work/physical/"*-scene.json evidence/
+          test -s "$work/physical/proof-math-report.json"
+          test -s "$work/physical/proof-production-report.json"
+          cp "$work/physical/"*-scene.json "$work/physical/"proof-*-report.json evidence/
+          # The linked native Main equation worker must return exactly the
+          # same checked graph as the actual native menu transaction.
+          read -r owner left right revision < "$work/physical/Toolpaths-equation-request.txt"
+          .lake/build/bin/progred --trusted-equation-swap-worker "$work/physical/Toolpaths-equation-original.lean.gid" "$work/equation-reply" "$owner" "$left" "$right" "$revision"
+          test "$(head -n 1 "$work/equation-reply")" = ok
+          tail -n +2 "$work/equation-reply" > "$work/equation-main.gid"
+          cmp "$work/equation-main.gid" "$work/physical/Toolpaths-equation-moved.lean.gid"
           # Exercise the linked native Main worker itself without opening SDL.
           .lake/build/bin/progred --trusted-source-worker "$PWD/Progred/ProjectionFields.lean" Progred/ProjectionFields.lean "$work/response"
           test "$(head -n 1 "$work/response")" = ok
@@ -161,7 +170,7 @@ jobs:
           cmp Progred/ProjectionFields.lean "$work/ProjectionFields.lean"
           .lake/build/bin/progred_lean check "$work/reader.gid" --trusted 2>&1 | tee evidence/source-direct-check.txt
           # The same normal launcher built real repository GID authorities.
-          for mod in Scrub Completion; do
+          for mod in Scrub Completion Colors; do
             test ! -e "Progred/$mod.lean"
             test -s ".lake/build/gid-source/Progred/$mod.lean"
             .lake/build/bin/progred_lean export "Progred/$mod.lean.gid" "$work/$mod-export.lean"

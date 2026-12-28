@@ -1,3 +1,4 @@
+import Progred.LeanEquationEdit
 import Deui.Field
 import Progred.Gid
 import Progred.AppendNatDraft
@@ -72,6 +73,7 @@ inductive Command where
   | goBack
   | switchPane
   | appendNat
+  | swapEquations
   | checkLean
   | sourceWorkspace
   | browseOutline
@@ -111,6 +113,7 @@ def label : Command → String
   | .openBeside => "Open Selection Beside"
   | .switchPane => "Switch Pane"
   | .appendNat => "Append Nat declaration…"
+  | .swapEquations => "Swap adjacent Lean equations…"
   | .checkLean => "Check authoritative Lean document…"
   | .sourceWorkspace => "Open Lean workspace…"
   | .browseOutline => "Notebook Outline…"
@@ -159,6 +162,7 @@ def shortcut : Command → Char × Bool
   | .splitPane => ('\\', false)
   | .switchPane => ('\\', true)
   | .appendNat => ('n', true)
+  | .swapEquations => ('m', true)
   | .checkLean => ('k', true)
   | .sourceWorkspace => ('o', true)
   | .browseOutline => ('j', false)
@@ -203,7 +207,7 @@ def all : List Menu := [
   ⟨"File", [.command .new, .command .open_, .command .import_, .command .sourceWorkspace, .separator, .command .save, .command .saveAs, .separator,
     .command .quit]⟩,
   ⟨"Edit", [.command .undo, .command .redo, .separator, .command .cut, .command .copy, .command .paste,
-    .separator, .command .selectParent, .command .selectAll, .separator, .command .appendNat, .command .checkLean, .separator, .command .defineKind]⟩,
+    .separator, .command .selectParent, .command .selectAll, .separator, .command .appendNat, .command .swapEquations, .command .checkLean, .separator, .command .defineKind]⟩,
   ⟨"View", [.command .presetAll, .command .presetPlain, .command .presetRaw,
     .command .toggleProjection, .separator,
     .command .splitPane, .command .switchPane, .command .openBeside, .separator, .command .collapse, .command .expand]⟩,
@@ -275,6 +279,8 @@ inductive BrowseView where
   /-- Native worker operation; generation prevents an earlier reply from
       installing a document after cancellation or another source choice. -/
   | sourceLoading (intent : FileIntent) (label : String) (generation : Nat)
+  | equationSwap (owner : CellId)
+  | equationSwapWorking (request : LeanEquationEdit.Request) (generation : Nat)
   | checkLean
   | checkResults (report : CheckReport)
   | checkDiagnostic (report : CheckReport) (index : Nat)
@@ -289,7 +295,7 @@ inductive BrowseView where
 
 /-- A trusted check confirmation is a choice, not a search field. -/
 def BrowseView.searchable : BrowseView → Bool
-  | .checkLean | .sourceFile _ | .sourceLoading _ _ _ => false
+  | .checkLean | .equationSwap _ | .equationSwapWorking _ _ | .sourceFile _ | .sourceLoading _ _ _ => false
   | _ => true
 
 def BrowseView.isCheck : BrowseView → Bool

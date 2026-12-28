@@ -1,3 +1,4 @@
+import Progred.NativeEquationSwap
 import Progred.Outside
 import Progred.Clipboard
 import Progred.NativeAuthoring
@@ -16,17 +17,19 @@ answered. The screen holds the scene of the window given, as it was sent.
 While background Skinny evaluation is in flight, events wait up to 16 ms
 so results land promptly without burning CPU when idle. -/
 unsafe def loop (screen : Screen.Window) (give : Outside.Effects) (async : Outside.AsyncEval)
-    (sourceWork : NativeSourceWorkspace.SourceWork) (titled : IO.Ref String) (w : Boxed.Window) (redraw : Bool := true)
+    (sourceWork : NativeSourceWorkspace.SourceWork) (swapWork : NativeEquationSwap.Work) (titled : IO.Ref String) (w : Boxed.Window) (redraw : Bool := true)
     (collected : Bool := false) : IO Unit := do
   -- The command or a confirmed discard ends the program.
   if w.m.quitAsked then
     sourceWork.stop
+    swapWork.stop
     IO.Process.exit 0
   let edits ← if collected then pure [] else give.respond w.m
   let (w, outsideChanged) :=
     if edits.isEmpty then (w, false) else ((w.edited edits).settled.pruneView, true)
   if w.m.quitAsked then
     sourceWork.stop
+    swapWork.stop
     IO.Process.exit 0
   -- The window's title is the file's name, marked while there are changes that aren't saved.
   let source := LeanData.sourcePath? w.m.doc
@@ -48,10 +51,10 @@ unsafe def loop (screen : Screen.Window) (give : Outside.Effects) (async : Outsi
       screen.draw Editor.paper
       pure w.sent
     else pure w
-  let waitMs : UInt32 := if (← async.busy) || (← sourceWork.busy) || w.m.viewPlaying.isSome then 16 else 4294967295
+  let waitMs : UInt32 := if (← async.busy) || (← sourceWork.busy) || (← swapWork.busy) || w.m.viewPlaying.isSome then 16 else 4294967295
   let es ← screen.eventsWithin waitMs
   let (next, collected) ← async.sample give screen.eventsWithin w es
-  loop screen give async sourceWork titled next (!es.isEmpty) collected
+  loop screen give async sourceWork swapWork titled next (!es.isEmpty) collected
 
 /-- Parse CLI arguments: `--bench-draw`, repeatable `--lib <file.gid>`, and an
 optional document path. -/
@@ -75,6 +78,9 @@ unsafe def main (args : List String) : IO Unit := do
     return
   if let ["--trusted-check-worker", input, output] := args then
     NativeCheck.worker input output
+    return
+  if let ["--trusted-equation-swap-worker", input, output, owner, left, right, revision] := args then
+    NativeEquationSwap.worker input output owner left right revision
     return
   Screen.checkNativeEntry
   -- Private headless regression of this very executable's native entry.
@@ -104,6 +110,8 @@ unsafe def main (args : List String) : IO Unit := do
     ask := fun question accept => Screen.ask "Progred" question accept "Cancel" }
   let give := NativeAuthoring.withAppend (Outside.editsAsync rt memo projections async Outside.Files.onDisk dialogs systemClipboard)
   let give := NativeCheck.withCheck give
+  let swapWork ← NativeEquationSwap.Work.new
+  let give := NativeEquationSwap.withSwap swapWork give
   let sourceWork ← NativeSourceWorkspace.SourceWork.new
   let give := NativeSourceWorkspace.withWorkspace (← IO.mkRef none) sourceWork give
   let screen ← Screen.Window.open "Progred" 1000 720 true
@@ -113,7 +121,7 @@ unsafe def main (args : List String) : IO Unit := do
     -- A filename supplied by a launch service is the same File > Open
     -- request as one chosen inside the editor. Even this cannot bypass
     -- the Lean file trust card.
-    openAsked := file.map (fun path => if path.endsWith ".lean" then .importFile path else .file path), nativeAppend := true, nativeCheck := true } sourceBase
+    openAsked := file.map (fun path => if path.endsWith ".lean" then .importFile path else .file path), nativeAppend := true, nativeCheck := true, nativeEquationSwap := true } sourceBase
   let w : Boxed.Window := { m := initModel.taken, d := ← screen.density, width, height }
   if benchDraw then
     -- Include live projections, with their evaluation outside the timings.
@@ -151,5 +159,5 @@ unsafe def main (args : List String) : IO Unit := do
     return
   -- The scene is set once; from here on the screen is given what changes.
   screen.setScene w.scene
-  loop screen give async sourceWork (← IO.mkRef "Progred") w
+  loop screen give async sourceWork swapWork (← IO.mkRef "Progred") w
   screen.close

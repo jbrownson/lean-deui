@@ -162,6 +162,9 @@ lean_exe spike where
   supportInterpreter := true
 
 /-- Reads GID text files and writes them back, to check the two agree. -/
+lean_exe selective_gid_check where
+  root := `Spike.SelectiveGidCheck
+
 lean_exe gid_round_trip where
   root := `Spike.RoundTrip
 
@@ -471,6 +474,10 @@ lean_exe repository_bootstrap_check where
 lean_exe repository_scrub_probe where
   root := `Spike.RepositoryScrubProbe
 
+/-- Actual native linked editor palette and its screen background wire value. -/
+lean_exe repository_colors_probe where
+  root := `Spike.RepositoryColorsProbe
+
 /-- Exact source-compiler sharing and storage verification. Native only. -/
 lean_exe compiler_store_check where
   root := `Spike.CompilerStoreCheck
@@ -490,4 +497,9 @@ lean_exe stock_orbit_editor_check where
 
 lean_exe ideal_locality_check where
   root := `Spike.IdealLocalityCheck
+  supportInterpreter := true
+
+/-- Exact pinned Lean number lexer oracle and bounded syntax validation. -/
+lean_exe lean_numeric_check where
+  root := `Spike.LeanNumericCheck
   supportInterpreter := true

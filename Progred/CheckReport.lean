@@ -29,6 +29,41 @@ structure CheckDiagnostic where
   truncated : Bool := false
   deriving DecidableEq, Inhabited
 
+/-- One selected declaration, one exact editor document revision and one
+fresh native checker request. Never a persisted proof or graph property. -/
+structure ProofRequest where
+  owner : CellId
+  revision : Nat
+  nonce : CellId
+  deriving DecidableEq, Inhabited
+
+/-- The actual list of goals at one instant in Lean's tactic execution.
+The count remains truthful even when formatted output is bounded. -/
+structure GoalState where
+  total : Nat
+  goals : List String
+  truncated : Bool := false
+  deriving DecidableEq, Inhabited
+
+structure TacticState where
+  anchor : CellId
+  range : CheckRange
+  spelling : String
+  before : GoalState
+  after : GoalState
+  truncated : Bool := false
+  contextName : Option String := none
+  deriving DecidableEq, Inhabited
+
+/-- Bounded inspection of real compiler TacticInfo in the requested
+declaration; all data is view-only for the immutable checked snapshot. -/
+structure ProofInspection where
+  request : ProofRequest
+  tactics : List TacticState
+  omitted : Nat := 0
+  problem : Option String := none
+  deriving DecidableEq, Inhabited
+
 structure CheckReport where
   checked : Bool
   moduleName : Option String := none
@@ -37,12 +72,17 @@ structure CheckReport where
   information : Nat := 0
   diagnostics : List CheckDiagnostic := []
   truncated : Bool := false
+  proof : Option ProofInspection := none
   deriving DecidableEq, Inhabited
 
 namespace CheckReport
 
 def maxDiagnostics : Nat := 128
 def maxText : Nat := 4096
+def maxTactics : Nat := 24
+def maxGoals : Nat := 4
+def maxGoalText : Nat := 2048
+def maxTacticText : Nat := 512
 
 /-- A rejected request without a reliable source occurrence. -/
 def rejected (message : String) (moduleName : Option String := none) : CheckReport :=

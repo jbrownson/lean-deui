@@ -93,12 +93,49 @@ compiler without parsing exported text. This is not continuous typechecking
 or arbitrary structural Lean authoring. See [authoritative graph
 editing](authoritative-lean.md) for the supported token/structural subset.
 
+To read an actual proof, focus its declaration through the Outline, then
+run **Edit → Check Lean…**. A successfully checked declaration containing
+Lean `by` tactics has an additional list of genuine compiler tactic states.
+Open a tactic row to inspect the local hypotheses and target before and
+after execution, including solved goals and branches, or copy the bounded
+state. The checker uses stored canonical source anchors and Lean's actual
+saved tactic metavariable contexts, not text guesses or independently
+replaying a tactic. Unavailable, ambiguous (such as repeated macro
+execution), or over-budget information is omitted explicitly. This is a
+read-only snapshot of a successful trusted check, not live verification:
+any graph write, document replacement, or Undo/Redo invalidates it, and
+external environment changes require another check. Failed elaboration
+shows diagnostics, never a checked proof state. There is no proof-inspection
+launch mode or persisted proof-state cache.
+
+To move an actual equation rather than edit its tokens, focus an ordinary
+equation declaration via the Outline and choose **Edit → Swap adjacent
+Lean equations…** (Ctrl/Cmd+Shift+M). The card lists adjacent actual
+compiler cases; selecting one explicitly runs a cancellable trusted
+check. The current graph stays visible and unchanged while checking.
+The editor exchanges the two existing clause values and their source
+anchors, preserving the exact whitespace gap and every untouched graph
+identity. It re-parses only the changed command in its real preceding
+Lean context; all other commands use stored compiler Syntax, and the
+direct compiler elaborates the candidate once. If the parsed shape is
+not precisely the expected permutation, or the module fails to
+elaborate, nothing commits. Cancel also leaves document/history intact.
+Success is one ordinary Undo/Redo step, not a fresh source import.
+
+This is intentionally a bounded structural edit: genuine immediate
+top-level equation alternatives (not nested matches), with unambiguous
+whitespace between them. Comments in ambiguous inter-case trivia are
+not silently moved. Order may change overlapping-pattern behavior; a
+checked module is not a proof that its meaning or external dependents
+are unchanged. Rebuild downstream consumers as for any source edit.
+
 Save As proposes the ordinary module filename with `.lean.gid`. Save
 retains all graph identities; an authoritative graph cannot be saved over
 ordinary `.lean` or to an ambiguous extension. Native authoritative
-Save, source worker transport and trusted Check use the same normal GID
-grammar with full cell IDs instead of discovering a name for every
-compiler anchor. This is a proved exact roundtrip, not a different data
+Save, authoritative source worker transport and trusted Check use the
+same normal GID grammar, with up to twelve frequently written ID aliases
+and full IDs for the remaining cells instead of discovering a name for
+every compiler anchor. This is a proved exact roundtrip, not a different data
 model. Other document saves and the CLI's ordinary human-readable writer
 are unchanged. To share ordinary Lean source without Progred:
 
@@ -124,8 +161,11 @@ The runner uses the genuine native editor model and same asynchronous
 source worker bridge as Main. It drives physical marked menu/card targets,
 folder and file trust, cancellation of a pending slow module, another
 module choice, actual proof/reference/Back navigation, a visible token
-edit in production Toolpaths, unsaved direct check, Undo/Redo, exact
-Save/Open, rejected source overwrite, Unicode/comments and missing-import
+edit in production Toolpaths, unsaved direct check, actual compiler proof
+context and tactic branching in mathematical and production declarations,
+failed proof edit and fresh check after exact Undo, genuine production and
+mathematical equation-clause swap, cancellation and stale request, rejected
+overlap and comment ambiguity, one-step Undo/Redo, exact Save/Open, rejected source overwrite, Unicode/comments and missing-import
 fallback, and mixed same-stem file choices with no repeated compilation.
 It records native scene packets for visual replay. The regression uses
 an in-memory save host when exercising editor Save/Open; it also opens
@@ -133,7 +173,8 @@ saved real fixture GIDs from the workspace. Actual Cocoa window and
 Metal behavior still require graphical macOS testing.
 
 An optional internal benchmark compares exactly the same captured graph
-with the named compact and full-ID transport (no different semantics):
+with the named compact, full-ID and selective local alias transport
+(no different semantics):
 
 ```sh
 .lake/build/bin/native_source_workspace_check --source-transport-bench "$PWD/Progred/ProjectionFields.lean"
@@ -141,7 +182,7 @@ with the named compact and full-ID transport (no different semantics):
 
 This is a verification executable argument, not an editor launch mode.
 It records capture, graph conversion, exact decode, serialization/read
-time and byte size. Both transports must reproduce all cells and list
+time and byte size. All transports must reproduce all cells and list
 positions.
 
 
@@ -168,3 +209,32 @@ the compactness of source-backed compiler structures (interned names,
 syntax kinds and source info) and incremental dependency-aware projection
 traversal are the next performance work, rather than adding more
 source-reader modes.
+
+### Selective existing-GID aliases
+
+A later measured corpus of four actual V2 graphs (Scrub, Completion,
+Colors and ProjectionFields) has 26.5–27.0% smaller raw GID with twelve
+short ordinary binders than binderless IDs, and 2.6–4.9% smaller zlib9
+payloads. Names are stable ID suffixes, not frequency rank: a real graph
+contrast adding a single unreferenced cell/reference changed 9,677 added
+and 9,676 removed lines with rank aliases, versus one added line and no
+removed lines with stable aliases. The actual Lean export stayed exact.
+
+Two paired alternating runs on ProjectionFields measured codec medians
+1272/587ms write/read and 290,646 KiB peak RSS for full IDs; 1138/424ms
+and 220,860 KiB for stable aliases. Its stock GID build-source export
+median was 1.231→1.116 s, 261,898→208,488 KiB; all four exported ordinary
+files were byte-identical and compiled with stock Lean. Native actual File
+Open host read median 591→495 ms for that module, settle 2517→2465 ms,
+with unchanged ~1.15 GB peak native layout RSS. Other modules' settled
+times varied modestly. Actual ordinary source import of identical
+ProjectionFields source on two cloud native builds settled at median
+8.220→7.462 s, with ~1.15 GB sampled parent RSS; this comparison includes
+other unchanged or integrated build details and is not a controlled
+elaboration-speed claim. These are cloud host measurements; this is
+storage/codec efficiency, not a new graph encoding, faster Lean
+elaboration, or a solution to full graph traversal/layout scaling.
+
+Run `lake build selective_gid_check`, then `lake exe selective_gid_check
+FILE.gid /tmp/selective-evidence` to compare caps and verify exact graph
+identities. The ordinary readable GID writer remains unchanged.

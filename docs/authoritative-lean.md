@@ -26,9 +26,48 @@ Import a trusted Lean module with its ordinary upstream .olean dependencies avai
 
 The graph contains full module header, actual syntax with source spans/hygienic names/preresolution, durable command and source-anchor identities and authoritative byte chunks in real source leaf fields. Inspect ordinary Raw/Plain or expand a declaration's **Syntax** disclosure to edit supported spelling fields. The readable formatted view updates from the graph, not a second display text file. Save/Undo/Redo use normal editor operations. In the native Slim view, hold Ctrl (Command on macOS) and click a visible editable numeral or identifier. The highlighted run leads to the existing live spelling field in an ordinary focused pane, not a copied text buffer or an inline caret. Edit normally, then use Back (Ctrl/Cmd+[) to return to the declaration. No raw syntax disclosure or long scroll is needed. Unknown, fixed, retired, stale, ambiguous, sliced or elided source is not an editable link. The exact source tree remains available for structural inspection and editing; compiler Check still validates all authoritative edits. The compact selectable **Outline label** affordance reveals the declaration's independent notebook label from import when selected; it is not a second declaration heading. For an ordinary named declaration, fresh import uses the actual captured Lean declaration keyword and identifier, even when a docstring or attributes precede them; an unfamiliar or anonymous command uses the existing fallback. Changing a Lean identifier updates actual projected code and compilation without silently rewriting that label. Previously saved graphs and their custom/imported labels are not migrated implicitly.
 
+### Read and edit real numeric literals
+
+File → Import `examples/NumericMath.lean` for a mathematical example.
+File → Open `Progred/Colors.lean.gid` to edit the actual implementation
+palette, which is now stored solely as a compiler graph. Ctrl/Cmd-click a visible editable numeric
+token such as `0xFCFBF8` to focus its actual spelling field. The imported
+graph keeps both the complete compiler syntax and exact source bytes; no
+numeric display value is substituted for the lexeme. For example the same
+natural value can be written `0x2A`, `0b101010`, `0O52` or `4_2`; the
+ordinary scientific token `1.25` can be changed to `125e-2`. Check the
+actual saved or unsaved graph explicitly after editing.
+
+### Read equation definitions and equation proofs
+
+The native source projection also recognizes genuine Lean equation
+declarations, such as `Progred/Toolpaths.lean`'s `Face.inverse` or the
+checked mathematical example `examples/EquationMath.lean`. Open the
+ordinary source with File → Import, confirm trust, then choose the
+declaration in the normal notebook outline. Each actual parser
+alternative is a separate case, with its pattern, direct arrow and RHS.
+Short patterns align in a readable column; the RHS moves below its own
+pattern if the wider row does not fit. Inter-case comments and nested
+lambda/match/tactic arrows remain part of their original regions.
+
+A recursive equation theorem shows its statement independently of the
+collapsible **Proof cases** region. A genuine dependent-arrow telescope
+in its return type is separated from its conclusion, rather than
+flattening a whole theorem into one long row. This describes parsed
+source structure, not a claim that the proof is checked. The usual
+explicit trusted Check verifies the actual whole graph.
+
+The picker, Back, source anchor links and Undo are the ordinary editor
+operations. Unsupported or malformed equation/where forms fall back to
+the exact original source projection. The checked partition laws
+`LeanData.equationDeclaration_bytes` and
+`LeanData.dependentArrowParts_bytes` guarantee every original source
+byte is retained by a successful partition; layout spacing is derived
+display rather than rewritten source.
+
 Current bounded editable tokens:
 
-- Original single-chunk Lean numeral tokens of actual numeric parser kind (ASCII digits up to 18 digits), or actual scientific parser kind in the restricted digits-e-minus-digits form (mantissa up to nine digits, exponent up to three digits and at most 300).
+- Original single-chunk Lean numeral tokens of actual numeric parser kind: decimal, hexadecimal (`0x` or `0X`), binary (`0b` or `0B`), octal (`0o` or `0O`), and genuine underscores allowed by the pinned Lean number lexer and decoder. Actual scientific-kind tokens also support decimal point and `e`/`E` with optional exponent sign. Typed numeric authoring is bounded to 128 characters per token and a written scientific exponent magnitude of 300. Unchanged tokens retain every byte of the original lexeme; replacements must remain one valid token of the same Lean parser kind (for example, hex to decimal is permitted within numeral kind; numeral to scientific is not). The editor obtains its typed value from Lean's own decoder. The direct compiler and ordinary export also verify the actual numeric lexer consumes precisely the anchored source extent, without term or command parsing: a valid isolated decimal spelling cannot silently absorb adjacent projection syntax. Larger/unsupported originals are still exact, readable, fixed, and directly compilable. Signs in prefix operations are separate syntax, not part of the numeric token.
 - Original, single-component ASCII identifiers with exact original source spans and empty preresolution, under known ordinary declaration and term parser nodes. Unchanged plain names retain their original bytes. An edited name must use Lean's explicit quoted-identifier spelling, such as `«renamedValue»` or `«if»`. The inner name starts with a letter or underscore, continues with letters, digits, underscores or apostrophes, and is at most 128 characters; the anonymous placeholder `_` is excluded. Qualified, hygienic, preresolved, detached/recovered, custom syntax and quotation identifiers are not inferred or rewritten. The actual compiler `Syntax.ident` gets its raw source slice and semantic `Name` from the same edited spelling. A quoted name conflicting with an active syntax token is refused before command elaboration by an exact lookup in Lean's current token table, without source parsing.
 
 A supported edit changes only the actual graph spelling field. Identifier edits operate on one declaration or reference occurrence at a time; they are not a global rename or scope-aware refactoring. Independently edit linked uses as needed, then explicitly check the whole graph. A malformed token is rejected at its stable source anchor; other arbitrary raw edits may be rejected as unsupported. The imported graph still retains all other complete compiler syntax. This is a constrained direct-frontend milestone, not general editable Lean syntax categories, a complete Lean server integration, or a full native code-linking build replacement.
@@ -86,20 +125,61 @@ document. Its full-ID textual storage size is essentially unchanged;
 detachment optimizes derived layout and memory rather than compressing the
 graph. CLI import-authoritative still produces the compatible V1 form.
 
+## Checked adjacent equation moves
+
+In the native editor, focus an ordinary top-level equation declaration
+through the Outline, then **Edit → Swap adjacent Lean equations…**
+(Ctrl/Cmd+Shift+M). This action moves the two *existing* genuine parser
+clause values at their list slots, retaining their nested graph values,
+positioned children, exact source spellings, and original anchor IDs.
+Only the selected command's compiler Syntax, its existing structure guard,
+and the module's source-anchor order are reconciled. No unrelated module
+re-import or new cell identity is needed. The mathematical case projection
+reads the actual updated graph.
+
+The bounded trusted child uses the real Lean parser for exactly the
+selected command, in its preceding direct elaboration context. It first
+checks that the parsed command shape and canonical source ranges are the
+precise expected permutation, and then elaborates each command once
+through the normal direct compiler. The final stored graph must decode to
+exactly the Syntax that was elaborated. Other commands' stored Syntax
+remains authoritative; routine Check/compile still do not reparse source.
+The native host independently checks the returned graph's scoped changes
+and only commits it if the current generation and document revision still
+match. Escape or failure keeps the unsaved graph and history unchanged.
+One successful swap is a normal graph Undo/Redo step.
+
+Currently the selectable subset is immediate recognized equation clauses
+with whitespace-only ambiguous gaps; comments between clauses are
+refused rather than misattached. This is not arbitrary match or binder
+insertion, and successful elaboration does not imply semantic equivalence
+under reordered overlapping patterns or guarantee external dependents.
+The actual regression moves independent cases in `Toolpaths.Face.inverse`,
+checks its original involution law, moves mathematical cases, and rejects
+an overlapping wildcard order with Lean's genuine redundant-alternative
+diagnostic. Exact ordinary export and downstream direct and stock builds
+are checked separately.
+
 ## Optional compact GID text
 
 Ordinary graph Save and the CLI writer default to readable indented GID.
 For native authoritative graphs, Save and the native worker/check transport
-instead use compact full cell IDs. This bypasses quadratic optional binder
-selection for large source graphs. The same grammar and exact graph
-roundtrip are proved by `GidText.load_writeCompactIds`; the regular
-reader accepts either representation. The CLI's explicit compact option
+use a compact local table of at most twelve aliases for the most frequently
+written cell IDs. The remaining references retain their full IDs. Selecting
+by frequency in one scan and sorting ties by ID avoids all-cell quadratic
+optional name discovery. Names come from stable ID suffixes, not frequency
+rank; colliding suffixes are extended or left as full IDs. This avoids
+large Git diffs when neighboring frequent IDs change rank. The same GID
+grammar and exact graph roundtrip are
+proved by `GidText.load_writeCompactSelective`; the regular reader also
+accepts older full-ID and human-named representations. The CLI's explicit compact option
 uses the same exact grammar without formatting indentation:
 
     .lake/build/bin/progred_lean import-authoritative Progred/Toolpaths.lean /tmp/Toolpaths.lean.gid --trusted --compact
     .lake/build/bin/progred_lean compact /tmp/Toolpaths.lean.gid /tmp/Toolpaths-compact.lean.gid
+    .lake/build/bin/progred_lean compact-selective /tmp/Toolpaths.lean.gid /tmp/Toolpaths-selective.lean.gid
 
-The snapshot `import` command also accepts `--compact`. Explicit conversion works on ordinary and authoritative GID files, does not execute Lean source, and refuses an existing destination. Compact input loads/checks/compiles normally; cell identities, positions, tokens, exact source bytes and complete compiler syntax are unchanged. Quoted text (including its own whitespace and escapes) is not reformatted. Normal editor Save may return an ordinary non-compiler compact file to pretty formatting; native authoritative Save uses the compact full-ID form. Compression is separate from this formatting option.
+The snapshot `import` command also accepts `--compact`. Explicit conversion works on ordinary and authoritative GID files, does not execute Lean source, and refuses an existing destination. Compact input loads/checks/compiles normally; cell identities, positions, tokens, exact source bytes and complete compiler syntax are unchanged. Quoted text (including its own whitespace and escapes) is not reformatted. Normal editor Save may return an ordinary non-compiler compact file to pretty formatting; native authoritative Save uses the selective compact form. The `compact-selective` command is an explicit lossless re-encoding, not a schema migration; existing inputs are unchanged. Compression is separate from this formatting option.
 
 ## Direct checked module artifact and mixed-source modules
 
@@ -112,7 +192,7 @@ When the .lean.gid is authoritative, keep no sibling .lean as competing compiler
 
 The native compiler writes ordinary Lean .olean/IR with the logical module identity stored in the GID, using Lean.writeModule and actual full command state. Ordinary external Lean text can import it. Upstream modules stay normal Lean text-built .olean files, without reencoding. The destination artifact tree must contain the ordinary upstream Progred package artifacts too: Lean chooses a package root by namespace, not a per-module fallback through later LEAN_PATH entries. Use a separate disposable complete artifact tree (copy original upstream artifacts except the replaced module), or a correctly managed package build tree. Do not overwrite a different module accidentally. The CLI refuses existing output paths.
 
-The same explicit CLI compile command accepts ordinary INPUT.lean with optional --root DIR, using Lean's normal source compiler frontend unchanged. The dedicated compiler-GID check/compile does not read a .lean copy or reparse source text. Existing source snapshots cannot be compiled directly; use import-authoritative instead. The [repository bootstrap](repository-bootstrap.md) now provides two real GID-authoritative implementation modules through a stock Lake build-only exact source intermediate. A direct GID-only Lake compiler with full native C/link artifact parity, live incremental compiler service, and arbitrary structural authoring remain follow-on steps.
+The same explicit CLI compile command accepts ordinary INPUT.lean with optional --root DIR, using Lean's normal source compiler frontend unchanged. The dedicated compiler-GID check/compile does not read a .lean copy or reparse source text. Existing source snapshots cannot be compiled directly; use import-authoritative instead. The [repository bootstrap](repository-bootstrap.md) now provides three real GID-authoritative implementation modules through a stock Lake build-only exact source intermediate. A direct GID-only Lake compiler with full native C/link artifact parity, live incremental compiler service, and arbitrary structural authoring remain follow-on steps.
 
 ## Optional stable-identity sidecar for ordinary Lean interchange
 
