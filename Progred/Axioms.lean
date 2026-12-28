@@ -1057,3 +1057,48 @@ or a new axiom. -/
 
 /-- info: 'Progred.IdealTimeline.insert_withinBudget' depends on axioms: [propext] -/
 #guard_msgs in #print axioms Progred.IdealTimeline.insert_withinBudget
+
+/-- info: 'Progred.KindAuthoring.labels_perm' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.KindAuthoring.labels_perm
+
+/-- info: 'Progred.KindAuthoring.instance_field' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.KindAuthoring.instance_field
+
+/-- info: 'Progred.KindAuthoring.instance_kind' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.KindAuthoring.instance_kind
+
+/-- info: 'Progred.KindAuthoring.definition_fields' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.KindAuthoring.definition_fields
+
+/-- info: 'Progred.KindAuthoring.definition_kind' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.KindAuthoring.definition_kind
+
+/-- info: 'Progred.KindAuthoring.preferParts_mem' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Progred.KindAuthoring.preferParts_mem
+
+/-- info: 'Progred.Model.defineKind_stale' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Model.defineKind_stale
+
+/-- info: 'Progred.Model.defineKind_readOnly' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Model.defineKind_readOnly
+
+
+/-- info: 'Progred.Model.defineKind_retargeted' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Model.defineKind_retargeted
+
+/-! ## View-local orbit and retained model-space lookup -/
+
+/-- info: 'Progred.OrbitCamera.of_home' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.OrbitCamera.of_home
+
+/-- info: 'Progred.OrbitSurface.find_key' depends on axioms: [propext] -/
+#guard_msgs in #print axioms Progred.OrbitSurface.find_key
+
+/-- info: 'Progred.Model.orbitView_doc' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Model.orbitView_doc
+
+/-- info: 'Progred.OrbitSurface.Surface.mesh_bytes' does not depend on any axioms -/
+#guard_msgs in #print axioms Progred.OrbitSurface.Surface.mesh_bytes
+
+/-- info: 'Progred.OrbitSurface.previousFor_key' depends on axioms: [propext] -/
+#guard_msgs in #print axioms Progred.OrbitSurface.previousFor_key

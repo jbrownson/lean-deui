@@ -883,7 +883,7 @@ theorem undo_after_save (m : Model) (path : String) (changes : List Change) (typ
 theorem save_err_keeps_dirty (m : Model) (path err : String) :
     let out := Protocol.saved m path (.error err)
     out.doc = m.doc ∧ out.dirty = m.dirty ∧ out.file = m.file ∧
-      out.saveAsked = none ∧ out.prompt = some (.path true (.of path) (some err)) :=
+      out.saveAsked = none ∧ out.prompt = some (.path .save (.of path) (some err)) :=
   Protocol.save_err_keeps_dirty m path err
 
 /-- **Failed open leaves the document untouched** and shows the error prompt. -/
@@ -891,7 +891,7 @@ theorem open_err_keeps_doc (m : Model) (path err : String) :
     let out := Protocol.opened m path (.error err)
     out.doc = m.doc ∧ out.dirty = m.dirty ∧ out.file = m.file ∧
       out.undo = m.undo ∧ out.redo = m.redo ∧
-      out.openAsked = none ∧ out.prompt = some (.path false (.of path) (some err)) :=
+      out.openAsked = none ∧ out.prompt = some (.path .open_ (.of path) (some err)) :=
   Protocol.open_err_keeps_doc m path err
 
 /-! ## Background evaluation and reuse of answers -/
@@ -997,7 +997,7 @@ theorem example_copy (r : Model.Reading) (m : Model) (doc : Document) :
       copy.undo = [] ∧ copy.redo = [] ∧ copy.selection = none ∧ copy.preset = .all ∧
       copy.stale = true ∧ copy.results = [] ∧ copy.layouts.val = [] ∧ copy.projectionErrors.val = [] ∧
       copy.openAsked = none ∧ copy.saveAsked = none ∧
-      (Model.perform r copy .save).prompt = some (.file true copy.suggestedSaveName false) :=
+      (Model.perform r copy .save).prompt = some (.file .save copy.suggestedSaveName false) :=
   ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 /-- If an example cannot be parsed, only the request is consumed. -/

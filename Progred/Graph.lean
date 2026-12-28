@@ -242,9 +242,9 @@ def rows (m : Model) : BrowseView → List Row
   | .outline => outline m
   | .sourceWorkspace =>
     m.sourceModules.map fun path => ⟨path,
-      (if path.endsWith ".lean.gid" then "Saved Lean GID" else "Lean source"), .openSource path, none⟩
+      (if path.endsWith ".lean.gid" then "Open saved GID" else "Import Lean source"), .openSource path, none⟩
   -- The path form's row is built in browseRows from the editable path.
-  | .sourceWorkspacePath | .sourceLoading _ _ => []
+  | .sourceWorkspacePath | .sourceLoading _ _ _ => []
   | .sourceFile path =>
     if m.nativeSource then
       [⟨"Trust & import source", "", .openSourceFile path, none⟩]
@@ -264,7 +264,7 @@ def rows (m : Model) : BrowseView → List Row
   | .libraryFile path =>
     (catalog m true).filter fun row => row.cell.any fun c => origin? m c == some path
   | .definition c steps => details m c steps
-  | .rename _ => []
+  | .rename _ | .defineKind _ _ _ => []
   | .references c =>
     (reachable m).filterMap fun u =>
       if u.cell != c then none else

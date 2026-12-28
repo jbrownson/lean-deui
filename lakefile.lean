@@ -378,3 +378,8 @@ lean_exe ideal_timeline_core_check where
 lean_exe ideal_timeline_editor_check where
   root := `Spike.IdealTimelineEditorCheck
   supportInterpreter := true
+
+/-- Native editor orbit, retained proxy and exact released-camera regression. -/
+lean_exe orbit_interaction_check where
+  root := `Spike.OrbitInteractionCheck
+  supportInterpreter := true

@@ -234,7 +234,7 @@ def menuBar (l : Look) (width : Pixels) (m : Model) (barHeight : Nat) : Box Targ
   let context := match m.focus.map (·.place.start) with
     | some (.cell c) => if (m.doc.definition? c).isSome then "Focused entry" else "Focused entry · read-only"
     | _ => if (LeanData.importProblem? m.doc).isSome then "Source snapshot · direct check unavailable"
-      else if m.file.isNone && LeanData.isAuthoritative m.doc then "Authoritative Lean · unsaved GID"
+      else if m.file.isNone && LeanData.isAuthoritative m.doc then "Imported Lean · unsaved GID"
       else if m.file.isNone && source.isSome then "Imported Lean · unsaved GID"
       else if m.file.isNone then (if m.doc.root.isNone then "New document" else "Unsaved graph") else if m.dirty then "Edited" else ""
   let context := if m.dirty && context != "Edited" then
@@ -468,7 +468,7 @@ rows as fit. The footer and extra padding yield to the first result. -/
 def browserCapacity (l : Look) (height : Pixels) (view : BrowseView) : Nat :=
   let row := bandHeight l 26 + (if showLocation l height view then bandHeight l 20 else 0)
   let room := if view == .sourceWorkspace || view == .sourceWorkspacePath ||
-      (view matches .sourceFile _ | .sourceLoading _ _) || view.isCheck then browserRoom l height - l.density.px 52
+      (view matches .sourceFile _ | .sourceLoading _ _ _) || view.isCheck then browserRoom l height - l.density.px 52
     else browserRoom l height
   min 12 (max 1 (room.count / row.count))
 
@@ -489,7 +489,7 @@ def browserCard (l : Look) (width height : Pixels) (m : Model) (b : Browser) : B
     | .sourceWorkspace => "Lean workspace"
     | .sourceWorkspacePath => "Open Lean workspace"
     | .sourceFile path => "Import " ++ Model.nameOf path
-    | .sourceLoading label _ => "Opening " ++ Model.nameOf label
+    | .sourceLoading intent label _ => (if intent == .import_ then "Importing " else "Opening ") ++ Model.nameOf label
     | .checkLean => "Check current authoritative GID"
     | .checkResults report => Graph.checkTitle report
     | .checkDiagnostic report index =>
@@ -503,17 +503,18 @@ def browserCard (l : Look) (width height : Pixels) (m : Model) (b : Browser) : B
       if steps.isEmpty then name ++ "  ·  " ++ origin ++ " " ++ c.short
       else name ++ "  /  " ++ (((m.doc.lookup? m.library c).bind (·.at? steps)).map (Graph.summary m)).getD "—"
     | .rename _ => "Rename"
+    | .defineKind _ _ _ => "Create kind"
     | .references c => "References to " ++ m.doc.shown m.library c
   let gap := d.px 4
   let back := if b.history.isEmpty && (b.view == .catalog || b.view == .outline || b.view == .sourceWorkspace ||
-    b.view == .sourceWorkspacePath || (b.view matches .sourceFile _ | .sourceLoading _ _) || b.view == .checkLean ||
+    b.view == .sourceWorkspacePath || (b.view matches .sourceFile _ | .sourceLoading _ _ _) || b.view == .checkLean ||
     (b.view matches .checkResults _))
     then [] else [("Back", Model.browserBack)]
   let buttons := if b.view == .catalog then [("Libraries", Model.browserLibraries)]
     else if b.view == .libraries then [("All", Model.browserCatalog)]
     else if b.view == .sourceWorkspace then [("Change folder", Model.browserSourceFolder)] else []
   let actions := back ++ buttons ++ [(if b.view == .checkLean || b.view == .sourceWorkspacePath ||
-    (b.view matches .sourceFile _ | .sourceLoading _ _) then "Cancel" else "Close", Prompt.cancelTag)]
+    (b.view matches .sourceFile _ | .sourceLoading _ _ _) then "Cancel" else "Close", Prompt.cancelTag)]
   let limit := Pixels.ofDevice ((inside.count - (actions.length - 1) * gap.count) / actions.length)
   let controls := actions.map fun (text, tag) => button l text tag false limit
   let controlsWidth := (Extent.beside .baseline gap (Box.naturals controls)).width
@@ -539,14 +540,14 @@ def browserCard (l : Look) (width height : Pixels) (m : Model) (b : Browser) : B
   let entries := if rows.isEmpty then
       [l.band inside 26 fun _ =>
         [l.words (d.px 8) .dim (if b.query.text.isEmpty then
-          if b.view matches .sourceLoading _ _ then "Reading graph…"
+          if b.view matches .sourceLoading _ _ _ then "Reading graph…"
           else if b.view matches .checkResults _ then "No diagnostics" else "No entries"
         else "No matches")]]
     else ((rows.drop first).take capacity).zipIdx.map fun (row, i) => line row (first + i)
   let count := if rows.isEmpty then "0" else s!"{b.choice + 1} / {rows.length}"
   let hint := if b.view == .sourceWorkspace then "Type to filter · ↑ ↓ select · Return open · Esc close"
     else if b.view == .sourceWorkspacePath then "Enter a folder path · Return to trust · Esc cancel"
-    else if b.view matches .sourceLoading _ _ then "Esc cancel"
+    else if b.view matches .sourceLoading _ _ _ then "Esc cancel"
     else if b.view matches .sourceFile _ then "Return to import · Esc cancel"
     else if b.view == .checkLean then "Return to check · Esc cancel"
     else if b.view.isCheck then "Type to filter · ↑ ↓ select · Return open · Esc close"
@@ -555,11 +556,11 @@ def browserCard (l : Look) (width height : Pixels) (m : Model) (b : Browser) : B
     l.band inside 20 fun _ => [l.words 0 .dim (shortened l inside text)]
   let notice := match b.view with
     | .sourceWorkspace => [note (m.sourceFolder.getD "Trusted local folder"),
-      note "Lean source imports as a compiler graph; saved GIDs reopen unchanged."]
+      note "Import ordinary Lean into a new graph; open saved GIDs unchanged."]
     | .sourceWorkspacePath => [note "Choose a local folder you trust.",
       note "Importing its Lean modules can execute compile-time code."]
-    | .sourceFile path => [note path, note "Only import source you trust: Lean can execute compile-time code."]
-    | .sourceLoading label _ => [note label, note "Cancel keeps the current document and its edits."]
+    | .sourceFile path => [note path, note "Import creates a new graph. Lean can execute trusted compile-time code."]
+    | .sourceLoading _ label _ => [note label, note "Cancel keeps the current document and its edits."]
     | .outline => (LeanData.importProblem? m.doc).toList.map (fun problem =>
       note ("Reading snapshot · " ++ problem))
     | .checkLean =>
@@ -615,12 +616,22 @@ def promptCard (l : Look) (width height : Pixels) (m : Model) (p : Prompt) : Opt
       let title := "Rename everywhere · " ++ m.doc.shown m.library c
       let header := if b.query.text.trimAscii.isEmpty then message "Enter a name" .error else message title .ink
       some (card [header, pathField l inside b.query, buttons "Rename"])
+    | .defineKind _ _ expected =>
+      let count := (KindAuthoring.fields? expected).map (·.size) |>.getD 0
+      let header := message "Create reusable kind" .ink
+      let details := if short then [] else
+        [message s!"Reuse {count} existing field identities; this record becomes its first instance." .dim]
+      let status := b.problem.toList.map (message · .error)
+      some (card ([header] ++ details ++ [pathField l inside b.query] ++ status ++ [buttons "Create kind"]))
     | _ => some (browserCard l width height m b)
   | .path saving typed problem =>
-    let title := if saving then (if narrow then "Save as" else "Save the document as") else "Open a file"
+    let title := match saving with
+      | .save => if narrow then "Save as" else "Save the document as"
+      | .open_ => "Open a graph"
+      | .import_ => "Import source"
     let header := if short && problem.isSome then message (problem.getD "") .error else message title .ink
     let errors := if short then [] else [message (problem.getD "") .error]
-    some (card ([header, pathField l inside typed] ++ errors ++ [buttons (if saving then "Save" else "Open")]))
+    some (card ([header, pathField l inside typed] ++ errors ++ [buttons saving.title]))
   | .appendNat draft =>
     let gap := d.px 6
     let limit := (inside - gap).half

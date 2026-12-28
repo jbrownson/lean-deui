@@ -1052,7 +1052,7 @@ theorem perform_valid (r : Model.Reading) (m : Model) (c : Command) (hmenu : m.m
     cases m.dirty with
     | true => exact ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun _ => Or.inl hmenu⟩
     | false => exact ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun _ => Or.inl hmenu⟩
-  | sourceWorkspace =>
+  | sourceWorkspace | import_ =>
     simp only [Model.perform]
     split
     · exact ValidStep.refl m
@@ -1061,6 +1061,16 @@ theorem perform_valid (r : Model.Reading) (m : Model) (c : Command) (hmenu : m.m
     simp only [Model.perform]
     split
     · exact ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun _ => Or.inl hmenu⟩
+    · exact ValidStep.refl m
+  | defineKind =>
+    simp only [Model.perform]
+    split
+    · exact ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun _ => Or.inl hmenu⟩
+    · exact ValidStep.refl m
+  | editKind =>
+    simp only [Model.perform]
+    split
+    · exact (visit_silent r m _ _).toValid
     · exact ValidStep.refl m
   | quit =>
     unfold Model.perform
@@ -1545,6 +1555,36 @@ private theorem renameDefinition_valid (m : Model) (c : CellId) (name : String) 
     exact ⟨hv.base, hv.accounted.after ⟨rfl, fun _ => rfl, rfl⟩ rfl rfl, (fun _ ht => by cases ht),
       hv.askedFirst, fun _ => Or.inr rfl⟩
 
+private theorem defineKind_valid (m : Model) (b : Browser) (path : Path) (place : Location) (expected : Value)
+    (hp : m.prompt = some (.browse b)) :
+    ValidStep m (m.defineKind b path place expected) := by
+  have refuse (message : String) :
+      ValidStep m {m with prompt := some (.browse {b with problem := some message})} := by
+    refine ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun ho => ?_⟩
+    rcases ho with hm | hpn
+    · exact Or.inl hm
+    · rw [hp] at hpn; cases hpn
+  unfold Model.defineKind
+  dsimp only
+  split
+  · exact refuse _
+  split
+  · exact refuse _
+  split
+  · exact refuse _
+  · apply withFresh_valid
+    intro id next
+    split
+    · exact ValidStep.refl next
+    split
+    · exact ValidStep.refl next
+    · rename_i made hw
+      let here := if path.getLast? == some .follow &&
+          next.selection.map (·.path) == some path.dropLast then path.dropLast else path
+      have hv := write_false_fold_valid hw (rest_silent made here).toFold
+      exact ⟨hv.base, hv.accounted.after ⟨rfl, fun _ => rfl, rfl⟩ rfl rfl,
+        (fun _ ht => by cases ht), hv.askedFirst, fun _ => Or.inr rfl⟩
+
 theorem promptAccepted_valid (m : Model) (p : Prompt) (hp : m.prompt = some p) :
     ValidStep m (Model.promptAccepted m p) := by
   cases p with
@@ -1552,15 +1592,14 @@ theorem promptAccepted_valid (m : Model) (p : Prompt) (hp : m.prompt = some p) :
     simp only [Model.promptAccepted]
     split
     · exact renameDefinition_valid m _ _
+    · exact defineKind_valid m b _ _ _ hp
     · exact ValidStep.refl m
   | file _ _ _ => exact ValidStep.refl m
-  | path saving typed _ =>
-    show ValidStep m (if typed.text.isEmpty then m else if saving then { m with saveAsked := some typed.text } else { m with openAsked := some (.file typed.text) })
+  | path intent typed _ =>
+    simp only [Model.promptAccepted]
     split
     · exact ValidStep.refl m
-    · split
-      · exact ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun ho => ho⟩
-      · exact ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun ho => ho⟩
+    · cases intent <;> exact ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun ho => ho⟩
   | appendNat draft =>
     simp only [Model.promptAccepted]
     split
@@ -1581,7 +1620,7 @@ theorem promptAccepted_valid (m : Model) (p : Prompt) (hp : m.prompt = some p) :
       refine ⟨rfl, .new rfl rfl rfl (Or.inr ⟨_, hp⟩), fun _ ht => by simp [Model.discarding, Model.opened] at ht, ?_, ?_⟩
       · intro _ hpn _; rw [hp] at hpn; cases hpn
       · intro _; exact Or.inr rfl
-    | open_ | «example» _ | sourceWorkspace =>
+    | open_ | import_ | «example» _ | sourceWorkspace =>
       refine ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, ?_, ?_⟩
       · intro _ hpn _; rw [hp] at hpn; cases hpn
       · intro ho; exact Or.inl (hmenu ho)
@@ -1590,7 +1629,7 @@ theorem promptAccepted_valid (m : Model) (p : Prompt) (hp : m.prompt = some p) :
       · intro _ hpn _; rw [hp] at hpn; cases hpn
       · intro _; exact Or.inr rfl
     | save | saveAs | undo | redo | cut | copy | paste
-    | goBack | goDefinition | fieldDefinition | findUses | browseCells | appendNat | browseOutline | checkLean
+    | goBack | goDefinition | fieldDefinition | findUses | browseCells | appendNat | browseOutline | checkLean | defineKind | editKind
     | selectParent | selectAll | collapse | expand | toggleProjection | presetAll | presetPlain | presetRaw | openBeside | splitPane | switchPane =>
       refine ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, ?_, ?_⟩
       · intro _ hpn _; rw [hp] at hpn; cases hpn

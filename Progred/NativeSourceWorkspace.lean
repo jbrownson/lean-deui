@@ -304,7 +304,7 @@ private unsafe def loadFile (path : String) : IO OpenedSource := do
   let absolute ← IO.FS.realPath ⟨path⟩
   unless absolute.toString.endsWith ".lean" do throw (IO.userError "Choose a Lean source file")
   let here ← IO.FS.realPath (← IO.currentDir)
-  -- Ordinary Open within the launched checkout keeps its logical
+  -- File Import within the launched checkout keeps its logical
   -- project module identity. Otherwise its parent is the standalone root.
   let root ← if (← Lean.searchModuleNameOfFileName absolute [here]).isSome then
     pure here
@@ -313,7 +313,7 @@ private unsafe def loadFile (path : String) : IO OpenedSource := do
     | none => throw (IO.userError "Source file has no containing folder")
   return ⟨← importExact absolute root absolute.toString,none,{}⟩
 
-/-- Ordinary File > Open imports one Lean file, independent of workspace
+/-- Explicit File > Import imports one Lean file, independent of workspace
 trust, as a new untitled graph. The existing trust card must match. -/
 unsafe def respondFile (m : Model) : IO Model := do
   let some (.sourceFile path) := m.openAsked | return m
@@ -325,12 +325,13 @@ unsafe def respondFile (m : Model) : IO Model := do
 /-- One explicitly authorized current source open, never a document
     mutation until its native worker has produced an exact graph. -/
 structure SourceJob where
+  intent : FileIntent
   label : String
   generation : Nat
   prior : Browser
   load : IO OpenedSource
 
-def SourceJob.view (job : SourceJob) : BrowseView := .sourceLoading job.label job.generation
+def SourceJob.view (job : SourceJob) : BrowseView := .sourceLoading job.intent job.label job.generation
 
 def SourceJob.current (job : SourceJob) (m : Model) : Bool :=
   match m.prompt with
@@ -357,9 +358,9 @@ def SourceWork.busy (work : SourceWork) : IO Bool := do
   return (← work.running.get).isSome || (← work.queued.get).isSome
 
 def SourceWork.begin (work : SourceWork) (m : Model) (prior : Browser)
-    (label : String) (load : IO OpenedSource) : IO Model := do
+    (intent : FileIntent) (label : String) (load : IO OpenedSource) : IO Model := do
   let generation ← work.next.modifyGet (fun n => (n,n+1))
-  let job : SourceJob := ⟨label,generation,prior,load⟩
+  let job : SourceJob := ⟨intent,label,generation,prior,load⟩
   work.queued.set (some job)
   return { m with
     openAsked := none
@@ -415,13 +416,13 @@ unsafe def withWorkspace (held : IO.Ref (Option Workspace)) (work : SourceWork)
       | some (.sourceFile path) =>
         match current.prompt with
         | some (.browse b) =>
-          if fileRequestValid current b path then work.begin current b path (loadFile path)
+          if fileRequestValid current b path then work.begin current b .import_ path (loadFile path)
           else pure { current with openAsked := none }
         | _ => pure { current with openAsked := none }
       | some (.source path) =>
         match (← held.get),current.prompt with
         | some ws,some (.browse b) =>
-          if workspaceRequestValid ws current b path then work.begin current b path (loadWorkspace ws path)
+          if workspaceRequestValid ws current b path then work.begin current b (if path.endsWith ".lean.gid" then .open_ else .import_) path (loadWorkspace ws path)
           else pure (failure current b "The module is not in this trusted workspace")
         | _,_ => pure { current with openAsked := none }
       | _ => if polled then pure current else return ← give.respond m

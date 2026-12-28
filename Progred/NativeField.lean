@@ -1,6 +1,7 @@
 import Progred.Prelude
 import Progred.ProgressiveRaster
 import Progred.NativeExactField
+import Progred.OrbitSurface
 
 /-! Native geometry is an explicitly effectful renderer, never the field's
 logical value. A failure or unavailable backend falls back to the pure Lean
@@ -79,13 +80,13 @@ structure Progress where
   isCurrent : IO Bool
   publish : Nat → Nat → List Graphic → IO Unit
 
-private def progressiveFallbackSamples (r : Prelude.AnalyticFieldRequest) (p : Progress) :
+private def progressiveFallbackSamples (r : Prelude.AnalyticFieldRequest) (p : Progress) (angles : OrbitAngles := .home) :
     IO (Option (List Graphic × Option (Array (Option ProgressiveRaster.Lighting)))) := do
   let n := fallbackResolution r
   if !(← p.isCurrent) then return none
   let prepared ← NativeExactField.prepare r.field
   if !(← p.isCurrent) then return none
-  let some initial := ProgressiveRaster.start p.generation (prepared.getD r.field.run) r.size r.material n
+  let some initial := ProgressiveRaster.start p.generation (prepared.getD r.field.run) r.size r.material n (OrbitCamera.of angles)
     | return some (fallback r,none)
   let mut state := initial
   for _ in [:5] do
@@ -133,13 +134,14 @@ structure AnalyticLightKey where
   sizeBits : UInt64
   requestedResolution : Nat
   resolution : Nat
-  -- This private in-process memo has one fixed backend/camera/lattice
+  angles : OrbitAngles
+  -- The exact camera is keyed separately; this memo has one backend/lattice
   -- policy. Include its identity explicitly; no disk cache/version mixing.
   policy : String
   deriving DecidableEq
 
-def AnalyticLightKey.of (r : Prelude.AnalyticFieldRequest) : AnalyticLightKey :=
-  ⟨Symbolic.exportExpr r.field.expression,r.size.toBits,r.resolution,fallbackResolution r,
+def AnalyticLightKey.of (r : Prelude.AnalyticFieldRequest) (angles : OrbitAngles := .home) : AnalyticLightKey :=
+  ⟨Symbolic.exportExpr r.field.expression,r.size.toBits,r.resolution,fallbackResolution r,angles,
     "exact-f64-orthographic-trace32-bisect10-central-normal-fixed-light-v3"⟩
 
 structure AnalyticLightMemo where
@@ -148,9 +150,9 @@ structure AnalyticLightMemo where
   misses : Nat := 0
 
 private def fallbackCached (m : AnalyticLightMemo) (r : Prelude.AnalyticFieldRequest)
-    (p : Progress) : IO (Option (List Graphic × AnalyticLightMemo)) := do
+    (p : Progress) (angles : OrbitAngles := .home) : IO (Option (List Graphic × AnalyticLightMemo)) := do
   if !(← p.isCurrent) then return none
-  let key := AnalyticLightKey.of r
+  let key := AnalyticLightKey.of r angles
   let retain := decide (key.graph.length ≤ 262144 ∧
     8 ≤ key.resolution ∧ key.resolution ≤ 512 ∧ key.resolution % 8 = 0)
   if retain then
@@ -162,7 +164,7 @@ private def fallbackCached (m : AnalyticLightMemo) (r : Prelude.AnalyticFieldReq
           let rest := m.entries.filter (fun e => decide (e.1 ≠ key))
           return some ([image,progressiveLabel,qualityBadge r.resolution key.resolution],
             {m with entries := ((key,lights)::rest).take 2, hits := m.hits+1})
-  let some (gs,samples) ← progressiveFallbackSamples r p | return none
+  let some (gs,samples) ← progressiveFallbackSamples r p angles | return none
   if !(← p.isCurrent) then return none
   if retain then
     if let some lights := samples then
@@ -197,5 +199,42 @@ def fulfillCached (r : Prelude.AnalyticFieldRequest) (memo : AnalyticLightMemo)
     if gs.length == 1 && (gs.head! matches .raster ..) then
       (gs ++ [qualityBadge r.resolution r.resolution],next)
     else (gs,next)
+
+/-- A non-default camera cannot use the fixed-camera optional Fidget ABI.
+Every final pixel is traced by the same reference ray kernel at the requested
+camera; default view preserves the original exact/Fidget path. -/
+def fulfillOrbitCached (r : Prelude.AnalyticFieldRequest) (memo : AnalyticLightMemo)
+    (progress : Option Progress) (angles : OrbitAngles) :
+    IO (Option (List Graphic × AnalyticLightMemo)) := do
+  if angles.defaultView then return ← fulfillCached r memo progress
+  let p := progress.getD ⟨0,pure true,fun _ _ _ => pure ()⟩
+  if !(← p.isCurrent) then return none
+  if !valid r then return some (invalid,memo)
+  fallbackCached memo r p angles
+
+/-- If a sampled proxy is unavailable or a cap is exceeded, active motion
+uses a small independent exact-ray draft, never an incorrect final. -/
+def orbitDraft (r : Prelude.AnalyticFieldRequest) (angles : OrbitAngles)
+    (surface : Option OrbitSurface.Surface) (live : IO Bool) : IO (Option (List Graphic)) := do
+  if !(← live) then return none
+  if !valid r then return some invalid
+  let camera := OrbitCamera.of angles
+  let proxySize := min 288 (fallbackResolution r)
+  if let some s := surface then
+    if let some bytes ← s.draw camera r.material proxySize then
+      if !(← live) then return none
+      if let some image := Prelude.compactRaster 0 0 360 360 proxySize proxySize bytes then
+        return some [image,.label (8*16) (17*16) "Mesh preview · release for detail" 11 0xd4e6f0]
+  let f := (← NativeExactField.prepare r.field).getD r.field.run
+  let n := min 32 r.resolution
+  let k := ProgressiveRaster.Kernel.of f r.size r.material n camera
+  let mut lights := #[]
+  for j in [:n] do
+    if !(← live) then return none
+    for i in [:n] do lights := lights.push (k.sampleLight i j)
+  let bytes := ProgressiveRaster.recolor lights r.material
+  if !(← live) then return none
+  let some image := Prelude.compactRaster 0 0 360 360 n n bytes | return some invalid
+  return some [image,.label (8*16) (17*16) s!"Ray draft · {n}² · release for detail" 11 0xd4e6f0]
 
 end Progred.NativeField

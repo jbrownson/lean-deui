@@ -1,4 +1,4 @@
-import Progred.CAD
+import Progred.OrbitCamera
 
 /-! Isolated nested sampling of the *final* Lean raster pixel centres.
 No independent low-resolution camera, no geometry approximation in the
@@ -17,10 +17,10 @@ structure Kernel where
   light : CAD.Point
   base : CAD.Point
 
-def Kernel.of (f : CAD.Field) (size : Float) (material : String) (n : Nat) : Kernel :=
+def Kernel.of (f : CAD.Field) (size : Float) (material : String) (n : Nat)
+    (camera : OrbitCamera := .home) : Kernel :=
   let side := size*1.52
-  ⟨f,size,side,side/n.toFloat,⟨0.577350269,0.577350269,0.577350269⟩,
-    ⟨0.707106781,-0.707106781,0⟩,⟨-0.40824829,-0.40824829,0.81649658⟩,
+  ⟨f,size,side,side/n.toFloat,camera.direction,camera.right,camera.up,
     (CAD.Point.mk 0.25 0.55 0.85).normalized,CAD.materialColor material⟩
 
 /-- Color-independent part of the original pure Lean shading. Retain the
@@ -99,11 +99,11 @@ structure State where
   lights : Array (Option Lighting)
 
 @[noinline] def start (gen : Nat) (f : CAD.Field) (size : Float) (material : String)
-    (n : Nat) : Option State := Id.run do
+    (n : Nat) (camera : OrbitCamera := .home) : Option State := Id.run do
   if !CAD.finite size || !(size > 0) || n < 8 || n > 512 then return none
   let mut mask := ByteArray.empty
   for _ in [:n*n] do mask := mask.push 0
-  return some ⟨gen,Kernel.of f size material n,n,(if n ≥ 256 then 16 else 8),0,0,0,
+  return some ⟨gen,Kernel.of f size material n camera,n,(if n ≥ 256 then 16 else 8),0,0,0,
     Array.replicate (n*n) none,mask,Array.replicate (n*n) none⟩
 
 def State.width (s : State) : Nat := (s.n+s.stride-1-(2%s.stride))/s.stride

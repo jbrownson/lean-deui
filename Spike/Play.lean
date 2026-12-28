@@ -5,6 +5,7 @@ import Spike.Walk
 import Progred.Outside
 import Spike.Script
 import Spike.Shown
+import Deui.WebWire
 
 /-! Plays keys through the editor with no window, printing what it would
 show: what's drawn, as text, the selection, and the offers; and what's
@@ -67,6 +68,7 @@ def show_ (w : Boxed.Window) : IO Unit := do
   | some (.browse b) =>
     let rows := model.browseRows b
     if let .rename c := b.view then IO.println s!"  rename {model.doc.shown model.library c} to {b.query.text}"
+    else if b.view matches .defineKind _ _ _ then IO.println s!"  create kind {b.query.text}"
     else IO.println s!"  browser: {b.query.text} ({rows.length})"
     for (row, i) in (rows.drop (b.choice - 3) |>.take 8).zipIdx (b.choice - 3) do
       let detail := match row.target with
@@ -76,11 +78,11 @@ def show_ (w : Boxed.Window) : IO Unit := do
         | _ => row.detail
       IO.println s!"  {if i == b.choice then ">" else " "} {row.name}   {detail}"
   | some (.path saving typed problem) =>
-    IO.println s!"  prompt: {if saving then "save as" else "open"} \"{(typed.text.take typed.caret).toString}|{(typed.text.drop typed.caret).toString}\"{(problem.map (" (" ++ · ++ ")")).getD ""}"
+    IO.println s!"  prompt: {saving.verb} \"{(typed.text.take typed.caret).toString}|{(typed.text.drop typed.caret).toString}\"{(problem.map (" (" ++ · ++ ")")).getD ""}"
   | some (.appendNat draft) =>
     IO.println s!"  prompt: append Nat {draft.name.text}; {if draft.mode == .number then "literal" else "successor"} {draft.body.text}{(draft.problem.map (" (" ++ · ++ ")")).getD ""}"
   | some (.discard then_ _) => IO.println s!"  prompt: discard the changes, for {then_.label}?"
-  | some (.file saving from_ _) => IO.println s!"  prompt: the platform's dialog, to {if saving then "save" else "open"}, from \"{from_}\""
+  | some (.file saving from_ _) => IO.println s!"  prompt: the platform's dialog, to {saving.verb}, from \"{from_}\""
   | none => pure ()
   if let some file := model.file then
     IO.println s!"  file: {file}{if model.dirty then ", changed" else ""}"
@@ -809,7 +811,7 @@ private unsafe def checkStorage (check : Bool → String → IO Unit) : IO Unit 
   check (committed.composition.isNone && committed.m.doc.root.bind Value.text? == some "日本" &&
     committed.m.undo.length == 1 && sameDocument committed.m.undone.doc w.m.doc)
     "Commit composed text exactly once"
-  let path := unseen {prompt := some (.path true (.of "x") none)}
+  let path := unseen {prompt := some (.path .save (.of "x") none)}
   for target in [path, unseen m] do
     let preview := target.input (.preedit "日" 1 0)
     check (preview.inputAt.isSome && preview.compositionScene.isSome &&
@@ -1895,6 +1897,196 @@ private def checkAuthoring (check : Bool → String → IO Unit) (text : Boxed.W
   check (sameDocument both.m.doc changed.m.doc && (text changed).contains "\"Design\"⇒\"Ravi\"" &&
     (text changed).contains "\"Implement\"⇒\"Jo\"") "Reopening picks up a new layout without editing the instances"
 
+/-- Work from an empty native editor, with no pre-authored schema, through
+a field survey notebook. The kind, its projection and all instances are
+made by ordinary actual inputs. Optional scene packets are the exact
+native laid-out scene, not a reconstruction of the domain. -/
+private def checkKindAuthoring (check : Bool → String → IO Unit) (text : Boxed.Window → String)
+    (play : Boxed.Window → String → IO Boxed.Window) (blank : Boxed.Window)
+    (out : Option System.FilePath := none) : IO Unit := do
+  let snap (name : String) (w : Boxed.Window) : IO Unit := do
+    if let some dir := out then
+      IO.FS.createDirAll dir
+      IO.FS.writeFile (dir / (name ++ "-scene.json")) (WebWire.resetPacket w.scene Editor.paper).compress
+  let click (w : Boxed.Window) (target : Boxed.Target) : IO Boxed.Window := do
+    let some (p, room) := w.laid.roomOf target | throw (IO.userError s!"Missing actual target")
+    let point : Point := ⟨p.x + room.width.half, p.y⟩
+    check (w.laid.targetAt point == some target) "Authoring pointer didn't hit intended target"
+    play w (tap point)
+  let menu (w : Boxed.Window) (command : Command) : IO Boxed.Window := do
+    let some index := Menu.all.findIdx? (·.commands.contains command)
+      | throw (IO.userError "Missing command menu")
+    let some row := Menu.all[index]?.bind (fun m => m.commands.findIdx? (· == command))
+      | throw (IO.userError "Missing command row")
+    click (← click w (.menu index)) (.menu (Menu.entryTag + row))
+  let raw ← play blank (r#"%1100,760 <tab> <enter> "Trail <space> survey <enter> <enter> { "# ++
+    r#"stop <enter> "Creek <space> crossing <enter> <enter> minutes <enter> 30 <enter> "# ++
+    r#"<enter> gear <enter> [ "Tripod <enter> <enter> "Tape <enter> <c-u> <c-u>"#)
+  let some (path, place, expected) := raw.m.kindDraft?
+    | throw (IO.userError "The raw record must be ready to introduce a kind")
+  let some fields := KindAuthoring.fields? expected
+    | throw (IO.userError "Wrong starting record")
+  let keys := KindAuthoring.labels (raw.m.doc.lookup? raw.m.library) fields
+  let [gear, minutes, stop] := keys | throw (IO.userError "Three original field IDs expected")
+  check ((keys.map (raw.m.doc.shown raw.m.library)) == ["gear","minutes","stop"] &&
+    (match expected.field? gear with
+      | some (.list items) => items.toList.map Prod.snd == [.text "Tripod", .text "Tape"]
+      | _ => false) &&
+    raw.m.can .defineKind && !raw.m.can .editKind) "Starting structure is untyped data with independently named cells"
+  snap "01-ad-hoc" raw
+  let draft ← menu raw .defineKind
+  check (draft.m.prompt matches some (.browse {view := .defineKind _ _ _, ..})) "Actual Edit menu opens kind draft"
+  let invalid ← play draft "<enter>"
+  check (sameDocument invalid.m.doc raw.m.doc && invalid.m.undo.length == raw.m.undo.length &&
+    (invalid.m.prompt matches some (.browse {problem := some _, ..}))) "Blank name is refused without a write"
+  let canceled ← play invalid "Stop <esc>"
+  check (sameDocument canceled.m.doc raw.m.doc && canceled.m.undo.length == raw.m.undo.length &&
+    canceled.m.prompt.isNone) "Cancellation doesn't create a definition"
+  let typed ← play draft "Stop"
+  snap "02-create-kind" typed
+  let created ← click typed (.prompt Prompt.acceptTag)
+  let some kind := (created.m.at? path).bind Value.kind? | throw (IO.userError "Missing created kind")
+  let some changed := raw.m.doc.set path (KindAuthoring.firstInstance fields kind)
+    | throw (IO.userError "Fixture shouldn't refuse write")
+  let definition := KindAuthoring.definition (raw.m.doc.lookup? raw.m.library) "Stop" fields
+  let target := {changed with cells := changed.cells.insert kind definition}
+  check (created.m.prompt.isNone && created.m.undo.length == raw.m.undo.length + 1 &&
+    sameDocument created.m.doc target && created.m.fieldsOf kind == keys &&
+    created.m.can .editKind && !created.m.can .defineKind) "Exactly one kind, plus an isa on the selected record, in one undo step"
+  let takenBack ← play created "<c-z>"
+  check (sameDocument takenBack.m.doc raw.m.doc &&
+    takenBack.m.can .defineKind && takenBack.m.doc.definition? kind == none) "Undo recovers original untyped record and removes the new kind"
+  let madeAgain ← play takenBack "<c-s-z>"
+  check (sameDocument madeAgain.m.doc created.m.doc && madeAgain.m.fieldsOf kind == keys) "Redo keeps exact kind ID and field IDs"
+  snap "03-first-instance" madeAgain
+
+  -- Other records using these same labels do not acquire a kind by magic.
+  let duplicate ← play raw "<c-c> <enter> <c-v>"
+  let some peer := duplicate.m.selection.map (·.path) | throw (IO.userError "Copied record not selected")
+  check (peer != path && duplicate.m.at? peer == some expected) "Duplicate retains actual source labels"
+  let p ← firstTextPoint duplicate (.text "Creek crossing")
+  let onFirst ← play duplicate (tap p ++ " <c-u> <c-s-d> Stop <enter>")
+  check (onFirst.m.at? peer == some expected && ((onFirst.m.at? path).bind Value.kind?).isSome)
+    "No matching shape is silently retyped by kind authoring"
+
+  -- Shared cell references must keep their identity, including a folded
+  -- occurrence where the followed definition itself has no drawn mark.
+  let shared ← play blank (r#"<tab> <enter> ( <c-enter> { stop <enter> "Creek <enter> "# ++
+    "<enter> name <enter> Site <enter> <c-u> <c-u> <c-c> <enter> <c-v>")
+  let folded ← play shared "<space>"
+  let some refPath := folded.m.selection.map (·.path) | throw (IO.userError "Shared cell missing")
+  let some (.cell sharedId) := folded.m.at? refPath | throw (IO.userError "Not an actual shared reference")
+  let some beforeShared := folded.m.doc.definition? sharedId | throw (IO.userError "Shared data missing")
+  let some (sharedPath, sharedPlace, sharedExpected) := folded.m.kindDraft?
+    | throw (IO.userError "No shared kind draft")
+  let other ← CellId.new
+  let fresh ← CellId.new
+  let some changedReference := folded.m.doc.set refPath (.cell other)
+    | throw (IO.userError "Fixture couldn't retarget reference")
+  let changedReference := {changedReference with cells := changedReference.cells.insert other sharedExpected}
+  let retargeted : Model := {doc := changedReference, ids := [fresh]}
+  let request : Browser := {view := .defineKind sharedPath sharedPlace sharedExpected, query := .of "Place"}
+  let stale := retargeted.defineKind request sharedPath sharedPlace sharedExpected
+  check (retargeted.at? sharedPath == some sharedExpected &&
+    retargeted.doc.location? sharedPath != some sharedPlace &&
+    sameDocument stale.doc retargeted.doc && stale.undo.isEmpty &&
+    (stale.prompt matches some (.browse {problem := some _, ..})))
+    "Same-valued retargeting is stale by storage identity, not merely by value"
+  let wasShared ← play folded "<c-s-d> Place <enter>"
+  let some sharedKind := (wasShared.m.doc.definition? sharedId).bind Value.kind?
+    | throw (IO.userError "Shared definition was not kinded")
+  let some sharedFields := KindAuthoring.fields? beforeShared
+    | throw (IO.userError "Shared fixture wasn't an untyped record")
+  check (wasShared.m.doc.root == folded.m.doc.root &&
+    wasShared.m.doc.definition? sharedId == some (KindAuthoring.firstInstance sharedFields sharedKind) &&
+    wasShared.m.selection.map (·.path) == some refPath && wasShared.m.undo.length == folded.m.undo.length + 1)
+    "Both references still name their original shared cell; keep the folded selection drawn"
+  let sharedFocus ← play wasShared "<c-s-p>"
+  check (sharedFocus.m.focus.any (·.place == ⟨.cell sharedKind, []⟩) &&
+    sameDocument sharedFocus.m.doc wasShared.m.doc) "A folded reference reaches the actual newly authored kind"
+  let sharedUndo ← play sharedFocus "<c-[> <c-z>"
+  check (sameDocument sharedUndo.m.doc folded.m.doc) "Undo restores the one original shared definition exactly"
+
+  -- The same command works on a generic Raw structure, entirely independent
+  -- of the normal projection; stale/collision/imported targets remain inert.
+  let bare ← play raw "<c-3>"
+  check (bare.m.can .defineKind) "Raw structure is eligible for ordinary kind extraction"
+  let rawKind ← play bare "<c-s-d> Stop <enter>"
+  check (rawKind.m.preset == .raw && ((rawKind.m.at? path).bind Value.kind?).isSome)
+    "Kind creation is not a modal programming workflow"
+  let request : Browser := {view := .defineKind path place expected, query := .of "Stop"}
+  let stale := madeAgain.m.defineKind request path place expected
+  let collided := ({raw.m with ids := [gear]} : Model).defineKind request path place expected
+  let imported : Model := {doc := {root := some (.cell gear)}, extraLib := ⟨[(gear,expected)]⟩, selection := some {path := []}, ids := [kind]}
+  let refused := imported.defineKind request [.follow] ⟨.cell gear, []⟩ expected
+  check (sameDocument stale.doc madeAgain.m.doc && stale.undo.length == madeAgain.m.undo.length &&
+    sameDocument collided.doc raw.m.doc && collided.undo.length == raw.m.undo.length &&
+    !imported.can .defineKind && sameDocument refused.doc imported.doc && refused.undo.isEmpty &&
+    (KindAuthoring.fields? (Value.ofKind Kinds.text [])).isNone &&
+    (KindAuthoring.fields? (.record (.cons Kinds.isa trivial (.blob []) .nil))).isNone)
+    "Stale, colliding, imported and already typed records cannot be modified by this action"
+
+  -- Edit the actual graph-owned definition via its hidden isa reference.
+  let focused ← menu madeAgain .editKind
+  check (focused.m.focus.any (·.place == ⟨.cell kind, []⟩) &&
+    sameDocument focused.m.doc madeAgain.m.doc && focused.m.undo.length == madeAgain.m.undo.length)
+    "Navigate directly to the original kind definition, without a graph write"
+  let projected ← play focused ("<tab> <tab> <tab> <tab> <tab> column <enter> row <enter> part <enter> stop <enter> " ++
+    r#"<c-u> <enter> faint <enter> " <space> · <space> <enter> "# ++
+    r#"<c-u> <enter> part <enter> minutes <enter> <c-u> <enter> faint <enter> " <space> min <enter> "# ++
+    r#"<c-u> <c-u> <c-u> <enter> row <enter> faint <enter> " Gear: <space> <enter> "# ++
+    "<c-u> <enter> part <enter> gear <enter>")
+  check (projected.m.doc.definition? kind |>.any (fun def_ => (def_.field? Kinds.projection).isSome))
+    "Projection itself is editable ordinary graph source"
+  snap "04-projection-authoring" projected
+  let first ← play projected "<c-[>"
+  check (first.m.focus.isNone && first.m.selection.map (·.path) == some path &&
+    first.m.at? path == created.m.at? path && (text first).contains r#""Creek crossing" · 30 min"# &&
+    (text first).contains r#"Gear: ["Tripod", "Tape"]"#) "Back shows the same record through the new projection"
+
+  -- Projection order is stop, minutes, gear; the schema was gear, minutes,
+  -- stop. New records must begin at the first displayed declared part.
+  let adding ← play first "<enter> Stop <enter>"
+  let some second := adding.m.selection.map (·.path.dropLast) | throw (IO.userError "New instance missing")
+  check (adding.m.selection.map (·.path) == some (second ++ [.key stop]) &&
+    adding.m.at? second == some (Value.ofKind kind [])) "New instances start at their first visible editable part"
+  let started ← play adding r#""Ridge <space> junction <tab>"#
+  check (started.m.selection.map (·.path) == some (second ++ [.key minutes])) "Tab reaches next part in projection order"
+  let timed ← play started "45 <tab>"
+  check (timed.m.selection.map (·.path) == some (second ++ [.key gear])) "Tab reaches final part"
+  let both ← play timed r#"[ "Radio <enter> <c-u> <c-u>"#
+  check (both.m.at? second == some (Value.ofKind kind [
+    (stop, .text "Ridge junction"), (minutes, .u64 45), (gear, Value.listOf [.text "Radio"])]))
+    "A new instance uses exactly the declared label identities"
+  let three ← play both r#"<enter> Stop <enter> "Overlook <tab> 25 <tab> [ "Camera <enter> <c-u> <c-u>"#
+  snap "05-projected-notebook" three
+
+  let p ← firstTextPoint three (.text "Ridge junction")
+  let selected ← play three (tap p)
+  let sameRead ← play selected "<c-s-p>"
+  check (sameRead.m.focus.any (·.place == ⟨.cell kind, []⟩) &&
+    sameDocument sameRead.m.doc three.m.doc && sameRead.m.undo.length == three.m.undo.length)
+    "Any instance's projected field reaches the shared kind definition"
+  let caption ← firstTextPoint sameRead (.text "Gear: ")
+  let renamed ← play sameRead (tap caption ++ " <c-a> Equipment: <space> <enter> <c-[>")
+  check (renamed.m.selection.map (·.path) == selected.m.selection.map (·.path) &&
+    ((text renamed).splitOn "Equipment: ").length == 4 &&
+    renamed.m.doc.root == three.m.doc.root && renamed.m.doc.definition? kind != three.m.doc.definition? kind)
+    "Editing one projection updates all three instances, preserving the original graph and return address"
+  let restored ← play renamed "<c-z>"
+  check (sameDocument restored.m.doc three.m.doc) "Undo the shared projection edit exactly"
+  let redone ← play restored "<c-s-z>"
+  check (sameDocument redone.m.doc renamed.m.doc) "Redo updates the shared projection"
+  let saved ← play redone "<c-s> <c-a> field-notebook.gid <enter>"
+  check (!saved.m.dirty && saved.m.file == some "field-notebook.gid") "Normal Save persists the ordinary document"
+  let reopened ← play saved "<c-n> <c-o> field-notebook.gid <enter>"
+  check (sameDocument reopened.m.doc saved.m.doc && reopened.m.undo.isEmpty &&
+    ((text reopened).splitOn "Equipment: ").length == 4) "Normal Open restores the actual kind and projection"
+  snap "06-reopened-notebook" reopened
+  if let some dir := out then
+    IO.FS.writeFile (dir / "field-notebook.gid") (GidText.write reopened.m.doc reopened.m.library)
+  IO.println "Kind authoring: actual native creation, reuse, projection-authoring, navigation/history and persistence passed"
+
 private unsafe def checkDomainDesign (rt : Run.Runtime) (give : Outside.Effects)
     (check : Bool → String → IO Unit) (text : Boxed.Window → String)
     (play : Boxed.Window → String → IO Boxed.Window) (blank : Boxed.Window)
@@ -2033,6 +2225,7 @@ unsafe def smoke (rt : Run.Runtime) (give : Outside.Effects) (start : Boxed.Wind
   let blank ← play start "%640,450 <c-n>"
   check ((text blank).contains "Tab") "Explain how to start an empty document"
   checkAuthoring check text play blank
+  checkKindAuthoring check text play blank
   checkContainers check text play blank
   checkBlobs check text play blank
   checkCompletions check play blank
@@ -2457,6 +2650,19 @@ unsafe def main (args : List String) : IO Unit := do
     IO.println s!"{runs} runs of forty steps, {bad} with something wrong"
     for (name, tried, failed, first) in (← tally.get).toArray.qsort (fun a b => a.1 < b.1) do
       IO.println s!"{name}: tried {tried}, failed {failed}{if first.isEmpty then "" else "\n    first: " ++ first}"
+    return
+  if words.head? == some "kind-test" then
+    let check (ok : Bool) (message : String) : IO Unit := unless ok do throw (IO.userError message)
+    let play (w : Boxed.Window) (keys : String) : IO Boxed.Window := do
+      let mut w := w.sent
+      for event in script keys do
+        let (next, problems) ← played give w [event]
+        for problem in problems ++ wrong next do throw (IO.userError s!"{keys} — {problem}")
+        w := next
+      return w
+    let text (w : Boxed.Window) :=
+      String.intercalate "\n" (w.presented.pieces.flatMap fun p => plainOf p.fitted.placed)
+    checkKindAuthoring check text play (← start) (words[1]?.map System.FilePath.mk)
     return
   if words.head? == some "append-test" then
     let some domain := words[1]? | throw (IO.userError "append-test expects evidence or layers")

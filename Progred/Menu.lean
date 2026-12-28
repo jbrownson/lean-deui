@@ -29,6 +29,7 @@ inductive Example where
 /-- A file keeps its path when opened. A bundled example opens as a copy. -/
 inductive OpenRequest where
   | file (path : String)
+  | importFile (path : String)
   | example (which : Example)
   /-- Session-scoped native imports, submitted by explicit trust cards. -/
   | sourceRoot (path : String)
@@ -44,6 +45,7 @@ def Model.keyDown : UInt32 := 63233
 inductive Command where
   | new
   | open_
+  | import_
   | save
   | saveAs
   | quit
@@ -72,6 +74,8 @@ inductive Command where
   | checkLean
   | sourceWorkspace
   | browseOutline
+  | defineKind
+  | editKind
   | example (which : Example)
   deriving DecidableEq, Repr, Inhabited
 
@@ -80,6 +84,7 @@ namespace Command
 def label : Command → String
   | .new => "New"
   | .open_ => "Open…"
+  | .import_ => "Import…"
   | .save => "Save"
   | .saveAs => "Save As…"
   | .quit => "Quit"
@@ -108,6 +113,8 @@ def label : Command → String
   | .checkLean => "Check authoritative Lean document…"
   | .sourceWorkspace => "Open Lean workspace…"
   | .browseOutline => "Notebook Outline…"
+  | .defineKind => "Create Kind from Record…"
+  | .editKind => "Edit Kind Definition"
   | .example .tour => "Editor Tour"
   | .example .projections => "Custom Projections"
   | .example .tree => "Inventing on Principle Tree"
@@ -124,6 +131,7 @@ Shift is held too. -/
 def shortcut : Command → Char × Bool
   | .new => ('n', false)
   | .open_ => ('o', false)
+  | .import_ => ('i', true)
   | .save => ('s', false)
   | .saveAs => ('s', true)
   | .quit => ('q', false)
@@ -152,6 +160,8 @@ def shortcut : Command → Char × Bool
   | .checkLean => ('k', true)
   | .sourceWorkspace => ('o', true)
   | .browseOutline => ('j', false)
+  | .defineKind => ('d', true)
+  | .editKind => ('p', true)
   | .example .tour => ('4', false)
   | .example .projections => ('5', false)
   | .example .tree => ('6', false)
@@ -187,15 +197,15 @@ namespace Menu
 
 /-- The bar's menus, in order. -/
 def all : List Menu := [
-  ⟨"File", [.command .new, .command .open_, .command .sourceWorkspace, .separator, .command .save, .command .saveAs, .separator,
+  ⟨"File", [.command .new, .command .open_, .command .import_, .command .sourceWorkspace, .separator, .command .save, .command .saveAs, .separator,
     .command .quit]⟩,
   ⟨"Edit", [.command .undo, .command .redo, .separator, .command .cut, .command .copy, .command .paste,
-    .separator, .command .selectParent, .command .selectAll, .separator, .command .appendNat, .command .checkLean]⟩,
+    .separator, .command .selectParent, .command .selectAll, .separator, .command .appendNat, .command .checkLean, .separator, .command .defineKind]⟩,
   ⟨"View", [.command .presetAll, .command .presetPlain, .command .presetRaw,
     .command .toggleProjection, .separator,
     .command .splitPane, .command .switchPane, .command .openBeside, .separator, .command .collapse, .command .expand]⟩,
   ⟨"Navigate", [.command .goBack, .command .goDefinition, .command .findUses,
-    .command .fieldDefinition, .separator, .command .browseOutline, .command .browseCells]⟩,
+    .command .fieldDefinition, .separator, .command .browseOutline, .command .browseCells, .separator, .command .editKind]⟩,
   ⟨"Examples", [.command (.example .tour), .command (.example .projections), .command (.example .tree), .command (.example .fidgetCube), .command (.example .idealTimeline), .command (.example .wovenOrb), .command (.example .programmableSlice), .separator, .command (.example .nonogram), .command (.example .evidence), .command (.example .editorSource)]⟩]
 
 /-- A menu's commands, in order. An entry is counted among these: the
@@ -235,6 +245,22 @@ def entryTag : Nat := 1000
 
 end Menu
 
+/-- File operations carry their purpose, not a boolean whose false case
+    conflates opening an existing graph and importing another encoding. -/
+inductive FileIntent where
+  | open_ | import_ | save
+  deriving DecidableEq, Repr
+
+def FileIntent.verb : FileIntent → String
+  | .open_ => "open"
+  | .import_ => "import"
+  | .save => "save"
+
+def FileIntent.title : FileIntent → String
+  | .open_ => "Open"
+  | .import_ => "Import"
+  | .save => "Save"
+
 /-- The browser follows stored values directly, including definitions that
 have no occurrence in the open document. -/
 inductive BrowseView where
@@ -245,7 +271,7 @@ inductive BrowseView where
   | sourceFile (path : String)
   /-- Native worker operation; generation prevents an earlier reply from
       installing a document after cancellation or another source choice. -/
-  | sourceLoading (label : String) (generation : Nat)
+  | sourceLoading (intent : FileIntent) (label : String) (generation : Nat)
   | checkLean
   | checkResults (report : CheckReport)
   | checkDiagnostic (report : CheckReport) (index : Nat)
@@ -254,11 +280,13 @@ inductive BrowseView where
   | definition (cell : CellId) (steps : TreePath := [])
   | references (cell : CellId)
   | rename (cell : CellId)
+  /-- A draft tied to one exact existing record, not a global schema mode. -/
+  | defineKind (path : Path) (place : Location) (expected : Value)
   deriving DecidableEq
 
 /-- A trusted check confirmation is a choice, not a search field. -/
 def BrowseView.searchable : BrowseView → Bool
-  | .checkLean | .sourceFile _ | .sourceLoading _ _ => false
+  | .checkLean | .sourceFile _ | .sourceLoading _ _ _ => false
   | _ => true
 
 def BrowseView.isCheck : BrowseView → Bool
@@ -299,13 +327,13 @@ inductive Prompt where
   | browse (browser : Browser)
   /-- Native typed append draft; does not edit the source graph. -/
   | appendNat (draft : AppendNatDraft)
-  /-- A file, to open or to save to, that the platform's dialog is asked
+  /-- A file, to open, import or save, that the platform's dialog is asked
   for, starting from a folder or file; and whether it has been asked yet. -/
-  | file (saving : Bool) (from_ : String) (asked : Bool)
+  | file (intent : FileIntent) (from_ : String) (asked : Bool)
   /-- A file's path, typed in the window, where the platform has no dialog:
   what's typed of it, with its caret and what's selected, and what went
   wrong with the last one given. -/
-  | path (saving : Bool) (typed : Deui.Field) (problem : Option String)
+  | path (intent : FileIntent) (typed : Deui.Field) (problem : Option String)
   /-- Whether to go on with a command that loses changes not saved: asked
   in the platform's message box, or on a card in the window where there's
   none. -/

@@ -101,10 +101,10 @@ without feeding a text export to the source parser. Ordinary Lean still
 performs elaboration, macro expansion, tactics and proof checking.
 
 The normal native launch needs no parameters. Use File → Open for an
-individual `.lean` file, or File → Open Lean workspace, choose a local
+existing `.gid` artifact or File → Import for an individual `.lean` file, or File → Open Lean workspace, choose a local
 folder, confirm trust, then select an ordinary Lean source or existing
 `.lean.gid` module. Compilable ordinary source becomes an untitled
-authoritative graph. The cancellable opening card retains the previous
+authoritative graph. The cancellable importing/opening card retains the previous
 document while a fresh child captures real Lean syntax. A failed capture
 still opens an exact reading snapshot with an explicit historical failure,
 never as compiler authority. Saved GIDs reopen without source execution.

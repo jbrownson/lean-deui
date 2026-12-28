@@ -238,6 +238,9 @@ structure ViewQuery where
   playing : Bool
   initialFrame : Bool := true
   interactiveDraft : Bool := false
+  camera : OrbitAngles := .home
+  orbiting : Bool := false
+  deriving DecidableEq
 
 structure StockBaseMemo where
   entries : List (StockBaseKey × Array (Option Float)) := []
@@ -465,18 +468,41 @@ def StockBaseMemo.askTimeline (m : StockBaseMemo) (r : Prelude.StockPreviewReque
   return some (.ok gs,{next with
     timelineBaseNs := baseNs, timelinePrefixNs := prefixNs, timelineRasterNs := rasterNs})
 
+/-- A previous interactive answer may be kept across a pure camera gesture
+only when the entire evaluation request AND view query match. This is not a
+syntax-only answer and it cannot substitute for the orbiting layer. -/
+structure ViewAnswerKey where
+  request : Evaluation.Request
+  view : ViewQuery
+  deriving DecidableEq
+
+def ViewAnswerKey.of (r : Evaluation.Request) (v : ViewQuery) : ViewAnswerKey :=
+  ⟨r,{v with initialFrame := false}⟩
+
 /-- Raw answers for the preceding pass, each under the exact commands and
-term that produced it (Evaluation.answers_ok). The small additional memo
-belongs to this session's outside evaluator; neither cache is persisted. -/
+term that produced it. The additional bounded memos belong to the session's
+outside evaluator; nothing is persisted. -/
 structure Projections where
   functions : Evaluation.Answers (Except (List Run.Problem) (Value → Value)) := []
   layers : Evaluation.Answers LayerAnswer := []
   machining : MachiningMemo := {}
   stock : StockBaseMemo := {}
   analytic : NativeField.AnalyticLightMemo := {}
+  orbitSurface : OrbitSurface.Memo := {}
+  analyticRequests : Evaluation.Answers Prelude.AnalyticFieldRequest := []
+  viewAnswers : List (ViewAnswerKey × LayerAnswer) := []
   timelineRequests : Evaluation.Answers Prelude.StockPreviewRequest := []
   idealTimeline : IdealTimeline.Memo := {}
   idealTimelineRequests : Evaluation.Answers Prelude.IdealTimelineRequest := []
+
+/-- Plain pointer input on the model drawing owns a view-local orbit; the
+same authored expression may appear more than once under the same view key.
+Keep the raster's true dimensions and do not make it an authored path. -/
+def orbitGraphics (v : ViewQuery) (gs : List Graphic) : List Graphic :=
+  if !gs.any (· matches .raster ..) then gs else
+    gs.map (fun g => match g with
+      | .raster .. => g.withLink (.orbitControl v.key v.camera)
+      | _ => g) ++ [.label (210*16) (345*16) "Drag · double-click reset" 11 0xd4e6f0]
 
 /-- Decode once, on the worker. A malformed result fails just this layer.
 An optional absent result is cancellation, never a cacheable failure. -/
@@ -491,7 +517,10 @@ unsafe def runLayerMaybeProgress (rt : Run.Runtime) (cache : IO.Ref Projections)
     | _,_ =>
       match known.idealTimelineRequests.find? (fun e => decide (e.1 = q)),view with
       | some (_,r),some _ => pure (.ok (.idealTimeline r))
-      | _,_ => rt.typed Prelude.LayerOutput type q.commands q.term
+      | _,_ =>
+        match known.analyticRequests.find? (fun e => decide (e.1 = q)),view with
+        | some (_,r),some _ => pure (.ok (.analytic r))
+        | _,_ => rt.typed Prelude.LayerOutput type q.commands q.term
   match typed with
   | .error ps => return some (.error ps)
   | .ok (.graphics values) =>
@@ -500,22 +529,45 @@ unsafe def runLayerMaybeProgress (rt : Run.Runtime) (cache : IO.Ref Projections)
   | .ok (.compact graphics) => return some (.ok graphics)
   | .ok (.analytic request) =>
     let current ← cache.get
-    let some (gs,next) ← NativeField.fulfillCached request current.analytic progress | return none
-    -- Production passes supply the owner's generation mutex, so even
-    -- the narrow interval between checking and installing is covered.
-    -- No ray, shading or key-comparison work runs under that mutex.
+    let nativeView := if System.Platform.isEmscripten then none else view
+    let live := (progress.map (·.isCurrent)).getD (pure true)
+    let camera := (nativeView.map (·.camera)).getD .home
+    let decorate := fun gs => (nativeView.map fun v => orbitGraphics v gs).getD gs
+    let p := progress.map fun p =>
+      {p with publish := fun count total gs => p.publish count total (decorate gs)}
+    let retainProxy := nativeView.isSome && request.resolution ≥ 8 && request.resolution ≤ 1024
+    let prepareSurface := fun (_ : Unit) =>
+      if retainProxy then current.orbitSurface.ask request.field request.size live
+      else pure (some (none,current.orbitSurface))
+    let rendered ← if nativeView.any (·.orbiting) then do
+        let some (surface,next) ← prepareSurface () | return none
+        let some gs ← NativeField.orbitDraft request camera surface live | return none
+        pure (some (gs,current.analytic,next))
+      else do
+        let some (gs,next) ← NativeField.fulfillOrbitCached request current.analytic p camera | return none
+        -- Warm the view-independent proxy once the ordinary exact stages have
+        -- been computed; neither the first partial nor a later angle requires
+        -- a fresh grid. This remains bounded and cancellation-sensitive.
+        let some (_,surfaceMemo) ← prepareSurface () | return none
+        pure (some (gs,next,surfaceMemo))
+    let some (gs,next,surfaceMemo) := rendered | return none
+    let install := fun old : Projections =>
+      let saved := if nativeView.isSome then ((q,request)::old.analyticRequests.filter
+        (fun p => decide (p.1 ≠ q))).take 2 else old.analyticRequests
+      {old with analytic := next, orbitSurface := surfaceMemo, analyticRequests := saved}
+    -- The same generation mutex protects the proxy, retained light samples
+    -- and typed request. No native work runs under this mutex.
     match progress,generationLock with
     | some p,some active =>
       let installed ← active.atomically do
         if (← get) != p.generation then return false
-        cache.modify fun old => {old with analytic := next}
+        cache.modify install
         return true
       if !installed then return none
     | _,_ =>
-      if let some p := progress then
-        if !(← p.isCurrent) then return none
-      cache.modify fun old => {old with analytic := next}
-    return some (.ok gs)
+      if !(← live) then return none
+      cache.modify install
+    return some (.ok (decorate gs))
   | .ok (.idealTimeline authored) =>
     let request := {authored with resolution := NativeField.presentationResolution authored.resolution}
     let live := (progress.map (·.isCurrent)).getD (pure true)
@@ -649,6 +701,7 @@ unsafe def projectMaybe (rt : Run.Runtime) (run : Evaluation.Request → IO Laye
   let mut layers := known.layers
   let mut functionCount := 0
   let mut layerCount := 0
+  let mut viewAnswers : List (ViewAnswerKey × LayerAnswer) := []
   let mut out : Array ProjectionAnswer := #[]
   let mut errs := #[]
   for (immediate, group) in [(true, now), (false, later)] do
@@ -664,14 +717,26 @@ unsafe def projectMaybe (rt : Run.Runtime) (run : Evaluation.Request → IO Laye
           let key : ViewKey := ⟨kind,request.expression,request.deferred⟩
           let hadReady := m.layouts.val.any fun
             | .layer k job (.ready gs) => k == kind && job == request &&
-                gs.any (fun g => g.linkOf.any (· matches .viewControl ..))
+                gs.any (fun g => g.linkOf.any LinkTarget.viewInteractive)
             | _ => false
+          let dragging := m.viewDrag.any (fun d => d.key == key && d.isOrbit)
+          let seeking := m.viewDrag.any (fun d => d.key == key && !d.isOrbit)
           let query : ViewQuery := ⟨key,m.viewCursors.lookup key,m.viewPlaying == some key,!hadReady,
-            m.viewPlaying == some key || m.viewDrag.any (·.key == key)⟩
+            m.viewPlaying == some key || seeking,m.viewCamera key,dragging⟩
           let chosen := if viewControls then some query else none
-          let cached := layers.find? (fun x => decide (x.1 = q))
-          let maybeAnswer : Option LayerAnswer ← match cached with
-            | some (_,answer) => pure (some answer)
+          let viewKey := ViewAnswerKey.of q query
+          -- The other exact view queries remain usable while orbiting this
+          -- one drawing. Do not repeat a full CAM raster or compile pass.
+          let viewHit := if viewControls then
+              ((known.viewAnswers.find? fun x => decide (x.1 = viewKey)).map Prod.snd).filter
+                (fun answer => m.viewOrbitChanged.any (· != key) ||
+                  (match answer with
+                   | .ok gs => gs.any fun g => g.linkOf.any (· matches .orbitControl ..)
+                   | .error _ => false))
+            else none
+          let cached := (layers.find? (fun x => decide (x.1 = q))).map Prod.snd
+          let maybeAnswer : Option LayerAnswer ← match cached.orElse (fun _ => viewHit) with
+            | some answer => pure (some answer)
             | none => do
               let ctx := if immediate then none else progress.map fun p =>
                 let prior := out.toList
@@ -684,11 +749,13 @@ unsafe def projectMaybe (rt : Run.Runtime) (run : Evaluation.Request → IO Laye
               else some <$> run q
           let some answer := maybeAnswer | return none
           let interactive : Bool := match answer with
-            | .ok gs => gs.any fun g => g.linkOf.any (· matches .viewControl ..)
+            | .ok gs => gs.any fun g => g.linkOf.any LinkTarget.viewInteractive
             | _ => false
           -- Interactive output depends on a view query beyond the Lean
           -- expression, so it must never populate the syntax-only answer memo.
-          unless interactive do
+          if interactive then
+            if viewAnswers.length < 8 then viewAnswers := (viewKey,answer)::viewAnswers
+          else
             layers := (q,answer)::layers
             layerCount := layerCount+1
           let result : LayerResult := match answer with
@@ -717,7 +784,8 @@ unsafe def projectMaybe (rt : Run.Runtime) (run : Evaluation.Request → IO Laye
     if !(← p.current) then return none
   cache.modify fun p => {p with
     functions := Evaluation.keep functions functionCount
-    layers := Evaluation.keep layers layerCount}
+    layers := Evaluation.keep layers layerCount
+    viewAnswers := viewAnswers}
   return some (out.toList, errs.toList)
 
 /-- Existing synchronous and standalone callers retain the original final
@@ -777,7 +845,7 @@ path chosen or none, or why the platform couldn't ask after all. `ask` asks
 whether to go on with something, by a button named for it, and waits for
 the answer; none if it couldn't be asked. -/
 structure Dialogs where
-  file : (saving : Bool) → (from_ : String) → IO Bool
+  file : (intent : FileIntent) → (from_ : String) → IO Bool
   answer : IO (Option (Except String (Option String)))
   ask : (question accept : String) → IO (Option Bool)
 
@@ -861,9 +929,11 @@ def syncPass (files : Files) (dialogs : Dialogs) (clipboard : Clipboard) (m : Mo
     match request with
     | .file path =>
       if m'.nativeSource && path.endsWith ".lean" then
-        -- File selection does not consent to executing Lean. The native
-        -- wrapper consumes sourceFile only from its still-current trust card.
-        m' := { m' with openAsked := none, prompt := some (.browse { view := .sourceFile path }), drag := none }
+        -- Open never changes the representation of a file. The explicit
+        -- Import action is the only way an ordinary source file becomes
+        -- an untitled graph.
+        m' := { m'.askingPath .open_ path (some "Ordinary Lean source is imported, not opened; use File → Import…") with
+          openAsked := none }
       else
         let read ← match ← files.read path with
           | .ok text => GidText.parse text
@@ -875,6 +945,11 @@ def syncPass (files : Files) (dialogs : Dialogs) (clipboard : Clipboard) (m : Mo
         if let .ok doc := read then
           let folds := LeanData.initialFolds doc
           if !folds.isEmpty then m' := m'.folding folds
+    | .importFile path =>
+      if m'.nativeSource && path.endsWith ".lean" then
+        m' := { m' with openAsked := none, prompt := some (.browse { view := .sourceFile path }), drag := none }
+      else
+        m' := { m'.askingPath .import_ path (some "Choose ordinary Lean source (.lean) to import") with openAsked := none }
     | .example which =>
       let result ← GidText.parse which.source
       if let .error problem := result then IO.eprintln s!"{(Command.example which).label}: {problem}"
@@ -988,15 +1063,18 @@ def clearProgress (m : Model) : Model × Bool :=
   let answers := m.layouts.val.filterMap fun a =>
     match a with
     | .layer kind request (.progress _ _ _ gs) =>
-      if gs.any (fun g => g.linkOf.any (· matches .viewControl ..)) then
+      if gs.any (fun g => g.linkOf.any LinkTarget.viewInteractive) then
         -- Stale ray data is removed. The view's ordinary linked controls
         -- remain hittable while a newer selected-time frame is requested.
         let controls := gs.filter (fun g => match g with
           | .raster .. => false
           | .label _ _ text _ _ => !text.startsWith "Refining"
           | _ => true)
+        let link := gs.findSome? fun g => match g.linkOf with
+          | some t@(.orbitControl ..) => some t
+          | _ => none
         some (.layer kind request (.ready
-          ([.rect 0 0 (360*16) (360*16) 0 0x151d2c,
+          ([.rect 0 0 (360*16) (360*16) 0 0x151d2c none link,
             .label (8*16) (24*16) "Waiting for selected frame…" 12 0xd4e6f0] ++ controls)))
       else none
     | _ => some a
@@ -1221,7 +1299,7 @@ unsafe def editsAsync (rt : Run.Runtime) (memo : Memo) (cache : IO.Ref Projectio
     async.queued.set (some m)
   let (m, received) ← async.poll m
   let changed := changed || cleared || received || m.stale
-  let m := { m with stale := false }
+  let m := { m with stale := false, viewOrbitChanged := none }
   async.playing.set m.viewPlaying.isSome
   if (← async.task.get).isNone then
     if let some qm ← async.queued.get then

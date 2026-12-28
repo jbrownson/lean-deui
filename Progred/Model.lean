@@ -170,11 +170,24 @@ inductive Clip where
 
 /-- The transient gesture belongs to an individual drawn timeline control.
 Screen coordinates are frozen only for the gesture; resize ends it. -/
-structure ViewDrag where
-  key : ViewKey
-  total : Nat
-  left : Float
-  width : Float
+structure OrbitDrag where
+  startX : Float
+  startY : Float
+  initial : OrbitAngles
+
+inductive ViewDrag where
+  | seek (key : ViewKey) (total : Nat) (left width : Float)
+  | orbit (key : ViewKey) (gesture : OrbitDrag) (width : Float)
+
+def ViewDrag.key : ViewDrag → ViewKey
+  | .seek key .. | .orbit key .. => key
+
+def ViewDrag.isOrbit : ViewDrag → Bool
+  | .orbit .. => true
+  | .seek .. => false
+
+def ViewDrag.orbitKey (d : ViewDrag) : Option ViewKey :=
+  if d.isOrbit then some d.key else none
 
 /-- The editor's state: what the view reads of it (`Read`), and the rest,
 which is set freely. -/
@@ -205,6 +218,10 @@ structure Model extends Read where
   /-- Completed-segment queries of generated views, never authored writes.
   Missing entry means the final state. Bounded even in long-lived sessions. -/
   viewCursors : List (ViewKey × Nat) := []
+  /-- Ephemeral camera by graph-authored drawing identity, not document edits. -/
+  viewCameras : List (ViewKey × OrbitAngles) := []
+  /-- Last orbit request identifies a pure viewing gesture, not a graph write. -/
+  viewOrbitChanged : Option ViewKey := none
   viewDrag : Option ViewDrag := none
   viewFocus : Option ViewKey := none
   viewPlaying : Option ViewKey := none
@@ -606,8 +623,38 @@ theorem seekView_doc (m : Model) (key : ViewKey) (total completed : Nat) :
   exact ⟨rfl,rfl,rfl,rfl⟩
 
 def seekDrag (m : Model) (d : ViewDrag) (x : Float) : Model :=
-  let fraction := if d.width > 0 then max 0 (min 1 ((x-d.left)/d.width)) else 0
-  m.seekView d.key d.total ((fraction*d.total.toFloat+0.5).toUInt64.toNat)
+  match d with
+  | .orbit .. => m
+  | .seek key total left width =>
+    let fraction := if width > 0 then max 0 (min 1 ((x-left)/width)) else 0
+    m.seekView key total ((fraction*total.toFloat+0.5).toUInt64.toNat)
+
+def viewCamera (m : Model) (key : ViewKey) : OrbitAngles :=
+  (m.viewCameras.lookup key).getD .home
+
+def orbitView (m : Model) (key : ViewKey) (angles : OrbitAngles) : Model :=
+  let old := m.viewCamera key
+  let rest := m.viewCameras.filter (fun e => e.1 != key)
+  if old == angles then m else
+    {m with
+      viewCameras := if angles.defaultView then rest else ((key,angles)::rest).take 16
+      stale := true
+      viewOrbitChanged := some key}
+
+/-- Orbiting changes only view state, never the graph or edit history. -/
+theorem orbitView_doc (m : Model) (key : ViewKey) (angles : OrbitAngles) :
+    (m.orbitView key angles).doc = m.doc ∧
+    (m.orbitView key angles).undo = m.undo ∧
+    (m.orbitView key angles).redo = m.redo ∧
+    (m.orbitView key angles).stepsFromSave = m.stepsFromSave := by
+  by_cases h : (m.viewCamera key == angles) = true <;> simp [orbitView,h]
+
+def moveViewDrag (m : Model) (d : ViewDrag) (x y : Float) : Model :=
+  match d with
+  | .seek .. => m.seekDrag d x
+  | .orbit key orbit width =>
+    let factor := if width > 0 then 360/width else 1
+    m.orbitView key (orbit.initial.dragged ((x-orbit.startX)*factor) ((y-orbit.startY)*factor))
 
 def toggleView (m : Model) (key : ViewKey) (total : Nat) : Model :=
   if m.viewPlaying == some key then {m with viewPlaying := none, stale := true}
@@ -625,7 +672,7 @@ def opened (m : Model) (doc : Document) (file : Option String) (libraries : Libr
     .folds {}, .focus none, .preset .all, .results [], .layouts ⟨[]⟩, .projectionErrors ⟨[]⟩].foldl noting m
   { made with
     documentSources := sources, otherFocus := none, trail := [], otherTrail := [], undo := [], redo := [],
-    typingRun := false, stale := true, stepsFromSave := some 0, file, toTop := true, appendAsked := none, checkAsked := false, viewCursors := [], viewDrag := none, viewFocus := none, viewPlaying := none, viewNextTick := 0 }
+    typingRun := false, stale := true, stepsFromSave := some 0, file, toTop := true, appendAsked := none, checkAsked := false, viewCursors := [], viewCameras := [], viewOrbitChanged := none, viewDrag := none, viewFocus := none, viewPlaying := none, viewNextTick := 0 }
 
 /-- A document opened is the model's document, with nothing selected and no
 steps to take back or make again. -/

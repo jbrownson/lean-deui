@@ -90,7 +90,7 @@ def fuzzKeys : List String :=
    "<c-enter>", "<s-enter>", "<c-c>", "<c-v>", "<c-x>", "<f10>", "<c-n>", "<c-o>", "<c-s>",
    "<s-left>", "<s-left>", "<s-right>", "<home>", "<end>", "<s-home>", "<c-left>", "<c-s-right>", "<c-a>", "<del>",
    "<c-back>", "two words", "<c-\\>", "<c-s-\\>", "<c-1>", "<c-2>", "<c-3>", "<c-4>", "<c-5>", "<c-6>", "<c-e>",
-   "<c-g>", "<c-s-g>", "<c-l>", "<c-[>", "<wheel-down>", "<wheel-up>"]
+   "<c-g>", "<c-s-g>", "<c-l>", "<c-[>", "<c-s-d>", "<c-s-p>", "<wheel-down>", "<wheel-up>"]
 
 /-- A fuzz's next step: one of the keys, or now and then the pointer,
 pressed somewhere in the window, once or twice or three times, with Shift

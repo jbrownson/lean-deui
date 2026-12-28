@@ -128,7 +128,7 @@ jobs:
           mkdir -p evidence
           lean --version | tee evidence/lean-version.txt
           brew list --versions harfbuzz icu4c@78 | tee evidence/text-versions.txt
-          lake build progred_play progred_lean progred_integrity native_deps_check native_source_workspace_check native_exact_field_check stock_timeline_check ideal_timeline_core_check ideal_timeline_editor_check native_check_ui_check linked_text_check
+          lake build progred_play progred_lean progred_integrity native_deps_check native_source_workspace_check native_exact_field_check stock_timeline_check ideal_timeline_core_check ideal_timeline_editor_check orbit_interaction_check native_check_ui_check linked_text_check
           file .lake/build/bin/{progred,progred_play,progred_lean,native_deps_check} | tee evidence/architecture.txt
           lipo .lake/build/bin/progred -verify_arch arm64
           otool -L .lake/build/bin/progred | tee evidence/editor-links.txt
@@ -139,6 +139,7 @@ jobs:
           .lake/build/bin/stock_timeline_check evidence/timeline 2>&1 | tee evidence/stock-timeline.txt
           .lake/build/bin/ideal_timeline_core_check 2>&1 | tee evidence/ideal-timeline-core.txt
           .lake/build/bin/ideal_timeline_editor_check evidence/ideal-timeline 2>&1 | tee evidence/ideal-timeline-editor.txt
+          .lake/build/bin/orbit_interaction_check evidence/orbit 2>&1 | tee evidence/orbit.txt
           python3 tests/native_macos_entry_test.py .lake/build/bin/progred_integrity _deui_macos_integrity_main | tee evidence/integrity-entry-symbol.txt
           .lake/build/bin/progred_integrity | tee evidence/integrity.txt
           .lake/build/bin/progred_play smoke | tee evidence/editor-smoke.txt

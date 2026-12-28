@@ -1391,3 +1391,12 @@ Not here yet:
   extent, geometry, and generation boundaries are described in
   [Sampled stock time](temporal-stock.md). The current logical request
   identity is shared by repeated occurrences of that same request.
+
+- A native analytic field drawing has a view-local orbit camera. Drag
+  the actual drawing and double-click to reset. A bounded indexed mesh
+  supplies unambiguously labelled provisional motion; release traces
+  the ordinary progressive final pixels at exactly that camera.
+  The model-space sample lattice and packed mesh are retained under
+  the authored expression/size key, independently of angle or material.
+  [Native orbit preview](native-orbit-preview.md) explains the
+  approximation, sample reuse, generation and geometry boundaries.

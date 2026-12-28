@@ -1,6 +1,7 @@
 import Deui.Font
 import Deui.Raster
 import Progred.Gid
+import Progred.OrbitAngles
 
 /-!
 What's drawn that can be chosen: an occurrence (`Occ`) is a place in the
@@ -131,7 +132,12 @@ inductive LinkTarget where
   /-- Bound at the drawn occurrence, with its actual stored value. -/
   | choice (path : Path) (expected : Value) (values : List Value)
   | viewControl (key : ViewKey) (action : ViewAction) (total displayed : Nat)
+  | orbitControl (key : ViewKey) (displayed : OrbitAngles)
   deriving DecidableEq, Inhabited
+
+def LinkTarget.viewInteractive : LinkTarget → Bool
+  | .viewControl .. | .orbitControl .. => true
+  | _ => false
 
 namespace Choice
 

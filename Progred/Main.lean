@@ -93,11 +93,13 @@ unsafe def main (args : List String) : IO Unit := do
   let async ← Outside.AsyncEval.new
   -- The platform's dialogs, for files of the document's kind. A dialog starts from a whole path.
   let dialogs : Outside.Dialogs := {
-    file := fun saving from_ => do
+    file := fun intent from_ => do
       let here ← IO.currentDir
       let start := if from_.isEmpty || from_.startsWith "/" then from_ else (here / from_).toString
-      if saving then Screen.askFile true "GID" "gid" start
-      else Screen.askFile false "GID or Lean source" "gid;lean" start
+      match intent with
+      | .save => Screen.askFile true "GID" "gid" start
+      | .open_ => Screen.askFile false "GID" "gid" start
+      | .import_ => Screen.askFile false "Lean source" "lean" start
     answer := Screen.fileAnswer
     ask := fun question accept => Screen.ask "Progred" question accept "Cancel" }
   let give := NativeAuthoring.withAppend (Outside.editsAsync rt memo projections async Outside.Files.onDisk dialogs systemClipboard)
@@ -111,7 +113,7 @@ unsafe def main (args : List String) : IO Unit := do
     -- A filename supplied by a launch service is the same File > Open
     -- request as one chosen inside the editor. Even this cannot bypass
     -- the Lean file trust card.
-    openAsked := file.map OpenRequest.file, nativeAppend := true, nativeCheck := true } sourceBase
+    openAsked := file.map (fun path => if path.endsWith ".lean" then .importFile path else .file path), nativeAppend := true, nativeCheck := true } sourceBase
   let w : Boxed.Window := { m := initModel.taken, d := ← screen.density, width, height }
   if benchDraw then
     -- Include live projections, with their evaluation outside the timings.

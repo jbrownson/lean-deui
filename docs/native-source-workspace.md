@@ -6,10 +6,14 @@ Launch the native editor normally, with no parameters:
 make run
 ```
 
-**File → Open… (Ctrl/Cmd+O)** accepts ordinary GID documents and Lean
-source files. Choosing a `.lean` file brings up a trust card before any
-source elaboration. Choose **Trust & import source** only for code you
-trust; Cancel leaves the current document and its history intact.
+**File → Open… (Ctrl/Cmd+O)** opens an existing GID artifact at its
+actual path with its existing graph identities. **File → Import…**
+(Ctrl/Cmd+Shift+I) imports an ordinary `.lean` file as a new untitled
+graph. Choosing the text source brings up a trust card before any source
+elaboration. Choose **Trust & import source** only for code you trust;
+Cancel leaves the current document and its history intact. Ordinary Open
+does not silently convert a source file: if you enter a `.lean` path
+there, it directs you to Import without executing the source.
 
 **File → Open Lean workspace… (Ctrl/Cmd+Shift+O)** opens a folder choice
 inside the editor. The current working directory is filled in initially,
@@ -17,7 +21,8 @@ but can be replaced by another local path. **Trust & open folder** lists
 ordinary `.lean` and saved `.lean.gid` files (bounded recursive discovery;
 hidden and symbolic files/directories are skipped). No source is read
 or elaborated during discovery. Type a module name and select the actual
-path. Both representations remain visible if they share a stem; there
+path. Rows explicitly say Import for ordinary source and Open for saved GID.
+Both representations remain visible if they share a stem; there
 is no hidden preference. The mixed compiler still refuses competing
 source authorities for the same logical module. The chooser's **Change
 folder** action can replace the session's trusted folder. Trust does
@@ -31,12 +36,12 @@ or a separate editor mode. The native worker captures source with Lean's
 actual parser and elaborator, preserving every source byte, all compiler
 Syntax and source positions, stable independently named graph cells, and
 real same-module reference edges from per-command info trees. It uses
-the selected workspace root for module identity; ordinary File Open in
+the selected workspace root for module identity; File Import in
 the launched checkout uses that root, or the file's parent as a standalone
 root outside it. The virtual source filename is absolute, so the filename
 context is retained when the authoritative graph is checked.
 
-The previous document remains visible while the cancellable **Opening**
+The previous document remains visible while the cancellable **Importing**
 card is shown. A fresh child process owns each trusted import. Lean's
 global initializer state stays separate from ordinary editor evaluation.
 The native host admits at most one running source task and one latest
@@ -101,6 +106,9 @@ are unchanged. To share ordinary Lean source without Progred:
 .lake/build/bin/progred_lean export saved.lean.gid exported.lean
 ```
 
+The imported graph is untitled and unsaved until Save As; an untouched
+import can be browsed without a discard prompt because the original text
+remains available. An actual graph edit triggers the normal dirty guard.
 The original `.lean` remains untouched. If migrating source authority
 for a mixed project, resolve duplicate source forms explicitly and use
 the [checked mixed-source compiler](authoritative-lean.md).

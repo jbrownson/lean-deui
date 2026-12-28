@@ -34,17 +34,28 @@ def edges : IO Unit := do
       Symbolic.reify (fun _ _ _ => max (.lit plus : Symbolic.Expr) (.lit minus)),
       Symbolic.reify (fun x y z => Symbolic.Expr.unary .abs (x-y) + Symbolic.Expr.unary .square (-z)),
       Symbolic.reify (fun x y z => min (x/y) z),
-      Symbolic.reify (fun x y z => max (x*y) z)] do
+      Symbolic.reify (fun x y z => max (x*y) z),
+      Symbolic.reify (fun x y z => Symbolic.Expr.unary .cos (x*y-z))] do
     let run ← prepared f
     points f run
     for x in [0,1,-1,1.0e308, (-1.0)/0.0,0.0/0.0] do
       for y in [0,1,1.0e308] do
         check ((run x y minus).toBits == (f.run x y minus).toBits) "Nonfinite input/intermediate did not execute original semantics"
   let cos := Symbolic.reify (fun x _ _ => Symbolic.Expr.unary .cos x)
+  let run ← prepared cos
+  let mut bits : UInt64 := 0x43e8fa90abcd3211
+  for i in [:16384] do
+    -- Sample raw binary64 inputs across exponents, including subnormal
+    -- and very large values. Both call the same platform cosine function.
+    bits := bits*6364136223846793005+1442695040888963407
+    let x := Float.ofBits bits
+    check ((run x 0 0).toBits == (cos.run x 0 0).toBits)
+      s!"Native cosine raw bits differ at sample {i}"
+  for x in [plus,minus,1.0e308,-1.0e308,3.141592653589793,Float.ofBits 1,(-1.0)/0.0,0.0/0.0] do
+    check ((run x 0 0).toBits == (cos.run x 0 0).toBits) "Cosine edge semantics differ"
   let inf := Symbolic.reify (fun _ _ _ => .lit (1/0))
-  check ((← NativeExactField.prepare cos).isNone && (← NativeExactField.prepare inf).isNone)
-    "Unsupported/nonfinite graph must fall back"
-  IO.println "Exact F64 operator/signed-zero/nonfinite fallback bits verified"
+  check ((← NativeExactField.prepare inf).isNone) "Nonfinite graph must fall back"
+  IO.println "Exact F64 operator/signed-zero/nonfinite fallback bits and 16384 raw cosine inputs verified"
 
 private opaque ProbeTapePointed : NonemptyType
 private def ProbeTape := ProbeTapePointed.type
@@ -59,7 +70,7 @@ def malformed : IO Unit := do
       "FIELD1\ncoord 0\nroot 0\nextra", "FIELD1\ncoord  0\nroot 0\n",
       "FIELD1\ncoord 0\n\x00root 0\n",
       "FIELD1\nconst 9218868437227405312\nroot 0\n",
-      "FIELD1\ncoord 0\ncos 0\nroot 1\n",
+      "FIELD1\ncoord 0\ncos 1\nroot 1\n",
       "FIELD1\n" ++ String.intercalate "" (List.replicate 1025 "coord 0\n") ++ "root 0\n",
       String.ofList (List.replicate 65537 'x')] do
     let accepted ← try let _ ← compileRaw graph; pure true catch _ => pure false

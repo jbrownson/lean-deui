@@ -1,5 +1,6 @@
 import Progred.Reference
 import Progred.GidText
+import Progred.KindAuthoring
 import Deui.App
 import Deui.Breaks
 
@@ -111,6 +112,24 @@ def places (m : Model) (v : Value) : List CellId :=
   | some k => if k == Kinds.call then [Kinds.function] ++ paramsOf m v else fieldsOf m k
   | none => []
 
+/-- On a directly readable authored layout, enter the visible parts
+first rather than the schema's independent declaration order. A computed
+projection needs the actual instance's answer; while that is unavailable,
+and for plain/raw or hidden projections, keep the ordinary order. -/
+def entryPlaces (m : Model) (v : Value) : List CellId :=
+  let fields := m.places v
+  if !m.preset.projected then fields
+  else (do
+    let kind ← v.kind?
+    guard (!m.preset.hiddenKinds.contains kind)
+    let look := m.doc.lookup? m.library
+    let projection ← declaredProjection look kind
+    let source := match projection with
+      | .cell c => (look c).getD projection
+      | _ => projection
+    let layout ← Node.readProjection source
+    return KindAuthoring.preferParts fields layout.fieldKeys).getD fields
+
 /-- After a value is written at a path, where the selection goes: into its
 first empty place, if it has one, else resting on it. Bounded by `fuel`
 so a cyclic cell definition never loops. -/
@@ -126,11 +145,11 @@ def settle (m : Model) (path : Path) (fuel : Nat := 32) : Model :=
     | some v@(.record fields) =>
       match v.kind? with
       | some _ =>
-        match (places m v).find? fun l => (v.field? l).isNone with
+        match (entryPlaces m v).find? fun l => (v.field? l).isNone with
         | some l => m.openAt (path ++ [.key l])
         | none =>
           -- A place that's there but empty: a list to fill, as a lambda's body isn't.
-          match (places m v).find? fun l => v.field? l == some (.list .nil) && l != Kinds.params with
+          match (entryPlaces m v).find? fun l => v.field? l == some (.list .nil) && l != Kinds.params with
           | some l => settle m (path ++ [.key l]) fuel
           | none =>
             -- A root notebook draws its entries directly, with no mark for the book.
@@ -1627,6 +1646,42 @@ where
           | _, _ => v.pathStep? s
         go lib next rest here
 
+/-- An explicit whole-record selection can be made into its first kinded
+instance. A selected reference may target the record it actually names;
+neither an imported record nor a typed value can be retyped by accident. -/
+def kindDraft? (m : Model) : Option (Path × Location × Value) := do
+  let sel ← m.selection
+  guard (sel.stage == .edge && sel.editing.isNone)
+  let path := if (m.at? sel.path matches some (.cell _)) then sel.path ++ [.follow] else sel.path
+  guard (m.doc.writable m.library path)
+  let place ← m.doc.location? path
+  let value ← m.at? path
+  let _ ← KindAuthoring.fields? value
+  return (path, place, value)
+
+/-- From a selected part or whole record, find the nearest authored
+kind's real definition. The path through the (possibly not displayed)
+`isa` field is an ordinary graph address, not a copy of the definition.
+A library definition is deliberately not an editable target. -/
+def kindTarget? (m : Model) : Option Display.Focus := do
+  let sel ← m.selection
+  guard (sel.stage == .edge && !(sel.editing.any (·.picker)))
+  let floor := m.focus.map (·.path.length) |>.getD 0
+  let candidates := (List.range (sel.path.length + 1 - floor)).map fun i => sel.path.take (sel.path.length - i)
+  let (path, kind) ← candidates.findSome? fun path => do
+    let path := if m.at? path matches some (.cell _) then path ++ [.follow] else path
+    let kind ← (m.at? path).bind Value.kind?
+    guard ((m.doc.lookup? m.library kind).bind Value.kind? == some Kinds.def_)
+    guard ((m.doc.definition? kind).isSome || m.extraLib.val.any (·.1 == kind))
+    return (path, kind)
+  let target := path ++ [.key Kinds.isa, .follow]
+  guard (m.doc.writable m.library target)
+  let place ← m.doc.location? target
+  guard (place.start == .cell kind && (m.doc.definition? kind).isSome)
+  let focus : Display.Focus := ⟨target, place⟩
+  guard (m.focus != some focus)
+  return focus
+
 /-- A new label belongs to the record at the selection itself. The
 notebook at the root and its entries list have no enclosing marks. -/
 def parentPath? (m : Model) : Option Path := do
@@ -1838,12 +1893,12 @@ def browseKey (r : Reading) (m : Model) (b : Browser) (code mods : UInt32) : Bro
     else match fieldKey b.query code mods with
       | some (field, copy) => { browser := b.typed field, copy }
       | none => { browser := b }
-  if b.view matches .sourceLoading _ _ then { browser := b }
+  if b.view matches .sourceLoading _ _ _ then { browser := b }
   else if b.view == .checkLean || (b.view matches .sourceFile _) then
     if code == keyReturn then chooseRow r m b b.choice else { browser := b }
   else if b.view == .sourceWorkspacePath then
     if code == keyReturn then chooseRow r m b b.choice else edit ()
-  else if b.view matches .rename _ then edit ()
+  else if b.view matches .rename _ | .defineKind _ _ _ then edit ()
   else if code == keyReturn then chooseRow r m b b.choice
   else if code == keyUp || code == keyDown then
     let last := (m.browseRows b).length - 1
@@ -1909,18 +1964,20 @@ def can (m : Model) : Command → Bool
   | .switchPane => m.split.isSome
   | .appendNat => m.canAppendNat && m.appendAsked.isNone
   | .checkLean => m.nativeCheck && LeanData.isAuthoritative m.doc && !m.checkAsked
-  | .sourceWorkspace => m.nativeSource
+  | .sourceWorkspace | .import_ => m.nativeSource
   | .browseOutline => (Display.notebookEntries? m.doc.root).isSome
+  | .defineKind => m.kindDraft?.isSome
+  | .editKind => m.kindTarget?.isSome
 
 /-- The model asking the platform for a file, to save to or to open,
 starting from a folder or file. -/
-def askingFile (m : Model) (saving : Bool) (from_ : String) : Model :=
+def askingFile (m : Model) (saving : FileIntent) (from_ : String) : Model :=
   { m with prompt := some (.file saving from_ false) }
 
 /-- The model asking for a file's path in the window instead, with what to
 begin from typed in already, and why the platform wasn't asked, if that's
 worth saying. -/
-def askingPath (m : Model) (saving : Bool) (text : String) (problem : Option String := none) : Model :=
+def askingPath (m : Model) (saving : FileIntent) (text : String) (problem : Option String := none) : Model :=
   { m with prompt := some (.path saving (.of text) problem) }
 
 /-- A file's name, without the folders it's in. -/
@@ -1941,7 +1998,8 @@ def discarding (m : Model) : Command → Model
   | .sourceWorkspace =>
     { m with prompt := some (.browse (if m.sourceModules.isEmpty then m.sourceFolderBrowser
       else { view := .sourceWorkspace })) }
-  | .open_ => m.askingFile false ((m.file.map folderOf).getD "")
+  | .open_ => m.askingFile .open_ ((m.file.map folderOf).getD "")
+  | .import_ => m.askingFile .import_ ((m.file.map folderOf).getD m.sourceBase)
   | .quit => { m with quitAsked := true }
   | _ => m
 
@@ -1982,20 +2040,32 @@ def perform (r : Reading) (m : Model) : Command → Model
   | .example which =>
     if m.dirty then { m with prompt := some (.discard (.example which) false) }
     else m.discarding (.example which)
+  | .import_ =>
+    if !m.can .import_ then m
+    else if m.dirty then { m with prompt := some (.discard .import_ false) }
+    else m.discarding .import_
   | .sourceWorkspace =>
     if !m.can .sourceWorkspace then m
     else if m.dirty then { m with prompt := some (.discard .sourceWorkspace false) }
     else m.discarding .sourceWorkspace
   | .browseOutline =>
     if m.can .browseOutline then { m with prompt := some (.browse { view := .outline }) } else m
+  | .defineKind =>
+    match m.kindDraft? with
+    | some (path, place, expected) => {m with prompt := some (.browse {view := .defineKind path place expected})}
+    | none => m
+  | .editKind =>
+    match m.kindTarget? with
+    | some f => visit r m ⟨some f, none⟩ (m.here :: m.trail)
+    | none => m
   | .new => if m.dirty then { m with prompt := some (.discard .new false) } else m.discarding .new
   | .open_ => if m.dirty then { m with prompt := some (.discard .open_ false) } else m.discarding .open_
   | .quit => if m.dirty then { m with prompt := some (.discard .quit false) } else m.discarding .quit
   | .save =>
     match m.file with
     | some file => { m with saveAsked := some file }
-    | none => m.askingFile true m.suggestedSaveName
-  | .saveAs => m.askingFile true (m.file.getD m.suggestedSaveName)
+    | none => m.askingFile .save m.suggestedSaveName
+  | .saveAs => m.askingFile .save (m.file.getD m.suggestedSaveName)
   | .undo => restStepped r m.undone
   | .redo => restStepped r m.redone
   -- With some of the text being typed selected, that's what's copied or
@@ -2184,6 +2254,60 @@ def renameDefinition (m : Model) (c : CellId) (name : String) : Model :=
     let made := ((m.renamed? c name).bind fun d => m.write [.define c d]).getD m
     { made with prompt := none, drag := none, typingRun := false }
 
+/-- The allocation must be new to the document, including bare references
+and labels. Do not resolve an old, unrelated bare cell by coincidence. -/
+def freshKind (m : Model) (id : CellId) : Bool :=
+  !(m.doc.root.any (fun v => (GidText.mentions v).contains id)) &&
+  !(m.doc.cells.toList.any (fun (c,v) => c == id || (GidText.mentions v).contains id)) &&
+  !(m.library.any (fun (c,v) => c == id || (GidText.mentions v).contains id))
+
+/-- Construct one ordinary definition and assign its ID to exactly the
+captured record. Its storage location, value and writability guards prevent
+a stale draft from altering a different instance, even an equal-valued one. Both changes use one write. -/
+def defineKind (m : Model) (b : Browser) (path : Path) (place : Location) (expected : Value) : Model :=
+  let name := b.query.text.trimAscii.toString
+  let refuse (message : String) := {m with prompt := some (.browse {b with problem := some message})}
+  if name.isEmpty then refuse "Enter a name for the new kind"
+  else if m.doc.location? path != some place || m.at? path != some expected ||
+      !m.doc.writable m.library path then
+    refuse "This record changed; cancel and select it again"
+  else match KindAuthoring.fields? expected with
+  | none => refuse "Select a populated record without a kind"
+  | some fields => m.withFresh fun id m =>
+    if !m.freshKind id then m
+    else
+      let definition := KindAuthoring.definition (m.doc.lookup? m.library) name fields
+      match m.write [.define id definition, .set path (KindAuthoring.firstInstance fields id)] with
+      | none => m
+      | some made =>
+        -- A selected cell may be folded. Its definition is the write
+        -- target, but the selected occurrence itself remains drawn.
+        let here := if path.getLast? == some .follow &&
+            m.selection.map (·.path) == some path.dropLast then path.dropLast else path
+        { made.rest here with prompt := none, drag := none }
+
+/-- Accepting a stale kind draft is a prompt-only operation. -/
+theorem defineKind_stale (m : Model) (b : Browser) (path : Path) (place : Location) (expected : Value)
+    (h : m.at? path ≠ some expected) :
+    (m.defineKind b path place expected).doc = m.doc := by
+  simp [Model.defineKind, h]
+  split <;> rfl
+
+/-- A kind draft cannot write into an imported definition. -/
+theorem defineKind_readOnly (m : Model) (b : Browser) (path : Path) (place : Location) (expected : Value)
+    (h : m.doc.writable m.library path = false) :
+    (m.defineKind b path place expected).doc = m.doc := by
+  simp [Model.defineKind, h]
+  split <;> rfl
+
+/-- Retargeting a reference invalidates its draft, even when its new
+definition has exactly the same value as the original. -/
+theorem defineKind_retargeted (m : Model) (b : Browser) (path : Path) (place : Location) (expected : Value)
+    (h : m.doc.location? path ≠ some place) :
+    (m.defineKind b path place expected).doc = m.doc := by
+  simp [Model.defineKind, h]
+  split <;> rfl
+
 /-- A prompt answered: the path it has is asked to be saved to or opened,
 and the prompt stays till that's done, or says what went wrong; or the
 command that loses changes is gone on with. The platform's dialog is
@@ -2192,12 +2316,15 @@ def promptAccepted (m : Model) : Prompt → Model
   | .browse b =>
     match b.view with
     | .rename c => m.renameDefinition c b.query.text
+    | .defineKind path place expected => m.defineKind b path place expected
     | _ => m
   | .file _ _ _ => m
   | .path saving typed _ =>
     if typed.text.isEmpty then m
-    else if saving then { m with saveAsked := some typed.text }
-    else { m with openAsked := some (.file typed.text) }
+    else match saving with
+    | .save => { m with saveAsked := some typed.text }
+    | .open_ => { m with openAsked := some (.file typed.text) }
+    | .import_ => { m with openAsked := some (.importFile typed.text) }
   | .discard then_ _ => ({ m with prompt := none } : Model).discarding then_
   | .appendNat draft =>
     if !m.can .appendNat then m else
@@ -2206,9 +2333,11 @@ def promptAccepted (m : Model) : Prompt → Model
     | .ok req => { m with appendAsked := some req, prompt := some (.appendNat { draft with problem := none }), drag := none }
 
 /-- A file the platform's dialog gave: it's saved to, or opened. -/
-def fileChosen (m : Model) (saving : Bool) (path : String) : Model :=
-  if saving then { m with prompt := none, saveAsked := some path }
-  else { m with prompt := none, openAsked := some (.file path) }
+def fileChosen (m : Model) (intent : FileIntent) (path : String) : Model :=
+  match intent with
+  | .save => { m with prompt := none, saveAsked := some path }
+  | .open_ => { m with prompt := none, openAsked := some (.file path) }
+  | .import_ => { m with prompt := none, openAsked := some (.importFile path) }
 
 def promptClosed (m : Model) : Model :=
   { m with prompt := none, appendAsked := if m.prompt matches some (.appendNat _) then none else m.appendAsked,
@@ -2250,7 +2379,7 @@ def promptKey (r : Reading) (m : Model) (p : Prompt) (code mods : UInt32) : Mode
   if code == keyEscape then promptClosed m
   else if let .appendNat draft := p then promptAppendKey m draft code mods
   else if let .browse b := p then
-    if code == keyReturn && (b.view matches .rename _) then promptAccepted m p
+    if code == keyReturn && (b.view matches .rename _ | .defineKind _ _ _) then promptAccepted m p
     else browseReply r m (browseKey r m b code mods)
   else if code == keyReturn then promptAccepted m p
   else

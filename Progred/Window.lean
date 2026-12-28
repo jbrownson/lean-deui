@@ -783,31 +783,41 @@ def step (w : Window) (e : App.Event) : Window :=
 /-- A view control is an ordinary linked graphic, but not an address to
 write into the document. It receives plain pointer input before the text
 editor's selection handler. All changes stay in the model's free state. -/
-def viewPress (w : Window) (x y : Float) : Option Window := do
+def viewPress (w : Window) (x y : Float) (clicks : UInt32 := 1) : Option Window := do
   guard (w.m.prompt.isNone && w.m.menu.isNone)
   let laid := w.laid
   let p := App.pointAt x y
   guard ((laid.targetAt p).isNone)
   let localPoint := p-laid.origin
-  let (.viewControl key action total _, at_,room) ← linkUnder laid.page localPoint | none
-  guard (total > 0)
-  let m := (w.m.selecting none)
-  let m := {m with viewFocus := some key}
-  let m := match action with
-    | .seek =>
-      let d : ViewDrag := ⟨key,total,x-(localPoint.x-at_.x).count.toFloat,room.width.count.toFloat⟩
-      ({m with
-        viewDrag := some d, viewPlaying := none, stale := true
-        drag := none, scrub := none, typingRun := false}).seekDrag d x
-    | .play => m.toggleView key total
+  let (target,at_,room) ← linkUnder laid.page localPoint
+  let m := w.m.selecting none
+  let m ← match target with
+    | .viewControl key action total _ =>
+      if total == 0 then none else
+      let m := {m with viewFocus := some key}
+      some <| match action with
+      | .seek =>
+        let d := ViewDrag.seek key total (x-(localPoint.x-at_.x).count.toFloat) room.width.count.toFloat
+        ({m with
+          viewDrag := some d, viewPlaying := none, stale := true
+          drag := none, scrub := none, typingRun := false}).seekDrag d x
+      | .play => m.toggleView key total
+    | .orbitControl key _ =>
+      let m := {m with
+        viewFocus := none, viewPlaying := none, viewDrag := none
+        stale := m.stale || m.viewPlaying.isSome, drag := none, scrub := none, typingRun := false}
+      if clicks >= 2 then some (m.orbitView key .home) else
+      let d := ViewDrag.orbit key ⟨x,y,m.viewCamera key⟩ room.width.count.toFloat
+      some {m with viewDrag := some d}
+    | _ => none
   return { (w.edited m.emitted).settled with composition := none }
 
-def viewPressEither (w : Window) (x y : Float) : Option Window :=
+def viewPressEither (w : Window) (x y : Float) (clicks : UInt32 := 1) : Option Window :=
   let p := App.pointAt x y
   if w.m.prompt.isNone && w.m.menu.isNone && w.inOtherPane p && (w.laid.targetAt p).isNone then
     let sw := (w.edited (Model.perform w.reading w.m .switchPane).emitted).settled
-    sw.viewPress x y
-  else w.viewPress x y
+    sw.viewPress x y clicks
+  else w.viewPress x y clicks
 
 /-- Locate a currently visible view by its actual drawing link, rather than
 the order of traversal or an editor-wide special mode. A hidden/offscreen
@@ -833,6 +843,7 @@ def leaveView (w : Window) : Window :=
   if w.m.viewFocus.isNone && w.m.viewDrag.isNone && w.m.viewPlaying.isNone then w else
     let m := {w.m with
       viewFocus := none, viewDrag := none, viewPlaying := none
+      viewOrbitChanged := (w.m.viewDrag.bind ViewDrag.orbitKey).orElse (fun _ => w.m.viewOrbitChanged)
       stale := w.m.stale || w.m.viewPlaying.isSome || w.m.viewDrag.isSome}
     w.edited m.emitted
 
@@ -864,14 +875,18 @@ def viewKey (w : Window) (code mods : UInt32) : Option Window := do
   none
 
 def endViewDrag (w : Window) : Window :=
-  if w.m.viewDrag.isSome then w.edited ({w.m with viewDrag := none, stale := true} : Model).emitted else w
+  if let some d := w.m.viewDrag then
+    w.edited ({w.m with
+      viewDrag := none, stale := true
+      viewOrbitChanged := d.orbitKey} : Model).emitted
+  else w
 
 def viewMoved (w : Window) (p : App.Motion) : Window :=
   let w := w.pointed (some (App.pointAt p.x p.y))
   match w.m.viewDrag with
   | none => w
   | some d =>
-    let m := w.m.seekDrag d p.x
+    let m := w.m.moveViewDrag d p.x p.y
     (w.edited m.emitted).settled
 
 /-- A composing key belongs to the input method. A commit goes through
@@ -890,15 +905,15 @@ def input (w : Window) (event : App.Event) : Window :=
       else w.step event
     { next with commandHeld := App.Mods.has mods App.Mods.control || App.Mods.has mods App.Mods.super }
   | .focus false => { (w.leaveView.step event) with composition := none, commandHeld := false }
-  | .press x y 0 true _ 0 =>
-    match w.viewPressEither x y with
+  | .press x y 0 true clicks 0 =>
+    match w.viewPressEither x y clicks with
     | some made => made
     | none => { (w.leaveView.step event) with composition := none }
   | .press _ _ 0 false .. =>
     if w.m.viewDrag.isSome then w.endViewDrag else w.step event
   | .move x y => if w.m.viewDrag.isSome then w.viewMoved ⟨x,y⟩ else w.step event
   | .resize .. | .density _ => (w.endViewDrag.step event).pruneView
-  | .scroll .. => (w.step event).pruneView
+  | .scroll .. => ((if w.m.viewDrag.any (·.isOrbit) then w.endViewDrag else w).step event).pruneView
   | .press _ _ _ true .. | .text _ => { (w.leaveView.step event) with composition := none }
   | _ => w.step event
 
@@ -943,7 +958,7 @@ accepted model supplies the same gesture and document. -/
 def viewDragMoves (w : Window) (m : Model) (samples : List App.Motion) : Window × Option Model :=
   match samples.getLast?,m.viewDrag with
   | some p,some d =>
-    (w.pointed (some (App.pointAt p.x p.y)),some (m.seekDrag d p.x))
+    (w.pointed (some (App.pointAt p.x p.y)),some (m.moveViewDrag d p.x p.y))
   | _,_ => (w,none)
 
 /-- Generated seek controls need only the latest absolute position. The
@@ -1385,7 +1400,7 @@ def paneHighlights (w : Window) (page : Page) (v : View) (active : Bool)
               let matchesSource := match link.target with
                 | .cell c => activeCell == some c
                 | .path p | .choice p _ _ => activePath == some p
-                | .fieldChoice .. | .fieldAppend .. | .viewControl .. => false
+                | .fieldChoice .. | .fieldAppend .. | .viewControl .. | .orbitControl .. => false
               if matchesSource then highlightGraphic l link false ++ shapes else shapes) []
             if highlights.isEmpty then none else some (.group (origin + at_) highlights)
           | _ => none
@@ -1411,6 +1426,11 @@ def paneHighlights (w : Window) (page : Page) (v : View) (active : Bool)
               focus ++ [
                 .shape (.stroke (Deui.circle x y (w.d.px 7)) (w.d.px 2) Editor.accent),
                 .shape (.text ⟨textX,link.origin.y - w.d.px 8⟩ .strong size Editor.accent pending)]
+          | .orbitControl key displayed =>
+            if w.m.viewCamera key == displayed then [] else
+              let size := w.d.px 11
+              [.shape (.text ⟨link.origin.x + (link.room.width : Offset) - w.d.px 113,
+                link.origin.y + w.d.px 17⟩ .strong size 0xd4e6f0 "Requested view…")]
           | _ => []
         if feedback.isEmpty then none else some (.group (at_+origin) feedback)
       | _ => none

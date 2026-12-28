@@ -111,7 +111,7 @@ def savePayload (m : Model) : String :=
 def saved (m : Model) (path : String) (result : Except String Unit) : Model :=
   match result with
   | .ok () => { m with stepsFromSave := some 0, typingRun := false, file := some path, prompt := none, saveAsked := none }
-  | .error e => { m with prompt := some (.path true (.of path) (some e)), saveAsked := none }
+  | .error e => { m with prompt := some (.path .save (.of path) (some e)), saveAsked := none }
 
 /-- The bytes to send and how to handle the answer belong to one
 snapshot, taken after any paste and dialog answers in this batch. -/
@@ -134,7 +134,7 @@ def opened (m : Model) (path : String) (result : Except String Document)
     (libraries : Library := []) (sources : List LibrarySource := []) : Model :=
   match result with
   | .ok doc => { m.opened doc (some path) libraries sources with prompt := none, openAsked := none }
-  | .error e => { m with prompt := some (.path false (.of path) (some e)), openAsked := none }
+  | .error e => { m with prompt := some (.path .open_ (.of path) (some e)), openAsked := none }
 
 /-- Start an untitled copy in the full view. Forget answers from the old
 document while the new one is being evaluated. -/
@@ -221,7 +221,7 @@ a dirty document stays dirty), clears `saveAsked`, and reports the error. -/
 theorem save_err_keeps_dirty (m : Model) (path err : String) :
     let out := saved m path (.error err)
     out.doc = m.doc ∧ out.dirty = m.dirty ∧ out.file = m.file ∧
-      out.saveAsked = none ∧ out.prompt = some (.path true (.of path) (some err)) :=
+      out.saveAsked = none ∧ out.prompt = some (.path .save (.of path) (some err)) :=
   ⟨rfl, rfl, rfl, rfl, rfl⟩
 
 /-- **Failed open leaves the document untouched**: whether reading or parsing
@@ -231,7 +231,7 @@ theorem open_err_keeps_doc (m : Model) (path err : String) :
     let out := opened m path (.error err)
     out.doc = m.doc ∧ out.dirty = m.dirty ∧ out.file = m.file ∧
       out.undo = m.undo ∧ out.redo = m.redo ∧
-      out.openAsked = none ∧ out.prompt = some (.path false (.of path) (some err)) :=
+      out.openAsked = none ∧ out.prompt = some (.path .open_ (.of path) (some err)) :=
   ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 /-- **Failed file read leaves the document untouched** at the raw text level. -/

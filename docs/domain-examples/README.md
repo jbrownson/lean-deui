@@ -81,3 +81,12 @@ different checkout if necessary.
 
 `tests/capture.sh` is an optional native GUI screenshot tool for the project's
 headless Xvfb setup. The actual editor is used, not a reconstruction.
+
+## From ad hoc data to a reusable kind
+
+[Field notebook](../kind-authoring.md) demonstrates a third, ordinary
+non-programming document made entirely with native editor input: start
+with an untyped record, create its shared kind, author a projection from
+the actual field identities, then add more instances and edit the shared
+layout. Run the documented replay and open its resulting GID in the
+local build directory to try the result.

@@ -83,7 +83,7 @@ private unsafe def awaitSource (give : Outside.Effects) (start : Boxed.Window) :
   let deadline := (← IO.monoMsNow) + 65*1000
   let mut w := start
   repeat
-    unless (w.m.prompt matches some (.browse {view := .sourceLoading _ _, ..})) do return w
+    unless (w.m.prompt matches some (.browse {view := .sourceLoading _ _ _, ..})) do return w
     if (← IO.monoMsNow) ≥ deadline then throw (IO.userError "Native opening card never completed")
     IO.sleep 10
     let (next,left) ← Outside.given give w
@@ -284,13 +284,13 @@ private unsafe def verifyMixed (give : Outside.Effects) (work : NativeSourceWork
   let text := "#eval (do\n  IO.FS.writeFile " ++ reprStr started.toString ++ " \"started\"\n" ++
     "  IO.sleep 5000\n  IO.FS.writeFile " ++ reprStr finished.toString ++ " \"finished\" : IO Unit)\n"
   IO.FS.writeFile slow text
-  let dialog ← chooseMenu give legacy .open_
+  let dialog ← chooseMenu give legacy .import_
   let trust ← enterPath give dialog slow.toString
   let mut pending ← click give trust (.prompt Model.browserRow)
   let waitStart := (← IO.monoMsNow)
   while !(← started.pathExists) do
     check ((← IO.monoMsNow) - waitStart < 10000) "Slow trusted child never started"
-    check ((← browser pending).view matches .sourceLoading _ _) "Slow child completed before actual start marker"
+    check ((← browser pending).view matches .sourceLoading _ _ _) "Slow child completed before actual start marker"
     IO.sleep 20
     pending := (← Outside.given give pending).1.sent
   let cancelled ← click give pending (.prompt Prompt.cancelTag)
@@ -379,7 +379,7 @@ unsafe def main (args : List String) : IO Unit := do
   let tStart ← IO.monoMsNow
   let pending ← chooseSourceStart give chooser "LeanData" "Progred/LeanData.lean"
   IO.println s!"Native async import acknowledgement: {(← IO.monoMsNow) - tStart}ms"
-  check ((← browser pending).view matches .sourceLoading _ _) "Actual source choice did not show a loading card"
+  check ((← browser pending).view matches .sourceLoading _ _ _) "Actual source choice did not show a loading card"
   sameReading dirty pending
   snap out "source-opening" pending
   let (pending,_) ← Outside.given give pending
@@ -470,7 +470,7 @@ unsafe def main (args : List String) : IO Unit := do
   let refusedSave ← play give save "<c-a> ProjectionFields.lean <enter>"
   sameReading home refusedSave
   check ((← files.read "ProjectionFields.lean").isOk == false &&
-    (match refusedSave.m.prompt with | some (.path true _ problem) => problem.isSome | _ => false))
+    (match refusedSave.m.prompt with | some (.path .save _ problem) => problem.isSome | _ => false))
     "Saving a source reader snapshot could overwrite ordinary Lean source"
   let refusedGid ← play give refusedSave "<c-a> imported.gid <enter>"
   sameReading home refusedGid
@@ -513,11 +513,17 @@ unsafe def main (args : List String) : IO Unit := do
   check (directCatalog.modules == ["Ordinary.lean"] && !(← marker.pathExists))
     "Discovery ran source elaboration"
   let directStart := (← Outside.given give { start with m := m.taken }).1.sent
-  let fileDialog ← chooseMenu give directStart .open_
+  let ordinary ← chooseMenu give directStart .open_
+  let refused ← enterPath give ordinary directFile.toString
+  sameReading directStart refused
+  check ((refused.m.prompt matches some (.path .open_ _ (some _))) && !(← marker.pathExists))
+    "Ordinary Open implicitly imported and executed a Lean source"
+  let ordinary ← play give refused "<esc>"
+  let fileDialog ← chooseMenu give ordinary .import_
   let trust ← enterPath give fileDialog directFile.toString
   let b ← browser trust
   check (b.view == .sourceFile directFile.toString && !(← marker.pathExists))
-    "Ordinary Open did not request per-file trust before compiling"
+    "Import did not request per-file trust before compiling"
   snap out "file-trust" trust
   let mismatched ← NativeSourceWorkspace.respondFile { trust.m with
     openAsked := some (.sourceFile (directRoot / "Other.lean").toString) }
@@ -531,13 +537,13 @@ unsafe def main (args : List String) : IO Unit := do
   check (sameDoc forged.doc cancelled.m.doc && forged.openAsked.isNone && !(← marker.pathExists))
     "Source file import ran without its still-current trust card"
   let dirtyDirect ← play give cancelled "<tab> 7 <enter>"
-  check dirtyDirect.m.dirty "Direct Open fixture was not edited"
-  let discardDirect ← chooseMenu give dirtyDirect .open_
-  check (discardDirect.m.prompt matches some (.discard .open_ true))
-    "Direct Open bypassed dirty-document discard guard"
+  check dirtyDirect.m.dirty "Direct Import fixture was not edited"
+  let discardDirect ← chooseMenu give dirtyDirect .import_
+  check (discardDirect.m.prompt matches some (.discard .import_ true))
+    "Direct Import bypassed dirty-document discard guard"
   let retainedDirect ← click give discardDirect (.prompt Prompt.cancelTag)
   sameReading dirtyDirect retainedDirect
-  let discardDirect ← chooseMenu give retainedDirect .open_
+  let discardDirect ← chooseMenu give retainedDirect .import_
   let fileDialog ← click give discardDirect (.prompt Prompt.acceptTag)
   let trust ← enterPath give fileDialog directFile.toString
   sameReading dirtyDirect trust
@@ -560,7 +566,7 @@ unsafe def main (args : List String) : IO Unit := do
   let nativeGive := NativeSourceWorkspace.withWorkspace (← IO.mkRef none) nativeWork (Outside.edits rt
     (← IO.mkRef {}) (← IO.mkRef []) (← IO.mkRef {}) files dialogs (← Outside.Clipboard.inMemory))
   let nativeStart := (← Outside.given nativeGive { start with m := m.taken }).1.sent
-  let trust ← chooseMenu nativeGive nativeStart .open_
+  let trust ← chooseMenu nativeGive nativeStart .import_
   let (trust, _) ← Outside.given nativeGive trust
   let trust := trust.sent
   check ((← browser trust).view == .sourceFile directFile.toString && !(← marker.pathExists))
@@ -581,7 +587,7 @@ unsafe def main (args : List String) : IO Unit := do
   sameReading direct refusedDirect
   check ((← files.read directFile.toString).isOk == false &&
     (← IO.FS.readBinFile directFile) == directBytes &&
-    (match refusedDirect.m.prompt with | some (.path true _ p) => p.isSome | _ => false))
+    (match refusedDirect.m.prompt with | some (.path .save _ p) => p.isSome | _ => false))
     "Direct source snapshot could overwrite ordinary Lean source"
   let savedDirect ← enterPath give refusedDirect "Ordinary.lean.gid"
   let .ok serializedDirect ← files.read "Ordinary.lean.gid" |
@@ -628,12 +634,12 @@ unsafe def openBench (absolute : String) : IO Unit := do
   let m := NativeSourceWorkspace.available {} (← IO.currentDir).toString
   let start : Boxed.Window := {m := m.taken,d := ⟨1,1⟩,width := .ofDevice 1200,height := .ofDevice 900}
   let initial := (← Outside.given give start).1.sent
-  let dialog ← chooseMenu give initial .open_
+  let dialog ← chooseMenu give initial .import_
   let trust ← enterPath give dialog absolute
   let t ← IO.monoMsNow
   let pending ← click give trust (.prompt Model.browserRow)
   let ack := (← IO.monoMsNow) - t
-  check ((← browser pending).view matches .sourceLoading _ _) "Async native host failed to acknowledge source opening"
+  check ((← browser pending).view matches .sourceLoading _ _ _) "Async native host failed to acknowledge source opening"
   IO.println s!"Async native source acknowledgement: {ack}ms"
   let installed ← awaitSource give pending
   let install := (← IO.monoMsNow) - t
