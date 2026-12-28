@@ -8,11 +8,13 @@ view identity or authored graph state. The outside effect owns publication. -/
 namespace Progred.IdealTimeline
 open Progred.CAD Progred.CAD.IdealSweep
 
-def prepare (r : Prelude.IdealTimelineRequest) : Except String SweepRows := do
+def prepareReview (r : Prelude.IdealTimelineRequest) : Except String CamReview.Prepared := do
   if !finite r.size || !(r.size > 0) || r.size > coordinateLimit/4 ||
     r.resolution == 0 || r.resolution > 512 then throw "Invalid ideal model bounds or resolution"
-  if r.groups.length > 4096 then throw "World swept volume exceeds group budget"
-  prepareOriented (← r.groups.mapM id)
+  CamReview.prepare r.program
+
+def prepare (r : Prelude.IdealTimelineRequest) : Except String SweepRows :=
+  (prepareReview r).map (·.world)
 
 structure Key where
   graph : String

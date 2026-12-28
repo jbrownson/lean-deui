@@ -245,6 +245,8 @@ structure ViewQuery where
   interactiveDraft : Bool := false
   camera : OrbitAngles := .home
   orbiting : Bool := false
+  reviewPath : List Nat := []
+  reviewRevision : Nat := 0
   deriving DecidableEq
 
 /-- Plain pointer input on the model drawing owns a view-local orbit; the
@@ -417,22 +419,59 @@ selected mode or a toolbar belonging to a specific document. The hit area
 is an ordinary linked graphic, with a view action rather than graph path. -/
 def timelineControls (q : ViewQuery) (completed total : Nat)
     (description : String := "Sampled symmetric stock · not machine time")
-    (draft : Bool := false) : List Graphic :=
+    (draft : Bool := false) (range : Option ReviewTree.Span := none) : List Graphic :=
+  let first := (range.map (·.first)).getD 0
+  let last := (range.map (·.endExclusive)).getD total
+  let seekAction := range.map (fun _ => ViewAction.seekRange first last q.reviewRevision) |>.getD .seek
+  let playAction := range.map (fun _ => ViewAction.playRange first last q.reviewRevision) |>.getD .play
   let left : Nat := 8*16
   let width : Nat := 344*16
-  let fill := width*completed/max 1 total
+  let fill := width*(completed-first)/max 1 (last-first)
   let marker := left+fill
   [.label (8*16) (375*16) s!"Completed segments  {completed} / {total}" 12 0x37495d,
     .rect (left : Int) (383*16) width (16*16) (4*16) 0xdde5eb none
-      (if total > 0 then some (.viewControl q.key .seek total completed) else none),
+      (if last > first then some (.viewControl q.key seekAction total completed) else none),
     .rect (left : Int) (389*16) fill (4*16) (2*16) 0x517fa8,
     .circle (marker : Int) (391*16) (6*16) 0x386d92,
     .rect (8*16) (402*16) (54*16) (16*16) (4*16) 0x29374a none
-      (if total > 0 then some (.viewControl q.key .play total completed) else none),
+      (if last > first then some (.viewControl q.key playAction total completed) else none),
     .label (16*16) (414*16) (if q.playing then "Pause" else "Play") 11 0xd7e4f2,
     .label (72*16) (414*16) description 11 0x637082,
     .label (8*16) (433*16) (if draft then "Release or pause for detail · Left/Right step · Home/End"
       else "Click track · Left/Right step · Home/End · Enter play/pause") 10 0x637082]
+
+/-- Navigate authored groups without restarting stock. Each action refers to the
+actual absolute span and the document revision that produced it. -/
+private def groupScope (q : ViewQuery) (root : ReviewTree.SpanTree) :
+    List Nat × ReviewTree.SpanTree :=
+  match root.at? q.reviewPath with
+  | some node => if node.span.count > 0 then (q.reviewPath,node) else ([],root)
+  | none => ([],root)
+
+def groupedTimelineControls (q : ViewQuery) (completed total : Nat)
+    (spans : Option ReviewTree.SpanTree) (draft : Bool := false) : List Graphic :=
+  let description := "Ideal swept volume · not machine time"
+  match spans with
+  | none => timelineControls q completed total description draft
+  | some root =>
+    let (path,node) := groupScope q root
+    let range := if path.isEmpty then none else some node.span
+    let button := fun (y : Nat) (target : List Nat) (entry : ReviewTree.SpanTree) (markerText : String) =>
+      let span := entry.span
+      let link : Option LinkTarget := if span.count > 0 then
+        some (.viewControl q.key (.focusGroup target span.first span.endExclusive q.reviewRevision) total completed)
+        else none
+      [Graphic.rect (8*16) ((y*16 : Nat) : Int) (344*16) (19*16) (3*16) 0xe6edf2 none link,
+        Graphic.label (14*16) ((y+13)*16) s!"{markerText}{entry.label}" 11 0x29374a,
+        Graphic.label (250*16) ((y+13)*16) s!"{span.first}–{span.endExclusive}" 10 0x637082]
+    let parent := if path.isEmpty then [] else
+      let target := path.take (path.length-1)
+      button 459 target ((root.at? target).getD root) "↑ "
+    let children := node.children.zipIdx.flatMap fun (entry,i) =>
+      button (481+20*i) (path++[i]) entry "› "
+    timelineControls q completed total description draft range ++
+      [Graphic.label (8*16) (451*16) s!"Review · {node.label} · {completed-node.span.first}/{node.span.count} local" 11 0x37495d]
+      ++ parent ++ children
 
 private def stockShapes (q : ViewQuery) (completed total resolution : Nat)
     (bytes : ByteArray) : List Graphic :=
@@ -504,6 +543,23 @@ structure ViewAnswerKey where
 def ViewAnswerKey.of (r : Evaluation.Request) (v : ViewQuery) : ViewAnswerKey :=
   ⟨r,{v with initialFrame := false}⟩
 
+/-- Only links in the scoped review protocol encode a document revision.
+Ordinary analytic and flat timeline answers have no such dependency. -/
+def revisionScopedAnswer : LayerAnswer → Bool
+  | .ok gs => gs.any fun g => g.linkOf.any fun
+      | .viewControl _ (.focusGroup ..) .. | .viewControl _ (.seekRange ..) ..
+      | .viewControl _ (.playRange ..) .. => true
+      | _ => false
+  | .error _ => false
+
+/-- A grouped link must never be recycled with an obsolete revision.
+All other view identity, exact term, camera and cursor remain part of the
+same key; unrelated authored edits do not invalidate ordinary view answers. -/
+def ViewAnswerKey.compatible (cached requested : ViewAnswerKey) (answer : LayerAnswer) : Bool :=
+  let requested := if revisionScopedAnswer answer then requested else
+    {requested with view := {requested.view with reviewRevision := cached.view.reviewRevision}}
+  decide (cached = requested)
+
 /-- Raw answers for the preceding pass, each under the exact commands and
 term that produced it. The additional bounded memos belong to the session's
 outside evaluator; nothing is persisted. -/
@@ -516,12 +572,14 @@ structure Projections where
   orbitSurface : OrbitSurface.Memo := {}
   analyticRequests : Evaluation.Answers Prelude.AnalyticFieldRequest := []
   viewAnswers : List (ViewAnswerKey × LayerAnswer) := []
+  /-- Cumulative exact ordinary-view hits across unrelated graph revisions. -/
+  viewRevisionHits : Nat := 0
   timelineRequests : Evaluation.Answers Prelude.StockPreviewRequest := []
   idealTimeline : IdealTimeline.Memo := {}
   idealOrbit : IdealOrbitSurface.Memo := {}
   -- A typed request and its validated world sweep rows have identical
   -- request ownership. Neither camera nor cursor changes rebuild them.
-  idealTimelineRequests : Evaluation.Answers (Prelude.IdealTimelineRequest × CAD.IdealSweep.SweepRows) := []
+  idealTimelineRequests : Evaluation.Answers (Prelude.IdealTimelineRequest × CamReview.Prepared) := []
   idealWorldHits : Nat := 0
   idealPrepareNs : Nat := 0
   idealSceneNs : Nat := 0
@@ -599,20 +657,26 @@ unsafe def runLayerMaybeProgress (rt : Run.Runtime) (cache : IO.Ref Projections)
     let live := (progress.map (·.isCurrent)).getD (pure true)
     if !(← live) then return none
     let prepareClock ← IO.monoNanosNow
-    let world ← match knownIdeal with
-      | some (_,( _,world)) => pure world
-      | none => match IdealTimeline.prepare request with
-        | .ok world => pure world
+    let prepared ← match knownIdeal with
+      | some (_,( _,prepared)) => pure prepared
+      | none => match IdealTimeline.prepareReview request with
+        | .ok prepared => pure prepared
         | .error e => return some (.ok (IdealField.invalid e))
+    let world := prepared.world
     let prepareNs := (← IO.monoNanosNow)-prepareClock
     let worldHit := if knownIdeal.isSome then 1 else 0
     let total := world.sweeps.length
     let completed := min total (view.bind (·.completed) |>.getD total)
+    let completed := match view,prepared.spans with
+      | some v,some root =>
+        let span := (groupScope v root).2.span
+        span.clamp completed
+      | _,_ => completed
     let nativeView := if System.Platform.isEmscripten then none else view
     let camera := (nativeView.map (·.camera)).getD .home
     let decorate := fun gs => (nativeView.map fun v => orbitGraphics v gs).getD gs
     let save := fun old : Projections =>
-      if view.isSome then ((q,(authored,world))::old.idealTimelineRequests.filter
+      if view.isSome then ((q,(authored,prepared))::old.idealTimelineRequests.filter
         (fun p => decide (p.1 ≠ q))).take 2 else old.idealTimelineRequests
     if let some v := nativeView.filter (·.orbiting) then
       let sceneClock ← IO.monoNanosNow
@@ -649,15 +713,13 @@ unsafe def runLayerMaybeProgress (rt : Run.Runtime) (cache : IO.Ref Projections)
       | _,_ =>
         if !(← live) then return none
         cache.modify install
-      return some (.ok (decorate (draft ++ timelineControls v completed total
-        "Ideal swept volume · not machine time")))
+      return some (.ok (decorate (draft ++ groupedTimelineControls v completed total prepared.spans)))
     let partialFrame := fun count all bytes => do
       if let some p := progress then
         if ← live then
           if let some image := Prelude.compactRaster 0 0 360 360 request.resolution request.resolution bytes then
             let controls := match view with
-              | some q => if !q.initialFrame then timelineControls q completed total
-                  "Ideal swept volume · not machine time"
+              | some q => if !q.initialFrame then groupedTimelineControls q completed total prepared.spans true
                 else [.label (8*16) (375*16) s!"Completed segments  {completed} / {total}" 12 0x37495d]
               | none => []
             p.publish count all (decorate (image::controls ++ [
@@ -667,8 +729,8 @@ unsafe def runLayerMaybeProgress (rt : Run.Runtime) (cache : IO.Ref Projections)
     let .ok rendered := result | return some (.ok (IdealField.invalid "Invalid ideal timeline raster"))
     let some image := Prelude.compactRaster 0 0 360 360 request.resolution request.resolution rendered.bytes
       | return some (.ok (IdealField.invalid "Invalid ideal timeline raster"))
-    let controls := (view.map fun v => timelineControls v rendered.completed rendered.total
-      "Ideal swept volume · not machine time" (!rendered.complete)).getD []
+    let controls := (view.map fun v => groupedTimelineControls v rendered.completed rendered.total
+      prepared.spans (!rendered.complete)).getD []
     let install := fun old : Projections =>
       {old with
         idealTimeline := rendered.memo
@@ -778,6 +840,7 @@ unsafe def projectMaybe (rt : Run.Runtime) (run : Evaluation.Request → IO Laye
   let mut functionCount := 0
   let mut layerCount := 0
   let mut viewAnswers : List (ViewAnswerKey × LayerAnswer) := []
+  let mut viewRevisionHits := 0
   let mut out : Array ProjectionAnswer := #[]
   let mut errs := #[]
   for (immediate, group) in [(true, now), (false, later)] do
@@ -798,20 +861,22 @@ unsafe def projectMaybe (rt : Run.Runtime) (run : Evaluation.Request → IO Laye
           let dragging := m.viewDrag.any (fun d => d.key == key && d.isOrbit)
           let seeking := m.viewDrag.any (fun d => d.key == key && !d.isOrbit)
           let query : ViewQuery := ⟨key,m.viewCursors.lookup key,m.viewPlaying == some key,!hadReady,
-            m.viewPlaying == some key || seeking,m.viewCamera key,dragging⟩
+            m.viewPlaying == some key || seeking,m.viewCamera key,dragging,m.viewGroupPath key,m.reviewRevision⟩
           let chosen := if viewControls then some query else none
           let viewKey := ViewAnswerKey.of q query
           -- The other exact view queries remain usable while orbiting this
           -- one drawing. Do not repeat a full CAM raster or compile pass.
           let viewHit := if viewControls then
-              ((known.viewAnswers.find? fun x => decide (x.1 = viewKey)).map Prod.snd).filter
-                (fun answer => m.viewOrbitChanged.any (· != key) ||
-                  (match answer with
+              (known.viewAnswers.find? fun x => x.1.compatible viewKey x.2).filter
+                (fun pair => m.viewOrbitChanged.any (· != key) ||
+                  (match pair.2 with
                    | .ok gs => gs.any fun g => g.linkOf.any (· matches .orbitControl ..)
                    | .error _ => false))
             else none
           let cached := (layers.find? (fun x => decide (x.1 = q))).map Prod.snd
-          let maybeAnswer : Option LayerAnswer ← match cached.orElse (fun _ => viewHit) with
+          if cached.isNone && viewHit.any (fun pair => pair.1.view.reviewRevision != query.reviewRevision) then
+            viewRevisionHits := viewRevisionHits+1
+          let maybeAnswer : Option LayerAnswer ← match cached.orElse (fun _ => viewHit.map Prod.snd) with
             | some answer => pure (some answer)
             | none => do
               let ctx := if immediate then none else progress.map fun p =>
@@ -861,7 +926,7 @@ unsafe def projectMaybe (rt : Run.Runtime) (run : Evaluation.Request → IO Laye
   cache.modify fun p => {p with
     functions := Evaluation.keep functions functionCount
     layers := Evaluation.keep layers layerCount
-    viewAnswers := viewAnswers}
+    viewAnswers := viewAnswers, viewRevisionHits := p.viewRevisionHits+viewRevisionHits}
   return some (out.toList, errs.toList)
 
 /-- Existing synchronous and standalone callers retain the original final
@@ -1611,22 +1676,24 @@ def playbackTick (m : Model) (now : Nat) : Model :=
   | none => m
   | some key =>
     if m.prompt.isSome || now < m.viewNextTick then m else
-    let total := m.layouts.val.findSome? fun
+    let scope := m.layouts.val.findSome? fun
       | .layer _ _ (.ready gs) => gs.findSome? fun g =>
         match g.linkOf with
-        | some (.viewControl k .play total _) => if k == key then some total else none
+        | some (.viewControl k .play total _) => if k == key then some (total,0,total) else none
+        | some (.viewControl k (.playRange first last rev) total _) =>
+          if k == key && m.validReviewRange total first last rev then some (total,first,last) else none
         | _ => none
       | _ => none
-    match total with
+    match scope with
     | none => {m with viewPlaying := none, stale := true}
-    | some total =>
-      let completed := m.viewCursor key total
-      let next := min total (completed+max 1 (total/120))
+    | some (total,first,last) =>
+      let completed := max first (min last (m.viewCursor key total))
+      let next := min last (completed+max 1 ((last-first)/120))
       let m := m.seekView key total next
       {m with
         viewNextTick := now+33
-        viewPlaying := if next == total then none else some key
-        stale := m.stale || next == total}
+        viewPlaying := if next == last then none else some key
+        stale := m.stale || next == last}
 
 /-- Coalesce edits while a pass is running. Both its first and its final
 reply cross the same supersession check. -/

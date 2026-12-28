@@ -104,7 +104,7 @@ def asymmetric : IO Prelude.IdealTimelineRequest := do
       (max (Symbolic.Expr.unary .abs (y-lit 0.2)-lit 2.5) (Symbolic.Expr.unary .abs (z-lit 0.8)-lit 3.5))
     let b := (x-lit 2.5)*(x-lit 2.5)+(y+lit 1.7)*(y+lit 1.7)+(z+lit 0.6)*(z+lit 0.6)-9
     min a b
-  return ⟨base,12,"Brass C360",[.ok (⟨a,rowA⟩,1.1),.ok (⟨b,rowB⟩,0.65)],24⟩
+  return ⟨base,12,"Brass C360",.flat [.ok (⟨a,rowA⟩,1.1),.ok (⟨b,rowB⟩,0.65)],24⟩
 
 unsafe def study (folder : System.FilePath) : IO Unit := do
   IO.FS.createDirAll folder

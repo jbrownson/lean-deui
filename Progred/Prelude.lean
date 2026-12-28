@@ -2,6 +2,8 @@ import Progred.Builtin
 import Progred.Occ
 import Progred.CAD
 import Progred.Toolpaths
+import Progred.CamReview
+import Progred.RasterReview
 import Progred.Slicing
 import Progred.Symbolic
 import Progred.ColumnSpecialization
@@ -80,8 +82,10 @@ structure IdealTimelineRequest where
   field : Symbolic.Field
   size : Float
   material : String
-  groups : List CAD.SweepGroupAnswer
+  program : CamReview.Program
   resolution : Nat
+
+def IdealTimelineRequest.groups (r : IdealTimelineRequest) : List CAD.SweepGroupAnswer := r.program.groups
 
 inductive LayerOutput where
   | graphics (values : List Value)
@@ -134,7 +138,11 @@ def idealSweptSurfacePreview (f : Symbolic.Field) (size radius : Float)
 
 def idealTimelineRequest (f : Symbolic.Field) (size : Float)
     (material : String) (groups : List CAD.SweepGroupAnswer) (resolution : Nat) : LayerOutput :=
-  .idealTimeline ⟨f,size,material,groups,resolution⟩
+  .idealTimeline ⟨f,size,material,.flat groups,resolution⟩
+
+def groupedIdealTimelineRequest (initial : Symbolic.Field) (size : Float)
+    (material : String) (tree : CamReview.AuthoredTree) (resolution : Nat) : LayerOutput :=
+  .idealTimeline ⟨initial,size,material,.grouped tree,resolution⟩
 
 def layerOutput [ToLayer α] (v : α) : LayerOutput := ToLayer.output v
 

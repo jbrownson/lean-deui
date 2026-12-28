@@ -827,6 +827,11 @@ def viewPress (w : Window) (x y : Float) (clicks : UInt32 := 1) : Option Window 
   let m ← match target with
     | .viewControl key action total _ =>
       if total == 0 then none else
+      let valid := match action with
+        | .seek | .play => true
+        | .seekRange first last rev | .playRange first last rev | .focusGroup _ first last rev =>
+          m.validReviewRange total first last rev
+      if !valid then none else
       let m := {m with viewFocus := some key}
       some <| match action with
       | .seek =>
@@ -834,7 +839,14 @@ def viewPress (w : Window) (x y : Float) (clicks : UInt32 := 1) : Option Window 
         ({m with
           viewDrag := some d, viewPlaying := none, stale := true
           drag := none, scrub := none, typingRun := false}).seekDrag d x
+      | .seekRange first last rev =>
+        let d := ViewDrag.seekRange key total first last rev (x-(localPoint.x-at_.x).count.toFloat) room.width.count.toFloat
+        ({m with
+          viewDrag := some d, viewPlaying := none, stale := true,
+          drag := none, scrub := none, typingRun := false}).seekDrag d x
       | .play => m.toggleView key total
+      | .playRange first last rev => m.toggleRange key total first last rev
+      | .focusGroup path first last rev => m.focusReviewGroup key path total first last rev
     | .orbitControl key _ =>
       let m := {m with
         viewFocus := none, viewPlaying := none, viewDrag := none
@@ -855,7 +867,7 @@ def viewPressEither (w : Window) (x y : Float) (clicks : UInt32 := 1) : Option W
 /-- Locate a currently visible view by its actual drawing link, rather than
 the order of traversal or an editor-wide special mode. A hidden/offscreen
 control cannot capture keyboard input. -/
-def visibleViewTotal (w : Window) (key : ViewKey) : Option Nat :=
+def visibleViewScope (w : Window) (key : ViewKey) : Option (Nat × Nat × Nat) :=
   let v := w.view
   let paneLeft : Int := w.activeX.count
   let paneRight : Int := paneLeft + (if w.m.split.isSome then w.width.half else w.width).count
@@ -863,14 +875,18 @@ def visibleViewTotal (w : Window) (key : ViewKey) : Option Nat :=
     piece.fitted.placed.rooms.findSome? fun (mark,origin,_) =>
       match mark with
       | .drawing links => links.findSome? fun link =>
+        let p := w.origin+at_+origin+link.origin
+        if !(p.x.count < paneRight && p.x.count+link.room.width.count > paneLeft &&
+              p.y.count < w.height.count && p.y.count+link.room.height.count > w.bar.count) then none else
         match link.target with
-        | .viewControl k .seek total _ =>
-          let p := w.origin+at_+origin+link.origin
-          if k == key && p.x.count < paneRight && p.x.count+link.room.width.count > paneLeft &&
-              p.y.count < w.height.count && p.y.count+link.room.height.count > w.bar.count
-            then some total else none
+        | .viewControl k .seek total _ => if k == key then some (total,0,total) else none
+        | .viewControl k (.seekRange first last rev) total _ =>
+          if k == key && w.m.validReviewRange total first last rev then some (total,first,last) else none
         | _ => none
       | _ => none
+
+def visibleViewTotal (w : Window) (key : ViewKey) : Option Nat :=
+  (w.visibleViewScope key).map Prod.fst
 
 def leaveView (w : Window) : Window :=
   if w.m.viewFocus.isNone && w.m.viewDrag.isNone && w.m.viewPlaying.isNone then w else
@@ -892,19 +908,19 @@ their existing behavior. Enter, rather than text Space, plays/pauses. -/
 def viewKey (w : Window) (code mods : UInt32) : Option Window := do
   guard (mods == 0 && w.m.menu.isNone && w.m.prompt.isNone)
   let key ← w.m.viewFocus
-  let total ← w.visibleViewTotal key
+  let (total,first,last) ← w.visibleViewScope key
   if code == Model.keyEscape then return w.leaveView
   let m := w.m
-  let completed := m.viewCursor key total
-  let step := if code == Model.keyLeft then some (completed-1)
-    else if code == Model.keyRight then some (min total (completed+1))
-    else if code == Model.keyHome then some 0
-    else if code == Model.keyEnd then some total
+  let completed := max first (min last (m.viewCursor key total))
+  let step := if code == Model.keyLeft then some (max first (completed-1))
+    else if code == Model.keyRight then some (min last (completed+1))
+    else if code == Model.keyHome then some first
+    else if code == Model.keyEnd then some last
     else none
   if let some next := step then
     let m := ({m with viewPlaying := none, stale := m.stale || m.viewPlaying.isSome}).seekView key total next
     return (w.edited m.emitted).settled
-  if code == Model.keyReturn then return (w.edited (m.toggleView key total).emitted).settled
+  if code == Model.keyReturn then return (w.edited (m.toggleRange key total first last m.reviewRevision).emitted).settled
   none
 
 def endViewDrag (w : Window) : Window :=
@@ -1447,18 +1463,26 @@ def paneHighlights (w : Window) (page : Page) (v : View) (active : Bool)
       | .drawing links =>
         let feedback := links.flatMap fun link =>
           match link.target with
-          | .viewControl key .seek total displayed =>
-            let focus := if active && w.m.viewFocus == some key then highlightGraphic l link true else []
-            let requested := w.m.viewCursor key total
-            if requested == displayed then focus else
-              let x := link.origin.x + Offset.ofDevice (Int.ofNat (link.room.width.count * requested / max 1 total))
-              let y := link.origin.y + link.room.height.half
-              let pending := s!"Requested {requested}"
-              let size := w.d.px 11
-              let textX : Offset := link.origin.x + (link.room.width : Offset) - Font.strong.advance size pending
-              focus ++ [
-                .shape (.stroke (Deui.circle x y (w.d.px 7)) (w.d.px 2) Editor.accent),
-                .shape (.text ⟨textX,link.origin.y - w.d.px 8⟩ .strong size Editor.accent pending)]
+          | .viewControl key action total displayed =>
+            let scope := match action with
+              | .seek => some (0,total)
+              | .seekRange first last rev =>
+                if w.m.validReviewRange total first last rev then some (first,last) else none
+              | _ => none
+            match scope with
+            | none => []
+            | some (first,last) =>
+              let focus := if active && w.m.viewFocus == some key then highlightGraphic l link true else []
+              let requested := max first (min last (w.m.viewCursor key total))
+              if requested == displayed then focus else
+                let x := link.origin.x + Offset.ofDevice (Int.ofNat (link.room.width.count * (requested-first) / max 1 (last-first)))
+                let y := link.origin.y + link.room.height.half
+                let pending := s!"Requested {requested}"
+                let size := w.d.px 11
+                let textX : Offset := link.origin.x + (link.room.width : Offset) - Font.strong.advance size pending
+                focus ++ [
+                  .shape (.stroke (Deui.circle x y (w.d.px 7)) (w.d.px 2) Editor.accent),
+                  .shape (.text ⟨textX,link.origin.y - w.d.px 8⟩ .strong size Editor.accent pending)]
           | .orbitControl key displayed =>
             if w.m.viewCamera key == displayed then [] else
               let size := w.d.px 11

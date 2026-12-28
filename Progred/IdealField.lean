@@ -60,7 +60,7 @@ def fulfillProgressive (r : Prelude.IdealSweepRequest) (p : NativeField.Progress
     -- High-resolution static sweeps share the exact selected-time numeric
     -- kernel without keeping temporal intervals or a dense historical cache.
     if r.resolution ≥ 256 && !System.Platform.isEmscripten then
-      let selected : Prelude.IdealTimelineRequest := ⟨r.field,r.size,r.material,[],r.resolution⟩
+      let selected : Prelude.IdealTimelineRequest := ⟨r.field,r.size,r.material,.flat [],r.resolution⟩
       let publish := fun count total bytes => do
         if let some image := Prelude.compactRaster 0 0 360 360 r.resolution r.resolution bytes then
           p.publish count total [image,NativeField.qualityBadge requestedResolution r.resolution (some count)]

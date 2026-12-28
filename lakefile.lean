@@ -602,3 +602,12 @@ lean_exe native_saved_open_check where
 lean_exe native_layout_prepare_check where
   root := `Spike.NativeLayoutPrepareCheck
   supportInterpreter := true
+
+/-- Independent sampled geometric raster level/reference and actual authored
+top-setup graph composition verification. -/
+lean_exe raster_review_check where
+  root := `Spike.RasterReviewCheck
+  supportInterpreter := true
+
+lean_exe grouped_cam_kernel_check where
+  root := `Spike.GroupedCamKernelCheck

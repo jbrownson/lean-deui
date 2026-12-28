@@ -297,6 +297,15 @@ def functions : List Function := [
   ⟨cell! "621ab5a842c84b3b9e1c525aab95199d", "world sweep group", [(cell! "63b4c434dcaa490eb108e108d2ea0d4e", "direction"), (cell! "7c403a58304f4debbe4e6748004f323e", "paths"), (cell! "eb8735017591425d9ee8a2abfc955ca1", "radius")], none⟩,
   ⟨cell! "8da5e2522a4c4c3f945186105a554fb4", "indexed sweep group", [(cell! "6b88c555c3884ff3b48d1a93a46e4f09", "face"), (cell! "8aa14b52a4ee493daedac798217dbfb8", "paths"), (cell! "9aeee52f23784aaabf6a0205429ae76f", "radius")], none⟩,
   ⟨cell! "c48696d825824c9d9cf765f47818247d", "Sweep Group", [], none⟩,
+  ⟨cell! "49d6f348f0f49a96930e692031c4160e", "sweep review leaf", [(cell! "f96254cf281b3af0d306c7cfa9a7c769", "label"), (cell! "8eb1ac2f1768e7596628b491d7350216", "paths")], none⟩,
+  ⟨cell! "19ffc7f88eed622538834ce1203512c1", "sweep review group", [(cell! "0ce519902c4aafb094cc509b446fa498", "label"), (cell! "d0be5177f821ed4ef57f36250a4867e2", "children")], none⟩,
+  ⟨cell! "02e8d93486ab7f1d0bad8e46f52b895f", "Sweep Review Tree", [], none⟩,
+  ⟨cell! "7594726b7653334be56d930248bc5140", "grouped ideal timeline request", [(cell! "359d0e6c9456826d8e4b2c1a072837b2", "initial stock"), (cell! "700785618c3753ecc3dafc4aa5a3b596", "size"), (cell! "580fcdc9ede05c9f51695783d5a7f041", "material"), (cell! "564d5fa3a6d987d7158959ef889d9732", "tree"), (cell! "f7d89441dc037002868d01599f565e35", "resolution")], none⟩,
+  ⟨cell! "82df2009250536ee677a18cda9dc49f4", "Sampled Raster Plan", [], none⟩,
+  ⟨cell! "e37794b0d4c9bbfd13a13b9e38530a94", "sampled raster plan", [(cell! "d4b2fe49b10c1dd9ed979a9b9c84c954", "field"), (cell! "8875dee2c06f6e9e238f3db6edc3cc4b", "stock"), (cell! "7c7b886f0997e94e38a2b8c398c58253", "radius"), (cell! "8634ffa1e691cf84fcc79b039dcdafb0", "stepover"), (cell! "993e52b98788f9fa2675cdc040dbff3e", "stepdown"), (cell! "50fc3865fbc49f4b7f91de7354ca8709", "floor"), (cell! "75c3468140a742c0a4fa54a5ce88868f", "allowance"), (cell! "cfd946ef571a250819af8b96f3840b98", "clearance"), (cell! "8c691ff06b58249f304717e7af620cb6", "face")], none⟩,
+  ⟨cell! "f4ff2291f913a4c203b1f90ea7313677", "checked raster levels", [(cell! "532b2ee98c6771f64eed0489bfc9ac7c", "plan"), (cell! "95580c26812bdac66a340e667c158eb6", "indices")], none⟩,
+  ⟨cell! "e3e7cd7b3acb4a2acbc9548e11fe848e", "raster level paths", [(cell! "751a837e72f5affd65222398d61ded49", "plan"), (cell! "9803e41bca6076c725db4f3dad0e8e37", "index")], none⟩,
+  ⟨cell! "36313fc062a1df3a677232a7fb1f3bf6", "raster plan summary", [(cell! "18e07c629d27864dd0246948c122f079", "plan")], none⟩,
   ⟨cell! "f1a06bbe69b549c58bfd602ca537d36c", "ideal timeline request", [(cell! "0ea4e2239e1944dfb6b96888a5f98ae3", "solid"), (cell! "4ca42d6a295a47f682ed0d14c1cbff48", "size"), (cell! "dcf5c18347a44f7fbd0757399097d20a", "material"), (cell! "90a723af8adb400ca48ddfb57bd83823", "groups"), (cell! "cdca6cf220194bda8cbbd228fcf1abda", "resolution")], none⟩,
   ⟨cell! "8f5a7c91d8d54b9ea11c570c0000000e", "ideal swept surface preview", [(cell! "8f5a7c91d8d54b9ea11c570c0000000f", "solid"), (cell! "8f5a7c91d8d54b9ea11c570c00000010", "size"), (cell! "8f5a7c91d8d54b9ea11c570c00000011", "radius"), (cell! "8f5a7c91d8d54b9ea11c570c00000012", "material"), (cell! "8f5a7c91d8d54b9ea11c570c00000013", "paths"), (cell! "8f5a7c91d8d54b9ea11c570c00000014", "resolution")], none⟩,
   ⟨cell! "5b8403dfab399eb2db98996755b78291", "indexed machining program", [(cell! "d3109eebaf529c45778ec551d90d4ab3", "solid"), (cell! "69766625242abf2a08b739ada1d728b2", "stock"), (cell! "fdc4901b026b527ac9929d7af32bb0b4", "radius"), (cell! "92d8f1b90f12cc66b075b67aae8d97b6", "stepover"), (cell! "9f3b585672772392288f053a4bc9606b", "stepdown"), (cell! "9ada9084074c09ea8d81e3274d7e3ec0", "floor"), (cell! "496a5562734e8baec4b35f806c103ef6", "allowance"), (cell! "e5b2f68849e3b8af4c19b3d20d64359a", "clearance"), (cell! "892c74e3a8c623105fa9c2cadf346564", "face"), (cell! "956ec5ccd2116ab9dd94220e1066022c", "feed"), (cell! "54642c4e4e546cceab4da52495674d8d", "plunge"), (cell! "24ac0ed4c74e37882b51e37c49aaf31d", "rpm"), (cell! "31bea19332233d3d5a9e320b1073ddc6", "paths")], none⟩,
@@ -357,7 +366,7 @@ def functions : List Function := [
 
 /-- Whether a function is a type, or makes one. -/
 def Function.isType (f : Function) : Bool :=
-  ["Nat", "Int", "Float", "ScalarExpr", "FieldExpr", "Text", "Bool", "List", "Function", "Value", "Machining Program", "Point 3D", "Toolpaths", "Sweep Group", "Sampled Slice"].contains f.name
+  ["Nat", "Int", "Float", "ScalarExpr", "FieldExpr", "Text", "Bool", "List", "Function", "Value", "Machining Program", "Point 3D", "Toolpaths", "Sweep Group", "Sweep Review Tree", "Sampled Raster Plan", "Sampled Slice"].contains f.name
 
 def function? (c : CellId) : Option Function := functions.find? (·.id == c)
 

@@ -155,7 +155,7 @@ def renderer (r : Prelude.IdealTimelineRequest) (many : Bool := false) : IO Unit
     check (answer.completed == k && answer.total == total) "Incorrect selected prefix"
     memo := answer.memo
     IO.println s!"NUMERIC prefix={k} elapsed_us={us} first_partial_us={← first.get} exact_hits={memo.lastHits} misses={memo.lastMisses}"
-  let reversed := {r with groups := r.groups.reverse}
+  let reversed := {r with program := .flat r.groups.reverse}
   let reversedWorld ← checked (IdealTimeline.prepare reversed)
   let some answer ← IdealTimeline.render memo reversed reversedWorld (some total) | throw (IO.userError "Unexpected cancel")
   let answer ← checked answer
@@ -419,6 +419,298 @@ unsafe def draftGate (rt : Run.Runtime) (doc : Document) (r : Prelude.IdealTimel
   let world ← checked (IdealTimeline.prepare r)
   let _ ← checkHeldDraft ctx w r world key total x y folder
 
+/-- Actual authored group actions through the native editor. No duplicate
+application-side table and no persistent view-state writes. -/
+unsafe def groupedGate (rt : Run.Runtime) (doc : Document) (r : Prelude.IdealTimelineRequest)
+    (folder : System.FilePath) : IO Unit := do
+  IO.FS.createDirAll folder
+  let p ← checked (IdealTimeline.prepareReview r)
+  let some spans := p.spans | throw (IO.userError "Expected actual graph-authored group tree")
+  let total := p.world.sweeps.length
+  check (total == 7776) "Unexpected default cube segment count"
+  for (path,first,count) in [([],0,7776),([0],0,6480),([1],6480,1296),
+      ([1,0],6480,1296),([1,0,0],6480,648),([1,0,1],7128,648)] do
+    check (((spans.at? path).map (·.span)) == some ⟨first,count⟩) s!"Unexpected authored scope {path}"
+  let async ← Outside.AsyncEval.new
+  let cache ← IO.mkRef ({} : Outside.Projections)
+  let files ← Outside.Files.inMemory
+  let effects := Outside.editsAsync rt (← IO.mkRef []) cache async files .none
+    (← Outside.Clipboard.inMemory)
+  let ctx : Context := ⟨async,effects,cache⟩
+  let initial : Boxed.Window := {
+    m := ({doc,file := some "fidget-cube-ideal-timeline.gid"} : Model).taken
+    d := ⟨1,1⟩,width := .ofDevice 1440,height := .ofDevice 1900}
+  let started ← IO.monoMsNow
+  let w ← settle ctx (← tick ctx initial)
+  let some (key,_,x,y) := control w | throw (IO.userError "Missing actual grouped timeline")
+  let original := exported w
+  let revision := w.m.reviewRevision
+  snapshot folder "group-all" w
+  let beforeCache ← cache.get
+  let mut ordinary := 0
+  let mut scoped := 0
+  for (k,answer) in beforeCache.viewAnswers do
+    let newer := {k with view := {k.view with reviewRevision := k.view.reviewRevision+1}}
+    let revisionScoped := Outside.revisionScopedAnswer answer
+    check (k.compatible newer answer == !revisionScoped)
+      "Revision-scoped group action reused or ordinary exact cache rejected"
+    if revisionScoped then scoped := scoped+1 else ordinary := ordinary+1
+  check (scoped > 0 && ordinary > 0) "Actual drawn ordinary and grouped answers missing from cache"
+  let changed ← settle ctx (← editControl ctx w "independent blank · mm" "32" "34")
+  let afterCache ← cache.get
+  check (changed.m.reviewRevision != revision &&
+    afterCache.viewRevisionHits > beforeCache.viewRevisionHits)
+    "Actual unrelated blank-size edit did not reuse exact ordinary view cache"
+  IO.println s!"GROUP unrelated authored edit reused {afterCache.viewRevisionHits-beforeCache.viewRevisionHits} ordinary view answers"
+  let w ← settle ctx (← undo ctx changed)
+  check (exported w == original && !w.m.dirty) "Unrelated authored edit undo failed"
+  let expectedRedo := w.m.redo.length
+  let clickLabel := fun (w : Boxed.Window) (label : String) => do
+    let some h := (texts ⟨0,0⟩ w.scene).find? (·.text == label)
+      | throw (IO.userError s!"Missing group label {label}")
+    settle ctx (← tick ctx w [.press (h.x+4) (h.y-5) 0 true,.press (h.x+4) (h.y-5) 0 false])
+  let w ← clickLabel w "› Setup 2 · underside"
+  check (w.m.viewGroupPath key == [1] && w.m.viewCursor key total == total)
+    "Actual group focus did not preserve in-range absolute cursor"
+  let w ← settle ctx (← tick ctx w [.key Model.keyHome true 0,.key Model.keyHome false 0])
+  check (hasExactCursor w 6480 total && (timelineRaster w).any fun im =>
+      im.rgba.data == (exactPixels r p.world 6480).data) "Group start discarded earlier cuts"
+  snapshot folder "group-start" w
+  let w ← clickLabel w "› -Z"
+  let w ← clickLabel w "› Diagonal B"
+  check (w.m.viewGroupPath key == [1,0,1] && hasExactCursor w 7128 total)
+    "Nested leaf focus did not map to absolute prefix"
+  let reloaded := w.m.reloadedLibraries [] []
+  check (reloaded.reviewRevision != w.m.reviewRevision &&
+    reloaded.viewGroupPath key == [] && reloaded.doc.root == w.m.doc.root &&
+    reloaded.doc.cells.toList == w.m.doc.cells.toList &&
+    reloaded.undo.length == w.m.undo.length)
+    "Library-view change accepted stale group scope or wrote authored history"
+  let seekStart ← IO.monoNanosNow
+  let w ← settle ctx (← tick ctx w [.press (x+172) y 0 true,.press (x+172) y 0 false])
+  let settleMs := ((← IO.monoNanosNow)-seekStart)/1000000
+  let selected := w.m.viewCursor key total
+  check (selected > 7128 && selected < 7776 && hasExactCursor w selected total)
+    "Scoped physical pointer seek was not within leaf"
+  check ((timelineRaster w).any fun im => im.rgba.data == (exactPixels r p.world selected).data)
+    "Scoped actual raster differs from independent absolute reference"
+  snapshot folder "group-leaf-midpoint" w
+  IO.println s!"GROUP seek production_settle_ms={settleMs} including_reference_and_scene_ms={((← IO.monoNanosNow)-seekStart)/1000000} selected={selected}"
+  let w ← settle ctx (← tick ctx w [.key Model.keyEnd true 0,.key Model.keyEnd false 0])
+  check (hasExactCursor w 7776 total) "Scoped End did not seek local endpoint"
+  let mut playing ← tick ctx w [.key Model.keyReturn true 0,.key Model.keyReturn false 0]
+  check (playing.m.viewPlaying == some key && playing.m.viewCursor key total ≥ 7128 &&
+    playing.m.viewCursor key total < 7776) "Scoped play restarted outside selected leaf"
+  let startedAt := playing.m.viewCursor key total
+  for _ in [:1000] do
+    IO.sleep 20
+    playing ← tick ctx playing
+    if playing.m.viewCursor key total > startedAt then break
+  check (playing.m.viewCursor key total > startedAt &&
+    playing.m.viewCursor key total ≤ 7776) "Scoped playback did not advance inside leaf"
+  let w ← settle ctx (← tick ctx playing [.key Model.keyReturn true 0,.key Model.keyReturn false 0])
+  check (w.m.viewPlaying.isNone) "Scoped pause failed"
+  let w ← settle ctx (← tick ctx w [.key Model.keyEnd true 0,.key Model.keyEnd false 0])
+  check (exported w == original && !w.m.dirty && w.m.undo.isEmpty && w.m.redo.length == expectedRedo)
+    "Group navigation wrote authored data"
+  let w ← clickLabel w "↑ -Z"
+  let w ← clickLabel w "↑ Setup 2 · underside"
+  let w ← clickLabel w "↑ All finish passes"
+  check (w.m.viewGroupPath key == []) "Parent navigation did not return to whole tree"
+  let w ← settle ctx (← editControl ctx w "initial stock · 0 preform / 1 blank" "0" "1")
+  let blankGid := exported w
+  let blank ← requestFor rt w.m.doc
+  let blankWorld ← checked (IdealTimeline.prepareReview blank)
+  check (blankWorld.world.pack.data == p.world.pack.data && blank.size == 32 &&
+      Symbolic.exportExpr blank.field.expression != Symbolic.exportExpr r.field.expression)
+    "Independent initial blank changed nominal sweep geometry or failed to change stock field"
+  let w ← settle ctx (← undo ctx w)
+  check (exported w == original && w.m.reviewRevision != revision && w.m.viewGroupPath key == [])
+    "Authored undo did not restore GID/invalidate old group path"
+  let stale := w.m.focusReviewGroup key [1] total 6480 total revision
+  check (stale.viewGroupPath key == [] && stale.reviewRevision == w.m.reviewRevision)
+    "Obsolete drawing link changed focus"
+  let w ← settle ctx (← tick ctx w [.key 121 true 2,.key 121 false 2])
+  check (exported w == blankGid) "Authored redo did not restore independent blank"
+  let w ← settle ctx (← tick ctx w [.key 115 true 2,.key 115 false 2])
+  let saved ← checked (← files.read "fidget-cube-ideal-timeline.gid")
+  check (!w.m.dirty && saved == blankGid)
+    "Physical save did not save exact edited authored GID"
+  let w ← tick ctx w [.key 111 true 2,.key 111 false 2]
+  check w.m.prompt.isSome "Physical Open did not start file selection"
+  let w ← settle ctx (← tick ctx w [.key 97 true 2,.key 97 false 2,
+    .text "fidget-cube-ideal-timeline.gid",.key 13 true 0,.key 13 false 0])
+  check (exported w == blankGid && !w.m.dirty && w.m.undo.isEmpty &&
+    w.m.viewGroupPath key == [] && w.m.viewCursors.isEmpty)
+    "Opening saved authored GID did not reset ephemeral group view"
+  snapshot folder "group-blank-reopened" w
+  IO.println s!"PASS actual grouped graph, nested linked focus/seek/raster/play/parents, initial blank/undo/redo/save/open/stale; elapsed_ms={(← IO.monoMsNow)-started}"
+
+/-- Fully visible text in the actual clipped native scene, including the
+real font's horizontal advance and ascent/descent. -/
+structure ReadingClip where
+  left : Int
+  top : Int
+  right : Int
+  bottom : Int
+
+def ReadingClip.intersect (a b : ReadingClip) : ReadingClip :=
+  ⟨max a.left b.left,max a.top b.top,min a.right b.right,min a.bottom b.bottom⟩
+
+partial def visibleReadingLabels (origin : Deui.Point) (clip : ReadingClip) : Scene → List String
+  | .group at_ xs => xs.flatMap (visibleReadingLabels (origin+at_) clip)
+  | .clip at_ xs width height =>
+    let p := origin+at_
+    xs.flatMap (visibleReadingLabels p (clip.intersect
+      ⟨p.x.count,p.y.count,p.x.count+width.count,p.y.count+height.count⟩))
+  | .shape (.text p font size _ text) =>
+    let p := origin+p
+    if clip.left ≤ p.x.count && p.x.count+(font.advance size text).count ≤ clip.right &&
+       clip.top ≤ p.y.count-(font.ascent size).count &&
+       p.y.count+(font.descent size).count ≤ clip.bottom then [text] else []
+  | _ => []
+
+/-- The demonstration's authored strategy, not just its pictures, must be
+readable from the ordinary native first viewport at desktop and narrower
+widths. A real edit of the linked density control must still reach the
+same graph and exact grouped program. -/
+unsafe def readingGate (rt : Run.Runtime) (doc : Document) (folder : System.FilePath) : IO Unit := do
+  IO.FS.createDirAll folder
+  let async ← Outside.AsyncEval.new
+  let cache ← IO.mkRef ({} : Outside.Projections)
+  let effects := Outside.editsAsync rt (← IO.mkRef []) cache async (← Outside.Files.inMemory) .none
+    (← Outside.Clipboard.inMemory)
+  let ctx : Context := ⟨async,effects,cache⟩
+  let initial : Boxed.Window := {
+    m := ({doc,file := some "fidget-cube-ideal-timeline.gid"} : Model).taken
+    d := ⟨1,1⟩,width := .ofDevice 1440,height := .ofDevice 900}
+  let w ← settle ctx (← tick ctx initial)
+  let original := exported w
+  let verify := fun (w : Boxed.Window) (width : Nat) => do
+    let labels := visibleReadingLabels ⟨0,0⟩ ⟨0,0,width,900⟩ w.scene
+    for name in ["Finish review","Design","Finish settings","Functional assembly",
+        "nominalField","knurlStrategy","ordered finish review","initial stock field",
+        "finishReview","grouped ideal timeline request","Completed segments  7776 / 7776"] do
+      check (labels.contains name) s!"First viewport {width} lacks actual visible {name}"
+    for title in ["Finish review","Functional assembly","Design","Finish settings"] do
+      check ((labels.filter (· == title)).length == 1) s!"Duplicate visible heading: {title}"
+    if width == 1440 then check (labels.contains "resolution") "Wide assembly request not fully visible"
+    snapshot folder s!"reading-{width}x900" w
+  verify w 1440
+  let w ← settle ctx (← tick ctx w [.resize 1000 900])
+  verify w 1000
+  let w ← settle ctx (← editControl ctx w "knurl density" "5" "8")
+  let dense ← requestFor rt w.m.doc
+  let denseWorld ← checked (IdealTimeline.prepare dense)
+  check (denseWorld.sweeps.length == 12960 && exported w != original)
+    "Narrow visible density edit did not reach authored shared strategy"
+  let w ← settle ctx (← undo ctx w)
+  check (exported w == original && !w.m.dirty && w.m.undo.isEmpty)
+    "Narrow linked edit undo changed saved graph"
+  verify w 1000
+  IO.println "PASS actual 1440×900/1000×900 native reading layout, distinct headings, narrow linked density edit and exact undo."
+
+/-- Find the actual projected reference in a particular named argument,
+not a duplicate display-name occurrence or coordinate from another layout. -/
+def rasterReferencePoint (w : Boxed.Window) (value param : CellId) :
+    Option (Float × Float) := Id.run do
+  for (base,piece) in w.presented.placed do
+    for (mark,origin,room) in piece.fitted.placed.rooms do
+      if let some o := mark.stop? then
+        if o.kind == .value && o.cell == some value && o.path.contains (.key param) then
+          let point := origin + (⟨room.width.half,0⟩ : Point)
+          if (Boxed.hitAt piece point).any (fun h => h.target.path == o.path && h.target.kind == .value) then
+            let p := w.origin+base+point
+            return some (coord p.x.count,coord p.y.count)
+  return none
+
+/-- The user selects an ordinary graph function in the actual typed
+reference chooser, changes only the independent stock parameter, and
+reviews the composed raster/finish geometric prefix. -/
+unsafe def rasterGate (rt : Run.Runtime) (doc : Document) (folder : System.FilePath) : IO Unit := do
+  IO.FS.createDirAll folder
+  let async ← Outside.AsyncEval.new
+  let cache ← IO.mkRef ({} : Outside.Projections)
+  let files ← Outside.Files.inMemory
+  let effects := Outside.editsAsync rt (← IO.mkRef []) cache async files .none
+    (← Outside.Clipboard.inMemory)
+  let ctx : Context := ⟨async,effects,cache⟩
+  let initial : Boxed.Window := {
+    m := ({doc,file := some "fidget-cube-ideal-timeline.gid"} : Model).taken
+    d := ⟨1,1⟩,width := .ofDevice 1440,height := .ofDevice 1900}
+  let w ← settle ctx (← tick ctx initial)
+  let original := exported w
+  check (hasExactCursor w 7776 7776) "Original finish-only strategy changed"
+  let (old,_) ← checked (CamExport.uniqueNamedCell doc "ordered finish review")
+  let (target,_) ← checked (CamExport.uniqueNamedCell doc "topSetupReview")
+  let some fn := Builtin.functions.find? (·.name == "grouped ideal timeline request")
+    | throw (IO.userError "Missing grouped request function")
+  let some (treeArg,_) := fn.params.find? (·.2 == "tree")
+    | throw (IO.userError "Missing authored tree argument")
+  let some (x,y) := rasterReferencePoint w old treeArg
+    | throw (IO.userError "Missing actual editable tree reference")
+  let w ← tick ctx w [.press x y 0 true,.press x y 0 false]
+  let some selection := w.m.selection | throw (IO.userError "Projected reference click did not select")
+  check (selection.path.contains (.key treeArg)) "Click did not select actual authored tree argument"
+  check ((w.m.at? selection.path) == some (.cell old)) "Click did not select expected graph function cell"
+  -- Typing at a selected reference opens the ordinary replacement query;
+  -- don't delete the call's function or enter a neighboring structural hole.
+  let w ← tick ctx w [.text "topSetupReview"]
+  let some query := w.m.selection | throw (IO.userError "Replacement query lost selection")
+  IO.println s!"RASTER selector stage={repr query.stage} query={query.editing.bind Editing.typed?} offers={(w.m.offers.take 12).map (·.text)}"
+  snapshot folder "raster-strategy-picker" w
+  let some choice := w.m.offers.findIdx? (fun o => o.text == "topSetupReview" && o.detail == "function")
+    | throw (IO.userError "Replacement query lacks actual topSetupReview function")
+  let some (at_,room) := w.laid.roomOf (.offer choice)
+    | throw (IO.userError "Actual topSetupReview chooser row is not drawn")
+  let px := coord at_.x.count+min 2 (room.width.count.toFloat/2)
+  let py := coord at_.y.count
+  let w ← settle ctx (← tick ctx w [.press px py 0 true,.press px py 0 false])
+  check ((w.m.at? selection.path) == some (.cell target))
+    "Physical function chooser did not write the actual topSetupReview cell identity"
+  let r ← requestFor rt w.m.doc
+  let p ← checked (IdealTimeline.prepareReview r)
+  check (p.world.sweeps.length == 5252 && exported w != original)
+    "Reference edit did not select actual grouped raster/finish strategy"
+  let w ← settle ctx (← editControl ctx w "initial stock · 0 preform / 1 blank" "0" "1")
+  let r ← requestFor rt w.m.doc
+  let p ← checked (IdealTimeline.prepareReview r)
+  let total := p.world.sweeps.length
+  check (total == 5252 && r.size == 32) "Composed blank setup did not retain complete authored paths"
+  let some (key,_,_,_) := control w | throw (IO.userError "Missing actual composed review track")
+  let letChosen := exported w
+  snapshot folder "raster-composed-blank" w
+  let some finish := (texts ⟨0,0⟩ w.scene).find? (·.text == "› Top knurl finish")
+    | throw (IO.userError "Missing actual authored finish group")
+  let w ← settle ctx (← tick ctx w [.press (finish.x+4) (finish.y-5) 0 true,
+    .press (finish.x+4) (finish.y-5) 0 false])
+  let w ← settle ctx (← tick ctx w [.key Model.keyHome true 0,.key Model.keyHome false 0])
+  check (w.m.viewGroupPath key == [1] && hasExactCursor w 3956 total &&
+    (timelineRaster w).any (fun im => im.rgba.data == (exactPixels r p.world 3956).data))
+    "Focused finish erased the actual preceding rough stock or mismatched its absolute prefix"
+  snapshot folder "raster-finish-start" w
+  let w ← settle ctx (← tick ctx w [.key Model.keyEnd true 0,.key Model.keyEnd false 0])
+  check (hasExactCursor w total total && exported w == letChosen)
+    "Composed review cursor mutated authored plan or failed exact endpoint"
+  let w ← settle ctx (← editControl ctx w "independent blank · mm" "32" "34")
+  let changed ← requestFor rt w.m.doc
+  let changedWorld ← checked (IdealTimeline.prepare changed)
+  check (changed.size == 34 && changedWorld.pack.data != p.world.pack.data)
+    "Visible blank-size graph edit did not recompute its explicit sampled plan"
+  let w ← settle ctx (← undo ctx w)
+  let restored ← requestFor rt w.m.doc
+  check (exported w == letChosen && (← checked (IdealTimeline.prepare restored)).pack.data == p.world.pack.data)
+    "Actual blank-size undo did not restore authored plan exactly"
+  let w ← settle ctx (← tick ctx w [.key 115 true 2,.key 115 false 2])
+  let saved ← checked (← files.read "fidget-cube-ideal-timeline.gid")
+  check (!w.m.dirty && saved == letChosen) "Actual composed strategy save did not preserve graph"
+  let w ← tick ctx w [.key 111 true 2,.key 111 false 2]
+  let w ← settle ctx (← tick ctx w [.key 97 true 2,.key 97 false 2,
+    .text "fidget-cube-ideal-timeline.gid",.key 13 true 0,.key 13 false 0])
+  check (exported w == letChosen && !w.m.dirty && w.m.undo.isEmpty && w.m.viewGroupPath key == [])
+    "Saved composed strategy did not reopen with cleared view state"
+  IO.println "PASS actual typed reference chooser, composed sampled raster/finish geometric review, prior-stock prefix, blank edit/Undo, Save/Open."
+
 end Progred.IdealTimelineEditorCheck
 
 unsafe def main (args : List String) : IO Unit := do
@@ -428,6 +720,12 @@ unsafe def main (args : List String) : IO Unit := do
   let folder := args.head?.getD "ideal-timeline-evidence"
   if args[1]? == some "--draft-only" then
     Progred.IdealTimelineEditorCheck.draftGate rt doc r folder
+  else if args[1]? == some "--grouped" then
+    Progred.IdealTimelineEditorCheck.groupedGate rt doc r folder
+  else if args[1]? == some "--reading" then
+    Progred.IdealTimelineEditorCheck.readingGate rt doc folder
+  else if args[1]? == some "--raster-review" then
+    Progred.IdealTimelineEditorCheck.rasterGate rt doc folder
   else
     let asymmetric ← Progred.CamExport.readDoc "tests/fixtures/asymmetric-ideal.gid"
     let asymmetricRequest ← Progred.IdealTimelineEditorCheck.requestFor rt asymmetric

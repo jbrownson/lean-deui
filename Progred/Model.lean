@@ -183,14 +183,15 @@ structure OrbitDrag where
 
 inductive ViewDrag where
   | seek (key : ViewKey) (total : Nat) (left width : Float)
+  | seekRange (key : ViewKey) (total first last revision : Nat) (left width : Float)
   | orbit (key : ViewKey) (gesture : OrbitDrag) (width : Float)
 
 def ViewDrag.key : ViewDrag → ViewKey
-  | .seek key .. | .orbit key .. => key
+  | .seek key .. | .seekRange key .. | .orbit key .. => key
 
 def ViewDrag.isOrbit : ViewDrag → Bool
   | .orbit .. => true
-  | .seek .. => false
+  | .seek .. | .seekRange .. => false
 
 def ViewDrag.orbitKey (d : ViewDrag) : Option ViewKey :=
   if d.isOrbit then some d.key else none
@@ -230,6 +231,9 @@ structure Model extends Read where
   /-- Completed-segment queries of generated views, never authored writes.
   Missing entry means the final state. Bounded even in long-lived sessions. -/
   viewCursors : List (ViewKey × Nat) := []
+  /-- Group paths are occurrence-local and invalidated on authored changes. -/
+  viewGroupPaths : List (ViewKey × List Nat) := []
+  reviewRevision : Nat := 0
   /-- Ephemeral camera by graph-authored drawing identity, not document edits. -/
   viewCameras : List (ViewKey × OrbitAngles) := []
   /-- Last orbit request identifies a pure viewing gesture, not a graph write. -/
@@ -452,7 +456,16 @@ private def noting (m : Model) (c : Change) : Model :=
   let columnGoal := match c with
     | .select _ | .write .. | .document .. | .libraryView .. => none
     | _ => m.columnGoal
+  let changed := match c with
+    | .write .. | .document .. | .libraryView .. => true
+    | _ => false
+  let lostGroup := changed && !m.viewGroupPaths.isEmpty
   { m with
+    viewGroupPaths := if changed then [] else m.viewGroupPaths,
+    reviewRevision := if changed then m.reviewRevision+1 else m.reviewRevision,
+    viewFocus := if lostGroup then none else m.viewFocus,
+    viewDrag := if lostGroup then none else m.viewDrag,
+    viewPlaying := if lostGroup then none else m.viewPlaying,
     toRead := c.read m.toRead, log := c :: m.log, columnGoal,
     documentRevision := documentRevisionAfter m.documentRevision c,
     pickerReply := PickerHints.advance m.selection m.pickerReply c, noted := by rw [List.foldr_cons, ← m.noted] }
@@ -690,12 +703,43 @@ theorem seekView_doc (m : Model) (key : ViewKey) (total completed : Nat) :
     (m.seekView key total completed).stepsFromSave = m.stepsFromSave := by
   exact ⟨rfl,rfl,rfl,rfl⟩
 
+def viewGroupPath (m : Model) (key : ViewKey) : List Nat :=
+  (m.viewGroupPaths.lookup key).getD []
+
+def validReviewRange (m : Model) (total first last revision : Nat) : Bool :=
+  revision == m.reviewRevision && first < last && last ≤ total
+
+def seekRange (m : Model) (key : ViewKey) (total first last revision completed : Nat) : Model :=
+  if m.validReviewRange total first last revision then m.seekView key total (max first (min last completed)) else m
+
+def focusReviewGroup (m : Model) (key : ViewKey) (path : List Nat)
+    (total first last revision : Nat) : Model :=
+  if !m.validReviewRange total first last revision then m else
+  let old := m.viewCursor key total
+  let m := m.seekView key total (if first ≤ old && old ≤ last then old else first)
+  let rest := m.viewGroupPaths.filter (fun e => e.1 != key)
+  {m with
+    viewGroupPaths := if path.isEmpty then rest else ((key,path)::rest).take 16,
+    viewFocus := some key, viewDrag := none, viewPlaying := none, stale := true}
+
+theorem focusReviewGroup_doc (m : Model) (key : ViewKey) (path : List Nat)
+    (total first last revision : Nat) :
+    (m.focusReviewGroup key path total first last revision).doc = m.doc ∧
+    (m.focusReviewGroup key path total first last revision).undo = m.undo ∧
+    (m.focusReviewGroup key path total first last revision).redo = m.redo ∧
+    (m.focusReviewGroup key path total first last revision).stepsFromSave = m.stepsFromSave := by
+  unfold focusReviewGroup
+  split <;> exact ⟨rfl,rfl,rfl,rfl⟩
+
 def seekDrag (m : Model) (d : ViewDrag) (x : Float) : Model :=
   match d with
   | .orbit .. => m
   | .seek key total left width =>
     let fraction := if width > 0 then max 0 (min 1 ((x-left)/width)) else 0
     m.seekView key total ((fraction*total.toFloat+0.5).toUInt64.toNat)
+  | .seekRange key total first last revision left width =>
+    let fraction := if width > 0 then max 0 (min 1 ((x-left)/width)) else 0
+    m.seekRange key total first last revision (first+(fraction*(last-first).toFloat+0.5).toUInt64.toNat)
 
 def viewCamera (m : Model) (key : ViewKey) : OrbitAngles :=
   (m.viewCameras.lookup key).getD .home
@@ -719,7 +763,7 @@ theorem orbitView_doc (m : Model) (key : ViewKey) (angles : OrbitAngles) :
 
 def moveViewDrag (m : Model) (d : ViewDrag) (x y : Float) : Model :=
   match d with
-  | .seek .. => m.seekDrag d x
+  | .seek .. | .seekRange .. => m.seekDrag d x
   | .orbit key orbit width =>
     let factor := if width > 0 then 360/width else 1
     m.orbitView key (orbit.initial.dragged ((x-orbit.startX)*factor) ((y-orbit.startY)*factor))
@@ -728,6 +772,14 @@ def toggleView (m : Model) (key : ViewKey) (total : Nat) : Model :=
   if m.viewPlaying == some key then {m with viewPlaying := none, stale := true}
   else
     let m := if m.viewCursor key total == total then m.seekView key total 0 else m
+    {m with viewPlaying := some key, viewNextTick := 0, stale := true}
+
+def toggleRange (m : Model) (key : ViewKey) (total first last revision : Nat) : Model :=
+  if !m.validReviewRange total first last revision then m else
+  if m.viewPlaying == some key then {m with viewPlaying := none, stale := true}
+  else
+    let old := m.viewCursor key total
+    let m := if old < first || old ≥ last then m.seekView key total first else m
     {m with viewPlaying := some key, viewNextTick := 0, stale := true}
 
 /-- The model with another document in place of its own: a new one, or one
@@ -740,7 +792,7 @@ def opened (m : Model) (doc : Document) (file : Option String) (libraries : Libr
     .folds {}, .focus none, .preset .all, .results [], .layouts ⟨[]⟩, .projectionErrors ⟨[]⟩].foldl noting m
   { made with
     otherFocus := none, trail := [], otherTrail := [], undo := [], redo := [], libraryDraft := none,
-    typingRun := false, stale := true, stepsFromSave := some 0, file, toTop := true, exportAsked := none, appendAsked := none, equationSwapAsked := none, equationInsertAsked := none, checkAsked := false, viewCursors := [], viewCameras := [], viewOrbitChanged := none, viewDrag := none, viewFocus := none, viewPlaying := none, viewNextTick := 0 }
+    typingRun := false, stale := true, stepsFromSave := some 0, file, toTop := true, exportAsked := none, appendAsked := none, equationSwapAsked := none, equationInsertAsked := none, checkAsked := false, viewCursors := [], viewGroupPaths := [], viewCameras := [], viewOrbitChanged := none, viewDrag := none, viewFocus := none, viewPlaying := none, viewNextTick := 0 }
 
 /-- A document opened is the model's document, with nothing selected and no
 steps to take back or make again. -/

@@ -134,7 +134,7 @@ jobs:
           mkdir -p evidence
           lean --version | tee evidence/lean-version.txt
           brew list --versions harfbuzz icu4c@78 | tee evidence/text-versions.txt
-          lake build progred_play progred_lean progred_integrity native_deps_check native_source_workspace_check native_exact_field_check stock_timeline_check ideal_timeline_core_check ideal_timeline_editor_check orbit_interaction_check stock_orbit_editor_check ideal_locality_check native_check_ui_check linked_text_check slicing_check slicing_graph_check slicing_editor_check native_wake_latency_check
+          lake build progred_play progred_lean progred_integrity native_deps_check native_source_workspace_check native_exact_field_check stock_timeline_check ideal_timeline_core_check ideal_timeline_editor_check grouped_cam_kernel_check raster_review_check orbit_interaction_check stock_orbit_editor_check ideal_locality_check native_check_ui_check linked_text_check slicing_check slicing_graph_check slicing_editor_check native_wake_latency_check
           file .lake/build/bin/{progred,progred_play,progred_lean,native_deps_check} | tee evidence/architecture.txt
           lipo .lake/build/bin/progred -verify_arch arm64
           otool -L .lake/build/bin/progred | tee evidence/editor-links.txt
@@ -145,6 +145,11 @@ jobs:
           .lake/build/bin/stock_timeline_check evidence/timeline 2>&1 | tee evidence/stock-timeline.txt
           .lake/build/bin/ideal_timeline_core_check 2>&1 | tee evidence/ideal-timeline-core.txt
           .lake/build/bin/ideal_timeline_editor_check evidence/ideal-timeline 2>&1 | tee evidence/ideal-timeline-editor.txt
+          .lake/build/bin/grouped_cam_kernel_check 2>&1 | tee evidence/grouped-cam-kernel.txt
+          .lake/build/bin/raster_review_check 2>&1 | tee evidence/raster-review-kernel.txt
+          .lake/build/bin/ideal_timeline_editor_check evidence/grouped --grouped 2>&1 | tee evidence/grouped-editor.txt
+          .lake/build/bin/ideal_timeline_editor_check evidence/reading --reading 2>&1 | tee evidence/reading-editor.txt
+          .lake/build/bin/ideal_timeline_editor_check evidence/raster-review --raster-review 2>&1 | tee evidence/raster-review-editor.txt
           .lake/build/bin/native_wake_latency_check 2>&1 | tee evidence/native-wake-latency.txt
           .lake/build/bin/orbit_interaction_check evidence/orbit 2>&1 | tee evidence/orbit.txt
           .lake/build/bin/stock_orbit_editor_check evidence/stock-orbit 2>&1 | tee evidence/stock-orbit.txt

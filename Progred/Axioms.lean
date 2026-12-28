@@ -1,6 +1,7 @@
 import Progred.LeanEquationEditLaws
 import Progred.GidText.Selective
 import Progred.Toolpaths
+import Progred.RasterReview
 import Progred.Slicing
 import Progred.StockTimeline
 import Progred.IdealTimelineRender
@@ -1331,3 +1332,61 @@ or a new axiom. -/
 
 /-- info: 'Progred.SavedOpen.compatibleRead_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.SavedOpen.compatibleRead_sound
+
+/-! ## Ordered authored CAM review scopes -/
+
+/-- info: 'Progred.ReviewTree.weight_exact' depends on axioms: [propext] -/
+#guard_msgs in #print axioms Progred.ReviewTree.weight_exact
+
+/-- info: 'Progred.ReviewTree.annotate_exact' depends on axioms: [propext] -/
+#guard_msgs in #print axioms Progred.ReviewTree.annotate_exact
+
+/-- info: 'Progred.ReviewTree.locate_partition' depends on axioms: [propext] -/
+#guard_msgs in #print axioms Progred.ReviewTree.locate_partition
+
+/-- info: 'Progred.ReviewTree.locate_focused_prefix' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Progred.ReviewTree.locate_focused_prefix
+
+/-- info: 'Progred.ReviewTree.annotated_span_matches' depends on axioms: [propext] -/
+#guard_msgs in #print axioms Progred.ReviewTree.annotated_span_matches
+
+/-- info: 'Progred.CamReview.rowCount_exact' depends on axioms: [propext] -/
+#guard_msgs in #print axioms Progred.CamReview.rowCount_exact
+
+/-- info: 'Progred.CamReview.fromPreparedTree_world' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.CamReview.fromPreparedTree_world
+
+/-- info: 'Progred.CamReview.fromPreparedTree_focused_prefix' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.CamReview.fromPreparedTree_focused_prefix
+
+/-- info: 'Progred.Model.focusReviewGroup_doc' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Model.focusReviewGroup_doc
+
+/-! ## Sampled raster level composition -/
+
+/-- info: 'Progred.CAD.RasterReview.levelRows_rowCount' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.CAD.RasterReview.levelRows_rowCount
+
+/-- info: 'Progred.CAD.RasterReview.raisedPoint_xy' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.CAD.RasterReview.raisedPoint_xy
+
+/-- info: 'Progred.CAD.RasterReview.raisedPoint_z' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.CAD.RasterReview.raisedPoint_z
+
+/-- info: 'Progred.CAD.RasterReview.raisedRow_pointCount' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.CAD.RasterReview.raisedRow_pointCount
+
+/-- info: 'Progred.CAD.RasterReview.rowMoves_cut_targets' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.CAD.RasterReview.rowMoves_cut_targets
+
+/-- info: 'Progred.CAD.RasterReview.rowMoves_first_height' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.CAD.RasterReview.rowMoves_first_height
+
+/-- info: 'Progred.CAD.RasterReview.levelPaths_exact' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.CAD.RasterReview.levelPaths_exact
+
+/-- info: 'Progred.CAD.RasterReview.checkedSelection_keeps' does not depend on any axioms -/
+#guard_msgs in #print axioms Progred.CAD.RasterReview.checkedSelection_keeps
+
+/-- info: 'Progred.CAD.RasterReview.checkedSelection_limits' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.CAD.RasterReview.checkedSelection_limits

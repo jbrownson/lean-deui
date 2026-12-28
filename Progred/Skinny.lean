@@ -122,6 +122,23 @@ private def suppliedAdditive (name : String) (args : Array Term) : M Term := do
 
 
 /-- What a function Lean supplies is, of its arguments. -/
+private def suppliedCamReview (name : String) (args : Array Term) : M Term := do
+  match name, args with
+  | "world sweep group", #[d,p,r] => `((Progred.CAD.worldSweepGroup $d $p $r))
+  | "indexed sweep group", #[d,p,r] => `((Progred.CAD.indexedSweepGroup $d $p $r))
+  | "Sweep Group", #[] => `(Progred.CAD.SweepGroupAnswer)
+  | "ideal timeline request", #[f,s,m,g,n] => `((Progred.Prelude.idealTimelineRequest $f $s $m $g $n))
+  | "sweep review leaf", #[label,paths] => `((Progred.CamReview.leaf $label $paths))
+  | "sweep review group", #[label,children] => `((Progred.CamReview.group $label $children))
+  | "Sweep Review Tree", #[] => `(Progred.CamReview.AuthoredTree)
+  | "grouped ideal timeline request", #[f,s,m,t,n] => `((Progred.Prelude.groupedIdealTimelineRequest $f $s $m $t $n))
+  | "Sampled Raster Plan", #[] => `(Progred.CAD.RasterReview.Answer)
+  | "sampled raster plan", #[f,s,r,o,d,floor,allowance,c,i] => `((Progred.CAD.RasterReview.sampledPlan $f $s $r $o $d $floor $allowance $c $i))
+  | "checked raster levels", #[p,indices] => `((Progred.CAD.RasterReview.checkedSelection $p $indices))
+  | "raster level paths", #[p,i] => `((Progred.CAD.RasterReview.levelPaths $p $i))
+  | "raster plan summary", #[p] => `((Progred.CAD.RasterReview.describe $p))
+  | _,_ => suppliedAdditive name args
+
 def supplied (name : String) (args : Array Term) : M Term := do
   match name, args with
   | "add", #[a, b] => `(($a + $b))
@@ -230,10 +247,6 @@ def supplied (name : String) (args : Array Term) : M Term := do
   | "knurled stock preview", #[f, s, r, m, p, n] => `((Progred.Prelude.knurledStockPreview $f $s $r $m $p $n))
   | "stock timeline request", #[f, s, r, m, p, n] => `((Progred.Prelude.stockTimelineRequest $f $s $r $m $p $n))
   | "knurled stock preview request", #[f, s, r, m, p, n] => `((Progred.Prelude.knurledStockPreviewRequest $f $s $r $m $p $n))
-  | "world sweep group", #[d, p, r] => `((Progred.CAD.worldSweepGroup $d $p $r))
-  | "indexed sweep group", #[d, p, r] => `((Progred.CAD.indexedSweepGroup $d $p $r))
-  | "Sweep Group", #[] => `(Progred.CAD.SweepGroupAnswer)
-  | "ideal timeline request", #[f, s, m, g, n] => `((Progred.Prelude.idealTimelineRequest $f $s $m $g $n))
   | "ideal swept surface preview", #[f, s, r, m, p, n] => `((Progred.Prelude.idealSweptSurfacePreview $f $s $r $m $p $n))
   | "mono text", #[t, c] => `((Progred.Prelude.mono $t $c))
   | "linked mono text", #[t, c, a] => `((Progred.Prelude.linkedMono $t $c $a))
@@ -249,7 +262,7 @@ def supplied (name : String) (args : Array Term) : M Term := do
   | "invalid toolpaths", #[msg] => `((Progred.CAD.invalidRows $msg))
   | "Point 3D", #[] => `(Progred.CAD.Point)
   | "Toolpaths", #[] => `(Progred.CAD.PathAnswer)
-  | _, _ => suppliedAdditive name args
+  | _, _ => suppliedCamReview name args
 
 variable (doc : Document) (lib : Library)
 

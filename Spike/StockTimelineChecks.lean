@@ -271,7 +271,7 @@ unsafe def canceledTile (rt : Run.Runtime) (doc : Document) : IO Unit := do
     seen.modify (·+1)
     live.set false⟩
   let cache ← IO.mkRef ({} : Outside.Projections)
-  let query : Outside.ViewQuery := ⟨⟨default,expression,true⟩,some 648,false,true,false,.home,false⟩
+  let query : Outside.ViewQuery := ⟨⟨default,expression,true⟩,some 648,false,true,false,.home,false,[],0⟩
   let answer ← Outside.runLayerMaybeProgress rt cache ⟨commands,term⟩ (some progress) none (some query)
   check (answer.isNone && (← seen.get) == 1 &&
     (← cache.get).stock.timelines.isEmpty && (← cache.get).timelineRequests.isEmpty)

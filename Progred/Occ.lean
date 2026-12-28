@@ -118,6 +118,9 @@ structure ViewKey where
 inductive ViewAction where
   | seek
   | play
+  | seekRange (first last revision : Nat)
+  | playRange (first last revision : Nat)
+  | focusGroup (path : List Nat) (first last revision : Nat)
   deriving DecidableEq, Inhabited
 
 /-- What a linked shape in a 2D drawing points back to: a document cell

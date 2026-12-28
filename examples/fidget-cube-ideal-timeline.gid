@@ -1,5 +1,113 @@
 {
   "binders": {
+    "raster_plan_type": 82df2009250536ee677a18cda9dc49f4,
+    "sampled_raster_plan": e37794b0d4c9bbfd13a13b9e38530a94,
+    "sampled_raster_plan_field": d4b2fe49b10c1dd9ed979a9b9c84c954,
+    "sampled_raster_plan_stock": 8875dee2c06f6e9e238f3db6edc3cc4b,
+    "sampled_raster_plan_radius": 7c7b886f0997e94e38a2b8c398c58253,
+    "sampled_raster_plan_stepover": 8634ffa1e691cf84fcc79b039dcdafb0,
+    "sampled_raster_plan_stepdown": 993e52b98788f9fa2675cdc040dbff3e,
+    "sampled_raster_plan_floor": 50fc3865fbc49f4b7f91de7354ca8709,
+    "sampled_raster_plan_allowance": 75c3468140a742c0a4fa54a5ce88868f,
+    "sampled_raster_plan_clearance": cfd946ef571a250819af8b96f3840b98,
+    "sampled_raster_plan_face": 8c691ff06b58249f304717e7af620cb6,
+    "checked_raster_levels": f4ff2291f913a4c203b1f90ea7313677,
+    "checked_raster_levels_plan": 532b2ee98c6771f64eed0489bfc9ac7c,
+    "checked_raster_levels_indices": 95580c26812bdac66a340e667c158eb6,
+    "raster_level_paths": e3e7cd7b3acb4a2acbc9548e11fe848e,
+    "raster_level_paths_plan": 751a837e72f5affd65222398d61ded49,
+    "raster_level_paths_index": 9803e41bca6076c725db4f3dad0e8e37,
+    "raster_plan_summary": 36313fc062a1df3a677232a7fb1f3bf6,
+    "raster_plan_summary_plan": 18e07c629d27864dd0246948c122f079,
+    "rough_radius": 475a626350fe3c519dfcf21137116226,
+    "rough_stepover": 4ef102d0d6065bdb2c81caec27e5fc36,
+    "rough_stepdown": 01d6ee7b539e3510d25658c70bb96f7b,
+    "rough_levels": 1e99be7273f288a62851b9026504bac3,
+    "top_raster_plan": af035d899f8e08a37160ab8b41d1508a,
+    "top_raster_summary": 673546c55ed72afe4ea461050be2d63e,
+    "top_raster_review": bb977d352fe1af5f6f43100e8ad8729d,
+    "top_setup_review": 3de698281db1266559cccfad16b228cb,
+    "rough_plan_binding": 26ab44ee8a09e3fde18887e06df08808,
+    "rough_selection_binding": 7c314114ae90fa4756164256cb2fb043,
+    "rough_level_index": f3fd3cebecf29bea7d7f9a850c13e943,
+    "show": c8347cfca879562783d426f91328b1b8,
+    "show_value": 1b0a5cf30adcf0547bf4c6f7efffeec8,
+
+    "nominal_surface": 9d01d3373d0ce8f72f539614c8c4551e,
+    "nominal_normal": c36c379c80c354c412dbfe4930afc5ce,
+
+    "row": 87d4e055430f84ab00140f2934f1d77f,
+    "row_children": d23374931e8a0492a265f0a872b515a8,
+    "finish_settings": ebb78aa1f49d9504f43954b49bf0877d,
+    "blank_size_arg": 2e2e599dbdedcd55772abb5293acd65c,
+    "blank_field": b095dce216ee0c20cac54f156052bf56,
+    "finish_review": b51503510568823f06c4c8b56ec7b4f8,
+
+    "Function": 81b580321520669dd1221762362c250e,
+    "Function_from": 1d7791fc69fd20edc9d50a4e4b447125,
+    "Function_to": 50d7adfc82af458f8422c320398b9781,
+    "fold": e9c4b25db76c04691a03a96d1abb953e,
+    "fold_function": 0d78bdc8be6d0ec4b92039afe99b249a,
+    "fold_start": cf06b748880156e3700e11f5afccf072,
+    "fold_list": a01cd4f036ff25feee0e4a253220a697,
+    "tip_for": 3adbd6abdc5ec8fe62a65f10d983e552,
+    "tip_surface": 8226f9d5f956c867cc38791a05293076,
+    "tip_normal": 9d056996f3e9661bf8c5ac73fb0fd1cb,
+    "tip_radius_arg": 419073f1897e490c82346814a61c5e0b,
+    "tip_engagement_arg": 8858b065715859144396920354d66506,
+    "tip_eval_u": 61f20288d3d8251f0d07d0f2a079d9f2,
+    "tip_eval_v": 4796b3b6ceb65c7343bfb76a90ef49bd,
+    "row_samples": fac2ca88899e0c683a02969cf21ac54b,
+    "row_tip": 07bd9df0e569a14ece293ab56ddb9d7c,
+    "family_density": 18888f915d9c6648f204bd646c71663a,
+    "family_samples": 6c17cd07dc88085d7b2a4ffe2b6b3e06,
+    "family_tip": d8fecab9bdd28978c5957eef207bdb17,
+    "checked_knurl": c9aa81614732b424f0f5aac3afe30700,
+    "checked_surface": 0520d64d8f1619f4186ad7e8a1d193e5,
+    "checked_normal": fc1a222b266fe804bbdbdeeb2c32cd45,
+    "checked_radius": cb0ead152a3542ebf89d5cc9afd55461,
+    "checked_engagement": 9a2bf1134df78ea2043713eb5f10b253,
+    "checked_density": df8fd37131cb3724ac6b9ffa47568a2e,
+    "checked_samples": 0ca72c5ae70a772709c04ab76bb67c7a,
+    "checked_directions": b3de95e060b272cbdbde5639ca7bb25e,
+    "checked_tip": 4763833fef3f9cdebea38aed79f1eca4,
+    "checked_acc": 9bab17659b1aaca1d0494cf9166968a8,
+    "checked_reflected": 14c3d19c5e8d374461d6336ea95c062d,
+    "configured_knurl": 6309d44d64e889a6c6f16fea69233b2a,
+    "configured_directions": 8232b1ce19edf68040aceaf34b54b16a,
+    "nominal_field": 44a97977e2023f654760cf00cd2a31c6,
+    "setup_one": 0df7a3c28cbd2789f14a1973fa072752,
+    "setup_two": f758d68d6a48124585f0de722ebe57a8,
+    "details": 4a5b6163a1be64d2d25d143e99ae0649,
+
+    "review_leaf": 49d6f348f0f49a96930e692031c4160e,
+    "review_leaf_label": f96254cf281b3af0d306c7cfa9a7c769,
+    "review_leaf_paths": 8eb1ac2f1768e7596628b491d7350216,
+    "review_group": 19ffc7f88eed622538834ce1203512c1,
+    "review_group_label": 0ce519902c4aafb094cc509b446fa498,
+    "review_group_children": d0be5177f821ed4ef57f36250a4867e2,
+    "review_type": 02e8d93486ab7f1d0bad8e46f52b895f,
+    "grouped_request": 7594726b7653334be56d930248bc5140,
+    "grouped_request_initial_stock": 359d0e6c9456826d8e4b2c1a072837b2,
+    "grouped_request_size": 700785618c3753ecc3dafc4aa5a3b596,
+    "grouped_request_material": 580fcdc9ede05c9f51695783d5a7f041,
+    "grouped_request_tree": 564d5fa3a6d987d7158959ef889d9732,
+    "grouped_request_resolution": f7d89441dc037002868d01599f565e35,
+    "review_direction_paths": fb652107e8ccba5ac50f291544a90008,
+    "review_reflected": 8f6defdcf7ab17d480c4fa93f826ccce,
+    "review_face": 90b99b4aa07e9b8c52520f0ed87b78dd,
+    "review_face_index": 15b4465ba1dff1935252c845f1829989,
+    "review_face_name": cdad7181ff95f4d80175272390fea9fc,
+    "review_plan": db9d827ecb0d0bf16f6ce126a2a6edee,
+    "review_stock_choice": 9ed1b210e86019a999de48eaca7c2372,
+    "review_blank_size": cec6a1646488f5e00da61b8f2f0cc903,
+    "review_stock": 169bf0fb2e0dd88e52901094570b976c,
+    "review_extent": cc6047acfc49d2f4e3c93fa74197a6ef,
+    "review_valid": 82a8a4b30ab514b9d1be914673789339,
+    "blank_x": da2ba58554fda3d79ac718da21675712,
+    "blank_y": 396559d3aa960abb2832ab8ed983bc7b,
+    "blank_z": 94fc6699ed1e6840ecd5a6e7f9981650,
+
     "pad": 04731b1a2994c245ed073df157fe27bb,
     "pad_amount": 8149756f2e2ebbab4f242074e6eeca54,
     "pad_child": 80cea4ab182d432a26d6dc6ad31c9533,
@@ -310,6 +418,120 @@
     "world_z": 9bac9c6bea20b4dbc6b59896ca85a14a,
   },
   "cells": {
+    rough_radius: {name: "raster ball radius · mm", isa: valueWrapper, value: {isa: f64, bytes: 0x0000000000000840}},
+    rough_stepover: {name: "raster sample stepover · mm", isa: valueWrapper, value: {isa: f64, bytes: 0x0000000000000040}},
+    rough_stepdown: {name: "raster review layer height · mm", isa: valueWrapper, value: {isa: f64, bytes: 0x0000000000001040}},
+    rough_levels: {isa: lambda, name: "rasterLevels", params: [], body: [{isa: u64, bytes: 0x0000000000000000}, {isa: u64, bytes: 0x0100000000000000}, {isa: u64, bytes: 0x0200000000000000}, {isa: u64, bytes: 0x0300000000000000}], returns: {isa: call, function: List, List_of: {isa: call, function: Nat}}},
+    rough_plan_binding: {name: "plan"},
+    rough_selection_binding: {name: "checkedPlan"},
+    rough_level_index: {name: "level", type_: {isa: call, function: Nat}},
+    top_raster_plan: {isa: lambda, name: "topRasterPlan", params: [], body: {isa: call, function: sampled_raster_plan, sampled_raster_plan_field: {isa: call, function: nominal_field}, sampled_raster_plan_stock: review_blank_size, sampled_raster_plan_radius: rough_radius, sampled_raster_plan_stepover: rough_stepover, sampled_raster_plan_stepdown: rough_stepdown, sampled_raster_plan_floor: cut_floor, sampled_raster_plan_allowance: allowance, sampled_raster_plan_clearance: clearance, sampled_raster_plan_face: {isa: u64, bytes: 0x0000000000000000}}, returns: {isa: call, function: raster_plan_type}},
+    top_raster_summary: {isa: lambda, name: "topRasterSummary", params: [], body: {isa: call, function: raster_plan_summary, raster_plan_summary_plan: {isa: call, function: top_raster_plan}}, returns: {isa: call, function: Text}},
+    top_raster_review: {isa: lambda, name: "topRasterReview", params: [], body: {isa: let_, binding: rough_plan_binding, value: {isa: call, function: top_raster_plan}, body: {isa: let_, binding: rough_selection_binding, value: {isa: call, function: checked_raster_levels, checked_raster_levels_plan: rough_plan_binding, checked_raster_levels_indices: {isa: call, function: rough_levels}}, body: {isa: call, function: review_group, review_group_label: "Top sampled raster", review_group_children: {isa: call, function: map, map_function: {isa: lambda, params: [rough_level_index], body: {isa: call, function: review_leaf, review_leaf_label: {isa: call, function: append, append_a: "Depth level ", append_b: {isa: call, function: show, show_value: rough_level_index}}, review_leaf_paths: {isa: call, function: indexed_sweep_group, indexed_sweep_group_face: {isa: u64, bytes: 0x0000000000000000}, indexed_sweep_group_paths: {isa: call, function: raster_level_paths, raster_level_paths_plan: rough_selection_binding, raster_level_paths_index: rough_level_index}, indexed_sweep_group_radius: rough_radius}}}, map_list: {isa: call, function: rough_levels}}}}}, returns: {isa: call, function: review_type}},
+    top_setup_review: {isa: lambda, name: "topSetupReview", params: [], body: {isa: call, function: review_group, review_group_label: "Top raster then finish", review_group_children: [{isa: call, function: top_raster_review}, {isa: call, function: review_face, review_face_index: {isa: u64, bytes: 0x0000000000000000}, review_face_name: "Top knurl finish"}]}, returns: {isa: call, function: review_type}},
+
+    nominal_surface: {isa: lambda, name: "nominalSurface", params: [], body: {isa: call, function: top_patch, param_top_patch_size: size_mm, param_top_patch_chamfer: chamfer_mm, param_top_patch_control_depth: control_depth}, returns: {isa: call, function: Function, Function_from: {isa: call, function: Float}, Function_to: {isa: call, function: Function, Function_from: {isa: call, function: Float}, Function_to: {isa: call, function: Point3D}}}},
+    nominal_normal: {isa: lambda, name: "nominalNormal", params: [], body: {isa: call, function: surface_normal, param_surface_normal_size: size_mm, param_surface_normal_chamfer: chamfer_mm, param_surface_normal_control_depth: control_depth}, returns: {isa: call, function: Function, Function_from: {isa: call, function: Float}, Function_to: {isa: call, function: Function, Function_from: {isa: call, function: Float}, Function_to: {isa: call, function: Point3D}}}},
+
+    finish_settings: {name: "finish settings"},
+    blank_size_arg: {name: "size", type_: {isa: call, function: Float}},
+    blank_field: {isa: lambda, name: "blankField", params: [blank_size_arg], body: {isa: call, function: reify_field, reify_field_function: {isa: lambda, params: [blank_x, blank_y, blank_z], body: {isa: call, function: maximum_of, maximum_of_values: [{isa: call, function: subtract, subtract_a: {isa: call, function: absolute, absolute_x: blank_x}, subtract_b: {isa: call, function: divide, divide_a: blank_size_arg, divide_b: {isa: f64, bytes: 0x0000000000000040}}}, {isa: call, function: subtract, subtract_a: {isa: call, function: absolute, absolute_x: blank_y}, subtract_b: {isa: call, function: divide, divide_a: blank_size_arg, divide_b: {isa: f64, bytes: 0x0000000000000040}}}, {isa: call, function: subtract, subtract_a: {isa: call, function: absolute, absolute_x: blank_z}, subtract_b: {isa: call, function: divide, divide_a: blank_size_arg, divide_b: {isa: f64, bytes: 0x0000000000000040}}}]}}}, returns: {isa: call, function: field_expr}},
+    finish_review: {isa: lambda, name: "finishReview", params: [], body: {isa: call, function: grouped_request, grouped_request_initial_stock: {isa: call, function: review_stock}, grouped_request_size: {isa: call, function: review_extent}, grouped_request_material: material, grouped_request_tree: {isa: call, function: review_plan}, grouped_request_resolution: {isa: u64, bytes: 0x0001000000000000}}},
+
+    tip_surface: {name: "surface", type_: {isa: call, function: Function, Function_from: {isa: call, function: Float}, Function_to: {isa: call, function: Function, Function_from: {isa: call, function: Float}, Function_to: {isa: call, function: Point3D}}}},
+    tip_normal: {name: "normal", type_: {isa: call, function: Function, Function_from: {isa: call, function: Float}, Function_to: {isa: call, function: Function, Function_from: {isa: call, function: Float}, Function_to: {isa: call, function: Point3D}}}},
+    tip_radius_arg: {name: "radius", type_: {isa: call, function: Float}},
+    tip_engagement_arg: {name: "engagement", type_: {isa: call, function: Float}},
+    tip_eval_u: {name: "u", type_: {isa: call, function: Float}},
+    tip_eval_v: {name: "v", type_: {isa: call, function: Float}},
+    row_samples: {name: "samples", type_: {isa: call, function: Nat}},
+    row_tip: {name: "pointAt", type_: {isa: call, function: Function, Function_from: {isa: call, function: Float}, Function_to: {isa: call, function: Function, Function_from: {isa: call, function: Float}, Function_to: {isa: call, function: Point3D}}}},
+    family_density: {name: "density", type_: {isa: call, function: Nat}},
+    family_samples: {name: "samples", type_: {isa: call, function: Nat}},
+    family_tip: {name: "pointAt", type_: {isa: call, function: Function, Function_from: {isa: call, function: Float}, Function_to: {isa: call, function: Function, Function_from: {isa: call, function: Float}, Function_to: {isa: call, function: Point3D}}}},
+    checked_surface: {name: "surface", type_: {isa: call, function: Function, Function_from: {isa: call, function: Float}, Function_to: {isa: call, function: Function, Function_from: {isa: call, function: Float}, Function_to: {isa: call, function: Point3D}}}},
+    checked_normal: {name: "normal", type_: {isa: call, function: Function, Function_from: {isa: call, function: Float}, Function_to: {isa: call, function: Function, Function_from: {isa: call, function: Float}, Function_to: {isa: call, function: Point3D}}}},
+    checked_radius: {name: "radius", type_: {isa: call, function: Float}},
+    checked_engagement: {name: "engagement", type_: {isa: call, function: Float}},
+    checked_density: {name: "density", type_: {isa: call, function: Nat}},
+    checked_samples: {name: "samples", type_: {isa: call, function: Nat}},
+    checked_directions: {name: "directions", type_: {isa: call, function: List, List_of: {isa: call, function: Bool}}},
+    checked_acc: {name: "previousRows", type_: {isa: call, function: List, List_of: {isa: call, function: List, List_of: {isa: call, function: Point3D}}}},
+    checked_reflected: {name: "reflected", type_: {isa: call, function: Bool}},
+    configured_directions: {name: "directions", type_: {isa: call, function: List, List_of: {isa: call, function: Bool}}},
+    checked_tip: {name: "pointAt"},
+    details: {name: "model details"},
+    tip_for: {isa: lambda, name: "ballTipFor", params: [tip_surface, tip_normal, tip_radius_arg, tip_engagement_arg], body: {isa: lambda, params: [tip_eval_u, tip_eval_v], body: {isa: call, function: ball_tip, ball_tip_contact: {isa: call, function: apply2, apply2_function: tip_surface, apply2_first: tip_eval_u, apply2_second: tip_eval_v}, ball_tip_normal: {isa: call, function: apply2, apply2_function: tip_normal, apply2_first: tip_eval_u, apply2_second: tip_eval_v}, ball_tip_radius: tip_radius_arg, ball_tip_engagement: tip_engagement_arg}}, returns: {isa: call, function: Function, Function_from: {isa: call, function: Float}, Function_to: {isa: call, function: Function, Function_from: {isa: call, function: Float}, Function_to: {isa: call, function: Point3D}}}},
+    checked_knurl: {isa: lambda, name: "checkedKnurl", params: [checked_surface, checked_normal, checked_radius, checked_engagement, checked_density, checked_samples, checked_directions], body: {isa: call, function: if, if_condition: {
+          isa: call,
+          function: and,
+          and_a: {
+            isa: call,
+            function: and,
+            and_a: {
+              isa: call,
+              function: less,
+              less_a: checked_density,
+              less_b: {
+                isa: u64,
+                bytes: 0x2900000000000000
+              }
+            },
+            and_b: {
+              isa: call,
+              function: and,
+              and_a: {
+                isa: call,
+                function: less,
+                less_a: {
+                  isa: u64,
+                  bytes: 0x0000000000000000
+                },
+                less_b: checked_samples
+              },
+              and_b: {
+                isa: call,
+                function: less,
+                less_a: checked_samples,
+                less_b: {
+                  isa: u64,
+                  bytes: 0x9101000000000000
+                }
+              }
+            }
+          },
+          and_b: {
+            isa: call,
+            function: and,
+            and_a: {
+              isa: call,
+              function: and,
+              and_a: {isa: call, function: less, less_a: {isa: f64, bytes: 0x0000000000000000}, less_b: checked_radius},
+              and_b: {isa: call, function: less, less_a: checked_radius, less_b: {isa: f64, bytes: 0x000000000000f07f}},
+            },
+            and_b: {
+              isa: call,
+              function: and,
+              and_a: {
+                isa: call,
+                function: lessOrEqual,
+                lessOrEqual_a: {isa: f64, bytes: 0x0000000000000000},
+                lessOrEqual_b: checked_engagement
+              },
+              and_b: {
+                isa: call,
+                function: less,
+                less_a: checked_engagement,
+                less_b: checked_radius
+              }
+            }
+          }
+        }, if_then: {isa: let_, binding: checked_tip, value: {isa: call, function: tip_for, tip_surface: checked_surface, tip_normal: checked_normal, tip_radius_arg: checked_radius, tip_engagement_arg: checked_engagement}, body: {isa: call, function: checked_rows, checked_rows_rows: {isa: call, function: fold, fold_function: {isa: lambda, params: [checked_acc, checked_reflected], body: {isa: call, function: append, append_a: checked_acc, append_b: {isa: call, function: diagonal_family, family_density: checked_density, family_samples: checked_samples, family_tip: checked_tip, family_reflected: checked_reflected}}}, fold_start: [], fold_list: checked_directions}}}, if_else: {isa: call, function: invalid_rows, invalid_rows_message: "Invalid density, samples, radius or engagement."}}, returns: {isa: call, function: Toolpaths}},
+    configured_knurl: {isa: lambda, name: "knurlStrategy", params: [configured_directions], body: {isa: call, function: checked_knurl, checked_surface: {isa: call, function: nominal_surface}, checked_normal: {isa: call, function: nominal_normal}, checked_radius: tool_radius, checked_engagement: groove_depth, checked_density: knurl_density, checked_samples: path_samples, checked_directions: configured_directions}, returns: {isa: call, function: Toolpaths}},
+    nominal_field: {isa: lambda, name: "nominalField", params: [], body: {isa: call, function: cube, param_cube_size: size_mm, param_cube_chamfer: chamfer_mm, param_cube_control_depth: control_depth}, returns: {isa: call, function: field_expr}},
+    setup_one: {isa: lambda, name: "setupOne", params: [], body: {isa: call, function: review_group, review_group_label: "Setup 1 · five faces", review_group_children: [{isa: call, function: review_face, review_face_index: {isa: u64, bytes: 0x0000000000000000}, review_face_name: "+Z"}, {isa: call, function: review_face, review_face_index: {isa: u64, bytes: 0x0200000000000000}, review_face_name: "+X"}, {isa: call, function: review_face, review_face_index: {isa: u64, bytes: 0x0400000000000000}, review_face_name: "+Y"}, {isa: call, function: review_face, review_face_index: {isa: u64, bytes: 0x0300000000000000}, review_face_name: "-X"}, {isa: call, function: review_face, review_face_index: {isa: u64, bytes: 0x0500000000000000}, review_face_name: "-Y"}]}, returns: {isa: call, function: review_type}},
+    setup_two: {isa: lambda, name: "setupTwo", params: [], body: {isa: call, function: review_group, review_group_label: "Setup 2 · underside", review_group_children: [{isa: call, function: review_face, review_face_index: {isa: u64, bytes: 0x0100000000000000}, review_face_name: "-Z"}]}, returns: {isa: call, function: review_type}},
+
     path_samples: {
       name: "samples per pass",
       isa: valueWrapper,
@@ -332,47 +554,7 @@
         function: Float
       }
     },
-    knurl_tip: {
-      isa: lambda,
-      name: "ball tip at UV",
-      params: [tip_u, tip_v],
-      body: {
-        isa: call,
-        function: ball_tip,
-        ball_tip_contact: {
-          isa: call,
-          function: apply2,
-          apply2_function: {
-            isa: call,
-            function: top_patch,
-            param_top_patch_size: size_mm,
-            param_top_patch_chamfer: chamfer_mm,
-            param_top_patch_control_depth: control_depth
-          },
-          apply2_first: tip_u,
-          apply2_second: tip_v
-        },
-        ball_tip_normal: {
-          isa: call,
-          function: apply2,
-          apply2_function: {
-            isa: call,
-            function: surface_normal,
-            param_surface_normal_size: size_mm,
-            param_surface_normal_chamfer: chamfer_mm,
-            param_surface_normal_control_depth: control_depth
-          },
-          apply2_first: tip_u,
-          apply2_second: tip_v
-        },
-        ball_tip_radius: tool_radius,
-        ball_tip_engagement: groove_depth
-      },
-      returns: {
-        isa: call,
-        function: Point3D
-      }
-    },
+    knurl_tip: {isa: lambda, name: "ball tip at UV", params: [tip_u, tip_v], body: {isa: call, function: apply2, apply2_function: {isa: call, function: tip_for, tip_surface: {isa: call, function: nominal_surface}, tip_normal: {isa: call, function: nominal_normal}, tip_radius_arg: tool_radius, tip_engagement_arg: groove_depth}, apply2_first: tip_u, apply2_second: tip_v}, returns: {isa: call, function: Point3D}},
     row_sum: {
       name: "sum",
       type_: {
@@ -412,7 +594,7 @@
     diagonal_row: {
       isa: lambda,
       name: "diagonal row",
-      params: [row_sum, row_reflected],
+      params: [row_samples, row_tip, row_sum, row_reflected],
       body: {
         isa: let_,
         binding: row_lo,
@@ -465,7 +647,7 @@
                   divide_b: {
                     isa: call,
                     function: toFloat,
-                    toFloat_n: path_samples
+                    toFloat_n: row_samples
                   }
                 },
                 body: {
@@ -498,9 +680,10 @@
                     },
                     body: {
                       isa: call,
-                      function: knurl_tip,
-                      tip_u: row_u,
-                      tip_v: {
+                      function: apply2,
+                      apply2_function: row_tip,
+                      apply2_first: row_u,
+                      apply2_second: {
                         isa: call,
                         function: if,
                         if_condition: row_reflected,
@@ -526,7 +709,7 @@
               range_count: {
                 isa: call,
                 function: add,
-                add_a: path_samples,
+                add_a: row_samples,
                 add_b: {
                   isa: u64,
                   bytes: 0x0100000000000000
@@ -562,7 +745,7 @@
     diagonal_family: {
       isa: lambda,
       name: "diagonal family",
-      params: [family_reflected],
+      params: [family_density, family_samples, family_tip, family_reflected],
       body: {
         isa: call,
         function: map,
@@ -572,6 +755,8 @@
           body: {
             isa: call,
             function: diagonal_row,
+            row_samples: family_samples,
+            row_tip: family_tip,
             row_sum: {
               isa: call,
               function: divide,
@@ -591,7 +776,7 @@
               divide_b: {
                 isa: call,
                 function: toFloat,
-                toFloat_n: knurl_density
+                toFloat_n: family_density
               }
             },
             row_reflected: family_reflected
@@ -606,7 +791,7 @@
             subtract_a: {
               isa: call,
               function: multiply,
-              multiply_a: knurl_density,
+              multiply_a: family_density,
               multiply_b: {
                 isa: u64,
                 bytes: 0x0200000000000000
@@ -1310,113 +1495,7 @@
       },
       returns: {isa: call, function: Float},
     },
-    knurling_paths: {
-      isa: lambda,
-      name: "knurling paths",
-      params: [],
-      body: {
-        isa: call,
-        function: if,
-        if_condition: {
-          isa: call,
-          function: and,
-          and_a: {
-            isa: call,
-            function: and,
-            and_a: {
-              isa: call,
-              function: less,
-              less_a: knurl_density,
-              less_b: {
-                isa: u64,
-                bytes: 0x2900000000000000
-              }
-            },
-            and_b: {
-              isa: call,
-              function: and,
-              and_a: {
-                isa: call,
-                function: less,
-                less_a: {
-                  isa: u64,
-                  bytes: 0x0000000000000000
-                },
-                less_b: path_samples
-              },
-              and_b: {
-                isa: call,
-                function: less,
-                less_a: path_samples,
-                less_b: {
-                  isa: u64,
-                  bytes: 0x9101000000000000
-                }
-              }
-            }
-          },
-          and_b: {
-            isa: call,
-            function: and,
-            and_a: {
-              isa: call,
-              function: and,
-              and_a: {isa: call, function: less, less_a: {isa: f64, bytes: 0x0000000000000000}, less_b: tool_radius},
-              and_b: {isa: call, function: less, less_a: tool_radius, less_b: {isa: f64, bytes: 0x000000000000f07f}},
-            },
-            and_b: {
-              isa: call,
-              function: and,
-              and_a: {
-                isa: call,
-                function: lessOrEqual,
-                lessOrEqual_a: {isa: f64, bytes: 0x0000000000000000},
-                lessOrEqual_b: groove_depth
-              },
-              and_b: {
-                isa: call,
-                function: less,
-                less_a: groove_depth,
-                less_b: tool_radius
-              }
-            }
-          }
-        },
-        if_then: {
-          isa: call,
-          function: checked_rows,
-          checked_rows_rows: {
-            isa: call,
-            function: append,
-            append_a: {
-              isa: call,
-              function: diagonal_family,
-              family_reflected: {
-                isa: bool,
-                bytes: 0x00
-              }
-            },
-            append_b: {
-              isa: call,
-              function: diagonal_family,
-              family_reflected: {
-                isa: bool,
-                bytes: 0x01
-              }
-            }
-          }
-        },
-        if_else: {
-          isa: call,
-          function: invalid_rows,
-          invalid_rows_message: "Invalid density, samples, radius or engagement."
-        }
-      },
-      returns: {
-        isa: call,
-        function: Toolpaths
-      }
-    },
+    knurling_paths: {isa: lambda, name: "knurling paths", params: [], body: {isa: call, function: configured_knurl, configured_directions: [{isa: bool, bytes: 0x00}, {isa: bool, bytes: 0x01}]}, returns: {isa: call, function: Toolpaths}},
     analytic_preview_cell: {
       isa: lambda,
       name: "analytic field view",
@@ -1424,7 +1503,7 @@
       body: {
         isa: call,
         function: analytic_preview,
-        analytic_preview_field: {isa: call, function: cube, param_cube_size: size_mm, param_cube_chamfer: chamfer_mm, param_cube_control_depth: control_depth},
+        analytic_preview_field: {isa: call, function: nominal_field},
         analytic_preview_size: size_mm,
         analytic_preview_material: material,
         analytic_preview_resolution: {isa: call, function: if,
@@ -1445,7 +1524,7 @@
         if_then: {
           isa: call,
           function: knurled_stock_preview,
-          knurled_stock_preview_solid: {isa: call, function: cube, param_cube_size: size_mm, param_cube_chamfer: chamfer_mm, param_cube_control_depth: control_depth},
+          knurled_stock_preview_solid: {isa: call, function: nominal_field},
           knurled_stock_preview_size: size_mm,
           knurled_stock_preview_radius: tool_radius,
           knurled_stock_preview_material: material,
@@ -1465,6 +1544,20 @@
         ]},
       },
     },
+    review_reflected: {name: "reflected", type_: {isa: call, function: Bool}},
+    review_direction_paths: {isa: lambda, name: "checked direction paths", params: [review_reflected], body: {isa: call, function: configured_knurl, configured_directions: [review_reflected]}, returns: {isa: call, function: Toolpaths}},
+    review_face_index: {name: "face", type_: {isa: call, function: Nat}},
+    review_face_name: {name: "label", type_: {isa: call, function: Text}},
+    review_face: {isa: lambda, name: "indexed face review", params: [review_face_index, review_face_name], body: {isa: call, function: review_group, review_group_label: review_face_name, review_group_children: [{isa: call, function: review_leaf, review_leaf_label: "Diagonal A", review_leaf_paths: {isa: call, function: indexed_sweep_group, indexed_sweep_group_face: review_face_index, indexed_sweep_group_paths: {isa: call, function: review_direction_paths, review_reflected: {isa: bool, bytes: 0x00}}, indexed_sweep_group_radius: tool_radius}}, {isa: call, function: review_leaf, review_leaf_label: "Diagonal B", review_leaf_paths: {isa: call, function: indexed_sweep_group, indexed_sweep_group_face: review_face_index, indexed_sweep_group_paths: {isa: call, function: review_direction_paths, review_reflected: {isa: bool, bytes: 0x01}}, indexed_sweep_group_radius: tool_radius}}]}, returns: {isa: call, function: review_type}},
+    review_plan: {isa: lambda, name: "ordered finish review", params: [], body: {isa: call, function: review_group, review_group_label: "All finish passes", review_group_children: [{isa: call, function: setup_one}, {isa: call, function: setup_two}]}, returns: {isa: call, function: review_type}},
+    review_stock_choice: {name: "initial stock · 0 preform / 1 blank", isa: valueWrapper, value: {isa: u64, bytes: 0x0000000000000000}},
+    review_blank_size: {name: "independent blank · mm", isa: valueWrapper, value: {isa: f64, bytes: 0x0000000000004040}},
+    blank_x: {name: "x", type_: {isa: call, function: scalar_expr}},
+    blank_y: {name: "y", type_: {isa: call, function: scalar_expr}},
+    blank_z: {name: "z", type_: {isa: call, function: scalar_expr}},
+    review_stock: {isa: lambda, name: "initial stock field", params: [], body: {isa: call, function: if, if_condition: {isa: call, function: equals, equals_a: review_stock_choice, equals_b: {isa: u64, bytes: 0x0000000000000000}}, if_then: {isa: call, function: nominal_field}, if_else: {isa: call, function: blank_field, blank_size_arg: review_blank_size}}, returns: {isa: call, function: field_expr}},
+    review_extent: {isa: lambda, name: "review extent", params: [], body: {isa: call, function: if, if_condition: {isa: call, function: equals, equals_a: review_stock_choice, equals_b: {isa: u64, bytes: 0x0000000000000000}}, if_then: size_mm, if_else: {isa: call, function: maximum_of, maximum_of_values: [size_mm, review_blank_size]}}, returns: {isa: call, function: Float}},
+    review_valid: {isa: lambda, name: "valid review inputs", params: [], body: {isa: call, function: and, and_a: {isa: call, function: valid}, and_b: {isa: call, function: and, and_a: {isa: call, function: lessOrEqual, lessOrEqual_a: review_stock_choice, lessOrEqual_b: {isa: u64, bytes: 0x0100000000000000}}, and_b: {isa: call, function: if, if_condition: {isa: call, function: equals, equals_a: review_stock_choice, equals_b: {isa: u64, bytes: 0x0000000000000000}}, if_then: {isa: bool, bytes: 0x01}, if_else: {isa: call, function: and, and_a: {isa: call, function: less, less_a: {isa: f64, bytes: 0x0000000000000000}, less_b: review_blank_size}, and_b: {isa: call, function: less, less_a: review_blank_size, less_b: {isa: f64, bytes: 0x0000000000408f40}}}}}}, returns: {isa: call, function: Bool}},
     ideal_preview: {
       isa: lambda,
       name: "ideal knurled surface preview",
@@ -1472,23 +1565,8 @@
       body: {
         isa: call,
         function: if,
-        if_condition: {isa: call, function: valid},
-        if_then: {
-          isa: call,
-          function: ideal_timeline,
-          ideal_timeline_solid: {isa: call, function: cube, param_cube_size: size_mm, param_cube_chamfer: chamfer_mm, param_cube_control_depth: control_depth},
-          ideal_timeline_size: size_mm,
-          ideal_timeline_material: material,
-          ideal_timeline_groups: [
-            {isa: call, function: indexed_sweep_group, indexed_sweep_group_face: {isa: u64, bytes: 0x0000000000000000}, indexed_sweep_group_paths: {isa: call, function: knurling_paths}, indexed_sweep_group_radius: tool_radius},
-            {isa: call, function: indexed_sweep_group, indexed_sweep_group_face: {isa: u64, bytes: 0x0100000000000000}, indexed_sweep_group_paths: {isa: call, function: knurling_paths}, indexed_sweep_group_radius: tool_radius},
-            {isa: call, function: indexed_sweep_group, indexed_sweep_group_face: {isa: u64, bytes: 0x0200000000000000}, indexed_sweep_group_paths: {isa: call, function: knurling_paths}, indexed_sweep_group_radius: tool_radius},
-            {isa: call, function: indexed_sweep_group, indexed_sweep_group_face: {isa: u64, bytes: 0x0300000000000000}, indexed_sweep_group_paths: {isa: call, function: knurling_paths}, indexed_sweep_group_radius: tool_radius},
-            {isa: call, function: indexed_sweep_group, indexed_sweep_group_face: {isa: u64, bytes: 0x0400000000000000}, indexed_sweep_group_paths: {isa: call, function: knurling_paths}, indexed_sweep_group_radius: tool_radius},
-            {isa: call, function: indexed_sweep_group, indexed_sweep_group_face: {isa: u64, bytes: 0x0500000000000000}, indexed_sweep_group_paths: {isa: call, function: knurling_paths}, indexed_sweep_group_radius: tool_radius},
-          ],
-          ideal_timeline_resolution: {isa: u64, bytes: 0x0001000000000000},
-        },
+        if_condition: {isa: call, function: review_valid},
+        if_then: {isa: call, function: finish_review},
         if_else: {isa: call, function: drawing_layer, drawing_layer_values: [
           {
             isa: call,
@@ -1513,7 +1591,7 @@
         if_then: {
           isa: call,
           function: cam_request,
-          cam_request_solid: {isa: call, function: cube, param_cube_size: size_mm, param_cube_chamfer: chamfer_mm, param_cube_control_depth: control_depth},
+          cam_request_solid: {isa: call, function: nominal_field},
           cam_request_stock: {isa: call, function: stock},
           cam_request_radius: tool_radius,
           cam_request_stepover: stepover,
@@ -1547,7 +1625,7 @@
         if_then: {
           isa: call,
           function: knurl_preview_primitive,
-          knurl_preview_primitive_solid: {isa: call, function: cube, param_cube_size: size_mm, param_cube_chamfer: chamfer_mm, param_cube_control_depth: control_depth},
+          knurl_preview_primitive_solid: {isa: call, function: nominal_field},
           knurl_preview_primitive_size: size_mm,
           knurl_preview_primitive_radius: tool_radius,
           knurl_preview_primitive_material: material,
@@ -1581,7 +1659,7 @@
         if_then: {
           isa: call,
           function: checked_program,
-          checked_program_solid: {isa: call, function: cube, param_cube_size: size_mm, param_cube_chamfer: chamfer_mm, param_cube_control_depth: control_depth},
+          checked_program_solid: {isa: call, function: nominal_field},
           checked_program_stock: {isa: call, function: stock},
           checked_program_radius: tool_radius,
           checked_program_stepover: stepover,
@@ -1605,131 +1683,15 @@
     studio: {
       isa: def_,
       name: "Fidget Cube Studio · ideal timeline",
-      fields: [controls, machining, program],
-      projection: {isa: call, function: column, column_children: [
-        {isa: call, function: view_heading, view_heading_level: {isa: u64, bytes: 0x0100000000000000}, view_heading_content: "Fidget cube"},
-        {
-          isa: call,
-          function: panes,
-          panes_left: {
-            isa: call,
-            function: column,
-            column_children: [
-              {isa: call, function: border, border_child: {
-                isa: call, function: pad, pad_amount: {isa: u64, bytes: 0x0a00000000000000},
-                pad_child: {isa: call, function: column, column_children: [
-                  {isa: call, function: view_heading, view_heading_level: {isa: u64, bytes: 0x0200000000000000}, view_heading_content: "Analytic field"},
-                  {
-                    isa: call,
-                    function: drawing,
-                    drawing_width: {isa: u64, bytes: 0x6801000000000000},
-                    drawing_height: {isa: u64, bytes: 0x6801000000000000},
-                    drawing_shapes: [
-                      {isa: async, expression: {isa: call, function: analytic_preview_cell}},
-                    ],
-                  },
-                ]},
-              }},
-              {isa: call, function: faint, faint_content: "CAD · IDEAL SWEPT STOCK TIMELINE"},
-              {
-                isa: call,
-                function: drawing,
-                drawing_width: {isa: u64, bytes: 0x6801000000000000},
-                drawing_height: {isa: u64, bytes: 0xc201000000000000},
-                drawing_shapes: [
-                  {
-                    isa: async,
-                    expression: {isa: call, function: ideal_preview},
-                  },
-                ],
-              },
-              {isa: call, function: faint, faint_content: "Ideal spherical swept volume. Six explicitly authored indexed setups."},
-              {isa: call, function: border, border_child: {
-                isa: call, function: pad, pad_amount: {isa: u64, bytes: 0x0a00000000000000},
-                pad_child: {isa: call, function: column, column_children: [
-                  {isa: call, function: view_heading, view_heading_level: {isa: u64, bytes: 0x0200000000000000}, view_heading_content: "Sampled six-face stock"},
-                  {
-                    isa: call,
-                    function: drawing,
-                    drawing_width: {isa: u64, bytes: 0x6801000000000000},
-                    drawing_height: {isa: u64, bytes: 0x6801000000000000},
-                    drawing_shapes: [
-                      {
-                        isa: async,
-                        expression: {isa: call, function: design_preview},
-                      },
-                    ],
-                  },
-                ]},
-              }},
-              {isa: call, function: border, border_child: {
-                isa: call, function: pad, pad_amount: {isa: u64, bytes: 0x0a00000000000000},
-                pad_child: {isa: call, function: column, column_children: [
-                  {isa: call, function: view_heading, view_heading_level: {isa: u64, bytes: 0x0200000000000000}, view_heading_content: "Authored diagonal knurl passes"},
-                  {
-                    isa: call,
-                    function: drawing,
-                    drawing_width: {isa: u64, bytes: 0x6801000000000000},
-                    drawing_height: {isa: u64, bytes: 0x0401000000000000},
-                    drawing_shapes: [
-                      {
-                        isa: async,
-                        expression: {isa: call, function: knurl_preview},
-                      },
-                    ],
-                  },
-                ]},
-              }},
-              {isa: call, function: border, border_child: {
-                isa: call, function: pad, pad_amount: {isa: u64, bytes: 0x0a00000000000000},
-                pad_child: {isa: call, function: column, column_children: [
-                  {isa: call, function: view_heading, view_heading_level: {isa: u64, bytes: 0x0200000000000000}, view_heading_content: "Indexed ball-end raster"},
-                  {
-                    isa: call,
-                    function: drawing,
-                    drawing_width: {isa: u64, bytes: 0x6801000000000000},
-                    drawing_height: {isa: u64, bytes: 0xfa00000000000000},
-                    drawing_shapes: [
-                      {isa: async, expression: {isa: call, function: cam_preview}},
-                    ],
-                  },
-                ]},
-              }},
-              {isa: call, function: faint, faint_content: "Sampled preview only. Review fixtures."},
-              {isa: call, function: faint, faint_content: "Simulate before machining."},
-            ],
-          },
-          panes_right: {
-            isa: call,
-            function: column,
-            column_children: [
-              {isa: call, function: part, part_field: controls},
-              {isa: call, function: faint, faint_content: "Ctrl-drag any number to change the model."},
-              {isa: call, function: part, part_field: machining},
-              {isa: call, function: faint, faint_content: "CAM coordinates are local to each indexed setup."},
-              {isa: call, function: part, part_field: program},
-            ],
-          },
-        },
-      ]},
-    },
+      fields: [controls, finish_settings, program, machining, details],
+      projection: {isa: call, function: column, column_children: [{isa: call, function: view_heading, view_heading_level: {isa: u64, bytes: 0x0100000000000000}, view_heading_content: "Fidget cube"}, {isa: call, function: panes, panes_left: {isa: call, function: column, column_children: [{isa: call, function: border, border_child: {isa: call, function: pad, pad_amount: {isa: u64, bytes: 0x0600000000000000}, pad_child: {isa: call, function: column, column_children: [{isa: call, function: view_heading, view_heading_level: {isa: u64, bytes: 0x0200000000000000}, view_heading_content: "Finish review"}, {isa: call, function: drawing, drawing_width: {isa: u64, bytes: 0x6801000000000000}, drawing_height: {isa: u64, bytes: 0x8a02000000000000}, drawing_shapes: [{isa: async, expression: {isa: call, function: ideal_preview}}]}, {isa: call, function: faint, faint_content: "Ideal spherical finish review; not machine timing."}]}}}, {isa: call, function: border, border_child: {isa: call, function: pad, pad_amount: {isa: u64, bytes: 0x0600000000000000}, pad_child: {isa: call, function: column, column_children: [{isa: call, function: view_heading, view_heading_level: {isa: u64, bytes: 0x0200000000000000}, view_heading_content: "Nominal field"}, {isa: call, function: drawing, drawing_width: {isa: u64, bytes: 0x6801000000000000}, drawing_height: {isa: u64, bytes: 0x6801000000000000}, drawing_shapes: [{isa: async, expression: {isa: call, function: analytic_preview_cell}}]}]}}}, {isa: call, function: border, border_child: {isa: call, function: pad, pad_amount: {isa: u64, bytes: 0x0600000000000000}, pad_child: {isa: call, function: column, column_children: [{isa: call, function: view_heading, view_heading_level: {isa: u64, bytes: 0x0200000000000000}, view_heading_content: "Sampled six-face stock"}, {isa: call, function: drawing, drawing_width: {isa: u64, bytes: 0x6801000000000000}, drawing_height: {isa: u64, bytes: 0x6801000000000000}, drawing_shapes: [{isa: async, expression: {isa: call, function: design_preview}}]}]}}}, {isa: call, function: border, border_child: {isa: call, function: pad, pad_amount: {isa: u64, bytes: 0x0600000000000000}, pad_child: {isa: call, function: column, column_children: [{isa: call, function: view_heading, view_heading_level: {isa: u64, bytes: 0x0200000000000000}, view_heading_content: "Authored diagonal paths"}, {isa: call, function: drawing, drawing_width: {isa: u64, bytes: 0x6801000000000000}, drawing_height: {isa: u64, bytes: 0x0401000000000000}, drawing_shapes: [{isa: async, expression: {isa: call, function: knurl_preview}}]}]}}}, {isa: call, function: border, border_child: {isa: call, function: pad, pad_amount: {isa: u64, bytes: 0x0600000000000000}, pad_child: {isa: call, function: column, column_children: [{isa: call, function: view_heading, view_heading_level: {isa: u64, bytes: 0x0200000000000000}, view_heading_content: "Indexed ball-end raster"}, {isa: call, function: drawing, drawing_width: {isa: u64, bytes: 0x6801000000000000}, drawing_height: {isa: u64, bytes: 0xfa00000000000000}, drawing_shapes: [{isa: async, expression: {isa: call, function: cam_preview}}]}]}}}, {isa: call, function: faint, faint_content: "Other views are geometric review only."}]}, panes_right: {isa: call, function: column, column_children: [{isa: call, function: row, row_children: [{isa: call, function: part, part_field: controls}, {isa: call, function: pad, pad_amount: {isa: u64, bytes: 0x0400000000000000}, pad_child: {isa: call, function: part, part_field: finish_settings}}]}, {isa: call, function: faint, faint_content: "Control-drag any numeric value to change the graph."}, {isa: call, function: part, part_field: program}, {isa: call, function: part, part_field: machining}, {isa: call, function: part, part_field: details}]}}]}},
   },
   "root": {
     isa: studio,
-    controls: {
-      isa: section_,
-      name: "Design",
-      sectionBody: [size_mm, chamfer_mm, control_depth, knurl_density, groove_depth, material],
-    },
-    machining: {
-      isa: section_,
-      name: "Machining",
-      sectionBody: [stock_margin, tool_radius, stepover, stepdown, cut_floor, allowance, clearance, indexed_face, path_samples, feed, plunge, rpm],
-    },
-    program: {
-      isa: section_,
-      name: "Field and CAM functions",
-      sectionBody: [cube, face_pair, chamfer_pair, q, top_patch, surface_normal, knurl_tip, diagonal_row, diagonal_family, knurling_paths, geometry_valid, valid, stock, analytic_preview_cell, ideal_preview, design_preview, knurl_preview, cam_preview, machining_program],
-    },
+    controls: {isa: section_, name: "Design", sectionBody: [size_mm, chamfer_mm, control_depth, material]},
+    finish_settings: {isa: section_, name: "Finish settings", sectionBody: [knurl_density, groove_depth, tool_radius, path_samples, review_stock_choice, review_blank_size]},
+    program: {isa: section_, name: "Functional assembly", sectionBody: [nominal_field, configured_knurl, review_plan, review_stock, finish_review]},
+    machining: {isa: section_, name: "Stock and other CAM settings", sectionBody: [stock_margin, stepover, stepdown, cut_floor, allowance, clearance, indexed_face, feed, plunge, rpm]},
+    details: {isa: section_, name: "Model details", sectionBody: [{isa: section_, name: "Geometry", sectionBody: [cube, face_pair, chamfer_pair, q, top_patch, surface_normal, nominal_surface, nominal_normal, blank_field]}, {isa: section_, name: "Path strategy", sectionBody: [tip_for, knurl_tip, diagonal_row, diagonal_family, checked_knurl, knurling_paths, review_direction_paths]}, {isa: section_, name: "Ordered setups", sectionBody: [review_face, setup_one, setup_two]}, {isa: section_, name: "Optional top setup · sampled raster then finish", sectionBody: [rough_radius, rough_stepover, rough_stepdown, rough_levels, top_raster_plan, top_raster_summary, top_raster_review, top_setup_review]}, {isa: section_, name: "Validation and other views", sectionBody: [geometry_valid, valid, review_valid, review_extent, stock, analytic_preview_cell, ideal_preview, design_preview, knurl_preview, cam_preview, machining_program]}]},
   },
 }
