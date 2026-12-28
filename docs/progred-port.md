@@ -1383,3 +1383,11 @@ Not here yet:
   the file, clipboard and evaluation laws cover the pure protocol. File
   system behavior, task scheduling and the Lean runtime are outside the
   proofs. A diverging evaluation can still keep the next task waiting.
+
+- A graph-defined stock timeline is an ordinary drawing request with a
+  transient completed-segment cursor. It uses linked view controls, not
+  document writes or a launch mode. Numerical row histories and native
+  row tiles accelerate the existing sampled stock reference; exact
+  extent, geometry, and generation boundaries are described in
+  [Sampled stock time](temporal-stock.md). The current logical request
+  identity is shared by repeated occurrences of that same request.

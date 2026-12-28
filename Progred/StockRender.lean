@@ -83,8 +83,8 @@ theorem SweepKernel.prepare_correct (s : CAD.BallSweep) (x y : Float) :
 
 /-- Same conservative rectangle and row order, exact precomputed grid
 coordinates, same persistent Option(Float) lattice updates and min. -/
-@[noinline] def stampPrepared (initial : Array (Option Float)) (size radius : Float)
-    (paths : List CAD.Row) (n : Nat) : Array (Option Float) := Id.run do
+@[noinline] def stampPreparedSegments (initial : Array (Option Float)) (size radius : Float)
+    (segments : List CAD.Segment) (n : Nat) : Array (Option Float) := Id.run do
   if !CAD.stockGridValid size radius n || initial.size != n*n then return #[]
   let step := size/n.toFloat
   let mut coordinates := FloatArray.emptyWithCapacity n
@@ -92,7 +92,7 @@ coordinates, same persistent Option(Float) lattice updates and min. -/
   let coord := fun i : Nat => coordinates[i]!
   let index := fun x : Float => (max 0 (min (n-1).toFloat ((x+size/2)/step))).toUInt64.toNat
   let mut out := initial
-  for segment in CAD.pathSegments paths do
+  for segment in segments do
     let sweep := SweepKernel.prepare (CAD.BallSweep.fromTips segment radius)
     let a := segment.start
     let b := segment.stop
@@ -107,6 +107,10 @@ coordinates, same persistent Option(Float) lattice updates and min. -/
           if let some (some h) := out[k]? then
             out := out.set! k (some (min h bottom))
   return out
+
+def stampPrepared (initial : Array (Option Float)) (size radius : Float)
+    (paths : List CAD.Row) (n : Nat) : Array (Option Float) :=
+  stampPreparedSegments initial size radius (CAD.pathSegments paths) n
 
 /-- Packed F64 heightfield for the display only. Missing lattice samples
 become the original default -size once, not an invented cut. -/

@@ -1,4 +1,5 @@
 import Progred.Toolpaths
+import Progred.StockTimeline
 import Progred.CAD
 import Progred.Completion
 import Progred.Editor
@@ -1019,3 +1020,15 @@ or a new axiom. -/
 
 /-- info: 'Progred.Laws.pressDocument_valid' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Laws.pressDocument_valid
+
+
+/-! ## Sampled stock time and view ownership -/
+
+/-- info: 'Progred.StockTimeline.prefix_records' depends on axioms: [propext] -/
+#guard_msgs in #print axioms Progred.StockTimeline.prefix_records
+
+/-- info: 'Progred.StockTimeline.local_records_reused' depends on axioms: [propext] -/
+#guard_msgs in #print axioms Progred.StockTimeline.local_records_reused
+
+/-- info: 'Progred.Model.seekView_doc' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Model.seekView_doc

@@ -1,6 +1,7 @@
 import Progred.NativeField
 import Progred.IdealField
 import Progred.StockRender
+import Progred.StockTimeline
 import Progred.LeanData
 import Progred.Window
 import Progred.Completion
@@ -221,6 +222,21 @@ def StockLightKey.of (size : Float) (n resolution : Nat)
     (grid : Array (Option Float)) : StockLightKey :=
   ⟨size.toBits,n,resolution,grid.map (Option.map Float.toBits)⟩
 
+/-- Exact owner of independent row summaries. Material, image resolution
+and completed time are not geometry inputs; shape, lattice, and radius are.
+Two complete indexes are retained, with bounded event/key counts. -/
+structure StockTimelineKey where
+  base : StockBaseKey
+  radiusBits : UInt64
+  rows : Array (Array UInt64)
+  deriving DecidableEq
+
+structure ViewQuery where
+  key : ViewKey
+  completed : Option Nat
+  playing : Bool
+  allowPartial : Bool := true
+
 structure StockBaseMemo where
   entries : List (StockBaseKey × Array (Option Float)) := []
   hits : Nat := 0
@@ -228,6 +244,14 @@ structure StockBaseMemo where
   lightEntries : List (StockLightKey × Array (Option StockRender.Lighting)) := []
   lightHits : Nat := 0
   lightMisses : Nat := 0
+  timelines : List (StockTimelineKey × StockTimeline.Index) := []
+  timelineHits : Nat := 0
+  timelineMisses : Nat := 0
+  reusedRows : Nat := 0
+  timelineFallbacks : Nat := 0
+  timelineBaseNs : Nat := 0
+  timelinePrefixNs : Nat := 0
+  timelineRasterNs : Nat := 0
 
 /-- Four bounded entries: two sizes and the two original sampling lattices.
 Invalid sampling domains do not create entries; large graphs are sampled
@@ -259,7 +283,7 @@ def stockCacheable (r : Prelude.StockPreviewRequest) : Bool :=
       | .ok _ =>
         match r.view with
         | .passes => true
-        | .sixFace resolution => !rows.isEmpty && resolution != 0 && decide (resolution ≤ 160)
+        | .sixFace resolution | .timeline resolution => !rows.isEmpty && resolution != 0 && decide (resolution ≤ 160)
 
 def stockGraphics (r : Prelude.StockPreviewRequest)
     (base : Option (Array (Option Float)) := none) : LayerAnswer :=
@@ -309,7 +333,7 @@ def StockBaseMemo.ask (m : StockBaseMemo) (r : Prelude.StockPreviewRequest) :
             | some gs => .ok gs
             | none => .error [⟨0, "Expected a list of drawing shapes"⟩]
           (answer,next)
-        | .sixFace resolution =>
+        | .sixFace resolution | .timeline resolution =>
           let (samples,lit) := next.light r.size n resolution cut
           let pixels := StockRender.recolor samples r.material
           if pixels.size != resolution*resolution then (stockGraphics r (some grid),next)
@@ -317,6 +341,121 @@ def StockBaseMemo.ask (m : StockBaseMemo) (r : Prelude.StockPreviewRequest) :
             match Prelude.compactRaster 0 0 360 360 resolution resolution (StockRender.rgba pixels) with
             | some image => (.ok [image],lit)
             | none => (stockGraphics r (some grid),next)
+
+private def StockBaseMemo.prefix (m : StockBaseMemo) (r : Prelude.StockPreviewRequest)
+    (rows : List CAD.Row) (base : Array (Option Float)) (completed : Nat) (live : IO Bool) :
+    IO (Option (Array (Option Float) × StockBaseMemo)) := do
+  let n := r.view.gridSize
+  let key : StockTimelineKey := ⟨StockBaseKey.of r.field r.size n,r.radius.toBits,
+    rows.toArray.map StockTimeline.rowKey⟩
+  if let some (_,index) := m.timelines.find? (fun p => decide (p.1 = key)) then
+    let rest := m.timelines.filter (fun p => decide (p.1 ≠ key))
+    return some (index.prefix completed,{m with
+      timelines := ((key,index)::rest).take 2
+      timelineHits := m.timelineHits+1})
+  else
+    let compatible := m.timelines.find? fun p =>
+      decide (p.1.base = key.base) && p.1.radiusBits == key.radiusBits
+    let prior := compatible.map (·.2.rows) |>.getD #[]
+    let result ← if key.base.graph.length > 262144 then pure none
+      else StockTimeline.compileCancellable base r.size r.radius rows n prior live
+    if !(← live) then return none
+    match result with
+    | none => return some (StockTimeline.direct base r.size r.radius rows n completed,
+        {m with timelineFallbacks := m.timelineFallbacks+1})
+    | some index =>
+      return some (index.prefix completed,{m with
+        timelines := ((key,index)::m.timelines).take 2
+        timelineMisses := m.timelineMisses+1, reusedRows := m.reusedRows+index.retainedRows})
+
+/-- Draw the control as part of the authored layer, not as a globally
+selected mode or a toolbar belonging to a specific document. The hit area
+is an ordinary linked graphic, with a view action rather than graph path. -/
+def timelineControls (q : ViewQuery) (completed total : Nat) : List Graphic :=
+  let left : Nat := 8*16
+  let width : Nat := 344*16
+  let fill := width*completed/max 1 total
+  let marker := left+fill
+  [.label (8*16) (375*16) s!"Completed segments  {completed} / {total}" 12 0x37495d,
+    .rect (left : Int) (383*16) width (16*16) (4*16) 0xdde5eb none
+      (if total > 0 then some (.viewControl q.key .seek total completed) else none),
+    .rect (left : Int) (389*16) fill (4*16) (2*16) 0x517fa8,
+    .circle (marker : Int) (391*16) (6*16) 0x386d92,
+    .rect (8*16) (402*16) (54*16) (16*16) (4*16) 0x29374a none
+      (if total > 0 then some (.viewControl q.key .play total completed) else none),
+    .label (16*16) (414*16) (if q.playing then "Pause" else "Play") 11 0xd7e4f2,
+    .label (72*16) (414*16) "Sampled symmetric stock · not machine time" 11 0x637082,
+    .label (8*16) (433*16) "Click track · Left/Right step · Home/End · Enter play/pause" 10 0x637082]
+
+private def stockShapes (q : ViewQuery) (completed total resolution : Nat)
+    (bytes : ByteArray) : List Graphic :=
+  match Prelude.compactRaster 0 0 360 360 resolution resolution bytes with
+  | some image => image :: timelineControls q completed total
+  | none => []
+
+/-- Complete selected-prefix grid once, then publish independently computed
+rows of the final-resolution raster. No preview pixels or low-resolution
+samples are discarded. Each tile is a cancellation boundary. If native
+tiles are unsupported, the original exact Lean lighting kernel draws the
+same selected grid. Native dimensions, tile count and storage are bounded. -/
+def StockBaseMemo.askTimeline (m : StockBaseMemo) (r : Prelude.StockPreviewRequest)
+    (q : ViewQuery) (resolution : Nat) (progress : Option NativeField.Progress) :
+    IO (Option (LayerAnswer × StockBaseMemo)) := do
+  if !stockCacheable r then return some (stockGraphics r,m)
+  let .ok rows := r.paths | return some (stockGraphics r,m)
+  let total := (CAD.pathSegments rows).length
+  let completed := min total (q.completed.getD total)
+  let live := (progress.map (·.isCurrent)).getD (pure true)
+  if !(← live) then return none
+  let n := r.view.gridSize
+  let t ← IO.monoNanosNow
+  let (base,next) := m.base r.field r.size n
+  if base.size != n*n then return some (.error [⟨0,"Invalid sampled stock base"⟩],next)
+  if !(← live) then return none
+  let baseNs := (← IO.monoNanosNow)-t
+  let t ← IO.monoNanosNow
+  let some (cut,next) ← next.prefix r rows base completed live | return none
+  if !(← live) then return none
+  if cut.size != n*n then return some (.error [⟨0,"Invalid sampled stock prefix"⟩],next)
+  let prefixNs := (← IO.monoNanosNow)-t
+  let t ← IO.monoNanosNow
+  let stock := StockRender.PackedStock.of (CAD.symmetricStockFromGrid r.size n cut)
+  let mut bytes := ByteArray.empty
+  let mut first := 0
+  let mut failed := false
+  let mut blank := ByteArray.empty
+  -- Incomplete rows are visibly unrendered; the progress result itself is
+  -- removed on every new generation, never installed as a final answer.
+  if progress.isSome && q.allowPartial then
+    for _ in [:resolution*resolution] do
+      blank := blank.push 0x15 |>.push 0x1d |>.push 0x2c |>.push 255
+  while first < resolution do
+    let last := min resolution (first+24)
+    if !(← live) then return none
+    let some tile ← StockTimeline.tile stock resolution first last r.material | do
+      failed := true
+      break
+    bytes := bytes ++ tile
+    first := last
+    if let some p := progress then
+      if first < resolution && q.allowPartial then
+        if !(← live) then return none
+        let interim := bytes ++ blank.extract bytes.size blank.size
+        let gs := (stockShapes q completed total resolution interim).take 1
+        p.publish first resolution (gs ++ [.label (8*16) (375*16)
+          s!"Completed segments  {completed} / {total}" 12 0x37495d,
+          .label (8*16) (396*16) s!"Rendering {first}/{resolution} rows…" 12 0x637082])
+  if !(← live) then return none
+  let (finalBytes,next) := if failed then
+      let (samples,next) := next.light r.size n resolution cut
+      (StockRender.rgba (StockRender.recolor samples r.material),next)
+    else (bytes,next)
+  if !(← live) then return none
+  let gs := stockShapes q completed total resolution finalBytes
+  if gs.isEmpty then return some (.error [⟨0,"Invalid sampled stock raster"⟩],next)
+  let rasterNs := (← IO.monoNanosNow)-t
+  return some (.ok gs,{next with
+    timelineBaseNs := baseNs, timelinePrefixNs := prefixNs, timelineRasterNs := rasterNs})
 
 /-- Raw answers for the preceding pass, each under the exact commands and
 term that produced it (Evaluation.answers_ok). The small additional memo
@@ -327,15 +466,20 @@ structure Projections where
   machining : MachiningMemo := {}
   stock : StockBaseMemo := {}
   analytic : NativeField.AnalyticLightMemo := {}
+  timelineRequests : Evaluation.Answers Prelude.StockPreviewRequest := []
 
 /-- Decode once, on the worker. A malformed result fails just this layer.
 An optional absent result is cancellation, never a cacheable failure. -/
 unsafe def runLayerMaybeProgress (rt : Run.Runtime) (cache : IO.Ref Projections)
     (q : Evaluation.Request) (progress : Option NativeField.Progress)
-    (generationLock : Option (Std.Mutex Nat) := none) :
+    (generationLock : Option (Std.Mutex Nat) := none) (view : Option ViewQuery := none) :
     IO (Option LayerAnswer) := do
   let type := Lean.mkConst ``Prelude.LayerOutput
-  match ← rt.typed Prelude.LayerOutput type q.commands q.term with
+  let known ← cache.get
+  let typed ← match known.timelineRequests.find? (fun e => decide (e.1 = q)), view with
+    | some (_,r), some _ => pure (.ok (.stock r))
+    | _,_ => rt.typed Prelude.LayerOutput type q.commands q.term
+  match typed with
   | .error ps => return some (.error ps)
   | .ok (.graphics values) =>
     if let some graphics := values.mapM Graphic.read then return some (.ok graphics)
@@ -381,16 +525,30 @@ unsafe def runLayerMaybeProgress (rt : Run.Runtime) (cache : IO.Ref Projections)
       cache.modify fun old => {old with machining := next}
     return some answer
   | .ok (.stock request) =>
-    if let some p := progress then
-      if !(← p.isCurrent) then return none
+    let live := (progress.map (·.isCurrent)).getD (pure true)
+    if !(← live) then return none
     let current ← cache.get
-    let (answer,next) := current.stock.ask request
-    -- The single projection worker may finish an old numerical sample
-    -- after a newer edit. Cancel the publication/cache install; the
-    -- independent generation guard in the owner still checks all replies.
-    if let some p := progress then
-      if !(← p.isCurrent) then return none
-    cache.modify fun p => {p with stock := next}
+    let some (answer,next) ← (match request.view,view with
+      | .timeline res, some query => do
+        let some pair ← current.stock.askTimeline request query res progress | return none
+        pure (some pair)
+      | _,_ => pure (some (current.stock.ask request))) | return none
+    let install := fun old : Projections =>
+      let saved := if request.view matches .timeline _ then
+          if view.isSome then ((q,request)::old.timelineRequests.filter
+            (fun p => decide (p.1 ≠ q))).take 2 else old.timelineRequests
+        else old.timelineRequests
+      {old with stock := next, timelineRequests := saved}
+    match progress,generationLock with
+    | some p,some active =>
+      let installed ← active.atomically do
+        if (← get) != p.generation then return false
+        cache.modify install
+        return true
+      if !installed then return none
+    | _,_ =>
+      if !(← live) then return none
+      cache.modify install
     return some answer
 
 unsafe def runLayerCached (rt : Run.Runtime) (cache : IO.Ref Projections)
@@ -417,7 +575,7 @@ def PassProgress.current (p : PassProgress) : IO Bool := do
 unsafe def projectMaybe (rt : Run.Runtime) (run : Evaluation.Request → IO LayerAnswer)
     (cache : IO.Ref Projections) (m : Model) (now later : List Job)
     (publish : List ProjectionAnswer → List (CellId × String) → IO Unit)
-    (progress : Option PassProgress) : IO (Option (List ProjectionAnswer × List (CellId × String))) := do
+    (progress : Option PassProgress) (viewControls : Bool := true) : IO (Option (List ProjectionAnswer × List (CellId × String))) := do
   let known ← cache.get
   let mut functions := known.functions
   let mut layers := known.layers
@@ -435,23 +593,35 @@ unsafe def projectMaybe (rt : Run.Runtime) (run : Evaluation.Request → IO Laye
         | .error f => out := out.push (.layer kind request (.failed f.message))
         | .ok (commands, term) =>
           let q : Evaluation.Request := ⟨commands, term⟩
-          let maybeAnswer : Option (LayerAnswer × Evaluation.Answers LayerAnswer) ← match progress with
-            | some p =>
-              if immediate then some <$> Evaluation.ask run layers q
-              else
-                match layers.find? (fun x => decide (x.1 = q)) with
-                | some (_,answer) => pure (some (answer,(q,answer) :: layers))
-                | none => do
-                  let prior := out.toList
-                  let priorErrors := errs.toList
-                  let ctx : NativeField.Progress := ⟨p.generation,p.current,fun count total gs =>
-                    p.publish (prior ++ [.layer kind request (.progress p.generation count total gs)]) priorErrors⟩
-                  let answer ← runLayerMaybeProgress rt cache q (some ctx) (some p.active)
-                  pure (answer.map (fun a => (a,(q,a) :: layers)))
-            | none => some <$> Evaluation.ask run layers q
-          let some (answer, next) := maybeAnswer | return none
-          layers := next
-          layerCount := layerCount + 1
+          let key : ViewKey := ⟨kind,request.expression,request.deferred⟩
+          let hadReady := m.layouts.val.any fun
+            | .layer k job (.ready gs) => k == kind && job == request &&
+                gs.any (fun g => g.linkOf.any (· matches .viewControl ..))
+            | _ => false
+          let query : ViewQuery := ⟨key,m.viewCursors.lookup key,m.viewPlaying == some key,!hadReady⟩
+          let chosen := if viewControls then some query else none
+          let cached := layers.find? (fun x => decide (x.1 = q))
+          let maybeAnswer : Option LayerAnswer ← match cached with
+            | some (_,answer) => pure (some answer)
+            | none => do
+              let ctx := if immediate then none else progress.map fun p =>
+                let prior := out.toList
+                let priorErrors := errs.toList
+                (⟨p.generation,p.current,fun count total gs =>
+                  p.publish (prior ++ [.layer kind request (.progress p.generation count total gs)]) priorErrors⟩
+                  : NativeField.Progress)
+              if viewControls || ctx.isSome then
+                runLayerMaybeProgress rt cache q ctx (progress.map (·.active)) chosen
+              else some <$> run q
+          let some answer := maybeAnswer | return none
+          let interactive : Bool := match answer with
+            | .ok gs => gs.any fun g => g.linkOf.any (· matches .viewControl ..)
+            | _ => false
+          -- Interactive output depends on a view query beyond the Lean
+          -- expression, so it must never populate the syntax-only answer memo.
+          unless interactive do
+            layers := (q,answer)::layers
+            layerCount := layerCount+1
           let result : LayerResult := match answer with
             | .ok gs => .ready gs
             | .error ps => .failed (named m ((ps.head?.map (·.message)).getD "Layer failed"))
@@ -485,9 +655,9 @@ unsafe def projectMaybe (rt : Run.Runtime) (run : Evaluation.Request → IO Laye
 answer API, with no progressive effect or cancellation. -/
 unsafe def project (rt : Run.Runtime) (run : Evaluation.Request → IO LayerAnswer)
     (cache : IO.Ref Projections) (m : Model) (now later : List Job)
-    (publish : List ProjectionAnswer → List (CellId × String) → IO Unit) :
+    (publish : List ProjectionAnswer → List (CellId × String) → IO Unit) (viewControls : Bool := false) :
     IO (List ProjectionAnswer × List (CellId × String)) := do
-  let some result ← projectMaybe rt run cache m now later publish none
+  let some result ← projectMaybe rt run cache m now later publish none viewControls
     | throw (IO.userError "Synchronous projection was cancelled")
   return result
 
@@ -691,7 +861,7 @@ unsafe def edits (rt : Run.Runtime) (index : IO.Ref Completion.Index) (memo : Me
   let mut changed := changed
   if m'.stale then
     let (now, later) := (jobs m').partition (!·.deferred)
-    let (layouts, projErrs) ← project rt (runLayerCached rt cache) cache m' now later (fun _ _ => pure ())
+    let (layouts, projErrs) ← project rt (runLayerCached rt cache) cache m' now later (fun _ _ => pure ()) true
     let results ← evaluate rt memo m'
     let (m'', _) := Protocol.applyEval m' results layouts projErrs
     m' := { m'' with stale := false }
@@ -705,7 +875,7 @@ unsafe def given (give : Effects) (w : Boxed.Window) : IO (Boxed.Window × Bool)
   let edits ← give.respond w.m
   if edits.isEmpty then return (w, false)
   let edited := w.edited edits
-  return (edited.settled, edited.strands)
+  return (edited.settled.pruneView, edited.strands)
 
 /-- Dispatch consecutive samples together. The window decides how to
 use the samples. A discrete event always gets its own turn. -/
@@ -728,8 +898,8 @@ unsafe def batch (give : Effects) (w : Boxed.Window) (inputs : List App.Batch) :
       let more ← (List.range (max 64 needed)).mapM fun _ => CellId.new
       next := next.edited (Protocol.addIds next.m more).emitted
     match input with
-    | .moves samples => next := next.moves samples
-    | .wheels samples => next := next.wheels samples
+    | .moves samples => next := next.inputMoves samples
+    | .wheels samples => next := (next.wheels samples).pruneView
     | .single e => next ← give.input next e
   return next
 
@@ -773,12 +943,18 @@ structure AsyncEval where
   index : IO.Ref Completion.Index
   picker : IO.Ref (Option PickerWork)
   generation : Std.Mutex Nat
+  playing : IO.Ref Bool
 
 def AsyncEval.new : IO AsyncEval := do
-  return ⟨← IO.mkRef none, ← IO.mkRef none, ← IO.mkRef {}, ← IO.mkRef none, ← Std.Mutex.new 0⟩
+  return ⟨← IO.mkRef none, ← IO.mkRef none, ← IO.mkRef {}, ← IO.mkRef none, ← Std.Mutex.new 0, ← IO.mkRef false⟩
 
-def AsyncEval.busy (a : AsyncEval) : IO Bool := do
+def AsyncEval.workBusy (a : AsyncEval) : IO Bool := do
   return (← a.task.get).isSome || (← a.queued.get).isSome || (← a.picker.get).isSome
+
+/-- Hosts, including the existing Wasm session, already poll while this
+is true. Playback also needs ticks during the gap between rendered frames. -/
+def AsyncEval.busy (a : AsyncEval) : IO Bool := do
+  return (← a.workBusy) || (← a.playing.get)
 
 /-- Changing the document or leaving the site resets checking. If a
 second picker opens before the old worker finishes, only the latest
@@ -854,7 +1030,7 @@ unsafe def AsyncEval.sample (a : AsyncEval) (give : Effects)
     IO (Boxed.Window × Bool) := do
   let ordinary (es : List App.Event) : IO (Boxed.Window × Bool) := do
     return (← batch give w (App.batches es), false)
-  if w.m.scrub.isNone || w.m.prompt.isSome || events.isEmpty ||
+  if (w.m.scrub.isNone && w.m.viewDrag.isNone) || w.m.prompt.isSome || events.isEmpty ||
       !events.all (· matches .move ..) then return ← ordinary events
   let some running ← a.task.get | return ← ordinary events
   if (← a.queued.get).isSome then return ← ordinary events
@@ -870,7 +1046,7 @@ unsafe def AsyncEval.sample (a : AsyncEval) (give : Effects)
   -- Accept the picture while it is still current. Start evaluation of
   -- the next number before laying out both changes together.
   let (m, changed) ← a.poll w.m
-  let (w, moved) := w.scrubMoves m samples
+  let (w, moved) := if m.viewDrag.isSome then w.viewDragMoves m samples else w.scrubMoves m samples
   let some moved := moved |
     return ((if changed then (w.edited m.emitted).settled else w), false)
   let outside ← give.respond moved
@@ -895,8 +1071,10 @@ def interim (m : Model) (layouts : List ProjectionAnswer) (errors : List (CellId
 unsafe def startPass (rt : Run.Runtime) (memo : Memo) (cache : IO.Ref Projections)
     (m : Model) (active : Std.Mutex Nat) (generation : Nat) : IO Running := do
   let (now, later) := (jobs m).partition (!·.deferred)
-  let sampleUntil ← if m.scrub.isSome && later.any (· matches .layer ..) then
-      pure ((← IO.monoMsNow) + 55)
+  let sampleUntil ← if later.any (· matches .layer ..) then
+      if m.viewDrag.isSome then pure ((← IO.monoMsNow) + 12)
+      else if m.scrub.isSome then pure ((← IO.monoMsNow) + 55)
+      else pure 0
     else pure 0
   let first ← IO.Promise.new
   let progress ← Std.Mutex.new (none : Option ProgressReply)
@@ -920,12 +1098,40 @@ unsafe def startPass (rt : Run.Runtime) (memo : Memo) (cache : IO.Ref Projection
     IO.sleep 1
   return ⟨sampleUntil, some first.result?, final,generation,progress,0⟩
 
+/-- One playback tick only after the selected previous frame was accepted.
+Cursor movement is bounded, and cannot starve the queued generation.
+A disappearing or invalid projection stops playback. -/
+def playbackTick (m : Model) (now : Nat) : Model :=
+  match m.viewPlaying with
+  | none => m
+  | some key =>
+    if m.prompt.isSome || now < m.viewNextTick then m else
+    let total := m.layouts.val.findSome? fun
+      | .layer _ _ (.ready gs) => gs.findSome? fun g =>
+        match g.linkOf with
+        | some (.viewControl k .play total _) => if k == key then some total else none
+        | _ => none
+      | _ => none
+    match total with
+    | none => {m with viewPlaying := none, stale := true}
+    | some total =>
+      let completed := m.viewCursor key total
+      let next := min total (completed+max 1 (total/120))
+      let m := m.seekView key total next
+      {m with
+        viewNextTick := now+33
+        viewPlaying := if next == total then none else some key
+        stale := m.stale || next == total}
+
 /-- Coalesce edits while a pass is running. Both its first and its final
 reply cross the same supersession check. -/
 unsafe def editsAsync (rt : Run.Runtime) (memo : Memo) (cache : IO.Ref Projections) (async : AsyncEval)
     (files : Files) (dialogs : Dialogs) (clipboard : Clipboard) : Effects := ⟨clipboard.set, fun m => do
   let pass ← syncPass files dialogs clipboard m
   let (m, changed) ← async.withPicker rt pass
+  let busy ← async.workBusy
+  let now ← IO.monoMsNow
+  let m := if m.stale || busy then m else playbackTick m now
   let (m, cleared) := if m.stale then clearProgress m else (m,false)
   if m.stale then
     async.generation.atomically (modify (·+1))
@@ -933,6 +1139,7 @@ unsafe def editsAsync (rt : Run.Runtime) (memo : Memo) (cache : IO.Ref Projectio
   let (m, received) ← async.poll m
   let changed := changed || cleared || received || m.stale
   let m := { m with stale := false }
+  async.playing.set m.viewPlaying.isSome
   if (← async.task.get).isNone then
     if let some qm ← async.queued.get then
       async.queued.set none

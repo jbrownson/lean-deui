@@ -780,17 +780,126 @@ def step (w : Window) (e : App.Event) : Window :=
   | (w, some m) => (w.edited m.emitted).settled
   | (w, none) => w
 
+/-- A view control is an ordinary linked graphic, but not an address to
+write into the document. It receives plain pointer input before the text
+editor's selection handler. All changes stay in the model's free state. -/
+def viewPress (w : Window) (x y : Float) : Option Window := do
+  guard (w.m.prompt.isNone && w.m.menu.isNone)
+  let laid := w.laid
+  let p := App.pointAt x y
+  guard ((laid.targetAt p).isNone)
+  let localPoint := p-laid.origin
+  let (.viewControl key action total _, at_,room) ← linkUnder laid.page localPoint | none
+  guard (total > 0)
+  let m := (w.m.selecting none)
+  let m := {m with viewFocus := some key}
+  let m := match action with
+    | .seek =>
+      let d : ViewDrag := ⟨key,total,x-(localPoint.x-at_.x).count.toFloat,room.width.count.toFloat⟩
+      ({m with
+        viewDrag := some d, viewPlaying := none, stale := true
+        drag := none, scrub := none, typingRun := false}).seekDrag d x
+    | .play => m.toggleView key total
+  return { (w.edited m.emitted).settled with composition := none }
+
+def viewPressEither (w : Window) (x y : Float) : Option Window :=
+  let p := App.pointAt x y
+  if w.m.prompt.isNone && w.m.menu.isNone && w.inOtherPane p && (w.laid.targetAt p).isNone then
+    let sw := (w.edited (Model.perform w.reading w.m .switchPane).emitted).settled
+    sw.viewPress x y
+  else w.viewPress x y
+
+/-- Locate a currently visible view by its actual drawing link, rather than
+the order of traversal or an editor-wide special mode. A hidden/offscreen
+control cannot capture keyboard input. -/
+def visibleViewTotal (w : Window) (key : ViewKey) : Option Nat :=
+  let v := w.view
+  let paneLeft : Int := w.activeX.count
+  let paneRight : Int := paneLeft + (if w.m.split.isSome then w.width.half else w.width).count
+  (w.presented.between v.top v.bottom).findSome? fun (at_,piece) =>
+    piece.fitted.placed.rooms.findSome? fun (mark,origin,_) =>
+      match mark with
+      | .drawing links => links.findSome? fun link =>
+        match link.target with
+        | .viewControl k .seek total _ =>
+          let p := w.origin+at_+origin+link.origin
+          if k == key && p.x.count < paneRight && p.x.count+link.room.width.count > paneLeft &&
+              p.y.count < w.height.count && p.y.count+link.room.height.count > w.bar.count
+            then some total else none
+        | _ => none
+      | _ => none
+
+def leaveView (w : Window) : Window :=
+  if w.m.viewFocus.isNone && w.m.viewDrag.isNone && w.m.viewPlaying.isNone then w else
+    let m := {w.m with
+      viewFocus := none, viewDrag := none, viewPlaying := none
+      stale := w.m.stale || w.m.viewPlaying.isSome}
+    w.edited m.emitted
+
+def pruneView (w : Window) : Window :=
+  match w.m.viewFocus with
+  | some key =>
+    if w.m.menu.isSome || w.m.prompt.isSome || (w.visibleViewTotal key).isNone then w.leaveView else w
+  | none => if w.m.viewPlaying.isSome then w.leaveView else w
+
+/-- Keyboard commands are local to the focused track. An unrelated editing
+key or click leaves this focus, so the editor's ordinary shortcuts retain
+their existing behavior. Enter, rather than text Space, plays/pauses. -/
+def viewKey (w : Window) (code mods : UInt32) : Option Window := do
+  guard (mods == 0 && w.m.menu.isNone && w.m.prompt.isNone)
+  let key ← w.m.viewFocus
+  let total ← w.visibleViewTotal key
+  if code == Model.keyEscape then return w.leaveView
+  let m := w.m
+  let completed := m.viewCursor key total
+  let step := if code == Model.keyLeft then some (completed-1)
+    else if code == Model.keyRight then some (min total (completed+1))
+    else if code == Model.keyHome then some 0
+    else if code == Model.keyEnd then some total
+    else none
+  if let some next := step then
+    let m := ({m with viewPlaying := none, stale := m.stale || m.viewPlaying.isSome}).seekView key total next
+    return (w.edited m.emitted).settled
+  if code == Model.keyReturn then return (w.edited (m.toggleView key total).emitted).settled
+  none
+
+def endViewDrag (w : Window) : Window :=
+  if w.m.viewDrag.isSome then w.edited ({w.m with viewDrag := none} : Model).emitted else w
+
+def viewMoved (w : Window) (p : App.Motion) : Window :=
+  let w := w.pointed (some (App.pointAt p.x p.y))
+  match w.m.viewDrag with
+  | none => w
+  | some d =>
+    let m := w.m.seekDrag d p.x
+    (w.edited m.emitted).settled
+
 /-- A composing key belongs to the input method. A commit goes through
 ordinary text input once, replacing the original selection. -/
 def input (w : Window) (event : App.Event) : Window :=
   match event with
-  | .key code _ mods =>
+  | .key code down mods =>
     if w.composition.isSome then w else
     -- Modifier keys alone must not scroll a distant selection into view.
-    let next := if 65590 ≤ code && code ≤ 65598 then w else w.step event
+    let modifier := 65590 ≤ code && code ≤ 65598
+    let next := if modifier then w else
+      if down then
+        match w.viewKey code mods with
+        | some made => made
+        | none => w.leaveView.step event
+      else w.step event
     { next with commandHeld := App.Mods.has mods App.Mods.control || App.Mods.has mods App.Mods.super }
-  | .focus false => { (w.step event) with composition := none, commandHeld := false }
-  | .press _ _ _ true .. | .text _ => { (w.step event) with composition := none }
+  | .focus false => { (w.leaveView.step event) with composition := none, commandHeld := false }
+  | .press x y 0 true _ 0 =>
+    match w.viewPressEither x y with
+    | some made => made
+    | none => { (w.leaveView.step event) with composition := none }
+  | .press _ _ 0 false .. =>
+    if w.m.viewDrag.isSome then w.endViewDrag else w.step event
+  | .move x y => if w.m.viewDrag.isSome then w.viewMoved ⟨x,y⟩ else w.step event
+  | .resize .. | .density _ => (w.endViewDrag.step event).pruneView
+  | .scroll .. => (w.step event).pruneView
+  | .press _ _ _ true .. | .text _ => { (w.leaveView.step event) with composition := none }
   | _ => w.step event
 
 /-- Even a sequence of composition updates leaves the entire editor
@@ -804,7 +913,7 @@ theorem composing_key (w : Window) (code mods : UInt32) (active : w.composition.
 
 /-- A commit acts exactly like typing its text and clears the preview. -/
 theorem commit_text (w : Window) (s : String) :
-    w.input (.text s) = { (w.step (.text s)) with composition := none } := rfl
+    w.input (.text s) = { (w.leaveView.step (.text s)) with composition := none } := rfl
 
 /-- The pointer ends at the last sample. The number follows the whole
 path, including when a prior drawing reply has just arrived. -/
@@ -827,6 +936,22 @@ def moves (w : Window) (samples : List App.Motion) : Window :=
     | none => w
     | some p => w.pointed (some (App.pointAt p.x p.y))
   else (samples.map App.Motion.event).foldl step w
+
+/-- A burst of absolute seek samples may be collected while a current
+native frame is finishing; only its final sample is needed. The latest
+accepted model supplies the same gesture and document. -/
+def viewDragMoves (w : Window) (m : Model) (samples : List App.Motion) : Window × Option Model :=
+  match samples.getLast?,m.viewDrag with
+  | some p,some d =>
+    (w.pointed (some (App.pointAt p.x p.y)),some (m.seekDrag d p.x))
+  | _,_ => (w,none)
+
+/-- Generated seek controls need only the latest absolute position. The
+ordinary number scrub, text selection and hover law remain unchanged. -/
+def inputMoves (w : Window) (samples : List App.Motion) : Window :=
+  if w.m.viewDrag.isSome then
+    (samples.getLast?.map (w.viewMoved ·)).getD w
+  else w.moves samples
 
 /-- Outside a number scrub, receiving all motion samples together
 produces exactly the window that handling them one by one does. -/
@@ -1260,10 +1385,35 @@ def paneHighlights (w : Window) (page : Page) (v : View) (active : Bool)
               let matchesSource := match link.target with
                 | .cell c => activeCell == some c
                 | .path p | .choice p _ _ => activePath == some p
-                | .fieldChoice .. | .fieldAppend .. => false
+                | .fieldChoice .. | .fieldAppend .. | .viewControl .. => false
               if matchesSource then highlightGraphic l link false ++ shapes else shapes) []
             if highlights.isEmpty then none else some (.group (origin + at_) highlights)
           | _ => none
+  -- View input is immediately reflected independently of the expensive
+  -- picture. The filled marker and completed count still describe the
+  -- exact pixels on screen; a second hollow marker and requested count
+  -- describe the latest pending query until its frame actually lands.
+  let viewFeedback := shown.flatMap fun (at_,_,rooms) =>
+    rooms.filterMap fun (mark,origin,_) =>
+      match mark with
+      | .drawing links =>
+        let feedback := links.flatMap fun link =>
+          match link.target with
+          | .viewControl key .seek total displayed =>
+            let focus := if active && w.m.viewFocus == some key then highlightGraphic l link true else []
+            let requested := w.m.viewCursor key total
+            if requested == displayed then focus else
+              let x := link.origin.x + Offset.ofDevice (Int.ofNat (link.room.width.count * requested / max 1 total))
+              let y := link.origin.y + link.room.height.half
+              let pending := s!"Requested {requested}"
+              let size := w.d.px 11
+              let textX : Offset := link.origin.x + (link.room.width : Offset) - Font.strong.advance size pending
+              focus ++ [
+                .shape (.stroke (Deui.circle x y (w.d.px 7)) (w.d.px 2) Editor.accent),
+                .shape (.text ⟨textX,link.origin.y - w.d.px 8⟩ .strong size Editor.accent pending)]
+          | _ => []
+        if feedback.isEmpty then none else some (.group (at_+origin) feedback)
+      | _ => none
   let scrubTargets :=
     if active && w.commandHeld && w.m.menu.isNone && w.m.prompt.isNone && w.m.scrub.isNone &&
         !w.m.selection.any (·.stage == .pending) then
@@ -1284,7 +1434,7 @@ def paneHighlights (w : Window) (page : Page) (v : View) (active : Bool)
   let carets := match caret with
     | some (f, at_, room) => caretShapes l Editor.picked Editor.accent f at_ room
     | none => []
-  (mistaken ++ same ++ alike ++ scrubTargets ++ pointed ++ fromLink ++ selected ++ carets, graphics)
+  (mistaken ++ same ++ alike ++ scrubTargets ++ pointed ++ fromLink ++ selected ++ carets, graphics ++ viewFeedback)
 
 /-- The inactive split pane's full scene (its washes and visible parts) at `w.otherOrigin`. -/
 def otherPaneScene (w : Window) (laid : Laid) (k : Kept (paneSetting w.d w.width true) (Editor.otherModel w.m)) : Scene :=

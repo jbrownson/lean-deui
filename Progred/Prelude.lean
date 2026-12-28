@@ -40,19 +40,20 @@ structure MachiningPreviewRequest where
   setup : CAD.Setup
   faceNumber : Nat
 
-/-- Two original stock drawings, with fixed base lattices and an independently
-chosen image resolution for the six-face view. -/
+/-- Stock drawings with fixed base lattices and an independently chosen image
+resolution for the six-face view. The timeline opts into a view-local query. -/
 inductive StockView where
   | passes
   | sixFace (resolution : Nat)
+  | timeline (resolution : Nat)
   deriving Inhabited
 
 def StockView.gridSize : StockView → Nat
   | .passes => 36
-  | .sixFace _ => 64
+  | .sixFace _ | .timeline _ => 64
 
 /-- Pure request, retaining the entire actual field and authored path answer.
-Only the uncut grid is reusable; neither material, cutter nor cuts are cached. -/
+Reusable sampled data belongs to the outside evaluator, never to the authored request. -/
 structure StockPreviewRequest where
   field : Symbolic.Field
   size : Float
@@ -107,6 +108,13 @@ def knurlPreviewRequest (f : Symbolic.Field) (size radius : Float) (material : S
 def knurledStockPreviewRequest (f : Symbolic.Field) (size radius : Float)
     (material : String) (paths : CAD.PathAnswer) (resolution : Nat) : LayerOutput :=
   .stock ⟨f,size,radius,material,paths,.sixFace resolution⟩
+
+/-- Explicit composable view over the existing sampled stock representation.
+Ordinary six-face preview remains available without any timeline controls.
+The completed segment cursor is supplied by the view, not by authored data. -/
+def stockTimelineRequest (f : Symbolic.Field) (size radius : Float)
+    (material : String) (paths : CAD.PathAnswer) (resolution : Nat) : LayerOutput :=
+  .stock ⟨f,size,radius,material,paths,.timeline resolution⟩
 
 def idealSweptSurfacePreview (f : Symbolic.Field) (size radius : Float)
     (material : String) (paths : CAD.PathAnswer) (resolution : Nat) : LayerOutput :=
@@ -462,7 +470,7 @@ def stockPreviewValues (r : StockPreviewRequest)
     | some grid => CAD.stampStockGrid grid r.size r.radius rows r.view.gridSize
   match r.view with
   | .passes => knurlPreviewWithGrid r.size r.material r.paths gridFor
-  | .sixFace resolution =>
+  | .sixFace resolution | .timeline resolution =>
     knurledStockPreviewWithGrid r.field.run r.size r.material r.paths resolution gridFor
 
 def machiningCodeWithKnurl (f : CAD.Field) (stock radius stepover stepdown floor allowance clearance : Float)

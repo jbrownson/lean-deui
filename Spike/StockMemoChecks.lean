@@ -39,7 +39,7 @@ private def sameGraphics (a b : Outside.LayerAnswer) : Bool :=
 private def reference (r : Prelude.StockPreviewRequest) : Outside.LayerAnswer :=
   let shapes := match r.view with
     | .passes => Prelude.knurlPreview r.field.run r.size r.radius r.material r.paths
-    | .sixFace res => Prelude.knurledStockPreview r.field.run r.size r.radius r.material r.paths res
+    | .sixFace res | .timeline res => Prelude.knurledStockPreview r.field.run r.size r.radius r.material r.paths res
   match shapes.mapM Graphic.read with
   | some gs => .ok gs
   | none => .error [⟨0,"Expected a list of drawing shapes"⟩]

@@ -105,6 +105,20 @@ def indexOfLineColLines : List (List Char) → Nat → Nat → Nat
 def indexOfLineCol (s : String) (row col : Nat) : Nat :=
   indexOfLineColLines (splitLinesChars s.toList) row col
 
+/-- Ephemeral identity of a graph-defined closed drawing request. As with
+projection answers, repeated occurrences of this request share its view state.
+It is never a location to write, and no generated cursor is serialized. -/
+structure ViewKey where
+  kind : CellId
+  expression : Value
+  deferred : Bool
+  deriving DecidableEq, Inhabited
+
+inductive ViewAction where
+  | seek
+  | play
+  deriving DecidableEq, Inhabited
+
 /-- What a linked shape in a 2D drawing points back to: a document cell
 (such as a parameter or named definition) or a specific path. -/
 inductive LinkTarget where
@@ -116,6 +130,7 @@ inductive LinkTarget where
   | fieldAppend (fields : List CellId) (item : Value)
   /-- Bound at the drawn occurrence, with its actual stored value. -/
   | choice (path : Path) (expected : Value) (values : List Value)
+  | viewControl (key : ViewKey) (action : ViewAction) (total displayed : Nat)
   deriving DecidableEq, Inhabited
 
 namespace Choice

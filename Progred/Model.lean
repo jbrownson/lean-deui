@@ -168,6 +168,14 @@ inductive Clip where
   | gid (text : String)
   deriving DecidableEq, Inhabited
 
+/-- The transient gesture belongs to an individual drawn timeline control.
+Screen coordinates are frozen only for the gesture; resize ends it. -/
+structure ViewDrag where
+  key : ViewKey
+  total : Nat
+  left : Float
+  width : Float
+
 /-- The editor's state: what the view reads of it (`Read`), and the rest,
 which is set freely. -/
 structure Model extends Read where
@@ -194,6 +202,13 @@ structure Model extends Read where
   /-- While the pointer is Command/Ctrl-dragged on a writable number: live 2D
   number scrubbing state. -/
   scrub : Option Scrub := none
+  /-- Completed-segment queries of generated views, never authored writes.
+  Missing entry means the final state. Bounded even in long-lived sessions. -/
+  viewCursors : List (ViewKey × Nat) := []
+  viewDrag : Option ViewDrag := none
+  viewFocus : Option ViewKey := none
+  viewPlaying : Option ViewKey := none
+  viewNextTick : Nat := 0
   /-- Fresh cell ids, minted outside and used as new cells are made. -/
   ids : List CellId := []
   /-- The file the document is from, or was last saved to; none, for one
@@ -570,6 +585,36 @@ def redone (m : Model) : Model :=
       stepsFromSave := m.stepsFromSave.map (· + 1) }
   | [] => m
 
+/-- Completed segment count, defaulting to the final state. It is clamped
+against the current authored paths, not restored through document undo. -/
+def viewCursor (m : Model) (key : ViewKey) (total : Nat) : Nat :=
+  min total ((m.viewCursors.lookup key).getD total)
+
+def seekView (m : Model) (key : ViewKey) (total completed : Nat) : Model :=
+  let completed := min total completed
+  let old := m.viewCursor key total
+  let rest := m.viewCursors.filter (fun e => e.1 != key)
+  { m with
+    viewCursors := if completed == total then rest else ((key,completed)::rest).take 16
+    stale := m.stale || old != completed }
+
+theorem seekView_doc (m : Model) (key : ViewKey) (total completed : Nat) :
+    (m.seekView key total completed).doc = m.doc ∧
+    (m.seekView key total completed).undo = m.undo ∧
+    (m.seekView key total completed).redo = m.redo ∧
+    (m.seekView key total completed).stepsFromSave = m.stepsFromSave := by
+  exact ⟨rfl,rfl,rfl,rfl⟩
+
+def seekDrag (m : Model) (d : ViewDrag) (x : Float) : Model :=
+  let fraction := if d.width > 0 then max 0 (min 1 ((x-d.left)/d.width)) else 0
+  m.seekView d.key d.total ((fraction*d.total.toFloat+0.5).toUInt64.toNat)
+
+def toggleView (m : Model) (key : ViewKey) (total : Nat) : Model :=
+  if m.viewPlaying == some key then {m with viewPlaying := none, stale := true}
+  else
+    let m := if m.viewCursor key total == total then m.seekView key total 0 else m
+    {m with viewPlaying := some key, viewNextTick := 0, stale := true}
+
 /-- The model with another document in place of its own: a new one, or one
 read from a file. Nothing is selected or folded, and the window is asked
 to show its top. This isn't a step, and there are none to take back after
@@ -580,7 +625,7 @@ def opened (m : Model) (doc : Document) (file : Option String) (libraries : Libr
     .folds {}, .focus none, .preset .all, .results [], .layouts ⟨[]⟩, .projectionErrors ⟨[]⟩].foldl noting m
   { made with
     documentSources := sources, otherFocus := none, trail := [], otherTrail := [], undo := [], redo := [],
-    typingRun := false, stale := true, stepsFromSave := some 0, file, toTop := true, appendAsked := none, checkAsked := false }
+    typingRun := false, stale := true, stepsFromSave := some 0, file, toTop := true, appendAsked := none, checkAsked := false, viewCursors := [], viewDrag := none, viewFocus := none, viewPlaying := none, viewNextTick := 0 }
 
 /-- A document opened is the model's document, with nothing selected and no
 steps to take back or make again. -/

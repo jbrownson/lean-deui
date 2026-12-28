@@ -284,6 +284,11 @@ lean_exe native_cad_latency where
   root := `Spike.NativeCadLatency
   supportInterpreter := true
 
+/-- Exact native temporal stock and editor interaction regression. -/
+lean_exe stock_timeline_check where
+  root := `Spike.StockTimelineChecks
+  supportInterpreter := true
+
 /-- Native editor process with JSON/Canvas screen transport. -/
 lean_exe progred_web where
   root := `Progred.WebMain

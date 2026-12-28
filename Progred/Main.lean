@@ -22,7 +22,7 @@ unsafe def loop (screen : Screen.Window) (give : Outside.Effects) (async : Outsi
   if w.m.quitAsked then IO.Process.exit 0
   let edits ← if collected then pure [] else give.respond w.m
   let (w, outsideChanged) :=
-    if edits.isEmpty then (w, false) else ((w.edited edits).settled, true)
+    if edits.isEmpty then (w, false) else ((w.edited edits).settled.pruneView, true)
   if w.m.quitAsked then IO.Process.exit 0
   -- The window's title is the file's name, marked while there are changes that aren't saved.
   let source := (w.m.doc.root.bind (·.field? LeanData.sourceFile)).bind Value.text?
@@ -43,7 +43,7 @@ unsafe def loop (screen : Screen.Window) (give : Outside.Effects) (async : Outsi
       screen.draw Editor.paper
       pure w.sent
     else pure w
-  let waitMs : UInt32 := if ← async.busy then 16 else 4294967295
+  let waitMs : UInt32 := if (← async.busy) || w.m.viewPlaying.isSome then 16 else 4294967295
   let es ← screen.eventsWithin waitMs
   let (next, collected) ← async.sample give screen.eventsWithin w es
   loop screen give async titled next (!es.isEmpty) collected
