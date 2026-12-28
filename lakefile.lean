@@ -381,6 +381,7 @@ target gidStage1Verified pkg : System.FilePath := do
       buildAction trace (verified.addExtension "trace") do
         build
         clearFileHash verified
+      setTrace (← fetchFileTrace verified)
     unless (← IO.FS.readBinFile verified) == (← IO.FS.readBinFile seedSource) do
       error "Stale stage1 source verification"
     return verified
@@ -418,6 +419,7 @@ private def gidExport (mod : Module) (gid source : System.FilePath) :
       buildAction trace (source.addExtension "trace") do
         build
         clearFileHash source
+      setTrace (← fetchFileTrace source)
     return source
 
 /-- Read a module from exactly one authority. For a compiler GID, export

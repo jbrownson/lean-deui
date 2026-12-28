@@ -1,4 +1,5 @@
 import Progred.LeanAuthoritative
+import Progred.LeanAuthoritative.Capture
 
 open Lean Progred
 open Progred.LeanSyntax Progred.LeanCompile Progred.LeanAuthoritative

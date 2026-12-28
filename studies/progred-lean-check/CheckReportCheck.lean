@@ -1,4 +1,5 @@
 import Progred.LeanCheck
+import Progred.LeanAuthoritative.Capture
 import Progred.CheckReportJson
 
 open Lean Progred

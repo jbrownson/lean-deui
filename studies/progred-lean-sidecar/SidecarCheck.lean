@@ -1,4 +1,5 @@
 import Progred.LeanSidecar
+import Progred.LeanAuthoritative.Capture
 import Lean.Meta.Eval
 
 open Lean Progred Lean.Elab Lean.Meta
