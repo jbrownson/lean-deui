@@ -129,6 +129,20 @@ not silently moved. Order may change overlapping-pattern behavior; a
 checked module is not a proof that its meaning or external dependents
 are unchanged. Rebuild downstream consumers as for any source edit.
 
+**File → Export Lean Source…** (Ctrl/Cmd+Shift+X) is available on
+compiler-authoritative GID documents. Choose a new local filename ending
+in `.lean`; the native dialog suggests a separate `.export.lean` file.
+This exports the exact current graph source, including unsaved edits,
+without resetting Save, file identity, history, selection, or the dirty
+indicator. It uses the validated direct compiler graph decoder and Lean's
+numeric-token extent scanner; it does not reparse or run compile-time
+code, and is not a successful elaboration claim. Run **Check Lean** for
+scope/semantic validation before sharing. An invalid source graph,
+lexical boundary, stale request, original/active path or existing
+destination is rejected; exports create fresh files only. Cancel leaves
+the document and disk unchanged. Ordinary source snapshots and non-Lean
+graphs cannot invoke this export. Save and Save As still save GID.
+
 Save As proposes the ordinary module filename with `.lean.gid`. Save
 retains all graph identities; an authoritative graph cannot be saved over
 ordinary `.lean` or to an ambiguous extension. Native authoritative

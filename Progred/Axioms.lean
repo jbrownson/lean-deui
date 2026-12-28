@@ -13,6 +13,7 @@ import Progred.Laid
 import Progred.Window
 import Progred.Spec
 import Progred.LibraryAttach
+import Progred.StaticLibraryCheck
 import Progred.Protocol
 
 /-! Progred's laws' axioms, checked by `lake build`: it fails on a `sorry`
@@ -1256,3 +1257,46 @@ or a new axiom. -/
 
 /-- info: 'Progred.Model.contextSwap_legal' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.Model.contextSwap_legal
+/-- info: 'Progred.Additive.LayerStrategy.validate_exact' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Additive.LayerStrategy.validate_exact
+
+/-- info: 'Progred.Additive.makeLayerStrategy_exact' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Additive.makeLayerStrategy_exact
+
+/-- info: 'Progred.Additive.makeLayerStrategy_policy' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Additive.makeLayerStrategy_policy
+
+/-- info: 'Progred.Additive.observedLayerPaths_components' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Additive.observedLayerPaths_components
+
+/-- info: 'Progred.Additive.bandAdjustment_outside' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Additive.bandAdjustment_outside
+
+/-- info: 'Progred.Additive.bandAdjustment_inside' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Additive.bandAdjustment_inside
+
+/-! ## Minimal self-contained static library export -/
+
+/-- info: 'Progred.StaticLibrary.closure_root' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.StaticLibrary.closure_root
+
+/-- info: 'Progred.StaticLibrary.closure_only_local' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.StaticLibrary.closure_only_local
+
+/-- info: 'Progred.StaticLibrary.reach_values' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.StaticLibrary.reach_values
+
+/-- info: 'Progred.StaticLibrary.reach_dependencies' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.StaticLibrary.reach_dependencies
+
+/-- info: 'Progred.StaticLibrary.export_is_closure' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.StaticLibrary.export_is_closure
+
+/-- info: 'Progred.StaticLibrary.export_payload_roundtrip' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.StaticLibrary.export_payload_roundtrip
+
+/-- info: 'Progred.Protocol.exported_readOnly' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Protocol.exported_readOnly
+
+/-- info: 'Progred.Protocol.exported_preservesRead' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.Protocol.exported_preservesRead

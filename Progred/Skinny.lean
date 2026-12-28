@@ -59,6 +59,33 @@ def into (at_ : Where) (steps : List Step) : Where := at_.map (· ++ steps)
 
 def ident (pre : String) (c : CellId) : Ident := mkIdent (Name.mkSimple (pre ++ c.hex))
 
+/-- Higher-level observation and planar review vocabulary shares the
+same quotation boundary. Keep this separate from lattice primitives
+so adding authored geometric operations does not enlarge one compiler
+match dispatch unnecessarily. -/
+private def suppliedPlanarReview (name : String) (args : Array Term) : M Term := do
+  match name, args with
+  | "layer strategy", #[levels, index, spacing, angle, phase, intervals, policy] =>
+    `((Progred.Additive.makeLayerStrategy $levels $index $spacing $angle $phase $intervals $policy))
+  | "observe scheduled layer", #[field, extent, schedule, index, strategy] =>
+    `((Progred.Additive.observeLayer $field $extent $schedule $index $strategy))
+  | "scheduled sample height", #[a,b] => `((Progred.Additive.scheduledCenter $a $b))
+  | "band adjustment", #[a,b,c,d] => `((Progred.Additive.bandAdjustment $a $b $c $d))
+  | "circle paths", #[a,b,c] => `((Progred.Additive.circlePaths $a $b $c))
+  | "tangent circle paths", #[a,b,c] => `((Progred.Additive.tangentCirclePaths $a $b $c))
+  | "nested circular centrelines", #[a,b,c] => `((Progred.Additive.nestedCircularCenterlines $a $b $c))
+  | "circular clearance preview", #[a,b,c,d,e,f,g,h] =>
+    `((Progred.Prelude.circularClearancePreview $a $b $c $d $e $f $g $h))
+  | "observed contour paths", #[a] => `((Progred.Additive.observedContourPaths $a))
+  | "observed hatch paths", #[a] => `((Progred.Additive.observedHatchPaths $a))
+  | "planar path groups preview", #[a,b,c] => `((Progred.Prelude.planarPathGroupsPreview $a $b $c))
+  | "observed layer paths", #[a] => `((Progred.Additive.observedLayerPaths $a))
+  | "observed layer preview", #[a] => `((Progred.Prelude.observedLayerPreview $a))
+  | "invalid layer observation", #[msg] => `((Progred.Additive.invalidLayerObservation $msg))
+  | "Layer Strategy", #[] => `(Progred.Additive.LayerStrategyResult)
+  | "Layer Observation", #[] => `(Progred.Additive.LayerObservationResult)
+  | _, _ => fail 0 s!"Lean has no function {name} of {args.size} arguments"
+
 /-- The additive translation vocabulary is a small independent group.
 Keeping these syntax quotations out of the large general match avoids
 LCNF compilation growth; it does not change authored evaluation or dispatch. -/
@@ -91,7 +118,7 @@ private def suppliedAdditive (name : String) (args : Array Term) : M Term := do
   | "Sampled Slice", #[] => `(Progred.Additive.SliceResult)
   | "slice path preview", #[a, b, c] => `((Progred.Prelude.slicePathPreview $a $b $c))
   | "ideal deposit preview", #[a, b, c, d] => `((Progred.Prelude.idealDepositPreview $a $b $c $d))
-  | _, _ => fail 0 s!"Lean has no function {name} of {args.size} arguments"
+  | _, _ => suppliedPlanarReview name args
 
 
 /-- What a function Lean supplies is, of its arguments. -/

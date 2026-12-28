@@ -508,6 +508,7 @@ jobs:
           "$cli" import-authoritative "$work/fixture/TailAppendUI.lean" "$work/fixture/TailAppendUI.lean.gid" --trusted --root "$work/fixture" 2>&1 | tee "$out/import.log"
           "$base/.lake/build/bin/nat_append_ui_check" "$work/fixture/TailAppendUI.lean" "$work/fixture/TailAppendUI.lean.gid" "$work/physical" 2>&1 | tee "$out/physical.log"
           test "$(cat "$work/physical/verified.txt")" = true
+          bash tests/native_lean_export.sh "$out/native-lean-export"
           grep -F 'Physical typed-menu append: cancel, invalid number, collision, unknown Nat reference, literal, successor, undo/redo, File Save/Open and direct authoritative compilation passed' "$out/physical.log"
           cp "$work/physical/TailAppendUI.lean.gid" "$work/direct/TailAppendUI.lean.gid"
           test ! -e "$work/direct/TailAppendUI.lean"

@@ -24,6 +24,9 @@ inductive Example where
   | editorSource
   | programmableSlice
   | adaptiveSlice
+  | layerStrategy
+  | regionStrategy
+  | clearanceStudy
   | wovenOrb
   | idealTimeline
   deriving DecidableEq, Repr, Inhabited
@@ -52,8 +55,10 @@ inductive Command where
   | import_
   | attachLibrary
   | reloadLibraries
+  | exportLibrary
   | save
   | saveAs
+  | exportLean
   | quit
   | undo
   | redo
@@ -97,8 +102,10 @@ def label : Command → String
   | .import_ => "Import…"
   | .attachLibrary => "Attach Library…"
   | .reloadLibraries => "Reload Libraries"
+  | .exportLibrary => "Export Definition as Library…"
   | .save => "Save"
   | .saveAs => "Save As…"
+  | .exportLean => "Export Lean Source…"
   | .quit => "Quit"
   | .undo => "Undo"
   | .redo => "Redo"
@@ -140,6 +147,9 @@ def label : Command → String
   | .example .editorSource => "Read the editor source"
   | .example .programmableSlice => "Programmable slicing"
   | .example .adaptiveSlice => "Variable layers and contour levels"
+  | .example .layerStrategy => "Per-layer strategy composition"
+  | .example .regionStrategy => "Spatially composed layer strategies"
+  | .example .clearanceStudy => "Nominal geometry and process clearance"
   | .example .idealTimeline => "Ideal swept-volume timeline"
   | .example .wovenOrb => "Woven orb · implicit field"
 
@@ -151,8 +161,10 @@ def shortcut : Command → Char × Bool
   | .import_ => ('i', true)
   | .attachLibrary => ('a', true)
   | .reloadLibraries => ('e', true)
+  | .exportLibrary => ('w', true)
   | .save => ('s', false)
   | .saveAs => ('s', true)
+  | .exportLean => ('x', true)
   | .quit => ('q', false)
   | .undo => ('z', false)
   | .redo => ('z', true)
@@ -194,6 +206,9 @@ def shortcut : Command → Char × Bool
   | .example .editorSource => ('i', false)
   | .example .programmableSlice => ('7', true)
   | .example .adaptiveSlice => ('6', true)
+  | .example .layerStrategy => ('5', true)
+  | .example .regionStrategy => ('4', true)
+  | .example .clearanceStudy => ('3', true)
   | .example .idealTimeline => ('9', true)
   | .example .wovenOrb => ('8', true)
 
@@ -221,7 +236,7 @@ namespace Menu
 
 /-- The bar's menus, in order. -/
 def all : List Menu := [
-  ⟨"File", [.command .new, .command .open_, .command .import_, .command .sourceWorkspace, .separator, .command .attachLibrary, .command .reloadLibraries, .separator, .command .save, .command .saveAs, .separator,
+  ⟨"File", [.command .new, .command .open_, .command .import_, .command .sourceWorkspace, .separator, .command .attachLibrary, .command .reloadLibraries, .command .exportLibrary, .separator, .command .save, .command .saveAs, .command .exportLean, .separator,
     .command .quit]⟩,
   ⟨"Edit", [.command .undo, .command .redo, .separator, .command .cut, .command .copy, .command .paste,
     .separator, .command .selectParent, .command .selectAll, .separator, .command .appendNat, .command .swapEquations, .command .checkLean, .separator, .command .defineKind, .command .createProjectionStarter, .separator, .command .moveEarlier, .command .moveLater]⟩,
@@ -230,7 +245,7 @@ def all : List Menu := [
     .command .splitPane, .command .switchPane, .command .openBeside, .separator, .command .collapse, .command .expand]⟩,
   ⟨"Navigate", [.command .goBack, .command .goDefinition, .command .findUses,
     .command .fieldDefinition, .separator, .command .browseOutline, .command .browseCells, .separator, .command .editKind]⟩,
-  ⟨"Examples", [.command (.example .tour), .command (.example .projections), .command (.example .tree), .command (.example .fidgetCube), .command (.example .idealTimeline), .command (.example .wovenOrb), .command (.example .programmableSlice), .command (.example .adaptiveSlice), .separator, .command (.example .nonogram), .command (.example .evidence), .command (.example .editorSource)]⟩]
+  ⟨"Examples", [.command (.example .tour), .command (.example .projections), .command (.example .tree), .command (.example .fidgetCube), .command (.example .idealTimeline), .command (.example .wovenOrb), .command (.example .programmableSlice), .command (.example .adaptiveSlice), .command (.example .layerStrategy), .command (.example .regionStrategy), .command (.example .clearanceStudy), .separator, .command (.example .nonogram), .command (.example .evidence), .command (.example .editorSource)]⟩]
 
 /-- The occurrence's local menu shares the normal menu protocol but
 does not occupy another global menu-bar heading. -/
@@ -239,7 +254,7 @@ def contextIndex : Nat := all.length
 /-- Structural actions, in reading order. Availability is determined by
 the very same graph checks as the menu bar and keyboard shortcuts. -/
 def contextGroups : List (List Command) := [
-  [.defineKind, .createProjectionStarter, .editKind, .toggleProjection],
+  [.defineKind, .createProjectionStarter, .editKind, .toggleProjection, .exportLibrary],
   [.moveEarlier, .moveLater, .swapEquations],
   [.goDefinition, .fieldDefinition, .findUses, .openBeside],
   [.collapse, .expand]
@@ -284,8 +299,25 @@ end Menu
 
 /-- File operations carry their purpose, not a boolean whose false case
     conflates opening an existing graph and importing another encoding. -/
+inductive ExportKind where
+  | leanSource
+  | staticLibrary (cell : CellId)
+  deriving DecidableEq
+
+instance : Repr ExportKind where
+  reprPrec k _ := match k with
+    | .leanSource => "leanSource"
+    | .staticLibrary c => "staticLibrary " ++ c.hex
+
+structure ExportRequest where
+  kind : ExportKind
+  revision : Nat
+  path : String
+  deriving DecidableEq, Repr
+
 inductive FileIntent where
   | open_ | import_ | attachLibrary | save
+  | export_ (kind : ExportKind) (revision : Nat)
   deriving DecidableEq, Repr
 
 def FileIntent.verb : FileIntent → String
@@ -293,12 +325,14 @@ def FileIntent.verb : FileIntent → String
   | .import_ => "import"
   | .attachLibrary => "attach library"
   | .save => "save"
+  | .export_ _ _ => "export"
 
 def FileIntent.title : FileIntent → String
   | .open_ => "Open"
   | .import_ => "Import"
   | .attachLibrary => "Attach Library"
   | .save => "Save"
+  | .export_ _ _ => "Export"
 
 /-- The browser follows stored values directly, including definitions that
 have no occurrence in the open document. -/

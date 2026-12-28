@@ -533,9 +533,552 @@ unsafe def runAdaptive (out : System.FilePath) : IO Unit := do
   snapshot out "reopened" reopened
   IO.println s!"Native explicit boundary and field-level edit, hatch choice, grid refinement, queue {firstRows}→{rows} rows, exact selected vector and independent contour references, invalid boundary, undo/redo/save/open passed."
 
+/-- Independent parameter selection and separate shifted-field reference.
+The selected drawing is derived from exactly that observed value, not
+an extra global hatch policy. -/
+unsafe def checkStrategyLayer (rt : Run.Runtime) (w : Boxed.Window)
+    (i : Nat) (selected : Bool := false) : IO CAD.Rows := do
+  let doc := w.m.doc
+  let late := i ≥ (← natInput doc "late strategy begins at layer")
+  let label := if late then "late" else "early"
+  let levels ← floatListInput doc (label ++ " field levels")
+  let hatchIndex ← natInput doc (label ++ " hatch contour index")
+  let spacing ← floatInput doc (label ++ " hatch spacing · mm")
+  let base ← floatInput doc "base hatch angle · rad"
+  let delta ← floatInput doc "alternate angle delta · rad"
+  let basePhase ← floatInput doc "base hatch phase · mm"
+  let phaseDelta ← floatInput doc "odd layer phase shift · mm"
+  let angle := if i % 2 == 0 then base else base+delta
+  let phase := if i % 2 == 0 then basePhase else basePhase+phaseDelta
+  let intervals ← natInput doc "grid intervals"
+  let policy ← natInput doc "contour policy · centre 0, inside 1, outside 2"
+  let extent ← floatInput doc "sample half width · mm"
+  let cuts ← floatListInput doc "layer boundaries · mm"
+  let some (lo,hi) := (cuts.zip cuts.tail)[i]? | throw (IO.userError "Invalid strategy layer")
+  let z := lo+(hi-lo)/2
+  let actual ← require (← CamExport.eval rt doc "strategy for layer" [Value.u64 i.toUInt64]
+    Additive.LayerStrategyResult (mkConst ``Additive.LayerStrategyResult))
+  let p ← require (Additive.ContourPolicy.ofNat policy)
+  check (actual.levels.map Float.toBits == levels.map Float.toBits && actual.hatchIndex == hatchIndex &&
+    actual.hatch.spacing.toBits == spacing.toBits && actual.hatch.angle.toBits == angle.toBits &&
+    actual.hatch.phase.toBits == phase.toBits && actual.intervals == intervals && actual.policy == p)
+    "Actual graph-authored strategy differs from independent branch and parity calculation"
+  let observation ← require (← CamExport.eval rt doc "observation for layer" [Value.u64 i.toUInt64]
+    Additive.LayerObservationResult (mkConst ``Additive.LayerObservationResult))
+  check (observation.slab.lower.toBits == lo.toBits && observation.slab.upper.toBits == hi.toBits &&
+    observation.slab.sampleZ.toBits == z.toBits) "Observed slab differs from authored boundaries"
+  let f ← thinningField rt doc
+  let reference ← levels.mapM fun level => do
+    let sample ← require (Additive.squareSliceWith (fun x y z => f x y z-level) extent z intervals policy)
+    pure ({level,sample} : Additive.LevelSlice)
+  check (observation.levels.map (fun a => (a.level.toBits,sliceBits a.sample)) ==
+    reference.map (fun a => (a.level.toBits,sliceBits a.sample))) "Per-layer shared samples differ from independently shifted contours"
+  let some chosen := reference[hatchIndex]? | throw (IO.userError "Invalid reference hatch")
+  let filling ← require (Additive.hatch chosen.sample ⟨spacing,angle,phase⟩)
+  check (rowsBits (← require observation.hatchPaths) == rowsBits filling)
+    "Observation hatch differs from independent hatch"
+  let rows ← require (← CamExport.eval rt doc "paths for layer" [Value.u64 i.toUInt64]
+    CAD.PathAnswer (mkConst ``CAD.PathAnswer))
+  check (rowsBits rows == rowsBits (reference.flatMap (·.sample.contours.rows) ++ filling))
+    "Actual authored layer paths differ from independent ordered contour/hatch"
+  if selected then
+    let expected := (Prelude.observedLayerPreview (.ok ⟨actual,⟨lo,hi,z⟩,reference,.ok filling⟩)).filterMap Graphic.read
+    let some drawing := w.m.layouts.val.findSome? (fun
+      | .layer _ _ (.ready shapes) =>
+        if shapes.any (fun | .label _ _ t _ _ _ => t.contains "field levels" | _ => false)
+        then some shapes else none
+      | _ => none)
+      | throw (IO.userError "Selected actual observation drawing missing")
+    check (drawing == expected && (texts ⟨0,0⟩ w.scene).any (fun h =>
+      h.text.contains (s!"Spacing {spacing} mm · phase {phase} mm")))
+      "Selected actual preview does not show independent observation and active strategy"
+  IO.println s!"Layer {i}: {label}, z={z}, levels={levels}, hatch={hatchIndex}, spacing={spacing}, angle={angle}, phase={phase}, rows={rows.length}"
+  pure rows
+
+unsafe def runStrategy (out : System.FilePath) : IO Unit := do
+  IO.FS.createDirAll out
+  let doc ← CamExport.readDoc "examples/layer-strategy.gid"
+  for name in ["examples/adaptive-slice.gid","examples/programmable-slice.gid"] do
+    let other ← CamExport.readDoc name
+    check (!(doc.cells.toList.any fun (id,_) => other.cells.toList.any (·.1 == id)))
+      "Independent strategy example reuses document-owned identities"
+  let rt ← Run.Runtime.load
+  let async ← Outside.AsyncEval.new
+  let files ← Outside.Files.inMemory
+  let effects := Outside.editsAsync rt (← IO.mkRef []) (← IO.mkRef {}) async files
+    .none (← Outside.Clipboard.inMemory)
+  let ctx : Context := ⟨async,effects,files⟩
+  let blank : Boxed.Window := {m := ({doc := {}} : Model).taken, d := ⟨1,1⟩, width := .ofDevice 1440, height := .ofDevice 1900}
+  let start ← IO.monoNanosNow
+  let w ← settle ctx (← keys ctx (← settle ctx (← tick ctx blank)) "<c-s-5>")
+  check (w.m.doc.root == doc.root && w.m.doc.cells.toList == doc.cells.toList && w.m.file.isNone &&
+    w.m.undo.isEmpty) "Per-layer native example did not open exact document via normal command"
+  IO.println s!"Native per-layer strategy cold settled ms={((← IO.monoNanosNow)-start)/1000000}"
+  let early0 ← checkStrategyLayer rt w 0
+  let early1 ← checkStrategyLayer rt w 1
+  let late4 ← checkStrategyLayer rt w 4 true
+  let first ← checkReview rt w [0,1]
+  snapshot out "late-initial" w
+  let (path,_,next,point) ← queueButton w
+  let some expected := doc.set path next | throw (IO.userError "Per-layer queue target not writable")
+  let w ← settle ctx (← tick ctx w [.press (coord point.x.count) (coord point.y.count) 0 true,
+    .press (coord point.x.count) (coord point.y.count) 0 false])
+  check (w.m.doc.root == expected.root && w.m.doc.cells.toList == expected.cells.toList)
+    "Actual queue append changed unexpected graph fields"
+  let queued ← checkReview rt w [0,1,4]
+  check (queued == first+late4.length) "Actual queue lost late strategy rows"
+  snapshot out "queued" w
+  let w ← timedEdit ctx "late spacing" (editControl ctx w "late hatch spacing · mm" "0.75" "1.5")
+  let moreSparse ← checkStrategyLayer rt w 4 true
+  check (moreSparse.length < late4.length &&
+    rowsBits (← checkStrategyLayer rt w 0) == rowsBits early0 &&
+    rowsBits (← checkStrategyLayer rt w 1) == rowsBits early1)
+    "Changing late spacing altered early strategy or failed to reduce late rows"
+  let sparseQueue ← checkReview rt w [0,1,4]
+  snapshot out "late-spacing" w
+  let w ← timedEdit ctx "late contour levels" (editNamedListItem ctx w "late field levels" "-0.2" "-0.35")
+  let newLevels ← checkStrategyLayer rt w 4 true
+  check (rowsBits newLevels != rowsBits moreSparse &&
+    rowsBits (← checkStrategyLayer rt w 0) == rowsBits early0) "Late contour edits changed earlier strategy or had no effect"
+  let _ ← checkReview rt w [0,1,4]
+  snapshot out "late-levels" w
+  let w ← settle ctx (← editControl ctx w "late hatch contour index" "1" "2")
+  let _ ← checkStrategyLayer rt w 4 true
+  let _ ← checkReview rt w [0,1,4]
+  snapshot out "late-hatch" w
+  let w ← settle ctx (← editControl ctx w "selected layer" "4" "1")
+  let _ ← checkStrategyLayer rt w 1 true
+  snapshot out "early-selected" w
+  let lateBeforePhase ← checkStrategyLayer rt w 4
+  let w ← timedEdit ctx "odd phase" (editControl ctx w "odd layer phase shift · mm" "0.15" "0.35")
+  let altered1 ← checkStrategyLayer rt w 1 true
+  check (rowsBits altered1 != rowsBits early1 && rowsBits (← checkStrategyLayer rt w 0) == rowsBits early0 &&
+    rowsBits (← checkStrategyLayer rt w 4) == rowsBits lateBeforePhase)
+    "Odd phase did not isolate the affected layer strategy"
+  let _ ← checkReview rt w [0,1,4]
+  snapshot out "early-phase" w
+  let w ← timedEdit ctx "odd angle delta" (editControl ctx w "alternate angle delta · rad" "1.5707963267948966" "0.8")
+  let rotated1 ← checkStrategyLayer rt w 1 true
+  check (rowsBits rotated1 != rowsBits altered1 && rowsBits (← checkStrategyLayer rt w 0) == rowsBits early0 &&
+    rowsBits (← checkStrategyLayer rt w 4) == rowsBits lateBeforePhase)
+    "Odd angle did not isolate the affected layer strategy"
+  let _ ← checkReview rt w [0,1,4]
+  snapshot out "early-angle" w
+  let w ← settle ctx (← editControl ctx w "selected layer" "1" "4")
+  let finalGraph := exported w
+  let finalBytes ← queueBytes w
+  let invalid ← settle ctx (← editControl ctx w "late hatch spacing · mm" "1.5" "0")
+  check ((texts ⟨0,0⟩ invalid.scene).any (fun h => h.text.contains "hatch spacing, angle or phase is invalid") &&
+    (graphicRasters (← queueGraphics invalid)).isEmpty &&
+    rowsBits (← checkStrategyLayer rt invalid 0) == rowsBits early0)
+    "Invalid late strategy failed to reject selected/queue preview or affected valid early branch"
+  snapshot out "invalid-late" invalid
+  let w ← settle ctx (← keys ctx invalid "<c-z>")
+  check (exported w == finalGraph && (← queueBytes w) == finalBytes) "Undo failed to restore exact strategy"
+  let w ← settle ctx (← editControl ctx w "late strategy begins at layer" "4" "5")
+  let moved ← checkStrategyLayer rt w 4 true
+  check (rowsBits moved != rowsBits lateBeforePhase) "Moving split did not change the selected layer strategy"
+  let _ ← checkReview rt w [0,1,4]
+  snapshot out "moved-split" w
+  let changedGraph := exported w
+  let changedBytes ← queueBytes w
+  let undo ← settle ctx (← keys ctx w "<c-z>")
+  check (exported undo == finalGraph && (← queueBytes undo) == finalBytes) "Undo split lost exact strategy"
+  let redo ← settle ctx (← keys ctx undo "<c-s-z>")
+  check (exported redo == changedGraph && (← queueBytes redo) == changedBytes) "Redo split lost exact strategy"
+  let saved ← settle ctx (← keys ctx redo "<c-s> <enter>")
+  let .ok raw ← files.read "untitled.gid" | throw (IO.userError "Actual strategy Save did not write")
+  check (raw == changedGraph && !saved.m.dirty) "Strategy Save lost exact graph"
+  let reopened ← settle ctx (← keys ctx saved "<c-n> <c-o> untitled.gid <enter>")
+  check (exported reopened == changedGraph && !reopened.m.dirty && reopened.m.undo.isEmpty &&
+    (← queueBytes reopened) == changedBytes) "Ordinary strategy reopen lost exact graph or review geometry"
+  let _ ← checkStrategyLayer rt reopened 4 true
+  snapshot out "reopened" reopened
+  IO.println s!"Actual native per-layer strategy, independent contour/hatch reference, queue {first}→{queued}→{sparseQueue}, late-only edits, odd phase, split, rejection, undo/redo/save/open passed."
+
+structure RegionPaths where
+  outer : CAD.Rows
+  left : CAD.Rows
+  right : CAD.Rows
+
+/-- Independent half-plane masks applied after shifting the part field.
+The actual graph functions must retain all separately sampled row bits,
+the positive gap bounds, and the exact authored group order. -/
+unsafe def checkRegionLayer (rt : Run.Runtime) (w : Boxed.Window)
+    (i : Nat) (selected : Bool := false) : IO RegionPaths := do
+  let doc := w.m.doc
+  let f ← thinningField rt doc
+  let cuts ← floatListInput doc "layer boundaries · mm"
+  let some (lo,hi) := (cuts.zip cuts.tail)[i]? | throw (IO.userError "Bad spatial sample layer")
+  let z := lo+(hi-lo)/2
+  let extent ← floatInput doc "sample half width · mm"
+  let intervals ← natInput doc "grid intervals"
+  let policy ← natInput doc "contour policy · centre 0, inside 1, outside 2"
+  let levels ← floatListInput doc "outer contour field levels"
+  let level ← floatInput doc "regional hatch field level"
+  let split ← floatInput doc "region split x · mm"
+  let gap ← floatInput doc "intentional hatch gap · mm"
+  let leftLimit := split-gap/2
+  let rightLimit := split+gap/2
+  let leftField : CAD.Field := fun x y z => max (f x y z-level) (x-leftLimit)
+  let rightField : CAD.Field := fun x y z => max (f x y z-level) (rightLimit-x)
+  let referenceOuter ← levels.mapM fun l => do
+    let sample ← require (Additive.squareSliceWith (fun x y z => f x y z-l) extent z intervals policy)
+    pure sample.contours.rows
+  let outer := referenceOuter.flatten
+  let leftPlane ← require (Additive.squareSliceWith leftField extent z intervals policy)
+  let rightPlane ← require (Additive.squareSliceWith rightField extent z intervals policy)
+  let hatchFor (side : String) : IO Additive.Hatch := do
+    let spacing ← floatInput doc (side ++ " hatch spacing · mm")
+    let angle ← floatInput doc (side ++ " hatch angle · rad")
+    let phase ← floatInput doc (side ++ " hatch phase · mm")
+    pure ⟨spacing,angle,phase⟩
+  let left ← require (Additive.hatch leftPlane (← hatchFor "left"))
+  let right ← require (Additive.hatch rightPlane (← hatchFor "right"))
+  for (name,expected) in [("outer contour paths for layer",outer),
+      ("left hatch paths for layer",left),("right hatch paths for layer",right)] do
+    let actual ← require (← CamExport.eval rt doc name [Value.u64 i.toUInt64]
+      CAD.PathAnswer (mkConst ``CAD.PathAnswer))
+    check (rowsBits actual == rowsBits expected) s!"Actual authored {name} differs from independent sampled reference"
+  check (left.all (fun row => row.all (fun p => p.x ≤ leftLimit+1e-10)) &&
+    right.all (fun row => row.all (fun p => p.x ≥ rightLimit-1e-10)))
+    "Actual masked hatch crossed the intentional geometric gap"
+  let order ← natInput doc "hatch order · left 0, right 1"
+  let groups := (if order == 0 then [outer,left,right] else [outer,right,left]).map (fun r => (.ok r : CAD.PathAnswer))
+  let names := if order == 0 then ["Outer contours","Left hatch","Right hatch"]
+    else ["Outer contours","Right hatch","Left hatch"]
+  let all ← require (← CamExport.eval rt doc "paths for layer" [Value.u64 i.toUInt64]
+    CAD.PathAnswer (mkConst ``CAD.PathAnswer))
+  check (rowsBits all == rowsBits (if order == 0 then outer++left++right else outer++right++left))
+    "Authored group order changed row identity, geometry or disconnection"
+  if selected then
+    let expected := (Prelude.planarPathGroupsPreview groups names extent).filterMap Graphic.read
+    let some drawing := w.m.layouts.val.findSome? (fun
+      | .layer _ _ (.ready shapes) =>
+        if shapes.any (fun | .label _ _ t _ _ _ => t.contains "ordered groups" | _ => false)
+        then some shapes else none
+      | _ => none)
+      | throw (IO.userError "Selected actual ordered groups drawing missing")
+    let titlePrefix := if order == 0 then "2. Left hatch" else "2. Right hatch"
+    check (drawing == expected && (texts ⟨0,0⟩ w.scene).any (fun h => h.text.startsWith titlePrefix))
+      "Selected exact drawing did not show actual independent group order"
+  IO.println s!"Layer {i} z={z}: gap [{leftLimit},{rightLimit}], groups {outer.length}/{left.length}/{right.length}, order={order}"
+  pure ⟨outer,left,right⟩
+
+unsafe def runRegion (out : System.FilePath) : IO Unit := do
+  IO.FS.createDirAll out
+  let doc ← CamExport.readDoc "examples/region-strategy.gid"
+  for name in ["examples/layer-strategy.gid","examples/adaptive-slice.gid","examples/programmable-slice.gid"] do
+    let other ← CamExport.readDoc name
+    check (!(doc.cells.toList.any fun (id,_) => other.cells.toList.any (·.1 == id)))
+      "Spatial strategy example reuses document-owned identities"
+  let badNames := Prelude.planarPathGroupsPreview [(.ok [] : CAD.PathAnswer)] [] 5
+  check ((badNames.filterMap Graphic.read).any (fun
+    | .label _ _ t _ _ _ => t.contains "Name each ordered path group"
+    | _ => false)) "Group projection accepted a missing label"
+  let rt ← Run.Runtime.load
+  let async ← Outside.AsyncEval.new
+  let files ← Outside.Files.inMemory
+  let effects := Outside.editsAsync rt (← IO.mkRef []) (← IO.mkRef {}) async files
+    .none (← Outside.Clipboard.inMemory)
+  let ctx : Context := ⟨async,effects,files⟩
+  let blank : Boxed.Window := {m := ({doc := {}} : Model).taken, d := ⟨1,1⟩, width := .ofDevice 1440, height := .ofDevice 1900}
+  let start ← IO.monoNanosNow
+  let w ← settle ctx (← keys ctx (← settle ctx (← tick ctx blank)) "<c-s-4>")
+  check (w.m.doc.root == doc.root && w.m.doc.cells.toList == doc.cells.toList &&
+    w.m.file.isNone && w.m.undo.isEmpty) "Spatial example did not open through normal registered native command"
+  IO.println s!"Native spatial strategy cold settled ms={((← IO.monoNanosNow)-start)/1000000}"
+  let original ← checkRegionLayer rt w 4 true
+  let _ ← checkRegionLayer rt w 1
+  check (!original.left.isEmpty && !original.right.isEmpty && !original.outer.isEmpty)
+    "Spatial example failed to exercise two disjoint populated regions"
+  let first ← checkReview rt w [0,1]
+  snapshot out "initial" w
+  let (path,_,next,point) ← queueButton w
+  let some expected := doc.set path next | throw (IO.userError "Spatial queue target not writable")
+  let w ← settle ctx (← tick ctx w [.press (coord point.x.count) (coord point.y.count) 0 true,
+    .press (coord point.x.count) (coord point.y.count) 0 false])
+  check (w.m.doc.root == expected.root && w.m.doc.cells.toList == expected.cells.toList)
+    "Actual queue append changed unexpected graph data"
+  let queued ← checkReview rt w [0,1,4]
+  check (queued == first+original.outer.length+original.left.length+original.right.length)
+    "Queue lost independent spatial groups"
+  snapshot out "queued" w
+  let w ← timedEdit ctx "left density" (editControl ctx w "left hatch spacing · mm" "0.85" "1.7")
+  let dens ← checkRegionLayer rt w 4 true
+  check (dens.left.length < original.left.length && rowsBits dens.right == rowsBits original.right &&
+    rowsBits dens.outer == rowsBits original.outer)
+    "Changing only left spacing unexpectedly altered other groups"
+  let sparse ← checkReview rt w [0,1,4]
+  snapshot out "left-spacing" w
+  let w ← timedEdit ctx "left direction" (editControl ctx w "left hatch angle · rad" "0" "0.7")
+  let angle ← checkRegionLayer rt w 4 true
+  check (rowsBits angle.left != rowsBits dens.left && rowsBits angle.right == rowsBits dens.right &&
+    rowsBits angle.outer == rowsBits dens.outer) "Left angle edit changed unrelated groups"
+  let _ ← checkReview rt w [0,1,4]
+  snapshot out "left-angle" w
+  let w ← timedEdit ctx "right phase" (editControl ctx w "right hatch phase · mm" "0.25" "0.55")
+  let phase ← checkRegionLayer rt w 4 true
+  check (rowsBits phase.right != rowsBits angle.right && rowsBits phase.left == rowsBits angle.left &&
+    rowsBits phase.outer == rowsBits angle.outer) "Right phase edit changed unrelated groups"
+  let _ ← checkReview rt w [0,1,4]
+  snapshot out "right-phase" w
+  let w ← timedEdit ctx "mask boundary" (editControl ctx w "region split x · mm" "0" "1")
+  let shifted ← checkRegionLayer rt w 4 true
+  check (rowsBits shifted.outer == rowsBits phase.outer && rowsBits shifted.left != rowsBits phase.left &&
+    rowsBits shifted.right != rowsBits phase.right) "Explicit mask split did not reclip both groups independently"
+  let _ ← checkReview rt w [0,1,4]
+  snapshot out "shifted-mask" w
+  let w ← timedEdit ctx "mask gap" (editControl ctx w "intentional hatch gap · mm" "1" "2")
+  let narrow ← checkRegionLayer rt w 4 true
+  -- A positive change in the mask need not change paths if no hatch line
+  -- crosses the newly excluded strip. Compare exact independent references,
+  -- not an assumption that every edit must change all outputs.
+  check (rowsBits narrow.outer == rowsBits shifted.outer && rowsBits narrow.left != rowsBits shifted.left)
+    "Widening the gap unexpectedly changed outer contours or did not reclip left"
+  IO.println s!"Small gap edit: right path bits changed={rowsBits narrow.right != rowsBits shifted.right}"
+  let _ ← checkReview rt w [0,1,4]
+  snapshot out "small-wider-gap" w
+  let w ← timedEdit ctx "larger mask gap" (editControl ctx w "intentional hatch gap · mm" "2" "6")
+  let widened ← checkRegionLayer rt w 4 true
+  check (rowsBits widened.outer == rowsBits shifted.outer && rowsBits widened.left != rowsBits narrow.left &&
+    rowsBits widened.right != rowsBits narrow.right) "Larger gap failed to reclip actual masked paths"
+  let _ ← checkReview rt w [0,1,4]
+  snapshot out "wider-gap" w
+  let preOrder := exported w
+  let preImage ← queueBytes w
+  let forward ← require (← evaluatedQueue rt w.m.doc)
+  let w ← settle ctx (← editControl ctx w "hatch order · left 0, right 1" "0" "1")
+  let ordered ← checkRegionLayer rt w 4 true
+  let reverse ← require (← evaluatedQueue rt w.m.doc)
+  let _ ← checkReview rt w [0,1,4]
+  check (rowsBits ordered.outer == rowsBits widened.outer && rowsBits ordered.left == rowsBits widened.left &&
+    rowsBits ordered.right == rowsBits widened.right && rowsBits forward != rowsBits reverse &&
+    (← queueBytes w) == preImage) "Reordering groups changed independent geometry or geometric union"
+  let finalGraph := exported w
+  snapshot out "reordered" w
+  let undo ← settle ctx (← keys ctx w "<c-z>")
+  check (exported undo == preOrder && (← queueBytes undo) == preImage) "Undo order did not restore exact graph"
+  let w ← settle ctx (← keys ctx undo "<c-s-z>")
+  check (exported w == finalGraph && (← queueBytes w) == preImage) "Redo order did not restore exact graph"
+  let invalid ← settle ctx (← editControl ctx w "intentional hatch gap · mm" "6" "-1")
+  check ((texts ⟨0,0⟩ invalid.scene).any (fun h => h.text.contains "Region gap must be positive") &&
+    (graphicRasters (← queueGraphics invalid)).isEmpty)
+    "Invalid region mask did not reject actual selected and queued preview"
+  let outerStill ← require (← CamExport.eval rt invalid.m.doc "outer contour paths for layer" [Value.u64 4]
+    CAD.PathAnswer (mkConst ``CAD.PathAnswer))
+  check (rowsBits outerStill == rowsBits ordered.outer) "Invalid region mask erased independent contours"
+  snapshot out "invalid-gap" invalid
+  let w ← settle ctx (← keys ctx invalid "<c-z>")
+  let invalidOrder ← settle ctx (← editControl ctx w "hatch order · left 0, right 1" "1" "2")
+  check ((texts ⟨0,0⟩ invalidOrder.scene).any (fun h => h.text.contains "Hatch order must be 0 or 1") &&
+    (graphicRasters (← queueGraphics invalidOrder)).isEmpty) "Invalid authored order silently coerced"
+  snapshot out "invalid-order" invalidOrder
+  let w ← settle ctx (← keys ctx invalidOrder "<c-z>")
+  check (exported w == finalGraph && (← queueBytes w) == preImage)
+    "Recovering invalid spatial strategy lost exact graph or queue"
+  let saved ← settle ctx (← keys ctx w "<c-s> <enter>")
+  let .ok raw ← files.read "untitled.gid" | throw (IO.userError "Actual spatial Save did not write")
+  check (raw == finalGraph && !saved.m.dirty) "Spatial Save lost exact graph"
+  let reopened ← settle ctx (← keys ctx saved "<c-n> <c-o> untitled.gid <enter>")
+  check (exported reopened == finalGraph && !reopened.m.dirty && reopened.m.undo.isEmpty &&
+    (← queueBytes reopened) == preImage) "Spatial ordinary reopen lost exact source/geometry"
+  let _ ← checkRegionLayer rt reopened 4 true
+  snapshot out "reopened" reopened
+  IO.println s!"Actual native spatial groups, independent region-clipped hatch/contours/boundary, queue {first}→{queued}→{sparse}, isolated edits, order, invalid masks, undo/redo/save/open passed."
+
+structure ClearancePaths where
+  nominal : CAD.Rows
+  outer : CAD.Rows
+  inner : CAD.Rows
+  hatch : CAD.Rows
+  intrusions : Nat
+
+/-- Ordinary graph functions must retain nominal geometry, keep an
+independent outer path, and vary only the ideal target band. Check
+analytic tangent polygon chord radius, separate hatch samples and
+segment-circle overlap, as well as the selected real native raster. -/
+unsafe def checkClearanceLayer (rt : Run.Runtime) (w : Boxed.Window)
+    (i : Nat) (selected : Bool := false) : IO ClearancePaths := do
+  let doc := w.m.doc
+  let cuts ← floatListInput doc "layer boundaries · mm"
+  let some (lo,hi) := (cuts.zip cuts.tail)[i]? | throw (IO.userError "Invalid clearance sample layer")
+  let z := lo+(hi-lo)/2
+  let radius0 ← floatInput doc "outer radius at bottom · mm"
+  let taper ← floatInput doc "top radius change · mm"
+  let height ← floatInput doc "height · mm"
+  let wall0 ← floatInput doc "wall width at bottom · mm"
+  let wallTop ← floatInput doc "wall width at top · mm"
+  let fraction := z/height+0.5
+  let outerRadius := radius0+taper*fraction
+  let innerRadius := outerRadius-(wall0+(wallTop-wall0)*fraction)
+  let b ← floatInput doc "ideal deposit radius · mm"
+  let bandFrom ← natInput doc "adjusted band start · inclusive"
+  let bandTo ← natInput doc "adjusted band end · exclusive"
+  let adjustment ← floatInput doc "ideal inner clearance adjustment · mm"
+  let active := if bandFrom ≤ i && i < bandTo then adjustment else 0
+  let targetRadius := innerRadius+active
+  let sides ← natInput doc "circle path sides"
+  let nominal ← require (Additive.appendPaths (Additive.circlePaths outerRadius z sides)
+    (Additive.circlePaths innerRadius z sides))
+  let outer ← require (Additive.circlePaths (outerRadius-b) z sides)
+  let inner ← require (Additive.tangentCirclePaths (targetRadius+b) z sides)
+  let f ← thinningField rt doc
+  let extent ← floatInput doc "sample half width · mm"
+  let intervals ← natInput doc "grid intervals"
+  let policy ← natInput doc "contour policy · centre 0, inside 1, outside 2"
+  let level ← floatInput doc "hatch field level · not offset"
+  let spacing ← floatInput doc "hatch spacing · mm"
+  let angle ← floatInput doc "hatch angle · rad"
+  let phase ← floatInput doc "hatch phase · mm"
+  let referenceSlice ← require (Additive.squareSliceWith (fun x y z => f x y z-level) extent z intervals policy)
+  let filling ← require (Additive.hatch referenceSlice ⟨spacing,angle,phase⟩)
+  for (name,expected) in [("nominal boundary paths for layer",nominal),
+      ("outer centreline paths for layer",outer),("inner centreline paths for layer",inner),
+      ("independent hatch paths for layer",filling)] do
+    let actual ← require (← CamExport.eval rt doc name [Value.u64 i.toUInt64]
+      CAD.PathAnswer (mkConst ``CAD.PathAnswer))
+    check (rowsBits actual == rowsBits expected) s!"Actual {name} differs from independent geometric reference"
+  let actualAdjustment ← CamExport.eval rt doc "process-only adjustment for layer" [Value.u64 i.toUInt64]
+    Float (mkConst ``Float)
+  let actualTarget ← CamExport.eval rt doc "requested ideal void radius for layer" [Value.u64 i.toUInt64]
+    Float (mkConst ``Float)
+  check (actualAdjustment.toBits == active.toBits && actualTarget.toBits == targetRadius.toBits)
+    "Actual nominal/process band radius differs from authored independent calculation"
+  let center : CAD.Point := ⟨0,0,z⟩
+  let sq := (CAD.pathSegments inner).foldl (fun m segment =>
+    min m (center.segmentDistanceSquared segment.start segment.stop)) (1/0)
+  check ((Float.sqrt sq-b-targetRadius).abs < 1e-9)
+    "Numerical tangent polygon chord minimum does not match ideal target circle"
+  let limit := targetRadius+b
+  let intrusions := (CAD.pathSegments filling).filter (fun segment =>
+    center.segmentDistanceSquared segment.start segment.stop < limit*limit) |>.length
+  check ((← require (Additive.circleEnvelopeIntrusions targetRadius b (.ok filling))) == intrusions)
+    "Selected hatch-circle intersection count differs from independent segment predicate"
+  let actualPaths ← require (← CamExport.eval rt doc "paths for layer" [Value.u64 i.toUInt64]
+    CAD.PathAnswer (mkConst ``CAD.PathAnswer))
+  check (rowsBits actualPaths == rowsBits (outer++inner++filling))
+    "Ideal serialized process paths included nominal paths or lost a row break"
+  if selected then
+    let expected := (Prelude.circularClearancePreview (.ok nominal) (.ok outer) (.ok inner)
+      (.ok filling) targetRadius extent b 128).filterMap Graphic.read
+    let some drawing := w.m.layouts.val.findSome? (fun
+      | .layer _ _ (.ready shapes) =>
+        if shapes.any (fun | .label _ _ t _ _ _ => t.contains "requested void radius" | _ => false)
+        then some shapes else none
+      | _ => none)
+      | throw (IO.userError "Actual selected clearance drawing missing")
+    let warning := if intrusions == 0 then "No hatch-circle interior intersection found."
+      else s!"Hatch envelope intersects target: {intrusions} segments."
+    check (drawing == expected && (texts ⟨0,0⟩ w.scene).any (fun h => h.text == warning) &&
+      (graphicRasters drawing).length == 1)
+      "Actual clearance overlay/raster or intersection warning differs from independent geometry"
+  IO.println s!"Layer {i}: nominal inner R={innerRadius}, adjustment={active}, ideal target={targetRadius}, chord envelope minimum={Float.sqrt sq-b}, hatch intersections={intrusions}"
+  pure ⟨nominal,outer,inner,filling,intrusions⟩
+
+def sameClearancePaths (a b : ClearancePaths) : Bool :=
+  rowsBits a.nominal == rowsBits b.nominal && rowsBits a.outer == rowsBits b.outer &&
+    rowsBits a.inner == rowsBits b.inner && rowsBits a.hatch == rowsBits b.hatch &&
+    a.intrusions == b.intrusions
+
+unsafe def runClearance (out : System.FilePath) : IO Unit := do
+  IO.FS.createDirAll out
+  let doc ← CamExport.readDoc "examples/clearance-study.gid"
+  for name in ["examples/region-strategy.gid","examples/layer-strategy.gid",
+      "examples/adaptive-slice.gid","examples/programmable-slice.gid"] do
+    let other ← CamExport.readDoc name
+    check (!(doc.cells.toList.any fun (id,_) => other.cells.toList.any (·.1 == id)))
+      "Clearance study reuses independent document-owned identities"
+  let rt ← Run.Runtime.load
+  let async ← Outside.AsyncEval.new
+  let files ← Outside.Files.inMemory
+  let effects := Outside.editsAsync rt (← IO.mkRef []) (← IO.mkRef {}) async files
+    .none (← Outside.Clipboard.inMemory)
+  let ctx : Context := ⟨async,effects,files⟩
+  let blank : Boxed.Window := {m := ({doc := {}} : Model).taken, d := ⟨1,1⟩, width := .ofDevice 1440, height := .ofDevice 1900}
+  let start ← IO.monoNanosNow
+  let w ← settle ctx (← keys ctx (← settle ctx (← tick ctx blank)) "<c-s-3>")
+  check (w.m.doc.root == doc.root && w.m.doc.cells.toList == doc.cells.toList && w.m.file.isNone &&
+    w.m.undo.isEmpty) "Clearance example failed ordinary native open"
+  IO.println s!"Native process clearance example cold settled ms={((← IO.monoNanosNow)-start)/1000000}"
+  let early ← checkClearanceLayer rt w 1
+  let last ← checkClearanceLayer rt w 6
+  let active ← checkClearanceLayer rt w 4 true
+  let active5 ← checkClearanceLayer rt w 5
+  let first ← checkReview rt w [0,1]
+  snapshot out "nominal" w
+  let (path,_,next,point) ← queueButton w
+  let some expected := doc.set path next | throw (IO.userError "Clearance review queue target not writable")
+  let w ← settle ctx (← tick ctx w [.press (coord point.x.count) (coord point.y.count) 0 true,
+    .press (coord point.x.count) (coord point.y.count) 0 false])
+  check (w.m.doc.root == expected.root && w.m.doc.cells.toList == expected.cells.toList)
+    "Actual queue append changed unrelated nominal/process data"
+  let queued ← checkReview rt w [0,1,4]
+  check (queued == first+active.outer.length+active.inner.length+active.hatch.length)
+    "Review queue lost independent process path groups"
+  let baseGraph := exported w
+  let baseImage ← queueBytes w
+  snapshot out "queued" w
+  let w ← timedEdit ctx "process-only clearance" (editControl ctx w "ideal inner clearance adjustment · mm" "0" "0.35")
+  let changed ← checkClearanceLayer rt w 4 true
+  let changed5 ← checkClearanceLayer rt w 5
+  check (rowsBits changed.nominal == rowsBits active.nominal && rowsBits changed.outer == rowsBits active.outer &&
+    rowsBits changed.hatch == rowsBits active.hatch && rowsBits changed.inner != rowsBits active.inner &&
+    rowsBits changed5.inner != rowsBits active5.inner && sameClearancePaths (← checkClearanceLayer rt w 1) early &&
+    sameClearancePaths (← checkClearanceLayer rt w 6) last)
+    "Process-only band adjustment altered nominal, outer, hatch or non-target layer geometry"
+  check (changed.intrusions > active.intrusions && changed.intrusions > 0 &&
+    (← queueBytes w) != baseImage) "Clearance edit did not expose geometric hatch interference and changed envelope"
+  let _ ← checkReview rt w [0,1,4]
+  let finalGraph := exported w
+  let finalImage ← queueBytes w
+  snapshot out "adjusted" w
+  let shifted ← settle ctx (← editControl ctx w "adjusted band start · inclusive" "4" "5")
+  check (sameClearancePaths (← checkClearanceLayer rt shifted 4 true) active &&
+    sameClearancePaths (← checkClearanceLayer rt shifted 5) changed5 &&
+    (← queueBytes shifted) == baseImage) "Moving process band failed to restore non-target layer exactly"
+  snapshot out "band-moved" shifted
+  let w ← settle ctx (← keys ctx shifted "<c-z>")
+  check (exported w == finalGraph && (← queueBytes w) == finalImage) "Undo moved band failed"
+  let invalid ← settle ctx (← editControl ctx w "adjusted band start · inclusive" "4" "6")
+  check ((texts ⟨0,0⟩ invalid.scene).any (fun h => h.text.contains "Invalid process band") &&
+    (graphicRasters (← queueGraphics invalid)).isEmpty) "Invalid process band silently retained a stale envelope"
+  for (name,expected) in [("nominal boundary paths for layer",active.nominal),
+      ("outer centreline paths for layer",active.outer),("independent hatch paths for layer",active.hatch)] do
+    let actual ← require (← CamExport.eval rt invalid.m.doc name [Value.u64 4] CAD.PathAnswer (mkConst ``CAD.PathAnswer))
+    check (rowsBits actual == rowsBits expected) "Invalid band erased independent nominal or other paths"
+  snapshot out "invalid-band" invalid
+  let w ← settle ctx (← keys ctx invalid "<c-z>")
+  check (exported w == finalGraph && (← queueBytes w) == finalImage) "Undo invalid band failed"
+  let coarse ← settle ctx (← editControl ctx w "circle path sides" "64" "8")
+  check ((texts ⟨0,0⟩ coarse.scene).any (fun h => h.text.contains "requested inner centreline") &&
+    (graphicRasters (← queueGraphics coarse)).isEmpty)
+    "Coarse tangent and inscribed centreline polygons with crossing radial bounds were silently accepted"
+  snapshot out "coarse-centreline" coarse
+  let w ← settle ctx (← keys ctx coarse "<c-z>")
+  check (exported w == finalGraph && (← queueBytes w) == finalImage) "Undo coarse centreline failed"
+  let undo ← settle ctx (← keys ctx w "<c-z>")
+  check (exported undo == baseGraph && (← queueBytes undo) == baseImage) "Undo clearance did not restore exact graph"
+  let w ← settle ctx (← keys ctx undo "<c-s-z>")
+  check (exported w == finalGraph && (← queueBytes w) == finalImage) "Redo clearance did not restore exact graph"
+  let saved ← settle ctx (← keys ctx w "<c-s> <enter>")
+  let .ok raw ← files.read "untitled.gid" | throw (IO.userError "Clearance Save did not write")
+  check (raw == finalGraph && !saved.m.dirty) "Clearance Save lost exact graph"
+  let reopened ← settle ctx (← keys ctx saved "<c-n> <c-o> untitled.gid <enter>")
+  check (exported reopened == finalGraph && !reopened.m.dirty && reopened.m.undo.isEmpty &&
+    (← queueBytes reopened) == finalImage) "Clearance ordinary reopen lost exact process and nominal geometry"
+  let _ ← checkClearanceLayer rt reopened 4 true
+  snapshot out "reopened" reopened
+  IO.println s!"Native clearance: queue {first}→{queued}; selected hatch intersections {active.intrusions}→{changed.intrusions}; independent unchanged nominal/outer/hatch and non-target layers, ideal tangent radius, band move/rejection, undo/redo/save/open passed."
 end Progred.SlicingEditorCheck
 
 unsafe def main (args : List String) : IO Unit :=
-  if args.head? == some "adaptive" then
+  if args.head? == some "clearance" then
+    Progred.SlicingEditorCheck.runClearance (System.FilePath.mk (args[1]?.getD ".lake/build/clearance-evidence"))
+  else if args.head? == some "region" then
+    Progred.SlicingEditorCheck.runRegion (System.FilePath.mk (args[1]?.getD ".lake/build/region-evidence"))
+  else if args.head? == some "strategy" then
+    Progred.SlicingEditorCheck.runStrategy (System.FilePath.mk (args[1]?.getD ".lake/build/strategy-evidence"))
+  else if args.head? == some "adaptive" then
     Progred.SlicingEditorCheck.runAdaptive (System.FilePath.mk (args[1]?.getD ".lake/build/adaptive-evidence"))
   else Progred.SlicingEditorCheck.run (args.head?.getD ".lake/build/additive-evidence")

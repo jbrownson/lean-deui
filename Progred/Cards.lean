@@ -676,6 +676,8 @@ def promptCard (l : Look) (width height : Pixels) (m : Model) (p : Prompt) : Opt
       | .open_ => "Open a graph"
       | .import_ => "Import source"
       | .attachLibrary => "Attach a static GID library"
+      | .export_ .leanSource _ => "Export ordinary Lean source (new file)"
+      | .export_ (.staticLibrary id) _ => "Export " ++ m.doc.shown m.library id ++ " as new library"
     let header := if short && problem.isSome then message (problem.getD "") .error else message title .ink
     let errors := if short then [] else [message (problem.getD "") .error]
     some (card ([header, pathField l inside typed] ++ errors ++ [buttons saving.title]))

@@ -146,12 +146,16 @@ jobs:
           .lake/build/bin/slicing_graph_check examples/programmable-slice.gid 2>&1 | tee evidence/slicing-graph.txt
           .lake/build/bin/slicing_editor_check evidence/additive 2>&1 | tee evidence/slicing-editor.txt
           .lake/build/bin/slicing_editor_check adaptive evidence/adaptive 2>&1 | tee evidence/adaptive-editor.txt
+          .lake/build/bin/slicing_editor_check strategy evidence/strategy 2>&1 | tee evidence/strategy-editor.txt
+          .lake/build/bin/slicing_editor_check region evidence/region 2>&1 | tee evidence/region-editor.txt
+          .lake/build/bin/slicing_editor_check clearance evidence/clearance 2>&1 | tee evidence/clearance-editor.txt
           python3 tests/native_macos_entry_test.py .lake/build/bin/progred_integrity _deui_macos_integrity_main | tee evidence/integrity-entry-symbol.txt
           .lake/build/bin/progred_integrity | tee evidence/integrity.txt
           .lake/build/bin/progred_play smoke | tee evidence/editor-smoke.txt
           work="$(mktemp -d "$RUNNER_TEMP/progred-native-reader.XXXXXX")"
           .lake/build/bin/native_source_workspace_check "$PWD" "$work/physical" | tee evidence/source-workspace.txt
           test "$(cat "$work/physical/verified.txt")" = true
+          bash tests/native_lean_export.sh "$PWD/evidence/native-lean-export"
           test -s "$work/physical/proof-math-report.json"
           test -s "$work/physical/proof-production-report.json"
           cp "$work/physical/"*-scene.json "$work/physical/"proof-*-report.json evidence/

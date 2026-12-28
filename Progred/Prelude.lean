@@ -777,6 +777,52 @@ def levelPathPreview (levels : Additive.LevelSlicesResult) (hatchIndex : Nat)
   if let .error e := hatch then shapes := shapes.push (label 12 (noteY+32) e 11 0xde5746)
   return shapes.toList
 
+/-- A view of the actual immutable layer observation: the same contour
+set and hatch answer used for ordered paths, plus the active authored
+strategy values. A rejected hatch is visible alongside observed contours. -/
+def observedLayerPreview (observation : Additive.LayerObservationResult) : List Value :=
+  match observation with
+  | .error e => [label 10 26 e 12 0xde5746]
+  | .ok layer =>
+    match layer.hatchPaths, Additive.observedLayerPaths (.ok layer) with
+    | .ok _, .error e => [label 10 26 e 12 0xde5746]
+    | _, _ =>
+      let s := layer.strategy
+      levelPathPreview (.ok layer.levels) s.hatchIndex layer.hatchPaths ++
+        [rect 0 400 360 60 0x263547,
+         label 12 417 s!"Slab [{layer.slab.lower}, {layer.slab.upper}] mm" 12 0xcadce9,
+         label 12 434 s!"Spacing {s.hatch.spacing} mm · phase {s.hatch.phase} mm" 12 0xcadce9,
+         label 12 451 s!"Angle {s.hatch.angle} rad · grid {s.intervals}" 12 0xcadce9]
+
+/-- Draw the exact ordered, named planar path groups. Colors identify
+their position in this authored sequence. No automatic clipping,
+joining, deduplication or overlap/safety inference is performed. -/
+def planarPathGroupsPreview (groups : List CAD.PathAnswer) (names : List String)
+    (halfExtent : Float) : List Value := Id.run do
+  let checked := Additive.checkedPlanarGroups halfExtent groups
+  let .ok paths := checked | return [label 10 26 (additiveErrorMessage checked) 12 0xde5746]
+  if names.length != paths.length || !names.all (fun n => !n.isEmpty && n.length ≤ 24) then
+    return [label 10 26 "Name each ordered path group (1..24 characters)." 12 0xde5746]
+  let scale := 124/halfExtent
+  let uv := fun (p : CAD.Point) => point (180+p.x*scale) (132-p.y*scale)
+  let colors := #[0xeaf3f9,0x7ccdc6,0xeba861,0xb6a7eb,0x90b6e3,0xde8e9d,0xc8d19b,0xa5b6c8]
+  let footer := 312+paths.length.toFloat*18
+  let mut shapes := #[rect 0 0 360 (footer+12) 0x151d2c, rect 56 8 248 248 0x263547]
+  for ((name,rows),i) in (names.zip paths).zipIdx do
+    let color := colors[i]!
+    for row in rows do
+      shapes := shapes.push (polyline (row.map uv) 1.4 color)
+    let y := 302+i.toFloat*18
+    shapes := shapes.push (rect 12 (y-8) 9 6 color)
+    shapes := shapes.push (label 28 y s!"{i+1}. {name} · {rows.length} rows" 12 0xcadce9)
+  let count := paths.foldl (fun n rows => n+rows.length) 0
+  let zText := match paths.findSome? (fun rows => rows.findSome? List.head?) with
+    | some p => s!"z {p.z} mm · "
+    | none => "Empty plane · "
+  shapes := shapes.push (label 12 281 (zText ++ s!"{paths.length} ordered groups · {count} rows") 12 0xcadce9)
+  shapes := shapes.push (label 12 footer "Geometric XY review · no overlap or deposition claim." 10 0x9fb5c7)
+  return shapes.toList
+
 /-- Height-color projection of a true sampled ideal capsule union. The
 radius is just the geometric envelope used for visualization; there is
 no claim about actual extrusion, printability, bead widths or bonding. -/
@@ -805,6 +851,55 @@ def idealDepositPreview (paths : CAD.PathAnswer) (halfExtent radius : Float) (re
     label 12 278 s!"{rows.length} independent paths · ideal capsule union" 12 0xcadce9,
     label 12 295 "Upper height only; not a printer or bead-flow simulation." 11 0x9fb5c7]
 
+
+/-- Nominal geometry, authored centreline groups and their ideal round
+projected envelope are distinct values. The hatch-circle intersection
+count refers only to the displayed sample plane. This is a numerical
+geometric fit study, never a physical printability result. -/
+def circularClearancePreview (nominal outer inner hatch : CAD.PathAnswer)
+    (targetRadius halfExtent envelope : Float) (resolution : Nat) : List Value := Id.run do
+  let checked := Additive.checkedPlanarGroups halfExtent [nominal,outer,inner,hatch]
+  let .ok [nominalRows,outerRows,innerRows,hatchRows] := checked |
+    return [label 10 26 (additiveErrorMessage checked) 12 0xde5746]
+  let checkedPaths := Additive.collectPaths [outer,inner,hatch]
+  let image := idealDepositPreview checkedPaths halfExtent envelope resolution
+  let some raster := image[1]? | return image
+  let review := Additive.circleEnvelopeIntersections targetRadius envelope hatch
+  let .ok intersections := review |
+    return [label 10 26 (additiveErrorMessage review) 12 0xde5746]
+  let intrusions := intersections.length
+  let some first := (outerRows++innerRows).findSome? List.head? |
+    return [label 10 26 "No circular centreline paths." 12 0xde5746]
+  let target := Additive.circlePaths targetRadius first.z 128
+  let .ok targetRows := target |
+    return [label 10 26 (additiveErrorMessage target) 12 0xde5746]
+  if targetRadius > halfExtent then return [label 10 26 "Target circle outside preview." 12 0xde5746]
+  let uv := fun (p : CAD.Point) => point (180+p.x*128/halfExtent) (132-p.y*128/halfExtent)
+  let mut shapes := #[rect 0 0 360 380 0x151d2c,raster]
+  for row in nominalRows do
+    shapes := shapes.push (polyline (row.map uv) 1.6 0xeaf3f9)
+  for row in targetRows do
+    shapes := shapes.push (polyline (row.map uv) 1.2 0xb6a7eb)
+  for row in outerRows++innerRows do
+    shapes := shapes.push (polyline (row.map uv) 1.4 0xeba861)
+  for row in hatchRows do
+    shapes := shapes.push (polyline (row.map uv) 1.0 0x7ccdc6)
+  for segment in intersections do
+    shapes := shapes.push (polyline [uv segment.start,uv segment.stop] 1.8 0xde5746)
+  shapes := shapes.push (label 12 281 s!"z {first.z} mm · requested void radius {targetRadius} mm" 12 0xcadce9)
+  shapes := shapes.push (rect 12 292 9 6 0xeaf3f9)
+  shapes := shapes.push (label 28 300 "Nominal" 11 0xcadce9)
+  shapes := shapes.push (rect 104 292 9 6 0xb6a7eb)
+  shapes := shapes.push (label 120 300 "Target circle" 11 0xcadce9)
+  shapes := shapes.push (rect 220 292 9 6 0xeba861)
+  shapes := shapes.push (label 236 300 "Centrelines" 11 0xcadce9)
+  shapes := shapes.push (label 12 321 s!"Ideal round envelope radius {envelope} mm" 12 0xcadce9)
+  shapes := shapes.push (label 12 339 (if intrusions == 0 then "No hatch-circle interior intersection found."
+    else s!"Hatch envelope intersects target: {intrusions} segments.")
+      12 (if intrusions == 0 then 0x7ccdc6 else 0xde5746))
+  shapes := shapes.push (label 12 357 "Selected plane only; numerical geometry, not actual fit." 10 0x9fb5c7)
+  shapes := shapes.push (label 12 371 "Ideal envelope image is sampled; no printer calibration." 10 0x9fb5c7)
+  return shapes.toList
 
 /-- An ordered review and geometric upper-height union, with both derived
 from the same authored list and path result. The union itself is independent

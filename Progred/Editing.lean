@@ -1,5 +1,7 @@
 import Progred.Reference
 import Progred.GidText
+import Progred.GraphClosure
+import Progred.StaticLibrary
 import Progred.KindAuthoring
 import Progred.ProjectionStarter
 import Progred.ListReorder
@@ -1222,98 +1224,6 @@ def delete (r : Reading) (m : Model) (sel : Selection) (backward := false) : Mod
 
 /-! ## The clipboard -/
 
-/-- Collect definitions reachable from `todo`, removing each visited cell from
-`remaining` so termination is structural on `(remaining.size, todo.length)`. -/
-def reachGo (remaining : Std.ExtTreeMap CellId Value) (todo : List CellId)
-    (seen : Std.ExtTreeMap CellId Value) : Std.ExtTreeMap CellId Value :=
-  match todo with
-  | [] => seen
-  | c :: rest =>
-    if seen.contains c then reachGo remaining rest seen
-    else match h : remaining.get? c with
-      | some v =>
-        have : (remaining.erase c).size < remaining.size := by
-          have hmem : c ∈ remaining := by
-            cases hc : remaining.contains c with
-            | true => exact Std.ExtTreeMap.mem_iff_contains.mpr hc
-            | false =>
-              have hnone : remaining[c]? = none :=
-                Std.ExtTreeMap.getElem?_eq_none (by rw [Std.ExtTreeMap.mem_iff_contains, hc]; decide)
-              rw [Std.ExtTreeMap.get?_eq_getElem?, hnone] at h; cases h
-          have hcont : remaining.contains c = true := Std.ExtTreeMap.mem_iff_contains.mp hmem
-          rw [Std.ExtTreeMap.size_erase]
-          simp only [hcont, ↓reduceIte]
-          have hpos : 0 < remaining.size := by
-            rw [← Std.ExtTreeMap.length_toList]
-            have hmeml : (c, v) ∈ remaining.toList :=
-              Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some.mpr (by simpa [Std.ExtTreeMap.get?_eq_getElem?] using h)
-            cases hl : remaining.toList with
-            | nil => rw [hl] at hmeml; cases hmeml
-            | cons _ _ => simp
-          omega
-        reachGo (remaining.erase c) (GidText.mentions v ++ rest) (seen.insert c v)
-      | none => reachGo remaining rest seen
-termination_by (remaining.size, todo.length)
-
-/-- The definitions cells reach, from the document. -/
-def reach (d : Document) (todo : List CellId) (seen : Std.ExtTreeMap CellId Value := {}) :
-    Std.ExtTreeMap CellId Value :=
-  reachGo d.cells todo seen
-
-/-- Every cell collected by `reach` (starting from empty `seen`) is defined in `d.cells`. -/
-theorem reach_mem_cells (d : Document) (todo : List CellId) :
-    ∀ c ∈ reach d todo, c ∈ d.cells := by
-  have go : ∀ (rem : Std.ExtTreeMap CellId Value) (todo : List CellId) (seen : Std.ExtTreeMap CellId Value),
-      (∀ k, k ∈ rem → k ∈ d.cells) → (∀ k, k ∈ seen → k ∈ d.cells) →
-      ∀ c, c ∈ reachGo rem todo seen → c ∈ d.cells := by
-    intro rem todo seen hrem hseen c hc
-    induction rem, todo, seen using reachGo.induct with
-    | case1 rem seen =>
-      exact hseen c (by simpa [reachGo] using hc)
-    | case2 rem seen k rest hcont ih =>
-      unfold reachGo at hc
-      simp only [hcont, ↓reduceIte] at hc
-      exact ih hrem hseen hc
-    | case3 rem seen k rest hnc v hget _ ih =>
-      unfold reachGo at hc
-      have hnc' : seen.contains k = false := by
-        cases h' : seen.contains k
-        · rfl
-        · exact absurd h' hnc
-      simp only [hnc', Bool.false_eq_true, ↓reduceIte] at hc
-      split at hc
-      · next v' hget' =>
-        rw [hget] at hget'; injection hget' with hv; subst hv
-        have hk : k ∈ rem := by
-          cases hck : rem.contains k with
-          | true => exact Std.ExtTreeMap.mem_iff_contains.mpr hck
-          | false =>
-            have hnone : rem[k]? = none :=
-              Std.ExtTreeMap.getElem?_eq_none (by rw [Std.ExtTreeMap.mem_iff_contains, hck]; decide)
-            rw [Std.ExtTreeMap.get?_eq_getElem?, hnone] at hget; cases hget
-        apply ih
-        · intro x hx
-          exact hrem x (Std.ExtTreeMap.mem_of_mem_erase hx)
-        · intro x hx
-          rcases Std.ExtTreeMap.mem_insert.mp hx with hcmp | hx'
-          · have heq := Std.LawfulEqCmp.eq_of_compare hcmp
-            subst heq; exact hrem k hk
-          · exact hseen x hx'
-        · exact hc
-      · next hget' => rw [hget] at hget'; cases hget'
-    | case4 rem seen k rest hnc hget ih =>
-      unfold reachGo at hc
-      have hnc' : seen.contains k = false := by
-        cases h' : seen.contains k
-        · rfl
-        · exact absurd h' hnc
-      simp only [hnc', Bool.false_eq_true, ↓reduceIte] at hc
-      split at hc
-      · next hget' => rw [hget] at hget'; cases hget'
-      · exact ih hrem hseen hc
-  intro c hc
-  exact go d.cells todo {} (fun _ h => h) (fun _ h => by simp at h) c hc
-
 /-- The selected value as a document of its own, as text: the value as the
 root, with the definitions it reaches. -/
 def clipping (m : Model) : Option String :=
@@ -2069,6 +1979,8 @@ def canAppendNat (m : Model) : Bool :=
 wouldn't dimmed, and doesn't take them. -/
 def can (m : Model) : Command → Bool
   | .new | .open_ | .example _ | .save | .saveAs | .quit => true
+  | .exportLean => m.nativeExport && LeanData.isAuthoritative m.doc && m.exportAsked.isNone
+  | .exportLibrary => m.exportAsked.isNone && (StaticLibrary.target? m).isSome
   | .undo => !m.undo.isEmpty
   | .redo => !m.redo.isEmpty
   | .copy => (m.selection.bind fun sel => m.at? sel.path).isSome || m.typedSelected.isSome
@@ -2222,6 +2134,20 @@ def perform (r : Reading) (m : Model) : Command → Model
     | some file => { m with saveAsked := some file }
     | none => m.askingFile .save m.suggestedSaveName
   | .saveAs => m.askingFile .save (m.file.getD m.suggestedSaveName)
+  | .exportLibrary =>
+    if m.can .exportLibrary then
+      match StaticLibrary.target? m with
+      | none => m
+      | some id =>
+        m.askingFile (.export_ (.staticLibrary id) m.documentRevision)
+          ((m.file.map folderOf).getD "" ++ StaticLibrary.suggestedName m id)
+    else m
+  | .exportLean =>
+    if m.can .exportLean then
+      let imported := (LeanData.sourcePath? m.doc).map nameOf |>.getD "untitled.lean"
+      let stem := if imported.endsWith ".lean" then (imported.dropEnd 5).toString else imported
+      m.askingFile (.export_ .leanSource m.documentRevision) ((m.file.map folderOf).getD "" ++ stem ++ ".export.lean")
+    else m
   | .undo => restStepped r m.undone
   | .redo => restStepped r m.redone
   -- With some of the text being typed selected, that's what's copied or
@@ -2647,6 +2573,7 @@ def promptAccepted (m : Model) : Prompt → Model
     | .open_ => { m with openAsked := some (.file typed.text) }
     | .import_ => { m with openAsked := some (.importFile typed.text) }
     | .attachLibrary => { m with openAsked := some (.attachLibrary typed.text) }
+    | .export_ kind revision => { m with exportAsked := some ⟨kind,revision,typed.text⟩ }
   | .discard then_ _ => ({ m with prompt := none } : Model).discarding then_
   | .appendNat draft =>
     if !m.can .appendNat then m else
@@ -2661,10 +2588,12 @@ def fileChosen (m : Model) (intent : FileIntent) (path : String) : Model :=
   | .open_ => { m with prompt := none, openAsked := some (.file path) }
   | .import_ => { m with prompt := none, openAsked := some (.importFile path) }
   | .attachLibrary => { m with prompt := none, openAsked := some (.attachLibrary path) }
+  | .export_ kind revision => { m with prompt := none, exportAsked := some ⟨kind,revision,path⟩ }
 
 def promptClosed (m : Model) : Model :=
   { m with prompt := none,
            libraryDraft := if m.prompt matches some (.path .attachLibrary ..) | some (.file .attachLibrary ..) then none else m.libraryDraft,
+           exportAsked := if m.prompt matches some (.file (.export_ _ _) _ _) | some (.path (.export_ _ _) _ _) then none else m.exportAsked,
            equationSwapAsked := if m.prompt.any (fun
              | .browse b => (b.view matches .equationSwap _ | .equationSwapWorking _ _)
              | _ => false) then none else m.equationSwapAsked,

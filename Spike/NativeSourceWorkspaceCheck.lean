@@ -3,6 +3,7 @@ import Progred.NativeSourceWorkspace
 import Progred.SourceLibrary
 import Progred.NativeAuthoring
 import Progred.NativeCheck
+import Progred.NativeExport
 import Progred.Spec
 import Spike.Script
 import Spike.Shown
@@ -1383,6 +1384,145 @@ unsafe def swapOnly (root outPath : String) : IO Unit := do
   verifyEquationSwaps give swapWork files initial ws out
   IO.FS.writeFile (out / "equation-swap-verified.txt") "true\n"
 
+private def sameExportState (a b : Model) : Bool :=
+  sameDoc a.doc b.doc && a.file == b.file && a.stepsFromSave == b.stepsFromSave &&
+  a.undo.length == b.undo.length && a.redo.length == b.redo.length &&
+  a.documentRevision == b.documentRevision && a.focus == b.focus &&
+  a.selection == b.selection && a.typingRun == b.typingRun
+
+private unsafe def exportReject (give : Outside.Effects) (w : Boxed.Window) (path : String) (reason : String) : IO Boxed.Window := do
+  let choosing ← chooseMenu give w .exportLean
+  let rejected ← enterPath give choosing path
+  let some (.path (.export_ .leanSource _) _ (some problem)) := rejected.m.prompt |
+    throw (IO.userError "Expected actual export failure card")
+  check (problem.contains reason && sameExportState w.m rejected.m && rejected.m.exportAsked.isNone)
+    s!"Export failure differs from promised read-only behavior: {problem}"
+  return rejected
+
+/-- Actual native File menu, fallback path field and real disk publisher.
+No separate CLI participates. All test destinations are private evidence
+paths; original repository source files are never written. -/
+unsafe def exportOnly (root outPath : String) : IO Unit := do
+  let out := System.FilePath.mk outPath
+  IO.FS.createDirAll out
+  let ws ← NativeSourceWorkspace.discover root
+  let rt ← Run.Runtime.load
+  let files := Outside.Files.onDisk
+  let clipboard ← Outside.Clipboard.inMemory
+  let host := NativeCheck.withCheck (Outside.edits rt (← IO.mkRef {}) (← IO.mkRef []) (← IO.mkRef {})
+    files .none clipboard NativeExport.payload)
+  let give := NativeSourceWorkspace.withWorkspace (← IO.mkRef none) (← NativeSourceWorkspace.SourceWork.new) host
+  let m := NativeSourceWorkspace.available {nativeExport := true} ws.root.toString
+  let start : Boxed.Window := {m := m.taken,d := ⟨1,1⟩,width := .ofDevice 1200,height := .ofDevice 900}
+  let initial := (← Outside.given give start).1.sent
+  check (!initial.m.can .exportLean && !({nativeExport := true} : Model).can .exportLean)
+    "Ordinary graph incorrectly eligible for Lean source export"
+  let actual := ws.root / "Progred/Slim.lean"
+  let original ← IO.FS.readBinFile actual
+  let imported ← importNumericSource give initial actual.toString
+  check (imported.m.can .exportLean && imported.m.file.isNone) "Authoritative imported GID lacks native export"
+  let (edited,_,_) ← editNumericSource give imported "def pipeline" "1" "2"
+  let view ← play give edited "<c-[>"
+  let destination := out / "Slim-native-export.lean"
+  let wanted := ((String.fromUTF8? original).getD "").replace "⟨\"|>\", 1, .left⟩" "⟨\"|>\", 2, .left⟩"
+  check (wanted.toUTF8 != original && view.m.dirty) "Native export fixture not actually edited"
+  let picker ← chooseMenu give view .exportLean
+  let some (.path (.export_ .leanSource revision) typed _) := picker.m.prompt |
+    throw (IO.userError "File menu did not offer ordinary source export path")
+  check (revision == view.m.documentRevision && typed.text.endsWith ".export.lean")
+    "Export destination/revision not distinct from GID Save"
+  snap out "lean-export-path" picker
+  let cancelled ← click give picker (.prompt Prompt.cancelTag)
+  check (sameExportState view.m cancelled.m && cancelled.m.prompt.isNone && !(← destination.pathExists))
+    "Cancel exported or changed active graph"
+  let started ← IO.monoMsNow
+  let exported ← enterPath give (← play give cancelled "<c-s-x>") destination.toString
+  let elapsed := (← IO.monoMsNow)-started
+  check (exported.m.prompt.isNone && sameExportState view.m exported.m &&
+    (← IO.FS.readBinFile destination) == wanted.toUTF8 && (← IO.FS.readBinFile actual) == original)
+    "Actual native source export did not write exact dirty graph bytes"
+  snap out "lean-export-complete" exported
+  let rejected ← exportReject give exported destination.toString "already exists"
+  check ((← IO.FS.readBinFile destination) == wanted.toUTF8) "Export clobbered existing destination"
+  snap out "lean-export-refused" rejected
+  let ready ← play give rejected "<esc>"
+  let wrong := out / "bad.gid"
+  let rejected ← exportReject give ready wrong.toString "ending in .lean"
+  check (!(← wrong.pathExists)) "Wrong extension created a file"
+  let ready ← play give rejected "<esc>"
+  let rejected ← exportReject give ready actual.toString "new export file"
+  check ((← IO.FS.readBinFile actual) == original) "Export changed original imported source"
+  let ready ← play give rejected "<esc>"
+  -- Existing platform dialog answer transition, captured exact revision.
+  let simulated := { ready.m with prompt := some (.file (.export_ .leanSource ready.m.documentRevision) "" true) }
+  let fromDialog := Protocol.dialog simulated (.fileChosen (out / "Slim-dialog-export.lean").toString)
+  let (dialogDone,_) ← Outside.syncPass files .none clipboard fromDialog NativeExport.payload
+  check (sameExportState ready.m dialogDone && dialogDone.prompt.isNone &&
+    (← IO.FS.readBinFile (out / "Slim-dialog-export.lean")) == wanted.toUTF8) "Native dialog reply did not publish exact separate export"
+  let stale := out / "stale-export.lean"
+  let (rejected,_) ← Outside.syncPass files .none clipboard
+    {ready.m with exportAsked := some ⟨.leanSource,ready.m.documentRevision+1,stale.toString⟩} NativeExport.payload
+  check (sameExportState ready.m rejected && rejected.prompt.isSome && !(← stale.pathExists)) "Stale export wrote or changed document"
+  -- Corrupt a real authoritative command seal while retaining source bytes.
+  let ids ← get (LeanAuthoritative.rootEntries ready.m.doc)
+  let some owner := ids[1]? | throw (IO.userError "Missing real command")
+  let some record := ready.m.doc.definition? owner | throw (IO.userError "Missing real command record")
+  let (slot,_) ← get (LeanAuthoritative.astSlot record)
+  let some damaged := record.set (slot.take 3 ++ [.key LeanAuthoritative.astSealKey]) (LeanSyntax.natVal 0) |
+    throw (IO.userError "Could not corrupt AST seal")
+  let invalid := ready.m.enact [.write ⟨.cell owner,[]⟩ (some damaged)] false
+  let invalidPath := out / "invalid-ast.lean"
+  let (bad,_) ← Outside.syncPass files .none clipboard
+    {invalid with exportAsked := some ⟨.leanSource,invalid.documentRevision,invalidPath.toString⟩} NativeExport.payload
+  check (sameExportState invalid bad && bad.prompt.isSome && !(← invalidPath.pathExists)) "Malformed compiler graph exported"
+  let graphPath := out / "Slim-native-export.lean.gid"
+  let saved ← enterPath give (← chooseMenu give ready .saveAs) graphPath.toString
+  check (saved.m.file == some graphPath.toString && !saved.m.dirty && sameDoc saved.m.doc ready.m.doc) "Save remains distinct authoritative GID action"
+  let savedExport ← enterPath give (← chooseMenu give saved .exportLean) (out / "Slim-saved-export.lean").toString
+  check (sameExportState saved.m savedExport.m && (← IO.FS.readBinFile (out / "Slim-saved-export.lean")) == wanted.toUTF8)
+    "Export from saved GID changed active filename or state"
+  IO.println s!"Actual native Slim export: {wanted.utf8ByteSize} exact unsaved source bytes, {elapsed}ms path+publish, cancel/retry/stale/AST/path/existing/source refusal, saved GID separate"
+  let mathPath := ws.root / "examples/NumericMath.lean"
+  let mathOriginal ← IO.FS.readFile mathPath
+  let math ← importNumericSource give savedExport mathPath.toString
+  let (edited,_,_) ← editNumericSource give math "def hexAnswer" "0x2A" "0b101010"
+  let shown ← play give edited "<c-[>"
+  let mathOut := out / "NumericMath-native-export.lean"
+  let exported ← enterPath give (← chooseMenu give shown .exportLean) mathOut.toString
+  let expected := mathOriginal.replace "0x2A" "0b101010"
+  check (sameExportState shown.m exported.m && (← IO.FS.readFile mathOut) == expected)
+    "Actual mathematics ordinary export changed graph or source bytes"
+  let (bad,_,_) ← editNumericSource give exported "def adjacent" "0xA" "10"
+  check ((LeanAuthoritative.decodeEditor bad.m.doc).isOk) "Expected a true lexical-boundary negative control"
+  let badPath := out / "invalid-lexical.lean"
+  let rejected ← exportReject give bad badPath.toString "lexical boundary"
+  check (!(← badPath.pathExists) && sameExportState bad.m rejected.m &&
+    (← IO.FS.readFile mathPath) == mathOriginal) "Invalid lexical extent was exported"
+  let undone ← play give (← play give rejected "<esc>") "<c-z>"
+  check (sameDoc undone.m.doc exported.m.doc) "Export failure altered normal Undo history"
+  IO.FS.writeFile (out / "lean-export-verified.txt") "true
+"
+  IO.println "Actual native math export retains exact Unicode/lexeme bytes and original proof; contextual numeral merge rejected locally, normal Undo exact"
+
+/-- Actual native exclusive publisher negative controls. Existing regular,
+hard-link, symbolic-link and dangling-link names (and directories) must
+not be touched. Two concurrent exports of one fresh name allow exactly
+one fully written payload. -/
+unsafe def exportStorage (path : String) (existing : List String) : IO Unit := do
+  let fs := Outside.Files.onDisk
+  for p in existing do
+    check (!(← fs.create p "must not overwrite").isOk) s!"Export clobbered {p}"
+  let a := String.ofList (List.replicate 20000 'a') ++ "\x00é"
+  let b := String.ofList (List.replicate 30000 'b') ++ "π"
+  let first ← IO.asTask (fs.create path a)
+  let second ← IO.asTask (fs.create path b)
+  let p ← IO.ofExcept first.get
+  let q ← IO.ofExcept second.get
+  check (p.isOk != q.isOk) "Concurrent fresh exports did not have exactly one winner"
+  let bytes ← IO.FS.readBinFile path
+  check (bytes == (if p.isOk then a else b).toUTF8) "Fresh export visible bytes were partial or mixed"
+  IO.println "Exclusive publication: regular, hardlink, symlink, dangling symlink and directory rejected; concurrent fresh output exact, one winner"
+
 /-- Isolate one ordinary source open through the actual native AsyncEval
     host, without retaining earlier source documents in a regression stack. -/
 unsafe def openBench (absolute : String) : IO Unit := do
@@ -1505,6 +1645,10 @@ unsafe def main (args : List String) : IO Unit := do
     Progred.NativeCheck.worker input output
   else if let ["--trusted-equation-swap-worker", input, output, owner, left, right, revision] := args then
     Progred.NativeEquationSwap.worker input output owner left right revision
+  else if let "--lean-export-paths" :: path :: existing := args then
+    Progred.NativeSourceWorkspaceCheck.exportStorage path existing
+  else if let ["--lean-export-only", root, out] := args then
+    Progred.NativeSourceWorkspaceCheck.exportOnly root out
   else if let ["--equation-swap-only", root, out] := args then
     Progred.NativeSourceWorkspaceCheck.swapOnly root out
   else if let ["--proof-goals-only", root, out] := args then

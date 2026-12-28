@@ -2722,6 +2722,184 @@ private unsafe def checkLibraryAttach (rt : Run.Runtime) (out : System.FilePath)
   IO.FS.writeFile consumerPath consumerBytes
   IO.println "Static library attach: actual disk source authoring, cross-document live projection, readonly source browser, exact history, negative guards, reload and persistence passed"
 
+private unsafe def checkLibraryExport (rt : Run.Runtime) (out : System.FilePath) : IO Unit := do
+  let check (ok : Bool) (message : String) : IO Unit := unless ok do throw (IO.userError message)
+  let clipboard ← Outside.Clipboard.inMemory
+  let payload : Outside.ExportPayload := fun m kind => match kind with
+    | .staticLibrary id => pure (StaticLibrary.exportPayload m id)
+    | .leanSource => pure (.error "Not a source export")
+  let give := Outside.edits rt (← IO.mkRef {}) (← IO.mkRef []) (← IO.mkRef {})
+    Outside.Files.onDisk .none clipboard payload
+  let play (w : Boxed.Window) (keys : String) : IO Boxed.Window := do
+    let mut w := w.sent
+    for event in script keys do
+      let (next, problems) ← played give w [event]
+      for problem in problems ++ wrong next do throw (IO.userError s!"{keys} — {problem}")
+      w := next
+    return w
+  let text (w : Boxed.Window) := String.intercalate "\n" (w.presented.pieces.flatMap fun p => plainOf p.fitted.placed)
+  let cwd ← IO.currentDir
+  let base := if out.isAbsolute then out else cwd / out
+  -- Fresh-only publication remains part of repeated routine smoke, without
+  -- deleting or replacing any previous evidence.
+  let dir := base / ("run-" ++ (← CellId.new).hex)
+  IO.FS.createDirAll dir
+  let workingPath := (dir / "working-notebook.gid").toString
+  let exportPath := (dir / "Stop.library.gid").toString
+  let existingPath := (dir / "existing.gid").toString
+  let stalePath := (dir / "stale.gid").toString
+  let snap (name : String) (w : Boxed.Window) : IO Unit :=
+    IO.FS.writeFile (dir / (name ++ "-scene.json")) (WebWire.resetPacket w.scene Editor.paper).compress
+  let choose (w : Boxed.Window) (path : String) : IO Boxed.Window :=
+    play w ("<c-a> " ++ path.replace " " " <space> " ++ " <enter>")
+  let click (w : Boxed.Window) (target : Boxed.Target) : IO Boxed.Window := do
+    let some (p,room) := w.laid.roomOf target | throw (IO.userError "Missing actual export/menu/browser control")
+    let at_ : Point := ⟨p.x+room.width.half,p.y⟩
+    check (w.laid.targetAt at_ == some target) "Export pointer hit unintended target"
+    play w (tap at_)
+  let sameSnapshot (a b : Model) :=
+    sameDocument a.doc b.doc && a.extraLib.val == b.extraLib.val &&
+    a.documentSources == b.documentSources && a.layouts.val == b.layouts.val &&
+    a.projectionErrors.val == b.projectionErrors.val && a.results == b.results &&
+    a.folds == b.folds && a.selection == b.selection && a.focus == b.focus &&
+    a.undo.length == b.undo.length && a.redo.length == b.redo.length &&
+    a.dirty == b.dirty && a.stepsFromSave == b.stepsFromSave &&
+    a.file == b.file && a.documentRevision == b.documentRevision
+  let blank := (← Outside.given give (unseen {nativeLibraries := true,nativeExport := true})).1.sent
+  let raw ← play blank (r#"%1100,760 <tab> <enter> "Trail <space> survey <enter> <enter> { "# ++
+    r#"stop <enter> "Creek <space> crossing <enter> <enter> minutes <enter> 30 <enter> "# ++
+    r#"<enter> gear <enter> [ "Tripod <enter> <enter> "Tape <enter> <c-u> <c-u>"#)
+  let authored ← play raw "<c-s-d> Stop <enter> <c-s-r>"
+  let some first := authored.m.selection.map (·.path) | throw (IO.userError "No first instance")
+  let some id := (authored.m.at? first).bind Value.kind? | throw (IO.userError "No authored local kind")
+  let some definition := authored.m.doc.definition? id | throw (IO.userError "No authored definition")
+  let some (.list fields) := definition.field? Kinds.fields | throw (IO.userError "No declared fields")
+  let [.cell gear,.cell minutes,.cell stop] := fields.toList.map Prod.snd | throw (IO.userError "No declared field identities")
+  check (!authored.m.can .exportLibrary) "Do not silently infer a kind from a selected inline instance"
+  let saved ← choose (← play authored "<c-s>") workingPath
+  let workingBytes ← IO.FS.readFile workingPath
+  check (!saved.m.dirty && saved.m.file == some workingPath) "Original working notebook saved"
+  let working ← play saved (r#"<enter> ( <c-enter> { note <enter> "Unrelated <space> private <enter> <c-u> <c-u>"#)
+  let some unrelatedPath := working.m.selection.map (·.path) | throw (IO.userError "Unrelated authored reference missing")
+  let some (.cell unrelatedId) := working.m.at? unrelatedPath | throw (IO.userError "Expected actual unrelated local definition")
+  check ((working.m.doc.definition? unrelatedId).isSome && working.m.doc.definition? id == some definition &&
+    working.m.dirty && working.m.doc.cells.size > 4)
+    s!"Independent authored local data remains in working notebook: {text working}"
+  snap "01-working-notebook" working
+  let point ← firstTextPoint working (.text "Creek crossing")
+  let focused ← play working (tap point ++ " <c-s-p>")
+  check (focused.m.focus.any (·.place == ⟨.cell id, []⟩) &&
+    StaticLibrary.target? focused.m == some id && focused.m.can .exportLibrary)
+    "Navigate to the real local kind before exporting its definition"
+  snap "02-definition" focused
+
+  -- Actual File menu action names the selected definition and captures
+  -- exact current graph revision before the user gives a destination.
+  let menu ← play focused "<f10>"
+  let some row := (Menu.all.head?.map (·.commands)).getD [] |>.findIdx? (· == .exportLibrary)
+    | throw (IO.userError "Export library menu command missing")
+  let request ← click menu (.menu (Menu.entryTag + row))
+  check (match request.m.prompt with
+    | some (.path (.export_ (.staticLibrary cell) rev) field _) =>
+      cell == id && rev == focused.m.documentRevision && field.text.endsWith "Stop.library.gid"
+    | _ => false) "Export File action captures stable definition and exact graph revision"
+  snap "03-export-path" request
+  let exported ← choose request exportPath
+  check (sameSnapshot exported.m focused.m && exported.m.prompt.isNone && exported.m.exportAsked.isNone &&
+    (← IO.FS.readFile workingPath) == workingBytes) "Export never changes active graph, file, history, dirty state, projection cache or working bytes"
+  let bytes ← IO.FS.readFile exportPath
+  let .ok extracted := GidText.load [] bytes | throw (IO.userError "Exported standalone GID not readable with stable explicit IDs")
+  check (extracted.root.isNone && extracted.cells.size == 4 &&
+    [id,gear,minutes,stop].all (fun c => extracted.definition? c == working.m.doc.definition? c) &&
+    extracted.definition? unrelatedId == none && (LibraryAttach.validate extracted).isOk)
+    "Export rootless GID contains exactly original kind, three field IDs and the layout, not instances or unrelated definitions"
+  snap "04-exported-definition-unchanged" exported
+
+  IO.FS.writeFile existingPath "do not clobber"
+  let refuse (w : Boxed.Window) (path reason : String) : IO Boxed.Window := do
+    let refused ← choose (← play w "<c-s-w>") path
+    let error := match refused.m.prompt with | some (.path (.export_ (.staticLibrary _) _) _ e) => e | _ => none
+    check (sameSnapshot refused.m w.m && error.any (·.contains reason))
+      s!"Expected fresh-only export refusal ({reason}): {error}"
+    let canceled ← play refused "<esc>"
+    check (sameSnapshot canceled.m w.m && canceled.m.prompt.isNone) "Cancel export failure retains active graph"
+    return canceled
+  let exported ← refuse exported existingPath "already exists"
+  check ((← IO.FS.readFile existingPath) == "do not clobber") "Existing destination bytes never overwritten"
+  let exported ← refuse exported exportPath "already exists"
+  check ((← IO.FS.readFile exportPath) == bytes) "The exported file itself is never silently replaced"
+  let exported ← refuse exported workingPath "not the active document"
+  check ((← IO.FS.readFile workingPath) == workingBytes) "Active working file cannot become export destination"
+  let pending ← play exported "<c-s-w>"
+  let some (.path (.export_ (.staticLibrary target) rev) _ _) := pending.m.prompt
+    | throw (IO.userError "Pending exact export request missing")
+  let some focus := pending.m.focus | throw (IO.userError "No local definition focus")
+  let some changed := pending.m.write [.set (focus.path ++ [.key Kinds.name]) (.text "Changed after request")]
+    | throw (IO.userError "Cannot stage exact stale revision test")
+  let (refused,_) ← Outside.syncPass Outside.Files.onDisk .none clipboard
+    {changed with exportAsked := some ⟨.staticLibrary target,rev,stalePath⟩} payload
+  check (! (← (System.FilePath.mk stalePath).pathExists) && sameDocument refused.doc changed.doc &&
+    refused.documentRevision == changed.documentRevision &&
+    (match refused.prompt with | some (.path (.export_ _ _) _ e) => e.any (·.contains "document changed") | _ => false))
+    "Stale captured revision cannot export a later graph or create the requested file"
+  let returned ← play exported "<c-[> <c-s>"
+  check (!returned.m.dirty && returned.m.file == some workingPath &&
+    returned.m.doc.definition? unrelatedId == working.m.doc.definition? unrelatedId)
+    "Unused working definition remains ordinary authored notebook data"
+
+  let consumer ← play returned (r#"<c-n> <tab> <enter> "Trip <space> plan <enter>"#)
+  let attached ← choose (← play consumer "<c-s-a>") exportPath
+  let adding ← play attached "<enter> Stop <enter>"
+  let some item := adding.m.selection.map (·.path.dropLast) | throw (IO.userError "No actual imported instance")
+  check (adding.m.at? item == some (Value.ofKind id []) &&
+    adding.m.selection.map (·.path) == some (item ++ [.key gear]))
+    "Fresh consumer instantiates the same stable kind and live fields"
+  let gearFilled ← play adding r#"[ "Radio <enter> <c-u>"#
+  let point ← placedMarkPoint gearFilled (fun mark => mark.stop?.any (fun o => o.path == item ++ [.key minutes] && o.kind == .hole))
+  let filled ← play gearFilled (tap point ++ r#" 45 <tab> "Overlook <enter>"#)
+  check (filled.m.at? (item ++ [.key gear]) == some (Value.listOf [.text "Radio"]) &&
+    filled.m.at? (item ++ [.key minutes]) == some (.u64 45) &&
+    filled.m.at? (item ++ [.key stop]) == some (.text "Overlook") &&
+    filled.m.doc.definition? id == none && (text filled).contains "gear:" &&
+    !(filled.m.extraLib.val.any (·.1 == unrelatedId)))
+    "Exported projection works through real graph parts, with no unrelated source definitions copied"
+  snap "05-consumer" filled
+
+  let browser ← play filled "<c-l>"
+  let libraries ← click browser (.prompt Model.browserLibraries)
+  let some libRow := (Graph.rows libraries.m .libraries).findIdx? (fun row =>
+    match row.target with | .inspect (.libraryFile path) => path == exportPath | _ => false)
+    | throw (IO.userError "Exported library source row absent")
+  let lib ← click libraries (.prompt (Model.browserRow+libRow))
+  let some kindRow := (Graph.rows lib.m (.libraryFile exportPath)).findIdx? (fun row => row.cell == some id)
+    | throw (IO.userError "Exported definition row absent")
+  let inspected ← click lib (.prompt (Model.browserRow+kindRow))
+  let readonly ← click inspected (.prompt Model.browserRow)
+  check (readonly.m.focus.any (·.place == ⟨.cell id,[]⟩) && !readonly.m.can .exportLibrary) "Readonly imported definition cannot be re-exported as local authority"
+  let unchanged ← play readonly "<c-s-w>"
+  check (sameSnapshot unchanged.m readonly.m && unchanged.m.prompt.isNone) "Readonly native export shortcut is inert"
+  let returned ← play unchanged "<c-[>"
+  -- Actual local definition in a consuming notebook may export, but
+  -- never to its attached library path, even if that file went missing.
+  let localDef ← play returned (r#"<c-u> <enter> ( <c-enter> "Local <space> note <enter> <c-u>"#)
+  check ((StaticLibrary.target? localDef.m).isSome && localDef.m.can .exportLibrary) s!"Local consumer definition missing: {text localDef}"
+  let away := dir / "library-away.gid"
+  IO.FS.rename exportPath away
+  let refused ← refuse localDef exportPath "not the active document"
+  let absent ← System.FilePath.pathExists exportPath
+  IO.FS.rename away exportPath
+  check (!absent && sameSnapshot refused.m localDef.m && (← IO.FS.readFile exportPath) == bytes)
+    "Fresh-only writer still must not recreate a missing attached library path"
+  let declaredOnlyPath := (dir / "not-yet-loaded.gid").toString
+  let .ok declaredOnlyDoc := LibraryAttach.appended working.m.doc declaredOnlyPath |
+    throw (IO.userError "Expected declared-only static path fixture")
+  let declaredOnly : Model := {doc := declaredOnlyDoc,nativeLibraries := true,nativeExport := true}
+  check ((← Outside.exportPathProblem declaredOnly ⟨.staticLibrary id,declaredOnly.documentRevision,declaredOnlyPath⟩).isSome &&
+    declaredOnly.documentSources.isEmpty && !(← (System.FilePath.mk declaredOnlyPath).pathExists))
+    "Protect a declared static path even before anything was loaded from it"
+  IO.println s!"Static library export: exact selected local definition closure, actual fresh disk File action, readonly/history/cache, no-clobber/stale/protected paths, native reuse all passed ({dir})"
+
+
 private def checkLayoutExpression (check : Bool → String → IO Unit) (text : Boxed.Window → String)
     (play : Boxed.Window → String → IO Boxed.Window) (blank : Boxed.Window)
     (out : Option System.FilePath := none) : IO Unit := do
@@ -3422,7 +3600,8 @@ unsafe def main (args : List String) : IO Unit := do
   if words.head? == some "smoke" then
     unless args == ["smoke"] do throw (IO.userError "Usage: progred_play smoke")
     smoke rt give (← start)
-    return ← checkLibraryAttach rt ".lake/build/library-smoke"
+    checkLibraryAttach rt ".lake/build/library-smoke"
+    return ← checkLibraryExport rt ".lake/build/library-export-smoke"
   if words.head? == some "fuzz" then
     let numbers := words.filterMap (·.toNat?)
     let runs := numbers.headD 100
@@ -3478,6 +3657,8 @@ unsafe def main (args : List String) : IO Unit := do
     return
   if words.head? == some "library-test" then
     return ← checkLibraryAttach rt ((words[1]?.map System.FilePath.mk).getD ".lake/build/library-evidence")
+  if words.head? == some "library-export-test" then
+    return ← checkLibraryExport rt ((words[1]?.map System.FilePath.mk).getD ".lake/build/library-export-evidence")
   if ["kind-test", "reorder-test", "context-test", "starter-test", "layout-test"].contains (words.headD "") then
     let check (ok : Bool) (message : String) : IO Unit := unless ok do throw (IO.userError message)
     let play (w : Boxed.Window) (keys : String) : IO Boxed.Window := do

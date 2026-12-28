@@ -1138,6 +1138,18 @@ theorem perform_valid (r : Model.Reading) (m : Model) (c : Command) (hmenu : m.m
     cases m.file with
     | some _ => exact ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun ho => ho⟩
     | none => exact ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun _ => Or.inl hmenu⟩
+  | exportLean =>
+    simp only [Model.perform]
+    split
+    · exact ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun _ => Or.inl hmenu⟩
+    · exact ValidStep.refl m
+  | exportLibrary =>
+    simp only [Model.perform]
+    split
+    · split
+      · exact ValidStep.refl m
+      · exact ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun _ => Or.inl hmenu⟩
+    · exact ValidStep.refl m
   | saveAs =>
     exact ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun _ => Or.inl hmenu⟩
   | undo => exact (undone_valid m).trans_silent (restStepped_silent r m.undone)
@@ -1695,7 +1707,7 @@ theorem promptAccepted_valid (m : Model) (p : Prompt) (hp : m.prompt = some p) :
       refine ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, ?_, ?_⟩
       · intro _ hpn _; rw [hp] at hpn; cases hpn
       · intro _; exact Or.inr rfl
-    | save | saveAs | undo | redo | cut | copy | paste | attachLibrary | reloadLibraries
+    | save | saveAs | exportLean | exportLibrary | undo | redo | cut | copy | paste | attachLibrary | reloadLibraries
     | goBack | goDefinition | fieldDefinition | findUses | browseCells | appendNat | swapEquations | browseOutline | checkLean | defineKind | createProjectionStarter | editKind | moveEarlier | moveLater
     | selectParent | selectAll | collapse | expand | toggleProjection | presetAll | presetPlain | presetRaw | openBeside | splitPane | switchPane =>
       refine ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, ?_, ?_⟩

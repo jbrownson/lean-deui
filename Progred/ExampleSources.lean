@@ -16,5 +16,8 @@ def Progred.Example.source : Progred.Example → String
   | .editorSource => Progred.Embedded.editorSource
   | .programmableSlice => Progred.Embedded.programmableSlice
   | .adaptiveSlice => Progred.Embedded.adaptiveSlice
+  | .layerStrategy => Progred.Embedded.layerStrategy
+  | .regionStrategy => Progred.Embedded.regionStrategy
+  | .clearanceStudy => Progred.Embedded.clearanceStudy
   | .idealTimeline => Progred.Embedded.idealTimeline
   | .wovenOrb => Progred.Embedded.wovenOrb

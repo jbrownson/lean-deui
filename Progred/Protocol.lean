@@ -114,6 +114,27 @@ def saved (m : Model) (path : String) (result : Except String Unit) : Model :=
   | .ok () => { m with stepsFromSave := some 0, typingRun := false, file := some path, prompt := none, saveAsked := none }
   | .error e => { m with prompt := some (.path .save (.of path) (some e)), saveAsked := none }
 
+/-- Export writes a separate artifact. It never changes the active
+graph's saved identity, dirty state, or checked/read history. -/
+def exported (m : Model) (request : ExportRequest) (result : Except String Unit) : Model :=
+  match result with
+  | .ok () => { m with prompt := none, exportAsked := none }
+  | .error problem =>
+    { m with prompt := some (.path (.export_ request.kind request.revision) (.of request.path) (some problem)), exportAsked := none }
+
+theorem exported_readOnly (m : Model) (req : ExportRequest) (r : Except String Unit) :
+    (exported m req r).doc = m.doc ∧ (exported m req r).file = m.file ∧
+    (exported m req r).stepsFromSave = m.stepsFromSave ∧ (exported m req r).undo = m.undo ∧
+    (exported m req r).redo = m.redo ∧ (exported m req r).documentRevision = m.documentRevision := by
+  cases r <;> exact ⟨rfl,rfl,rfl,rfl,rfl,rfl⟩
+
+theorem exported_preservesRead (m : Model) (req : ExportRequest) (r : Except String Unit) :
+    (exported m req r).toRead = m.toRead ∧
+    (exported m req r).checkAsked = m.checkAsked ∧
+    (exported m req r).typingRun = m.typingRun ∧
+    (exported m req r).stale = m.stale := by
+  cases r <;> exact ⟨rfl,rfl,rfl,rfl⟩
+
 /-- The bytes to send and how to handle the answer belong to one
 snapshot, taken after any paste and dialog answers in this batch. -/
 def save (m : Model) (path : String) : String × (Except String Unit → Model) :=
@@ -206,7 +227,7 @@ def exampleOpened (m : Model) (result : Except String Document) : Model :=
   | .error _ => { m with openAsked := none }
   | .ok doc =>
     let fresh := (m.opened doc none).change (.preset .all)
-    { fresh with prompt := none, openAsked := none, saveAsked := none, drag := none, scrub := none }
+    { fresh with prompt := none, openAsked := none, saveAsked := none, exportAsked := none, drag := none, scrub := none }
 
 /-- Apply the outcome of reading raw `.gid` text from `path`, parsing it purely
 with `GidText.load`. -/

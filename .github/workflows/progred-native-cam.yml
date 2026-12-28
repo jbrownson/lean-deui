@@ -59,6 +59,9 @@ jobs:
           .lake/build/bin/slicing_graph_check examples/programmable-slice.gid 2>&1 | tee native-cam-evidence/slicing-graph.log
           .lake/build/bin/slicing_editor_check native-cam-evidence/additive 2>&1 | tee native-cam-evidence/slicing-editor.log
           .lake/build/bin/slicing_editor_check adaptive native-cam-evidence/adaptive 2>&1 | tee native-cam-evidence/adaptive-editor.log
+          .lake/build/bin/slicing_editor_check strategy native-cam-evidence/strategy 2>&1 | tee native-cam-evidence/strategy-editor.log
+          .lake/build/bin/slicing_editor_check region native-cam-evidence/region 2>&1 | tee native-cam-evidence/region-editor.log
+          .lake/build/bin/slicing_editor_check clearance native-cam-evidence/clearance 2>&1 | tee native-cam-evidence/clearance-editor.log
           .lake/build/bin/progred_play examples/nonogram.gid choice-test 49 2>&1 | tee native-cam-evidence/scalar-choice.log
           .lake/build/bin/progressive_input_check examples/fidget-cube.gid 2>&1 | tee native-cam-evidence/progressive.log
           .lake/build/bin/native_exact_field_check 2>&1 | tee native-cam-evidence/native-exact-field.log

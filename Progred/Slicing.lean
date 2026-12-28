@@ -592,6 +592,244 @@ def sampleScheduledLevels (f : CAD.Field) (halfExtent : Float) (intervals policy
     | throw "Sample layer index is out of range."
   squareSliceLevels f halfExtent slab.sampleZ intervals policy levels
 
+/-- Independent, explicit per-layer strategy parameters. The author can
+construct a different immutable value for each index. No material, nozzle
+or machine parameters are inferred. -/
+structure LayerStrategy where
+  levels : List Float
+  hatchIndex : Nat
+  hatch : Hatch
+  intervals : Nat
+  policy : ContourPolicy
+
+abbrev LayerStrategyResult := Except String LayerStrategy
+
+/-- Validate before sampling. The original complete value is returned
+unchanged on success: no sorting, default substitution or angle rounding. -/
+def LayerStrategy.validate (s : LayerStrategy) : LayerStrategyResult :=
+  if s.levels.isEmpty || s.levels.length > 16 || !s.levels.all CAD.finite then
+    .error "Layer strategy needs 1..16 finite field levels."
+  else if s.hatchIndex ≥ s.levels.length then
+    .error "Layer strategy hatch contour index is out of range."
+  else if !s.hatch.valid then
+    .error "Layer strategy hatch spacing, angle or phase is invalid."
+  else if s.intervals == 0 || s.intervals > 256 then
+    .error "Layer strategy grid intervals must be 1..256."
+  else .ok s
+
+theorem LayerStrategy.validate_exact (s accepted : LayerStrategy)
+    (h : s.validate = .ok accepted) : accepted = s := by
+  unfold validate at h
+  split at h
+  · contradiction
+  split at h
+  · contradiction
+  split at h
+  · contradiction
+  split at h
+  · contradiction
+  · exact (Except.ok.inj h).symm
+
+/-- Ordinary graph constructor. Each authored strategy input retains its
+own meaning and exact value, including the unrounded Float parameters. -/
+def makeLayerStrategy (levels : List Float) (index : Nat) (spacing angle phase : Float)
+    (intervals policy : Nat) : LayerStrategyResult :=
+  match ContourPolicy.ofNat policy with
+  | .error e => .error e
+  | .ok p => (⟨levels,index,⟨spacing,angle,phase⟩,intervals,p⟩ : LayerStrategy).validate
+
+theorem makeLayerStrategy_exact (levels : List Float) (index : Nat)
+    (spacing angle phase : Float) (intervals policy : Nat) (s : LayerStrategy)
+    (h : makeLayerStrategy levels index spacing angle phase intervals policy = .ok s) :
+    s.levels = levels ∧ s.hatchIndex = index ∧ s.hatch.spacing = spacing ∧
+      s.hatch.angle = angle ∧ s.hatch.phase = phase ∧ s.intervals = intervals := by
+  unfold makeLayerStrategy at h
+  split at h
+  · contradiction
+  · have exact := LayerStrategy.validate_exact _ _ h
+    rw [exact]
+    exact ⟨rfl,rfl,rfl,rfl,rfl,rfl⟩
+
+/-- A successful graph constructor retains the explicitly chosen
+contour ambiguity policy as well as every numeric input. -/
+theorem makeLayerStrategy_policy (levels : List Float) (index : Nat)
+    (spacing angle phase : Float) (intervals policy : Nat) (s : LayerStrategy)
+    (h : makeLayerStrategy levels index spacing angle phase intervals policy = .ok s) :
+    ContourPolicy.ofNat policy = .ok s.policy := by
+  cases hp : ContourPolicy.ofNat policy with
+  | error e => simp [makeLayerStrategy,hp] at h
+  | ok p =>
+    simp only [makeLayerStrategy,hp] at h
+    have exact := LayerStrategy.validate_exact _ _ h
+    rw [exact]
+
+/-- A sampled observation owns the exact strategy and selected slab.
+Hatch failure is kept explicitly alongside sampled contours so an open,
+clipped or branching region can still be inspected without inventing paths. -/
+structure LayerObservation where
+  strategy : LayerStrategy
+  slab : LayerSlab
+  levels : List LevelSlice
+  hatchPaths : CAD.PathAnswer
+
+abbrev LayerObservationResult := Except String LayerObservation
+
+def invalidLayerObservation (message : String) : LayerObservationResult := .error message
+
+/-- Compose one authored parameter value with a selected boundary slab.
+Both the actual sample and the chosen hatch are computed once within
+this observation. A direct caller's invalid strategy/slab also fails. -/
+def observeLayer (f : CAD.Field) (halfExtent : Float) (schedule : LayerScheduleResult)
+    (index : Nat) (strategy : LayerStrategyResult) : LayerObservationResult := do
+  let s ← (← strategy).validate
+  let some slab := (← schedule)[index]?
+    | throw "Sample layer index is out of range."
+  if ![slab.lower,slab.upper,slab.sampleZ].all CAD.finite ||
+      !(slab.lower < slab.sampleZ && slab.sampleZ < slab.upper) then
+    throw "Invalid selected layer slab."
+  let levels ← sampleLevels s.policy f
+    ⟨-halfExtent,halfExtent,-halfExtent,halfExtent,slab.sampleZ,s.intervals,s.intervals⟩ s.levels
+  let chosen ← levelSliceAt (.ok levels) s.hatchIndex
+  return ⟨s,slab,levels,hatch chosen s.hatch⟩
+
+/-- The contour rows of an observation are useful independently of its
+hatch. A failed hatch does not erase observed contours. -/
+def observedContourPaths (observation : LayerObservationResult) : CAD.PathAnswer := do
+  let layer ← observation
+  levelContours (.ok layer.levels)
+
+/-- The chosen independent hatch rows, without any implicit contour
+insertion or joining. -/
+def observedHatchPaths (observation : LayerObservationResult) : CAD.PathAnswer := do
+  let layer ← observation
+  layer.hatchPaths
+
+/-- Ordered field-level contours followed by separately chosen hatch.
+The checked path boundary forbids invented joins or partial success. -/
+def observedLayerPaths (observation : LayerObservationResult) : CAD.PathAnswer :=
+  appendPaths (observedContourPaths observation) (observedHatchPaths observation)
+
+/-- The combined convenience function is exactly ordered composition of
+the independently available component path values. -/
+theorem observedLayerPaths_components (observation : LayerObservationResult) :
+    observedLayerPaths observation =
+      appendPaths (observedContourPaths observation) (observedHatchPaths observation) := rfl
+
+/-- An explicit planar drawing boundary. Preserve at most eight ordered
+path groups and their independent rows; check combined finite/budget
+constraints and refuse mixed planes or off-window points rather than
+silently clipping supplied path values. This is not an overlap test. -/
+def checkedPlanarGroups (halfExtent : Float)
+    (answers : List CAD.PathAnswer) : Except String (List CAD.Rows) := do
+  if !CAD.finite halfExtent || !(halfExtent > 0) ||
+      !CAD.finite (124/halfExtent) || !(124/halfExtent > 0) then
+    throw "Invalid planar group preview extent."
+  if answers.isEmpty || answers.length > 8 then
+    throw "Planar preview needs 1..8 ordered path groups."
+  let rows ← collectPaths answers
+  if let some p := rows.findSome? List.head? then
+    if !rows.all (fun row => row.all (fun q => q.z == p.z)) then
+      throw "Path groups must share one sample plane."
+  if !rows.all (fun row => row.all (fun q => q.x.abs ≤ halfExtent && q.y.abs ≤ halfExtent)) then
+    throw "A path is outside the planar preview extent."
+  answers.mapM id
+
+/-- A selected sample height for ordinary graph arithmetic. Invalid
+schedule/index/slab has no numerical sample: downstream checked
+geometric constructors refuse the nonfinite result. -/
+def scheduledCenter (schedule : LayerScheduleResult) (index : Nat) : Float :=
+  match schedule with
+  | .error _ => 0/0
+  | .ok slabs =>
+    match slabs[index]? with
+    | none => 0/0
+    | some slab =>
+      if [slab.lower,slab.upper,slab.sampleZ].all CAD.finite &&
+          slab.lower < slab.sampleZ && slab.sampleZ < slab.upper then slab.sampleZ
+      else 0/0
+
+/-- An authored half-open index band, independent of nominal geometry.
+No adjustment is applied outside it. The document decides whether
+the range is valid for its current explicit schedule. -/
+def bandAdjustment (start stop index : Nat) (value : Float) : Float :=
+  if start ≤ index ∧ index < stop then value else 0
+
+theorem bandAdjustment_outside (start stop index : Nat) (value : Float)
+    (h : index < start ∨ stop ≤ index) :
+    bandAdjustment start stop index value = 0 := by
+  unfold bandAdjustment
+  split
+  · omega
+  · rfl
+
+theorem bandAdjustment_inside (start stop index : Nat) (value : Float)
+    (lo : start ≤ index) (hi : index < stop) :
+    bandAdjustment start stop index value = value := by
+  simp [bandAdjustment,lo,hi]
+
+/-- Closed regular polygon in a sample plane, with explicit side count.
+The tangent form uses the requested radius as the chord-minimum radius
+(in exact circular geometry), not the vertex radius. This avoids
+confusing ordinary inscribed chord sagitta with requested clearance.
+Floating-point coordinates and sampled ideal envelopes are still
+numerical approximations, not a manufactured fit guarantee. -/
+private def regularCirclePaths (radius z : Float) (sides : Nat) (tangent : Bool) : CAD.PathAnswer := do
+  if ![radius,z].all CAD.finite || !(radius > 0) || sides < 8 || sides > 512 then
+    throw "Circle needs positive finite radius, finite z and 8..512 sides."
+  let pi : Float := 3.141592653589793
+  let vertexRadius := if tangent then radius/(Float.cos (pi/sides.toFloat)) else radius
+  let points := (List.range sides).map fun i =>
+    let angle := 2*pi*i.toFloat/sides.toFloat
+    (⟨vertexRadius*Float.cos angle,vertexRadius*Float.sin angle,z⟩ : CAD.Point)
+  let some first := points.head? | throw "No circular path points."
+  CAD.checkedRows [points ++ [first]]
+
+def circlePaths (radius z : Float) (sides : Nat) : CAD.PathAnswer :=
+  regularCirclePaths radius z sides false
+
+def tangentCirclePaths (minimumRadius z : Float) (sides : Nat) : CAD.PathAnswer :=
+  regularCirclePaths minimumRadius z sides true
+
+/-- Conservative radial separation of two actual regular centreline
+polygons: the enclosing inner polygon's furthest vertex lies inside
+the inscribed outer polygon's nearest chord. This is a numerical
+centreline nesting check, not envelope non-overlap or physical fit. -/
+def nestedCircularCenterlines (innerMinimum outerVertex : Float) (sides : Nat) : Bool :=
+  if ![innerMinimum,outerVertex].all CAD.finite ||
+      !(innerMinimum > 0) || !(outerVertex > 0) || sides < 8 || sides > 512 then false
+  else
+    let c := Float.cos (3.141592653589793/sides.toFloat)
+    let outerChord := outerVertex*c
+    let innerVertex := innerMinimum/c
+    CAD.finite innerVertex && CAD.finite outerChord && innerVertex < outerChord
+
+/-- Return actual straight segments whose ideal round projected envelope
+intersects the interior of the protected circle. This is a numerical
+planar geometry predicate for a stipulated radius, not a clearance or
+physical extrusion guarantee. Tangency is not counted as interior
+intersection; stationary visits are included. No bridging rows. -/
+def circleEnvelopeIntersections (targetRadius envelope : Float) (paths : CAD.PathAnswer) :
+    Except String (List CAD.Segment) := do
+  let limit := targetRadius+envelope
+  let limitSquared := limit*limit
+  if ![targetRadius,envelope,limit,limitSquared].all CAD.finite ||
+      !(targetRadius > 0) || !(envelope > 0) || !(limitSquared > 0) then
+    throw "Invalid protected circle or ideal envelope radius."
+  let rows ← CAD.checkedRows (← paths)
+  let some first := rows.findSome? List.head? | return []
+  if !rows.all (fun row => row.all (fun p => p.z == first.z)) then
+    throw "Circle review requires one sample plane."
+  let center : CAD.Point := ⟨0,0,first.z⟩
+  let mut overlaps := #[]
+  for segment in CAD.pathSegments rows do
+    let d := center.segmentDistanceSquared segment.start segment.stop
+    if !CAD.finite d then throw "Nonfinite circle distance."
+    if d < limitSquared then overlaps := overlaps.push segment
+  return overlaps.toList
+
+def circleEnvelopeIntrusions (targetRadius envelope : Float) (paths : CAD.PathAnswer) :
+    Except String Nat := List.length <$> circleEnvelopeIntersections targetRadius envelope paths
+
 /-- Build a bounded list of layer slabs. The final slab clips to top and
 samples its own midpoint. These are geometric sample levels, not
 instructions about layer/nozzle settings. -/

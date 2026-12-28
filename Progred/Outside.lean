@@ -887,6 +887,8 @@ goes wrong reading or writing one is said, in a line. -/
 structure Files where
   read : String → IO (Except String String)
   write : String → String → IO (Except String Unit)
+  /-- Publication may only create a fresh path; no replace race. -/
+  create : String → String → IO (Except String Unit)
   /-- Real paths on disk (including aliases/symlinks); virtual fixtures
   may provide their own identity function. -/
   canonical : String → IO (Except String String) :=
@@ -899,10 +901,14 @@ def problemOf (e : IO.Error) : String := ((toString e).splitOn "\n").headD ""
 @[extern "progred_replace_file"]
 private opaque replaceFile (path text : @& String) : IO Unit
 
+@[extern "progred_create_file"]
+private opaque createFile (path text : @& String) : IO Unit
+
 def Files.onDisk : Files where
   read path := try return .ok (← IO.FS.readFile path) catch e => return .error (problemOf e)
   write path text := try return .ok (← replaceFile path text) catch e => return .error (problemOf e)
   canonical path := try return .ok (← IO.FS.realPath path).toString catch e => return .error (problemOf e)
+  create path text := try return .ok (← createFile path text) catch e => return .error (problemOf e)
 
 /-- Files that are only a place in memory, for running with no disk to
 write on. One that was never written reads as `else_`, if that's given. -/
@@ -915,7 +921,11 @@ def Files.inMemory (else_ : Option String := none) : IO Files := do
       | none => return .error s!"no file {path}"
     write := fun path text => do
       held.modify fun files => (path, text) :: files.filter (·.1 != path)
-      return .ok () }
+      return .ok ()
+    create := fun path text =>
+      held.modifyGet fun files =>
+        if (files.lookup path).isSome then (.error "Export destination already exists; choose a new file",files)
+        else (.ok (), (path,text)::files) }
 
 /-- The platform's dialogs, or none. `file` asks for a file, to save to or
 to open, starting from a folder or file, and says whether it could be
@@ -1102,10 +1112,71 @@ def loadDocumentLibraries (files : Files) (path : String) (doc : Document)
     return snapshot
    : LibraryLoad _).run
 
+/-- Independent payload producer injected by the host. Generic rendering
+and file transport do not execute or know the Lean compiler. -/
+abbrev ExportPayload := Model → ExportKind → IO (Except String String)
+
+def unavailableExport : ExportPayload := fun _ _ => pure (.error "This export is unavailable in this host")
+
+private def absoluteFile (p : String) : IO System.FilePath := do
+  let f : System.FilePath := p
+  if f.isAbsolute then return f
+  return (← IO.currentDir) / f
+
+/-- Resolve actual existing parent aliases even for a fresh filename.
+Virtual test/missing paths fall back to their absolute lexical names;
+on-disk fresh-only publication still refuses any existing entry. -/
+private def exportCanonical (p : String) : IO String := do
+  let f ← absoluteFile p
+  try return (← IO.FS.realPath f).toString
+  catch _ =>
+    if let some name := f.fileName then
+      if let some parent := f.parent then
+        try return ((← IO.FS.realPath parent) / name).toString catch _ => pure ()
+    return f.toString
+
+/-- Protect active graph and source paths even if their old file is absent;
+the exclusive publisher additionally rejects all existing entries. -/
+def exportPathProblem (m : Model) (req : ExportRequest) : IO (Option String) := do
+  if req.revision != m.documentRevision then
+    return some "The document changed; cancel and choose Export again"
+  if req.path.isEmpty || req.path.contains '\x00' then return some "Choose a nonempty export filename"
+  let valid := match req.kind with
+    | .leanSource => req.path.endsWith ".lean"
+    | .staticLibrary _ => req.path.endsWith ".gid" && !req.path.endsWith ".lean.gid"
+  if !valid then return some (match req.kind with
+    | .leanSource => "Choose an ordinary Lean source filename ending in .lean"
+    | .staticLibrary _ => "Choose a standalone library filename ending in .gid")
+  let base := (m.file.map Model.folderOf).getD ""
+  let .ok paths := LibraryAttach.paths m.doc |
+    return some "Document library paths must be valid before export"
+  let declared := paths.map (fun x => if (System.FilePath.mk x).isAbsolute then x else base ++ x)
+  let sources := m.sessionSources.map (·.path) ++ m.documentSources.map (·.path)
+  let labels := (LeanData.sourcePath? m.doc).toList ++
+    ((m.doc.root.bind (·.field? LeanData.compilerFileField)).bind Value.text?).toList
+  let imported := labels.flatMap fun p =>
+    if (System.FilePath.mk p).isAbsolute then [p] else
+      (m.sourceBase :: m.sourceFolder.toList).map fun base => (System.FilePath.mk base / p).toString
+  let reservedPaths := m.file.toList ++ declared ++ sources ++ imported
+  let destination ← exportCanonical req.path
+  for path in reservedPaths do
+    if path == req.path || (← exportCanonical path) == destination then
+      return some "Choose a new export file, not the active document, source or library"
+  return none
+
+def publishExport (files : Files) (payload : ExportPayload) (m : Model) (request : ExportRequest) : IO (Except String Unit) := do
+  try
+    if let some problem ← exportPathProblem m request then return .error problem
+    match ← payload m request.kind with
+    | .error e => pure (.error e)
+    | .ok text => files.create request.path text
+  catch e => return .error (problemOf e)
+
 /-- Synchronous outside I/O pass shared by `edits` and `editsAsync`: fetches
 fresh IDs, clipboard, platform dialog answers, and file read/write outcomes,
 applying every state transition through the pure `Progred.Protocol`. -/
-def syncPass (files : Files) (dialogs : Dialogs) (clipboard : Clipboard) (m : Model) : IO (Model × Bool) := do
+def syncPass (files : Files) (dialogs : Dialogs) (clipboard : Clipboard) (m : Model)
+    (exportPayload : ExportPayload := unavailableExport) : IO (Model × Bool) := do
   let mut m' := m.taken
   let mut changed := false
   -- A generic host has no trusted compiler. NativeCheck consumes this
@@ -1122,6 +1193,9 @@ def syncPass (files : Files) (dialogs : Dialogs) (clipboard : Clipboard) (m : Mo
     changed := true
   if let some answered ← asked dialogs m' then
     m' := answered
+    changed := true
+  if let some request := m'.exportAsked then
+    m' := Protocol.exported m' request (← publishExport files exportPayload m' request)
     changed := true
   if let some path := m'.saveAsked then
     let request := Protocol.save m' path
@@ -1211,8 +1285,8 @@ document changed. A file that
 can't be written, read or made sense of leaves the document as it is, and
 the window says why. -/
 unsafe def edits (rt : Run.Runtime) (index : IO.Ref Completion.Index) (memo : Memo) (cache : IO.Ref Projections) (files : Files)
-    (dialogs : Dialogs) (clipboard : Clipboard) : Effects := ⟨clipboard.set, fun m => do
-  let (m', changed) ← withPicker rt index (← syncPass files dialogs clipboard m)
+    (dialogs : Dialogs) (clipboard : Clipboard) (exportPayload : ExportPayload := unavailableExport) : Effects := ⟨clipboard.set, fun m => do
+  let (m', changed) ← withPicker rt index (← syncPass files dialogs clipboard m exportPayload)
   let mut m' := m'
   let mut changed := changed
   if m'.stale then
@@ -1243,7 +1317,7 @@ unsafe def batch (give : Effects) (w : Boxed.Window) (inputs : List App.Batch) :
     -- A paste can make the document dirty. An open changes which document
     -- a following keystroke edits, even within one frame.
     -- Save also belongs to this snapshot.
-    if next.m.pasteAsked || next.m.openAsked.isSome || next.m.saveAsked.isSome || next.m.checkAsked then
+    if next.m.pasteAsked || next.m.openAsked.isSome || next.m.saveAsked.isSome || next.m.exportAsked.isSome || next.m.checkAsked then
       next := (← given give next).1
     -- A single text event can contain several constructor shortcuts.
     let needed := match input with
@@ -1500,8 +1574,8 @@ def playbackTick (m : Model) (now : Nat) : Model :=
 /-- Coalesce edits while a pass is running. Both its first and its final
 reply cross the same supersession check. -/
 unsafe def editsAsync (rt : Run.Runtime) (memo : Memo) (cache : IO.Ref Projections) (async : AsyncEval)
-    (files : Files) (dialogs : Dialogs) (clipboard : Clipboard) : Effects := ⟨clipboard.set, fun m => do
-  let pass ← syncPass files dialogs clipboard m
+    (files : Files) (dialogs : Dialogs) (clipboard : Clipboard) (exportPayload : ExportPayload := unavailableExport) : Effects := ⟨clipboard.set, fun m => do
+  let pass ← syncPass files dialogs clipboard m exportPayload
   let (m, changed) ← async.withPicker rt pass
   let busy ← async.workBusy
   let now ← IO.monoMsNow

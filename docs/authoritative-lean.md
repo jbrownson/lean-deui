@@ -160,6 +160,30 @@ an overlapping wildcard order with Lean's genuine redundant-alternative
 diagnostic. Exact ordinary export and downstream direct and stock builds
 are checked separately.
 
+## Native ordinary Lean export
+
+Use **File → Export Lean Source…** (Ctrl/Cmd+Shift+X) on the current
+compiler-authoritative document. This is a separate non-mutating command:
+the current graph remains the document, including its file, dirty state,
+undo/redo, revision and selection. A native save-style file dialog (or the
+same in-window path fallback) chooses a **new** local `.lean` filename.
+Existing paths, including symlinks, are never replaced by export. The
+native publisher writes and syncs a private sibling then atomically links
+it into a fresh destination, so a racing writer cannot be clobbered and
+partial source is never visible at the requested filename. An export
+does not automatically publish externally.
+
+The payload shares the CLI's direct authoritative decoder and actual Lean
+numeric lexical extent checks; invalid seals, graph/source order or
+edited numeric token boundaries are rejected. Ordinary text is not
+reparsed and trusted compile-time code is not executed by export.
+Elaboration (including contextual identifier checks, scope and proofs)
+is a separate **Check Lean** operation. The native regression exports a
+dirty actual Progred implementation and an edited mathematical module,
+compiles the resulting ordinary source with stock Lean, checks downstream
+proofs, rejects a contextual number merge, and exercises invalid/path
+cancellation, exact saved/dirty states, and the no-clobber publisher.
+
 ## Optional compact GID text
 
 Ordinary graph Save and the CLI writer default to readable indented GID.

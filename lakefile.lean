@@ -127,7 +127,7 @@ input_dir menuExampleFiles where
   filter := .fileName #[
     "tour.gid", "projections.gid", "iop-tree.gid", "fidget-cube.gid",
     "nonogram.gid", "evidence.gid", "editor-source.gid",
-    "programmable-slice.gid", "adaptive-slice.gid", "woven-orb.gid", "fidget-cube-ideal-timeline.gid"]
+    "programmable-slice.gid", "adaptive-slice.gid", "layer-strategy.gid", "region-strategy.gid", "clearance-study.gid", "woven-orb.gid", "fidget-cube-ideal-timeline.gid"]
 
 input_file oddSquaresFile where
   path := "examples/odd-squares.gid"

@@ -252,6 +252,9 @@ structure Model extends Read where
   documentRevision : Nat := 0
   /-- A file to save to, and a file or bundled example to open. -/
   saveAsked : Option String := none
+  /-- Explicit export has its own revision and never marks a graph saved. -/
+  exportAsked : Option ExportRequest := none
+  nativeExport : Bool := false
   openAsked : Option OpenRequest := none
   /-- A native-only trusted append capability supplied by the native host,
   never by a graph or browser session. -/
@@ -736,7 +739,7 @@ def opened (m : Model) (doc : Document) (file : Option String) (libraries : Libr
     .folds {}, .focus none, .preset .all, .results [], .layouts ⟨[]⟩, .projectionErrors ⟨[]⟩].foldl noting m
   { made with
     otherFocus := none, trail := [], otherTrail := [], undo := [], redo := [], libraryDraft := none,
-    typingRun := false, stale := true, stepsFromSave := some 0, file, toTop := true, appendAsked := none, equationSwapAsked := none, checkAsked := false, viewCursors := [], viewCameras := [], viewOrbitChanged := none, viewDrag := none, viewFocus := none, viewPlaying := none, viewNextTick := 0 }
+    typingRun := false, stale := true, stepsFromSave := some 0, file, toTop := true, exportAsked := none, appendAsked := none, equationSwapAsked := none, checkAsked := false, viewCursors := [], viewCameras := [], viewOrbitChanged := none, viewDrag := none, viewFocus := none, viewPlaying := none, viewNextTick := 0 }
 
 /-- A document opened is the model's document, with nothing selected and no
 steps to take back or make again. -/
