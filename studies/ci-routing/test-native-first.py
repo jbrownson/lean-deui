@@ -2,7 +2,7 @@
 """Exercise the real production path router against actual commit diffs.
 No GitHub calls, no compiler, no changes to the working tree."""
 from pathlib import Path
-import json,os,subprocess,tempfile
+import json,os,re,subprocess,tempfile
 
 HERE=Path(__file__).resolve().parent
 ROOT=HERE.parent.parent
@@ -33,6 +33,24 @@ def result(repo,before,after,expected,preflight,root):
     for job in EXPECTED:assert got[job]==str(job in expected).lower(),got
     return got
 
+def spike_roots(workflow):
+    # Every directly built Spike executable must select its consuming lane,
+    # including newly added check targets. Lake owns the actual root mapping.
+    lake=(ROOT/"lakefile.lean").read_text()
+    roots=dict(re.findall(r"(?m)^lean_exe\s+(\S+)\s+where\s*\n\s*root\s*:=\s*`([A-Za-z0-9_.]+)",lake))
+    targets={word for line in workflow.splitlines() if "lake build " in line
+             for word in line.split("lake build ",1)[1].split() if word in roots}
+    assert targets, "No literal native executable targets detected"
+    return {roots[t].replace(".","/")+".lean" for t in targets if roots[t].startswith("Spike.")}
+
+def direct_native_test_cases():
+    lanes={}
+    for lane,workflow in (("native_cam","progred-native-cam.yml"),
+                          ("authoritative","progred-lean-authoritative.yml")):
+        for path in spike_roots((ROOT/".github/workflows"/workflow).read_text()):
+            lanes.setdefault(path,set()).add(lane)
+    return [(path,expected,len(expected)>1) for path,expected in sorted(lanes.items())]
+
 def main():
     cases=[
       ("Progred/Builtin.lean",NATIVE,True),
@@ -62,7 +80,19 @@ def main():
       ("studies/wasm-port/text-port/text.c",set(),False),
       ("studies/ci-routing/production.json",EXPECTED,True),
       ("docs/unrelated.md",set(),False),
-    ]
+      ("Bootstrap/SeedMain.lean",NATIVE,True),
+      ("tests/fixtures/asymmetric-ideal.gid",{"native_cam"},False),
+      ("studies/progred-staged-root/RouteFixture.lean",{"authoritative"},False),
+      ("studies/progred-source-library/RouteFixture.lean",{"authoritative"},False),
+      ("studies/progred-lean-check/RouteFixture.lean",{"authoritative"},False),
+      ("tests/repository_gid_bootstrap_test.py",{"authoritative"},False),
+      ("tests/runtime_layout_test.sh",{"authoritative"},False),
+      ("tests/native_lean_export.sh",{"authoritative"},False),
+      ("tests/repository_colors_bootstrap_test.py",{"authoritative"},False),
+      ("tests/repository_geometry_bootstrap_test.py",{"authoritative"},False),
+      ("tests/repository_leanimport_bootstrap_test.py",{"authoritative"},False),
+      ("scripts/native-lean-check-test.sh",{"authoritative"},False),
+    ] + direct_native_test_cases()
     with tempfile.TemporaryDirectory(prefix="progred-route-policy-") as t:
         root=Path(t);repo=root/"repo";repo.mkdir()
         git(repo,"init","--initial-branch=dot/complete-progred")
@@ -94,6 +124,9 @@ def main():
     mac=(ROOT/".github/workflows/progred-native-macos.yml").read_text()
     for path in ("Progred/**","Deui/**","native/**","examples/**","Spike/Play.lean","lean-toolchain"):
         assert f"- '{path}'" in mac, path
+    for path in spike_roots(mac):
+        assert f"- '{path}'" in mac, f"Mac direct test missing push trigger: {path}"
+    assert "- 'Bootstrap/**'" in mac
     reader=(ROOT/".github/workflows/progred-wasm-source-reader.yml").read_text()
     assert "'examples/fidget-cube.gid'" not in reader
     assert "'studies/wasm-port/recovery/source-reader-compatibility.py'" in reader

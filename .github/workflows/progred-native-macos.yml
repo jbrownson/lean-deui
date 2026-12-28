@@ -32,6 +32,23 @@ on:
       - 'examples/**'
       - 'assets/**'
       - 'Spike/Play.lean'
+      - 'Spike/Integrity.lean'
+      - 'Spike/NativeSourceWorkspaceCheck.lean'
+      - 'Spike/GroupedCamKernelCheck.lean'
+      - 'Spike/RasterReviewCheck.lean'
+      - 'Spike/OrbitInteractionCheck.lean'
+      - 'Spike/StockOrbitEditorCheck.lean'
+      - 'Spike/IdealLocalityCheck.lean'
+      - 'Spike/NativeCheckUICheck.lean'
+      - 'Spike/LinkedTextCheck.lean'
+      - 'Spike/SlicingCheck.lean'
+      - 'Spike/SlicingGraphCheck.lean'
+      - 'Spike/SlicingEditorCheck.lean'
+      - 'Spike/NativeWakeLatencyCheck.lean'
+      - 'Bootstrap/**'
+      - 'studies/progred-lean-check/**'
+      - 'tests/native_lean_export.sh'
+      - 'scripts/native-lean-check-test.sh'
   workflow_dispatch:
   workflow_call:
 permissions:
