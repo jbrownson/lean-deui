@@ -208,6 +208,34 @@ def renderer (r : Prelude.IdealTimelineRequest) (many : Bool := false) : IO Unit
     let some cappedEntry := cappedResult.memo.entry | throw (IO.userError "Missing capped entry")
     check (cappedEntry.withinBudget && cappedEntry.samples.all Array.isEmpty)
       "Capped query retained new intervals"
+unsafe def checkHeldDraft (ctx : Context) (w : Boxed.Window) (r : Prelude.IdealTimelineRequest)
+    (world : CAD.IdealSweep.SweepRows) (key : ViewKey) (total : Nat) (x y : Float)
+    (folder : System.FilePath) : IO Boxed.Window := do
+  -- A held pointer settles only a labeled draft, and release at the
+  -- same time must reuse its rays rather than begin an independent raster.
+  let heldStart ← IO.monoNanosNow
+  let heldDraft ← settle ctx (← tick ctx w [.press (x+30) y 0 true])
+  let draftMs := ((← IO.monoNanosNow)-heldStart)/1000000
+  check (heldDraft.m.viewDrag.isSome && inScene heldDraft "Draft ·") "Held view did not display a draft"
+  snapshot folder "held-draft" heldDraft
+  let draftMemo := (← ctx.cache.get).idealTimeline
+  let some draftPixels := draftMemo.selected | throw (IO.userError "Missing retained exact draft")
+  check (draftPixels.rays < r.resolution*r.resolution) "Held view performed a full raster"
+  let selected := heldDraft.m.viewCursor key total
+  let start ← IO.monoNanosNow
+  let w ← settle ctx (← tick ctx heldDraft [.press (x+30) y 0 false])
+  snapshot folder "released-final" w
+  let finished := (← ctx.cache.get).idealTimeline
+  let some selectedPixels := finished.selected | throw (IO.userError "Missing selected raster")
+  check (inScene w s!"Final · {r.resolution}×{r.resolution}" && selectedPixels.rays == r.resolution*r.resolution &&
+    finished.lastHits ≥ draftPixels.rays && finished.lastHits+finished.lastMisses == r.resolution*r.resolution &&
+    w.m.viewCursor key total == selected) "Release failed to refine and reuse exact draft rays"
+  let some image := timelineRaster w | throw (IO.userError "No finished released raster")
+  let elapsed := ((← IO.monoNanosNow)-start)/1000000
+  check (image.rgba.data == (exactPixels r world selected).data) "Refined released time differs from independent reference"
+  IO.println s!"DRAFT draft_ms={draftMs} retained={draftPixels.rays} final={selectedPixels.rays} reused={finished.lastHits} release_ms={elapsed}"
+  return w
+
 unsafe def editor (rt : Run.Runtime) (doc : Document) (r : Prelude.IdealTimelineRequest)
     (folder : System.FilePath) : IO Unit := do
   IO.FS.createDirAll folder
@@ -225,7 +253,7 @@ unsafe def editor (rt : Run.Runtime) (doc : Document) (r : Prelude.IdealTimeline
   while ← ctx.async.busy do
     if firstPartial.isNone && (progressWindow.m.layouts.val.any fun
       | .layer _ _ (.progress _ _ _ gs) => gs.any fun
-        | .label _ _ text _ _ => text.contains "exact rays"
+        | .label _ _ text _ _ => text.contains "Refining" && text.contains "of 256²"
         | _ => false
       | _ => false) then
       firstPartial := some ((← IO.monoMsNow)-start)
@@ -297,6 +325,7 @@ unsafe def editor (rt : Run.Runtime) (doc : Document) (r : Prelude.IdealTimeline
   check (chosen > total*4/5 && drag.m.viewDrag.isNone) "Actual slider drag/release failed"
   w ← settle ctx drag
   check (hasExactCursor w chosen total) "Dragged prefix not displayed"
+  w ← checkHeldDraft ctx w r world key total x y folder
   let mut held ← tick ctx w [.press (x+30) y 0 true]
   check (held.m.viewDrag.isSome) "Initial actual pointer grab missing"
   for px in [x+90,x+140,x+222,x+290] do
@@ -370,14 +399,38 @@ unsafe def editor (rt : Run.Runtime) (doc : Document) (r : Prelude.IdealTimeline
     "Timeline cache not retained/bounded"
 
 
+/-- Focused actual input acceptance used for quick targeted verification.
+The full editor check also exercises this very same gate. -/
+unsafe def draftGate (rt : Run.Runtime) (doc : Document) (r : Prelude.IdealTimelineRequest)
+    (folder : System.FilePath) : IO Unit := do
+  IO.FS.createDirAll folder
+  let async ← Outside.AsyncEval.new
+  let cache ← IO.mkRef ({} : Outside.Projections)
+  let effects := Outside.editsAsync rt (← IO.mkRef []) cache async (← Outside.Files.inMemory) .none
+    (← Outside.Clipboard.inMemory)
+  let ctx : Context := ⟨async,effects,cache⟩
+  let initial : Boxed.Window := {
+    m := ({doc,file := some "fidget-cube-ideal-timeline.gid"} : Model).taken
+    d := ⟨1,1⟩
+    width := .ofDevice 1440
+    height := .ofDevice 1900}
+  let w ← settle ctx (← tick ctx initial)
+  let some (key,total,x,y) := control w | throw (IO.userError "Missing timeline")
+  let world ← checked (IdealTimeline.prepare r)
+  let _ ← checkHeldDraft ctx w r world key total x y folder
+
 end Progred.IdealTimelineEditorCheck
 
 unsafe def main (args : List String) : IO Unit := do
   let rt ← Progred.Run.Runtime.load
-  let asymmetric ← Progred.CamExport.readDoc "tests/fixtures/asymmetric-ideal.gid"
-  let asymmetricRequest ← Progred.IdealTimelineEditorCheck.requestFor rt asymmetric
-  Progred.IdealTimelineEditorCheck.renderer asymmetricRequest true
   let doc ← Progred.CamExport.readDoc "examples/fidget-cube-ideal-timeline.gid"
   let r ← Progred.IdealTimelineEditorCheck.requestFor rt doc
-  Progred.IdealTimelineEditorCheck.renderer r
-  Progred.IdealTimelineEditorCheck.editor rt doc r (args.head?.getD "ideal-timeline-evidence")
+  let folder := args.head?.getD "ideal-timeline-evidence"
+  if args[1]? == some "--draft-only" then
+    Progred.IdealTimelineEditorCheck.draftGate rt doc r folder
+  else
+    let asymmetric ← Progred.CamExport.readDoc "tests/fixtures/asymmetric-ideal.gid"
+    let asymmetricRequest ← Progred.IdealTimelineEditorCheck.requestFor rt asymmetric
+    Progred.IdealTimelineEditorCheck.renderer asymmetricRequest true
+    Progred.IdealTimelineEditorCheck.renderer r
+    Progred.IdealTimelineEditorCheck.editor rt doc r folder

@@ -72,8 +72,8 @@ unsafe def firstPartial (ctx : Context) (initial : Boxed.Window) :
   let mut w := initial
   for _ in [:12000] do
     if let some (gen,n,total) := progressInfo w then
-      check (([144,576,2304] : List Nat).contains n && total == 9216 &&
-        inScene w "Progressive") "Actual partial not rendered and labeled"
+      check (([1024,4096,16384,65536] : List Nat).contains n && total == 512*512 &&
+        inScene w "Refining") "Actual partial not rendered and labeled"
       check (← ctx.async.busy) "Partial incorrectly reported complete"
       return (w,gen,n)
     if !(← ctx.async.busy) then throw (IO.userError "No native partial frame")
@@ -104,7 +104,7 @@ def exported (w : Boxed.Window) : String := GidText.write w.m.doc w.m.library
 unsafe def exactReference (rt : Run.Runtime) (doc : Document) : IO (ByteArray × String) := do
   let r ← CamExport.eval rt doc "analytic field view" [] Prelude.AnalyticFieldRequest
     (mkConst ``Prelude.AnalyticFieldRequest)
-  let some bytes := Prelude.implicitRGBA r.field.run r.size r.material (min r.resolution 96)
+  let some bytes := Prelude.implicitRGBA r.field.run r.size r.material (NativeField.fallbackResolution r)
     | throw (IO.userError "Invalid reference image")
   let p ← CamExport.eval rt doc "machining program" [Value.u64 0]
     CAD.ProgramResult (mkConst ``CAD.ProgramResult)
@@ -113,7 +113,7 @@ unsafe def exactReference (rt : Run.Runtime) (doc : Document) : IO (ByteArray ×
   | .error e => throw (IO.userError e)
 
 def matchesRaster (w : Boxed.Window) (bytes : ByteArray) : Bool :=
-  (rasters w.scene).any (fun r => r.columns == 96 && r.rows == 96 && r.rgba.data == bytes.data)
+  (rasters w.scene).any (fun r => r.columns == 512 && r.rows == 512 && r.rgba.data == bytes.data)
 
 private def say (s : String) : IO Unit := do
   IO.println s

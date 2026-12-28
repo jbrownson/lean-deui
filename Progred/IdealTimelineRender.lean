@@ -1,5 +1,5 @@
 import Progred.IdealTimeline
-import Progred.IdealField
+import Progred.NativeField
 import Progred.NativeExactField
 
 /-! A bounded native selected-time renderer for the authored general
@@ -10,7 +10,7 @@ open Progred.CAD Progred.CAD.IdealSweep
 
 def prepare (r : Prelude.IdealTimelineRequest) : Except String SweepRows := do
   if !finite r.size || !(r.size > 0) || r.size > coordinateLimit/4 ||
-    r.resolution == 0 || r.resolution > 160 then throw "Invalid ideal model bounds or resolution"
+    r.resolution == 0 || r.resolution > 512 then throw "Invalid ideal model bounds or resolution"
   if r.groups.length > 4096 then throw "World swept volume exceeds group budget"
   prepareOriented (← r.groups.mapM id)
 
@@ -45,8 +45,19 @@ structure Entry where
   intervals : Nat := 0
   events : Nat := 0
 
+/-- One selected-time raster, not a sequence of dense frames. Retain exact
+lighting and visited bits independently of material, including the sparse draft
+when interaction pauses. Geometry identity is the containing Memo entry. -/
+structure SelectedRaster where
+  completed : Nat
+  stride : Nat
+  rays : Nat
+  visited : ByteArray
+  lights : Array (Option Lighting)
+
 structure Memo where
   entry : Option Entry := none
+  selected : Option SelectedRaster := none
   hits : Nat := 0
   misses : Nat := 0
   reusedRows : Nat := 0
@@ -105,6 +116,8 @@ structure Rendered where
   completed : Nat
   total : Nat
   memo : Memo
+  complete : Bool := true
+  samples : Nat := 0
 
 def init (key : Key) (world : SweepRows) (old : Option Entry) :
     Except String (Entry × Bool) := do
@@ -115,7 +128,7 @@ def init (key : Key) (world : SweepRows) (old : Option Entry) :
 
 def rasterState (r : Prelude.IdealTimelineRequest) : ProgressiveRaster.State :=
   let n := r.resolution
-  let stride := if n%8 == 0 then 8 else 1
+  let stride := if n ≥ 256 then 16 else if n ≥ 8 then 8 else 1
   ⟨0,ProgressiveRaster.Kernel.of r.field.run r.size r.material n,n,stride,0,0,0,
     Array.replicate (n*n) none,⟨Array.replicate (n*n) 0⟩,Array.replicate (n*n) none⟩
 
@@ -125,12 +138,15 @@ retained as final rasters. Unsupported point/event cases fall back to the
 same selected spatial volume, not a heightfield or a guessed sign. -/
 def render (m : Memo) (r : Prelude.IdealTimelineRequest) (world : SweepRows)
     (requested : Option Nat) (live : IO Bool := pure true)
-    (partialFrame : Nat → Nat → ByteArray → IO Unit := fun _ _ _ => pure ()) :
+    (partialFrame : Nat → Nat → ByteArray → IO Unit := fun _ _ _ => pure ())
+    (draftOnly : Bool := false) (retainTemporal : Bool := true) :
     IO (Option (Except String Rendered)) := do
   if !(← live) then return none
+  if !finite r.size || !(r.size > 0) || r.size > coordinateLimit/4 ||
+      r.resolution == 0 || r.resolution > 512 then return some (.error "Invalid ideal model bounds or resolution")
   let clock ← IO.monoNanosNow
   let key := Key.of r world
-  let retain := key.graph.length ≤ 262144
+  let retain := retainTemporal && key.graph.length ≤ 262144
   let prior := if retain then m.entry else none
   let .ok (initial,hit) := init key world prior | return some (.error "Invalid temporal sweep index")
   let mut entry := initial
@@ -141,14 +157,27 @@ def render (m : Memo) (r : Prelude.IdealTimelineRequest) (world : SweepRows)
   let setupNs := (← IO.monoNanosNow)-clock
   let clock ← IO.monoNanosNow
   let mut state := rasterState r
+  let mut resumed := 0
+  if hit then
+    if let some selected := m.selected then
+      if selected.completed == completed && selected.visited.size == r.resolution*r.resolution &&
+          selected.lights.size == r.resolution*r.resolution then
+        let old := {state with
+          stride := selected.stride
+          rays := selected.rays
+          visited := selected.visited
+          lights := selected.lights
+          pixels := selected.lights.map (Option.map (ProgressiveRaster.Lighting.shade state.kernel.base))}
+        state := {old with cursor := old.width*old.width}
+        resumed := selected.rays
   let mut fallback : Option ProgressiveRaster.Kernel := none
   let mut hits := 0
   let mut misses := 0
   let mut fallbackRays := 0
-  for _ in [:4] do
+  for _ in [:5] do
     let width := state.width
     let offset := 2%state.stride
-    for cursor in [:width*width] do
+    for cursor in [state.cursor:width*width] do
       if cursor%16 == 0 && !(← live) then return none
       let i := offset+(cursor%width)*state.stride
       let j := offset+(cursor/width)*state.stride
@@ -160,15 +189,22 @@ def render (m : Memo) (r : Prelude.IdealTimelineRequest) (world : SweepRows)
         light := cached.light completed
       else
         misses := misses+1
+        let keepHistory := retain && (r.resolution ≤ 160 ||
+          (ProgressiveRaster.onLattice 4 i && ProgressiveRaster.onLattice 4 j))
         let computed := do
-          let certificate ← anchor entry.scene base (origin r.size r.resolution i j)
-            direction (r.size*0.95) completed
-          attachNormal entry.scene base certificate r.size
+          let o := origin r.size r.resolution i j
+          if keepHistory then
+            let cert ← anchor entry.scene base o direction (r.size*0.95) completed
+            let ray ← attachNormal entry.scene base cert r.size
+            let compact := RayInterval.of ray
+            return (compact.light completed,some compact)
+          else
+            let cert ← selectedAnchor entry.scene base o direction (r.size*0.95) completed
+            return (← selectedLighting entry.scene base cert r.size completed,none)
         match computed with
-        | .ok ray =>
-          let compact := RayInterval.of ray
-          light := compact.light completed
-          if retain then entry := entry.insert index compact
+        | .ok (value,compact) =>
+          light := value
+          if let some interval := compact then entry := entry.insert index interval
         | .error _ =>
           fallbackRays := fallbackRays+1
           if fallback.isNone then
@@ -180,22 +216,24 @@ def render (m : Memo) (r : Prelude.IdealTimelineRequest) (world : SweepRows)
       state := {state with
         pixels := state.pixels.set! index color
         visited := state.visited.set! index 1
+        lights := state.lights.set! index light
         rays := state.rays+1}
     state := {state with cursor := width*width}
     if !(← live) then return none
     let some frame := ProgressiveRaster.frame state | return some (.error "Invalid ideal timeline frame")
-    if frame.complete then
+    if frame.complete || (draftOnly && frame.width ≥ 32) then
       let memo : Memo := {
         entry := if retain then some entry else none
+        selected := if retain then some ⟨completed,state.stride,state.rays,state.visited,state.lights⟩ else none
         hits := m.hits+(if hit then 1 else 0)
         misses := m.misses+(if hit then 0 else 1)
         reusedRows := if hit then 0 else entry.scene.reused
         fallbackRays := m.fallbackRays+fallbackRays
-        lastHits := hits
+        lastHits := hits+resumed
         lastMisses := misses
         setupNs := setupNs
         rasterNs := (← IO.monoNanosNow)-clock}
-      return some (.ok ⟨frame.rgba,completed,total,memo⟩)
+      return some (.ok ⟨frame.rgba,completed,total,memo,frame.complete,frame.samples⟩)
     partialFrame frame.samples (r.resolution*r.resolution) frame.rgba
     let some next := state.next | return some (.error "Missing next ideal timeline lattice")
     state := next

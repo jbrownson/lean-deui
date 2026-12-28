@@ -266,12 +266,12 @@ unsafe def canceledTile (rt : Run.Runtime) (doc : Document) : IO Unit := do
   let live ← IO.mkRef true
   let seen ← IO.mkRef 0
   let progress : NativeField.Progress := ⟨1,live.get,fun count total gs => do
-    check (count == 24 && total == 96 && !(gs.any fun g => g.linkOf.any (· matches .viewControl ..)))
+    check (count == 24*24 && total == 384*384 && !(gs.any fun g => g.linkOf.any (· matches .viewControl ..)))
       "Partial tile was mislabeled or exposed a non-final interactive control"
     seen.modify (·+1)
     live.set false⟩
   let cache ← IO.mkRef ({} : Outside.Projections)
-  let query : Outside.ViewQuery := ⟨⟨default,expression,true⟩,some 648,false,true⟩
+  let query : Outside.ViewQuery := ⟨⟨default,expression,true⟩,some 648,false,true,false⟩
   let answer ← Outside.runLayerMaybeProgress rt cache ⟨commands,term⟩ (some progress) none (some query)
   check (answer.isNone && (← seen.get) == 1 &&
     (← cache.get).stock.timelines.isEmpty && (← cache.get).timelineRequests.isEmpty)
@@ -353,7 +353,7 @@ unsafe def editor (rt : Run.Runtime) (doc : Document) (r : Prelude.StockPreviewR
       "Timeline edit mutated document/history"
     check (hasExactCursor w selected total) "Selected-prefix scene label mismatch"
     let some raster := timelineRaster w | throw (IO.userError "No selected-prefix raster")
-    check (raster.rgba.data == (exactPixels r (StockTimeline.direct base r.size r.radius rows 64 selected) 96).data)
+    check (raster.rgba.data == (exactPixels r (StockTimeline.direct base r.size r.radius rows 64 selected) 384).data)
       s!"Actual raster wrong after seek {selected}"
     let worker := (← cache.get).stock
     IO.println s!"SEEK {i} completed={selected} input_ack_ms={ack} end_to_end_ms={t/1000000} base_us={worker.timelineBaseNs/1000} prefix_us={worker.timelinePrefixNs/1000} raster_us={worker.timelineRasterNs/1000}"

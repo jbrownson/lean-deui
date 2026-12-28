@@ -104,7 +104,7 @@ def checkPrepared (r : Prelude.IdealSweepRequest) (stock : Prelude.StockPreviewR
 unsafe def verifyCase (rt : Run.Runtime) (cache : IO.Ref Outside.Projections) (doc : Document)
     (expectedRows : Nat) (tag : String) (out : System.FilePath) : IO (List Graphic × Prelude.IdealSweepRequest) := do
   let r ← requestFor rt doc
-  check (r.resolution == 96) "Unexpected authored ideal fixture resolution"
+  check (r.resolution == 256) "Unexpected authored ideal fixture resolution"
   let stock ← stockFor rt doc
   let rows ← unwrap (IdealField.prepare r)
   checkPrepared r stock rows expectedRows
@@ -121,7 +121,9 @@ unsafe def verifyCase (rt : Run.Runtime) (cache : IO.Ref Outside.Projections) (d
   let t ← IO.monoMsNow
   let shapes ← graphics (← Outside.runLayerCached rt cache (← syntaxFor doc "ideal knurled surface preview"))
   let rgba ← imageBytes shapes r.resolution
-  IO.FS.writeBinFile (out / (tag ++ "-96.rgba")) rgba
+  IO.FS.writeBinFile (out / (tag ++ s!"-{r.resolution}.rgba")) rgba
+  let legacy ← IdealField.fulfill {r with resolution := 96}
+  IO.FS.writeBinFile (out / (tag ++ "-96.rgba")) (← imageBytes legacy 96)
   IO.println s!"IDEAL {tag} actual typed outside {r.resolution}² + RGBA export total {(← IO.monoMsNow)-t}ms"
   if tag == "default" || tag == "density10" then
     let t ← IO.monoMsNow
@@ -136,14 +138,14 @@ def checkProgress (r : Prelude.IdealSweepRequest) : IO Unit := do
   let p : NativeField.Progress := ⟨9,pure true,fun n _ _ => stages.modify (fun xs => xs.push n)⟩
   let result ← IdealField.fulfillProgressive r p
   let reference ← IdealField.fulfill r
-  check (decide (result = some reference) && (← stages.get) == #[4,16,64])
+  check (decide (result.map (·.take 1) = some reference) && (← stages.get) == #[4,16,64])
     "Ideal progressive final or exact final-pixel stages differ"
   let current ← IO.mkRef true
   let p : NativeField.Progress := ⟨10,current.get,fun _ _ _ => current.set false⟩
   check ((← IdealField.fulfillProgressive r p).isNone) "Superseded ideal raster became an answer"
 
 def checkInvalid (r : Prelude.IdealSweepRequest) : IO Unit := do
-  for bad in [{r with radius := 0},{r with resolution := 0},{r with resolution := 161},
+  for bad in [{r with radius := 0},{r with resolution := 0},{r with resolution := 513},
     {r with paths := .error "Authored paths unavailable"}] do
     match IdealField.prepare bad with
     | .error _ => pure ()

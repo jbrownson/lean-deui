@@ -80,6 +80,12 @@ theorem nested96 : (List.range 96).all (fun i =>
     (!onLattice 4 i || onLattice 2 i) &&
     (!onLattice 2 i || onLattice 1 i) && onLattice 1 i) = true := by decide
 
+/-- Extending the published refinement sequence by stride 16 retains
+all earlier final-lattice coordinates. This is independent of image size. -/
+theorem nested16 (i : Nat) (h : onLattice 16 i = true) : onLattice 8 i = true := by
+  simp [onLattice] at h ⊢
+  omega
+
 structure State where
   generation : Nat
   kernel : Kernel
@@ -94,13 +100,13 @@ structure State where
 
 @[noinline] def start (gen : Nat) (f : CAD.Field) (size : Float) (material : String)
     (n : Nat) : Option State := Id.run do
-  if !CAD.finite size || !(size > 0) || n < 8 || n > 160 || n%8 != 0 then return none
+  if !CAD.finite size || !(size > 0) || n < 8 || n > 512 then return none
   let mut mask := ByteArray.empty
   for _ in [:n*n] do mask := mask.push 0
-  return some ⟨gen,Kernel.of f size material n,n,8,0,0,0,
+  return some ⟨gen,Kernel.of f size material n,n,(if n ≥ 256 then 16 else 8),0,0,0,
     Array.replicate (n*n) none,mask,Array.replicate (n*n) none⟩
 
-def State.width (s : State) : Nat := s.n/s.stride
+def State.width (s : State) : Nat := (s.n+s.stride-1-(2%s.stride))/s.stride
 def State.done (s : State) : Bool := s.cursor == s.width*s.width
 def State.complete (s : State) : Bool := s.stride == 1 && s.done
 def State.next (s : State) : Option State :=

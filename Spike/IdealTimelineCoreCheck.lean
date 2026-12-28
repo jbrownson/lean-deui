@@ -61,6 +61,13 @@ def test : IO Unit := do
         let r := (available film k).get!
         let ref := (traceChecked f o direction (size*0.95) 32).toOption.join
         check (sameHit r.certificate.hit ref) s!"Trace bits failed ({i},{j}) K={k}"
+        let selected ← checked (selectedAnchor scene base o direction (size*0.95) k)
+        check (sameHit selected.hit ref) "Selected-prefix trace bits differ"
+        let lit ← checked (selectedLighting scene base selected size k)
+        match lit,directLighting r k with
+        | some x,some y => check (sameLighting x y) "Selected-prefix normal light bits differ"
+        | none,none => pure ()
+        | _,_ => throw (IO.userError "Selected-prefix hit/light mismatch")
   for k in [:scene.count+1] do
     for material in ["Aluminum 6061","Brass C360"] do
       let reference := render (removeSweeps base (sweeps.take k)) size material res
@@ -80,6 +87,7 @@ def test : IO Unit := do
           for k in [:s.count+1] do
             let f := removeSweeps base (s.flat.take k)
             check ((film.at k).toBits == (f.at p).toBits) "Scalar record bits differ"
+            check ((s.selectedScalar (base.at p) p k).toBits == (f.at p).toBits) "Selected-prefix scalar bits differ"
             check ((life.classify k ⟨0,s.count+1⟩).1 == decide (f.at p ≤ 0)) "First removal membership differs"
   IO.println s!"GENERAL ideal {scene.count} segments, {scene.rows.size} rows, {res*res} exact rays, {n} anchored intervals; all prefixes and two materials exact; row reorder retained {edited.reused}"
   let zero : Field := fun _ _ _ => Float.ofBits 0x8000000000000000
@@ -88,7 +96,8 @@ def test : IO Unit := do
   for p in [⟨1,0,0⟩,⟨0,0,0⟩,⟨1.1,0,0⟩] do
     let h := tangent.scalar (zero.at p) p
     for k in [:tangent.count+1] do
-      check ((h.at k).toBits == ((removeSweeps zero (tangent.flat.take k)).at p).toBits)
+      check ((h.at k).toBits == ((removeSweeps zero (tangent.flat.take k)).at p).toBits &&
+        (tangent.selectedScalar (zero.at p) p k).toBits == (h.at k).toBits)
         "Signed zero/tangent scalar parity failed"
   check ((compile (List.replicate 4097 [])).isOk == false) "Row budget not enforced"
   IO.println "Tangent, zero, stationary/repeated and row-budget checks passed."

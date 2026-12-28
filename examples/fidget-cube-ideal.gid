@@ -1435,7 +1435,7 @@
           knurled_stock_preview_radius: tool_radius,
           knurled_stock_preview_material: material,
           knurled_stock_preview_paths: {isa: call, function: knurling_paths},
-          knurled_stock_preview_resolution: {isa: u64, bytes: 0x6000000000000000},
+          knurled_stock_preview_resolution: {isa: u64, bytes: 0x8001000000000000},
         },
         if_else: {isa: call, function: drawing_layer, drawing_layer_values: [
           {
@@ -1466,7 +1466,7 @@
           ideal_sweep_preview_radius: tool_radius,
           ideal_sweep_preview_material: material,
           ideal_sweep_preview_paths: {isa: call, function: knurling_paths},
-          ideal_sweep_preview_resolution: {isa: u64, bytes: 0x6000000000000000},
+          ideal_sweep_preview_resolution: {isa: u64, bytes: 0x0001000000000000},
         },
         if_else: {isa: call, function: drawing_layer, drawing_layer_values: [
           {

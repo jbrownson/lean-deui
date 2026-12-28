@@ -1,4 +1,5 @@
 import Progred.StockRender
+import Progred.ProgressiveRaster
 
 /-! Discrete completed-segment time on the existing sampled stock lattice.
 No continuity or machining safety is inferred from this preview. Each row
@@ -205,11 +206,75 @@ private opaque tileNative (heights : @& FloatArray) (size : Float) (n res first 
 def tile (s : PackedStock) (resolution first last : Nat) (material : String) :
     IO (Option ByteArray) := do
   if (← IO.getEnv "PROGRED_DISABLE_STOCK_TILE") == some "1" then return none
-  if s.n != 64 || resolution == 0 || resolution > 160 || first ≥ last || last > resolution then return none
+  if s.n != 64 || resolution == 0 || resolution > 512 || first ≥ last || last > resolution then return none
   let color := CAD.materialColor material
   try
     let b ← tileNative s.heights s.size s.n.toUInt32 resolution.toUInt32 first.toUInt32 last.toUInt32 color.x color.y color.z
     return if b.size == (last-first)*resolution*4 then some b else none
   catch _ => return none
+
+/-- Same row-major final lattice as the Lean progressive kernel. Old
+samples occupy zero-filled placeholders, never re-evaluated. The visited
+mask, rather than a sentinel color, establishes which samples are exact. -/
+@[extern "progred_stock_lattice_tile"]
+private opaque latticeTileNative (heights : @& FloatArray) (size : Float)
+    (n res stride first last : UInt32) (r g b : Float) : IO ByteArray
+
+private def latticeTile (stock : PackedStock) (res stride first last : Nat)
+    (material : String) : IO (Option ByteArray) := do
+  if (← IO.getEnv "PROGRED_DISABLE_STOCK_TILE") == some "1" then return none
+  let color := CAD.materialColor material
+  try
+    let b ← latticeTileNative stock.heights stock.size stock.n.toUInt32 res.toUInt32
+      stride.toUInt32 first.toUInt32 last.toUInt32 color.x color.y color.z
+    let width := (res+stride-1-(2%stride))/stride
+    return if b.size == (last-first)*width*4 then some b else none
+  catch _ => return none
+
+/-- Render every final-lattice sample exactly once; native tiles and fallback
+share the same coordinate/order policy. A disabled or failed native tile
+computes only as-yet-unknown rays by the pure reference. -/
+def progressive (stock : PackedStock) (material : String) (resolution : Nat)
+    (live : IO Bool := pure true)
+    (publish : Nat → Nat → ByteArray → IO Unit := fun _ _ _ => pure ()) :
+    IO (Option ByteArray) := do
+  let some initial := ProgressiveRaster.start 0 stock.field stock.size material resolution
+    | return some (StockRender.rgba (StockRender.recolor
+        (StockRender.lightGrid stock.field stock.size resolution) material))
+  let mut state := initial
+  let mut nativeAvailable := !System.Platform.isEmscripten
+  for _ in [:5] do
+    let width := state.width
+    let offset := 2%state.stride
+    for row in [:((width+7)/8)] do
+      if !(← live) then return none
+      let first := row*8
+      let last := min width (first+8)
+      let tile ← if nativeAvailable then latticeTile stock resolution state.stride first last material else pure none
+      if tile.isNone then nativeAvailable := false
+      for j in [first:last] do
+        if !(← live) then return none
+        for i in [:width] do
+          let x := offset+i*state.stride
+          let y := offset+j*state.stride
+          let k := y*resolution+x
+          if state.visited[k]! != 0 then continue
+          let color := match tile with
+            | some bytes =>
+              let a := ((j-first)*width+i)*4
+              some (bytes[a]!.toNat*65536+bytes[a+1]!.toNat*256+bytes[a+2]!.toNat)
+            | none => state.kernel.sample x y
+          state := {state with
+            pixels := state.pixels.set! k color
+            visited := state.visited.set! k 1
+            rays := state.rays+1}
+    state := {state with cursor := width*width}
+    if !(← live) then return none
+    let some frame := ProgressiveRaster.frame state | return none
+    if frame.complete then return some frame.rgba
+    publish frame.samples (resolution*resolution) frame.rgba
+    let some next := state.next | return none
+    state := next
+  return none
 
 end Progred.StockTimeline

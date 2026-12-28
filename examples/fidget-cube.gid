@@ -1427,7 +1427,7 @@
           stock_timeline_radius: tool_radius,
           stock_timeline_material: material,
           stock_timeline_paths: {isa: call, function: knurling_paths},
-          stock_timeline_resolution: {isa: u64, bytes: 0x6000000000000000},
+          stock_timeline_resolution: {isa: u64, bytes: 0x8001000000000000},
         },
         if_else: {isa: call, function: drawing_layer, drawing_layer_values: [
           {

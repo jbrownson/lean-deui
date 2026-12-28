@@ -165,7 +165,7 @@ Cast rays with fixed sampling, then shade finite-difference normals.
 No sphere tracing or assumption of true signed distance. -/
 def render (f : Field) (size : Float) (material : String) (resolution : Nat)
     : Array (Option Nat) := Id.run do
-  if !finite size || !(size > 0) || resolution == 0 || resolution > 160 then
+  if !finite size || !(size > 0) || resolution == 0 || resolution > 512 then
     return #[]
   let direction : Point := ⟨0.577350269,0.577350269,0.577350269⟩
   let right : Point := ⟨0.707106781,-0.707106781,0⟩

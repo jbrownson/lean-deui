@@ -236,7 +236,8 @@ structure ViewQuery where
   key : ViewKey
   completed : Option Nat
   playing : Bool
-  allowPartial : Bool := true
+  initialFrame : Bool := true
+  interactiveDraft : Bool := false
 
 structure StockBaseMemo where
   entries : List (StockBaseKey × Array (Option Float)) := []
@@ -284,7 +285,7 @@ def stockCacheable (r : Prelude.StockPreviewRequest) : Bool :=
       | .ok _ =>
         match r.view with
         | .passes => true
-        | .sixFace resolution | .timeline resolution => !rows.isEmpty && resolution != 0 && decide (resolution ≤ 160)
+        | .sixFace resolution | .timeline resolution => !rows.isEmpty && resolution != 0 && decide (resolution ≤ 512)
 
 def stockGraphics (r : Prelude.StockPreviewRequest)
     (base : Option (Array (Option Float)) := none) : LayerAnswer :=
@@ -294,11 +295,11 @@ def stockGraphics (r : Prelude.StockPreviewRequest)
 
 /-- Two bounded illumination entries. Only a complete valid sampled
     geometry key can hit; material is deliberately not a light input.
-    Each entry contains at most 64² exact height words and 160² samples,
+    Each entry contains at most 64² exact height words and 512² samples,
     no authored path graph or per-segment raster copies. -/
 private def StockBaseMemo.light (m : StockBaseMemo) (size : Float) (n resolution : Nat)
     (cut : Array (Option Float)) : Array (Option StockRender.Lighting) × StockBaseMemo :=
-  if n != 64 || cut.size != n*n || resolution == 0 || resolution > 160 ||
+  if n != 64 || cut.size != n*n || resolution == 0 || resolution > 512 ||
       !CAD.stockBaseValid size n then (#[],m)
   else
     let key := StockLightKey.of size n resolution cut
@@ -369,11 +370,33 @@ private def StockBaseMemo.prefix (m : StockBaseMemo) (r : Prelude.StockPreviewRe
         timelines := ((key,index)::m.timelines).take 2
         timelineMisses := m.timelineMisses+1, reusedRows := m.reusedRows+index.retainedRows})
 
+/-- Ordinary sampled six-face view uses the same exact native tiles when
+its authored image is large. The original synchronous light memo remains
+the pure reference; neither path changes the 64-square geometry grid. -/
+def StockBaseMemo.askSharp (m : StockBaseMemo) (r : Prelude.StockPreviewRequest)
+    (resolution : Nat) (p : NativeField.Progress) (requestedResolution : Nat := resolution) : IO (Option (LayerAnswer × StockBaseMemo)) := do
+  if !stockCacheable r then return some (stockGraphics r,m)
+  let .ok rows := r.paths | return some (stockGraphics r,m)
+  let n := r.view.gridSize
+  let (base,next) := m.base r.field r.size n
+  if !(← p.isCurrent) then return none
+  let cut := StockRender.stampPrepared base r.size r.radius rows n
+  if cut.size != n*n then return some (stockGraphics r,m)
+  let stock := StockRender.PackedStock.of (CAD.symmetricStockFromGrid r.size n cut)
+  let publish := fun count total bytes => do
+    if let some image := Prelude.compactRaster 0 0 360 360 resolution resolution bytes then
+      p.publish count total [image,NativeField.qualityBadge requestedResolution resolution (some count)]
+  let some bytes ← StockTimeline.progressive stock r.material resolution p.isCurrent publish | return none
+  let some image := Prelude.compactRaster 0 0 360 360 resolution resolution bytes
+    | return some (stockGraphics r,m)
+  return some (.ok [image,NativeField.qualityBadge requestedResolution resolution],next)
+
 /-- Draw the control as part of the authored layer, not as a globally
 selected mode or a toolbar belonging to a specific document. The hit area
 is an ordinary linked graphic, with a view action rather than graph path. -/
 def timelineControls (q : ViewQuery) (completed total : Nat)
-    (description : String := "Sampled symmetric stock · not machine time") : List Graphic :=
+    (description : String := "Sampled symmetric stock · not machine time")
+    (draft : Bool := false) : List Graphic :=
   let left : Nat := 8*16
   let width : Nat := 344*16
   let fill := width*completed/max 1 total
@@ -387,7 +410,8 @@ def timelineControls (q : ViewQuery) (completed total : Nat)
       (if total > 0 then some (.viewControl q.key .play total completed) else none),
     .label (16*16) (414*16) (if q.playing then "Pause" else "Play") 11 0xd7e4f2,
     .label (72*16) (414*16) description 11 0x637082,
-    .label (8*16) (433*16) "Click track · Left/Right step · Home/End · Enter play/pause" 10 0x637082]
+    .label (8*16) (433*16) (if draft then "Release or pause for detail · Left/Right step · Home/End"
+      else "Click track · Left/Right step · Home/End · Enter play/pause") 10 0x637082]
 
 private def stockShapes (q : ViewQuery) (completed total resolution : Nat)
     (bytes : ByteArray) : List Graphic :=
@@ -401,7 +425,8 @@ samples are discarded. Each tile is a cancellation boundary. If native
 tiles are unsupported, the original exact Lean lighting kernel draws the
 same selected grid. Native dimensions, tile count and storage are bounded. -/
 def StockBaseMemo.askTimeline (m : StockBaseMemo) (r : Prelude.StockPreviewRequest)
-    (q : ViewQuery) (resolution : Nat) (progress : Option NativeField.Progress) :
+    (q : ViewQuery) (resolution : Nat) (progress : Option NativeField.Progress)
+    (requestedResolution : Nat := resolution) :
     IO (Option (LayerAnswer × StockBaseMemo)) := do
   if !stockCacheable r then return some (stockGraphics r,m)
   let .ok rows := r.paths | return some (stockGraphics r,m)
@@ -422,38 +447,19 @@ def StockBaseMemo.askTimeline (m : StockBaseMemo) (r : Prelude.StockPreviewReque
   let prefixNs := (← IO.monoNanosNow)-t
   let t ← IO.monoNanosNow
   let stock := StockRender.PackedStock.of (CAD.symmetricStockFromGrid r.size n cut)
-  let mut bytes := ByteArray.empty
-  let mut first := 0
-  let mut failed := false
-  let mut blank := ByteArray.empty
-  -- Incomplete rows are visibly unrendered; the progress result itself is
-  -- removed on every new generation, never installed as a final answer.
-  if progress.isSome && q.allowPartial then
-    for _ in [:resolution*resolution] do
-      blank := blank.push 0x15 |>.push 0x1d |>.push 0x2c |>.push 255
-  while first < resolution do
-    let last := min resolution (first+24)
-    if !(← live) then return none
-    let some tile ← StockTimeline.tile stock resolution first last r.material | do
-      failed := true
-      break
-    bytes := bytes ++ tile
-    first := last
+  let publish := fun count totalPixels interim => do
     if let some p := progress then
-      if first < resolution && q.allowPartial then
-        if !(← live) then return none
-        let interim := bytes ++ blank.extract bytes.size blank.size
-        let gs := (stockShapes q completed total resolution interim).take 1
-        p.publish first resolution (gs ++ [.label (8*16) (375*16)
-          s!"Completed segments  {completed} / {total}" 12 0x37495d,
-          .label (8*16) (396*16) s!"Rendering {first}/{resolution} rows…" 12 0x637082])
+      if ← live then
+        if let some image := Prelude.compactRaster 0 0 360 360 resolution resolution interim then
+          let controls := if q.initialFrame then
+            [.label (8*16) (375*16) s!"Completed segments  {completed} / {total}" 12 0x37495d]
+          else timelineControls q completed total
+          let quality := NativeField.qualityBadge requestedResolution resolution (some count)
+          p.publish count totalPixels (image::controls ++ [quality])
+  let some finalBytes ← StockTimeline.progressive stock r.material resolution live publish | return none
   if !(← live) then return none
-  let (finalBytes,next) := if failed then
-      let (samples,next) := next.light r.size n resolution cut
-      (StockRender.rgba (StockRender.recolor samples r.material),next)
-    else (bytes,next)
-  if !(← live) then return none
-  let gs := stockShapes q completed total resolution finalBytes
+  let gs := stockShapes q completed total resolution finalBytes ++
+    [NativeField.qualityBadge requestedResolution resolution]
   if gs.isEmpty then return some (.error [⟨0,"Invalid sampled stock raster"⟩],next)
   let rasterNs := (← IO.monoNanosNow)-t
   return some (.ok gs,{next with
@@ -510,7 +516,8 @@ unsafe def runLayerMaybeProgress (rt : Run.Runtime) (cache : IO.Ref Projections)
         if !(← p.isCurrent) then return none
       cache.modify fun old => {old with analytic := next}
     return some (.ok gs)
-  | .ok (.idealTimeline request) =>
+  | .ok (.idealTimeline authored) =>
+    let request := {authored with resolution := NativeField.presentationResolution authored.resolution}
     let live := (progress.map (·.isCurrent)).getD (pure true)
     if !(← live) then return none
     let world ← match IdealTimeline.prepare request with
@@ -520,20 +527,24 @@ unsafe def runLayerMaybeProgress (rt : Run.Runtime) (cache : IO.Ref Projections)
     let completed := min total (view.bind (·.completed) |>.getD total)
     let partialFrame := fun count all bytes => do
       if let some p := progress then
-        if (view.map (·.allowPartial)).getD true && (← live) then
+        if ← live then
           if let some image := Prelude.compactRaster 0 0 360 360 request.resolution request.resolution bytes then
-            p.publish count all [image,
-              .label (8*16) (375*16) s!"Completed segments  {completed} / {total}" 12 0x37495d,
-              .label (8*16) (396*16) s!"Rendering {count}/{all} exact rays…" 12 0x637082]
+            let controls := match view with
+              | some q => if !q.initialFrame then timelineControls q completed total
+                  "Ideal swept volume · not machine time"
+                else [.label (8*16) (375*16) s!"Completed segments  {completed} / {total}" 12 0x37495d]
+              | none => []
+            p.publish count all (image::controls ++ [
+              NativeField.qualityBadge authored.resolution request.resolution (some count)])
     let some result ← IdealTimeline.render known.idealTimeline request world (some completed)
-        live partialFrame | return none
+        live partialFrame ((view.map (·.interactiveDraft)).getD false && request.resolution > 160) | return none
     let .ok rendered := result | return some (.ok (IdealField.invalid "Invalid ideal timeline raster"))
     let some image := Prelude.compactRaster 0 0 360 360 request.resolution request.resolution rendered.bytes
       | return some (.ok (IdealField.invalid "Invalid ideal timeline raster"))
     let controls := (view.map fun v => timelineControls v rendered.completed rendered.total
-      "Ideal swept volume · not machine time").getD []
+      "Ideal swept volume · not machine time" (!rendered.complete)).getD []
     let install := fun old : Projections =>
-      let saved := if view.isSome then ((q,request)::old.idealTimelineRequests.filter
+      let saved := if view.isSome then ((q,authored)::old.idealTimelineRequests.filter
         (fun p => decide (p.1 ≠ q))).take 2 else old.idealTimelineRequests
       {old with idealTimeline := rendered.memo,idealTimelineRequests := saved}
     match progress,generationLock with
@@ -546,11 +557,14 @@ unsafe def runLayerMaybeProgress (rt : Run.Runtime) (cache : IO.Ref Projections)
     | _,_ =>
       if !(← live) then return none
       cache.modify install
-    return some (.ok (image::controls))
-  | .ok (.idealSweep request) =>
+    let quality := if rendered.complete then NativeField.qualityText authored.resolution request.resolution
+      else s!"Draft · {Nat.sqrt rendered.samples}² of {request.resolution}²"
+    return some (.ok (image::controls ++ [.label (8*16) (17*16) quality 11 0xd4e6f0]))
+  | .ok (.idealSweep authored) =>
+    let request := {authored with resolution := NativeField.presentationResolution authored.resolution}
     match progress with
     | none => return some (.ok (← IdealField.fulfill request))
-    | some p => return (← IdealField.fulfillProgressive request p).map Except.ok
+    | some p => return (← IdealField.fulfillProgressive request p authored.resolution).map Except.ok
   | .ok (.machining request) =>
     let current ← cache.get
     let isCurrent := (progress.map (·.isCurrent)).getD (pure true)
@@ -568,18 +582,28 @@ unsafe def runLayerMaybeProgress (rt : Run.Runtime) (cache : IO.Ref Projections)
       if !(← isCurrent) then return none
       cache.modify fun old => {old with machining := next}
     return some answer
-  | .ok (.stock request) =>
+  | .ok (.stock authored) =>
+    let request := {authored with view := match authored.view with
+      | .passes => .passes
+      | .sixFace res => .sixFace (NativeField.presentationResolution res)
+      | .timeline res => .timeline (NativeField.presentationResolution res)}
     let live := (progress.map (·.isCurrent)).getD (pure true)
     if !(← live) then return none
     let current ← cache.get
     let some (answer,next) ← (match request.view,view with
       | .timeline res, some query => do
-        let some pair ← current.stock.askTimeline request query res progress | return none
+        let some pair ← current.stock.askTimeline request query res progress (match authored.view with | .timeline n => n | _ => res) | return none
         pure (some pair)
+      | .sixFace res,_ => match progress with
+        | some p =>
+          let requested := match authored.view with | .sixFace n => n | _ => res
+          if res ≥ 256 || requested != res then current.stock.askSharp request res p requested
+          else pure (some (current.stock.ask request))
+        | none => pure (some (current.stock.ask request))
       | _,_ => pure (some (current.stock.ask request))) | return none
     let install := fun old : Projections =>
       let saved := if request.view matches .timeline _ then
-          if view.isSome then ((q,request)::old.timelineRequests.filter
+          if view.isSome then ((q,authored)::old.timelineRequests.filter
             (fun p => decide (p.1 ≠ q))).take 2 else old.timelineRequests
         else old.timelineRequests
       {old with stock := next, timelineRequests := saved}
@@ -642,7 +666,8 @@ unsafe def projectMaybe (rt : Run.Runtime) (run : Evaluation.Request → IO Laye
             | .layer k job (.ready gs) => k == kind && job == request &&
                 gs.any (fun g => g.linkOf.any (· matches .viewControl ..))
             | _ => false
-          let query : ViewQuery := ⟨key,m.viewCursors.lookup key,m.viewPlaying == some key,!hadReady⟩
+          let query : ViewQuery := ⟨key,m.viewCursors.lookup key,m.viewPlaying == some key,!hadReady,
+            m.viewPlaying == some key || m.viewDrag.any (·.key == key)⟩
           let chosen := if viewControls then some query else none
           let cached := layers.find? (fun x => decide (x.1 = q))
           let maybeAnswer : Option LayerAnswer ← match cached with
@@ -961,7 +986,22 @@ def isProgress : ProjectionAnswer → Bool
 
 /-- Ephemeral layout removal, not a document or undo change. -/
 def clearProgress (m : Model) : Model × Bool :=
-  Protocol.applyEval m m.results (m.layouts.val.filter fun a => !isProgress a) m.projectionErrors.val
+  let answers := m.layouts.val.filterMap fun a =>
+    match a with
+    | .layer kind request (.progress _ _ _ gs) =>
+      if gs.any (fun g => g.linkOf.any (· matches .viewControl ..)) then
+        -- Stale ray data is removed. The view's ordinary linked controls
+        -- remain hittable while a newer selected-time frame is requested.
+        let controls := gs.filter (fun g => match g with
+          | .raster .. => false
+          | .label _ _ text _ _ => !text.startsWith "Refining"
+          | _ => true)
+        some (.layer kind request (.ready
+          ([.rect 0 0 (360*16) (360*16) 0 0x151d2c,
+            .label (8*16) (24*16) "Waiting for selected frame…" 12 0xd4e6f0] ++ controls)))
+      else none
+    | _ => some a
+  Protocol.applyEval m m.results answers m.projectionErrors.val
 
 structure ProgressReply where
   sequence : Nat

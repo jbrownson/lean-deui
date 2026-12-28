@@ -58,6 +58,15 @@ def SequenceTree.firstNegative (tree : SequenceTree) (p : Point) (offset : Nat) 
   | .branch _ _ l r => l.firstNegative p offset <|> r.firstNegative p (offset+l.count)
 termination_by structural tree
 
+/-- Classify only the selected prefix, skipping all later sweeps.
+Exact same strictly-negative cut predicate as firstNegative < completed. -/
+def SequenceTree.prefixNegative (tree : SequenceTree) (p : Point) (count : Nat) : Bool :=
+  if count == 0 || tree.bounds.lower p ≥ 0 then false else
+  match tree with
+  | .leaf _ items => (items.take count).any (fun s => decide (s.at p < 0))
+  | .branch _ _ l r => l.prefixNegative p count || r.prefixNegative p (count-l.count)
+termination_by structural tree
+
 structure ScalarEvent where
   completed : Nat
   value : Float
@@ -95,6 +104,17 @@ def SequenceTree.records (tree : SequenceTree) (p : Point) (base : Float)
   | .leaf _ items => items.zipIdx.foldl (fun q (s,i) => q.add s p base (offset+i+1)) state
   | .branch _ _ a b =>
     b.records p base (offset+a.count) (a.records p base offset state)
+termination_by structural tree
+
+/-- Evaluate one selected prefix in the same original order without
+building future records. Strict pruning retains first-min signed zero. -/
+def SequenceTree.selectedMin (tree : SequenceTree) (p : Point) (base : Float)
+    (count : Nat) (nearest : Float) : Float :=
+  if count == 0 || tree.bounds.lower p > min nearest (-base) then nearest else
+  match tree with
+  | .leaf _ items => (items.take count).foldl (fun v sweep => min v (sweep.at p)) nearest
+  | .branch _ _ l r =>
+    r.selectedMin p base (count-l.count) (l.selectedMin p base count nearest)
 termination_by structural tree
 
 def rowKey (row : List BallSweep) : Array UInt64 :=
@@ -145,6 +165,9 @@ def Scene.scalar (s : Scene) (b : Float) (p : Point) : ScalarHistory :=
   let state : ScalarState := ⟨1/0,start,#[],false⟩
   let result := s.tree.elim state (fun t => t.records p b 0 state)
   ⟨start,result.events,result.overflow⟩
+
+def Scene.selectedScalar (s : Scene) (b : Float) (p : Point) (k : Nat) : Float :=
+  max b (-(s.tree.elim (1/0) (fun t => t.selectedMin p b k (1/0))))
 
 def ScalarHistory.at (h : ScalarHistory) (completed : Nat) : Float :=
   h.events.foldl (fun v e => if e.completed ≤ completed then e.value else v) h.initial
@@ -234,6 +257,32 @@ def anchor (scene : Scene) (base : Field) (o direction : Point)
     upper := lower
   return ⟨interval,none⟩
 
+/-- The same fixed-point trace and exact selected-prefix cut predicate,
+but no future time interval. Use only for transient fine display rays. -/
+def selectedAnchor (scene : Scene) (base : Field) (o direction : Point)
+    (extent : Float) (k : Nat) : Except String Certificate := do
+  if k > scene.count || !(extent > 0) || !finite extent then throw "Invalid selected anchor"
+  let sample := fun t => o.add (direction.scale t)
+  let inside := fun t => do
+    let p := sample t
+    let b := base.at p
+    if !finite b || !boundedPoint p then throw "Unsupported finite point"
+    return b ≤ 0 && !(scene.tree.any (fun q => q.prefixNegative p k))
+  let interval : Interval := ⟨k,k+1⟩
+  if ← inside extent then return ⟨interval,some ⟨sample extent,none⟩⟩
+  let mut upper := extent
+  for i in [1:33] do
+    let lower := extent-(2*extent)*i.toFloat/32
+    if ← inside lower then
+      let mut lo := lower
+      let mut hi := upper
+      for _ in [:10] do
+        let middle := (lo+hi)/2
+        if ← inside middle then lo := middle else hi := middle
+      return ⟨interval,some ⟨sample lo,some (sample hi)⟩⟩
+    upper := lower
+  return ⟨interval,none⟩
+
 abbrev Lighting := Progred.ProgressiveRaster.Lighting
 
 structure LightingEvent where
@@ -298,6 +347,23 @@ def attachNormal (scene : Scene) (base : Field) (cert : Certificate) (size : Flo
     streams := streams.push (scene.scalar b p)
   let lights ← compileLights streams cert.valid
   return ⟨cert,streams,lights⟩
+
+/-- For fine display rays whose future interval will not be retained,
+reuse the exact anchored hit but evaluate only the six selected scalar
+probes. No time-stream allocation, and no changed shading arithmetic. -/
+def selectedLighting (scene : Scene) (base : Field) (cert : Certificate) (size : Float)
+    (k : Nat) : Except String (Option Lighting) := do
+  let some hit := cert.hit | return none
+  let p := hit.insidePoint
+  let e := size/2000
+  let points : Array Point := #[⟨p.x+e,p.y,p.z⟩,⟨p.x-e,p.y,p.z⟩,
+    ⟨p.x,p.y+e,p.z⟩,⟨p.x,p.y-e,p.z⟩,⟨p.x,p.y,p.z+e⟩,⟨p.x,p.y,p.z-e⟩]
+  let mut streams := #[]
+  for p in points do
+    let b := base.at p
+    if !boundedPoint p || !finite b then throw "Invalid normal probe"
+    streams := streams.push (⟨scene.selectedScalar b p k,#[],false⟩ : ScalarHistory)
+  return some (lightFrom streams k)
 
 def directLighting (ray : AnchoredRay) (k : Nat) : Option Lighting :=
   if ray.certificate.hit.isNone then none else some (lightFrom ray.normals k)

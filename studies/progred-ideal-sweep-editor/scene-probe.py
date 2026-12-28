@@ -8,7 +8,9 @@ if len(sys.argv) not in (3,4) or (len(sys.argv)==4 and sys.argv[3]!="--legacy-fi
 legacy=sys.argv[3:]==["--legacy-fixture"]
 root=Path(sys.argv[1]).resolve();out=Path(sys.argv[2]).resolve()
 out.mkdir(exist_ok=True)
-expected='9c5ee6bf9c5b596487928bdee823a0dcfd7214918bdc6c773b018800b6e07623'
+res=96 if legacy else 256
+expected=('9c5ee6bf9c5b596487928bdee823a0dcfd7214918bdc6c773b018800b6e07623' if legacy
+          else sha256((out/f'default-{res}.rgba').read_bytes()).hexdigest())
 def alarm(*_):raise TimeoutError('Native editor scene did not settle')
 signal.signal(signal.SIGALRM,alarm);signal.alarm(240)
 with (out/'native-editor-stderr.log').open('w') as log:
@@ -45,7 +47,7 @@ with (out/'native-editor-stderr.log').open('w') as log:
             else:
                 for a in v:walk(a)
         walk(scene)
-        assert any(r['columns']==96 and r['rows']==96 and r['sha256']==expected for r in rasters),rasters
+        assert any(r['columns']==res and r['rows']==res and r['sha256']==expected for r in rasters),rasters
         ideal_heading='CAD · IDEAL KNURLED SURFACE (SPHERICAL SWEEPS)'
         sampled_heading='CAD/CAM · SAMPLED SIX-FACE STOCK' if legacy else 'Sampled six-face stock'
         visibility={'ideal': ideal_heading in texts, 'sampled': sampled_heading in texts}

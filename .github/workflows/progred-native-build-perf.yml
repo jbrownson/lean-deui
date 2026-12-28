@@ -10,6 +10,7 @@ on:
       - 'Progred/GidText.lean'
       - 'Progred/GidText/**'
       - 'lean-toolchain'
+      - 'native/field.c'
       - 'native/text.c'
       - 'native/text.h'
       - 'native/screen.c'

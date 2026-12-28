@@ -833,7 +833,7 @@ def leaveView (w : Window) : Window :=
   if w.m.viewFocus.isNone && w.m.viewDrag.isNone && w.m.viewPlaying.isNone then w else
     let m := {w.m with
       viewFocus := none, viewDrag := none, viewPlaying := none
-      stale := w.m.stale || w.m.viewPlaying.isSome}
+      stale := w.m.stale || w.m.viewPlaying.isSome || w.m.viewDrag.isSome}
     w.edited m.emitted
 
 def pruneView (w : Window) : Window :=
@@ -864,7 +864,7 @@ def viewKey (w : Window) (code mods : UInt32) : Option Window := do
   none
 
 def endViewDrag (w : Window) : Window :=
-  if w.m.viewDrag.isSome then w.edited ({w.m with viewDrag := none} : Model).emitted else w
+  if w.m.viewDrag.isSome then w.edited ({w.m with viewDrag := none, stale := true} : Model).emitted else w
 
 def viewMoved (w : Window) (p : App.Motion) : Window :=
   let w := w.pointed (some (App.pointAt p.x p.y))

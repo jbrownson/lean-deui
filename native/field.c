@@ -293,7 +293,7 @@ LEAN_EXPORT lean_obj_res progred_stock_tile(b_lean_obj_arg heights,double size,
 #else
   // A deliberately conservative finite domain. Entirely outside it, call
   // the exact Lean fallback; no Float overflow or NaN arithmetic is guessed.
-  if(n!=64||res==0||res>160||first>=last||last>res||
+  if(n!=64||res==0||res>512||first>=last||last>res||
      !(size>=1e-100&&size<=1e100)||!isfinite(r)||!isfinite(g)||!isfinite(b)||
      lean_sarray_size(heights)!=(size_t)n*n)return failure("Unsupported stock tile");
   const double *grid=lean_float_array_cptr(heights);
@@ -306,6 +306,44 @@ LEAN_EXPORT lean_obj_res progred_stock_tile(b_lean_obj_arg heights,double size,
   for(uint32_t j=first;j<last;j++)for(uint32_t i=0;i<res;i++){
     st_P o=st_origin(&v,(int)i,(int)j,(int)res);
     uint32_t p=st_shade(&v,o,st_trace(&v,o));
+    *dst++=(uint8_t)p;*dst++=(uint8_t)(p>>8);
+    *dst++=(uint8_t)(p>>16);*dst++=(uint8_t)(p>>24);
+  }
+  return lean_io_result_mk_ok(result);
+#endif
+}
+
+// Compact batch of new final-lattice rays. Prior lattice coordinates are
+// omitted, not reshaded. The caller owns all previously visited samples.
+LEAN_EXPORT lean_obj_res progred_stock_lattice_tile(b_lean_obj_arg heights,double size,
+    uint32_t n,uint32_t res,uint32_t stride,uint32_t first,uint32_t last,
+    double r,double g,double b,lean_obj_arg world) {
+  (void)world;
+#if defined(__EMSCRIPTEN__)
+  (void)heights;(void)size;(void)n;(void)res;(void)stride;(void)first;(void)last;(void)r;(void)g;(void)b;
+  return failure("Stock lattice tiles unavailable on this target");
+#else
+  if(n!=64 || res==0 || res>512 || !stride || stride>16 || (stride&(stride-1)) ||
+     !(size>=1e-100&&size<=1e100) || !isfinite(r)||!isfinite(g)||!isfinite(b) ||
+     lean_sarray_size(heights)!=(size_t)n*n)return failure("Unsupported stock lattice tile");
+  unsigned offset=2%stride,width=(res+stride-1-offset)/stride;
+  if(first>=last || last>width)return failure("Unsupported stock lattice rows");
+  const double *grid=lean_float_array_cptr(heights);
+  for(size_t k=0;k<(size_t)n*n;k++)
+    if(!isfinite(grid[k])||fabs(grid[k])>1e100)return failure("Unsupported stock height");
+  st_view v={grid,n,size,{r,g,b}};
+  size_t bytes=(size_t)(last-first)*width*4;
+  lean_object *result=lean_alloc_sarray(1,bytes,bytes);
+  uint8_t *dst=lean_sarray_cptr(result);
+  for(unsigned row=first;row<last;row++)for(unsigned col=0;col<width;col++){
+    unsigned i=offset+col*stride,j=offset+row*stride;
+    // Stride 16 is first at high resolution; stride 8 otherwise.
+    unsigned initial=res>=256?16:8,prior=2*stride;
+    uint32_t p=0;
+    if(stride==initial || i%prior!=2%prior || j%prior!=2%prior){
+      st_P o=st_origin(&v,(int)i,(int)j,(int)res);
+      p=st_shade(&v,o,st_trace(&v,o));
+    }
     *dst++=(uint8_t)p;*dst++=(uint8_t)(p>>8);
     *dst++=(uint8_t)(p>>16);*dst++=(uint8_t)(p>>24);
   }

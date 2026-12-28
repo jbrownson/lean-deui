@@ -1450,7 +1450,7 @@
           knurled_stock_preview_radius: tool_radius,
           knurled_stock_preview_material: material,
           knurled_stock_preview_paths: {isa: call, function: knurling_paths},
-          knurled_stock_preview_resolution: {isa: u64, bytes: 0x6000000000000000},
+          knurled_stock_preview_resolution: {isa: u64, bytes: 0x8001000000000000},
         },
         if_else: {isa: call, function: drawing_layer, drawing_layer_values: [
           {
@@ -1487,7 +1487,7 @@
             {isa: call, function: indexed_sweep_group, indexed_sweep_group_face: {isa: u64, bytes: 0x0400000000000000}, indexed_sweep_group_paths: {isa: call, function: knurling_paths}, indexed_sweep_group_radius: tool_radius},
             {isa: call, function: indexed_sweep_group, indexed_sweep_group_face: {isa: u64, bytes: 0x0500000000000000}, indexed_sweep_group_paths: {isa: call, function: knurling_paths}, indexed_sweep_group_radius: tool_radius},
           ],
-          ideal_timeline_resolution: {isa: u64, bytes: 0x6000000000000000},
+          ideal_timeline_resolution: {isa: u64, bytes: 0x0001000000000000},
         },
         if_else: {isa: call, function: drawing_layer, drawing_layer_values: [
           {

@@ -169,7 +169,7 @@ only color multiplication/packing is separated. Pure Lean fallback only,
 not a claim of equivalence to the distinct optional Fidget shading path. -/
 @[noinline] def lightGrid (f : CAD.Field) (size : Float) (resolution : Nat) :
     Array (Option Lighting) := Id.run do
-  if !finite size || !(size > 0) || resolution == 0 || resolution > 160 then
+  if !finite size || !(size > 0) || resolution == 0 || resolution > 512 then
     return #[]
   let direction : CAD.Point := ⟨0.577350269,0.577350269,0.577350269⟩
   let right : CAD.Point := ⟨0.707106781,-0.707106781,0⟩

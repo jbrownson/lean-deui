@@ -32,6 +32,24 @@ private def nativeImage (render : Renderer) (r : Prelude.AnalyticFieldRequest) :
     | throw (IO.userError "Invalid native raster dimensions or byte count")
   return [image]
 
+/-- The browser demo's bounded pure fallback is deliberately independent
+of the native authored preview quality. Invalid requests remain invalid. -/
+def presentationResolution (requested : Nat) : Nat :=
+  if System.Platform.isEmscripten && requested > 160 && requested ≤ 512 then 96 else requested
+
+def fallbackResolution (r : Prelude.AnalyticFieldRequest) : Nat :=
+  if System.Platform.isEmscripten then min r.resolution 96 else min r.resolution 512
+
+/-- Quality describes actual sampled pixels; the logical drawing remains 360 × 360. -/
+def qualityText (requested effective : Nat) (samples : Option Nat := none) : String :=
+  match samples with
+  | some n => s!"Refining · {Nat.sqrt n}² of {effective}²"
+  | none => if requested == effective then s!"Final · {effective}×{effective}"
+    else s!"Final · {effective}² / requested {requested}²"
+
+def qualityBadge (requested effective : Nat) (samples : Option Nat := none) : Graphic :=
+  .label (8*16) (17*16) (qualityText requested effective samples) 11 0xd4e6f0
+
 private def fallbackLabel : Graphic :=
   .label (8*16) (345*16) "Pure Lean fallback" 12 0xd4e6f0
 
@@ -40,7 +58,7 @@ private def progressiveLabel : Graphic :=
   .label (8*16) (345*16) "Exact F64 fallback · Lean rays" 12 0xd4e6f0
 
 private def fallback (r : Prelude.AnalyticFieldRequest) : List Graphic :=
-  Prelude.implicitPreviewCompact r.field.run r.size r.material (min r.resolution 96) ++
+  Prelude.implicitPreviewCompact r.field.run r.size r.material (fallbackResolution r) ++
     [fallbackLabel]
 
 def fulfillWith (render : Renderer) (r : Prelude.AnalyticFieldRequest) : IO (List Graphic) := do
@@ -63,14 +81,14 @@ structure Progress where
 
 private def progressiveFallbackSamples (r : Prelude.AnalyticFieldRequest) (p : Progress) :
     IO (Option (List Graphic × Option (Array (Option ProgressiveRaster.Lighting)))) := do
-  let n := min r.resolution 96
+  let n := fallbackResolution r
   if !(← p.isCurrent) then return none
   let prepared ← NativeExactField.prepare r.field
   if !(← p.isCurrent) then return none
   let some initial := ProgressiveRaster.start p.generation (prepared.getD r.field.run) r.size r.material n
     | return some (fallback r,none)
   let mut state := initial
-  for _ in [:4] do
+  for _ in [:5] do
     let some done ← ProgressiveRaster.finishStage p.isCurrent state | return none
     if !(← p.isCurrent) then return none
     let some frame := ProgressiveRaster.frame done
@@ -78,11 +96,8 @@ private def progressiveFallbackSamples (r : Prelude.AnalyticFieldRequest) (p : P
     let some image := Prelude.compactRaster 0 0 360 360 n n frame.rgba
       | throw (IO.userError "Invalid progressive raster bytes")
     if !(← p.isCurrent) then return none
-    if frame.complete then return some ([image,progressiveLabel],done.completeLights)
-    let notice := s!"Progressive {frame.samples} / {n*n} samples"
-    p.publish frame.samples (n*n)
-      [image, .rect 0 0 (360*16) (24*16) 0 0x151d2c,
-        .label (8*16) (17*16) notice 12 0xd4e6f0, progressiveLabel]
+    if frame.complete then return some ([image,progressiveLabel,qualityBadge r.resolution n],done.completeLights)
+    p.publish frame.samples (n*n) [image,progressiveLabel,qualityBadge r.resolution n (some frame.samples)]
     let some next := done.next | throw (IO.userError "Missing progressive sample stage")
     state := next
   throw (IO.userError "Progressive raster did not finish")
@@ -124,8 +139,8 @@ structure AnalyticLightKey where
   deriving DecidableEq
 
 def AnalyticLightKey.of (r : Prelude.AnalyticFieldRequest) : AnalyticLightKey :=
-  ⟨Symbolic.exportExpr r.field.expression,r.size.toBits,r.resolution,min r.resolution 96,
-    "exact-f64-orthographic-trace32-bisect10-central-normal-fixed-light-v2"⟩
+  ⟨Symbolic.exportExpr r.field.expression,r.size.toBits,r.resolution,fallbackResolution r,
+    "exact-f64-orthographic-trace32-bisect10-central-normal-fixed-light-v3"⟩
 
 structure AnalyticLightMemo where
   entries : List (AnalyticLightKey × Array (Option ProgressiveRaster.Lighting)) := []
@@ -137,7 +152,7 @@ private def fallbackCached (m : AnalyticLightMemo) (r : Prelude.AnalyticFieldReq
   if !(← p.isCurrent) then return none
   let key := AnalyticLightKey.of r
   let retain := decide (key.graph.length ≤ 262144 ∧
-    8 ≤ key.resolution ∧ key.resolution ≤ 96 ∧ key.resolution % 8 = 0)
+    8 ≤ key.resolution ∧ key.resolution ≤ 512 ∧ key.resolution % 8 = 0)
   if retain then
     if let some (_,lights) := m.entries.find? (fun e => decide (e.1 = key)) then
       if lights.size == key.resolution*key.resolution then
@@ -145,7 +160,7 @@ private def fallbackCached (m : AnalyticLightMemo) (r : Prelude.AnalyticFieldReq
         if let some image := Prelude.compactRaster 0 0 360 360 key.resolution key.resolution bytes then
           if !(← p.isCurrent) then return none
           let rest := m.entries.filter (fun e => decide (e.1 ≠ key))
-          return some ([image,progressiveLabel],
+          return some ([image,progressiveLabel,qualityBadge r.resolution key.resolution],
             {m with entries := ((key,lights)::rest).take 2, hits := m.hits+1})
   let some (gs,samples) ← progressiveFallbackSamples r p | return none
   if !(← p.isCurrent) then return none
@@ -174,7 +189,13 @@ def fulfillCachedWith (render : Renderer) (r : Prelude.AnalyticFieldRequest)
     fallbackCached memo r p
 
 def fulfillCached (r : Prelude.AnalyticFieldRequest) (memo : AnalyticLightMemo)
-    (progress : Option Progress) : IO (Option (List Graphic × AnalyticLightMemo)) :=
-  fulfillCachedWith renderNative r memo progress
+    (progress : Option Progress) : IO (Option (List Graphic × AnalyticLightMemo)) := do
+  let result ← fulfillCachedWith renderNative r memo progress
+  -- Native Fidget success is full-frame-only. Its actual dimensions match
+  -- the authored request; the exact fallback already supplies a badge.
+  return result.map fun (gs,next) =>
+    if gs.length == 1 && (gs.head! matches .raster ..) then
+      (gs ++ [qualityBadge r.resolution r.resolution],next)
+    else (gs,next)
 
 end Progred.NativeField
