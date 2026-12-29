@@ -44,7 +44,7 @@
     },
     "Progred/Axioms.lean": {
       "before": "330e70859b487ca7c9b14a1262bd17dba58e8aea",
-      "after": "52aad1586ce7666479c7477bce13096aff0c8876",
+      "after": "d2bd595246fee406c02fc577bfa322a1eb30b0b0",
       "transforms": [
         {
           "old": "import Progred.GidText.Selective",
@@ -52,7 +52,7 @@
         },
         {
           "old": "/-- info: 'Progred.GidText.writeCompactSelective_no_null' depends on axioms: [propext, Classical.choice, Quot.sound] -/\n#guard_msgs in #print axioms Progred.GidText.writeCompactSelective_no_null",
-          "replacement": "/-- info: 'Progred.GidText.writeCompactSelective_no_null' depends on axioms: [propext, Classical.choice, Quot.sound] -/\n#guard_msgs in #print axioms Progred.GidText.writeCompactSelective_no_null\n\n/-- info: 'Progred.GidText.CompactPositions.load_writeImplicitPositions' depends on axioms: [propext, Classical.choice, Quot.sound] -/\n#guard_msgs in #print axioms Progred.GidText.CompactPositions.load_writeImplicitPositions\n\n/-- info: 'Progred.GidText.CompactPositions.writeImplicitPositions_no_null' depends on axioms: [propext, Classical.choice, Quot.sound] -/\n#guard_msgs in #print axioms Progred.GidText.CompactPositions.writeImplicitPositions_no_null"
+          "replacement": "/-- info: 'Progred.GidText.writeCompactSelective_no_null' depends on axioms: [propext, Classical.choice, Quot.sound] -/\n#guard_msgs in #print axioms Progred.GidText.writeCompactSelective_no_null\n\n/-- info: 'Progred.GidText.CompactPositions.load_writeImplicitPositions' depends on axioms: [propext, Classical.choice, Quot.sound] -/\n#guard_msgs (whitespace := lax) in #print axioms Progred.GidText.CompactPositions.load_writeImplicitPositions\n\n/-- info: 'Progred.GidText.CompactPositions.writeImplicitPositions_no_null' depends on axioms: [propext, Classical.choice, Quot.sound] -/\n#guard_msgs (whitespace := lax) in #print axioms Progred.GidText.CompactPositions.writeImplicitPositions_no_null"
         }
       ]
     },
@@ -87,5 +87,5 @@
       "sha": "94eb4d2b720770161cf78536e982a1bd17710997"
     }
   },
-  "expectedProductTree": "c7e11a2891d3181aa68ee101d5fbf87889e41295"
+  "expectedProductTree": "d8aa1da8abf8abb148631918e470810f15531dc1"
 }

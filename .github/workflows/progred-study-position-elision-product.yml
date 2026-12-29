@@ -223,7 +223,7 @@ jobs:
           import pathlib,sys
           rows=pathlib.Path("Progred/Axioms.lean").read_text().splitlines()
           out=["import Progred.GidText.CompactPositions"]
-          prefix="#guard_msgs in #print axioms Progred.GidText.CompactPositions."
+          prefix="#guard_msgs (whitespace := lax) in #print axioms Progred.GidText.CompactPositions."
           for label in ("load_writeImplicitPositions","writeImplicitPositions_no_null"):
               hits=[i for i,x in enumerate(rows) if x==prefix+label]
               assert len(hits)==1 and hits[0]>0
