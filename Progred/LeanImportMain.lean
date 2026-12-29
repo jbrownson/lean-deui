@@ -1,4 +1,4 @@
-import Progred.GidText.Selective
+import Progred.GidText.CompactPositions
 import Progred.LeanImport
 import Progred.LeanAuthoritative.Capture
 import Progred.LeanCompilerStore
@@ -93,17 +93,21 @@ def compactSource (input output : String) : IO UInt32 := do
 /-- Nonexecuting, explicit conversion to the same compact GID grammar
     with a bounded set of frequent ID aliases. Existing source and graph
     remain untouched; the input may use either former representation. -/
-def compactSelective (input output : String) : IO UInt32 := do
+def compactSelective (input output : String) (implicitPositions : Bool := false) : IO UInt32 := do
   unless input.endsWith ".gid" && output.endsWith ".gid" do
     throw (IO.userError "Compact-selective expects INPUT.gid OUTPUT.gid")
   freshOutput output
   let doc ← loadGid input
-  let text := GidText.writeCompactSelective doc
+  let text := if implicitPositions then GidText.CompactPositions.writeImplicitPositions doc
+    else GidText.writeCompactSelective doc
   let back ← getOK (← GidText.parse text)
   check (equal back.root doc.root && back.cells.toList == doc.cells.toList)
     "Selective compact GID changed cell identities or values"
   IO.FS.writeFile output text
-  IO.println s!"Wrote selective compact GID {output}: {text.utf8ByteSize} bytes; exact graph verified, unchanged input."
+  if implicitPositions then
+    IO.println s!"Wrote selective compact GID with implicit canonical positions {output}: {text.utf8ByteSize} bytes; exact graph verified, unchanged input."
+  else
+    IO.println s!"Wrote selective compact GID {output}: {text.utf8ByteSize} bytes; exact graph verified, unchanged input."
   return 0
 
 /-- Explicit migration of an already authoritative V1 graph, without
@@ -262,6 +266,8 @@ unsafe def main (args : List String) : IO UInt32 := do
     Progred.LeanSourceCLI.compactSource input output
   | ["compact-selective", input, output] =>
     Progred.LeanSourceCLI.compactSelective input output
+  | ["compact-selective", input, output, "--implicit-positions"] =>
+    Progred.LeanSourceCLI.compactSelective input output true
   | ["detach-compiler", input, output] =>
     Progred.LeanSourceCLI.detachCompiler input output
   | "append-nat" :: input :: output :: name :: mode :: argument :: flags =>
@@ -279,7 +285,7 @@ unsafe def main (args : List String) : IO UInt32 := do
     IO.eprintln "  progred_lean export INPUT.gid OUTPUT.lean"
     IO.eprintln "  progred_lean export INPUT.lean.gid OUTPUT.lean --sidecar META.progred-meta.gid"
     IO.eprintln "  progred_lean compact INPUT.gid OUTPUT.gid"
-    IO.eprintln "  progred_lean compact-selective INPUT.gid OUTPUT.gid"
+    IO.eprintln "  progred_lean compact-selective INPUT.gid OUTPUT.gid [--implicit-positions]"
     IO.eprintln "  progred_lean detach-compiler INPUT.lean.gid OUTPUT.lean.gid"
     IO.eprintln "  progred_lean append-nat INPUT.lean.gid OUTPUT.lean.gid NAME numeral|succ VALUE|REFERENCE --trusted [--compact]"
     IO.eprintln "  progred_lean check INPUT.gid --trusted"

@@ -867,6 +867,11 @@ lean_exe compiler_store_check where
   root := `Spike.CompilerStoreCheck
   supportInterpreter := true
 
+/-- Verified optional canonical-position transport; native acceptance. -/
+lean_exe compact_positions_check where
+  root := `Spike.CompactPositionsCheck
+  supportInterpreter := true
+
 lean_exe stock_angular_study where
   root := `Spike.StockAngularStudy
   supportInterpreter := true

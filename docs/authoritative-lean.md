@@ -331,6 +331,20 @@ uses the same exact grammar without formatting indentation:
     .lake/build/bin/progred_lean compact /tmp/Toolpaths.lean.gid /tmp/Toolpaths-compact.lean.gid
     .lake/build/bin/progred_lean compact-selective /tmp/Toolpaths.lean.gid /tmp/Toolpaths-selective.lean.gid
 
+Optional explicit compact-copy conversion can omit only list positions
+which are already exactly the reader's canonical evenly spread sequence:
+
+    .lake/build/bin/progred_lean compact-selective /tmp/Toolpaths.lean.gid /tmp/Toolpaths-implicit.lean.gid --implicit-positions
+
+Every noncanonical list retains all its explicit positions. This uses the
+existing reader and preserves the exact graph, including each position,
+source anchor and cell identity. It does not execute Lean source. The
+ordinary two-argument conversion, import, native Save, and compiler
+behavior are unchanged. The next ordinary Save of an implicit-position
+copy will expand all positions again. Prefer explicit copies for interchange
+or archival use; do not normalize actively edited tracked authoritative
+files without accepting that Git diff churn.
+
 The snapshot `import` command also accepts `--compact`. Explicit conversion works on ordinary and authoritative GID files, does not execute Lean source, and refuses an existing destination. Compact input loads/checks/compiles normally; cell identities, positions, tokens, exact source bytes and complete compiler syntax are unchanged. Quoted text (including its own whitespace and escapes) is not reformatted. Normal editor Save may return an ordinary non-compiler compact file to pretty formatting; native authoritative Save uses the selective compact form. The `compact-selective` command is an explicit lossless re-encoding, not a schema migration; existing inputs are unchanged. Compression is separate from this formatting option.
 
 ## Direct checked module artifact and mixed-source modules

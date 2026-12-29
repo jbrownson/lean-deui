@@ -2082,7 +2082,7 @@ theorem sized_m (w : Window) (d : Density) (width height : Pixels) : (w.sized d 
   dsimp only
   split
   · rw [Window.revealing_m]; rfl
-  · rfl
+  · rw [Window.scrolled_m]; rfl
 
 /-- Helper for the default event branch of `Window.respond`. -/
 private theorem step_default_invariants (w w' : Window) (e : App.Event) (hs : single e)

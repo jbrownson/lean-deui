@@ -90,6 +90,7 @@ def main():
       ("tests/native_lean_export.sh",{"authoritative"},False),
       ("tests/repository_colors_bootstrap_test.py",{"authoritative"},False),
       ("tests/repository_direct_parity.py",{"authoritative"},False),
+      ("tests/compact_positions_test.py",{"authoritative"},False),
       ("studies/progred-direct-frontend/normal.sh",{"authoritative"},False),
       ("tests/repository_geometry_bootstrap_test.py",{"authoritative"},False),
       ("tests/repository_leanimport_bootstrap_test.py",{"authoritative"},False),

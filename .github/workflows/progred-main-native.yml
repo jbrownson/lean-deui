@@ -24,6 +24,7 @@ on:
       - 'tests/repository_authoring_bootstrap_test.py'
       - 'tests/repository_colors_bootstrap_test.py'
       - 'tests/repository_direct_parity.py'
+      - 'tests/compact_positions_test.py'
       - 'studies/progred-direct-frontend/**'
       - 'studies/progred-staged-root/**'
       - 'Bootstrap/**'

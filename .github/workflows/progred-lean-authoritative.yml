@@ -52,6 +52,18 @@ jobs:
           .lake/build/bin/lean_numeric_check 2>&1 | tee authoritative-evidence/typed-numeric-lexer-oracle.log
           .lake/build/bin/toolpath_check 2>&1 | tee authoritative-evidence/normal-toolpath.log
           .lake/build/bin/gid_round_trip examples/*.gid 2>&1 | tee authoritative-evidence/compact-fixture-roundtrip.log
+      - name: Optional canonical list positions, exact native CLI and proofs
+        run: |
+          set -euo pipefail
+          log="$(mktemp "$RUNNER_TEMP/compact-positions-build.XXXXXX")"
+          trap 'rm -f "$log"' EXIT
+          if ! lake build compact_positions_check repository_bootstrap_check nat_append_ui_check gid_round_trip gid_build_export progred_lean >"$log" 2>&1; then
+            echo "::error::Optional compact native build failed (private runner log)"; exit 1
+          fi
+          if ! .lake/build/bin/gid_round_trip examples/*.gid >"$log" 2>&1; then
+            echo "::error::Existing explicit graph roundtrips failed (private runner log)"; exit 1
+          fi
+          python3 tests/compact_positions_test.py
       - name: Staged compiler authority and fixed-ID anchor index laws
         run: |
           set -euo pipefail

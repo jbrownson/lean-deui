@@ -40,6 +40,10 @@ on:
       - 'Spike/StockOrbitEditorCheck.lean'
       - 'Spike/IdealLocalityCheck.lean'
       - 'Spike/NativeCheckUICheck.lean'
+      - 'Spike/CompactPositionsCheck.lean'
+      - 'Spike/RepositoryBootstrapCheck.lean'
+      - 'Spike/NatAppendUICheck.lean'
+      - 'Spike/RoundTrip.lean'
       - 'Spike/LinkedTextCheck.lean'
       - 'Spike/SlicingCheck.lean'
       - 'Spike/SlicingGraphCheck.lean'
@@ -49,6 +53,7 @@ on:
       - 'studies/progred-lean-check/**'
       - 'tests/native_lean_export.sh'
       - 'tests/repository_direct_parity.py'
+      - 'tests/compact_positions_test.py'
       - 'scripts/native-lean-check-test.sh'
   workflow_dispatch:
   workflow_call:
@@ -267,6 +272,20 @@ jobs:
           cp "$link_work/physical/"*-scene.json "$link_work/physical/toolpaths-1000-export.lean" "$link_work/physical/verified.txt" evidence/native-linked-text/
           # No SDL video init or Metal adapter in mandatory acceptance.
           # Actual GUI proof requires a graphical Mac, not a dummy driver.
+      - name: Optional canonical list positions, exact native CLI and proofs
+        shell: bash
+        run: |
+          set -euo pipefail
+          source scripts/native-macos-env.sh
+          log="$(mktemp "$RUNNER_TEMP/compact-positions-build.XXXXXX")"
+          trap 'rm -f "$log"' EXIT
+          if ! lake build compact_positions_check repository_bootstrap_check nat_append_ui_check gid_round_trip gid_build_export progred_lean >"$log" 2>&1; then
+            echo "::error::Optional compact native build failed (private runner log)"; exit 1
+          fi
+          if ! .lake/build/bin/gid_round_trip examples/*.gid >"$log" 2>&1; then
+            echo "::error::Existing explicit graph roundtrips failed (private runner log)"; exit 1
+          fi
+          python3 tests/compact_positions_test.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:

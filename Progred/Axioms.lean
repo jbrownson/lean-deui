@@ -1,5 +1,5 @@
 import Progred.LeanEquationEditLaws
-import Progred.GidText.Selective
+import Progred.GidText.CompactPositions
 import Progred.Toolpaths
 import Progred.RasterReview
 import Progred.Slicing
@@ -70,6 +70,12 @@ or a new axiom. -/
 
 /-- info: 'Progred.GidText.writeCompactSelective_no_null' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.GidText.writeCompactSelective_no_null
+
+/-- info: 'Progred.GidText.CompactPositions.load_writeImplicitPositions' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Progred.GidText.CompactPositions.load_writeImplicitPositions
+
+/-- info: 'Progred.GidText.CompactPositions.writeImplicitPositions_no_null' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Progred.GidText.CompactPositions.writeImplicitPositions_no_null
 
 /-- info: 'Progred.GidText.writeCompactIds_no_null' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.GidText.writeCompactIds_no_null

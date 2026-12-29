@@ -486,12 +486,97 @@ def revealing (w : Window) : Window :=
   | some (at_, room) =>
     w.scrolled (w.withinHeight w.layout.height (w.revealTarget at_ room)) (w.revealAcross at_ room)
 
+/-- A reading anchor is local to one resize, not document or selection
+    state. A piece ordinal only bounds the search; the exact original
+    mark must survive uniquely in that piece. -/
+private structure ReadingAnchor where
+  piece : Nat
+  mark : Mark
+  relativeY : Offset
+  distance : Nat
+
+private def readingMark (mark : Mark) : Bool :=
+  match mark with
+  | .textLink link => link.address.anchor.isSome
+  | .occ o true => o.kind == .value && !o.path.isEmpty
+  | .text path => !path.isEmpty
+  | _ => false
+
+/-- Find exactly one matching owned mark in the hinted piece. A huge or
+    pinned piece, absent mark, or ambiguous repeated projection is not
+    an excuse to guess another occurrence. -/
+private def readingY? (w : Window) (index : Nat) (key : Mark) : Option Offset := do
+  let p ← w.page.pieces[index]?
+  guard (p.marks ≤ 8192 && !(Tree.top p.fitted.chose).note.panes)
+  let [(_,at_,_)] := p.fitted.placed.rooms.filter (fun (m,_,_) => m == key) | none
+  let top := (w.page.pieces.take index).foldl (fun (y : Offset) q => y + (q.height : Offset)) 0
+  return w.origin.y + top + p.fitted.extent.ascent + at_.y - w.bar
+
+/-- Choose an actual, fully visible owned baseline close to the reading
+    line. Scan the viewport only, with the renderer's own clipped room
+    coordinates; never use a label or the current selection as identity. -/
+private def readingAnchor? (w : Window) : Option ReadingAnchor := Id.run do
+  let line := w.bar + min (w.d.px 60) (w.height - w.bar).half
+  let mut best : Option ReadingAnchor := none
+  let mut top : Offset := 0
+  let mut index := 0
+  for p in w.page.pieces do
+    let screenTop := w.origin.y + top
+    if screenTop.count ≥ w.height.count then break
+    if (screenTop + p.height).count > w.bar.count &&
+        p.marks ≤ 8192 && !(Tree.top p.fitted.chose).note.panes then
+      let base := screenTop + p.fitted.extent.ascent
+      let cut := p.fitted.placed.cut ((w.bar : Offset)-base) ((w.height : Offset)-base)
+      for (mark,at_,room) in cut.rooms do
+        let y := base + at_.y
+        let x := w.origin.x + at_.x
+        if readingMark mark && room.height ≤ w.d.px 80 &&
+            (y-room.ascent).count ≥ w.bar.count &&
+            (y+room.descent).count ≤ w.height.count &&
+            x.count ≥ w.activeX.count &&
+            (x+room.width).count ≤ (w.activeX+paneWidth w.width w.m.split.isSome).count then
+          let distance := (y.count-line.count).natAbs
+          if best.isNone || best.any (fun a => distance < a.distance) then
+            best := some ⟨index,mark,y-w.bar,distance⟩
+    top := top + p.height
+    index := index+1
+  return best.filter fun a => readingY? w a.piece a.mark == some a.relativeY
+
+private def scrollAtReadingAnchor (next : Window) (anchor : Option ReadingAnchor) : Offset :=
+  match anchor with
+  | none => next.scroll
+  | some a =>
+    match readingY? next a.piece a.mark with
+    | none => next.scroll
+    | some y => next.withinHeight next.layout.height (next.scroll + y - a.relativeY)
+
+/-- An unchanged, absent or ambiguous anchor does not invent a scroll. -/
+private theorem scrollAtReadingAnchor_none (next : Window) :
+    scrollAtReadingAnchor next none = next.scroll := rfl
+
+private theorem scrollAtReadingAnchor_missing (next : Window) (a : ReadingAnchor)
+    (h : readingY? next a.piece a.mark = none) :
+    scrollAtReadingAnchor next (some a) = next.scroll := by
+  simp [scrollAtReadingAnchor,h]
+
+/-- A same-density width change can reflow the reader's page. Preserve an
+    actual surviving owned occurrence, only if a reading scroll already
+    exists. No effect on direct wheel input, explicit reveal, or a split
+    pane's independent position. -/
+private def readingScroll (w next : Window) : Offset :=
+  if w.scroll.count ≤ 0 || w.d != next.d || w.setting.room == next.setting.room ||
+      w.m.split.isSome || w.m.menu.isSome || w.m.prompt.isSome || w.m.reveal || w.m.toTop ||
+      w.m.drag.isSome || w.m.scrub.isSome || w.m.viewDrag.isSome || w.composition.isSome then
+    next.scroll
+  else scrollAtReadingAnchor next (readingAnchor? w)
+
 /-- Keep a visible text field or query in view through resize and
-density changes. A field the user scrolled past stays out of the way. -/
+density changes. A field the user scrolled past stays out of the way;
+otherwise width reflow may retain a visible reading occurrence. -/
 def sized (w : Window) (d : Density) (width height : Pixels) : Window :=
   let next := w.fittedSize d width height
   if (typing w.m w.presented).any fun (_, at_, room) => w.fieldVisible (w.origin.y + at_.y) room
-  then next.revealing else next
+  then next.revealing else next.scrolled (readingScroll w next)
 
 /-- The model a window settles on, and whether the window is to be
 scrolled to its selection: a selection resting on a line has the caret
@@ -1686,7 +1771,7 @@ theorem sized_follows (w : Window) (d : Density) (width height : Pixels) : w.Fol
   dsimp only
   split
   · exact resized.trans (revealing_follows _)
-  · exact resized
+  · exact resized.trans (scrolled_follows _ _ _)
 
 theorem scrolledTo_follows (w : Window) (top reveal : Bool) : w.Follows (w.scrolledTo top reveal) := by
   cases top <;> cases reveal <;> simp only [scrolledTo, Bool.false_eq_true, ↓reduceIte]

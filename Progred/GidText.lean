@@ -218,6 +218,13 @@ private theorem no_null_spell (ps : List Piece)
     rw [spell]
     split <;> simp [a, b]
 
+/-- Any alternate writer using the same checked name-token condition
+    inherits the standard spelling's absence of raw NUL characters. -/
+theorem spell_no_null (ps : List Piece)
+    (names : ∀ n, Piece.tok (.name n) ∈ ps → nameOk n = true) :
+    '\x00' ∉ spell ps :=
+  no_null_spell ps names
+
 /-- Sending a serialized document as NUL-terminated text never cuts off
 a suffix, including for text values with embedded NUL characters. -/
 theorem write_no_null (d : Document) (lib : Library) : '\x00' ∉ (write d lib).toList := by
