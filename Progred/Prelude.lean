@@ -631,8 +631,33 @@ private def wrappedTerm : Nat → SourceStyle → LeanData.Piece → Value
               -- operator introduces the next complete operand.
               let op := wrappedRuns b.parts style
               let operand := part c.parts
-              column [part a.parts, either [row [op,mono " " "ink",operand],
+              let separate := column [part a.parts, either [row [op,mono " " "ink",operand],
                 column [op,indent operand]]]
+              -- A short relation subject belongs beside its original
+              -- operator, not on an isolated line. Keep the entire
+              -- recursively responsive right operand under that row.
+              if ["«term_∈_»","«term_=_»"].contains p.category &&
+                  (LeanData.piecesBytes a.parts).length < 36 then
+                column [row [part a.parts,mono " " "ink",op],indent operand]
+              else if p.category == "«term_∧_»" then
+                -- A conjunction with a directly checked forall RHS
+                -- introduces that clause together with its binder header.
+                -- These are the same original parser regions, without
+                -- rewriting or splitting either's owned leaves.
+                match c.parts.filter (!LeanSequence.white ·) with
+                | [q] =>
+                  if ["Lean.Parser.Term.forall","Lean.Parser.Term.«forall»"].contains q.category then
+                    match LeanSequence.termWrap? q with
+                    | some [intro,body] =>
+                      if intro.role == .inline_ && body.role == .nested &&
+                          (LeanData.piecesBytes intro.parts).length < 96 then
+                        column [part a.parts,row [op,mono " " "ink",wrappedRuns intro.parts style],
+                          indent (part body.parts)]
+                      else separate
+                    | _ => separate
+                  else separate
+                | _ => separate
+              else separate
             else column (plan.filterMap fun r =>
               if r.parts.all LeanSequence.white then none else
               some (match r.role with

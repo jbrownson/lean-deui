@@ -913,6 +913,28 @@ private def checkWrappedBounds (w : Boxed.Window) (ps : List LeanData.Piece) (la
   check (measured > 0) "No native shaped source text on the measured rows"
   IO.println s!"Actual {label}: {seen.eraseDups.length} original identifier rooms and {measured} shaped text runs within {w.width.count}px"
 
+/-- Find the actual shaped row of a unique source-owned identifier, not a
+    matching text elsewhere in the document. -/
+private def proofAnchorRow? (w : Boxed.Window) (anchor : CellId) : Option String := Id.run do
+  for (_,piece) in w.presented.placed do
+    for (mark,origin,_) in piece.fitted.placed.rooms do
+      if let .textLink link := mark then
+        if link.address.anchor == some anchor then
+          let bits := (bitsOf piece.fitted.placed).filter (fun (p,_) => p.y.count == origin.y.count)
+          let ordered := bits.mergeSort (fun a b => a.1.x.count ≤ b.1.x.count)
+          return some (normalizedLine (String.join (ordered.map Prod.snd)))
+  return none
+
+private def proofAnchorCountRows (w : Boxed.Window) (p : LeanData.Piece) : Nat :=
+  let anchors := (LeanSequence.pieceLeaves p).filterMap fun x =>
+    if x.1 == "identifier" then x.2.2.map Prod.snd else none
+  ((w.presented.placed.flatMap fun (base,piece) =>
+    piece.fitted.placed.rooms.filterMap fun (mark,origin,_) =>
+      match mark with
+      | .textLink link => if link.address.anchor.any (anchors.contains ·)
+          then some (base+origin).y.count else none
+      | _ => none).eraseDups).length
+
 private unsafe def checkProductionProofReading (give : Outside.Effects) (start : Boxed.Window)
     (out : System.FilePath) : IO Unit := do
   let some entry := outlineEntry? start "theorem along" |
@@ -927,6 +949,27 @@ private unsafe def checkProductionProofReading (give : Outside.Effects) (start :
     throw (IO.userError s!"Actual conclusion wrapping fell back: {conclusion.category} {proofChildTags conclusion}")
   proofCoverage [conclusion] wrappedConclusion
   let terms := proofNodes conclusion
+  let some forallTerm := terms.find? (fun p =>
+    ["Lean.Parser.Term.forall","Lean.Parser.Term.«forall»"].contains p.category) |
+    throw (IO.userError "Missing actual quantified conclusion")
+  let some quantPlan := LeanSequence.termWrap? forallTerm |
+    throw (IO.userError "Actual quantifier regions missing")
+  proofCoverage [forallTerm] quantPlan
+  let [intro,body] := quantPlan | throw (IO.userError "Actual forall region shape changed")
+  let [relation] := body.parts.filter (!LeanSequence.white ·) |
+    throw (IO.userError "Actual forall body is not one term")
+  let some relPlan := LeanSequence.termWrap? relation |
+    throw (IO.userError "Actual membership regions missing")
+  proofCoverage [relation] relPlan
+  let [subject,_,_] := relPlan | throw (IO.userError "Actual membership region shape changed")
+  check (relation.category == "«term_∈_»") "Actual quantified body not membership"
+  let anchorFor := fun (ps : List LeanData.Piece) (word : String) =>
+    ((LeanSequence.piecesLeaves ps).filterMap fun x =>
+      if x.1 == "identifier" && x.2.1 == word.toUTF8.data.toList then x.2.2.map Prod.snd else none).head?
+  let some binderAnchor := anchorFor intro.parts "ribbon" |
+    throw (IO.userError "Missing actual forall binder occurrence")
+  let some subjectAnchor := anchorFor subject.parts "o" |
+    throw (IO.userError "Missing actual membership subject occurrence")
   let some projection := terms.find? (fun p => p.category == "Lean.Parser.Term.proj" &&
     (proofNodes p).any (fun c => c.category == "identifier" && c.bytes == "filterMap".toUTF8.data.toList)) |
     throw (IO.userError "Missing actual parser projection with filterMap")
@@ -975,6 +1018,23 @@ private unsafe def checkProductionProofReading (give : Outside.Effects) (start :
   IO.println s!"Actual narrow along rows: {reprStr ((sourceRows narrow).take 40)}"
   checkWrappedBounds narrow [conclusion] "narrow theorem conclusion"
   checkWrappedBounds narrow [simpNode] "narrow simp list"
+  -- The exact original quantified binder and membership subject must
+  -- stay on their semantic connective/relation row at both widths.
+  for (label,w) in [("wide",view),("narrow",narrow)] do
+    let some binderRow := proofAnchorRow? w binderAnchor |
+      throw (IO.userError s!"Missing actual {label} quantified binder row")
+    let some subjectRow := proofAnchorRow? w subjectAnchor |
+      throw (IO.userError s!"Missing actual {label} membership subject row")
+    check (binderRow.contains "∧ ∀ ribbon spare,")
+      s!"Actual {label} connective and quantifier separated: {binderRow}"
+    check (subjectRow.contains "o ∈")
+      s!"Actual {label} subject and relation separated: {subjectRow}"
+    IO.println s!"Actual {label} grouped rows: {binderRow} / {subjectRow}"
+  let wideRows := proofAnchorCountRows view conclusion
+  let narrowRows := proofAnchorCountRows narrow conclusion
+  check (wideRows > 0 && wideRows ≤ narrowRows)
+    "Wider theorem has more source-owned conclusion rows than narrow theorem"
+  IO.println s!"Actual conclusion source-owned rows wide/narrow: {wideRows}/{narrowRows}"
   let some intro := proofRowAt narrow "simp only" | throw (IO.userError "Narrow simp heading missing")
   let some last := proofRowAt narrow "List.mem_append" | throw (IO.userError "Narrow last actual lemma missing")
   check (intro.y.count < last.y.count && intro.x.count < last.x.count)
