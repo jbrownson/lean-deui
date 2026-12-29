@@ -1,0 +1,79 @@
+#!/usr/bin/env python3
+"""Source-only profile regression. It does NOT run Lean, Wasm or a browser."""
+import argparse, ast, hashlib, io, json, pathlib, shutil, subprocess, sys, tempfile, zipfile
+HERE=pathlib.Path(__file__).resolve().parent
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--repo',required=True,type=pathlib.Path)
+    p.add_argument('--generated-root',required=True,type=pathlib.Path)
+    p.add_argument('--scratch',required=True,type=pathlib.Path)
+    a=p.parse_args()
+    with tempfile.TemporaryDirectory(prefix='native-core-source-',dir=a.scratch) as tmp:
+        dest=pathlib.Path(tmp)/'positive'
+        cmd=[sys.executable,'-B',str(HERE/'prepare.py'),'--repo',str(a.repo.resolve())]
+        subprocess.run(cmd+['--out',str(dest),'--generated-root',str(a.generated_root.resolve())],check=True)
+        base=dest/'studies/wasm-port'
+        m=json.loads((base/'native-core-source-manifest.json').read_text());profile=m['profile']
+        assert not m['verifiedRuntime'] and not m['publicationReady']
+        assert set(profile['proofTargets'])<=set(m['modules'])
+        assert len({f['path'] for f in m['sourceFiles']})==len(m['sourceFiles'])
+        for f in m['sourceFiles']:
+            assert hashlib.sha256((base/'project'/f['path']).read_bytes()).hexdigest()==f['stagedSha256']
+        for f in m['toolFiles']:
+            assert hashlib.sha256((dest/f['path']).read_bytes()).hexdigest()==f['stagedSha256']
+        assert not (base/'project/Progred/Main.lean').exists()
+        assert not (base/'project/Progred/NativeSourceWorkspace.lean').exists()
+        assert not (base/'recovery/prepare-project.sh').exists()
+        actual=(base/'project/Progred/WasmSession.lean').read_text()
+        assert 'preset := .all' in actual and 'Outside.Files.inMemory' in actual and 'Outside.Files.onDisk' not in actual
+        for flag in ['nativeAppend','nativeEquationSwap','nativeCheck','nativeSource','nativeLibraries','nativeExport']:
+            assert flag+' := false' in actual
+        for f in ['profiles.py','pack.py','create-archive.py']:
+            ast.parse((base/'static-pack'/f).read_text())
+        sys.path.insert(0,str(base/'static-pack'))
+        from profiles import transform_editor,validate_artifact_profile,fixture_ids
+        name=profile['profile']
+        front=transform_editor((base/'browser-spike/editor.mjs').read_text(),False,name,False,False)
+        assert all(x not in front for x in ['window.editor','checkCncFixture','checkSourceFixture','URLSearchParams','exportLeanSource'])
+        assert 'startViewport' in front and name in front
+        page=(base/'browser-spike/editor.html').read_text()
+        assert '<strong>Progred</strong>' in page and 'id="export-lean"' not in page and 'id="source-note"' not in page
+        worker=(base/'static-pack/worker.js').read_text()
+        assert not any(op in worker for op in ['checkCncFixture','checkSourceFixture','exportLeanSource','checkBrowserText'])
+        generated=base/'native-core-production-editor.mjs';generated.write_text(front)
+        for file in [generated,base/'static-pack/chunk-stream.js',base/'static-pack/worker.js',base/'static-pack/test-loader.mjs']:
+            subprocess.run(['node','--check',str(file)],check=True)
+        subprocess.run(['bash','-n',str(base/'recovery/link-aot-app.sh')],check=True)
+        keys=['wasm-profile','wasm-source-tree','wasm-native-donor','wasm-domain-fixtures','wasm-source-reader','wasm-text-backend']
+        items={f'project/{k}':(base/'project'/k).read_bytes() for k in keys}
+        # Empty fixture entries intentionally test metadata controls only, not real loading.
+        items.update({f'project/examples/{x}.gid':b'' for x in fixture_ids(name)})
+        def check(entries,ok):
+            b=io.BytesIO()
+            with zipfile.ZipFile(b,'w') as z:
+                for path,data in entries.items():z.writestr(path,data)
+            with zipfile.ZipFile(b) as z:
+                try:validate_artifact_profile(z,name)
+                except ValueError:assert not ok
+                else:assert ok
+        check(items,True)
+        for k in keys:
+            missing=items.copy();missing.pop('project/'+k);check(missing,False)
+            wrong=items.copy();wrong['project/'+k]=b'wrong';check(wrong,False)
+        for slug in fixture_ids(name):
+            wrong=items.copy();wrong.pop(f'project/examples/{slug}.gid');check(wrong,False)
+        try:transform_editor((base/'browser-spike/editor.mjs').read_text(),True,name,False,False)
+        except ValueError:pass
+        else:raise AssertionError('New profile cannot expose old diagnostic API')
+        # Negative authority source: tamper only a temporary copy, never the generated original.
+        bad=pathlib.Path(tmp)/'bad-authority';bad.mkdir()
+        for path in profile['authoritySources']:
+            out=bad/path;out.parent.mkdir(parents=True,exist_ok=True)
+            shutil.copyfile(a.generated_root/path,out)
+        with (bad/'Progred/Scrub.lean').open('ab') as f:f.write(b'\n')
+        r=subprocess.run(cmd+['--out',str(pathlib.Path(tmp)/'negative'),'--generated-root',str(bad)],capture_output=True,text=True)
+        assert r.returncode!=0 and 'Native generated authority source mismatch' in r.stderr
+        assert not (pathlib.Path(tmp)/'negative').exists()
+        print('Native-core source staging, exact hash/authority guards, 14 negative profile metadata checks, real frontend transform, no old diagnostic/source export, JS/shell syntax PASS; no compiler or runtime claim')
+if __name__=='__main__':main()

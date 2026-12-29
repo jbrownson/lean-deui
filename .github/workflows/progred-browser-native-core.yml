@@ -1,0 +1,113 @@
+name: Progred exact current-native-core browser (experimental private-in-run)
+on:
+  push:
+    branches: [dot/complete-progred]
+    paths:
+      - '.github/workflows/progred-browser-native-core.yml'
+      - 'studies/progred-browser-native-core/**'
+permissions:
+  contents: read
+concurrency:
+  group: progred-exact-current-native-core
+  cancel-in-progress: false
+jobs:
+  current-native-core:
+    if: github.ref == 'refs/heads/dot/complete-progred'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      LEAN_NUM_THREADS: '2'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0, persist-credentials: false}
+      - name: Ephemeral runner prerequisites and exact native compiler
+        run: |
+          set -euo pipefail
+          df -h "$RUNNER_TEMP"
+          test "$(df -Pk "$RUNNER_TEMP" | awk 'NR==2{print $4}')" -ge 20971520
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends build-essential zstd unzip xz-utils binutils patch cmake ninja-build python3-venv pkg-config libharfbuzz-dev libicu-dev
+          archive="$RUNNER_TEMP/lean-native.tar.zst"
+          curl --fail --location --retry 3 https://github.com/leanprover/lean4/releases/download/v4.34.0/lean-4.34.0-linux.tar.zst --output "$archive"
+          echo "caaa98356098c85dc0fcbbd28e1ec66f39eb6551829972b752ff20e1286b646b  $archive" | sha256sum -c -
+          mkdir "$RUNNER_TEMP/lean-native"
+          tar --zstd -xf "$archive" -C "$RUNNER_TEMP/lean-native" --strip-components=1
+          echo "$RUNNER_TEMP/lean-native/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/lean-native/bin/lean" --version
+      - name: Actual exact pinned donor and seven native source authorities
+        run: |
+          set -euo pipefail
+          profile=studies/progred-browser-native-core/profile.json
+          donor=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["donorCommit"])' "$profile")
+          tree=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["donorTree"])' "$profile")
+          test "$(git rev-parse "$donor^{tree}")" = "$tree"
+          git worktree add --detach "$RUNNER_TEMP/browser-native-donor" "$donor"
+          cd "$RUNNER_TEMP/browser-native-donor"
+          test "$(git rev-parse HEAD)" = "$donor"
+          test "$(cat lean-toolchain)" = 'leanprover/lean4:v4.34.0'
+          lake build gidStage1Verified +Progred.Scrub:olean +Progred.Completion:olean +Progred.Colors:olean +Progred.OrbitCamera:olean +Progred.Toolpaths:olean +Progred.LeanImport:olean
+          cmp .lake/build/gid-source/Progred/LeanBuildMain.lean .lake/build/gid-stage1-verified/Progred/LeanBuildMain.lean
+          .lake/build/bin/gid_seed_export --check-stage1-root Progred/LeanBuildMain.lean.gid
+          git rev-parse HEAD HEAD^{tree}
+          for m in Scrub Completion Colors OrbitCamera Toolpaths LeanImport LeanBuildMain; do
+            test ! -e "Progred/$m.lean"
+            git rev-parse "HEAD:Progred/$m.lean.gid"
+            sha256sum ".lake/build/gid-source/Progred/$m.lean"
+            wc -c ".lake/build/gid-source/Progred/$m.lean"
+          done
+          git diff --exit-code
+          cd "$GITHUB_WORKSPACE"
+          python3 -B studies/progred-browser-native-core/prepare.py --repo "$RUNNER_TEMP/browser-native-donor" --generated-root "$RUNNER_TEMP/browser-native-donor/.lake/build/gid-source" --out "$RUNNER_TEMP/core-build"
+          python3 -B studies/progred-browser-native-core/test_prepare.py --repo "$RUNNER_TEMP/browser-native-donor" --generated-root "$RUNNER_TEMP/browser-native-donor/.lake/build/gid-source" --scratch "$RUNNER_TEMP"
+      - name: Pinned Lean32 exact source, proof and C closure
+        working-directory: ${{ runner.temp }}/core-build/studies/wasm-port
+        run: |
+          set -euo pipefail
+          bash recovery/fetch-toolchains.sh native
+          bash recovery/fetch-i386.sh
+          find toolchain32 -type f ! -name ci-file-sha256.txt -print0 | sort -z | xargs -0 sha256sum > toolchain32/ci-file-sha256.txt
+          sha256sum -c toolchain32/ci-file-sha256.txt --quiet
+          export PROGRED_LEAN32_MODE=$(python3 recovery/probe-lean32.py)
+          find project -type f \( -name '*.lean' -o -name '*.gid' -o -name '*.ttf' -o -name '*.c' \) -print0 | sort -z | xargs -0 sha256sum > recovery/source.sha256
+          python3 -u recovery/measured.py python3 -u build32.py -j 2 --emit-c Progred.WasmExecutable Progred.Prelude Progred.Axioms Progred.Laws Progred.ActionLaws Progred.ViewLaws Progred.SlimChecks Progred.ExamplesCheck
+          sha256sum -c recovery/source.sha256 --quiet
+          test -s project/out/Progred/WasmExecutable.olean
+          test -s aot-spike/generated/Progred.WasmExecutable.c
+      - name: Corrected Wasm runtime, exact C objects and strict link
+        working-directory: ${{ runner.temp }}/core-build/studies/wasm-port
+        run: |
+          set -euo pipefail
+          bash recovery/fetch-toolchains.sh wasm
+          bash recovery/fetch-emsdk.sh
+          bash recovery/fix-runtime.sh
+          bash recovery/build-libuv.sh
+          test "$(git -C aot-spike/libuv rev-parse HEAD)" = e9f29cb984231524e3931aa0ae2c5dae1a32884e
+          bash recovery/verify-wasm-runtime.sh
+          python3 -u recovery/measured.py bash recovery/relink-fixed-shell.sh 2>&1 | tee recovery/shell-link.log
+          python3 recovery/check-link-symbols.py recovery/shell-link.log
+          python3 -u recovery/measured.py python3 aot-spike/compile-objects.py --strict
+          python3 -u recovery/measured.py bash recovery/link-aot-app.sh 2>&1 | tee recovery/app-link.log
+          python3 recovery/check-link-symbols.py recovery/app-link.log
+          sha256sum -c recovery/source.sha256 --quiet
+          python3 browser-spike/prepare-manifests.py --require-aot
+          python3 browser-spike/pack.py aot
+      - name: Immutable production-shaped package, locally verified only
+        working-directory: ${{ runner.temp }}/core-build/studies/wasm-port
+        run: |
+          set -euo pipefail
+          python3 static-pack/create-archive.py native-core-input.zip
+          python3 static-pack/pack.py native-core-input.zip native-core-release --version "native-core-${GITHUB_RUN_ID}-${GITHUB_SHA:0:12}" --profile current-native-core --text-backend browser
+          node static-pack/test-loader.mjs native-core-release
+          sha256sum native-core-input.zip native-core-release/wasm-v1/runtime/manifest-*.json
+      - name: Actual production-shaped Chromium and Linux WebKit acceptance
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/core-test-venv"
+          "$RUNNER_TEMP/core-test-venv/bin/pip" install 'playwright==1.55.0'
+          "$RUNNER_TEMP/core-test-venv/bin/python" -m playwright install --with-deps chromium webkit
+          for engine in chromium webkit; do
+            "$RUNNER_TEMP/core-test-venv/bin/python" studies/progred-browser-native-core/browser_acceptance.py --browser "$engine" --dist "$RUNNER_TEMP/core-build/studies/wasm-port/native-core-release"
+          done
+      # No artifact upload or cache of generated modules/binaries. All app
+      # bytes stay in this ephemeral runner; only normal CI logs are retained.

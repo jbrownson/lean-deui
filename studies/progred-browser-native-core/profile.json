@@ -1,0 +1,131 @@
+{
+  "profile": "current-native-core",
+  "donorCommit": "e2b8911d6d097285f099ceb4c9659a4fb684f756",
+  "donorTree": "e560093c169fbd55041ebe61ea30f06a77d0de81",
+  "fixtureIds": [
+    "odd-squares",
+    "fidget-cube"
+  ],
+  "textBackend": "browser",
+  "domainFixtures": false,
+  "sourceReader": false,
+  "proofTargets": [
+    "Progred.Axioms",
+    "Progred.Laws",
+    "Progred.ActionLaws",
+    "Progred.ViewLaws",
+    "Progred.SlimChecks",
+    "Progred.ExamplesCheck"
+  ],
+  "runtimeTargets": [
+    "Progred.WasmExecutable",
+    "Progred.Prelude"
+  ],
+  "unverified": true,
+  "authoritySources": {
+    "Progred/Scrub.lean": {
+      "graphBlob": "f6293f225e8dd01787747634cf10b87793a09568",
+      "sourceSha256": "bb66c8861dc24b1c5c3dde3f5dd83f66a050ca4d521971bf97b60ec5155196d1",
+      "graphBytes": 1030519,
+      "expectedSourceBytes": 4212,
+      "earlierNativeProofEvidence": {
+        "head": "fe340516c6b5b282ec4a6f17289f160b9401dfcc",
+        "tree": "b70321ba71abbe99d8cc85f9c145e038a084a144",
+        "archiveSha256": "c7a468e2bf044b7e2d377a39fb82eb242557a1ce2298ba0d6edb9163c0723c17",
+        "entry": "source/Scrub.lean"
+      }
+    },
+    "Progred/Completion.lean": {
+      "graphBlob": "e4304797bd58bf4f8a9379dfb9ab7f887b6aeaf7",
+      "sourceSha256": "a321fcc147a45bf62244c577f9541aff7e52af5950d48c245485dedc8a7a88c1",
+      "graphBytes": 2758788,
+      "expectedSourceBytes": 11580,
+      "earlierNativeProofEvidence": {
+        "head": "fe340516c6b5b282ec4a6f17289f160b9401dfcc",
+        "tree": "b70321ba71abbe99d8cc85f9c145e038a084a144",
+        "archiveSha256": "c7a468e2bf044b7e2d377a39fb82eb242557a1ce2298ba0d6edb9163c0723c17",
+        "entry": "source/Completion.lean"
+      }
+    },
+    "Progred/Colors.lean": {
+      "graphBlob": "11cf7ea25db60bb866f16e6145489f88a90914a9",
+      "sourceSha256": "bcbdafe5235ba54a9e8d4533c102cbb077b38033f9023ac52da9241938e16713",
+      "graphBytes": 400843,
+      "expectedSourceBytes": 1888,
+      "earlierNativeProofEvidence": {
+        "head": "fe340516c6b5b282ec4a6f17289f160b9401dfcc",
+        "tree": "b70321ba71abbe99d8cc85f9c145e038a084a144",
+        "archiveSha256": "c7a468e2bf044b7e2d377a39fb82eb242557a1ce2298ba0d6edb9163c0723c17",
+        "entry": "source/Colors.lean"
+      }
+    },
+    "Progred/LeanBuildMain.lean": {
+      "sourceSha256": "53f5731e2da208d90b246c0a53cb196714b0736a51bd99db5b9a4b3d5ae1a33e",
+      "graphBlob": "69bbc57a48168c0e017c9a3611933a6eb4add870",
+      "graphBytes": 257373,
+      "expectedSourceBytes": 1294,
+      "earlierNativeProofEvidence": {
+        "head": "fe340516c6b5b282ec4a6f17289f160b9401dfcc",
+        "tree": "b70321ba71abbe99d8cc85f9c145e038a084a144",
+        "archiveSha256": "c7a468e2bf044b7e2d377a39fb82eb242557a1ce2298ba0d6edb9163c0723c17",
+        "entry": "source/LeanBuildMain.lean"
+      }
+    },
+    "Progred/LeanImport.lean": {
+      "sourceSha256": "236c0b0c359fde4648f329be57f4ca2734e7d8d0c85710a6845b88c811b14f2c",
+      "graphBlob": "c8d0c46d05cade8046f66b26ee191cc9b6909db8",
+      "graphBytes": 2176441,
+      "expectedSourceBytes": 10333,
+      "nativeProofEvidence": {
+        "head": "73da2a90452786c148fea872d8535c6328afbd76",
+        "artifactId": 18094760046,
+        "archiveSha256": "af3bcc2cb62b1d1569a0007c64517b5c6e7b4f6c40af6e5327c944352ad6daad",
+        "entry": "authoritative-evidence/native-source-workspace/repository-leanimport/original.lean"
+      },
+      "earlierNativeProofEvidence": {
+        "head": "fe340516c6b5b282ec4a6f17289f160b9401dfcc",
+        "tree": "b70321ba71abbe99d8cc85f9c145e038a084a144",
+        "archiveSha256": "c7a468e2bf044b7e2d377a39fb82eb242557a1ce2298ba0d6edb9163c0723c17",
+        "entry": "source/LeanImport.lean"
+      }
+    },
+    "Progred/OrbitCamera.lean": {
+      "sourceSha256": "bef736a91092bac14b665c7ce19e555cf696da2dd4f501c82af27b64dde6a688",
+      "graphBlob": "3de44a180bb0a4ead66dd8c4b3097f7bf62c1aad",
+      "graphBytes": 299426,
+      "expectedSourceBytes": 1430,
+      "nativeProofEvidence": {
+        "head": "73da2a90452786c148fea872d8535c6328afbd76",
+        "artifactId": 18094760046,
+        "archiveSha256": "af3bcc2cb62b1d1569a0007c64517b5c6e7b4f6c40af6e5327c944352ad6daad",
+        "entry": "authoritative-evidence/native-source-workspace/repository-geometry/OrbitCamera-original.lean"
+      },
+      "earlierNativeProofEvidence": {
+        "head": "fe340516c6b5b282ec4a6f17289f160b9401dfcc",
+        "tree": "b70321ba71abbe99d8cc85f9c145e038a084a144",
+        "archiveSha256": "c7a468e2bf044b7e2d377a39fb82eb242557a1ce2298ba0d6edb9163c0723c17",
+        "entry": "source/OrbitCamera.lean"
+      }
+    },
+    "Progred/Toolpaths.lean": {
+      "sourceSha256": "8758443d003e352ca1b7da86d5c4810c6895eb56dda7e5f4c669c0dc2a67395e",
+      "graphBlob": "1b990f128c1c533314ffd3dac2dc616eb39a038e",
+      "graphBytes": 1180195,
+      "expectedSourceBytes": 5631,
+      "nativeProofEvidence": {
+        "head": "73da2a90452786c148fea872d8535c6328afbd76",
+        "artifactId": 18094760046,
+        "archiveSha256": "af3bcc2cb62b1d1569a0007c64517b5c6e7b4f6c40af6e5327c944352ad6daad",
+        "entry": "authoritative-evidence/native-source-workspace/repository-geometry/Toolpaths-original.lean"
+      },
+      "earlierNativeProofEvidence": {
+        "head": "fe340516c6b5b282ec4a6f17289f160b9401dfcc",
+        "tree": "b70321ba71abbe99d8cc85f9c145e038a084a144",
+        "archiveSha256": "c7a468e2bf044b7e2d377a39fb82eb242557a1ce2298ba0d6edb9163c0723c17",
+        "entry": "source/Toolpaths.lean"
+      }
+    }
+  },
+  "authoritySourceEvidence": "All seven pins match actual checked native generated source in scoped cold archive (manifest exact graph blob and SHA256 match donor); Stage1 source byte-equal self-reproduction. OrbitCamera, Toolpaths and LeanImport also independently match exact 73da feature CI artifact. Fresh exact corrected native donor parity remains mandatory.",
+  "blockedOn": "Fresh exact corrected-donor native authority generation parity, Lean32 proofs and real browser acceptance; no runtime verified."
+}
