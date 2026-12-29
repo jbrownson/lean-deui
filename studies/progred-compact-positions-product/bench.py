@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Local-only aggregate benchmark; never publish GID/source/log payloads."""
-import argparse, gzip, json, pathlib, subprocess, tempfile, time, zlib, os
+import argparse, gzip, json, pathlib, subprocess, tempfile, time, zlib, os, shutil
 NAMES = ["Scrub","Completion","Colors","OrbitCamera","Toolpaths","LeanImport",
          "LeanBuildMain","KindAuthoring","ProjectionStarter"]
 # Local fixed-enum diagnostic receipt only. Metrics stdout remains JSON.
@@ -127,19 +127,27 @@ def main():
           if name == "ScrubNumeric":
             mark(name,mode,"numeric_diff_guard")
             if sum(metrics[name][mode]["addedRemovedLines"]) >= 50: raise RuntimeError("Numeric edit diff churn")
-            lib=work/(mode+"-scrub-lib"); (lib/"Progred").mkdir(parents=True)
-            out=lib/"Progred/Scrub.olean"
-            mark(name,mode,"numeric_direct_compile")
-            p=run(cli,"compile",c,out,"--trusted",cwd=root)
-            if "no source parser" not in p.stdout: raise RuntimeError("Missing direct Scrub artifact")
-            probe=work/(mode+"-ScrubConsumer.lean")
-            probe.write_text("import Progred.Scrub\nopen Progred\n#guard !((Scrub.beginAt [] 0 0 ⟨1,1⟩ 100 false).travel [⟨3,0⟩]).dragging\n#guard ((Scrub.beginAt [] 0 0 ⟨1,1⟩ 100 false).travel [⟨4,0⟩]).dragging\n")
+            # Use the repository's proven direct-edit import arrangement:
+            # one complete coherent copied library, with only the selected
+            # old Scrub artifacts removed, and no original search fallback.
             original_lib=root/".lake/build/lib/lean"
-            mark(name,mode,"numeric_original_negative")
-            old=subprocess.run(["lean",str(probe)],cwd=root,env=dict(os.environ,LEAN_PATH=str(original_lib)),capture_output=True)
-            if old.returncode==0: raise RuntimeError("Original Scrub unexpectedly satisfies changed threshold")
-            mark(name,mode,"numeric_edited_consumer")
-            run("lean",probe,cwd=root,env=dict(os.environ,LEAN_PATH=str(lib)+os.pathsep+str(original_lib)))
+            lib=work/(mode+"-scrub-lib")
+            mark(name,mode,"numeric_direct_compile")
+            shutil.copytree(original_lib,lib)
+            try:
+                for stale in (lib/"Progred").glob("Scrub.*"): stale.unlink()
+                out=lib/"Progred/Scrub.olean"
+                p=run(cli,"compile",c,out,"--trusted",cwd=root)
+                if "no source parser" not in p.stdout: raise RuntimeError("Missing direct Scrub artifact")
+                probe=work/(mode+"-ScrubConsumer.lean")
+                probe.write_text("import Progred.Scrub\nopen Progred\n#guard !((Scrub.beginAt [] 0 0 ⟨1,1⟩ 100 false).travel [⟨3,0⟩]).dragging\n#guard ((Scrub.beginAt [] 0 0 ⟨1,1⟩ 100 false).travel [⟨4,0⟩]).dragging\n")
+                mark(name,mode,"numeric_original_negative")
+                old=subprocess.run(["lean",str(probe)],cwd=root,env=dict(os.environ,LEAN_PATH=str(original_lib)),capture_output=True)
+                if old.returncode==0: raise RuntimeError("Original Scrub unexpectedly satisfies changed threshold")
+                mark(name,mode,"numeric_edited_consumer")
+                run("lean",probe,cwd=root,env=dict(os.environ,LEAN_PATH=str(lib)))
+            finally:
+                shutil.rmtree(lib)
           else:
             mark(name,mode,"structural_noncanonical_guard")
             if am["retainedPositions"] <= bm["retainedPositions"]: raise RuntimeError("Real structural edit did not exercise new noncanonical list positions")
