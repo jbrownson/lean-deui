@@ -606,7 +606,7 @@ private def directArtifactsJob (mod : Module) : FetchM (Job ModuleOutputArtifact
             h.putStrLn trace.hash.hex
           proc {
             cmd := exe.toString
-            args := #["--compile", snapshot.toString, mod.setupFile.toString, virtualFile.toString, staged.toString]
+            args := #["--compile", snapshot.toString, mod.setupFile.toString, virtualFile.toString, staged.toString, gid.toString]
             env := #[("LEAN_PATH", (← getLeanPath).toString)]
           }
           unless (← directSnapshotMatches gid snapshot mod.leanFile before) &&

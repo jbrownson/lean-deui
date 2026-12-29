@@ -26,8 +26,64 @@ private def emitHeader (input : System.FilePath) : IO Unit := do
   let header : Elab.HeaderSyntax := ⟨m.header⟩
   IO.println (toJson header.toModuleHeader).compress
 
+-- Preserve the compiler's virtual source name for artifact identity.
+-- Only display copies of diagnostics are relabeled. Their positions are
+-- decoded Lean source coordinates, NOT serialized GID line numbers.
+private def reportBuildErrors (m : DecodedModule) (log : MessageLog)
+    (virtualFile authority : String) : IO Unit := do
+  let fmap := FileMap.ofString m.decoded.source
+  for message in log.toList do
+    if message.fileName == virtualFile then
+      IO.eprintln (← ({message with fileName := authority} : Message).toString (includeEndPos := true))
+      if message.severity == .error then
+        let start := (fmap.ofPosition message.pos).byteIdx
+        let finish := message.endPos.map (fun p => (fmap.ofPosition p).byteIdx)
+        -- Only a nonempty adjacent anchor interval owns this exact start.
+        -- Retired/empty anchors cannot win at collapsed boundaries.
+        if let some ((_,id),_) := (m.decoded.anchors.zip (m.decoded.anchors.drop 1)).find?
+            (fun ((a,_),(b,_)) => a ≤ start && start < b) then
+          IO.eprintln s!"  GID source anchor: {id.hex}"
+          match finish with
+          | some stop => IO.eprintln s!"  GID decoded Lean byte range: {start}-{stop} (not serialized GID offsets)"
+          | none => IO.eprintln s!"  GID decoded Lean byte point: {start} (not serialized GID offset)"
+    else
+      IO.eprintln (← message.toString (includeEndPos := true))
+
+-- A graph-only negative fixture changes the first supported UInt32 type
+-- occurrence into an unbound quoted identifier, preserving source anchors.
+private def diagnosticFixture (input out : System.FilePath) : IO Unit := do
+  check (!(← out.pathExists)) "Diagnostic fixture output already exists"
+  let original ← colors input
+  let doc ← loadGid input
+  let paths ← getOK (editablePaths doc)
+  let some (id,_,path) := paths.find? (fun (_,_,p) =>
+      (doc.find? [] p).bind Value.text? == some "UInt32")
+    | throw (IO.userError "Expected a supported UInt32 type anchor")
+  let replacement := "«__progred_direct_missing_type»"
+  let some changed := doc.set path (.text replacement)
+    | throw (IO.userError "Missing diagnostic fixture graph field")
+  let encoded := GidText.writeCompactIds changed
+  let reread ← getOK (← GidText.parse encoded)
+  let result ← getOK (decodeEditor reread)
+  check (result.decoded.anchors.map Prod.snd == original.decoded.anchors.map Prod.snd)
+    "Diagnostic fixture changed source identity"
+  let some (start,_) := result.decoded.anchors.find? (fun (_,anchor) => anchor == id)
+    | throw (IO.userError "Missing fixture anchor after graph roundtrip")
+  let some (oldStart,_) := original.decoded.anchors.find? (fun (_,anchor) => anchor == id)
+    | throw (IO.userError "Missing original fixture anchor")
+  let oldBytes := original.decoded.source.toUTF8
+  let expected := (oldBytes.extract 0 oldStart).data ++ replacement.toUTF8.data ++
+    (oldBytes.extract (oldStart + "UInt32".utf8ByteSize) oldBytes.size).data
+  check (result.decoded.source.toUTF8.data == expected) "Diagnostic fixture changed another source occurrence"
+  let stop := start + replacement.utf8ByteSize
+  let fmap := FileMap.ofString result.decoded.source
+  let fromPos := fmap.toPosition ⟨start⟩
+  let toPos := fmap.toPosition ⟨stop⟩
+  IO.FS.writeFile out encoded
+  IO.println s!"{id.hex} {fromPos.line}:{fromPos.column}-{toPos.line}:{toPos.column} {start}-{stop}"
+
 private unsafe def emitArtifacts (input setupPath : System.FilePath)
-    (virtualFile : String) (out : System.FilePath) : IO Unit := do
+    (virtualFile authority : String) (out : System.FilePath) : IO Unit := do
   check (!(← out.pathExists)) "Output already exists; use a fresh build directory"
   let staged := out.addExtension "partial"
   check (!(← staged.pathExists)) "Partial output already exists"
@@ -38,7 +94,9 @@ private unsafe def emitArtifacts (input setupPath : System.FilePath)
   check (setup.name == m.moduleName) "Lake setup has wrong module"
   initSearchPath (← findSysroot)
   let compiled ← compileBuildDecoded m {setup, virtualFile}
-  requireNoErrors compiled.messages "Stored Syntax did not elaborate"
+  if compiled.messages.hasErrors then
+    reportBuildErrors m compiled.messages virtualFile authority
+    throw (IO.userError "Stored Syntax did not elaborate")
   for msg in compiled.messages.toList do
     let description ← msg.toString
     check ((description.splitOn "declaration uses 'sorry'").length == 1)
@@ -85,6 +143,12 @@ unsafe def main (args : List String) : IO UInt32 := do
   match args with
   | ["--header",input] => Bootstrap.DirectCompile.emitHeader input; return 0
   | ["--compile",input,setup,virtualFile,out] =>
-    Bootstrap.DirectCompile.emitArtifacts input setup virtualFile out
+    Bootstrap.DirectCompile.emitArtifacts input setup virtualFile input out
     return 0
-  | _ => throw (IO.userError "Direct pilot: --header GID | --compile GID SETUP VIRTUAL_SOURCE_NAME FRESH_OUT")
+  | ["--compile",input,setup,virtualFile,out,authority] =>
+    Bootstrap.DirectCompile.emitArtifacts input setup virtualFile authority out
+    return 0
+  | ["--diagnostic-fixture",input,out] =>
+    Bootstrap.DirectCompile.diagnosticFixture input out
+    return 0
+  | _ => throw (IO.userError "Direct pilot: --header GID | --compile GID SETUP VIRTUAL_SOURCE_NAME FRESH_OUT [AUTHORITY] | --diagnostic-fixture GID FRESH_OUT")

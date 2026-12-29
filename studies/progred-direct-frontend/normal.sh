@@ -146,6 +146,27 @@ assert a[:-1]==b[:-1] and a[-1]==0xFCFBF8 and b[-1]==0x00A0B0
 PY
 sed 's/0xFCFBF8/0x00A0B0/' "$out/Consumer.lean" > "$out/EditedConsumer.lean"
 LEAN_PATH="$lib" lean "$out/EditedConsumer.lean"
+# A structurally valid graph with one unbound type reference must fail
+# actual Lean elaboration. The fixture computes its owned anchor and range
+# independently of the error reporter.
+"$b/bin/gid_direct_compile" --diagnostic-fixture "$out/original.lean.gid" "$out/unbound.lean.gid" > "$out/unbound-expected.txt"
+read -r anchor range byteRange < "$out/unbound-expected.txt"
+test -n "$anchor" && test -n "$range" && test -n "$byteRange"
+installGraph "$out/unbound.lean.gid"
+if lake build "${targets[@]}" > "$out/unbound.log" 2>&1; then exit 1; fi
+cat "$out/unbound.log"
+grep -F "$graph:$range" "$out/unbound.log"
+grep -F '__progred_direct_missing_type' "$out/unbound.log"
+grep -F "GID source anchor: $anchor" "$out/unbound.log"
+grep -F "GID decoded Lean byte range: $byteRange" "$out/unbound.log"
+grep -F 'Stored Syntax did not elaborate' "$out/unbound.log"
+test ! -e "$receipt"
+for f in "${outputs[@]}"; do test ! -e "$f"; done
+test ! -e "$virtual"
+installGraph "$out/original.lean.gid"
+build restored-after-unbound
+sha256sum -c "$out/stock-reference.sha256"
+"$probe" original | cmp "$out/native-original.json" -
 # An actual competing authority and malformed graph fail closed.
 printf '%s\n' '-- direct-pilot competing authority test' > "$twin"
 if lake build "${targets[@]}" > "$out/competing.log" 2>&1; then exit 1; fi
