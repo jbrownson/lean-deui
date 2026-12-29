@@ -22,19 +22,20 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: 3
       - name: Exact isolated donor and source-only scope
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = ca0265a9cf6abdb3817b13a202ce2228d6e3418a
-          test "$(git rev-parse HEAD^^{tree})" = f7e40e03e16d75e1d0e448262922366e5b7b8b31
+          test "$(git rev-parse HEAD^)" = 48345876ccb405acb7578df4eb6351234033ab09
+          test "$(git rev-parse HEAD~2)" = ca0265a9cf6abdb3817b13a202ce2228d6e3418a
+          test "$(git rev-parse HEAD~2^{tree})" = f7e40e03e16d75e1d0e448262922366e5b7b8b31
           diff -u <(printf '%s\n' \
             .github/workflows/progred-native-list-authoring-capture.yml \
             Spike/NativeSourceWorkspaceCheck.lean \
             tests/repository_list_authoring_capture.py) \
-            <(git diff --name-only --no-renames HEAD^ HEAD | LC_ALL=C sort)
-          test "$(git hash-object Spike/NativeSourceWorkspaceCheck.lean)" = b622d0bbda2f798d209738e9a060d6e9cf423b56
-          test "$(git hash-object tests/repository_list_authoring_capture.py)" = 31a23528c08d3d1fea4c5246f25e72ea2c77b777
+            <(git diff --name-only --no-renames HEAD~2 HEAD | LC_ALL=C sort)
+          test "$(git hash-object Spike/NativeSourceWorkspaceCheck.lean)" = a72c308c805b0183acf9851425ca2ff66fdeb1ef
+          test "$(git hash-object tests/repository_list_authoring_capture.py)" = 10f4520d13ffa3ae6ec9f275076aeb7ec7ab85c8
           test "$(git ls-files 'Progred/*.lean.gid' | wc -l)" = 9
           test "$(git hash-object Progred/ListAction.lean)" = 942e4ecfe502ac59f406471b0703a34975dfcca4
           test "$(git hash-object Progred/ListReorder.lean)" = bfc145d5642278a0c7542dbf4f850c2a6ece44c6

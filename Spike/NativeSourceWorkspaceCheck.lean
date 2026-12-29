@@ -2128,7 +2128,24 @@ private unsafe def verifyListAuthority (give : Outside.Effects) (files : Outside
   IO.println s!"Actual saved {moduleName} Open and scene: {(← IO.monoMsNow)-t}ms"
   let (view,entry) ← focusTerm give opened heading
   snap out (moduleName ++ "-before") view
-  let draft ← openTermSite give view entry before
+  -- A condition inside an if is not an ordinary RHS slot. Exercise the
+  -- real exposed let-binding or definition value, and diagnose unavailable
+  -- sites without taking a different edit path.
+  let picker ← chooseMenu give view .replaceTerm
+  let b ← browser picker
+  check (b.view == .equationInsert entry.id .term) "Expected actual term chooser"
+  let names := (picker.m.browseRows b).map (·.name)
+  check (names.contains before) s!"Missing exact list implementation RHS {before}; actual sites: {names}"
+  let rows := picker.m.browseRows b
+  let some i := rows.findIdx? (fun row => row.name == before) |
+    throw (IO.userError "Checked list implementation RHS disappeared")
+  let moved ← play give picker (String.intercalate " " (List.replicate i "<down>"))
+  let draft ← click give moved (.prompt (Model.browserRow+i))
+  let .equationInsertDraft owner _ revision .term := (← browser draft).view |
+    throw (IO.userError "Expected actual replacement draft")
+  check (owner == entry.id && revision == view.m.documentRevision &&
+    (← browser draft).query.text == before) "Replacement draft did not retain exact selected source"
+  sameReading view draft
   let (typed,req) ← typeInsert give draft after
   let edited ← successfulTerm give view (← click give typed (.prompt Model.browserRow)) req
   let beforePlan ← get (LeanAuthoritative.sourcePlan view.m.doc)
@@ -2177,7 +2194,7 @@ unsafe def listAuthoritiesOnly (root outPath : String) : IO Unit := do
   let w : Boxed.Window := {m := m.taken,d := ⟨1,1⟩,width := .ofDevice 1200,height := .ofDevice 900}
   let initial := (← Outside.given give w).1.sent
   verifyListAuthority give files initial ws out "ListAction" "def append?"
-    "next.toList == old ++ [(p,item)]" "next.toList == old ++ [(p,id item)]"
+    "Position.between (old.getLast?.map Prod.fst) none" "id (Position.between (old.getLast?.map Prod.fst) none)"
   verifyListAuthority give files initial ws out "ListReorder" "def destination"
     "if later then index + 1 else index - 1" "if later then index.succ else index - 1"
   IO.FS.writeFile (out / "list-authoring-verified.txt") "true\n"

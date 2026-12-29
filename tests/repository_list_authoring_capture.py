@@ -179,7 +179,7 @@ try:
     physical = out / "physical"
     run("actual-implementation-edits", [native, "--list-authorities-only", root, physical])
     assert (physical/"list-authoring-verified.txt").read_text() == "true\n"
-    subs = {"ListAction": (b"next.toList == old ++ [(p,item)]", b"next.toList == old ++ [(p,id item)]"),
+    subs = {"ListAction": (b"Position.between (old.getLast?.map Prod.fst) none", b"id (Position.between (old.getLast?.map Prod.fst) none)"),
             "ListReorder": (b"if later then index + 1 else index - 1", b"if later then index.succ else index - 1")}
     for m, (before, after) in subs.items():
         assert old[m].count(before) == 1
