@@ -225,3 +225,22 @@ independent full browser/reference raster equivalence, Safari and public
 release authorization remain separate gates. No public artifact or deployment.
 
 The previous exact donor's actual run 52435938812 verified 14 linked archives, 21 notice entries, the external GMP negative check, and real Chromium/WebKit acceptance. Deterministic gzip level 6 reduced its exact 401735680-byte raw module tar's compressed size from 184089664 to 171870506 bytes (6.64%); level 9 saved only another 2.33 MB at about 100 seconds CPU. This candidate applies level 6 only to the disposable staged AOT module producer; the exact raw tar and ordered member inventory must remain unchanged. Native and legacy packers stay unchanged. Browser screenshot/measurement evidence is not a runtime distribution or project license approval.
+
+### License-aware landing package (candidate acceptance)
+
+The owner selected MIT, matching the original Progred license. The checked
+root `LICENSE` is copied byte-for-byte into `wasm-v1/compliance/Progred-LICENSE.txt`
+and bound to the source recipe and runtime-specific notice manifest. Existing
+Apache/MIT/NCSA/OFL notices, source pins and linked-archive checks remain.
+`publicationReady` stays false: this ephemeral package is not a legal
+certification, public runtime release, or deployment authorization. The native
+source donor remains the verified ca026 core; the license-only main revision
+46b3d7ad is separately pinned and proven to change only LICENSE.
+
+The already reviewed static landing is overlaid only after the complete
+production-shaped package exists. Its two images come from the exact verified
+synthetic browser screenshot artifact; no executable is fetched or uploaded.
+The two actual Chromium/WebKit sessions enter mathematics and CNC through
+the landing CTA without runtime preload, then exercise the existing full
+browser acceptance. The existing manifest, worker, code, fonts, fixtures and
+all other package bytes must remain unchanged during the landing overlay.

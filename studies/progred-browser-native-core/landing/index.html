@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Progred is a projectional graph editor: one underlying structure, many editable views. Explore a real parametric CAD model and a mathematics notebook.">
+  <title>Progred — One graph, many ways to edit it</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <a class="skip" href="#content">Skip to content</a>
+  <header class="site-header wrap">
+    <a class="brand" href="./" aria-label="Progred home">
+      <span class="mark" aria-hidden="true"><svg viewBox="0 0 40 40" fill="none"><path d="M10 10L30 17 16 31 10 10M30 17L16 31" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><circle cx="10" cy="10" r="4" fill="currentColor"/><circle cx="30" cy="17" r="4" fill="currentColor"/><circle cx="16" cy="31" r="4" fill="currentColor"/></svg></span>
+      <span>Progred<small>Projectional graph editor</small></span>
+    </a>
+    <nav aria-label="Main navigation">
+      <a href="#idea">The idea</a>
+      <a href="#native">Native editor</a>
+      <a href="https://github.com/jbrownson/lean-deui">Source ↗</a>
+    </nav>
+  </header>
+
+  <main id="content" class="wrap">
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="hero-copy">
+        <p class="eyebrow"><span class="dot"></span> An experimental structured editor</p>
+        <h1 id="hero-title">One graph.<br>Many ways to edit it.</h1>
+        <p class="lede">A CAD model, a proof, a machining strategy and a notebook can all be structured documents. Progred lets you work with the structure itself through views that understand it.</p>
+        <div class="actions">
+          <a class="button primary" href="wasm-v1/browser-spike/editor.html#fidget-cube">Explore the live cube <span aria-hidden="true">↗</span></a>
+          <a class="button secondary" href="#native">Run natively</a>
+        </div>
+        <p class="quiet">Real editor, not an interactive replica. The browser preview has a substantial first download and opens in a full page.</p>
+        <div class="hero-detail">
+          <span class="detail-number">5 → 8</span>
+          <p><strong>Knurl density.</strong><br>Change one parameter and the generated passes go from 18 to 30. The preview updates with them.</p>
+        </div>
+      </div>
+      <figure class="editor-figure hero-figure">
+        <div class="figure-head"><span>01 / Parametric CAD &amp; toolpaths</span><span class="tag">Actual editor</span></div>
+        <div class="image-frame">
+          <img data-evidence src="images/chromium-cad-density-8.png" width="1440" height="1800" alt="Actual Progred browser editor showing its fidget cube document after changing knurl density to 8 and generating 30 diagonal passes.">
+          <p class="image-error" hidden role="status">The verified CAD editor screenshot is missing. <a href="wasm-v1/browser-spike/editor.html#fidget-cube">Open the actual editor.</a></p>
+        </div>
+        <figcaption>Actual settled browser frame from the density-8 acceptance test. This browser build uses a coarse 96 × 96 preview; the native editor refines at higher resolution. Geometry and cutting strategy are authored expressions. Machining output is for review, not validated machine execution.</figcaption>
+      </figure>
+    </section>
+
+    <section class="section idea" id="idea" aria-labelledby="idea-title">
+      <div class="section-intro">
+        <p class="eyebrow">02 / The underlying idea</p>
+        <h2 id="idea-title">The application is not the document.</h2>
+        <p>In a conventional application, the interface decides what structures you can express. In a text language, arbitrary structures are possible, but they can be difficult to read and operate on. Progred starts with a graph and lets different libraries describe how parts of that graph should look and behave.</p>
+      </div>
+      <div class="example-grid">
+        <article class="concept">
+          <h3>Start with a record.</h3>
+          <p>Labels have identities distinct from their names. References point to cells, not strings. A cell used in several places stays the same cell.</p>
+          <div class="diagram" aria-label="Illustrative record, not the editor">
+            <span class="diagram-label">Conceptual record / human-readable labels</span>
+            <dl class="record">
+              <div><dt>stop</dt><dd>Creek crossing</dd></div>
+              <div><dt>minutes</dt><dd>30</dd></div>
+              <div><dt>gear</dt><dd>Tripod · Tape</dd></div>
+            </dl>
+          </div>
+          <p class="mini">Underneath: records, lists, bytes and cell references. Names and scalar meaning are part of the graph, not the syntax of a file.</p>
+        </article>
+        <article class="concept">
+          <h3>Give records a kind and a projection.</h3>
+          <p>Define a <code>Stop</code> kind from that record. Define how its fields are drawn. Another record of the same kind can use that projection, without rewriting the layout for each instance.</p>
+          <div class="kind-diagram" aria-label="Conceptual shared projection">
+            <div><span class="diagram-label">Records</span><span class="node">Creek crossing</span><span class="node">Another stop</span></div>
+            <span class="arrow" aria-hidden="true">→</span>
+            <div><span class="diagram-label">Shared kind</span><span class="node node-strong">Stop</span><span class="projection">Projection</span></div>
+          </div>
+          <p class="mini">This is illustrative, not a simulated editor. In the real editor, you can create records and kinds, author a projection, paste another structural record, and undo those changes.</p>
+        </article>
+      </div>
+    </section>
+
+    <section class="section reading" aria-labelledby="reading-title">
+      <div class="reading-copy">
+        <p class="eyebrow">03 / Code is one kind of structure</p>
+        <h2 id="reading-title">Make code easier to read, not just write.</h2>
+        <p>When generating code becomes easier, understanding it matters more. A projection can show the structure of a mathematical expression directly, put a result beside its definition, and keep the source understandable without making you invent a separate user interface.</p>
+        <p>Slim is a read-first projection for Lean structures, not a new programming language. The native editor can work with ordinary Lean files and graph-encoded Lean, with explicit trust before source evaluation. Lean also checks laws of the editor's incremental implementation.</p>
+        <a class="text-link" href="wasm-v1/browser-spike/editor.html#odd-squares">Open the mathematics notebook ↗</a>
+        <p class="mini">Change the input 10 to 14 and the result follows from 165 to 455. Undo returns the original document. This browser notebook is a structured example, not an arbitrary Lean compiler service.</p>
+      </div>
+      <figure class="editor-figure">
+        <div class="figure-head"><span>Mathematics notebook</span><span class="tag">Actual editor</span></div>
+        <div class="image-frame">
+          <img data-evidence src="images/chromium-math-notebook.png" width="1200" height="850" loading="lazy" alt="Actual Progred browser mathematics notebook showing the original input 10 and result 165 after exact undo.">
+          <p class="image-error" hidden role="status">The verified mathematics screenshot is missing. <a href="wasm-v1/browser-spike/editor.html#odd-squares">Open the actual editor.</a></p>
+        </div>
+        <figcaption>Actual browser frame after editing the input and undoing the change.</figcaption>
+      </figure>
+    </section>
+
+    <section class="section domains" aria-labelledby="domains-title">
+      <div class="section-intro">
+        <p class="eyebrow">04 / Beyond programming</p>
+        <h2 id="domains-title">Different domains, not different editors.</h2>
+        <p>These are examples of structures that the native editor can present and edit. A domain contributes its own vocabulary and views; the document model and editing machinery remain shared.</p>
+      </div>
+      <ul class="domain-list">
+        <li><strong>Implicit geometry</strong><span>Shapes as composable fields, with parameterized materials and dimensions.</span></li>
+        <li><strong>Subtractive manufacturing</strong><span>Explicit cutter paths, toolpath review and progressive stock previews.</span></li>
+        <li><strong>Additive manufacturing</strong><span>Programmable layers and paths; strategies are explicit instead of hidden in a slicer's defaults.</span></li>
+        <li><strong>Structured documents</strong><span>Linked claims and evidence, reusable records, a constraint-puzzle notebook.</span></li>
+      </ul>
+      <p class="mini">The manufacturing examples are exploratory design and review tools. They do not certify output for production machining or printing.</p>
+    </section>
+
+    <section class="section native" id="native" aria-labelledby="native-title">
+      <div>
+        <p class="eyebrow">05 / Get the editor</p>
+        <h2 id="native-title">Native is the main experience.</h2>
+        <p>The browser preview exposes two starting documents, the mathematics notebook and the fidget cube. It shares the editor core, but does not offer the complete native file, trusted source or attached-library workflow. Export your graph before switching examples or reloading.</p>
+        <p>The native editor is the place to work with your own documents, richer examples and actual Lean source. It's under active development and feedback is welcome.</p>
+        <a class="button primary" href="https://github.com/jbrownson/lean-deui/blob/main/docs/native-first-use.md">Native quick start ↗</a>
+      </div>
+      <aside class="setup" aria-label="Native build instructions">
+        <span class="diagram-label">From a terminal</span>
+        <pre><code>git clone https://github.com/jbrownson/lean-deui.git
+cd lean-deui
+# Follow the platform setup first
+make deps
+make run</code></pre>
+        <p class="mini">See the <a href="https://github.com/jbrownson/lean-deui/blob/main/docs/native-macos.md">macOS</a> or <a href="https://github.com/jbrownson/lean-deui/blob/main/docs/native-linux.md">Linux</a> prerequisites first. Dependencies are provisioned explicitly; launch takes no document or projection arguments.</p>
+      </aside>
+    </section>
+  </main>
+
+  <footer class="wrap footer">
+    <div><strong>Progred</strong><br><span>Projectional graph editor · experimental</span></div>
+    <nav aria-label="Project links">
+      <a href="https://github.com/jbrownson/lean-deui">Current Lean implementation</a>
+      <a href="https://github.com/jbrownson/progred">Earlier prototypes</a>
+      <a href="https://progred.zulipchat.com/">Discussion</a>
+      <a href="wasm-v1/compliance/THIRD_PARTY_NOTICES.txt">Third-party notices</a>
+    </nav>
+  </footer>
+  <script>
+    // Missing actual evidence must be visible, never replaced by a mock image.
+    for (const image of document.querySelectorAll('[data-evidence]')) {
+      const missing = () => {
+        image.hidden = true;
+        image.nextElementSibling.hidden = false;
+      };
+      image.addEventListener('error', missing, {once: true});
+      if (image.complete && image.naturalWidth === 0) missing();
+    }
+  </script>
+</body>
+</html>

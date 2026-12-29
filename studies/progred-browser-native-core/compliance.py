@@ -3,7 +3,7 @@
 
 Run collect after the actual link and module pack. Only confirmed local
 pinned source/toolchain files are used. This does not decide the project's
-license or certify legal compliance. Missing evidence fails closed.
+license terms or certify legal compliance. Missing evidence fails closed.
 """
 import argparse
 import hashlib
@@ -33,7 +33,15 @@ PINS = {
 }
 CAULI = "5d697411f611214daee70d86b50613b25370d187"
 LIBUV = "e9f29cb984231524e3931aa0ae2c5dae1a32884e"
-EXTRA = ("THIRD_PARTY_NOTICES.txt", "source-recipe.json", "link-inventory.json",
+PROJECT_LICENSE_BLOB = "4701c3b8f12265888907cc6d8e0ffd57389b66da"
+PROJECT_LICENSE_REVISION = "46b3d7ad3ff2c625585ab790ba63eb1913a43e28"
+PROJECT_LICENSE_FILE = "Progred-LICENSE.txt"
+
+def project_license(data):
+    require(hashlib.sha1(b"blob "+str(len(data)).encode()+b"\0"+data).hexdigest()==PROJECT_LICENSE_BLOB,"Project MIT license bytes drift")
+    return {"spdx":"MIT","gitBlob":PROJECT_LICENSE_BLOB,"sourceRevision":PROJECT_LICENSE_REVISION,"sha256":sha(data),"bytes":len(data)}
+
+EXTRA = (PROJECT_LICENSE_FILE, "THIRD_PARTY_NOTICES.txt", "source-recipe.json", "link-inventory.json",
          "native-core-source-manifest.json", "Lean-runtime.patch", "libuv-build.patch")
 FILES = tuple(sorted((*PINS, *EXTRA)))
 MANIFEST = "manifest.json"
@@ -147,12 +155,15 @@ def collect(base):
     source=safe_file(base,"native-core-source-manifest.json").read_bytes()
     src=json.loads(source)
     require(src["profile"]["profile"]=="current-native-core","Wrong source manifest")
+    project=safe_file(base,"project-LICENSE.txt").read_bytes()
+    license=project_license(project)
+    require(src["projectLicense"]==license,"Project license not bound to staged source")
     # Preserve exact, public build provenance and original patch bytes.
     lean_patch=safe_file(base,"aot-spike/string-list-nil.patch").read_bytes()
     libuv_patch=subprocess.check_output(["git","-C",str(base/"aot-spike/libuv"),"diff","--binary","--","CMakeLists.txt"])
     require(lean_patch and libuv_patch,"Missing modified runtime/library patch")
     recipe={
-      "projectLicense":None,"publicationReady":False,
+      "projectLicense":license,"publicationReady":False,
       "profile":"current-native-core","nativeDonor":src["profile"]["donorCommit"],"nativeDonorTree":src["profile"]["donorTree"],
       "buildRevision":os.environ.get("GITHUB_SHA"),"leanFork":{"repository":"https://github.com/cauli/lean4","commit":CAULI,"actionsRun":40356593359,
         "wasmToolchainZipSha256":"3cb6c512b589d6780c8853b0ac5714f96c1e617cb180b30b96d4f59cd082f093","lean32ToolchainZipSha256":"9b215f3dd820b83909ab5a27472cffb08be137a06848575bbba2bfd59b701ff2",
@@ -169,7 +180,7 @@ def collect(base):
     for name,(rel,want) in PINS.items():
         contents[name]=safe_file(base,rel).read_bytes()
         require(sha(contents[name])==want,"License bytes drift: "+name)
-    contents.update({"native-core-source-manifest.json":source,
+    contents.update({PROJECT_LICENSE_FILE:project,"native-core-source-manifest.json":source,
                      "source-recipe.json":text_json(recipe), "link-inventory.json":text_json(inventory),
                      "Lean-runtime.patch":lean_patch,"libuv-build.patch":libuv_patch})
     contents["THIRD_PARTY_NOTICES.txt"]=NOTICES.encode()
@@ -178,7 +189,7 @@ def collect(base):
         require(data and len(data)<=MAX and not any(x in data for x in PRIVATE),"Unsafe notice/source metadata: "+name)
     # No packable output until all archive, runtime and source checks pass.
     manifest={"schema":"ProgredNativeCoreCompliance/1","publicationReady":False,
-              "projectLicense":None,"runtime":runtime,
+              "projectLicense":license,"runtime":runtime,
               "files":{name:meta_bytes(data) for name,data in sorted(contents.items())}}
     out.mkdir()
     for name,data in contents.items(): (out/name).write_bytes(data)
@@ -188,8 +199,9 @@ def collect(base):
 
 NOTICES = """Experimental Progred browser-native-core package — no distribution approval claimed.
 
-Project license selection is pending. These notices apply to the identified
-third-party components and do not confer a license to the product itself.
+Progred project source uses the owner-selected MIT license; see Progred-LICENSE.txt.
+The following notices identify third-party components and their separate terms.
+License selection is not authorization to publish this experimental runtime.
 
 Lean: cauli/lean4 5d697411f611214daee70d86b50613b25370d187,
 Apache-2.0; see Lean-LICENSE.txt and Lean-LICENSES.txt (upstream umbrella
@@ -237,7 +249,7 @@ def compliance_inputs(root):
 
 def verify_contents(manifest_bytes,read_names,reader,runtime):
     m=json.loads(manifest_bytes)
-    require(m.get("schema")=="ProgredNativeCoreCompliance/1" and m.get("projectLicense") is None
+    require(m.get("schema")=="ProgredNativeCoreCompliance/1" and m.get("projectLicense")==project_license(reader(PROJECT_LICENSE_FILE))
             and m.get("publicationReady") is False,"Bad or prematurely approved license manifest")
     require(set(m["files"])==set(FILES) and set(read_names)==set(FILES),"Exact notice list mismatch")
     require(m["runtime"]==runtime,"Notice manifest not bound to actual runtime")
@@ -249,7 +261,9 @@ def verify_contents(manifest_bytes,read_names,reader,runtime):
     inventory=json.loads(reader("link-inventory.json"))
     require(inventory["gmpExternalArchiveAndSymbolCheck"] is True and all(inventory["positiveSymbols"].values())
             and set(LEAN)<={Path(r["path"]).name for r in inventory["archives"]},"Missing actual archive audit")
-    require(json.loads(reader("source-recipe.json"))["publicationReady"] is False,"Unapproved publication metadata")
+    recipe=json.loads(reader("source-recipe.json"))
+    source_manifest=json.loads(reader("native-core-source-manifest.json"))
+    require(recipe["publicationReady"] is False and recipe["projectLicense"]==m["projectLicense"] and source_manifest["projectLicense"]==m["projectLicense"],"Unapproved publication metadata or license mismatch")
     return {"path":"compliance/manifest.json",**meta_bytes(manifest_bytes)}
 
 def pack_notices(z,root,raw,js,modules,fonts):
@@ -269,7 +283,9 @@ def pack_notices(z,root,raw,js,modules,fonts):
     # Independent pack-time negative controls, not fake hosted evidence.
     for label,bad_names,bad_reader in (
         ("missing notice",FILES[:-1],reader),
-        ("altered notice",FILES,lambda name:reader(name)+b"!" if name==FILES[0] else reader(name))):
+        ("altered notice",FILES,lambda name:reader(name)+b"!" if name==FILES[0] else reader(name)),
+        ("missing project license",tuple(n for n in FILES if n!=PROJECT_LICENSE_FILE),reader),
+        ("altered MIT license",FILES,lambda name:reader(name)+b"!" if name==PROJECT_LICENSE_FILE else reader(name))):
         try: verify_contents(m,bad_names,bad_reader,runtime)
         except ValueError: pass
         else: raise ValueError("Notice verification accepted "+label)

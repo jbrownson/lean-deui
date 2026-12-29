@@ -262,7 +262,11 @@ def main():
     configure(base,PROFILE)
     compliance=(HERE/'compliance.py').read_bytes()
     (base/'static-pack/compliance.py').write_bytes(compliance)
-    summary={'profile':PROFILE,'authorityInputs':authority_inputs,'sourceFiles':records,'modules':sorted(selected),
+    project_license=(HERE.parents[1]/'LICENSE').read_bytes()
+    license_blob=hashlib.sha1(b'blob '+str(len(project_license)).encode()+b'\0'+project_license).hexdigest()
+    if license_blob!='4701c3b8f12265888907cc6d8e0ffd57389b66da':raise SystemExit('Project MIT license pin drift')
+    (base/'project-LICENSE.txt').write_bytes(project_license)
+    summary={'projectLicense':{'spdx':'MIT','gitBlob':license_blob,'sourceRevision':'46b3d7ad3ff2c625585ab790ba63eb1913a43e28','sha256':sha(project_license),'bytes':len(project_license)},'profile':PROFILE,'authorityInputs':authority_inputs,'sourceFiles':records,'modules':sorted(selected),
              'runtimeModules':sorted(selected|{'Progred.'+name.removesuffix('.lean') for name in ADAPTERS}),
              'nativeProofOnlySources':[{'module':m,'path':modules[m],'blob':entries[modules[m]][2],
                  'sourceSha256':sha(source_bytes(modules[m]))} for m in sorted(native_only)],

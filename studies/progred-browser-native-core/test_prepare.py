@@ -116,6 +116,9 @@ def main():
         packed=(base/'browser-spike/pack.py').read_bytes()
         assert packed==archive_pack.replace(old,b"compresslevel=6 if kind=='aot' else 1,mtime=0",1)
         ast.parse(packed)
+        project_license=(HERE.parents[1]/'LICENSE').read_bytes()
+        assert (base/'project-LICENSE.txt').read_bytes()==project_license
+        assert hashlib.sha1(b'blob '+str(len(project_license)).encode()+b'\0'+project_license).hexdigest()=='4701c3b8f12265888907cc6d8e0ffd57389b66da'
         for f in ['profiles.py','pack.py','create-archive.py','compliance.py']:
             ast.parse((base/'static-pack'/f).read_text())
         sys.path.insert(0,str(base/'static-pack'))

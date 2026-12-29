@@ -116,17 +116,38 @@ def edit(page,value):
 def key(page,k):page.keyboard.press(k)
 def text(page,s):page.keyboard.type(s)
 
-def new_page(browser,url,slug,width,height,dpr=1):
+def new_page(browser,url,slug,width,height,dpr=1,via_landing=False):
     page=browser.new_page(viewport={'width':width,'height':height},device_scale_factor=dpr,accept_downloads=True)
-    page.add_init_script('('+OBSERVE+')()');page.goto(url+'#'+slug)
+    page.add_init_script('('+OBSERVE+')()')
+    if via_landing:
+        path='wasm-v1/browser-spike/editor.html#'+slug
+        landing=url.split('/wasm-v1/browser-spike/editor.html',1)[0]+'/'
+        attempts=[]
+        def block_runtime(route):
+            attempts.append(route.request.url);route.abort()
+        page.route('**/wasm-v1/**',block_runtime)
+        response=page.goto(landing,wait_until='domcontentloaded')
+        assert response and response.ok,response
+        page.wait_for_function("document.querySelector('.hero-figure img').complete&&document.querySelector('.hero-figure img').naturalWidth>0")
+        assert '5 → 8' in page.locator('.hero-copy').inner_text()
+        assert '18 to 30' in page.locator('.hero-copy').inner_text()
+        assert not attempts,attempts
+        link=page.locator('a[href="'+path+'"]:visible').first
+        assert link.get_attribute('href')==path
+        page.unroute('**/wasm-v1/**',block_runtime)
+        link.click()
+        page.wait_for_url(url+'#'+slug,wait_until='domcontentloaded')
+        print('PASS actual landing CTA navigated to',slug,flush=True)
+    else:
+        page.goto(url+'#'+slug)
     assert page.evaluate("crossOriginIsolated && typeof SharedArrayBuffer==='function'")
     return page
 
 def report_coverage(label,q):
     print('PASS full normal layout viewport',label,json.dumps(q['geometry'],sort_keys=True),flush=True)
 
-def math(browser,url,evidence=None):
-    p=new_page(browser,url,'odd-squares',1200,850)
+def math(browser,url,evidence=None,via_landing=False):
+    p=new_page(browser,url,'odd-squares',1200,850,via_landing=via_landing)
     try:
         before=wait(p,('10','165'),False);report_coverage('desktop',before);initial=export(p,'odd-squares')
         hit(p,before,'10');edit(p,'14');changed=wait(p,('14','455'),True,after=before['count']);assert export(p,'odd-squares')!=initial
@@ -215,8 +236,8 @@ def kind(browser,url):
         print('PASS actual blank record, shared kind and projection, exact projection undo/redo, peer record',flush=True)
     finally:p.context.close()
 
-def cad(browser,url,evidence=None):
-    p=new_page(browser,url,'fidget-cube',1440,1800)
+def cad(browser,url,evidence=None,via_landing=False):
+    p=new_page(browser,url,'fidget-cube',1440,1800,via_landing=via_landing)
     try:
         q=wait(p,('knurl density','18 diagonal passes'),False,require_raster=True,timeout=420);initial=export(p,'fidget-cube');old=q['rasterHash'];hit(p,q,'5','knurl density');edit(p,'8');r=wait(p,('30 diagonal passes',),True,after=q['count'],require_raster=True,timeout=420);assert r['rasterHash']!=old and export(p,'fidget-cube')!=initial
         if evidence is not None:evidence['cad-density-8.png']=p.screenshot(type='png',full_page=False)
@@ -238,14 +259,14 @@ def fault(browser,root,path):
 
 def main():
     viewport_predicate_check()
-    a=argparse.ArgumentParser();a.add_argument('--browser',choices=['chromium','webkit'],required=True);a.add_argument('--dist',type=Path,required=True);a.add_argument('--evidence-dir',type=Path,help='Optional successful actual viewport PNGs only');args=a.parse_args();root=args.dist.resolve();man=next((root/'wasm-v1/runtime').glob('manifest-*.json'));m=json.loads(man.read_text());assert m['profile']=='current-native-core' and not m['ciHarness'] and not m['sourceReader'] and m['wasmInput']=='verified-bytes'
+    a=argparse.ArgumentParser();a.add_argument('--browser',choices=['chromium','webkit'],required=True);a.add_argument('--dist',type=Path,required=True);a.add_argument('--evidence-dir',type=Path,help='Optional successful actual viewport PNGs only');a.add_argument('--landing',action='store_true');args=a.parse_args();root=args.dist.resolve();man=next((root/'wasm-v1/runtime').glob('manifest-*.json'));m=json.loads(man.read_text());assert m['profile']=='current-native-core' and not m['ciHarness'] and not m['sourceReader'] and m['wasmInput']=='verified-bytes'
     evidence={} if args.evidence_dir is not None else None
     server,url=serve(root)
     try:
         with sync_playwright() as pw:
             b=getattr(pw,args.browser).launch(headless=True)
             try:
-                math(b,url,evidence);kind(b,url);cad(b,url,evidence)
+                math(b,url,evidence,via_landing=args.landing);kind(b,url);cad(b,url,evidence,via_landing=args.landing)
                 paths=['/'+str(man.relative_to(root)),*['/wasm-v1/'+p for p in [m['wasmGzip']['parts'][0]['path'],m['modules']['parts'][0]['path'],m['fonts'][0]['path'],m['fixtures'][0]['path']]]]
                 for path in paths:fault(b,root,path)
                 p=new_page(b,url,'odd-squares',1200,850)
