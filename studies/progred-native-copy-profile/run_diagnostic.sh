@@ -96,7 +96,14 @@ PINNED
     # Same linked control object in both binaries. No alias header included
     # in the C backend itself, which invokes original official helpers.
     printf '%s-probe-build\n' "$label" > "$work/stage"
-    "$PROGRED_MACOS_DEPS/lean/bin/leanc" -O2 -std=gnu11 -c "$src/copy_probe.c" -o "$work/$label-probe.o" > "$work/$label.probe-build.private.log" 2>&1
+    # Probe uses macOS system headers outside the bundled Lean compiler sysroot.
+    # Official LEAN_CC override preserves Lean include/ABI flags, but selects
+    # the host SDK only for this test object. Generated Lean C stays unchanged.
+    probe_cc=$(xcrun --sdk macosx --find clang)
+    probe_sdk=$(xcrun --sdk macosx --show-sdk-path)
+    test -x "$probe_cc"
+    test -f "$probe_sdk/usr/include/inttypes.h"
+    LEAN_CC="$probe_cc" "$PROGRED_MACOS_DEPS/lean/bin/leanc" -isysroot "$probe_sdk" -O2 -std=gnu11 -c "$src/copy_probe.c" -o "$work/$label-probe.o" > "$work/$label.probe-build.private.log" 2>&1
     cp "$src/copy_probe.lean" Spike/IdealRevisionCopyProbe.lean
     python3 - "$work/$label-probe.o" <<'LAKE'
 import pathlib, json, sys
