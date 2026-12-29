@@ -132,16 +132,20 @@ def main():
     reader=(ROOT/".github/workflows/progred-wasm-source-reader.yml").read_text()
     assert "'examples/fidget-cube.gid'" not in reader
     assert "'studies/wasm-port/recovery/source-reader-compatibility.py'" in reader
-    # The generalized compiler's private release branch must not schedule
-    # browser deployment or the four production-sized jobs before success.
-    wrapper=(ROOT/".github/workflows/progred-general-direct-gid.yml").read_text()
-    assert "branches: [dot/general-direct-gid]" in wrapper
-    assert "--compiler-only" in wrapper and wrapper.count("needs: compiler")==4
-    assert "progred-wasm" not in wrapper and "deploy" not in wrapper
+    # The production integration retains the direct-native release wrapper,
+    # not the isolated generalized compiler's experimental workflow. Check
+    # exactly the four native reusable jobs plus this route fixture.
+    wrapper=(ROOT/".github/workflows/progred-direct-native-release.yml").read_text()
+    wrapper_code="\n".join(line for line in wrapper.splitlines() if not line.lstrip().startswith("#"))
+    assert "branches: [dot/direct-native-release]" in wrapper_code
+    assert "run: python3 studies/ci-routing/test-native-first.py" in wrapper_code
+    assert wrapper_code.count("if: github.ref == 'refs/heads/dot/direct-native-release'")==5
+    assert wrapper_code.count("uses: ./.github/workflows/")==4
+    assert "progred-wasm" not in wrapper_code and "deploy" not in wrapper_code
     for workflow in ("progred-native-cam.yml","progred-lean-authoritative.yml",
                      "progred-native-macos.yml","progred-native-build-perf.yml"):
         body=(ROOT/".github/workflows"/workflow).read_text()
-        assert f"uses: ./.github/workflows/{workflow}" in wrapper
+        assert wrapper_code.count(f"uses: ./.github/workflows/{workflow}")==1
         assert "refs/heads/dot/general-direct-gid" in body
         assert "refs/heads/dot/direct-native-release" in body
     print(f"Native-first exact Git-diff route policy PASS ({len(cases)+2} events); Mac and dedicated browser triggers checked.")
