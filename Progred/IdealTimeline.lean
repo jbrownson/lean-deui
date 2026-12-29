@@ -233,12 +233,12 @@ def classify (scene : Scene) (base : Field) (sample : Float → Point)
 
 -- CAD.traceChecked's exact 33 coarse positions and 10 bisections.
 -- Every visited inside/outside decision restricts this time interval.
-def anchor (scene : Scene) (base : Field) (o direction : Point)
-    (extent : Float) (k : Nat) : Except String Certificate := do
+def anchorRecorded (scene : Scene) (base : Field) (o direction : Point)
+    (extent : Float) (k : Nat) : Except String (Certificate × UInt16) := do
   if k > scene.count || !(extent > 0) || !finite extent then throw "Invalid anchor"
   let sample := fun t => o.add (direction.scale t)
   let (initial,first) ← classify scene base sample k ⟨0,scene.count+1⟩ extent
-  if initial then return ⟨first,some ⟨sample extent,none⟩⟩
+  if initial then return (⟨first,some ⟨sample extent,none⟩⟩,0)
   let mut interval := first
   let mut upper := extent
   for i in [1:33] do
@@ -248,19 +248,26 @@ def anchor (scene : Scene) (base : Field) (o direction : Point)
     if inside then
       let mut lo := lower
       let mut hi := upper
-      for _ in [:10] do
+      let mut bits := 0
+      for j in [:10] do
         let middle := (lo+hi)/2
         let (mid,valid) ← classify scene base sample k interval middle
         interval := valid
-        if mid then lo := middle else hi := middle
-      return ⟨interval,some ⟨sample lo,some (sample hi)⟩⟩
+        if mid then
+          lo := middle
+          bits := bits+2^j
+        else hi := middle
+      return (⟨interval,some ⟨sample lo,some (sample hi)⟩⟩,(i*1024+bits).toUInt16)
     upper := lower
-  return ⟨interval,none⟩
+  return (⟨interval,none⟩,33792)
+
+def anchor (scene : Scene) (base : Field) (o direction : Point) (extent : Float) (k : Nat) :
+    Except String Certificate := (anchorRecorded scene base o direction extent k).map (·.1)
 
 /-- The same fixed-point trace and exact selected-prefix cut predicate,
 but no future time interval. Use only for transient fine display rays. -/
-def selectedAnchor (scene : Scene) (base : Field) (o direction : Point)
-    (extent : Float) (k : Nat) : Except String Certificate := do
+def selectedAnchorRecorded (scene : Scene) (base : Field) (o direction : Point)
+    (extent : Float) (k : Nat) : Except String (Certificate × UInt16) := do
   if k > scene.count || !(extent > 0) || !finite extent then throw "Invalid selected anchor"
   let sample := fun t => o.add (direction.scale t)
   let inside := fun t => do
@@ -269,19 +276,26 @@ def selectedAnchor (scene : Scene) (base : Field) (o direction : Point)
     if !finite b || !boundedPoint p then throw "Unsupported finite point"
     return b ≤ 0 && !(scene.tree.any (fun q => q.prefixNegative p k))
   let interval : Interval := ⟨k,k+1⟩
-  if ← inside extent then return ⟨interval,some ⟨sample extent,none⟩⟩
+  if ← inside extent then return (⟨interval,some ⟨sample extent,none⟩⟩,0)
   let mut upper := extent
   for i in [1:33] do
     let lower := extent-(2*extent)*i.toFloat/32
     if ← inside lower then
       let mut lo := lower
       let mut hi := upper
-      for _ in [:10] do
+      let mut bits := 0
+      for j in [:10] do
         let middle := (lo+hi)/2
-        if ← inside middle then lo := middle else hi := middle
-      return ⟨interval,some ⟨sample lo,some (sample hi)⟩⟩
+        if ← inside middle then
+          lo := middle
+          bits := bits+2^j
+        else hi := middle
+      return (⟨interval,some ⟨sample lo,some (sample hi)⟩⟩,(i*1024+bits).toUInt16)
     upper := lower
-  return ⟨interval,none⟩
+  return (⟨interval,none⟩,33792)
+
+def selectedAnchor (scene : Scene) (base : Field) (o direction : Point) (extent : Float) (k : Nat) :
+    Except String Certificate := (selectedAnchorRecorded scene base o direction extent k).map (·.1)
 
 abbrev Lighting := Progred.ProgressiveRaster.Lighting
 
@@ -333,37 +347,49 @@ structure AnchoredRay where
   lights : Array LightingEvent
   deriving Inhabited
 
-def attachNormal (scene : Scene) (base : Field) (cert : Certificate) (size : Float)
-    (viewDirection : Point := direction) : Except String AnchoredRay := do
-  let some hit := cert.hit | return ⟨cert,#[],#[]⟩
+def attachNormalRecorded (scene : Scene) (base : Field) (cert : Certificate) (size : Float)
+    (viewDirection : Point := direction) : Except String (AnchoredRay × Float) := do
+  let some hit := cert.hit | return (⟨cert,#[],#[]⟩,0)
   let p := hit.insidePoint
   let e := size/2000
   let points : Array Point := #[⟨p.x+e,p.y,p.z⟩,⟨p.x-e,p.y,p.z⟩,
     ⟨p.x,p.y+e,p.z⟩,⟨p.x,p.y-e,p.z⟩,⟨p.x,p.y,p.z+e⟩,⟨p.x,p.y,p.z-e⟩]
   let mut streams := #[]
+  let mut threshold := -(1/0)
   for p in points do
     let b := base.at p
     if !boundedPoint p || !finite b then throw "Invalid normal probe"
+    threshold := max threshold (-b)
     streams := streams.push (scene.scalar b p)
   let lights ← compileLights streams cert.valid viewDirection
-  return ⟨cert,streams,lights⟩
+  return (⟨cert,streams,lights⟩,threshold)
+
+def attachNormal (scene : Scene) (base : Field) (cert : Certificate) (size : Float)
+    (viewDirection : Point := direction) : Except String AnchoredRay :=
+  (attachNormalRecorded scene base cert size viewDirection).map (·.1)
 
 /-- For fine display rays whose future interval will not be retained,
 reuse the exact anchored hit but evaluate only the six selected scalar
 probes. No time-stream allocation, and no changed shading arithmetic. -/
-def selectedLighting (scene : Scene) (base : Field) (cert : Certificate) (size : Float)
-    (k : Nat) (viewDirection : Point := direction) : Except String (Option Lighting) := do
-  let some hit := cert.hit | return none
+def selectedLightingRecorded (scene : Scene) (base : Field) (cert : Certificate) (size : Float)
+    (k : Nat) (viewDirection : Point := direction) : Except String (Option Lighting × Float) := do
+  let some hit := cert.hit | return (none,0)
   let p := hit.insidePoint
   let e := size/2000
   let points : Array Point := #[⟨p.x+e,p.y,p.z⟩,⟨p.x-e,p.y,p.z⟩,
     ⟨p.x,p.y+e,p.z⟩,⟨p.x,p.y-e,p.z⟩,⟨p.x,p.y,p.z+e⟩,⟨p.x,p.y,p.z-e⟩]
   let mut streams := #[]
+  let mut threshold := -(1/0)
   for p in points do
     let b := base.at p
     if !boundedPoint p || !finite b then throw "Invalid normal probe"
+    threshold := max threshold (-b)
     streams := streams.push (⟨scene.selectedScalar b p k,#[],false⟩ : ScalarHistory)
-  return some (lightFrom streams k viewDirection)
+  return (some (lightFrom streams k viewDirection),threshold)
+
+def selectedLighting (scene : Scene) (base : Field) (cert : Certificate) (size : Float)
+    (k : Nat) (viewDirection : Point := direction) : Except String (Option Lighting) :=
+  (selectedLightingRecorded scene base cert size k viewDirection).map (·.1)
 
 def directLighting (ray : AnchoredRay) (k : Nat) (viewDirection : Point := direction) : Option Lighting :=
   if ray.certificate.hit.isNone then none else some (lightFrom ray.normals k viewDirection)

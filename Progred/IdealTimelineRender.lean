@@ -1,4 +1,5 @@
 import Progred.IdealTimeline
+import Progred.IdealRevision
 import Progred.NativeField
 import Progred.NativeExactField
 
@@ -28,6 +29,9 @@ def Key.of (r : Prelude.IdealTimelineRequest) (world : SweepRows)
     (angles : Progred.OrbitAngles := .home) : Key :=
   ⟨Symbolic.exportExpr r.field.expression,r.size.toBits,r.resolution,angles,world.rows.toArray.map rowKey⟩
 
+def Key.sameRayOwner (a b : Key) : Bool :=
+  a.graph == b.graph && a.sizeBits == b.sizeBits && a.resolution == b.resolution && a.angles == b.angles
+
 def Key.sameGeometry (a b : Key) : Bool :=
   a.graph == b.graph && a.sizeBits == b.sizeBits && a.rows == b.rows
 
@@ -36,8 +40,11 @@ words are retained. Temporary boundary and normal probe data is released. -/
 structure RayInterval where
   valid : Interval
   lights : Array LightingEvent
+  word : UInt16
+  threshold : Float
 
-def RayInterval.of (r : AnchoredRay) : RayInterval := ⟨r.certificate.valid,r.lights⟩
+def RayInterval.of (r : AnchoredRay) (word : UInt16) (threshold : Float) : RayInterval :=
+  ⟨r.certificate.valid,r.lights,word,threshold⟩
 
 def RayInterval.includes (r : RayInterval) (k : Nat) : Bool :=
   r.valid.since ≤ k && k < r.valid.endExclusive
@@ -61,6 +68,7 @@ structure SelectedRaster where
   rays : Nat
   visited : ByteArray
   lights : Array (Option Lighting)
+  certificates : IdealRevision.Packed
 
 structure Memo where
   entry : Option Entry := none
@@ -71,6 +79,7 @@ structure Memo where
   fallbackRays : Nat := 0
   lastHits : Nat := 0
   lastMisses : Nat := 0
+  lastRevisionHits : Nat := 0
   setupNs : Nat := 0
   rasterNs : Nat := 0
 
@@ -160,6 +169,7 @@ def render (m : Memo) (r : Prelude.IdealTimelineRequest) (world : SweepRows)
   let key := Key.of r world angles
   let camera := Progred.OrbitCamera.of angles
   let retain := retainTemporal && key.graph.length ≤ 262144
+  let retainRevision := retain && !System.Platform.isEmscripten
   let prior := if retain then m.entry else none
   let .ok (initial,hit) := init key world prior | return some (.error "Invalid temporal sweep index")
   let mut entry := initial
@@ -171,10 +181,12 @@ def render (m : Memo) (r : Prelude.IdealTimelineRequest) (world : SweepRows)
   let clock ← IO.monoNanosNow
   let mut state := rasterState r camera
   let mut resumed := 0
+  let mut certificates := IdealRevision.Packed.empty (if retainRevision then r.resolution*r.resolution else 0)
   if hit then
     if let some selected := m.selected then
       if selected.completed == completed && selected.visited.size == r.resolution*r.resolution &&
-          selected.lights.size == r.resolution*r.resolution then
+          selected.lights.size == r.resolution*r.resolution &&
+          (!retainRevision || selected.certificates.valid (r.resolution*r.resolution)) then
         let old := {state with
           stride := selected.stride
           rays := selected.rays
@@ -183,6 +195,22 @@ def render (m : Memo) (r : Prelude.IdealTimelineRequest) (world : SweepRows)
           pixels := selected.lights.map (Option.map (ProgressiveRaster.Lighting.shade state.kernel.base))}
         state := {old with cursor := old.width*old.width}
         resumed := selected.rays
+        certificates := selected.certificates
+  -- On a row revision all old temporal intervals are invalidated by init.
+  -- Only the one selected raster may seed exact visited samples; keep the
+  -- normal nested lattice order and guard lazily at the demanded pixel.
+  let revision : Option (SelectedRaster × IdealRevision.Delta) := do
+    guard (!hit && retainRevision)
+    let e ← prior
+    let selected ← m.selected
+    guard (e.key.sameRayOwner key && selected.completed ≤ e.scene.count &&
+      selected.visited.size == r.resolution*r.resolution &&
+      selected.lights.size == r.resolution*r.resolution &&
+      selected.certificates.valid (r.resolution*r.resolution))
+    let d ← IdealRevision.delta (IdealRevision.selectedPrefix e.scene selected.completed)
+      (IdealRevision.selectedPrefix initial.scene completed)
+    return (selected,d)
+  let mut revisionHits := 0
   let mut fallback : Option ProgressiveRaster.Kernel := none
   let mut hits := 0
   let mut misses := 0
@@ -197,9 +225,26 @@ def render (m : Memo) (r : Prelude.IdealTimelineRequest) (world : SweepRows)
       let index := j*r.resolution+i
       if state.visited[index]! != 0 then continue
       let mut light : Option Lighting := none
-      if let some cached := entry.samples[index]!.find? (·.includes completed) then
+      let mut word := IdealRevision.unsupported
+      let mut threshold := 0.0
+      let previous : Option (Option Lighting × Nat × Float) := do
+        let (selected,d) ← revision
+        guard (selected.visited[index]! == 1)
+        let w := selected.certificates.wordAt index
+        let t := selected.certificates.thresholds[index]!
+        guard (IdealRevision.reusable d w t (origin r.size r.resolution i j camera)
+          camera.direction r.size)
+        return (selected.lights[index]!,w,t)
+      if let some (value,w,t) := previous then
+        revisionHits := revisionHits+1
+        light := value
+        word := w
+        threshold := t
+      else if let some cached := entry.samples[index]!.find? (·.includes completed) then
         hits := hits+1
         light := cached.light completed
+        word := cached.word.toNat
+        threshold := cached.threshold
       else
         misses := misses+1
         let keepHistory := retain && (r.resolution ≤ 160 ||
@@ -207,16 +252,19 @@ def render (m : Memo) (r : Prelude.IdealTimelineRequest) (world : SweepRows)
         let computed := do
           let o := origin r.size r.resolution i j camera
           if keepHistory then
-            let cert ← anchor entry.scene base o camera.direction (r.size*0.95) completed
-            let ray ← attachNormal entry.scene base cert r.size camera.direction
-            let compact := RayInterval.of ray
-            return (compact.light completed,some compact)
+            let (cert,w) ← anchorRecorded entry.scene base o camera.direction (r.size*0.95) completed
+            let (ray,t) ← attachNormalRecorded entry.scene base cert r.size camera.direction
+            let compact := RayInterval.of ray w t
+            return (compact.light completed,w,t,some compact)
           else
-            let cert ← selectedAnchor entry.scene base o camera.direction (r.size*0.95) completed
-            return (← selectedLighting entry.scene base cert r.size completed camera.direction,none)
+            let (cert,w) ← selectedAnchorRecorded entry.scene base o camera.direction (r.size*0.95) completed
+            let (value,t) ← selectedLightingRecorded entry.scene base cert r.size completed camera.direction
+            return (value,w,t,none)
         match computed with
-        | .ok (value,compact) =>
+        | .ok (value,w,t,compact) =>
           light := value
+          word := w.toNat
+          threshold := t
           if let some interval := compact then entry := entry.insert index interval
         | .error _ =>
           fallbackRays := fallbackRays+1
@@ -225,6 +273,12 @@ def render (m : Memo) (r : Prelude.IdealTimelineRequest) (world : SweepRows)
             fallback := some (ProgressiveRaster.Kernel.of (volume.field r.field.run)
               r.size r.material r.resolution camera)
           light := fallback.bind (fun kernel => kernel.sampleLight i j)
+      -- Unsupported ray remains an exact visible fallback, never a reusable
+      -- revision certificate. Nonfinite lighting also cannot seed revision.
+      if !finite threshold || light.any (fun l => !finite l.intensity || !finite l.glossy) then
+        word := IdealRevision.unsupported
+        threshold := 0
+      if retainRevision then certificates := certificates.set index word threshold
       let color := light.map (ProgressiveRaster.Lighting.shade state.kernel.base)
       state := {state with
         pixels := state.pixels.set! index color
@@ -237,12 +291,13 @@ def render (m : Memo) (r : Prelude.IdealTimelineRequest) (world : SweepRows)
     if frame.complete || (draftOnly && frame.width ≥ 32) then
       let memo : Memo := {
         entry := if retain then some entry else none
-        selected := if retain then some ⟨completed,state.stride,state.rays,state.visited,state.lights⟩ else none
+        selected := if retain then some ⟨completed,state.stride,state.rays,state.visited,state.lights,certificates⟩ else none
         hits := m.hits+(if hit then 1 else 0)
         misses := m.misses+(if hit then 0 else 1)
         reusedRows := if hit then 0 else entry.scene.reused
         fallbackRays := m.fallbackRays+fallbackRays
-        lastHits := hits+resumed
+        lastHits := hits+resumed+revisionHits
+        lastRevisionHits := revisionHits
         lastMisses := misses
         setupNs := setupNs
         rasterNs := (← IO.monoNanosNow)-clock}

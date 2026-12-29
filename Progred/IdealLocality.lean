@@ -1,4 +1,5 @@
 import Progred.IdealTimelineRender
+import Progred.IdealRevision
 import Progred.OrbitSurface
 
 /-! Exact selected-world scalar locality. A changed chronological sweep
@@ -24,42 +25,12 @@ theorem removed_cannot_change (base a b : Int)
     (h : b > -(max base (-min a b))) :
     max base (-min a b) = max base (-a) := by omega
 
-def rangeMatters (tree : SequenceTree) (p : Point) (lo hi : Nat)
-    (threshold : Float) : Bool :=
-  if hi ≤ lo || tree.count ≤ lo then false
-  else if tree.bounds.lower p > threshold then false
-  else
-    match tree with
-    | .leaf _ items =>
-      ((items.drop lo).take (hi-lo)).any (fun item => !(item.at p > threshold))
-    | .branch _ _ l r => rangeMatters l p lo hi threshold ||
-      rangeMatters r p (lo-l.count) (hi-l.count) threshold
-termination_by structural tree
-
-/-- Conservative numeric residual lower bound for the entire coordinate
-box, formed by using monotone rounded operations at interval endpoints.
-Do not expand the original sweep to a guessed spatial epsilon. -/
-def lowerAbsRange (pLo pHi startLo startHi motionLo motionHi : Float) : Float :=
-  let a := (pLo + (-startHi)) + motionLo
-  let b := (pHi + (-startLo)) + motionHi
-  if a ≤ b then if a > 0 then a else if b < 0 then -b else 0 else 0
-
-def boxLower (b : Bounds) (lo hi : Point) : Float :=
-  let d : Point := ⟨lowerAbsRange lo.x hi.x b.startLo.x b.startHi.x b.motionLo.x b.motionHi.x,
-    lowerAbsRange lo.y hi.y b.startLo.y b.startHi.y b.motionLo.y b.motionHi.y,
-    lowerAbsRange lo.z hi.z b.startLo.z b.startHi.z b.motionLo.z b.motionHi.z⟩
-  Float.sqrt (d.dot d)-b.radius
-
-def rangeBoxMatters (tree : SequenceTree) (pLo pHi : Point) (lo hi : Nat)
-    (threshold : Float) : Bool :=
-  if hi ≤ lo || tree.count ≤ lo then false
-  else if boxLower tree.bounds pLo pHi > threshold then false
-  else match tree with
-    | .leaf _ items =>
-      ((items.drop lo).take (hi-lo)).any (fun item => !(boxLower (Bounds.of item) pLo pHi > threshold))
-    | .branch _ _ l r => rangeBoxMatters l pLo pHi lo hi threshold ||
-      rangeBoxMatters r pLo pHi (lo-l.count) (hi-l.count) threshold
-termination_by structural tree
+-- Preserve established spatial-locality API while sharing the numeric guard
+-- with the selected raster below the renderer (no import cycle).
+abbrev rangeMatters := IdealRevision.rangeMatters
+abbrev lowerAbsRange := IdealRevision.lowerAbsRange
+abbrev boxLower := IdealRevision.boxLower
+abbrev rangeBoxMatters := IdealRevision.rangeBoxMatters
 
 def index (w x y z : Nat) : Nat := x+w*(y+w*z)
 

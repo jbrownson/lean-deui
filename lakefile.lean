@@ -759,6 +759,14 @@ lean_exe ideal_timeline_core_check where
   root := `Spike.IdealTimelineCoreCheck
   supportInterpreter := true
 
+lean_exe ideal_revision_product_perf where
+  root := `Spike.IdealRevisionProductPerf
+  supportInterpreter := true
+
+lean_exe ideal_revision_product_check where
+  root := `Spike.IdealRevisionProductCheck
+  supportInterpreter := true
+
 lean_exe ideal_timeline_editor_check where
   root := `Spike.IdealTimelineEditorCheck
   supportInterpreter := true
