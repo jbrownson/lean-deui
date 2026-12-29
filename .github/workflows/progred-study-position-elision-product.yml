@@ -94,29 +94,63 @@ jobs:
               ("unexpected end","syntax: unexpected end"),
               ("function expected","type: function expected"),
               ("invalid dotted identifier","name: invalid dotted identifier"),
+              ("dependent elimination","proof: dependent elimination"),
+              ("motive is not type correct","proof: dependent motive"),
+              ("failed to generalize","proof: dependent generalization"),
+              ("did not find an occurrence","proof: rewrite pattern missing"),
+              ("rewrite failed","proof: rewrite failed"),
+              ("tactic `rewrite` failed","proof: rewrite failed"),
+              ("tactic `rw` failed","proof: rewrite failed"),
+              ("tactic `rfl` failed","proof: reflexivity failed"),
+              ("rfl failed","proof: reflexivity failed"),
+              ("simp made no progress","proof: simplifier no progress"),
+              ("rcases tactic failed","proof: rcases failed"),
+              ("cases tactic failed","proof: cases failed"),
+              ("not an inductive","proof: noninductive case split"),
+              ("no goals to be solved","proof: no remaining goal"),
+              ("invalid alternative","proof: invalid alternative"),
               ("failed to elaborate","elaboration failure"),
           )
+          # Abstract proof-shape keywords only; never include arbitrary
+          # identifiers, numbers, terms, string contents or raw goal text.
+          proof_words={
+              "GidText.items","GidText.fields","value","items","fields","positioned",
+              "positions?","List.map","List.length","List.append","List.Mem",
+              "List.zip","List.head?","Except.ok","Option.some","Option.none","some","none",
+              "False","Or","And","HEq","Eq","Nat","Nat.lt","Subtype","Tok","Syn",
+              "canonical","itemPieces","fieldPieces","synPieces","filePieces",
+              "toks","closing","File.read","envelope","comma","match","if",
+          }
           found=0; redacted=0; emitted=0
           pat=re.compile(r"^\s*error:\s+(?P<path>[^:]+):(?P<line>[0-9]{1,6}):(?P<col>[0-9]{1,6}):\s*(?P<message>.*)$")
           with open(sys.argv[1],errors="replace") as f:
-              for raw in f:
-                  line=re.sub(r"\x1b\[[0-9;]*m","",raw.rstrip("\r\n"))
-                  if not line.lstrip().startswith("error:"): continue
-                  found+=1
-                  p=pat.match(line)
-                  if not p:
-                      redacted+=1; continue
-                  path=p["path"].strip()
-                  hits=[v for k,v in allowed.items() if path==k or path.endswith("/"+k)]
-                  if len(hits)!=1:
-                      redacted+=1; continue
-                  # Only a category from a closed allowlist is emitted, not
-                  # the actual raw message or any metavariable/term/source.
-                  msg=p["message"].lower()[:160]
-                  cat=next((v for k,v in categories if k in msg),"unclassified study diagnostic")
-                  if emitted < 12:
-                      print(f"STUDY-ERROR {hits[0]}:{int(p['line'])}:{int(p['col'])} {cat}")
-                      emitted+=1
+              lines=[re.sub(r"\x1b\[[0-9;]*m","",raw.rstrip("\r\n")) for raw in f]
+          for i,line in enumerate(lines):
+              if not line.lstrip().startswith("error:"): continue
+              found+=1
+              p=pat.match(line)
+              if not p:
+                  redacted+=1; continue
+              path=p["path"].strip()
+              hits=[v for k,v in allowed.items() if path==k or path.endswith("/"+k)]
+              if len(hits)!=1:
+                  redacted+=1; continue
+              msg=p["message"].lower()[:160]
+              cat=next((v for k,v in categories if k in msg),"unclassified study diagnostic")
+              if emitted < 12:
+                  print(f"STUDY-ERROR {hits[0]}:{int(p['line'])}:{int(p['col'])} {cat}")
+                  emitted+=1
+                  if hits[0]=="CompactPositions.lean":
+                      # Limited goal lines only from the new proof module.
+                      # Extract fixed keywords, not actual displayed goals.
+                      goal_lines=[]
+                      for later in lines[i+1:i+24]:
+                          if later.lstrip().startswith(("error:","warning:")): break
+                          if "⊢" in later: goal_lines.append(later.split("⊢",1)[1])
+                      for goal in goal_lines[:2]:
+                          words=re.findall(r"[A-Za-z_][A-Za-z0-9_.?]*",goal[:512])
+                          keys=list(dict.fromkeys(x for x in words if x in proof_words))[:12]
+                          print("STUDY-GOAL keywords="+",".join(keys)+" count="+str(len(words)))
           print(f"Study compile diagnostics: total={found}, emitted={emitted}, redacted={redacted}, omitted={found-redacted-emitted}")
           PY
           }

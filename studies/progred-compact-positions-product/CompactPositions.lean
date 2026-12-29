@@ -123,16 +123,27 @@ theorem value_compactPieces (v : Syn) (rest : List Tok) :
   | blob bytes => exact ⟨by simp [synPieces], by simp [synPieces, value]⟩
   | text s => exact ⟨by simp [synPieces], by simp [synPieces, value]⟩
   | list xs =>
-    have shape : toks (synPieces (.list xs)) ++ rest =
-        .lbracket :: (toks (itemPieces (canonical xs) xs) ++ .rbracket :: rest) := by
-      simp [synPieces]
-    obtain ⟨h,inside⟩ := items_compactPieces (canonical xs) xs rest
-    rw [shape]
-    refine ⟨by simp; omega, ?_⟩
-    rw [value, inside]
-    cases good : canonical xs
-    · simp [good, positioned_some_projected]
-    · simp [good, positioned_none_of_canonical xs good]
+    -- Split before constructing the dependent suffix proof, rather than
+    -- generalizing a Boolean which already occurs in that proof type.
+    cases good : canonical xs with
+    | false =>
+      have shape : toks (synPieces (.list xs)) ++ rest =
+          .lbracket :: (toks (itemPieces false xs) ++ .rbracket :: rest) := by
+        simp [synPieces,good]
+      obtain ⟨h,inside⟩ := items_compactPieces false xs rest
+      rw [shape]
+      refine ⟨by simp; omega, ?_⟩
+      rw [value,inside]
+      simp [positioned_some_projected]
+    | true =>
+      have shape : toks (synPieces (.list xs)) ++ rest =
+          .lbracket :: (toks (itemPieces true xs) ++ .rbracket :: rest) := by
+        simp [synPieces,good]
+      obtain ⟨h,inside⟩ := items_compactPieces true xs rest
+      rw [shape]
+      refine ⟨by simp; omega, ?_⟩
+      rw [value,inside]
+      simp [positioned_none_of_canonical xs good]
   | record fs =>
     have shape : toks (synPieces (.record fs)) ++ rest =
         .lbrace :: (toks (fieldPieces fs) ++ .rbrace :: rest) := by simp [synPieces]
@@ -173,28 +184,28 @@ theorem items_compactPieces (implicitPositions : Bool)
       | ref r =>
         cases r <;>
           simp only [synPieces, Ref.tok, toks_tok, toks_nil, List.cons_append,List.nil_append] at first ⊢ <;>
-          rw [GidText.items, first] <;>
-          simp only [List.head?, reduceCtorEq, ↓reduceIte, comma] <;>
+          rw [GidText.items.eq_def, first] <;>
+          simp only [List.head?, Option.some.injEq, reduceCtorEq, ↓reduceIte, comma] <;>
           rw [others] <;> rfl
       | blob bytes =>
         simp only [synPieces,toks_tok,toks_nil,List.cons_append,List.nil_append] at first ⊢
-        rw [GidText.items, first]
-        simp only [List.head?, reduceCtorEq, ↓reduceIte, comma]
+        rw [GidText.items.eq_def, first]
+        simp only [List.head?, Option.some.injEq, reduceCtorEq, ↓reduceIte, comma]
         rw [others] <;> rfl
       | text s =>
         simp only [synPieces,toks_tok,toks_nil,List.cons_append,List.nil_append] at first ⊢
-        rw [GidText.items, first]
-        simp only [List.head?, reduceCtorEq, ↓reduceIte, comma]
+        rw [GidText.items.eq_def, first]
+        simp only [List.head?, Option.some.injEq, reduceCtorEq, ↓reduceIte, comma]
         rw [others] <;> rfl
       | list ys =>
         simp only [synPieces,toks_tok,toks_append,toks_closing,List.cons_append,List.nil_append,List.append_assoc] at first ⊢
-        rw [GidText.items, first]
-        simp only [List.head?, reduceCtorEq, ↓reduceIte, comma]
+        rw [GidText.items.eq_def, first]
+        simp only [List.head?, Option.some.injEq, reduceCtorEq, ↓reduceIte, comma]
         rw [others] <;> rfl
       | record fs =>
         simp only [synPieces,toks_tok,toks_append,toks_closing,List.cons_append,List.nil_append,List.append_assoc] at first ⊢
-        rw [GidText.items, first]
-        simp only [List.head?, reduceCtorEq, ↓reduceIte, comma]
+        rw [GidText.items.eq_def, first]
+        simp only [List.head?, Option.some.injEq, reduceCtorEq, ↓reduceIte, comma]
         rw [others] <;> rfl
 
 theorem fields_compactPieces (fs : List (Ref × Syn)) (rest : List Tok) :
@@ -249,7 +260,7 @@ theorem read_filePieces (f : File) : File.read (toks (filePieces f)) = .ok f := 
     (toks (fieldPieces cs) ++ .rbrace :: .comma :: last)
   have shape : toks (filePieces ⟨bs,cs,root⟩) =
       .lbrace :: .text "binders" :: .colon :: .lbrace :: (toks (bindersPieces bs) ++ .rbrace :: middle) := by
-    simp [filePieces,middle,last,toks_zeroIndent]
+    cases root <;> simp [filePieces,middle,last,toks_zeroIndent,List.append_assoc]
   obtain ⟨_,readBinders⟩ := binders_pieces bs middle
   obtain ⟨_,readCells⟩ := fields_compactPieces cs (.comma :: last)
   rw [shape,File.read,envelope]
@@ -307,10 +318,13 @@ private theorem fieldPieces_name (fs : List (Ref × Syn)) (i : Nat) (n : String)
   | nil => simp [fieldPieces] at h
   | cons x fs =>
     obtain ⟨l,v⟩ := x
-    simp [fieldPieces,Syn.fieldsPieces] at h ⊢
-    rcases h with (label | inside) | later
-    · exact Or.inl (Or.inl label)
-    · exact Or.inl (Or.inr (synPieces_name v i n inside))
+    simp only [fieldPieces,Syn.fieldsPieces,List.mem_cons,List.mem_append,List.not_mem_nil,
+      or_false,reduceCtorEq,false_or] at h ⊢
+    rcases h with (((label | colon) | inside) | comma) | later
+    · exact Or.inl (Or.inl (Or.inl (Or.inl label)))
+    · cases colon
+    · exact Or.inl (Or.inl (Or.inr (synPieces_name v i n inside)))
+    · cases comma
     · exact Or.inr (fieldPieces_name fs i n later)
 end
 

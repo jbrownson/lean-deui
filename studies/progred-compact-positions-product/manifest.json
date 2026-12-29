@@ -80,12 +80,12 @@
   "additions": {
     "Progred/GidText/CompactPositions.lean": {
       "studyFile": "CompactPositions.lean",
-      "sha": "691db76f4f9db6620fc7bd5b521995550448d1b0"
+      "sha": "f0353a9fd875edd0a64d8375e549f4181c197369"
     },
     "Spike/CompactPositionsCheck.lean": {
       "studyFile": "CompactPositionsCheck.lean",
       "sha": "94eb4d2b720770161cf78536e982a1bd17710997"
     }
   },
-  "expectedProductTree": "f7dd679aba3934d4d0aa70c76112bd71c8a58d25"
+  "expectedProductTree": "8e4f7aa857434ca38db9e607b2bc3ae7a9c7e0d9"
 }
