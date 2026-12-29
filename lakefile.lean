@@ -427,6 +427,191 @@ private def gidExport (mod : Module) (gid source : System.FilePath) :
       setTrace (← fetchFileTrace source)
     return source
 
+/-- The one direct-compiled module pilot. No global toolchain override. -/
+private def usesDirectGid (mod : Module) : IO Bool := do
+  return mod.name == `Progred.Colors && (← (mod.leanFile.addExtension "gid").pathExists)
+
+private def directGraph (mod : Module) : System.FilePath :=
+  mod.filePath (mod.pkg.buildDir / "gid-direct-input") "lean.gid"
+
+private def directHeaderPath (mod : Module) : System.FilePath :=
+  (directGraph mod).addExtension "header.json"
+
+private def rawHash (path : System.FilePath) : IO Hash := do
+  return Hash.ofByteArray (← IO.FS.readBinFile path)
+
+private def directSnapshotMatches (gid snapshot twin : System.FilePath) (bytes : ByteArray) : IO Bool := do
+  try
+    return (← IO.FS.readBinFile gid) == bytes && (← IO.FS.readBinFile snapshot) == bytes &&
+      !(← twin.pathExists)
+  catch _ => return false
+
+private def directHeaderSeal (trace : Hash) (graph header : System.FilePath) : IO String := do
+  return s!"{trace.hex}:{(← rawHash graph).hex}:{(← rawHash header).hex}"
+
+/-- Header discovery directly consumes validated stored pre-expansion Syntax,
+not a generated text file. The ignored GID snapshot is byte-identical to its
+single tracked input; both header and code compiler read that same snapshot. -/
+private def directInputJob (mod : Module) (gid : System.FilePath) : FetchM (Job ModuleInput) :=
+    withRegisterJob s!"{mod.name}:gid-direct-header" do
+  let some driver := mod.pkg.findLeanExe? `gid_direct_compile
+    | error "Direct GID artifact driver missing"
+  let dep ← inputBinFile gid
+  let tool ← driver.exe.fetch
+  let checked : Job System.FilePath ← gidStage1Verified.fetch
+  let jobs := (dep.zipWith (·, ·) tool).zipWith (fun pair _ => pair) checked
+  jobs.mapM (sync := true) fun (input, exe) => do
+    addTrace (.ofHash (pureHash "direct-gid-colors-v1") "direct GID input schema")
+    let trace ← getTrace
+    let snapshot := directGraph mod
+    let headerFile := directHeaderPath mod
+    let receipt := headerFile.addExtension "seal"
+    let bytes ← IO.FS.readBinFile input
+    unless Hash.ofByteArray bytes == dep.getTrace.hash do
+      error "Direct GID changed before header discovery; retry"
+    -- Remove only ignored text artifacts from any prior stock build of this
+    -- pilot module. A virtual filename remains a diagnostic label, not input.
+    let oldSource := mod.filePath (mod.pkg.buildDir / "gid-source") "lean"
+    removeFileIfExists oldSource
+    removeFileIfExists (oldSource.addExtension "seal")
+    let valid ← try
+      pure ((← IO.FS.readBinFile snapshot) == bytes &&
+        (← IO.FS.readFile receipt) == (← directHeaderSeal trace.hash snapshot headerFile))
+      catch _ => pure false
+    unless valid do
+      buildAction trace (headerFile.addExtension "trace") do
+        createParentDirs snapshot
+        removeFileIfExists receipt
+        removeFileIfExists headerFile
+        removeFileIfExists snapshot
+        try
+          IO.FS.writeBinFile snapshot bytes
+          IO.FS.withFile (headerFile.addExtension "attempts") .append fun h =>
+            h.putStrLn trace.hash.hex
+          let result ← captureProc {cmd := exe.toString, args := #["--header", snapshot.toString]}
+          let parsed : Except String Lean.ModuleHeader := Lean.Json.parse result >>= Lean.fromJson?
+          let .ok _ := parsed | error "Direct GID compiler did not return a ModuleHeader"
+          unless ← directSnapshotMatches input snapshot mod.leanFile bytes do
+            error "Direct GID changed during header discovery; retry"
+          IO.FS.writeFile headerFile result
+          IO.FS.writeFile receipt (← directHeaderSeal trace.hash snapshot headerFile)
+        catch e =>
+          removeFileIfExists snapshot
+          removeFileIfExists headerFile
+          removeFileIfExists receipt
+          throw e
+    let parsed : Except String Lean.ModuleHeader := Lean.Json.parse (← IO.FS.readFile headerFile) >>= Lean.fromJson?
+    let .ok header := parsed | error "Invalid direct GID header receipt"
+    unless ← directSnapshotMatches input snapshot mod.leanFile bytes do
+      removeFileIfExists receipt
+      error "Direct GID changed while accepting header; retry"
+    let imports ← header.imports.mapM fun imp => do
+      return ⟨imp, (← findModule? imp.module)⟩
+    setTrace trace
+    return {path := snapshot, header, imports, trace}
+
+/-- Local conservative cache for the single direct legacy module. The
+stock Lake presetup/setup and downstream artifact facets remain in charge.
+No remote/cache-archive behavior is promised by this experiment. -/
+private def directOutputSeal (mod : Module) (trace : Hash) : IO String := do
+  return s!"{trace.hex}:{(← rawHash mod.setupFile).hex}:{(← rawHash mod.oleanFile).hex}:{(← rawHash mod.ileanFile).hex}:{(← rawHash mod.cFile).hex}"
+
+private def directArtifact (path : System.FilePath) (ext : String) (mtime : MTime) : IO Artifact := do
+  return {descr := artifactWithExt (← rawHash path) ext, path, mtime}
+
+private def directOutputs (mod : Module) : JobM ModuleOutputArtifacts := do
+  -- Like stock Lake, expose the trace modification time and exact output
+  -- byte hash. Avoid trusting a stale .hash sidecar for this pilot.
+  let mtime ← getMTime mod.traceFile
+  return {
+    isModule := false
+    olean := ← directArtifact mod.oleanFile "olean" mtime
+    ilean := ← directArtifact mod.ileanFile "ilean" mtime
+    c := ← directArtifact mod.cFile "c" mtime
+  }
+
+private def directArtifactsJob (mod : Module) : FetchM (Job ModuleOutputArtifacts) :=
+    withRegisterJob mod.name.toString do
+  let some driver := mod.pkg.findLeanExe? `gid_direct_compile
+    | error "Direct GID artifact driver missing"
+  -- Resolve all typed facets while in the calling FetchM. In particular no
+  -- asynchronous dynamic facet-key lookup from a Job.bindM continuation.
+  let pre ← mod.presetup.fetch
+  let setup ← mod.setup.fetch
+  let tool ← driver.exe.fetch
+  let jobs := (pre.zipWith (·, ·) setup).zipWith (fun pair exe => (pair.1,pair.2,exe)) tool
+  jobs.mapM fun (presetup, setup, exe) => do
+    setTrace presetup.trace
+    addTrace (.ofHash (pureHash "direct-gid-artifacts-v1") "direct artifact schema")
+    let trace ← getTrace
+    let snapshot := directGraph mod
+    let gid := mod.leanFile.addExtension "gid"
+    let virtualFile := mod.filePath (mod.pkg.buildDir / "gid-source") "lean"
+    unless presetup.srcFile == snapshot && setup.name == mod.name && !setup.isModule &&
+        !presetup.isModule && !Lean.Internal.hasLLVMBackend () do
+      error "Direct artifact pilot only supports one legacy non-LLVM module"
+    unless (mod.weakLeanArgs ++ mod.leanArgs).isEmpty do
+      error "Direct artifact pilot does not silently ignore extra Lean CLI arguments"
+    let expectedSetup := (Lean.toJson setup).pretty
+    let before ← IO.FS.readBinFile snapshot
+    unless (← directSnapshotMatches gid snapshot mod.leanFile before) && !(← virtualFile.pathExists) do
+      error "Direct GID snapshot or authority changed before compilation; retry"
+    let receipt := mod.traceFile.addExtension "direct-seal"
+    let valid ← try
+      pure ((← IO.FS.readFile mod.setupFile) == expectedSetup &&
+        (← IO.FS.readFile receipt) == (← directOutputSeal mod trace.hash))
+      catch _ => pure false
+    let saved ← readTraceFile mod.traceFile
+    let reused ← if valid then saved.replayCachedIfUpToDate trace.hash else pure false
+    unless reused do
+      buildAction trace mod.traceFile do
+        let staged := mod.pkg.buildDir / "gid-direct-artifacts" / "Colors"
+        let partial := staged.addExtension "partial"
+        removeFileIfExists receipt
+        mod.clearOutputArtifacts
+        mod.clearOutputHashes
+        if ← staged.pathExists then IO.FS.removeDirAll staged
+        if ← partial.pathExists then IO.FS.removeDirAll partial
+        createParentDirs staged
+        createParentDirs mod.setupFile
+        IO.FS.writeFile mod.setupFile expectedSetup
+        try
+          -- Actual ordinary invocation: setup/importArts/dynlibs/options from
+          -- Lake, no file-mode text fallback, no independently chosen CLI.
+          IO.FS.withFile (receipt.addExtension "attempts") .append fun h =>
+            h.putStrLn trace.hash.hex
+          proc {cmd := exe.toString,
+            args := #["--compile", snapshot.toString, mod.setupFile.toString, virtualFile.toString, staged.toString],
+            env := #[("LEAN_PATH", (← getLeanPath).toString)]}
+          unless (← directSnapshotMatches gid snapshot mod.leanFile before) &&
+              (← IO.FS.readFile mod.setupFile) == expectedSetup do
+            error "Direct GID snapshot or setup changed during compilation; retry"
+          createParentDirs mod.oleanFile
+          createParentDirs mod.ileanFile
+          createParentDirs mod.cFile
+          IO.FS.rename (staged / "Progred/Colors.olean") mod.oleanFile
+          IO.FS.rename (staged / "Progred/Colors.ilean") mod.ileanFile
+          IO.FS.rename (staged / "Colors.c") mod.cFile
+          IO.FS.removeDirAll staged
+          mod.clearOutputHashes
+          IO.FS.writeFile receipt (← directOutputSeal mod trace.hash)
+        catch e =>
+          removeFileIfExists receipt
+          mod.clearOutputArtifacts
+          if ← staged.pathExists then IO.FS.removeDirAll staged
+          if ← partial.pathExists then IO.FS.removeDirAll partial
+          throw e
+    unless ← directSnapshotMatches gid snapshot mod.leanFile before do
+      removeFileIfExists receipt
+      mod.clearOutputArtifacts
+      error "Direct GID changed while accepting artifacts; retry"
+    return ← directOutputs mod
+
+@[«module_facet»] def directGidLeanArts : ModuleFacetDecl :=
+  ⟨Module.facetKind ++ `leanArts, mkFacetJobConfig fun mod => do
+    if ← usesDirectGid mod then directArtifactsJob mod
+    else Module.leanArtsFacetConfig.run mod⟩
+
 /-- Read a module from exactly one authority. For a compiler GID, export
 its validated graph into an ignored, dependency-traced source intermediate
 before header discovery. The ordinary Lake module facets still own imports,
@@ -438,6 +623,7 @@ private def gidModuleInputJob (mod : Module) : FetchM (Job ModuleInput) := do
     return ← Module.inputFacetConfig.run mod
   if ← lean.pathExists then
     error s!"Competing .lean and .lean.gid module authorities: {lean}"
+  if ← usesDirectGid mod then return ← directInputJob mod gid
   let source := mod.filePath (mod.pkg.buildDir / "gid-source") "lean"
   let generated ← gidExport mod gid source
   generated.mapM (sync := true) fun path => do
