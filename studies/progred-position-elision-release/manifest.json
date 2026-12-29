@@ -1,0 +1,162 @@
+{
+  "base": "dbdb83abd217cef74047ff34f2bb5b9ec0215dc9",
+  "baseTree": "af4f719c41864540de3775dced1ebeb1e5851c43",
+  "verifiedProofCommit": "51fac770f7fd1d1fad68a4287520e351345c626c",
+  "verifiedProofTree": "33fb92c620c18ad9245ea2534bad8ddeee763fbe",
+  "patches": {
+    "Progred/GidText.lean": {
+      "before": "52fa42b04211a5d6aac53abdc33b77de5db28402",
+      "after": "028cbc542f7bdf4b9a063502fb4dc37b2e978093",
+      "transforms": [
+        {
+          "old": "/-- Sending a serialized document as NUL-terminated text never cuts off",
+          "replacement": "/-- Any alternate writer using the same checked name-token condition\n    inherits the standard spelling's absence of raw NUL characters. -/\ntheorem spell_no_null (ps : List Piece)\n    (names : ∀ n, Piece.tok (.name n) ∈ ps → nameOk n = true) :\n    '\\x00' ∉ spell ps :=\n  no_null_spell ps names\n\n/-- Sending a serialized document as NUL-terminated text never cuts off"
+        }
+      ]
+    },
+    "Progred/LeanImportMain.lean": {
+      "before": "218081823c9961161bddc852ac37399e8f41a133",
+      "after": "ac0b7e3057223ac9810014e1053ac2c68a6d9a88",
+      "transforms": [
+        {
+          "old": "import Progred.GidText.Selective",
+          "replacement": "import Progred.GidText.CompactPositions"
+        },
+        {
+          "old": "def compactSelective (input output : String) : IO UInt32 := do",
+          "replacement": "def compactSelective (input output : String) (implicitPositions : Bool := false) : IO UInt32 := do"
+        },
+        {
+          "old": "  let text := GidText.writeCompactSelective doc\n  let back ← getOK (← GidText.parse text)",
+          "replacement": "  let text := if implicitPositions then GidText.CompactPositions.writeImplicitPositions doc\n    else GidText.writeCompactSelective doc\n  let back ← getOK (← GidText.parse text)"
+        },
+        {
+          "old": "  IO.println s!\"Wrote selective compact GID {output}: {text.utf8ByteSize} bytes; exact graph verified, unchanged input.\"",
+          "replacement": "  if implicitPositions then\n    IO.println s!\"Wrote selective compact GID with implicit canonical positions {output}: {text.utf8ByteSize} bytes; exact graph verified, unchanged input.\"\n  else\n    IO.println s!\"Wrote selective compact GID {output}: {text.utf8ByteSize} bytes; exact graph verified, unchanged input.\""
+        },
+        {
+          "old": "  | [\"compact-selective\", input, output] =>\n    Progred.LeanSourceCLI.compactSelective input output",
+          "replacement": "  | [\"compact-selective\", input, output] =>\n    Progred.LeanSourceCLI.compactSelective input output\n  | [\"compact-selective\", input, output, \"--implicit-positions\"] =>\n    Progred.LeanSourceCLI.compactSelective input output true"
+        },
+        {
+          "old": "IO.eprintln \"  progred_lean compact-selective INPUT.gid OUTPUT.gid\"",
+          "replacement": "IO.eprintln \"  progred_lean compact-selective INPUT.gid OUTPUT.gid [--implicit-positions]\""
+        }
+      ]
+    },
+    "Progred/Axioms.lean": {
+      "before": "330e70859b487ca7c9b14a1262bd17dba58e8aea",
+      "after": "d2bd595246fee406c02fc577bfa322a1eb30b0b0",
+      "transforms": [
+        {
+          "old": "import Progred.GidText.Selective",
+          "replacement": "import Progred.GidText.CompactPositions"
+        },
+        {
+          "old": "/-- info: 'Progred.GidText.writeCompactSelective_no_null' depends on axioms: [propext, Classical.choice, Quot.sound] -/\n#guard_msgs in #print axioms Progred.GidText.writeCompactSelective_no_null",
+          "replacement": "/-- info: 'Progred.GidText.writeCompactSelective_no_null' depends on axioms: [propext, Classical.choice, Quot.sound] -/\n#guard_msgs in #print axioms Progred.GidText.writeCompactSelective_no_null\n\n/-- info: 'Progred.GidText.CompactPositions.load_writeImplicitPositions' depends on axioms: [propext, Classical.choice, Quot.sound] -/\n#guard_msgs (whitespace := lax) in #print axioms Progred.GidText.CompactPositions.load_writeImplicitPositions\n\n/-- info: 'Progred.GidText.CompactPositions.writeImplicitPositions_no_null' depends on axioms: [propext, Classical.choice, Quot.sound] -/\n#guard_msgs (whitespace := lax) in #print axioms Progred.GidText.CompactPositions.writeImplicitPositions_no_null"
+        }
+      ]
+    },
+    "docs/authoritative-lean.md": {
+      "before": "14dc5885263f9313e6727da200c6d2fdaeaadd8a",
+      "after": "84d9f9a1d3e07f1dcf5f92b7fcb9c2d0ab4b1c32",
+      "transforms": [
+        {
+          "old": "    .lake/build/bin/progred_lean compact-selective /tmp/Toolpaths.lean.gid /tmp/Toolpaths-selective.lean.gid\n",
+          "replacement": "    .lake/build/bin/progred_lean compact-selective /tmp/Toolpaths.lean.gid /tmp/Toolpaths-selective.lean.gid\n\nOptional explicit compact-copy conversion can omit only list positions\nwhich are already exactly the reader's canonical evenly spread sequence:\n\n    .lake/build/bin/progred_lean compact-selective /tmp/Toolpaths.lean.gid /tmp/Toolpaths-implicit.lean.gid --implicit-positions\n\nEvery noncanonical list retains all its explicit positions. This uses the\nexisting reader and preserves the exact graph, including each position,\nsource anchor and cell identity. It does not execute Lean source. The\nordinary two-argument conversion, import, native Save, and compiler\nbehavior are unchanged. The next ordinary Save of an implicit-position\ncopy will expand all positions again. Prefer explicit copies for interchange\nor archival use; do not normalize actively edited tracked authoritative\nfiles without accepting that Git diff churn.\n"
+        }
+      ]
+    },
+    "lakefile.lean": {
+      "before": "f41146084b4552644937fd27ab42639e478a86ff",
+      "after": "ae9cf78c2f028bc52698a45ced14e3ef0ae5270a",
+      "transforms": [
+        {
+          "old": "lean_exe compiler_store_check where\n  root := `Spike.CompilerStoreCheck\n  supportInterpreter := true\n",
+          "replacement": "lean_exe compiler_store_check where\n  root := `Spike.CompilerStoreCheck\n  supportInterpreter := true\n\n/-- Verified optional canonical-position transport; native acceptance. -/\nlean_exe compact_positions_check where\n  root := `Spike.CompactPositionsCheck\n  supportInterpreter := true\n"
+        }
+      ]
+    },
+    ".github/workflows/progred-lean-authoritative.yml": {
+      "before": "f82bbf14b4b1c05b89efd2a6234611a58160f599",
+      "after": "cadf165df17c1aebf0b1a34219dc126d510bd968",
+      "transforms": [
+        {
+          "old": "      - name: Staged compiler authority and fixed-ID anchor index laws\n",
+          "replacement": "      - name: Optional canonical list positions, exact native CLI and proofs\n        run: |\n          set -euo pipefail\n          log=\"$(mktemp \"$RUNNER_TEMP/compact-positions-build.XXXXXX\")\"\n          trap 'rm -f \"$log\"' EXIT\n          if ! lake build compact_positions_check repository_bootstrap_check nat_append_ui_check gid_round_trip gid_build_export progred_lean >\"$log\" 2>&1; then\n            echo \"::error::Optional compact native build failed (private runner log)\"; exit 1\n          fi\n          if ! .lake/build/bin/gid_round_trip examples/*.gid >\"$log\" 2>&1; then\n            echo \"::error::Existing explicit graph roundtrips failed (private runner log)\"; exit 1\n          fi\n          python3 tests/compact_positions_test.py\n      - name: Staged compiler authority and fixed-ID anchor index laws\n"
+        }
+      ]
+    },
+    ".github/workflows/progred-native-macos.yml": {
+      "before": "209142a3532ee933f876e75fac372210f51ec76c",
+      "after": "c994d59959395ecadd832434c55fd6730a646647",
+      "transforms": [
+        {
+          "old": "      - uses: actions/upload-artifact@v4\n",
+          "replacement": "      - name: Optional canonical list positions, exact native CLI and proofs\n        shell: bash\n        run: |\n          set -euo pipefail\n          source scripts/native-macos-env.sh\n          log=\"$(mktemp \"$RUNNER_TEMP/compact-positions-build.XXXXXX\")\"\n          trap 'rm -f \"$log\"' EXIT\n          if ! lake build compact_positions_check repository_bootstrap_check nat_append_ui_check gid_round_trip gid_build_export progred_lean >\"$log\" 2>&1; then\n            echo \"::error::Optional compact native build failed (private runner log)\"; exit 1\n          fi\n          if ! .lake/build/bin/gid_round_trip examples/*.gid >\"$log\" 2>&1; then\n            echo \"::error::Existing explicit graph roundtrips failed (private runner log)\"; exit 1\n          fi\n          python3 tests/compact_positions_test.py\n      - uses: actions/upload-artifact@v4\n"
+        },
+        {
+          "old": "      - 'Spike/NativeCheckUICheck.lean'\n",
+          "replacement": "      - 'Spike/NativeCheckUICheck.lean'\n      - 'Spike/CompactPositionsCheck.lean'\n      - 'Spike/RepositoryBootstrapCheck.lean'\n      - 'Spike/NatAppendUICheck.lean'\n      - 'Spike/RoundTrip.lean'\n"
+        },
+        {
+          "old": "      - 'tests/repository_colors_direct_parity.py'\n",
+          "replacement": "      - 'tests/repository_colors_direct_parity.py'\n      - 'tests/compact_positions_test.py'\n"
+        }
+      ]
+    },
+    ".github/workflows/progred-main-native.yml": {
+      "before": "0087a75e0652963d0fbc76494561c105c7315019",
+      "after": "4c2c9b91f8ff05fc457babb51debd1ceb62cb010",
+      "transforms": [
+        {
+          "old": "      - 'tests/repository_colors_direct_parity.py'\n",
+          "replacement": "      - 'tests/repository_colors_direct_parity.py'\n      - 'tests/compact_positions_test.py'\n"
+        }
+      ]
+    },
+    "studies/ci-routing/production.json": {
+      "before": "772fd691733452044aed9173cc22092033f4646d",
+      "after": "edbf3c770369a1145e869f0309246b47b2937d01",
+      "transforms": [
+        {
+          "old": "      \"Spike/CompilerStoreCheck.lean\",\n",
+          "replacement": "      \"Spike/CompilerStoreCheck.lean\",\n      \"Spike/CompactPositionsCheck.lean\",\n"
+        },
+        {
+          "old": "      \"tests/repository_colors_direct_parity.py\",\n",
+          "replacement": "      \"tests/repository_colors_direct_parity.py\",\n      \"tests/compact_positions_test.py\",\n"
+        }
+      ]
+    },
+    "studies/ci-routing/test-native-first.py": {
+      "before": "a3ccbac9251cca96a3fc940ebcead3d4507f873d",
+      "after": "2833c9cc98df3fe150848e06f0e9a442c6e107a5",
+      "transforms": [
+        {
+          "old": "      (\"tests/repository_colors_direct_parity.py\",{\"authoritative\"},False),\n",
+          "replacement": "      (\"tests/repository_colors_direct_parity.py\",{\"authoritative\"},False),\n      (\"tests/compact_positions_test.py\",{\"authoritative\"},False),\n"
+        }
+      ]
+    }
+  },
+  "additions": {
+    "Progred/GidText/CompactPositions.lean": {
+      "origin": "proof",
+      "sourcePath": "studies/progred-compact-positions-product/CompactPositions.lean",
+      "sha": "615c4f419252dcb6e75feb954d454dfc0e636190"
+    },
+    "Spike/CompactPositionsCheck.lean": {
+      "origin": "proof",
+      "sourcePath": "studies/progred-compact-positions-product/CompactPositionsCheck.lean",
+      "sha": "94eb4d2b720770161cf78536e982a1bd17710997"
+    },
+    "tests/compact_positions_test.py": {
+      "origin": "study",
+      "sourcePath": "compact_positions_test.py",
+      "sha": "f71bf90803b01087faefe462c3a0e11f28c789df"
+    }
+  },
+  "expectedProductTree": "13996e70a58d91c9ce8ecf72b63b5b8c50dc9a19"
+}

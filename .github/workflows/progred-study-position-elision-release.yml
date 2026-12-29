@@ -1,0 +1,125 @@
+name: Isolated optional compact GID product release
+on:
+  push:
+    branches: ['studies/progred-position-elision-release/**']
+    paths:
+      - '.github/workflows/progred-study-position-elision-release.yml'
+      - 'studies/progred-position-elision-release/**'
+permissions:
+  contents: read
+concurrency:
+  group: progred-position-elision-release-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            host: linux
+          - os: macos-15
+            host: macos
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 50
+    env:
+      LEAN_NUM_THREADS: "2"
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, path: study}
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: dbdb83abd217cef74047ff34f2bb5b9ec0215dc9
+          path: subject
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: 51fac770f7fd1d1fad68a4287520e351345c626c
+          path: proof
+      - name: Exact pinned subject and proved source overlay
+        working-directory: subject
+        run: |
+          set -euo pipefail
+          python3 ../study/studies/progred-position-elision-release/apply.py "$PWD" ../proof
+          python3 studies/ci-routing/test-native-first.py
+      - name: Linux host prerequisites
+        if: matrix.host == 'linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends build-essential zstd libharfbuzz-dev libicu-dev pkg-config
+      - uses: actions/cache@v4
+        if: matrix.host == 'linux'
+        with:
+          path: ${{ runner.temp }}/lean-4.34.0-linux.tar.zst
+          key: lean-native-caaa98356098c85dc0fcbbd28e1ec66f39eb6551829972b752ff20e1286b646b
+      - name: Exact official native Linux Lean compiler
+        if: matrix.host == 'linux'
+        working-directory: subject
+        run: |
+          set -euo pipefail
+          test "$(cat lean-toolchain)" = 'leanprover/lean4:v4.34.0'
+          archive="$RUNNER_TEMP/lean-4.34.0-linux.tar.zst"
+          if [ ! -f "$archive" ]; then
+            curl --fail --location --retry 3 https://github.com/leanprover/lean4/releases/download/v4.34.0/lean-4.34.0-linux.tar.zst --output "$archive"
+          fi
+          echo "caaa98356098c85dc0fcbbd28e1ec66f39eb6551829972b752ff20e1286b646b  $archive" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/lean-native"
+          tar --zstd -xf "$archive" -C "$RUNNER_TEMP/lean-native" --strip-components=1
+          "$RUNNER_TEMP/lean-native/bin/lean" --version | grep -F 'version 4.34.0'
+          echo "$RUNNER_TEMP/lean-native/bin" >> "$GITHUB_PATH"
+      - name: macOS ARM64 existing native prerequisites
+        if: matrix.host == 'macos'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          printf 'PROGRED_MACOS_DEPS=%s/progred-macos-v1\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+          brew install cmake ninja meson pkgconf zstd harfbuzz icu4c@78
+      - uses: actions/cache@v4
+        if: matrix.host == 'macos'
+        with:
+          path: ${{ runner.temp }}/progred-macos-v1/downloads
+          key: macos-arm64-progred-assets-lean434-sdl3420-wgpu29011-thorvg114-v1
+      - name: Existing ordinary ARM64 launcher build
+        if: matrix.host == 'macos'
+        working-directory: subject
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$(mktemp "$RUNNER_TEMP/compact-launcher.XXXXXX")"
+          trap 'rm -f "$log"' EXIT
+          if ! make >"$log" 2>&1; then echo "::error::Native launcher failed (private runner log)"; exit 1; fi
+          if ! make check-deps >"$log" 2>&1; then echo "::error::Native dependencies failed (private runner log)"; exit 1; fi
+          source scripts/native-macos-env.sh
+          lean --version | grep -F 'version 4.34.0'
+          lipo .lake/build/bin/progred -verify_arch arm64
+      - name: Exact portable native proof and CLI acceptance (all nine authorities)
+        working-directory: subject
+        shell: bash
+        env:
+          HOST_KIND: ${{ matrix.host }}
+        run: |
+          set -euo pipefail
+          if [ "$HOST_KIND" = macos ]; then source scripts/native-macos-env.sh; fi
+          log="$(mktemp "$RUNNER_TEMP/compact-positions-build.XXXXXX")"
+          parity="$PWD/.lake/build/compact-colors-parity"
+          trap 'rm -f "$log"; rm -rf "$parity"' EXIT
+          stage() {
+            local label="$1"; shift
+            if "$@" >"$log" 2>&1; then echo "PASS: $label"; else
+              echo "::error::Failed: $label (private runner log)"; return 1
+            fi
+          }
+          stage "Actual native build" lake build Progred progred_lean progred_play gid_build_export compact_positions_check repository_bootstrap_check nat_append_ui_check gid_round_trip
+          stage "Old explicit graph fixtures" .lake/build/bin/gid_round_trip examples/*.gid
+          stage "Current direct Colors independent ordinary stock parity" python3 tests/repository_colors_direct_parity.py --out "$parity"
+          # This shared production regression emits only numeric summaries
+          # and a closed failure category; all GID/source work is temporary.
+          python3 tests/compact_positions_test.py
+          test ! -e .lake/build/gid-source/Progred/Colors.lean
+          git diff --quiet -- Progred/*.lean.gid
+          test -z "$(git status --porcelain -- Progred/*.lean.gid)"
+          echo "PASS: public authoritative graph sources unchanged"
