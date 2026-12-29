@@ -75,16 +75,75 @@ jobs:
           set -euo pipefail
           work="$(mktemp -d "$RUNNER_TEMP/progred-position-elision.XXXXXX")"
           trap 'rm -rf "$work"' EXIT
+          # Only known study file locations and fixed diagnostic categories.
+          # Unknown/original subject diagnostics remain counts, not raw output.
+          safe_compile_diagnostics() {
+            python3 - "$work/stage.log" <<'PY'
+          import collections,re,sys
+          allowed={
+              "Progred/GidText/CompactPositions.lean":"CompactPositions.lean",
+              "Spike/CompactPositionsCheck.lean":"CompactPositionsCheck.lean",
+              "lakefile.lean":"lakefile.lean",
+          }
+          categories=(
+              ("unexpected token","syntax: unexpected token"),
+              ("unexpected identifier","syntax: unexpected identifier"),
+              ("unknown identifier","name: unknown identifier"),
+              ("unknown constant","name: unknown constant"),
+              ("invalid field","type: invalid field"),
+              ("application type mismatch","type: application mismatch"),
+              ("type mismatch","type: mismatch"),
+              ("failed to synthesize","type: instance synthesis"),
+              ("failed to prove termination","definition: termination"),
+              ("fail to show termination","definition: termination"),
+              ("cannot find a decreasing measure","definition: termination"),
+              ("unsolved goals","proof: unsolved goals"),
+              ("ambiguous","name: ambiguous"),
+              ("not a definitional equality","proof: definitional equality"),
+              ("invalid mutual","definition: invalid mutual block"),
+              ("unexpected end","syntax: unexpected end"),
+              ("function expected","type: function expected"),
+              ("invalid dotted identifier","name: invalid dotted identifier"),
+              ("failed to elaborate","elaboration failure"),
+          )
+          found=0; redacted=0; emitted=0
+          pat=re.compile(r"^\s*error:\s+(?P<path>[^:]+):(?P<line>[0-9]{1,6}):(?P<col>[0-9]{1,6}):\s*(?P<message>.*)$")
+          with open(sys.argv[1],errors="replace") as f:
+              for raw in f:
+                  line=re.sub(r"\x1b\[[0-9;]*m","",raw.rstrip("\r\n"))
+                  if not line.lstrip().startswith("error:"): continue
+                  found+=1
+                  p=pat.match(line)
+                  if not p:
+                      redacted+=1; continue
+                  path=p["path"].strip()
+                  hits=[v for k,v in allowed.items() if path==k or path.endswith("/"+k)]
+                  if len(hits)!=1:
+                      redacted+=1; continue
+                  # Only a category from a closed allowlist is emitted, not
+                  # the actual raw message or any metavariable/term/source.
+                  msg=p["message"].lower()[:160]
+                  cat=next((v for k,v in categories if k in msg),"unclassified study diagnostic")
+                  if emitted < 12:
+                      print(f"STUDY-ERROR {hits[0]}:{int(p['line'])}:{int(p['col'])} {cat}")
+                      emitted+=1
+          print(f"Study compile diagnostics: total={found}, emitted={emitted}, redacted={redacted}, omitted={found-redacted-emitted}")
+          PY
+          }
           stage() {
             local label="$1"; shift
             if "$@" >"$work/stage.log" 2>&1; then
               echo "PASS: $label"
             else
               echo "::error::Failed: $label (raw log retained only until runner cleanup)"
+              if [ "$label" = "Isolated candidate compilation" ] || [ "$label" = "Native study and physical editor compilation" ]; then
+                safe_compile_diagnostics
+              fi
               return 1
             fi
           }
           sha256sum Progred/*.lean.gid > "$work/original-graphs.sha"
+          stage "Isolated candidate compilation" lake build compact_positions_check
           stage "Native study and physical editor compilation" lake build Progred progred_lean progred_play repository_bootstrap_check nat_append_ui_check compact_positions_check gid_round_trip
           stage "Existing old explicit and selective graph roundtrips" .lake/build/bin/gid_round_trip examples/*.gid
           stage "Existing exact core axiom guards" lake env lean Progred/Axioms.lean

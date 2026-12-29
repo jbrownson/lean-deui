@@ -28,11 +28,11 @@ def synPieces : Syn → List Piece
   | .record fields =>
     .tok .lbrace :: fieldPieces fields ++ closing fields.isEmpty 0 .rbrace
 
-def itemPieces (omit : Bool) : List (Position × Syn) → List Piece
+def itemPieces (implicitPositions : Bool) : List (Position × Syn) → List Piece
   | [] => []
   | (p,v)::rest =>
-    [.line 0] ++ (if omit then [] else [.tok (.blob p.val), .tok .colon, .space]) ++
-      synPieces v ++ [.tok .comma] ++ itemPieces omit rest
+    [.line 0] ++ (if implicitPositions then [] else [.tok (.blob p.val), .tok .colon, .space]) ++
+      synPieces v ++ [.tok .comma] ++ itemPieces implicitPositions rest
 
 def fieldPieces : List (Ref × Syn) → List Piece
   | [] => []
