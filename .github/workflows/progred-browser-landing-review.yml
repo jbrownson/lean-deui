@@ -1,0 +1,211 @@
+name: Browser landing visual review
+on:
+  push:
+    branches: [dot/browser-landing-review]
+    paths:
+      - 'studies/progred-browser-native-core/landing/index.html'
+      - 'studies/progred-browser-native-core/landing/style.css'
+      - '.github/workflows/progred-browser-landing-review.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  static-review:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Fetch and verify previously accepted screenshot evidence only
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = 'jbrownson/lean-deui'
+          root="$RUNNER_TEMP/progred-landing-review"
+          mkdir -p "$root"
+          # Same repo's read-only Actions artifact; no executable/package download.
+          curl --fail --location --retry 3 -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/artifacts/18108873397/zip" -o "$root/evidence.zip"
+          echo "fc08de0c2e817dc8f4ca42780619fe315278e285892682d20b921bc969591d98  $root/evidence.zip" | sha256sum -c -
+          python3 -B - "$root" <<'PY'
+          import hashlib, json, shutil, stat, struct, sys, zipfile
+          from pathlib import Path
+          root=Path(sys.argv[1])
+          archive=root/'evidence.zip'
+          assert archive.stat().st_size==1064660
+          images={
+              'chromium-math-notebook.png': (36234, '409936377468e1caf89e54fa9d630b9dfdb727a802db0b11d148664db30bf023', (1200,850)),
+              'chromium-cad-density-8.png': (471402, 'd61ce3c8591f5224eae886f14505d2f48dba05c71d24eecb77ca8e260a7454db', (1440,1800)),
+              'webkit-math-notebook.png': (42746, '09549845fb0e4df25283a2c038328030bb969237cba86b2b797c507e713cad53', (1200,850)),
+              'webkit-cad-density-8.png': (553543, '7f7255eb5b4e6976068e60ffcd0aeec934237cac6ef44a911751b3e2a9a36929', (1440,1800))}
+          report='module-compression-study.json'
+          site=root/'site'/'valid'
+          (site/'images').mkdir(parents=True)
+          with zipfile.ZipFile(archive) as z:
+              expected=set(images)|{report}
+              assert len(z.infolist())==len(expected) and set(z.namelist())==expected, z.namelist()
+              for item in z.infolist():
+                  assert not item.is_dir() and not stat.S_ISLNK(item.external_attr>>16)
+              for name,(size,digest,dims) in images.items():
+                  info=z.getinfo(name)
+                  assert info.file_size==size
+                  data=z.read(name)
+                  assert len(data)==size and hashlib.sha256(data).hexdigest()==digest
+                  assert data[:8]==b'\x89PNG\r\n\x1a\n' and data[12:16]==b'IHDR'
+                  assert struct.unpack('>II',data[16:24])==dims
+                  # Only two approved images are actually used in the draft.
+                  if name.startswith('chromium-'):
+                      (site/'images'/name).write_bytes(data)
+                  print('PASS pinned evidence',name,size,digest,dims)
+              item=z.getinfo(report)
+              assert 0<item.file_size<65536
+              data=json.loads(z.read(report))
+              assert data['format']=='progred-module-gzip-study-v1'
+          source=Path('studies/progred-browser-native-core/landing')
+          for name in ('index.html','style.css'):
+              p=source/name
+              assert p.is_file() and not p.is_symlink()
+              shutil.copyfile(p,site/name)
+          assert {str(p.relative_to(site)) for p in site.rglob('*') if p.is_file()}=={
+              'index.html','style.css','images/chromium-cad-density-8.png','images/chromium-math-notebook.png'}
+          # No fake editor, placeholder notice, executable, or source graph.
+          broken=root/'site'/'missing-image'
+          shutil.copytree(site,broken)
+          (broken/'images'/'chromium-cad-density-8.png').unlink()
+          PY
+      - name: Install only the browser review harness
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/landing-review-venv"
+          "$RUNNER_TEMP/landing-review-venv/bin/pip" install 'playwright==1.55.0'
+          "$RUNNER_TEMP/landing-review-venv/bin/python" -m playwright install --with-deps chromium
+      - name: Actual static page desktop, narrow mobile viewport, and missing-image negative
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/progred-landing-review"
+          "$RUNNER_TEMP/landing-review-venv/bin/python" -B - "$root" <<'PY'
+          import functools, gzip, hashlib, struct, sys
+          from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+          from pathlib import Path
+          from threading import Thread
+          from urllib.parse import urlsplit
+          from playwright.sync_api import sync_playwright
+
+          root=Path(sys.argv[1])
+          output=root/'output'
+          output.mkdir()
+          class Quiet(SimpleHTTPRequestHandler):
+              def log_message(self,*args):pass
+          handler=functools.partial(Quiet,directory=str(root/'site'))
+          server=ThreadingHTTPServer(('127.0.0.1',0),handler)
+          thread=Thread(target=server.serve_forever,daemon=True)
+          thread.start()
+          base=f'http://127.0.0.1:{server.server_port}/'
+          expected={'chromium-cad-density-8.png':[1440,1800],
+                    'chromium-math-notebook.png':[1200,850]}
+          routes={'wasm-v1/browser-spike/editor.html#fidget-cube',
+                  'wasm-v1/browser-spike/editor.html#odd-squares'}
+          notices='wasm-v1/compliance/THIRD_PARTY_NOTICES.txt'
+          def screenshot(page,name,width,height=None):
+              target=output/name
+              data=page.screenshot(path=str(target),type='png',full_page=height is None)
+              assert data.startswith(b'\x89PNG\r\n\x1a\n') and data[12:16]==b'IHDR'
+              dims=struct.unpack('>II',data[16:24])
+              assert dims[0]==width and (dims[1]==height if height is not None else dims[1]>900),dims
+              assert 8<len(data)<16*1024*1024 and target.read_bytes()==data
+              print('PASS actual static review PNG',name,dims,len(data),hashlib.sha256(data).hexdigest(),flush=True)
+          def positive(browser,label,width,height):
+              page=browser.new_page(viewport={'width':width,'height':height},device_scale_factor=1)
+              faults=[];cross_origin=[];runtime_attempts=[]
+              def block_runtime(route):
+                  runtime_attempts.append(route.request.url);route.abort()
+              page.route('**/wasm-v1/**',block_runtime)
+              page.on('pageerror',lambda e:faults.append(str(e)))
+              page.on('request',lambda r:cross_origin.append(r.url) if not r.url.startswith(base) else None)
+              try:
+                  response=page.goto(base+'valid/',wait_until='domcontentloaded')
+                  assert response and response.ok,response
+                  # Load the real lazy image by scrolling to its section, then
+                  # return to the top. Do not replace/crop/modify screenshots.
+                  assert page.locator('img[data-evidence]').count()==2
+                  page.locator('img[data-evidence]').nth(1).scroll_into_view_if_needed()
+                  page.wait_for_function("Array.from(document.querySelectorAll('img[data-evidence]')).every(i=>i.complete&&i.naturalWidth>0&&!i.hidden)")
+                  page.evaluate("document.fonts.ready")
+                  page.evaluate("document.documentElement.style.scrollBehavior='auto';window.scrollTo(0,0)")
+                  page.wait_for_function('window.scrollY===0')
+                  state=page.evaluate('''() => ({
+                      width:document.documentElement.clientWidth,
+                      scrollWidth:document.documentElement.scrollWidth,
+                      images:Array.from(document.querySelectorAll('img[data-evidence]'),i=>{
+                          const r=i.getBoundingClientRect();
+                          return {file:new URL(i.src).pathname.split('/').pop(),
+                                  natural:[i.naturalWidth,i.naturalHeight],
+                                  shown:[r.width,r.height,r.left,r.right]};
+                      }),
+                      routes:Array.from(document.querySelectorAll('a[href^="wasm-v1/"]'),a=>a.getAttribute('href')),
+                      errors:Array.from(document.querySelectorAll('.image-error'),p=>p.hidden)
+                  })''')
+                  assert state['width']==width and state['scrollWidth']==width,state
+                  assert set(state['routes'])==routes|{notices},state['routes']
+                  # This is a route string check only. No runtime or notices
+                  # file is staged/served; there is deliberately no click test.
+                  assert {i['file']:i['natural'] for i in state['images']}==expected,state
+                  assert all(i['shown'][0]>0 and i['shown'][1]>0 and i['shown'][2]>=-1
+                             and i['shown'][3]<=width+1 for i in state['images']),state
+                  assert all(state['errors']) and not faults and not cross_origin,(faults,cross_origin)
+                  assert not runtime_attempts,('Landing tried to fetch runtime before a live click',runtime_attempts)
+                  hero=page.locator('.hero-copy').inner_text()
+                  assert '5 → 8' in hero and '18 to 30' in hero,hero
+                  # Fresh context: actual response timing sizes for this local
+                  # uncompressed HTTP server, not a shaped WAN benchmark.
+                  timing=page.evaluate('''()=>[...performance.getEntriesByType('navigation'),...performance.getEntriesByType('resource')].map(e=>({name:new URL(e.name).pathname,encoded:e.encodedBodySize,transfer:e.transferSize}))''')
+                  print('PASS no runtime prefetch; local actual response sizes',label,timing,flush=True)
+                  screenshot(page,label+'-top.png',width,height)
+                  screenshot(page,label+'-full.png',width)
+                  print('PASS real static landing viewport',label,state,flush=True)
+              finally:page.context.close()
+          try:
+              with sync_playwright() as pw:
+                  browser=pw.chromium.launch(headless=True)
+                  try:
+                      positive(browser,'desktop',1440,900)
+                      positive(browser,'mobile',390,844)
+                      page=browser.new_page(viewport={'width':390,'height':844},device_scale_factor=1)
+                      try:
+                          page.goto(base+'missing-image/',wait_until='domcontentloaded')
+                          error=page.locator('.hero-figure .image-error')
+                          error.wait_for(state='visible')
+                          assert 'verified CAD editor screenshot is missing' in error.inner_text()
+                          assert page.locator('.hero-figure img[data-evidence]').is_hidden()
+                          assert error.locator('a').get_attribute('href')=='wasm-v1/browser-spike/editor.html#fidget-cube'
+                          print('PASS missing actual screenshot visibly fails (no mock/placeholder)',flush=True)
+                      finally:page.context.close()
+                  finally:browser.close()
+          finally:
+              server.shutdown();server.server_close();thread.join(timeout=5)
+          assert {p.name for p in output.iterdir()}=={
+              'desktop-top.png','desktop-full.png','mobile-top.png','mobile-full.png'}
+          site=root/'site'/'valid'
+          text_files=[site/'index.html',site/'style.css']
+          png_files=list((site/'images').glob('*.png'))
+          raw=sum(p.stat().st_size for p in text_files+png_files)
+          hypothetical=sum(len(gzip.compress(p.read_bytes(),compresslevel=6,mtime=0)) for p in text_files)+sum(p.stat().st_size for p in png_files)
+          print('Static payload bytes',raw,'hypothetical HTTP gzip text + PNG bytes',hypothetical,
+                'payload-only lower bound at 20Mbps seconds',round(hypothetical*8/20_000_000,3),
+                '(not a WAN measurement)',flush=True)
+          print('PASS static landing review only; no Lean/Wasm runtime launch, package publication or deployment',flush=True)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: progred-static-landing-review
+          path: |
+            ${{ runner.temp }}/progred-landing-review/output/desktop-top.png
+            ${{ runner.temp }}/progred-landing-review/output/desktop-full.png
+            ${{ runner.temp }}/progred-landing-review/output/mobile-top.png
+            ${{ runner.temp }}/progred-landing-review/output/mobile-full.png
+          retention-days: 3
+          if-no-files-found: error
