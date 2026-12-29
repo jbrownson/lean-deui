@@ -1,0 +1,88 @@
+name: Native CAD owned raster diagnostic
+on:
+  push:
+    branches: ['studies/progred-native-copy-profile/owned-raster']
+    paths:
+      - '.github/workflows/progred-native-owned-raster-copy.yml'
+      - 'studies/progred-native-copy-profile/**'
+permissions:
+  contents: read
+concurrency:
+  group: progred-native-owned-raster-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  native-owned-raster-copy-profile:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/studies/progred-native-copy-profile/owned-raster'
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+      LEAN_NUM_THREADS: "2"
+      PROGRED_DISABLE_EXACT_FIELD: "0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: ARM64 and exact isolated diagnostic inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          test "$(git rev-parse HEAD^)" = 8c381e8d0da974ad79a09c846005860bd52217f0
+          test "$(git hash-object --no-filters studies/progred-native-copy-profile/run_owned_diagnostic.sh)" = "9937df2643a69f9310fe5bcdc25938b98c7c53d2"
+          test "$(git hash-object --no-filters scripts/native-macos-deps.sh)" = "6947e635197fbe4ffe12c98254b16bdd8a04aeba"
+          printf 'PROGRED_MACOS_DEPS=%s/progred-macos-v1\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+          brew install cmake ninja meson pkgconf zstd harfbuzz icu4c@78
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/progred-macos-v1/downloads
+          key: macos-arm64-progred-assets-lean434-sdl3420-wgpu29011-thorvg114-v1
+      - name: Pinned native dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/native-macos-deps.sh > "$RUNNER_TEMP/copy-probe-deps.private.log" 2>&1
+          rm -f "$RUNNER_TEMP/copy-probe-deps.private.log"
+      - name: Actual native renderer ownership diagnostics and raw parity
+        shell: bash
+        run: |
+          set -euo pipefail
+          summary="$RUNNER_TEMP/copy-probe-metrics/summary.json"
+          test ! -e "$summary"
+          rc=0
+          bash studies/progred-native-copy-profile/run_owned_diagnostic.sh "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/studies/progred-native-copy-profile" "$RUNNER_TEMP" "$summary" || rc=$?
+          if [[ "$rc" != 0 && "$rc" != 3 ]]; then exit "$rc"; fi
+          python3 - "$summary" "$rc" <<'RESULT'
+          import json,pathlib,sys
+          v=json.loads(pathlib.Path(sys.argv[1]).read_text())
+          rc=int(sys.argv[2])
+          if not (v.get("schema")==1 and v.get("correctness_passed") is True
+                  and v.get("emitted_c_identical_between_control_and_wrapped") is True
+                  and set(v.get("result",{}))=={"owned"}
+                  and v.get("copy_eligible") is (rc==0)
+                  and len(v["result"]["owned"])==3
+                  and all(type(c.get("copy_eligible")) is bool for c in v["result"]["owned"])):
+              raise SystemExit("Unverified diagnostic result")
+          RESULT
+          if [[ "$rc" == 3 ]]; then
+            printf 'Study complete: raw parity passed but copy reduction is ineligible for further product gate.\n'
+          else
+            printf 'Study complete: raw parity and direct renderer copy reduction gate passed. Not a product adoption decision.\n'
+          fi
+      - name: Verify checkout untouched and remove private dependency log
+        if: always()
+        shell: bash
+        run: |
+          rm -f "$RUNNER_TEMP/copy-probe-deps.private.log"
+          git diff --exit-code
+          git diff --cached --exit-code
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-owned-raster-copy-aggregate-only
+          path: ${{ runner.temp }}/copy-probe-metrics/summary.json
+          if-no-files-found: ignore
+          retention-days: 3
+          compression-level: 3

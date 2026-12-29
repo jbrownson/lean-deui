@@ -1,0 +1,48 @@
+{
+  "schema": 1,
+  "structuralBase": "33299fdde8622334eb1ef04796e212c331391c2b",
+  "source": [
+    {
+      "path": "Progred/IdealTimelineRender.lean",
+      "before": "c35369c2d1681a6017f3adc328cec1721c7939d5",
+      "after": "1437ea0ea778558a21a602bff67aca11353bf9ff",
+      "hunks": [
+        {
+          "before": "  let mut state := rasterState r camera\n  let mut resumed := 0",
+          "after": "  -- Keep the current writable lattice separate from immutable geometry,\n  -- prior selected providers, and the temporary State used to pack a frame.\n  -- Each buffer is independently consumed by its set operation; no full\n  -- State is captured or preserved across a per-ray update.\n  let ⟨generation,kernel,n,initialStride,initialCursor,initialRays,foreground,\n      initialPixels,initialVisited,initialLights⟩ := rasterState r camera\n  let shadeBase := kernel.base\n  let mut stride := initialStride\n  let mut stageCursor := initialCursor\n  let mut rays := initialRays\n  let mut pixels := initialPixels\n  let mut visited := initialVisited\n  let mut lights := initialLights\n  let mut resumed := 0"
+        },
+        {
+          "before": "        let old := {state with\n          stride := selected.stride\n          rays := selected.rays\n          visited := selected.visited\n          lights := selected.lights\n          pixels := selected.lights.map (Option.map (ProgressiveRaster.Lighting.shade state.kernel.base))}\n        state := {old with cursor := old.width*old.width}",
+          "after": "        stride := selected.stride\n        rays := selected.rays\n        visited := selected.visited\n        lights := selected.lights\n        pixels := selected.lights.map (Option.map (ProgressiveRaster.Lighting.shade shadeBase))\n        let width := (n+stride-1-(2%stride))/stride\n        stageCursor := width*width"
+        },
+        {
+          "before": "    let width := state.width\n    let offset := 2%state.stride\n    for cursor in [state.cursor:width*width] do\n      if cursor%16 == 0 && !(← live) then return none\n      let i := offset+(cursor%width)*state.stride\n      let j := offset+(cursor/width)*state.stride\n      let index := j*r.resolution+i\n      if state.visited[index]! != 0 then continue",
+          "after": "    let width := (n+stride-1-(2%stride))/stride\n    let offset := 2%stride\n    for cursor in [stageCursor:width*width] do\n      if cursor%16 == 0 && !(← live) then return none\n      let i := offset+(cursor%width)*stride\n      let j := offset+(cursor/width)*stride\n      let index := j*r.resolution+i\n      if visited[index]! != 0 then continue"
+        },
+        {
+          "before": "      let color := light.map (ProgressiveRaster.Lighting.shade state.kernel.base)\n      state := {state with\n        pixels := state.pixels.set! index color\n        visited := state.visited.set! index 1\n        lights := state.lights.set! index light\n        rays := state.rays+1}\n    state := {state with cursor := width*width}\n    if !(← live) then return none\n    let some frame := ProgressiveRaster.frame state | return some (.error \"Invalid ideal timeline frame\")",
+          "after": "      let color := light.map (ProgressiveRaster.Lighting.shade shadeBase)\n      pixels := pixels.set! index color\n      visited := visited.set! index 1\n      lights := lights.set! index light\n      rays := rays+1\n    if !(← live) then return none\n    -- The frame operation borrows the exact same completed lattice;\n    -- its result contains only RGBA and scalar metadata, not these arrays.\n    let some frame := ProgressiveRaster.frame\n      ⟨generation,kernel,n,stride,width*width,rays,foreground,pixels,visited,lights⟩\n      | return some (.error \"Invalid ideal timeline frame\")"
+        },
+        {
+          "before": "        selected := if retain then some ⟨entry,completed,state.stride,state.rays,state.visited,state.lights,(if backingNeeded then backing else none)⟩ else none",
+          "after": "        selected := if retain then some ⟨entry,completed,stride,rays,visited,lights,(if backingNeeded then backing else none)⟩ else none"
+        },
+        {
+          "before": "    let some next := state.next | return some (.error \"Missing next ideal timeline lattice\")\n    state := next",
+          "after": "    -- State.next at a completed lattice changes only these scalars.\n    if stride ≤ 1 then return some (.error \"Missing next ideal timeline lattice\")\n    stride := stride/2\n    stageCursor := 0"
+        }
+      ]
+    },
+    {
+      "path": "Spike/IdealRevisionCopyProbe.lean",
+      "before": "1f37cbcf54b6174ee3f98c2df5d017bbed25b708",
+      "after": "eff2fe9c5c11c264a2cae8d3cdd9d46ab237d53a",
+      "hunks": [
+        {
+          "before": "unsafe def profileMain (args : List String) : IO Unit := do\n  let variant := args.head?.getD \"\"\n  check ([\"baseline\",\"packed\",\"structural\"].contains variant) \"Expected pinned probe variant\"\n  let wrapped := args[1]? == some \"--wrapped\"\n  let modes : List UInt8 := if wrapped then [0,1,1,0] else [0]\n  let only := args[2]?.getD \"all\"\n  let rt ← Run.Runtime.load\n  let cube ← requestFor rt (← CamExport.readDoc \"examples/fidget-cube-ideal-timeline.gid\")\n  let world ← checked (IdealTimeline.prepare cube)\n  let some changedRows := bendRows world.rows | throw (IO.userError \"Missing actual local segment pair\")\n  let edited ← checked (prepareWorldRows changedRows)\n  let some row := world.rows.head? | throw (IO.userError \"Missing actual authored sweep row\")\n  let appended ← checked (prepareWorldRows (world.rows++[row]))\n  let total := world.sweeps.length\n  let a : OrbitAngles := ⟨192,48⟩\n  let r160 := {cube with resolution := 160}\n  let (old160,_,_) ← productTimed r160 world total a {}\n  if only == \"all\" || only == \"local-edit-160\" then\n    probeCase \"local-edit-160\" 1 modes variant r160 edited total a old160\n  let (new160,_,_) ← productTimed r160 edited total a old160.memo\n  if only == \"all\" || only == \"warm-near-160\" then\n    probeCase \"warm-near-160\" 2 modes variant r160 edited (total-1) a new160\n  let mut scrub := new160\n  for k in [total-1,total-72,total-144,total-10,total/2,total/2+1] do\n    let (q,_,_) ← productTimed r160 edited k a scrub.memo\n    scrub := q\n  if only == \"all\" || only == \"cold-start-160\" then\n    probeCase \"cold-start-160\" 3 modes variant r160 edited 0 a scrub\n  let r256 := {cube with resolution := 256}\n  let (old256,_,_) ← productTimed r256 world total a {}\n  if only == \"all\" || only == \"local-edit-256\" then\n    probeCase \"local-edit-256\" 4 modes variant r256 edited total a old256\n  let (half,_,_) ← productTimed r256 world (total/2) a old256.memo\n  if only == \"all\" || only == \"future-insert-256\" then\n    probeCase \"future-insert-256\" 5 modes variant r256 appended (total/2) a half\n  let (future,_,_) ← productTimed r256 appended (total/2) a half.memo\n  if only == \"all\" || only == \"future-delete-256\" then\n    probeCase \"future-delete-256\" 6 modes variant r256 world (total/2) a future\n  IO.println \"PASS actual renderer copy diagnostics and independent raw/RGBA\"\n",
+          "after": "unsafe def profileMain (args : List String) : IO Unit := do\n  let variant := args.head?.getD \"\"\n  check (variant == \"structural\") \"Expected pinned ownership diagnostic variant\"\n  let wrapped := args[1]? == some \"--wrapped\"\n  let modes : List UInt8 := if wrapped then [0,1,1,0] else [0]\n  let rt ← Run.Runtime.load\n  let cube ← requestFor rt (← CamExport.readDoc \"examples/fidget-cube-ideal-timeline.gid\")\n  let world ← checked (IdealTimeline.prepare cube)\n  let some changedRows := bendRows world.rows | throw (IO.userError \"Missing actual local segment pair\")\n  let edited ← checked (prepareWorldRows changedRows)\n  let some row := world.rows.head? | throw (IO.userError \"Missing actual authored sweep row\")\n  let appended ← checked (prepareWorldRows (world.rows++[row]))\n  let total := world.sweeps.length\n  let a : OrbitAngles := ⟨192,48⟩\n  let r160 := {cube with resolution := 160}\n  let (old160,_,_) ← productTimed r160 world total a {}\n  probeCase \"local-edit-160\" 1 modes variant r160 edited total a old160\n  let (new160,_,_) ← productTimed r160 edited total a old160.memo\n  let mut scrub := new160\n  for k in [total-1,total-72,total-144,total-10,total/2,total/2+1] do\n    let (q,_,_) ← productTimed r160 edited k a scrub.memo\n    scrub := q\n  probeCase \"cold-start-160\" 3 modes variant r160 edited 0 a scrub\n  let r256 := {cube with resolution := 256}\n  let (old256,_,_) ← productTimed r256 world total a {}\n  let (half,_,_) ← productTimed r256 world (total/2) a old256.memo\n  let (future,_,_) ← productTimed r256 appended (total/2) a half.memo\n  probeCase \"future-delete-256\" 6 modes variant r256 world (total/2) a future\n  IO.println \"PASS actual renderer copy diagnostics and independent raw/RGBA\"\n"
+        }
+      ]
+    }
+  ]
+}
