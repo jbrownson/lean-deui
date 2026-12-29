@@ -60,6 +60,94 @@ if p.exists():
         print(f"Known probe ABI symbol in build diagnostic: {symbol.lstrip('_')}")
 DIAGNOSTIC
     fi
+    # Runtime evidence remains private; disclose only fixed known static
+    # gate/error tags and counts of exact PASS/counter markers.
+    if [[ "$stage" =~ ^(arena)-(control-run|wrapped-run|disabled-native-fallback)$ ]]; then
+      local label=${BASH_REMATCH[1]}
+      local which=${BASH_REMATCH[2]}
+      case "$which" in
+        control-run) which=control ;;
+        wrapped-run) which=wrapped ;;
+        disabled-native-fallback) which=fallback ;;
+      esac
+      python3 - "$work/$label.$which.private.out" "$work/$label.$which.private.err" <<'RUNTIME'
+import pathlib,sys
+out=pathlib.Path(sys.argv[1])
+err=pathlib.Path(sys.argv[2])
+stdout=out.read_text(errors="replace") if out.exists() else ""
+stderr=err.read_text(errors="replace") if err.exists() else ""
+tags={
+    "protocol-unavailable":"Protocol workspace unavailable",
+    "protocol-fresh-visit":"Fresh native workspace not empty",
+    "protocol-expected-error":"Expected checked native workspace error",
+    "protocol-bit-absence":"Native record bit/absence parity failed",
+    "protocol-payload":"Native payload counters wrong",
+    "protocol-seed-unavailable":"Seed workspace unavailable",
+    "protocol-snapshot-immutability":"Mutable native write changed immutable snapshot",
+    "protocol-seed-payload":"Native seed counters wrong",
+    "draft-cancel":"Owned draft canceled",
+    "draft-missing-counters":"Missing draft native counters",
+    "draft-counter":"Owned draft native account incorrect",
+    "resume-cancel":"Owned draft resume canceled",
+    "resume-missing-counters":"Missing resume native counters",
+    "resume-counter":"Owned draft resume account incorrect",
+    "cancel-published":"Owned canceled render published result",
+    "native-disabled-used":"Disabled native workspace used",
+    "missing-native-counters":"Missing actual native raster counters",
+    "raw-lighting-parity":"Probe raw binary64 lighting mismatch",
+    "full-rgba-parity":"Probe independent full RGBA mismatch",
+    "probe-selected-raster":"Missing probe selected raster",
+    "probe-lattice":"Probe did not finish exact selected raster",
+    "future-hit-account":"Not actual future-only all-reuse diagnostic",
+    "cold-hit-account":"Not the actual prior 160-square scrub-start workload",
+    "selected-canceled":"Unexpected baseline product cancellation",
+    "selected-time":"Product baseline not exact final selected time",
+    "arena-unavailable":"Owned raster workspace unavailable",
+    "arena-dimensions":"Owned raster dimensions invalid",
+    "arena-capacity":"Owned raster capacity overflow",
+    "arena-allocation":"Owned raster allocation failed",
+    "arena-data-allocation":"Owned raster data allocation failed",
+    "arena-mutex":"Owned raster mutex failed",
+    "arena-class":"Owned raster external class failed",
+    "arena-closed":"Owned raster workspace closed or invalid",
+    "arena-index":"Owned raster index invalid",
+    "arena-record":"Owned raster record invalid",
+    "arena-duplicate":"Owned raster duplicate visit",
+    "arena-seed":"Owned raster seed invalid",
+    "arena-seed-record":"Owned raster seed record invalid",
+    "arena-handle":"Owned raster workspace invalid",
+    "arena-color-width":"Owned raster color out of range",
+    "arena-color-presence":"Owned raster color/light presence mismatch",
+    "arena-seed-shape":"Owned raster seed shape invalid",
+    "arena-seed-visit":"Owned raster seed visit invalid",
+    "arena-seed-presence":"Owned raster seed color/light presence mismatch",
+    "arena-snapshot-shape":"Owned raster snapshot shape invalid",
+    "arena-snapshot-record":"Owned raster snapshot record invalid",
+    "arena-stats-shape":"Owned raster counter shape invalid",
+    "lean-exception":"uncaught exception",
+    "lean-panic":"PANIC",
+}
+for tag,known in tags.items():
+    n=(stdout+"\n"+stderr).count(known)
+    if n: print(f"Runtime diagnostic tag: {tag} count={n}")
+markers={
+    "protocol-pass":"PASS owned POD protocol bits, immutable seed, checked errors and close",
+    "draft-cancel-pass":"PASS owned actual draft resume and cancellation",
+    "fallback-pass":"PASS disabled native workspace retains exact pure raster",
+    "raw-pass":"PASS actual renderer copy diagnostics and independent raw/RGBA",
+}
+lines=stdout.splitlines()
+for tag,known in markers.items():
+    print(f"Runtime diagnostic marker: {tag} count={lines.count(known)}")
+print("Runtime diagnostic marker: native-counter-rows count="+str(sum(x.startswith("OWNEDWORK ") for x in lines)))
+print("Runtime diagnostic marker: completed-metric-rows count="+str(sum(x.startswith("COPYPROBE ") for x in lines)))
+for baseid,name in ((1,"local-edit-160"),(3,"cold-start-160"),(6,"future-delete-256")):
+    actual=sum(x.startswith("COPYPROBE ") and (" name="+name+" ") in x for x in lines)
+    counters=sum(any(x.startswith("OWNEDWORK id="+str(10*baseid+i)+" ") for i in range(4)) for x in lines)
+    print(f"Runtime diagnostic marker: {name}-completed count={actual}")
+    print(f"Runtime diagnostic marker: {name}-native-counters count={counters}")
+RUNTIME
+    fi
   fi
   rm -rf -- "$work"
   exit "$rc"
