@@ -102,6 +102,57 @@ def main():
         front=transform_editor((base/'browser-spike/editor.mjs').read_text(),False,name,False,False)
         assert all(x not in front for x in ['window.editor','checkCncFixture','checkSourceFixture','URLSearchParams','exportLeanSource'])
         assert 'startViewport' in front and name in front
+        # The production pack replaces the old boot region. Check the actual
+        # transformed controller, not only the staged pre-transform source.
+        clipboard_marker='// Exact tagged graph clipboard stays in Lean.'
+        binding='let clipboardEpoch=0,clipboardOwned=false,clipboardPending=0,pasteKeyActive=false;'
+        for token in [clipboard_marker,binding,'function forgetClipboard(){','function copiedToClipboard(copy,epoch){',
+                      'function sendKeyInput(e,words){','function routePasteKey(e){','function pasteKeyRelease(e){',
+                      'function externalPaste(e){',"cv.addEventListener('paste',externalPaste)",
+                      'sendKeyInput(e,words)','sendKeyInput(e,E.key(k,true,E.mods(e)))',
+                      'if(externalPaste(e))clear();']:
+            assert front.count(token)==(2 if token=='sendKeyInput(e,words)' else 1),token
+        assert front.index(clipboard_marker)<front.index(binding)<front.index('function send(words=')
+        # Execute the actual production block with minimal mocked dependencies,
+        # without pretending to run the browser or the real Lean clipboard.
+        block=front[front.index(clipboard_marker):front.index('async function poll(){')]
+        smoke=r"""
+import assert from 'node:assert/strict';
+let chain=Promise.resolve(),editorFocused=true,ready=true;
+const textBackend='browser',requests=[],writes=[];
+const document={hasFocus:()=>true};
+const navigator={clipboard:{writeText:t=>{writes.push(t);return Promise.reject(Error('denied'));}}};
+const E={key:(k,down,mods)=>[k,Number(down),mods]};
+const error=e=>{throw e},accept=r=>r,flushMotion=()=>{};
+async function call(op,arg){
+ const p=JSON.parse(arg);requests.push(p);
+ if(p.words[0]===99||p.words[0]===120)return {copy:{kind:'gid',text:'actual tagged copy'}};
+ return {};
+}
+const key=k=>({key:k,ctrlKey:true,prevented:false,preventDefault(){this.prevented=true;}});
+""" + block + r"""
+sendKeyInput(key('c'),[99]);const paste=key('v');
+assert(routePasteKey(paste)&&paste.prevented);
+assert(pasteKeyRelease(key('v')));await chain;
+assert.deepEqual(requests.map(p=>p.words),[[99],pasteWords()]);
+assert.deepEqual(writes,['actual tagged copy']);assert(clipboardOwned&&!clipboardPending);
+sendKeyInput(key('x'),[120]);await chain;
+assert.equal(writes.length,2);
+const external={clipboardData:{getData:k=>{assert.equal(k,'text/plain');return 'plain';}},preventDefault(){}};
+assert(externalPaste(external));await chain;
+assert.equal(requests.at(-1).op,'pasteText');assert.equal(requests.at(-1).text,'plain');
+const after=key('v');assert(routePasteKey(after)&&!after.prevented);
+assert(pasteKeyRelease(key('v')));const count=requests.length;
+sendKeyInput(key('c'),[99]);forgetClipboard();await chain;
+assert(!clipboardOwned&&!clipboardPending);assert.equal(requests.length,count+1);
+assert.equal(writes.length,2);const stale=key('v');
+assert(routePasteKey(stale)&&!stale.prevented);
+console.log('Production clipboard block lexical/queued-copy/external/reset smoke PASS');
+"""
+        subprocess.run(['node','--input-type=module'],input=smoke,text=True,check=True)
+        try:transform_editor((base/'browser-spike/editor.mjs').read_text().replace(clipboard_marker,'// Missing clipboard anchor'),False,name,False,False)
+        except ValueError as e:assert 'source drift in bounded frontend region' in str(e)
+        else:raise AssertionError('Production transform accepted a missing clipboard anchor')
         page=(base/'browser-spike/editor.html').read_text()
         assert '<strong>Progred</strong>' in page and 'id="export-lean"' not in page and 'id="source-note"' not in page
         worker=(base/'static-pack/worker.js').read_text()

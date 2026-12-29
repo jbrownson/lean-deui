@@ -22,6 +22,7 @@ def configure(base: Path, profile: dict):
       ("if(!pin||!['baseline','current'].includes(pin.profile))", "if(!pin||!['baseline','current','current-native-core'].includes(pin.profile))"),
       ("const forward=pin.profile==='current';", "const forward=['current','current-native-core'].includes(pin.profile);"),
       ("    if profile=='current' and not forward_shape:", "    if profile=='current-native-core' and (ci or domains or source_reader):raise ValueError('native-core production-shaped host only; no old diagnostic or source profile')\n    if profile in ('current','current-native-core') and not forward_shape:"),
+      ("    s=replace_region(s,'async function boot(){','function send(words=',boot)", "    send_start='// Exact tagged graph clipboard stays in Lean.' if profile=='current-native-core' else 'function send(words='\n    s=replace_region(s,'async function boot(){',send_start,boot)"),
       ('    return s\n', '    if profile==\'current-native-core\':\n        marker="const leanExport=document.querySelector(\'#export-lean\'),sourceNote=document.querySelector(\'#source-note\');"\n        if s.count(marker)!=1 or s.count(\'exportLeanSource\')!=1:raise ValueError(\'source export handler anchor drift\')\n        s=s.split(marker,1)[0]\n    return s\n')])
     edit('static-pack/create-archive.py', [
       ("if profile not in ('baseline','current'):","if profile not in ('baseline','current','current-native-core'):"),
