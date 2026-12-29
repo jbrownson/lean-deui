@@ -5,6 +5,8 @@ on:
     paths:
       - '.github/workflows/progred-native-proof-scroll-study.yml'
       - 'Spike/NativeSourceWorkspaceCheck.lean'
+      - 'Progred/Window.lean'
+      - 'Progred/Laws.lean'
 permissions:
   contents: read
 jobs:
