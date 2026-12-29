@@ -1,0 +1,138 @@
+name: Progred native computed projection authoring
+on:
+  push:
+    branches: ['dot/native-computed-projection']
+    paths:
+      - '.github/workflows/progred-native-computed-projection.yml'
+      - 'Progred/**'
+      - 'Spike/Play.lean'
+permissions:
+  contents: read
+jobs:
+  paired-kind:
+    if: github.ref == 'refs/heads/dot/native-computed-projection'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      LEAN_NUM_THREADS: "2"
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - name: Host prerequisites
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends build-essential zstd libharfbuzz-dev libicu-dev pkg-config
+      - name: Exact official native compiler
+        run: |
+          set -euo pipefail
+          test "$(cat lean-toolchain)" = 'leanprover/lean4:v4.34.0'
+          archive="$RUNNER_TEMP/lean-4.34.0-linux.tar.zst"
+          curl --fail --location --retry 3 https://github.com/leanprover/lean4/releases/download/v4.34.0/lean-4.34.0-linux.tar.zst --output "$archive"
+          echo "caaa98356098c85dc0fcbbd28e1ec66f39eb6551829972b752ff20e1286b646b  $archive" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/lean-native"
+          tar --zstd -xf "$archive" -C "$RUNNER_TEMP/lean-native" --strip-components=1
+          "$RUNNER_TEMP/lean-native/bin/lean" --version | grep -F 'version 4.34.0'
+          echo "$RUNNER_TEMP/lean-native/bin" >> "$GITHUB_PATH"
+      - name: Native product and all proof guards
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/computed-projection-evidence"
+          mkdir -p "$out"
+          lake build 2>&1 | tee "$out/laws.log"
+          lake build Progred +Progred.Main:olean +Progred.Laws:olean +Progred.Spec:olean +Progred.Axioms:olean progred_play 2>&1 | tee "$out/build.log"
+          printf 'import Progred.Spec\n#print axioms Progred.Spec.open_kind_beside\n' > "$RUNNER_TEMP/PairedKindAxioms.lean"
+          lake env lean "$RUNNER_TEMP/PairedKindAxioms.lean" 2>&1 | tee "$out/axioms.log"
+          grep -F "'Progred.Spec.open_kind_beside' depends on axioms: [propext, Classical.choice, Quot.sound]" "$out/axioms.log"
+      - name: Actual blank graph computed projection authoring and existing native regressions
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/computed-projection-evidence"
+          work="$RUNNER_TEMP/computed-projection-work"
+          mkdir -p "$work"
+          .lake/build/bin/progred_play computed-projection-test "$work" 2>&1 | tee "$out/starter.log"
+          .lake/build/bin/progred_play smoke 2>&1 | tee "$out/smoke.log"
+          .lake/build/bin/progred_play examples/odd-squares.gid fuzz 20 1 2>&1 | tee "$out/fuzz.log"
+          grep -F '20 runs of forty steps, 0 with something wrong' "$out/fuzz.log"
+          node web/test-scene.mjs 2>&1 | tee "$out/scene-parity.log"
+          test -z "$(git status --porcelain --untracked-files=no)"
+      - name: Replay actual native scene packets with bundled fonts
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/computed-projection-evidence"
+          work="$RUNNER_TEMP/computed-projection-work"
+          command -v google-chrome
+          python3 - "$work" "$out" <<'PY' 2>&1 | tee "$out/scene-replay.log"
+          import base64, hashlib, json, pathlib, re, shutil, struct, subprocess, sys
+          work,out = map(pathlib.Path,sys.argv[1:])
+          root = pathlib.Path.cwd()
+          shutil.copyfile(root/'web/scene.mjs',work/'scene.mjs')
+          for font in ('NotoSans-Regular.ttf','NotoSans-SemiBold.ttf','NotoSansMono-Regular.ttf'):
+              shutil.copyfile(root/'assets'/font,work/font)
+          results = []
+          for name in ('computed-projection-source','computed-projection-before','computed-projection-after'):
+              raw = (work/(name+'-scene.json')).read_text()
+              packet = json.loads(raw)
+              assert packet[0] == 'reset' and len(packet)==3
+              # The only layout/model input is the native serialized scene.
+              html = '''<!doctype html><meta charset="utf-8"><style>
+          @font-face{font-family:"Deui Sans";src:url("NotoSans-Regular.ttf")}
+          @font-face{font-family:"Deui Strong";src:url("NotoSans-SemiBold.ttf")}
+          @font-face{font-family:"Deui Mono";src:url("NotoSansMono-Regular.ttf")}
+          html,body{margin:0;padding:0;overflow:hidden}
+          canvas{display:block}</style><canvas width="1800" height="1100"></canvas>
+          <script type="application/json" id="packet">''' + raw.replace('<','\\u003c') + '''</script>
+          <script type="module">
+          import {applyPacket,draw} from './scene.mjs';
+          for (const family of ['Deui Sans','Deui Strong','Deui Mono']) {
+            const loaded=await document.fonts.load('16px "'+family+'"');
+            if (!loaded.length || loaded.some(f=>f.status!=='loaded')) throw Error('Missing matching font '+family);
+          }
+          draw(document.querySelector('canvas'),applyPacket(null,JSON.parse(document.querySelector('#packet').textContent)));
+          const canvas=document.querySelector('canvas');
+          const result=document.createElement('output');
+          result.id='rendered-png'; result.hidden=true;
+          result.textContent=canvas.toDataURL('image/png');
+          document.body.append(result);
+          document.body.dataset.replayed='true';
+          </script>'''
+              page=work/(name+'.html')
+              page.write_text(html)
+              png=out/(name+'.png')
+              result=subprocess.run(['google-chrome','--headless','--no-sandbox','--disable-dev-shm-usage',
+                  '--allow-file-access-from-files','--force-device-scale-factor=1','--hide-scrollbars',
+                  '--window-size=1800,1100','--virtual-time-budget=10000',
+                  '--run-all-compositor-stages-before-draw','--dump-dom',
+                  '--user-data-dir='+str(work/(name+'-chrome')),
+                  page.resolve().as_uri()],capture_output=True,text=True,timeout=60,check=True)
+              assert 'data-replayed="true"' in result.stdout, 'Actual scene replay did not finish'
+              match=re.search(r'<output id="rendered-png" hidden="">data:image/png;base64,([A-Za-z0-9+/=]+)</output>',result.stdout)
+              assert match, 'Actual canvas PNG missing'
+              b=base64.b64decode(match.group(1),validate=True)
+              png.write_bytes(b)
+              assert b[:8]==b'\x89PNG\r\n\x1a\n' and struct.unpack('>II',b[16:24])==(1800,1100)
+              assert 10000<len(b)<3000000
+              digest=hashlib.sha256(b).hexdigest()
+              results.append(digest)
+              print(name, len(b),'bytes',digest,'native scene replay using real fonts; not an SDL window capture')
+          assert len(set(results))==3, 'The edited scene did not visibly change'
+          PY
+          test -z "$(find "$out" -type f ! -name '*.log' ! -name '*.png' -print -quit)"
+          test "$(find "$out" -type f -name '*.png' | wc -l)" = 3
+          test "$(du -sk "$out" | cut -f1)" -lt 8192
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-computed-projection-scene-evidence
+          path: |
+            ${{ runner.temp }}/computed-projection-evidence/laws.log
+            ${{ runner.temp }}/computed-projection-evidence/build.log
+            ${{ runner.temp }}/computed-projection-evidence/axioms.log
+            ${{ runner.temp }}/computed-projection-evidence/starter.log
+            ${{ runner.temp }}/computed-projection-evidence/smoke.log
+            ${{ runner.temp }}/computed-projection-evidence/fuzz.log
+            ${{ runner.temp }}/computed-projection-evidence/scene-parity.log
+            ${{ runner.temp }}/computed-projection-evidence/scene-replay.log
+            ${{ runner.temp }}/computed-projection-evidence/computed-projection-source.png
+            ${{ runner.temp }}/computed-projection-evidence/computed-projection-before.png
+            ${{ runner.temp }}/computed-projection-evidence/computed-projection-after.png
+          if-no-files-found: error
+          retention-days: 3
