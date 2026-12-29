@@ -6,6 +6,10 @@ set -eu
 export original_display=${DISPLAY:-}
 unset DISPLAY WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS SESSION_MANAGER
 export SDL_VIDEODRIVER=x11
+# This private Xvfb has no desktop file dialog. Force the documented SDL
+# unavailable-backend path so the real in-editor path prompt is deterministic
+# even on a CI host that happens to have zenity or a portal installed.
+export SDL_FILE_DIALOG_DRIVER=progred-private-xvfb-no-backend
 exec xvfb-run -a -s '-screen 0 1440x960x24' timeout 90 bash -eu <<'TEST'
 test -n "$DISPLAY" && test "$DISPLAY" != "$original_display" || exit 1
 test -n "$XAUTHORITY"
@@ -21,11 +25,42 @@ fi
 echo "Window test files in $dir"
 
 start() {
-  .lake/build/bin/progred "$dir/notes.gid" &
+  launchLog="$dir/$1-launch.log"
+  .lake/build/bin/progred >"$launchLog" 2>&1 &
   pid=$!
   id=$(xdotool search --sync --onlyvisible --pid "$pid")
   xdotool windowfocus "$id" mousemove 1430 950
-  sleep .5
+  waitTitle "untitled - Progred"
+}
+
+# A file action is asynchronous. Wait for the actual title, then the
+# normal shot delay also allows the scene to be presented.
+waitTitle() {
+  for ((i=0; i<100; i++)); do
+    test "$(xdotool getwindowname "$id")" != "$1" || return 0
+    sleep .05
+  done
+  echo "Expected title $1; got $(xdotool getwindowname "$id")" >&2
+  exit 1
+}
+
+# Exercise the real native File action and SDL error callback, then type
+# into the editor’s actual path prompt (never guess at an external dialog).
+choosePath() {
+  local before now
+  before=$(grep -cF "no file dialog:" "$launchLog" || true)
+  keys "$1"
+  for ((i=0; i<100; i++)); do
+    now=$(grep -cF "no file dialog:" "$launchLog" || true)
+    [[ "$now" -le "$before" ]] || break
+    sleep .05
+  done
+  [[ "$now" -gt "$before" ]] || { echo "No platform-dialog fallback" >&2; exit 1; }
+  shot "$2"
+  keys ctrl+a
+  xdotool type --delay 15 "$dir/notes.gid"
+  keys Return
+  waitTitle "notes.gid - Progred"
 }
 
 keys() { xdotool key --delay 90 "$@"; }
@@ -41,12 +76,18 @@ same() {
   }
 }
 
-start
+start initial
+shot initial
+test ! -e "$dir/notes.gid"
+choosePath ctrl+shift+s saveAsPath
+test -s "$dir/notes.gid"
+shot blankSaved
 keys Tab Return
 xdotool type --delay 35 '"Shopping'
 keys Return shift+Return
 xdotool type --delay 35 eggs
 shot typed
+test "$(xdotool getwindowname "$id")" = "* notes.gid - Progred"
 # This private X server has no clipboard owner yet.
 keys ctrl+a
 shot selected
@@ -71,7 +112,9 @@ shot restored
 same typed restored
 xdotool type --delay 35 ' and milk'
 keys ctrl+s
+waitTitle 'notes.gid - Progred'
 shot saved
+test -s "$dir/notes.gid"
 grep -Fq '"Shopping\neggs and milk"' "$dir/notes.gid"
 xdotool type more
 shot changed
@@ -95,7 +138,8 @@ shot unselected
 keys ctrl+q
 wait "$pid"
 
-start
+start reopen
+choosePath ctrl+o openPath
 shot reopened
 same unselected reopened
 

@@ -114,9 +114,10 @@ def main():
     paths.update(('assets/NotoSans-Regular.ttf','assets/NotoSansMono-Regular.ttf',
                   'assets/NotoSans-SemiBold.ttf','assets/NotoSans-LICENSE.txt','native/field.c'))
     # The previous tested Lean32 spelling migration is exact and bound to
-    # this donor. All four proof anchors must still exist once. No proof
+    # this donor. Each compatibility anchor must still exist exactly once. No proof
     # deletion or sorry/axiom insertion is permitted.
     compat = {
+      'Deui/Under.lean': [('  change _ = (mapUnderAtU g idle quiet key adj mask targets).f (cc.apply dc c, patch (runs ca) es xs)\n  rw [mapUnderAtU_f]\n', '')],
       'Progred/Gid.lean': [('  withPtrEq a b (fun _ => decide (a = b)) (by intro h; simp [h])','  decide (a = b)')],
       'Progred/Moves.lean': [('/-- The selection after a press at a point.', '/-- Lean32 signed coordinate conversion. -/\nprivate def signedCoordinate (n : Int) : Float :=\n  if n < 0 then -n.natAbs.toFloat else n.natAbs.toFloat\n\n/-- The selection after a press at a point.'), ('⟨p.x.count.toFloat, p.y.count.toFloat⟩','⟨signedCoordinate p.x.count, signedCoordinate p.y.count⟩')],
       'Progred/Laws.lean': [('by simp [String.foldl]','by exact String.foldl_eq_foldl_toList')],

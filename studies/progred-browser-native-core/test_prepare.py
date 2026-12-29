@@ -25,6 +25,12 @@ def main():
         assert not (base/'project/Progred/Main.lean').exists()
         assert not (base/'project/Progred/NativeSourceWorkspace.lean').exists()
         assert not (base/'recovery/prepare-project.sh').exists()
+        under = (base/'project/Deui/Under.lean').read_text().split('theorem mapUnderAtU_ok',1)[1]
+        assert under.count('simp only [mapUnderAtU_f]') == 1
+        assert 'change _ = (mapUnderAtU g idle quiet key adj mask targets).f' not in under
+        assert 'rw [mapUnderAtU_f]' not in under
+        assert ('  refine Prod.ext ((congrArg (patch (runs cb) _) hr_out).trans l4)\n'
+                '    (Prod.ext rfl (Prod.ext hks_final (Prod.ext hbad_final hblk_final)))') in under
         actual=(base/'project/Progred/WasmSession.lean').read_text()
         assert 'preset := .all' in actual and 'Outside.Files.inMemory' in actual and 'Outside.Files.onDisk' not in actual
         for flag in ['nativeAppend','nativeEquationSwap','nativeCheck','nativeSource','nativeLibraries','nativeExport']:

@@ -70,7 +70,24 @@ jobs:
           sha256sum -c toolchain32/ci-file-sha256.txt --quiet
           export PROGRED_LEAN32_MODE=$(python3 recovery/probe-lean32.py)
           find project -type f \( -name '*.lean' -o -name '*.gid' -o -name '*.ttf' -o -name '*.c' \) -print0 | sort -z | xargs -0 sha256sum > recovery/source.sha256
-          python3 -u recovery/measured.py python3 -u build32.py -j 2 --emit-c Progred.WasmExecutable Progred.Prelude Progred.Axioms Progred.Laws Progred.ActionLaws Progred.ViewLaws Progred.SlimChecks Progred.ExamplesCheck
+          if ! python3 -u recovery/measured.py python3 -u build32.py -j 2 --emit-c Progred.WasmExecutable Progred.Prelude Progred.Axioms Progred.Laws Progred.ActionLaws Progred.ViewLaws Progred.SlimChecks Progred.ExamplesCheck; then
+            python3 - <<'PY'
+          from pathlib import Path
+          import re
+          n = 0
+          for log in sorted(Path('project/logs').glob('*.log')):
+              for line in log.read_text(errors='replace').splitlines():
+                  m = re.match(r'^([A-Za-z0-9_./]+\.lean:\d+:\d+: (?:error|warning):)\s*(.*)$', line)
+                  if not m or (': warning:' in m[1] and 'sorry' not in m[2]): continue
+                  msg = re.sub(r'"[^"\r\n]*"', '"<string>"', m[2])
+                  msg = re.sub(r'(?<!\w)/[^\s,;\)]+', '<absolute-path>', msg)
+                  msg = ''.join(c if c.isprintable() else ' ' for c in msg)
+                  if n < 100: print('compiler diagnostic:', m[1], msg[:240])
+                  n += 1
+          print('compiler diagnostic count:', n, '(at most 100 headers; no raw source/log artifact)')
+          PY
+            exit 1
+          fi
           sha256sum -c recovery/source.sha256 --quiet
           test -s project/out/Progred/WasmExecutable.olean
           test -s aot-spike/generated/Progred.WasmExecutable.c
