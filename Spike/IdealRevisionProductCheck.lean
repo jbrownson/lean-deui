@@ -294,8 +294,7 @@ unsafe def gate : IO Unit := do
     let wrongBase := {r with field := Symbolic.reify (fun _ _ _ => .lit 1)}
     let (baseChanged,_) ← productTimed wrongBase world k a repaired.memo
     check (baseChanged.memo.lastRevisionHits == 0) "Wrong base retained old selection"
-    let invalid := {r with resolution := 17,
-      field := Symbolic.reify (fun _ _ _ => .lit (Float.ofBits 0x7ff8000000000000))}
+    let invalid := {r with resolution := 17, field := Symbolic.reify (fun _ _ _ => .lit (Float.ofBits 0x7ff8000000000000))}
     let (fallback,_) ← productTimed invalid world k a repaired.memo
     let some fallbackPixels := fallback.memo.selected | throw (IO.userError "Missing fallback selected raster")
     check (fallback.memo.lastRevisionHits == 0 && fallback.memo.fallbackRays-repaired.memo.fallbackRays == 17*17 &&
