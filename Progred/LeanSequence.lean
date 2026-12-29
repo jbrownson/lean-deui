@@ -293,4 +293,157 @@ theorem plan_exact (p : Piece) (rs : List Region)
     have exactness := checked_exact [p] candidate rs (by simpa [hp] using h)
     simpa [piecesBytes,piecesLeaves] using exactness
 
+/-! Proof reading uses original parser regions, not a second tactic parser.
+    An unknown tactic is an ordinary raw child. The syntax-only plan says
+    nothing about execution, subgoal count or proof validity. -/
+
+private def proofQuiet (p : Piece) : Bool :=
+  white p || (match p with | .node "null" [] => true | _ => false)
+
+private def proofVisible (ps : List Piece) : List Piece :=
+  ps.filter (!proofQuiet ·)
+
+private def proofClean (ps : List Piece) : Bool :=
+  (readingPiecesRuns ps).all fun r =>
+    r.tag != "comment" && (r.tag != "trivia" || r.spelling.toList.all Char.isWhitespace)
+
+private def tacticSequence (p : Piece) : Bool :=
+  p.category == "Lean.Parser.Tactic.tacticSeq"
+
+private def tacticIndented (p : Piece) : Bool :=
+  p.category == "Lean.Parser.Tactic.tacticSeq1Indented"
+
+/-- Retain every direct parser item. In particular the actual <;> node
+    is a single child, not two independently executed tactics. Delimited,
+    recovered, comment-separated and other unsupported sequences are raw. -/
+private def tacticItemsCandidate (p : Piece) : Option (List Region) := do
+  let .node tag ps := p | none
+  let (before,child,after) ← splitFirst ps (!proofQuiet ·)
+  guard (after.all proofQuiet)
+  if tag == "Lean.Parser.Tactic.tacticSeq" then
+    guard (tacticIndented child)
+    return [⟨.inline_,before⟩,⟨.flow,[child]⟩,⟨.inline_,after⟩]
+  else if tag == "Lean.Parser.Tactic.tacticSeq1Indented" then
+    let .node "null" items := child | none
+    let actual := proofVisible items
+    guard (!actual.isEmpty && actual.all (fun item =>
+      match item with
+      | .node k _ => k != "null" && !item.bytes.isEmpty
+      | _ => false))
+    return [⟨.inline_,before⟩] ++ items.map (fun item =>
+      ⟨if proofQuiet item then .inline_ else .flow,[item]⟩) ++ [⟨.inline_,after⟩]
+  else none
+
+/-- Both levels must be actual supported indented wrappers. Unsupported
+    bracketed/comment-separated/recovered sequences retain raw reading. -/
+private def supportedTacticSequence (p : Piece) : Bool :=
+  match tacticItemsCandidate p with
+  | some [_,{ parts := [inner], .. },_] =>
+    tacticIndented inner && (tacticItemsCandidate inner).isSome
+  | _ => false
+
+/-- The actual captured by token and one genuine tactic sequence. -/
+private def proofByCandidate (p : Piece) : Option (List Region) := do
+  let .node "Lean.Parser.Term.byTactic" ps := p | none
+  let (head,seq,tail) ← splitFirst ps tacticSequence
+  let [intro] := proofVisible head | none
+  guard (token intro "by" && tail.all proofQuiet && supportedTacticSequence seq)
+  return [⟨.inline_,head⟩,⟨.nested,[seq]⟩,⟨.inline_,tail⟩]
+
+private def alternative (p : Piece) : Bool :=
+  p.category == "Lean.Parser.Tactic.inductionAlt"
+
+private def alternativeList (p : Piece) : Bool :=
+  match p with
+  | .node "null" xs => xs.any alternative && xs.all (fun c => proofQuiet c || alternative c)
+  | _ => false
+
+private def unwrapAlternatives (p : Piece) : List Piece :=
+  match p with
+  | .node "null" xs =>
+    match proofVisible xs with
+    | [a] => if a.category == "Lean.Parser.Tactic.inductionAlts" then xs else [p]
+    | _ => [p]
+  | _ => [p]
+
+/-- Only a known induction/cases parser alternative wrapper, containing the
+    actual "with" token and its genuine ordered nonempty list, is reflowed.
+    No cases are invented and optional tactic introductions keep raw reading. -/
+private def proofAlternativesCandidate (p : Piece) : Option (List Region) := do
+  let .node tag ps := p | none
+  guard (["Lean.Parser.Tactic.induction","Lean.Parser.Tactic.cases"].contains tag)
+  let flat := ps.flatMap unwrapAlternatives
+  let (opening,alts,tail) ← splitFirst flat (·.category == "Lean.Parser.Tactic.inductionAlts")
+  let .node _ children := alts | none
+  let (before,wrapper,after) ← splitFirst children alternativeList
+  let .node "null" items := wrapper | none
+  let [withToken] := proofVisible before | none
+  guard (token withToken "with" && (after++tail).all proofQuiet &&
+    proofClean (opening++before))
+  let head := proofVisible opening
+  guard (head.head?.any (fun c => token c "induction" || token c "cases"))
+  return [⟨.inline_,opening++before⟩,⟨.nested,items⟩,⟨.inline_,after++tail⟩]
+
+private def unwrapBranch (p : Piece) : List Piece :=
+  match p with
+  | .node "null" xs =>
+    match proofVisible xs with
+    | [arrow,seq] => if token arrow "=>" && tacticSequence seq then xs else [p]
+    | _ => [p]
+  | _ => [p]
+
+private def bulletHeading (ps : List Piece) : Bool :=
+  (piecesLeaves ps).any fun leaf =>
+    leaf.1 == "token" && (leaf.2.1 == "·".toUTF8.data.toList ||
+      leaf.2.1 == ".".toUTF8.data.toList)
+
+/-- A recognized real alternative / case / focused bullet heading and its
+    direct tactic sequence. A nested arrow in a term is never searched. -/
+private def proofBranchCandidate (p : Piece) : Option (List Region) := do
+  let .node tag ps := p | none
+  let bullet := ["Lean.cdot","Lean.Parser.Tactic.cdot"].contains tag
+  guard (bullet || ["Lean.Parser.Tactic.inductionAlt","Lean.Parser.Tactic.case",
+    "Lean.Parser.Tactic.case'"].contains tag)
+  let flat := ps.flatMap unwrapBranch
+  let (head,seq,tail) ← splitFirst flat tacticSequence
+  guard (!(proofVisible head).isEmpty && tail.all proofQuiet && proofClean head && supportedTacticSequence seq)
+  guard (if bullet then bulletHeading head else (proofVisible head).getLast?.any (fun a => token a "=>"))
+  return [⟨.inline_,head⟩,⟨.nested,[seq]⟩,⟨.inline_,tail⟩]
+
+private def proofTacticCandidate (p : Piece) : Option (List Region) :=
+  proofByCandidate p <|> tacticItemsCandidate p <|>
+    proofAlternativesCandidate p <|> proofBranchCandidate p
+
+def proofTacticPlan? (p : Piece) : Option (List Region) :=
+  (proofTacticCandidate p).bind (checked [p])
+
+theorem proofTactic_exact (p : Piece) (rs : List Region)
+    (h : proofTacticPlan? p = some rs) :
+    bytes rs = p.bytes ∧ regionLeaves rs = pieceLeaves p := by
+  unfold proofTacticPlan? at h
+  cases hp : proofTacticCandidate p with
+  | none => simp [hp] at h
+  | some candidate =>
+    have exactness := checked_exact [p] candidate rs (by simpa [hp] using h)
+    simpa [piecesBytes,piecesLeaves] using exactness
+
+/-- Preserve the direct declaration := and by heading together. Unknown
+    proof terms, suffixes or comments retain the previous raw projection. -/
+private def proofBodyCandidate (ps : List Piece) : Option (List Region) := do
+  let (lead,wrapper,trail) ← splitFirst ps (·.category == "Lean.Parser.Command.declValSimple")
+  let .node _ children := wrapper | none
+  let (before,term,after) ← splitFirst children (·.category == "Lean.Parser.Term.byTactic")
+  let [assign] := proofVisible before | none
+  guard (token assign ":=" && lead.all proofQuiet && (after++trail).all proofQuiet)
+  let [head,seq,tail] ← proofByCandidate term | none
+  return [⟨.inline_,lead++before++head.parts⟩,seq,⟨.inline_,tail.parts++after++trail⟩]
+
+def proofBody? (ps : List Piece) : Option (List Region) :=
+  (proofBodyCandidate ps).bind (checked ps)
+
+theorem proofBody_exact (ps : List Piece) (rs : List Region)
+    (h : proofBody? ps = some rs) :
+    bytes rs = piecesBytes ps ∧ regionLeaves rs = piecesLeaves ps :=
+  checked_option_exact ps _ rs h
+
 end Progred.LeanSequence

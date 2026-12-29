@@ -307,3 +307,75 @@ private def testDependentArrow (between : String := " ") : Piece :=
 #guard (dependentArrowParts? (testLeaf "unparsed" "(n : Nat) → n=n")).isNone
 
 end Progred.LeanData
+
+namespace Progred.LeanData
+
+-- Synthetic shape guards exercise the exact parser boundary, not Lean
+-- elaboration. The native proof-only check separately imports actual source.
+private def proofItem (name : String) : Piece :=
+  .node "Lean.Parser.Tactic.simp" [
+    testLeaf "token" "simp", testLeaf "trivia" " ",
+    .leaf "identifier" name.toUTF8.data.toList (some ([.inl spelling],Kinds.name))]
+
+private def proofItems (items : List Piece) : Piece :=
+  .node "Lean.Parser.Tactic.tacticSeq1Indented" [.node "null" items]
+
+private def proofSeq (items : List Piece) : Piece :=
+  .node "Lean.Parser.Tactic.tacticSeq" [proofItems items]
+
+private def proofBy (items : List Piece) : Piece :=
+  .node "Lean.Parser.Term.byTactic" [
+    testLeaf "token" "by", testLeaf "trivia" " ", proofSeq items]
+
+private def proofTactical : Piece :=
+  .node "Lean.Parser.Tactic.«tactic_<;>_»" [
+    .node "Lean.Parser.Tactic.cases" [testLeaf "token" "cases", testLeaf "trivia" " ",
+      testLeaf "identifier" "f"],
+    testLeaf "trivia" " ", testLeaf "token" "<;>", testLeaf "trivia" " ",
+    .node "Lean.Parser.Tactic.tacticRfl" [testLeaf "token" "rfl"]]
+
+#guard (LeanSequence.proofTacticPlan? (proofItems [proofTactical])).any
+  (fun rs => (rs.filter (·.role == .flow)).length == 1 &&
+    LeanSequence.bytes rs == proofTactical.bytes)
+#guard (LeanSequence.proofTacticPlan? proofTactical).isNone
+#guard (LeanSequence.proofTacticPlan? (proofItems [proofItem "a",
+  testLeaf "trivia" " /- keep me -/ ", proofItem "b"])).isNone
+#guard (LeanSequence.proofTacticPlan? (proofItems [proofItem "a",
+  testLeaf "token" ";", proofItem "b"])).isNone
+#guard (LeanSequence.proofTacticPlan? (.node "Lean.Parser.Tactic.tacticSeq"
+  [.node "Lean.Parser.Tactic.tacticSeqBracketed" [testLeaf "token" "{",proofItem "a",testLeaf "token" "}"]])).isNone
+
+private def proofBodyFixture : List Piece :=
+  [.node "Lean.Parser.Command.declValSimple" [testLeaf "token" ":=",
+    testLeaf "trivia" " ", proofBy [proofItem "a",testLeaf "trivia" "\n  ",proofItem "b"]]]
+
+#guard (LeanSequence.proofBody? proofBodyFixture).any (fun rs =>
+  LeanSequence.bytes rs == piecesBytes proofBodyFixture &&
+  LeanSequence.regionLeaves rs == LeanSequence.piecesLeaves proofBodyFixture &&
+  (rs.filter (·.role == .nested)).length == 1)
+#guard (LeanSequence.proofBody? [testLeaf "unparsed" ":= by rfl"]).isNone
+#guard (LeanSequence.proofTacticPlan? (.node "Lean.Parser.Term.byTactic" [testLeaf "token" "by",
+    .node "Lean.Parser.Tactic.tacticSeq" [.node "Lean.Parser.Tactic.tacticSeqBracketed" [proofItem "a"]]])).isNone
+
+private def proofAltFixture : Piece :=
+  .node "Lean.Parser.Tactic.inductionAlt" [
+    .node "null" [.node "Lean.Parser.Tactic.inductionAltLHS" [testLeaf "token" "|",
+      testLeaf "trivia" " ",testLeaf "identifier" "cons"]],
+    testLeaf "trivia" " ",
+    .node "null" [testLeaf "token" "=>",testLeaf "trivia" " ",proofSeq [proofItem "a"]]]
+
+private def proofInductionFixture : Piece :=
+  .node "Lean.Parser.Tactic.induction" [
+    testLeaf "token" "induction",testLeaf "trivia" " ",testLeaf "identifier" "xs",
+    testLeaf "trivia" " ",.node "null" [.node "Lean.Parser.Tactic.inductionAlts" [
+      testLeaf "token" "with", .node "null" [],testLeaf "trivia" "\n  ",
+      .node "null" [proofAltFixture]]]]
+
+#guard (LeanSequence.proofTacticPlan? proofAltFixture).any (fun rs =>
+  LeanSequence.bytes rs == proofAltFixture.bytes && (rs.filter (·.role == .nested)).length == 1)
+#guard (LeanSequence.proofTacticPlan? proofInductionFixture).any (fun rs =>
+  LeanSequence.bytes rs == proofInductionFixture.bytes &&
+  LeanSequence.regionLeaves rs == LeanSequence.pieceLeaves proofInductionFixture &&
+  (rs.filter (·.role == .nested)).length == 1)
+
+end Progred.LeanData
