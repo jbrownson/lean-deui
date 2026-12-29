@@ -32,6 +32,15 @@ To make such a document from an empty editor:
    record is already fully editable. A layout built with e.g. `row`,
    `column`, `faint` and `part` can rearrange the existing fields without
    changing them. Use Back to return to the same instance.
+   For live authoring, **Navigate → Edit Kind Beside**
+   (Ctrl/Cmd+Shift+J, also in the selected occurrence's Actions menu)
+   opens that same local definition in the adjacent pane and leaves the
+   instance in place. Switch to the source pane, edit any ordinary layout
+   field, and watch both original instances update in the first pane.
+   Undo/Redo and Back are the ordinary graph and view operations, not an
+   independent projection editor. Existing pane inspection presets stay
+   independent. Imported kinds are not offered as editable targets.
+
 4. Add a peer record and type the new kind's name; choose the **new** record
    offer (not the definition reference). The kind's existing label IDs
    are the slots of the new record. A direct authored layout opens its

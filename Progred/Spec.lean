@@ -1230,7 +1230,17 @@ theorem open_beside (r : Model.Reading) (m : Model) (f : Display.Focus)
     let next := m.perform r .openBeside
     next.doc = m.doc ∧ next.undo = m.undo ∧ next.redo = m.redo ∧ next.dirty = m.dirty ∧
       next.selection = m.selection ∧ (Editor.otherModel next).focus = some f := by
-  cases h : m.split <;> simp [Model.perform, target, Editor.otherModel, Model.dirty, h] <;> exact ⟨rfl,rfl,rfl,rfl,rfl⟩
+  cases h : m.split <;> simp [Model.perform, Model.openFocusBeside, target, Editor.otherModel, Model.dirty, h] <;> exact ⟨rfl,rfl,rfl,rfl,rfl⟩
+
+/-- Kind authoring beside the original occurrence is the same ordinary
+focus operation: no document change and an exact shared definition
+in the inactive pane. -/
+theorem open_kind_beside (r : Model.Reading) (m : Model) (f : Display.Focus)
+    (target : m.kindBesideTarget? = some f) :
+    let next := m.perform r .editKindBeside
+    next.doc = m.doc ∧ next.undo = m.undo ∧ next.redo = m.redo ∧ next.dirty = m.dirty ∧
+      next.selection = m.selection ∧ (Editor.otherModel next).focus = some f := by
+  cases h : m.split <;> simp [Model.perform, Model.openFocusBeside, target, Editor.otherModel, Model.dirty, h] <;> exact ⟨rfl,rfl,rfl,rfl,rfl⟩
 
 /-- A focused pane reads the current value through its original path.
 If an intervening cell reference changes where edits would land, the

@@ -119,8 +119,12 @@ private theorem cell_eq (h : ReadsThrough a b c) (w : View) (p : Path) (opened :
     | none => simp [hk]
     | some i => simp [hk, shown, name?, h.kind d hd i hk]
 
+private theorem fieldWithTone_eq (h : a i = b i) (w : View) (p : Path) (fs : List (CellId × Value))
+    (tone : Face) :
+    fieldWithTone a w p fs i tone = fieldWithTone b w p fs i tone := by simp only [fieldWithTone, shown, name?, h]
+
 private theorem field_eq (h : a i = b i) (w : View) (p : Path) (fs : List (CellId × Value)) :
-    field a w p fs i = field b w p fs i := by simp only [field, shown, name?, h]
+    field a w p fs i = field b w p fs i := fieldWithTone_eq h w p fs .label
 
 private theorem ordered_mem (a : Lookup) (fs : List (CellId × Value)) (x : CellId × Value)
     (hx : x ∈ ordered a fs) : x ∈ fs := by
@@ -194,7 +198,7 @@ private theorem kinded_eq (h : Agrees a b w l) (hv : l.value = .record fs) (hk :
 
 private theorem definitionField_eq (h : a i = b i) (w : View) (p : Path) (fs : List (CellId × Value)) :
     definitionField a w p fs i = definitionField b w p fs i := by
-  simp only [definitionField, field_eq h]
+  simp only [definitionField, fieldWithTone_eq h]
 
 private theorem kindDefinition_eq (h : Agrees a b w l) (hv : l.value = .record fs)
     (hk : ReadsThrough a b Kinds.def_) :
@@ -355,8 +359,13 @@ private theorem shape_eq (h : Agrees a b w l) : shape a w l = shape b w l := by
   cases hh : l.hint with
   | value _ _ => simp only [shape, hh, value_eq h]
   | name missing owner =>
-    have he : owner.any (fun k => k != LeanData.block && registeredActive a w.preset k) =
-        owner.any (fun k => k != LeanData.block && registeredActive b w.preset k) := by
+    have he : owner.any (fun k => k != LeanData.block && k != Kinds.def_ && registeredActive a w.preset k) =
+        owner.any (fun k => k != LeanData.block && k != Kinds.def_ && registeredActive b w.preset k) := by
+      cases owner with
+      | none => rfl
+      | some k => simp only [Option.any_some, active k (by simp [Display.Hint.owner, hh])]
+    have hn : owner.any (fun k => k == Kinds.def_ && registeredActive a w.preset k) =
+        owner.any (fun k => k == Kinds.def_ && registeredActive b w.preset k) := by
       cases owner with
       | none => rfl
       | some k => simp only [Option.any_some, active k (by simp [Display.Hint.owner, hh])]
@@ -367,7 +376,7 @@ private theorem shape_eq (h : Agrees a b w l) : shape a w l = shape b w l := by
       | some k =>
         have eq := h.owner k (by simp [Display.Hint.owner, hh])
         simp only [Option.any_some, declaredProjection, eq]
-    simp only [shape, hh, he, hs, value_eq h]
+    simp only [shape, hh, he, hn, hs, value_eq h]
   | param k =>
     simp only [shape, hh, active k (by simp [Display.Hint.owner, hh]), value_eq h]
     cases hv : l.value with

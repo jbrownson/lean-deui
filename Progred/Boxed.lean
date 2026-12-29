@@ -381,12 +381,16 @@ def list (path : Path) (items : List (Position × Value)) (stacked : Bool := fal
   else container .bracket (elements w path items)
 
 /-- A field: its label, and its value. In `Raw`, labels show short IDs instead of names. -/
-def field (path : Path) (fields : List (CellId × Value)) (l : CellId) : Field :=
+def fieldWithTone (path : Path) (fields : List (CellId × Value)) (l : CellId)
+    (tone : Face) : Field :=
   let fieldPath := path ++ [.key l]
   let name := w.selection.bind (·.labelAt fieldPath)
   let labelForm := if w.preset == .raw && name.isNone then dim l.short
-    else t (name.getD (shown look l)) .label
+    else t (name.getD (shown look l)) tone
   ⟨occ w fieldPath .label (.row [labelForm, dim ":"]) (some l), at_ w path fields l⟩
+
+def field (path : Path) (fields : List (CellId × Value)) (l : CellId) : Field :=
+  fieldWithTone look w path fields l .label
 
 /-- The label being typed for a new field, if the selection is adding one
 to the record at a path. -/
@@ -445,9 +449,10 @@ def kinded (path : Path) (k : CellId) (fields : List (CellId × Value))
 Give a present source its own indented block, instead of letting a
 tall expression ride in a row of unrelated schema fields. -/
 def definitionField (path : Path) (fields : List (CellId × Value)) (key : CellId) : Form :=
-  let f := field look w path fields key
+  let tone := if key == Kinds.projection || key == Kinds.fields then Face.ink else Face.label
+  let f := fieldWithTone look w path fields key tone
   if key == Kinds.projection && (slotOf fields key).isSome then
-    .col [f.label, .indent f.value] 2
+    .col [f.label, .indent f.value] 5
   else f.stacked
 
 /-- The registered kind-definition presentation: one actual definition
@@ -464,8 +469,11 @@ def kindDefinition (path : Path) (fields : List (CellId × Value))
     rest.map (fun (key, _) => definitionField look w path fields key) ++
     (pending ++ newLabel w path).map Field.stacked
   let name := if hasName then [t " ", nameAt w path fields "name"] else []
-  let head := .row ([heading.getD (t (shown look Kinds.def_) .name)] ++ name)
-  if parts.isEmpty then head else .col [head, .indent (.col parts 4)] 4
+  -- The name is the actual editable spelling line, not a duplicate title.
+  -- Quiet the kind token and make the existing name the visual anchor;
+  -- its font/advance/caret geometry remains the ordinary editable metric.
+  let head := .row ([heading.getD (t (shown look Kinds.def_) .sourceMeta)] ++ name)
+  if parts.isEmpty then head else .col [head, .rule, .indent (.col parts 6)] 6
 
 /-- A notebook: its entries; one with no list of them, as a field. -/
 def notebook (path : Path) (fields : List (CellId × Value)) : Form :=
@@ -833,11 +841,20 @@ def codeCall (path : Path) (fields syntaxFields : List (CellId × Value)) (fn : 
         application look w path fields syntaxFields head params
   let body : Form :=
     if let some layoutName := layoutSourceName? fn params then
-      let constructor := token layoutName .keyword
+      -- Structural containers anchor the reading order; leaf styling
+      -- operators are secondary to their literal or reference payload.
+      let tone := if fn == Builtin.Layout.column || fn == Builtin.Layout.either then Face.sourceHeadingKeyword
+        else if fn == Builtin.Layout.faint || fn == Builtin.Layout.words || fn == Builtin.Layout.heading then Face.dim
+        else Face.keyword
+      let constructor := token layoutName tone
       match params with
       | [children] =>
         if fn == Builtin.Layout.column || fn == Builtin.Layout.either then
-          .col [constructor, .indent (at_ w path fields children)] 3
+          .col [constructor, .indent (at_ w path fields children)] 4
+        else if fn == Builtin.Layout.part && (valueOf fields children matches some (.cell _)) then
+          -- The quiet outline encloses the real argument slot. It is not
+          -- a copied label, and the original cell reference remains the target.
+          .row [constructor, .space 4, .border (at_ w path fields children)]
         else application look w path fields syntaxFields constructor params
       | _ => application look w path fields syntaxFields constructor params
     else ordinary ()
@@ -955,10 +972,11 @@ def shape (l : Label) : Form :=
     if w.preset == .raw then value look w l
     else
       -- A record's name, typed in place; without one, `missing` in its place.
-      let codeName := owner.any fun k => k != LeanData.block && registeredActive look w.preset k
+      let codeName := owner.any fun k => k != LeanData.block && k != Kinds.def_ && registeredActive look w.preset k
+      let kindName := owner.any fun k => k == Kinds.def_ && registeredActive look w.preset k
       let bare (text : String) : Form :=
         if codeName then identifier text (.line l.path text .binding)
-        else .line l.path text (if missing == "section" then .ink else .name)
+        else .line l.path text (if missing == "section" || kindName then .ink else .name)
       match editingAt w l.path .edge, editingAt w l.path .pending with
       | some (typed, _), _ => occ w l.path .value (bare typed)
       | _, some (typed, _) => occ w l.path .hole (bare typed)

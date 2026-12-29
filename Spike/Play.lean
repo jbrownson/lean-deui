@@ -2349,7 +2349,7 @@ private def checkProjectionStarter (check : Bool → String → IO Unit) (text :
   let raw ← play blank (r#"%1100,760 <tab> <enter> "Trail <space> survey <enter> <enter> { "# ++
     r#"stop <enter> "Creek <space> crossing <enter> <enter> minutes <enter> 30 <enter> "# ++
     r#"<enter> gear <enter> [ "Tripod <enter> <enter> "Tape <enter> <c-u> <c-u>"#)
-  check (!raw.m.can .createProjectionStarter && raw.m.can .defineKind)
+  check (!raw.m.can .createProjectionStarter && !raw.m.can .editKindBeside && raw.m.can .defineKind)
     "An untyped record has no reusable projection to create; kind creation remains explicit"
   let kinded ← play raw "<c-s-d> Stop <enter>"
   let some first := kinded.m.selection.map (·.path) | throw (IO.userError "No first instance")
@@ -2422,6 +2422,94 @@ private def checkProjectionStarter (check : Bool → String → IO Unit) (text :
     made.m.at? (thirdPath ++ [.key stop]) == some (.text "Overlook"))
     s!"Third instance can be authored through the starter's actual linked parts: {text made}"
 
+  -- Pair the real definition with the existing live instances. The
+  -- other pane must change while the kind source remains actively edited.
+  let roomy ← play made "%1800,1100"
+  let some kindFocus := roomy.m.kindBesideTarget? | throw (IO.userError "Missing actual paired kind target")
+  check (kindFocus.place == ⟨.cell id, []⟩) "Paired authoring addresses the original local kind"
+  let pairedMenu ← play roomy "<s-f10>"
+  let some pairedRow := (pairedMenu.m.contextMenu?.map Menu.commands).getD [] |>.findIdx? (· == .editKindBeside)
+    | throw (IO.userError "Missing paired kind contextual action")
+  let paired ← click pairedMenu (.menu (Menu.entryTag + pairedRow))
+  check (paired.m.otherFocus == some kindFocus && paired.m.split == some (.all,false) &&
+    sameDocument paired.m.doc roomy.m.doc && paired.m.selection == roomy.m.selection &&
+    paired.m.focus == roomy.m.focus && paired.m.undo.length == roomy.m.undo.length &&
+    paired.m.redo.length == roomy.m.redo.length && paired.m.dirty == roomy.m.dirty &&
+    paired.m.documentRevision == roomy.m.documentRevision && !paired.m.can .editKindBeside)
+    "Opening the adjacent kind is view-only and keeps the actual originating occurrence"
+  let sameShortcut ← play roomy "<c-s-j>"
+  check (sameShortcut.m.otherFocus == paired.m.otherFocus && sameShortcut.m.selection == paired.m.selection &&
+    sameDocument sameShortcut.m.doc paired.m.doc) "Context and keyboard use the same paired target"
+  snap "paired-kind-open" paired
+  let firstInstance ← firstTextPoint paired (.text "Creek crossing")
+  let another ← play paired (tap firstInstance)
+  check (!another.m.can .editKindBeside && another.m.otherFocus == paired.m.otherFocus &&
+    sameDocument another.m.doc paired.m.doc) "A second instance of the same live kind does not create a duplicate source pane"
+  let source ← play paired "<c-s-\\>"
+  check (source.m.focus == some kindFocus && source.m.otherFocus == roomy.m.focus)
+    "Switching to the adjacent pane edits the original local kind"
+  let liveText (w : Boxed.Window) : IO String := do
+    let some layout := w.other | throw (IO.userError "Missing live instance pane")
+    let page : Boxed.Page := ⟨layout.pieces⟩
+    return String.intercalate "\n" ((page.presented (w.viewAt w.otherOrigin)).pieces.flatMap
+      fun piece => plainOf piece.fitted.placed)
+  -- The single heading is still the original editable text line. Keep
+  -- font and caret advance identical while checking the actual write.
+  let namePath := kindFocus.path ++ [.key Kinds.name]
+  let namePoint ← firstTextPoint source (.text "Stop") (· == namePath)
+  let drawnNames := source.presented.placed.flatMap fun (_, piece) =>
+    piece.fitted.placed.leaves.flatMap fun (_, _, shapes) =>
+      shapes.filterMap fun shape =>
+        match shape with
+        | .text _ _ size color words => if words == "Stop" then some (size,color) else none
+        | _ => none
+  check (drawnNames == [(source.look.size, source.look.color .ink)])
+    "One actual name heading uses the same measured editable font size and dark ink, not a duplicate"
+  let nameEdit ← play source (tap namePoint ++ " <c-a> Waypoint <enter>")
+  check (nameEdit.m.at? namePath == some (.text "Waypoint") &&
+    nameEdit.m.undo.length == source.m.undo.length + 1 && nameEdit.m.doc.root == source.m.doc.root &&
+    (nameEdit.m.doc.definition? id).bind (·.field? Kinds.fields) ==
+      (source.m.doc.definition? id).bind (·.field? Kinds.fields))
+    "The actual single kind heading is editable with ordinary text metrics and one history step"
+  let nameUndo ← play nameEdit "<c-z>"
+  check (sameDocument nameUndo.m.doc source.m.doc && (← liveText nameUndo) == (← liveText source))
+    "Undo restores the same kind name and all instance projections"
+  let oldLive ← liveText source
+  check (oldLive.contains "Creek crossing" && oldLive.contains "Ridge junction" &&
+    (oldLive.splitOn "gear: ").length ≥ 3) "Two original instances visible in the inactive pane"
+  let caption ← firstTextPoint source (.text "gear: ")
+  let pairedEdit ← play source (tap caption ++ " <c-a> Kit: <space> <enter>")
+  let freshLive ← liveText pairedEdit
+  check (pairedEdit.m.focus == some kindFocus && pairedEdit.m.doc.root == made.m.doc.root &&
+    pairedEdit.m.doc.definition? id != made.m.doc.definition? id &&
+    (pairedEdit.m.doc.definition? id).bind (·.field? Kinds.fields) ==
+      (made.m.doc.definition? id).bind (·.field? Kinds.fields) &&
+    pairedEdit.m.undo.length == made.m.undo.length+1 &&
+    freshLive.contains "Creek crossing" && freshLive.contains "Ridge junction" &&
+    (freshLive.splitOn "Kit: ").length ≥ 3 && !(freshLive.contains "gear: "))
+    "One ordinary graph edit updates the actual inactive instance projections without changing instance data or fields"
+  snap "paired-kind-live-edit" pairedEdit
+  let pairUndo ← play pairedEdit "<c-z>"
+  check (sameDocument pairUndo.m.doc made.m.doc && (← liveText pairUndo) == oldLive)
+    "Undo in the source pane restores both live instances exactly"
+  let pairRedo ← play pairUndo "<c-s-z>"
+  check (sameDocument pairRedo.m.doc pairedEdit.m.doc && (← liveText pairRedo) == freshLive)
+    "Redo restores the same graph and inactive-pane projection"
+  let pairBack ← play pairRedo "<c-[>"
+  check (pairBack.m.focus == none && pairBack.m.split.isSome &&
+    sameDocument pairBack.m.doc pairedEdit.m.doc) "Back leaves the other pane and document intact"
+  let pairSaved ← play pairBack "<c-\\> <c-s> <c-a> paired-notebook.gid <enter>"
+  let pairReopened ← play pairSaved "<c-n> <c-o> paired-notebook.gid <enter>"
+  check (sameDocument pairReopened.m.doc pairedEdit.m.doc && pairReopened.m.undo.isEmpty &&
+    (text pairReopened).contains "Kit: " && (text pairReopened).contains "Creek crossing")
+    "Ordinary Save/Open preserves the exact paired-authored graph"
+  -- Existing independent pane presets and back history stay intact.
+  let previous ← play roomy "<c-\\>"
+  let existing ← play previous "<c-s-j>"
+  check (existing.m.split == previous.m.split && existing.m.otherFocus == some kindFocus &&
+    sameDocument existing.m.doc previous.m.doc)
+    "Opening beside an existing split preserves its independent preset"
+
   -- The generated layout is simply editable graph source, not a designer.
   let focused ← play made "<c-s-p>"
   check (focused.m.focus.any (·.place == ⟨.cell id, []⟩)) "Edit Kind visits the one original kind source"
@@ -2490,12 +2578,13 @@ private def checkProjectionStarter (check : Bool → String → IO Unit) (text :
     "Reject invalid declarations and preserve unequal identities under equal captions"
   let foreign ← CellId.new
   let imported : Model := {doc := {root := some (Value.ofKind foreign [(gear,.text "Read only")])}, extraLib := ⟨[(foreign, Builtin.kind "External" [gear])]⟩, selection := some {path := []}}
-  check (!imported.can .createProjectionStarter &&
-    !((imported.contextMenu?.map Menu.commands).getD []).contains .createProjectionStarter)
+  check (!imported.can .createProjectionStarter && !imported.can .editKindBeside &&
+    !((imported.contextMenu?.map Menu.commands).getD []).contains .createProjectionStarter &&
+    !((imported.contextMenu?.map Menu.commands).getD []).contains .editKindBeside)
     "Read-only imported kinds cannot receive a starter"
-  let readOnlyAttempt ← play (unseen imported 1000) "<c-s-r>"
-  check (sameDocument readOnlyAttempt.m.doc imported.doc && readOnlyAttempt.m.undo.isEmpty)
-    "Native keyboard starter action on an imported schema is inert"
+  let readOnlyAttempt ← play (unseen imported 1000) "<c-s-r> <c-s-j>"
+  check (sameDocument readOnlyAttempt.m.doc imported.doc && readOnlyAttempt.m.undo.isEmpty && readOnlyAttempt.m.split.isNone)
+    "Native keyboard starter and paired action on an imported schema are inert"
   IO.println "Projection starter: actual native generation, direct kind source, shared references, editable parts, raw fallback, history and persistence passed"
 
 private unsafe def checkLibraryAttach (rt : Run.Runtime) (out : System.FilePath) : IO Unit := do
@@ -2936,6 +3025,16 @@ private def checkLayoutExpression (check : Bool → String → IO Unit) (text : 
   check (label.y.count < columnHead.y.count && label.x.count < columnHead.x.count &&
     h3.y.count < offers.y.count && columnHead.x.count < 360)
     "Actual kind source places projection under its own label, offers below it, not after a multiline row"
+  let sourceTokens := source.presented.placed.flatMap fun (_, piece) =>
+    piece.fitted.placed.leaves.flatMap fun (_, _, shapes) =>
+      shapes.filterMap fun shape =>
+        match shape with
+        | .text _ _ size color words => some (words,size,color)
+        | _ => none
+  check (sourceTokens.contains ("column", source.d.px 18, source.look.color .sourceHeadingKeyword) &&
+    sourceTokens.contains ("faint", source.look.size, source.look.color .dim) &&
+    sourceTokens.contains ("part", source.look.size, source.look.color .keyword))
+    "Actual structural, styling and live-reference source tokens have distinct measured reading roles"
   snap "27-layout-source-wide" source
   let kindPath := projection ++ [.key Kinds.function]
   let constructor ← play source (tap columnHead)
@@ -3035,8 +3134,15 @@ private def checkLayoutExpression (check : Bool → String → IO Unit) (text : 
   let ordinaryWindow := unseen ordinary 1000
   let alpha ← firstTextPoint ordinaryWindow (.text "Alpha")
   let beta ← firstTextPoint ordinaryWindow (.text "Beta")
+  let ordinaryTokens := ordinaryWindow.presented.placed.flatMap fun (_, piece) =>
+    piece.fitted.placed.leaves.flatMap fun (_, _, shapes) =>
+      shapes.filterMap fun shape =>
+        match shape with
+        | .text _ _ size color words => some (words,size,color)
+        | _ => none
   check (alpha.y == beta.y && Boxed.layoutSourceName? custom [argument] == none &&
-    Boxed.layoutSourceName? Builtin.Layout.column [argument] == none)
+    Boxed.layoutSourceName? Builtin.Layout.column [argument] == none &&
+    !ordinaryTokens.contains ("column", ordinaryWindow.d.px 18, ordinaryWindow.look.color .sourceHeadingKeyword))
     "Same-spelled user functions and wrong parameter identities use ordinary call/list fallback"
 
   -- An incomplete known layout call still exposes its ordinary parameter

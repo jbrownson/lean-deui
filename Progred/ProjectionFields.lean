@@ -258,7 +258,7 @@ theorem notebook (look : CellId → Option Value) (w : Derived.View) (label : De
     refine ⟨i, rfl, ?_⟩
     intro child o h visible
     have atSlot : Visible o ((Boxed.field look w label.path fields.toList key).value.box l kids) := by
-      simpa only [Boxed.field, Boxed.at_, slot, Form.box, h, Option.getD_some] using visible
+      simpa only [Boxed.field, Boxed.fieldWithTone, Boxed.at_, slot, Form.box, h, Option.getD_some] using visible
     have present : ((Derived.ordered look fields.toList).filter (·.1 != Kinds.entries)).isEmpty = false :=
       List.isEmpty_eq_false_iff.mpr (List.ne_nil_of_mem (List.mem_filter.mpr
         ⟨(Derived.ordered_perm look _).mem_iff.mpr stored, by simp [extra]⟩))

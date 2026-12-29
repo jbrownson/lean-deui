@@ -54,9 +54,11 @@ and headless editor tests are not real Cocoa window or GPU validation.
    Return commits a field or value; Tab or the next insertion point moves on.
 3. Select the whole record with **Edit → Select Parent** (Ctrl/Cmd+U, twice
    if inside a list). Choose **Edit → Create Kind from Record…**, name it
-   `Stop`, then **Create Projection from Fields**. **Navigate → Edit Kind
-   Definition** opens its real layout. Change a row/column, caption or editable
-   `part`, then Go Back. Create another entry and choose the new `Stop` record
+   `Stop`, then **Create Projection from Fields**. **Navigate → Edit Kind Beside**
+   opens the same real kind definition next to the instance. Switch to the
+   definition pane and change a row/column, caption or editable `part`; the
+   original instance updates in the other pane. **Edit Kind Definition**
+   remains the single-pane navigation action. Create another entry and choose the new `Stop` record
    offer. Both instances share the kind and layout, but have their own values.
 4. **File → Save As…** writes `.gid`; **File → Open…** reopens it without
    changing identities. Save a suitable notebook, then **File → Attach
@@ -100,7 +102,7 @@ for the complete replayed workflow and validation boundaries.
   the original `.lean`. **File → Export Lean Source…** creates a fresh ordinary
   `.lean` from the authoritative graph without changing its saved identity or
   itself proving that the source checks. See [authoritative Lean](authoritative-lean.md)
-  and [source workspace](native-source-workspace.md). Three real implementation
+  and [source workspace](native-source-workspace.md). Nine real implementation
   modules are GID authorities ([bootstrap](repository-bootstrap.md)), not the
   entire editor.
 
