@@ -9,7 +9,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   native:
-    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dot/complete-progred' || github.ref == 'refs/heads/dot/native-authoring-release' || github.ref == 'refs/heads/dot/direct-native-release'
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dot/complete-progred' || github.ref == 'refs/heads/dot/native-authoring-release' || github.ref == 'refs/heads/dot/direct-native-release' || github.ref == 'refs/heads/dot/general-direct-gid'
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     env:
@@ -78,7 +78,8 @@ jobs:
           mkdir -p "$work/Progred" "$work/.lake/build/lib" "$work/evidence/editor" "$work/evidence/natural"
           cp -a "$base/.lake/build/lib/lean" "$work/.lake/build/lib/lean"
           test ! -e Progred/Toolpaths.lean
-          cp .lake/build/gid-source/Progred/Toolpaths.lean "$work/Progred/Toolpaths.lean"
+          test ! -e .lake/build/gid-source/Progred/Toolpaths.lean
+          "$base/.lake/build/bin/progred_lean" export Progred/Toolpaths.lean.gid "$work/Progred/Toolpaths.lean"
           cd "$work"
           cli="$base/.lake/build/bin/progred_lean"
           editor="$base/.lake/build/bin/lean_authoritative_check"
@@ -644,7 +645,8 @@ jobs:
           test "$(cat "$direct_work/direct-normal-verified.txt")" = true
           mkdir -p "$out/direct-native"
           cp "$direct_work/direct-normal-verified.txt" "$direct_work/unbound.log" "$direct_work/no-op.log" "$direct_work/no-build.log" "$direct_work/initial-output-hashes.txt" "$out/direct-native/"
-          python3 -u tests/repository_colors_direct_parity.py --out "$PWD/.lake/build/direct-native-parity" 2>&1 | tee "$out/direct-native/stock-direct-parity.log"
+          python3 -u tests/repository_direct_parity.py --out "$PWD/.lake/build/direct-native-parity" 2>&1 | tee "$out/direct-native/stock-direct-parity.log"
+          cp "$PWD/.lake/build/direct-native-parity/verified.json" "$out/direct-native/all-eight-parity.json"
           python3 -u tests/repository_colors_bootstrap_test.py --edited-gid "$work/physical/Colors-typed.lean.gid" --invalid-boundary "$work/physical/NumericMath-invalid-boundary.lean.gid" --out "$out/repository-colors"
           # Exercise the actual staged exporter root and independent native link
           # fixed point; changed exporter behavior must block even warm direct Colors.

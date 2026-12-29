@@ -14,6 +14,7 @@ ap.add_argument('--out',required=True,type=Path)
 a=ap.parse_args()
 physical=a.physical.resolve(); out=a.out.resolve(); out.mkdir(parents=True,exist_ok=False)
 b=root/'.lake/build'; exe=b/'bin'; lib=b/'lib/lean'; generated=b/'gid-source/Progred'
+snapshots=b/'gid-direct-input/Progred'
 modules=('OrbitCamera','Toolpaths')
 paths={m:root/f'Progred/{m}.lean.gid' for m in modules}
 saved={'OrbitCamera':physical/'OrbitCamera-edited.lean.gid','Toolpaths':physical/'Toolpaths.lean.gid'}
@@ -47,12 +48,13 @@ run('native-original',[probe,'original'])
 for m in modules:
     run('direct-original-'+m,[cli,'check',paths[m],'--trusted'])
     run('export-'+m,[cli,'export',paths[m],out/f'{m}-original.lean'])
-    assert (out/f'{m}-original.lean').read_bytes()==(generated/f'{m}.lean').read_bytes()
+    assert not (generated/f'{m}.lean').exists()
+    assert (snapshots/f'{m}.lean.gid').read_bytes()==original[m]
     # Native Save uses the stable bounded alias writer. A real single
     # spelling edit must be a one-line *graph* diff as well as source diff.
     diff(m,original[m],new[m],'graph')
     run('export-edited-'+m,[cli,'export',saved[m],out/f'{m}-edited.lean'])
-    base=(generated/f'{m}.lean').read_bytes();old,newtext=replacements[m]
+    base=(out/f'{m}-original.lean').read_bytes();old,newtext=replacements[m]
     assert base.count(old)==1
     after=(out/f'{m}-edited.lean').read_bytes();assert after==base.replace(old,newtext)
     diff(m,base,after,'ordinary')
@@ -63,11 +65,15 @@ run('no-op',targets);assert all(stamp(p)==initial[m] for m,p in tracked.items())
 try:
     install('OrbitCamera',new['OrbitCamera'])
     run('orbit-edit',targets);run('native-orbit',[probe,'orbit'])
+    assert (snapshots/'OrbitCamera.lean.gid').read_bytes()==new['OrbitCamera']
+    assert not (generated/'OrbitCamera.lean').exists()
     assert stamp(tracked['OrbitCamera'])[0]!=initial['OrbitCamera'][0]
     assert stamp(tracked['camera-consumer'])[1]!=initial['camera-consumer'][1]
     assert all(stamp(tracked[m])==initial[m] for m in ['Toolpaths','path-consumer','additive-consumer','unrelated'])
     install('Toolpaths',new['Toolpaths'])
     run('toolpaths-edit',targets);run('native-both',[probe,'both'])
+    assert (snapshots/'Toolpaths.lean.gid').read_bytes()==new['Toolpaths']
+    assert not (generated/'Toolpaths.lean').exists()
     assert stamp(tracked['Toolpaths'])[0]!=initial['Toolpaths'][0]
     assert all(stamp(tracked[m])[1]!=initial[m][1] for m in ['path-consumer','additive-consumer'])
     assert stamp(tracked['unrelated'])==initial['unrelated']
@@ -103,6 +109,8 @@ finally:
     for m,data in original.items():install(m,data)
     run('restore',targets);run('native-restored',[probe,'original'])
 assert all(p.read_bytes()==original[m] for m,p in paths.items())
+assert all((snapshots/f'{m}.lean.gid').read_bytes()==original[m] and
+    not (generated/f'{m}.lean').exists() for m in modules)
 assert all(p.read_bytes()==x for p,x in other.items())
 assert all(stamp(tracked[m])[0]==initial[m][0] for m in ['OrbitCamera','Toolpaths','native'])
 print('Verified two actual repository GID authorities, exact one-line native Save diffs, mixed proof/artifact/link behavior, restoration and unchanged other authorities.')

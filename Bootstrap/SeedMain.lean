@@ -10,6 +10,18 @@ open Lean Progred Progred.LeanSyntax Progred.LeanCompile Progred.LeanAuthoritati
 
 namespace Bootstrap.SeedMain
 
+/-- The current Stage1 root imports only the approved textual validator.
+Reject a new import edge before stock header discovery can recursively try
+to build the very downstream direct compiler this root must authorize. -/
+private def checkStage1Header (m : DecodedModule) (allowFixtureImports : Bool := false) : IO Unit := do
+  check (m.header.isOfKind ``Parser.Module.header) "Malformed Stage1 header"
+  let header : Elab.HeaderSyntax := ⟨m.header⟩
+  check (!header.isModule && header.imports.all (fun i =>
+    let n := i.module.toString
+    i.module == `Progred.LeanAuthoritative || i.module == `Init ||
+      (allowFixtureImports && ["Init", "Lean", "Std"].any (fun rootName => n == rootName || n.startsWith (rootName ++ ".")))))
+    "Stage1 root imports outside the approved textual validator closure"
+
 /-- Shared validation path is available to negative controls. It emits no
 source if identity, sealed compiler Syntax or contextual number checks fail. -/
 def validatedSource (input output expectedModule : String) : IO Unit := do
@@ -23,6 +35,7 @@ def validatedSource (input output expectedModule : String) : IO Unit := do
   check (LeanData.isAuthoritative doc) "Unsupported seed compiler graph"
   let m ← getOK (decodeEditor doc)
   check (m.moduleName.toString == expectedModule) "Wrong logical seed module"
+  if expectedModule == "Progred.LeanBuildMain" then checkStage1Header m
   validateNumericTokens m
   IO.FS.writeBinFile output m.decoded.source.toUTF8
 
@@ -40,6 +53,7 @@ unsafe def checkStage1Root (input : String) : IO Unit := do
   check (LeanData.isAuthoritative doc) "Unsupported Stage1 compiler graph"
   let m ← getOK (decodeEditor doc)
   check (m.moduleName == `Progred.LeanBuildMain) "Direct seed validation restricted to Stage1 root"
+  checkStage1Header m true
   let compiled ← compileDecoded m
   requireNoErrors compiled.messages "Stage1 stored Syntax did not elaborate"
   IO.println s!"Stage0 direct-checked actual Stage1 root: {m.commands.size} commands; token, AST and kernel elaboration validated; no source reparse."

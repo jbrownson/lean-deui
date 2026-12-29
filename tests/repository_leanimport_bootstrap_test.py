@@ -16,6 +16,8 @@ physical=a.physical.resolve()
 b=root/'.lake/build'; lib=b/'lib/lean'; exe=b/'bin'
 authority=root/'Progred/LeanImport.lean.gid'
 generated=b/'gid-source/Progred/LeanImport.lean'
+snapshot=b/'gid-direct-input/Progred/LeanImport.lean.gid'
+canonical=snapshot.with_suffix(snapshot.suffix+'.canonical')
 native=exe/'native_source_workspace_check'
 original=authority.read_bytes()
 edited=(physical/'LeanImport-edited.lean.gid').read_bytes()
@@ -69,8 +71,9 @@ run('native-original',[native,'--leanimport-linked-probe','72'])
 run('direct-original',cli+['check',authority,'--trusted'])
 run('export-original',cli+['export',authority,out/'original.lean'])
 run('export-edited',cli+['export',physical/'LeanImport-edited.lean.gid',out/'edited.lean'])
-base=generated.read_bytes()
-assert base==(out/'original.lean').read_bytes()
+base=(out/'original.lean').read_bytes()
+assert not generated.exists() and snapshot.read_bytes()==original
+canonical_before=stamp(canonical)
 assert base.count(b'first.take 72')==1
 assert (out/'edited.lean').read_bytes()==base.replace(b'first.take 72',b'first.take 40')
 diff(original,edited,'graph')
@@ -89,10 +92,14 @@ assert all(stamp(p)==initial[k] for k,p in tracked.items())
 try:
     install(original+b'\n')
     run('format-only',targets)
-    assert generated.read_bytes()==base
+    assert not generated.exists() and snapshot.read_bytes()==original+b'\n'
+    assert stamp(canonical)==canonical_before
     assert all(stamp(p)==initial[k] for k,p in tracked.items())
     install(edited)
     run('graph-edit',targets)
+    assert not generated.exists() and snapshot.read_bytes()==edited
+    run('export-built-edit',cli+['export',authority,out/'built-edit.lean'])
+    assert (out/'built-edit.lean').read_bytes()==(out/'edited.lean').read_bytes()
     run('native-edited',[native,'--leanimport-linked-probe','40'])
     assert all(stamp(tracked[k])[1]!=initial[k][1] for k in ['reader','capture','workspace','native'])
     assert all(stamp(tracked[k])==initial[k] for k in ['unrelated','seed','stage1'])
@@ -113,7 +120,9 @@ finally:
     run('native-restored',[native,'--leanimport-linked-probe','72'])
 assert authority.read_bytes()==original
 assert all(p.read_bytes()==v for p,v in other.items())
-assert generated.read_bytes()==base
+assert not generated.exists() and snapshot.read_bytes()==original
+run('export-restored',cli+['export',authority,out/'restored.lean'])
+assert (out/'restored.lean').read_bytes()==base
 assert all(stamp(tracked[k])[0]==initial[k][0] for k in tracked)
 (out/'verified.txt').write_text('true\n')
 print('Verified actual LeanImport graph-only native Save, one-line identity-preserving diffs, format-only no-op, mixed direct and stock proofs, actual linked fallback behavior, exact restoration.')

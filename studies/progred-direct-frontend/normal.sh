@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Disposable Linux hosted check for the one direct GID module under STOCK Lake.
+# Disposable Linux hosted check of direct GID corruption, race and native palette behavior under ordinary Lake.
 set -euo pipefail
 test "$#" = 2
 edited="$(realpath "$1")"
@@ -17,6 +17,7 @@ virtual="$b/gid-source/Progred/Colors.lean"
 snapshot="$b/gid-direct-input/Progred/Colors.lean.gid"
 header="$snapshot.header.json"
 headerSeal="$header.seal"
+canonical="$snapshot.canonical"
 attempts="$lib/Progred/Colors.trace.direct-seal.attempts"
 receipt="$lib/Progred/Colors.trace.direct-seal"
 probe="$b/bin/repository_colors_probe"
@@ -44,7 +45,7 @@ build() {
   cmp "$graph" "$snapshot"
 }
 build initial
-test -s "$headerSeal" && test -s "$receipt" && test -s "$attempts"
+test -s "$headerSeal" && test -s "$receipt" && test -s "$attempts" && test -s "$canonical"
 test -s "$probe"
 "$probe" original | tee "$out/native-original.json"
 python3 - "$out/native-original.json" <<'PY'
@@ -70,7 +71,7 @@ example : Progred.Editor.paper = 0xFCFBF8 := rfl
 #guard Progred.Editor.color .ink == 0x252F2C
 EOF
 LEAN_PATH="$lib" lean "$out/Consumer.lean"
-tracked=("$snapshot" "$header" "$headerSeal" "$header.attempts" "$receipt" "$attempts" "${outputs[@]}" \
+tracked=("$snapshot" "$header" "$headerSeal" "$canonical" "$header.attempts" "$receipt" "$attempts" "${outputs[@]}" \
   "$b/ir/Progred/Colors.setup.json" "$b/ir/Progred/Colors.c.o.export" "$probe" "$lib/Progred/Form.olean" "$lib/Progred/CAD.olean")
 stamp() {
   python3 - "$@" <<'PY'
@@ -91,33 +92,39 @@ test "$(wc -l < "$header.attempts")" = 1
 stamp "$lib/Progred/CAD.olean" > "$out/unrelated-stamp.txt"
 # Each corruption/deletion is repaired from exact graph input, not from
 # stale receipts or regenerated text. Check same actual native behavior.
-for f in "${outputs[@]}" "$receipt" "$header" "$snapshot" "$b/ir/Progred/Colors.setup.json"; do
+for f in "${outputs[@]}" "$receipt" "$header" "$snapshot" "$canonical" "$b/ir/Progred/Colors.setup.json"; do
   echo "Corrupting only $f"
   printf 'corruption\n' >> "$f"
   build "corrupt-$(basename "$f")"
   sha256sum -c "$out/stock-reference.sha256"
 done
-for f in "${outputs[@]}" "$receipt" "$headerSeal" "$b/ir/Progred/Colors.setup.json"; do
+for f in "${outputs[@]}" "$receipt" "$headerSeal" "$canonical" "$b/ir/Progred/Colors.setup.json"; do
   echo "Deleting only $f"
   rm "$f"
   build "delete-$(basename "$f")"
   sha256sum -c "$out/stock-reference.sha256"
 done
-# Graph formatting alone conservatively recompiles direct input, but outputs
-# and downstream hashes must agree. No false semantic cache claim.
+# Formatting updates the raw receipt but retains exact canonical graph
+# identity. The compiler and every semantic downstream artifact stay cached.
 cp "$graph" "$out/format.lean.gid"
 printf '\n' >> "$out/format.lean.gid"
-stamp "$lib/Progred/Form.olean" "$b/ir/Progred/Colors.c.o.export" "$probe" > "$out/format-downstream-before.txt"
+stamp "${outputs[@]}" "$canonical" "$lib/Progred/Form.olean" "$b/ir/Progred/Colors.c.o.export" "$probe" > "$out/format-downstream-before.txt"
+compileBefore="$(wc -l < "$attempts")"
+headerBefore="$(wc -l < "$header.attempts")"
 installGraph "$out/format.lean.gid"
 build graph-format
+test "$(wc -l < "$attempts")" = "$compileBefore"
+test "$(wc -l < "$header.attempts")" = "$((headerBefore+1))"
 sha256sum -c "$out/stock-reference.sha256"
-stamp "$lib/Progred/Form.olean" "$b/ir/Progred/Colors.c.o.export" "$probe" > "$out/format-downstream-after.txt"
+stamp "${outputs[@]}" "$canonical" "$lib/Progred/Form.olean" "$b/ir/Progred/Colors.c.o.export" "$probe" > "$out/format-downstream-after.txt"
 cmp "$out/format-downstream-before.txt" "$out/format-downstream-after.txt"
 # Snapshot race: change the original after the real direct compiler's
 # attempt log increments, before it can publish the receipt. Bounded poll.
 installGraph "$out/original.lean.gid"
 build restored-for-race
 installGraph "$out/format.lean.gid"
+# Force an artifact compile independently of the formatting-only change.
+rm "$receipt"
 before="$(wc -l < "$attempts")"
 lake build "${targets[@]}" > "$out/race.log" 2>&1 &
 pid=$!
@@ -134,7 +141,10 @@ done
 if wait "$pid"; then raceStatus=0; else raceStatus=$?; fi
 cat "$out/race.log"
 test "$changed" = 1 && test "$raceStatus" != 0
-grep -F 'Direct GID snapshot or setup changed during compilation; retry' "$out/race.log"
+# The synchronized mutation may win before the compiler's initial byte
+# comparison or later while elaborating. Both must fail closed with their
+# precise authority mismatch diagnostic; the receipt must remain absent.
+grep -E 'Snapshot differs from canonical GID authority|Direct GID snapshot or (authority changed; retry|setup changed during compilation; retry)' "$out/race.log"
 test ! -e "$receipt"
 # Now the genuine UI-edited graph must be compiled natively by ordinary Lake.
 build actual-edited

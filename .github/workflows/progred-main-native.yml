@@ -23,7 +23,7 @@ on:
       - 'tools/**'
       - 'tests/repository_authoring_bootstrap_test.py'
       - 'tests/repository_colors_bootstrap_test.py'
-      - 'tests/repository_colors_direct_parity.py'
+      - 'tests/repository_direct_parity.py'
       - 'studies/progred-direct-frontend/**'
       - 'studies/progred-staged-root/**'
       - 'Bootstrap/**'

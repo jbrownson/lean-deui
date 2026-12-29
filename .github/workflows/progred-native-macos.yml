@@ -48,7 +48,7 @@ on:
       - 'Bootstrap/**'
       - 'studies/progred-lean-check/**'
       - 'tests/native_lean_export.sh'
-      - 'tests/repository_colors_direct_parity.py'
+      - 'tests/repository_direct_parity.py'
       - 'scripts/native-lean-check-test.sh'
   workflow_dispatch:
   workflow_call:
@@ -56,7 +56,7 @@ permissions:
   contents: read
 jobs:
   macos-native:
-    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dot/complete-progred' || github.ref == 'refs/heads/dot/native-authoring-release' || github.ref == 'refs/heads/dot/direct-native-release'
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dot/complete-progred' || github.ref == 'refs/heads/dot/native-authoring-release' || github.ref == 'refs/heads/dot/direct-native-release' || github.ref == 'refs/heads/dot/general-direct-gid'
     runs-on: macos-15
     timeout-minutes: 50
     env:
@@ -238,20 +238,22 @@ jobs:
           cmp Progred/ProjectionFields.lean "$work/ProjectionFields.lean"
           .lake/build/bin/progred_lean check "$work/reader.gid" --trusted 2>&1 | tee evidence/source-direct-check.txt
           # The same normal launcher built real repository GID authorities.
-          for mod in Scrub Completion Colors OrbitCamera Toolpaths LeanBuildMain LeanImport; do
+          for mod in Scrub Completion Colors OrbitCamera Toolpaths LeanBuildMain LeanImport KindAuthoring ProjectionStarter; do
             test ! -e "Progred/$mod.lean"
             .lake/build/bin/progred_lean export "Progred/$mod.lean.gid" "$work/$mod-export.lean"
-            if [ "$mod" = Colors ]; then
-              test ! -e .lake/build/gid-source/Progred/Colors.lean
-              .lake/build/bin/gid_build_export Progred/Colors.lean.gid "$work/Colors-verified-export.lean" Progred.Colors
-              cmp "$work/Colors-export.lean" "$work/Colors-verified-export.lean"
-            else
+            if [ "$mod" = LeanBuildMain ]; then
               test -s ".lake/build/gid-source/Progred/$mod.lean"
               cmp "$work/$mod-export.lean" ".lake/build/gid-source/Progred/$mod.lean"
+            else
+              test ! -e ".lake/build/gid-source/Progred/$mod.lean"
+              cmp "Progred/$mod.lean.gid" ".lake/build/gid-direct-input/Progred/$mod.lean.gid"
+              .lake/build/bin/gid_build_export "Progred/$mod.lean.gid" "$work/$mod-verified-export.lean" "Progred.$mod"
+              cmp "$work/$mod-export.lean" "$work/$mod-verified-export.lean"
             fi
             .lake/build/bin/progred_lean check "Progred/$mod.lean.gid" --trusted 2>&1 | tee "evidence/bootstrap-$mod-direct-check.txt"
           done
-          python3 -u tests/repository_colors_direct_parity.py --out "$PWD/.lake/build/direct-mac-parity" 2>&1 | tee evidence/direct-native-parity.txt
+          python3 -u tests/repository_direct_parity.py --out "$PWD/.lake/build/direct-mac-parity" 2>&1 | tee evidence/direct-native-parity.txt
+          cp "$PWD/.lake/build/direct-mac-parity/verified.json" evidence/all-eight-parity.json
           test ! -e .lake/build/gid-source/Progred/Colors.lean
           grep -F 'No source reparse' evidence/source-direct-check.txt
           check_work="$(mktemp -d "$RUNNER_TEMP/progred-native-check.XXXXXX")"

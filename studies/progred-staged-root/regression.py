@@ -26,7 +26,8 @@ attempts=Path(str(receipt)+'.attempts')
 old=src.read_bytes();source=(out/'LeanBuildMain.review.lean').read_bytes()
 other={p:p.read_bytes() for p in (root/'Progred').glob('*.lean.gid') if p!=src}
 rows=[]
-targets=['lake','build','repository_colors_probe','+Progred.Scrub:olean']
+direct_mods=sorted(p.name.removesuffix('.lean.gid') for p in other)
+targets=['lake','build','repository_colors_probe',*[f'+Progred.{m}:olean' for m in direct_mods]]
 def run(name,cmd,error=None,env=None):
  print('==',name,flush=True);t=time.monotonic()
  p=subprocess.run(list(map(str,cmd)),env=env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
@@ -50,6 +51,18 @@ paths.update({'colors-snapshot':colors,'colors-header':header,'colors-header-sea
               'colors-header-attempts':header_attempts,'colors-receipt':receipt,'colors-attempts':attempts})
 colors_cache=['colors-snapshot','colors-header','colors-header-seal','colors-header-attempts',
               'colors-receipt','colors-attempts']
+all_direct=[]
+for m in direct_mods:
+ snapshot=b/f'gid-direct-input/Progred/{m}.lean.gid'
+ receipt_m=b/f'lib/lean/Progred/{m}.trace.direct-seal'
+ for key,path in [('snapshot',snapshot),('header',Path(str(snapshot)+'.header.json')),
+                  ('header-seal',Path(str(snapshot)+'.header.json.seal')),
+                  ('header-attempts',Path(str(snapshot)+'.header.json.attempts')),
+                  ('canonical',Path(str(snapshot)+'.canonical')),('receipt',receipt_m),
+                  ('attempts',Path(str(receipt_m)+'.attempts')),('olean',b/f'lib/lean/Progred/{m}.olean')]:
+  name=f'direct-{m}-{key}';paths[name]=path;all_direct.append(name)
+ assert not (b/f'gid-source/Progred/{m}.lean').exists()
+assert len(direct_mods)==8
 baseline={n:stamp(p) for n,p in paths.items()}
 run('staged-noop',targets)
 assert all(stamp(p)==baseline[n] for n,p in paths.items())
@@ -72,18 +85,24 @@ run('seed-dynamic-negative',[exe/'gid_seed_export','--check-stage1-root',out/'Dy
 run('seed-direct-unknown-type',[exe/'gid_seed_export','--check-stage1-root',out/'LeanBuildMain.bad-type.lean.gid'],
     error='Stage1 stored Syntax did not elaborate')
 run('seed-direct-original',[exe/'gid_seed_export','--check-stage1-root',src])
+run('seed-cycle-negative',[exe/'gid_seed_export','--check-stage1-root',out/'CycleRoot.lean.gid'],
+    error='outside the approved textual validator closure')
 # A warm normal product build with actual bad root type cannot bypass
 # failed compilation using previous downstream artifacts. The old
 # downstream executable may remain on disk, but no successful build or
 # fresh downstream link is reported; the normal launcher stops on error.
 try:
  old_colors_bytes=colors.read_bytes()
+ install((out/'CycleRoot.lean.gid').read_bytes())
+ log=run('staged-cycle-root-warm',targets,error='outside the approved textual validator closure')
+ same_baseline(all_direct)
+ assert 'Direct GID compiler emitted' not in log
  install((out/'LeanBuildMain.bad-type.lean.gid').read_bytes())
  log=run('staged-illegal-root-type-warm',targets,error='missingStage1Type')
  assert colors.read_bytes()==old_colors_bytes
- same_baseline(['colors-olean','scrub-olean','palette-native','seed-exe']+colors_cache)
- assert 'Built Progred.Colors:gid-direct-header' not in log
- assert 'Direct Colors compiler emitted' not in log
+ same_baseline(['colors-olean','scrub-olean','palette-native','seed-exe']+colors_cache+all_direct)
+ assert all(f'Built Progred.{m}:gid-direct-header' not in log for m in direct_mods)
+ assert 'Direct GID compiler emitted' not in log
  assert not colors_virtual.exists()
 finally:
  install(old)
@@ -111,7 +130,7 @@ try:
  install((out/'LeanBuildMain.zero.lean.gid').read_bytes())
  run('staged-root-zero',targets)
  assert seed.read_bytes()==verify.read_bytes()==source.replace(b'return 0',b'return 0x0')
- same_baseline(['colors-olean','scrub-olean','palette-native','seed-exe']+colors_cache)
+ same_baseline(['colors-olean','scrub-olean','palette-native','seed-exe']+colors_cache+all_direct)
  run('palette-after-root-zero',[paths['palette-native'],'original'])
  # Stage0 validates and compiles actual changed root returning 1; Stage1
  # process fails its own export. No successful verification receipt or
@@ -120,17 +139,18 @@ try:
  old_colors_bytes=colors.read_bytes()
  log=run('staged-root-one-warm',targets,error='exited with code 1')
  assert colors.read_bytes()==old_colors_bytes
- same_baseline(['colors-olean','scrub-olean','palette-native','seed-exe']+colors_cache)
+ same_baseline(['colors-olean','scrub-olean','palette-native','seed-exe']+colors_cache+all_direct)
  assert not verify.exists() and not verify.with_suffix(verify.suffix+'.seal').exists()
- colors.unlink()
+ for m in direct_mods:paths[f'direct-{m}-snapshot'].unlink()
  log=run('staged-root-one',targets,error='exited with code 1')
  assert b'return 1' in seed.read_bytes()
  assert 'Stage0 direct-checked actual Stage1 root' in log,log
  assert not verify.exists() and not verify.with_suffix(verify.suffix+'.seal').exists()
- assert not colors.exists()
- same_baseline([n for n in colors_cache if n!='colors-snapshot']+['colors-olean','scrub-olean','palette-native','seed-exe'])
- assert 'Built Progred.Colors:gid-direct-header' not in log
- assert 'Direct Colors compiler emitted' not in log
+ assert all(not paths[f'direct-{m}-snapshot'].exists() for m in direct_mods)
+ same_baseline([n for n in colors_cache if n!='colors-snapshot']+['colors-olean','scrub-olean','palette-native','seed-exe']+
+  [n for n in all_direct if not n.endswith('-snapshot')])
+ assert all(f'Built Progred.{m}:gid-direct-header' not in log for m in direct_mods)
+ assert 'Direct GID compiler emitted' not in log
  assert not colors_virtual.exists()
  # Full validator seed rejects corrupted detached AST, not merely export
  # bytes. User cannot silently change a sealed AST.
