@@ -83,7 +83,7 @@ bdff235be869d464180faa22b36207620fc304fc copy_probe.h
 1f37cbcf54b6174ee3f98c2df5d017bbed25b708 copy_probe.lean
 fdc01579686505c1289d1447151af16b55b2002f inspect_emitted.py
 5a8aa4024cd3b1cc9a325b1363c49a030168589f aggregate_probe.py
-30820257cbad3d39970cab6d40a1b4a31a98099d native_arena_overlay.json
+c7436a4caa981972f5cdb66bb0872457dc397f94 native_arena_overlay.json
 12059974c5a158e04e7b7ba0485d47c663af0da6 native_arena_aggregate.py
 PROBE_FILES
 # Existing verified SDK/toolchain directory supplied by caller; no install
