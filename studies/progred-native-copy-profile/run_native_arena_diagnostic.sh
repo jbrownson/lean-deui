@@ -25,9 +25,21 @@ cleanup() {
 import pathlib,re,sys
 p=pathlib.Path(sys.argv[1])
 if p.exists():
-    for line in p.read_text(errors="replace").splitlines():
-        m=re.search(r"(?:Spike/IdealRevisionCopyProbe\.lean|copy_probe\.[ch]|Progred/IdealTimelineRender\.lean|Progred/NativeRasterWorkspace\.lean|native/field\.c|IdealTimelineRender\.c|NativeRasterWorkspace\.c|IdealRevision\.c|lakefile\.lean):[0-9]+:[0-9]+:\s*(?:fatal )?error:.*",line)
-        if m: print(("Static diagnostic: "+m.group(0))[:300])
+    # Lean/Lake emits both "error: path:line:col: message" and the
+    # compiler-style "path:line:col: error: message". Preserve only exact
+    # allowed source locators and one bounded static diagnostic line.
+    loc=r"(?:Spike/IdealRevisionCopyProbe\.lean|copy_probe\.[ch]|Progred/IdealTimelineRender\.lean|Progred/NativeRasterWorkspace\.lean|native/field\.c|IdealTimelineRender\.c|NativeRasterWorkspace\.c|IdealRevision\.c|lakefile\.lean)"
+    for raw in p.read_text(errors="replace").splitlines():
+        line=re.sub(r"\x1b\[[0-9;]*m","",raw)
+        m=re.search(r"("+loc+r"):(\d+):(\d+):\s*(?:fatal )?error:\s*(.*)",line)
+        if not m:
+            m=re.search(r"(?:fatal )?error:\s*[^\n]*?("+loc+r"):(\d+):(\d+):\s*(.*)",line)
+        if m:
+            path,lineno,col,msg=m.groups()
+            # Do not relay temporary host paths or address-like hex values.
+            msg=re.sub(r"/[^\s:]+/(?:[^\s:]+)","<path>",msg)
+            msg=re.sub(r"0x[0-9a-fA-F]{10,}","<hex>",msg)
+            print(("Static diagnostic: "+path+":"+lineno+":"+col+": error: "+msg)[:300])
     # Never relay arbitrary compiler input or private paths. Classify compiler,
     # linker, and Lake errors, and only name the already public probe helper ABI.
     data=p.read_text(errors="replace")
