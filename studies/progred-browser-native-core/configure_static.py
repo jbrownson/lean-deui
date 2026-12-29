@@ -14,6 +14,9 @@ def configure(base: Path, profile: dict):
             if s.count(old)!=1:raise ValueError('Static tooling anchor drift: '+path+' '+old[:90])
             s=s.replace(old,new,1)
         p.write_text(s)
+    # Only the disposable current-native-core AOT archive uses the measured level.
+    edit('browser-spike/pack.py', [
+      ('compresslevel=1,mtime=0', "compresslevel=6 if kind=='aot' else 1,mtime=0")])
     edit('static-pack/profiles.py', [
       ("PROFILES={'baseline':('odd-squares',),'current':('odd-squares','fidget-cube')}",
        f"NATIVE_CORE_REF={commit!r}\nNATIVE_CORE_TREE={tree!r}\nPROFILES={{'baseline':('odd-squares',),'current':('odd-squares','fidget-cube'),'current-native-core':('odd-squares','fidget-cube')}}"),

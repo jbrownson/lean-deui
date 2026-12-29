@@ -1,7 +1,7 @@
 {
   "profile": "current-native-core",
-  "donorCommit": "e2b8911d6d097285f099ceb4c9659a4fb684f756",
-  "donorTree": "e560093c169fbd55041ebe61ea30f06a77d0de81",
+  "donorCommit": "ca0265a9cf6abdb3817b13a202ce2228d6e3418a",
+  "donorTree": "f7e40e03e16d75e1d0e448262922366e5b7b8b31",
   "fixtureIds": [
     "odd-squares",
     "fidget-cube"
@@ -136,8 +136,56 @@
         "archiveSha256": "c7a468e2bf044b7e2d377a39fb82eb242557a1ce2298ba0d6edb9163c0723c17",
         "entry": "source/Toolpaths.lean"
       }
+    },
+    "Progred/KindAuthoring.lean": {
+      "graphBlob": "a73d38bf2ebaddef9804ff3f227c452678d5eb76",
+      "graphSha256": "11e1652e5a7ab0c9a6b791496aeabf9ac2c3d500ce21e7688a967719f0351435",
+      "graphBytes": 771685,
+      "sourceSha256": "d432b1d0edefaeb97fd129dd12ab0eb5e756c58882ad85ff32fddfff2901f16e",
+      "expectedSourceBytes": 4250,
+      "priorTextCommit": "e2b8911d6d097285f099ceb4c9659a4fb684f756",
+      "priorTextBlob": "2ab61dacc82425a889ee1885cb8215d591901bc9",
+      "nativeCaptureEvidence": {
+        "head": "59dad44b72bae7364bfd80ac063a97f996d388e9",
+        "runId": 52424570019,
+        "artifactId": 18104189490,
+        "archiveSha256": "dc4bc5c35f3a5b34e8786a23c1406ec360229be7d45dc2291ae8f1e629d13ddd",
+        "entry": "KindAuthoring.lean.gid",
+        "sourceManifestEntry": "manifest.json"
+      },
+      "nativeProofEvidence": {
+        "head": "ca0265a9cf6abdb3817b13a202ce2228d6e3418a",
+        "runId": 52433092257,
+        "artifactId": 18108962757,
+        "archiveSha256": "138c6a5aa5556041c413b06f041b4473e9f20551fa966871868352596dabda1c",
+        "entry": "authoritative-evidence/native-source-workspace/repository-authoring/KindAuthoring-original.lean"
+      }
+    },
+    "Progred/ProjectionStarter.lean": {
+      "graphBlob": "652cea49572c2f50b808377a9cb08caa876326dc",
+      "graphSha256": "fdcff8076b1e24a4d411b9f2a452fc9fb31ac871de9308598cbb5328abb04dbf",
+      "graphBytes": 1184204,
+      "sourceSha256": "6405e7ed96832824580bd857f3eec695f8ad2bebf108fca834972d3a5bd77811",
+      "expectedSourceBytes": 5413,
+      "priorTextCommit": "e2b8911d6d097285f099ceb4c9659a4fb684f756",
+      "priorTextBlob": "3c4d7f6b76b2a80f97145c047ca7ea207d0495e8",
+      "nativeCaptureEvidence": {
+        "head": "59dad44b72bae7364bfd80ac063a97f996d388e9",
+        "runId": 52424570019,
+        "artifactId": 18104189490,
+        "archiveSha256": "dc4bc5c35f3a5b34e8786a23c1406ec360229be7d45dc2291ae8f1e629d13ddd",
+        "entry": "ProjectionStarter.lean.gid",
+        "sourceManifestEntry": "manifest.json"
+      },
+      "nativeProofEvidence": {
+        "head": "ca0265a9cf6abdb3817b13a202ce2228d6e3418a",
+        "runId": 52433092257,
+        "artifactId": 18108962757,
+        "archiveSha256": "138c6a5aa5556041c413b06f041b4473e9f20551fa966871868352596dabda1c",
+        "entry": "authoritative-evidence/native-source-workspace/repository-authoring/ProjectionStarter-original.lean"
+      }
     }
   },
-  "authoritySourceEvidence": "All seven pins match actual checked native generated source in scoped cold archive (manifest exact graph blob and SHA256 match donor); Stage1 source byte-equal self-reproduction. OrbitCamera, Toolpaths and LeanImport also independently match exact 73da feature CI artifact. Fresh exact corrected native donor parity remains mandatory.",
-  "blockedOn": "Fresh exact corrected-donor native authority generation parity, Lean32 proofs and real browser acceptance; no runtime verified."
+  "authoritySourceEvidence": "Original seven unchanged verified graph/source pins. KindAuthoring and ProjectionStarter pristine captures match exact previous text source SHA256 and passed native direct/stock/editor integration; fresh nine-source generation parity compulsory.",
+  "blockedOn": "Fresh exact nine-authority donor native generation parity and real browser acceptance; previous seven-authority donor passed run52435938812. No public deployment/license approval."
 }

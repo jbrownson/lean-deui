@@ -35,7 +35,7 @@ jobs:
           tar --zstd -xf "$archive" -C "$RUNNER_TEMP/lean-native" --strip-components=1
           echo "$RUNNER_TEMP/lean-native/bin" >> "$GITHUB_PATH"
           "$RUNNER_TEMP/lean-native/bin/lean" --version
-      - name: Actual exact pinned donor, seven source authorities and all native proof roots
+      - name: Actual exact pinned donor, nine source authorities and all native proof roots
         run: |
           set -euo pipefail
           profile=studies/progred-browser-native-core/profile.json
@@ -46,11 +46,11 @@ jobs:
           cd "$RUNNER_TEMP/browser-native-donor"
           test "$(git rev-parse HEAD)" = "$donor"
           test "$(cat lean-toolchain)" = 'leanprover/lean4:v4.34.0'
-          lake build gidStage1Verified +Progred.Scrub:olean +Progred.Completion:olean +Progred.Colors:olean +Progred.OrbitCamera:olean +Progred.Toolpaths:olean +Progred.LeanImport:olean
+          lake build gidStage1Verified +Progred.Scrub:olean +Progred.Completion:olean +Progred.Colors:olean +Progred.OrbitCamera:olean +Progred.Toolpaths:olean +Progred.LeanImport:olean +Progred.KindAuthoring:olean +Progred.ProjectionStarter:olean
           cmp .lake/build/gid-source/Progred/LeanBuildMain.lean .lake/build/gid-stage1-verified/Progred/LeanBuildMain.lean
           .lake/build/bin/gid_seed_export --check-stage1-root Progred/LeanBuildMain.lean.gid
           git rev-parse HEAD HEAD^{tree}
-          for m in Scrub Completion Colors OrbitCamera Toolpaths LeanImport LeanBuildMain; do
+          for m in Scrub Completion Colors OrbitCamera Toolpaths LeanImport LeanBuildMain KindAuthoring ProjectionStarter; do
             test ! -e "Progred/$m.lean"
             git rev-parse "HEAD:Progred/$m.lean.gid"
             sha256sum ".lake/build/gid-source/Progred/$m.lean"
@@ -134,7 +134,7 @@ jobs:
           mkdir -p "$evidence"
           test "$(df -Pk "$RUNNER_TEMP/core-build" | awk 'NR==2 {print $4}')" -gt 640000
           python3 -B "$study" --self-test --scratch "$RUNNER_TEMP/core-build"
-          python3 -B "$study" --archive "$base/browser-spike/library-aot.tar.gz" \
+          python3 -B "$study" --inventory-groups --archive "$base/browser-spike/library-aot.tar.gz" \
             --manifest "$base/browser-spike/manifest-aot.json" \
             --scratch "$RUNNER_TEMP/core-build" > "$evidence/module-compression-study.json"
           cat "$evidence/module-compression-study.json"
@@ -166,6 +166,12 @@ jobs:
           r=json.loads(p.read_text())
           assert r['format']=='progred-module-gzip-study-v1'
           assert [t['level'] for t in r['trials']]==[1,6,9] and all(t['exactRawTar'] for t in r['trials'])
+          # This exact pinned donor's measured AOT module archive must use
+          # level 6, not silently return to the larger level 1 package.
+          assert r['baseline']=={'bytes':171870506,'sha256':'a55cff13ec7d473c1d69fce67bf069d5d8ebd3ef5a19d180250f2649c5276ade'}
+          assert r['rawTar']=={'bytes':401735680,'sha256':'17250217f62759d1056a9a758f53daaa4c935d4e5fdeb5a74209912eda0cfc66'}
+          assert r['inventory']['orderedFileInventorySha256']=='1e0aecf6cf2b6d6287e25118e0a59056ba5586a8a26a32f57320d4c57a917a3c'
+          assert r['trials'][1]['sameCompressedBytesAsBaseline']
           PY
       - uses: actions/upload-artifact@v4
         with:

@@ -2,12 +2,9 @@
 
 This is a new experimental **current-native-core** profile, not a re-pin of the
 existing historical/field/v10/v11 releases. It uses the exact generic native
-source at commit `e2b8911d6d097285f099ceb4c9659a4fb684f756`, tree
-`e560093c169fbd55041ebe61ea30f06a77d0de81`. Re-pin deliberately if the accepted
-native donor changes. Source-only staging uses source digests from independently verified native generation. The prior hosted jobs verified all
-actual runtime roots individually in Lean32, but **no complete runtime-only
-closure, C object set, Wasm link, runtime, browser interaction or release has
-been verified here**.
+source at commit `ca0265a9cf6abdb3817b13a202ce2228d6e3418a`, tree
+`f7e40e03e16d75e1d0e448262922366e5b7b8b31`. Re-pin deliberately if the accepted
+native donor changes. Source-only staging uses source digests from independently verified native generation. The previous seven-authority donor passed actual complete browser acceptance, notice/link inventory and compression study on run 52435938812. The new nine-authority donor requires fresh equivalent verification; no public release is approved.
 Do not use a generated artifact in a public site until every gate below passes
 and its redistribution/notice review is complete. Native is the product.
 
@@ -76,7 +73,8 @@ Use the exact donor checkout, separately from this source-only candidate:
 # This is the real repository GID exporter, not GID JSON reconstructed by Python.
 lake build gidStage1Verified \
   +Progred.Scrub:olean +Progred.Completion:olean +Progred.Colors:olean \
-  +Progred.OrbitCamera:olean +Progred.Toolpaths:olean +Progred.LeanImport:olean
+  +Progred.OrbitCamera:olean +Progred.Toolpaths:olean +Progred.LeanImport:olean \
+  +Progred.KindAuthoring:olean +Progred.ProjectionStarter:olean
 lake build +Progred.Axioms:olean +Progred.Laws:olean +Progred.ActionLaws:olean \
   +Progred.ViewLaws:olean +Progred.SlimChecks:olean +Progred.ExamplesCheck:olean \
   +Progred.LeanEquationEditLaws:olean +Progred.Projection:olean +Progred.ProjectionFields:olean \
@@ -85,8 +83,8 @@ cmp .lake/build/gid-source/Progred/LeanBuildMain.lean \
     .lake/build/gid-stage1-verified/Progred/LeanBuildMain.lean
 .lake/build/bin/gid_seed_export --check-stage1-root Progred/LeanBuildMain.lean.gid
 # Inspect fresh graph blobs and generated source digests; only after verified
-# native CI, verify all seven pinned source digests in profile.json.
-sha256sum .lake/build/gid-source/Progred/{Scrub,Completion,Colors,OrbitCamera,Toolpaths,LeanImport,LeanBuildMain}.lean
+# native CI, verify all nine pinned source digests in profile.json.
+sha256sum .lake/build/gid-source/Progred/{Scrub,Completion,Colors,OrbitCamera,Toolpaths,LeanImport,LeanBuildMain,KindAuthoring,ProjectionStarter}.lean
 # From candidate checkout, staging into a new disposable directory:
 python3 -B studies/progred-browser-native-core/prepare.py \
   --repo "$DONOR" --generated-root "$DONOR/.lake/build/gid-source" \
@@ -96,20 +94,20 @@ python3 -B studies/progred-browser-native-core/test_prepare.py \
   --scratch "$DISPOSABLE_PARENT"
 ```
 
-The seven graph Git identities and raw sizes are pinned in profile.json;
+The nine graph Git identities and raw sizes are pinned in profile.json;
 the first three have unchanged exact historical generated source hashes.
-OrbitCamera, Toolpaths and LeanImport source digests are pinned from exact 73da native CI evidence, artifact 18094760046 (ZIP SHA-256 af3bcc2cb62b1d1569a0007c64517b5c6e7b4f6c40af6e5327c944352ad6daad), where the original exports compare byte-for-byte to generated native compiler inputs and both verification markers are true. All seven graph blobs agree on corrected CNC donor and 73da. LeanBuildMain’s exact generated source is pinned from the prior scoped cold native archive, whose source and self-reproduced Stage1 bytes match and whose manifest binds all seven exact graph hashes. The staged exporter is itself
+OrbitCamera, Toolpaths and LeanImport source digests are pinned from exact 73da native CI evidence, artifact 18094760046 (ZIP SHA-256 af3bcc2cb62b1d1569a0007c64517b5c6e7b4f6c40af6e5327c944352ad6daad), where the original exports compare byte-for-byte to generated native compiler inputs and both verification markers are true. All original seven graph blobs agree on the previous corrected CNC donor and 73da. KindAuthoring and ProjectionStarter are new sole GID authorities; exact captured originals from run 52424570019 match the former e2b ordinary source blobs byte-for-byte, and isolated nine-authority native integration passed run 52433092257. No runtime implementation bytes are changed by this representation migration. LeanBuildMain’s exact generated source is pinned from the prior scoped cold native archive, whose source and self-reproduced Stage1 bytes match and whose manifest binds all seven exact graph hashes. The staged exporter is itself
 now a GID authority. Do not invoke an unverified Stage1 directly, synthesize
 Lean text, or add tracked `.lean` twins. Use Lake's mandatory Stage0 direct
 check and Stage1 self-reproduction receipt above. Verify the actual generated
-source and graph bytes for all seven; the browser closure currently reaches
-five authorities before inspecting their imports (Scrub, Completion, Colors,
-OrbitCamera and Toolpaths), not the source importer or Stage1 exporter. The
-browser host denies both as compiler modules. Fresh corrected-donor output hashes must match all seven pinned source digests before actual CI acceptance. `prepare.py` refuses missing or incorrect source hashes before writing any output. Source-only audit verified exact old compatibility anchors
+source and graph bytes for all nine; the browser closure currently reaches
+seven authorities (Scrub, Completion, Colors, OrbitCamera, Toolpaths,
+KindAuthoring and ProjectionStarter), not the source importer or Stage1 exporter. The
+browser host denies both as compiler modules. Fresh corrected-donor output hashes must match all nine pinned source digests before actual CI acceptance. `prepare.py` refuses missing or incorrect source hashes before writing any output. Source-only audit verified exact old compatibility anchors
 and unchanged production browser tooling except the fail-closed file-create
-stub. Full closure/proof/runtime tests remain pending.
+stub. The previous donor passed; all actual gates must repeat for this exact donor.
 
-## Explicit CI gates (pending actual scheduling)
+## Explicit CI gates (fresh donor required)
 
 1. Exact source/runtime boundary: record donor commit/tree, generated source
    hashes/seals and exact source manifest; fresh native ordinary export and
@@ -154,7 +152,7 @@ stub. Full closure/proof/runtime tests remain pending.
    retain sanitized logs and hashes only; Mac WebKit needs an authorized
    private artifact route or explicit distribution approval.
 
-## Minimum real user acceptance (not yet run)
+## Minimum real user acceptance (repeat for new donor)
 
 * **Graph first:** open Odd squares and use ordinary math edit/evaluation
   (10→14, 165→455), download/Undo and compare exact original GID bytes/scene.
@@ -209,19 +207,21 @@ stub. Full closure/proof/runtime tests remain pending.
 
 `.github/workflows/progred-browser-native-core.yml` is a separate path-filtered
 feature-branch push gate. It neither runs on main/schedules nor changes the
-legacy pinned browser route. Only authorize a feature push after the native
-CNC baseline is promoted. The single Ubuntu runner verifies all seven fresh
+legacy pinned browser route. Only authorize a feature push after the exact native baseline is promoted.
+The single Ubuntu runner verifies all nine fresh
 native source hashes, the staged root direct check, all native proof roots,
 Lean32 actual runtime/C closure, fixed runtime, strict object/link, verified static package and
 production UI tests sequentially. The existing pinned dependency recipes
 run only on an ephemeral runner. No generated Wasm, object/module archives,
-SDK or executable uploads/caches; CI logs record source and release hashes.
+SDK or executable uploads/caches; CI logs record source and release hashes. Only four synthetic fixture screenshots and one bounded measurement report may be uploaded after all tests pass.
 `browser_acceptance.py` uses real DOM keyboard/pointer/download operations and
 passively reads actual Worker Scene packets; math, same-editor blank record,
 kind/projection/peer authoring, CAD density, viewport/orientation and fresh
 DPR2, corrupt critical assets and fresh recovery are required in Chromium
-and Linux WebKit. These new assertions have **not yet run**. Do not weaken
+and Linux WebKit. These assertions passed for the previous donor; the new donor is unverified. Do not weaken
 a failure, silently substitute an older profile, or equate a Linux WebKit
 pass with macOS Safari. Native math/geometry proof parity is still required;
 independent full browser/reference raster equivalence, Safari and public
 release authorization remain separate gates. No public artifact or deployment.
+
+The previous exact donor's actual run 52435938812 verified 14 linked archives, 21 notice entries, the external GMP negative check, and real Chromium/WebKit acceptance. Deterministic gzip level 6 reduced its exact 401735680-byte raw module tar's compressed size from 184089664 to 171870506 bytes (6.64%); level 9 saved only another 2.33 MB at about 100 seconds CPU. This candidate applies level 6 only to the disposable staged AOT module producer; the exact raw tar and ordered member inventory must remain unchanged. Native and legacy packers stay unchanged. Browser screenshot/measurement evidence is not a runtime distribution or project license approval.

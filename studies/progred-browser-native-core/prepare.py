@@ -90,6 +90,10 @@ def main():
             blobs[path]=data
         return blobs[path]
     authorities = PROFILE['authoritySources']
+    found = {path.removesuffix('.gid') for path in entries if path.startswith(PREFIXES) and path.endswith('.lean.gid')}
+    if found != set(authorities):
+        raise SystemExit('Donor authority inventory drift: '+str(sorted(found ^ set(authorities))))
+    authority_inputs = []
     missing = [p for p,pin in authorities.items() if not pin.get('sourceSha256')]
     if missing: raise SystemExit('Fresh verified native authority digests required before staging: '+', '.join(missing))
     generated_root = args.generated_root.resolve()
@@ -98,14 +102,23 @@ def main():
         graph = path+'.gid'
         if path in entries or entries[graph][2]!=pin['graphBlob']:
             raise SystemExit('Authoritative graph identity drift: '+path)
-        read(graph)
+        graph_data=read(graph)
+        if len(graph_data)!=pin['graphBytes'] or ('graphSha256' in pin and sha(graph_data)!=pin['graphSha256']):
+            raise SystemExit('Authoritative graph byte pin drift: '+path)
         source=generated_root/path
         if source.is_symlink() or not source.is_file() or not source.resolve().is_relative_to(generated_root):
             raise SystemExit('Missing or unsafe native generated authority source: '+path)
         data=source.read_bytes()
-        if sha(data)!=pin['sourceSha256']:
+        if sha(data)!=pin['sourceSha256'] or len(data)!=pin['expectedSourceBytes']:
             raise SystemExit('Native generated authority source mismatch: '+path)
+        if 'priorTextCommit' in pin:
+            oid=git('rev-parse',pin['priorTextCommit']+':'+path).decode().strip()
+            if oid!=pin['priorTextBlob'] or git('cat-file','blob',oid)!=data:
+                raise SystemExit('Graph authority changed prior text source: '+path)
         authority_bytes[path]=data
+        authority_inputs.append({'path':path,'graphBlob':pin['graphBlob'],'graphSha256':sha(graph_data),
+                                 'graphBytes':len(graph_data),'sourceSha256':sha(data),'sourceBytes':len(data),
+                                 'priorTextParity':'priorTextCommit' in pin})
     def source_bytes(path):
         return authority_bytes[path] if path in authority_bytes else read(path)
     modules = {p.removesuffix('.lean').replace('/','.'):p for p in entries
@@ -123,6 +136,8 @@ def main():
         for line in IMPORTS.findall(source_bytes(modules[m]).decode()):
             for dep in line.split(): visit(dep, selected)
     for m in ROOTS: visit(m, selected)
+    for item in authority_inputs:
+        item['runtimeSelected']=item['path'].removesuffix('.lean').replace('/','.') in selected
     proof_selected=set(selected)
     for m in PROFILE['nativeProofTargets']: visit(m, proof_selected)
     native_only=proof_selected-selected
@@ -247,7 +262,7 @@ def main():
     configure(base,PROFILE)
     compliance=(HERE/'compliance.py').read_bytes()
     (base/'static-pack/compliance.py').write_bytes(compliance)
-    summary={'profile':PROFILE,'sourceFiles':records,'modules':sorted(selected),
+    summary={'profile':PROFILE,'authorityInputs':authority_inputs,'sourceFiles':records,'modules':sorted(selected),
              'runtimeModules':sorted(selected|{'Progred.'+name.removesuffix('.lean') for name in ADAPTERS}),
              'nativeProofOnlySources':[{'module':m,'path':modules[m],'blob':entries[modules[m]][2],
                  'sourceSha256':sha(source_bytes(modules[m]))} for m in sorted(native_only)],

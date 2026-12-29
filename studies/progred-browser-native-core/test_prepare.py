@@ -16,6 +16,15 @@ def main():
         base=dest/'studies/wasm-port'
         m=json.loads((base/'native-core-source-manifest.json').read_text());profile=m['profile']
         assert not m['verifiedRuntime'] and not m['publicationReady']
+        assert len(m['authorityInputs'])==9 and {i['path'] for i in m['authorityInputs']}==set(profile['authoritySources'])
+        for i in m['authorityInputs']:
+            pin=profile['authoritySources'][i['path']]
+            assert i['graphBlob']==pin['graphBlob'] and i['graphBytes']==pin['graphBytes']
+            assert i['sourceSha256']==pin['sourceSha256'] and i['sourceBytes']==pin['expectedSourceBytes']
+        for name in ('KindAuthoring','ProjectionStarter'):
+            i=next(i for i in m['authorityInputs'] if i['path']==f'Progred/{name}.lean')
+            assert i['priorTextParity'] and i['runtimeSelected']
+            assert (base/'project'/i['path']).read_bytes()==(a.generated_root/i['path']).read_bytes()
         assert set(profile['nativeProofTargets'])=={'Progred.Axioms','Progred.Laws','Progred.ActionLaws','Progred.ViewLaws','Progred.SlimChecks','Progred.ExamplesCheck'}
         assert set(profile['nativeProofTargets'])<=set(m['modules'])|set(profile['nativeProofOnlyModules'])
         assert set(profile['nativeProofOnlyModules'])=={f['module'] for f in m['nativeProofOnlySources']}
@@ -99,6 +108,14 @@ def main():
         assert '-Wl,--trace -Wl,-Map,aot-spike/app/native-core-link.map' in (base/'recovery/link-aot-app.sh').read_text()
         assert 'compliance_inputs(root)' in (base/'static-pack/create-archive.py').read_text()
         assert 'pack_notices(z,root,raw,js,modules,fonts)' in (base/'static-pack/pack.py').read_text()
+        # AOT compression is scoped to the staged donor tooling. Other pack
+        # kinds keep level 1, and the pinned original source stays untouched.
+        archive_pack=subprocess.check_output(['git','-C',str(a.repo),'cat-file','blob','42514fd2000ef60227cfeef3038e3b8e2e8f25f2'])
+        old=b'compresslevel=1,mtime=0'
+        assert archive_pack.count(old)==1
+        packed=(base/'browser-spike/pack.py').read_bytes()
+        assert packed==archive_pack.replace(old,b"compresslevel=6 if kind=='aot' else 1,mtime=0",1)
+        ast.parse(packed)
         for f in ['profiles.py','pack.py','create-archive.py','compliance.py']:
             ast.parse((base/'static-pack'/f).read_text())
         sys.path.insert(0,str(base/'static-pack'))
@@ -196,5 +213,10 @@ console.log('Production clipboard block lexical/queued-copy/external/reset smoke
         r=subprocess.run(cmd+['--out',str(pathlib.Path(tmp)/'negative'),'--generated-root',str(bad)],capture_output=True,text=True)
         assert r.returncode!=0 and 'Native generated authority source mismatch' in r.stderr
         assert not (pathlib.Path(tmp)/'negative').exists()
+        shutil.copyfile(a.generated_root/'Progred/Scrub.lean',bad/'Progred/Scrub.lean')
+        with (bad/'Progred/ProjectionStarter.lean').open('ab') as f:f.write(b'\n')
+        r=subprocess.run(cmd+['--out',str(pathlib.Path(tmp)/'negative-authoring'),'--generated-root',str(bad)],capture_output=True,text=True)
+        assert r.returncode!=0 and 'Native generated authority source mismatch' in r.stderr
+        assert not (pathlib.Path(tmp)/'negative-authoring').exists()
         print('Native-core source staging, exact hash/authority guards, 14 negative profile metadata checks, real frontend transform, no old diagnostic/source export, JS/shell syntax PASS; no compiler or runtime claim')
 if __name__=='__main__':main()
