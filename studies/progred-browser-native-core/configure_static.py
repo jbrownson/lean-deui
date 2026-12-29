@@ -51,3 +51,18 @@ def configure(base: Path, profile: dict):
       ("  send(E.key(k,true,E.mods(e)));", "  sendKeyInput(e,E.key(k,true,E.mods(e)));"),
       (" ime.addEventListener('keyup',e=>{const k=E.keyCode(e);if(ready&&k){flushMotion();send(E.key(k,false,E.mods(e)));}});", " ime.addEventListener('keyup',e=>{if(pasteKeyRelease(e))return;const k=E.keyCode(e);if(ready&&k){flushMotion();send(E.key(k,false,E.mods(e)));}});"),
       ("  if(!ready||textBackend!=='browser'||!e.clipboardData)return;\n  e.preventDefault();flushMotion();send([...E.key(118,true,2),...E.key(118,false,2)],'pasteText',{text:e.clipboardData.getData('text/plain')});clear();", "  if(externalPaste(e))clear();")])
+
+
+    # Only the staged native-core packer learns this exact notice profile.
+    # Legacy packers, shipped runtime bytes and the donor checkout are unchanged.
+    edit('static-pack/create-archive.py', [
+      ('from pathlib import Path\n', 'from pathlib import Path\nfrom compliance import compliance_inputs\n'),
+      ('if args.root:\n    observed=', "if profile=='current-native-core':files.extend(compliance_inputs(root))\nif args.root:\n    observed=")])
+    edit('static-pack/pack.py', [
+      ('from profiles import fixture_ids, validate_artifact_profile, transform_editor\n',
+       'from profiles import fixture_ids, validate_artifact_profile, transform_editor\nfrom compliance import pack_notices\n'),
+      ('            modules=p.result()\n', "            modules=p.result()\n            compliance=pack_notices(z,root,raw,js,modules,fonts) if args.profile=='current-native-core' else None\n"),
+      ('        # Pin the exact version + hash in direct worker config.',
+       "        if compliance is not None:desc['compliance']=compliance\n        # Pin the exact version + hash in direct worker config."),
+      ("        (out/'index.html').write_text(", "        notice_link=' <a href=\"wasm-v1/compliance/THIRD_PARTY_NOTICES.txt\">Third-party notices</a>' if compliance is not None else ''\n        (out/'index.html').write_text("),
+      ("Open experimental editor</a>\\n',encoding=", "Open experimental editor</a>'+notice_link+'\\n',encoding=")])

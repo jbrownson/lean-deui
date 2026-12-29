@@ -230,7 +230,10 @@ def main():
     anchor='"$cpp" --no-entry aot-spike/obj/*.o aot-spike/save-stub.o '
     if s.count(anchor)!=1:raise SystemExit('Link anchor drift')
     compile_field='"$cc" -I "$PWD/toolchain-wasm/include" -DLEAN_EMSCRIPTEN -pthread -fwasm-exceptions -O2 -c project/native/field.c -o aot-spike/native-field-browser.o\n'
-    link.write_text(s.replace(anchor,compile_field+anchor+'aot-spike/native-field-browser.o ',1))
+    s=s.replace(anchor,compile_field+anchor+'aot-spike/native-field-browser.o ',1)
+    map_anchor=' -Wl,--start-group '
+    if s.count(map_anchor)!=1:raise SystemExit('Native-core actual link-map anchor drift')
+    link.write_text(s.replace(map_anchor,' -Wl,--trace -Wl,-Map,aot-spike/app/native-core-link.map -Wl,--start-group ',1))
     # One-color wordmark; the old static pack remains untouched in the repo.
     page=base/'browser-spike/editor.html';s=page.read_text()
     anchor='<strong>prog<span>red</span></strong>'
@@ -242,12 +245,15 @@ def main():
         s=s.replace(marker,'',1)
     page.write_text(s)
     configure(base,PROFILE)
+    compliance=(HERE/'compliance.py').read_bytes()
+    (base/'static-pack/compliance.py').write_bytes(compliance)
     summary={'profile':PROFILE,'sourceFiles':records,'modules':sorted(selected),
              'runtimeModules':sorted(selected|{'Progred.'+name.removesuffix('.lean') for name in ADAPTERS}),
              'nativeProofOnlySources':[{'module':m,'path':modules[m],'blob':entries[modules[m]][2],
                  'sourceSha256':sha(source_bytes(modules[m]))} for m in sorted(native_only)],
              'toolFiles':[{ 'path':p,'blob':entries[p][2],'sourceSha256':sha(read(p)),
                  'stagedSha256':sha((out/p).read_bytes())} for p in sorted(tool_paths)],
+             'complianceTool':{'path':'studies/progred-browser-native-core/compliance.py','sourceSha256':sha(compliance)},
              'verifiedRuntime':False,'publicationReady':False}
     (base/'native-core-source-manifest.json').write_text(json.dumps(summary,indent=2,sort_keys=True)+'\n')
     print(json.dumps({'profile':PROFILE['profile'],'donor':commit,'tree':tree,

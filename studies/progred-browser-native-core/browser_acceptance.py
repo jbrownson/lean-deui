@@ -125,12 +125,13 @@ def new_page(browser,url,slug,width,height,dpr=1):
 def report_coverage(label,q):
     print('PASS full normal layout viewport',label,json.dumps(q['geometry'],sort_keys=True),flush=True)
 
-def math(browser,url):
+def math(browser,url,evidence=None):
     p=new_page(browser,url,'odd-squares',1200,850)
     try:
         before=wait(p,('10','165'),False);report_coverage('desktop',before);initial=export(p,'odd-squares')
         hit(p,before,'10');edit(p,'14');changed=wait(p,('14','455'),True,after=before['count']);assert export(p,'odd-squares')!=initial
         p.locator('#cv').focus();key(p,'Control+z');restored=wait(p,('10','165'),False,after=changed['count']);assert export(p,'odd-squares')==initial
+        if evidence is not None:evidence['math-notebook.png']=p.screenshot(type='png',full_page=False)
         p.set_viewport_size({'width':390,'height':844});q=wait(p,('10','165'),False,after=restored['count']);report_coverage('portrait resize',q);assert export(p,'odd-squares')==initial
         p.set_viewport_size({'width':844,'height':390});landscape=wait(p,('10','165'),False,after=q['count']);report_coverage('landscape resize',landscape);assert export(p,'odd-squares')==initial
         print('PASS math physical edit/eval exact GID undo and same live viewport resize',hashlib.sha256(initial).hexdigest(),flush=True)
@@ -214,10 +215,11 @@ def kind(browser,url):
         print('PASS actual blank record, shared kind and projection, exact projection undo/redo, peer record',flush=True)
     finally:p.context.close()
 
-def cad(browser,url):
+def cad(browser,url,evidence=None):
     p=new_page(browser,url,'fidget-cube',1440,1800)
     try:
         q=wait(p,('knurl density','18 diagonal passes'),False,require_raster=True,timeout=420);initial=export(p,'fidget-cube');old=q['rasterHash'];hit(p,q,'5','knurl density');edit(p,'8');r=wait(p,('30 diagonal passes',),True,after=q['count'],require_raster=True,timeout=420);assert r['rasterHash']!=old and export(p,'fidget-cube')!=initial
+        if evidence is not None:evidence['cad-density-8.png']=p.screenshot(type='png',full_page=False)
         p.locator('#cv').focus();key(p,'Control+z');s=wait(p,('18 diagonal passes',),False,after=r['count'],require_raster=True,timeout=420);assert s['rasterHash']==old and export(p,'fidget-cube')==initial
         print('PASS real CNC parameter 5→8, 18→30 paths, changed raster and exact GID/raster undo',flush=True)
     finally:p.context.close()
@@ -236,13 +238,14 @@ def fault(browser,root,path):
 
 def main():
     viewport_predicate_check()
-    a=argparse.ArgumentParser();a.add_argument('--browser',choices=['chromium','webkit'],required=True);a.add_argument('--dist',type=Path,required=True);args=a.parse_args();root=args.dist.resolve();man=next((root/'wasm-v1/runtime').glob('manifest-*.json'));m=json.loads(man.read_text());assert m['profile']=='current-native-core' and not m['ciHarness'] and not m['sourceReader'] and m['wasmInput']=='verified-bytes'
+    a=argparse.ArgumentParser();a.add_argument('--browser',choices=['chromium','webkit'],required=True);a.add_argument('--dist',type=Path,required=True);a.add_argument('--evidence-dir',type=Path,help='Optional successful actual viewport PNGs only');args=a.parse_args();root=args.dist.resolve();man=next((root/'wasm-v1/runtime').glob('manifest-*.json'));m=json.loads(man.read_text());assert m['profile']=='current-native-core' and not m['ciHarness'] and not m['sourceReader'] and m['wasmInput']=='verified-bytes'
+    evidence={} if args.evidence_dir is not None else None
     server,url=serve(root)
     try:
         with sync_playwright() as pw:
             b=getattr(pw,args.browser).launch(headless=True)
             try:
-                math(b,url);kind(b,url);cad(b,url)
+                math(b,url,evidence);kind(b,url);cad(b,url,evidence)
                 paths=['/'+str(man.relative_to(root)),*['/wasm-v1/'+p for p in [m['wasmGzip']['parts'][0]['path'],m['modules']['parts'][0]['path'],m['fonts'][0]['path'],m['fixtures'][0]['path']]]]
                 for path in paths:fault(b,root,path)
                 p=new_page(b,url,'odd-squares',1200,850)
@@ -251,4 +254,14 @@ def main():
                 print('PASS fresh valid runtime after corrupted isolated sessions',args.browser,flush=True)
             finally:b.close()
     finally:server.shutdown();server.server_close()
+    # Keep only real passing UI screenshots, no graph exports or executable
+    # data. Capture bytes stay private/in-memory until all tests have passed.
+    if evidence is not None:
+        assert set(evidence)=={'math-notebook.png','cad-density-8.png'}
+        assert all(data.startswith(b'\x89PNG\r\n\x1a\n') for data in evidence.values())
+        args.evidence_dir.mkdir(parents=True,exist_ok=True)
+        for name,data in evidence.items():
+            file=args.evidence_dir/(args.browser+'-'+name)
+            with file.open('xb') as output:output.write(data)
+            print('PASS actual viewport evidence',file.name,len(data),hashlib.sha256(data).hexdigest(),flush=True)
 if __name__=='__main__':main()

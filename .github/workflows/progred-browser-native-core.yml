@@ -115,6 +115,7 @@ jobs:
           sha256sum -c recovery/source.sha256 --quiet
           python3 browser-spike/prepare-manifests.py --require-aot
           python3 browser-spike/pack.py aot
+          python3 -B static-pack/compliance.py --base "$PWD"
       - name: Immutable production-shaped package, locally verified only
         working-directory: ${{ runner.temp }}/core-build/studies/wasm-port
         run: |
@@ -122,7 +123,21 @@ jobs:
           python3 static-pack/create-archive.py native-core-input.zip
           python3 static-pack/pack.py native-core-input.zip native-core-release --version "native-core-${GITHUB_RUN_ID}-${GITHUB_SHA:0:12}" --profile current-native-core --text-backend browser
           node static-pack/test-loader.mjs native-core-release
+          python3 -B static-pack/compliance.py --dist native-core-release
           sha256sum native-core-input.zip native-core-release/wasm-v1/runtime/manifest-*.json
+      - name: Isolated module archive compression study (no runtime change)
+        run: |
+          set -euo pipefail
+          study=studies/progred-browser-native-core/module_archive_compression_study.py
+          base="$RUNNER_TEMP/core-build/studies/wasm-port"
+          evidence="$RUNNER_TEMP/native-core-evidence"
+          mkdir -p "$evidence"
+          test "$(df -Pk "$RUNNER_TEMP/core-build" | awk 'NR==2 {print $4}')" -gt 640000
+          python3 -B "$study" --self-test --scratch "$RUNNER_TEMP/core-build"
+          python3 -B "$study" --archive "$base/browser-spike/library-aot.tar.gz" \
+            --manifest "$base/browser-spike/manifest-aot.json" \
+            --scratch "$RUNNER_TEMP/core-build" > "$evidence/module-compression-study.json"
+          cat "$evidence/module-compression-study.json"
       - name: Actual production-shaped Chromium and Linux WebKit acceptance
         run: |
           set -euo pipefail
@@ -130,7 +145,39 @@ jobs:
           "$RUNNER_TEMP/core-test-venv/bin/pip" install 'playwright==1.55.0'
           "$RUNNER_TEMP/core-test-venv/bin/python" -m playwright install --with-deps chromium webkit
           for engine in chromium webkit; do
-            "$RUNNER_TEMP/core-test-venv/bin/python" studies/progred-browser-native-core/browser_acceptance.py --browser "$engine" --dist "$RUNNER_TEMP/core-build/studies/wasm-port/native-core-release"
+            "$RUNNER_TEMP/core-test-venv/bin/python" studies/progred-browser-native-core/browser_acceptance.py --browser "$engine" --dist "$RUNNER_TEMP/core-build/studies/wasm-port/native-core-release" --evidence-dir "$RUNNER_TEMP/native-core-evidence"
           done
-      # No artifact upload or cache of generated modules/binaries. All app
-      # bytes stay in this ephemeral runner; only normal CI logs are retained.
+      - name: Verify only safe actual screenshot and compression evidence
+        run: |
+          set -euo pipefail
+          python3 -B - <<'PY'
+          import json, os
+          from pathlib import Path
+          root=Path(os.environ['RUNNER_TEMP'])/'native-core-evidence'
+          pngs={f'{browser}-{fixture}.png' for browser in ('chromium','webkit') for fixture in ('math-notebook','cad-density-8')}
+          report='module-compression-study.json'
+          assert {p.name for p in root.iterdir()}==pngs|{report}
+          for name in pngs:
+              p=root/name
+              assert p.is_file() and not p.is_symlink() and 8<p.stat().st_size<16*1024*1024
+              assert p.read_bytes().startswith(b'\x89PNG\r\n\x1a\n')
+          p=root/report
+          assert p.is_file() and not p.is_symlink() and 0<p.stat().st_size<65536
+          r=json.loads(p.read_text())
+          assert r['format']=='progred-module-gzip-study-v1'
+          assert [t['level'] for t in r['trials']]==[1,6,9] and all(t['exactRawTar'] for t in r['trials'])
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-core-viewport-and-compression-evidence
+          retention-days: 3
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/native-core-evidence/module-compression-study.json
+            ${{ runner.temp }}/native-core-evidence/chromium-math-notebook.png
+            ${{ runner.temp }}/native-core-evidence/chromium-cad-density-8.png
+            ${{ runner.temp }}/native-core-evidence/webkit-math-notebook.png
+            ${{ runner.temp }}/native-core-evidence/webkit-cad-density-8.png
+      # Only the five explicitly allowlisted synthetic screenshot/measurement
+      # evidence files are uploaded. No runtime, graph, SDK, object cache,
+      # notice test package or executable assets are disseminated.

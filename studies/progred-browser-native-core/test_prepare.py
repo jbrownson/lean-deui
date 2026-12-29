@@ -94,7 +94,12 @@ def main():
         assert 'preset := .all' in actual and 'Outside.Files.inMemory' in actual and 'Outside.Files.onDisk' not in actual
         for flag in ['nativeAppend','nativeEquationSwap','nativeCheck','nativeSource','nativeLibraries','nativeExport']:
             assert flag+' := false' in actual
-        for f in ['profiles.py','pack.py','create-archive.py']:
+        assert (base/'static-pack/compliance.py').read_bytes()==(HERE/'compliance.py').read_bytes()
+        assert m['complianceTool']['sourceSha256']==hashlib.sha256((HERE/'compliance.py').read_bytes()).hexdigest()
+        assert '-Wl,--trace -Wl,-Map,aot-spike/app/native-core-link.map' in (base/'recovery/link-aot-app.sh').read_text()
+        assert 'compliance_inputs(root)' in (base/'static-pack/create-archive.py').read_text()
+        assert 'pack_notices(z,root,raw,js,modules,fonts)' in (base/'static-pack/pack.py').read_text()
+        for f in ['profiles.py','pack.py','create-archive.py','compliance.py']:
             ast.parse((base/'static-pack'/f).read_text())
         sys.path.insert(0,str(base/'static-pack'))
         from profiles import transform_editor,validate_artifact_profile,fixture_ids
