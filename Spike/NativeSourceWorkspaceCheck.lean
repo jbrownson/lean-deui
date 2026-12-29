@@ -999,6 +999,15 @@ private unsafe def measureReadingPosition (give : Outside.Effects) (view : Boxed
   let narrowRows := countRows narrow
   check (wideRows > 0 && narrowRows > wideRows) "Reading experiment did not actually wrap the earlier simp list"
   IO.println s!"Native reading position: actual rcases List.mem_cons.mp occurrence Y relative to content top wide/narrow/wide {wideY}/{narrowY}/{restoredY}px, scroll {wide.scroll.count}/{narrow.scroll.count}/{restored.scroll.count}px, preceding simp rows {wideRows}/{narrowRows}, narrow drift {narrowY-wideY}px"
+  check ((narrowY-wideY).natAbs ≤ 2 && (restoredY-wideY).natAbs ≤ 2)
+    "Actual source-owned reading occurrence moved during responsive reflow"
+  -- At the document top there was no reading scroll to retain.
+  let atTop ← playEvents give short [.scroll 25 120 0 100] "manual scroll to actual page top"
+  check (atTop.scroll.count == 0) "Reading fallback precondition: page was not at top"
+  let narrowTop ← play give atTop "%760,180"
+  check (narrowTop.scroll.count == 0) "Width resize moved a reader at the document top"
+  sameReading atTop narrowTop
+  IO.println "Native reading position fallback: document top retained"
   -- Positive control: select a real editable statement occurrence.
   -- This linked edit deliberately visits its canonical source field.
   let statementAnchors := (LeanSequence.piecesLeaves statement).filterMap fun x =>
@@ -1028,8 +1037,8 @@ private unsafe def measureReadingPosition (give : Outside.Effects) (view : Boxed
     "Resize lost the active visible typing field"
   sameReading selected visibleNarrow
   IO.println "Native reading position positive: active visible typing/reveal retained"
-  -- This is a measurement, not an assertion that the baseline already
-  -- preserves reading position. Do not discard or conceal its drift.
+  -- Real baseline drift was 143px. The actual same owned occurrence
+  -- must now remain on its reading line, without moving an active field.
 
 /-- Independent ordinary selection in a real, non-Lean notebook. A linked
     Ctrl-click source edit intentionally visits its canonical field; it
