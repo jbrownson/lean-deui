@@ -1,0 +1,96 @@
+name: Native compact ideal selected-raster revision study
+on:
+  push:
+    branches: ['studies/progred-ideal-revision-raster/initial']
+    paths:
+      - '.github/workflows/progred-ideal-revision-raster.yml'
+      - 'studies/progred-ideal-revision-raster/**'
+permissions:
+  contents: read
+concurrency:
+  group: progred-ideal-revision-raster-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  exact-native-revision:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/studies/progred-ideal-revision-raster/initial'
+    runs-on: macos-15
+    timeout-minutes: 50
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+      LEAN_NUM_THREADS: "2"
+      PROGRED_DISABLE_EXACT_FIELD: "0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: ARM64 host and isolated native dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          printf 'PROGRED_MACOS_DEPS=%s/progred-macos-v1\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+          xcode-select -p
+          xcrun --show-sdk-version
+          brew install cmake ninja meson pkgconf zstd harfbuzz icu4c@78
+      # Restore the existing verified native dependency downloads if
+      # available. Do not save a new binary cache from this experiment.
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/progred-macos-v1/downloads
+          key: macos-arm64-progred-assets-lean434-sdl3420-wgpu29011-thorvg114-v1
+      - name: Exact isolated study bytes
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git hash-object --no-filters studies/progred-ideal-revision-raster/IdealRevisionRasterStudy.lean)" = "5450b9079d9f1f46366ba1fc89ad40f4d1382ea0"
+          test "$(git hash-object --no-filters studies/progred-ideal-revision-raster/run.sh)" = "9e4da15c9fab1ef174ae8e9d9ba13473e7347ecb"
+          test "$(git hash-object --no-filters studies/progred-ideal-revision-raster/metrics.py)" = "9e05a2a4a7ce16d43f96257b13c65371b81bf337"
+          test "$(git rev-parse ca0265a9cf6abdb3817b13a202ce2228d6e3418a^{tree})" = "f7e40e03e16d75e1d0e448262922366e5b7b8b31"
+      - name: Correctness gate and independent performance eligibility
+        shell: bash
+        run: |
+          set -euo pipefail
+          summary="$RUNNER_TEMP/ideal-revision-metrics/summary.json"
+          test ! -e "$summary"
+          rc=0
+          bash studies/progred-ideal-revision-raster/run.sh "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "$summary" || rc=$?
+          case "$rc" in
+            0|3)
+              # Success means a completed exact experiment; adoption is
+              # governed by the explicit JSON eligibility flag, never the job.
+              python3 - "$summary" "$rc" <<'RESULT'
+          import json, pathlib, sys
+          result = json.loads(pathlib.Path(sys.argv[1]).read_text())
+          eligible = sys.argv[2] == "0"
+          if not (result.get("schema") == 1
+                  and result.get("source_commit") == "ca0265a9cf6abdb3817b13a202ce2228d6e3418a"
+                  and result.get("correctness_passed") is True
+                  and result.get("performance_eligible") is eligible
+                  and type(result.get("runtime_exit")) is int and result["runtime_exit"] == 0):
+              raise SystemExit("Unverified aggregate status")
+          RESULT
+              if [[ "$rc" == 3 ]]; then
+                printf 'Study complete: ineligible for adoption (correctness passed; performance rejected).\n'
+              else
+                printf 'Study complete: performance eligible for review.\n'
+              fi
+              ;;
+            *) exit "$rc" ;;
+          esac
+      - name: Verify caller checkout untouched
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          git diff --exit-code
+          git diff --cached --exit-code
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ideal-revision-aggregate-only
+          path: ${{ runner.temp }}/ideal-revision-metrics/summary.json
+          if-no-files-found: ignore
+          retention-days: 3
+          compression-level: 3
