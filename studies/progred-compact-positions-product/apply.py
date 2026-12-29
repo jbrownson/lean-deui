@@ -4,7 +4,7 @@ import json, pathlib, subprocess, sys
 def fail(label): raise RuntimeError(label)
 def git(root,*args):
     return subprocess.run(["git","-C",str(root),*args],check=True,
-                          stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True).stdout.strip()
+                          stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True).stdout.rstrip("\r\n")
 def blob(root, p): return git(root,"hash-object",str(p))
 def main():
     if len(sys.argv)!=2: fail("usage: apply.py SUBJECT")
