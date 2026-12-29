@@ -566,12 +566,12 @@ private def directArtifactsJob (mod : Module) : FetchM (Job ModuleOutputArtifact
     unless reused do
       buildAction trace mod.traceFile do
         let staged := mod.pkg.buildDir / "gid-direct-artifacts" / "Colors"
-        let partial := staged.addExtension "partial"
+        let partialDir := staged.addExtension "partial"
         removeFileIfExists receipt
         mod.clearOutputArtifacts
         mod.clearOutputHashes
         if ← staged.pathExists then IO.FS.removeDirAll staged
-        if ← partial.pathExists then IO.FS.removeDirAll partial
+        if ← partialDir.pathExists then IO.FS.removeDirAll partialDir
         createParentDirs staged
         createParentDirs mod.setupFile
         IO.FS.writeFile mod.setupFile expectedSetup
@@ -580,9 +580,11 @@ private def directArtifactsJob (mod : Module) : FetchM (Job ModuleOutputArtifact
           -- Lake, no file-mode text fallback, no independently chosen CLI.
           IO.FS.withFile (receipt.addExtension "attempts") .append fun h =>
             h.putStrLn trace.hash.hex
-          proc {cmd := exe.toString,
-            args := #["--compile", snapshot.toString, mod.setupFile.toString, virtualFile.toString, staged.toString],
-            env := #[("LEAN_PATH", (← getLeanPath).toString)]}
+          proc {
+            cmd := exe.toString
+            args := #["--compile", snapshot.toString, mod.setupFile.toString, virtualFile.toString, staged.toString]
+            env := #[("LEAN_PATH", (← getLeanPath).toString)]
+          }
           unless (← directSnapshotMatches gid snapshot mod.leanFile before) &&
               (← IO.FS.readFile mod.setupFile) == expectedSetup do
             error "Direct GID snapshot or setup changed during compilation; retry"
@@ -599,7 +601,7 @@ private def directArtifactsJob (mod : Module) : FetchM (Job ModuleOutputArtifact
           removeFileIfExists receipt
           mod.clearOutputArtifacts
           if ← staged.pathExists then IO.FS.removeDirAll staged
-          if ← partial.pathExists then IO.FS.removeDirAll partial
+          if ← partialDir.pathExists then IO.FS.removeDirAll partialDir
           throw e
     unless ← directSnapshotMatches gid snapshot mod.leanFile before do
       removeFileIfExists receipt
