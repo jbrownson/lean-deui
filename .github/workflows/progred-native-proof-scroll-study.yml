@@ -1,0 +1,60 @@
+name: Native proof reading position study (isolated)
+on:
+  push:
+    branches: [dot/native-proof-scroll-study]
+    paths:
+      - '.github/workflows/progred-native-proof-scroll-study.yml'
+      - 'Spike/NativeSourceWorkspaceCheck.lean'
+permissions:
+  contents: read
+jobs:
+  proof-reading:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      LEAN_NUM_THREADS: '2'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - name: Headless native prerequisites
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends build-essential zstd libharfbuzz-dev libicu-dev pkg-config python3-venv
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/lean-4.34.0-linux.tar.zst
+          key: lean-native-caaa98356098c85dc0fcbbd28e1ec66f39eb6551829972b752ff20e1286b646b
+      - name: Verify exact official Lean toolchain
+        run: |
+          set -euo pipefail
+          test "$(cat lean-toolchain)" = 'leanprover/lean4:v4.34.0'
+          archive="$RUNNER_TEMP/lean-4.34.0-linux.tar.zst"
+          if [ ! -f "$archive" ]; then
+            curl --fail --location --retry 3 https://github.com/leanprover/lean4/releases/download/v4.34.0/lean-4.34.0-linux.tar.zst --output "$archive"
+          fi
+          echo "caaa98356098c85dc0fcbbd28e1ec66f39eb6551829972b752ff20e1286b646b  $archive" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/lean-native"
+          tar --zstd -xf "$archive" -C "$RUNNER_TEMP/lean-native" --strip-components=1
+          "$RUNNER_TEMP/lean-native/bin/lean" --version | grep -F 'version 4.34.0'
+          echo "$RUNNER_TEMP/lean-native/bin" >> "$GITHUB_PATH"
+      - name: Actual native proof reading and checked-state acceptance
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/proof-reading-work" "$RUNNER_TEMP/proof-reading-evidence"
+          out="$RUNNER_TEMP/proof-reading-evidence"
+          git rev-parse HEAD > "$out/source-commit.txt"
+          lake build native_source_workspace_check Progred +Progred.SlimChecks:olean +Progred.Main:olean 2>&1 | tee "$out/build.log"
+          .lake/build/bin/native_source_workspace_check --proof-goals-only "$PWD" "$RUNNER_TEMP/proof-reading-work" 2>&1 | tee "$out/native-proof-reading.log"
+          test "$(cat "$RUNNER_TEMP/proof-reading-work/proof-verified.txt")" = true
+          git diff --exit-code
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-proof-reading-position-study
+          path: |
+            ${{ runner.temp }}/proof-reading-evidence/source-commit.txt
+            ${{ runner.temp }}/proof-reading-evidence/build.log
+            ${{ runner.temp }}/proof-reading-evidence/native-proof-reading.log
+          if-no-files-found: error
+          retention-days: 3

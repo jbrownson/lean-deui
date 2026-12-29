@@ -935,6 +935,118 @@ private def proofAnchorCountRows (w : Boxed.Window) (p : LeanData.Piece) : Nat :
           then some (base+origin).y.count else none
       | _ => none).eraseDups).length
 
+/-- A real source-owned occurrence, measured in full-page coordinates
+    then translated by the ordinary scroll origin. Invisible rooms are
+    deliberately measurable; identity is not inferred from display text. -/
+private def readingAnchorRoom? (w : Boxed.Window) (anchor : CellId) : Option (TextLink × Point × Boxes.Extent) := Id.run do
+  for (base,piece) in w.page.placed do
+    for (mark,origin,room) in piece.fitted.placed.rooms do
+      if let .textLink link := mark then
+        if link.address.anchor == some anchor then
+          return some (link,w.origin+base+origin,room)
+  return none
+
+private def getReadingAnchor (w : Boxed.Window) (anchor : CellId) : IO (TextLink × Point × Boxes.Extent) := do
+  let some found := readingAnchorRoom? w anchor |
+    throw (IO.userError "Reading anchor occurrence disappeared")
+  return found
+
+private def anchorScreenY (w : Boxed.Window) (anchor : CellId) : IO Int := do
+  let (_,p,_) ← getReadingAnchor w anchor
+  return p.y.count - w.bar.count
+
+private unsafe def wheelToReadingAnchor (give : Outside.Effects) (w : Boxed.Window)
+    (anchor : CellId) : IO Boxed.Window := do
+  let current ← anchorScreenY w anchor
+  let dy := (60 - current).toFloat / (w.d.px 40).count.toFloat
+  let moved ← playEvents give w [.scroll 25 120 0 dy] "manual wheel to reading occurrence"
+  let y ← anchorScreenY moved anchor
+  check (y ≥ 45 && y ≤ 75) s!"Reading occurrence could not be placed near content top: {y}"
+  sameReading w moved
+  return moved
+
+private unsafe def measureReadingPosition (give : Outside.Effects) (view : Boxed.Window)
+    (statement proof : List LeanData.Piece) (simpNode : LeanData.Piece) : IO Unit := do
+  let some anchor := ((LeanSequence.piecesLeaves proof).filterMap fun x =>
+    if x.1 == "identifier" && x.2.1 == "List.mem_cons.mp".toUTF8.data.toList
+      then x.2.2.map Prod.snd else none).head? |
+    throw (IO.userError "Missing actual rcases source occurrence")
+  let short ← play give view "%1200,180"
+  let wide ← wheelToReadingAnchor give short anchor
+  let (link,_,_) ← getReadingAnchor wide anchor
+  let wideY ← anchorScreenY wide anchor
+  let narrow ← play give wide "%760,180"
+  let (newLink,_,_) ← getReadingAnchor narrow anchor
+  let narrowY ← anchorScreenY narrow anchor
+  let restored ← play give narrow "%1200,180"
+  let (lastLink,_,_) ← getReadingAnchor restored anchor
+  let restoredY ← anchorScreenY restored anchor
+  check (newLink == link && lastLink == link) "Reading resize changed owned occurrence identity"
+  sameReading wide narrow
+  sameReading wide restored
+  -- Evaluate the actual preceding simp list on the entire page even if
+  -- it is no longer in the displayed vertical clip.
+  let countRows := fun (w : Boxed.Window) =>
+    let anchors := (LeanSequence.pieceLeaves simpNode).filterMap fun x =>
+      if x.1 == "identifier" then x.2.2.map Prod.snd else none
+    ((w.page.placed.flatMap fun (base,piece) =>
+      piece.fitted.placed.rooms.filterMap fun (mark,origin,_) =>
+        match mark with
+        | .textLink l => if l.address.anchor.any (anchors.contains ·)
+            then some (base+origin).y.count else none
+        | _ => none).eraseDups).length
+  let wideRows := countRows wide
+  let narrowRows := countRows narrow
+  check (wideRows > 0 && narrowRows > wideRows) "Reading experiment did not actually wrap the earlier simp list"
+  IO.println s!"Native reading position: actual rcases List.mem_cons.mp occurrence Y relative to content top wide/narrow/wide {wideY}/{narrowY}/{restoredY}px, scroll {wide.scroll.count}/{narrow.scroll.count}/{restored.scroll.count}px, preceding simp rows {wideRows}/{narrowRows}, narrow drift {narrowY-wideY}px"
+  -- Negative control: select a real editable statement occurrence while
+  -- it is visible, then deliberately scroll it above the viewport.
+  let statementAnchors := (LeanSequence.piecesLeaves statement).filterMap fun x =>
+    if x.1 == "identifier" then x.2.2.map Prod.snd else none
+  let mut target : Option (TextLink × Point) := none
+  for (base,piece) in view.presented.placed do
+    for (mark,origin,room) in piece.fitted.placed.rooms do
+      if let .textLink l := mark then
+        let p := view.origin+base+origin+(⟨room.width.half,0⟩ : Point)
+        if target.isNone && l.address.anchor.any (statementAnchors.contains ·) &&
+            LeanData.textLinkAllowed view.m.doc view.m.library l &&
+            p.x.count ≥ 0 && p.x.count < view.width.count &&
+            p.y.count ≥ view.bar.count && p.y.count < view.height.count &&
+            (Boxed.textLinkUnder view.m view.presented (p-view.origin)).any (fun (a,_,_) => a == l) then
+          target := some (l,p)
+  let some (selectedLink,p) := target | throw (IO.userError "No visible authorized statement occurrence for resize negative")
+  let selected ← play give view s!"@c:{p.x.count},{p.y.count}"
+  check (selected.m.focus.any (·.path == selectedLink.path) &&
+    (selected.m.selection.bind (·.editing)).isSome) "Negative did not select actual editable statement occurrence"
+  -- Positive control: a visible field that is actively being edited
+  -- retains its ordinary reveal priority through the same resize.
+  let visibleNarrow ← play give selected "%760,180"
+  let some (visibleAt,visibleRoom) := visibleNarrow.page.selectedRoom |
+    throw (IO.userError "Visible editing selection disappeared on resize")
+  check ((visibleNarrow.origin.y+visibleAt.y-visibleRoom.ascent).count ≥ visibleNarrow.bar.count &&
+    (visibleNarrow.origin.y+visibleAt.y+visibleRoom.descent).count ≤ visibleNarrow.height.count)
+    "Resize lost the active visible typing field"
+  sameReading selected visibleNarrow
+  IO.println "Native reading position positive: active visible typing/reveal retained"
+  let selectedShort ← play give selected "%1200,180"
+  let offscreen ← wheelToReadingAnchor give selectedShort anchor
+  let some (selectedAt,selectedRoom) := offscreen.page.selectedRoom |
+    throw (IO.userError "Negative selection room missing")
+  check ((offscreen.origin.y+selectedAt.y+selectedRoom.descent).count < offscreen.bar.count)
+    "Negative selection was not deliberately above the viewport"
+  let offY ← anchorScreenY offscreen anchor
+  let resized ← play give offscreen "%760,180"
+  let some (afterAt,afterRoom) := resized.page.selectedRoom |
+    throw (IO.userError "Negative selection disappeared after resize")
+  let afterY ← anchorScreenY resized anchor
+  let remainsOffscreen := (resized.origin.y+afterAt.y+afterRoom.descent).count < resized.bar.count
+  sameReading offscreen resized
+  check (resized.m.selection == offscreen.m.selection) "Resize changed negative selected occurrence"
+  IO.println s!"Native reading position negative: manually offscreen editable selection stayed offscreen={remainsOffscreen}, actual reader occurrence Y {offY}/{afterY}px, scroll {offscreen.scroll.count}/{resized.scroll.count}px"
+  check remainsOffscreen "Resize unexpectedly revealed the deliberately offscreen field"
+  -- This is a measurement, not an assertion that the baseline already
+  -- preserves reading position. Do not discard or conceal its drift.
+
 private unsafe def checkProductionProofReading (give : Outside.Effects) (start : Boxed.Window)
     (out : System.FilePath) : IO Unit := do
   let some entry := outlineEntry? start "theorem along" |
@@ -1040,6 +1152,7 @@ private unsafe def checkProductionProofReading (give : Outside.Effects) (start :
   check (intro.y.count < last.y.count && intro.x.count < last.x.count)
     "Narrow actual simp list did not stack original lemma rows under its heading"
   snap out "proof-reading-production-narrow" narrow
+  measureReadingPosition give view statement proof simpNode
   -- Stable proof identifiers are not automatically editable source tokens.
   -- The authoritative identifier whitelist deliberately excludes tactic
   -- syntax; preserve the actual addresses without bypassing its guard.
