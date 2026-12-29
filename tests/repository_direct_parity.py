@@ -10,6 +10,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shlex
 import subprocess
 import time
@@ -55,6 +56,20 @@ def run(label, cmd, cwd=root, environment=env, error=None):
     else:
         assert q.returncode!=0 and error in text,(label,text)
     return text
+def replay_command(trace):
+    # Lake's process trace may prefix the executable with environment
+    # assignments (e.g. MACOSX_DEPLOYMENT_TARGET=99.0 on Darwin).
+    # Preserve these as an explicit child environment, not argv[0] and
+    # never invoke a shell. Only leading KEY=value tokens are assignments.
+    message = json.loads(trace.read_text())["log"][0]["message"]
+    assert message.startswith(".> "), message
+    cmd = shlex.split(message[3:])
+    environment = env.copy()
+    while cmd and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=",cmd[0]):
+        key,value = cmd.pop(0).split("=",1)
+        environment[key] = value
+    assert cmd, message
+    return cmd,environment
 def virtual(m): return b/"gid-source/Progred"/(m+".lean")
 def snapshot(m): return b/"gid-direct-input/Progred"/(m+".lean.gid")
 def canonical(m): return Path(str(snapshot(m))+".canonical")
@@ -116,10 +131,11 @@ for m,g in authority.items():
     obj=ir/"Progred"/(m+".c.o.export")
     obj_trace=Path(str(obj)+".trace")
     assert obj.is_file() and obj_trace.is_file(),m
-    cc=shlex.split(json.loads(obj_trace.read_text())["log"][0]["message"][3:])
+    cc,cc_env=replay_command(obj_trace)
     stockobj=work/"stock"/obj.name
     assert cc.count(str(obj))==1 and cc.count(str(actual[2]))==1,cc
-    run("ordinary-object-"+m,[str(stockobj) if x==str(obj) else str(stock[2]) if x==str(actual[2]) else x for x in cc])
+    run("ordinary-object-"+m,[str(stockobj) if x==str(obj) else str(stock[2]) if x==str(actual[2]) else x for x in cc],
+        environment=cc_env)
     assert stockobj.read_bytes()==obj.read_bytes(),m
     stock_objects[obj]=stockobj
     hashes[m]["object"]=digest(obj)
@@ -163,7 +179,7 @@ def linked_variant(name, suffix, probe):
     orig=exe/name
     rsp=Path(str(orig)+".rsp")
     trace=Path(str(orig)+".trace")
-    link=shlex.split(json.loads(trace.read_text())["log"][0]["message"][3:])
+    link,link_env=replay_command(trace)
     contents=rsp.read_text()
     used=[]
     for old,new in stock_objects.items():
@@ -177,7 +193,8 @@ def linked_variant(name, suffix, probe):
     new_rsp.write_text(contents)
     assert str(orig) in link and ("@"+str(rsp)) in link
     try:
-        run("ordinary-linked-"+suffix,[str(dest) if x==str(orig) else "@"+str(new_rsp) if x=="@"+str(rsp) else x for x in link])
+        run("ordinary-linked-"+suffix,[str(dest) if x==str(orig) else "@"+str(new_rsp) if x=="@"+str(rsp) else x for x in link],
+            environment=link_env)
         a=run("normal-probe-"+suffix,[orig,*probe])
         c=run("stock-probe-"+suffix,[dest,*probe])
         assert a==c,(name,suffix)

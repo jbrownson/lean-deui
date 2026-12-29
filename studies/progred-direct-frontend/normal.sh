@@ -141,7 +141,10 @@ done
 if wait "$pid"; then raceStatus=0; else raceStatus=$?; fi
 cat "$out/race.log"
 test "$changed" = 1 && test "$raceStatus" != 0
-grep -E 'Direct GID snapshot or (authority changed; retry|setup changed during compilation; retry)' "$out/race.log"
+# The synchronized mutation may win before the compiler's initial byte
+# comparison or later while elaborating. Both must fail closed with their
+# precise authority mismatch diagnostic; the receipt must remain absent.
+grep -E 'Snapshot differs from canonical GID authority|Direct GID snapshot or (authority changed; retry|setup changed during compilation; retry)' "$out/race.log"
 test ! -e "$receipt"
 # Now the genuine UI-edited graph must be compiled natively by ordinary Lake.
 build actual-edited
