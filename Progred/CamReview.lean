@@ -1,13 +1,17 @@
 import Progred.IdealSweep
 import Progred.ReviewTree
+import Progred.Producer
 
 /-! Grouping preserves the exact ordered world sweep kernel. A grouped request
 changes navigation, not the cutter, material, or physical machine model. -/
 namespace Progred.CamReview
 open CAD CAD.IdealSweep
 
-abbrev AuthoredTree := ReviewTree.Tree CAD.SweepGroupAnswer
-def leaf (name : String) (answer : CAD.SweepGroupAnswer) : AuthoredTree := .leaf name answer
+abbrev AuthoredTree := ReviewTree.Tree (Producer.Observed CAD.SweepGroupAnswer)
+def leaf (name : String) (answer : CAD.SweepGroupAnswer) : AuthoredTree :=
+  .leaf name (Producer.unobserved answer)
+def observedLeaf (name : String) (answer : Producer.Observed CAD.SweepGroupAnswer) : AuthoredTree :=
+  .leaf name answer
 def group (name : String) (children : List AuthoredTree) : AuthoredTree := .group name children
 
 inductive Program where
@@ -16,7 +20,7 @@ inductive Program where
 
 def Program.groups : Program → List CAD.SweepGroupAnswer
   | .flat groups => groups
-  | .grouped tree => ReviewTree.flatten (fun x => [x]) tree
+  | .grouped tree => ReviewTree.flatten (fun x => [x.value]) tree
 
 structure Budget where
   nodes : Nat := 0
@@ -45,7 +49,7 @@ def validate : Nat → AuthoredTree → Budget → Except String Budget
     let used := {used with nodes := used.nodes+1}
     match tree with
     | .leaf _ answer =>
-      let (g,radius) ← answer
+      let (g,radius) ← answer.value
       if used.leaves ≥ 128 || !finite radius || !(0 < radius ∧ radius ≤ coordinateLimit) then
         throw "Invalid sweep review leaf/radius budget"
       let checked ← checkedRows g.rows
@@ -63,7 +67,7 @@ abbrev PreparedTree := ReviewTree.Tree (List (List BallSweep))
 mutual
   def sweepTree : AuthoredTree → Except String PreparedTree
     | .leaf name answer => do
-      let (g,radius) ← answer
+      let (g,radius) ← answer.value
       let rows ← checkedRows g.rows
       return .leaf name (rowSweeps g.axis rows radius)
     | .group name children => return .group name (← sweepForest children)
@@ -88,18 +92,31 @@ end
 structure Prepared where
   world : SweepRows
   spans : Option ReviewTree.SpanTree := none
+  /-- Indexed by the emitted hierarchy only; identity is the carried stored
+  graph location, never a label or child ordinal inferred after evaluation. -/
+  producers : List (List Nat × Location) := []
+
+mutual
+  def producerPaths : AuthoredTree → List Nat → List (List Nat × Location)
+    | .leaf _ x, path => (x.source.map fun source => [(path,source)]).getD []
+    | .group _ ts, path => producerForest ts path 0
+  def producerForest : List AuthoredTree → List Nat → Nat → List (List Nat × Location)
+    | [],_,_ => []
+    | t::ts,path,i => producerPaths t (path++[i]) ++ producerForest ts path (i+1)
+end
 
 def fromPreparedTree (t : PreparedTree) : Except String Prepared := do
   let world ← prepareWorldRows (ReviewTree.flatten id t)
-  return ⟨world,some (ReviewTree.annotate List.flatten t 0)⟩
+  return ⟨world,some (ReviewTree.annotate List.flatten t 0),[]⟩
 
 def prepare : Program → Except String Prepared
   | .flat groups => do
     if groups.length > 4096 then throw "World swept volume exceeds group budget"
-    return ⟨← prepareOriented (← groups.mapM id),none⟩
+    return ⟨← prepareOriented (← groups.mapM id),none,[]⟩
   | .grouped tree => do
     let _ ← validate 8 tree {}
-    fromPreparedTree (← sweepTree tree)
+    let p ← fromPreparedTree (← sweepTree tree)
+    return {p with producers := producerPaths tree []}
 
 theorem prepareWorldRows_exact (rows : List (List BallSweep)) (world : SweepRows)
     (h : prepareWorldRows rows = .ok world) :

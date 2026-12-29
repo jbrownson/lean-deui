@@ -136,10 +136,13 @@ inductive LinkTarget where
   | choice (path : Path) (expected : Value) (values : List Value)
   | viewControl (key : ViewKey) (action : ViewAction) (total displayed : Nat)
   | orbitControl (key : ViewKey) (displayed : OrbitAngles)
+  /-- Optional observed producer, independent of generated geometry or
+  execution index. The live document revision must still match. -/
+  | producer (source : Location) (revision : Nat)
   deriving DecidableEq, Inhabited
 
 def LinkTarget.viewInteractive : LinkTarget → Bool
-  | .viewControl .. | .orbitControl .. => true
+  | .viewControl .. | .orbitControl .. | .producer .. => true
   | _ => false
 
 namespace Choice

@@ -742,7 +742,9 @@ def pointOffer (w : Window) (laid : Unit → Laid) (p : Point) : Option Model :=
 def pressDocument (w : Window) (page : Page) (p : Point) (clicks mods : UInt32)
     (device : App.Motion) : Model :=
   let command := App.Mods.has mods App.Mods.super || App.Mods.has mods App.Mods.control
-  let linked := if command then focusTextLink w.reading w.m page p else none
+  let linked := if command then
+    producerPress w.m page p <|> focusTextLink w.reading w.m page p
+    else none
   linked.getD (pressed w.look w.m page p clicks mods w.linkSources device)
 
 /-- What an event does with no prompt asking. While a menu is open the keys
@@ -932,6 +934,7 @@ def viewPress (w : Window) (x y : Float) (clicks : UInt32 := 1) : Option Window 
       | .play => m.toggleView key total
       | .playRange first last rev => m.toggleRange key total first last rev
       | .focusGroup path first last rev => m.focusReviewGroup key path total first last rev
+    | .producer .. => some w.m
     | .orbitControl key _ =>
       let m := {m with
         viewFocus := none, viewPlaying := none, viewDrag := none
@@ -1516,14 +1519,22 @@ def paneHighlights (w : Window) (page : Page) (v : View) (active : Bool)
   -- Drawing → Source: hovering a linked graphic highlights its source cell/path.
   let fromLink := match pointedAt with
     | some (.graphic link _) =>
+      let exactProducer := match link.target with
+        | .producer source revision =>
+          if w.commandHeld then findProducerOcc w.m page source revision else none
+        | _ => none
       shown.flatMap fun (pat, piece, rooms) =>
         outlines hoverOutline w.d pat rooms fun o =>
-          matchesLink w.m.doc link.target o && !piece.isSelected o
+          (match link.target with
+           | .producer .. => exactProducer == some o
+           | _ => matchesLink w.m.doc link.target o) && !piece.isSelected o
     | _ => []
   -- Hovering the drawing singles out just that graphic, even after
   -- jumping to a source shared by many shapes.
   let graphics : List Scene := match pointedAt with
-    | some (.graphic link corner) => [.group corner (highlightGraphic l link true)]
+    | some (.graphic link corner) =>
+      if (match link.target with | .producer source revision => producerCurrent w.m source revision | _ => true)
+      then [.group corner (highlightGraphic l link true)] else []
     | _ =>
       if activeCell.isNone && activePath.isNone then [] else
       shown.flatMap fun (at_, _, rooms) =>
@@ -1534,6 +1545,9 @@ def paneHighlights (w : Window) (page : Page) (v : View) (active : Bool)
               let matchesSource := match link.target with
                 | .cell c => activeCell == some c
                 | .path p | .choice p _ _ => activePath == some p
+                | .producer source revision =>
+                  (activePath.bind w.m.doc.location?) == some source &&
+                    producerCurrent w.m source revision
                 | .fieldChoice .. | .fieldAppend .. | .viewControl .. | .orbitControl .. => false
               if matchesSource then highlightGraphic l link false ++ shapes else shapes) []
             if highlights.isEmpty then none else some (.group (origin + at_) highlights)

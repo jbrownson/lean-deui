@@ -1,5 +1,11 @@
 {
   "binders": {
+    "observe": d770530b658843f487f39d662deedd0f,
+    "observe_value": 54c7e1209f33493c8cfadb8e283454ec,
+    "observed_leaf": 7aad240a9f4f4474a88874753f14ffee,
+    "observed_leaf_label": dd6efced154d41d6b1ab27453d41c5d1,
+    "observed_leaf_paths": 0f5bd34699d549de8eae15a55b03167f,
+
     "raster_plan_type": 82df2009250536ee677a18cda9dc49f4,
     "sampled_raster_plan": e37794b0d4c9bbfd13a13b9e38530a94,
     "sampled_raster_plan_field": d4b2fe49b10c1dd9ed979a9b9c84c954,
@@ -1548,7 +1554,7 @@
     review_direction_paths: {isa: lambda, name: "checked direction paths", params: [review_reflected], body: {isa: call, function: configured_knurl, configured_directions: [review_reflected]}, returns: {isa: call, function: Toolpaths}},
     review_face_index: {name: "face", type_: {isa: call, function: Nat}},
     review_face_name: {name: "label", type_: {isa: call, function: Text}},
-    review_face: {isa: lambda, name: "indexed face review", params: [review_face_index, review_face_name], body: {isa: call, function: review_group, review_group_label: review_face_name, review_group_children: [{isa: call, function: review_leaf, review_leaf_label: "Diagonal A", review_leaf_paths: {isa: call, function: indexed_sweep_group, indexed_sweep_group_face: review_face_index, indexed_sweep_group_paths: {isa: call, function: review_direction_paths, review_reflected: {isa: bool, bytes: 0x00}}, indexed_sweep_group_radius: tool_radius}}, {isa: call, function: review_leaf, review_leaf_label: "Diagonal B", review_leaf_paths: {isa: call, function: indexed_sweep_group, indexed_sweep_group_face: review_face_index, indexed_sweep_group_paths: {isa: call, function: review_direction_paths, review_reflected: {isa: bool, bytes: 0x01}}, indexed_sweep_group_radius: tool_radius}}]}, returns: {isa: call, function: review_type}},
+    review_face: {isa: lambda, name: "indexed face review", params: [review_face_index, review_face_name], body: {isa: call, function: review_group, review_group_label: review_face_name, review_group_children: [{isa: call, function: observed_leaf, observed_leaf_label: "Diagonal A", observed_leaf_paths: {isa: call, function: observe, observe_value: {isa: call, function: indexed_sweep_group, indexed_sweep_group_face: review_face_index, indexed_sweep_group_paths: {isa: call, function: review_direction_paths, review_reflected: {isa: bool, bytes: 0x00}}, indexed_sweep_group_radius: tool_radius}}}, {isa: call, function: review_leaf, review_leaf_label: "Diagonal B", review_leaf_paths: {isa: call, function: indexed_sweep_group, indexed_sweep_group_face: review_face_index, indexed_sweep_group_paths: {isa: call, function: review_direction_paths, review_reflected: {isa: bool, bytes: 0x01}}, indexed_sweep_group_radius: tool_radius}}]}, returns: {isa: call, function: review_type}},
     review_plan: {isa: lambda, name: "ordered finish review", params: [], body: {isa: call, function: review_group, review_group_label: "All finish passes", review_group_children: [{isa: call, function: setup_one}, {isa: call, function: setup_two}]}, returns: {isa: call, function: review_type}},
     review_stock_choice: {name: "initial stock · 0 preform / 1 blank", isa: valueWrapper, value: {isa: u64, bytes: 0x0000000000000000}},
     review_blank_size: {name: "independent blank · mm", isa: valueWrapper, value: {isa: f64, bytes: 0x0000000000004040}},

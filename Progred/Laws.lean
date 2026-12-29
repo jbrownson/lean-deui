@@ -1909,14 +1909,33 @@ theorem focusTextLink_silent (r : Model.Reading) (m made : Model) (page : Page) 
   subst made
   exact visit_silent r m _ _
 
+/-- An observed source link is either the same silent selection/reveal or
+an inert stale/unresolved click. Neither branch changes the graph/history. -/
+theorem producerPress_silent (m made : Model) (page : Page) (p : Point)
+    (h : producerPress m page p = some made) : SilentStep m made := by
+  unfold producerPress at h
+  split at h
+  · split at h
+    · injection h with eq
+      subst made
+      apply SilentStep.trans (select_silent m _)
+      exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, id⟩
+    · injection h with eq
+      subst made
+      exact SilentStep.refl m
+  · contradiction
+
 theorem pressDocument_valid (w : Window) (page : Page) (p : Point) (clicks mods : UInt32)
     (device : App.Motion) : ValidStep w.m (w.pressDocument page p clicks mods device) := by
   unfold Window.pressDocument
   dsimp only
   split
-  · cases h : focusTextLink w.reading w.m page p with
-    | none => exact pressed_valid w.look w.m page p clicks mods _ _
-    | some made => exact (focusTextLink_silent w.reading w.m made page p h).toValid
+  · cases hp : producerPress w.m page p with
+    | some made => exact (producerPress_silent w.m made page p hp).toValid
+    | none =>
+      cases h : focusTextLink w.reading w.m page p with
+      | none => exact pressed_valid w.look w.m page p clicks mods _ _
+      | some made => exact (focusTextLink_silent w.reading w.m made page p h).toValid
   · exact pressed_valid w.look w.m page p clicks mods _ _
 
 theorem unasked_valid (w : Window) (laid : Unit → Window.Laid) (e : App.Event) (made : Model)

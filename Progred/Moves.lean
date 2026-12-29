@@ -325,7 +325,7 @@ def matchesLink (doc : Document) (target : LinkTarget) (o : Occ) : Bool :=
       | some ⟨.cell c', _⟩ => c' == c
       | _ => false
   | .path p | .choice p _ _ => o.path == p
-  | .fieldChoice .. | .fieldAppend .. | .viewControl .. | .orbitControl .. => false
+  | .fieldChoice .. | .fieldAppend .. | .viewControl .. | .orbitControl .. | .producer .. => false
 
 /-- Find the first stop occurrence on the page matching a drawing link target.
 Prefers an occurrence inside the target cell's definition (e.g. its value) if
@@ -334,7 +334,7 @@ def findLinkOcc (doc : Document) (page : Page) (target : LinkTarget) : Option Oc
   match target with
   | .path p | .choice p _ _ =>
     page.pieces.findSome? fun piece => piece.fitted.occs.find? fun o => o.path == p && o.kind != .diagnostic
-  | .fieldChoice .. | .fieldAppend .. | .viewControl .. | .orbitControl .. => none
+  | .fieldChoice .. | .fieldAppend .. | .viewControl .. | .orbitControl .. | .producer .. => none
   | .cell c =>
     let inDef := page.pieces.findSome? fun piece =>
       piece.fitted.occs.find? fun o =>
@@ -344,6 +344,37 @@ def findLinkOcc (doc : Document) (page : Page) (target : LinkTarget) : Option Oc
           | _ => false
     inDef.orElse fun _ =>
       page.pieces.findSome? fun piece => piece.fitted.occs.find? fun o => o.cell == some c
+
+/-- An observed producer is a stored occurrence, not a reference to an entire
+cell. Only a currently projected actual value at that exact location qualifies.
+Never choose a fallback by label, ordinal or cell reference. -/
+def producerCurrent (m : Model) (source : Location) (revision : Nat) : Bool :=
+  revision == m.reviewRevision && (match source.start with | .cell _ => true | .root => false) &&
+    ((m.doc.startValue? source.start).bind (·.at? source.steps)).any fun v =>
+      v.kind? == some Kinds.call &&
+        v.field? Kinds.function == some (.cell (cell! "d770530b658843f487f39d662deedd0f"))
+
+def producerMatches (m : Model) (source : Location) (revision : Nat) (o : Occ) : Bool :=
+  o.kind == .value && m.doc.location? o.path == some source &&
+    producerCurrent m source revision
+
+def findProducerOcc (m : Model) (page : Page) (source : Location) (revision : Nat) : Option Occ := do
+  guard (producerCurrent m source revision)
+  let candidates := (page.pieces.flatMap fun piece =>
+    piece.fitted.occs.filter (producerMatches m source revision)).eraseDups
+  let [only] := candidates | none
+  return only
+
+/-- A dedicated read-only producer link wraps the ordinary exact occurrence
+selection. On a stale or unresolved source, consume the command press without
+falling through to graph editing or other controls. -/
+def producerPress (m : Model) (page : Page) (p : Point) : Option Model :=
+  match linkUnder page p with
+  | some (.producer source revision, _, _) =>
+    some <| match findProducerOcc m page source revision with
+      | some occurrence => { m.select occurrence with reveal := true }
+      | none => m
+  | _ => none
 
 /-- A choice writes only its existing, writable field, and only while the
 value in the document matches the one the control was drawn from.

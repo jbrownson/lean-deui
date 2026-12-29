@@ -449,7 +449,8 @@ private def groupScope (q : ViewQuery) (root : ReviewTree.SpanTree) :
   | none => ([],root)
 
 def groupedTimelineControls (q : ViewQuery) (completed total : Nat)
-    (spans : Option ReviewTree.SpanTree) (draft : Bool := false) : List Graphic :=
+    (spans : Option ReviewTree.SpanTree) (draft : Bool := false)
+    (producers : List (List Nat × Location) := []) : List Graphic :=
   let description := "Ideal swept volume · not machine time"
   match spans with
   | none => timelineControls q completed total description draft
@@ -463,7 +464,11 @@ def groupedTimelineControls (q : ViewQuery) (completed total : Nat)
         else none
       [Graphic.rect (8*16) ((y*16 : Nat) : Int) (344*16) (19*16) (3*16) 0xe6edf2 none link,
         Graphic.label (14*16) ((y+13)*16) s!"{markerText}{entry.label}" 11 0x29374a,
-        Graphic.label (250*16) ((y+13)*16) s!"{span.first}–{span.endExclusive}" 10 0x637082]
+        Graphic.label (250*16) ((y+13)*16) s!"{span.first}–{span.endExclusive}" 10 0x637082] ++
+      ((producers.lookup target).map fun source =>
+        [Graphic.rect (330*16) ((y*16 : Nat) : Int) (22*16) (19*16) (3*16) 0xd5e2ed none
+          (some (.producer source q.reviewRevision)),
+         Graphic.label (336*16) ((y+13)*16) "↗" 11 0x29374a]).getD []
     let parent := if path.isEmpty then [] else
       let target := path.take (path.length-1)
       button 459 target ((root.at? target).getD root) "↑ "
@@ -548,7 +553,7 @@ Ordinary analytic and flat timeline answers have no such dependency. -/
 def revisionScopedAnswer : LayerAnswer → Bool
   | .ok gs => gs.any fun g => g.linkOf.any fun
       | .viewControl _ (.focusGroup ..) .. | .viewControl _ (.seekRange ..) ..
-      | .viewControl _ (.playRange ..) .. => true
+      | .viewControl _ (.playRange ..) .. | .producer .. => true
       | _ => false
   | .error _ => false
 
@@ -713,13 +718,13 @@ unsafe def runLayerMaybeProgress (rt : Run.Runtime) (cache : IO.Ref Projections)
       | _,_ =>
         if !(← live) then return none
         cache.modify install
-      return some (.ok (decorate (draft ++ groupedTimelineControls v completed total prepared.spans)))
+      return some (.ok (decorate (draft ++ groupedTimelineControls v completed total prepared.spans false prepared.producers)))
     let partialFrame := fun count all bytes => do
       if let some p := progress then
         if ← live then
           if let some image := Prelude.compactRaster 0 0 360 360 request.resolution request.resolution bytes then
             let controls := match view with
-              | some q => if !q.initialFrame then groupedTimelineControls q completed total prepared.spans true
+              | some q => if !q.initialFrame then groupedTimelineControls q completed total prepared.spans true prepared.producers
                 else [.label (8*16) (375*16) s!"Completed segments  {completed} / {total}" 12 0x37495d]
               | none => []
             p.publish count all (decorate (image::controls ++ [
@@ -730,7 +735,7 @@ unsafe def runLayerMaybeProgress (rt : Run.Runtime) (cache : IO.Ref Projections)
     let some image := Prelude.compactRaster 0 0 360 360 request.resolution request.resolution rendered.bytes
       | return some (.ok (IdealField.invalid "Invalid ideal timeline raster"))
     let controls := (view.map fun v => groupedTimelineControls v rendered.completed rendered.total
-      prepared.spans (!rendered.complete)).getD []
+      prepared.spans (!rendered.complete) prepared.producers).getD []
     let install := fun old : Projections =>
       {old with
         idealTimeline := rendered.memo

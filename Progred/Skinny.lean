@@ -129,6 +129,8 @@ private def suppliedCamReview (name : String) (args : Array Term) : M Term := do
   | "Sweep Group", #[] => `(Progred.CAD.SweepGroupAnswer)
   | "ideal timeline request", #[f,s,m,g,n] => `((Progred.Prelude.idealTimelineRequest $f $s $m $g $n))
   | "sweep review leaf", #[label,paths] => `((Progred.CamReview.leaf $label $paths))
+  | "observed sweep review leaf", #[label,paths] => `((Progred.CamReview.observedLeaf $label $paths))
+  | "observe producer", #[value] => `((Progred.Producer.unobserved $value))
   | "sweep review group", #[label,children] => `((Progred.CamReview.group $label $children))
   | "Sweep Review Tree", #[] => `(Progred.CamReview.AuthoredTree)
   | "grouped ideal timeline request", #[f,s,m,t,n] => `((Progred.Prelude.groupedIdealTimelineRequest $f $s $m $t $n))
@@ -281,10 +283,39 @@ private def missing (at_ : Where) (n : Nat) (message : String) : M Term := do
   if at_.isSome && (← get).focus.isSome then return ← `(?_)
   fail n message
 
+/-- Carry a separate stored source path while preserving diagnostic numbering
+and picker sites exactly. A detached expression has no stored owner. -/
+private structure ProducerCursor where
+  owner : CellId
+  reversedSteps : TreePath
+
+private def sourceInto (source : Option ProducerCursor) (step : TreeStep) : Option ProducerCursor :=
+  source.map fun loc => {loc with reversedSteps := step::loc.reversedSteps}
+
+private def cellTerm (c : CellId) : M Term := do
+  let hi : Term := ⟨Syntax.mkNumLit (toString c.hi.toNat)⟩
+  let lo : Term := ⟨Syntax.mkNumLit (toString c.lo.toNat)⟩
+  `(Progred.CellId.mk $hi $lo)
+
+private def treeStepTerm (step : TreeStep) : M Term := do
+  match step with
+  | .key c => `(Progred.TreeStep.key $(← cellTerm c))
+  | .element p =>
+    let bytes : Array Term := p.val.toArray.map fun b => ⟨Syntax.mkNumLit (toString b.toNat)⟩
+    `(Progred.TreeStep.element ⟨[$bytes,*], by decide⟩)
+
+/-- The compiler supplies this metadata only for an explicit capture call
+in its stored definition, not an arbitrary runtime value/fallback. -/
+private def captureTerm (source : Option ProducerCursor) (value : Term) : M Term := do
+  let some loc := source | return ← `(Progred.Producer.unobserved $value)
+  let owner ← cellTerm loc.owner
+  let steps ← loc.reversedSteps.reverse.toArray.mapM treeStepTerm
+  `(Progred.Producer.capture ⟨.cell $owner, [$steps,*]⟩ $value)
+
 mutual
 
 /-- A value as a Lean term. `bound` are the parameters in scope. -/
-partial def term (bound : List CellId) (at_ : Where) (v : Value) : M Term := do
+partial def termAt (bound : List CellId) (at_ : Where) (source : Option ProducerCursor) (v : Value) : M Term := do
   if ← selected at_ then return ← `(?$(mkIdent `focus))
   let n ← node at_
   let tagged (t : Term) : Term := ⟨Run.tagOuter n t.raw⟩
@@ -321,17 +352,17 @@ partial def term (bound : List CellId) (at_ : Where) (v : Value) : M Term := do
             if l == Kinds.name then fail n s!"{doc.shown lib c} is only a name: it has no value"
             else
               modify fun s => { s with defining := c :: s.defining }
-              let r ← term bound (into at_ [.follow]) d
+              let r ← termAt bound (into at_ [.follow]) none d
               modify fun s => { s with defining := s.defining.erase c }
               return r
           | _ =>
             modify fun s => { s with defining := c :: s.defining }
-            let r ← term bound (into at_ [.follow]) d
+            let r ← termAt bound (into at_ [.follow]) none d
             modify fun s => { s with defining := s.defining.erase c }
             return r
   | .blob _ => fail n "a blob isn't an expression"
   | .list items => do
-    let parts ← items.toList.mapM fun (p, x) => term bound (into at_ [.element p]) x
+    let parts ← items.toList.mapM fun (p, x) => termAt bound (into at_ [.element p]) (sourceInto source (.element p)) x
     return tagged (← `([$(parts.toArray),*]))
   | .record _ =>
     if let some s := v.text? then return tagged ⟨Syntax.mkStrLit s⟩
@@ -347,10 +378,10 @@ partial def term (bound : List CellId) (at_ : Where) (v : Value) : M Term := do
         let bodyAt := into at_ [.key Kinds.body]
         let body ← match v.field? Kinds.body with
           | none => missing bodyAt n "a lambda needs a body"
-          | some b => term (params ++ bound) bodyAt b
+          | some b => termAt (params ++ bound) bodyAt (sourceInto source (.key Kinds.body)) b
         let body ← match v.field? Kinds.returns with
           | some r => do
-            let type ← term bound (into at_ [.key Kinds.returns]) r
+            let type ← termAt bound (into at_ [.key Kinds.returns]) (sourceInto source (.key Kinds.returns)) r
             `(($body : $type))
           | none => pure body
         if params.isEmpty then return tagged body
@@ -362,8 +393,8 @@ partial def term (bound : List CellId) (at_ : Where) (v : Value) : M Term := do
       else if k == Kinds.let_ then
         match v.field? Kinds.binding, v.field? Kinds.value, v.field? Kinds.body with
         | some (.cell b), some val, some bod =>
-          let valTerm ← term bound (into at_ [.key Kinds.value]) val
-          let bodTerm ← term (b :: bound) (into at_ [.key Kinds.body]) bod
+          let valTerm ← termAt bound (into at_ [.key Kinds.value]) (sourceInto source (.key Kinds.value)) val
+          let bodTerm ← termAt (b :: bound) (into at_ [.key Kinds.body]) (sourceInto source (.key Kinds.body)) bod
           match ← paramType bound b with
           | some type => return tagged (← `(let $(ident "p_" b) : $type := $valTerm; $bodTerm))
           | none => return tagged (← `(let $(ident "p_" b) := $valTerm; $bodTerm))
@@ -371,21 +402,21 @@ partial def term (bound : List CellId) (at_ : Where) (v : Value) : M Term := do
         | some (.cell _), none, _ => fail n "a let needs a value"
         | some (.cell _), some _, none => fail n "a let needs a body"
         | some _, _, _ => fail n "a let's binding must be a cell"
-      else if k == Kinds.call then call bound at_ n v
+      else if k == Kinds.call then callAt bound at_ source n v
       else if k == Kinds.valueWrapper then
         match v.field? Kinds.value with
-        | some x => term bound (into at_ [.key Kinds.value]) x
+        | some x => termAt bound (into at_ [.key Kinds.value]) (sourceInto source (.key Kinds.value)) x
         | none => fail n "this has no value yet"
       else if k == Kinds.evaluation then
         match v.field? Kinds.expression with
-        | some x => term bound (into at_ [.key Kinds.expression]) x
+        | some x => termAt bound (into at_ [.key Kinds.expression]) (sourceInto source (.key Kinds.expression)) x
         | none => fail n "an evaluation needs an expression"
       else fail n s!"a {doc.shown lib k} isn't an expression"
     | none => fail n "a record isn't an expression"
 
 /-- A call: its function applied to its arguments, in the order of the
 function's parameters. -/
-partial def call (bound : List CellId) (at_ : Where) (n : Nat) (v : Value) : M Term := do
+partial def callAt (bound : List CellId) (at_ : Where) (source : Option ProducerCursor) (n : Nat) (v : Value) : M Term := do
   let tagged (t : Term) : Term := ⟨Run.tagOuter n t.raw⟩
   match v.field? Kinds.function with
   | none => fail n "a call needs a function"
@@ -404,25 +435,30 @@ partial def call (bound : List CellId) (at_ : Where) (n : Nat) (v : Value) : M T
           match a with
           | .cell c => pure (⟨Syntax.mkStrLit c.hex⟩ : Term)
           | _ => fail n s!"{doc.shown lib p} takes a field's label"
-        else term bound (into at_ [.key p]) a
+        else termAt bound (into at_ [.key p]) (sourceInto source (.key p)) a
       | none => missing (into at_ [.key p]) n s!"no {doc.shown lib p} given"
     match target with
     | some (c, d) =>
       if d.kind? == some Kinds.leanFunction then
         match Builtin.function? c with
-        | some f => return tagged (← supplied f.name args.toArray)
+        | some f =>
+          if c == (cell! "d770530b658843f487f39d662deedd0f") then
+            match args with
+            | [value] => return tagged (← captureTerm source value)
+            | _ => fail n "observe producer takes one value"
+          return tagged (← supplied f.name args.toArray)
         | none => fail n s!"{doc.shown lib c} isn't a function Lean supplies"
       else
-        let f ← term bound (into at_ [.key Kinds.function]) fn
+        let f ← termAt bound (into at_ [.key Kinds.function]) (sourceInto source (.key Kinds.function)) fn
         return tagged (← `(($f $(args.toArray)*)))
     | none =>
-      let f ← term bound (into at_ [.key Kinds.function]) fn
+      let f ← termAt bound (into at_ [.key Kinds.function]) (sourceInto source (.key Kinds.function)) fn
       return tagged f
 
 /-- A parameter's type, if its definition gives one. -/
 partial def paramType (bound : List CellId) (p : CellId) : M (Option Term) := do
   match (doc.lookup? lib p).bind (·.field? Kinds.type_) with
-  | some type => return some (← term bound none type)
+  | some type => return some (← termAt bound none none type)
   | none => return none
 
 /-- A cell's definition as a Lean definition, elaborated once, before what
@@ -431,17 +467,18 @@ parameters' types and what it returns. -/
 partial def define (c : CellId) (d : Value) : M Unit := do
   if (← get).defined.contains c then return
   modify fun s => { s with defining := c :: s.defining }
-  let body ← term [] none d
+  let source : Option ProducerCursor := if (doc.definition? c).isSome then some ⟨c,[]⟩ else none
+  let body ← termAt [] none source d
   let command ←
     if (← get).recursive.contains c then
       let params := cellsOf (d.field? Kinds.params)
       let types ← params.mapM fun p => paramType [] p
       let returns ← match d.field? Kinds.returns with
-        | some r => some <$> term [] none r
+        | some r => some <$> termAt [] none (sourceInto source (.key Kinds.returns)) r
         | none => pure none
       match returns, d.field? Kinds.body, d.kind? == some Kinds.lambda && types.all (·.isSome) with
       | some returns, some b, true =>
-        let inner ← term params none b
+        let inner ← termAt params none (sourceInto source (.key Kinds.body)) b
         let binders ← (params.zip types).mapM fun (p, type) =>
           `(Lean.Parser.Term.bracketedBinderF| ($(ident "p_" p) : $(type.getD ⟨.missing⟩)))
         `(command| partial def $(ident "d_" c) $(binders.toArray)* : $returns := $inner)
@@ -452,6 +489,14 @@ partial def define (c : CellId) (d : Value) : M Unit := do
     { s with commands := s.commands.push command, defined := c :: s.defined, defining := s.defining.erase c }
 
 end
+
+/-- Existing completion/diagnostic interface deliberately supplies no source
+for a detached term. Named definitions establish their own stored owner. -/
+def term (bound : List CellId) (at_ : Where) (v : Value) : M Term :=
+  termAt doc lib bound at_ none v
+
+def call (bound : List CellId) (at_ : Where) (n : Nat) (v : Value) : M Term :=
+  callAt doc lib bound at_ none n v
 
 /-- An expression as Lean: the definitions it needs, in order, its term,
 and where each numbered node's value is; or what's wrong with it. -/

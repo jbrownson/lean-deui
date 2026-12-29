@@ -297,6 +297,8 @@ def functions : List Function := [
   ⟨cell! "621ab5a842c84b3b9e1c525aab95199d", "world sweep group", [(cell! "63b4c434dcaa490eb108e108d2ea0d4e", "direction"), (cell! "7c403a58304f4debbe4e6748004f323e", "paths"), (cell! "eb8735017591425d9ee8a2abfc955ca1", "radius")], none⟩,
   ⟨cell! "8da5e2522a4c4c3f945186105a554fb4", "indexed sweep group", [(cell! "6b88c555c3884ff3b48d1a93a46e4f09", "face"), (cell! "8aa14b52a4ee493daedac798217dbfb8", "paths"), (cell! "9aeee52f23784aaabf6a0205429ae76f", "radius")], none⟩,
   ⟨cell! "c48696d825824c9d9cf765f47818247d", "Sweep Group", [], none⟩,
+  ⟨cell! "d770530b658843f487f39d662deedd0f", "observe producer", [(cell! "54c7e1209f33493c8cfadb8e283454ec", "value")], none⟩,
+  ⟨cell! "7aad240a9f4f4474a88874753f14ffee", "observed sweep review leaf", [(cell! "dd6efced154d41d6b1ab27453d41c5d1", "label"), (cell! "0f5bd34699d549de8eae15a55b03167f", "paths")], none⟩,
   ⟨cell! "49d6f348f0f49a96930e692031c4160e", "sweep review leaf", [(cell! "f96254cf281b3af0d306c7cfa9a7c769", "label"), (cell! "8eb1ac2f1768e7596628b491d7350216", "paths")], none⟩,
   ⟨cell! "19ffc7f88eed622538834ce1203512c1", "sweep review group", [(cell! "0ce519902c4aafb094cc509b446fa498", "label"), (cell! "d0be5177f821ed4ef57f36250a4867e2", "children")], none⟩,
   ⟨cell! "02e8d93486ab7f1d0bad8e46f52b895f", "Sweep Review Tree", [], none⟩,

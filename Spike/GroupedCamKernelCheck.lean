@@ -37,6 +37,15 @@ def run : IO Unit := do
       check ((p.world.prefix (first+partCount)).pack.data == (reference.prefix (first+partCount)).pack.data)
         s!"Absolute prefix lost prior cuts: scope {path} local {partCount}"
   check ((spans.at? [1,2]).isNone) "Unknown child returned a span"
+  check p.producers.isEmpty "Unobserved authored leaves unexpectedly gained sources"
+  let source : Location := ⟨.cell (cell! "90b99b4aa07e9b8c52520f0ed87b78dd"),[]⟩
+  let observed := CamReview.group "All" [
+    CamReview.observedLeaf "One" (Producer.capture source ga),
+    CamReview.observedLeaf "Two" (Producer.capture source gb)]
+  let observedResult ← checked (CamReview.prepare (.grouped observed))
+  check (observedResult.producers == [([0],source),([1],source)] &&
+    observedResult.world.pack.data == reference.pack.data)
+    "Two execution positions must retain one source without changing geometric order"
   let flat ← checked (CamReview.prepare (.flat [ga,gb]))
   check (flat.spans.isNone && flat.world.pack.data == p.world.pack.data) "Flat compatibility changed"
   let invalid := CamReview.leaf "Invalid" (.error "bad")

@@ -419,6 +419,20 @@ unsafe def draftGate (rt : Run.Runtime) (doc : Document) (r : Prelude.IdealTimel
   let world ← checked (IdealTimeline.prepare r)
   let _ ← checkHeldDraft ctx w r world key total x y folder
 
+/-- A real producer glyph's hit location, not an inferred coordinate
+from the review name, execution ordinal or any rendered stock pixel. -/
+def producerPoint (w : Boxed.Window) (source : Location) : Option (Float × Float) := Id.run do
+  for (base,piece) in w.presented.placed do
+    for (mark,origin,_) in piece.fitted.placed.rooms do
+      if let .drawing links := mark then
+        for link in links do
+          if link.target == .producer source w.m.reviewRevision then
+            let point := base+origin+link.origin+(⟨link.room.width.half,link.room.height.half⟩ : Point)
+            if (Boxed.linkUnder w.presented point).any (fun (target,_,_) => target == link.target) then
+              let p := w.origin+point
+              return some (coord p.x.count,coord p.y.count)
+  return none
+
 /-- Actual authored group actions through the native editor. No duplicate
 application-side table and no persistent view-state writes. -/
 unsafe def groupedGate (rt : Run.Runtime) (doc : Document) (r : Prelude.IdealTimelineRequest)
@@ -428,6 +442,27 @@ unsafe def groupedGate (rt : Run.Runtime) (doc : Document) (r : Prelude.IdealTim
   let some spans := p.spans | throw (IO.userError "Expected actual graph-authored group tree")
   let total := p.world.sweeps.length
   check (total == 7776) "Unexpected default cube segment count"
+  -- Decode the stored producer path from the real graph's stable list key,
+  -- not a generated execution ordinal, and compare two invocations.
+  let (owner,definition) ← checked (CamExport.uniqueNamedCell doc "indexed face review")
+  let children := cell! "d0be5177f821ed4ef57f36250a4867e2"
+  let observedPaths := cell! "0f5bd34699d549de8eae15a55b03167f"
+  let observeFn := cell! "d770530b658843f487f39d662deedd0f"
+  let some (.list items) := (definition.field? Kinds.body).bind (·.field? children)
+    | throw (IO.userError "Actual authored face review has no leaf list")
+  let some (position, leafValue) := items.toList.head?
+    | throw (IO.userError "Missing actual authored observed leaf")
+  check ((leafValue.field? observedPaths >>= (·.field? Kinds.function)) == some (.cell observeFn))
+    "Actual authored observation boundary missing"
+  let producer : Location := ⟨.cell owner,[.key Kinds.body,.key children,.element position,.key observedPaths]⟩
+  check (p.producers.lookup [0,0,0] == some producer &&
+    p.producers.lookup [1,0,0] == some producer &&
+    p.producers.lookup [0,0,1] == none && p.producers.lookup [1,0,1] == none &&
+    p.producers.length == 6)
+    "Repeated stored producer must survive distinct emitted invocations; unobserved leaves stay unlinked"
+  let flat ← checked (CamReview.prepare (.flat r.groups))
+  check (flat.producers.isEmpty && flat.world.pack.data == p.world.pack.data)
+    "Producer observations altered geometric world or attached to unobserved flat paths"
   for (path,first,count) in [([],0,7776),([0],0,6480),([1],6480,1296),
       ([1,0],6480,1296),([1,0,0],6480,648),([1,0,1],7128,648)] do
     check (((spans.at? path).map (·.span)) == some ⟨first,count⟩) s!"Unexpected authored scope {path}"
@@ -545,6 +580,73 @@ unsafe def groupedGate (rt : Run.Runtime) (doc : Document) (r : Prelude.IdealTim
     "Opening saved authored GID did not reset ephemeral group view"
   snapshot folder "group-blank-reopened" w
   IO.println s!"PASS actual grouped graph, nested linked focus/seek/raster/play/parents, initial blank/undo/redo/save/open/stale; elapsed_ms={(← IO.monoMsNow)-started}"
+  -- Two actual physical group navigation contexts. Keep the original reopened
+  -- baseline for each, so the source navigation scroll cannot affect the next
+  -- test. Scope and camera/cursor changes are ordinary drawing input.
+  let reopened := w
+  for (setup,face,first) in [("› Setup 1 · five faces","› +Z",0),
+      ("› Setup 2 · underside","› -Z",6480)] do
+    let shown ← clickLabel reopened setup
+    let shown ← clickLabel shown face
+    let k := key
+    let n := total
+    let some track := (texts ⟨0,0⟩ shown.scene).find? (fun h => h.text.startsWith "Completed segments")
+      | throw (IO.userError "Missing producer review track")
+    let trackX := track.x
+    let trackY := track.y+16
+    let shown ← settle ctx (← tick ctx shown [.key Model.keyHome true 0,.key Model.keyHome false 0])
+    check (shown.m.viewCursor k n == first) "Generated invocation starts at wrong absolute prefix"
+    -- Physically orbit the stock before following its source. The preview's
+    -- camera and absolute cursor must not be reset by an ordinary source link.
+    let px := trackX+175
+    let py := trackY-190
+    let shown ← settle ctx (← tick ctx shown [.press px py 0 true,.move (px+24) (py+12),
+      .press (px+24) (py+12) 0 false])
+    let camera := shown.m.viewCamera k
+    check (!camera.defaultView) "Producer test did not establish an actual non-home camera"
+    let some (sx,sy) := producerPoint shown producer
+      | throw (IO.userError "No real observed producer glyph in generated invocation")
+    let some occurrence := Boxed.findProducerOcc shown.m shown.presented producer shown.m.reviewRevision
+      | throw (IO.userError "Observed producer not uniquely projected in actual document")
+    check (shown.m.doc.location? occurrence.path == some producer) "Resolved wrong source occurrence"
+    check ((Boxed.findProducerOcc shown.m shown.presented ⟨producer.start,[]⟩ shown.m.reviewRevision).isNone)
+      "An unobserved or wrong source anchor was invented"
+    let links := shown.m.layouts.val.flatMap fun
+      | .layer _ _ (.ready gs) => gs.filterMap (fun g => match g.linkOf with
+        | some (.producer loc rev) => some (loc,rev)
+        | _ => none)
+      | _ => []
+    check (links == [(producer,shown.m.reviewRevision)])
+      "Actual unobserved sibling gained a producer link or a stale revision was drawn"
+    let localPoint := App.pointAt sx sy - shown.origin
+    let hovered ← tick ctx shown [.move sx sy]
+    let some (.graphic hoveredLink _) := hovered.hovered hovered.laid
+      | throw (IO.userError "Pointer hover did not identify the real producer link")
+    check (hoveredLink.target == .producer producer shown.m.reviewRevision)
+      "Producer hover used a different or stale source identity"
+    -- Ordinary press on the source glyph never follows the producer.
+    let ordinaryPress ← tick ctx shown [.press sx sy 0 true,.press sx sy 0 false]
+    check (ordinaryPress.m.selection.map (·.path) != some occurrence.path &&
+      ordinaryPress.m.viewCursor k n == first && ordinaryPress.m.viewCamera k == camera)
+      "Plain producer glyph press navigated or changed geometry view"
+    let reloaded := shown.m.reloadedLibraries [] []
+    let some stalePress := Boxed.producerPress reloaded shown.presented localPoint
+      | throw (IO.userError "Stale producer event bypassed guarded handling")
+    check (stalePress.selection == reloaded.selection &&
+      stalePress.reviewRevision == reloaded.reviewRevision)
+      "Obsolete producer graphic followed a stale source"
+    -- Actual control-click on the rendered source glyph; the matching
+    -- occurrence rather than a cell/label fallback must be selected.
+    let followed ← settle ctx (← tick ctx shown [.press sx sy 0 true 1 2,.press sx sy 0 false 1 2])
+    check (followed.m.selection.map (·.path) == some occurrence.path &&
+      inScene followed "observe producer" &&
+      followed.m.viewCursor k n == first && followed.m.viewCamera k == camera &&
+      followed.m.viewGroupPath k == shown.m.viewGroupPath k &&
+      exported followed == exported shown && followed.m.undo.length == shown.m.undo.length &&
+      followed.m.redo.length == shown.m.redo.length && followed.m.stepsFromSave == shown.m.stepsFromSave)
+      "Producer navigation failed exact selection or changed camera/cursor/graph/history"
+    snapshot folder s!"producer-source-{first}" followed
+  IO.println "PASS same authored producer selected from two generated execution locations; ordinary/stale source guard and camera/prefix/history preserved."
 
 /-- Fully visible text in the actual clipped native scene, including the
 real font's horizontal advance and ascent/descent. -/
