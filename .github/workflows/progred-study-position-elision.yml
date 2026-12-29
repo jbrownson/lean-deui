@@ -1,0 +1,125 @@
+name: Isolated canonical GID position transport study
+on:
+  push:
+    branches: ['studies/progred-position-elision/**']
+    paths:
+      - '.github/workflows/progred-study-position-elision.yml'
+      - 'studies/progred-compact-positions/**'
+permissions:
+  contents: read
+concurrency:
+  group: progred-position-elision-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    env:
+      LEAN_NUM_THREADS: "2"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          path: study
+      - uses: actions/checkout@v4
+        with:
+          ref: ca0265a9cf6abdb3817b13a202ce2228d6e3418a
+          persist-credentials: false
+          path: subject
+      - name: Verify pinned public source and apply only isolated study
+        working-directory: subject
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = ca0265a9cf6abdb3817b13a202ce2228d6e3418a
+          test "$(git hash-object lakefile.lean)" = 9fb13aa94a09f04b1f858337dd4702e900ae6bb7
+          test "$(git hash-object Progred/GidText/Syntax.lean)" = b4d8261b808078956e7a30608b2bd7812b608b46
+          test "$(git hash-object Progred/GidText.lean)" = 52fa42b04211a5d6aac53abdc33b77de5db28402
+          test "$(git hash-object Spike/NatAppendUICheck.lean)" = 7033267cfa62ac579c879d18b01767f88f8c81f6
+          test "$(git hash-object Spike/RepositoryBootstrapCheck.lean)" = 0127469ff1fd218cb336d87a3287060933dbee10
+          test ! -e Progred/GidText/CompactPositions.lean
+          test ! -e Spike/CompactPositionsCheck.lean
+          cp ../study/studies/progred-compact-positions/CompactPositions.lean Progred/GidText/CompactPositions.lean
+          cp ../study/studies/progred-compact-positions/CompactPositionsCheck.lean Spike/CompactPositionsCheck.lean
+          cat >> lakefile.lean <<'LEAN'
+
+          lean_exe compact_positions_check where
+            root := `Spike.CompactPositionsCheck
+            supportInterpreter := true
+          LEAN
+          echo "Public subject commit and isolated source guards verified; tree $(git rev-parse HEAD^{tree})"
+      - name: Host prerequisites
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends build-essential zstd libharfbuzz-dev libicu-dev pkg-config time
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/lean-4.34.0-linux.tar.zst
+          key: lean-native-caaa98356098c85dc0fcbbd28e1ec66f39eb6551829972b752ff20e1286b646b
+      - name: Verify exact pinned compiler
+        working-directory: subject
+        run: |
+          set -euo pipefail
+          test "$(cat lean-toolchain)" = 'leanprover/lean4:v4.34.0'
+          archive="$RUNNER_TEMP/lean-4.34.0-linux.tar.zst"
+          if [ ! -f "$archive" ]; then
+            curl --fail --location --retry 3 https://github.com/leanprover/lean4/releases/download/v4.34.0/lean-4.34.0-linux.tar.zst --output "$archive"
+          fi
+          echo "caaa98356098c85dc0fcbbd28e1ec66f39eb6551829972b752ff20e1286b646b  $archive" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/lean-native"
+          tar --zstd -xf "$archive" -C "$RUNNER_TEMP/lean-native" --strip-components=1
+          "$RUNNER_TEMP/lean-native/bin/lean" --version | grep -F 'version 4.34.0'
+          echo "$RUNNER_TEMP/lean-native/bin" >> "$GITHUB_PATH"
+      - name: Native graph identity, physical edits, direct compiler and compression metrics
+        working-directory: subject
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d "$RUNNER_TEMP/progred-position-elision.XXXXXX")"
+          trap 'rm -rf "$work"' EXIT
+          stage() {
+            local label="$1"; shift
+            if "$@" >"$work/stage.log" 2>&1; then
+              echo "PASS: $label"
+            else
+              echo "::error::Failed: $label (raw log retained only until runner cleanup)"
+              return 1
+            fi
+          }
+          sha256sum Progred/*.lean.gid > "$work/original-graphs.sha"
+          stage "Native study and physical editor compilation" lake build Progred progred_lean progred_play repository_bootstrap_check nat_append_ui_check compact_positions_check gid_round_trip
+          stage "Existing old explicit and selective graph roundtrips" .lake/build/bin/gid_round_trip examples/*.gid
+          stage "Existing exact core axiom guards" lake env lean Progred/Axioms.lean
+          # Actual published Scrub graph, real editor pointer/Undo/Redo/Save.
+          stage "Actual numeric edit and exact Undo/Redo/Save" .lake/build/bin/repository_bootstrap_check "$work/numeric"
+          test -s "$work/numeric/Scrub.edited.lean.gid"
+          mkdir -p "$work/fixture" "$work/physical"
+          cat > "$work/fixture/TailAppendUI.lean" <<'LEAN'
+          def keptValue : Nat := 7
+          theorem keptLaw : keptValue = 7 := rfl
+          LEAN
+          base="$PWD"
+          cli="$base/.lake/build/bin/progred_lean"
+          stage "Capture actual supported declaration fixture" "$cli" import-authoritative "$work/fixture/TailAppendUI.lean" "$work/fixture/TailAppendUI.lean.gid" --trusted --root "$work/fixture"
+          stage "Actual typed native append, Undo/Redo/Save/reopen and direct compile" "$base/.lake/build/bin/nat_append_ui_check" "$work/fixture/TailAppendUI.lean" "$work/fixture/TailAppendUI.lean.gid" "$work/physical"
+          test "$(cat "$work/physical/verified.txt")" = true
+          test -s "$work/physical/TailAppendUI.lean.gid"
+          stage "Nine-authority exact graph/Syntax roundtrip, direct proof checks, physical edit churn and compression" python3 ../study/studies/progred-compact-positions/bench.py --root "$PWD" --exe "$base/.lake/build/bin/compact_positions_check" --cli "$cli" --edited-scrub "$work/numeric/Scrub.edited.lean.gid" --structural-before "$work/fixture/TailAppendUI.lean.gid" --structural-after "$work/physical/TailAppendUI.lean.gid"
+          # Only a validated numeric report is emitted; no raw build/compiler/UI
+          # log, graph, exact source, or scene payload leaves the runner.
+          python3 - "$work/stage.log" <<'PY'
+          import json,sys
+          r=json.load(open(sys.argv[1]))
+          names={'Scrub','Completion','Colors','OrbitCamera','Toolpaths','LeanImport','LeanBuildMain','KindAuthoring','ProjectionStarter','ScrubNumeric','StructuredAppend'}
+          assert set(r)==names
+          def numeric(v):
+              if isinstance(v,dict):
+                  return all(isinstance(k,str) and numeric(x) for k,x in v.items())
+              if isinstance(v,list):
+                  return all(numeric(x) for x in v)
+              return type(v) in (int,float)
+          assert numeric(r)
+          print(json.dumps(r,indent=2))
+          PY
+          sha256sum -c --status "$work/original-graphs.sha"
+          git diff --quiet -- Progred/*.lean.gid
+          test -z "$(git status --porcelain -- Progred/*.lean.gid)"
+          echo "PASS: all original published graphs unchanged"
