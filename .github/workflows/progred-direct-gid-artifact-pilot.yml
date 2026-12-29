@@ -18,15 +18,18 @@ jobs:
       PYTHONDONTWRITEBYTECODE: "1"
     steps:
       - uses: actions/checkout@v4
-        with: {fetch-depth: 3, persist-credentials: false}
+        with: {fetch-depth: 4, persist-credentials: false}
       - name: Exact isolated source pilot only
         run: |
           set -euo pipefail
           base=e2b8911d6d097285f099ceb4c9659a4fb684f756
           test "$(git rev-parse "$base^{tree}")" = e560093c169fbd55041ebe61ea30f06a77d0de81
-          parent=a647652b9d74308decd14578896eb5c4368277d6
-          test "$(git rev-parse "$parent^{tree}")" = 771aee66a8434f0b3bcaac0c429aeb92b944c978
-          test "$(git rev-list --parents -n 1 "$parent" | cut -d' ' -f2-)" = "$base"
+          first=a647652b9d74308decd14578896eb5c4368277d6
+          parent=f02d6e856b2ccd91d1c5f488614d2e69da469530
+          test "$(git rev-parse "$first^{tree}")" = 771aee66a8434f0b3bcaac0c429aeb92b944c978
+          test "$(git rev-parse "$parent^{tree}")" = ac4d3665f7ccc1456364ad497fc9c17500ce0f0f
+          test "$(git rev-list --parents -n 1 "$first" | cut -d' ' -f2-)" = "$base"
+          test "$(git rev-list --parents -n 1 "$parent" | cut -d' ' -f2-)" = "$first"
           test "$(git rev-list --parents -n 1 HEAD | cut -d' ' -f2-)" = "$parent"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           cat > "$RUNNER_TEMP/direct-pilot-paths.txt" <<'PATHS'
@@ -40,7 +43,7 @@ jobs:
           cmp "$RUNNER_TEMP/direct-pilot-paths.txt" "$RUNNER_TEMP/direct-pilot-paths-actual.txt"
           cat > "$RUNNER_TEMP/direct-correction-paths.txt" <<'CORRECTION'
           .github/workflows/progred-direct-gid-artifact-pilot.yml
-          Progred/LeanCompile.lean
+          studies/progred-direct-frontend/pilot.sh
           CORRECTION
           git diff --name-only "$parent" HEAD | LC_ALL=C sort > "$RUNNER_TEMP/direct-correction-paths-actual.txt"
           cmp "$RUNNER_TEMP/direct-correction-paths.txt" "$RUNNER_TEMP/direct-correction-paths-actual.txt"
@@ -51,7 +54,7 @@ jobs:
           check_blob Bootstrap/DirectCompile.lean c66e497732842be38228660600c4c6c42deb0041 100644
           check_blob Progred/LeanCompile.lean eb57e215b712a8a72a8f5068436435e6f88497fb 100644
           check_blob lakefile.lean 403199df052ddec44800714d9a6e4d180a2c1ad0 100644
-          check_blob studies/progred-direct-frontend/pilot.sh f20a7af02d1e6fad0a5075059308df91facab824 100755
+          check_blob studies/progred-direct-frontend/pilot.sh 95423ef272edf1acb01b8282eba501af97f48384 100755
           test "$(git ls-tree HEAD .github/workflows/progred-direct-gid-artifact-pilot.yml | cut -d' ' -f1)" = 100644
           git rev-parse HEAD HEAD^{tree} HEAD^
           git diff --check "$base" HEAD

@@ -65,29 +65,95 @@ done
 # Use copied ordinary dependency archives, explicitly REMOVE the original
 # native Colors object so the downstream executable cannot satisfy its
 # initialization or references from stock generated code.
-findlib() {
-  local found
-  mapfile -t found < <(find "$b" -type f -name "$1")
-  test "${#found[@]}" = 1
-  printf '%s\n' "${found[0]}"
-}
-progred=$(findlib libProgred.a)
-deui=$(findlib libDeui.a)
-textlib=$(findlib libtext.a)
-fieldlib=$(findlib libfield.a)
-savelib=$(findlib libsave.a)
+# Lake 4.34 disambiguates library names by their package ID. Query the
+# exact static facet outputs rather than guessing paths from the lib names.
+archiveTargets=(Progred:static Deui:static libtext:static libfield:static libsave:static)
+if ! lake query --text "${archiveTargets[@]}" > "$out/archive-paths.txt"; then
+  echo "Lake could not report the five static archive outputs" >&2
+  exit 1
+fi
+if ! mapfile -t archiveResults < "$out/archive-paths.txt"; then
+  echo "Could not read the archive query results" >&2
+  exit 1
+fi
+if [[ "${#archiveResults[@]}" != "${#archiveTargets[@]}" ]]; then
+  printf 'Expected %s Lake static outputs, got %s:\n' "${#archiveTargets[@]}" "${#archiveResults[@]}" >&2
+  cat "$out/archive-paths.txt" >&2
+  exit 1
+fi
+archives=()
+declare -A seenArchives=()
+for i in "${!archiveTargets[@]}"; do
+  target="${archiveTargets[i]}"
+  path="${archiveResults[i]}"
+  if [[ -z "$path" ]] || ! full="$(realpath -e -- "$path")"; then
+    printf 'Lake target %s returned an unavailable archive: %q\n' "$target" "$path" >&2
+    exit 1
+  fi
+  case "$full" in
+    "$b/"*.a) ;;
+    *) printf 'Lake target %s returned an unexpected archive path: %s\n' "$target" "$full" >&2; exit 1;;
+  esac
+  if [[ ! -f "$full" || ! -s "$full" || "${seenArchives[$full]+yes}" = yes ]]; then
+    printf 'Lake target %s returned an empty or duplicate archive: %s\n' "$target" "$full" >&2
+    exit 1
+  fi
+  seenArchives["$full"]=1
+  archives+=("$full")
+  printf 'Lake static archive %s: %s\n' "$target" "$full"
+  if ! ar t "$full" | tee "$out/archive-members-$i.txt" || [[ ! -s "$out/archive-members-$i.txt" ]]; then
+    printf 'Could not enumerate archive members: %s\n' "$full" >&2
+    exit 1
+  fi
+done
+progred="${archives[0]}"
+deui="${archives[1]}"
+textlib="${archives[2]}"
+fieldlib="${archives[3]}"
+savelib="${archives[4]}"
 cp "$progred" "$out/no-stock-colors.a"
 # Package IDs are part of native initialization symbols in Lean 4.34.
 # Derive the exact symbol from the independently stock-produced C output.
-mapfile -t initSymbols < <(sed -nE 's/^LEAN_EXPORT lean_object\* (initialize_[A-Za-z0-9_]*Progred_Colors)\(uint8_t builtin\).*/\1/p' "$stockC" | sort -u)
-test "${#initSymbols[@]}" = 1
-init="${initSymbols[0]}"
-mapfile -t colorsObjects < <(nm -A --defined-only "$out/no-stock-colors.a" | awk -F: -v sym="$init" '{n=split($NF,a," "); if(a[n]==sym) print $2}' | sort -u)
-test "${#colorsObjects[@]}" = 1
-ar d "$out/no-stock-colors.a" "${colorsObjects[0]}"
-if nm -A --defined-only "$out/no-stock-colors.a" | awk -v sym="$init" '$NF==sym {found=1; print} END {exit !found}'; then
-  echo "Stock Colors object remains" >&2; exit 1
+if ! sed -nE 's/^LEAN_EXPORT lean_object\* (initialize_[A-Za-z0-9_]*Progred_Colors)\(uint8_t builtin\).*/\1/p' "$stockC" | sort -u > "$out/colors-init-symbols.txt"; then
+  echo "Could not inspect stock generated C initializer" >&2; exit 1
 fi
+if ! mapfile -t initSymbols < "$out/colors-init-symbols.txt" || [[ "${#initSymbols[@]}" != 1 ]]; then
+  echo "Expected exactly one stock Colors initializer" >&2
+  cat "$out/colors-init-symbols.txt" >&2; exit 1
+fi
+init="${initSymbols[0]}"
+printf 'Exact stock Colors init symbol: %s\n' "$init"
+if ! nm -A --defined-only "$out/no-stock-colors.a" > "$out/stock-archive-symbols.txt"; then
+  echo "Could not inspect the stock Progred archive's defined symbols" >&2; exit 1
+fi
+if ! awk -F: -v sym="$init" '{n=split($NF,a," "); if(a[n]==sym) print $2}' "$out/stock-archive-symbols.txt" | sort -u > "$out/colors-members.txt"; then
+  echo "Could not identify stock Colors object member" >&2; exit 1
+fi
+if ! mapfile -t colorsObjects < "$out/colors-members.txt" || [[ "${#colorsObjects[@]}" != 1 ]]; then
+  echo "Expected exactly one archive member defining stock Colors initializer" >&2
+  cat "$out/colors-members.txt" >&2; exit 1
+fi
+printf 'Removing exact stock Colors archive member: %s\n' "${colorsObjects[0]}"
+if ! ar d "$out/no-stock-colors.a" "${colorsObjects[0]}"; then
+  echo "Could not remove stock Colors object" >&2; exit 1
+fi
+if ! nm -A --defined-only "$out/no-stock-colors.a" > "$out/no-stock-colors-symbols.txt"; then
+  echo "Could not inspect modified Progred archive" >&2; exit 1
+fi
+if ! awk -v sym="$init" '$NF==sym {print}' "$out/no-stock-colors-symbols.txt" > "$out/remaining-colors-symbols.txt"; then
+  echo "Could not verify the absence of stock Colors initializer" >&2; exit 1
+fi
+if [[ -s "$out/remaining-colors-symbols.txt" ]]; then
+  echo "Stock Colors object remains" >&2
+  cat "$out/remaining-colors-symbols.txt" >&2; exit 1
+fi
+if ! ar t "$out/no-stock-colors.a" > "$out/no-stock-colors-members.txt"; then
+  echo "Could not enumerate modified Progred archive" >&2; exit 1
+fi
+if grep -Fx "${colorsObjects[0]}" "$out/no-stock-colors-members.txt"; then
+  echo "Stock Colors object member remains" >&2; exit 1
+fi
+echo "Verified stock Colors initializer and defining archive member removed"
 for version in direct edited; do
   if [[ "$version" = edited ]]; then expected=$((0x00A0B0)); else expected=$((0xFCFBF8)); fi
   dst="$out/$version"
