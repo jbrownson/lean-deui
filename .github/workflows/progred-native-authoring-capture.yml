@@ -1,0 +1,116 @@
+name: Isolated native authoring authority capture
+on:
+  push:
+    branches: [dot/native-authoring-capture]
+    paths:
+      - '.github/workflows/progred-native-authoring-capture.yml'
+      - 'Spike/NativeSourceWorkspaceCheck.lean'
+      - 'tests/repository_authoring_capture.py'
+permissions:
+  contents: read
+concurrency:
+  group: native-authoring-capture
+  cancel-in-progress: false
+jobs:
+  capture:
+    if: github.ref == 'refs/heads/dot/native-authoring-capture'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      LEAN_NUM_THREADS: "2"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Exact isolated donor and source-only scope
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = e2b8911d6d097285f099ceb4c9659a4fb684f756
+          test "$(git rev-parse HEAD^^{tree})" = e560093c169fbd55041ebe61ea30f06a77d0de81
+          diff -u <(printf '%s\n' \
+            .github/workflows/progred-native-authoring-capture.yml \
+            Spike/NativeSourceWorkspaceCheck.lean \
+            tests/repository_authoring_capture.py) \
+            <(git diff --name-only --no-renames HEAD^ HEAD | LC_ALL=C sort)
+          test "$(git hash-object Spike/NativeSourceWorkspaceCheck.lean)" = 22f1bd709ef456075dd8787b89ea31681fc50585
+          test "$(git hash-object tests/repository_authoring_capture.py)" = 1776a68a28c8d6c720a61251ef63330364ea335e
+          test "$(git ls-files 'Progred/*.lean.gid' | wc -l)" = 7
+          test "$(git hash-object Progred/KindAuthoring.lean)" = 2ab61dacc82425a889ee1885cb8215d591901bc9
+          test "$(git hash-object Progred/ProjectionStarter.lean)" = 3c4d7f6b76b2a80f97145c047ca7ea207d0495e8
+          test ! -e Progred/KindAuthoring.lean.gid
+          test ! -e Progred/ProjectionStarter.lean.gid
+      - name: Host prerequisites
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends build-essential zstd libharfbuzz-dev libicu-dev pkg-config
+      - name: Verify exact official Lean toolchain
+        run: |
+          set -euo pipefail
+          test "$(cat lean-toolchain)" = 'leanprover/lean4:v4.34.0'
+          archive="$RUNNER_TEMP/lean-4.34.0-linux.tar.zst"
+          if [ ! -f "$archive" ]; then
+            curl --fail --location --retry 3 https://github.com/leanprover/lean4/releases/download/v4.34.0/lean-4.34.0-linux.tar.zst --output "$archive"
+          fi
+          echo "caaa98356098c85dc0fcbbd28e1ec66f39eb6551829972b752ff20e1286b646b  $archive" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/lean-native"
+          tar --zstd -xf "$archive" -C "$RUNNER_TEMP/lean-native" --strip-components=1
+          "$RUNNER_TEMP/lean-native/bin/lean" --version | grep -F 'version 4.34.0'
+          echo "$RUNNER_TEMP/lean-native/bin" >> "$GITHUB_PATH"
+      - name: Capture and test real graph-authoritative native authoring
+        run: |
+          set -euo pipefail
+          python3 -B -u tests/repository_authoring_capture.py \
+            --disposable-checkout --out .lake/authoring-evidence \
+            2>&1 | tee "$RUNNER_TEMP/authoring-capture.log"
+          git diff --exit-code HEAD
+          test ! -e Progred/KindAuthoring.lean.gid
+          test ! -e Progred/ProjectionStarter.lean.gid
+      - name: Verify and stage only captured original graph sources
+        run: |
+          set -euo pipefail
+          python3 -B - <<'PY'
+          import hashlib, json, os, shutil, subprocess
+          from pathlib import Path
+          out = Path('.lake/authoring-evidence')
+          source = out / 'authorities'
+          package = Path(os.environ['RUNNER_TEMP']) / 'native-authoring-source-only'
+          package.mkdir(exist_ok=False)
+          names = ('KindAuthoring', 'ProjectionStarter')
+          assert {p.name for p in source.iterdir()} == {m+'.lean.gid' for m in names} | {'manifest.json'}
+          manifest = json.loads((source/'manifest.json').read_text())
+          assert manifest['verified'] is True and set(manifest['modules']) == set(names)
+          assert manifest['base'] == subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()
+          assert (out/'physical'/'authoring-verified.txt').read_text() == 'true\n'
+          for m in names:
+              p = source/(m+'.lean.gid')
+              assert p.is_file() and not p.is_symlink()
+              data = p.read_bytes()
+              r = manifest['modules'][m]
+              assert len(data) == r['gidBytes'] and hashlib.sha256(data).hexdigest() == r['gidSHA256']
+              original = Path('Progred')/(m+'.lean')
+              assert len(original.read_bytes()) == r['sourceBytes'] and hashlib.sha256(original.read_bytes()).hexdigest() == r['sourceSHA256']
+              # Capture uses the repository-relative logical source path.
+              # Reject private host/Library metadata before upload.
+              assert not any(q in data for q in (b'/home/runner/', b'/workspace/scratch/', b'/home/agent/', b'/Users/', b'libfile_fde3_', b'chatgpt.com/library'))
+              shutil.copyfile(p, package/p.name)
+          for p in (source/'manifest.json', out/'timings.json', out/'actual-implementation-edits.log', out/'gid-native-linked.log', out/'edited-native-linked.log', out/'restored-native-linked.log'):
+              assert p.is_file() and not p.is_symlink()
+              shutil.copyfile(p, package/p.name)
+          assert {p.name for p in package.iterdir()} == {m+'.lean.gid' for m in names} | {'manifest.json','timings.json','actual-implementation-edits.log','gid-native-linked.log','edited-native-linked.log','restored-native-linked.log'}
+          print('Verified exact source-only capture package: two unedited GID authorities, two JSON receipts and four runtime logs.')
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-authoring-source-only
+          retention-days: 3
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/native-authoring-source-only/KindAuthoring.lean.gid
+            ${{ runner.temp }}/native-authoring-source-only/ProjectionStarter.lean.gid
+            ${{ runner.temp }}/native-authoring-source-only/manifest.json
+            ${{ runner.temp }}/native-authoring-source-only/timings.json
+            ${{ runner.temp }}/native-authoring-source-only/actual-implementation-edits.log
+            ${{ runner.temp }}/native-authoring-source-only/gid-native-linked.log
+            ${{ runner.temp }}/native-authoring-source-only/edited-native-linked.log
+            ${{ runner.temp }}/native-authoring-source-only/restored-native-linked.log
