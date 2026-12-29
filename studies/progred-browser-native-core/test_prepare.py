@@ -31,6 +31,20 @@ def main():
         assert 'rw [mapUnderAtU_f]' not in under
         assert ('  refine Prod.ext ((congrArg (patch (runs cb) _) hr_out).trans l4)\n'
                 '    (Prod.ext rfl (Prod.ext hks_final (Prod.ext hbad_final hblk_final)))') in under
+        window=(base/'project/Progred/Window.lean').read_text()
+        assert 'private def signedViewCoordinate (n : Int) : Float :=\n  if n < 0 then -n.natAbs.toFloat else n.natAbs.toFloat' in window
+        assert window.count('x-signedViewCoordinate (localPoint.x-at_.x).count')==2
+        assert '(localPoint.x-at_.x).count.toFloat' not in window
+        projection=(base/'project/Progred/Projection.lean').read_text()
+        assert projection.count('set_option maxHeartbeats 1600000 in\nprivate theorem registeredRecord_eq (')==1
+        static=(base/'project/Progred/StaticLibraryCheck.lean').read_text()
+        sr=next(f for f in m['sourceFiles'] if f['path']=='Progred/StaticLibraryCheck.lean')
+        assert sr['sourceSha256']==sr['stagedSha256'] and not sr['compatibilityChanged']
+        assert static.count('\n#guard ')==13
+        assert 'import Progred.StaticLibraryCheck' in (base/'project/Progred/Axioms.lean').read_text()
+        builder=(base/'build32.py').read_text()
+        ast.parse(builder)
+        assert all(x in builder for x in ["'COMPILER FAILURE'","'returncode':r.returncode","'missingOutputs':missing","'sorryWarning':uses_sorry","'timeoutSeconds':1800","'errno':e.errno","ok = r.returncode == 0 and not missing and not uses_sorry"])
         actual=(base/'project/Progred/WasmSession.lean').read_text()
         assert 'preset := .all' in actual and 'Outside.Files.inMemory' in actual and 'Outside.Files.onDisk' not in actual
         for flag in ['nativeAppend','nativeEquationSwap','nativeCheck','nativeSource','nativeLibraries','nativeExport']:

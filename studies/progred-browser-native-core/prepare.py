@@ -120,6 +120,8 @@ def main():
       'Deui/Under.lean': [('  change _ = (mapUnderAtU g idle quiet key adj mask targets).f (cc.apply dc c, patch (runs ca) es xs)\n  rw [mapUnderAtU_f]\n', '')],
       'Progred/Gid.lean': [('  withPtrEq a b (fun _ => decide (a = b)) (by intro h; simp [h])','  decide (a = b)')],
       'Progred/Moves.lean': [('/-- The selection after a press at a point.', '/-- Lean32 signed coordinate conversion. -/\nprivate def signedCoordinate (n : Int) : Float :=\n  if n < 0 then -n.natAbs.toFloat else n.natAbs.toFloat\n\n/-- The selection after a press at a point.'), ('⟨p.x.count.toFloat, p.y.count.toFloat⟩','⟨signedCoordinate p.x.count, signedCoordinate p.y.count⟩')],
+      'Progred/Window.lean': [('def viewPress (w : Window)', 'private def signedViewCoordinate (n : Int) : Float :=\n  if n < 0 then -n.natAbs.toFloat else n.natAbs.toFloat\n\ndef viewPress (w : Window)'), ('ViewDrag.seek key total (x-(localPoint.x-at_.x).count.toFloat)', 'ViewDrag.seek key total (x-signedViewCoordinate (localPoint.x-at_.x).count)'), ('ViewDrag.seekRange key total first last rev (x-(localPoint.x-at_.x).count.toFloat)', 'ViewDrag.seekRange key total first last rev (x-signedViewCoordinate (localPoint.x-at_.x).count)')],
+      'Progred/Projection.lean': [('private theorem registeredRecord_eq (', 'set_option maxHeartbeats 1600000 in\nprivate theorem registeredRecord_eq (')],
       'Progred/Laws.lean': [('by simp [String.foldl]','by exact String.foldl_eq_foldl_toList')],
       'Progred/ActionLaws.lean': [('        simp [ByteArray.get!, hlt]\n','        simp [ByteArray.get!, hlt] <;> rfl\n')],
     }
@@ -169,6 +171,30 @@ def main():
     for p in sorted(tool_paths):
         data=read(p);target=out/p;target.parent.mkdir(parents=True,exist_ok=True);target.write_bytes(data)
         if entries[p][0]=='100755':target.chmod(0o755)
+    # Keep the legacy builder unchanged in the repository. Surface the exact
+    # exit/signal, missing output, timeout or sorry-warning on failure only.
+    builder=base/'build32.py';s=builder.read_text()
+    changes=(
+        ("    try:\n        with log.open('w') as f:\n",
+         "    reason = None\n    try:\n        with log.open('w') as f:\n"),
+        ("        ok=r.returncode==0 and all(p.exists() for p in required(m))\n"
+         "        if re.search(r'warning:.*declaration uses .sorry.',log.read_text(),re.I):ok=False\n"
+         "    except (subprocess.TimeoutExpired,OSError):ok=False\n",
+         "        missing = [p.name for p in required(m) if not p.exists()]\n"
+         "        uses_sorry = bool(re.search(r'warning:.*declaration uses .sorry.',log.read_text(),re.I))\n"
+         "        ok = r.returncode == 0 and not missing and not uses_sorry\n"
+         "        reason = {'returncode':r.returncode,'missingOutputs':missing,'sorryWarning':uses_sorry}\n"
+         "    except subprocess.TimeoutExpired:\n        ok=False; reason={'timeoutSeconds':1800}\n"
+         "    except OSError as e:\n        ok=False; reason={'osError':type(e).__name__,'errno':e.errno}\n"),
+        ("    else:\n        if log.exists():print(log.read_text()[-4000:],flush=True)\n",
+         "    else:\n"
+         "        print('COMPILER FAILURE',m,json.dumps(reason,sort_keys=True),'logBytes',log.stat().st_size if log.exists() else 0,flush=True)\n"
+         "        if log.exists():print(log.read_text()[-4000:],flush=True)\n"),
+    )
+    for old,new in changes:
+        if s.count(old)!=1:raise SystemExit('Compiler diagnostic anchor drift')
+        s=s.replace(old,new,1)
+    builder.write_text(s)
     # The exact donor's native/field.c contains __EMSCRIPTEN__ fail-closed
     # implementations of its optional native raster/evaluator/tile symbols.
     # Link those actual C fallbacks, not made-up raster responses.

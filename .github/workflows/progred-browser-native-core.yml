@@ -77,7 +77,7 @@ jobs:
           n = 0
           for log in sorted(Path('project/logs').glob('*.log')):
               for line in log.read_text(errors='replace').splitlines():
-                  m = re.match(r'^([A-Za-z0-9_./]+\.lean:\d+:\d+: (?:error|warning):)\s*(.*)$', line)
+                  m = re.match(r'^([A-Za-z0-9_./]+\.lean:\d+:\d+: (?:error(?:\([A-Za-z0-9_.]+\))?|warning):)\s*(.*)$', line)
                   if not m or (': warning:' in m[1] and 'sorry' not in m[2]): continue
                   msg = re.sub(r'"[^"\r\n]*"', '"<string>"', m[2])
                   msg = re.sub(r'(?<!\w)/[^\s,;\)]+', '<absolute-path>', msg)
@@ -86,6 +86,16 @@ jobs:
                   n += 1
           print('compiler diagnostic count:', n, '(at most 100 headers; no raw source/log artifact)')
           PY
+            if [[ -f project/logs/Progred.StaticLibraryCheck.log && ! -s project/logs/Progred.StaticLibraryCheck.log && \
+                  -s project/out/Progred/StaticLibrary.olean && -s project/out/Progred/ProjectionStarter.olean ]]; then
+              probe="$(mktemp -d)"
+              if (cd project && LEAN_PATH="$PWD/out" timeout 90 ../lean32 -j 1 -o "$probe/StaticLibraryCheck.olean" Progred/StaticLibraryCheck.lean) > "$probe/log" 2>&1; then
+                code=0
+              else
+                code=$?
+              fi
+              printf 'StaticLibraryCheck diagnostic-only no-C retry exit=%s logBytes=%s\n' "$code" "$(wc -c < "$probe/log")"
+            fi
             exit 1
           fi
           sha256sum -c recovery/source.sha256 --quiet

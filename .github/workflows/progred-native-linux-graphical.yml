@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches: [dot/complete-progred]
-    paths: ['.github/workflows/progred-native-linux-graphical.yml', 'Spike/window.sh']
+    paths: ['.github/workflows/progred-native-linux-graphical.yml', 'Spike/window.sh', 'scripts/ci-native-linux-first-window.sh']
 permissions:
   contents: read
 jobs:
