@@ -907,42 +907,90 @@ private unsafe def checkProductionProofReading (give : Outside.Effects) (start :
   check (head.y.count < left.y.count && head.x.count < left.x.count)
     "Narrow actual proof did not retain branch indentation"
   snap out "proof-reading-production-narrow" narrow
-  -- Repeated spelling in the proof is not an occurrence identity. Select
-  -- an actual visible rest link whose anchor is one of the real proof leaves.
+  -- Stable proof identifiers are not automatically editable source tokens.
+  -- The authoritative identifier whitelist deliberately excludes tactic
+  -- syntax; preserve the actual addresses without bypassing its guard.
   let origins := (LeanSequence.piecesLeaves proof).filterMap fun x =>
     if x.1 == "identifier" && x.2.1 == "rest".toUTF8.data.toList then x.2.2.map Prod.snd
     else none
-  check (origins.eraseDups.length ≥ 2) "Expected repeated actual proof identifiers"
-  let mut target : Option (TextLink × Point) := none
-  for (base,piece) in view.presented.placed do
-    for (mark,origin,room) in piece.fitted.placed.rooms do
+  check (origins.eraseDups.length ≥ 2 &&
+    origins.all (fun anchor => (LeanData.activeEditableSpelling? view.m.doc anchor).isNone))
+    "Actual repeated proof identifier authorization unexpectedly changed"
+  let mut seen := 0
+  for (_,piece) in view.presented.placed do
+    for (mark,_,_) in piece.fitted.placed.rooms do
       if let .textLink link := mark then
         if link.expected == "rest" && link.address.anchor.any (origins.contains ·) then
-          let point := view.origin + base + origin + (⟨room.width.half,0⟩ : Point)
-          if point.x.count ≥ 0 && point.y.count ≥ 0 && point.x.count < view.width.count &&
-              point.y.count < view.height.count &&
-              (Boxed.textLinkUnder view.m view.presented (point-view.origin)).any
-                (fun (l,_,_) => l == link) then
-            target := some (link,point)
-  let some (link,point) := target | throw (IO.userError "No visible exact repeated proof link")
-  let selected ← play give view s!"@c:{point.x.count},{point.y.count}"
-  check (selected.m.focus.any (·.path == link.path)) "Proof link did not reach its real graph occurrence"
-  let edited ← playEvents give selected (script "<c-a>" ++ [.text "restReading"] ++ script "<enter>")
-    "actual proof spelling edit"
-  let some expected := view.m.doc.set link.path (.text "restReading") |
-    throw (IO.userError "Missing exact expected proof edit")
-  check (sameDoc edited.m.doc expected && edited.m.undo.length == view.m.undo.length+1 &&
-    !(link.matches edited.m.doc edited.m.library)) "Proof edit affected another occurrence or reused stale link"
-  let restored ← play give edited "<c-z>"
-  check (sameDoc restored.m.doc view.m.doc &&
-    (← get (LeanData.exportBytes restored.m.doc)) == (← get (LeanData.exportBytes view.m.doc)))
-    "Actual proof edit Undo did not restore exact graph/source bytes"
+          check (!LeanData.textLinkAllowed view.m.doc view.m.library link)
+            "Read-only proof identifier acquired an editable link"
+          seen := seen+1
+  check (seen > 0) "Actual proof projection omitted its original repeated identifier links"
   let raw ← chooseMenu give view .presetRaw
   check (raw.m.preset == .raw && sameDoc raw.m.doc view.m.doc) "Actual proof Raw fallback changed the graph"
   snap out "proof-reading-production-raw" raw
   let normal ← chooseMenu give raw .presetAll
   sameReading view normal
-  IO.println "Actual along proof hierarchy, repeated linked identifier exact edit/Undo, Raw and normal graph unchanged"
+  IO.println "Actual along proof hierarchy, repeated read-only identifier addresses, Raw and normal graph unchanged"
+
+/-- Authoritative numeric spelling markers are permitted inside proof terms,
+    unlike identifiers under tactic syntax. Exercise real compiler capture,
+    actual visible occurrence selection and ordinary writes, not a bypass. -/
+private unsafe def checkRepeatedProofNumerals (give : Outside.Effects) (start : Boxed.Window)
+    (out : System.FilePath) : IO Unit := do
+  let file := out / "ProofReadingRepeat.lean"
+  let source := "theorem repeatedProof : (7 : Nat) = 7 := by\n  have h : (7 : Nat) = 7 := rfl\n  exact h\n"
+  IO.FS.writeFile file source
+  let opened ← importNumericSource give start file.toString
+  let (originalChecked,originalReport) ← reportNumericCheck give opened
+  check (originalReport.checked && originalReport.errors == 0) "Original actual numeral proof did not directly elaborate"
+  let loaded ← play give originalChecked "<esc>"
+  let some entry := outlineEntry? loaded "theorem repeatedProof" |
+    throw (IO.userError "Missing real repeated-numeral proof")
+  let tree ← actualProofTree loaded entry
+  let some (_,proof) := LeanData.theoremParts? tree |
+    throw (IO.userError "Missing real numeric proof body")
+  let some plan := LeanSequence.proofBody? proof |
+    throw (IO.userError "Numeric proof reading fell back")
+  proofCoverage proof plan
+  let view ← openProofReading give loaded entry
+  let origins := (LeanSequence.piecesLeaves proof).filterMap fun x =>
+    if x.2.1 == "7".toUTF8.data.toList then x.2.2.map Prod.snd else none
+  let eligible := origins.filterMap fun anchor =>
+    (LeanData.activeEditableSpelling? view.m.doc anchor).map fun path => (anchor,path)
+  check (eligible.length == 2 && (eligible.map Prod.fst).eraseDups.length == 2 &&
+    (eligible.map Prod.snd).eraseDups.length == 2)
+    "Expected two distinct real authorized proof numeral occurrences"
+  let mut targets : List (TextLink × Point) := []
+  for (base,piece) in view.presented.placed do
+    for (mark,origin,room) in piece.fitted.placed.rooms do
+      if let .textLink link := mark then
+        if link.expected == "7" && eligible.any (fun (anchor,path) =>
+            link.address.anchor == some anchor && link.path == path) then
+          let point := view.origin + base + origin + (⟨room.width.half,0⟩ : Point)
+          if point.x.count ≥ 0 && point.y.count ≥ 0 && point.x.count < view.width.count &&
+              point.y.count < view.height.count &&
+              (Boxed.textLinkUnder view.m view.presented (point-view.origin)).any
+                (fun (l,_,_) => l == link) then
+            targets := (link,point) :: targets
+  let distinct := (targets.map fun (link,_) => link.path).eraseDups
+  check (distinct.length == 2) "Both actual proof numeral occurrences must be visible and authorized"
+  let some (link,point) := targets.head? | throw (IO.userError "Actual numeric proof link missing")
+  let selected ← play give view s!"@c:{point.x.count},{point.y.count}"
+  check (selected.m.focus.any (·.path == link.path)) "Proof link did not reach its real graph occurrence"
+  let edited ← playEvents give selected (script "<c-a>" ++ [.text "8"] ++ script "<enter>")
+    "actual proof numeral edit"
+  let some expected := view.m.doc.set link.path (.text "8") |
+    throw (IO.userError "Missing exact expected proof edit")
+  check (sameDoc edited.m.doc expected && edited.m.undo.length == view.m.undo.length+1 &&
+    !(link.matches edited.m.doc edited.m.library)) "Proof edit affected another occurrence or reused stale link"
+  let restored ← play give edited "<c-z>"
+  check (sameDoc restored.m.doc view.m.doc &&
+    (← get (LeanData.exportBytes restored.m.doc)) == source.toUTF8.data.toList &&
+    (← IO.FS.readFile file) == source)
+    "Actual proof numeral edit Undo did not restore exact graph/source bytes"
+  let (_checked,report) ← reportNumericCheck give restored
+  check (report.checked && report.errors == 0) "Restored actual numeral proof did not directly elaborate"
+  IO.println "Actual repeated authorized proof numerals: two distinct visible links, exact single occurrence edit/Undo and fresh checked proof"
 
 private unsafe def verifyTacticMath (give : Outside.Effects) (start : Boxed.Window)
     (ws : NativeSourceWorkspace.Workspace) (out : System.FilePath) : IO Unit := do
@@ -983,6 +1031,7 @@ private unsafe def verifyTacticMath (give : Outside.Effects) (start : Boxed.Wind
 private unsafe def verifyTacticProduction (give : Outside.Effects) (start : Boxed.Window)
     (out : System.FilePath) : IO Unit := do
   checkProductionProofReading give start out
+  checkRepeatedProofNumerals give start out
   let (checked,report,proof) ← checkedProof give start "theorem along"
   let some (split,i) := proof.tactics.zipIdx.find? (fun (t,_) => t.spelling.startsWith "rcases") |
     throw (IO.userError "Missing actual production rcases state")
