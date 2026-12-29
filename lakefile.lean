@@ -477,7 +477,10 @@ private def directInputJob (mod : Module) (gid : System.FilePath) : FetchM (Job 
   let tool ← driver.exe.fetch
   let checked : Job System.FilePath ← gidStage1Verified.fetch
   let jobs := (dep.zipWith (·, ·) tool).zipWith (fun pair _ => pair) checked
-  jobs.mapM (sync := true) fun (input, exe) => do
+  -- Header capture can block on a process task. Use an asynchronous
+  -- callback as stock Module.recFetchInput does; all typed prerequisites
+  -- were resolved in the original FetchM, not inside a dynamic Job bind.
+  jobs.mapM fun (input, exe) => do
     addTrace (.ofHash (pureHash "direct-gid-colors-v1") "direct GID input schema")
     let trace ← getTrace
     let snapshot := directGraph mod

@@ -156,6 +156,8 @@ installGraph "$out/unbound.lean.gid"
 if lake build "${targets[@]}" > "$out/unbound.log" 2>&1; then exit 1; fi
 cat "$out/unbound.log"
 grep -F "$graph:$range" "$out/unbound.log"
+grep -F 'lean.synthInstanceFailed' "$out/unbound.log"
+grep -F 'OfNat' "$out/unbound.log"
 grep -F '__progred_direct_missing_type' "$out/unbound.log"
 grep -F "GID source anchor: $anchor" "$out/unbound.log"
 grep -F "GID decoded Lean byte range: $byteRange" "$out/unbound.log"
@@ -190,6 +192,11 @@ for threads in 1 2 4; do
 done
 "$probe" original | cmp "$out/native-original.json" -
 stamp "$lib/Progred/CAD.olean" | cmp "$out/unrelated-stamp.txt" -
+# Mandatory absence of a real Lean scheduler warning/backtrace, including
+# every cold/rebuild/negative/race/parallel subprocess log.
+if grep -RF --include='*.log' 'Task.get called from a (sync := true) task' "$out"; then
+  echo 'Direct frontend used a blocking synchronous task'; exit 1
+fi
 git diff --exit-code
 test ! -e "$virtual"
 printf 'true\n' > "$out/direct-normal-verified.txt"

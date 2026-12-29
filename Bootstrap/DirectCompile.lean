@@ -75,12 +75,27 @@ private def diagnosticFixture (input out : System.FilePath) : IO Unit := do
   let expected := (oldBytes.extract 0 oldStart).data ++ replacement.toUTF8.data ++
     (oldBytes.extract (oldStart + "UInt32".utf8ByteSize) oldBytes.size).data
   check (result.decoded.source.toUTF8.data == expected) "Diagnostic fixture changed another source occurrence"
-  let stop := start + replacement.utf8ByteSize
+  -- Lean's autoImplicit accepts the unknown type as a parameter, so
+  -- elaboration fails at its dependent OfNat constraint, not at the
+  -- edited type token. Independently locate the genuine numeral's
+  -- source-backed field and exact span in the reread authored graph.
+  let numberPaths ← getOK (editablePaths reread)
+  let numeralCandidates := numberPaths.filter (fun (_,_,p) =>
+    (reread.find? [] p).bind Value.text? == some "0xFCFBF8")
+  let [(numberId,_,_)] := numeralCandidates
+    | throw (IO.userError "Expected exactly one paper numeral source anchor")
+  let some ((numberStart,_),(numberStop,_)) :=
+      (result.decoded.anchors.zip (result.decoded.anchors.drop 1)).find?
+        (fun ((_,a),_) => a == numberId)
+    | throw (IO.userError "Missing paper numeral source span")
+  check (numberId != id && start < numberStart &&
+    (result.decoded.source.toUTF8.extract numberStart numberStop).data == "0xFCFBF8".toUTF8.data)
+    "Paper numeral fixture did not retain exact dependent occurrence"
   let fmap := FileMap.ofString result.decoded.source
-  let fromPos := fmap.toPosition ⟨start⟩
-  let toPos := fmap.toPosition ⟨stop⟩
+  let fromPos := fmap.toPosition ⟨numberStart⟩
+  let toPos := fmap.toPosition ⟨numberStop⟩
   IO.FS.writeFile out encoded
-  IO.println s!"{id.hex} {fromPos.line}:{fromPos.column}-{toPos.line}:{toPos.column} {start}-{stop}"
+  IO.println s!"{numberId.hex} {fromPos.line}:{fromPos.column}-{toPos.line}:{toPos.column} {numberStart}-{numberStop}"
 
 private unsafe def emitArtifacts (input setupPath : System.FilePath)
     (virtualFile authority : String) (out : System.FilePath) : IO Unit := do
