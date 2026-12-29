@@ -454,7 +454,7 @@ private def directHeaderSeal (trace : Hash) (graph header : System.FilePath) : I
 -- the resulting Bool into JobM. The catch also covers concurrent deletion.
 private def directIsFile (path : System.FilePath) : BaseIO Bool := do
   match (← path.metadata.toBaseIO) with
-  | .ok meta => return meta.type == IO.FS.FileType.file
+  | .ok fileInfo => return fileInfo.type == IO.FS.FileType.file
   | .error _ => return false
 
 private def directHeaderValid (trace : Hash) (snapshot header receipt : System.FilePath)
