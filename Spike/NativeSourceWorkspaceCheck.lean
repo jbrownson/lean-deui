@@ -906,7 +906,7 @@ private def checkWrappedBounds (w : Boxed.Window) (ps : List LeanData.Piece) (la
         for shape in shapes do
           if let .text start font size _ text := shape then
             let x := (w.origin+base+origin+start).x.count
-            let right := x + Int.ofNat (Font.width font (UInt32.ofNat size.count.toNat) text)
+            let right := x + Int.ofNat (Font.width font (UInt32.ofNat size.count) text)
             check (x ≥ 0 && right ≤ w.width.count)
               s!"Actual {label} row text {text} clipped ({x}, {right}, {w.width.count})"
             measured := measured+1
