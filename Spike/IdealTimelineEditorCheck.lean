@@ -198,7 +198,9 @@ def renderer (r : Prelude.IdealTimelineRequest) (many : Bool := false) : IO Unit
     check (denied.withinBudget && denied.samples[index]!.isEmpty) "Over-cap miss retained"
     -- Denial affects only retention, never the selected exact raster.
     let cleared := {denied with samples := Array.replicate (r.resolution*r.resolution) #[]}
-    let capped : IdealTimeline.Memo := {answer2.memo with entry := some cleared}
+    -- Isolate the old interval-retention saturation test from the new
+    -- independently retained selected-prefix certificate.
+    let capped : IdealTimeline.Memo := {answer2.memo with entry := some cleared, selected := none}
     let some cappedResult ← IdealTimeline.render capped recolored reversedWorld (some 1)
       | throw (IO.userError "Unexpected cap cancellation")
     let cappedResult ← checked cappedResult

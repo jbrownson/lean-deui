@@ -4,8 +4,11 @@ import json, pathlib, re, statistics, sys
 base, candidate, cert, rss, out = map(pathlib.Path,sys.argv[1:])
 case_re = re.compile(r"METRIC ([a-z-]+) res=(\d+) us=(\d+) hits=(\d+) misses=(\d+) changed=(\d+)")
 editor_re = re.compile(r"EDITOR (asymmetric-(?:edit|undo)) res=(\d+) us=(\d+) hits=(\d+) misses=(\d+)")
+seekcert_re = re.compile(r"SEEKCERT res=(\d+) k=(\d+) transferred=(\d+) temporal_selected_hits=(\d+) ordinary_hits=(\d+) misses=(\d+)")
+history_re = re.compile(r"HISTORY res=(\d+) validated_intervals=(\d+) events=(\d+) transferred=(\d+) temporal_selected_hits=(\d+)")
 cert_re = re.compile(r"CERT payload=(\d+) intervals=(\d+) interval_metadata_logic=(\d+) res=(\d+) visited=(\d+) revision_hits=(\d+)")
-cube = {"cold","cube-local-ab","cube-local-ba","cube-local-undo","post-edit-seek","post-edit-return","same-key-material","same-key-seek","same-key-seek-back","cube-future-insert","cube-future-delete","cube-global-reorder","camera-change","resolution-change","size-change"}
+scrub = {"scrub-near","scrub-back-row","scrub-back-two-rows","scrub-forward","scrub-middle","scrub-middle-next","scrub-start","scrub-return"}
+cube = scrub | {"cold","cube-local-ab","cube-local-ba","cube-local-undo","post-edit-seek","post-edit-return","same-key-material","same-key-seek","same-key-seek-back","cube-future-insert","cube-future-delete","cube-global-reorder","camera-change","resolution-change","size-change"}
 asym = {"asymmetric-local","asymmetric-undo","asymmetric-insert","asymmetric-delete","asymmetric-reorder"}
 def read_perf(path):
     rows,editor={},{}
@@ -40,14 +43,34 @@ def main():
     b,be=read_perf(base)
     c,ce=read_perf(candidate)
     certs=[]
+    histories=[]
+    seeks=[]
     for line in cert.read_text(errors="strict").splitlines():
-        if line.startswith("CERT "):
+        if line.startswith("SEEKCERT "):
+            q=seekcert_re.fullmatch(line)
+            if not q: raise ValueError("invalid selected-seek certificate metric")
+            res,k,transferred,temporal,ordinary,misses=map(int,q.groups())
+            if res not in (160,256) or transferred!=0 or temporal+ordinary+misses!=res*res:
+                raise ValueError("invalid selected-seek certificate account")
+            seeks.append(dict(res=res,k=k,temporal_selected_hits=temporal,ordinary_hits=ordinary,misses=misses))
+        elif line.startswith("HISTORY "):
+            h=history_re.fullmatch(line)
+            if not h: raise ValueError("invalid history metric")
+            res,validated,events,transferred,temporal_hits=map(int,h.groups())
+            if res not in (96,160,256) or not 0<=transferred<=validated<=65000 or events>262144 or temporal_hits>res*res:
+                raise ValueError("invalid history account")
+            histories.append(dict(res=res,validated=validated,events=events,transferred=transferred,temporal_selected_hits=temporal_hits))
+        elif line.startswith("CERT "):
             m=cert_re.fullmatch(line)
             if not m: raise ValueError("invalid cert metric")
             payload,intervals,metadata,res,visited,hits=map(int,m.groups())
             if res not in (96,160,256) or payload!=10*res*res or metadata!=10*intervals or not 0<=intervals<=65000 or not 0<=hits<=visited<=res*res:
                 raise ValueError("bad memory/certificate account")
             certs.append(dict(res=res,payload=payload,intervals=intervals,interval_metadata_logic=metadata,visited=visited,revision_hits=hits))
+    if len(seeks)!=16 or sum(x["res"]==160 for x in seeks)!=8 or sum(x["res"]==256 for x in seeks)!=8 or not any(x["res"]==256 and x["temporal_selected_hits"]>=.9*(256*256-4096) for x in seeks):
+        raise ValueError("missing bounded same-key temporal reuse evidence")
+    if len(histories)<7 or not all(any(x["res"]==r and x["transferred"]>0 for x in histories) for r in (96,160,256)):
+        raise ValueError("missing exact whole-history verification")
     if len(certs)<10 or "PASS actual product certificates, parity and fallback" not in cert.read_text():
         raise ValueError("missing exact certificate gate")
     peak={}
@@ -62,6 +85,8 @@ def main():
         bc=statistics.median(b[x,res]["us"] for x in local)
         cc=statistics.median(c[x,res]["us"] for x in local)
         ratios={k:c[k,res]["us"]/b[k,res]["us"] for k in ("cold","same-key-material","same-key-seek","same-key-seek-back")}
+        baseline_scrub=sum(b[x,res]["us"] for x in scrub)
+        candidate_scrub=sum(c[x,res]["us"] for x in scrub)
         checks={
             "local_at_least_1_3x_prior_product":bc>=1.3*cc,
             "local_at_least_95pct_reuse":all(c[x,res]["hits"]>=.95*res*res and c[x,res]["changed"]>0 for x in local),
@@ -70,12 +95,14 @@ def main():
             "same_key_and_cold_within_25pct_or_20ms":all(c[k,res]["us"]<=max(1.25*b[k,res]["us"],b[k,res]["us"]+20000) for k in ratios),
             # New row revision cannot inherit old temporal intervals. The
             # next seek may reconstruct them lazily; charge that work too.
+            "arbitrary_reverse_scrub_total_not_slower":candidate_scrub<=baseline_scrub,
+            "low_res_first_post_edit_seek_warm":res!=160 or c["post-edit-seek",res]["us"]<=max(1.25*b["post-edit-seek",res]["us"],b["post-edit-seek",res]["us"]+20000),
             "edit_then_seek_return_total_not_slower":cc+c["post-edit-seek",res]["us"]+c["post-edit-return",res]["us"]<=bc+b["post-edit-seek",res]["us"]+b["post-edit-return",res]["us"],
         }
-        results.append(dict(res=res,baseline_local_median_us=bc,candidate_local_median_us=cc,speedup=bc/cc,same_key_ratios=ratios,checks=checks,passed=all(checks.values())))
+        results.append(dict(res=res,baseline_local_median_us=bc,candidate_local_median_us=cc,speedup=bc/cc,same_key_ratios=ratios,baseline_scrub_total_us=baseline_scrub,candidate_scrub_total_us=candidate_scrub,checks=checks,passed=all(checks.values())))
     editors_ok=all(ce[k]["hits"]>=.95*96*96 for k in ce)
     eligibility=all(x["passed"] for x in results) and editors_ok
-    summary=dict(schema=1,source_base="dbdb83abd217cef74047ff34f2bb5b9ec0215dc9",correctness_passed=True,performance_eligible=eligibility,editor_reuse_passed=editors_ok,process_peak_rss_bytes=peak,results=results,baseline_rows=list(b.values()),candidate_rows=list(c.values()),baseline_editor=list(be.values()),candidate_editor=list(ce.values()),certificate_payloads=certs)
+    summary=dict(schema=1,source_base="dbdb83abd217cef74047ff34f2bb5b9ec0215dc9",correctness_passed=True,performance_eligible=eligibility,editor_reuse_passed=editors_ok,process_peak_rss_bytes=peak,results=results,baseline_rows=list(b.values()),candidate_rows=list(c.values()),baseline_editor=list(be.values()),candidate_editor=list(ce.values()),certificate_payloads=certs,history_verification=histories,selected_seek_certificates=seeks)
     out.write_text(json.dumps(summary,sort_keys=True,indent=2)+"\n")
     print(json.dumps(summary,sort_keys=True))
     return 0 if eligibility else 3

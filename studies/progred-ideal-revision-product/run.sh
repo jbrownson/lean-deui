@@ -23,7 +23,7 @@ cleanup() {
 trap cleanup EXIT
 test "$(uname -m)" = arm64
 test "$(git -C "$repo" rev-parse "$base^{tree}")" = "$tree"
-test "$(git -C "$repo" rev-parse HEAD^)" = "f3b0a1145f1b327aa23942b9cd68f831e57ebf56"
+test "$(git -C "$repo" rev-parse HEAD^)" = "62df08cb89d894c36f3bea49514d13145e65ca22"
 mkdir "$work/baseline" "$work/candidate"
 git -C "$repo" archive "$base" | tar -xf - -C "$work/baseline"
 git -C "$repo" archive HEAD | tar -xf - -C "$work/candidate"
@@ -50,13 +50,14 @@ while read -r sha path; do
   test "$(git -C "$repo" hash-object --no-filters "$work/candidate/$path")" = "$sha"
 done <<'CANDIDATE'
 50198e105d189242131526b6628f5dd8e99d2d50 Progred/IdealTimeline.lean
-a8f41607998a3b61bf18b5055c6d882329144bb9 Progred/IdealTimelineRender.lean
+6976b0fcc4012a9341a9b27af326fd7dc5933101 Progred/IdealTimelineRender.lean
 a3cc2202f27ed11c9e0e84275acae9d39c8eb967 Progred/IdealLocality.lean
-1ff2ce3f78991650d94dc0b56c68e70b65bc2cf0 Progred/IdealRevision.lean
-1eba65ef4fecfb032329ce0600faab6561f290ea Spike/IdealRevisionProductPerf.lean
-3e63768ef160254720aaa8f9a801f4c6d6851f30 Spike/IdealRevisionProductCheck.lean
+5f4c4a313ad9fcb768e399ef7c497fe708f4e04a Progred/IdealRevision.lean
+ed568936ce51fb15c87b88a5428f65296e3d1212 Spike/IdealRevisionProductPerf.lean
+f73440fa1a8d8f66bddcd7268aa4b0962a16fb4d Spike/IdealRevisionProductCheck.lean
 641128d45ff10dde01318263edc22f1335621699 lakefile.lean
-f9ce646d78d9d05ded353c315b25eaed30195f5c studies/progred-ideal-revision-product/metrics.py
+9b47989e405cbeebcb7edf636d736eade21a01ca Spike/IdealTimelineEditorCheck.lean
+8251d2bd344d8170f10b26f91c0466472308fcb6 studies/progred-ideal-revision-product/metrics.py
 CANDIDATE
 # Both builds use identical perf harness bytes; only the baseline inserts
 # the test target, not product code. The candidate compiles its real tree.
@@ -102,6 +103,7 @@ phase=regression
   .lake/build/bin/ideal_timeline_core_check > "$work/core.private.log" 2>&1
   .lake/build/bin/ideal_locality_check > "$work/locality.private.log" 2>&1
   .lake/build/bin/ideal_timeline_editor_check "$work/editor-private" --draft-only > "$work/draft.private.log" 2>&1
+  .lake/build/bin/ideal_timeline_editor_check "$work/editor-private-full" > "$work/editor-full.private.log" 2>&1
 )
 printf 'Existing native core, locality and editor draft gates passed.\n'
 timed() {

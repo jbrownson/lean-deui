@@ -9,6 +9,7 @@ on:
       - 'Progred/IdealLocality.lean'
       - 'Progred/IdealRevision.lean'
       - 'Spike/IdealRevisionProduct*.lean'
+      - 'Spike/IdealTimelineEditorCheck.lean'
       - 'studies/progred-ideal-revision-product/**'
       - 'lakefile.lean'
 permissions:
@@ -46,7 +47,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git hash-object --no-filters studies/progred-ideal-revision-product/run.sh)" = "b29955cff4453d132df9b0ba5ca55dca76dcb7e4"
+          test "$(git hash-object --no-filters studies/progred-ideal-revision-product/run.sh)" = "de40599072b5af8f3a2962dc0adedc03e913d9f5"
           summary="$RUNNER_TEMP/revision-product-metrics/summary.json"
           rc=0
           bash studies/progred-ideal-revision-product/run.sh "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "$summary" || rc=$?

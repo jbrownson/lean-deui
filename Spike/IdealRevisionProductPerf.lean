@@ -290,6 +290,13 @@ unsafe def perf : IO Unit := do
     let _ ← rowCase "cube-local-undo" r world total a newer
     let afterSeek ← rowCase "post-edit-seek" r edited (total-1) a newer
     let _ ← rowCase "post-edit-return" r edited total a afterSeek
+    -- Multiple arbitrary/reverse time seeks from the changed product.
+    -- Both previous and candidate perform exactly the same eight requests;
+    -- no repeated-final benchmark or cache reset between them.
+    let mut scrubbing := newer
+    let queries := [("scrub-near",total-1),("scrub-back-row",total-72),("scrub-back-two-rows",total-144),("scrub-forward",total-10),("scrub-middle",total/2),("scrub-middle-next",total/2+1),("scrub-start",0),("scrub-return",total)]
+    for (label,k) in queries do
+      scrubbing ← rowCase label r edited k a scrubbing
     let _ ← rowCase "same-key-material" {r with material := "Brass C360"} world total a before
     let half := total/2
     let atHalf ← rowCase "same-key-seek" r world half a before

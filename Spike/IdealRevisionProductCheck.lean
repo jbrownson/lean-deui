@@ -237,6 +237,43 @@ def verify (r : Prelude.IdealTimelineRequest) (world : SweepRows) (k : Nat)
     check (ans.bytes == ProgressiveRaster.recolor full r.material) "Independent full exact product RGBA mismatch"
   IO.println s!"CERT payload={selected.certificates.words.size+8*selected.certificates.thresholds.size} intervals={e.intervals} interval_metadata_logic={10*e.intervals} res={r.resolution} visited={selected.rays} revision_hits={ans.memo.lastRevisionHits}"
 
+/-- Independently reconstruct each currently retained temporal interval
+on its new ordered scene at its own lower endpoint. Compare the complete
+event stream, interval boundaries, exact descriptor and threshold, not
+just one selected lighting lookup. The audited set includes every
+transferred old interval still retained plus newly reconstructed ones. -/
+def verifyHistory (r : Prelude.IdealTimelineRequest) (world : SweepRows)
+    (angles : OrbitAngles) (ans : IdealTimeline.Rendered) : IO Unit := do
+  let some entry := ans.memo.entry | throw (IO.userError "No current temporal history")
+  let scene ← checked (IdealTimeline.compile world.rows)
+  let base := (← NativeExactField.prepare r.field).getD r.field.run
+  let c := OrbitCamera.of angles
+  let mut verified := 0
+  let mut events := 0
+  for index in [:entry.samples.size] do
+    let i := index%r.resolution
+    let j := index/r.resolution
+    for cached in entry.samples[index]! do
+      let k := cached.valid.since
+      check (k < cached.valid.endExclusive && cached.valid.endExclusive ≤ scene.count+1 &&
+        cached.lights.all (fun ev => ev.completed ≥ k && ev.completed < cached.valid.endExclusive))
+        "Invalid transferred temporal interval"
+      let o := IdealTimeline.origin r.size r.resolution i j c
+      let (cert,word) ← checked (IdealTimeline.anchorRecorded scene base o c.direction (r.size*0.95) k)
+      let (ray,threshold) ← checked (IdealTimeline.attachNormalRecorded scene base cert r.size c.direction)
+      check (cached.valid.since == cert.valid.since && cached.valid.endExclusive == cert.valid.endExclusive &&
+        cached.word == word && cached.threshold.toBits == threshold.toBits &&
+        cached.lights.size == ray.lights.size &&
+        (List.range cached.lights.size).all (fun q =>
+          cached.lights[q]!.completed == ray.lights[q]!.completed &&
+          IdealTimeline.sameLighting cached.lights[q]!.value ray.lights[q]!.value))
+        "Transferred temporal validity or complete exact event stream differs"
+      verified := verified+1
+      events := events+cached.lights.size
+  check (verified == entry.intervals && events == entry.events && entry.withinBudget &&
+    ans.memo.lastTransferredIntervals ≤ verified) "Transferred temporal counted budget mismatch"
+  IO.println s!"HISTORY res={r.resolution} validated_intervals={verified} events={events} transferred={ans.memo.lastTransferredIntervals} temporal_selected_hits={ans.memo.lastTemporalSelectedHits}"
+
 unsafe def authoredDocs : IO (Document × Document) := do
   let src ← IO.FS.readFile "tests/fixtures/asymmetric-ideal.gid"
   let res := "ideal_timeline_resolution: {isa: u64, bytes: 0x1000000000000000}"
@@ -265,8 +302,25 @@ unsafe def gate : IO Unit := do
     check (next.memo.lastRevisionHits*100 ≥ 95*res*res && next.memo.lastMisses > 0)
       "Actual product local revision missed eligibility threshold"
     verify r edited k a next
+    let some oldEntry := old.memo.entry | throw (IO.userError "Missing old aligned temporal entry")
+    check (next.memo.lastTransferredIntervals*100 ≥ 95*oldEntry.intervals &&
+      next.memo.lastTransferredIntervals < oldEntry.intervals)
+      "Aligned revision did not retain safe histories or incorrectly retained affected history"
+    verifyHistory r edited a next
+    let mut scrub := next
+    for q in [k-1,k-72,k-144,k-10,k/2,k/2+1,0,k] do
+      let (result,_) ← productTimed r edited q a scrub.memo
+      check (result.memo.lastRevisionHits == 0 && result.memo.lastTransferredIntervals == 0)
+        "Same-key time seek transferred a geometry-revision history"
+      verify r edited q a result
+      if res == 256 && q == k-1 then
+        check (result.memo.lastTemporalSelectedHits*100 ≥ 90*(res*res-4096))
+          "Same-key high-resolution temporal misses did not use bounded selected fallback"
+      IO.println s!"SEEKCERT res={res} k={q} transferred={result.memo.lastTransferredIntervals} temporal_selected_hits={result.memo.lastTemporalSelectedHits} ordinary_hits={result.memo.lastHits-result.memo.lastTemporalSelectedHits} misses={result.memo.lastMisses}"
+      scrub := result
     let (undone,_) ← productTimed r world k a next.memo
     verify r world k a undone
+    verifyHistory r world a undone
     let (same,_) ← productTimed r world (k-1) a undone.memo
     check (same.memo.lastRevisionHits == 0) "Same-key seek used cross-revision path"
     verify r world (k-1) a same
@@ -275,7 +329,20 @@ unsafe def gate : IO Unit := do
     let some row := world.rows.head? | throw (IO.userError "No actual sweep row")
     let appended ← checked (prepareWorldRows (world.rows++[row]))
     let (future,_) ← productTimed r appended k a restored.memo
-    check (future.memo.lastRevisionHits == res*res && future.memo.lastMisses == 0) "Entire future-only edit not retained"
+    check (future.memo.lastRevisionHits == res*res && future.memo.lastMisses == 0 &&
+      future.memo.lastTransferredIntervals == 0) "Unequal-count future-only edit transferred history or lost selected pixels"
+    -- Equal-count future-only change: edit a pair in the final row, so
+    -- selected pixels at half time remain exact; interval guard must
+    -- nevertheless consider the complete changed future world.
+    let some tailRows := bendRows world.rows.reverse | throw (IO.userError "Missing final derived row")
+    let tailEdit ← checked (prepareWorldRows tailRows.reverse)
+    let half := k/2
+    let (halfBefore,_) ← productTimed r world half a {}
+    let (halfAfter,_) ← productTimed r tailEdit half a halfBefore.memo
+    check (halfAfter.memo.lastRevisionHits == res*res && halfAfter.bytes == halfBefore.bytes)
+      "Aligned later-only edit changed the selected earlier prefix"
+    verify r tailEdit half a halfAfter
+    verifyHistory r tailEdit a halfAfter
     let some selected := future.memo.selected | throw (IO.userError "No retained exact raster")
     let broken := {selected with certificates := selected.certificates.set 0 unsupported 0}
     let (repaired,_) ← productTimed r world k a {future.memo with selected := some broken}
@@ -284,7 +351,7 @@ unsafe def gate : IO Unit := do
     verify r world k a repaired
     let reordered ← checked (prepareWorldRows world.rows.reverse)
     let (globalResult,_) ← productTimed r reordered k a repaired.memo
-    check (globalResult.memo.lastRevisionHits == 0) "Unbounded geometry edit retained old selection"
+    check (globalResult.memo.lastRevisionHits == 0 && globalResult.memo.lastTransferredIntervals == 0) "Unbounded geometry edit retained old selection"
     let (camera,_) ← productTimed r world k .home repaired.memo
     check (camera.memo.lastRevisionHits == 0) "Wrong camera retained old selection"
     let (resize,_) ← productTimed {r with resolution := 96} world k a repaired.memo
@@ -323,17 +390,22 @@ unsafe def gate : IO Unit := do
   check (localized.memo.lastRevisionHits*100 ≥ 95*96*96 && localized.memo.lastMisses > 0)
     "Actual asymmetric authored point did not retain local rays"
   verify rr nw k a localized
+  verifyHistory rr nw a localized
   let (undone,_) ← productTimed r ow k a localized.memo
   verify r ow k a undone
+  verifyHistory r ow a undone
   let some sw := ow.sweeps.head? | throw (IO.userError "Missing asymmetric sweep")
   let ins ← checked (prepareWorldRows ([{sw with radius := sw.radius+0.27}]::ow.rows))
   let (inserted,_) ← productTimed r ins (k+1) a old.memo
+  check (inserted.memo.lastTransferredIntervals == 0) "Unequal-count insert transferred old histories"
   verify r ins (k+1) a inserted
   let (deleted,_) ← productTimed r ow k a inserted.memo
+  check (deleted.memo.lastTransferredIntervals == 0) "Unequal-count delete transferred old histories"
   verify r ow k a deleted
   let reversed ← checked (prepareWorldRows ow.rows.reverse)
   let (reordered,_) ← productTimed r reversed k a old.memo
   verify r reversed k a reordered
+  verifyHistory r reversed a reordered
   IO.println "PASS actual product certificates, parity and fallback"
 
 end Progred.IdealRevisionProductCheck

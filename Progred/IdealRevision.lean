@@ -181,6 +181,35 @@ def allSafe (d : Delta) (points : Array Point) (threshold : Float) : Bool :=
 def selectedPrefix (s : IdealTimeline.Scene) (k : Nat) : Array BallSweep :=
   (s.flat.take k).toArray
 
+/-- Equal-count revision: unchanged ordered prefix and suffix have
+the same timing indices. The whole changed middle must be irrelevant
+at every actual probe before any old interval can survive. -/
+def alignedDelta (old next : IdealTimeline.Scene) : Option Delta := do
+  guard (old.count == next.count)
+  let d ← delta (selectedPrefix old old.count) (selectedPrefix next next.count)
+  guard (d.oldCount == d.newCount)
+  return d
+
+/-- Same-scene time change: only the prefix difference matters. Walk
+actual row ranges and materialize at most maxDelta changed sweeps, not
+the entire selected sequence. -/
+def temporalDelta (scene : IdealTimeline.Scene) (oldK newK : Nat) : Option Delta := Id.run do
+  let lo := min oldK newK
+  let hi := max oldK newK
+  if hi > scene.count || hi-lo > maxDelta then return none
+  let mut offset := 0
+  let mut changed : Array BallSweep := #[]
+  for row in scene.rows do
+    let end_ := offset+row.sweeps.length
+    if end_ > lo && offset < hi then
+      changed := changed ++ ((row.sweeps.drop (lo-offset)).take ((min hi end_) - (max lo offset))).toArray
+    offset := end_
+    if offset ≥ hi then break
+  if changed.size != hi-lo then return none
+  let t := build 32 (changed.toList.zipIdx.map (fun (x,i) => Prepared.of x i))
+  return some (if oldK ≤ newK then ⟨none,t,0,changed.size,lo,0⟩
+    else ⟨t,none,changed.size,0,lo,0⟩)
+
 structure Packed where
   words : ByteArray
   thresholds : FloatArray
