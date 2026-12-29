@@ -1594,6 +1594,18 @@ def kindTarget? (m : Model) : Option Display.Focus := do
   guard (m.focus != some focus)
   return focus
 
+/-- Paired authoring is navigation to the same local kind, not a second
+projection designer or a document write. Don't replace an already open
+kind pane, or move focus during an unfinished draft or active gesture. -/
+def kindBesideTarget? (m : Model) : Option Display.Focus := do
+  let sel ← m.selection
+  guard (sel.editing.all (·.inLine) && m.prompt.isNone &&
+    m.drag.isNone && m.scrub.isNone && m.viewDrag.isNone)
+  let target ← m.kindTarget?
+  guard (!(m.otherFocus.any fun other =>
+    other.place == target.place && m.doc.location? other.path == some other.place))
+  return target
+
 /-- A projection can be seeded from either the nearest instance's
 authored kind or a selected real kind definition. In both cases the
 actual local cell is the target, not an instance or a copied schema. -/
@@ -1750,6 +1762,27 @@ def focusTarget? (m : Model) : Option Display.Focus := do
 /-- A newly opened split starts with the same folds on both sides. -/
 def splitting (m : Model) : Model :=
   m.change (.folds ⟨m.folds.left, m.folds.left⟩)
+
+/-- Inspect an exact existing focus in the inactive pane. Preserve the
+active occurrence, and use the suggested view only for a new split.
+An inactive pane has no current selection of its own; a caller may
+choose a return path when that path belongs to its old view. -/
+def openFocusBeside (m : Model) (f : Display.Focus) (initial : Preset)
+    (returnSelection : Option Path) : Model :=
+  let opened := if m.split.isNone then m.splitting else m
+  { opened with
+    split := some (m.split.getD (initial, false)), otherFocus := some f,
+    otherTrail := if m.otherFocus == some f then m.otherTrail
+      else ⟨m.otherFocus, returnSelection⟩ :: m.otherTrail }
+
+theorem openFocusBeside_identity (m : Model) (f : Display.Focus) (initial : Preset)
+    (returnSelection : Option Path) :
+    let made := m.openFocusBeside f initial returnSelection
+    made.doc = m.doc ∧ made.undo = m.undo ∧ made.redo = m.redo ∧
+      made.selection = m.selection ∧ made.focus = m.focus ∧
+      made.dirty = m.dirty ∧ made.documentRevision = m.documentRevision := by
+  unfold openFocusBeside
+  cases hs : m.split <;> exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 /-- Change the active view without changing the document or its history. -/
 def switched (m : Model) (other : Preset) (right : Bool) : Model :=
@@ -2039,6 +2072,7 @@ def can (m : Model) : Command → Bool
   | .defineKind => m.kindDraft?.isSome
   | .createProjectionStarter => m.starterTarget?.isSome
   | .editKind => m.kindTarget?.isSome
+  | .editKindBeside => m.kindBesideTarget?.isSome
   | .moveEarlier => (m.moveSite? false).isSome
   | .moveLater => (m.moveSite? true).isSome
 
@@ -2141,6 +2175,10 @@ def perform (r : Reading) (m : Model) : Command → Model
     match m.kindTarget? with
     | some f => visit r m ⟨some f, none⟩ (m.here :: m.trail)
     | none => m
+  | .editKindBeside =>
+    match m.kindBesideTarget? with
+    | some f => m.openFocusBeside f .all none
+    | none => m
   | .moveEarlier => moveList r m false
   | .moveLater => moveList r m true
   | .new => if m.dirty then { m with prompt := some (.discard .new false) } else m.discarding .new
@@ -2221,11 +2259,7 @@ def perform (r : Reading) (m : Model) : Command → Model
     match m.focusTarget? with
     | none => m
     | some f =>
-      let opened := if m.split.isNone then m.splitting else m
-      { opened with
-        split := some (m.split.getD (m.preset, false)), otherFocus := some f,
-        otherTrail := if m.otherFocus == some f then m.otherTrail
-          else ⟨m.otherFocus, m.here.selection⟩ :: m.otherTrail }
+      m.openFocusBeside f m.preset m.here.selection
   | .splitPane =>
     match m.split with
     | none => { m.splitting with split := some (if m.preset == .raw then .all else .raw, false) }

@@ -91,6 +91,7 @@ inductive Command where
   | defineKind
   | createProjectionStarter
   | editKind
+  | editKindBeside
   | moveEarlier
   | moveLater
   | example (which : Example)
@@ -140,6 +141,7 @@ def label : Command → String
   | .defineKind => "Create Kind from Record…"
   | .createProjectionStarter => "Create Projection from Fields"
   | .editKind => "Edit Kind Definition"
+  | .editKindBeside => "Edit Kind Beside"
   | .moveEarlier => "Move Item Earlier"
   | .moveLater => "Move Item Later"
   | .example .tour => "Editor Tour"
@@ -201,6 +203,7 @@ def shortcut : Command → Char × Bool
   | .defineKind => ('d', true)
   | .createProjectionStarter => ('r', true)
   | .editKind => ('p', true)
+  | .editKindBeside => ('y', true)
   | .moveEarlier => ('b', true)
   | .moveLater => ('f', true)
   | .example .tour => ('4', false)
@@ -250,7 +253,7 @@ def all : List Menu := [
     .command .toggleProjection, .separator,
     .command .splitPane, .command .switchPane, .command .openBeside, .separator, .command .collapse, .command .expand]⟩,
   ⟨"Navigate", [.command .goBack, .command .goDefinition, .command .findUses,
-    .command .fieldDefinition, .separator, .command .browseOutline, .command .browseCells, .separator, .command .editKind]⟩,
+    .command .fieldDefinition, .separator, .command .browseOutline, .command .browseCells, .separator, .command .editKind, .command .editKindBeside]⟩,
   ⟨"Examples", [.command (.example .tour), .command (.example .projections), .command (.example .tree), .command (.example .fidgetCube), .command (.example .idealTimeline), .command (.example .wovenOrb), .command (.example .programmableSlice), .command (.example .adaptiveSlice), .command (.example .layerStrategy), .command (.example .regionStrategy), .command (.example .clearanceStudy), .separator, .command (.example .nonogram), .command (.example .evidence), .command (.example .editorSource)]⟩]
 
 /-- The occurrence's local menu shares the normal menu protocol but
@@ -260,7 +263,7 @@ def contextIndex : Nat := all.length
 /-- Structural actions, in reading order. Availability is determined by
 the very same graph checks as the menu bar and keyboard shortcuts. -/
 def contextGroups : List (List Command) := [
-  [.defineKind, .createProjectionStarter, .editKind, .toggleProjection, .exportLibrary],
+  [.defineKind, .createProjectionStarter, .editKind, .editKindBeside, .toggleProjection, .exportLibrary],
   [.moveEarlier, .moveLater, .swapEquations],
   [.goDefinition, .fieldDefinition, .findUses, .openBeside],
   [.collapse, .expand]

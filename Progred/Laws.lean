@@ -1221,8 +1221,11 @@ theorem perform_valid (r : Model.Reading) (m : Model) (c : Command) (hmenu : m.m
     | none => exact ValidStep.refl m
     | some _ => exact ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun _ => Or.inl hmenu⟩
   | openBeside =>
-    unfold Model.perform
+    unfold Model.perform Model.openFocusBeside
     cases m.focusTarget? <;> cases hs : m.split <;> exact ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun ho => ho⟩
+  | editKindBeside =>
+    unfold Model.perform Model.openFocusBeside
+    cases m.kindBesideTarget? <;> cases hs : m.split <;> exact ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun ho => ho⟩
   | splitPane =>
     unfold Model.perform
     cases m.split <;> exact ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun ho => ho⟩
@@ -1711,7 +1714,7 @@ theorem promptAccepted_valid (m : Model) (p : Prompt) (hp : m.prompt = some p) :
       · intro _ hpn _; rw [hp] at hpn; cases hpn
       · intro _; exact Or.inr rfl
     | save | saveAs | exportLean | exportLibrary | undo | redo | cut | copy | paste | attachLibrary | reloadLibraries
-    | goBack | goDefinition | fieldDefinition | findUses | browseCells | appendNat | swapEquations | insertEquation | replaceTerm | browseOutline | checkLean | defineKind | createProjectionStarter | editKind | moveEarlier | moveLater
+    | goBack | goDefinition | fieldDefinition | findUses | browseCells | appendNat | swapEquations | insertEquation | replaceTerm | browseOutline | checkLean | defineKind | createProjectionStarter | editKind | editKindBeside | moveEarlier | moveLater
     | selectParent | selectAll | collapse | expand | toggleProjection | presetAll | presetPlain | presetRaw | openBeside | splitPane | switchPane =>
       refine ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, ?_, ?_⟩
       · intro _ hpn _; rw [hp] at hpn; cases hpn
