@@ -34,7 +34,7 @@ private def reportBuildErrors (m : DecodedModule) (log : MessageLog)
   let fmap := FileMap.ofString m.decoded.source
   for message in log.toList do
     if message.fileName == virtualFile then
-      IO.eprintln (← ({message with fileName := authority} : Message).toString (includeEndPos := true))
+      IO.eprintln (← Lean.Message.toString ({message with fileName := authority} : Message) (includeEndPos := true))
       if message.severity == .error then
         let start := (fmap.ofPosition message.pos).byteIdx
         let finish := message.endPos.map (fun p => (fmap.ofPosition p).byteIdx)

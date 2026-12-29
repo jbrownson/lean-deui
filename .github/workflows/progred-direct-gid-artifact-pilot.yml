@@ -18,7 +18,7 @@ jobs:
       PYTHONDONTWRITEBYTECODE: "1"
     steps:
       - uses: actions/checkout@v4
-        with: {fetch-depth: 9, persist-credentials: false}
+        with: {fetch-depth: 10, persist-credentials: false}
       - name: Exact isolated source pilot only
         run: |
           set -euo pipefail
@@ -30,21 +30,24 @@ jobs:
           fourth=b91391253fecb50eb95356a13d7dd659a98cf930
           fifth=bf1730adbdfbd9b29ac89c1bb553f7c981f693c9
           sixth=496ed35fdfaeb03734b38991bcff1961a45a5846
-          parent=c6a763945512d7873d2248f52dbe9448afdfdb37
+          seventh=c6a763945512d7873d2248f52dbe9448afdfdb37
+          parent=b57f3cb894bd3d75677e202900f16ee04f9e5aa5
           test "$(git rev-parse "$first^{tree}")" = 771aee66a8434f0b3bcaac0c429aeb92b944c978
           test "$(git rev-parse "$second^{tree}")" = ac4d3665f7ccc1456364ad497fc9c17500ce0f0f
           test "$(git rev-parse "$third^{tree}")" = 110c7ba740d0c365e2ad8db920bf3f8154db1969
           test "$(git rev-parse "$fourth^{tree}")" = f27fd160793b4a983dc21a9d67e5ece332e04bf7
           test "$(git rev-parse "$fifth^{tree}")" = d0ce3f5b126b8c31944dd857c029e0079cd240c3
           test "$(git rev-parse "$sixth^{tree}")" = 4ad0057183fd5f8fa0d11277b069e8ecba8636b1
-          test "$(git rev-parse "$parent^{tree}")" = f9cda33094fad2ea318f8d8ad540023f001e6215
+          test "$(git rev-parse "$seventh^{tree}")" = f9cda33094fad2ea318f8d8ad540023f001e6215
+          test "$(git rev-parse "$parent^{tree}")" = fa1f44583e110a8ac90c699c4e34761a343a83ab
           test "$(git rev-list --parents -n 1 "$first" | cut -d' ' -f2-)" = "$base"
           test "$(git rev-list --parents -n 1 "$second" | cut -d' ' -f2-)" = "$first"
           test "$(git rev-list --parents -n 1 "$third" | cut -d' ' -f2-)" = "$second"
           test "$(git rev-list --parents -n 1 "$fourth" | cut -d' ' -f2-)" = "$third"
           test "$(git rev-list --parents -n 1 "$fifth" | cut -d' ' -f2-)" = "$fourth"
           test "$(git rev-list --parents -n 1 "$sixth" | cut -d' ' -f2-)" = "$fifth"
-          test "$(git rev-list --parents -n 1 "$parent" | cut -d' ' -f2-)" = "$sixth"
+          test "$(git rev-list --parents -n 1 "$seventh" | cut -d' ' -f2-)" = "$sixth"
+          test "$(git rev-list --parents -n 1 "$parent" | cut -d' ' -f2-)" = "$seventh"
           test "$(git rev-list --parents -n 1 HEAD | cut -d' ' -f2-)" = "$parent"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           cat > "$RUNNER_TEMP/direct-pilot-paths.txt" <<'PATHS'
@@ -60,8 +63,6 @@ jobs:
           cat > "$RUNNER_TEMP/direct-correction-paths.txt" <<'CORRECTION'
           .github/workflows/progred-direct-gid-artifact-pilot.yml
           Bootstrap/DirectCompile.lean
-          lakefile.lean
-          studies/progred-direct-frontend/normal.sh
           CORRECTION
           git diff --name-only "$parent" HEAD | LC_ALL=C sort > "$RUNNER_TEMP/direct-correction-paths-actual.txt"
           cmp "$RUNNER_TEMP/direct-correction-paths.txt" "$RUNNER_TEMP/direct-correction-paths-actual.txt"
@@ -69,7 +70,7 @@ jobs:
             test "$(git rev-parse "HEAD:$1")" = "$2"
             test "$(git ls-tree HEAD "$1" | cut -d' ' -f1)" = "$3"
           }
-          check_blob Bootstrap/DirectCompile.lean e2aacde08a116e5dbcb8789868c81e957cad963b 100644
+          check_blob Bootstrap/DirectCompile.lean 0ed94f3ff6ac99c7acabb54fed8bcb12f3579bc2 100644
           check_blob Progred/LeanCompile.lean eb57e215b712a8a72a8f5068436435e6f88497fb 100644
           check_blob lakefile.lean a8a3d889cf7a5168dbbcca0964f91264ee0e7ee9 100644
           check_blob studies/progred-direct-frontend/normal.sh 14637b4a1ec469262a4d688dc1bc458645adadf7 100755
