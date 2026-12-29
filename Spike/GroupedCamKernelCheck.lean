@@ -38,7 +38,7 @@ def run : IO Unit := do
         s!"Absolute prefix lost prior cuts: scope {path} local {partCount}"
   check ((spans.at? [1,2]).isNone) "Unknown child returned a span"
   check p.producers.isEmpty "Unobserved authored leaves unexpectedly gained sources"
-  let source : Location := ⟨.cell (cell! "90b99b4aa07e9b8c52520f0ed87b78dd"),[]⟩
+  let source : Location := ⟨.cell ⟨0,1⟩,[]⟩
   let observed := CamReview.group "All" [
     CamReview.observedLeaf "One" (Producer.capture source ga),
     CamReview.observedLeaf "Two" (Producer.capture source gb)]
