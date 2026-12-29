@@ -478,7 +478,7 @@ private def simpItems : Nat → List Piece → Option (List Region)
 
 private def simpWrapCandidate (p : Piece) : Option (List Region) := do
   let .node "Lean.Parser.Tactic.simp" ps := p | none
-  let (prefix,bracket,suffix) ← splitFirst ps simpBracket
+  let (opening,bracket,suffix) ← splitFirst ps simpBracket
   let .node "null" xs := bracket | none
   let (head,args,tail) ← splitFirst xs (fun p =>
     match p with | .node "null" children => children.any simpLemma | _ => false)
@@ -486,10 +486,10 @@ private def simpWrapCandidate (p : Piece) : Option (List Region) := do
   let [openToken] := proofVisible head | none
   let [closeToken] := proofVisible tail | none
   guard (token openToken "[" && token closeToken "]" && suffix.all proofQuiet &&
-    proofClean [p] && (proofVisible prefix).head?.any (fun c => token c "simp"))
+    proofClean [p] && (proofVisible opening).head?.any (fun c => token c "simp"))
   let rs ← simpItems 16 items
   guard (rs.length ≥ 2)
-  return [⟨.inline_,prefix++head⟩] ++ rs ++ [⟨.inline_,tail++suffix⟩]
+  return [⟨.inline_,opening++head⟩] ++ rs ++ [⟨.inline_,tail++suffix⟩]
 
 def simpWrap? (p : Piece) : Option (List Region) :=
   (simpWrapCandidate p).bind (checked [p])
