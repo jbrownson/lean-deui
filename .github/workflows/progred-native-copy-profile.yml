@@ -1,0 +1,78 @@
+name: Native CAD copy ownership diagnostic
+on:
+  push:
+    branches: ['studies/progred-native-copy-profile/initial']
+    paths:
+      - '.github/workflows/progred-native-copy-profile.yml'
+      - 'studies/progred-native-copy-profile/**'
+permissions:
+  contents: read
+concurrency:
+  group: progred-native-copy-profile-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  same-host-native-copy-profile:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/studies/progred-native-copy-profile/initial'
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+      LEAN_NUM_THREADS: "2"
+      PROGRED_DISABLE_EXACT_FIELD: "0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: ARM64 and exact isolated diagnostic inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          test "$(git rev-parse HEAD^)" = dbdb83abd217cef74047ff34f2bb5b9ec0215dc9
+          test "$(git hash-object --no-filters studies/progred-native-copy-profile/run_diagnostic.sh)" = "ac4ddc82e6787375e2a2ab3a138dbeb311329d80"
+          test "$(git hash-object --no-filters scripts/native-macos-deps.sh)" = "6947e635197fbe4ffe12c98254b16bdd8a04aeba"
+          printf 'PROGRED_MACOS_DEPS=%s/progred-macos-v1\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+          brew install cmake ninja meson pkgconf zstd harfbuzz icu4c@78
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/progred-macos-v1/downloads
+          key: macos-arm64-progred-assets-lean434-sdl3420-wgpu29011-thorvg114-v1
+      - name: Pinned native dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/native-macos-deps.sh > "$RUNNER_TEMP/copy-probe-deps.private.log" 2>&1
+          rm -f "$RUNNER_TEMP/copy-probe-deps.private.log"
+      - name: Actual native renderer ownership diagnostics and raw parity
+        shell: bash
+        run: |
+          set -euo pipefail
+          summary="$RUNNER_TEMP/copy-probe-metrics/summary.json"
+          test ! -e "$summary"
+          bash studies/progred-native-copy-profile/run_diagnostic.sh "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/studies/progred-native-copy-profile" "$RUNNER_TEMP" "$summary"
+          python3 - "$summary" <<'RESULT'
+          import json,pathlib,sys
+          v=json.loads(pathlib.Path(sys.argv[1]).read_text())
+          if not (v.get("schema")==1 and v.get("correctness_passed") is True
+                  and v.get("emitted_c_identical_between_control_and_wrapped") is True
+                  and set(v.get("result",{}))=={"baseline","packed","structural"}):
+              raise SystemExit("Unverified diagnostic result")
+          RESULT
+          printf 'Native copy ownership diagnostic complete: wrapped direct helper counts and raw parity verified.\n'
+      - name: Verify checkout untouched and remove private dependency log
+        if: always()
+        shell: bash
+        run: |
+          rm -f "$RUNNER_TEMP/copy-probe-deps.private.log"
+          git diff --exit-code
+          git diff --cached --exit-code
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-copy-profile-aggregate-only
+          path: ${{ runner.temp }}/copy-probe-metrics/summary.json
+          if-no-files-found: ignore
+          retention-days: 3
+          compression-level: 3
