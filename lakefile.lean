@@ -601,8 +601,9 @@ private def directInputJob (mod : Module) (gid : System.FilePath) : FetchM (Job 
     -- The raw receipt was verified above, including canonical bytes. Use
     -- the exact whole canonical graph (not text alone) as the semantic
     -- dependency trace; formatting or alias spelling need not elaborate.
-    let graphTrace : BuildTrace := {caption := canonical.toString,
-      mtime := ← getMTime canonical, hash := ← rawHash canonical}
+    let canonicalMTime ← getMTime canonical
+    let canonicalHash ← rawHash canonical
+    let graphTrace : BuildTrace := {caption := canonical.toString, mtime := canonicalMTime, hash := canonicalHash}
     setTrace (graphTrace.mix tool.getTrace)
     addTrace (.ofHash (pureHash "direct-gid-canonical-v3") "direct GID graph identity")
     addTrace (.ofHash (pureHash mod.name.toString) "logical GID module")
