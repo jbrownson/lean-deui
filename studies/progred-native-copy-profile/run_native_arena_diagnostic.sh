@@ -202,15 +202,21 @@ LAKE
     printf '%s-control-build\n' "$label" > "$work/stage"
     lake -v build ideal_revision_copy_probe > "$work/$label.control-build.private.log" 2>&1
     printf '%s-control-native-arena-definitions\n' "$label" > "$work/stage"
-    nm -gU .lake/build/native/field.o > "$work/$label.arena-defs.private.txt"
+    # Darwin nm -u (and -j) emits symbol names without a type/address
+    # prefix. Explicit names-only output permits exact whole-symbol checks.
+    nm -j -gU .lake/build/native/field.o > "$work/$label.arena-defs.private.txt"
     printf '%s-control-native-arena-references\n' "$label" > "$work/stage"
     # An extern declaration can be called directly by the renderer rather
     # than emitted as a wrapper in its declaring module (notably close).
-    nm -u .lake/build/ir/Progred/NativeRasterWorkspace.c.o.export .lake/build/ir/Progred/IdealTimelineRender.c.o.export > "$work/$label.arena-refs.private.txt"
+    nm -j -u .lake/build/ir/Progred/NativeRasterWorkspace.c.o.export .lake/build/ir/Progred/IdealTimelineRender.c.o.export > "$work/$label.arena-refs.private.txt"
     if grep -Eq 'pp_(array|byte_array|float_array)_' "$work/$label.arena-refs.private.txt"; then exit 2; fi
     for op in create seen write seed snapshot stats close; do
-      grep -Eq "[[:space:]]_progred_owned_raster_${op}$" "$work/$label.arena-defs.private.txt"
-      grep -Eq "[[:space:]]_progred_owned_raster_${op}$" "$work/$label.arena-refs.private.txt"
+      if ! grep -Fxq "_progred_owned_raster_${op}" "$work/$label.arena-defs.private.txt"; then
+        printf 'Missing native arena definition: progred_owned_raster_%s\n' "$op"; exit 2
+      fi
+      if ! grep -Fxq "_progred_owned_raster_${op}" "$work/$label.arena-refs.private.txt"; then
+        printf 'Missing control generated reference: progred_owned_raster_%s\n' "$op"; exit 2
+      fi
     done
     printf '%s-control-unwrapped-renderer-refs\n' "$label" > "$work/stage"
     nm -u .lake/build/ir/Progred/IdealTimelineRender.c.o.export > "$work/$label.control-refs.private.txt"
@@ -258,11 +264,13 @@ LAKE
     printf '%s-wrapped-renderer-probe-references\n' "$label" > "$work/stage"
     grep -Eq 'pp_(array|byte_array|float_array)_' "$work/$label.renderer-refs.private.txt"
     printf '%s-wrapped-native-arena-object-symbols\n' "$label" > "$work/stage"
-    nm -u .lake/build/ir/Progred/NativeRasterWorkspace.c.o.export > "$work/$label.arena-wrapped-module-refs.private.txt"
-    nm -u .lake/build/ir/Progred/NativeRasterWorkspace.c.o.export .lake/build/ir/Progred/IdealTimelineRender.c.o.export > "$work/$label.arena-wrapped-refs.private.txt"
+    nm -j -u .lake/build/ir/Progred/NativeRasterWorkspace.c.o.export > "$work/$label.arena-wrapped-module-refs.private.txt"
+    nm -j -u .lake/build/ir/Progred/NativeRasterWorkspace.c.o.export .lake/build/ir/Progred/IdealTimelineRender.c.o.export > "$work/$label.arena-wrapped-refs.private.txt"
     printf '%s-wrapped-native-arena-references\n' "$label" > "$work/stage"
     for op in create seen write seed snapshot stats close; do
-      grep -Eq "[[:space:]]_progred_owned_raster_${op}$" "$work/$label.arena-wrapped-refs.private.txt"
+      if ! grep -Fxq "_progred_owned_raster_${op}" "$work/$label.arena-wrapped-refs.private.txt"; then
+        printf 'Missing wrapped generated reference: progred_owned_raster_%s\n' "$op"; exit 2
+      fi
     done
     grep -Eq 'pp_(array|byte_array)_' "$work/$label.arena-wrapped-module-refs.private.txt"
     if [[ "$label" != baseline ]]; then
