@@ -639,9 +639,24 @@ jobs:
           python3 -u tests/repository_leanimport_bootstrap_test.py --physical "$work/leanimport" --out "$out/repository-leanimport"
           .lake/build/bin/native_source_workspace_check --authoring-authorities-only "$PWD" "$work/authoring" 2>&1 | tee "$out/authoring-physical.log"
           test "$(cat "$work/authoring/authoring-verified.txt")" = true
-          python3 -u tests/repository_authoring_bootstrap_test.py --physical "$work/authoring" --out "$out/repository-authoring"
-          test "$(cat "$out/repository-authoring/verified.txt")" = true
-          cp "$work/authoring/"*-scene.json "$out/"
+          # The actual notebook/library gates intentionally create GID graph
+          # fixtures. Keep them, edited implementations and direct compiler
+          # work products in disposable work, never in uploaded evidence.
+          authoring_regression="$work/authoring-regression"
+          authoring_evidence="$out/repository-authoring"
+          python3 -u tests/repository_authoring_bootstrap_test.py --physical "$work/authoring" --out "$authoring_regression"
+          test "$(cat "$authoring_regression/verified.txt")" = true
+          mkdir -p "$authoring_evidence"
+          for name in gid-original-build gid-native-linked actual-layout-authoring actual-library-authoring no-op format-only edited-stock-build edited-native-linked restore-gid-build restored-native-linked gid-original-stock-consumer gid-original-direct-consumer gid-edited-stock-consumer gid-edited-direct-consumer; do
+            cp "$authoring_regression/$name.log" "$authoring_evidence/"
+          done
+          for name in KindAuthoring ProjectionStarter; do
+            for stage in export export-edited gid-original-check gid-original-compile gid-edited-check gid-edited-compile; do
+              cp "$authoring_regression/$stage-$name.log" "$authoring_evidence/"
+            done
+            cp "$authoring_regression/$name-original.lean" "$authoring_regression/$name-edited.lean" "$work/authoring/$name-before-scene.json" "$work/authoring/$name-edited-scene.json" "$authoring_evidence/"
+          done
+          cp "$authoring_regression/verified.txt" "$authoring_regression/timings.json" "$authoring_regression/gid-original-Consumer.lean" "$authoring_regression/gid-edited-Consumer.lean" "$authoring_evidence/"
           git diff --exit-code
           # Both edited production and math equation graphs must export exact
           # ordinary source and produce directly importable checked artifacts.
