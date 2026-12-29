@@ -1,0 +1,188 @@
+name: Isolated proved optional GID position transport
+on:
+  push:
+    branches: ['studies/progred-position-elision-product/**']
+    paths:
+      - '.github/workflows/progred-study-position-elision-product.yml'
+      - 'studies/progred-compact-positions-product/**'
+permissions:
+  contents: read
+concurrency:
+  group: progred-position-elision-product-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    env:
+      LEAN_NUM_THREADS: "2"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          path: study
+      - uses: actions/checkout@v4
+        with:
+          ref: 46b3d7ad3ff2c625585ab790ba63eb1913a43e28
+          persist-credentials: false
+          path: subject
+      - name: Verify pinned public source and apply only isolated study
+        working-directory: subject
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 46b3d7ad3ff2c625585ab790ba63eb1913a43e28
+          test "$(git rev-parse HEAD^{tree})" = 01c0724e6dbccdf955f65dd76b3502ca2d8ff973
+          python3 ../study/studies/progred-compact-positions-product/apply.py "$PWD"
+          echo "Verified pinned public subject and exact isolated product overlay"
+      - name: Host prerequisites
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends build-essential zstd libharfbuzz-dev libicu-dev pkg-config time
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/lean-4.34.0-linux.tar.zst
+          key: lean-native-caaa98356098c85dc0fcbbd28e1ec66f39eb6551829972b752ff20e1286b646b
+      - name: Verify exact pinned compiler
+        working-directory: subject
+        run: |
+          set -euo pipefail
+          test "$(cat lean-toolchain)" = 'leanprover/lean4:v4.34.0'
+          archive="$RUNNER_TEMP/lean-4.34.0-linux.tar.zst"
+          if [ ! -f "$archive" ]; then
+            curl --fail --location --retry 3 https://github.com/leanprover/lean4/releases/download/v4.34.0/lean-4.34.0-linux.tar.zst --output "$archive"
+          fi
+          echo "caaa98356098c85dc0fcbbd28e1ec66f39eb6551829972b752ff20e1286b646b  $archive" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/lean-native"
+          tar --zstd -xf "$archive" -C "$RUNNER_TEMP/lean-native" --strip-components=1
+          "$RUNNER_TEMP/lean-native/bin/lean" --version | grep -F 'version 4.34.0'
+          echo "$RUNNER_TEMP/lean-native/bin" >> "$GITHUB_PATH"
+      - name: Native graph identity, physical edits, direct compiler and compression metrics
+        working-directory: subject
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d "$RUNNER_TEMP/progred-position-elision.XXXXXX")"
+          trap 'rm -rf "$work"' EXIT
+          # Only known study file locations and fixed diagnostic categories.
+          # Unknown/original subject diagnostics remain counts, not raw output.
+          safe_compile_diagnostics() {
+            python3 - "$work/stage.log" <<'PY'
+          import collections,re,sys
+          allowed={
+              "Progred/GidText/CompactPositions.lean":"CompactPositions.lean",
+              "Spike/CompactPositionsCheck.lean":"CompactPositionsCheck.lean",
+              "lakefile.lean":"lakefile.lean",
+              "Progred/GidText.lean":"GidText.lean",
+              "Progred/Axioms.lean":"Axioms.lean",
+              "Progred/LeanImportMain.lean":"LeanImportMain.lean",
+          }
+          categories=(
+              ("unexpected token","syntax: unexpected token"),
+              ("unexpected identifier","syntax: unexpected identifier"),
+              ("unknown identifier","name: unknown identifier"),
+              ("unknown constant","name: unknown constant"),
+              ("invalid field","type: invalid field"),
+              ("application type mismatch","type: application mismatch"),
+              ("type mismatch","type: mismatch"),
+              ("failed to synthesize","type: instance synthesis"),
+              ("failed to prove termination","definition: termination"),
+              ("fail to show termination","definition: termination"),
+              ("cannot find a decreasing measure","definition: termination"),
+              ("unsolved goals","proof: unsolved goals"),
+              ("ambiguous","name: ambiguous"),
+              ("not a definitional equality","proof: definitional equality"),
+              ("invalid mutual","definition: invalid mutual block"),
+              ("unexpected end","syntax: unexpected end"),
+              ("function expected","type: function expected"),
+              ("invalid dotted identifier","name: invalid dotted identifier"),
+              ("failed to elaborate","elaboration failure"),
+          )
+          found=0; redacted=0; emitted=0
+          pat=re.compile(r"^\s*error:\s+(?P<path>[^:]+):(?P<line>[0-9]{1,6}):(?P<col>[0-9]{1,6}):\s*(?P<message>.*)$")
+          with open(sys.argv[1],errors="replace") as f:
+              for raw in f:
+                  line=re.sub(r"\x1b\[[0-9;]*m","",raw.rstrip("\r\n"))
+                  if not line.lstrip().startswith("error:"): continue
+                  found+=1
+                  p=pat.match(line)
+                  if not p:
+                      redacted+=1; continue
+                  path=p["path"].strip()
+                  hits=[v for k,v in allowed.items() if path==k or path.endswith("/"+k)]
+                  if len(hits)!=1:
+                      redacted+=1; continue
+                  # Only a category from a closed allowlist is emitted, not
+                  # the actual raw message or any metavariable/term/source.
+                  msg=p["message"].lower()[:160]
+                  cat=next((v for k,v in categories if k in msg),"unclassified study diagnostic")
+                  if emitted < 12:
+                      print(f"STUDY-ERROR {hits[0]}:{int(p['line'])}:{int(p['col'])} {cat}")
+                      emitted+=1
+          print(f"Study compile diagnostics: total={found}, emitted={emitted}, redacted={redacted}, omitted={found-redacted-emitted}")
+          PY
+          }
+          stage() {
+            local label="$1"; shift
+            if "$@" >"$work/stage.log" 2>&1; then
+              echo "PASS: $label"
+            else
+              echo "::error::Failed: $label (raw log retained only until runner cleanup)"
+              if [ "$label" = "Universal compact writer proof" ] || [ "$label" = "Native study and physical editor compilation" ] || [ "$label" = "Existing and new exact axiom guards" ]; then
+                safe_compile_diagnostics
+              fi
+              return 1
+            fi
+          }
+          sha256sum Progred/*.lean.gid > "$work/original-graphs.sha"
+          stage "Universal compact writer proof" lake build +Progred.GidText.CompactPositions:olean
+          stage "Unmodified proof source" lake env lean Progred/GidText/CompactPositions.lean
+          python3 - "$work/Sabotage.lean" <<'PY'
+          import pathlib,sys
+          src=pathlib.Path("Progred/GidText/CompactPositions.lean").read_text()
+          old="  decide (items.map Prod.fst = Position.spread items.length)"
+          assert src.count(old)==1
+          pathlib.Path(sys.argv[1]).write_text(src.replace(old,"  true",1))
+          PY
+          if lake env lean "$work/Sabotage.lean" >"$work/sabotage.log" 2>&1; then
+            echo "::error::Unsound always-omit proof unexpectedly checked"; exit 1
+          fi
+          grep -q "error:" "$work/sabotage.log"
+          echo "PASS: universal inverse rejects unsound always-omit sabotage"
+          stage "Native study and physical editor compilation" lake build Progred progred_lean progred_play repository_bootstrap_check nat_append_ui_check compact_positions_check gid_round_trip
+          stage "Existing old explicit and selective graph roundtrips" .lake/build/bin/gid_round_trip examples/*.gid
+          stage "Existing and new exact axiom guards" lake env lean Progred/Axioms.lean
+          stage "Generic ordinary fixture implicit-position inverse" .lake/build/bin/compact_positions_check --generic examples/*.gid
+          # Actual published Scrub graph, real editor pointer/Undo/Redo/Save.
+          stage "Actual numeric edit and exact Undo/Redo/Save" .lake/build/bin/repository_bootstrap_check "$work/numeric"
+          test -s "$work/numeric/Scrub.edited.lean.gid"
+          mkdir -p "$work/fixture" "$work/physical"
+          cat > "$work/fixture/TailAppendUI.lean" <<'LEAN'
+          def keptValue : Nat := 7
+          theorem keptLaw : keptValue = 7 := rfl
+          LEAN
+          base="$PWD"
+          cli="$base/.lake/build/bin/progred_lean"
+          stage "Capture actual supported declaration fixture" "$cli" import-authoritative "$work/fixture/TailAppendUI.lean" "$work/fixture/TailAppendUI.lean.gid" --trusted --root "$work/fixture"
+          stage "Actual typed native append, Undo/Redo/Save/reopen and direct compile" "$base/.lake/build/bin/nat_append_ui_check" "$work/fixture/TailAppendUI.lean" "$work/fixture/TailAppendUI.lean.gid" "$work/physical"
+          test "$(cat "$work/physical/verified.txt")" = true
+          test -s "$work/physical/TailAppendUI.lean.gid"
+          stage "Nine-authority CLI optional/default exact graph/Syntax roundtrip, direct proof checks and actual edit churn" python3 ../study/studies/progred-compact-positions-product/bench.py --root "$PWD" --exe "$base/.lake/build/bin/compact_positions_check" --cli "$cli" --edited-scrub "$work/numeric/Scrub.edited.lean.gid" --structural-before "$work/fixture/TailAppendUI.lean.gid" --structural-after "$work/physical/TailAppendUI.lean.gid"
+          # Only a validated numeric report is emitted; no raw build/compiler/UI
+          # log, graph, exact source, or scene payload leaves the runner.
+          python3 - "$work/stage.log" <<'PY'
+          import json,sys
+          r=json.load(open(sys.argv[1]))
+          names={'Scrub','Completion','Colors','OrbitCamera','Toolpaths','LeanImport','LeanBuildMain','KindAuthoring','ProjectionStarter','ScrubNumeric','StructuredAppend'}
+          assert set(r)==names
+          def numeric(v):
+              if isinstance(v,dict):
+                  return all(isinstance(k,str) and numeric(x) for k,x in v.items())
+              if isinstance(v,list):
+                  return all(numeric(x) for x in v)
+              return type(v) in (int,float)
+          assert numeric(r)
+          print(json.dumps(r,indent=2))
+          PY
+          sha256sum -c --status "$work/original-graphs.sha"
+          git diff --quiet -- Progred/*.lean.gid
+          test -z "$(git status --porcelain -- Progred/*.lean.gid)"
+          echo "PASS: all original published graphs unchanged"

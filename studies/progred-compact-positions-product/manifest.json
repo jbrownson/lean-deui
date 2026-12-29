@@ -1,0 +1,91 @@
+{
+  "base": "46b3d7ad3ff2c625585ab790ba63eb1913a43e28",
+  "baseTree": "01c0724e6dbccdf955f65dd76b3502ca2d8ff973",
+  "patches": {
+    "Progred/GidText.lean": {
+      "before": "52fa42b04211a5d6aac53abdc33b77de5db28402",
+      "after": "028cbc542f7bdf4b9a063502fb4dc37b2e978093",
+      "transforms": [
+        {
+          "old": "/-- Sending a serialized document as NUL-terminated text never cuts off",
+          "replacement": "/-- Any alternate writer using the same checked name-token condition\n    inherits the standard spelling's absence of raw NUL characters. -/\ntheorem spell_no_null (ps : List Piece)\n    (names : ∀ n, Piece.tok (.name n) ∈ ps → nameOk n = true) :\n    '\\x00' ∉ spell ps :=\n  no_null_spell ps names\n\n/-- Sending a serialized document as NUL-terminated text never cuts off"
+        }
+      ]
+    },
+    "Progred/LeanImportMain.lean": {
+      "before": "218081823c9961161bddc852ac37399e8f41a133",
+      "after": "ac0b7e3057223ac9810014e1053ac2c68a6d9a88",
+      "transforms": [
+        {
+          "old": "import Progred.GidText.Selective",
+          "replacement": "import Progred.GidText.CompactPositions"
+        },
+        {
+          "old": "def compactSelective (input output : String) : IO UInt32 := do",
+          "replacement": "def compactSelective (input output : String) (implicitPositions : Bool := false) : IO UInt32 := do"
+        },
+        {
+          "old": "  let text := GidText.writeCompactSelective doc\n  let back ← getOK (← GidText.parse text)",
+          "replacement": "  let text := if implicitPositions then GidText.CompactPositions.writeImplicitPositions doc\n    else GidText.writeCompactSelective doc\n  let back ← getOK (← GidText.parse text)"
+        },
+        {
+          "old": "  IO.println s!\"Wrote selective compact GID {output}: {text.utf8ByteSize} bytes; exact graph verified, unchanged input.\"",
+          "replacement": "  if implicitPositions then\n    IO.println s!\"Wrote selective compact GID with implicit canonical positions {output}: {text.utf8ByteSize} bytes; exact graph verified, unchanged input.\"\n  else\n    IO.println s!\"Wrote selective compact GID {output}: {text.utf8ByteSize} bytes; exact graph verified, unchanged input.\""
+        },
+        {
+          "old": "  | [\"compact-selective\", input, output] =>\n    Progred.LeanSourceCLI.compactSelective input output",
+          "replacement": "  | [\"compact-selective\", input, output] =>\n    Progred.LeanSourceCLI.compactSelective input output\n  | [\"compact-selective\", input, output, \"--implicit-positions\"] =>\n    Progred.LeanSourceCLI.compactSelective input output true"
+        },
+        {
+          "old": "IO.eprintln \"  progred_lean compact-selective INPUT.gid OUTPUT.gid\"",
+          "replacement": "IO.eprintln \"  progred_lean compact-selective INPUT.gid OUTPUT.gid [--implicit-positions]\""
+        }
+      ]
+    },
+    "Progred/Axioms.lean": {
+      "before": "330e70859b487ca7c9b14a1262bd17dba58e8aea",
+      "after": "52aad1586ce7666479c7477bce13096aff0c8876",
+      "transforms": [
+        {
+          "old": "import Progred.GidText.Selective",
+          "replacement": "import Progred.GidText.CompactPositions"
+        },
+        {
+          "old": "/-- info: 'Progred.GidText.writeCompactSelective_no_null' depends on axioms: [propext, Classical.choice, Quot.sound] -/\n#guard_msgs in #print axioms Progred.GidText.writeCompactSelective_no_null",
+          "replacement": "/-- info: 'Progred.GidText.writeCompactSelective_no_null' depends on axioms: [propext, Classical.choice, Quot.sound] -/\n#guard_msgs in #print axioms Progred.GidText.writeCompactSelective_no_null\n\n/-- info: 'Progred.GidText.CompactPositions.load_writeImplicitPositions' depends on axioms: [propext, Classical.choice, Quot.sound] -/\n#guard_msgs in #print axioms Progred.GidText.CompactPositions.load_writeImplicitPositions\n\n/-- info: 'Progred.GidText.CompactPositions.writeImplicitPositions_no_null' depends on axioms: [propext, Classical.choice, Quot.sound] -/\n#guard_msgs in #print axioms Progred.GidText.CompactPositions.writeImplicitPositions_no_null"
+        }
+      ]
+    },
+    "docs/authoritative-lean.md": {
+      "before": "14dc5885263f9313e6727da200c6d2fdaeaadd8a",
+      "after": "84d9f9a1d3e07f1dcf5f92b7fcb9c2d0ab4b1c32",
+      "transforms": [
+        {
+          "old": "    .lake/build/bin/progred_lean compact-selective /tmp/Toolpaths.lean.gid /tmp/Toolpaths-selective.lean.gid\n",
+          "replacement": "    .lake/build/bin/progred_lean compact-selective /tmp/Toolpaths.lean.gid /tmp/Toolpaths-selective.lean.gid\n\nOptional explicit compact-copy conversion can omit only list positions\nwhich are already exactly the reader's canonical evenly spread sequence:\n\n    .lake/build/bin/progred_lean compact-selective /tmp/Toolpaths.lean.gid /tmp/Toolpaths-implicit.lean.gid --implicit-positions\n\nEvery noncanonical list retains all its explicit positions. This uses the\nexisting reader and preserves the exact graph, including each position,\nsource anchor and cell identity. It does not execute Lean source. The\nordinary two-argument conversion, import, native Save, and compiler\nbehavior are unchanged. The next ordinary Save of an implicit-position\ncopy will expand all positions again. Prefer explicit copies for interchange\nor archival use; do not normalize actively edited tracked authoritative\nfiles without accepting that Git diff churn.\n"
+        }
+      ]
+    },
+    "lakefile.lean": {
+      "before": "9fb13aa94a09f04b1f858337dd4702e900ae6bb7",
+      "after": "7849e6ccd9bf5ffc5c2e0a511510f153e0b5f974",
+      "transforms": [
+        {
+          "old": "lean_exe compiler_store_check where\n  root := `Spike.CompilerStoreCheck\n  supportInterpreter := true\n",
+          "replacement": "lean_exe compiler_store_check where\n  root := `Spike.CompilerStoreCheck\n  supportInterpreter := true\n\n/-- Verified optional canonical-position transport; native acceptance. -/\nlean_exe compact_positions_check where\n  root := `Spike.CompactPositionsCheck\n  supportInterpreter := true\n"
+        }
+      ]
+    }
+  },
+  "additions": {
+    "Progred/GidText/CompactPositions.lean": {
+      "studyFile": "CompactPositions.lean",
+      "sha": "691db76f4f9db6620fc7bd5b521995550448d1b0"
+    },
+    "Spike/CompactPositionsCheck.lean": {
+      "studyFile": "CompactPositionsCheck.lean",
+      "sha": "94eb4d2b720770161cf78536e982a1bd17710997"
+    }
+  },
+  "expectedProductTree": "f7dd679aba3934d4d0aa70c76112bd71c8a58d25"
+}
