@@ -181,6 +181,58 @@ jobs:
           fi
           grep -q "error:" "$work/sabotage.log"
           echo "PASS: universal inverse rejects unsound always-omit sabotage"
+          cat > "$work/AxiomProbe.lean" <<'LEAN'
+          import Progred.GidText.CompactPositions
+          #print axioms Progred.GidText.CompactPositions.load_writeImplicitPositions
+          #print axioms Progred.GidText.CompactPositions.writeImplicitPositions_no_null
+          LEAN
+          stage "Actual two new kernel proof axiom collections" lake env lean "$work/AxiomProbe.lean"
+          # Emit only the fixed theorem labels and recognized standard axiom
+          # names in observed order. Never accept or print unknown axiom names.
+          python3 - "$work/stage.log" <<'PY'
+          import pathlib,re,sys
+          text=pathlib.Path(sys.argv[1]).read_text(errors="replace")
+          allowed={"propext","Classical.choice","Quot.sound"}
+          prefix="Progred.GidText.CompactPositions."
+          ok=True
+          for label in ("load_writeImplicitPositions","writeImplicitPositions_no_null"):
+              name=re.escape(prefix+label)
+              found=re.findall(r"'"+name+r"' depends on axioms:\s*\[([^\]]*)\]",text)
+              empty=re.findall(r"'"+name+r"' does not depend on any axioms",text)
+              if len(found)==1 and not empty:
+                  names=[x.strip() for x in found[0].split(",") if x.strip()]
+              elif len(empty)==1 and not found:
+                  names=[]
+              else:
+                  print("AXIOM-PROBE "+label+" recognized=0")
+                  ok=False
+                  continue
+              known=[x for x in names if x in allowed]
+              sorry=any(x=="sorryAx" for x in names)
+              unknown=sum(x not in allowed and x!="sorryAx" for x in names)
+              duplicates=len(names)-len(set(names))
+              print("AXIOM-PROBE "+label+" ordered="+",".join(known)+
+                    " unexpectedCount="+str(unknown)+" sorry="+str(int(sorry))+
+                    " duplicates="+str(duplicates))
+              if unknown or sorry or duplicates: ok=False
+          if not ok: raise SystemExit("Unrecognized or nonstandard proof dependency")
+          PY
+          # Check the actual unchanged expected product guards early, before
+          # the full native build. No guard is rewritten from the observation.
+          python3 - "$work/NewAxioms.lean" <<'PY'
+          import pathlib,sys
+          rows=pathlib.Path("Progred/Axioms.lean").read_text().splitlines()
+          out=["import Progred.GidText.CompactPositions"]
+          prefix="#guard_msgs in #print axioms Progred.GidText.CompactPositions."
+          for label in ("load_writeImplicitPositions","writeImplicitPositions_no_null"):
+              hits=[i for i,x in enumerate(rows) if x==prefix+label]
+              assert len(hits)==1 and hits[0]>0
+              i=hits[0]
+              assert rows[i-1].startswith("/-- info: ")
+              out.extend([rows[i-1],rows[i]])
+          pathlib.Path(sys.argv[1]).write_text("\n".join(out)+"\n")
+          PY
+          stage "Exact new axiom guards before native build" lake env lean "$work/NewAxioms.lean"
           stage "Native study and physical editor compilation" lake build Progred progred_lean progred_play repository_bootstrap_check nat_append_ui_check compact_positions_check gid_round_trip
           stage "Existing old explicit and selective graph roundtrips" .lake/build/bin/gid_round_trip examples/*.gid
           stage "Existing and new exact axiom guards" lake env lean Progred/Axioms.lean
