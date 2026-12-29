@@ -20,7 +20,11 @@ native=exe/'native_source_workspace_check'
 original=authority.read_bytes()
 edited=(physical/'LeanImport-edited.lean.gid').read_bytes()
 other={p:p.read_bytes() for p in (root/'Progred').glob('*.lean.gid') if p!=authority}
-assert len(other)==6 and not authority.with_suffix('').exists()
+assert set(p.name for p in other) >= {m+".lean.gid" for m in
+    ("Scrub","Completion","Colors","OrbitCamera","Toolpaths","LeanBuildMain",
+     "KindAuthoring","ProjectionStarter")}
+assert not authority.with_suffix('').exists()
+assert all(not p.with_suffix('').exists() for p in other)
 env=dict(os.environ,LEAN_PATH=str(lib))
 cli=[str(exe/'progred_lean')] if (exe/'progred_lean').exists() else [
     'lean','--run','Progred/LeanImportMain.lean']

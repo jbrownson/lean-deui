@@ -62,6 +62,7 @@
       "tests/repository_colors_bootstrap_test.py",
       "tests/repository_geometry_bootstrap_test.py",
       "tests/repository_leanimport_bootstrap_test.py",
+      "tests/repository_authoring_bootstrap_test.py",
       "scripts/native-lean-check-test.sh",
       "Bootstrap/**",
       ".github/workflows/progred-lean-authoritative.yml",

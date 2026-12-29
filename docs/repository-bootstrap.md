@@ -1,6 +1,6 @@
-# Progred builds seven of its implementation modules from GID
+# Progred builds nine of its implementation modules from GID
 
-This is the first repository-level self-hosting milestone, not a new
+These are repository-level self-hosting milestones, not a new
 example or a claim that the whole editor is self-hosted. The tracked source
 of these modules is now the actual editable compiler graph:
 
@@ -17,12 +17,14 @@ of these modules is now the actual editable compiler graph:
 - [Progred/Toolpaths.lean.gid](../Progred/Toolpaths.lean.gid): actual shared path algebra, independent rows, face equations, and proofs.
 - [Progred/LeanImport.lean.gid](../Progred/LeanImport.lean.gid): the actual source reader, parser-derived projection partitioning, headings and reference import.
 - [Progred/LeanBuildMain.lean.gid](../Progred/LeanBuildMain.lean.gid): the actual Stage1 graph-to-compiler-input exporter itself; see the [staged root study](../studies/progred-staged-root/README.md).
+- [Progred/KindAuthoring.lean.gid](../Progred/KindAuthoring.lean.gid): actual generic editor record-kind creation, preserving existing field identities and order.
+- [Progred/ProjectionStarter.lean.gid](../Progred/ProjectionStarter.lean.gid): actual graph-authored projection construction, captions and live field slots, with the original correctness theorems.
 
 None of these modules has a tracked ordinary `.lean` twin. Open each `.lean.gid`
 directly in Progred, edit the supported structured source, and save the
 graph. Import is the separate operation for ordinary `.lean` text. All
 usual text modules import the same module names as before. The migration
-preserves their original 4,212, 11,580, 1,888, 1,430, 5,631, 10,333 and 1,294 source bytes exactly, and records
+preserves their original 4,212, 11,580, 1,888, 1,430, 5,631, 10,333, 1,294, 4,250 and 5,413 source bytes exactly, and records
 actual compiler reference metadata when available. The OrbitCamera and Toolpaths authorities use the stable bounded-alias writer now used by native authoritative Save. Scrub, Completion and Colors retain the exact stable transport bytes from the already-reviewed source release. Their sealed compiler Syntax
 is held in ordinary referenced graph cells (the V2 encoding). The migration
 from the first V1 authorities used the lossless detach-compiler command,
@@ -121,17 +123,17 @@ independent checks.
       --invalid-boundary .lake/physical/NumericMath-invalid-boundary.lean.gid \
       --out .lake/palette-evidence
 
-Seven real modules are a concrete first step towards making the implementation
+Nine real modules are a concrete first step towards making the implementation
 GID-authoritative. Most of Progred and Deui remain ordinary text source.
 The restricted Stage0 uses the existing canonical validation closure to
 produce the actual graph-owned Stage1 exporter; its direct stored-Syntax
 check and exact source self-export must pass before ordinary downstream
 GID compilation. Any attempted cyclic migration should fail in Lake.
 The current representation remains substantially larger than ordinary Lean
-source: seven modules total 36,368 exact source bytes, compared with 8,103,585
-bytes of checked graph authority (~223× raw expansion). In this repository
-revision, those are seven of 150 Progred/Deui implementation modules
-(36,368 of 3,159,133 actual source bytes, about 1.15% by byte count). The stable writer
+source: nine modules total 46,031 exact source bytes, compared with 10,059,474
+bytes of checked graph authority (~219× raw expansion). In this repository
+revision, those are nine of 150 Progred/Deui implementation modules
+(46,031 of 3,159,133 actual source bytes, about 1.46% by byte count). The stable writer
 reduces storage and edit churn but does not solve all graph scaling. This
 is an explicit limitation, not justification to bulk-convert the rest.
 Detaching sealed Syntax reduces native projection allocation without a
@@ -181,3 +183,51 @@ body edit and rebuild took 14.113 s including native link, restoration
 `#guard` are executable checks (the parser-tree traversal is partial);
 the byte-preservation law `LeanData.checked_bytes` is independently
 kernel-checked and depends on no axioms. No actual source edit ships.
+
+
+### The actual graph authoring implementation becomes graph-owned
+
+The two new authorities are a cohesive second milestone: creating a
+reusable record kind and installing its graph-defined projection. Their
+unmodified compiler Syntax was captured by the actual pinned compiler,
+detached without changing graph/source identities, and saved using the
+stable bounded-alias writer. The native source-only capture gate on
+[commit 59dad44b](https://github.com/jbrownson/lean-deui/commit/59dad44b72bae7364bfd80ac063a97f996d388e9),
+[run 52424570019](https://github.com/jbrownson/lean-deui/actions/runs/52424570019),
+validated exactly 4,250 and 5,413 source bytes, 771,685 and 1,184,204 GID
+bytes. No ordinary source twin or edited behavior ships. The former
+seven graph authorities are unchanged, and the new modules are outside
+the small staged exporter validator closure.
+
+The actual native editor opened each saved authority, checked exact
+graph identity, edited real compiler-backed source, checked stored
+Syntax, performed exact Undo/Redo and Save As/Open, and rechecked the
+saved graph. One temporary edit changed the record eligibility numeral,
+the other replaced the checked caption expression with a different
+separator. Independent ordinary and direct checked downstream consumers,
+actual linked native behavior, and actual non-code notebook authoring
+and library export were tested. Only the two pristine original GID files
+were retrieved from the successful capture job. The deliberately changed
+eligibility and caption are not product changes.
+
+The capture job built the existing native text implementation in 245.89s,
+then switched both sole authorities in 0.670s (already-warm build), with
+0.378s no-op and 0.671s format-only rebuilds and no selected artifact
+changes. The real saved graph Open and scene settled in 413ms (KindAuthoring) and
+584ms (ProjectionStarter). The complete Open/edit/check/Undo/Redo/Save/Open
+sequence took 17.481s; edited linked rebuild took 61.995s, restoring the original
+text baseline took 61.707s. These are one hosted Linux headless run's
+timings, not a desktop frame benchmark. The new permanent regression
+starts from the tracked GID authorities rather than recapturing source:
+
+    lake build native_source_workspace_check progred_play progred_lean
+    .lake/build/bin/native_source_workspace_check --authoring-authorities-only "$PWD" "$PWD/.lake/authoring-physical"
+    python3 tests/repository_authoring_bootstrap_test.py --physical "$PWD/.lake/authoring-physical" --out "$PWD/.lake/authoring-build-evidence"
+
+As with other repository mutation checks, use a disposable checkout.
+The regression uses the native-saved edits only temporarily, verifies
+the graph, exported text, direct and stock imports, proof libraries and
+native linked result, and restores the original GID files. This is a CI
+test, not a new step of ordinary builds, and it does not recapture the
+implementation. The remaining editor and compiler bootstrap work is
+still substantial.

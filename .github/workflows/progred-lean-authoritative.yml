@@ -9,7 +9,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   native:
-    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dot/complete-progred'
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dot/complete-progred' || github.ref == 'refs/heads/dot/native-authoring-release'
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     env:
@@ -58,9 +58,9 @@ jobs:
           export LEAN_PATH="$PWD/.lake/build/lib/lean"
           lean --run studies/progred-staged-root/AnchorIndexCheck.lean --small 2>&1 | tee authoritative-evidence/anchor-index-small.log
           lean --run studies/progred-staged-root/AnchorIndexCheck.lean --tail 2>&1 | tee authoritative-evidence/anchor-index-tail.log
-          lean --run studies/progred-staged-root/AnchorIndexCheck.lean Progred/LeanBuildMain.lean.gid Progred/OrbitCamera.lean.gid Progred/Toolpaths.lean.gid Progred/Colors.lean.gid Progred/Scrub.lean.gid Progred/Completion.lean.gid Progred/LeanImport.lean.gid 2>&1 | tee authoritative-evidence/anchor-index-fixed-graph.log
+          lean --run studies/progred-staged-root/AnchorIndexCheck.lean Progred/LeanBuildMain.lean.gid Progred/OrbitCamera.lean.gid Progred/Toolpaths.lean.gid Progred/Colors.lean.gid Progred/Scrub.lean.gid Progred/Completion.lean.gid Progred/LeanImport.lean.gid Progred/KindAuthoring.lean.gid Progred/ProjectionStarter.lean.gid 2>&1 | tee authoritative-evidence/anchor-index-fixed-graph.log
           lean --run studies/progred-staged-root/PieceCursorCheck.lean --small 2>&1 | tee authoritative-evidence/piece-cursor-small.log
-          lean --run studies/progred-staged-root/PieceCursorCheck.lean Progred/LeanBuildMain.lean.gid Progred/OrbitCamera.lean.gid Progred/Toolpaths.lean.gid Progred/Colors.lean.gid Progred/Scrub.lean.gid Progred/Completion.lean.gid Progred/LeanImport.lean.gid 2>&1 | tee authoritative-evidence/piece-cursor-fixed-graph.log
+          lean --run studies/progred-staged-root/PieceCursorCheck.lean Progred/LeanBuildMain.lean.gid Progred/OrbitCamera.lean.gid Progred/Toolpaths.lean.gid Progred/Colors.lean.gid Progred/Scrub.lean.gid Progred/Completion.lean.gid Progred/LeanImport.lean.gid Progred/KindAuthoring.lean.gid Progred/ProjectionStarter.lean.gid 2>&1 | tee authoritative-evidence/piece-cursor-fixed-graph.log
       - name: Real repository GID authority, graph edit and native linking
         run: |
           set -euo pipefail
@@ -637,6 +637,11 @@ jobs:
           test "$(cat "$work/leanimport/leanimport-verified.txt")" = true
           cp "$work/leanimport/"*-scene.json "$out/"
           python3 -u tests/repository_leanimport_bootstrap_test.py --physical "$work/leanimport" --out "$out/repository-leanimport"
+          .lake/build/bin/native_source_workspace_check --authoring-authorities-only "$PWD" "$work/authoring" 2>&1 | tee "$out/authoring-physical.log"
+          test "$(cat "$work/authoring/authoring-verified.txt")" = true
+          python3 -u tests/repository_authoring_bootstrap_test.py --physical "$work/authoring" --out "$out/repository-authoring"
+          test "$(cat "$out/repository-authoring/verified.txt")" = true
+          cp "$work/authoring/"*-scene.json "$out/"
           git diff --exit-code
           # Both edited production and math equation graphs must export exact
           # ordinary source and produce directly importable checked artifacts.

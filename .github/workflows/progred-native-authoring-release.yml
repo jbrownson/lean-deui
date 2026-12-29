@@ -1,0 +1,21 @@
+name: Isolated native authoring release gates
+on:
+  push:
+    branches: [dot/native-authoring-release]
+permissions:
+  contents: read
+# Use the exact same reusable native acceptance jobs and toolchains as
+# production. No browser donor or additional deployment is involved.
+jobs:
+  native-cam:
+    if: github.ref == 'refs/heads/dot/native-authoring-release'
+    uses: ./.github/workflows/progred-native-cam.yml
+  authoritative:
+    if: github.ref == 'refs/heads/dot/native-authoring-release'
+    uses: ./.github/workflows/progred-lean-authoritative.yml
+  macos:
+    if: github.ref == 'refs/heads/dot/native-authoring-release'
+    uses: ./.github/workflows/progred-native-macos.yml
+  build-perf:
+    if: github.ref == 'refs/heads/dot/native-authoring-release'
+    uses: ./.github/workflows/progred-native-build-perf.yml

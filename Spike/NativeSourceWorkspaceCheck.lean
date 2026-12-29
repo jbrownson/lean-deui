@@ -5,6 +5,8 @@ import Progred.SourceLibrary
 import Progred.NativeAuthoring
 import Progred.NativeCheck
 import Progred.NativeExport
+import Progred.KindAuthoring
+import Progred.ProjectionStarter
 import Progred.Spec
 import Spike.Script
 import Spike.Shown
@@ -2018,6 +2020,101 @@ unsafe def insertOnly (root outPath : String) (terms : Bool := false) : IO Unit 
   else verifyEquationInserts give work files initial ws out
   IO.FS.writeFile (out / "equation-insert-verified.txt") "true\n"
 
+/-- Dogfood two actual implementation authorities through the existing native
+workspace and checked editor, rather than synthesizing their saved graphs. -/
+private unsafe def verifyAuthoringAuthority (give : Outside.Effects) (files : Outside.Files)
+    (start : Boxed.Window) (ws : NativeSourceWorkspace.Workspace) (out : System.FilePath)
+    (moduleName : String) (projection : Bool) : IO Unit := do
+  let filename := moduleName ++ ".lean.gid"
+  let path := ws.root / ("Progred/" ++ filename)
+  let original ← IO.FS.readFile path
+  let originalDoc ← get (← GidText.parse original)
+  let originalModule ← get (LeanAuthoritative.decodeEditor originalDoc)
+  check (!(← (ws.root / ("Progred/" ++ moduleName ++ ".lean")).pathExists))
+    "Expected sole actual implementation authority, not a text twin"
+  let chooser ← chooseMenu give start .sourceWorkspace
+  let picker ← if (← browser chooser).view == .sourceWorkspacePath then enterPath give chooser ws.root.toString
+    else if chooser.m.sourceFolder == some ws.root.toString then pure chooser
+    else do
+      let folder ← click give chooser (.prompt Model.browserSourceFolder)
+      enterPath give folder ws.root.toString
+  let t ← IO.monoMsNow
+  let opened ← chooseSource give picker filename ("Progred/" ++ filename)
+  check (sameDoc opened.m.doc originalDoc && opened.m.file == some path.toString &&
+    opened.m.undo.isEmpty && opened.m.can .checkLean) "Actual saved authoring authority failed exact Open"
+  IO.println s!"Actual saved {moduleName} Open and scene: {(← IO.monoMsNow)-t}ms"
+  let (edited,expected) ← if projection then do
+    let (view,entry) ← focusTerm give opened "def caption"
+    snap out "ProjectionStarter-before" view
+    let old := r#"call faint [(faintContent, .text (name.replace "\n" " " |>.replace "\r" " " |>.append ": "))]"#
+    let new := old.replace ": " " — "
+    let draft ← openTermSite give view entry old
+    let (typed,req) ← typeInsert give draft new
+    let changed ← successfulTerm give view (← click give typed (.prompt Model.browserRow)) req
+    let beforePlan ← get (LeanAuthoritative.sourcePlan view.m.doc)
+    let afterPlan ← get (LeanAuthoritative.sourcePlan changed.m.doc)
+    let retired := beforePlan.anchors.filter (!afterPlan.anchors.contains ·)
+    let fresh := afterPlan.anchors.filter (!beforePlan.anchors.contains ·)
+    check (beforePlan.activeEntries == afterPlan.activeEntries && !fresh.isEmpty && !retired.isEmpty &&
+      afterPlan.anchors.filter (!fresh.contains ·) == beforePlan.anchors.filter (!retired.contains ·))
+      "Projection caption edit changed unrelated anchors"
+    pure (changed, originalModule.decoded.source.replace old new)
+  else do
+    let some entry := outlineEntry? opened "def fields?" | throw (IO.userError "Missing actual record kind eligibility")
+    snap out "KindAuthoring-before" (← focusEntry give opened entry)
+    let (changed,_,_) ← editNumericSource give opened "def fields?" "0" "1"
+    pure (changed, originalModule.decoded.source.replace "fields.size != 0" "fields.size != 1")
+  check (expected != originalModule.decoded.source &&
+    (← get (LeanData.exportBytes edited.m.doc)) == expected.toUTF8.data.toList)
+    "Implementation edit changed unrelated source bytes"
+  let back ← if projection then pure edited else play give edited "<c-[>"
+  snap out (moduleName ++ "-edited") back
+  let (checked,report) ← reportNumericCheck give back
+  check (report.checked && report.errors == 0) "Edited actual implementation failed direct compiler check"
+  let undone ← play give (← play give checked "<esc>") "<c-z>"
+  check (sameDoc undone.m.doc originalDoc) "Implementation Undo lost original graph identities"
+  let redone ← play give undone "<c-s-z>"
+  check (sameDoc redone.m.doc edited.m.doc) "Implementation Redo lost edited graph identities"
+  let savedName := moduleName ++ "-edited.lean.gid"
+  let saved ← enterPath give (← chooseMenu give redone .saveAs) savedName
+  let .ok serialized ← files.read savedName | throw (IO.userError "Implementation Save As missing")
+  let reopened ← enterPath give (← chooseMenu give saved .open_) savedName
+  check (sameDoc reopened.m.doc edited.m.doc && reopened.m.undo.isEmpty &&
+    sameDoc (← get (← GidText.parse serialized)) edited.m.doc &&
+    (← IO.FS.readFile path) == original) "Implementation Save/Open changed graph or original file"
+  let (_,report) ← reportNumericCheck give reopened
+  check (report.checked && report.errors == 0) "Reopened graph does not directly check"
+  IO.FS.writeFile (out / savedName) serialized
+  IO.FS.writeFile (out / (moduleName ++ "-edited-export.lean")) expected
+  IO.println s!"Actual graph-backed {moduleName} edit, direct check, Undo/Redo, Save/Open verified"
+
+unsafe def authoringAuthoritiesOnly (root outPath : String) : IO Unit := do
+  let out := System.FilePath.mk outPath
+  IO.FS.createDirAll out
+  let ws ← NativeSourceWorkspace.discover root
+  let rt ← Run.Runtime.load
+  let files ← Outside.Files.inMemory
+  let host := NativeCheck.withCheck (Outside.edits rt (← IO.mkRef {}) (← IO.mkRef []) (← IO.mkRef {}) files .none
+    (← Outside.Clipboard.inMemory))
+  let host := NativeEquationSwap.withSwap (← NativeEquationSwap.Work.new) host
+  let give := NativeSourceWorkspace.withWorkspace (← IO.mkRef none) (← NativeSourceWorkspace.SourceWork.new) host
+  let m := NativeSourceWorkspace.available {} ws.root.toString
+  let w : Boxed.Window := {m := m.taken,d := ⟨1,1⟩,width := .ofDevice 1200,height := .ofDevice 900}
+  let initial := (← Outside.given give w).1.sent
+  verifyAuthoringAuthority give files initial ws out "KindAuthoring" false
+  verifyAuthoringAuthority give files initial ws out "ProjectionStarter" true
+  IO.FS.writeFile (out / "authoring-verified.txt") "true\n"
+
+/-- The real linked product implementations, not a duplicated probe
+definition. The deliberately disposable edit rejects one-field records
+and changes only the actual starter caption; neither change ships. -/
+def authoringLinkedProbe (singleField : Bool) (caption : String) : IO Unit := do
+  let single := Value.record ((.nil : Fields Any).set Kinds.name trivial (.text "sample"))
+  check ((KindAuthoring.fields? single).isSome == singleField &&
+    (ProjectionStarter.caption "gear").field? Builtin.Layout.faintContent == some (.text caption))
+    "Compiled authoring behavior does not agree with graph authority"
+  IO.println s!"Actual linked authoring behavior: one field eligible {singleField}; caption {caption}"
+
 private def rowAt (w : Boxed.Window) (text : String) : Option Point := do
   let bits := w.presented.placed.flatMap fun (base,piece) =>
     (bitsOf piece.fitted.placed).map (fun (p,s) => (base+p,s))
@@ -2489,6 +2586,11 @@ unsafe def main (args : List String) : IO Unit := do
   else if let ["--leanimport-linked-probe", expected] := args then
     let some n := expected.toNat? | throw (IO.userError "Expected numeric heading length")
     Progred.NativeSourceWorkspaceCheck.leanImportLinkedProbe n
+  else if let ["--authoring-authorities-only", root, out] := args then
+    Progred.NativeSourceWorkspaceCheck.authoringAuthoritiesOnly root out
+  else if let ["--authoring-linked-probe", mode, caption] := args then
+    unless ["original","edited"].contains mode do throw (IO.userError "Unknown authoring probe mode")
+    Progred.NativeSourceWorkspaceCheck.authoringLinkedProbe (mode == "original") caption
   else if let ["--leanimport-only", root, out] := args then
     Progred.NativeSourceWorkspaceCheck.leanImportOnly root out
   else if let ["--numeric-only", root, out] := args then

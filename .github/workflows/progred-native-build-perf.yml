@@ -24,6 +24,7 @@ on:
       - 'assets/NotoSans-Regular.ttf'
       - 'assets/NotoSansMono-Regular.ttf'
   workflow_dispatch:
+  workflow_call:
 permissions:
   contents: read
 concurrency:
@@ -31,7 +32,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   native-perf:
-    if: github.ref == 'refs/heads/dot/complete-progred'
+    if: github.ref == 'refs/heads/dot/complete-progred' || github.ref == 'refs/heads/dot/native-authoring-release'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     defaults:

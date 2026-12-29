@@ -55,7 +55,7 @@ permissions:
   contents: read
 jobs:
   macos-native:
-    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dot/complete-progred'
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dot/complete-progred' || github.ref == 'refs/heads/dot/native-authoring-release'
     runs-on: macos-15
     timeout-minutes: 50
     env:
@@ -192,6 +192,10 @@ jobs:
           test "$(cat "$work/sequences/sequence-verified.txt")" = true
           .lake/build/bin/native_source_workspace_check --term-context-only "$PWD" "$work/term-context" | tee evidence/term-context.txt
           test "$(cat "$work/term-context/term-context-verified.txt")" = true
+          .lake/build/bin/native_source_workspace_check --authoring-authorities-only "$PWD" "$work/authoring" | tee evidence/authoring-physical.txt
+          test "$(cat "$work/authoring/authoring-verified.txt")" = true
+          .lake/build/bin/native_source_workspace_check --authoring-linked-probe original "gear: " | tee evidence/authoring-linked.txt
+          cp "$work/authoring/"*-scene.json evidence/
           cp "$work/term-context/"*-scene.json "$work/term-context/"*-report.json evidence/
           cp "$work/sequences/"*-scene.json evidence/
           test -s "$work/physical/proof-math-report.json"

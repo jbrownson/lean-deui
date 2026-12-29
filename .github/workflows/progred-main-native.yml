@@ -21,6 +21,7 @@ on:
       - 'examples/**'
       - 'assets/**'
       - 'tools/**'
+      - 'tests/repository_authoring_bootstrap_test.py'
       - 'studies/progred-lean-sidecar/**'
       - 'studies/progred-mixed-bootstrap/**'
       - 'studies/progred-ideal-sweep-editor/scene-probe.py'
