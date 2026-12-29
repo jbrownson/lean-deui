@@ -278,8 +278,15 @@ private unsafe def compileCore (m : DecodedModule) (edited : Option Nat)
     commandTrees := commandTrees.push current
     prior := prior.push cmd.stx
     actual := actual.push cmd
-  return ({env := state.env, messages, trees, commandTrees,
-    finalOptions := state.scopes[0]!.opts, commandLints},actual)
+  let compilation : Compilation := {
+    env := state.env
+    messages := messages
+    trees := trees
+    commandTrees := commandTrees
+    finalOptions := state.scopes[0]!.opts
+    commandLints := commandLints
+  }
+  return (compilation,actual)
 
 /-- The normal direct-Syntax compiler remains parser-free. -/
 unsafe def compileDecoded (m : DecodedModule) : IO Compilation := do
