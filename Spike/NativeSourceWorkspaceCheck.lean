@@ -875,17 +875,68 @@ private unsafe def checkMathProofReading (give : Outside.Effects) (start : Boxed
   snap out "proof-reading-equation-narrow" narrow
   IO.println "Actual tally_append proof cases retained exact parser terms at wide/narrow widths"
 
+/-- Measure actual placed source-linked text rooms, not only text presence.
+    We require every original identifier in these target term regions to
+    retain its anchor and fit horizontally in the ordinary visible pane. -/
+private def checkWrappedBounds (w : Boxed.Window) (ps : List LeanData.Piece) (label : String) : IO Unit := do
+  let anchors := (LeanSequence.piecesLeaves ps).filterMap fun x =>
+    if x.1 == "identifier" then x.2.2.map Prod.snd else none
+  check (!anchors.isEmpty) s!"No actual source identifiers in {label}"
+  let mut seen : List CellId := []
+  for (base,piece) in w.presented.placed do
+    for (mark,origin,room) in piece.fitted.placed.rooms do
+      if let .textLink link := mark then
+        if let some anchor := link.address.anchor then
+          if anchors.contains anchor then
+            let at_ := w.origin + base + origin
+            check (at_.x.count ≥ 0 && (at_.x + room.width).count ≤ w.width.count - 4)
+              s!"Actual wrapped {label}: {link.expected} outside horizontal room ({at_.x.count}, {(at_.x + room.width).count}, {w.width.count})"
+            seen := anchor :: seen
+  check (anchors.all (seen.contains ·)) s!"Actual wrapped {label} lost a source-linked identifier"
+  -- Measure all native text shapes on those actual source rows, including
+  -- unlinked punctuation and separators, using the native shaped width.
+  let mut measured := 0
+  for (base,piece) in w.presented.placed do
+    let rows := piece.fitted.placed.rooms.filterMap fun (mark,origin,_) =>
+      match mark with
+      | .textLink link => if link.address.anchor.any (anchors.contains ·) then some origin.y.count else none
+      | _ => none
+    for (origin,_,shapes) in piece.fitted.placed.leaves do
+      if rows.contains origin.y.count then
+        for shape in shapes do
+          if let .text start font size _ text := shape then
+            let x := (w.origin+base+origin+start).x.count
+            let right := x + Int.ofNat (Font.width font (UInt32.ofNat size.count.toNat) text)
+            check (x ≥ 0 && right ≤ w.width.count)
+              s!"Actual {label} row text {text} clipped ({x}, {right}, {w.width.count})"
+            measured := measured+1
+  check (measured > 0) "No native shaped source text on the measured rows"
+  IO.println s!"Actual {label}: {seen.eraseDups.length} original identifier rooms and {measured} shaped text runs within {w.width.count}px"
+
 private unsafe def checkProductionProofReading (give : Outside.Effects) (start : Boxed.Window)
     (out : System.FilePath) : IO Unit := do
   let some entry := outlineEntry? start "theorem along" |
     throw (IO.userError "Missing actual production proof")
   let tree ← actualProofTree start entry
-  let some (_,proof) := LeanData.theoremParts? tree |
+  let some (statement,proof) := LeanData.theoremParts? tree |
     throw (IO.userError "Actual along has no parser proof")
+  let some sig := LeanData.theoremSignature? statement | throw (IO.userError "Missing actual along signature")
+  let some conclusion := LeanData.signatureConclusionTerm? sig.conclusion |
+    throw (IO.userError "Missing actual along conclusion")
+  let some wrappedConclusion := LeanSequence.termWrap? conclusion |
+    throw (IO.userError s!"Actual conclusion wrapping fell back: {conclusion.category} {proofChildTags conclusion}")
+  proofCoverage [conclusion] wrappedConclusion
   let some plan := LeanSequence.proofBody? proof |
     throw (IO.userError "Actual along body plan fell back")
   proofCoverage proof plan
   let nodes := proof.flatMap proofNodes
+  let some simpNode := nodes.find? (fun p => p.category == "Lean.Parser.Tactic.simp" &&
+    (String.fromUTF8? ⟨p.bytes.toArray⟩).any (·.contains "List.mem_append")) |
+    throw (IO.userError "Missing actual long simp only list")
+  let some wrappedSimp := LeanSequence.simpWrap? simpNode |
+    throw (IO.userError s!"Actual simp wrap fell back: {reprStr (((proofNodes simpNode).map (fun p => (p.category,proofChildTags p))).take 28)}")
+  proofCoverage [simpNode] wrappedSimp
+  check ((wrappedSimp.filter (·.role == .nested)).length == 4) "Actual simp lemma count changed"
   let some induction := nodes.find? (·.category == "Lean.Parser.Tactic.induction") |
     throw (IO.userError s!"Actual induction tag not found: {(nodes.map LeanData.Piece.category).eraseDups}")
   let some branches := LeanSequence.proofTacticPlan? induction |
@@ -899,6 +950,8 @@ private unsafe def checkProductionProofReading (give : Outside.Effects) (start :
   check (head.y.count < left.y.count && left.y.count < right.y.count &&
     left.x.count == right.x.count && head.x.count < left.x.count)
     "Actual production proof did not show ordered sibling alternatives under induction"
+  checkWrappedBounds view [conclusion] "wide theorem conclusion"
+  checkWrappedBounds view [simpNode] "wide simp list"
   snap out "proof-reading-production-wide" view
   let narrow ← play give view "%760,900"
   sameReading view narrow
@@ -906,6 +959,12 @@ private unsafe def checkProductionProofReading (give : Outside.Effects) (start :
   let some left := proofRowAt narrow "| nil" | throw (IO.userError "Narrow nil branch missing")
   check (head.y.count < left.y.count && head.x.count < left.x.count)
     "Narrow actual proof did not retain branch indentation"
+  checkWrappedBounds narrow [conclusion] "narrow theorem conclusion"
+  checkWrappedBounds narrow [simpNode] "narrow simp list"
+  let some intro := proofRowAt narrow "simp only" | throw (IO.userError "Narrow simp heading missing")
+  let some last := proofRowAt narrow "List.mem_append" | throw (IO.userError "Narrow last actual lemma missing")
+  check (intro.y.count < last.y.count && intro.x.count < last.x.count)
+    "Narrow actual simp list did not stack original lemma rows under its heading"
   snap out "proof-reading-production-narrow" narrow
   -- Stable proof identifiers are not automatically editable source tokens.
   -- The authoritative identifier whitelist deliberately excludes tactic
@@ -938,7 +997,7 @@ private unsafe def checkProductionProofReading (give : Outside.Effects) (start :
 private unsafe def checkRepeatedProofNumerals (give : Outside.Effects) (start : Boxed.Window)
     (out : System.FilePath) : IO Unit := do
   let file := out / "ProofReadingRepeat.lean"
-  let source := "theorem repeatedProof : (7 : Nat) = 7 := by\n  have h : (7 : Nat) = 7 := rfl\n  exact h\n"
+  let source := "theorem repeatedProof : (7 : Nat) + 0 = 7 := by\n  simp only [show (7 : Nat) + 0 = 7 from rfl, Nat.add_zero, Nat.zero_add, Nat.mul_one, Nat.one_mul, Nat.mul_zero, Nat.zero_mul, Nat.add_assoc, Nat.add_comm]\n"
   IO.FS.writeFile file source
   let opened ← importNumericSource give start file.toString
   let (originalChecked,originalReport) ← reportNumericCheck give opened
@@ -952,7 +1011,18 @@ private unsafe def checkRepeatedProofNumerals (give : Outside.Effects) (start : 
   let some plan := LeanSequence.proofBody? proof |
     throw (IO.userError "Numeric proof reading fell back")
   proofCoverage proof plan
-  let view ← openProofReading give loaded entry
+  let some simpNode := (proof.flatMap proofNodes).find? (·.category == "Lean.Parser.Tactic.simp") |
+    throw (IO.userError "Missing actual wrapped numeral simp list")
+  let some wrapped := LeanSequence.simpWrap? simpNode |
+    throw (IO.userError "Actual numeral-bearing simp list fell back")
+  proofCoverage [simpNode] wrapped
+  let wide ← openProofReading give loaded entry
+  checkWrappedBounds wide [simpNode] "wide numeral simp list"
+  snap out "proof-reading-numerals-wide" wide
+  let view ← play give wide "%760,900"
+  sameReading wide view
+  checkWrappedBounds view [simpNode] "narrow numeral simp list"
+  snap out "proof-reading-numerals-narrow" view
   let origins := (LeanSequence.piecesLeaves proof).filterMap fun x =>
     if x.2.1 == "7".toUTF8.data.toList then x.2.2.map Prod.snd else none
   let eligible := origins.filterMap fun anchor =>
@@ -960,20 +1030,26 @@ private unsafe def checkRepeatedProofNumerals (give : Outside.Effects) (start : 
   check (eligible.length == 2 && (eligible.map Prod.fst).eraseDups.length == 2 &&
     (eligible.map Prod.snd).eraseDups.length == 2)
     "Expected two distinct real authorized proof numeral occurrences"
-  let mut targets : List (TextLink × Point) := []
-  for (base,piece) in view.presented.placed do
-    for (mark,origin,room) in piece.fitted.placed.rooms do
-      if let .textLink link := mark then
-        if link.expected == "7" && eligible.any (fun (anchor,path) =>
-            link.address.anchor == some anchor && link.path == path) then
-          let point := view.origin + base + origin + (⟨room.width.half,0⟩ : Point)
-          if point.x.count ≥ 0 && point.y.count ≥ 0 && point.x.count < view.width.count &&
-              point.y.count < view.height.count &&
-              (Boxed.textLinkUnder view.m view.presented (point-view.origin)).any
-                (fun (l,_,_) => l == link) then
-            targets := (link,point) :: targets
-  let distinct := (targets.map fun (link,_) => link.path).eraseDups
-  check (distinct.length == 2) "Both actual proof numeral occurrences must be visible and authorized"
+  let targetsFor := fun (w : Boxed.Window) => Id.run do
+    let mut targets : List (TextLink × Point) := []
+    for (base,piece) in w.presented.placed do
+      for (mark,origin,room) in piece.fitted.placed.rooms do
+        if let .textLink link := mark then
+          if link.expected == "7" && eligible.any (fun (anchor,path) =>
+              link.address.anchor == some anchor && link.path == path) then
+            let point := w.origin + base + origin + (⟨room.width.half,0⟩ : Point)
+            if point.x.count ≥ 0 && point.y.count ≥ 0 && point.x.count < w.width.count &&
+                point.y.count < w.height.count &&
+                (Boxed.textLinkUnder w.m w.presented (point-w.origin)).any
+                  (fun (l,_,_) => l == link) then
+              targets := (link,point) :: targets
+    return targets
+  let wideTargets := targetsFor wide
+  let targets := targetsFor view
+  let distinct := fun (xs : List (TextLink × Point)) => (xs.map fun (link,_) => link.path).eraseDups
+  check ((distinct wideTargets).length == 2 && (distinct targets).length == 2 &&
+    (distinct targets).all ((distinct wideTargets).contains ·))
+    "Both actual proof numeral occurrences must be visible, authorized and identical across widths"
   let some (link,point) := targets.head? | throw (IO.userError "Actual numeric proof link missing")
   let selected ← play give view s!"@c:{point.x.count},{point.y.count}"
   check (selected.m.focus.any (·.path == link.path)) "Proof link did not reach its real graph occurrence"
@@ -988,7 +1064,8 @@ private unsafe def checkRepeatedProofNumerals (give : Outside.Effects) (start : 
     (← get (LeanData.exportBytes restored.m.doc)) == source.toUTF8.data.toList &&
     (← IO.FS.readFile file) == source)
     "Actual proof numeral edit Undo did not restore exact graph/source bytes"
-  let (_checked,report) ← reportNumericCheck give restored
+  let restoredWide ← play give restored "%1200,900"
+  let (_checked,report) ← reportNumericCheck give restoredWide
   check (report.checked && report.errors == 0) "Restored actual numeral proof did not directly elaborate"
   IO.println "Actual repeated authorized proof numerals: two distinct visible links, exact single occurrence edit/Undo and fresh checked proof"
 

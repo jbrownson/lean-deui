@@ -1,0 +1,128 @@
+name: Native responsive proof wrapping (isolated)
+on:
+  push:
+    branches: [dot/native-proof-wrap]
+    paths:
+      - '.github/workflows/progred-native-proof-wrap.yml'
+      - 'Progred/LeanSequence.lean'
+      - 'Progred/Prelude.lean'
+      - 'Progred/SlimChecks.lean'
+      - 'Spike/NativeSourceWorkspaceCheck.lean'
+permissions:
+  contents: read
+jobs:
+  proof-reading:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      LEAN_NUM_THREADS: '2'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - name: Headless native prerequisites
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends build-essential zstd libharfbuzz-dev libicu-dev pkg-config python3-venv
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/lean-4.34.0-linux.tar.zst
+          key: lean-native-caaa98356098c85dc0fcbbd28e1ec66f39eb6551829972b752ff20e1286b646b
+      - name: Verify exact official Lean toolchain
+        run: |
+          set -euo pipefail
+          test "$(cat lean-toolchain)" = 'leanprover/lean4:v4.34.0'
+          archive="$RUNNER_TEMP/lean-4.34.0-linux.tar.zst"
+          if [ ! -f "$archive" ]; then
+            curl --fail --location --retry 3 https://github.com/leanprover/lean4/releases/download/v4.34.0/lean-4.34.0-linux.tar.zst --output "$archive"
+          fi
+          echo "caaa98356098c85dc0fcbbd28e1ec66f39eb6551829972b752ff20e1286b646b  $archive" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/lean-native"
+          tar --zstd -xf "$archive" -C "$RUNNER_TEMP/lean-native" --strip-components=1
+          "$RUNNER_TEMP/lean-native/bin/lean" --version | grep -F 'version 4.34.0'
+          echo "$RUNNER_TEMP/lean-native/bin" >> "$GITHUB_PATH"
+      - name: Actual native proof reading and checked-state acceptance
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/proof-reading-work" "$RUNNER_TEMP/proof-reading-evidence"
+          out="$RUNNER_TEMP/proof-reading-evidence"
+          git rev-parse HEAD > "$out/source-commit.txt"
+          lake build native_source_workspace_check Progred +Progred.SlimChecks:olean +Progred.Main:olean 2>&1 | tee "$out/build.log"
+          .lake/build/bin/native_source_workspace_check --proof-goals-only "$PWD" "$RUNNER_TEMP/proof-reading-work" 2>&1 | tee "$out/native-proof-reading.log"
+          test "$(cat "$RUNNER_TEMP/proof-reading-work/proof-verified.txt")" = true
+          git diff --exit-code
+      - name: Render actual native scene packets with the existing Canvas scene renderer
+        run: |
+          set -euo pipefail
+          # This is a visual replay of actual native headless Scene packets,
+          # not an SDL/Metal window capture or a simulated proof editor.
+          python3 -m venv "$RUNNER_TEMP/proof-review-venv"
+          "$RUNNER_TEMP/proof-review-venv/bin/pip" install 'playwright==1.55.0'
+          "$RUNNER_TEMP/proof-review-venv/bin/python" -m playwright install --with-deps chromium
+          "$RUNNER_TEMP/proof-review-venv/bin/python" -B - "$RUNNER_TEMP" <<'PY'
+          import functools, hashlib, json, shutil, struct, sys
+          from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+          from pathlib import Path
+          from threading import Thread
+          from playwright.sync_api import sync_playwright
+          root=Path(sys.argv[1])
+          scenes=root/'proof-reading-work';out=root/'proof-reading-evidence'
+          site=root/'proof-scene-replay';site.mkdir()
+          shutil.copyfile('web/scene.mjs',site/'scene.mjs')
+          for name in ('NotoSans-Regular.ttf','NotoSans-SemiBold.ttf','NotoSansMono-Regular.ttf'):
+              shutil.copyfile(Path('assets')/name,site/name)
+          (site/'index.html').write_text('<!doctype html><meta charset="utf-8"><style>html,body{margin:0;padding:0}canvas{display:block}</style><canvas></canvas>')
+          class Quiet(SimpleHTTPRequestHandler):
+              def log_message(self,*args):pass
+          server=ThreadingHTTPServer(('127.0.0.1',0),functools.partial(Quiet,directory=str(site)))
+          thread=Thread(target=server.serve_forever,daemon=True);thread.start()
+          names={'proof-reading-production-wide':(1200,900),'proof-reading-production-narrow':(760,900),
+                 'proof-reading-equation-wide':(1200,900),'proof-reading-equation-narrow':(760,900),
+                 'proof-reading-numerals-wide':(1200,900),'proof-reading-numerals-narrow':(760,900)}
+          try:
+              with sync_playwright() as p:
+                  browser=p.chromium.launch(headless=True)
+                  try:
+                      for name,(width,height) in names.items():
+                          packet=json.loads((scenes/(name+'-scene.json')).read_text())
+                          assert packet[0]=='reset'
+                          page=browser.new_page(viewport={'width':width,'height':height},device_scale_factor=1)
+                          try:
+                              page.goto(f'http://127.0.0.1:{server.server_port}/')
+                              await_info=page.evaluate('''async ({packet,width,height})=>{
+                                  for(const [family,file] of [['Deui Sans','NotoSans-Regular.ttf'],
+                                      ['Deui Strong','NotoSans-SemiBold.ttf'],['Deui Mono','NotoSansMono-Regular.ttf']]){
+                                      const face=await new FontFace(family,'url('+file+')').load();
+                                      document.fonts.add(face);
+                                  }
+                                  const {applyPacket,draw}=await import('./scene.mjs');
+                                  const canvas=document.querySelector('canvas');canvas.width=width;canvas.height=height;
+                                  draw(canvas,applyPacket(null,packet));
+                                  return [canvas.width,canvas.height];
+                              }''',{'packet':packet,'width':width,'height':height})
+                              assert await_info==[width,height]
+                              path=out/(name+'-native-scene-replay.png')
+                              data=page.locator('canvas').screenshot(path=str(path),type='png')
+                              assert data[:8]==b'\x89PNG\r\n\x1a\n' and struct.unpack('>II',data[16:24])==(width,height)
+                              assert len(data)<16*1024*1024 and path.read_bytes()==data
+                              print('Actual native Scene replay PNG',path.name,len(data),hashlib.sha256(data).hexdigest(),flush=True)
+                          finally:page.context.close()
+                  finally:browser.close()
+          finally:server.shutdown();server.server_close();thread.join(timeout=5)
+          print('Native headless scene visual replay only; Canvas font rasterization is not a physical SDL window screenshot.')
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-proof-wrap-review
+          path: |
+            ${{ runner.temp }}/proof-reading-evidence/source-commit.txt
+            ${{ runner.temp }}/proof-reading-evidence/build.log
+            ${{ runner.temp }}/proof-reading-evidence/native-proof-reading.log
+            ${{ runner.temp }}/proof-reading-evidence/proof-reading-production-wide-native-scene-replay.png
+            ${{ runner.temp }}/proof-reading-evidence/proof-reading-production-narrow-native-scene-replay.png
+            ${{ runner.temp }}/proof-reading-evidence/proof-reading-equation-wide-native-scene-replay.png
+            ${{ runner.temp }}/proof-reading-evidence/proof-reading-equation-narrow-native-scene-replay.png
+            ${{ runner.temp }}/proof-reading-evidence/proof-reading-numerals-wide-native-scene-replay.png
+            ${{ runner.temp }}/proof-reading-evidence/proof-reading-numerals-narrow-native-scene-replay.png
+          if-no-files-found: error
+          retention-days: 3

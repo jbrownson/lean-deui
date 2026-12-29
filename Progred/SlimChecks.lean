@@ -379,3 +379,41 @@ private def proofInductionFixture : Piece :=
   (rs.filter (·.role == .nested)).length == 1)
 
 end Progred.LeanData
+
+namespace Progred.LeanData
+
+-- Shapes seen in the actual captured editor-source.gid simp and app
+-- regions. Native acceptance separately exercises actual long theorem.
+private def wrapSimpLemma (name : String) : Piece :=
+  .node "Lean.Parser.Tactic.simpLemma" [
+    .leaf "identifier" name.toUTF8.data.toList (some ([.inl spelling],Kinds.name))]
+
+private def wrapSimp (between : String := " ") : Piece :=
+  .node "Lean.Parser.Tactic.simp" [testLeaf "token" "simp", testLeaf "trivia" " ",
+    .node "null" [testLeaf "token" "[",
+      .node "null" [wrapSimpLemma "orientedSweeps",testLeaf "token" ",",
+        testLeaf "trivia" between,wrapSimpLemma "paths_append"],testLeaf "token" "]"]]
+
+#guard (LeanSequence.simpWrap? wrapSimp).any (fun rs =>
+  LeanSequence.bytes rs == wrapSimp.bytes &&
+  LeanSequence.regionLeaves rs == LeanSequence.pieceLeaves wrapSimp &&
+  (rs.filter (·.role == .nested)).length == 2)
+#guard (LeanSequence.simpWrap? (wrapSimp " /- keep original comment -/ ")).isNone
+#guard (LeanSequence.simpWrap? (testLeaf "unparsed" "simp [a, b]")).isNone
+
+private def wrapApp : Piece :=
+  .node "Lean.Parser.Term.app" [testLeaf "identifier" "f",testLeaf "trivia" " ",
+    .node "null" [testLeaf "identifier" "a",testLeaf "trivia" " ",testLeaf "identifier" "b"]]
+
+private def wrapConjunction : Piece :=
+  .node "«term_∧_»" [wrapApp,testLeaf "trivia" " ",testLeaf "token" "∧",
+    testLeaf "trivia" " ",wrapApp]
+
+#guard (LeanSequence.termWrap? wrapApp).any (fun rs =>
+  LeanSequence.bytes rs == wrapApp.bytes && (rs.filter (·.role == .nested)).length == 2)
+#guard (LeanSequence.termWrap? wrapConjunction).any (fun rs =>
+  LeanSequence.bytes rs == wrapConjunction.bytes &&
+  LeanSequence.regionLeaves rs == LeanSequence.pieceLeaves wrapConjunction)
+#guard (LeanSequence.termWrap? (testLeaf "unparsed" "f a ∧ f b")).isNone
+
+end Progred.LeanData
