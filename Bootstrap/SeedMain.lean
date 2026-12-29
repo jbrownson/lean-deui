@@ -19,7 +19,7 @@ private def checkStage1Header (m : DecodedModule) (allowFixtureImports : Bool :=
   check (!header.isModule && header.imports.all (fun i =>
     let n := i.module.toString
     i.module == `Progred.LeanAuthoritative || i.module == `Init ||
-      (allowFixtureImports && ["Init", "Lean", "Std"].any (fun prefix => n == prefix || n.startsWith (prefix ++ ".")))))
+      (allowFixtureImports && ["Init", "Lean", "Std"].any (fun rootName => n == rootName || n.startsWith (rootName ++ ".")))))
     "Stage1 root imports outside the approved textual validator closure"
 
 /-- Shared validation path is available to negative controls. It emits no
