@@ -2,6 +2,9 @@ name: Native Linux actual graphical acceptance (opt-in)
 # Opt-in until the first full graphical run verifies this exact CI recipe.
 on:
   workflow_dispatch:
+  push:
+    branches: [dot/complete-progred]
+    paths: ['.github/workflows/progred-native-linux-graphical.yml']
 permissions:
   contents: read
 jobs:
@@ -95,10 +98,18 @@ jobs:
           .lake/build/bin/native_deps_check | tee graphical-evidence/native-deps.txt
           PROGRED_WINDOW_EVIDENCE="$PWD/graphical-evidence/window-regression" bash Spike/window.sh | tee graphical-evidence/window-regression.log
           grep -F 'Window test passed' graphical-evidence/window-regression.log
+          git diff --exit-code HEAD --
           printf 'true\n' > graphical-evidence/verified.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: progred-linux-actual-graphical-evidence
-          path: graphical-evidence/
+          path: |
+            graphical-evidence/*.txt
+            graphical-evidence/*.log
+            graphical-evidence/*.png
+            graphical-evidence/window-regression/*.png
+            graphical-evidence/window-regression/notes.gid
+            graphical-evidence/window-regression/difference
+          retention-days: 3
           if-no-files-found: warn
