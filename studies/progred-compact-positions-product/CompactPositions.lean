@@ -178,35 +178,46 @@ theorem items_compactPieces (implicitPositions : Bool)
       obtain ⟨_,others⟩ := items_compactPieces true xs rest
       rw [shape]
       refine ⟨by simp; omega, ?_⟩
-      -- A real blob value is followed by the comma, never the position colon.
-      -- Every other value starts with its ordinary non-closing token.
+      -- The overlapping parser equations have impossible alternate-pattern
+      -- obligations. Prove the selected read and discharge those separately,
+      -- just as the ordinary field-reader inverse does.
       cases v with
       | ref r =>
         cases r <;>
-          simp only [synPieces, Ref.tok, toks_tok, toks_nil, List.cons_append,List.nil_append] at first ⊢ <;>
-          rw [GidText.items.eq_def, first] <;>
-          simp only [List.head?, Option.some.injEq, reduceCtorEq, ↓reduceIte, comma] <;>
-          rw [others] <;> rfl
+          · simp only [synPieces, Ref.tok, toks_tok, toks_nil, List.cons_append,List.nil_append] at first ⊢
+            rw [GidText.items]
+            · rw [first]
+              simp only [List.head?, Option.some.injEq, reduceCtorEq, ↓reduceIte, comma]
+              rw [others] <;> rfl
+            all_goals nofun
       | blob bytes =>
         simp only [synPieces,toks_tok,toks_nil,List.cons_append,List.nil_append] at first ⊢
-        rw [GidText.items.eq_def, first]
-        simp only [List.head?, Option.some.injEq, reduceCtorEq, ↓reduceIte, comma]
-        rw [others] <;> rfl
+        rw [GidText.items]
+        · rw [first]
+          simp only [List.head?, Option.some.injEq, reduceCtorEq, ↓reduceIte, comma]
+          rw [others] <;> rfl
+        all_goals nofun
       | text s =>
         simp only [synPieces,toks_tok,toks_nil,List.cons_append,List.nil_append] at first ⊢
-        rw [GidText.items.eq_def, first]
-        simp only [List.head?, Option.some.injEq, reduceCtorEq, ↓reduceIte, comma]
-        rw [others] <;> rfl
+        rw [GidText.items]
+        · rw [first]
+          simp only [List.head?, Option.some.injEq, reduceCtorEq, ↓reduceIte, comma]
+          rw [others] <;> rfl
+        all_goals nofun
       | list ys =>
         simp only [synPieces,toks_tok,toks_append,toks_closing,List.cons_append,List.nil_append,List.append_assoc] at first ⊢
-        rw [GidText.items.eq_def, first]
-        simp only [List.head?, Option.some.injEq, reduceCtorEq, ↓reduceIte, comma]
-        rw [others] <;> rfl
+        rw [GidText.items]
+        · rw [first]
+          simp only [List.head?, Option.some.injEq, reduceCtorEq, ↓reduceIte, comma]
+          rw [others] <;> rfl
+        all_goals nofun
       | record fs =>
         simp only [synPieces,toks_tok,toks_append,toks_closing,List.cons_append,List.nil_append,List.append_assoc] at first ⊢
-        rw [GidText.items.eq_def, first]
-        simp only [List.head?, Option.some.injEq, reduceCtorEq, ↓reduceIte, comma]
-        rw [others] <;> rfl
+        rw [GidText.items]
+        · rw [first]
+          simp only [List.head?, Option.some.injEq, reduceCtorEq, ↓reduceIte, comma]
+          rw [others] <;> rfl
+        all_goals nofun
 
 theorem fields_compactPieces (fs : List (Ref × Syn)) (rest : List Tok) :
     Gives (GidText.fields (toks (fieldPieces fs) ++ .rbrace :: rest)) fs rest := by
