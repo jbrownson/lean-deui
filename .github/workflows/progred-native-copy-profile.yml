@@ -30,8 +30,8 @@ jobs:
         run: |
           set -euo pipefail
           test "$(uname -m)" = arm64
-          test "$(git rev-parse HEAD^)" = 96ff93cfb509507ca48300652c04b069b4b4a175
-          test "$(git hash-object --no-filters studies/progred-native-copy-profile/run_diagnostic.sh)" = "e2bcfa63f3f8b6f108e25bb9a42e72eb073737b0"
+          test "$(git rev-parse HEAD^)" = dc4a92cc05a4248f21b868f30da880760752fbdd
+          test "$(git hash-object --no-filters studies/progred-native-copy-profile/run_diagnostic.sh)" = "b528b9cf6ea5f817972217e10f4f8a404470025e"
           test "$(git hash-object --no-filters scripts/native-macos-deps.sh)" = "6947e635197fbe4ffe12c98254b16bdd8a04aeba"
           printf 'PROGRED_MACOS_DEPS=%s/progred-macos-v1\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
           brew install cmake ninja meson pkgconf zstd harfbuzz icu4c@78

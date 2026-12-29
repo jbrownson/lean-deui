@@ -17,6 +17,7 @@ cleanup() {
     stage=$(cat "$work/stage")
     if [[ ! "$stage" =~ ^[a-z-]+$ ]]; then stage=diagnostic; fi
     printf '{"schema":1,"correctness_passed":false,"stage":"%s","exit":%s}\n' "$stage" "$rc" > "$out"
+    printf 'Diagnostic stopped: %s (exit %s)\n' "$stage" "$rc"
     if [[ "$stage" == *-build ]]; then
       # Only static diagnostic locations/messages, no generated C/source
       # lines, raw logs, stack addresses, graphs or runtime payload.
@@ -27,6 +28,24 @@ if p.exists():
     for line in p.read_text(errors="replace").splitlines():
         m=re.search(r"(?:Spike/IdealRevisionCopyProbe\.lean|copy_probe\.[ch]|IdealTimelineRender\.c|IdealRevision\.c|lakefile\.lean):[0-9]+:[0-9]+:\s*(?:fatal )?error:.*",line)
         if m: print(("Static diagnostic: "+m.group(0))[:300])
+    # Never relay arbitrary compiler input or private paths. Classify compiler,
+    # linker, and Lake errors, and only name the already public probe helper ABI.
+    data=p.read_text(errors="replace")
+    classes={
+        "missing-header":r"(?:fatal )?error:.*file not found",
+        "conflicting-declaration":r"error:.*(?:conflicting types|redefinition|static declaration)",
+        "undeclared-helper":r"error:.*(?:undeclared function|undeclared identifier)",
+        "incompatible-type":r"error:.*(?:incompatible|cannot convert)",
+        "undefined-link-symbol":r"(?:Undefined symbols|undefined symbol|symbol\(s\) not found)",
+        "duplicate-link-symbol":r"(?:duplicate symbol|multiply defined)",
+        "linker-error":r"(?m)(?:^ld:|linker command failed)",
+        "other-compiler-or-lake-error":r"(?m)(?:error:|^Error:|^error )",
+    }
+    for label,pattern in classes.items():
+        n=len(re.findall(pattern,data,re.I))
+        if n: print(f"Static diagnostic category: {label} count={n}")
+    for symbol in sorted(set(re.findall(r"\b_?pp_(?:array|byte_array|float_array)_(?:set|uset|fset|push)\b",data))):
+        print(f"Known probe ABI symbol in build diagnostic: {symbol.lstrip('_')}")
 DIAGNOSTIC
     fi
   fi
@@ -133,17 +152,25 @@ p.write_text(s)
 LAKE
     printf '%s-wrapped-build\n' "$label" > "$work/stage"
     lake -v build ideal_revision_copy_probe > "$work/$label.wrapped-build.private.log" 2>&1
+    printf '%s-wrapped-emitted-inspection\n' "$label" > "$work/stage"
     python3 "$src/inspect_emitted.py" .lake/build/ir/Progred "$work/$label.emitted-after.private.json"
+    printf '%s-emitted-identity\n' "$label" > "$work/stage"
     cmp -s "$work/$label.emitted-before.private.json" "$work/$label.emitted-after.private.json"
     # Actual generated ownership/ABI and symbol check, not just assumed
     # macro hit. Inspect local C and symbols before interpreting counts.
+    printf '%s-wrapped-binary-symbols\n' "$label" > "$work/stage"
     nm .lake/build/bin/ideal_revision_copy_probe > "$work/$label.symbols.private.txt"
+    printf '%s-wrapped-probe-symbol\n' "$label" > "$work/stage"
     grep -q 'pp_byte_array_set' "$work/$label.symbols.private.txt"
     # Actual Lean module object references, not merely linked probe symbols.
+    printf '%s-wrapped-renderer-object-symbols\n' "$label" > "$work/stage"
     nm -u .lake/build/ir/Progred/IdealTimelineRender.c.o.export > "$work/$label.renderer-refs.private.txt"
+    printf '%s-wrapped-renderer-probe-references\n' "$label" > "$work/stage"
     grep -Eq 'pp_(array|byte_array|float_array)_' "$work/$label.renderer-refs.private.txt"
     if [[ "$label" != baseline ]]; then
+      printf '%s-wrapped-revision-object-symbols\n' "$label" > "$work/stage"
       nm -u .lake/build/ir/Progred/IdealRevision.c.o.export > "$work/$label.packed-refs.private.txt"
+      printf '%s-wrapped-revision-probe-references\n' "$label" > "$work/stage"
       grep -Eq 'pp_(byte_array|float_array)_' "$work/$label.packed-refs.private.txt"
     fi
     printf '%s-wrapped-run\n' "$label" > "$work/stage"
