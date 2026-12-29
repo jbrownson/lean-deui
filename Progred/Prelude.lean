@@ -629,7 +629,10 @@ private def wrappedTerm : Nat → SourceStyle → LeanData.Piece → Value
             if a.role == .flow && b.role == .inline_ && c.role == .nested then
               -- Binary notation: preserve its actual order and token; the
               -- operator introduces the next complete operand.
-              column [part a.parts, row [wrappedRuns b.parts style, mono " " "ink",part c.parts]]
+              let op := wrappedRuns b.parts style
+              let operand := part c.parts
+              column [part a.parts, either [row [op,mono " " "ink",operand],
+                column [op,indent operand]]]
             else column (plan.filterMap fun r =>
               if r.parts.all LeanSequence.white then none else
               some (match r.role with

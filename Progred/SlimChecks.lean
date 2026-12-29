@@ -417,3 +417,28 @@ private def wrapConjunction : Piece :=
 #guard (LeanSequence.termWrap? (testLeaf "unparsed" "f a ∧ f b")).isNone
 
 end Progred.LeanData
+
+namespace Progred.LeanData
+
+-- Direct projection and hygienic parenthesis shapes observed in the
+-- actual editor-source.gid capture, not a string-based split.
+private def wrapParenFixture : Piece :=
+  .node "Lean.Parser.Term.paren" [
+    .node "Lean.Parser.Term.hygienicLParen" [testLeaf "token" "("],
+    .node "Lean.Parser.Term.app" [testLeaf "identifier" "f",testLeaf "trivia" " ",
+      .node "null" [testLeaf "identifier" "x"]],testLeaf "token" ")"]
+
+private def wrapProjectionFixture : Piece :=
+  .node "Lean.Parser.Term.proj" [wrapParenFixture,testLeaf "token" ".",
+    .leaf "identifier" "filterMap".toUTF8.data.toList (some ([.inl spelling],Kinds.name))]
+
+#guard (LeanSequence.termWrap? wrapParenFixture).any (fun rs =>
+  LeanSequence.bytes rs == wrapParenFixture.bytes &&
+  LeanSequence.regionLeaves rs == LeanSequence.pieceLeaves wrapParenFixture)
+#guard (LeanSequence.termWrap? wrapProjectionFixture).any (fun rs =>
+  LeanSequence.bytes rs == wrapProjectionFixture.bytes &&
+  LeanSequence.regionLeaves rs == LeanSequence.pieceLeaves wrapProjectionFixture &&
+  (rs.find? (·.role == .nested)).any (fun r => piecesBytes r.parts == ".filterMap".toUTF8.data.toList))
+#guard (LeanSequence.termWrap? (testLeaf "identifier" "some.long.qualified.name")).isNone
+
+end Progred.LeanData

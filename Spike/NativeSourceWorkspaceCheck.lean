@@ -926,6 +926,19 @@ private unsafe def checkProductionProofReading (give : Outside.Effects) (start :
   let some wrappedConclusion := LeanSequence.termWrap? conclusion |
     throw (IO.userError s!"Actual conclusion wrapping fell back: {conclusion.category} {proofChildTags conclusion}")
   proofCoverage [conclusion] wrappedConclusion
+  let terms := proofNodes conclusion
+  let some projection := terms.find? (fun p => p.category == "Lean.Parser.Term.proj" &&
+    (proofNodes p).any (fun c => c.category == "identifier" && c.bytes == "filterMap".toUTF8.data.toList)) |
+    throw (IO.userError "Missing actual parser projection with filterMap")
+  let some projPlan := LeanSequence.termWrap? projection |
+    throw (IO.userError s!"Actual filterMap projection fell back: {proofChildTags projection}")
+  proofCoverage [projection] projPlan
+  let some paren := (proofNodes projection).find? (·.category == "Lean.Parser.Term.paren") |
+    throw (IO.userError "Missing actual parenthesized receiver")
+  let some parenPlan := LeanSequence.termWrap? paren |
+    throw (IO.userError s!"Actual parenthesized receiver fell back: {proofChildTags paren}")
+  proofCoverage [paren] parenPlan
+  IO.println s!"Actual along direct parser projection and parenthesized receiver retained: {proofChildTags projection}, {proofChildTags paren}"
   let some plan := LeanSequence.proofBody? proof |
     throw (IO.userError "Actual along body plan fell back")
   proofCoverage proof plan
@@ -959,6 +972,7 @@ private unsafe def checkProductionProofReading (give : Outside.Effects) (start :
   let some left := proofRowAt narrow "| nil" | throw (IO.userError "Narrow nil branch missing")
   check (head.y.count < left.y.count && head.x.count < left.x.count)
     "Narrow actual proof did not retain branch indentation"
+  IO.println s!"Actual narrow along rows: {reprStr ((sourceRows narrow).take 40)}"
   checkWrappedBounds narrow [conclusion] "narrow theorem conclusion"
   checkWrappedBounds narrow [simpNode] "narrow simp list"
   let some intro := proofRowAt narrow "simp only" | throw (IO.userError "Narrow simp heading missing")

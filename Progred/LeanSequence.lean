@@ -536,8 +536,37 @@ private def appWrapCandidate (p : Piece) : Option (List Region) := do
   return [⟨.flow,head⟩] ++ children.map (fun c =>
     ⟨if proofQuiet c then .inline_ else .nested,[c]⟩) ++ [⟨.inline_,tail⟩]
 
+/-- Direct parser projection: the receiver stays whole and its original
+    dot and field travel together. No qualification/name string is split. -/
+private def projectionWrapCandidate (p : Piece) : Option (List Region) := do
+  let .node "Lean.Parser.Term.proj" ps := p | none
+  let (before,dot,after) ← splitFirst ps (fun c => token c ".")
+  let [_] := proofVisible before | none
+  let [field] := proofVisible after | none
+  guard (!field.bytes.isEmpty && proofClean ps)
+  return [⟨.flow,before⟩,⟨.nested,dot::after⟩]
+
+private def openParen (p : Piece) : Bool :=
+  if token p "(" then true else
+    match p with
+    | .node "Lean.Parser.Term.hygienicLParen" ps =>
+      match proofVisible ps with | [c] => token c "(" | _ => false
+    | _ => false
+
+/-- The actual parser-owned parenthesized term retains both delimiters
+    and its single enclosed term; its grouping is never reconstructed. -/
+private def parenWrapCandidate (p : Piece) : Option (List Region) := do
+  let .node "Lean.Parser.Term.paren" ps := p | none
+  let (leading,opening,rest) ← splitFirst ps (!proofQuiet ·)
+  guard (openParen opening)
+  let (before,closing,tail) ← splitFirst rest (fun c => token c ")")
+  let [_] := proofVisible before | none
+  guard (tail.all proofQuiet && proofClean ps)
+  return [⟨.inline_,leading++[opening]⟩,⟨.nested,before⟩,⟨.inline_,closing::tail⟩]
+
 private def termWrapCandidate (p : Piece) : Option (List Region) :=
-  binaryWrapCandidate p <|> forallWrapCandidate p <|> appWrapCandidate p
+  binaryWrapCandidate p <|> forallWrapCandidate p <|> appWrapCandidate p <|>
+    projectionWrapCandidate p <|> parenWrapCandidate p
 
 def termWrap? (p : Piece) : Option (List Region) :=
   (termWrapCandidate p).bind (checked [p])
