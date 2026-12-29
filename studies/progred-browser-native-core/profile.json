@@ -1,7 +1,7 @@
 {
   "profile": "current-native-core",
-  "donorCommit": "ca0265a9cf6abdb3817b13a202ce2228d6e3418a",
-  "donorTree": "f7e40e03e16d75e1d0e448262922366e5b7b8b31",
+  "donorCommit": "dbdb83abd217cef74047ff34f2bb5b9ec0215dc9",
+  "donorTree": "af4f719c41864540de3775dced1ebeb1e5851c43",
   "fixtureIds": [
     "odd-squares",
     "fidget-cube"
@@ -187,5 +187,5 @@
     }
   },
   "authoritySourceEvidence": "Original seven unchanged verified graph/source pins. KindAuthoring and ProjectionStarter pristine captures match exact previous text source SHA256 and passed native direct/stock/editor integration; fresh nine-source generation parity compulsory.",
-  "blockedOn": "Fresh exact nine-authority donor native generation parity and real browser acceptance; previous seven-authority donor passed run52435938812. No public deployment/license approval."
+  "blockedOn": "Fresh exact native direct-Colors/proof-reading donor with independent nine-authority exports and actual browser acceptance. Previous licensed landing donor passed run52449952658; MIT selected, no runtime distribution or deployment approval."
 }

@@ -51,24 +51,49 @@ jobs:
           cd "$RUNNER_TEMP/browser-native-donor"
           test "$(git rev-parse HEAD)" = "$donor"
           test "$(cat lean-toolchain)" = 'leanprover/lean4:v4.34.0'
-          lake build gidStage1Verified +Progred.Scrub:olean +Progred.Completion:olean +Progred.Colors:olean +Progred.OrbitCamera:olean +Progred.Toolpaths:olean +Progred.LeanImport:olean +Progred.KindAuthoring:olean +Progred.ProjectionStarter:olean
+          lake build gidStage1Verified progred_lean +Progred.Scrub:olean +Progred.Completion:olean +Progred.Colors:olean +Progred.OrbitCamera:olean +Progred.Toolpaths:olean +Progred.LeanImport:olean +Progred.KindAuthoring:olean +Progred.ProjectionStarter:olean
           cmp .lake/build/gid-source/Progred/LeanBuildMain.lean .lake/build/gid-stage1-verified/Progred/LeanBuildMain.lean
           .lake/build/bin/gid_seed_export --check-stage1-root Progred/LeanBuildMain.lean.gid
           git rev-parse HEAD HEAD^{tree}
+          # Colors is now normal direct GID compilation; never create a text
+          # intermediate in the normal artifact path. All browser interchange
+          # exports are explicit, independent and disposable.
+          export_root="$RUNNER_TEMP/browser-authority-export"
+          stage1_root="$RUNNER_TEMP/browser-authority-stage1-check"
+          mkdir -p "$export_root/Progred" "$stage1_root/Progred"
+          export LEAN_PATH="$PWD/.lake/build/lib/lean"
+          test -s .lake/build/lib/lean/Progred/Colors.olean
+          test ! -e .lake/build/gid-source/Progred/Colors.lean
           for m in Scrub Completion Colors OrbitCamera Toolpaths LeanImport LeanBuildMain KindAuthoring ProjectionStarter; do
             test ! -e "Progred/$m.lean"
             git rev-parse "HEAD:Progred/$m.lean.gid"
-            sha256sum ".lake/build/gid-source/Progred/$m.lean"
-            wc -c ".lake/build/gid-source/Progred/$m.lean"
+            .lake/build/bin/progred_lean export "Progred/$m.lean.gid" "$export_root/Progred/$m.lean"
+            .lake/build/bin/gid_build_export "Progred/$m.lean.gid" "$stage1_root/Progred/$m.lean" "Progred.$m"
+            cmp "$export_root/Progred/$m.lean" "$stage1_root/Progred/$m.lean"
+            if [ "$m" != Colors ]; then
+              cmp "$export_root/Progred/$m.lean" ".lake/build/gid-source/Progred/$m.lean"
+            fi
+            sha256sum "$export_root/Progred/$m.lean"
+            wc -c "$export_root/Progred/$m.lean"
           done
+          test ! -e .lake/build/gid-source/Progred/Colors.lean
+          unset LEAN_PATH
           # All original mathematical/axiom/static guard roots are checked by
           # the exact native compiler; none is weakened or skipped.
           lake build +Progred.Axioms:olean +Progred.Laws:olean +Progred.ActionLaws:olean +Progred.ViewLaws:olean +Progred.SlimChecks:olean +Progred.ExamplesCheck:olean +Progred.LeanEquationEditLaws:olean +Progred.Projection:olean +Progred.ProjectionFields:olean +Progred.Spec:olean +Progred.StaticLibraryCheck:olean +Progred.Storage:olean 2>&1 | tee "$RUNNER_TEMP/native-proof-roots.log"
           if grep -Ei "declaration uses .sorry." "$RUNNER_TEMP/native-proof-roots.log"; then exit 1; fi
+          cat > "$RUNNER_TEMP/browser-proof-reader-laws.lean" <<'LEAN'
+          import Progred.LeanSequence
+          #print axioms Progred.LeanSequence.proofTactic_exact
+          #print axioms Progred.LeanSequence.proofBody_exact
+          LEAN
+          LEAN_PATH="$PWD/.lake/build/lib/lean" lean "$RUNNER_TEMP/browser-proof-reader-laws.lean" | tee "$RUNNER_TEMP/browser-proof-reader-laws.log"
+          ! grep -F sorryAx "$RUNNER_TEMP/browser-proof-reader-laws.log"
+          test ! -e .lake/build/gid-source/Progred/Colors.lean
           git diff --exit-code
           cd "$GITHUB_WORKSPACE"
-          python3 -B studies/progred-browser-native-core/prepare.py --repo "$RUNNER_TEMP/browser-native-donor" --generated-root "$RUNNER_TEMP/browser-native-donor/.lake/build/gid-source" --out "$RUNNER_TEMP/core-build"
-          python3 -B studies/progred-browser-native-core/test_prepare.py --repo "$RUNNER_TEMP/browser-native-donor" --generated-root "$RUNNER_TEMP/browser-native-donor/.lake/build/gid-source" --scratch "$RUNNER_TEMP"
+          python3 -B studies/progred-browser-native-core/prepare.py --repo "$RUNNER_TEMP/browser-native-donor" --generated-root "$RUNNER_TEMP/browser-authority-export" --out "$RUNNER_TEMP/core-build"
+          python3 -B studies/progred-browser-native-core/test_prepare.py --repo "$RUNNER_TEMP/browser-native-donor" --generated-root "$RUNNER_TEMP/browser-authority-export" --scratch "$RUNNER_TEMP"
       - name: Pinned Lean32 exact runtime import and C closure
         working-directory: ${{ runner.temp }}/core-build/studies/wasm-port
         run: |
@@ -246,11 +271,18 @@ jobs:
           r=json.loads(p.read_text())
           assert r['format']=='progred-module-gzip-study-v1'
           assert [t['level'] for t in r['trials']]==[1,6,9] and all(t['exactRawTar'] for t in r['trials'])
-          # This exact pinned donor's measured AOT module archive must use
-          # level 6, not silently return to the larger level 1 package.
-          assert r['baseline']=={'bytes':171870506,'sha256':'a55cff13ec7d473c1d69fce67bf069d5d8ebd3ef5a19d180250f2649c5276ade'}
-          assert r['rawTar']=={'bytes':401735680,'sha256':'17250217f62759d1056a9a758f53daaa4c935d4e5fdeb5a74209912eda0cfc66'}
-          assert r['inventory']['orderedFileInventorySha256']=='1e0aecf6cf2b6d6287e25118e0a59056ba5586a8a26a32f57320d4c57a917a3c'
+          # The new exact donor changes real proof-reading code and metadata.
+          # First actual measurement cannot be pinned to the old donor tar.
+          # Preserve exact gzip6 recompression and independently bind the
+          # actual archive bytes; freeze this run's new hashes before release.
+          import hashlib
+          archive=Path(os.environ['RUNNER_TEMP'])/'core-build/studies/wasm-port/browser-spike/library-aot.tar.gz'
+          with archive.open('rb') as f:
+              digest=hashlib.file_digest(f,'sha256').hexdigest()
+          assert r['baseline']=={'bytes':archive.stat().st_size,'sha256':digest}
+          assert r['rawTar']['sha256']!='17250217f62759d1056a9a758f53daaa4c935d4e5fdeb5a74209912eda0cfc66'
+          assert r['inventory']['orderedFileInventorySha256']!='1e0aecf6cf2b6d6287e25118e0a59056ba5586a8a26a32f57320d4c57a917a3c'
+          assert r['baseline']['sha256']!='a55cff13ec7d473c1d69fce67bf069d5d8ebd3ef5a19d180250f2649c5276ade'
           assert r['trials'][1]['sameCompressedBytesAsBaseline']
           PY
       - uses: actions/upload-artifact@v4

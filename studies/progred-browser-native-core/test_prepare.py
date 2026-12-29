@@ -83,6 +83,21 @@ def main():
             assert hashlib.sha256(original).hexdigest()==f['sourceSha256']
             native_proof[f['module']]=original.decode()
         assert native_proof['Progred.StaticLibraryCheck'].count('\n#guard ')==13
+        # Exact updated proof reader is real product source. Browser does not
+        # expose native source import; it compiles both shared modules.
+        changed={'Progred/LeanSequence.lean':'798a0c5e0ac974c326c56306e588125f6068dd07',
+                 'Progred/Prelude.lean':'2d9630cf04d67002a4f6a61d216e9204951d63e6'}
+        for path,oid in changed.items():
+            record=next(f for f in m['sourceFiles'] if f['path']==path)
+            assert record['blob']==oid
+            assert not record['compatibilityChanged']
+        assert 'theorem proofTactic_exact' in (base/'project/Progred/LeanSequence.lean').read_text()
+        assert 'theorem proofBody_exact' in (base/'project/Progred/LeanSequence.lean').read_text()
+        assert 'private def proofReading' in (base/'project/Progred/Prelude.lean').read_text()
+        assert 'proofReading proof' in (base/'project/Progred/Prelude.lean').read_text()
+        assert 'LeanSequence.proofTacticPlan? proofInductionFixture' in native_proof['Progred.SlimChecks']
+        assert 'Progred.LeanCompile' not in m['runtimeModules']
+        assert not (base/'project/Progred/LeanCompile.lean').exists()
         assert 'import Progred.StaticLibraryCheck' in native_proof['Progred.Axioms']
         assert 'private theorem registeredRecord_eq (' in native_proof['Progred.Projection']
         assert 'set_option maxHeartbeats 1600000 in' not in native_proof['Progred.Projection']

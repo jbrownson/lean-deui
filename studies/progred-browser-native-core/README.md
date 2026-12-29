@@ -233,9 +233,9 @@ root `LICENSE` is copied byte-for-byte into `wasm-v1/compliance/Progred-LICENSE.
 and bound to the source recipe and runtime-specific notice manifest. Existing
 Apache/MIT/NCSA/OFL notices, source pins and linked-archive checks remain.
 `publicationReady` stays false: this ephemeral package is not a legal
-certification, public runtime release, or deployment authorization. The native
-source donor remains the verified ca026 core; the license-only main revision
-46b3d7ad is separately pinned and proven to change only LICENSE.
+certification, public runtime release, or deployment authorization. The new native donor is dbdb83 (direct Colors and proof reading), with all nine
+persistent authority bytes unchanged. The license-only main revision 46b3d7ad
+is separately pinned and proven to change only LICENSE.
 
 The already reviewed static landing is overlaid only after the complete
 production-shaped package exists. Its two images come from the exact verified
@@ -244,3 +244,18 @@ The two actual Chromium/WebKit sessions enter mathematics and CNC through
 the landing CTA without runtime preload, then exercise the existing full
 browser acceptance. The existing manifest, worker, code, fonts, fixtures and
 all other package bytes must remain unchanged during the landing overlay.
+
+### Direct compiler and proof-reading donor re-pin (candidate)
+
+The native direct-Colors build creates no normal text intermediate. Browser
+interchange explicitly exports each of the nine unchanged authorities into a
+disposable separate directory, compares independent CLI and verified Stage1
+exports and the eight normal stock intermediates, then checks original pinned
+source hashes. The native exact compiler checks all prior proof roots and both
+new proof-reader laws. The two updated shared LeanSequence/Prelude modules
+are compiled by the actual Lean32 browser closure; the native compiler
+implementation is excluded. Native proof reading is not an exposed browser
+source import capability. The old archive byte pins belong to the previous
+actual donor; the new donor must produce independently verified deterministic
+gzip6 bytes and measured new raw/inventory hashes before release. All existing
+landing, licensing, clipboard, CNC and corrupted-asset gates remain.

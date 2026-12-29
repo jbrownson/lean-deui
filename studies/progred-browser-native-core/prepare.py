@@ -19,7 +19,7 @@ PREFIXES = ('Deui/', 'Progred/', 'Embedded/')
 DENIED = {'Progred.Main', 'Progred.WebMain', 'Progred.NativeAuthoring',
           'Progred.NativeCheck', 'Progred.NativeEquationSwap',
           'Progred.NativeSourceWorkspace', 'Progred.LeanInsertion',
-          'Progred.LeanAuthoritative', 'Progred.LeanImport', 'Progred.LeanBuildMain',
+          'Progred.LeanAuthoritative', 'Progred.LeanCompile', 'Progred.LeanImport', 'Progred.LeanBuildMain',
           'Progred.NativeExport', 'Progred.LeanImportMain', 'Deui.Screen'}
 IMPORTS = re.compile(r'^(?:(?:public|meta) )*import\s+(.+)$', re.M)
 INCLUDE = re.compile(r'\binclude_str\s+"([^"\r\n]+)"')
@@ -63,7 +63,7 @@ def main():
     a.add_argument('--out', required=True, type=Path,
                    help='New empty disposable directory, not inside repository')
     a.add_argument('--generated-root', required=True, type=Path,
-                   help='Native exporter generated .lean root; verify exact GID and source pins')
+                   help='Independent native authority export root (not normal Lake artifacts); verify exact GID and source pins')
     args = a.parse_args()
     repo, out = args.repo.resolve(), args.out.resolve()
     if out.is_relative_to(repo) or out.exists():
