@@ -1,0 +1,80 @@
+name: Retrieve exact native authoring source artifact
+on:
+  push:
+    branches: [dot/native-authoring-transport]
+    paths:
+      - '.github/workflows/progred-native-authoring-transport.yml'
+permissions:
+  actions: read
+  contents: read
+concurrency:
+  group: native-authoring-transport
+  cancel-in-progress: false
+jobs:
+  transport:
+    if: github.ref == 'refs/heads/dot/native-authoring-transport'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        module: [KindAuthoring, ProjectionStarter]
+    env:
+      GH_TOKEN: ${{ github.token }}
+      MODULE: ${{ matrix.module }}
+    steps:
+      - name: Verify pinned source-only artifact and emit one bounded source graph
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/native-authoring-source-only.zip"
+          curl --silent --show-error --fail --location --retry 3 \
+            --header "Authorization: Bearer $GH_TOKEN" \
+            --header "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/jbrownson/lean-deui/actions/artifacts/18104189490/zip" \
+            --output "$archive"
+          unset GH_TOKEN
+          echo "dc4bc5c35f3a5b34e8786a23c1406ec360229be7d45dc2291ae8f1e629d13ddd  $archive" | sha256sum -c -
+          python3 -B - "$archive" "$MODULE" <<'PY'
+          import base64, hashlib, json, sys, zipfile, zlib
+          from pathlib import Path
+          p = Path(sys.argv[1])
+          archive = p.read_bytes()
+          assert len(archive) == 295260
+          assert hashlib.sha256(archive).hexdigest() == "dc4bc5c35f3a5b34e8786a23c1406ec360229be7d45dc2291ae8f1e629d13ddd"
+          pins = {
+              "KindAuthoring": (771685, "11e1652e5a7ab0c9a6b791496aeabf9ac2c3d500ce21e7688a967719f0351435", "a73d38bf2ebaddef9804ff3f227c452678d5eb76"),
+              "ProjectionStarter": (1184204, "fdcff8076b1e24a4d411b9f2a452fc9fb31ac871de9308598cbb5328abb04dbf", "652cea49572c2f50b808377a9cb08caa876326dc"),
+          }
+          with zipfile.ZipFile(p) as z:
+              allowed = {m+".lean.gid" for m in pins} | {
+                  "manifest.json", "timings.json", "actual-implementation-edits.log",
+                  "gid-native-linked.log", "edited-native-linked.log", "restored-native-linked.log"}
+              assert set(z.namelist()) == allowed and len(z.namelist()) == len(allowed)
+              assert z.testzip() is None
+              m = json.loads(z.read("manifest.json"))
+              assert m["base"] == "59dad44b72bae7364bfd80ac063a97f996d388e9" and m["verified"] is True
+              assert set(m["modules"]) == set(pins) and len(m["priorAuthorities"]) == 7
+              for n,(size,sha,git) in pins.items():
+                  data = z.read(n+".lean.gid")
+                  assert len(data) == size == m["modules"][n]["gidBytes"]
+                  assert hashlib.sha256(data).hexdigest() == sha == m["modules"][n]["gidSHA256"]
+                  assert hashlib.sha1(b"blob " + str(size).encode() + b"\0" + data).hexdigest() == git
+              for n in allowed:
+                  data = z.read(n)
+                  assert not any(x in data for x in (b"/home/runner/", b"/workspace/scratch/", b"/home/agent/", b"/Users/", b"libfile_fde3_", b"chatgpt.com/library"))
+              name = sys.argv[2]
+              assert name in pins
+              data = z.read(name+".lean.gid")
+          # Only the captured, pristine source graph is emitted. The raw
+          # DEFLATE transport is reversible and its digest is checked again
+          # by the recipient. No compiler, deployment or new artifact.
+          obj = zlib.compressobj(level=9, wbits=-15)
+          compressed = obj.compress(data) + obj.flush()
+          text = base64.b64encode(compressed).decode("ascii")
+          lines = [text[i:i+2048] for i in range(0,len(text),2048)]
+          size,sha,git = pins[name]
+          print(f"GIDMETA|{name}|raw={size}|sha256={sha}|git={git}|compressed={len(compressed)}|compressedSHA256={hashlib.sha256(compressed).hexdigest()}|chunks={len(lines)}")
+          for i,line in enumerate(lines):
+              print(f"GIDSRC|{name}|{i:04d}|{len(lines):04d}|{line}")
+          print(f"GIDEND|{name}")
+          PY
