@@ -122,18 +122,38 @@ PINNED
     probe_sdk=$(xcrun --sdk macosx --show-sdk-path)
     test -x "$probe_cc"
     test -f "$probe_sdk/usr/include/inttypes.h"
-    LEAN_CC="$probe_cc" "$PROGRED_MACOS_DEPS/lean/bin/leanc" -isysroot "$probe_sdk" -O2 -std=gnu11 -c "$src/copy_probe.c" -o "$work/$label-probe.o" > "$work/$label.probe-build.private.log" 2>&1
+    LEAN_CC="$probe_cc" "$PROGRED_MACOS_DEPS/lean/bin/leanc" -isysroot "$probe_sdk" -O2 -std=gnu11 -fPIC -DLEAN_EXPORTING -c "$src/copy_probe.c" -o "$work/$label-probe.o" > "$work/$label.probe-build.private.log" 2>&1
+    # Verify the exact linked object actually defines all twelve wrappers and
+    # the two Lean FFI control functions, without exposing symbol addresses.
+    printf '%s-probe-object-definitions\n' "$label" > "$work/stage"
+    nm -gU "$work/$label-probe.o" > "$work/$label.probe-defs.private.txt"
+    for kind in array byte_array float_array; do
+      for op in set uset fset push; do
+        grep -Eq "[[:space:]]_pp_${kind}_${op}$" "$work/$label.probe-defs.private.txt"
+      done
+    done
+    for op in begin end; do
+      grep -Eq "[[:space:]]_progred_copy_probe_${op}$" "$work/$label.probe-defs.private.txt"
+    done
     cp "$src/copy_probe.lean" Spike/IdealRevisionCopyProbe.lean
     python3 - "$work/$label-probe.o" <<'LAKE'
 import pathlib, json, sys
 p=pathlib.Path("lakefile.lean")
 with p.open("a") as f:
-    f.write("\nlean_exe ideal_revision_copy_probe where\n  root := `Spike.IdealRevisionCopyProbe\n  supportInterpreter := true\n  moreLinkArgs := #["+json.dumps(sys.argv[1])+"]\n")
+    # Lake's package extern_lib is included by both the static final link and
+    # any intermediate precompiled-library/module dynamic link. The prior
+    # exe-only object argument cannot supply an intermediate link if requested.
+    f.write("\ntarget copyProbeObject pkg : System.FilePath := do\n  inputFile (System.FilePath.mk "+json.dumps(sys.argv[1])+") false\n")
+    f.write("\nextern_lib libcopyprobe pkg := do\n  buildStaticLib (pkg.staticLibDir / nameToStaticLib \"copyprobe\") #[← copyProbeObject.fetch]\n")
+    f.write("\nlean_exe ideal_revision_copy_probe where\n  root := `Spike.IdealRevisionCopyProbe\n  supportInterpreter := true\n")
 LAKE
     printf '%s-control-build\n' "$label" > "$work/stage"
     lake -v build ideal_revision_copy_probe > "$work/$label.control-build.private.log" 2>&1
     nm -u .lake/build/ir/Progred/IdealTimelineRender.c.o.export > "$work/$label.control-refs.private.txt"
     if grep -Eq 'pp_(array|byte_array|float_array)_' "$work/$label.control-refs.private.txt"; then exit 2; fi
+    printf '%s-control-static-probe-link\n' "$label" > "$work/stage"
+    otool -L .lake/build/bin/ideal_revision_copy_probe > "$work/$label.control-libs.private.txt"
+    if grep -q 'libcopyprobe' "$work/$label.control-libs.private.txt"; then exit 2; fi
     cp .lake/build/bin/ideal_revision_copy_probe "$work/$label-control"
     printf '%s-control-run\n' "$label" > "$work/stage"
     .lake/build/bin/ideal_revision_copy_probe "$label" > "$work/$label.control.private.out" 2> "$work/$label.control.private.err"
@@ -158,6 +178,9 @@ LAKE
     cmp -s "$work/$label.emitted-before.private.json" "$work/$label.emitted-after.private.json"
     # Actual generated ownership/ABI and symbol check, not just assumed
     # macro hit. Inspect local C and symbols before interpreting counts.
+    printf '%s-wrapped-static-probe-link\n' "$label" > "$work/stage"
+    otool -L .lake/build/bin/ideal_revision_copy_probe > "$work/$label.wrapped-libs.private.txt"
+    if grep -q 'libcopyprobe' "$work/$label.wrapped-libs.private.txt"; then exit 2; fi
     printf '%s-wrapped-binary-symbols\n' "$label" > "$work/stage"
     nm .lake/build/bin/ideal_revision_copy_probe > "$work/$label.symbols.private.txt"
     printf '%s-wrapped-probe-symbol\n' "$label" > "$work/stage"
