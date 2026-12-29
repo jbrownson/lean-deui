@@ -55,6 +55,50 @@ kind does not establish type constraints on arbitrary record fields.
 Computed projections in particular may not possess a layout before their
 inputs are known; the ordinary declared field order is the fallback.
 
+## Give a kind a computed projection
+
+The projection field can also hold an ordinary graph function from a record
+(`Value`) to a layout (`Value`). It is not limited to a static arrangement
+of parts. Try a travel-time summary:
+
+1. Make a fresh `Stop` kind from a record with `stop`, `minutes` (30)
+   and `gear` fields. Copy the instance and change its place name. Leave
+   the new kind's projection empty rather than creating the static starter.
+2. **Navigate → Edit Kind Definition**. Select the actual projection hole
+   and choose a `lambda` record from its picker. Name it `routeLayout`,
+   add the parameter `rec` with type `Value` and set its return type to
+   `Value`.
+3. In the body choose `column` and author three children: the editable
+   `part` of the kind's actual `minutes` field, a `faint` caption
+   `Total including 5 min buffer`, and `words` of the computed total.
+   Use ordinary call pickers and select the local `rec` binding and the
+   declared `minutes` field, not their names as text literals.
+
+   This is the resulting expression's structure (an illustration to read,
+   not source text to paste):
+
+   ```text
+   rec ↦ column [
+     part minutes,
+     faint "Total including 5 min buffer",
+     words (show (add (count (field rec minutes)) 5))
+   ]
+   ```
+
+4. Back returns to both live records, each showing 35. Edit one record's
+   minutes to 45; only that record's computed total becomes 50. Undo and
+   Redo work normally, as do Save and Open of the entire graph.
+
+The function and its references belong to the document; the editor compiles
+the existing graph expression and derives a layout for each record. The
+actual blank-graph native acceptance checks both an independent compilation
+of the authored function and the editor's per-record results. It also
+checks exact stable field and binder identities, one-step input edits,
+Undo/Redo and Save/Open. Run it with
+`.lake/build/bin/progred_play computed-projection-test`. This is one
+verified computed authoring workflow; executable projections are distinct
+from the deliberately static, read-only library attachment format.
+
 ## Boundaries and laws
 
 The command requires a populated untyped record, selected as a whole.

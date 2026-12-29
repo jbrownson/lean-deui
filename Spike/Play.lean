@@ -2989,6 +2989,177 @@ private unsafe def checkLibraryExport (rt : Run.Runtime) (out : System.FilePath)
   IO.println s!"Static library export: exact selected local definition closure, actual fresh disk File action, readonly/history/cache, no-clobber/stale/protected paths, native reuse all passed ({dir})"
 
 
+
+/-- Acceptance only: a new data-dependent projection from ordinary editor inputs.
+No fixture/model writes, direct offer.take or hidden layout constructor authoring. -/
+private unsafe def checkComputedProjection (rt : Run.Runtime) (check : Bool → String → IO Unit)
+    (text : Boxed.Window → String)
+    (play : Boxed.Window → String → IO Boxed.Window) (blank : Boxed.Window)
+    (out : Option System.FilePath := none) : IO Unit := do
+  let snap (name : String) (w : Boxed.Window) : IO Unit := do
+    if let some dir := out then
+      IO.FS.createDirAll dir
+      IO.FS.writeFile (dir / (name ++ "-scene.json")) (WebWire.resetPacket w.scene Editor.paper).compress
+  let choose (w : Boxed.Window) (query : String) (wanted : Model.Offer → Bool) : IO Boxed.Window := do
+    let draft ← play w query
+    let some row := draft.m.offers.findIdx? wanted | throw (IO.userError s!"Missing actual picker choice for {query}")
+    let keys := String.intercalate " " (List.replicate row "<down>" ++ ["<enter>"])
+    play draft keys
+  let hole (w : Boxed.Window) (path : Path) : IO Boxed.Window := do
+    if w.m.selection.any (·.path == path) then return w
+    let at_ ← placedMarkPoint w (fun mark => mark.stop?.any (fun o =>
+      o.path == path && o.kind == .hole))
+    let selected ← play w (tap at_)
+    check (selected.m.selection.any (·.path == path)) "Select the real graph hole"
+    return selected
+  let callAt (w : Boxed.Window) (path : Path) (fn : CellId) : IO (Boxed.Window × List CellId) := do
+    let some builtin := Builtin.function? fn | throw (IO.userError "Missing builtin identity")
+    let selected ← hole w path
+    let made ← choose selected builtin.name (·.action == .call fn)
+    check ((made.m.at? path).bind (·.field? Kinds.function) == some (.cell fn))
+      s!"Actual {builtin.name} call has the selected builtin ID"
+    return (made, builtin.params.map Prod.fst)
+  let nextChild (w : Boxed.Window) (listPath : Path) : IO (Boxed.Window × Path) := do
+    let some (.list children) := w.m.at? listPath | throw (IO.userError "Missing actual children list")
+    let selected ← match children.toList.getLast? with
+      | none => pure w
+      | some (p, child) => do
+        let some (.cell fn) := child.field? Kinds.function | throw (IO.userError "Actual last child is not a call")
+        let at_ ← placedMarkPoint w (fun mark => mark.stop?.any (fun o =>
+          o.path == listPath ++ [.element p, .key Kinds.function] && o.kind == .value && o.cell == some fn))
+        play w (tap at_ ++ " <c-u> <enter>")
+    let some selectedPath := selected.m.selection.map (·.path) | throw (IO.userError "No actual list insertion selection")
+    check (selectedPath.dropLast == listPath && (selectedPath.getLast? matches some (.element _)) &&
+      (selected.m.at? selectedPath).isNone) "Author at a real pending child position"
+    return (selected, selectedPath)
+  let raw ← play blank (r#"%1800,1100 <tab> <enter> "Trail <space> survey <enter> <enter> { "# ++
+    r#"stop <enter> "Creek <space> crossing <enter> <enter> minutes <enter> 30 <enter> "# ++
+    r#"<enter> gear <enter> [ "Tripod <enter> <enter> "Tape <enter> <c-u> <c-u>"#)
+  check (raw.m.can .defineKind) "Create the kind from the actual blank-authored record"
+  let kinded ← play raw "<c-s-d> Stop <enter>"
+  let some first := kinded.m.selection.map (·.path) | throw (IO.userError "Missing first record")
+  let some id := (kinded.m.at? first).bind Value.kind? | throw (IO.userError "Missing actual Stop kind")
+  let [gear, minutes, stop] := kinded.m.fieldsOf id | throw (IO.userError "Missing three declared fields")
+  check ([gear,minutes,stop].map (kinded.m.doc.shown kinded.m.library) == ["gear","minutes","stop"])
+    "Use actual authored field IDs, not text labels"
+  let copied ← play kinded "<c-c> <enter> <c-v>"
+  let some peer := copied.m.selection.map (·.path) | throw (IO.userError "Missing second record")
+  check (peer != first && copied.m.at? peer == copied.m.at? first) "Two independent actual instances"
+  let stopPoint ← firstTextPoint copied (.text "Creek crossing") (peer.isPrefixOf ·)
+  let two ← play copied (tap stopPoint ++ " <c-a> Ridge <space> junction <enter>")
+  IO.println "Computed projection stage: two actual records and stable kind"
+  let source ← play two "<c-s-p>"
+  let some focus := source.m.focus | throw (IO.userError "Missing actual kind source")
+  let projection := focus.path ++ [.key Kinds.projection]
+  let selected ← hole source projection
+  let lambda ← choose selected "lambda" (·.action == .construct Kinds.lambda)
+  let some (.cell functionId) := lambda.m.at? projection | throw (IO.userError "Projection is not a real lambda reference")
+  let lambdaPath := projection ++ [.follow]
+  let named ← play lambda "routeLayout <enter> <tab> rec <enter> : Value <enter> : Value <enter> <tab>"
+  let some definition := named.m.doc.definition? functionId | throw (IO.userError "Missing actual lambda definition")
+  let [binder] := Derived.cellsOf (definition.field? Kinds.params) | throw (IO.userError "Expected one actual record binder")
+  check (definition.kind? == some Kinds.lambda && named.m.doc.name? named.m.library binder == some "rec" &&
+    (named.m.at? lambdaPath).bind (·.field? Kinds.name) == some (.text "routeLayout"))
+    "Name and parameter are ordinary authored graph cells"
+  IO.println "Computed projection stage: actual lambda and named binder"
+  let bodyPath := lambdaPath ++ [.key Kinds.body]
+  let (column, keys) ← callAt named bodyPath Builtin.Layout.column
+  check (keys == [Builtin.Layout.columnChildren]) "Actual column parameter identity"
+  let children := bodyPath ++ [.key Builtin.Layout.columnChildren]
+  let (one, partPath) ← nextChild column children
+  let (part, _) ← callAt one partPath Builtin.Layout.part
+  let partArg := partPath ++ [.key Builtin.Layout.partField]
+  let part ← hole part partArg
+  let part ← choose part "minutes" (fun o => o.action == .field && o.reference == some minutes)
+  check (part.m.at? partArg == some (.cell minutes)) "Live part refers to the actual minutes label"
+  let (twoItems, faintPath) ← nextChild part children
+  let (faint, _) ← callAt twoItems faintPath Builtin.Layout.faint
+  let labelArg := faintPath ++ [.key Builtin.Layout.faintContent]
+  let faint ← hole faint labelArg
+  let faint ← play faint r#""Total <space> including <space> 5 <space> min <space> buffer <enter>"#
+  check (faint.m.at? labelArg == some (.text "Total including 5 min buffer")) "Author the real summary caption"
+  IO.println "Computed projection stage: actual linked part and caption"
+  let (third, wordsPath) ← nextChild faint children
+  let (words, _) ← callAt third wordsPath Builtin.Layout.words
+  let showId := cell! "c8347cfca879562783d426f91328b1b8"
+  let addId := cell! "6f49af7620696d771b7a9d00550795aa"
+  let countId := cell! "a8e0ae90f569e8485cf51e759233a475"
+  let showPath := wordsPath ++ [.key Builtin.Layout.wordsContent]
+  let (showCall, showKeys) ← callAt words showPath showId
+  let [showArg] := showKeys | throw (IO.userError "Unexpected show signature")
+  let addPath := showPath ++ [.key showArg]
+  let (addCall, addKeys) ← callAt showCall addPath addId
+  let [a,b] := addKeys | throw (IO.userError "Unexpected add signature")
+  let countPath := addPath ++ [.key a]
+  let (countCall, countKeys) ← callAt addCall countPath countId
+  let [countArg] := countKeys | throw (IO.userError "Unexpected count signature")
+  let fieldPath := countPath ++ [.key countArg]
+  let (fieldCall, fieldKeys) ← callAt countCall fieldPath Builtin.Layout.field
+  check (fieldKeys == [Builtin.Layout.fieldOf,Builtin.Layout.fieldLabel]) "Actual field signature"
+  let recordArg := fieldPath ++ [.key Builtin.Layout.fieldOf]
+  let recordHole ← hole fieldCall recordArg
+  let record ← choose recordHole "rec" (fun o => o.reference == some binder && o.detail == "local")
+  let fieldArg := fieldPath ++ [.key Builtin.Layout.fieldLabel]
+  let fieldHole ← hole record fieldArg
+  let field ← choose fieldHole "minutes" (fun o => o.reference == some minutes && o.action == .field)
+  let baseArg := addPath ++ [.key b]
+  let baseHole ← hole field baseArg
+  let authored ← play baseHole "5 <enter>"
+  check (authored.m.at? partArg == some (.cell minutes) &&
+    authored.m.at? recordArg == some (.cell binder) &&
+    authored.m.at? fieldArg == some (.cell minutes) &&
+    authored.m.at? baseArg == some (.u64 5) &&
+    authored.m.doc.root == two.m.doc.root &&
+    (authored.m.doc.definition? id).bind (·.field? Kinds.fields) ==
+      (two.m.doc.definition? id).bind (·.field? Kinds.fields))
+    "Actual graph function uses stable local binder and declared field identity; both records unchanged"
+  IO.println "Computed projection stage: actual nested computed body authored"
+  snap "computed-projection-source" authored
+  let output ← play authored "<c-[>"
+  check (output.m.focus.isNone && output.m.projectionErrors.val.isEmpty) "Return to the actual computed instances"
+  let some lambdaSource := output.m.doc.definition? functionId | throw (IO.userError "Computed function source gone")
+  let .ok (commands, term) := Skinny.function output.m.doc output.m.library (.cell functionId)
+    | throw (IO.userError "Independent compile rejected the authored graph")
+  let .ok eval ← rt.function commands term | throw (IO.userError "Independent actual runtime rejected the authored lambda")
+  let expected (n : Nat) := Progred.Prelude.column [
+    Progred.Prelude.part minutes.hex, Progred.Prelude.faint "Total including 5 min buffer",
+    Progred.Prelude.words (toString n)]
+  let answers (w : Boxed.Window) (n m : Nat) : IO Unit := do
+    let some left := w.m.at? first | throw (IO.userError "Missing original instance")
+    let some right := w.m.at? peer | throw (IO.userError "Missing second instance")
+    let answer (record : Value) (n : Nat) :=
+      w.m.layouts.val.any fun
+        | .computed src data result => src == lambdaSource && data == record && result == expected n
+        | _ => false
+    check (eval left == expected n && eval right == expected m &&
+      answer left n && answer right m && w.m.projectionErrors.val.isEmpty &&
+      (text w).contains (toString n) && (text w).contains (toString m))
+      "Actual independent evaluation and editor layouts agree per instance"
+  answers output 35 35
+  snap "computed-projection-before" output
+  let p ← firstTextPoint output (.u64 30) (· == peer ++ [.key minutes])
+  let edited ← play output (tap p ++ " <c-a> 45 <enter>")
+  let some want := output.m.doc.set (peer ++ [.key minutes]) (.u64 45)
+    | throw (IO.userError "Expected ordinary field edit")
+  check (sameDocument edited.m.doc want && edited.m.at? (first ++ [.key minutes]) == some (.u64 30) &&
+    edited.m.undo.length == output.m.undo.length + 1 &&
+    edited.m.doc.definition? functionId == some lambdaSource)
+    "Edit one live input through the computed projection, only its stored field changes"
+  answers edited 35 50
+  snap "computed-projection-after" edited
+  let undone ← play edited "<c-z>"
+  check (sameDocument undone.m.doc output.m.doc) "Undo restores exact graph"
+  answers undone 35 35
+  let redone ← play undone "<c-s-z>"
+  check (sameDocument redone.m.doc edited.m.doc) "Redo restores exact graph"
+  answers redone 35 50
+  let saved ← play redone "<c-s> <c-a> computed-stop.gid <enter>"
+  let reopened ← play saved "<c-n> <c-o> computed-stop.gid <enter>"
+  check (sameDocument reopened.m.doc redone.m.doc && reopened.m.undo.isEmpty)
+    "Ordinary Save/Open restores the exact graph, stable identities and computed source"
+  answers reopened 35 50
+  IO.println "Computed projection: actual blank graph authored lambda, checked field and binder identities, independent and editor per-instance results, exact history and persistence passed"
+
 private def checkLayoutExpression (check : Bool → String → IO Unit) (text : Boxed.Window → String)
     (play : Boxed.Window → String → IO Boxed.Window) (blank : Boxed.Window)
     (out : Option System.FilePath := none) : IO Unit := do
@@ -3329,6 +3500,7 @@ unsafe def smoke (rt : Run.Runtime) (give : Outside.Effects) (start : Boxed.Wind
   checkContextActions check play blank
   checkProjectionStarter check text play blank
   checkLayoutExpression check text play blank
+  checkComputedProjection rt check text play blank
   checkContainers check text play blank
   checkBlobs check text play blank
   checkCompletions check play blank
@@ -3765,7 +3937,7 @@ unsafe def main (args : List String) : IO Unit := do
     return ← checkLibraryAttach rt ((words[1]?.map System.FilePath.mk).getD ".lake/build/library-evidence")
   if words.head? == some "library-export-test" then
     return ← checkLibraryExport rt ((words[1]?.map System.FilePath.mk).getD ".lake/build/library-export-evidence")
-  if ["kind-test", "reorder-test", "context-test", "starter-test", "layout-test"].contains (words.headD "") then
+  if ["kind-test", "reorder-test", "context-test", "starter-test", "layout-test", "computed-projection-test"].contains (words.headD "") then
     let check (ok : Bool) (message : String) : IO Unit := unless ok do throw (IO.userError message)
     let play (w : Boxed.Window) (keys : String) : IO Boxed.Window := do
       let mut w := w.sent
@@ -3777,6 +3949,8 @@ unsafe def main (args : List String) : IO Unit := do
     let text (w : Boxed.Window) :=
       String.intercalate "\n" (w.presented.pieces.flatMap fun p => plainOf p.fitted.placed)
     let blank ← start
+    if words.head? == some "computed-projection-test" then
+      return ← checkComputedProjection rt check text play blank (words[1]?.map System.FilePath.mk)
     checkKindAuthoring check text play blank (words[1]?.map System.FilePath.mk)
     if words.head? != some "kind-test" then checkListReorder check play blank (words[1]?.map System.FilePath.mk)
     if ["context-test", "starter-test", "layout-test"].contains (words.headD "") then checkContextActions check play blank (words[1]?.map System.FilePath.mk)
