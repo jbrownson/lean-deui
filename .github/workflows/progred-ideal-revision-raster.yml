@@ -44,8 +44,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git hash-object --no-filters studies/progred-ideal-revision-raster/IdealRevisionRasterStudy.lean)" = "5450b9079d9f1f46366ba1fc89ad40f4d1382ea0"
-          test "$(git hash-object --no-filters studies/progred-ideal-revision-raster/run.sh)" = "9e4da15c9fab1ef174ae8e9d9ba13473e7347ecb"
+          test "$(git hash-object --no-filters studies/progred-ideal-revision-raster/IdealRevisionRasterStudy.lean)" = "df0a9a4158ad6f3013f2f61cda8d5024773d162a"
+          test "$(git hash-object --no-filters studies/progred-ideal-revision-raster/run.sh)" = "468bc1913e14a744cde8f8a77487a176e6f753a4"
           test "$(git hash-object --no-filters studies/progred-ideal-revision-raster/metrics.py)" = "9e05a2a4a7ce16d43f96257b13c65371b81bf337"
           test "$(git rev-parse ca0265a9cf6abdb3817b13a202ce2228d6e3418a^{tree})" = "f7e40e03e16d75e1d0e448262922366e5b7b8b31"
       - name: Correctness gate and independent performance eligibility

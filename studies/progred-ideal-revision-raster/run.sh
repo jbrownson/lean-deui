@@ -44,7 +44,7 @@ dd447f81e4f21a3224c22c783ed9ab69bbb6412c Progred/IdealTimelineRender.lean
 026b97a2f7b1040ff084e0ccdb1dbf68dafa3b47 scripts/native-macos-env.sh
 ea63213e4c017cf1b91a55a8b7bf439fd5cf6830 tests/fixtures/asymmetric-ideal.gid
 PINNED_FILES
-test "$(git -C "$repo" hash-object --no-filters "$study/IdealRevisionRasterStudy.lean")" = "5450b9079d9f1f46366ba1fc89ad40f4d1382ea0"
+test "$(git -C "$repo" hash-object --no-filters "$study/IdealRevisionRasterStudy.lean")" = "df0a9a4158ad6f3013f2f61cda8d5024773d162a"
 test ! -e "$work/Spike/IdealRevisionRasterStudy.lean"
 cp "$study/IdealRevisionRasterStudy.lean" "$work/Spike/IdealRevisionRasterStudy.lean"
 cat >> "$work/lakefile.lean" <<'TARGET'
@@ -54,7 +54,7 @@ lean_exe ideal_revision_raster_study where
   supportInterpreter := true
 TARGET
 test "$(git -C "$repo" hash-object --no-filters "$work/lakefile.lean")" = "8424b99ccfb32051b214e8677a3c289a6404ed99"
-test "$(git -C "$repo" hash-object --no-filters "$work/Spike/IdealRevisionRasterStudy.lean")" = "5450b9079d9f1f46366ba1fc89ad40f4d1382ea0"
+test "$(git -C "$repo" hash-object --no-filters "$work/Spike/IdealRevisionRasterStudy.lean")" = "df0a9a4158ad6f3013f2f61cda8d5024773d162a"
 printf 'Pinned source overlay and exact input blobs verified.\n'
 cd "$work"
 phase=dependencies

@@ -143,8 +143,8 @@ structure Delta where
   inserted : Option IdealTimeline.SequenceTree
   oldCount : Nat
   newCount : Nat
-  prefix : Nat
-  suffix : Nat
+  commonPrefix : Nat
+  commonSuffix : Nat
 
 def maxDelta : Nat := 256
 
