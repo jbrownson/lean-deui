@@ -23,7 +23,7 @@ cleanup() {
 trap cleanup EXIT
 test "$(uname -m)" = arm64
 test "$(git -C "$repo" rev-parse "$base^{tree}")" = "$tree"
-test "$(git -C "$repo" rev-parse HEAD^)" = "62df08cb89d894c36f3bea49514d13145e65ca22"
+test "$(git -C "$repo" rev-parse HEAD^)" = "51e202438083b4b98895b6d98dc67d8fd858180d"
 mkdir "$work/baseline" "$work/candidate"
 git -C "$repo" archive "$base" | tar -xf - -C "$work/baseline"
 git -C "$repo" archive HEAD | tar -xf - -C "$work/candidate"
@@ -50,7 +50,7 @@ while read -r sha path; do
   test "$(git -C "$repo" hash-object --no-filters "$work/candidate/$path")" = "$sha"
 done <<'CANDIDATE'
 50198e105d189242131526b6628f5dd8e99d2d50 Progred/IdealTimeline.lean
-6976b0fcc4012a9341a9b27af326fd7dc5933101 Progred/IdealTimelineRender.lean
+1a7dbaaa619746dc9e63c6dbe33470a6f5d8a90c Progred/IdealTimelineRender.lean
 a3cc2202f27ed11c9e0e84275acae9d39c8eb967 Progred/IdealLocality.lean
 5f4c4a313ad9fcb768e399ef7c497fe708f4e04a Progred/IdealRevision.lean
 ed568936ce51fb15c87b88a5428f65296e3d1212 Spike/IdealRevisionProductPerf.lean

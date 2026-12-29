@@ -217,14 +217,14 @@ def render (m : Memo) (r : Prelude.IdealTimelineRequest) (world : SweepRows)
       selected.visited.size == r.resolution*r.resolution &&
       selected.lights.size == r.resolution*r.resolution &&
       selected.certificates.valid (r.resolution*r.resolution))
-    let d ← if hit then
+    let plan : Option IdealRevision.Delta :=
+      if hit then
         if selected.completed == completed then none
         else IdealRevision.temporalDelta initial.scene selected.completed completed
       else if selected.completed == e.scene.count && completed == initial.scene.count &&
-          e.scene.count == initial.scene.count then
-        historyRevision.map (·.2)
-      else IdealRevision.delta (IdealRevision.selectedPrefix e.scene selected.completed)
-        (IdealRevision.selectedPrefix initial.scene completed)
+          e.scene.count == initial.scene.count then historyRevision.map (·.2)
+      else IdealRevision.delta (IdealRevision.selectedPrefix e.scene selected.completed) (IdealRevision.selectedPrefix initial.scene completed)
+    let d ← plan
     return (selected,d)
   let mut revisionHits := 0
   let mut temporalSelectedHits := 0
