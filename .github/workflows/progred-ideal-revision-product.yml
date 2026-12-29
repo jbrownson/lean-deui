@@ -47,7 +47,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git hash-object --no-filters studies/progred-ideal-revision-product/run.sh)" = "df1f54b21f3656744d652e2124062b66bdf2aa7e"
+          test "$(git hash-object --no-filters studies/progred-ideal-revision-product/run.sh)" = "496339d39d63eee679f36c5c5761ad0b7b08e903"
           summary="$RUNNER_TEMP/revision-product-metrics/summary.json"
           rc=0
           bash studies/progred-ideal-revision-product/run.sh "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "$summary" || rc=$?

@@ -180,6 +180,12 @@ def encodingGate : IO Unit := do
       check (IdealRevision.decode (encode coarse bits) == some (coarse,bits)) "Descriptor roundtrip failed"
   check (IdealRevision.decode (encode 0 0) == some (0,0) && IdealRevision.decode (encode 33 0) == some (33,0))
     "Initial-inside or no-hit encoding failed"
+  let negativeZero := Float.ofBits 0x8000000000000000
+  let packed := (IdealRevision.Packed.empty 2).set 0 (encode 33 0) negativeZero
+  check (packed.sameBitsAt 0 (encode 33 0) negativeZero &&
+    !packed.sameBitsAt 0 (encode 33 0) 0 &&
+    !packed.sameBitsAt 0 (encode 0 0) negativeZero)
+    "Conditional packed update must compare exact word and signed-zero bits"
 
 -- Mathematical geometry-only negative controls. Existing bounds must
 -- fail closed at exact contact (including signed-zero threshold), just
@@ -349,6 +355,11 @@ unsafe def gate : IO Unit := do
     check (repaired.memo.lastRevisionHits == res*res-1 && repaired.memo.lastMisses == 1)
       "Invalid sentinel reused across revision"
     verify r world k a repaired
+    let malformed := {selected with certificates := selected.certificates.set 0 (selected.certificates.wordAt 0) (Float.ofBits 0x7ff8000000000000)}
+    let (finiteRepair,_) ← productTimed r world k a {future.memo with selected := some malformed}
+    check (finiteRepair.memo.lastRevisionHits == res*res-1 && finiteRepair.memo.lastMisses == 1)
+      "Previously visited nonfinite threshold was retained"
+    verify r world k a finiteRepair
     let reordered ← checked (prepareWorldRows world.rows.reverse)
     let (globalResult,_) ← productTimed r reordered k a repaired.memo
     check (globalResult.memo.lastRevisionHits == 0 && globalResult.memo.lastTransferredIntervals == 0) "Unbounded geometry edit retained old selection"
@@ -372,7 +383,13 @@ unsafe def gate : IO Unit := do
     let draft ← checked draftAnswer
     if !draft.complete then
       verify r world k a draft false
-      let some editedAnswer ← IdealTimeline.render draft.memo r edited (some k) (draftOnly := true) (angles := a)
+      let some draftPixels := draft.memo.selected | throw (IO.userError "Missing partial selected payload")
+      let some unseen := draftPixels.visited.data.findIdx? (· == 0) | throw (IO.userError "Draft did not leave unvisited rays")
+      -- Seed bytes from the same owner may contain old/unvisited payload,
+      -- but the independent visited bit must prevent semantic reuse.
+      let poisoned := {draftPixels with certificates := draftPixels.certificates.set unseen (encode 0 0) (Float.ofBits 0x7ff8000000000000)}
+      let poisonedMemo := {draft.memo with selected := some poisoned}
+      let some editedAnswer ← IdealTimeline.render poisonedMemo r edited (some k) (draftOnly := true) (angles := a)
         | throw (IO.userError "Edited draft canceled")
       let editedDraft ← checked editedAnswer
       verify r edited k a editedDraft false

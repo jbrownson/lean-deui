@@ -225,6 +225,13 @@ def Packed.valid (p : Packed) (n : Nat) : Bool :=
 def Packed.wordAt (p : Packed) (i : Nat) : Nat :=
   p.words[2*i]!.toNat+256*p.words[2*i+1]!.toNat
 
+/-- Equality only; this is not a certificate validation. The renderer
+must establish current geometric owner and previous visited mask before
+using it to skip an already identical write. Float equality would erase
+the sign of zero, so compare the two binary64 words instead. -/
+def Packed.sameBitsAt (p : Packed) (i word : Nat) (threshold : Float) : Bool :=
+  p.wordAt i == word && p.thresholds[i]!.toBits == threshold.toBits
+
 def Packed.set (p : Packed) (i word : Nat) (threshold : Float) : Packed :=
   ⟨(p.words.set! (2*i) (word%256).toUInt8).set! (2*i+1) (word/256).toUInt8,
     p.thresholds.set! i threshold⟩

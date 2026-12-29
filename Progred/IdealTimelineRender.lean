@@ -183,7 +183,21 @@ def render (m : Memo) (r : Prelude.IdealTimelineRequest) (world : SweepRows)
   let clock ← IO.monoNanosNow
   let mut state := rasterState r camera
   let mut resumed := 0
-  let mut certificates := IdealRevision.Packed.empty (if retainRevision then r.resolution*r.resolution else 0)
+  -- Seed only an immutable packed payload with the exact same ray owner.
+  -- Its bytes are NOT a current certificate until the new raster visits
+  -- that pixel and computes/validates its own word, threshold and light.
+  -- A previously unvisited slot is always overwritten before visitation.
+  let seed : Option SelectedRaster := do
+    guard retainRevision
+    let e ← prior
+    let selected ← m.selected
+    guard (e.key.sameRayOwner key && selected.completed ≤ e.scene.count &&
+      selected.visited.size == r.resolution*r.resolution && selected.lights.size == r.resolution*r.resolution &&
+      selected.certificates.valid (r.resolution*r.resolution))
+    return selected
+  let mut certificates := match seed with
+    | some selected => selected.certificates
+    | none => IdealRevision.Packed.empty (if retainRevision then r.resolution*r.resolution else 0)
   if hit then
     if let some selected := m.selected then
       if selected.completed == completed && selected.visited.size == r.resolution*r.resolution &&
@@ -315,7 +329,17 @@ def render (m : Memo) (r : Prelude.IdealTimelineRequest) (world : SweepRows)
       if !finite threshold || light.any (fun l => !finite l.intensity || !finite l.glossy) then
         word := IdealRevision.unsupported
         threshold := 0
-      if retainRevision then certificates := certificates.set index word threshold
+      if retainRevision then
+        match seed with
+        | some old =>
+          -- This is an equality optimization after the new answer is
+          -- already known, never a decision to reuse an old ray. Invalid
+          -- or nonfinite answers above have been normalized to sentinel.
+          if old.visited[index]! != 1 then
+            certificates := certificates.set index word threshold
+          else if !certificates.sameBitsAt index word threshold then
+            certificates := certificates.set index word threshold
+        | none => certificates := certificates.set index word threshold
       let color := light.map (ProgressiveRaster.Lighting.shade state.kernel.base)
       state := {state with
         pixels := state.pixels.set! index color

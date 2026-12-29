@@ -184,16 +184,20 @@ def bendRows : List (List BallSweep) → Option (List (List BallSweep))
 
 def productTimed (r : Prelude.IdealTimelineRequest) (world : SweepRows)
     (k : Nat) (angles : OrbitAngles) (prior : IdealTimeline.Memo) :
-    IO (IdealTimeline.Rendered × Nat) := do
+    IO (IdealTimeline.Rendered × Nat × Nat) := do
   let t ← IO.monoNanosNow
-  let some result ← IdealTimeline.render prior r world (some k) (angles := angles) |
+  let first ← IO.mkRef (0 : Nat)
+  let reportPartial : Nat → Nat → ByteArray → IO Unit := fun _ _ _ => do
+    if (← first.get) == 0 then first.set (((← IO.monoNanosNow)-t)/1000)
+  let some result ← IdealTimeline.render prior r world (some k) (partialFrame := reportPartial) (angles := angles) |
     throw (IO.userError "Unexpected baseline product cancellation")
   let answer ← checked result
   check (answer.complete && answer.completed == k) "Product baseline not exact final selected time"
   let sealed ← IO.mkRef answer
   let stop ← IO.monoNanosNow
   let retained ← sealed.get
-  return (retained,(stop-t)/1000)
+  let firstUs ← first.get
+  return (retained,(stop-t)/1000,firstUs)
 
 
 
@@ -204,13 +208,13 @@ def pixelDiff (a b : ByteArray) : Nat :=
 
 def rowCase (label : String) (r : Prelude.IdealTimelineRequest) (world : SweepRows)
     (k : Nat) (angles : OrbitAngles) (before : IdealTimeline.Rendered) : IO IdealTimeline.Rendered := do
-  let (ans,us) ← productTimed r world k angles before.memo
+  let (ans,us,first) ← productTimed r world k angles before.memo
   let expected ← IO.mkRef (reference r world k angles)
   check (ans.bytes == (← expected.get)) "Product full reference differs"
   let n := r.resolution*r.resolution
   check (ans.memo.lastHits+ans.memo.lastMisses == n) "Incorrect selected-ray accounting"
   let changed := pixelDiff before.bytes ans.bytes
-  IO.println s!"METRIC {label} res={r.resolution} us={us} hits={ans.memo.lastHits} misses={ans.memo.lastMisses} changed={changed}"
+  IO.println s!"METRIC {label} res={r.resolution} us={us} hits={ans.memo.lastHits} misses={ans.memo.lastMisses} changed={changed} setup_us={ans.memo.setupNs/1000} raster_us={ans.memo.rasterNs/1000} first_partial_us={first}"
   return ans
 
 unsafe def authoredDocs : IO (Document × Document) := do
@@ -282,9 +286,9 @@ unsafe def perf : IO Unit := do
   let a : OrbitAngles := ⟨192,48⟩
   for res in [160,256] do
     let r := {cube with resolution := res}
-    let (before,cold) ← productTimed r world total a {}
+    let (before,cold,first) ← productTimed r world total a {}
     check (before.bytes == reference r world total a) "Original full product parity failed"
-    IO.println s!"METRIC cold res={res} us={cold} hits={before.memo.lastHits} misses={before.memo.lastMisses} changed=0"
+    IO.println s!"METRIC cold res={res} us={cold} hits={before.memo.lastHits} misses={before.memo.lastMisses} changed=0 setup_us={before.memo.setupNs/1000} raster_us={before.memo.rasterNs/1000} first_partial_us={first}"
     let newer ← rowCase "cube-local-ab" r edited total a before
     let _ ← rowCase "cube-local-ba" r edited total a before
     let _ ← rowCase "cube-local-undo" r world total a newer
@@ -293,10 +297,11 @@ unsafe def perf : IO Unit := do
     -- Multiple arbitrary/reverse time seeks from the changed product.
     -- Both previous and candidate perform exactly the same eight requests;
     -- no repeated-final benchmark or cache reset between them.
-    let mut scrubbing := newer
-    let queries := [("scrub-near",total-1),("scrub-back-row",total-72),("scrub-back-two-rows",total-144),("scrub-forward",total-10),("scrub-middle",total/2),("scrub-middle-next",total/2+1),("scrub-start",0),("scrub-return",total)]
-    for (label,k) in queries do
-      scrubbing ← rowCase label r edited k a scrubbing
+    let queries := [("near",total-1),("back-row",total-72),("back-two-rows",total-144),("forward",total-10),("middle",total/2),("middle-next",total/2+1),("start",0),("return",total)]
+    for series in ["scrub","scrub-repeat-a","scrub-repeat-b"] do
+      let mut scrubbing := newer
+      for (label,k) in queries do
+        scrubbing ← rowCase (series++"-"++label) r edited k a scrubbing
     let _ ← rowCase "same-key-material" {r with material := "Brass C360"} world total a before
     let half := total/2
     let atHalf ← rowCase "same-key-seek" r world half a before
@@ -321,7 +326,7 @@ unsafe def perf : IO Unit := do
   let nw ← checked (IdealTimeline.prepare rr)
   let a : OrbitAngles := ⟨-240,-88⟩
   let k := ow.sweeps.length
-  let (before,_) ← productTimed r ow k a {}
+  let (before,_,_) ← productTimed r ow k a {}
   let changed ← rowCase "asymmetric-local" rr nw k a before
   let _ ← rowCase "asymmetric-undo" r ow k a changed
   let some s := ow.sweeps.head? | throw (IO.userError "Missing asymmetric sweep")

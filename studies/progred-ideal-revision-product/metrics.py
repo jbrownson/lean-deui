@@ -2,13 +2,14 @@
 """Whitelist aggregate numeric records; no scene/graph/raw log escapes."""
 import json, pathlib, re, statistics, sys
 base, candidate, cert, rss, out = map(pathlib.Path,sys.argv[1:])
-case_re = re.compile(r"METRIC ([a-z-]+) res=(\d+) us=(\d+) hits=(\d+) misses=(\d+) changed=(\d+)")
+case_re = re.compile(r"METRIC ([a-z-]+) res=(\d+) us=(\d+) hits=(\d+) misses=(\d+) changed=(\d+) setup_us=(\d+) raster_us=(\d+) first_partial_us=(\d+)")
 editor_re = re.compile(r"EDITOR (asymmetric-(?:edit|undo)) res=(\d+) us=(\d+) hits=(\d+) misses=(\d+)")
 seekcert_re = re.compile(r"SEEKCERT res=(\d+) k=(\d+) transferred=(\d+) temporal_selected_hits=(\d+) ordinary_hits=(\d+) misses=(\d+)")
 history_re = re.compile(r"HISTORY res=(\d+) validated_intervals=(\d+) events=(\d+) transferred=(\d+) temporal_selected_hits=(\d+)")
 cert_re = re.compile(r"CERT payload=(\d+) intervals=(\d+) interval_metadata_logic=(\d+) res=(\d+) visited=(\d+) revision_hits=(\d+)")
 scrub = {"scrub-near","scrub-back-row","scrub-back-two-rows","scrub-forward","scrub-middle","scrub-middle-next","scrub-start","scrub-return"}
-cube = scrub | {"cold","cube-local-ab","cube-local-ba","cube-local-undo","post-edit-seek","post-edit-return","same-key-material","same-key-seek","same-key-seek-back","cube-future-insert","cube-future-delete","cube-global-reorder","camera-change","resolution-change","size-change"}
+scrub_repeats = [{f"scrub-repeat-{series}-{label.removeprefix('scrub-')}" for label in scrub} for series in ("a","b")]
+cube = scrub | scrub_repeats[0] | scrub_repeats[1] | {"cold","cube-local-ab","cube-local-ba","cube-local-undo","post-edit-seek","post-edit-return","same-key-material","same-key-seek","same-key-seek-back","cube-future-insert","cube-future-delete","cube-global-reorder","camera-change","resolution-change","size-change"}
 asym = {"asymmetric-local","asymmetric-undo","asymmetric-insert","asymmetric-delete","asymmetric-reorder"}
 def read_perf(path):
     rows,editor={},{}
@@ -17,16 +18,16 @@ def read_perf(path):
         if line.startswith("METRIC "):
             m=case_re.fullmatch(line)
             if not m: raise ValueError("invalid metric")
-            name,res,us,hits,misses,changed=m.groups()
-            res,us,hits,misses,changed=map(int,(res,us,hits,misses,changed))
+            name,res,us,hits,misses,changed,setup,raster,first=m.groups()
+            res,us,hits,misses,changed,setup,raster,first=map(int,(res,us,hits,misses,changed,setup,raster,first))
             # Both source requests resize to 96; duplicate named rows
             # distinguish by execution order rather than inventing resolution.
             key=(name,res)
             if key in rows and name=="resolution-change":
                 key=(name+"-second",res)
-            if key in rows or us<=0 or hits+misses!=res*res or changed>res*res:
+            if key in rows or us<=0 or hits+misses!=res*res or changed>res*res or setup+raster>us+2 or first>us:
                 raise ValueError("invalid metric account")
-            rows[key]=dict(name=key[0],res=res,us=us,hits=hits,misses=misses,changed=changed)
+            rows[key]=dict(name=key[0],res=res,us=us,hits=hits,misses=misses,changed=changed,setup_us=setup,raster_us=raster,first_partial_us=first)
         elif line.startswith("EDITOR ") and line!="EDITOR supersession-resize PASS":
             m=editor_re.fullmatch(line)
             if not m: raise ValueError("invalid editor metric")
@@ -87,6 +88,8 @@ def main():
         ratios={k:c[k,res]["us"]/b[k,res]["us"] for k in ("cold","same-key-material","same-key-seek","same-key-seek-back")}
         baseline_scrub=sum(b[x,res]["us"] for x in scrub)
         candidate_scrub=sum(c[x,res]["us"] for x in scrub)
+        baseline_series=[baseline_scrub]+[sum(b[x,res]["us"] for x in names) for names in scrub_repeats]
+        candidate_series=[candidate_scrub]+[sum(c[x,res]["us"] for x in names) for names in scrub_repeats]
         checks={
             "local_at_least_1_3x_prior_product":bc>=1.3*cc,
             "local_at_least_95pct_reuse":all(c[x,res]["hits"]>=.95*res*res and c[x,res]["changed"]>0 for x in local),
@@ -96,10 +99,11 @@ def main():
             # New row revision cannot inherit old temporal intervals. The
             # next seek may reconstruct them lazily; charge that work too.
             "arbitrary_reverse_scrub_total_not_slower":candidate_scrub<=baseline_scrub,
+            "three_scrub_series_median_not_slower":statistics.median(candidate_series)<=statistics.median(baseline_series),
             "low_res_first_post_edit_seek_warm":res!=160 or c["post-edit-seek",res]["us"]<=max(1.25*b["post-edit-seek",res]["us"],b["post-edit-seek",res]["us"]+20000),
             "edit_then_seek_return_total_not_slower":cc+c["post-edit-seek",res]["us"]+c["post-edit-return",res]["us"]<=bc+b["post-edit-seek",res]["us"]+b["post-edit-return",res]["us"],
         }
-        results.append(dict(res=res,baseline_local_median_us=bc,candidate_local_median_us=cc,speedup=bc/cc,same_key_ratios=ratios,baseline_scrub_total_us=baseline_scrub,candidate_scrub_total_us=candidate_scrub,checks=checks,passed=all(checks.values())))
+        results.append(dict(res=res,baseline_local_median_us=bc,candidate_local_median_us=cc,speedup=bc/cc,same_key_ratios=ratios,baseline_scrub_total_us=baseline_scrub,candidate_scrub_total_us=candidate_scrub,baseline_scrub_series_us=baseline_series,candidate_scrub_series_us=candidate_series,checks=checks,passed=all(checks.values())))
     editors_ok=all(ce[k]["hits"]>=.95*96*96 for k in ce)
     eligibility=all(x["passed"] for x in results) and editors_ok
     summary=dict(schema=1,source_base="dbdb83abd217cef74047ff34f2bb5b9ec0215dc9",correctness_passed=True,performance_eligible=eligibility,editor_reuse_passed=editors_ok,process_peak_rss_bytes=peak,results=results,baseline_rows=list(b.values()),candidate_rows=list(c.values()),baseline_editor=list(be.values()),candidate_editor=list(ce.values()),certificate_payloads=certs,history_verification=histories,selected_seek_certificates=seeks)

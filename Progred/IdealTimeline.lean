@@ -249,14 +249,18 @@ def anchorRecorded (scene : Scene) (base : Field) (o direction : Point)
       let mut lo := lower
       let mut hi := upper
       let mut bits := 0
-      for j in [:10] do
+      -- Before iteration j, bit = 2^j. Doubling does not change
+      -- trace sample/branch order or the little-endian decision word.
+      let mut bit := 1
+      for _ in [:10] do
         let middle := (lo+hi)/2
         let (mid,valid) ← classify scene base sample k interval middle
         interval := valid
         if mid then
           lo := middle
-          bits := bits+2^j
+          bits := bits+bit
         else hi := middle
+        bit := bit*2
       return (⟨interval,some ⟨sample lo,some (sample hi)⟩⟩,(i*1024+bits).toUInt16)
     upper := lower
   return (⟨interval,none⟩,33792)
@@ -284,12 +288,16 @@ def selectedAnchorRecorded (scene : Scene) (base : Field) (o direction : Point)
       let mut lo := lower
       let mut hi := upper
       let mut bits := 0
-      for j in [:10] do
+      -- Before iteration j, bit = 2^j. Doubling does not change
+      -- trace sample/branch order or the little-endian decision word.
+      let mut bit := 1
+      for _ in [:10] do
         let middle := (lo+hi)/2
         if ← inside middle then
           lo := middle
-          bits := bits+2^j
+          bits := bits+bit
         else hi := middle
+        bit := bit*2
       return (⟨interval,some ⟨sample lo,some (sample hi)⟩⟩,(i*1024+bits).toUInt16)
     upper := lower
   return (⟨interval,none⟩,33792)
