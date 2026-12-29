@@ -237,7 +237,9 @@ private unsafe def verifyAuthoritativeEdit (give : Outside.Effects) (files : Out
     "Actual Toolpaths authority did not open exactly"
   let toolModule ← get (LeanAuthoritative.decodeEditor tool.m.doc)
   check (toolModule.moduleName == `Progred.Toolpaths &&
-    toolModule.decoded.source.toUTF8 == (← IO.FS.readBinFile (ws.root / ".lake/build/gid-source/Progred/Toolpaths.lean"))) "Toolpaths source capture differs"
+    toolModule.decoded.source.toUTF8.data.toList == (← get (LeanData.exportBytes originalDoc)) &&
+    (← IO.FS.readBinFile (ws.root / ".lake/build/gid-direct-input/Progred/Toolpaths.lean.gid")) == toolOriginal &&
+    !(← (ws.root / ".lake/build/gid-source/Progred/Toolpaths.lean").pathExists)) "Toolpaths direct source authority differs"
   verifyEquationSource give tool out
   verifyMetadataFollow give tool out
   let paths ← get (LeanAuthoritative.editablePaths tool.m.doc)
@@ -1167,7 +1169,10 @@ private unsafe def verifyEquationSwaps (give : Outside.Effects) (work : NativeEq
   let toolPath := (ws.root / "Progred/Toolpaths.lean.gid").toString
   let originalGraph ← IO.FS.readFile toolPath
   let expectedDoc ← get (← GidText.parse originalGraph)
-  let original ← IO.FS.readBinFile (ws.root / ".lake/build/gid-source/Progred/Toolpaths.lean")
+  let original : ByteArray := ⟨(← get (LeanData.exportBytes expectedDoc)).toArray⟩
+  check (!(← (ws.root / ".lake/build/gid-source/Progred/Toolpaths.lean").pathExists) &&
+    (← IO.FS.readBinFile (ws.root / ".lake/build/gid-direct-input/Progred/Toolpaths.lean.gid")) == originalGraph.toUTF8)
+    "Equation swap must open the actual direct-compiled Toolpaths authority"
   let chooser ← chooseMenu give initial .sourceWorkspace
   let picker ← if (← browser chooser).view == .sourceWorkspacePath then enterPath give chooser ws.root.toString
     else if chooser.m.sourceFolder == some ws.root.toString then pure chooser
@@ -1500,7 +1505,8 @@ private unsafe def verifyTermSplices (give : Outside.Effects) (work : NativeEqua
   let originalDoc ← get (← GidText.parse (← IO.FS.readFile path))
   let original : ByteArray := ⟨(← get (LeanData.exportBytes originalDoc)).toArray⟩
   check (!(← (ws.root / "Progred/Scrub.lean").pathExists) &&
-    original == (← IO.FS.readBinFile (ws.root / ".lake/build/gid-source/Progred/Scrub.lean")))
+    !(← (ws.root / ".lake/build/gid-source/Progred/Scrub.lean").pathExists) &&
+    originalGraph == (← IO.FS.readBinFile (ws.root / ".lake/build/gid-direct-input/Progred/Scrub.lean.gid")))
     "Term splice fixture must be the actual sole-authority Scrub graph"
   let chooser ← chooseMenu give initial .sourceWorkspace
   let picker ← if (← browser chooser).view == .sourceWorkspacePath then enterPath give chooser ws.root.toString

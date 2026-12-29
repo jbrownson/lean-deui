@@ -1,0 +1,74 @@
+name: Isolated generalized direct GID compiler gates
+on:
+  push:
+    branches: [dot/general-direct-gid]
+permissions:
+  contents: read
+# Fail early before scheduling four independent production-sized builds.
+# Compiler-only evidence contains hashes/timings, never graph or build files.
+jobs:
+  compiler:
+    if: github.ref == 'refs/heads/dot/general-direct-gid'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      LEAN_NUM_THREADS: "2"
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - name: Host prerequisites
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends build-essential zstd libharfbuzz-dev libicu-dev pkg-config
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/lean-4.34.0-linux.tar.zst
+          key: lean-native-caaa98356098c85dc0fcbbd28e1ec66f39eb6551829972b752ff20e1286b646b
+      - name: Verify exact official Lean toolchain
+        run: |
+          set -euo pipefail
+          test "$(cat lean-toolchain)" = 'leanprover/lean4:v4.34.0'
+          archive="$RUNNER_TEMP/lean-4.34.0-linux.tar.zst"
+          if [ ! -f "$archive" ]; then
+            curl --fail --location --retry 3 https://github.com/leanprover/lean4/releases/download/v4.34.0/lean-4.34.0-linux.tar.zst --output "$archive"
+          fi
+          echo "caaa98356098c85dc0fcbbd28e1ec66f39eb6551829972b752ff20e1286b646b  $archive" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/lean-native"
+          tar --zstd -xf "$archive" -C "$RUNNER_TEMP/lean-native" --strip-components=1
+          "$RUNNER_TEMP/lean-native/bin/lean" --version | grep -F 'version 4.34.0'
+          echo "$RUNNER_TEMP/lean-native/bin" >> "$GITHUB_PATH"
+      - name: Exact route policy and all eight actual compiler artifacts
+        run: |
+          set -euo pipefail
+          python3 studies/ci-routing/test-native-first.py
+          mkdir -p general-direct-evidence
+          git rev-parse HEAD > general-direct-evidence/source-commit.txt
+          python3 -u tests/repository_direct_parity.py --compiler-only --out "$PWD/.lake/build/direct-early-parity"
+          cp .lake/build/direct-early-parity/verified.json general-direct-evidence/compiler-parity.json
+          cp .lake/build/direct-early-parity/timings.json general-direct-evidence/compiler-timings.json
+          git diff --exit-code
+      - uses: actions/upload-artifact@v4
+        with:
+          name: general-direct-compiler-acceptance
+          path: |
+            general-direct-evidence/source-commit.txt
+            general-direct-evidence/compiler-parity.json
+            general-direct-evidence/compiler-timings.json
+          if-no-files-found: error
+          retention-days: 7
+  native-cam:
+    needs: compiler
+    if: github.ref == 'refs/heads/dot/general-direct-gid'
+    uses: ./.github/workflows/progred-native-cam.yml
+  authoritative:
+    needs: compiler
+    if: github.ref == 'refs/heads/dot/general-direct-gid'
+    uses: ./.github/workflows/progred-lean-authoritative.yml
+  macos:
+    needs: compiler
+    if: github.ref == 'refs/heads/dot/general-direct-gid'
+    uses: ./.github/workflows/progred-native-macos.yml
+  build-perf:
+    needs: compiler
+    if: github.ref == 'refs/heads/dot/general-direct-gid'
+    uses: ./.github/workflows/progred-native-build-perf.yml

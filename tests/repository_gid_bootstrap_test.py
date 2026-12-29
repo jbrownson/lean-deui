@@ -22,6 +22,7 @@ SOURCE = ROOT / "Progred"
 SCRUB = SOURCE / "Scrub.lean.gid"
 COMPLETION = SOURCE / "Completion.lean.gid"
 GENERATED = BUILD / "gid-source/Progred"
+SNAPSHOTS = BUILD / "gid-direct-input/Progred"
 LIB = BUILD / "lib/lean"
 EXE = BUILD / "bin"
 
@@ -84,7 +85,8 @@ def check(out):
         g = SOURCE / (mod + ".lean.gid")
         exported = out / (mod + ".lean")
         rec.run("export-" + mod, [cli, "export", g, exported])
-        assert exported.read_bytes() == (GENERATED / exported.name).read_bytes()
+        assert not (GENERATED / exported.name).exists()
+        assert (SNAPSHOTS / (mod + ".lean.gid")).read_bytes()==g.read_bytes()
         rec.run("direct-check-" + mod, [cli, "check", g, "--trusted"])
     # Independently ordinary Lean must consume native compiler artifacts and
     # the two directly checked GID artifacts without the generated text.
@@ -119,32 +121,36 @@ open Progred
     dependent = LIB / "Progred/Display.olean"
     unrelated = LIB / "Progred/CAD.olean"
     ccode = BUILD / "ir/Progred/Scrub.c"
-    generated = GENERATED / "Scrub.lean"
-    receipt = generated.with_suffix(generated.suffix + ".seal")
+    virtual = GENERATED / "Scrub.lean"
+    snapshot = SNAPSHOTS / "Scrub.lean.gid"
+    canonical = snapshot.with_suffix(snapshot.suffix + ".canonical")
+    header = snapshot.with_suffix(snapshot.suffix + ".header.json")
+    receipt = header.with_suffix(header.suffix + ".seal")
     warm_targets = ["lake", "build", "repository_scrub_probe",
                     "+Progred.Display:olean"]
-    warm = {p: stamp(p) for p in [olean, dependent, unrelated, ccode, native, generated]}
+    artifact_paths = [olean, dependent, unrelated, ccode, native]
+    warm = {p: stamp(p) for p in [*artifact_paths, snapshot, canonical, header, receipt]}
     rec.run("warm-noop", warm_targets)
     assert all(stamp(p) == before for p, before in warm.items()), "No-op rebuilt artifacts"
-    original_source = generated.read_bytes()
+    original_source = (out / "Scrub.lean").read_bytes()
+    assert not virtual.exists() and snapshot.read_bytes()==graph_bytes
     try:
-        # A manually changed ignored file must automatically be repaired
-        # from graph authority even when all ordinary Lake traces are warm.
-        generated.write_bytes(original_source + b"\nTHIS_IS_NOT_LEAN\n")
+        # Repair the exact raw snapshot and its receipt, not text source.
+        snapshot.write_bytes(graph_bytes + b"\nINVALID GID\n")
         rec.run("tampered-intermediate", warm_targets)
-        assert generated.read_bytes() == original_source
-        assert all(stamp(p) == warm[p] for p in [olean, dependent, unrelated, ccode, native])
-        # A missing receipt also regenerates from the trusted graph.
+        assert snapshot.read_bytes()==graph_bytes and not virtual.exists()
+        assert all(stamp(p)==warm[p] for p in artifact_paths)
         receipt.unlink()
         rec.run("missing-receipt", warm_targets)
-        assert generated.read_bytes() == original_source
-        assert all(stamp(p) == warm[p] for p in [olean, dependent, unrelated, ccode, native])
-        # Pure GID formatting change regenerates the exact same source,
-        # not the stock Lean compiler artifacts or their importers.
+        assert snapshot.read_bytes()==graph_bytes and not virtual.exists()
+        assert all(stamp(p)==warm[p] for p in artifact_paths)
+        # The raw bytes change; the validated canonical whole graph and
+        # module artifacts must not change, including their timestamps.
         atomically(SCRUB, graph_bytes + b"\n")
         rec.run("format-only", warm_targets)
-        assert generated.read_bytes() == original_source
-        assert all(stamp(p) == warm[p] for p in [olean, dependent, unrelated, ccode, native])
+        assert snapshot.read_bytes()==graph_bytes+b"\n" and not virtual.exists()
+        assert stamp(canonical)==warm[canonical]
+        assert all(stamp(p)==warm[p] for p in artifact_paths)
 
         # The exact graph written by the real editor must change the
         # ordinary compiler and linked behavior, with the actual import
@@ -152,9 +158,11 @@ open Progred
         edited = out / "editor/Scrub.edited.lean.gid"
         atomically(SCRUB, edited.read_bytes())
         rec.run("real-graph-edit-build", warm_targets)
-        assert generated.read_bytes() == original_source.replace(b"< 9 then", b"< 16 then")
-        (out / "Scrub-edited.lean").write_bytes(generated.read_bytes())
-        for a,b,label in [(original_source, generated.read_bytes(), "exported-Lean"),
+        assert snapshot.read_bytes()==edited.read_bytes() and not virtual.exists()
+        rec.run("export-built-edit", [cli,"export",SCRUB,out/"Scrub-edited.lean"])
+        edited_source=(out/"Scrub-edited.lean").read_bytes()
+        assert edited_source==original_source.replace(b"< 9 then", b"< 16 then")
+        for a,b,label in [(original_source, edited_source, "exported-Lean"),
                           (graph_bytes, edited.read_bytes(), "actual-GID")]:
             delta = "".join(difflib.unified_diff(a.decode().splitlines(keepends=True),
                 b.decode().splitlines(keepends=True), fromfile="before", tofile="after"))
@@ -197,10 +205,10 @@ open Progred
             twin.unlink(missing_ok=True)
         atomically(SCRUB, completion_bytes)
         rec.run("wrong-module-identity", warm_targets, expected="logical module does not match Lake target")
-        assert not generated.exists(), "Failed export retained old source intermediate"
+        assert not virtual.exists(), "Failed direct input left ordinary source"
         atomically(SCRUB, b"not an authoritative GID")
-        rec.run("malformed-graph", warm_targets, expected="gid-source")
-        assert not generated.exists(), "Malformed authority retained old source intermediate"
+        rec.run("malformed-graph", warm_targets, expected="gid-direct-header")
+        assert not virtual.exists(), "Malformed direct authority left ordinary source"
         SCRUB.unlink()
         rec.run("missing-authority", warm_targets, expected="Scrub.lean")
     finally:
@@ -211,10 +219,12 @@ open Progred
         rec.run("restored-build", ["lake", "build", "repository_scrub_probe", "Progred"])
         rec.run("native-restored", [native, "original"])
         assert {p.name: digest(p) for p in [SCRUB, COMPLETION]} == original_hashes
-    assert generated.read_bytes() == original_source
+    assert snapshot.read_bytes()==graph_bytes and not virtual.exists()
+    rec.run("export-restored", [cli,"export",SCRUB,out/"Scrub-restored.lean"])
+    assert (out/"Scrub-restored.lean").read_bytes()==original_source
     (out / "verified.json").write_text(json.dumps({
         "verified": True, "modules": original_hashes,
-        "generated_source_sha256": digest(generated),
+        "source_sha256": hashlib.sha256(original_source).hexdigest(),
         "graph_edit": "Scrub.advance threshold 9 -> 16 -> 9",
     }, indent=2) + "\n")
     print("Repository GID source authority, native linked behavior, edit/restore, and stale input guards passed.")

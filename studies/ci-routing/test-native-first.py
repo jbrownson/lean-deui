@@ -89,7 +89,7 @@ def main():
       ("tests/runtime_layout_test.sh",{"authoritative"},False),
       ("tests/native_lean_export.sh",{"authoritative"},False),
       ("tests/repository_colors_bootstrap_test.py",{"authoritative"},False),
-      ("tests/repository_colors_direct_parity.py",{"authoritative"},False),
+      ("tests/repository_direct_parity.py",{"authoritative"},False),
       ("studies/progred-direct-frontend/normal.sh",{"authoritative"},False),
       ("tests/repository_geometry_bootstrap_test.py",{"authoritative"},False),
       ("tests/repository_leanimport_bootstrap_test.py",{"authoritative"},False),
@@ -132,6 +132,18 @@ def main():
     reader=(ROOT/".github/workflows/progred-wasm-source-reader.yml").read_text()
     assert "'examples/fidget-cube.gid'" not in reader
     assert "'studies/wasm-port/recovery/source-reader-compatibility.py'" in reader
+    # The generalized compiler's private release branch must not schedule
+    # browser deployment or the four production-sized jobs before success.
+    wrapper=(ROOT/".github/workflows/progred-general-direct-gid.yml").read_text()
+    assert "branches: [dot/general-direct-gid]" in wrapper
+    assert "--compiler-only" in wrapper and wrapper.count("needs: compiler")==4
+    assert "progred-wasm" not in wrapper and "deploy" not in wrapper
+    for workflow in ("progred-native-cam.yml","progred-lean-authoritative.yml",
+                     "progred-native-macos.yml","progred-native-build-perf.yml"):
+        body=(ROOT/".github/workflows"/workflow).read_text()
+        assert f"uses: ./.github/workflows/{workflow}" in wrapper
+        assert "refs/heads/dot/general-direct-gid" in body
+        assert "refs/heads/dot/direct-native-release" in body
     print(f"Native-first exact Git-diff route policy PASS ({len(cases)+2} events); Mac and dedicated browser triggers checked.")
 
 if __name__=="__main__":main()

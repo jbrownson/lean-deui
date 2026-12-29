@@ -50,35 +50,42 @@ native backend. A restricted staged root from the remaining ordinary Lean
 bootstrap island must pass independent stored-Syntax checking and reproduce
 its own source before downstream GID builds can succeed.
 
-**Colors** now takes the full stored-Syntax path in an ordinary native
-Lake build. There is no generated ordinary Colors source to compile.
-The direct frontend checks the actual header, logical module, source-backed
-tokens and compiler Syntax, elaborates them through the pinned Lean
-compiler with Lake's actual module setup and emits ordinary `.olean`,
-`.ilean` and C artifacts. The standard native object/link facets and
-ordinary downstream imports consume these artifacts. A read-only build
-snapshot and local integrity receipts reside under the ignored Lake
-build directory. Invalid edited Syntax fails the build with the graph
-path and real decoded Lean source range and owning graph anchor when
-available. These are not line or byte offsets into the serialized GID.
+All ordinary nonseed compiler GID modules use one direct stored-Syntax
+path in a normal native Lake build. The current eight are Colors, Scrub,
+Completion, OrbitCamera, Toolpaths, LeanImport, KindAuthoring and
+ProjectionStarter. There is no generated ordinary source for these
+modules. The direct frontend checks the logical module, canonical package
+authority path, byte-identical GID snapshot, actual header, source-backed
+tokens and compiler Syntax; it elaborates through the pinned Lean
+compiler using Lake's actual ModuleSetup and emits ordinary .olean,
+.ilean and C artifacts. The normal native object/link facets and ordinary
+downstream imports consume those artifacts. Invalid edited Syntax
+fails with the actual graph path, decoded Lean source range and owning
+graph anchor when available, not serialized GID offsets.
 
-The other eight graph-authoritative modules still use the checked staged
-exporter to produce exact text in the ignored `.lake/build/gid-source/Progred/`
-directory, then use the ordinary Lean text frontend. This is a compiler
-interchange intermediate, not an editable or independent source of truth.
-Conflicting sibling `.lean` and `.lean.gid` files, invalid graphs and wrong
-module names fail before successful compilation. A missing graph is never
-replaced by an old source intermediate.
+The sole explicit exception is LeanBuildMain, the real Stage1 exporter
+root: Stage0's bounded textual validator still produces only that root's
+exact compiler interchange source. The verified Stage1 gate is a required
+dependency before every other direct GID header/cache/compilation can
+succeed. The current textual validator/driver import closure is checked
+before its executable facets can be scheduled, so a premature conversion
+cannot recursively fetch itself. Ordinary text modules continue to use
+stock Lake. Conflicting sibling authorities (including dangling links),
+wrong logical module, noncanonical paths, unsupported CLI or module-system
+output, and invalid graphs fail closed; missing GIDs never reuse an old
+ordinary intermediate.
 
-A no-op build does not re-export or recompile. A graph-format-only edit
-on the text-interchange path re-exports identical bytes without re-elaboration;
-the direct Colors path conservatively rechecks raw graph bytes and re-elaborates
-when they change, while preserving unchanged downstream artifacts.
-Missing or corrupt direct snapshots, receipts or artifacts are repaired
-from the actual authority and verified input data. New semantic source
-edits rebuild affected module artifacts and importers. All build
-artifacts live under Lake's ignored build directory; `lake clean` removes
-them. Normal `make run` needs no new launch flags or compiler installation.
+The ignored direct input cache binds exact raw GID, header and canonical
+whole-graph bytes in a receipt. The canonical representation is validated
+by an exact root/cell roundtrip, not an ordinary source-text hash. A
+format-only/alias spelling change rechecks and rebinds the raw snapshot,
+but the semantic input trace and all compiler and downstream artifacts
+remain reusable when the exact graph is unchanged. More general graph
+metadata changes conservatively invalidate the graph trace. Missing or
+corrupt receipts, raw/canonical snapshots and artifacts are repaired or
+rejected; no-op builds do not re-elaborate. Semantic edits rebuild affected
+module artifacts and importers. Build artifacts remain under the ignored
+Lake build directory; normal make run needs no new launch flags.
 
 To review, share, or use a regular Lean tool on one of the modules, export
 to a separate path. The command refuses to overwrite an existing output.
@@ -93,18 +100,17 @@ trusted GID frontend:
     .lake/build/bin/progred_lean check Progred/Completion.lean.gid --trusted
 
 The direct CLI check and compile use actual stored Lean Syntax, not
-exported text. The full Colors native build also uses that encoding and
-ordinary artifact consumers. Independent native regression compares the
-same module's explicit ordinary text frontend against its direct native
-artifacts and linked behavior. This is a deliberately scoped legacy
-module integration, not arbitrary full Lean source support or complete
-self-hosting. Module-system output, LLVM backend and extra Lean CLI
-arguments are rejected rather than silently ignored by the scoped
-direct path. It uses a conservative local artifact cache, not a global
-Lake/toolchain patch or a claim of remote cache support. Filename-dependent
-metaprograms have not been generalized. Broader direct native compilation
-must preserve exact module setup, imports, diagnostics and incremental
-behavior for each additional module.
+exported text. The generalized native route uses the same encoding and
+ordinary artifact consumers. The independent parity gate checks all
+eight module artifacts against explicit private stock synchronous
+compilation with their actual Lake setup, replays the native object
+commands and representative native links, and separately measures raw
+header validation and canonical graph serialization/roundtrip. This
+scoped route is limited to ordinary legacy non-LLVM modules without
+extra Lean CLI arguments. It is not a claim of all Lean module-system
+features or fully self-hosting the remaining textual seed. It uses a
+conservative local cache, not remote cache support or a toolchain patch;
+filename-dependent metaprograms remain outside the validated scope.
 
 ## Acceptance and next migration steps
 
@@ -250,3 +256,20 @@ native linked result, and restores the original GID files. This is a CI
 test, not a new step of ordinary builds, and it does not recapture the
 implementation. The remaining editor and compiler bootstrap work is
 still substantial.
+
+### Isolated generalized direct compiler acceptance
+
+The isolated `dot/general-direct-gid` candidate first runs the exact native
+compiler route on all eight current nonseed GID modules, comparing each
+actual Lake artifact against independent ordinary stock and direct-repeat
+artifacts. Only on success do the four unchanged native product gates fan
+out (Linux authoritative, Mac, CAD/CAM and build scaling). Full parity
+also requests the public Lake `c.o.export` facet explicitly for every
+module, and checks linked products, corruption and incremental behavior.
+The early evidence artifact contains the commit, hashes and timings only;
+no raw authority, exported source or native binary is uploaded. The
+compiler-only gate may be exercised in a disposable checkout with:
+
+    python3 tests/repository_direct_parity.py --compiler-only --out "$PWD/.lake/build/direct-early-parity"
+
+Actual pass/timing evidence is required before promoting a candidate.

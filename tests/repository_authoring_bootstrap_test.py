@@ -33,6 +33,8 @@ modules = ("KindAuthoring","ProjectionStarter")
 gid = {m: root / f"Progred/{m}.lean.gid" for m in modules}
 original = {m: p.read_bytes() for m,p in gid.items()}
 generated = {m: build / "gid-source/Progred" / (m+".lean") for m in modules}
+snapshots = {m: build / "gid-direct-input/Progred" / (m+".lean.gid") for m in modules}
+canonical = {m: p.with_suffix(p.suffix+".canonical") for m,p in snapshots.items()}
 sha = lambda data: hashlib.sha256(data).hexdigest()
 assert all(not p.with_suffix("").exists() for p in gid.values()), "Unexpected text twin"
 others = {p: p.read_bytes() for p in (root / "Progred").glob("*.lean.gid") if p not in gid.values()}
@@ -109,10 +111,11 @@ def independent(label, edited):
         shutil.rmtree(direct)
 
 run("gid-original-build", targets)
-old = {m: generated[m].read_bytes() for m in modules}
+old = {}
 for m in modules:
     run("export-"+m, [cli,"export",gid[m],out/(m+"-original.lean")])
-    assert (out/(m+"-original.lean")).read_bytes() == old[m]
+    old[m]=(out/(m+"-original.lean")).read_bytes()
+    assert snapshots[m].read_bytes()==original[m] and not generated[m].exists()
     run("export-edited-"+m, [cli,"export",physical/(m+"-edited.lean.gid"),out/(m+"-edited.lean")])
     assert (out/(m+"-edited.lean")).read_bytes() == (physical/(m+"-edited-export.lean")).read_bytes()
 unchanged_protected()
@@ -128,12 +131,15 @@ try:
                     "play": play, "unrelated": lib/"Progred/Colors.olean",
                     "stage0": exe/"gid_seed_export", "stage1": exe/"gid_build_export"})
     original_stamps = {k: stamp(p) for k,p in tracked.items()}
+    canonical_before={m:stamp(p) for m,p in canonical.items()}
     run("no-op", targets)
     assert all(stamp(p) == original_stamps[k] for k,p in tracked.items())
     for m in modules:
         install(gid[m], gid[m].read_bytes()+b"\n")
     run("format-only", targets)
     assert all(stamp(p) == original_stamps[k] for k,p in tracked.items())
+    assert all(snapshots[m].read_bytes()==gid[m].read_bytes() and not generated[m].exists()
+        and stamp(canonical[m])==canonical_before[m] for m in modules)
     for m in modules:
         install(gid[m], original[m])
     subs = {"KindAuthoring": (b"fields.size != 0", b"fields.size != 1"),
@@ -151,7 +157,9 @@ try:
     for k in ["unrelated","stage0","stage1"]:
         assert stamp(tracked[k]) == original_stamps[k]
     for m,(before,after) in subs.items():
-        assert (build/"gid-source/Progred"/(m+".lean")).read_bytes() == old[m].replace(before,after)
+        assert snapshots[m].read_bytes()==gid[m].read_bytes() and not generated[m].exists()
+        run("export-built-edit-"+m, [cli,"export",gid[m],out/(m+"-built-edit.lean")])
+        assert (out/(m+"-built-edit.lean")).read_bytes() == old[m].replace(before,after)
     unchanged_protected()
 finally:
     # Restore both real authorities even if compiler or behavior checks fail.
@@ -161,7 +169,10 @@ finally:
     run("restore-gid-build", targets)
     run("restored-native-linked", [native,"--authoring-linked-probe","original","gear: "])
 assert all(gid[m].read_bytes() == original[m] and not gid[m].with_suffix("").exists() for m in modules)
-assert all(generated[m].read_bytes() == old[m] for m in modules)
+for m in modules:
+    assert snapshots[m].read_bytes()==original[m] and not generated[m].exists()
+    run("export-restored-"+m, [cli,"export",gid[m],out/(m+"-restored.lean")])
+    assert (out/(m+"-restored.lean")).read_bytes()==old[m]
 unchanged_protected()
 (out/"verified.txt").write_text("true\n")
 print("Both tracked authoring implementation GIDs verified through actual physical native edits, direct/stock compiler routes, linked behavior, and exact restoration.")

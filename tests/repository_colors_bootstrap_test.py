@@ -83,7 +83,7 @@ try:
  install(old+b'\n')
  run('format-only',targets)
  assert all(stamp(paths[n])==baseline[n] for n in ('object','native','importer','unrelated'))
- assert all(stamp(paths[n])[0]==baseline[n][0] for n in ('colors','ilean','C'))
+ assert all(stamp(paths[n])==baseline[n] for n in ('colors','ilean','C','attempts'))
  assert explicit_source('format')==base_source
  assert snapshot.read_bytes()==old+b'\n'
  install(edited)
