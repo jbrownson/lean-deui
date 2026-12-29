@@ -23,7 +23,7 @@ cleanup() {
 trap cleanup EXIT
 test "$(uname -m)" = arm64
 test "$(git -C "$repo" rev-parse "$base^{tree}")" = "$tree"
-test "$(git -C "$repo" rev-parse HEAD^)" = "$base"
+test "$(git -C "$repo" rev-parse HEAD^)" = "9addee7567b7c8600cc4e7b9ab81ad79f6c9fc41"
 mkdir "$work/baseline" "$work/candidate"
 git -C "$repo" archive "$base" | tar -xf - -C "$work/baseline"
 git -C "$repo" archive HEAD | tar -xf - -C "$work/candidate"
@@ -53,7 +53,7 @@ done <<'CANDIDATE'
 a8f41607998a3b61bf18b5055c6d882329144bb9 Progred/IdealTimelineRender.lean
 a3cc2202f27ed11c9e0e84275acae9d39c8eb967 Progred/IdealLocality.lean
 1ff2ce3f78991650d94dc0b56c68e70b65bc2cf0 Progred/IdealRevision.lean
-11759348f45c82b47e021f1da81a4d30239b2a92 Spike/IdealRevisionProductPerf.lean
+1eba65ef4fecfb032329ce0600faab6561f290ea Spike/IdealRevisionProductPerf.lean
 0890cf7f480c7c92a723a3a043d3b298a3ffc6b6 Spike/IdealRevisionProductCheck.lean
 641128d45ff10dde01318263edc22f1335621699 lakefile.lean
 f9ce646d78d9d05ded353c315b25eaed30195f5c studies/progred-ideal-revision-product/metrics.py

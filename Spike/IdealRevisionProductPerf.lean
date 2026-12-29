@@ -158,7 +158,7 @@ open CAD CAD.IdealSweep
   return StockRender.rgba out
 
 
-def samePoint (a b : Point) : Bool :=
+def samePoint (a b : CAD.Point) : Bool :=
   a.x.toBits == b.x.toBits && a.y.toBits == b.y.toBits && a.z.toBits == b.z.toBits
 
 def sameSweep (a b : Option BallSweep) : Bool :=
