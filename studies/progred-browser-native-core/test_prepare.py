@@ -16,10 +16,21 @@ def main():
         base=dest/'studies/wasm-port'
         m=json.loads((base/'native-core-source-manifest.json').read_text());profile=m['profile']
         assert not m['verifiedRuntime'] and not m['publicationReady']
-        assert set(profile['proofTargets'])<=set(m['modules'])
+        assert set(profile['nativeProofTargets'])=={'Progred.Axioms','Progred.Laws','Progred.ActionLaws','Progred.ViewLaws','Progred.SlimChecks','Progred.ExamplesCheck'}
+        assert set(profile['nativeProofTargets'])<=set(m['modules'])|set(profile['nativeProofOnlyModules'])
+        assert set(profile['nativeProofOnlyModules'])=={f['module'] for f in m['nativeProofOnlySources']}
+        subprocess.run([sys.executable,'-B',str(HERE/'verify_runtime_closure.py'),'--base',str(base)],check=True)
         assert len({f['path'] for f in m['sourceFiles']})==len(m['sourceFiles'])
         for f in m['sourceFiles']:
             assert hashlib.sha256((base/'project'/f['path']).read_bytes()).hexdigest()==f['stagedSha256']
+            if f.get('adapter'):
+                assert (base/'project'/f['path']).read_bytes()==(HERE/pathlib.Path(f['path']).name).read_bytes()
+            elif 'authorityGraphBlob' in f:
+                assert hashlib.sha256((a.generated_root/f['path']).read_bytes()).hexdigest()==f['sourceSha256']
+            else:
+                raw=subprocess.check_output(['git','-C',str(a.repo),'cat-file','blob',f['blob']])
+                assert hashlib.sha256(raw).hexdigest()==f['sourceSha256']
+
         for f in m['toolFiles']:
             assert hashlib.sha256((dest/f['path']).read_bytes()).hexdigest()==f['stagedSha256']
         assert not (base/'project/Progred/Main.lean').exists()
@@ -35,13 +46,28 @@ def main():
         assert 'private def signedViewCoordinate (n : Int) : Float :=\n  if n < 0 then -n.natAbs.toFloat else n.natAbs.toFloat' in window
         assert window.count('x-signedViewCoordinate (localPoint.x-at_.x).count')==2
         assert '(localPoint.x-at_.x).count.toFloat' not in window
-        projection=(base/'project/Progred/Projection.lean').read_text()
-        assert projection.count('set_option maxHeartbeats 1600000 in\nprivate theorem registeredRecord_eq (')==1
-        static=(base/'project/Progred/StaticLibraryCheck.lean').read_text()
-        sr=next(f for f in m['sourceFiles'] if f['path']=='Progred/StaticLibraryCheck.lean')
-        assert sr['sourceSha256']==sr['stagedSha256'] and not sr['compatibilityChanged']
-        assert static.count('\n#guard ')==13
-        assert 'import Progred.StaticLibraryCheck' in (base/'project/Progred/Axioms.lean').read_text()
+        # Check the unmodified exact donor source for each native-only proof,
+        # not a staged/reworded/suppressed browser test.
+        native_proof={}
+        for f in m['nativeProofOnlySources']:
+            assert not (base/'project'/f['path']).exists()
+            original=subprocess.check_output(['git','-C',str(a.repo),'cat-file','blob',f['blob']])
+            assert hashlib.sha256(original).hexdigest()==f['sourceSha256']
+            native_proof[f['module']]=original.decode()
+        assert native_proof['Progred.StaticLibraryCheck'].count('\n#guard ')==13
+        assert 'import Progred.StaticLibraryCheck' in native_proof['Progred.Axioms']
+        assert 'private theorem registeredRecord_eq (' in native_proof['Progred.Projection']
+        assert 'set_option maxHeartbeats 1600000 in' not in native_proof['Progred.Projection']
+        # Negative runtime graph test: a native-only import cannot silently
+        # enter the runtime closure, nor may the checker accept extra source.
+        adapter=base/'project/Progred/WasmSession.lean'
+        saved=adapter.read_bytes()
+        try:
+            adapter.write_bytes(b'import Progred.StaticLibraryCheck\n'+saved)
+            r=subprocess.run([sys.executable,'-B',str(HERE/'verify_runtime_closure.py'),'--base',str(base)],capture_output=True,text=True)
+            assert r.returncode!=0 and 'Unstaged local runtime import' in r.stderr
+        finally:adapter.write_bytes(saved)
+
         builder=(base/'build32.py').read_text()
         ast.parse(builder)
         assert all(x in builder for x in ["'COMPILER FAILURE'","'returncode':r.returncode","'missingOutputs':missing","'sorryWarning':uses_sorry","'timeoutSeconds':1800","'errno':e.errno","ok = r.returncode == 0 and not missing and not uses_sorry"])

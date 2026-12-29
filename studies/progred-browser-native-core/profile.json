@@ -9,13 +9,25 @@
   "textBackend": "browser",
   "domainFixtures": false,
   "sourceReader": false,
-  "proofTargets": [
+  "nativeProofTargets": [
     "Progred.Axioms",
     "Progred.Laws",
     "Progred.ActionLaws",
     "Progred.ViewLaws",
     "Progred.SlimChecks",
     "Progred.ExamplesCheck"
+  ],
+  "nativeProofOnlyModules": [
+    "Progred.Axioms",
+    "Progred.ExamplesCheck",
+    "Progred.LeanEquationEditLaws",
+    "Progred.Projection",
+    "Progred.ProjectionFields",
+    "Progred.SlimChecks",
+    "Progred.Spec",
+    "Progred.StaticLibraryCheck",
+    "Progred.Storage",
+    "Progred.ViewLaws"
   ],
   "runtimeTargets": [
     "Progred.WasmExecutable",

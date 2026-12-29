@@ -4,8 +4,10 @@ This is a new experimental **current-native-core** profile, not a re-pin of the
 existing historical/field/v10/v11 releases. It uses the exact generic native
 source at commit `e2b8911d6d097285f099ceb4c9659a4fb684f756`, tree
 `e560093c169fbd55041ebe61ea30f06a77d0de81`. Re-pin deliberately if the accepted
-native donor changes. Source-only staging uses source digests from independently verified native generation; **no Lean32 elaboration, C object,
-Wasm link, runtime, browser interaction or release has been verified here**.
+native donor changes. Source-only staging uses source digests from independently verified native generation. The prior hosted jobs verified all
+actual runtime roots individually in Lean32, but **no complete runtime-only
+closure, C object set, Wasm link, runtime, browser interaction or release has
+been verified here**.
 Do not use a generated artifact in a public site until every gate below passes
 and its redistribution/notice review is complete. Native is the product.
 
@@ -24,16 +26,32 @@ SceneEdit/Canvas protocol. `Files.inMemory` and clipboard are session-local;
 open, repository editing, static library attach, or native save-to-disk. No
 arbitrary GID/source upload or URL code/path override is introduced.
 
-`prepare.py` verifies the donor Git object tree, follows real Lean imports from
-shared runtime and proof roots, stages exact included fixtures and generated
-source authorities, and fails if native host/compiler imports enter the closure.
-It copies the previously reviewed Lean32 theorem-spelling and four exact
-compatibility anchors only; no theorem/proof removal or old historic overlay.
-The existing `@csimp` stack-safe GID spelling theorem is in the donor rather than
-inserted a second time. All shared axiom, view, action, graph, Slim and examples
-checks must elaborate. Newly encountered Lean32 incompatibilities are blockers
-until a reviewed, exact bounded compatibility migration is available. Do not
-replace a proof with a stub or disable an acceptance test.
+`prepare.py` verifies the donor Git object tree, derives the independent
+runtime and native proof import roles, stages only the real runtime source
+closure and included resources, and fails if a native host/compiler import
+enters it. Native-only proof modules retain original source blob/digest
+metadata and must elaborate unchanged on exact native Lean 4.34 before the
+Lean32 build. All six original proof/check roots and ten native-only modules
+are explicit native targets. Runtime-imported laws still elaborate in
+Lean32; exact spelling, proof and signed-coordinate compatibility anchors
+preserve the actual runtime code/laws, with no new axioms or stub proofs.
+`verify_runtime_closure.py` independently traverses the staged actual roots,
+rejects native-only imports and extra sources, and requires matching built
+Lean32 module/C/olean inventory. The strict object/link and dynamic Prelude
+manifest checks remain mandatory.
+
+This separation reflects actual hosted evidence, not a disabled check. Run
+52419456875, job 162151388520, completed 120/124 modules, including real
+WasmSession, WasmExecutable, Prelude, Laws and ActionLaws. The old i386
+compiler timed out at 1.6 million heartbeats checking the independent
+Projection theorem, and segfaulted while processing StaticLibraryCheck (signal
+11, empty log; no-C retry exit 139). Spec and Axioms were blocked by those
+test-only modules. All four are outside the 114-module runtime import
+closure. Native 4.34 still checks the unchanged theorem, all 13 static
+guards, axiom assertions and every other original proof target. The old
+32-bit proof-suite portability bug is unresolved, and we do not claim its
+full proof suite passes; no repeated expensive compatibility diagnostic is
+required for normal browser runtime acceptance.
 
 The existing static loader, Canvas frontend, browser text core, Emscripten
 link path and worker protocol are copied into the disposable output, then
@@ -59,6 +77,10 @@ Use the exact donor checkout, separately from this source-only candidate:
 lake build gidStage1Verified \
   +Progred.Scrub:olean +Progred.Completion:olean +Progred.Colors:olean \
   +Progred.OrbitCamera:olean +Progred.Toolpaths:olean +Progred.LeanImport:olean
+lake build +Progred.Axioms:olean +Progred.Laws:olean +Progred.ActionLaws:olean \
+  +Progred.ViewLaws:olean +Progred.SlimChecks:olean +Progred.ExamplesCheck:olean \
+  +Progred.LeanEquationEditLaws:olean +Progred.Projection:olean +Progred.ProjectionFields:olean \
+  +Progred.Spec:olean +Progred.StaticLibraryCheck:olean +Progred.Storage:olean
 cmp .lake/build/gid-source/Progred/LeanBuildMain.lean \
     .lake/build/gid-stage1-verified/Progred/LeanBuildMain.lean
 .lake/build/bin/gid_seed_export --check-stage1-root Progred/LeanBuildMain.lean.gid
@@ -99,7 +121,7 @@ stub. Full closure/proof/runtime tests remain pending.
    artifact-specific notices and static-link compliance review. No user laptop
    or system installer. The actual Lean32 fork is not the native 4.34 compiler.
 2. In the disposable `studies/wasm-port` directory, compile exact target closure:
-   `python3 build32.py -j 2 --emit-c Progred.WasmExecutable Progred.Prelude Progred.Axioms Progred.Laws Progred.ActionLaws Progred.ViewLaws Progred.SlimChecks Progred.ExamplesCheck`.
+   `python3 build32.py -j 2 --emit-c Progred.WasmExecutable Progred.Prelude`.
    Fail on any module/proof/sorry, changed source hash, missing `.olean`/C, or
    extra source. Keep complete closure log and source/content evidence; no
    generated main/source compiler/SDL bridge. The older fork may require a
@@ -189,8 +211,8 @@ stub. Full closure/proof/runtime tests remain pending.
 feature-branch push gate. It neither runs on main/schedules nor changes the
 legacy pinned browser route. Only authorize a feature push after the native
 CNC baseline is promoted. The single Ubuntu runner verifies all seven fresh
-native source hashes, the staged root direct check, Lean32 source/proof/C
-closure, fixed runtime, strict object/link, verified static package and
+native source hashes, the staged root direct check, all native proof roots,
+Lean32 actual runtime/C closure, fixed runtime, strict object/link, verified static package and
 production UI tests sequentially. The existing pinned dependency recipes
 run only on an ephemeral runner. No generated Wasm, object/module archives,
 SDK or executable uploads/caches; CI logs record source and release hashes.

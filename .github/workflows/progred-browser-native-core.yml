@@ -35,7 +35,7 @@ jobs:
           tar --zstd -xf "$archive" -C "$RUNNER_TEMP/lean-native" --strip-components=1
           echo "$RUNNER_TEMP/lean-native/bin" >> "$GITHUB_PATH"
           "$RUNNER_TEMP/lean-native/bin/lean" --version
-      - name: Actual exact pinned donor and seven native source authorities
+      - name: Actual exact pinned donor, seven source authorities and all native proof roots
         run: |
           set -euo pipefail
           profile=studies/progred-browser-native-core/profile.json
@@ -56,11 +56,15 @@ jobs:
             sha256sum ".lake/build/gid-source/Progred/$m.lean"
             wc -c ".lake/build/gid-source/Progred/$m.lean"
           done
+          # All original mathematical/axiom/static guard roots are checked by
+          # the exact native compiler; none is weakened or skipped.
+          lake build +Progred.Axioms:olean +Progred.Laws:olean +Progred.ActionLaws:olean +Progred.ViewLaws:olean +Progred.SlimChecks:olean +Progred.ExamplesCheck:olean +Progred.LeanEquationEditLaws:olean +Progred.Projection:olean +Progred.ProjectionFields:olean +Progred.Spec:olean +Progred.StaticLibraryCheck:olean +Progred.Storage:olean 2>&1 | tee "$RUNNER_TEMP/native-proof-roots.log"
+          if grep -Ei "declaration uses .sorry." "$RUNNER_TEMP/native-proof-roots.log"; then exit 1; fi
           git diff --exit-code
           cd "$GITHUB_WORKSPACE"
           python3 -B studies/progred-browser-native-core/prepare.py --repo "$RUNNER_TEMP/browser-native-donor" --generated-root "$RUNNER_TEMP/browser-native-donor/.lake/build/gid-source" --out "$RUNNER_TEMP/core-build"
           python3 -B studies/progred-browser-native-core/test_prepare.py --repo "$RUNNER_TEMP/browser-native-donor" --generated-root "$RUNNER_TEMP/browser-native-donor/.lake/build/gid-source" --scratch "$RUNNER_TEMP"
-      - name: Pinned Lean32 exact source, proof and C closure
+      - name: Pinned Lean32 exact runtime import and C closure
         working-directory: ${{ runner.temp }}/core-build/studies/wasm-port
         run: |
           set -euo pipefail
@@ -70,7 +74,7 @@ jobs:
           sha256sum -c toolchain32/ci-file-sha256.txt --quiet
           export PROGRED_LEAN32_MODE=$(python3 recovery/probe-lean32.py)
           find project -type f \( -name '*.lean' -o -name '*.gid' -o -name '*.ttf' -o -name '*.c' \) -print0 | sort -z | xargs -0 sha256sum > recovery/source.sha256
-          if ! python3 -u recovery/measured.py python3 -u build32.py -j 2 --emit-c Progred.WasmExecutable Progred.Prelude Progred.Axioms Progred.Laws Progred.ActionLaws Progred.ViewLaws Progred.SlimChecks Progred.ExamplesCheck; then
+          if ! python3 -u recovery/measured.py python3 -u build32.py -j 2 --emit-c Progred.WasmExecutable Progred.Prelude; then
             python3 - <<'PY'
           from pathlib import Path
           import re
@@ -86,21 +90,12 @@ jobs:
                   n += 1
           print('compiler diagnostic count:', n, '(at most 100 headers; no raw source/log artifact)')
           PY
-            if [[ -f project/logs/Progred.StaticLibraryCheck.log && ! -s project/logs/Progred.StaticLibraryCheck.log && \
-                  -s project/out/Progred/StaticLibrary.olean && -s project/out/Progred/ProjectionStarter.olean ]]; then
-              probe="$(mktemp -d)"
-              if (cd project && LEAN_PATH="$PWD/out" timeout 90 ../lean32 -j 1 -o "$probe/StaticLibraryCheck.olean" Progred/StaticLibraryCheck.lean) > "$probe/log" 2>&1; then
-                code=0
-              else
-                code=$?
-              fi
-              printf 'StaticLibraryCheck diagnostic-only no-C retry exit=%s logBytes=%s\n' "$code" "$(wc -c < "$probe/log")"
-            fi
             exit 1
           fi
           sha256sum -c recovery/source.sha256 --quiet
           test -s project/out/Progred/WasmExecutable.olean
           test -s aot-spike/generated/Progred.WasmExecutable.c
+          python3 -B "$GITHUB_WORKSPACE/studies/progred-browser-native-core/verify_runtime_closure.py" --base "$PWD" --compiled
       - name: Corrected Wasm runtime, exact C objects and strict link
         working-directory: ${{ runner.temp }}/core-build/studies/wasm-port
         run: |

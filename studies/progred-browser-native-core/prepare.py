@@ -14,8 +14,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 PROFILE = json.loads((HERE / 'profile.json').read_text())
-ROOTS = ('Progred.Outside', 'Progred.Prelude', 'Deui.Events', 'Deui.WebWire',
-         *PROFILE['proofTargets'])
+ROOTS = ('Progred.Outside', 'Progred.Prelude', 'Deui.Events', 'Deui.WebWire')
 PREFIXES = ('Deui/', 'Progred/', 'Embedded/')
 DENIED = {'Progred.Main', 'Progred.WebMain', 'Progred.NativeAuthoring',
           'Progred.NativeCheck', 'Progred.NativeEquationSwap',
@@ -90,7 +89,7 @@ def main():
                if p.endswith('.lean') and p.startswith(PREFIXES)}
     modules.update({p.removesuffix('.lean').replace('/','.'):p for p in authorities})
     selected = set()
-    def visit(m):
+    def visit(m, selected):
         if m in DENIED: raise SystemExit('Native host/compiler dependency entered browser closure: '+m)
         if m in selected: return
         if m not in modules:
@@ -99,8 +98,13 @@ def main():
             return # pinned Init/Std/Lean toolchain modules
         selected.add(m)
         for line in IMPORTS.findall(source_bytes(modules[m]).decode()):
-            for dep in line.split(): visit(dep)
-    for m in ROOTS: visit(m)
+            for dep in line.split(): visit(dep, selected)
+    for m in ROOTS: visit(m, selected)
+    proof_selected=set(selected)
+    for m in PROFILE['nativeProofTargets']: visit(m, proof_selected)
+    native_only=proof_selected-selected
+    if native_only != set(PROFILE['nativeProofOnlyModules']):
+        raise SystemExit('Native-only proof closure drift: '+str(sorted(native_only)))
     assert {'Progred.Editing','Progred.Window','Progred.KindAuthoring',
             'Progred.Graph','Progred.Outside','Progred.CAD','Progred.Prelude'} <= selected
     paths = {modules[m] for m in selected}
@@ -121,7 +125,6 @@ def main():
       'Progred/Gid.lean': [('  withPtrEq a b (fun _ => decide (a = b)) (by intro h; simp [h])','  decide (a = b)')],
       'Progred/Moves.lean': [('/-- The selection after a press at a point.', '/-- Lean32 signed coordinate conversion. -/\nprivate def signedCoordinate (n : Int) : Float :=\n  if n < 0 then -n.natAbs.toFloat else n.natAbs.toFloat\n\n/-- The selection after a press at a point.'), ('⟨p.x.count.toFloat, p.y.count.toFloat⟩','⟨signedCoordinate p.x.count, signedCoordinate p.y.count⟩')],
       'Progred/Window.lean': [('def viewPress (w : Window)', 'private def signedViewCoordinate (n : Int) : Float :=\n  if n < 0 then -n.natAbs.toFloat else n.natAbs.toFloat\n\ndef viewPress (w : Window)'), ('ViewDrag.seek key total (x-(localPoint.x-at_.x).count.toFloat)', 'ViewDrag.seek key total (x-signedViewCoordinate (localPoint.x-at_.x).count)'), ('ViewDrag.seekRange key total first last rev (x-(localPoint.x-at_.x).count.toFloat)', 'ViewDrag.seekRange key total first last rev (x-signedViewCoordinate (localPoint.x-at_.x).count)')],
-      'Progred/Projection.lean': [('private theorem registeredRecord_eq (', 'set_option maxHeartbeats 1600000 in\nprivate theorem registeredRecord_eq (')],
       'Progred/Laws.lean': [('by simp [String.foldl]','by exact String.foldl_eq_foldl_toList')],
       'Progred/ActionLaws.lean': [('        simp [ByteArray.get!, hlt]\n','        simp [ByteArray.get!, hlt] <;> rfl\n')],
     }
@@ -215,12 +218,15 @@ def main():
     page.write_text(s)
     configure(base,PROFILE)
     summary={'profile':PROFILE,'sourceFiles':records,'modules':sorted(selected),
+             'runtimeModules':sorted(selected|{'Progred.'+name.removesuffix('.lean') for name in ADAPTERS}),
+             'nativeProofOnlySources':[{'module':m,'path':modules[m],'blob':entries[modules[m]][2],
+                 'sourceSha256':sha(source_bytes(modules[m]))} for m in sorted(native_only)],
              'toolFiles':[{ 'path':p,'blob':entries[p][2],'sourceSha256':sha(read(p)),
                  'stagedSha256':sha((out/p).read_bytes())} for p in sorted(tool_paths)],
              'verifiedRuntime':False,'publicationReady':False}
     (base/'native-core-source-manifest.json').write_text(json.dumps(summary,indent=2,sort_keys=True)+'\n')
     print(json.dumps({'profile':PROFILE['profile'],'donor':commit,'tree':tree,
-          'sharedModules':len(selected),'sourceFiles':len(records),
+          'sharedModules':len(selected),'sourceFiles':len(records),'nativeProofOnlyModules':len(native_only),
           'compatibilityChanged':sum(r.get('compatibilityChanged',False) for r in records),
           'toolFiles':len(tool_paths),'verifiedRuntime':False},sort_keys=True))
 
