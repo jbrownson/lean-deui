@@ -11,12 +11,13 @@ from urllib.parse import urlparse
 from playwright.sync_api import sync_playwright
 
 OBSERVE = r"""() => {
- const Native=window.Worker,q={frames:[],held:null,next:0,frame:null,failed:null};
+ const Native=window.Worker,q={frames:[],held:null,next:0,frame:null,failed:null,requests:new Map(),acks:[],copies:[]};
  window.Worker=class extends Native {constructor(...args){super(...args);this.addEventListener('message',({data:m})=>{
    if(m.type==='error')q.failed={message:m.data,code:m.code,path:m.path};
    if(m.type==='result'&&!m.success)q.failed={message:m.error||'failed worker call'};
-   if(m.type==='result'&&m.success){const r=m.packets?.at(-1);if(r?.packet)q.frames.push(r);}
- });}};
+   if(m.type==='result'&&m.success){const r=m.packets?.at(-1);if(r?.packet){q.frames.push(r);q.acks.push({frame:q.frames.length,op:q.requests.get(m.id)||'start'});if(r.copy)q.copies.push({frame:q.frames.length,...r.copy});}q.requests.delete(m.id);}
+ });}
+ postMessage(m,...rest){if(m?.op==='step'&&typeof m.arg==='string'){const a=JSON.parse(m.arg);q.requests.set(m.id,a.op||'events');}return super.postMessage(m,...rest);}};
  function walk(s,x=0,y=0,texts=[],rasters=[]){
    if(s[0]==='group'||s[0]==='clip')for(const c of s[3])walk(c,x+s[1],y+s[2],texts,rasters);
    else if(s[0]==='shape'){const t=s[1];if(t[0]==='text')texts.push({text:t[6],x:x+t[1],y:y+t[2],size:t[4]});
@@ -26,7 +27,7 @@ OBSERVE = r"""() => {
    for(;q.next<q.frames.length;q.next++){q.frame=q.frames[q.next];q.held=applyPacket(q.held,q.frame.packet);}
    const texts=[],rasters=[];if(q.held)walk(q.held.scene,0,0,texts,rasters);
    const rasterHash=rasters.length?Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(rasters.join('|')))),x=>x.toString(16).padStart(2,'0')).join(''):null;
-   return {frame:q.frame?{width:q.frame.width,height:q.frame.height,d:q.frame.densityPixels/q.frame.densityPer,busy:q.frame.busy,dirty:q.frame.dirty,inputAt:q.frame.inputAt}:null,texts,rasterHash,failed:q.failed,count:q.frames.length};};
+   return {frame:q.frame?{width:q.frame.width,height:q.frame.height,d:q.frame.densityPixels/q.frame.densityPer,busy:q.frame.busy,dirty:q.frame.dirty,inputAt:q.frame.inputAt}:null,texts,rasterHash,failed:q.failed,count:q.frames.length,acks:q.acks,copies:q.copies};};
  window.__coreQA=q;
 }"""
 
@@ -45,20 +46,58 @@ def serve(root, corrupt=None):
     s=ThreadingHTTPServer(('127.0.0.1',0),H);s.served=False;Thread(target=s.serve_forever,daemon=True).start()
     return s,f'http://127.0.0.1:{s.server_port}/wasm-v1/browser-spike/editor.html'
 
-def wait(page,contains=(),dirty=None,after=0,timeout=240,require_raster=False):
-    end=time.monotonic()+timeout;last=None
+# This suite opens ordinary non-capture pages, at layout scale 1 with no
+# virtual keyboard. Capture-mode framing is tested separately.
+def canvas_matches_frame(geometry,f):
+    return (geometry['resizing']=='false' and geometry['canvas']==[f['width'],f['height']]
+            and all(abs(x-y)<=1 for x,y in zip(geometry['css'],geometry['stage']))
+            and f['d']==min(2,geometry['dpr'])
+            and abs(f['width']-geometry['css'][0]*f['d'])<=1
+            and abs(f['height']-geometry['css'][1]*f['d'])<=1)
+
+def stage_fills_viewport(geometry):
+    w,h,x,y=geometry['stage']
+    _,header_h,_,header_y=geometry['header']
+    vw,vh=geometry['layoutViewport']
+    # Measure the wrapped header; the usable viewport starts immediately
+    # below it, not at an assumed fixed toolbar height.
+    return (not geometry['capture'] and w>0 and h>0 and header_h>0
+            and abs(x)<=1 and abs(y-(header_y+header_h))<=1
+            and abs(x+w-vw)<=1 and abs(y+h-vh)<=1)
+
+def viewport_predicate_check():
+    # A self-consistent centered canvas previously passed every DPR/Worker
+    # check despite wasting most of the normal browser window.
+    centered=dict(canvas=[500,400],css=[500,400,350,64],stage=[500,400,350,64],
+                  header=[1200,64,0,0],layoutViewport=[1200,850],dpr=1,
+                  resizing='false',capture=False)
+    assert canvas_matches_frame(centered,dict(width=500,height=400,d=1))
+    assert not stage_fills_viewport(centered)
+    # Positive control includes a wrapped mobile-width header, not a fixed
+    # desktop header, and a matching DPR2 backing store.
+    full=dict(canvas=[780,1480],css=[390,740,0,104],stage=[390,740,0,104],
+              header=[390,104,0,0],layoutViewport=[390,844],dpr=2,
+              resizing='false',capture=False)
+    assert canvas_matches_frame(full,dict(width=780,height=1480,d=2))
+    assert stage_fills_viewport(full)
+    assert not stage_fills_viewport(dict(full,capture=True))
+    print('PASS viewport predicate rejects centered stage despite exact Worker/canvas/DPR match',flush=True)
+
+def wait(page,contains=(),dirty=None,after=0,timeout=240,require_raster=False,condition=None):
+    end=time.monotonic()+timeout;last=None;last_geometry=None
     while time.monotonic()<end:
-        q=page.evaluate('async()=>window.__coreQA.read()');f=q['frame'];last={k:q[k] for k in ('frame','failed','count')}
+        q=page.evaluate('async()=>window.__coreQA.read()');f=q['frame'];last={**{k:q[k] for k in ('frame','failed','count')},'copies':len(q['copies']),'acks':q['acks'][-5:],'texts':[t['text'][:100] for t in q['texts'][:40]]}
         if q['failed']:raise AssertionError(q['failed'])
         status=page.locator('#status').inner_text()
         if status=='Failed':raise AssertionError(page.locator('#overlay').inner_text())
         texts=[t['text'] for t in q['texts']]
-        if f and not f['busy'] and q['count']>after and (dirty is None or f['dirty']==dirty) and all(any(x in t for t in texts) for x in contains) and (not require_raster or q['rasterHash']):
-            geometry=page.evaluate('''()=>{const c=document.querySelector('#cv'),s=document.querySelector('#stage'),r=c.getBoundingClientRect(),t=s.getBoundingClientRect();return {canvas:[c.width,c.height],css:[r.width,r.height,r.left,r.top],stage:[t.width,t.height,t.left,t.top],viewport:[innerWidth,innerHeight],dpr:devicePixelRatio,resizing:s.dataset.resizing}}''')
-            if geometry['resizing']=='false' and geometry['canvas']==[f['width'],f['height']] and all(abs(x-y)<=1 for x,y in zip(geometry['css'],geometry['stage'])) and f['d']==min(2,geometry['dpr']) and abs(f['width']-geometry['css'][0]*f['d'])<=1 and abs(f['height']-geometry['css'][1]*f['d'])<=1:
-                assert not page.evaluate('!!window.editor');return q
+        if f and not f['busy'] and q['count']>after and (dirty is None or f['dirty']==dirty) and all(any(x in t for t in texts) for x in contains) and (not require_raster or q['rasterHash']) and (condition is None or condition(q)):
+            geometry=page.evaluate('''()=>{const c=document.querySelector('#cv'),s=document.querySelector('#stage'),r=c.getBoundingClientRect(),t=s.getBoundingClientRect(),h=document.querySelector('header').getBoundingClientRect(),root=document.documentElement;return {canvas:[c.width,c.height],css:[r.width,r.height,r.left,r.top],stage:[t.width,t.height,t.left,t.top],viewport:[innerWidth,innerHeight],layoutViewport:[root.clientWidth,root.clientHeight],header:[h.width,h.height,h.left,h.top],capture:document.body.classList.contains('capture'),dpr:devicePixelRatio,resizing:s.dataset.resizing}}''')
+            last_geometry=geometry
+            if canvas_matches_frame(geometry,f) and stage_fills_viewport(geometry):
+                assert not page.evaluate('!!window.editor');q['geometry']=geometry;return q
         page.wait_for_timeout(200)
-    raise AssertionError(f'timed out waiting {contains}; {last}')
+    raise AssertionError(f'timed out waiting {contains}; {last}; geometry={last_geometry}')
 
 def export(page,slug):
     with page.expect_download(timeout=90000) as d:page.locator('#export').click()
@@ -83,19 +122,48 @@ def new_page(browser,url,slug,width,height,dpr=1):
     assert page.evaluate("crossOriginIsolated && typeof SharedArrayBuffer==='function'")
     return page
 
+def report_coverage(label,q):
+    print('PASS full normal layout viewport',label,json.dumps(q['geometry'],sort_keys=True),flush=True)
+
 def math(browser,url):
     p=new_page(browser,url,'odd-squares',1200,850)
     try:
-        before=wait(p,('10','165'),False);initial=export(p,'odd-squares')
+        before=wait(p,('10','165'),False);report_coverage('desktop',before);initial=export(p,'odd-squares')
         hit(p,before,'10');edit(p,'14');changed=wait(p,('14','455'),True,after=before['count']);assert export(p,'odd-squares')!=initial
         p.locator('#cv').focus();key(p,'Control+z');restored=wait(p,('10','165'),False,after=changed['count']);assert export(p,'odd-squares')==initial
-        p.set_viewport_size({'width':390,'height':844});q=wait(p,('10','165'),False,after=restored['count']);assert export(p,'odd-squares')==initial
-        p.set_viewport_size({'width':844,'height':390});wait(p,('10','165'),False,after=q['count']);assert export(p,'odd-squares')==initial
+        p.set_viewport_size({'width':390,'height':844});q=wait(p,('10','165'),False,after=restored['count']);report_coverage('portrait resize',q);assert export(p,'odd-squares')==initial
+        p.set_viewport_size({'width':844,'height':390});landscape=wait(p,('10','165'),False,after=q['count']);report_coverage('landscape resize',landscape);assert export(p,'odd-squares')==initial
         print('PASS math physical edit/eval exact GID undo and same live viewport resize',hashlib.sha256(initial).hexdigest(),flush=True)
     finally:p.context.close()
     p=new_page(browser,url,'odd-squares',390,844,2)
-    try:wait(p,('10','165'),False);assert export(p,'odd-squares')==initial;print('PASS fresh DPR2 viewport identity',flush=True)
+    try:q=wait(p,('10','165'),False);report_coverage('fresh portrait DPR2',q);assert export(p,'odd-squares')==initial;print('PASS fresh DPR2 viewport identity',flush=True)
     finally:p.context.close()
+
+def occurrences(q,value):
+    return sum(value in t['text'] for t in q['texts'])
+
+def copy_ack(page,q,shortcut):
+    baseline=len(q['copies'])
+    pcount=q['count']
+    key(page,shortcut)
+    result=wait(page,after=pcount,condition=lambda r:len(r['copies'])>baseline)
+    a=result['copies'][-1]
+    assert len(result['copies'])==baseline+1 and a['kind']=='gid' and a['bytes']>0 and a['text'],a
+    assert 'Creek crossing' in a['text'] and 'Tripod' in a['text'] and 'Tape' in a['text'],a
+    return result,a
+
+def open_peer_slot(page,q,count):
+    assert q['frame']['inputAt'] is None,('expected selected whole record',q['frame'])
+    key(page,'Enter')
+    return wait(page,('Creek crossing','minutes:'),after=q['count'],
+                condition=lambda r:r['frame']['inputAt'] is not None and occurrences(r,'Creek crossing')==count)
+
+def external_dom_paste(page,q,value):
+    # A synthetic browser DOM ClipboardEvent supplies actual text/plain data
+    # to the production handler, not a model API or a Worker mutation.
+    page.locator('#cv').evaluate('''(canvas,text)=>{const data=new DataTransfer();data.setData('text/plain',text);canvas.dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}));}''',value)
+    return wait(page,after=q['count'],condition=lambda r:any(
+        a['frame']>q['count'] and a['op']=='pasteText' for a in r['acks']))
 
 def kind(browser,url):
     p=new_page(browser,url,'odd-squares',1200,940)
@@ -108,7 +176,41 @@ def kind(browser,url):
         p.locator('#cv').focus();key(p,'Control+Shift+r');q=wait(p,('gear:','minutes:','stop:','Creek crossing'),after=q['count']);projected=export(p,'odd-squares');assert projected!=kinded
         p.locator('#cv').focus();key(p,'Control+z');q=wait(p,('Creek crossing','30'),after=q['count']);assert export(p,'odd-squares')==kinded
         p.locator('#cv').focus();key(p,'Control+Shift+z');q=wait(p,('gear:','minutes:','stop:'),after=q['count']);assert export(p,'odd-squares')==projected
-        p.locator('#cv').focus();key(p,'Control+c');key(p,'Enter');key(p,'Control+v');q=wait(p,('Creek crossing','minutes:'),after=q['count']);assert sum('Creek crossing' in t['text'] for t in q['texts'])>=2;assert export(p,'odd-squares')!=projected
+        # Copy/cut is acknowledged by the actual browser host, not inferred
+        # from a frame that still happens to show the original record.
+        p.locator('#cv').focus();q,copied=copy_ack(p,q,'Control+c')
+        q=open_peer_slot(p,q,1);before_paste=q['count']
+        key(p,'Control+v');q=wait(p,('Creek crossing','minutes:'),after=before_paste,
+                                 condition=lambda r:occurrences(r,'Creek crossing')>=2)
+        assert not any(a['frame']>before_paste and a['op']=='pasteText' for a in q['acks']),q['acks'][-6:]
+        peer=export(p,'odd-squares');assert peer!=projected and peer.count(b'Creek crossing')>=2
+        print('PASS acknowledged internal tagged copy and actual peer paste, no external text route',flush=True)
+
+        # Cut the selected new peer; the real graph and its projection undo
+        # history must remain exactly the ordinary native editor's.
+        p.locator('#cv').focus();q,cut=copy_ack(p,q,'Control+x')
+        q=wait(p,('Creek crossing','minutes:'),after=before_paste,
+               condition=lambda r:occurrences(r,'Creek crossing')==1)
+        assert cut['text']==copied['text'] and export(p,'odd-squares')==projected
+        p.locator('#cv').focus();key(p,'Control+z');q=wait(p,after=q['count'],
+            condition=lambda r:occurrences(r,'Creek crossing')>=2);assert export(p,'odd-squares')==peer
+        p.locator('#cv').focus();key(p,'Control+z');q=wait(p,after=q['count'],
+            condition=lambda r:occurrences(r,'Creek crossing')==1);assert export(p,'odd-squares')==projected
+        p.locator('#cv').focus();key(p,'Control+Shift+z');q=wait(p,after=q['count'],
+            condition=lambda r:occurrences(r,'Creek crossing')>=2);assert export(p,'odd-squares')==peer
+        print('PASS acknowledged cut and exact graph Undo/Redo',flush=True)
+
+        # Even an identical GID serialization arriving from an explicit DOM
+        # paste is literal external text, never a tagged structure. Empty
+        # external paste first clears preference without inserting anything.
+        p.locator('#cv').focus();q,held=copy_ack(p,q,'Control+c');q=open_peer_slot(p,q,2)
+        q=external_dom_paste(p,q,'');assert export(p,'odd-squares')==peer
+        p.locator('#cv').focus();q=external_dom_paste(p,q,held['text'])
+        literal=export(p,'odd-squares')
+        assert literal!=peer and json.dumps(held['text'],ensure_ascii=False).encode() in literal,('external clipboard was not preserved as exact plain text',hashlib.sha256(literal).hexdigest())
+        p.locator('#cv').focus();key(p,'Control+z');q=wait(p,after=q['count'],
+            condition=lambda r:occurrences(r,'Creek crossing')>=2);assert export(p,'odd-squares')==peer
+        print('PASS explicit empty external paste no-op, exact plain GID-looking external text and Undo',flush=True)
         print('PASS actual blank record, shared kind and projection, exact projection undo/redo, peer record',flush=True)
     finally:p.context.close()
 
@@ -133,6 +235,7 @@ def fault(browser,root,path):
     finally:p.context.close();server.shutdown();server.server_close()
 
 def main():
+    viewport_predicate_check()
     a=argparse.ArgumentParser();a.add_argument('--browser',choices=['chromium','webkit'],required=True);a.add_argument('--dist',type=Path,required=True);args=a.parse_args();root=args.dist.resolve();man=next((root/'wasm-v1/runtime').glob('manifest-*.json'));m=json.loads(man.read_text());assert m['profile']=='current-native-core' and not m['ciHarness'] and not m['sourceReader'] and m['wasmInput']=='verified-bytes'
     server,url=serve(root)
     try:

@@ -31,6 +31,25 @@ def main():
                 raw=subprocess.check_output(['git','-C',str(a.repo),'cat-file','blob',f['blob']])
                 assert hashlib.sha256(raw).hexdigest()==f['sourceSha256']
 
+        # Every browser native-field function must match the generated old
+        # compiler ABI exactly, including the C lattice wrapper's own call.
+        field=next(f for f in m['sourceFiles'] if f['path']=='native/field.c')
+        original=subprocess.check_output(['git','-C',str(a.repo),'cat-file','blob',field['blob']])
+        assert field['blob']=='892fa9e9b78178bcd833d26196bd5d057c22bf37'
+        assert len(original)==28481 and hashlib.sha256(original).hexdigest()==field['sourceSha256']=='4ec0d4d664409fc0bff7496c3d9ba3337e950af107e07e5cd290dad8b6312bb1'
+        expected=original
+        for old,new,count in [(b',lean_obj_arg world',b'',4),(b',\n    lean_obj_arg world',b'',2),(b'  (void)world;\n',b'',5),(b',world);',b');',1)]:
+            assert expected.count(old)==count
+            expected=expected.replace(old,new)
+        staged=(base/'project/native/field.c').read_bytes()
+        assert staged==expected and len(staged)==field['bytes']==28276
+        assert hashlib.sha256(staged).hexdigest()==field['stagedSha256']=='3e5a5271ec126b45bba8e2858c9fe22708606a00294254079130c731b737fe6b'
+        assert field['compatibilityChanged']
+        from prepare import field_wasm_abi
+        try: field_wasm_abi(original+b'\n')
+        except SystemExit as err: assert 'ABI pin drift' in str(err)
+        else: raise AssertionError('Modified field source bypassed ABI pin')
+
         for f in m['toolFiles']:
             assert hashlib.sha256((dest/f['path']).read_bytes()).hexdigest()==f['stagedSha256']
         assert not (base/'project/Progred/Main.lean').exists()

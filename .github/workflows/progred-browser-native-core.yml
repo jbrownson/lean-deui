@@ -110,6 +110,7 @@ jobs:
           python3 recovery/check-link-symbols.py recovery/shell-link.log
           python3 -u recovery/measured.py python3 aot-spike/compile-objects.py --strict
           python3 -u recovery/measured.py bash recovery/link-aot-app.sh 2>&1 | tee recovery/app-link.log
+          if grep -F 'function signature mismatch' recovery/app-link.log; then exit 1; fi
           python3 recovery/check-link-symbols.py recovery/app-link.log
           sha256sum -c recovery/source.sha256 --quiet
           python3 browser-spike/prepare-manifests.py --require-aot

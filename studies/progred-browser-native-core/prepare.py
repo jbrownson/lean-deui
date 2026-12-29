@@ -34,6 +34,29 @@ def sha(data):
 def blob_id(data):
     return hashlib.sha1(f'blob {len(data)}\0'.encode()+data).hexdigest()
 
+def field_wasm_abi(data):
+    """Adapt the exact donor's fail-closed C functions to the generated Wasm ABI.
+
+    The pinned Lean32/Wasm compiler erases the trailing IO world parameter.
+    A signature mismatch at link time creates a trap before the catchable
+    Lean IO error can reach the normal renderer fallback.
+    """
+    if len(data)!=28481 or sha(data)!='4ec0d4d664409fc0bff7496c3d9ba3337e950af107e07e5cd290dad8b6312bb1':
+        raise SystemExit('Native field source ABI pin drift')
+    text=data.decode()
+    for old,new,count in [
+        (',lean_obj_arg world','',4),
+        (',\n    lean_obj_arg world','',2),
+        ('  (void)world;\n','',5),
+        (',world);',');',1),
+    ]:
+        if text.count(old)!=count: raise SystemExit('Native field Wasm ABI anchor drift')
+        text=text.replace(old,new)
+    result=text.encode()
+    if re.search(r'\bworld\b',text) or len(result)!=28276 or sha(result)!='3e5a5271ec126b45bba8e2858c9fe22708606a00294254079130c731b737fe6b':
+        raise SystemExit('Native field staged ABI pin drift')
+    return result
+
 def main():
     a = argparse.ArgumentParser(description=__doc__)
     a.add_argument('--repo', required=True, type=Path)
@@ -140,6 +163,8 @@ def main():
             data=text.encode()
             if re.findall(r'\b(?:sorry|admit|sorryAx)\b',text)!=re.findall(r'\b(?:sorry|admit|sorryAx)\b',original.decode()):
                 raise SystemExit('Proof marker changed: '+path)
+
+        if path=='native/field.c': data=field_wasm_abi(data)
         generated[path] = data
     # Stage only verified source, not built modules or opaque old overlay data.
     base=out/'studies/wasm-port'
