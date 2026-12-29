@@ -1,0 +1,129 @@
+name: Isolated native list implementation authority capture
+on:
+  push:
+    branches: [dot/native-list-authoring-capture]
+    paths:
+      - '.github/workflows/progred-native-list-authoring-capture.yml'
+      - 'Spike/NativeSourceWorkspaceCheck.lean'
+      - 'tests/repository_list_authoring_capture.py'
+permissions:
+  contents: read
+concurrency:
+  group: native-list-authoring-capture
+  cancel-in-progress: false
+jobs:
+  capture:
+    if: github.ref == 'refs/heads/dot/native-list-authoring-capture'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      LEAN_NUM_THREADS: "2"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Exact isolated donor and source-only scope
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = ca0265a9cf6abdb3817b13a202ce2228d6e3418a
+          test "$(git rev-parse HEAD^^{tree})" = f7e40e03e16d75e1d0e448262922366e5b7b8b31
+          diff -u <(printf '%s\n' \
+            .github/workflows/progred-native-list-authoring-capture.yml \
+            Spike/NativeSourceWorkspaceCheck.lean \
+            tests/repository_list_authoring_capture.py) \
+            <(git diff --name-only --no-renames HEAD^ HEAD | LC_ALL=C sort)
+          test "$(git hash-object Spike/NativeSourceWorkspaceCheck.lean)" = b622d0bbda2f798d209738e9a060d6e9cf423b56
+          test "$(git hash-object tests/repository_list_authoring_capture.py)" = 31a23528c08d3d1fea4c5246f25e72ea2c77b777
+          test "$(git ls-files 'Progred/*.lean.gid' | wc -l)" = 9
+          test "$(git hash-object Progred/ListAction.lean)" = 942e4ecfe502ac59f406471b0703a34975dfcca4
+          test "$(git hash-object Progred/ListReorder.lean)" = bfc145d5642278a0c7542dbf4f850c2a6ece44c6
+          test ! -e Progred/ListAction.lean.gid
+          test ! -e Progred/ListReorder.lean.gid
+      - name: Host prerequisites
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends build-essential zstd libharfbuzz-dev libicu-dev pkg-config
+      - name: Verify exact official Lean toolchain
+        run: |
+          set -euo pipefail
+          test "$(cat lean-toolchain)" = 'leanprover/lean4:v4.34.0'
+          archive="$RUNNER_TEMP/lean-4.34.0-linux.tar.zst"
+          if [ ! -f "$archive" ]; then
+            curl --fail --location --retry 3 https://github.com/leanprover/lean4/releases/download/v4.34.0/lean-4.34.0-linux.tar.zst --output "$archive"
+          fi
+          echo "caaa98356098c85dc0fcbbd28e1ec66f39eb6551829972b752ff20e1286b646b  $archive" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/lean-native"
+          tar --zstd -xf "$archive" -C "$RUNNER_TEMP/lean-native" --strip-components=1
+          "$RUNNER_TEMP/lean-native/bin/lean" --version | grep -F 'version 4.34.0'
+          echo "$RUNNER_TEMP/lean-native/bin" >> "$GITHUB_PATH"
+      - name: Capture and test real graph-authoritative native authoring
+        run: |
+          set -euo pipefail
+          python3 -B -u tests/repository_list_authoring_capture.py \
+            --disposable-checkout --out .lake/authoring-evidence \
+            2>&1 | tee "$RUNNER_TEMP/authoring-capture.log"
+          git diff --exit-code HEAD
+          test ! -e Progred/ListAction.lean.gid
+          test ! -e Progred/ListReorder.lean.gid
+      - name: Verify and stage only captured original graph sources
+        run: |
+          set -euo pipefail
+          python3 -B - <<'PY'
+          import hashlib, json, os, shutil, subprocess
+          from pathlib import Path
+          out = Path('.lake/authoring-evidence')
+          source = out / 'authorities'
+          package = Path(os.environ['RUNNER_TEMP']) / 'native-list-authoring-source-only'
+          package.mkdir(exist_ok=False)
+          names = ('ListAction', 'ListReorder')
+          assert {p.name for p in source.iterdir()} == {m+'.lean.gid' for m in names} | {'manifest.json'}
+          manifest = json.loads((source/'manifest.json').read_text())
+          assert manifest['verified'] is True and set(manifest['modules']) == set(names)
+          assert manifest['base'] == subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()
+          assert (out/'physical'/'list-authoring-verified.txt').read_text() == 'true\n'
+          for m in names:
+              p = source/(m+'.lean.gid')
+              assert p.is_file() and not p.is_symlink()
+              data = p.read_bytes()
+              r = manifest['modules'][m]
+              assert len(data) == r['gidBytes'] and hashlib.sha256(data).hexdigest() == r['gidSHA256']
+              original = Path('Progred')/(m+'.lean')
+              assert len(original.read_bytes()) == r['sourceBytes'] and hashlib.sha256(original.read_bytes()).hexdigest() == r['sourceSHA256']
+              # Capture uses the repository-relative logical source path.
+              # Reject private host/Library metadata before upload.
+              assert not any(q in data for q in (b'/home/runner/', b'/workspace/scratch/', b'/home/agent/', b'/Users/', b'libfile_fde3_', b'chatgpt.com/library'))
+              shutil.copyfile(p, package/p.name)
+          for p in (source/'manifest.json', out/'timings.json', out/'actual-implementation-edits.log', out/'text-linked-reorder.log', out/'text-linked-evidence-append.log', out/'text-linked-layer-append.log', out/'gid-native-linked-reorder.log', out/'gid-native-linked-evidence-append.log', out/'gid-native-linked-layer-append.log', out/'edited-native-linked-reorder.log', out/'edited-native-linked-evidence-append.log', out/'edited-native-linked-layer-append.log', out/'restored-native-linked-reorder.log', out/'restored-native-linked-evidence-append.log', out/'restored-native-linked-layer-append.log', out/'gid-original-stock-consumer.log', out/'gid-original-direct-consumer.log', out/'gid-edited-stock-consumer.log', out/'gid-edited-direct-consumer.log'):
+              assert p.is_file() and not p.is_symlink()
+              shutil.copyfile(p, package/p.name)
+          assert {p.name for p in package.iterdir()} == {m+'.lean.gid' for m in names} | {'manifest.json','timings.json','actual-implementation-edits.log','text-linked-reorder.log','text-linked-evidence-append.log','text-linked-layer-append.log','gid-native-linked-reorder.log','gid-native-linked-evidence-append.log','gid-native-linked-layer-append.log','edited-native-linked-reorder.log','edited-native-linked-evidence-append.log','edited-native-linked-layer-append.log','restored-native-linked-reorder.log','restored-native-linked-evidence-append.log','restored-native-linked-layer-append.log','gid-original-stock-consumer.log','gid-original-direct-consumer.log','gid-edited-stock-consumer.log','gid-edited-direct-consumer.log'}
+          print('Verified exact source-only capture package: two unedited GID authorities, two JSON receipts and explicit native/compiler logs.')
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-list-authoring-source-only
+          retention-days: 3
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/native-list-authoring-source-only/ListAction.lean.gid
+            ${{ runner.temp }}/native-list-authoring-source-only/ListReorder.lean.gid
+            ${{ runner.temp }}/native-list-authoring-source-only/manifest.json
+            ${{ runner.temp }}/native-list-authoring-source-only/timings.json
+            ${{ runner.temp }}/native-list-authoring-source-only/actual-implementation-edits.log
+            ${{ runner.temp }}/native-list-authoring-source-only/text-linked-reorder.log
+            ${{ runner.temp }}/native-list-authoring-source-only/text-linked-evidence-append.log
+            ${{ runner.temp }}/native-list-authoring-source-only/text-linked-layer-append.log
+            ${{ runner.temp }}/native-list-authoring-source-only/gid-native-linked-reorder.log
+            ${{ runner.temp }}/native-list-authoring-source-only/gid-native-linked-evidence-append.log
+            ${{ runner.temp }}/native-list-authoring-source-only/gid-native-linked-layer-append.log
+            ${{ runner.temp }}/native-list-authoring-source-only/edited-native-linked-reorder.log
+            ${{ runner.temp }}/native-list-authoring-source-only/edited-native-linked-evidence-append.log
+            ${{ runner.temp }}/native-list-authoring-source-only/edited-native-linked-layer-append.log
+            ${{ runner.temp }}/native-list-authoring-source-only/restored-native-linked-reorder.log
+            ${{ runner.temp }}/native-list-authoring-source-only/restored-native-linked-evidence-append.log
+            ${{ runner.temp }}/native-list-authoring-source-only/restored-native-linked-layer-append.log
+            ${{ runner.temp }}/native-list-authoring-source-only/gid-original-stock-consumer.log
+            ${{ runner.temp }}/native-list-authoring-source-only/gid-original-direct-consumer.log
+            ${{ runner.temp }}/native-list-authoring-source-only/gid-edited-stock-consumer.log
+            ${{ runner.temp }}/native-list-authoring-source-only/gid-edited-direct-consumer.log
