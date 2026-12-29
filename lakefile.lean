@@ -317,6 +317,11 @@ lean_exe gid_seed_export where
   root := `Bootstrap.SeedMain
   supportInterpreter := true
 
+/-- Independent direct native compiler artifact pilot. Not a module facet. -/
+lean_exe gid_direct_compile where
+  root := `Bootstrap.DirectCompile
+  supportInterpreter := true
+
 /-- Stage1: lossless full graph decoding/export, compiled from its own
 authoritative graph via the restricted stage0. -/
 lean_exe gid_build_export where

@@ -1,0 +1,107 @@
+name: Direct GID native artifact pilot (isolated experiment)
+on:
+  push:
+    branches: [dot/direct-gid-artifact-pilot]
+    paths: ['.github/workflows/progred-direct-gid-artifact-pilot.yml']
+permissions:
+  contents: read
+concurrency:
+  group: progred-direct-gid-artifact-pilot
+  cancel-in-progress: false
+jobs:
+  direct-colors:
+    if: github.ref == 'refs/heads/dot/direct-gid-artifact-pilot'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      LEAN_NUM_THREADS: "2"
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 2, persist-credentials: false}
+      - name: Exact isolated source pilot only
+        run: |
+          set -euo pipefail
+          base=e2b8911d6d097285f099ceb4c9659a4fb684f756
+          test "$(git rev-parse "$base^{tree}")" = e560093c169fbd55041ebe61ea30f06a77d0de81
+          test "$(git rev-list --parents -n 1 HEAD | cut -d' ' -f2-)" = "$base"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          cat > "$RUNNER_TEMP/direct-pilot-paths.txt" <<'PATHS'
+          .github/workflows/progred-direct-gid-artifact-pilot.yml
+          Bootstrap/DirectCompile.lean
+          Progred/LeanCompile.lean
+          lakefile.lean
+          studies/progred-direct-frontend/pilot.sh
+          PATHS
+          git diff --name-only "$base" HEAD | LC_ALL=C sort > "$RUNNER_TEMP/direct-pilot-paths-actual.txt"
+          cmp "$RUNNER_TEMP/direct-pilot-paths.txt" "$RUNNER_TEMP/direct-pilot-paths-actual.txt"
+          check_blob() {
+            test "$(git rev-parse "HEAD:$1")" = "$2"
+            test "$(git ls-tree HEAD "$1" | cut -d' ' -f1)" = "$3"
+          }
+          check_blob Bootstrap/DirectCompile.lean c66e497732842be38228660600c4c6c42deb0041 100644
+          check_blob Progred/LeanCompile.lean 1a969203907cc074141d1c306aae4d13bf345991 100644
+          check_blob lakefile.lean 403199df052ddec44800714d9a6e4d180a2c1ad0 100644
+          check_blob studies/progred-direct-frontend/pilot.sh f20a7af02d1e6fad0a5075059308df91facab824 100755
+          test "$(git ls-tree HEAD .github/workflows/progred-direct-gid-artifact-pilot.yml | cut -d' ' -f1)" = 100644
+          git rev-parse HEAD HEAD^{tree} HEAD^
+          git diff --check "$base" HEAD
+          git diff --exit-code
+          bash -n studies/progred-direct-frontend/pilot.sh
+          test ! -e Progred/Colors.lean
+          test "$(git rev-parse HEAD:Progred/Colors.lean.gid)" = 11cf7ea25db60bb866f16e6145489f88a90914a9
+      - name: Ephemeral prerequisites and pinned native toolchain
+        run: |
+          set -euo pipefail
+          df -h "$RUNNER_TEMP"
+          test "$(df -Pk "$RUNNER_TEMP" | awk 'NR==2{print $4}')" -ge 20971520
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends build-essential zstd libharfbuzz-dev libicu-dev pkg-config python3-yaml
+          test "$(cat lean-toolchain)" = 'leanprover/lean4:v4.34.0'
+          archive="$RUNNER_TEMP/lean-4.34.0-linux.tar.zst"
+          curl --fail --location --retry 3 https://github.com/leanprover/lean4/releases/download/v4.34.0/lean-4.34.0-linux.tar.zst --output "$archive"
+          echo "caaa98356098c85dc0fcbbd28e1ec66f39eb6551829972b752ff20e1286b646b  $archive" | sha256sum -c -
+          mkdir "$RUNNER_TEMP/lean-native"
+          tar --zstd -xf "$archive" -C "$RUNNER_TEMP/lean-native" --strip-components=1
+          "$RUNNER_TEMP/lean-native/bin/lean" --version | grep -F 'version 4.34.0'
+          echo "$RUNNER_TEMP/lean-native/bin" >> "$GITHUB_PATH"
+          python3 - <<'PY'
+          from pathlib import Path
+          import subprocess, yaml
+          path = Path('.github/workflows/progred-direct-gid-artifact-pilot.yml')
+          d = yaml.safe_load(path.read_text())
+          on = d.get('on',d.get(True))
+          assert on == {'push': {'branches':['dot/direct-gid-artifact-pilot'],'paths':[str(path)]}}
+          for job in d['jobs'].values():
+              for step in job.get('steps',[]):
+                  assert 'upload-artifact' not in step.get('uses','') and 'actions/cache' not in step.get('uses','')
+                  if 'run' in step: subprocess.run(['bash','-n'],input=step['run'],text=True,check=True)
+          PY
+      - name: Native proof and actual user-edited Colors fixture
+        run: |
+          set -euo pipefail
+          lake build gid_direct_compile progred_lean native_source_workspace_check Progred +Progred.Main:olean
+          lake build gidStage1Verified
+          test ! -e Progred/LeanBuildMain.lean
+          cmp .lake/build/gid-source/Progred/LeanBuildMain.lean .lake/build/gid-stage1-verified/Progred/LeanBuildMain.lean
+          .lake/build/bin/gid_seed_export --check-stage1-root Progred/LeanBuildMain.lean.gid
+          work="$PWD/.lake/build/direct-pilot-input"
+          mkdir "$work"
+          .lake/build/bin/native_source_workspace_check "$PWD" "$work/physical" 2>&1 | tee "$work/physical.log"
+          # The real source-workspace check saved this directly through UI.
+          # Copy only the graph, never any neighboring exported Lean source.
+          mkdir "$work/graph-only"
+          cp "$work/physical/Colors-typed.lean.gid" "$work/graph-only/Colors-typed.lean.gid"
+          cmp "$work/physical/Colors-typed.lean.gid" "$work/graph-only/Colors-typed.lean.gid"
+          test ! -e "$work/graph-only/Colors-typed.lean"
+          git diff --exit-code
+      - name: Actual direct legacy olean, ilean and C; linked native downstream
+        run: |
+          set -euo pipefail
+          bash studies/progred-direct-frontend/pilot.sh \
+            .lake/build/direct-pilot-input/graph-only/Colors-typed.lean.gid \
+            .lake/build/direct-colors-pilot
+          test "$(cat .lake/build/direct-colors-pilot/direct-native-verified.txt)" = true
+          git diff --exit-code
+      # Diagnostic logs only. No compiled binary, module, SDK/cache or artifact
+      # upload. This branch is an isolated experiment, not a production gate.
