@@ -80,7 +80,16 @@ tags={
     "protocol-unavailable":"Protocol workspace unavailable",
     "protocol-fresh-visit":"Fresh native workspace not empty",
     "protocol-expected-error":"Expected checked native workspace error",
-    "protocol-bit-absence":"Native record bit/absence parity failed",
+    "protocol-source-zero":"Native protocol source signed zero mismatch",
+    "protocol-source-nan":"Native protocol source NaN canonicalization mismatch",
+    "protocol-color-presence":"Native protocol color presence mismatch",
+    "protocol-visited-mask":"Native protocol visited mask mismatch",
+    "protocol-absent-lighting":"Native protocol absent lighting mismatch",
+    "protocol-present-lighting":"Native protocol present lighting missing",
+    "protocol-decoded-zero":"Native protocol decoded signed zero mismatch",
+    "protocol-decoded-nan":"Native protocol decoded canonical NaN mismatch",
+    "protocol-codec-offsets":"Native protocol immutable codec offsets mismatch",
+    "protocol-codec-roundtrip":"Native protocol immutable codec roundtrip mismatch",
     "protocol-payload":"Native payload counters wrong",
     "protocol-seed-unavailable":"Seed workspace unavailable",
     "protocol-snapshot-immutability":"Mutable native write changed immutable snapshot",
@@ -171,7 +180,7 @@ bdff235be869d464180faa22b36207620fc304fc copy_probe.h
 1f37cbcf54b6174ee3f98c2df5d017bbed25b708 copy_probe.lean
 fdc01579686505c1289d1447151af16b55b2002f inspect_emitted.py
 5a8aa4024cd3b1cc9a325b1363c49a030168589f aggregate_probe.py
-c7436a4caa981972f5cdb66bb0872457dc397f94 native_arena_overlay.json
+26bea1efcd52cfa3ad876d1dd69fd5e6ee4a5e40 native_arena_overlay.json
 12059974c5a158e04e7b7ba0485d47c663af0da6 native_arena_aggregate.py
 PROBE_FILES
 # Existing verified SDK/toolchain directory supplied by caller; no install
