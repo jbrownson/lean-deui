@@ -1039,7 +1039,7 @@ private unsafe def measureReadingPosition (give : Outside.Effects) (view : Boxed
   let some (afterAt,afterRoom) := resized.page.selectedRoom |
     throw (IO.userError "Negative selection disappeared after resize")
   let afterY ← anchorScreenY resized anchor
-  let remainsOffscreen := (resized.origin.y+afterAt.y+afterRoom.descent).count < resized.bar.count
+  let remainsOffscreen := decide ((resized.origin.y+afterAt.y+afterRoom.descent).count < resized.bar.count)
   sameReading offscreen resized
   check (resized.m.selection == offscreen.m.selection) "Resize changed negative selected occurrence"
   IO.println s!"Native reading position negative: manually offscreen editable selection stayed offscreen={remainsOffscreen}, actual reader occurrence Y {offY}/{afterY}px, scroll {offscreen.scroll.count}/{resized.scroll.count}px"
