@@ -1,0 +1,127 @@
+name: Isolated ordinary nested string term splice
+on:
+  push:
+    branches: ['studies/progred-nested-string-splice/**']
+    paths:
+      - '.github/workflows/progred-study-nested-string-splice.yml'
+      - 'studies/progred-nested-string-splice/**'
+permissions:
+  contents: read
+concurrency:
+  group: progred-nested-string-splice-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            host: linux
+          - os: macos-15
+            host: macos
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 50
+    env:
+      LEAN_NUM_THREADS: "2"
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, path: study}
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: 5e515e9ea93b9410d2d6af6d058637ca64206133
+          path: subject
+      - name: Exact pinned subject and source-only overlay
+        working-directory: subject
+        run: |
+          set -euo pipefail
+          python3 ../study/studies/progred-nested-string-splice/apply.py "$PWD"
+          python3 studies/ci-routing/test-native-first.py
+      - name: Linux host prerequisites
+        if: matrix.host == 'linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends build-essential zstd libharfbuzz-dev libicu-dev pkg-config
+      - uses: actions/cache@v4
+        if: matrix.host == 'linux'
+        with:
+          path: ${{ runner.temp }}/lean-4.34.0-linux.tar.zst
+          key: lean-native-caaa98356098c85dc0fcbbd28e1ec66f39eb6551829972b752ff20e1286b646b
+      - name: Exact official native Linux Lean compiler
+        if: matrix.host == 'linux'
+        working-directory: subject
+        run: |
+          set -euo pipefail
+          test "$(cat lean-toolchain)" = 'leanprover/lean4:v4.34.0'
+          archive="$RUNNER_TEMP/lean-4.34.0-linux.tar.zst"
+          if [ ! -f "$archive" ]; then
+            curl --fail --location --retry 3 https://github.com/leanprover/lean4/releases/download/v4.34.0/lean-4.34.0-linux.tar.zst --output "$archive"
+          fi
+          echo "caaa98356098c85dc0fcbbd28e1ec66f39eb6551829972b752ff20e1286b646b  $archive" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/lean-native"
+          tar --zstd -xf "$archive" -C "$RUNNER_TEMP/lean-native" --strip-components=1
+          "$RUNNER_TEMP/lean-native/bin/lean" --version | grep -F 'version 4.34.0'
+          echo "$RUNNER_TEMP/lean-native/bin" >> "$GITHUB_PATH"
+      - name: macOS ARM64 existing native prerequisites
+        if: matrix.host == 'macos'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          printf 'PROGRED_MACOS_DEPS=%s/progred-macos-v1\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+          brew install cmake ninja meson pkgconf zstd harfbuzz icu4c@78
+      - uses: actions/cache@v4
+        if: matrix.host == 'macos'
+        with:
+          path: ${{ runner.temp }}/progred-macos-v1/downloads
+          key: macos-arm64-progred-assets-lean434-sdl3420-wgpu29011-thorvg114-v1
+      - name: Existing ordinary ARM64 launcher build
+        if: matrix.host == 'macos'
+        working-directory: subject
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$(mktemp "$RUNNER_TEMP/literal-launcher.XXXXXX")"
+          trap 'rm -f "$log"' EXIT
+          if ! make >"$log" 2>&1; then echo "::error::Native launcher failed (private runner log)"; exit 1; fi
+          if ! make check-deps >"$log" 2>&1; then echo "::error::Native dependencies failed (private runner log)"; exit 1; fi
+          source scripts/native-macos-env.sh
+          lean --version | grep -F 'version 4.34.0'
+          lipo .lake/build/bin/progred -verify_arch arm64
+      - name: Actual nested string physical native and downstream compiler gates
+        working-directory: subject
+        shell: bash
+        env:
+          HOST_KIND: ${{ matrix.host }}
+        run: |
+          set -euo pipefail
+          if [ "$HOST_KIND" = macos ]; then source scripts/native-macos-env.sh; fi
+          work="$PWD/.lake/build/nested-string-splice-study"
+          test ! -e "$work"
+          mkdir -p "$work"
+          log="$work/private.log"
+          trap 'rm -rf "$work"' EXIT
+          stage() {
+            local label="$1"; shift
+            if "$@" >"$log" 2>&1; then echo "PASS: $label"; else
+              echo "::error::Failed: $label (private runner log)"; return 1
+            fi
+          }
+          stage "Native editor and source compiler" lake build Progred Deui native_source_workspace_check progred_lean progred_play sourceWorkspaceOleans
+          stage "Existing kernel/axiom guards" lake env lean Progred/Axioms.lean
+          stage "Actual saved authority ordinary RHS and nested string edit" .lake/build/bin/native_source_workspace_check --authoring-authorities-only "$PWD" "$work/physical"
+          test "$(cat "$work/physical/authoring-verified.txt")" = true
+          # Only this fixed numeric sentence may leave disposable output.
+          test "$(grep -Ec '^Actual nested literal: [0-9]+ retired/[0-9]+ fresh anchors versus whole RHS [0-9]+/[0-9]+$' "$log")" = 1
+          grep -E '^Actual nested literal: [0-9]+ retired/[0-9]+ fresh anchors versus whole RHS [0-9]+/[0-9]+$' "$log"
+          stage "Existing real RHS and let edits, ordinary source import, proof/negative cases" .lake/build/bin/native_source_workspace_check --term-splice-only "$PWD" "$work/terms"
+          test "$(cat "$work/terms/equation-insert-verified.txt")" = true
+          stage "Existing ordinary Lean import and clean native export" env RUNNER_TEMP="$work" bash tests/native_lean_export.sh "$work/export"
+          stage "Actual authority rebuild and independent ordinary/direct compiler consumers" python3 -u tests/repository_authoring_bootstrap_test.py --physical "$work/physical" --out "$work/repository"
+          test "$(cat "$work/repository/verified.txt")" = true
+          git diff --quiet -- Progred/*.lean.gid
+          test -z "$(git status --porcelain -- Progred/*.lean.gid)"
+          echo "PASS: checked-in authoritative graph sources unchanged"

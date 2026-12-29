@@ -1,0 +1,103 @@
+{
+  "status": "unverified source-only candidate, not published",
+  "base": "5e515e9ea93b9410d2d6af6d058637ca64206133",
+  "baseTree": "6f42437b242b744f716036ee4f03a7056e6eeb1d",
+  "modifications": {
+    "Progred/LeanEquationEdit.lean": {
+      "mode": "100644",
+      "base": "e9c13ca77ea04ca44f2ff928742c4f376c8298cc",
+      "expected": "d05550cad6f97d883032771c80b1817ea421c500",
+      "transforms": [
+        [
+          "def validFor (kind : DraftKind) (s : String) : Bool :=",
+          "-- This is only a conservative single-ordinary-quoted-token shape check.\n-- Lean's actual parser/decoder validates escapes and the literal constructor.\nprivate def quotedTail : List Char → Bool\n  | ['\"'] => true\n  | '\"' :: _ => false\n  | '\\\\' :: _ :: rest => quotedTail rest\n  | '\\\\' :: _ => false\n  | _ :: rest => quotedTail rest\n  | [] => false\n\ndef ordinaryStringDraft (s : String) : Bool :=\n  validTermDraft s && match s.toList with\n    | '\"' :: rest => quotedTail rest\n    | _ => false\n\ndef validFor (kind : DraftKind) (s : String) : Bool :="
+        ],
+        [
+          "  context : String\n\nprivate def assignment?",
+          "  context : String\n  literal : Bool := false\n\nprivate def assignment?"
+        ],
+        [
+          "private def rhsSite (v : Value)",
+          "-- Never offer nested literals in quotation, macro, tactic or interpolation\n-- containers. Keep existing whole-RHS and let-value behavior unchanged.\ndef blockedStringContainer (c : String) : Bool :=\n  blockedContainer c || (c.toLower.splitOn \"interpolat\").length > 1\n\nprivate def rhsSite (v : Value)"
+        ],
+        [
+          "  return ⟨path ++ [.key LeanData.children,.element pos],← firstAnchor? term,p.category,text,context⟩",
+          "  return ⟨path ++ [.key LeanData.children,.element pos],← firstAnchor? term,p.category,text,context,false⟩"
+        ],
+        [
+          "def termSites (record : Value) : List TermSite :=",
+          "-- Lean's actual strLitKind is the parser token node named \"str\".\n-- A graph node is only a candidate; the trusted worker independently\n-- checks the stored compiler node and exact source range.\nprivate partial def literalSitesUnder (v : Value) (path : TreePath) : List TermSite := Id.run do\n  let some cat := category? v | return []\n  if blockedStringContainer cat then return []\n  if cat == \"str\" then\n    let site : Option TermSite := do\n      let piece ← LeanData.Piece.decode v []\n      let text ← String.fromUTF8? ⟨piece.bytes.toArray⟩\n      guard (safeRegion piece && ordinaryStringDraft text)\n      return ⟨path,← firstAnchor? v,cat,text,\"String literal\",true⟩\n    return site.toList\n  let some xs := childList? v | return []\n  return xs.toList.flatMap (fun (pos,x) =>\n    literalSitesUnder x (path ++ [.key LeanData.children,.element pos]))\n\ndef termSites (record : Value) : List TermSite :="
+        ],
+        [
+          "  return sites.filter (fun site => counts.getD site.target 0 == 1)\n    : Option (List TermSite))).getD []",
+          "  let original := sites.filter (fun site => counts.getD site.target 0 == 1)\n  -- For this first narrow extension, only descend an already eligible\n  -- ordinary definition RHS. Do not change any existing target identity\n  -- (including a whole RHS/let value that is itself a literal).\n  let extras := ((do\n    let rhs ← rhsSite body path \"Definition value\"\n    let value ← record.at? rhs.path\n    return literalSitesUnder value rhs.path\n    : Option (List TermSite))).getD []\n  let extras := extras.filter (fun site => !(sites.any (·.target == site.target)))\n  let addedCounts := extras.foldl (fun (m : Std.HashMap CellId Nat) site =>\n    m.insert site.target (m.getD site.target 0+1)) {}\n  return original ++ extras.filter (fun site => addedCounts.getD site.target 0 == 1)\n    : Option (List TermSite))).getD []"
+        ]
+      ]
+    },
+    "Progred/LeanEquationAuthoring.lean": {
+      "mode": "100644",
+      "base": "12a0a8b2e40c5a4ee15fbba55305ce58b2be3227",
+      "expected": "75bbb6623d1a063ff51b834e04bb6b4b1104a0cf",
+      "transforms": [
+        [
+          "private partial def hasMissing (s : Syntax)",
+          "-- The compiler query is independent of the graph candidate. Follow only\n-- genuine ordinary definition RHS descendants; do not descend ambiguous\n-- quotation/macro/tactic/interpolated syntax looking for a string token.\nprivate partial def literalSlotPaths (s : Syntax) (path : List Nat)\n    (inBody : Bool) : List (List Nat × Syntax) :=\n  if LeanEquationEdit.blockedStringContainer (parserCategory s) then []\n  else if s.isOfKind strLitKind then\n    if inBody then [(path,s)] else []\n  else\n    let a := s.getArgs\n    let rhs := if s.isOfKind `Lean.Parser.Command.declValSimple then\n      (a.toList.zipIdx.find? (fun (x,_) => x.isAtom && x.getAtomVal == \":=\")).map (fun (_,i) => i+1)\n      else none\n    a.toList.zipIdx.flatMap fun (x,i) => literalSlotPaths x (path++[i]) (inBody || rhs == some i)\n\n-- Both the actual compiler constructor and its complete raw atom must\n-- designate one ordinary quoted literal. Lean's decoder checks escapes.\nprivate def ordinaryStringSyntax (s : Syntax) (text : String) : Bool :=\n  s.isOfKind strLitKind && LeanEquationEdit.ordinaryStringDraft text &&\n    s.isStrLit?.isSome && match s.getArgs.toList with\n      | [.atom _ raw] => raw == text\n      | _ => false\n\nprivate partial def hasMissing (s : Syntax)"
+        ],
+        [
+          "  check (request.text != site.text) \"Replacement is identical to the existing term\"",
+          "  check (request.text != site.text) \"Replacement is identical to the existing term\"\n  check (!site.literal || LeanEquationEdit.ordinaryStringDraft request.text)\n    \"String literal replacement requires one ordinary quoted literal\""
+        ],
+        [
+          "  let [(path,_)] := (termSlotPaths selected.stx []).filter (fun (_,s) =>\n    parserCategory s == site.category && rangeAt s at_ stop) |\n    throw (IO.userError \"Graph selection does not designate one genuine compiler term\")",
+          "  let candidates := if site.literal then literalSlotPaths selected.stx [] false else termSlotPaths selected.stx []\n  let [(path,oldTerm)] := candidates.filter (fun (_,s) =>\n    parserCategory s == site.category && rangeAt s at_ stop) |\n    throw (IO.userError \"Graph selection does not designate one genuine compiler term\")\n  check (!site.literal || ordinaryStringSyntax oldTerm site.text)\n    \"Graph selection is not one genuine ordinary compiler string literal\""
+        ],
+        [
+          "    let replacement ← getOK (verifyReplacementSyntax selected.stx parsed path at_ stop finish)\n    check (noCommentTrivia",
+          "    let replacement ← getOK (verifyReplacementSyntax selected.stx parsed path at_ stop finish)\n    check (!site.literal || ordinaryStringSyntax replacement request.text)\n      \"Replacement is not one ordinary compiler string literal\"\n    check (noCommentTrivia"
+        ],
+        [
+          "  let replacement ← getOK (verifyReplacementSyntax selected.stx newCommand.stx path at_ stop finish)\n  let points",
+          "  let replacement ← getOK (verifyReplacementSyntax selected.stx newCommand.stx path at_ stop finish)\n  check (!site.literal || ordinaryStringSyntax replacement request.text)\n    \"Elaborated replacement is not one ordinary compiler string literal\"\n  let points"
+        ]
+      ]
+    },
+    "Progred/NativeEquationSwap.lean": {
+      "mode": "100644",
+      "base": "d622a93a7b8a86d31ef4d05a8bb76c1a1bf25a0b",
+      "expected": "bd1a9dea2ece895458b61fa517ba27cdad346f17",
+      "transforms": [
+        [
+          "  unless piece.bytes == req.text.toUTF8.data.toList do throw \"Worker did not return the exact authored term\"\n  let removed",
+          "  unless piece.bytes == req.text.toUTF8.data.toList do throw \"Worker did not return the exact authored term\"\n  unless !site.literal || (piece.category == \"str\" && LeanEquationEdit.ordinaryStringDraft req.text) do\n    throw \"Worker did not return one ordinary string literal\"\n  let removed"
+        ]
+      ]
+    },
+    "Spike/NativeSourceWorkspaceCheck.lean": {
+      "mode": "100644",
+      "base": "4f0a361aebc8a94ad12064e864104355352b1c6f",
+      "expected": "d4a83031df88f8bc84e4b818ffe0e564acdde96e",
+      "transforms": [
+        [
+          "    let draft ← openTermSite give view entry old\n    let (typed,req) ← typeInsert give draft new\n    let changed ← successfulTerm give view (← click give typed (.prompt Model.browserRow)) req\n    let beforePlan ← get (LeanAuthoritative.sourcePlan view.m.doc)\n    let afterPlan ← get (LeanAuthoritative.sourcePlan changed.m.doc)\n    let retired := beforePlan.anchors.filter (!afterPlan.anchors.contains ·)\n    let fresh := afterPlan.anchors.filter (!beforePlan.anchors.contains ·)\n    check (beforePlan.activeEntries == afterPlan.activeEntries && !fresh.isEmpty && !retired.isEmpty &&\n      afterPlan.anchors.filter (!fresh.contains ·) == beforePlan.anchors.filter (!retired.contains ·))\n      \"Projection caption edit changed unrelated anchors\"\n    pure (changed, originalModule.decoded.source.replace old new)",
+          "    -- Retain the existing whole RHS edit and prove exact Undo before\n    -- attempting the same semantic change at the smaller literal site.\n    let draft ← openTermSite give view entry old\n    let (typed,req) ← typeInsert give draft new\n    let broad ← successfulTerm give view (← click give typed (.prompt Model.browserRow)) req\n    let expected := originalModule.decoded.source.replace old new\n    check ((← get (LeanData.exportBytes broad.m.doc)) == expected.toUTF8.data.toList)\n      \"Existing whole RHS replacement changed unrelated source\"\n    let beforePlan ← get (LeanAuthoritative.sourcePlan view.m.doc)\n    let broadPlan ← get (LeanAuthoritative.sourcePlan broad.m.doc)\n    let broadRetired := beforePlan.anchors.filter (!broadPlan.anchors.contains ·)\n    let broadFresh := broadPlan.anchors.filter (!beforePlan.anchors.contains ·)\n    check (beforePlan.activeEntries == broadPlan.activeEntries && !broadFresh.isEmpty && !broadRetired.isEmpty &&\n      broadPlan.anchors.filter (!broadFresh.contains ·) == beforePlan.anchors.filter (!broadRetired.contains ·))\n      \"Existing whole RHS edit changed unrelated anchors\"\n    let (checked,report) ← reportNumericCheck give broad\n    check (report.checked && report.errors == 0) \"Existing whole RHS edit failed direct check\"\n    let view ← play give (← play give checked \"<esc>\") \"<c-z>\"\n    check (sameDoc view.m.doc originalDoc) \"Whole RHS Undo failed to restore original authority\"\n    let oldLiteral := r#\"\": \"\"#\n    let newLiteral := r#\"\" — \"\"#\n    let some record := view.m.doc.definition? entry.id | throw (IO.userError \"Actual caption declaration missing\")\n    let [site] := (LeanEquationEdit.termSites record).filter (fun s => s.literal && s.text == oldLiteral) |\n      throw (IO.userError \"Expected exactly one ordinary nested caption literal\")\n    let some value := record.at? site.path | throw (IO.userError \"Missing actual literal occurrence\")\n    let owned := (← get (LeanAuthoritative.collectChunks value)).map (·.anchor)\n    check (!owned.isEmpty && owned.head? == some site.target && owned.length < broadRetired.length)\n      \"New literal site did not narrow the real source ownership\"\n    -- A duplicate active target in an otherwise ordinary source-looking\n    -- record must not become a selectable extra site. This is an in-memory\n    -- selector-negative only; never save or compile this forged record.\n    let some rival := (LeanEquationEdit.termSites record).find? (fun s => s.literal && s.target != site.target) |\n      throw (IO.userError \"Expected another actual nested caption string\")\n    let some ambiguous := LeanEquationEdit.replaceTerm record rival value |\n      throw (IO.userError \"Could not exercise ambiguous literal selector\")\n    check (!((LeanEquationEdit.termSites ambiguous).any (fun s => s.literal && s.target == site.target)))\n      \"Ambiguous graph string anchor incorrectly appeared as a target\"\n    let mut draft ← openTermSite give view entry oldLiteral\n    for invalid in [r##\"r#\"x\"#\"##, r#\"s!\"{1}\"\"#, r#\"`(\"x\")\"#,\n        r#\"\"x\" ++ \"y\"\"#, r#\"\"x\" /- extra -/\"#, r#\"\"\\q\"\"#, r#\"\"unterminated\"#] do\n      let (typed,_) ← typeInsert give draft invalid\n      draft ← awaitInsert give (← click give typed (.prompt Model.browserRow))\n      check ((← browser draft).problem.isSome) \"Unsupported/invalid nested string replacement committed\"\n      sameReading view draft\n    let (typed,req) ← typeInsert give draft newLiteral\n    check (req.target == site.target && req.owner == entry.id && req.kind == .term) \"Literal draft lost exact occurrence\"\n    let stale := typed.edited (← give.respond {typed.m with equationInsertAsked := some {req with revision := req.revision+1}})\n    sameReading view stale\n    check stale.m.equationInsertAsked.isNone \"Stale literal draft was accepted\"\n    let changed ← successfulTerm give view (← click give stale.sent (.prompt Model.browserRow)) req\n    let afterPlan ← get (LeanAuthoritative.sourcePlan changed.m.doc)\n    let retired := beforePlan.anchors.filter (!afterPlan.anchors.contains ·)\n    let fresh := afterPlan.anchors.filter (!beforePlan.anchors.contains ·)\n    let some changedRecord := changed.m.doc.definition? entry.id | throw (IO.userError \"Changed caption declaration missing\")\n    let some newValue := changedRecord.at? site.path | throw (IO.userError \"Replacement literal lost original positioned graph slot\")\n    let freshOwned := (← get (LeanAuthoritative.collectChunks newValue)).map (·.anchor)\n    check (beforePlan.activeEntries == afterPlan.activeEntries && retired == owned &&\n      fresh == freshOwned && !fresh.isEmpty && retired.length < broadRetired.length &&\n      afterPlan.anchors.filter (!fresh.contains ·) == beforePlan.anchors.filter (!retired.contains ·))\n      \"Nested literal edit did not preserve exact unrelated source positions/identities\"\n    -- successfulTerm also independently checks all unchanged cells, root\n    -- list positions, the graph value outside site.path and one history step.\n    IO.println s!\"Actual nested literal: {retired.length} retired/{fresh.length} fresh anchors versus whole RHS {broadRetired.length}/{broadFresh.length}\"\n    pure (changed, expected)"
+        ]
+      ]
+    },
+    "tests/repository_authoring_bootstrap_test.py": {
+      "mode": "100644",
+      "base": "4c6afd1cb8887b12b6a6696f1303929afbf57c3e",
+      "expected": "b60264a1d8df5231665eeed713f2935aca030098",
+      "transforms": [
+        [
+          "def run(label, command, environment=None):\n    print(\"==\", label, flush=True)\n    t = time.monotonic()\n    p = subprocess.run(list(map(str, command)), env=environment,\n                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT)",
+          "def run(label, command, environment=None, cwd=None):\n    print(\"==\", label, flush=True)\n    t = time.monotonic()\n    p = subprocess.run(list(map(str, command)), env=environment, cwd=cwd,\n                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT)"
+        ],
+        [
+          "    run(label+\"-stock-consumer\", [\"lean\", consumer], env)\n    # Lean resolves the namespace from one search path root. Overlay",
+          "    run(label+\"-stock-consumer\", [\"lean\", consumer], env)\n    # Independent stock compiler oracle, even when the normal Lake route\n    # directly builds these GIDs. Keep ordinary export solely in ignored\n    # disposable build output; no new captured source or tracked text twin.\n    ordinary = out / f\"{label}-ordinary\"\n    sources = ordinary / \"source\"\n    (sources / \"Progred\").mkdir(parents=True)\n    stock = ordinary / \"lib\"\n    shutil.copytree(lib, stock, copy_function=os.symlink)\n    stock_env = dict(env, LEAN_PATH=str(stock))\n    try:\n        for m in modules:\n            plain = sources / \"Progred\" / (m+\".lean\")\n            run(label+\"-ordinary-export-\"+m, [cli, \"export\", gid[m], plain])\n            folder = stock / \"Progred\"\n            for p in folder.glob(m+\".*\"):\n                p.unlink()\n            # Same pinned ordinary Lean and actual normal Lake input setup,\n            # but source parsing is an independent clean stock compilation.\n            setup = build / \"ir\" / \"Progred\" / (m+\".setup.json\")\n            target = folder / (m+\".olean\")\n            run(label+\"-ordinary-compile-\"+m,\n                [\"lean\", \"-DElab.async=false\", plain, \"--setup\", setup, \"-o\", target],\n                stock_env, cwd=sources)\n            assert target.is_file() and not target.is_symlink()\n        run(label+\"-ordinary-consumer\", [\"lean\", consumer], stock_env)\n    finally:\n        shutil.rmtree(ordinary)\n    # Lean resolves the namespace from one search path root. Overlay"
+        ]
+      ]
+    }
+  },
+  "expectedProductTree": "edc1fd4438c37af7d1ade85a5e5ad858d9f531bd"
+}
