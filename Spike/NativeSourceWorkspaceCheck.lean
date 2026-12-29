@@ -1037,7 +1037,7 @@ private unsafe def measureReadingPosition (give : Outside.Effects) (view : Boxed
 private unsafe def measureOffscreenSelection (give : Outside.Effects) (files : Outside.Files)
     (start : Boxed.Window) (ws : NativeSourceWorkspace.Workspace) : IO Unit := do
   let source ← IO.FS.readFile (ws.root / "examples/tour.gid")
-  let doc ← get (GidText.parse source)
+  let doc ← get (← GidText.parse source)
   let file := "Reading-position-tour.gid"
   let _ ← get (← files.create file source)
   let view ← enterPath give (← chooseMenu give start .open_) file
