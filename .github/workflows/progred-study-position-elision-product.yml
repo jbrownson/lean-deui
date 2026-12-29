@@ -163,6 +163,36 @@ jobs:
               if [ "$label" = "Universal compact writer proof" ] || [ "$label" = "Native study and physical editor compilation" ] || [ "$label" = "Existing and new exact axiom guards" ]; then
                 safe_compile_diagnostics
               fi
+              if [ "$label" = "Nine-authority CLI optional/default exact graph/Syntax roundtrip, direct proof checks and actual edit churn" ]; then
+                python3 - "$work/bench-status.json" <<'PY'
+          import json,pathlib,sys
+          subjects={"Scrub","Completion","Colors","OrbitCamera","Toolpaths","LeanImport",
+                    "LeanBuildMain","KindAuthoring","ProjectionStarter","Fixture",
+                    "ScrubNumeric","StructuredAppend"}
+          modes={"na","baseline","candidate"}
+          steps={"fixture","tracked_sizes","measure","measure_before","measure_after",
+                 "cli_single_write","cli_single_compare","cli_single_overwrite",
+                 "cli_before_write","cli_before_compare","cli_before_overwrite",
+                 "cli_after_write","cli_after_compare","cli_after_overwrite",
+                 "direct_check","direct_before","direct_after","direct_export","source_compare",
+                 "diff","numeric_diff_guard","numeric_direct_compile","numeric_original_negative",
+                 "numeric_edited_consumer","structural_noncanonical_guard","structural_direct_compile",
+                 "structural_ordinary_consumer","complete"}
+          exceptions={"subprocess","assertion","runtime","file_missing","parse","iterator","other","none"}
+          try: marker=json.loads(pathlib.Path(sys.argv[1]).read_text())
+          except (OSError,ValueError):
+              print("BENCH-FAILURE marker_unavailable")
+              raise SystemExit(0)
+          if not isinstance(marker,dict) or not set(marker)<= {"subject","mode","step","exception"}:
+              print("BENCH-FAILURE marker_invalid")
+              raise SystemExit(0)
+          subject=marker.get("subject"); mode=marker.get("mode"); step=marker.get("step"); kind=marker.get("exception","none")
+          if subject not in subjects or mode not in modes or step not in steps or kind not in exceptions:
+              print("BENCH-FAILURE marker_invalid")
+              raise SystemExit(0)
+          print("BENCH-FAILURE subject="+subject+" mode="+mode+" step="+step+" exception="+kind)
+          PY
+              fi
               return 1
             fi
           }
@@ -251,7 +281,7 @@ jobs:
           stage "Actual typed native append, Undo/Redo/Save/reopen and direct compile" "$base/.lake/build/bin/nat_append_ui_check" "$work/fixture/TailAppendUI.lean" "$work/fixture/TailAppendUI.lean.gid" "$work/physical"
           test "$(cat "$work/physical/verified.txt")" = true
           test -s "$work/physical/TailAppendUI.lean.gid"
-          stage "Nine-authority CLI optional/default exact graph/Syntax roundtrip, direct proof checks and actual edit churn" python3 ../study/studies/progred-compact-positions-product/bench.py --root "$PWD" --exe "$base/.lake/build/bin/compact_positions_check" --cli "$cli" --edited-scrub "$work/numeric/Scrub.edited.lean.gid" --structural-before "$work/fixture/TailAppendUI.lean.gid" --structural-after "$work/physical/TailAppendUI.lean.gid"
+          stage "Nine-authority CLI optional/default exact graph/Syntax roundtrip, direct proof checks and actual edit churn" env PROGRED_STUDY_STATUS="$work/bench-status.json" python3 ../study/studies/progred-compact-positions-product/bench.py --root "$PWD" --exe "$base/.lake/build/bin/compact_positions_check" --cli "$cli" --edited-scrub "$work/numeric/Scrub.edited.lean.gid" --structural-before "$work/fixture/TailAppendUI.lean.gid" --structural-after "$work/physical/TailAppendUI.lean.gid"
           # Only a validated numeric report is emitted; no raw build/compiler/UI
           # log, graph, exact source, or scene payload leaves the runner.
           python3 - "$work/stage.log" <<'PY'
