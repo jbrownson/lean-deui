@@ -2437,7 +2437,7 @@ private def checkProjectionStarter (check : Bool → String → IO Unit) (text :
     paired.m.redo.length == roomy.m.redo.length && paired.m.dirty == roomy.m.dirty &&
     paired.m.documentRevision == roomy.m.documentRevision && !paired.m.can .editKindBeside)
     "Opening the adjacent kind is view-only and keeps the actual originating occurrence"
-  let sameShortcut ← play roomy "<c-s-y>"
+  let sameShortcut ← play roomy "<c-s-j>"
   check (sameShortcut.m.otherFocus == paired.m.otherFocus && sameShortcut.m.selection == paired.m.selection &&
     sameDocument sameShortcut.m.doc paired.m.doc) "Context and keyboard use the same paired target"
   snap "paired-kind-open" paired
@@ -2484,7 +2484,7 @@ private def checkProjectionStarter (check : Bool → String → IO Unit) (text :
     "Ordinary Save/Open preserves the exact paired-authored graph"
   -- Existing independent pane presets and back history stay intact.
   let previous ← play roomy "<c-\\>"
-  let existing ← play previous "<c-s-y>"
+  let existing ← play previous "<c-s-j>"
   check (existing.m.split == previous.m.split && existing.m.otherFocus == some kindFocus &&
     sameDocument existing.m.doc previous.m.doc)
     "Opening beside an existing split preserves its independent preset"
@@ -2561,7 +2561,7 @@ private def checkProjectionStarter (check : Bool → String → IO Unit) (text :
     !((imported.contextMenu?.map Menu.commands).getD []).contains .createProjectionStarter &&
     !((imported.contextMenu?.map Menu.commands).getD []).contains .editKindBeside)
     "Read-only imported kinds cannot receive a starter"
-  let readOnlyAttempt ← play (unseen imported 1000) "<c-s-r> <c-s-y>"
+  let readOnlyAttempt ← play (unseen imported 1000) "<c-s-r> <c-s-j>"
   check (sameDocument readOnlyAttempt.m.doc imported.doc && readOnlyAttempt.m.undo.isEmpty && readOnlyAttempt.m.split.isNone)
     "Native keyboard starter and paired action on an imported schema are inert"
   IO.println "Projection starter: actual native generation, direct kind source, shared references, editable parts, raw fallback, history and persistence passed"

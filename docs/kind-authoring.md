@@ -33,7 +33,7 @@ To make such a document from an empty editor:
    `column`, `faint` and `part` can rearrange the existing fields without
    changing them. Use Back to return to the same instance.
    For live authoring, **Navigate → Edit Kind Beside**
-   (Ctrl/Cmd+Shift+Y, also in the selected occurrence's Actions menu)
+   (Ctrl/Cmd+Shift+J, also in the selected occurrence's Actions menu)
    opens that same local definition in the adjacent pane and leaves the
    instance in place. Switch to the source pane, edit any ordinary layout
    field, and watch both original instances update in the first pane.

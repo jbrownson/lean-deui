@@ -203,7 +203,7 @@ def shortcut : Command → Char × Bool
   | .defineKind => ('d', true)
   | .createProjectionStarter => ('r', true)
   | .editKind => ('p', true)
-  | .editKindBeside => ('y', true)
+  | .editKindBeside => ('j', true)
   | .moveEarlier => ('b', true)
   | .moveLater => ('f', true)
   | .example .tour => ('4', false)
