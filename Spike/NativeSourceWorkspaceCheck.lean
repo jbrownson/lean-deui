@@ -999,8 +999,8 @@ private unsafe def measureReadingPosition (give : Outside.Effects) (view : Boxed
   let narrowRows := countRows narrow
   check (wideRows > 0 && narrowRows > wideRows) "Reading experiment did not actually wrap the earlier simp list"
   IO.println s!"Native reading position: actual rcases List.mem_cons.mp occurrence Y relative to content top wide/narrow/wide {wideY}/{narrowY}/{restoredY}px, scroll {wide.scroll.count}/{narrow.scroll.count}/{restored.scroll.count}px, preceding simp rows {wideRows}/{narrowRows}, narrow drift {narrowY-wideY}px"
-  -- Negative control: select a real editable statement occurrence while
-  -- it is visible, then deliberately scroll it above the viewport.
+  -- Positive control: select a real editable statement occurrence.
+  -- This linked edit deliberately visits its canonical source field.
   let statementAnchors := (LeanSequence.piecesLeaves statement).filterMap fun x =>
     if x.1 == "identifier" then x.2.2.map Prod.snd else none
   let mut target : Option (TextLink × Point) := none
@@ -1028,24 +1028,60 @@ private unsafe def measureReadingPosition (give : Outside.Effects) (view : Boxed
     "Resize lost the active visible typing field"
   sameReading selected visibleNarrow
   IO.println "Native reading position positive: active visible typing/reveal retained"
-  let selectedShort ← play give selected "%1200,180"
-  let offscreen ← wheelToReadingAnchor give selectedShort anchor
-  let some (selectedAt,selectedRoom) := offscreen.page.selectedRoom |
-    throw (IO.userError "Negative selection room missing")
-  check ((offscreen.origin.y+selectedAt.y+selectedRoom.descent).count < offscreen.bar.count)
-    "Negative selection was not deliberately above the viewport"
-  let offY ← anchorScreenY offscreen anchor
-  let resized ← play give offscreen "%760,180"
-  let some (afterAt,afterRoom) := resized.page.selectedRoom |
-    throw (IO.userError "Negative selection disappeared after resize")
-  let afterY ← anchorScreenY resized anchor
-  let remainsOffscreen := decide ((resized.origin.y+afterAt.y+afterRoom.descent).count < resized.bar.count)
-  sameReading offscreen resized
-  check (resized.m.selection == offscreen.m.selection) "Resize changed negative selected occurrence"
-  IO.println s!"Native reading position negative: manually offscreen editable selection stayed offscreen={remainsOffscreen}, actual reader occurrence Y {offY}/{afterY}px, scroll {offscreen.scroll.count}/{resized.scroll.count}px"
-  check remainsOffscreen "Resize unexpectedly revealed the deliberately offscreen field"
   -- This is a measurement, not an assertion that the baseline already
   -- preserves reading position. Do not discard or conceal its drift.
+
+/-- Independent ordinary selection in a real, non-Lean notebook. A linked
+    Ctrl-click source edit intentionally visits its canonical field; it
+    cannot be used to keep another source row in that old pane. -/
+private unsafe def measureOffscreenSelection (give : Outside.Effects) (files : Outside.Files)
+    (start : Boxed.Window) (ws : NativeSourceWorkspace.Workspace) : IO Unit := do
+  let source ← IO.FS.readFile (ws.root / "examples/tour.gid")
+  let doc ← get (GidText.parse source)
+  let file := "Reading-position-tour.gid"
+  let _ ← get (← files.create file source)
+  let view ← enterPath give (← chooseMenu give start .open_) file
+  check (view.m.prompt.isNone && view.m.file == some file && sameDoc view.m.doc doc)
+    "Actual generic tour could not open"
+  let some first := view.m.entryPositions.head? |
+    throw (IO.userError "Actual generic tour has no first entry")
+  let path := Display.entryAt first
+  check (view.m.at? path ==
+    some (.text "Progred, in Lean. Click anything to select it; the arrow keys move."))
+    "Actual generic tour first owned text entry changed"
+  let mut target : Option Point := none
+  for (base,piece) in view.presented.placed do
+    for (mark,origin,room) in piece.fitted.placed.rooms do
+      if let some o := mark.stop? then
+        if o.path == path && o.kind == .value then
+          let hitPoint := origin+(⟨room.width.half,0⟩ : Point)
+          let p := view.origin+base+hitPoint
+          if p.x.count ≥ 0 && p.x.count < view.width.count &&
+              p.y.count ≥ view.bar.count && p.y.count < view.height.count &&
+              (Boxed.hitAt piece hitPoint).any (fun h => h.target.path == path) then
+            target := some p
+  let some p := target | throw (IO.userError "Generic tour actual first text hit missing")
+  let selected ← play give view s!"@{p.x.count},{p.y.count}"
+  check (selected.m.selection.any (·.path == path) && selected.m.focus == view.m.focus &&
+    (selected.m.selection.bind (·.editing)).isSome)
+    "Ordinary generic text hit did not select its original editable occurrence"
+  sameReading view selected
+  let short ← play give selected "%1200,180"
+  let offscreen ← playEvents give short [.scroll 25 120 0 (-5)] "manual generic page scroll"
+  let some (selectedAt,selectedRoom) := offscreen.page.selectedRoom |
+    throw (IO.userError "Negative generic selection room missing")
+  check (offscreen.scroll.count > short.scroll.count &&
+    (offscreen.origin.y+selectedAt.y+selectedRoom.descent).count < offscreen.bar.count)
+    "Negative generic selection was not deliberately above the viewport"
+  let resized ← play give offscreen "%760,180"
+  let some (afterAt,afterRoom) := resized.page.selectedRoom |
+    throw (IO.userError "Negative generic selection disappeared after resize")
+  let remainsOffscreen := decide ((resized.origin.y+afterAt.y+afterRoom.descent).count < resized.bar.count)
+  sameReading offscreen resized
+  check (resized.m.selection == offscreen.m.selection && resized.m.focus == offscreen.m.focus)
+    "Resize changed ordinary generic selected occurrence"
+  IO.println s!"Native reading position negative: ordinary tour text selection stayed offscreen={remainsOffscreen}, scroll {offscreen.scroll.count}/{resized.scroll.count}px"
+  check remainsOffscreen "Resize unexpectedly revealed the deliberately offscreen generic field"
 
 private unsafe def checkProductionProofReading (give : Outside.Effects) (start : Boxed.Window)
     (out : System.FilePath) : IO Unit := do
@@ -2312,6 +2348,7 @@ unsafe def proofOnly (root outPath : String) : IO Unit := do
   verifyTacticMath give initial ws out
   let production ← importNumericSource give initial (ws.root / "Progred/ProjectionFields.lean").toString
   verifyTacticProduction give production out
+  measureOffscreenSelection give files initial ws
   IO.FS.writeFile (out / "proof-verified.txt") "true\n"
 
 unsafe def swapOnly (root outPath : String) : IO Unit := do
