@@ -1,0 +1,81 @@
+name: Native exact selected-raster arena product gate
+on:
+  push:
+    branches: ['studies/progred-ideal-revision-product/native-arena']
+    paths:
+      - '.github/workflows/progred-ideal-revision-arena-product.yml'
+      - 'studies/progred-ideal-revision-product/native_arena_product_overlay.json'
+      - 'studies/progred-ideal-revision-product/native_arena_metrics.py'
+      - 'studies/progred-ideal-revision-product/run_native_arena_product.sh'
+permissions:
+  contents: read
+concurrency:
+  group: progred-ideal-revision-arena-product-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  exact-native-product:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/studies/progred-ideal-revision-product/native-arena'
+    runs-on: macos-15
+    timeout-minutes: 70
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+      LEAN_NUM_THREADS: "2"
+      PROGRED_DISABLE_EXACT_FIELD: "0"
+      PROGRED_DISABLE_OWNED_RASTER: "0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: ARM64 and pinned SDK dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          printf 'PROGRED_MACOS_DEPS=%s/progred-macos-v1\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+          brew install cmake ninja meson pkgconf zstd harfbuzz icu4c@78
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/progred-macos-v1/downloads
+          key: macos-arm64-progred-assets-lean434-sdl3420-wgpu29011-thorvg114-v1
+      - name: Exact isolated native product and previous-product comparison
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git hash-object --no-filters studies/progred-ideal-revision-product/run_native_arena_product.sh)" = "e788a570d57770279c25f57f50e6eeb8addfb68e"
+          summary="$RUNNER_TEMP/revision-product-metrics/summary.json"
+          rc=0
+          bash studies/progred-ideal-revision-product/run_native_arena_product.sh "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "$summary" || rc=$?
+          case "$rc" in
+            0|3)
+              python3 - "$summary" "$rc" <<'RESULT'
+          import json,pathlib,sys
+          v=json.loads(pathlib.Path(sys.argv[1]).read_text())
+          if not (v.get("schema")==1 and v.get("source_base")=="dbdb83abd217cef74047ff34f2bb5b9ec0215dc9"
+                  and v.get("correctness_passed") is True and v.get("performance_eligible") is (sys.argv[2]=="0")
+                  and v.get("native_arena_checks_passed") is True
+                  and v.get("native_arena_verified_targeted_copy_run")==52516653471):
+              raise SystemExit("Unverified aggregate status")
+          RESULT
+              if [[ "$rc" == 3 ]]; then
+                printf 'Product gate complete: ineligible for adoption.\n'
+              else
+                printf 'Product gate complete: performance eligible for review.\n'
+              fi
+              ;;
+            *) exit "$rc" ;;
+          esac
+      - name: Verify checkout untouched
+        if: always()
+        run: |
+          git diff --exit-code
+          git diff --cached --exit-code
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ideal-revision-native-arena-product-aggregate-only
+          path: ${{ runner.temp }}/revision-product-metrics/summary.json
+          if-no-files-found: ignore
+          retention-days: 3
+          compression-level: 3
