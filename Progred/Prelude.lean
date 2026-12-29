@@ -596,6 +596,82 @@ def addressedSourceLines (runs : List LeanData.SourceRun) (style : SourceStyle :
 def sourceLines (runs : List (String × String)) : List Value :=
   addressedSourceLines (runs.map fun (tag,text) => ⟨tag,text,none⟩)
 
+private def trimCaseRuns (runs : List LeanData.SourceRun) : List LeanData.SourceRun :=
+  let blank := fun (r : LeanData.SourceRun) =>
+    r.tag == "trivia" && r.spelling.toList.all Char.isWhitespace
+  ((runs.dropWhile blank).reverse.dropWhile blank).reverse
+
+private def wrappedRuns (ps : List LeanData.Piece) (style : SourceStyle) : Value :=
+  column (addressedSourceLines (trimCaseRuns (LeanData.readingPiecesRuns ps)) style)
+
+private def wrappedTermPart (read : LeanData.Piece → Value) (ps : List LeanData.Piece)
+    (style : SourceStyle) : Value :=
+  match ps.filter (!LeanSequence.white ·) with
+  | [p] => read p
+  | _ => wrappedRuns ps style
+
+/-- A bounded responsive alternative over actual direct parser regions.
+    No viewport mode or token fragmentation; an unsupported atom keeps
+    the original reading and ordinary horizontal pan. -/
+private def wrappedTerm : Nat → SourceStyle → LeanData.Piece → Value
+  | 0,style,p => wrappedRuns [p] style
+  | n+1,style,p =>
+    let compact := wrappedRuns [p] style
+    if p.bytes.length < 36 || p.bytes.length > 1024 then compact
+    else
+      match LeanSequence.termWrap? p with
+      | none => compact
+      | some plan =>
+        let read := wrappedTerm n style
+        let part := fun ps => wrappedTermPart read ps style
+        let stacked := match plan with
+          | [a,b,c] =>
+            if a.role == .flow && b.role == .inline_ && c.role == .nested then
+              -- Binary notation: preserve its actual order and token; the
+              -- operator introduces the next complete operand.
+              let op := wrappedRuns b.parts style
+              let operand := part c.parts
+              let separate := column [part a.parts, either [row [op,mono " " "ink",operand],
+                column [op,indent operand]]]
+              -- A short relation subject belongs beside its original
+              -- operator, not on an isolated line. Keep the entire
+              -- recursively responsive right operand under that row.
+              if ["«term_∈_»","«term_=_»"].contains p.category &&
+                  (LeanData.piecesBytes a.parts).length < 36 then
+                column [row [part a.parts,mono " " "ink",op],indent operand]
+              else if p.category == "«term_∧_»" then
+                -- A conjunction with a directly checked forall RHS
+                -- introduces that clause together with its binder header.
+                -- These are the same original parser regions, without
+                -- rewriting or splitting either's owned leaves.
+                match c.parts.filter (!LeanSequence.white ·) with
+                | [q] =>
+                  if ["Lean.Parser.Term.forall","Lean.Parser.Term.«forall»"].contains q.category then
+                    match LeanSequence.termWrap? q with
+                    | some [intro,body] =>
+                      if intro.role == .inline_ && body.role == .nested &&
+                          (LeanData.piecesBytes intro.parts).length < 96 then
+                        column [part a.parts,row [op,mono " " "ink",wrappedRuns intro.parts style],
+                          indent (part body.parts)]
+                      else separate
+                    | _ => separate
+                  else separate
+                | _ => separate
+              else separate
+            else column (plan.filterMap fun r =>
+              if r.parts.all LeanSequence.white then none else
+              some (match r.role with
+                | .inline_ | .binding => wrappedRuns r.parts style
+                | .flow => part r.parts
+                | .nested => indent (part r.parts)))
+          | _ => column (plan.filterMap fun r =>
+            if r.parts.all LeanSequence.white then none else
+            some (match r.role with
+              | .inline_ | .binding => wrappedRuns r.parts style
+              | .flow => part r.parts
+              | .nested => indent (part r.parts)))
+        either [compact,stacked]
+
 /-- A long theorem reads as a declaration prefix, ordered binder cluster,
 and conclusion. Only parser structure and whitespace-only boundaries
 permit this reflow. Implicit binders still have their original spelling. -/
@@ -609,7 +685,7 @@ def theoremStatement (statement : List LeanData.Piece) : Value :=
       let stacked := column (binders.map fun binder => column (addressedSourceLines binder.readingRuns))
       column [column (addressedSourceLines (LeanData.readingPiecesRuns sig.opening) .leading),
         indent (either [compact, stacked]),
-        indent (row [mono ": " "source-heading", column (addressedSourceLines conclusion.readingRuns .statement)])]
+        indent (row [mono ": " "source-heading", wrappedTerm 8 .statement conclusion])]
     | _, some conclusion =>
       if LeanData.signatureWithoutBinders sig then
         match LeanData.dependentArrowParts? conclusion with
@@ -621,11 +697,6 @@ def theoremStatement (statement : List LeanData.Piece) : Value :=
       else fallback
     | _, _ => fallback
   | none => fallback
-
-private def trimCaseRuns (runs : List LeanData.SourceRun) : List LeanData.SourceRun :=
-  let blank := fun (r : LeanData.SourceRun) =>
-    r.tag == "trivia" && r.spelling.toList.all Char.isWhitespace
-  ((runs.dropWhile blank).reverse.dropWhile blank).reverse
 
 /-- Proof reading operates on the same original addressed parser runs.
     Only a whitespace boundary at a checked plan may disappear visually. -/
@@ -668,7 +739,11 @@ private def proofPiece : Nat → LeanData.Piece → Value
       let stacked := column (proofRows (proofPiece n) plan)
       if p.category == "Lean.Parser.Term.byTactic" then compactProof [p] stacked
       else stacked
-    | none => proofRaw [p]
+    | none =>
+      match LeanSequence.simpWrap? p with
+      | some plan => either [proofRaw [p], column (plan.map fun r =>
+          if r.role == .nested then indent (proofRaw r.parts) else proofRaw r.parts)]
+      | none => proofRaw [p]
 
 private def proofReading (ps : List LeanData.Piece) : Value :=
   match LeanSequence.proofBody? ps with

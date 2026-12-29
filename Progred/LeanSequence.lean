@@ -446,4 +446,135 @@ theorem proofBody_exact (ps : List Piece) (rs : List Region)
     bytes rs = piecesBytes ps ∧ regionLeaves rs = piecesLeaves ps :=
   checked_option_exact ps _ rs h
 
+/-! Responsive reading is a projection of existing parser regions. The
+    compact alternative retains the original spelling; a stacked alternative
+    may break only at direct, recognized parser-owned boundaries. -/
+
+private def simpBracket (p : Piece) : Bool :=
+  match p with
+  | .node "null" children =>
+    match proofVisible children with
+    | [openToken,.node "null" _,closeToken] => token openToken "[" && token closeToken "]"
+    | _ => false
+  | _ => false
+
+private def simpLemma (p : Piece) : Bool :=
+  p.category == "Lean.Parser.Tactic.simpLemma"
+
+/-- Each real lemma keeps its following comma. Whitespace, including the
+    trivia following a comma, remains in the original ordered regions. -/
+private def simpItems : Nat → List Piece → Option (List Region)
+  | 0,_ => none
+  | n+1,ps => do
+    if let some (before,comma,after) := splitFirst ps (fun p => token p ",") then
+      let [lemma] := proofVisible before | none
+      guard (simpLemma lemma && !(proofVisible after).isEmpty)
+      let rest ← simpItems n after
+      return ⟨.nested,before++[comma]⟩ :: rest
+    else
+      let [lemma] := proofVisible ps | none
+      guard (simpLemma lemma)
+      return [⟨.nested,ps⟩]
+
+private def simpWrapCandidate (p : Piece) : Option (List Region) := do
+  let .node "Lean.Parser.Tactic.simp" ps := p | none
+  let (opening,bracket,suffix) ← splitFirst ps simpBracket
+  let .node "null" xs := bracket | none
+  let (head,args,tail) ← splitFirst xs (fun p =>
+    match p with | .node "null" children => children.any simpLemma | _ => false)
+  let .node "null" items := args | none
+  let [openToken] := proofVisible head | none
+  let [closeToken] := proofVisible tail | none
+  guard (token openToken "[" && token closeToken "]" && suffix.all proofQuiet &&
+    proofClean [p] && (proofVisible opening).head?.any (fun c => token c "simp"))
+  let rs ← simpItems 16 items
+  guard (rs.length ≥ 2)
+  return [⟨.inline_,opening++head⟩] ++ rs ++ [⟨.inline_,tail++suffix⟩]
+
+def simpWrap? (p : Piece) : Option (List Region) :=
+  (simpWrapCandidate p).bind (checked [p])
+
+theorem simpWrap_exact (p : Piece) (rs : List Region) (h : simpWrap? p = some rs) :
+    bytes rs = p.bytes ∧ regionLeaves rs = pieceLeaves p := by
+  unfold simpWrap? at h
+  have exactness := checked_option_exact [p] (simpWrapCandidate p) rs h
+  simpa [piecesBytes,piecesLeaves] using exactness
+
+/-- A genuine direct binary notation node. Reflow at its original token;
+    never reassociate or search for a delimiter inside an operand. -/
+private def binaryWrapCandidate (p : Piece) : Option (List Region) := do
+  let .node tag ps := p | none
+  let op ← if tag == "«term_∧_»" then some "∧"
+    else if tag == "«term_∈_»" then some "∈"
+    else if tag == "«term_=_»" then some "="
+    else none
+  let (before,sep,after) ← splitFirst ps (fun c => token c op)
+  let [_] := proofVisible before | none
+  let [_] := proofVisible after | none
+  guard (proofClean ps)
+  return [⟨.flow,before⟩,⟨.inline_,[sep]⟩,⟨.nested,after⟩]
+
+/-- Actual forall node with direct comma, never a search through its body. -/
+private def forallWrapCandidate (p : Piece) : Option (List Region) := do
+  let .node tag ps := p | none
+  guard (["Lean.Parser.Term.forall","Lean.Parser.Term.«forall»"].contains tag)
+  let (before,sep,after) ← splitFirst ps (fun c => token c ",")
+  let [_] := proofVisible after | none
+  guard ((proofVisible before).head?.any (fun c => token c "∀" || token c "forall") &&
+    proofClean ps)
+  return [⟨.inline_,before++[sep]⟩,⟨.nested,after⟩]
+
+/-- Actual application head and ordered argument list. Keep each original
+    argument intact; do not fragment a long indivisible name or literal. -/
+private def appWrapCandidate (p : Piece) : Option (List Region) := do
+  let .node "Lean.Parser.Term.app" ps := p | none
+  let (head,args,tail) ← splitFirst ps (·.category == "null")
+  let [_] := proofVisible head | none
+  let .node "null" children := args | none
+  let actual := proofVisible children
+  guard (!actual.isEmpty && actual.length ≤ 16 && tail.all proofQuiet && proofClean ps)
+  return [⟨.flow,head⟩] ++ children.map (fun c =>
+    ⟨if proofQuiet c then .inline_ else .nested,[c]⟩) ++ [⟨.inline_,tail⟩]
+
+/-- Direct parser projection: the receiver stays whole and its original
+    dot and field travel together. No qualification/name string is split. -/
+private def projectionWrapCandidate (p : Piece) : Option (List Region) := do
+  let .node "Lean.Parser.Term.proj" ps := p | none
+  let (before,dot,after) ← splitFirst ps (fun c => token c ".")
+  let [_] := proofVisible before | none
+  let [field] := proofVisible after | none
+  guard (!field.bytes.isEmpty && proofClean ps)
+  return [⟨.flow,before⟩,⟨.nested,dot::after⟩]
+
+private def openParen (p : Piece) : Bool :=
+  if token p "(" then true else
+    match p with
+    | .node "Lean.Parser.Term.hygienicLParen" ps =>
+      match proofVisible ps with | [c] => token c "(" | _ => false
+    | _ => false
+
+/-- The actual parser-owned parenthesized term retains both delimiters
+    and its single enclosed term; its grouping is never reconstructed. -/
+private def parenWrapCandidate (p : Piece) : Option (List Region) := do
+  let .node "Lean.Parser.Term.paren" ps := p | none
+  let (leading,opening,rest) ← splitFirst ps (!proofQuiet ·)
+  guard (openParen opening)
+  let (before,closing,tail) ← splitFirst rest (fun c => token c ")")
+  let [_] := proofVisible before | none
+  guard (tail.all proofQuiet && proofClean ps)
+  return [⟨.inline_,leading++[opening]⟩,⟨.nested,before⟩,⟨.inline_,closing::tail⟩]
+
+private def termWrapCandidate (p : Piece) : Option (List Region) :=
+  binaryWrapCandidate p <|> forallWrapCandidate p <|> appWrapCandidate p <|>
+    projectionWrapCandidate p <|> parenWrapCandidate p
+
+def termWrap? (p : Piece) : Option (List Region) :=
+  (termWrapCandidate p).bind (checked [p])
+
+theorem termWrap_exact (p : Piece) (rs : List Region) (h : termWrap? p = some rs) :
+    bytes rs = p.bytes ∧ regionLeaves rs = pieceLeaves p := by
+  unfold termWrap? at h
+  have exactness := checked_option_exact [p] (termWrapCandidate p) rs h
+  simpa [piecesBytes,piecesLeaves] using exactness
+
 end Progred.LeanSequence

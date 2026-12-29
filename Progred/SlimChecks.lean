@@ -379,3 +379,66 @@ private def proofInductionFixture : Piece :=
   (rs.filter (·.role == .nested)).length == 1)
 
 end Progred.LeanData
+
+namespace Progred.LeanData
+
+-- Shapes seen in the actual captured editor-source.gid simp and app
+-- regions. Native acceptance separately exercises actual long theorem.
+private def wrapSimpLemma (name : String) : Piece :=
+  .node "Lean.Parser.Tactic.simpLemma" [
+    .leaf "identifier" name.toUTF8.data.toList (some ([.inl spelling],Kinds.name))]
+
+private def wrapSimp (between : String := " ") : Piece :=
+  .node "Lean.Parser.Tactic.simp" [testLeaf "token" "simp", testLeaf "trivia" " ",
+    .node "null" [testLeaf "token" "[",
+      .node "null" [wrapSimpLemma "orientedSweeps",testLeaf "token" ",",
+        testLeaf "trivia" between,wrapSimpLemma "paths_append"],testLeaf "token" "]"]]
+
+#guard (LeanSequence.simpWrap? wrapSimp).any (fun rs =>
+  LeanSequence.bytes rs == wrapSimp.bytes &&
+  LeanSequence.regionLeaves rs == LeanSequence.pieceLeaves wrapSimp &&
+  (rs.filter (·.role == .nested)).length == 2)
+#guard (LeanSequence.simpWrap? (wrapSimp " /- keep original comment -/ ")).isNone
+#guard (LeanSequence.simpWrap? (testLeaf "unparsed" "simp [a, b]")).isNone
+
+private def wrapApp : Piece :=
+  .node "Lean.Parser.Term.app" [testLeaf "identifier" "f",testLeaf "trivia" " ",
+    .node "null" [testLeaf "identifier" "a",testLeaf "trivia" " ",testLeaf "identifier" "b"]]
+
+private def wrapConjunction : Piece :=
+  .node "«term_∧_»" [wrapApp,testLeaf "trivia" " ",testLeaf "token" "∧",
+    testLeaf "trivia" " ",wrapApp]
+
+#guard (LeanSequence.termWrap? wrapApp).any (fun rs =>
+  LeanSequence.bytes rs == wrapApp.bytes && (rs.filter (·.role == .nested)).length == 2)
+#guard (LeanSequence.termWrap? wrapConjunction).any (fun rs =>
+  LeanSequence.bytes rs == wrapConjunction.bytes &&
+  LeanSequence.regionLeaves rs == LeanSequence.pieceLeaves wrapConjunction)
+#guard (LeanSequence.termWrap? (testLeaf "unparsed" "f a ∧ f b")).isNone
+
+end Progred.LeanData
+
+namespace Progred.LeanData
+
+-- Direct projection and hygienic parenthesis shapes observed in the
+-- actual editor-source.gid capture, not a string-based split.
+private def wrapParenFixture : Piece :=
+  .node "Lean.Parser.Term.paren" [
+    .node "Lean.Parser.Term.hygienicLParen" [testLeaf "token" "("],
+    .node "Lean.Parser.Term.app" [testLeaf "identifier" "f",testLeaf "trivia" " ",
+      .node "null" [testLeaf "identifier" "x"]],testLeaf "token" ")"]
+
+private def wrapProjectionFixture : Piece :=
+  .node "Lean.Parser.Term.proj" [wrapParenFixture,testLeaf "token" ".",
+    .leaf "identifier" "filterMap".toUTF8.data.toList (some ([.inl spelling],Kinds.name))]
+
+#guard (LeanSequence.termWrap? wrapParenFixture).any (fun rs =>
+  LeanSequence.bytes rs == wrapParenFixture.bytes &&
+  LeanSequence.regionLeaves rs == LeanSequence.pieceLeaves wrapParenFixture)
+#guard (LeanSequence.termWrap? wrapProjectionFixture).any (fun rs =>
+  LeanSequence.bytes rs == wrapProjectionFixture.bytes &&
+  LeanSequence.regionLeaves rs == LeanSequence.pieceLeaves wrapProjectionFixture &&
+  (rs.find? (·.role == .nested)).any (fun r => piecesBytes r.parts == ".filterMap".toUTF8.data.toList))
+#guard (LeanSequence.termWrap? (testLeaf "identifier" "some.long.qualified.name")).isNone
+
+end Progred.LeanData
