@@ -206,6 +206,11 @@ def negativeGate : IO Unit := do
   check (!IdealRevision.reusable d unsupported 0 ⟨0,0,0⟩ ⟨0,0,1⟩ 1)
     "Exceptional descriptor accepted"
   let empty : IdealRevision.Delta := ⟨none,none,0,0,0,0⟩
+  let raw : IdealTimeline.AnchoredRay := ⟨⟨⟨0,1⟩,none⟩,#[],#[⟨0,⟨nan,0⟩⟩]⟩
+  let normalized := IdealTimeline.RayInterval.of raw 0 0
+  check (normalized.word.toNat == unsupported && normalized.threshold.toBits == (0.0 : Float).toBits &&
+    normalized.lights[0]!.value.intensity.toBits == nan.toBits)
+    "Unsupported interval metadata must normalize without changing actual light events"
   check (!IdealRevision.reusable empty (encode 33 0) nan ⟨0,0,0⟩ ⟨0,0,1⟩ 1 &&
     !IdealRevision.reusable empty unsupported 0 ⟨0,0,0⟩ ⟨0,0,1⟩ 1) "Invalid prior retained with unchanged prefix"
 
@@ -215,8 +220,8 @@ def verify (r : Prelude.IdealTimelineRequest) (world : SweepRows) (k : Nat)
   let some selected := ans.memo.selected | throw (IO.userError "No real selected raster")
   let some e := ans.memo.entry | throw (IO.userError "No current temporal scene")
   let n := r.resolution*r.resolution
-  check (selected.certificates.words.size == n*2 && selected.certificates.thresholds.size == n &&
-    selected.completed == k && selected.visited.size == n && selected.lights.size == n &&
+  check (selected.valid e.key && selected.completed == k && selected.visited.size == n && selected.lights.size == n &&
+    selected.entry.intervals == e.intervals && selected.entry.events == e.events &&
     selected.rays == (selected.visited.data.foldl (fun a b => a+b.toNat) 0) &&
     ans.complete == complete && (!complete || selected.rays == n))
     "Packed actual product payload/visited-count mismatch"
@@ -227,6 +232,8 @@ def verify (r : Prelude.IdealTimelineRequest) (world : SweepRows) (k : Nat)
   let independent := ProgressiveRaster.Kernel.of ((world.prefix k).build.field r.field.run)
     r.size r.material r.resolution camera
   let mut full : Array (Option Lighting) := #[]
+  let mut historyVisited := 0
+  let mut packedVisited := 0
   for j in [:r.resolution] do
     for i in [:r.resolution] do
       let index := j*r.resolution+i
@@ -235,13 +242,32 @@ def verify (r : Prelude.IdealTimelineRequest) (world : SweepRows) (k : Nat)
       if selected.visited[index]! == 1 then
         let expected ← checked (recordSample scene base (IdealTimeline.origin r.size r.resolution i j camera)
           camera.direction r.size k)
-        check (selected.certificates.wordAt index == expected.word &&
-          selected.certificates.thresholds[index]!.toBits == expected.threshold.toBits &&
+        let some (word,threshold) := selected.certificateAt index | throw (IO.userError "Visited selected pixel has no logical certificate")
+        check (word == expected.word && threshold.toBits == expected.threshold.toBits &&
           sameLight selected.lights[index]! expected.light && sameLight selected.lights[index]! raw)
-          "Actual product descriptor, binary64 threshold or raw reference lighting mismatch"
+          "Actual product logical descriptor, binary64 threshold or raw reference lighting mismatch"
+        let actual := e.samples[index]!.find? (·.includes k)
+        if let some supplying := selected.provider index then
+          historyVisited := historyVisited+1
+          let some chosen := actual | throw (IO.userError "Selected paired history not present in published current entry")
+          check (supplying.word == chosen.word && supplying.threshold.toBits == chosen.threshold.toBits &&
+            sameLight (supplying.light k) selected.lights[index]! &&
+            sameLight (chosen.light k) selected.lights[index]!)
+            "Selected logical provider differs from actual first covering supplier"
+        else
+          packedVisited := packedVisited+1
+          check actual.isNone "Packed selected backing used despite exact retained supplier"
+          let some packed := selected.backing | throw (IO.userError "Uncovered visited ray missing packed backing")
+          check (packed.sameBitsAt index word threshold) "Packed fallback differs from logical certificate"
   if complete then
     check (ans.bytes == ProgressiveRaster.recolor full r.material) "Independent full exact product RGBA mismatch"
-  IO.println s!"CERT payload={selected.certificates.words.size+8*selected.certificates.thresholds.size} intervals={e.intervals} interval_metadata_logic={10*e.intervals} res={r.resolution} visited={selected.rays} revision_hits={ans.memo.lastRevisionHits}"
+  let payload := (selected.backing.map (fun p => p.words.size+8*p.thresholds.size)).getD 0
+  check (historyVisited+packedVisited == selected.rays &&
+    selected.backing.isSome == (packedVisited > 0) &&
+    payload == (if packedVisited > 0 then 10*n else 0)) "Selected provider/packed payload accounting failed"
+  let storedIntervals := e.samples.foldl (fun a xs => a+xs.size) 0
+  check (storedIntervals ≤ e.intervals) "Retained interval storage exceeds accounted cap"
+  IO.println s!"CERT payload={payload} intervals={storedIntervals} interval_metadata_logic={10*storedIntervals} res={r.resolution} visited={selected.rays} history_visited={historyVisited} packed_visited={packedVisited} revision_hits={ans.memo.lastRevisionHits}"
 
 /-- Independently reconstruct each currently retained temporal interval
 on its new ordered scene at its own lower endpoint. Compare the complete
@@ -304,6 +330,24 @@ unsafe def gate : IO Unit := do
   for res in [160,256] do
     let r := {cube with resolution := res}
     let (old,_) ← productTimed r world k a {}
+    if res == 256 then
+      let some paired := old.memo.selected | throw (IO.userError "Missing mixed old selected snapshot")
+      let some oldBacking := paired.backing | throw (IO.userError "Expected actual mixed history/packed backing")
+      let some i := paired.entry.samples.findIdx? (fun intervals => intervals.any (·.includes k))
+        | throw (IO.userError "Missing actual history-supplied ray")
+      let some (word,threshold) := paired.certificateAt i | throw (IO.userError "Missing original provider")
+      -- The mixed backing deliberately contains invalid stale data where
+      -- the paired history is authoritative. Evict that provider from
+      -- another same-key Entry; the old selected snapshot must not consult it.
+      let poisonedHistory := {paired with backing := some (oldBacking.set i (encode 0 0) (Float.ofBits 0x7ff8000000000000))}
+      let later := {paired.entry with samples := paired.entry.samples.set! i #[]}
+      let some (w,t) := poisonedHistory.certificateAt i | throw (IO.userError "Original paired provider lost after later eviction")
+      check (later.key == paired.entry.key && later.samples[i]!.isEmpty &&
+        w == word && t.toBits == threshold.toBits) "Selected lookup depended on evicted later entry or stale packed slot"
+      let (resumed,_) ← productTimed r world k a {old.memo with entry := some later,selected := some poisonedHistory}
+      verify r world k a resumed
+      let some recovered := resumed.memo.selected | throw (IO.userError "Missing exact resumed snapshot")
+      check (recovered.provider i).isSome "Resume switched to evicted later entry"
     let (next,_) ← productTimed r edited k a old.memo
     check (next.memo.lastRevisionHits*100 ≥ 95*res*res && next.memo.lastMisses > 0)
       "Actual product local revision missed eligibility threshold"
@@ -350,12 +394,13 @@ unsafe def gate : IO Unit := do
     verify r tailEdit half a halfAfter
     verifyHistory r tailEdit a halfAfter
     let some selected := future.memo.selected | throw (IO.userError "No retained exact raster")
-    let broken := {selected with certificates := selected.certificates.set 0 unsupported 0}
+    let some fodder := selected.backing | throw (IO.userError "Future-only selected reuse must have packed backing")
+    let broken := {selected with backing := some (fodder.set 0 unsupported 0)}
     let (repaired,_) ← productTimed r world k a {future.memo with selected := some broken}
     check (repaired.memo.lastRevisionHits == res*res-1 && repaired.memo.lastMisses == 1)
       "Invalid sentinel reused across revision"
     verify r world k a repaired
-    let malformed := {selected with certificates := selected.certificates.set 0 (selected.certificates.wordAt 0) (Float.ofBits 0x7ff8000000000000)}
+    let malformed := {selected with backing := some (fodder.set 0 (fodder.wordAt 0) (Float.ofBits 0x7ff8000000000000))}
     let (finiteRepair,_) ← productTimed r world k a {future.memo with selected := some malformed}
     check (finiteRepair.memo.lastRevisionHits == res*res-1 && finiteRepair.memo.lastMisses == 1)
       "Previously visited nonfinite threshold was retained"
@@ -365,6 +410,9 @@ unsafe def gate : IO Unit := do
     check (globalResult.memo.lastRevisionHits == 0 && globalResult.memo.lastTransferredIntervals == 0) "Unbounded geometry edit retained old selection"
     let (camera,_) ← productTimed r world k .home repaired.memo
     check (camera.memo.lastRevisionHits == 0) "Wrong camera retained old selection"
+    let some originalSelection := repaired.memo.selected | throw (IO.userError "Missing original selected owner")
+    let some differentOwner := camera.memo.entry | throw (IO.userError "Missing changed camera owner")
+    check (!originalSelection.valid differentOwner.key) "Old paired selected owner accepted changed camera"
     let (resize,_) ← productTimed {r with resolution := 96} world k a repaired.memo
     check (resize.memo.lastRevisionHits == 0) "Wrong resolution retained old selection"
     let (size,_) ← productTimed {r with size := r.size+1} world k a repaired.memo
@@ -376,7 +424,7 @@ unsafe def gate : IO Unit := do
     let (fallback,_) ← productTimed invalid world k a repaired.memo
     let some fallbackPixels := fallback.memo.selected | throw (IO.userError "Missing fallback selected raster")
     check (fallback.memo.lastRevisionHits == 0 && fallback.memo.fallbackRays-repaired.memo.fallbackRays == 17*17 &&
-      (List.range (17*17)).all (fun i => fallbackPixels.certificates.wordAt i == unsupported))
+      (List.range (17*17)).all (fun i => (fallbackPixels.certificateAt i).map (·.1) == some unsupported))
       "Exceptional actual fallback pixel retained a reusable certificate"
     let some draftAnswer ← IdealTimeline.render {} r world (some k) (draftOnly := true) (angles := a)
       | throw (IO.userError "Draft canceled")
@@ -387,7 +435,10 @@ unsafe def gate : IO Unit := do
       let some unseen := draftPixels.visited.data.findIdx? (· == 0) | throw (IO.userError "Draft did not leave unvisited rays")
       -- Seed bytes from the same owner may contain old/unvisited payload,
       -- but the independent visited bit must prevent semantic reuse.
-      let poisoned := {draftPixels with certificates := draftPixels.certificates.set unseen (encode 0 0) (Float.ofBits 0x7ff8000000000000)}
+      let packed := match draftPixels.backing with
+        | some p => p
+        | none => IdealRevision.Packed.empty (res*res)
+      let poisoned := {draftPixels with backing := some (packed.set unseen (encode 0 0) (Float.ofBits 0x7ff8000000000000))}
       let poisonedMemo := {draft.memo with selected := some poisoned}
       let some editedAnswer ← IdealTimeline.render poisonedMemo r edited (some k) (draftOnly := true) (angles := a)
         | throw (IO.userError "Edited draft canceled")
@@ -403,6 +454,20 @@ unsafe def gate : IO Unit := do
   let k := ow.sweeps.length
   let a : OrbitAngles := ⟨-240,-88⟩
   let (old,_) ← productTimed r ow k a {}
+  let some e := old.memo.entry | throw (IO.userError "Missing actual prior cache")
+  let saturated := {e with samples := Array.replicate (96*96) #[], intervals := IdealTimeline.maxIntervals, events := IdealTimeline.maxEvents}
+  let (denied,_) ← productTimed r ow k a {old.memo with entry := some saturated,selected := none}
+  let some deniedSelection := denied.memo.selected | throw (IO.userError "Cap denial lost exact selected raster")
+  let some deniedEntry := denied.memo.entry | throw (IO.userError "Cap denial lost current entry")
+  check (deniedEntry.samples.all Array.isEmpty && deniedSelection.backing.isSome &&
+    denied.memo.lastMisses == 96*96) "Real retained-budget denial did not publish exact packed-only selection"
+  verify r ow k a denied
+  let some laterRow := ow.rows.head? | throw (IO.userError "Missing actual asymmetric row")
+  let futureOnly ← checked (prepareWorldRows (ow.rows++[laterRow]))
+  let (fromDenied,_) ← productTimed r futureOnly k a denied.memo
+  check (fromDenied.memo.lastRevisionHits == 96*96 && fromDenied.memo.lastTransferredIntervals == 0)
+    "Packed-only selected raster after interval cap denial lost exact future-prefix reuse"
+  verify r futureOnly k a fromDenied
   let (localized,_) ← productTimed rr nw k a old.memo
   check (localized.memo.lastRevisionHits*100 ≥ 95*96*96 && localized.memo.lastMisses > 0)
     "Actual asymmetric authored point did not retain local rays"

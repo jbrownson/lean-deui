@@ -23,7 +23,7 @@ cleanup() {
 trap cleanup EXIT
 test "$(uname -m)" = arm64
 test "$(git -C "$repo" rev-parse "$base^{tree}")" = "$tree"
-test "$(git -C "$repo" rev-parse HEAD^)" = "c9ed40d785227ee7f8f25308289aed000a37fdd4"
+test "$(git -C "$repo" rev-parse HEAD^)" = "b140aa17c948337afc8cd57111016ecca9c5a121"
 mkdir "$work/baseline" "$work/candidate"
 git -C "$repo" archive "$base" | tar -xf - -C "$work/baseline"
 git -C "$repo" archive HEAD | tar -xf - -C "$work/candidate"
@@ -50,14 +50,14 @@ while read -r sha path; do
   test "$(git -C "$repo" hash-object --no-filters "$work/candidate/$path")" = "$sha"
 done <<'CANDIDATE'
 013667bf7432abe004bc30e26698da4563f078e6 Progred/IdealTimeline.lean
-bff0bdb58248d2b3e2db56107e1b0ecac11734b2 Progred/IdealTimelineRender.lean
+c35369c2d1681a6017f3adc328cec1721c7939d5 Progred/IdealTimelineRender.lean
 a3cc2202f27ed11c9e0e84275acae9d39c8eb967 Progred/IdealLocality.lean
 a33e13571111d4a5dbec9d4b4aca16ad8e133da0 Progred/IdealRevision.lean
 3cc07ff27b29fdf2178690094ba60469873538c9 Spike/IdealRevisionProductPerf.lean
-f25fcd773a59a0f1e0ccad95276b8592d6f2c32d Spike/IdealRevisionProductCheck.lean
+50ab01b9ea5af76b2914952b64ee3af89ce6b768 Spike/IdealRevisionProductCheck.lean
 641128d45ff10dde01318263edc22f1335621699 lakefile.lean
 9b47989e405cbeebcb7edf636d736eade21a01ca Spike/IdealTimelineEditorCheck.lean
-8b0fcd34b5ceec6f1c3e22aaf483b7421a439025 studies/progred-ideal-revision-product/metrics.py
+f307b21393b6688658577ac6b1f6e8a2972f88e9 studies/progred-ideal-revision-product/metrics.py
 CANDIDATE
 # Both builds use identical perf harness bytes; only the baseline inserts
 # the test target, not product code. The candidate compiles its real tree.

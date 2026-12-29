@@ -44,7 +44,12 @@ structure RayInterval where
   threshold : Float
 
 def RayInterval.of (r : AnchoredRay) (word : UInt16) (threshold : Float) : RayInterval :=
-  ⟨r.certificate.valid,r.lights,word,threshold⟩
+  -- The temporal lighting remains exact even if an exceptional value
+  -- cannot support a revision proof. Normalize metadata once, not on
+  -- every warmed selected-time history lookup.
+  if finite threshold && r.lights.all (fun ev => finite ev.value.intensity && finite ev.value.glossy) then
+    ⟨r.certificate.valid,r.lights,word,threshold⟩
+  else ⟨r.certificate.valid,r.lights,65535,0⟩
 
 def RayInterval.includes (r : RayInterval) (k : Nat) : Bool :=
   r.valid.since ≤ k && k < r.valid.endExclusive
@@ -63,12 +68,37 @@ structure Entry where
 lighting and visited bits independently of material, including the sparse draft
 when interaction pauses. Geometry identity is the containing Memo entry. -/
 structure SelectedRaster where
+  -- This is the same immutable Entry object published in Memo.entry, a
+  -- shared reference rather than another historical cache. Certificates
+  -- must always read this exact provider snapshot, never a later entry.
+  entry : Entry
   completed : Nat
   stride : Nat
   rays : Nat
   visited : ByteArray
   lights : Array (Option Lighting)
-  certificates : IdealRevision.Packed
+  backing : Option IdealRevision.Packed
+
+def SelectedRaster.valid (s : SelectedRaster) (key : Key) : Bool :=
+  let n := key.resolution*key.resolution
+  s.entry.key == key && s.completed ≤ s.entry.scene.count &&
+    s.entry.samples.size == n && s.visited.size == n && s.lights.size == n &&
+    (s.backing.map (fun p => p.valid n)).getD true
+
+/-- The same first retained interval that supplied the selected light.
+The paired entry is immutable; a later same-key eviction cannot switch
+this logical certificate to stale packed backing. -/
+def SelectedRaster.provider (s : SelectedRaster) (i : Nat) : Option RayInterval :=
+  if i < s.visited.size && s.visited[i]! == 1 then
+    (s.entry.samples[i]?).bind (fun intervals => intervals.find? (·.includes s.completed))
+  else none
+
+def SelectedRaster.certificateAt (s : SelectedRaster) (i : Nat) : Option (Nat × Float) := do
+  guard (i < s.visited.size && s.visited[i]! == 1)
+  if let some interval := s.provider i then return (interval.word.toNat,interval.threshold)
+  let packed ← s.backing
+  guard (i < packed.thresholds.size && 2*i+1 < packed.words.size)
+  return (packed.wordAt i,packed.thresholds[i]!)
 
 structure Memo where
   entry : Option Entry := none
@@ -183,26 +213,22 @@ def render (m : Memo) (r : Prelude.IdealTimelineRequest) (world : SweepRows)
   let clock ← IO.monoNanosNow
   let mut state := rasterState r camera
   let mut resumed := 0
-  -- Seed only an immutable packed payload with the exact same ray owner.
-  -- Its bytes are NOT a current certificate until the new raster visits
-  -- that pixel and computes/validates its own word, threshold and light.
-  -- A previously unvisited slot is always overwritten before visitation.
+  -- Old packed backing is merely optional allocation reuse. Logical
+  -- certificate lookup always uses the old selected's paired Entry.
   let seed : Option SelectedRaster := do
     guard retainRevision
     let e ← prior
     let selected ← m.selected
-    guard (e.key.sameRayOwner key && selected.completed ≤ e.scene.count &&
-      selected.visited.size == r.resolution*r.resolution && selected.lights.size == r.resolution*r.resolution &&
-      selected.certificates.valid (r.resolution*r.resolution))
+    guard (e.key.sameRayOwner key && selected.valid e.key)
     return selected
-  let mut certificates := match seed with
-    | some selected => selected.certificates
-    | none => IdealRevision.Packed.empty (if retainRevision then r.resolution*r.resolution else 0)
+  let mut backing := seed.bind (·.backing)
+  let mut backingNeeded := false
   if hit then
     if let some selected := m.selected then
-      if selected.completed == completed && selected.visited.size == r.resolution*r.resolution &&
-          selected.lights.size == r.resolution*r.resolution &&
-          (!retainRevision || selected.certificates.valid (r.resolution*r.resolution)) then
+      if selected.completed == completed && selected.valid key then
+        -- Resume from the selected's exact provider snapshot, not an
+        -- independently paired later same-key entry with evicted slots.
+        entry := selected.entry
         let old := {state with
           stride := selected.stride
           rays := selected.rays
@@ -211,7 +237,8 @@ def render (m : Memo) (r : Prelude.IdealTimelineRequest) (world : SweepRows)
           pixels := selected.lights.map (Option.map (ProgressiveRaster.Lighting.shade state.kernel.base))}
         state := {old with cursor := old.width*old.width}
         resumed := selected.rays
-        certificates := selected.certificates
+        backing := selected.backing
+        backingNeeded := backing.isSome
   -- Full-world temporal reuse requires equal counts and an exact owner.
   -- Every copied interval independently proves the entire changed middle
   -- strictly irrelevant at its own trace and normal probes. Equal-count
@@ -226,11 +253,7 @@ def render (m : Memo) (r : Prelude.IdealTimelineRequest) (world : SweepRows)
   let selectedPlan : Option (SelectedRaster × IdealRevision.Delta) := do
     guard retainRevision
     let e ← prior
-    let selected ← m.selected
-    guard (e.key.sameRayOwner key && selected.completed ≤ e.scene.count &&
-      selected.visited.size == r.resolution*r.resolution &&
-      selected.lights.size == r.resolution*r.resolution &&
-      selected.certificates.valid (r.resolution*r.resolution))
+    let selected ← seed
     let plan : Option IdealRevision.Delta :=
       if hit then
         if selected.completed == completed then none
@@ -259,87 +282,105 @@ def render (m : Memo) (r : Prelude.IdealTimelineRequest) (world : SweepRows)
       let mut light : Option Lighting := none
       let mut word := IdealRevision.unsupported
       let mut threshold := 0.0
-      let mut aligned : Option RayInterval := none
-      if let some (old,d) := historyRevision then
-        let o := origin r.size r.resolution i j camera
-        -- At most maxPerRay old intervals per demanded pixel; no eager
-        -- scan or additional historical owner. Preserve the current
-        -- budget and never trust the selected certificate for another
-        -- interval with different probes.
-        for interval in old.samples[index]! do
-          if interval.lights.all (fun ev => finite ev.value.intensity && finite ev.value.glossy) &&
-            IdealRevision.reusable d interval.word.toNat interval.threshold o camera.direction r.size then
-            entry := entry.insert index interval
-            if interval.includes completed then aligned := some interval
-        transferredIntervals := transferredIntervals+entry.samples[index]!.size
-      if let some cached := aligned then
-        revisionHits := revisionHits+1
-        light := cached.light completed
-        word := cached.word.toNat
-        threshold := cached.threshold
-      else if let some cached := entry.samples[index]!.find? (·.includes completed) then
+      let mut historySupplies := false
+      -- Ordinary warm path: the existing first covering interval is
+      -- the exact current supplier. Its metadata will be read only if
+      -- a later selected revision actually needs a certificate.
+      if let some cached := entry.samples[index]!.find? (·.includes completed) then
         hits := hits+1
         light := cached.light completed
-        word := cached.word.toNat
-        threshold := cached.threshold
+        historySupplies := true
       else
-        let previous : Option (Option Lighting × Nat × Float) := do
-          let (selected,d) ← selectedPlan
-          guard (selected.visited[index]! == 1)
-          let w := selected.certificates.wordAt index
-          let t := selected.certificates.thresholds[index]!
-          guard (IdealRevision.reusable d w t (origin r.size r.resolution i j camera) camera.direction r.size)
-          return (selected.lights[index]!,w,t)
-        if let some (value,w,t) := previous then
-          if hit then temporalSelectedHits := temporalSelectedHits+1
-          else revisionHits := revisionHits+1
-          light := value
-          word := w
-          threshold := t
+        let mut aligned : Option RayInterval := none
+        let mut retainedAligned : Option RayInterval := none
+        if let some (old,d) := historyRevision then
+          let o := origin r.size r.resolution i j camera
+          for interval in old.samples[index]! do
+            if interval.lights.all (fun ev => finite ev.value.intensity && finite ev.value.glossy) &&
+              IdealRevision.reusable d interval.word.toNat interval.threshold o camera.direction r.size then
+              entry := entry.insert index interval
+              if interval.includes completed then aligned := some interval
+          transferredIntervals := transferredIntervals+entry.samples[index]!.size
+          retainedAligned := entry.samples[index]!.find? (·.includes completed)
+        -- Choose the actual first retained supplier after ALL capped
+        -- inserts; never claim an unstored interval as the provider.
+        if let some cached := retainedAligned then
+          revisionHits := revisionHits+1
+          light := cached.light completed
+          historySupplies := true
+        else if let some cached := aligned then
+          revisionHits := revisionHits+1
+          light := cached.light completed
+          word := cached.word.toNat
+          threshold := cached.threshold
         else
-          misses := misses+1
-          let keepHistory := retain && (r.resolution ≤ 160 ||
-            (ProgressiveRaster.onLattice 4 i && ProgressiveRaster.onLattice 4 j))
-          let computed := do
-            let o := origin r.size r.resolution i j camera
-            if keepHistory then
-              let (cert,w) ← anchorRecorded entry.scene base o camera.direction (r.size*0.95) completed
-              let (ray,t) ← attachNormalRecorded entry.scene base cert r.size camera.direction
-              let compact := RayInterval.of ray w t
-              return (compact.light completed,w,t,some compact)
-            else
-              let (cert,w) ← selectedAnchorRecorded entry.scene base o camera.direction (r.size*0.95) completed
-              let (value,t) ← selectedLightingRecorded entry.scene base cert r.size completed camera.direction
-              return (value,w,t,none)
-          match computed with
-          | .ok (value,w,t,compact) =>
+          let previous : Option (Option Lighting × Nat × Float) := do
+            let (selected,d) ← selectedPlan
+            let (w,t) ← selected.certificateAt index
+            guard (IdealRevision.reusable d w t (origin r.size r.resolution i j camera) camera.direction r.size)
+            return (selected.lights[index]!,w,t)
+          if let some (value,w,t) := previous then
+            if hit then temporalSelectedHits := temporalSelectedHits+1
+            else revisionHits := revisionHits+1
             light := value
-            word := w.toNat
+            word := w
             threshold := t
-            if let some interval := compact then entry := entry.insert index interval
-          | .error _ =>
-            fallbackRays := fallbackRays+1
-            if fallback.isNone then
-              let volume := (world.prefix completed).build
-              fallback := some (ProgressiveRaster.Kernel.of (volume.field r.field.run)
-                r.size r.material r.resolution camera)
-            light := fallback.bind (fun kernel => kernel.sampleLight i j)
-      -- Unsupported ray remains an exact visible fallback, never a reusable
-      -- revision certificate. Nonfinite lighting also cannot seed revision.
-      if !finite threshold || light.any (fun l => !finite l.intensity || !finite l.glossy) then
-        word := IdealRevision.unsupported
-        threshold := 0
-      if retainRevision then
+          else
+            misses := misses+1
+            let keepHistory := retain && (r.resolution ≤ 160 ||
+              (ProgressiveRaster.onLattice 4 i && ProgressiveRaster.onLattice 4 j))
+            let computed : Except String (Option Lighting × UInt16 × Float × Option RayInterval) := do
+              let o := origin r.size r.resolution i j camera
+              if keepHistory then
+                let (cert,w) ← anchorRecorded entry.scene base o camera.direction (r.size*0.95) completed
+                let (ray,t) ← attachNormalRecorded entry.scene base cert r.size camera.direction
+                let compact := RayInterval.of ray w t
+                return (none,compact.word,compact.threshold,some compact)
+              else
+                let (cert,w) ← selectedAnchorRecorded entry.scene base o camera.direction (r.size*0.95) completed
+                let (value,t) ← selectedLightingRecorded entry.scene base cert r.size completed camera.direction
+                return (value,w,t,none)
+            match computed with
+            | .ok (value,w,t,compact) =>
+              if let some interval := compact then
+                entry := entry.insert index interval
+                if let some supplying := entry.samples[index]!.find? (·.includes completed) then
+                  light := supplying.light completed
+                  historySupplies := true
+                else
+                  light := interval.light completed
+                  word := interval.word.toNat
+                  threshold := interval.threshold
+              else
+                light := value
+                word := w.toNat
+                threshold := t
+            | .error _ =>
+              fallbackRays := fallbackRays+1
+              if fallback.isNone then
+                let volume := (world.prefix completed).build
+                fallback := some (ProgressiveRaster.Kernel.of (volume.field r.field.run)
+                  r.size r.material r.resolution camera)
+              light := fallback.bind (fun kernel => kernel.sampleLight i j)
+      -- Only a visited ray with no exact retained supplier needs packed
+      -- backing; unsupported results use canonical sentinel bits. A
+      -- warmed interval performs none of this materialization.
+      if retainRevision && !historySupplies then
+        if !finite threshold || light.any (fun l => !finite l.intensity || !finite l.glossy) then
+          word := IdealRevision.unsupported
+          threshold := 0
+        backingNeeded := true
+        let packed := match backing with
+          | some p => p
+          | none => IdealRevision.Packed.empty (r.resolution*r.resolution)
         match seed with
         | some old =>
-          -- This is an equality optimization after the new answer is
-          -- already known, never a decision to reuse an old ray. Invalid
-          -- or nonfinite answers above have been normalized to sentinel.
           if old.visited[index]! != 1 then
-            certificates := certificates.set index word threshold
-          else if !certificates.sameBitsAt index word threshold then
-            certificates := certificates.set index word threshold
-        | none => certificates := certificates.set index word threshold
+            backing := some (packed.set index word threshold)
+          else if !packed.sameBitsAt index word threshold then
+            backing := some (packed.set index word threshold)
+          else backing := some packed
+        | none => backing := some (packed.set index word threshold)
       let color := light.map (ProgressiveRaster.Lighting.shade state.kernel.base)
       state := {state with
         pixels := state.pixels.set! index color
@@ -352,7 +393,7 @@ def render (m : Memo) (r : Prelude.IdealTimelineRequest) (world : SweepRows)
     if frame.complete || (draftOnly && frame.width ≥ 32) then
       let memo : Memo := {
         entry := if retain then some entry else none
-        selected := if retain then some ⟨completed,state.stride,state.rays,state.visited,state.lights,certificates⟩ else none
+        selected := if retain then some ⟨entry,completed,state.stride,state.rays,state.visited,state.lights,(if backingNeeded then backing else none)⟩ else none
         hits := m.hits+(if hit then 1 else 0)
         misses := m.misses+(if hit then 0 else 1)
         reusedRows := if hit then 0 else entry.scene.reused

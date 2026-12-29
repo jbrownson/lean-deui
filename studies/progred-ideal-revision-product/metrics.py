@@ -6,7 +6,7 @@ case_re = re.compile(r"METRIC ([a-z-]+) res=(\d+) us=(\d+) hits=(\d+) misses=(\d
 editor_re = re.compile(r"EDITOR (asymmetric-(?:edit|undo)) res=(\d+) us=(\d+) hits=(\d+) misses=(\d+)")
 seekcert_re = re.compile(r"SEEKCERT res=(\d+) k=(\d+) transferred=(\d+) temporal_selected_hits=(\d+) ordinary_hits=(\d+) misses=(\d+)")
 history_re = re.compile(r"HISTORY res=(\d+) validated_intervals=(\d+) events=(\d+) transferred=(\d+) temporal_selected_hits=(\d+)")
-cert_re = re.compile(r"CERT payload=(\d+) intervals=(\d+) interval_metadata_logic=(\d+) res=(\d+) visited=(\d+) revision_hits=(\d+)")
+cert_re = re.compile(r"CERT payload=(\d+) intervals=(\d+) interval_metadata_logic=(\d+) res=(\d+) visited=(\d+) history_visited=(\d+) packed_visited=(\d+) revision_hits=(\d+)")
 scrub = {"scrub-near","scrub-back-row","scrub-back-two-rows","scrub-forward","scrub-middle","scrub-middle-next","scrub-start","scrub-return"}
 scrub_repeats = [{f"scrub-repeat-{series}-{label.removeprefix('scrub-')}" for label in scrub} for series in ("a","b")]
 cube = scrub | scrub_repeats[0] | scrub_repeats[1] | {"cold","cube-local-ab","cube-local-ba","cube-local-undo","post-edit-seek","post-edit-return","same-key-material","same-key-seek","same-key-seek-back","cube-future-insert","cube-future-delete","cube-global-reorder","camera-change","resolution-change","size-change"}
@@ -64,14 +64,20 @@ def main():
         elif line.startswith("CERT "):
             m=cert_re.fullmatch(line)
             if not m: raise ValueError("invalid cert metric")
-            payload,intervals,metadata,res,visited,hits=map(int,m.groups())
-            if res not in (96,160,256) or payload!=10*res*res or metadata!=10*intervals or not 0<=intervals<=65000 or not 0<=hits<=visited<=res*res:
-                raise ValueError("bad memory/certificate account")
-            certs.append(dict(res=res,payload=payload,intervals=intervals,interval_metadata_logic=metadata,visited=visited,revision_hits=hits))
+            payload,intervals,metadata,res,visited,history_visited,packed_visited,hits=map(int,m.groups())
+            if (res not in (96,160,256) or payload!=(10*res*res if packed_visited else 0)
+                or metadata!=10*intervals or not 0<=intervals<=65000 or not 0<=hits<=visited<=res*res
+                or history_visited+packed_visited!=visited or history_visited>intervals):
+                raise ValueError("bad logical certificate provider/backing account")
+            certs.append(dict(res=res,payload=payload,intervals=intervals,interval_metadata_logic=metadata,visited=visited,history_visited=history_visited,packed_visited=packed_visited,revision_hits=hits))
     if len(seeks)!=16 or sum(x["res"]==160 for x in seeks)!=8 or sum(x["res"]==256 for x in seeks)!=8 or not any(x["res"]==256 and x["temporal_selected_hits"]>=.9*(256*256-4096) for x in seeks):
         raise ValueError("missing bounded same-key temporal reuse evidence")
     if len(histories)<7 or not all(any(x["res"]==r and x["transferred"]>0 for x in histories) for r in (96,160,256)):
         raise ValueError("missing exact whole-history verification")
+    if not (any(x["res"]==160 and x["visited"]==160*160 and x["payload"]==0 and x["history_visited"]==x["visited"] for x in certs)
+            and any(x["res"]==256 and x["history_visited"]>0 and x["packed_visited"]>0 for x in certs)
+            and any(x["res"]==96 and x["history_visited"]==0 and x["packed_visited"]==96*96 for x in certs)):
+        raise ValueError("missing actual no-backing/mixed/packed-only provider evidence")
     if len(certs)<10 or "PASS actual product certificates, parity and fallback" not in cert.read_text():
         raise ValueError("missing exact certificate gate")
     peak={}
