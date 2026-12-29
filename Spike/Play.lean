@@ -2453,6 +2453,27 @@ private def checkProjectionStarter (check : Bool → String → IO Unit) (text :
     let page : Boxed.Page := ⟨layout.pieces⟩
     return String.intercalate "\n" ((page.presented (w.viewAt w.otherOrigin)).pieces.flatMap
       fun piece => plainOf piece.fitted.placed)
+  -- The single heading is still the original editable text line. Keep
+  -- font and caret advance identical while checking the actual write.
+  let namePath := kindFocus.path ++ [.key Kinds.name]
+  let namePoint ← firstTextPoint source (.text "Stop") (· == namePath)
+  let drawnNames := source.presented.placed.flatMap fun (_, piece) =>
+    piece.fitted.placed.leaves.flatMap fun (_, _, shapes) =>
+      shapes.filterMap fun shape =>
+        match shape with
+        | .text _ _ size color words => if words == "Stop" then some (size,color) else none
+        | _ => none
+  check (drawnNames == [(source.look.size, source.look.color .ink)])
+    "One actual name heading uses the same measured editable font size and dark ink, not a duplicate"
+  let nameEdit ← play source (tap namePoint ++ " <c-a> Waypoint <enter>")
+  check (nameEdit.m.at? namePath == some (.text "Waypoint") &&
+    nameEdit.m.undo.length == source.m.undo.length + 1 && nameEdit.m.doc.root == source.m.doc.root &&
+    (nameEdit.m.doc.definition? id).bind (·.field? Kinds.fields) ==
+      (source.m.doc.definition? id).bind (·.field? Kinds.fields))
+    "The actual single kind heading is editable with ordinary text metrics and one history step"
+  let nameUndo ← play nameEdit "<c-z>"
+  check (sameDocument nameUndo.m.doc source.m.doc && (← liveText nameUndo) == (← liveText source))
+    "Undo restores the same kind name and all instance projections"
   let oldLive ← liveText source
   check (oldLive.contains "Creek crossing" && oldLive.contains "Ridge junction" &&
     (oldLive.splitOn "gear: ").length ≥ 3) "Two original instances visible in the inactive pane"
@@ -3004,6 +3025,16 @@ private def checkLayoutExpression (check : Bool → String → IO Unit) (text : 
   check (label.y.count < columnHead.y.count && label.x.count < columnHead.x.count &&
     h3.y.count < offers.y.count && columnHead.x.count < 360)
     "Actual kind source places projection under its own label, offers below it, not after a multiline row"
+  let sourceTokens := source.presented.placed.flatMap fun (_, piece) =>
+    piece.fitted.placed.leaves.flatMap fun (_, _, shapes) =>
+      shapes.filterMap fun shape =>
+        match shape with
+        | .text _ _ size color words => some (words,size,color)
+        | _ => none
+  check (sourceTokens.contains ("column", source.d.px 18, source.look.color .sourceHeadingKeyword) &&
+    sourceTokens.contains ("faint", source.look.size, source.look.color .dim) &&
+    sourceTokens.contains ("part", source.look.size, source.look.color .keyword))
+    "Actual structural, styling and live-reference source tokens have distinct measured reading roles"
   snap "27-layout-source-wide" source
   let kindPath := projection ++ [.key Kinds.function]
   let constructor ← play source (tap columnHead)
@@ -3103,8 +3134,15 @@ private def checkLayoutExpression (check : Bool → String → IO Unit) (text : 
   let ordinaryWindow := unseen ordinary 1000
   let alpha ← firstTextPoint ordinaryWindow (.text "Alpha")
   let beta ← firstTextPoint ordinaryWindow (.text "Beta")
+  let ordinaryTokens := ordinaryWindow.presented.placed.flatMap fun (_, piece) =>
+    piece.fitted.placed.leaves.flatMap fun (_, _, shapes) =>
+      shapes.filterMap fun shape =>
+        match shape with
+        | .text _ _ size color words => some (words,size,color)
+        | _ => none
   check (alpha.y == beta.y && Boxed.layoutSourceName? custom [argument] == none &&
-    Boxed.layoutSourceName? Builtin.Layout.column [argument] == none)
+    Boxed.layoutSourceName? Builtin.Layout.column [argument] == none &&
+    !ordinaryTokens.contains ("column", ordinaryWindow.d.px 18, ordinaryWindow.look.color .sourceHeadingKeyword))
     "Same-spelled user functions and wrong parameter identities use ordinary call/list fallback"
 
   -- An incomplete known layout call still exposes its ordinary parameter

@@ -582,6 +582,7 @@ def Hint.field (hint : Hint) (kind : Option CellId) (l : CellId) (kid : Value) :
           .value false (.layoutChildren k true)
         else if l == Builtin.Layout.rowChildren then .value false (.layoutChildren k false)
         else if l != Kinds.isa then .value false (.expression k) else .value false
+      else if k == Kinds.def_ && l == Kinds.name then .name "name" (some k)
       else if k == Kinds.valueWrapper && l == Kinds.value then .value false (.namedValue k)
       -- The imported source block's name is independent outline metadata.
       else if k == LeanData.block && l == Kinds.name then .name "Outline label" (some k)
