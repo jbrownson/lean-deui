@@ -812,7 +812,7 @@ private def proofChildTags (p : LeanData.Piece) : List String :=
 
 private def verifySavedTactical (ws : NativeSourceWorkspace.Workspace) : IO Unit := do
   -- This is the repository's actual captured Face.inverse_inverse proof.
-  let doc ← get (GidText.parse (← IO.FS.readFile (ws.root / "examples/editor-source.gid")))
+  let doc ← get (← GidText.parse (← IO.FS.readFile (ws.root / "examples/editor-source.gid")))
   let nodes := doc.cells.toList.flatMap fun (_,v) =>
     (LeanData.blockPiece? v).toList.flatMap proofNodes
   let some tactical := nodes.find? (·.category == "Lean.Parser.Tactic.«tactic_<;>_»") |
