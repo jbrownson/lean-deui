@@ -627,6 +627,59 @@ private def trimCaseRuns (runs : List LeanData.SourceRun) : List LeanData.Source
     r.tag == "trivia" && r.spelling.toList.all Char.isWhitespace
   ((runs.dropWhile blank).reverse.dropWhile blank).reverse
 
+/-- Proof reading operates on the same original addressed parser runs.
+    Only a whitespace boundary at a checked plan may disappear visually. -/
+private def proofLines (ps : List LeanData.Piece) : List Value :=
+  addressedSourceLines (trimCaseRuns (LeanData.readingPiecesRuns ps)) .proof
+
+private def proofRaw (ps : List LeanData.Piece) : Value :=
+  column (proofLines ps)
+
+private def proofFlow (read : LeanData.Piece → Value) (ps : List LeanData.Piece) : List Value :=
+  ps.filterMap fun p =>
+    if LeanSequence.white p || p.bytes.isEmpty then none
+    else some (if p.category == "trivia" then proofRaw [p] else read p)
+
+private def proofRows (read : LeanData.Piece → Value) (rs : List LeanSequence.Region) : List Value :=
+  rs.flatMap fun r =>
+    match r.role with
+    | .inline_ => addressedSourceLines (trimCaseRuns (LeanData.readingPiecesRuns r.parts)) .statement
+    | .binding => proofLines r.parts
+    | .flow => proofFlow read r.parts
+    | .nested => [indent (column (proofFlow read r.parts))]
+
+/-- A short, already single-line proof may remain inline. Do not build a
+    second giant raw projection of long proofs just to choose a layout. -/
+private def compactProof (ps : List LeanData.Piece) (stacked : Value) : Value :=
+  if (LeanData.piecesBytes ps).length ≤ 180 then
+    let runs := trimCaseRuns (LeanData.readingPiecesRuns ps)
+    if runs.all (fun r => !r.spelling.contains '\n') then
+      match addressedSourceLines runs .proof with
+      | [line] => either [line,stacked]
+      | _ => stacked
+    else stacked
+  else stacked
+
+private def proofPiece : Nat → LeanData.Piece → Value
+  | 0,p => proofRaw [p]
+  | n+1,p =>
+    match LeanSequence.proofTacticPlan? p with
+    | some plan =>
+      let stacked := column (proofRows (proofPiece n) plan)
+      if p.category == "Lean.Parser.Term.byTactic" then compactProof [p] stacked
+      else stacked
+    | none => proofRaw [p]
+
+private def proofReading (ps : List LeanData.Piece) : Value :=
+  match LeanSequence.proofBody? ps with
+  | some plan => compactProof ps (column (proofRows (proofPiece 32) plan))
+  | none => column (addressedSourceLines (LeanData.readingPiecesRuns ps) .proof)
+
+private def equationProofReading (ps : List LeanData.Piece) : Value :=
+  match ps.filter (!LeanSequence.white ·) with
+  | [p] => if p.category == "Lean.Parser.Term.byTactic" then proofPiece 32 p else proofRaw ps
+  | _ => proofRaw ps
+
 private def patternWidth (c : LeanData.EquationClause) : Nat :=
   let text := String.intercalate "" ((trimCaseRuns (LeanData.readingPiecesRuns c.pattern)).map (·.spelling))
   -- The column is only a display convenience; long or multiline patterns
@@ -640,15 +693,15 @@ No case is invented, reordered, or flattened into the adjacent one. -/
 private def equationCase (c : LeanData.EquationClause) (align : Nat) (proof : Bool) : Value :=
   let left := addressedSourceLines (trimCaseRuns (LeanData.readingPiecesRuns c.pattern))
   let arrow := addressedSourceLines c.arrow.readingRuns
-  let right := addressedSourceLines (trimCaseRuns (LeanData.readingPiecesRuns c.rhs))
-    (if proof then .proof else .standard)
+  let rhs := if proof then equationProofReading c.rhs else
+    column (addressedSourceLines (trimCaseRuns (LeanData.readingPiecesRuns c.rhs)))
   let last := left.getLast?
   let head := column (left.dropLast ++ [row (last.toList ++ [mono " " "ink", column arrow])])
-  let stacked := column [head, indent (column right)]
-  if left.length == 1 && !right.isEmpty && arrow.length == 1 then
+  let stacked := column [head, indent rhs]
+  if left.length == 1 && c.rhs.any (!LeanSequence.white ·) && arrow.length == 1 then
     let gap := max 1 (align - patternWidth c + 1)
     either [row [column left, mono ("".pushn ' ' gap) "ink",
-      column arrow, mono " " "ink", column right], stacked]
+      column arrow, mono " " "ink", rhs], stacked]
   else stacked
 
 private def equationBody (d : LeanData.EquationDeclaration) : Value :=
@@ -783,7 +836,7 @@ def leanSourceProjection (v : Value) : Value :=
     let source := match LeanData.theoremParts? tree with
       | some (statement, proof) =>
         column [theoremStatement statement,
-          indent (disclose "Proof body" (column (addressedSourceLines (LeanData.readingPiecesRuns proof) .proof)))]
+          indent (disclose "Proof body" (proofReading proof))]
       | none =>
         match LeanData.equationDeclaration? tree with
         | some equations => equationDeclaration equations

@@ -792,11 +792,212 @@ private unsafe def proofDetail (give : Outside.Effects) (w : Boxed.Window) (repo
   sameReading w detail
   return detail
 
+/-- Actual captured parser nodes, not a second text/tactic parser. -/
+private partial def proofNodes (p : LeanData.Piece) : List LeanData.Piece :=
+  p :: (match p with | .node _ ps => ps.flatMap proofNodes | _ => [])
+
+set_option synthInstance.maxSize 512 in
+private def proofCoverage (ps : List LeanData.Piece) (rs : List LeanSequence.Region) : IO Unit :=
+  check (LeanSequence.bytes rs == LeanData.piecesBytes ps &&
+    LeanSequence.regionLeaves rs == LeanSequence.piecesLeaves ps)
+    "Proof reading changed exact parser bytes or original leaf provenance"
+
+private def actualProofTree (w : Boxed.Window) (entry : SourceLibrary.Entry) : IO LeanData.Piece := do
+  let some value := w.m.doc.definition? entry.id | throw (IO.userError "Missing actual theorem record")
+  let some tree := LeanData.blockPiece? value | throw (IO.userError "Missing actual theorem parser tree")
+  return tree
+
+private def proofChildTags (p : LeanData.Piece) : List String :=
+  match p with | .node _ ps => ps.map LeanData.Piece.category | _ => []
+
+private def verifySavedTactical (ws : NativeSourceWorkspace.Workspace) : IO Unit := do
+  -- This is the repository's actual captured Face.inverse_inverse proof.
+  let doc ← get (← GidText.parse (← IO.FS.readFile (ws.root / "examples/editor-source.gid")))
+  let nodes := doc.cells.toList.flatMap fun (_,v) =>
+    (LeanData.blockPiece? v).toList.flatMap proofNodes
+  let some tactical := nodes.find? (·.category == "Lean.Parser.Tactic.«tactic_<;>_»") |
+    throw (IO.userError "Actual stored <;> parser node missing")
+  check ((LeanSequence.proofTacticPlan? tactical).isNone) "Composite <;> tactic was split"
+  let some seq := nodes.find? (fun p => p.category == "Lean.Parser.Tactic.tacticSeq1Indented" &&
+    (proofNodes p).any (·.category == tactical.category)) |
+    throw (IO.userError "Actual tactical sequence missing")
+  let some rs := LeanSequence.proofTacticPlan? seq |
+    throw (IO.userError s!"Actual <;> containing sequence fell back: {proofChildTags seq}")
+  proofCoverage [seq] rs
+  check ((rs.filter (·.role == .flow)).length == 1) "Actual <;> sequence is not one semantic item"
+  IO.println "Actual stored Face.inverse_inverse compound tactical remains one source-owned step"
+
+private unsafe def openProofReading (give : Outside.Effects) (start : Boxed.Window)
+    (entry : SourceLibrary.Entry) : IO Boxed.Window := do
+  let focused ← focusEntry give start entry
+  let shown ← if Display.containerClosed focused.m.paneFolds entry.path then do
+      let p ← proofPoint focused entry.path
+      play give focused s!"@{p.x.count},{p.y.count}"
+    else pure focused
+  check (!Display.containerClosed shown.m.paneFolds entry.path) "Actual proof not expanded"
+  sameReading start shown
+  return shown
+
+private def proofRowAt (w : Boxed.Window) (text : String) : Option Point := do
+  let bits := w.presented.placed.flatMap fun (base,piece) =>
+    (bitsOf piece.fitted.placed).map (fun (p,s) => (base+p,s))
+  let ys := (bits.map (·.1.y.count)).eraseDups
+  let y ← ys.find? fun y =>
+    let row := (bits.filter (·.1.y.count == y)).mergeSort (fun a b => a.1.x.count ≤ b.1.x.count)
+    (String.join (row.map Prod.snd)).contains text
+  let first ← ((bits.filter (fun (p,s) => p.y.count == y && !s.trimAscii.isEmpty)).mergeSort
+    (fun a b => a.1.x.count ≤ b.1.x.count)).head?
+  return first.1
+
+private unsafe def checkMathProofReading (give : Outside.Effects) (start : Boxed.Window)
+    (out : System.FilePath) : IO Unit := do
+  let some entry := outlineEntry? start "theorem tally_append" |
+    throw (IO.userError "Missing actual equation theorem")
+  let tree ← actualProofTree start entry
+  let some decl := LeanData.equationDeclaration? tree | throw (IO.userError "Missing actual proof equations")
+  check decl.proof "Actual tally_append is not proof equations"
+  let mut found := 0
+  for item in decl.equations do
+    if let .clause c := item then
+      let some byTerm := c.rhs.find? (·.category == "Lean.Parser.Term.byTactic") |
+        throw (IO.userError "Missing genuine equation by term")
+      let some rs := LeanSequence.proofTacticPlan? byTerm |
+        throw (IO.userError s!"Actual equation proof fell back: {proofChildTags byTerm}")
+      proofCoverage [byTerm] rs
+      found := found+1
+  check (found == 2) "Actual tally_append did not retain both proof cases"
+  let view ← openProofReading give start entry
+  check ((sourceRows view).any (·.contains "simp")) "Actual equation proof not visible"
+  snap out "proof-reading-equation-wide" view
+  let narrow ← play give view "%760,900"
+  sameReading view narrow
+  check ((sourceRows narrow).any (·.contains "simp")) "Narrow equation proof not visible"
+  snap out "proof-reading-equation-narrow" narrow
+  IO.println "Actual tally_append proof cases retained exact parser terms at wide/narrow widths"
+
+private unsafe def checkProductionProofReading (give : Outside.Effects) (start : Boxed.Window)
+    (out : System.FilePath) : IO Unit := do
+  let some entry := outlineEntry? start "theorem along" |
+    throw (IO.userError "Missing actual production proof")
+  let tree ← actualProofTree start entry
+  let some (_,proof) := LeanData.theoremParts? tree |
+    throw (IO.userError "Actual along has no parser proof")
+  let some plan := LeanSequence.proofBody? proof |
+    throw (IO.userError "Actual along body plan fell back")
+  proofCoverage proof plan
+  let nodes := proof.flatMap proofNodes
+  let some induction := nodes.find? (·.category == "Lean.Parser.Tactic.induction") |
+    throw (IO.userError s!"Actual induction tag not found: {(nodes.map LeanData.Piece.category).eraseDups}")
+  let some branches := LeanSequence.proofTacticPlan? induction |
+    throw (IO.userError s!"Actual induction alternatives fell back: {reprStr (((proofNodes induction).map (fun p => (p.category,proofChildTags p))).take 28)}")
+  proofCoverage [induction] branches
+  check ((branches.filter (·.role == .nested)).length == 1) "Actual induction has no nested branch region"
+  let view ← openProofReading give start entry
+  let some head := proofRowAt view "induction bs" | throw (IO.userError "Missing actual induction row")
+  let some left := proofRowAt view "| nil" | throw (IO.userError "Missing actual nil branch")
+  let some right := proofRowAt view "| cons" | throw (IO.userError "Missing actual cons branch")
+  check (head.y.count < left.y.count && left.y.count < right.y.count &&
+    left.x.count == right.x.count && head.x.count < left.x.count)
+    "Actual production proof did not show ordered sibling alternatives under induction"
+  snap out "proof-reading-production-wide" view
+  let narrow ← play give view "%760,900"
+  sameReading view narrow
+  let some head := proofRowAt narrow "induction bs" | throw (IO.userError "Narrow induction row missing")
+  let some left := proofRowAt narrow "| nil" | throw (IO.userError "Narrow nil branch missing")
+  check (head.y.count < left.y.count && head.x.count < left.x.count)
+    "Narrow actual proof did not retain branch indentation"
+  snap out "proof-reading-production-narrow" narrow
+  -- Stable proof identifiers are not automatically editable source tokens.
+  -- The authoritative identifier whitelist deliberately excludes tactic
+  -- syntax; preserve the actual addresses without bypassing its guard.
+  let origins := (LeanSequence.piecesLeaves proof).filterMap fun x =>
+    if x.1 == "identifier" && x.2.1 == "rest".toUTF8.data.toList then x.2.2.map Prod.snd
+    else none
+  check (origins.eraseDups.length ≥ 2 &&
+    origins.all (fun anchor => (LeanData.activeEditableSpelling? view.m.doc anchor).isNone))
+    "Actual repeated proof identifier authorization unexpectedly changed"
+  let mut seen := 0
+  for (_,piece) in view.presented.placed do
+    for (mark,_,_) in piece.fitted.placed.rooms do
+      if let .textLink link := mark then
+        if link.expected == "rest" && link.address.anchor.any (origins.contains ·) then
+          check (!LeanData.textLinkAllowed view.m.doc view.m.library link)
+            "Read-only proof identifier acquired an editable link"
+          seen := seen+1
+  check (seen > 0) "Actual proof projection omitted its original repeated identifier links"
+  let raw ← chooseMenu give view .presetRaw
+  check (raw.m.preset == .raw && sameDoc raw.m.doc view.m.doc) "Actual proof Raw fallback changed the graph"
+  snap out "proof-reading-production-raw" raw
+  let normal ← chooseMenu give raw .presetAll
+  sameReading view normal
+  IO.println "Actual along proof hierarchy, repeated read-only identifier addresses, Raw and normal graph unchanged"
+
+/-- Authoritative numeric spelling markers are permitted inside proof terms,
+    unlike identifiers under tactic syntax. Exercise real compiler capture,
+    actual visible occurrence selection and ordinary writes, not a bypass. -/
+private unsafe def checkRepeatedProofNumerals (give : Outside.Effects) (start : Boxed.Window)
+    (out : System.FilePath) : IO Unit := do
+  let file := out / "ProofReadingRepeat.lean"
+  let source := "theorem repeatedProof : (7 : Nat) = 7 := by\n  have h : (7 : Nat) = 7 := rfl\n  exact h\n"
+  IO.FS.writeFile file source
+  let opened ← importNumericSource give start file.toString
+  let (originalChecked,originalReport) ← reportNumericCheck give opened
+  check (originalReport.checked && originalReport.errors == 0) "Original actual numeral proof did not directly elaborate"
+  let loaded ← play give originalChecked "<esc>"
+  let some entry := outlineEntry? loaded "theorem repeatedProof" |
+    throw (IO.userError "Missing real repeated-numeral proof")
+  let tree ← actualProofTree loaded entry
+  let some (_,proof) := LeanData.theoremParts? tree |
+    throw (IO.userError "Missing real numeric proof body")
+  let some plan := LeanSequence.proofBody? proof |
+    throw (IO.userError "Numeric proof reading fell back")
+  proofCoverage proof plan
+  let view ← openProofReading give loaded entry
+  let origins := (LeanSequence.piecesLeaves proof).filterMap fun x =>
+    if x.2.1 == "7".toUTF8.data.toList then x.2.2.map Prod.snd else none
+  let eligible := origins.filterMap fun anchor =>
+    (LeanData.activeEditableSpelling? view.m.doc anchor).map fun path => (anchor,path)
+  check (eligible.length == 2 && (eligible.map Prod.fst).eraseDups.length == 2 &&
+    (eligible.map Prod.snd).eraseDups.length == 2)
+    "Expected two distinct real authorized proof numeral occurrences"
+  let mut targets : List (TextLink × Point) := []
+  for (base,piece) in view.presented.placed do
+    for (mark,origin,room) in piece.fitted.placed.rooms do
+      if let .textLink link := mark then
+        if link.expected == "7" && eligible.any (fun (anchor,path) =>
+            link.address.anchor == some anchor && link.path == path) then
+          let point := view.origin + base + origin + (⟨room.width.half,0⟩ : Point)
+          if point.x.count ≥ 0 && point.y.count ≥ 0 && point.x.count < view.width.count &&
+              point.y.count < view.height.count &&
+              (Boxed.textLinkUnder view.m view.presented (point-view.origin)).any
+                (fun (l,_,_) => l == link) then
+            targets := (link,point) :: targets
+  let distinct := (targets.map fun (link,_) => link.path).eraseDups
+  check (distinct.length == 2) "Both actual proof numeral occurrences must be visible and authorized"
+  let some (link,point) := targets.head? | throw (IO.userError "Actual numeric proof link missing")
+  let selected ← play give view s!"@c:{point.x.count},{point.y.count}"
+  check (selected.m.focus.any (·.path == link.path)) "Proof link did not reach its real graph occurrence"
+  let edited ← playEvents give selected (script "<c-a>" ++ [.text "8"] ++ script "<enter>")
+    "actual proof numeral edit"
+  let some expected := view.m.doc.set link.path (.text "8") |
+    throw (IO.userError "Missing exact expected proof edit")
+  check (sameDoc edited.m.doc expected && edited.m.undo.length == view.m.undo.length+1 &&
+    !(link.matches edited.m.doc edited.m.library)) "Proof edit affected another occurrence or reused stale link"
+  let restored ← play give edited "<c-z>"
+  check (sameDoc restored.m.doc view.m.doc &&
+    (← get (LeanData.exportBytes restored.m.doc)) == source.toUTF8.data.toList &&
+    (← IO.FS.readFile file) == source)
+    "Actual proof numeral edit Undo did not restore exact graph/source bytes"
+  let (_checked,report) ← reportNumericCheck give restored
+  check (report.checked && report.errors == 0) "Restored actual numeral proof did not directly elaborate"
+  IO.println "Actual repeated authorized proof numerals: two distinct visible links, exact single occurrence edit/Undo and fresh checked proof"
+
 private unsafe def verifyTacticMath (give : Outside.Effects) (start : Boxed.Window)
     (ws : NativeSourceWorkspace.Workspace) (out : System.FilePath) : IO Unit := do
   let file := (ws.root / "examples/EquationMath.lean").toString
   let original ← IO.FS.readBinFile file
   let math ← importNumericSource give start file
+  checkMathProofReading give math out
   let (checked,report,proof) ← checkedProof give math "theorem tally_append"
   check (proof.tactics.length == 2 && proof.omitted == 0 && proof.tactics.all (fun t =>
     t.spelling.startsWith "simp" && t.before.total == 1 && t.after.total == 0 &&
@@ -829,6 +1030,8 @@ private unsafe def verifyTacticMath (give : Outside.Effects) (start : Boxed.Wind
 
 private unsafe def verifyTacticProduction (give : Outside.Effects) (start : Boxed.Window)
     (out : System.FilePath) : IO Unit := do
+  checkProductionProofReading give start out
+  checkRepeatedProofNumerals give start out
   let (checked,report,proof) ← checkedProof give start "theorem along"
   let some (split,i) := proof.tactics.zipIdx.find? (fun (t,_) => t.spelling.startsWith "rcases") |
     throw (IO.userError "Missing actual production rcases state")
@@ -1841,6 +2044,7 @@ unsafe def proofOnly (root outPath : String) : IO Unit := do
   let m := NativeSourceWorkspace.available {} ws.root.toString
   let w : Boxed.Window := {m := m.taken,d := ⟨1,1⟩,width := .ofDevice 1200,height := .ofDevice 900}
   let initial := (← Outside.given give w).1.sent
+  verifySavedTactical ws
   verifyTacticMath give initial ws out
   let production ← importNumericSource give initial (ws.root / "Progred/ProjectionFields.lean").toString
   verifyTacticProduction give production out
