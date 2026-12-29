@@ -1,5 +1,7 @@
 import Progred.LeanSyntax
 import Progred.LeanNumeric
+import Lean.Language.Lean
+import Lean.Compiler.Options
 
 open Lean Progred
 open Lean.Elab
@@ -113,12 +115,21 @@ unsafe def captureTrusted (file source : String) (moduleName : Name) :
   if let some problem := capture.problem then throw (IO.userError problem)
   return (capture.header,capture.commands)
 
+/-- Build-only configuration supplied by the ordinary Lake setup file.
+The existing editor and trusted Check entry points stay unchanged. -/
+structure BuildContext where
+  setup : ModuleSetup
+  virtualFile : String
+  cliOptions : Options := {}
+
 structure Compilation where
   env : Environment
   messages : MessageLog
   trees : Array InfoTree
   /-- Real per-command trees, shared with the aggregate used for references. -/
   commandTrees : Array (Array InfoTree) := #[]
+  finalOptions : Options := {}
+  commandLints : Array (Option Syntax × MessageLog) := #[]
 
 /-- A quoted name can itself be a dynamic syntax token. Check the real
 token table in the current command environment, using Lean's lexer
@@ -191,7 +202,9 @@ private def parseOneChanged (ictx : Parser.InputContext) (state : Command.State)
 -- selected are existing decoded Syntax, and the selected one is parsed in
 -- the exact preceding direct elaboration state. One pass executes commands.
 private unsafe def compileCore (m : DecodedModule) (edited : Option Nat)
-    (validateEdited : Syntax → IO Unit) : IO (Compilation × Array Captured) := do
+    (validateEdited : Syntax → IO Unit) (build? : Option BuildContext := none) :
+    IO (Compilation × Array Captured) := do
+  check (!(edited.isSome && build?.isSome)) "Build frontend does not accept a structural parser edit"
   if edited.isNone then validateNumericTokens m
   else check (edited.any (· + 1 < m.commands.size)) "Structural edit needs an active non-terminal command"
   check (m.header.isOfKind ``Parser.Module.header) "GID header has wrong syntax kind"
@@ -199,16 +212,47 @@ private unsafe def compileCore (m : DecodedModule) (edited : Option Nat)
   let some last := m.commands.back? | throw (IO.userError "No module commands")
   check (last.stx.isOfKind ``Parser.Command.eoi) "Expected actual end-of-input command"
   check (!(m.commands.toList.dropLast.any (fun c => Parser.isTerminalCommand c.stx))) "Early terminal command in GID"
-  let ictx := Parser.mkInputContext m.decoded.source m.file
+  let file := (build?.map (·.virtualFile)).getD m.file
+  let ictx := Parser.mkInputContext m.decoded.source file
   let numericAnchors := m.authoredNumerals.foldl (fun (a : Std.ExtTreeMap Nat CellId) (p,id) => a.insert p id) {}
   let numericEnv ← if edited.isSome && !numericAnchors.isEmpty then some <$> mkEmptyEnvironment else pure none
   if edited.isSome then check (numericAnchors.size == m.authoredNumerals.length) "Duplicate numeric anchor"
   enableInitializersExecution
-  let (env,msgs) ← Elab.processHeader header opts {} ictx (mainModule := m.moduleName)
+  let (env,msgs,initialOpts,headerTrees) ← match build? with
+    | none => do
+      let (env,msgs) ← Elab.processHeader header opts {} ictx (mainModule := m.moduleName)
+      pure (env,msgs,opts,(#[] : Array InfoTree))
+    | some cfg => do
+      let setup := cfg.setup
+      check (setup.name == m.moduleName) "Build setup/module identity mismatch"
+      -- This first pilot deliberately tests the ordinary legacy module path.
+      check (!(setup.isModule || header.isModule)) "Module-system output is not implemented by this pilot"
+      let imports := header.imports
+      check (setup.imports?.getD imports == imports) "Build setup must agree with stored header imports"
+      setup.dynlibs.forM Lean.loadDynlib
+      let merged := cfg.cliOptions.mergeBy (fun _ _ hOpt => hOpt) setup.options.toOptions
+      let merged := Elab.async.set merged false
+      let (env,msgs) ← Elab.processHeaderCore header.startPos imports false merged {} ictx
+        (trustLevel := 0) (plugins := setup.plugins) (mainModule := setup.name)
+        (package? := setup.package?) (arts := setup.importArts)
+        (headerStx? := header) (origHeaderStx? := header)
+      requireNoErrors msgs "Direct build header failed"
+      let resolved ← Lean.Language.Lean.reparseOptions merged
+      check (!Compiler.compiler.postponeCompile.get resolved) "Postponed compilation is not implemented by this pilot"
+      -- Match Lean.Language.Lean's actual header import information tree.
+      let headerTree := InfoTree.context (.commandCtx {
+        env, fileMap := ictx.fileMap, ngen := { namePrefix := `_import }
+      }) (InfoTree.node (Info.ofCommandInfo { elaborator := `header, stx := header.raw })
+          (header.raw[2].getArgs.toList.map (fun importStx =>
+            InfoTree.node (Info.ofCommandInfo { elaborator := `import, stx := importStx }) #[].toPArray'
+          )).toPArray')
+      pure (env,msgs,resolved,#[headerTree])
   let mut messages := msgs
-  let mut state := Command.mkState env msgs opts
-  let mut trees : Array InfoTree := #[]
+  let mut state := Command.mkState env msgs initialOpts
+  if build?.isSome then state := {state with infoState := {enabled := true}}
+  let mut trees : Array InfoTree := headerTrees
   let mut commandTrees : Array (Array InfoTree) := #[]
+  let mut commandLints : Array (Option Syntax × MessageLog) := #[(none,msgs)]
   let mut prior : Array Syntax := #[]
   let mut actual : Array Captured := #[]
   let identifiers := m.authoredIdentifiers.foldl (fun (a : Std.ExtTreeMap Nat CellId) (p,id) => a.insert p id) {}
@@ -228,16 +272,29 @@ private unsafe def compileCore (m : DecodedModule) (edited : Option Nat)
       checkIdentifierTokens (Parser.getTokenTable state.env) m.decoded.source identifiers cmd.stx
     state ← step ictx state cmd prior
     messages := messages ++ state.messages
+    if build?.isSome then commandLints := commandLints.push (some cmd.stx,state.messages)
     let current := state.infoState.trees.toArray
     trees := trees ++ current
     commandTrees := commandTrees.push current
     prior := prior.push cmd.stx
     actual := actual.push cmd
-  return (⟨state.env,messages,trees,commandTrees⟩,actual)
+  let compilation : Compilation := {
+    env := state.env
+    messages := messages
+    trees := trees
+    commandTrees := commandTrees
+    finalOptions := state.scopes[0]!.opts
+    commandLints := commandLints
+  }
+  return (compilation,actual)
 
 /-- The normal direct-Syntax compiler remains parser-free. -/
 unsafe def compileDecoded (m : DecodedModule) : IO Compilation := do
   return (← compileCore m none (fun _ => pure ())).1
+
+/-- Ordinary build frontend with a verified Lake setup, still no source parser. -/
+unsafe def compileBuildDecoded (m : DecodedModule) (cfg : BuildContext) : IO Compilation := do
+  return (← compileCore m none (fun _ => pure ()) (build? := some cfg)).1
 
 /-- Native trusted explicit structural edit: one real parser command,
     then the same direct compiler. Return exactly the Syntax elaborated

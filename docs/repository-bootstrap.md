@@ -44,25 +44,41 @@ parameter, environment mode, generated project checkout, or system install:
     lake build progred_play progred_lean
 
 The pinned Lake 4.34 module-input facet detects `.lean.gid` authority before
-import-header discovery. It builds the native graph exporter through a restricted, checked staged root from the remaining ordinary Lean bootstrap island. It decodes the same checked compiler
-encoding as the editor, verifies the stored logical module name, and
-nonexecutingly validates authored numeric token boundaries using Lean's
-actual lexer before producing exact text into the ignored `.lake/build/gid-source/Progred/`
-directory. The generated source is a *compiler interchange intermediate*,
-not an editable or independent source of truth. Never modify it; the
-build traces the raw graph and exporter and records an integrity receipt.
-If that intermediate or its receipt is stale, missing, or manually altered,
-it regenerates automatically. Conflicting sibling `.lean` / `.lean.gid`
-files, invalid graphs and wrong module names fail before elaboration. A
-missing graph is never replaced by an old generated source.
+import-header discovery. Ordinary `.lean` modules use Lake's stock input
+facet exactly. Both encodings reuse Lean's actual elaborator, kernel and
+native backend. A restricted staged root from the remaining ordinary Lean
+bootstrap island must pass independent stored-Syntax checking and reproduce
+its own source before downstream GID builds can succeed.
 
-Lake then uses its normal import discovery, compiler, proof, C, object and
-link facets. Ordinary `.lean` modules use Lake's stock input facet exactly.
-A no-op build does not re-export or recompile; a GID-format-only edit
-re-exports the unchanged source without re-elaborating the module. An
-edit that changes the source rebuilds the module and affected importers.
-Generated files, receipts and compiled artifacts all live under Lake's
-ignored build directory, and `lake clean` removes them.
+**Colors** now takes the full stored-Syntax path in an ordinary native
+Lake build. There is no generated ordinary Colors source to compile.
+The direct frontend checks the actual header, logical module, source-backed
+tokens and compiler Syntax, elaborates them through the pinned Lean
+compiler with Lake's actual module setup and emits ordinary `.olean`,
+`.ilean` and C artifacts. The standard native object/link facets and
+ordinary downstream imports consume these artifacts. A read-only build
+snapshot and local integrity receipts reside under the ignored Lake
+build directory. Invalid edited Syntax fails the build with the graph
+path and real decoded Lean source range and owning graph anchor when
+available. These are not line or byte offsets into the serialized GID.
+
+The other eight graph-authoritative modules still use the checked staged
+exporter to produce exact text in the ignored `.lake/build/gid-source/Progred/`
+directory, then use the ordinary Lean text frontend. This is a compiler
+interchange intermediate, not an editable or independent source of truth.
+Conflicting sibling `.lean` and `.lean.gid` files, invalid graphs and wrong
+module names fail before successful compilation. A missing graph is never
+replaced by an old source intermediate.
+
+A no-op build does not re-export or recompile. A graph-format-only edit
+on the text-interchange path re-exports identical bytes without re-elaboration;
+the direct Colors path conservatively rechecks raw graph bytes and re-elaborates
+when they change, while preserving unchanged downstream artifacts.
+Missing or corrupt direct snapshots, receipts or artifacts are repaired
+from the actual authority and verified input data. New semantic source
+edits rebuild affected module artifacts and importers. All build
+artifacts live under Lake's ignored build directory; `lake clean` removes
+them. Normal `make run` needs no new launch flags or compiler installation.
 
 To review, share, or use a regular Lean tool on one of the modules, export
 to a separate path. The command refuses to overwrite an existing output.
@@ -76,16 +92,19 @@ trusted GID frontend:
 
     .lake/build/bin/progred_lean check Progred/Completion.lean.gid --trusted
 
-These are deliberately different compiler routes. The CLI direct check
-and compile use the actual stored Lean Syntax, without parsing exported
-text; today's full Lake native build uses the exact text interchange so it
-gets stock .ilean, IR, generated C and native linking. The regression
-independently verifies both routes and downstream imports. This milestone
-does **not** claim a complete parser-free Lake compiler or support filename-
-dependent metaprograms via the generated-source route. The converted
-modules do not depend on their physical source path. More general direct
-native compilation needs the actual Lake ModuleSetup/import options and
-all the ordinary compiler artifact facets, not just a checked .olean.
+The direct CLI check and compile use actual stored Lean Syntax, not
+exported text. The full Colors native build also uses that encoding and
+ordinary artifact consumers. Independent native regression compares the
+same module's explicit ordinary text frontend against its direct native
+artifacts and linked behavior. This is a deliberately scoped legacy
+module integration, not arbitrary full Lean source support or complete
+self-hosting. Module-system output, LLVM backend and extra Lean CLI
+arguments are rejected rather than silently ignored by the scoped
+direct path. It uses a conservative local artifact cache, not a global
+Lake/toolchain patch or a claim of remote cache support. Filename-dependent
+metaprograms have not been generalized. Broader direct native compilation
+must preserve exact module setup, imports, diagnostics and incremental
+behavior for each additional module.
 
 ## Acceptance and next migration steps
 
@@ -108,7 +127,7 @@ The new actual palette check uses the saved result of the full native
 workspace regression (the editor really selects and changes the paper
 lexeme from `0xFCFBF8` to `0X00A0B0`, checks it directly, verifies exact
 Undo/Redo and saves the edited graph). It temporarily compiles that saved
-GID through the normal stock Lake build. A native linked consumer of the
+GID through the normal direct stored-Syntax Lake build. A native linked consumer of the
 actual palette and screen wire format observes only the intended
 background change; another ordinary Lean module proves the value via
 both compiler routes. The original graph and all other tracked graph

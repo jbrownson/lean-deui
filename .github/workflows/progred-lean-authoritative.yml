@@ -9,7 +9,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   native:
-    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dot/complete-progred' || github.ref == 'refs/heads/dot/native-authoring-release'
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dot/complete-progred' || github.ref == 'refs/heads/dot/native-authoring-release' || github.ref == 'refs/heads/dot/direct-native-release'
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     env:
@@ -45,6 +45,10 @@ jobs:
           git rev-parse HEAD > authoritative-evidence/source-commit.txt
           lake build progred_lean progred_play lean_authoritative_check linked_text_check toolpath_check gid_round_trip lean_numeric_check 2>&1 | tee authoritative-evidence/build.log
           lake build 2>&1 | tee authoritative-evidence/library-build.log
+          if grep -F 'Task.get called from a (sync := true) task' authoritative-evidence/{build,library-build}.log; then
+            echo 'Blocking synchronous task in ordinary cold build'; exit 1
+          fi
+          test ! -e .lake/build/gid-source/Progred/Colors.lean
           .lake/build/bin/lean_numeric_check 2>&1 | tee authoritative-evidence/typed-numeric-lexer-oracle.log
           .lake/build/bin/toolpath_check 2>&1 | tee authoritative-evidence/normal-toolpath.log
           .lake/build/bin/gid_round_trip examples/*.gid 2>&1 | tee authoritative-evidence/compact-fixture-roundtrip.log
@@ -631,7 +635,29 @@ jobs:
           EOF
           LEAN_PATH="$work/numeric-direct" lean "$work/NumericConsumer.lean" 2>&1 | tee "$out/numeric-downstream-direct.log"
           LEAN_PATH="$work/numeric-stock" lean "$work/NumericConsumer.lean" 2>&1 | tee "$out/numeric-downstream-stock.log"
+          # Real native edit fixture and all exact direct-normal rejection,
+          # cache/no-op/race/parallel checks; keep raw GIDs/artifacts outside evidence.
+          direct_work="$PWD/.lake/build/direct-native-normal"
+          bash -n studies/progred-direct-frontend/normal.sh
+          bash studies/progred-direct-frontend/normal.sh \
+            "$work/physical/Colors-typed.lean.gid" "$direct_work"
+          test "$(cat "$direct_work/direct-normal-verified.txt")" = true
+          mkdir -p "$out/direct-native"
+          cp "$direct_work/direct-normal-verified.txt" "$direct_work/unbound.log" "$direct_work/no-op.log" "$direct_work/no-build.log" "$direct_work/initial-output-hashes.txt" "$out/direct-native/"
+          python3 -u tests/repository_colors_direct_parity.py --out "$PWD/.lake/build/direct-native-parity" 2>&1 | tee "$out/direct-native/stock-direct-parity.log"
           python3 -u tests/repository_colors_bootstrap_test.py --edited-gid "$work/physical/Colors-typed.lean.gid" --invalid-boundary "$work/physical/NumericMath-invalid-boundary.lean.gid" --out "$out/repository-colors"
+          # Exercise the actual staged exporter root and independent native link
+          # fixed point; changed exporter behavior must block even warm direct Colors.
+          stage_work="$PWD/.lake/build/direct-native-stage"
+          mkdir "$stage_work"
+          lake build repository_colors_probe repository_scrub_probe repository_bootstrap_check sourceWorkspaceOleans
+          .lake/build/bin/progred_lean export Progred/LeanBuildMain.lean.gid "$stage_work/LeanBuildMain.review.lean"
+          lake env lean --run studies/progred-staged-root/RootVariants.lean Progred/LeanBuildMain.lean.gid "$stage_work"
+          bash studies/progred-staged-root/make-dynamic-fixture.sh "$stage_work"
+          python3 -u studies/progred-staged-root/regression.py --out "$stage_work" --invalid-boundary "$work/physical/NumericMath-invalid-boundary.lean.gid" 2>&1 | tee "$out/direct-native/staged-root.log"
+          python3 -u studies/progred-staged-root/fixed-point.py --out "$PWD/.lake/build/direct-native-fixed-point" 2>&1 | tee "$out/direct-native/staged-fixed-point.log"
+          cp "$stage_work/staged-incremental-verified.json" "$PWD/.lake/build/direct-native-fixed-point/fixed-point.json" "$out/direct-native/"
+          test ! -e .lake/build/gid-source/Progred/Colors.lean
           python3 -u tests/repository_geometry_bootstrap_test.py --physical "$work/physical" --out "$out/repository-geometry"
           .lake/build/bin/native_source_workspace_check --leanimport-only "$PWD" "$work/leanimport" 2>&1 | tee "$out/leanimport-physical.log"
           test "$(cat "$work/leanimport/leanimport-verified.txt")" = true

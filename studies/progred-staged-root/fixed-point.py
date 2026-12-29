@@ -11,6 +11,12 @@ setup=b/'ir/Progred/LeanBuildMain.setup.json'
 seed=b/'gid-source/Progred/LeanBuildMain.lean'
 verified=b/'gid-stage1-verified/Progred/LeanBuildMain.lean'
 assert seed.read_bytes()==verified.read_bytes()
+assert not (b/'gid-source/Progred/Colors.lean').exists()
+reference=o/'Colors-stage1-reference.lean'
+cli_reference=o/'Colors-cli-reference.lean'
+subprocess.run([str(b/'bin/gid_build_export'),'Progred/Colors.lean.gid',str(reference),'Progred.Colors'],check=True,env=env)
+subprocess.run([str(b/'bin/progred_lean'),'export','Progred/Colors.lean.gid',str(cli_reference)],check=True,env=env)
+assert reference.read_bytes()==cli_reference.read_bytes()
 cc=shlex.split(json.loads(Path(str(oldobj)+'.trace').read_text())['log'][0]['message'][3:])
 exe=b/'bin/gid_build_export';rsp=Path(str(exe)+'.rsp')
 link=shlex.split(json.loads(Path(str(exe)+'.trace').read_text())['log'][0]['message'][3:])
@@ -32,7 +38,9 @@ for stage,src in [('seed',seed),('verified',verified)]:
   for mod in ('LeanBuildMain','Colors','Scrub'):
    dest=d/(mod+'.review.lean')
    subprocess.run([str(variant),f'Progred/{mod}.lean.gid',str(dest),f'Progred.{mod}'],check=True)
-   assert dest.read_bytes()==(b/'gid-source/Progred'/(mod+'.lean')).read_bytes()
+   expected=reference if mod=='Colors' else b/'gid-source/Progred'/(mod+'.lean')
+   assert dest.read_bytes()==expected.read_bytes()
+   assert not (b/'gid-source/Progred/Colors.lean').exists()
  finally:variant.unlink(missing_ok=True)
 assert artifacts['seed']==artifacts['verified'],artifacts
 assert objects['seed']==objects['verified'],objects

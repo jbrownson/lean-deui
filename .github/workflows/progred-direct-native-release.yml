@@ -1,0 +1,27 @@
+name: Isolated direct native release gates
+on:
+  push:
+    branches: [dot/direct-native-release]
+permissions:
+  contents: read
+# Same four production native jobs, no browser donor or deployment.
+jobs:
+  route:
+    if: github.ref == 'refs/heads/dot/direct-native-release'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - run: python3 studies/ci-routing/test-native-first.py
+  native-cam:
+    if: github.ref == 'refs/heads/dot/direct-native-release'
+    uses: ./.github/workflows/progred-native-cam.yml
+  authoritative:
+    if: github.ref == 'refs/heads/dot/direct-native-release'
+    uses: ./.github/workflows/progred-lean-authoritative.yml
+  macos:
+    if: github.ref == 'refs/heads/dot/direct-native-release'
+    uses: ./.github/workflows/progred-native-macos.yml
+  build-perf:
+    if: github.ref == 'refs/heads/dot/direct-native-release'
+    uses: ./.github/workflows/progred-native-build-perf.yml

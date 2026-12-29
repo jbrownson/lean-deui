@@ -48,6 +48,7 @@ on:
       - 'Bootstrap/**'
       - 'studies/progred-lean-check/**'
       - 'tests/native_lean_export.sh'
+      - 'tests/repository_colors_direct_parity.py'
       - 'scripts/native-lean-check-test.sh'
   workflow_dispatch:
   workflow_call:
@@ -55,7 +56,7 @@ permissions:
   contents: read
 jobs:
   macos-native:
-    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dot/complete-progred' || github.ref == 'refs/heads/dot/native-authoring-release'
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dot/complete-progred' || github.ref == 'refs/heads/dot/native-authoring-release' || github.ref == 'refs/heads/dot/direct-native-release'
     runs-on: macos-15
     timeout-minutes: 50
     env:
@@ -151,7 +152,10 @@ jobs:
           mkdir -p evidence
           lean --version | tee evidence/lean-version.txt
           brew list --versions harfbuzz icu4c@78 | tee evidence/text-versions.txt
-          lake build progred_play progred_lean progred_integrity native_deps_check native_source_workspace_check native_exact_field_check stock_timeline_check ideal_timeline_core_check ideal_timeline_editor_check grouped_cam_kernel_check raster_review_check orbit_interaction_check stock_orbit_editor_check ideal_locality_check native_check_ui_check linked_text_check slicing_check slicing_graph_check slicing_editor_check native_wake_latency_check
+          lake build progred_play progred_lean progred_integrity native_deps_check native_source_workspace_check native_exact_field_check stock_timeline_check ideal_timeline_core_check ideal_timeline_editor_check grouped_cam_kernel_check raster_review_check orbit_interaction_check stock_orbit_editor_check ideal_locality_check native_check_ui_check linked_text_check slicing_check slicing_graph_check slicing_editor_check native_wake_latency_check 2>&1 | tee evidence/native-build.txt
+          if grep -F 'Task.get called from a (sync := true) task' evidence/native-build.txt evidence/launcher-entry.txt evidence/launcher-warm.txt; then
+            echo 'Blocking synchronous task in native launcher/build'; exit 1
+          fi
           file .lake/build/bin/{progred,progred_play,progred_lean,native_deps_check} | tee evidence/architecture.txt
           lipo .lake/build/bin/progred -verify_arch arm64
           otool -L .lake/build/bin/progred | tee evidence/editor-links.txt
@@ -236,11 +240,19 @@ jobs:
           # The same normal launcher built real repository GID authorities.
           for mod in Scrub Completion Colors OrbitCamera Toolpaths LeanBuildMain LeanImport; do
             test ! -e "Progred/$mod.lean"
-            test -s ".lake/build/gid-source/Progred/$mod.lean"
             .lake/build/bin/progred_lean export "Progred/$mod.lean.gid" "$work/$mod-export.lean"
-            cmp "$work/$mod-export.lean" ".lake/build/gid-source/Progred/$mod.lean"
+            if [ "$mod" = Colors ]; then
+              test ! -e .lake/build/gid-source/Progred/Colors.lean
+              .lake/build/bin/gid_build_export Progred/Colors.lean.gid "$work/Colors-verified-export.lean" Progred.Colors
+              cmp "$work/Colors-export.lean" "$work/Colors-verified-export.lean"
+            else
+              test -s ".lake/build/gid-source/Progred/$mod.lean"
+              cmp "$work/$mod-export.lean" ".lake/build/gid-source/Progred/$mod.lean"
+            fi
             .lake/build/bin/progred_lean check "Progred/$mod.lean.gid" --trusted 2>&1 | tee "evidence/bootstrap-$mod-direct-check.txt"
           done
+          python3 -u tests/repository_colors_direct_parity.py --out "$PWD/.lake/build/direct-mac-parity" 2>&1 | tee evidence/direct-native-parity.txt
+          test ! -e .lake/build/gid-source/Progred/Colors.lean
           grep -F 'No source reparse' evidence/source-direct-check.txt
           check_work="$(mktemp -d "$RUNNER_TEMP/progred-native-check.XXXXXX")"
           bash scripts/native-lean-check-test.sh "$PWD/evidence/native-lean-check" "$check_work" linked-main

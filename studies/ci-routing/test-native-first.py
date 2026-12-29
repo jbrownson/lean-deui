@@ -89,6 +89,8 @@ def main():
       ("tests/runtime_layout_test.sh",{"authoritative"},False),
       ("tests/native_lean_export.sh",{"authoritative"},False),
       ("tests/repository_colors_bootstrap_test.py",{"authoritative"},False),
+      ("tests/repository_colors_direct_parity.py",{"authoritative"},False),
+      ("studies/progred-direct-frontend/normal.sh",{"authoritative"},False),
       ("tests/repository_geometry_bootstrap_test.py",{"authoritative"},False),
       ("tests/repository_leanimport_bootstrap_test.py",{"authoritative"},False),
       ("scripts/native-lean-check-test.sh",{"authoritative"},False),

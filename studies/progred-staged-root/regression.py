@@ -16,7 +16,13 @@ b=root/'.lake/build';exe=b/'bin'
 src=root/'Progred/LeanBuildMain.lean.gid';twin=src.with_suffix('')
 seed=b/'gid-source/Progred/LeanBuildMain.lean'
 verify=b/'gid-stage1-verified/Progred/LeanBuildMain.lean'
-colors=b/'gid-source/Progred/Colors.lean'
+colors=b/'gid-direct-input/Progred/Colors.lean.gid'
+colors_virtual=b/'gid-source/Progred/Colors.lean'
+header=Path(str(colors)+'.header.json')
+header_seal=Path(str(header)+'.seal')
+header_attempts=Path(str(header)+'.attempts')
+receipt=b/'lib/lean/Progred/Colors.trace.direct-seal'
+attempts=Path(str(receipt)+'.attempts')
 old=src.read_bytes();source=(out/'LeanBuildMain.review.lean').read_bytes()
 other={p:p.read_bytes() for p in (root/'Progred').glob('*.lean.gid') if p!=src}
 rows=[]
@@ -34,11 +40,16 @@ def install(data):
  tmp=src.with_suffix('.tmp');tmp.write_bytes(data);tmp.replace(src)
 run('staged-initial',targets)
 assert not twin.exists() and seed.read_bytes()==verify.read_bytes()==source
+assert not colors_virtual.exists() and colors.read_bytes()==(root/'Progred/Colors.lean.gid').read_bytes()
 paths={n:b/p for n,p in {
  'root-olean':'lib/lean/Progred/LeanBuildMain.olean','root-c':'ir/Progred/LeanBuildMain.c',
  'stage1':'bin/gid_build_export','seed-exe':'bin/gid_seed_export','colors-olean':'lib/lean/Progred/Colors.olean',
  'scrub-olean':'lib/lean/Progred/Scrub.olean','palette-native':'bin/repository_colors_probe',
  }.items()}
+paths.update({'colors-snapshot':colors,'colors-header':header,'colors-header-seal':header_seal,
+              'colors-header-attempts':header_attempts,'colors-receipt':receipt,'colors-attempts':attempts})
+colors_cache=['colors-snapshot','colors-header','colors-header-seal','colors-header-attempts',
+              'colors-receipt','colors-attempts']
 baseline={n:stamp(p) for n,p in paths.items()}
 run('staged-noop',targets)
 assert all(stamp(p)==baseline[n] for n,p in paths.items())
@@ -70,8 +81,10 @@ try:
  install((out/'LeanBuildMain.bad-type.lean.gid').read_bytes())
  log=run('staged-illegal-root-type-warm',targets,error='missingStage1Type')
  assert colors.read_bytes()==old_colors_bytes
- same_baseline(['colors-olean','scrub-olean','palette-native','seed-exe'])
- assert 'Built Progred.Colors:gid-source' not in log
+ same_baseline(['colors-olean','scrub-olean','palette-native','seed-exe']+colors_cache)
+ assert 'Built Progred.Colors:gid-direct-header' not in log
+ assert 'Direct Colors compiler emitted' not in log
+ assert not colors_virtual.exists()
 finally:
  install(old)
  run('staged-restored-type',targets)
@@ -98,7 +111,7 @@ try:
  install((out/'LeanBuildMain.zero.lean.gid').read_bytes())
  run('staged-root-zero',targets)
  assert seed.read_bytes()==verify.read_bytes()==source.replace(b'return 0',b'return 0x0')
- same_baseline(['colors-olean','scrub-olean','palette-native','seed-exe'])
+ same_baseline(['colors-olean','scrub-olean','palette-native','seed-exe']+colors_cache)
  run('palette-after-root-zero',[paths['palette-native'],'original'])
  # Stage0 validates and compiles actual changed root returning 1; Stage1
  # process fails its own export. No successful verification receipt or
@@ -107,7 +120,7 @@ try:
  old_colors_bytes=colors.read_bytes()
  log=run('staged-root-one-warm',targets,error='exited with code 1')
  assert colors.read_bytes()==old_colors_bytes
- same_baseline(['colors-olean','scrub-olean','palette-native','seed-exe'])
+ same_baseline(['colors-olean','scrub-olean','palette-native','seed-exe']+colors_cache)
  assert not verify.exists() and not verify.with_suffix(verify.suffix+'.seal').exists()
  colors.unlink()
  log=run('staged-root-one',targets,error='exited with code 1')
@@ -115,7 +128,10 @@ try:
  assert 'Stage0 direct-checked actual Stage1 root' in log,log
  assert not verify.exists() and not verify.with_suffix(verify.suffix+'.seal').exists()
  assert not colors.exists()
- assert 'Built Progred.Colors:gid-source' not in log
+ same_baseline([n for n in colors_cache if n!='colors-snapshot']+['colors-olean','scrub-olean','palette-native','seed-exe'])
+ assert 'Built Progred.Colors:gid-direct-header' not in log
+ assert 'Direct Colors compiler emitted' not in log
+ assert not colors_virtual.exists()
  # Full validator seed rejects corrupted detached AST, not merely export
  # bytes. User cannot silently change a sealed AST.
  install((out/'LeanBuildMain.tamper.lean.gid').read_bytes())
@@ -137,6 +153,7 @@ finally:
  assert seed.read_bytes()==verify.read_bytes()==source
  run('staged-palette-restored',[paths['palette-native'],'original'])
  assert src.read_bytes()==old and not twin.exists()
+ assert colors.read_bytes()==other[root/'Progred/Colors.lean.gid'] and not colors_virtual.exists()
  assert all(p.read_bytes()==data for p,data in other.items())
 (out/'staged-incremental-verified.json').write_text(json.dumps({'verified':True,'source_bytes':len(source),'graph_bytes':len(old),'stages':rows},indent=2)+'\n')
 print('Staged exporter root: actual stage0 validation, Stage1 self-check, no-op and dependency trace, failed Stage1 gate, actual AST/numeric negatives, exact restoration and linked palette passed.')

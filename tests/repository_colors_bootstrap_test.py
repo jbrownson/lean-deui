@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Actual third-authority palette: native edit from full source UI test,
-exact stock build interchange, context-token failure, linked native
+direct normal artifacts, explicit export parity, context-token failure, linked native
 screen background and incremental restoration. Disposable checkout only."""
 from pathlib import Path
-import argparse,hashlib,json,os,shutil,subprocess,time
+import argparse,hashlib,json,os,shutil,subprocess,tempfile,time
 root=Path(__file__).resolve().parents[1]
 os.chdir(root)
 ap=argparse.ArgumentParser()
@@ -35,8 +35,27 @@ def install(data):
  tmp=src.with_suffix('.study-tmp');tmp.write_bytes(data);tmp.replace(src)
 targets=['lake','build','repository_colors_probe','+Progred.Form:olean','+Progred.CAD:olean']
 generated=b/'gid-source/Progred/Colors.lean'
+snapshot=b/'gid-direct-input/Progred/Colors.lean.gid'
+header=Path(str(snapshot)+'.header.json')
+header_seal=Path(str(header)+'.seal')
+header_attempts=Path(str(header)+'.attempts')
+receipt=lib/'Progred/Colors.trace.direct-seal'
+attempts=Path(str(receipt)+'.attempts')
+def explicit_source(label):
+ # Stage1 is already verified by normal build. Export to isolated work
+ # using both native tools and compare, never the virtual build label.
+ with tempfile.TemporaryDirectory(dir=b,prefix='colors-explicit-export-') as directory:
+  first=Path(directory)/'stage1.lean'
+  second=Path(directory)/'cli.lean'
+  run(label+'-stage1-export',[exe/'gid_build_export',src,first,'Progred.Colors'])
+  run(label+'-cli-export',[exe/'progred_lean','export',src,second])
+  result=first.read_bytes()
+  assert result==second.read_bytes()
+ assert not generated.exists() and not twin.exists()
+ return result
 run('initial',targets)
-base_source=generated.read_bytes()
+assert snapshot.read_bytes()==old
+base_source=explicit_source('original')
 assert base_source.count(b'0xFCFBF8')==1
 probe=exe/'repository_colors_probe'
 orig=json.loads(run('original',[probe,'original']))
@@ -45,7 +64,9 @@ paths={n:b/p for n,p in {
  'colors':'lib/lean/Progred/Colors.olean','C':'ir/Progred/Colors.c',
  'object':'ir/Progred/Colors.c.o.export','native':'bin/repository_colors_probe',
  'importer':'lib/lean/Progred/Form.olean','unrelated':'lib/lean/Progred/CAD.olean',
- 'source':'gid-source/Progred/Colors.lean'}.items()}
+ 'ilean':'lib/lean/Progred/Colors.ilean'}.items()}
+paths.update(snapshot=snapshot,header=header,header_seal=header_seal,
+             receipt=receipt,attempts=attempts,header_attempts=header_attempts)
 baseline={n:stamp(p) for n,p in paths.items()}
 run('no-op',targets)
 assert all(stamp(p)==baseline[n] for n,p in paths.items())
@@ -61,12 +82,15 @@ assert not bad_out.exists()
 try:
  install(old+b'\n')
  run('format-only',targets)
- assert all(stamp(p)==baseline[n] for n,p in paths.items() if n!='source')
- assert stamp(generated)[0]==baseline['source'][0]
+ assert all(stamp(paths[n])==baseline[n] for n in ('object','native','importer','unrelated'))
+ assert all(stamp(paths[n])[0]==baseline[n][0] for n in ('colors','ilean','C'))
+ assert explicit_source('format')==base_source
+ assert snapshot.read_bytes()==old+b'\n'
  install(edited)
  run('actual-graph-edit',targets)
- assert generated.read_bytes()==base_source.replace(b'0xFCFBF8',b'0X00A0B0')
- for n in ['colors','C','object','native','source']:assert stamp(paths[n])[0]!=baseline[n][0],n
+ assert explicit_source('edited')==base_source.replace(b'0xFCFBF8',b'0X00A0B0')
+ assert snapshot.read_bytes()==edited
+ for n in ['colors','C','object','native','snapshot']:assert stamp(paths[n])[0]!=baseline[n][0],n
  assert stamp(paths['importer'])[1]!=baseline['importer'][1]
  assert stamp(paths['unrelated'])==baseline['unrelated']
  new=json.loads(run('edited',[probe,'edited']))
@@ -86,12 +110,13 @@ try:
   run('competing-authority',targets,error='Competing .lean and .lean.gid')
  finally:twin.unlink(missing_ok=True)
  install(b'invalid GID')
- run('malformed-authority',targets,error='gid-source')
+ run('malformed-authority',targets,error='gid-direct-header')
  assert not generated.exists()
 finally:
  install(old)
  run('restored-build',targets)
- assert generated.read_bytes()==base_source
+ assert explicit_source('restored')==base_source
+ assert snapshot.read_bytes()==old
  assert json.loads(run('native-restored',[probe,'original']))==orig
  assert src.read_bytes()==old and not twin.exists()
  assert all(p.read_bytes()==data for p,data in other.items())

@@ -41,6 +41,9 @@
       "assets/**"
     ],
     "authoritative": [
+      "Spike/RepositoryColorsProbe.lean",
+      "Spike/RepositoryScrubProbe.lean",
+      "Spike/RepositoryBootstrapCheck.lean",
       "Spike/LinkedTextCheck.lean",
       "Spike/ToolpathCheck.lean",
       "Spike/RoundTrip.lean",
@@ -60,6 +63,8 @@
       "tests/runtime_layout_test.sh",
       "tests/native_lean_export.sh",
       "tests/repository_colors_bootstrap_test.py",
+      "tests/repository_colors_direct_parity.py",
+      "studies/progred-direct-frontend/**",
       "tests/repository_geometry_bootstrap_test.py",
       "tests/repository_leanimport_bootstrap_test.py",
       "tests/repository_authoring_bootstrap_test.py",
