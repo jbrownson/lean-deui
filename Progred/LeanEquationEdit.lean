@@ -51,6 +51,21 @@ def validTermDraft (s : String) : Bool :=
   s.utf8ByteSize ≤ 512 && !s.isEmpty && s.trimAscii.toString == s &&
     !(s.toList.any (fun c => c == '\n' || c == '\r' || c == '\x00'))
 
+-- This is only a conservative single-ordinary-quoted-token shape check.
+-- Lean's actual parser/decoder validates escapes and the literal constructor.
+private def quotedTail : List Char → Bool
+  | ['"'] => true
+  | '"' :: _ => false
+  | '\\' :: _ :: rest => quotedTail rest
+  | '\\' :: _ => false
+  | _ :: rest => quotedTail rest
+  | [] => false
+
+def ordinaryStringDraft (s : String) : Bool :=
+  validTermDraft s && match s.toList with
+    | '"' :: rest => quotedTail rest
+    | _ => false
+
 def validFor (kind : DraftKind) (s : String) : Bool :=
   match kind with | .equation => validDraft s | .term => validTermDraft s
 
@@ -216,6 +231,7 @@ structure TermSite where
   category : String
   text : String
   context : String
+  literal : Bool := false
 
 private def assignment? (v : Value) : Bool :=
   (category? v == some "token") && (LeanData.Piece.decode v []).any
@@ -230,6 +246,11 @@ private def ordinaryDefinition (c : String) : Bool :=
 private def blockedContainer (c : String) : Bool :=
   c.startsWith "Lean.Parser.Tactic." || (c.toLower.splitOn "quot").length > 1 || (c.toLower.splitOn "macro").length > 1
 
+-- Never offer nested literals in quotation, macro, tactic or interpolation
+-- containers. Keep existing whole-RHS and let-value behavior unchanged.
+def blockedStringContainer (c : String) : Bool :=
+  blockedContainer c || (c.toLower.splitOn "interpolat").length > 1
+
 private def rhsSite (v : Value) (path : TreePath) (context : String) : Option TermSite := do
   let xs ← childList? v
   let terms := xs.toList.filter (fun (_,v) => category? v != some "trivia")
@@ -238,7 +259,7 @@ private def rhsSite (v : Value) (path : TreePath) (context : String) : Option Te
   let p ← LeanData.Piece.decode term []
   let text ← String.fromUTF8? ⟨p.bytes.toArray⟩
   guard (validTermDraft text && safeRegion p && !blockedContainer p.category)
-  return ⟨path ++ [.key LeanData.children,.element pos],← firstAnchor? term,p.category,text,context⟩
+  return ⟨path ++ [.key LeanData.children,.element pos],← firstAnchor? term,p.category,text,context,false⟩
 
 private partial def termSitesUnder (v : Value) (path : TreePath) (inBody : Bool) : List TermSite := Id.run do
   let some cat := category? v | return []
@@ -250,6 +271,23 @@ private partial def termSitesUnder (v : Value) (path : TreePath) (inBody : Bool)
   return here.toList ++ xs.toList.flatMap (fun (pos,x) =>
     termSitesUnder x (path ++ [.key LeanData.children,.element pos]) body)
 
+-- Lean's actual strLitKind is the parser token node named "str".
+-- A graph node is only a candidate; the trusted worker independently
+-- checks the stored compiler node and exact source range.
+private partial def literalSitesUnder (v : Value) (path : TreePath) : List TermSite := Id.run do
+  let some cat := category? v | return []
+  if blockedStringContainer cat then return []
+  if cat == "str" then
+    let site : Option TermSite := do
+      let piece ← LeanData.Piece.decode v []
+      let text ← String.fromUTF8? ⟨piece.bytes.toArray⟩
+      guard (safeRegion piece && ordinaryStringDraft text)
+      return ⟨path,← firstAnchor? v,cat,text,"String literal",true⟩
+    return site.toList
+  let some xs := childList? v | return []
+  return xs.toList.flatMap (fun (pos,x) =>
+    literalSitesUnder x (path ++ [.key LeanData.children,.element pos]))
+
 def termSites (record : Value) : List TermSite := ((do
   let (root,path) ← rootPiece? record
   let (defn,path) ← if category? root == some "Lean.Parser.Command.declaration" then
@@ -259,7 +297,19 @@ def termSites (record : Value) : List TermSite := ((do
   let (body,path) ← onlyChild? defn path ["Lean.Parser.Command.declValSimple"]
   let sites := termSitesUnder body path false
   let counts := sites.foldl (fun (m : Std.HashMap CellId Nat) site => m.insert site.target (m.getD site.target 0+1)) {}
-  return sites.filter (fun site => counts.getD site.target 0 == 1)
+  let original := sites.filter (fun site => counts.getD site.target 0 == 1)
+  -- For this first narrow extension, only descend an already eligible
+  -- ordinary definition RHS. Do not change any existing target identity
+  -- (including a whole RHS/let value that is itself a literal).
+  let extras := ((do
+    let rhs ← rhsSite body path "Definition value"
+    let value ← record.at? rhs.path
+    return literalSitesUnder value rhs.path
+    : Option (List TermSite))).getD []
+  let extras := extras.filter (fun site => !(sites.any (·.target == site.target)))
+  let addedCounts := extras.foldl (fun (m : Std.HashMap CellId Nat) site =>
+    m.insert site.target (m.getD site.target 0+1)) {}
+  return original ++ extras.filter (fun site => addedCounts.getD site.target 0 == 1)
     : Option (List TermSite))).getD []
 
 def findTermSite (record : Value) (target : CellId) : Option TermSite :=

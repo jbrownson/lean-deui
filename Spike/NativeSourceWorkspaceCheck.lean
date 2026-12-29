@@ -2568,17 +2568,70 @@ private unsafe def verifyAuthoringAuthority (give : Outside.Effects) (files : Ou
     snap out "ProjectionStarter-before" view
     let old := r#"call faint [(faintContent, .text (name.replace "\n" " " |>.replace "\r" " " |>.append ": "))]"#
     let new := old.replace ": " " — "
+    -- Retain the existing whole RHS edit and prove exact Undo before
+    -- attempting the same semantic change at the smaller literal site.
     let draft ← openTermSite give view entry old
     let (typed,req) ← typeInsert give draft new
-    let changed ← successfulTerm give view (← click give typed (.prompt Model.browserRow)) req
+    let broad ← successfulTerm give view (← click give typed (.prompt Model.browserRow)) req
+    let expected := originalModule.decoded.source.replace old new
+    check ((← get (LeanData.exportBytes broad.m.doc)) == expected.toUTF8.data.toList)
+      "Existing whole RHS replacement changed unrelated source"
     let beforePlan ← get (LeanAuthoritative.sourcePlan view.m.doc)
+    let broadPlan ← get (LeanAuthoritative.sourcePlan broad.m.doc)
+    let broadRetired := beforePlan.anchors.filter (!broadPlan.anchors.contains ·)
+    let broadFresh := broadPlan.anchors.filter (!beforePlan.anchors.contains ·)
+    check (beforePlan.activeEntries == broadPlan.activeEntries && !broadFresh.isEmpty && !broadRetired.isEmpty &&
+      broadPlan.anchors.filter (!broadFresh.contains ·) == beforePlan.anchors.filter (!broadRetired.contains ·))
+      "Existing whole RHS edit changed unrelated anchors"
+    let (checked,report) ← reportNumericCheck give broad
+    check (report.checked && report.errors == 0) "Existing whole RHS edit failed direct check"
+    let view ← play give (← play give checked "<esc>") "<c-z>"
+    check (sameDoc view.m.doc originalDoc) "Whole RHS Undo failed to restore original authority"
+    let oldLiteral := r#"": ""#
+    let newLiteral := r#"" — ""#
+    let some record := view.m.doc.definition? entry.id | throw (IO.userError "Actual caption declaration missing")
+    let [site] := (LeanEquationEdit.termSites record).filter (fun s => s.literal && s.text == oldLiteral) |
+      throw (IO.userError "Expected exactly one ordinary nested caption literal")
+    let some value := record.at? site.path | throw (IO.userError "Missing actual literal occurrence")
+    let owned := (← get (LeanAuthoritative.collectChunks value)).map (·.anchor)
+    check (!owned.isEmpty && owned.head? == some site.target && owned.length < broadRetired.length)
+      "New literal site did not narrow the real source ownership"
+    -- A duplicate active target in an otherwise ordinary source-looking
+    -- record must not become a selectable extra site. This is an in-memory
+    -- selector-negative only; never save or compile this forged record.
+    let some rival := (LeanEquationEdit.termSites record).find? (fun s => s.literal && s.target != site.target) |
+      throw (IO.userError "Expected another actual nested caption string")
+    let some ambiguous := LeanEquationEdit.replaceTerm record rival value |
+      throw (IO.userError "Could not exercise ambiguous literal selector")
+    check (!((LeanEquationEdit.termSites ambiguous).any (fun s => s.literal && s.target == site.target)))
+      "Ambiguous graph string anchor incorrectly appeared as a target"
+    let mut draft ← openTermSite give view entry oldLiteral
+    for invalid in [r##"r#"x"#"##, r#"s!"{1}""#, r#"`("x")"#,
+        r#""x" ++ "y""#, r#""x" /- extra -/"#, r#""\q""#, r#""unterminated"#] do
+      let (typed,_) ← typeInsert give draft invalid
+      draft ← awaitInsert give (← click give typed (.prompt Model.browserRow))
+      check ((← browser draft).problem.isSome) "Unsupported/invalid nested string replacement committed"
+      sameReading view draft
+    let (typed,req) ← typeInsert give draft newLiteral
+    check (req.target == site.target && req.owner == entry.id && req.kind == .term) "Literal draft lost exact occurrence"
+    let stale := typed.edited (← give.respond {typed.m with equationInsertAsked := some {req with revision := req.revision+1}})
+    sameReading view stale
+    check stale.m.equationInsertAsked.isNone "Stale literal draft was accepted"
+    let changed ← successfulTerm give view (← click give stale.sent (.prompt Model.browserRow)) req
     let afterPlan ← get (LeanAuthoritative.sourcePlan changed.m.doc)
     let retired := beforePlan.anchors.filter (!afterPlan.anchors.contains ·)
     let fresh := afterPlan.anchors.filter (!beforePlan.anchors.contains ·)
-    check (beforePlan.activeEntries == afterPlan.activeEntries && !fresh.isEmpty && !retired.isEmpty &&
+    let some changedRecord := changed.m.doc.definition? entry.id | throw (IO.userError "Changed caption declaration missing")
+    let some newValue := changedRecord.at? site.path | throw (IO.userError "Replacement literal lost original positioned graph slot")
+    let freshOwned := (← get (LeanAuthoritative.collectChunks newValue)).map (·.anchor)
+    check (beforePlan.activeEntries == afterPlan.activeEntries && retired == owned &&
+      fresh == freshOwned && !fresh.isEmpty && retired.length < broadRetired.length &&
       afterPlan.anchors.filter (!fresh.contains ·) == beforePlan.anchors.filter (!retired.contains ·))
-      "Projection caption edit changed unrelated anchors"
-    pure (changed, originalModule.decoded.source.replace old new)
+      "Nested literal edit did not preserve exact unrelated source positions/identities"
+    -- successfulTerm also independently checks all unchanged cells, root
+    -- list positions, the graph value outside site.path and one history step.
+    IO.println s!"Actual nested literal: {retired.length} retired/{fresh.length} fresh anchors versus whole RHS {broadRetired.length}/{broadFresh.length}"
+    pure (changed, expected)
   else do
     let some entry := outlineEntry? opened "def fields?" | throw (IO.userError "Missing actual record kind eligibility")
     snap out "KindAuthoring-before" (← focusEntry give opened entry)

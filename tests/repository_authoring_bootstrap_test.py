@@ -48,10 +48,10 @@ targets = ["lake", "build", "Progred", "Deui", "progred_lean",
            "progred_play", "native_source_workspace_check", "sourceWorkspaceOleans"]
 env = dict(os.environ, LEAN_PATH=str(lib))
 
-def run(label, command, environment=None):
+def run(label, command, environment=None, cwd=None):
     print("==", label, flush=True)
     t = time.monotonic()
-    p = subprocess.run(list(map(str, command)), env=environment,
+    p = subprocess.run(list(map(str, command)), env=environment, cwd=cwd,
                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     (out / f"{label}.log").write_bytes(p.stdout)
     timings.append({"stage": label, "seconds": round(time.monotonic()-t, 3),
@@ -92,6 +92,33 @@ def independent(label, edited):
     consumer = out / f"{label}-Consumer.lean"
     probe_source(consumer, edited)
     run(label+"-stock-consumer", ["lean", consumer], env)
+    # Independent stock compiler oracle, even when the normal Lake route
+    # directly builds these GIDs. Keep ordinary export solely in ignored
+    # disposable build output; no new captured source or tracked text twin.
+    ordinary = out / f"{label}-ordinary"
+    sources = ordinary / "source"
+    (sources / "Progred").mkdir(parents=True)
+    stock = ordinary / "lib"
+    shutil.copytree(lib, stock, copy_function=os.symlink)
+    stock_env = dict(env, LEAN_PATH=str(stock))
+    try:
+        for m in modules:
+            plain = sources / "Progred" / (m+".lean")
+            run(label+"-ordinary-export-"+m, [cli, "export", gid[m], plain])
+            folder = stock / "Progred"
+            for p in folder.glob(m+".*"):
+                p.unlink()
+            # Same pinned ordinary Lean and actual normal Lake input setup,
+            # but source parsing is an independent clean stock compilation.
+            setup = build / "ir" / "Progred" / (m+".setup.json")
+            target = folder / (m+".olean")
+            run(label+"-ordinary-compile-"+m,
+                ["lean", "-DElab.async=false", plain, "--setup", setup, "-o", target],
+                stock_env, cwd=sources)
+            assert target.is_file() and not target.is_symlink()
+        run(label+"-ordinary-consumer", ["lean", consumer], stock_env)
+    finally:
+        shutil.rmtree(ordinary)
     # Lean resolves the namespace from one search path root. Overlay
     # unchanged compiled dependencies only; the graph-authoritative modules get
     # independent, actual directly-compiled artifacts.

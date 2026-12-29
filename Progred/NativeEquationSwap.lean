@@ -158,6 +158,8 @@ def verifyReplaced (before after : Document) (req : LeanEquationEdit.InsertReque
   let some replacement := new.at? site.path | throw "New term missing"
   let some piece := LeanData.Piece.decode replacement [] | throw "Replacement is not compiler source data"
   unless piece.bytes == req.text.toUTF8.data.toList do throw "Worker did not return the exact authored term"
+  unless !site.literal || (piece.category == "str" && LeanEquationEdit.ordinaryStringDraft req.text) do
+    throw "Worker did not return one ordinary string literal"
   let removed := (← collectChunks prior).map (·.anchor)
   let fresh := (← collectChunks replacement).map (·.anchor)
   let some expected := LeanEquationEdit.replaceTerm old site replacement | throw "Cannot reconstruct selected term replacement"

@@ -426,6 +426,29 @@ private partial def termSlotPaths (s : Syntax) (path : List Nat) : List (List Na
       else []
     here ++ (a.toList.zipIdx.flatMap fun (x,i) => termSlotPaths x (path++[i]))
 
+-- The compiler query is independent of the graph candidate. Follow only
+-- genuine ordinary definition RHS descendants; do not descend ambiguous
+-- quotation/macro/tactic/interpolated syntax looking for a string token.
+private partial def literalSlotPaths (s : Syntax) (path : List Nat)
+    (inBody : Bool) : List (List Nat × Syntax) :=
+  if LeanEquationEdit.blockedStringContainer (parserCategory s) then []
+  else if s.isOfKind strLitKind then
+    if inBody then [(path,s)] else []
+  else
+    let a := s.getArgs
+    let rhs := if s.isOfKind `Lean.Parser.Command.declValSimple then
+      (a.toList.zipIdx.find? (fun (x,_) => x.isAtom && x.getAtomVal == ":=")).map (fun (_,i) => i+1)
+      else none
+    a.toList.zipIdx.flatMap fun (x,i) => literalSlotPaths x (path++[i]) (inBody || rhs == some i)
+
+-- Both the actual compiler constructor and its complete raw atom must
+-- designate one ordinary quoted literal. Lean's decoder checks escapes.
+private def ordinaryStringSyntax (s : Syntax) (text : String) : Bool :=
+  s.isOfKind strLitKind && LeanEquationEdit.ordinaryStringDraft text &&
+    s.isStrLit?.isSome && match s.getArgs.toList with
+      | [.atom _ raw] => raw == text
+      | _ => false
+
 private partial def hasMissing (s : Syntax) : Bool :=
   s.isMissing || s.getArgs.any hasMissing
 
@@ -484,6 +507,8 @@ unsafe def replaceChecked (doc : Document) (request : LeanEquationEdit.InsertReq
   let some site := LeanEquationEdit.findTermSite oldRecord request.target |
     throw (IO.userError "Choose a complete ordinary definition or let value")
   check (request.text != site.text) "Replacement is identical to the existing term"
+  check (!site.literal || LeanEquationEdit.ordinaryStringDraft request.text)
+    "String literal replacement requires one ordinary quoted literal"
   let some oldValue := oldRecord.at? site.path | throw (IO.userError "Selected graph occurrence missing")
   let oldChunks ← getOK (collectChunks oldValue)
   let removed := oldChunks.map (·.anchor)
@@ -493,9 +518,12 @@ unsafe def replaceChecked (doc : Document) (request : LeanEquationEdit.InsertReq
   let some (at_,_) := old.decoded.anchors.find? (·.2 == request.target) |
     throw (IO.userError "Selected source anchor missing")
   let stop := at_+site.text.utf8ByteSize
-  let [(path,_)] := (termSlotPaths selected.stx []).filter (fun (_,s) =>
+  let candidates := if site.literal then literalSlotPaths selected.stx [] false else termSlotPaths selected.stx []
+  let [(path,oldTerm)] := candidates.filter (fun (_,s) =>
     parserCategory s == site.category && rangeAt s at_ stop) |
     throw (IO.userError "Graph selection does not designate one genuine compiler term")
+  check (!site.literal || ordinaryStringSyntax oldTerm site.text)
+    "Graph selection is not one genuine ordinary compiler string literal"
   let oldBytes := old.decoded.source.toUTF8
   check (oldBytes.extract at_ stop == site.text.toUTF8 && oldChunks.flatMap (·.raw) == site.text.toUTF8.data.toList)
     "Selected value does not own exact compiler source bytes"
@@ -521,11 +549,15 @@ unsafe def replaceChecked (doc : Document) (request : LeanEquationEdit.InsertReq
   check (m.decoded.source.toUTF8 == expected) "Temporary source does not match exact chosen replacement"
   let (compiled,actual) ← compileEditedCommand m index fun parsed => do
     let replacement ← getOK (verifyReplacementSyntax selected.stx parsed path at_ stop finish)
+    check (!site.literal || ordinaryStringSyntax replacement request.text)
+      "Replacement is not one ordinary compiler string literal"
     check (noCommentTrivia (LeanImport.syntaxPiece expected at_ finish replacement))
       "Comments in replacement terms require explicit ownership support"
   requireChecked compiled
   let some newCommand := actual[index]? | throw (IO.userError "Edited compiler command missing")
   let replacement ← getOK (verifyReplacementSyntax selected.stx newCommand.stx path at_ stop finish)
+  check (!site.literal || ordinaryStringSyntax replacement request.text)
+    "Elaborated replacement is not one ordinary compiler string literal"
   let points := (at_ :: syntaxPoints m.decoded.source newCommand.stx).eraseDups.mergeSort (fun a b => a ≤ b)
   let freshPoints := points.filter (fun p => at_ ≤ p && p < finish)
   check (freshPoints.head? == some at_ &&
