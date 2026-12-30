@@ -1,0 +1,119 @@
+name: MaterialReview ordinary graph native acceptance (isolated)
+on:
+  push:
+    branches: [studies/progred-material-review/graph-evaluator-native]
+    paths: ['.github/workflows/progred-material-review-graph-native.yml', 'Progred/Builtin.lean', 'Progred/Prelude.lean', 'Progred/Skinny.lean', 'Spike/MaterialReviewGraphCheck.lean', 'examples/fidget-cube-ideal-timeline.gid', 'examples/material-review.gid']
+permissions:
+  contents: read
+jobs:
+  material-review-graph:
+    if: github.ref == 'refs/heads/studies/progred-material-review/graph-evaluator-native' && github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      LEAN_NUM_THREADS: "2"
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, fetch-depth: 3}
+      - name: Exact candidate, pure prerequisite, and original graph baseline
+        shell: bash
+        run: |
+          set -euo pipefail
+          base=b448f3ad2f75b1a40e50f3320f2222ba3fc4d0b1
+          original=555f689389324d1be95ca8ef051707885a112763
+          test "$(git rev-list --parents -n1 HEAD)" = "$(git rev-parse HEAD) $base"
+          test "$(git rev-parse "$base^")" = "$original"
+          test "$(git rev-parse "$base^{tree}")" = 784bca689989ed57871f7246f6d8c4f9f612afbe
+          diff -u <({ printf 'A\t%s\n' '.github/workflows/progred-material-review-graph-native.yml' 'Spike/MaterialReviewGraphCheck.lean' 'examples/material-review.gid'; printf 'M\t%s\n' 'Progred/Builtin.lean' 'Progred/Prelude.lean' 'Progred/Skinny.lean' 'examples/fidget-cube-ideal-timeline.gid'; } | LC_ALL=C sort) <(git diff --name-status --no-renames "$base" HEAD | LC_ALL=C sort)
+          test "$(git rev-parse HEAD:Progred/Builtin.lean)" = 7eedecb61cbf2454a4d202b4aa1639317ce8d832
+          test "$(git rev-parse HEAD:Progred/Prelude.lean)" = 6386d75d0b6537dcf2c75945133946c2cae48ba0
+          test "$(git rev-parse HEAD:Progred/Skinny.lean)" = 9c8207618e399e9240b6bbdb27f5b4f430591ab6
+          test "$(git rev-parse HEAD:Spike/MaterialReviewGraphCheck.lean)" = 5737318cedd8da9e1957b4ffa4496cbbb5471e7f
+          test "$(git rev-parse HEAD:examples/fidget-cube-ideal-timeline.gid)" = 6584921bd32443472c844fc970e918379afc29c9
+          test "$(git rev-parse HEAD:examples/material-review.gid)" = c7ff602d47530629dd113b30d287687574579df6
+          test "$(git rev-parse HEAD:Progred/MaterialReview.lean)" = 3f1e36e92418106116249b5a89393f53116a5232
+          test "$(git rev-parse HEAD:Spike/MaterialReviewCheck.lean)" = 12fbda01dd1d8c5652fd080b2fb9d78f9a93d689
+          test "$(git rev-parse HEAD:.github/workflows/progred-material-review-pure-native.yml)" = 37af5d7a4890b1c156013e9423d406d291cc0f0e
+          test "$(git rev-parse "$original:examples/fidget-cube-ideal-timeline.gid")" = ee572230bc38cb2b26b0257a6dc15d7eee5e8f29
+          test "$(git hash-object lakefile.lean)" = 0a2550871838c4208dca50f08a5eee49f03dfa44
+          test "$(git hash-object Progred/Toolpaths.lean.gid)" = 1b990f128c1c533314ffd3dac2dc616eb39a038e
+          test ! -e Progred/Toolpaths.lean
+          git diff --quiet HEAD --
+      - name: Ephemeral headless native prerequisites only
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends build-essential zstd libharfbuzz-dev libicu-dev pkg-config
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/lean-4.34.0-linux.tar.zst
+          key: lean-native-caaa98356098c85dc0fcbbd28e1ec66f39eb6551829972b752ff20e1286b646b
+      - name: Exact official native Lean toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(cat lean-toolchain)" = 'leanprover/lean4:v4.34.0'
+          archive="$RUNNER_TEMP/lean-4.34.0-linux.tar.zst"
+          if [[ ! -f "$archive" ]]; then
+            curl --fail --location --retry 3 https://github.com/leanprover/lean4/releases/download/v4.34.0/lean-4.34.0-linux.tar.zst --output "$archive"
+          fi
+          printf 'caaa98356098c85dc0fcbbd28e1ec66f39eb6551829972b752ff20e1286b646b  %s\n' "$archive" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/lean-native"
+          tar --zstd -xf "$archive" -C "$RUNNER_TEMP/lean-native" --strip-components=1
+          "$RUNNER_TEMP/lean-native/bin/lean" --version | grep -F 'version 4.34.0'
+          echo "$RUNNER_TEMP/lean-native/bin" >> "$GITHUB_PATH"
+      - name: Build and run authored graph evaluator and native raster parity
+        shell: bash
+        run: |
+          set -euo pipefail
+          backup="$RUNNER_TEMP/material-review-graph-Lakefile.original"
+          baseline="$RUNNER_TEMP/material-review-original-fidget.gid"
+          stdout="$RUNNER_TEMP/material-review-graph.stdout"
+          stderr="$RUNNER_TEMP/material-review-graph.stderr"
+          test ! -e "$backup"
+          test ! -e "$baseline"
+          test "$(git hash-object lakefile.lean)" = 0a2550871838c4208dca50f08a5eee49f03dfa44
+          cp -p -- lakefile.lean "$backup"
+          restore() {
+            local result=$?
+            trap - EXIT
+            cp -p -- "$backup" lakefile.lean
+            cmp -s -- "$backup" lakefile.lean
+            test "$(git hash-object lakefile.lean)" = 0a2550871838c4208dca50f08a5eee49f03dfa44
+            rm -- "$backup"
+            rm -f -- "$baseline" "$stdout" "$stderr"
+            test "$(git hash-object Progred/Toolpaths.lean.gid)" = 1b990f128c1c533314ffd3dac2dc616eb39a038e
+            test ! -e Progred/Toolpaths.lean
+            git diff --quiet HEAD --
+            printf 'Exact Lakefile restored; tracked source/GID authority unchanged; runner-local baseline removed\n'
+            exit "$result"
+          }
+          trap restore EXIT
+          git show 555f689389324d1be95ca8ef051707885a112763:examples/fidget-cube-ideal-timeline.gid > "$baseline"
+          test "$(git hash-object "$baseline")" = ee572230bc38cb2b26b0257a6dc15d7eee5e8f29
+          printf 'Exact original fidget graph verified from runner-local git object only\n'
+          # Temporary supported interpreter target only, no product build diff.
+          cat >> lakefile.lean <<'LAKE'
+
+          lean_exe material_review_graph_check where
+            root := `Spike.MaterialReviewGraphCheck
+            supportInterpreter := true
+          LAKE
+          test "$(git hash-object lakefile.lean)" = e30af04a47f9483dcd22b0450cb742114571ebe7
+          time lake build material_review_graph_check
+          test -x .lake/build/bin/material_review_graph_check
+          test ! -e .lake/build/native/screen.o
+          set +e
+          { time timeout 900 .lake/build/bin/material_review_graph_check "$baseline"; } >"$stdout" 2>"$stderr"
+          result=$?
+          set -e
+          cat "$stdout"
+          cat "$stderr" >&2
+          test "$result" = 0
+          grep -F 'PASS actual asymmetric ordinary GID typed strategy, 105 exact probe bits,' "$stdout"
+          grep -E '^PASS all [0-9]+ existing fidget cells/root/interface and 5 existing details Positions exact, 20 optional cells/new Position, inactive report reference, graph roundtrip$' "$stdout"
+          grep -F 'PASS original default fidget request and actual native full 256x256 RGBA pixels exact;' "$stdout"
+          grep -E '^PASS actual optional fidget rough 3956 → first A 648 → sample-witness repeat, selected B rows=[1-9][0-9]*, probes=27216, both-first repeated zero,' "$stdout"
+          test "$(grep -c '^PASS ' "$stdout")" = 4
+          printf 'Exact ordinary graph native evaluator and renderer assertions passed\n'
