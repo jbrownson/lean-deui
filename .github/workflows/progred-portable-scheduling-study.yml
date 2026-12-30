@@ -1,0 +1,105 @@
+name: Paired native unmarked portable scheduler study
+on:
+  push:
+    branches: ['studies/progred-portable-projection/scheduling-paired']
+    paths:
+      - '.github/scripts/progred-portable-scheduling-study.py'
+      - '.github/workflows/progred-portable-scheduling-study.yml'
+permissions:
+  contents: read
+concurrency:
+  group: progred-portable-scheduling-study-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  paired-native-headless:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/studies/progred-portable-projection/scheduling-paired'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    env:
+      LEAN_NUM_THREADS: "2"
+      PYTHONUNBUFFERED: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: runner
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify exact runner-only source scope
+        working-directory: runner
+        run: |
+          set -euo pipefail
+          mkdir -p scheduling-evidence
+          test "$(git rev-parse HEAD^)" = a0f45881c5385eb1de7d019fb205dc68d67cd47d
+          test "$(git rev-parse HEAD^1^{tree})" = 61b2ab8f7abbc6d203e38687a87b71fdc534b843
+          test "$(git hash-object --no-filters '.github/scripts/progred-portable-scheduling-study.py')" = 1a54250493dfeb1d8344944953d3cbb87c78b461
+          expected="$(printf '%s\n' '.github/scripts/progred-portable-scheduling-study.py' '.github/workflows/progred-portable-scheduling-study.yml')"
+          test "$(git diff --name-only HEAD^ HEAD | LC_ALL=C sort)" = "$expected"
+          git rev-parse HEAD | tee scheduling-evidence/runner-commit.txt
+          git rev-parse HEAD^{tree} | tee scheduling-evidence/runner-tree.txt
+          git diff --exit-code
+          python3 -m py_compile .github/scripts/progred-portable-scheduling-study.py
+      - uses: actions/checkout@v4
+        with:
+          ref: 555f689389324d1be95ca8ef051707885a112763
+          path: baseline
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: a0f45881c5385eb1de7d019fb205dc68d67cd47d
+          path: candidate
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Existing native prerequisites
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends build-essential zstd libharfbuzz-dev libicu-dev pkg-config
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/lean-4.34.0-linux.tar.zst
+          key: lean-native-caaa98356098c85dc0fcbbd28e1ec66f39eb6551829972b752ff20e1286b646b
+      - name: Verify pinned official native Lean toolchain
+        run: |
+          set -euo pipefail
+          test "$(cat baseline/lean-toolchain)" = 'leanprover/lean4:v4.34.0'
+          test "$(cat candidate/lean-toolchain)" = 'leanprover/lean4:v4.34.0'
+          archive="$RUNNER_TEMP/lean-4.34.0-linux.tar.zst"
+          if [ ! -f "$archive" ]; then
+            curl --fail --location --retry 3 https://github.com/leanprover/lean4/releases/download/v4.34.0/lean-4.34.0-linux.tar.zst --output "$archive"
+          fi
+          echo "caaa98356098c85dc0fcbbd28e1ec66f39eb6551829972b752ff20e1286b646b  $archive" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/lean-native"
+          tar --zstd -xf "$archive" -C "$RUNNER_TEMP/lean-native" --strip-components=1
+          "$RUNNER_TEMP/lean-native/bin/lean" --version | grep -F 'version 4.34.0'
+          echo "$RUNNER_TEMP/lean-native/bin" >> "$GITHUB_PATH"
+      - name: Paired host context
+        run: |
+          set -euo pipefail
+          {
+            uname -a
+            lscpu
+            free -h
+            df -h "$RUNNER_TEMP"
+            lean --version
+            python3 --version
+            printf 'LEAN_NUM_THREADS=%s\n' "$LEAN_NUM_THREADS"
+          } | tee runner/scheduling-evidence/host.txt
+      - name: Actual same-host ordinary native controls and paired measurements
+        working-directory: runner
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/progred-portable-scheduling-study.py \
+            --baseline "$GITHUB_WORKSPACE/baseline" \
+            --candidate "$GITHUB_WORKSPACE/candidate" \
+            --evidence "$GITHUB_WORKSPACE/runner/scheduling-evidence"
+          git diff --exit-code
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: portable-scheduling-paired-headless-evidence
+          path: |
+            runner/scheduling-evidence/*.log
+            runner/scheduling-evidence/*.json
+            runner/scheduling-evidence/*.txt
+          if-no-files-found: error
+          retention-days: 3
