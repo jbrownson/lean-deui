@@ -41,8 +41,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p portable-study-evidence
-          test "$(git rev-parse HEAD^)" = bc3dd8445ba75389aebc981c6e2371f97b94ab73
-          test "$(git rev-parse HEAD^1^{tree})" = f31391786a3123a97f39a26812dbead430065828
+          test "$(git rev-parse HEAD^)" = 377d1d4c35361415af7af1c209441503de9b3311
+          test "$(git rev-parse HEAD^1^{tree})" = 3ec3e9a7dd88e34873c37b7a26834feca8a6e795
           test "$(git hash-object --no-filters 'Progred/PortableProjection.lean')" = aeed5fe22ee4af44f2b20c349f107140fd346318
           test "$(git hash-object --no-filters 'Progred/Kinds.lean')" = ada9533fa7a1166508cd5c608c2b37b6accbf6c3
           test "$(git hash-object --no-filters 'Progred/Builtin.lean')" = 2b45c06417cb9e137451c3742c01a6c37a3e6a8f
@@ -50,7 +50,7 @@ jobs:
           test "$(git hash-object --no-filters 'Progred/Skinny.lean')" = 23b6f052cfde566f20970625193f107613843027
           test "$(git hash-object --no-filters 'Progred/LibraryAttach.lean')" = 9a6eb5dd3ad9ef1da50224d02d33f54c51186f0e
           test "$(git hash-object --no-filters 'Spike/PortableProjectionCheck.lean')" = becc914400bedeb6159ec19081bd358816603388
-          test "$(git hash-object --no-filters 'Spike/Play.lean')" = f895dd9bf315844cac183658840bdaadc25a97ce
+          test "$(git hash-object --no-filters 'Spike/Play.lean')" = 1a4113579c923a05170d38489a3b38d78a1dfbe7
           test "$(git hash-object --no-filters 'lakefile.lean')" = 7786a7606878f207ce65a47ffba39830dafac71b
           test "$(git hash-object --no-filters 'Progred/Display.lean')" = 18ff47e1abfe62c3ad8d736b21adedebc66bd10a
           test "$(git hash-object --no-filters 'Progred/Derived/Own.lean')" = 082f3099bc0abfd4615a1fa66c180de828f3fd97

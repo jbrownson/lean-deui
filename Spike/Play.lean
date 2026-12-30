@@ -3302,11 +3302,26 @@ private unsafe def checkComputedProjection (rt : Run.Runtime) (check : Bool → 
   -- Change only the real graph helper's literal, not either record or
   -- the kind's source reference. The old reply is no longer authority.
   let focused ← play marked "<c-s-p>"
-  let literal ← firstTextPoint focused (.u64 5) (· == baseArg)
+  let some activeFocus := focused.m.focus |
+    throw (IO.userError "Actual marked instance did not open its kind source")
+  let relativeBase := baseArg.drop focus.path.length
+  let currentBase := activeFocus.path ++ relativeBase
+  let some originalPlace := marked.m.doc.location? baseArg |
+    throw (IO.userError "Original authored helper location missing")
+  let steps ← localSteps baseArg
+  check (focus.path.isPrefixOf baseArg && activeFocus.place == focus.place &&
+    originalPlace.start == .cell functionId && originalPlace.steps == steps &&
+    focused.m.doc.location? currentBase == some originalPlace &&
+    focused.m.at? currentBase == some (.u64 5))
+    "Actual active occurrence resolves the same original authored function cell and relative helper path"
+  let literal ← firstTextPoint focused (.u64 5) (· == currentBase)
   let literalSelected ← play focused (tap literal)
   let dirty := rawInput literalSelected "<c-a> 6 <enter>"
+  let some wantedHelper := marked.m.doc.set baseArg (.u64 6) |
+    throw (IO.userError "Exact expected helper graph change missing")
   check (dirty.m.portableDirty && dirty.m.currentLayouts.val.isEmpty &&
-    dirty.m.doc.root == marked.m.doc.root && dirty.m.documentRevision != marked.m.documentRevision)
+    sameDocument dirty.m.doc wantedHelper && dirty.m.doc.root == marked.m.doc.root &&
+    dirty.m.documentRevision != marked.m.documentRevision)
     "Helper-only graph edit hides the old picture before outside work"
   let oldReply : Protocol.EvalOutput := ⟨[],marked.m.currentLayouts.val,[]⟩
   let rejected := Protocol.finishedProfile {dirty.m with stale := false} none oldReply true
@@ -3316,9 +3331,11 @@ private unsafe def checkComputedProjection (rt : Run.Runtime) (check : Bool → 
   portableAnswers changed 36 51
   let restored ← play changed "<c-z>"
   let restored ← if restored.m.focus.isSome then play restored "<c-[>" else pure restored
+  check (sameDocument restored.m.doc marked.m.doc) "Portable helper Undo restores the exact source graph"
   portableAnswers restored 35 50
   let replay ← play restored "<c-s-z>"
   let replay ← if replay.m.focus.isSome then play replay "<c-[>" else pure replay
+  check (sameDocument replay.m.doc changed.m.doc) "Portable helper Redo restores the exact edited source graph"
   portableAnswers replay 36 51
   let savedMarked ← play replay "<c-s-s> <c-a> portable-stop.gid <enter>"
   let loadedMarked ← play savedMarked "<c-n> <c-o> portable-stop.gid <enter>"
