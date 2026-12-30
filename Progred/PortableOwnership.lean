@@ -408,7 +408,7 @@ private def referenceItems (d : Document) : Except String Elements :=
   | some (.list items) => .ok items
   | _ => .error "Portable library references must be a list"
 
-private def readReferences : Nat → Elements → Except String (List Reference)
+private def readReferences {allows : Position → Prop} : Nat → Items allows → Except String (List Reference)
   | _, .nil => .ok []
   | 0, .cons .. => .error "Portable library reference count exceeds host limit"
   | left+1, .cons _ _ v rest => do
@@ -487,11 +487,11 @@ def classifyWithSources (doc : Document) (lib : Library) (bindings : List Bindin
         return blocked "Portable library provenance differs from the exact installed source"
       seen := seen.insert id
   unless seen.size == cells.size do return blocked "Portable library source cell is missing"
-  let local := classifyLocal doc lib permitted
-  if let some e := local.problem then return blocked e
-  if local.snapshots.length + sourceSnaps.length > 8 then
+  let localScope := classifyLocal doc lib permitted
+  if let some e := localScope.problem then return blocked e
+  if localScope.snapshots.length + sourceSnaps.length > 8 then
     return blocked "Portable marked kind count exceeds the current host profile"
-  let owned := cells.toList.foldl (fun ids (id,_) => ids.insert id) local.owned
-  return ⟨doc,lib,owned,local.snapshots ++ sourceSnaps.reverse,none⟩
+  let owned := cells.toList.foldl (fun ids (id,_) => ids.insert id) localScope.owned
+  return ⟨doc,lib,owned,localScope.snapshots ++ sourceSnaps.reverse,none⟩
 
 end Progred.PortableOwnership

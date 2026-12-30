@@ -1349,7 +1349,7 @@ private def mergedSnapshot (incoming old : LoadedLibraries) : LoadedLibraries :=
 
 private def maxExplicitFiles : Nat := 16
 
-private def boundedStaticPaths : Nat → Elements → Except String (List String)
+private def boundedStaticPaths {allows : Position → Prop} : Nat → Items allows → Except String (List String)
   | _, .nil => .ok []
   | 0, .cons .. => .error "Mixed portable/static library file count exceeds host limit"
   | left+1, .cons _ _ v rest => do
