@@ -14,21 +14,25 @@ jobs:
       LEAN_NUM_THREADS: "2"
     steps:
       - uses: actions/checkout@v4
-        with: {persist-credentials: false, fetch-depth: 3}
+        with: {persist-credentials: false, fetch-depth: 4}
       - name: Exact candidate, pure prerequisite, and original graph baseline
         shell: bash
         run: |
           set -euo pipefail
           base=b448f3ad2f75b1a40e50f3320f2222ba3fc4d0b1
           original=555f689389324d1be95ca8ef051707885a112763
-          test "$(git rev-list --parents -n1 HEAD)" = "$(git rev-parse HEAD) $base"
+          previous=9d246d5321bcaf3812700f3e34f99d55672ec8ab
+          test "$(git rev-list --parents -n1 HEAD)" = "$(git rev-parse HEAD) $previous"
+          test "$(git rev-parse "$previous^")" = "$base"
+          test "$(git rev-parse "$previous^{tree}")" = 2976c7191d1f68a45aa5d8162ff5ebbfbbeddaa4
+          diff -u <(printf 'M\t%s\n' '.github/workflows/progred-material-review-graph-native.yml' 'Spike/MaterialReviewGraphCheck.lean' | LC_ALL=C sort) <(git diff --name-status --no-renames "$previous" HEAD | LC_ALL=C sort)
           test "$(git rev-parse "$base^")" = "$original"
           test "$(git rev-parse "$base^{tree}")" = 784bca689989ed57871f7246f6d8c4f9f612afbe
           diff -u <({ printf 'A\t%s\n' '.github/workflows/progred-material-review-graph-native.yml' 'Spike/MaterialReviewGraphCheck.lean' 'examples/material-review.gid'; printf 'M\t%s\n' 'Progred/Builtin.lean' 'Progred/Prelude.lean' 'Progred/Skinny.lean' 'examples/fidget-cube-ideal-timeline.gid'; } | LC_ALL=C sort) <(git diff --name-status --no-renames "$base" HEAD | LC_ALL=C sort)
           test "$(git rev-parse HEAD:Progred/Builtin.lean)" = 7eedecb61cbf2454a4d202b4aa1639317ce8d832
           test "$(git rev-parse HEAD:Progred/Prelude.lean)" = 6386d75d0b6537dcf2c75945133946c2cae48ba0
           test "$(git rev-parse HEAD:Progred/Skinny.lean)" = 9c8207618e399e9240b6bbdb27f5b4f430591ab6
-          test "$(git rev-parse HEAD:Spike/MaterialReviewGraphCheck.lean)" = 5737318cedd8da9e1957b4ffa4496cbbb5471e7f
+          test "$(git rev-parse HEAD:Spike/MaterialReviewGraphCheck.lean)" = 972468dee3c5a296ce1f60a82f5d51431d8196d8
           test "$(git rev-parse HEAD:examples/fidget-cube-ideal-timeline.gid)" = 6584921bd32443472c844fc970e918379afc29c9
           test "$(git rev-parse HEAD:examples/material-review.gid)" = c7ff602d47530629dd113b30d287687574579df6
           test "$(git rev-parse HEAD:Progred/MaterialReview.lean)" = 3f1e36e92418106116249b5a89393f53116a5232

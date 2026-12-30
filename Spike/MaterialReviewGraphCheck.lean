@@ -240,8 +240,8 @@ unsafe def noncube (rt : Run.Runtime) (doc : Document) : IO Unit := do
   let invalid ← replaceControl doc (cell! "5cced6285fa99ee3b8b32f88e515138e") (Value.listOf [Value.f64 2])
   match ← evalPlan rt invalid planId with
   | .ok _ => throw (IO.userError "Invalid authored probe policy was accepted")
-  | .error e => check (e == "Material witness times must be 1..8 finite samples in [0,1]")
-      "Unexpected typed rejection diagnostic"
+  | .error e =>
+    check (e == "Material witness times must be 1..8 finite samples in [0,1]") "Unexpected typed rejection diagnostic"
   match ← evalLayer rt invalid (cell! "ccb5b27097f245730e8c1584dd7b87f6") with
   | .compact (.label _ _ e _ _ :: _) =>
     check (e == "Material witness times must be 1..8 finite samples in [0,1]") "Wrong visible typed failure"
