@@ -129,7 +129,8 @@ unsafe def settle (ctx : Context) (initial : Boxed.Window) (label : String := ""
   throw (IO.userError s!"Native material replay timeout: {label}")
 
 unsafe def initial (ctx : Context) : IO Boxed.Window := do
-  let w : Boxed.Window := {m := ({nativeLibraries := true} : Model).taken,
+  let w : Boxed.Window := {
+    m := ({nativeLibraries := true} : Model).taken
     d := ⟨1,1⟩, width := .ofDevice 1440, height := .ofDevice 900}
   settle ctx (← tick ctx w)
 
@@ -215,7 +216,7 @@ unsafe def browseDefinition (ctx : Context) (w : Boxed.Window) (name : String) (
       sameDoc focused.m.doc w.m.doc) "Ordinary graph browser did not focus actual original definition"
   return focused
 
-unsafe def back (ctx : Context) (w : Boxed.Window) : IO Boxed.Window :=
+unsafe def back (ctx : Context) (w : Boxed.Window) : IO Boxed.Window := do
   settle ctx (← keys ctx w "<c-[>")
 
 unsafe def saveOpen (ctx : Context) (w : Boxed.Window) (path : String) :
@@ -463,7 +464,7 @@ unsafe def group (ctx : Context) (w : Boxed.Window) (title : String) :
     IO Boxed.Window := do
   let some h := (texts ⟨0,0⟩ w.scene).find? (·.text == title)
     | throw (IO.userError s!"No actual review group {title}")
-  let p := h.point + (⟨4,-5⟩ : Point)
+  let p := h.point + (⟨Offset.ofDevice 4,Offset.ofDevice (-5)⟩ : Point)
   check (visible w p) "Actual review group is not within the visible window"
   settle ctx (← tick ctx w (clickEvent p))
 
