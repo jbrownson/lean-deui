@@ -19,12 +19,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          base=878f8ed14ef51f18219955730f36743b4525adae
+          base=40186cb0809c6a06d2b5c372faea0ee6e8addc0b
           test "$(git rev-list --parents -n1 HEAD)" = "$(git rev-parse HEAD) $base"
-          test "$(git rev-parse "$base^{tree}")" = d278f81d87046c0725406d2579eb12413a8779db
-          diff -u <(printf 'A\t%s\n' '.github/workflows/progred-machine-kinematics-pure-native.yml' 'Progred/MachineKinematics.lean' 'Spike/MachineKinematicsCheck.lean') <(git diff --name-status --no-renames "$base" HEAD | LC_ALL=C sort)
+          test "$(git rev-parse "$base^{tree}")" = 1d54d4ab0da650cbfeef77459b64e6a7b395fb3b
+          diff -u <(printf 'M\t%s\n' '.github/workflows/progred-machine-kinematics-pure-native.yml' 'Spike/MachineKinematicsCheck.lean') <(git diff --name-status --no-renames "$base" HEAD | LC_ALL=C sort)
           test "$(git rev-parse HEAD:Progred/MachineKinematics.lean)" = cb3d5ed61d5767f0bfa93733d4fbb3a49d88bef3
-          test "$(git rev-parse HEAD:Spike/MachineKinematicsCheck.lean)" = 163ab64b02f9d4f77d1499e26e7c1c4b360f8108
+          test "$(git rev-parse HEAD:Spike/MachineKinematicsCheck.lean)" = 1cc344b7b0bc48e5a785e3c46e1d46ea9646fee2
           test "$(git hash-object lakefile.lean)" = 0a2550871838c4208dca50f08a5eee49f03dfa44
           test "$(git hash-object Progred/Toolpaths.lean.gid)" = 1b990f128c1c533314ffd3dac2dc616eb39a038e
           test ! -e Progred/Toolpaths.lean

@@ -113,8 +113,7 @@ def modelA : Model :=
 def modelB : Model :=
   let attachments := [baseAsset,{plateAsset with link := lid 1}]
   let anchors := [{fixtureAnchor with link := lid 1},toolAnchor]
-  { modelA with links := [baseLink,outerLink,toolLink], edges := [siblingRevolute,slideTool],
-    attachments := attachments, anchors := anchors }
+  { modelA with links := [baseLink,outerLink,toolLink], edges := [siblingRevolute,slideTool], attachments := attachments, anchors := anchors }
 
 def stateA (a b : Float) : List JointValue :=
   [⟨jid 1,.radians a⟩,⟨jid 2,.radians b⟩]
@@ -245,8 +244,8 @@ def nestedFixtureTest : IO Unit := do
   check (exactFrame outerZero.world (compose baseFrame frame1) &&
       exactFrame plateZero.world (compose (compose baseFrame frame1) frame2))
     "Declared zero state did not retain exact edge reference frames"
-  let reordered ← unwrap (prepare {modelA with links := modelA.links.reverse,
-    edges := modelA.edges.reverse})
+  let reorderedModel := {modelA with links := modelA.links.reverse, edges := modelA.edges.reverse}
+  let reordered ← unwrap (prepare reorderedModel)
   let same ← unwrap (evaluate reordered (stateA 0.7 (-0.9)).reverse)
   for l in modelA.links do
     check (← sameLinkFrame p same l.id) "Roster ordering changed per-ID world transform"
@@ -257,8 +256,7 @@ def nestedFixtureTest : IO Unit := do
   let repeatedEdges := modelA.edges.map (fun e => {e with name := "same joint"})
   let repeatedAssets := modelA.attachments.map (fun a => {a with name := "same attachment"})
   let repeatedAnchors := modelA.anchors.map (fun a => {a with name := "same anchor"})
-  let repeatedModel := { modelA with links := repeatedLinks, edges := repeatedEdges,
-    attachments := repeatedAssets, anchors := repeatedAnchors }
+  let repeatedModel := { modelA with links := repeatedLinks, edges := repeatedEdges, attachments := repeatedAssets, anchors := repeatedAnchors }
   let repeatedPrepared ← unwrap (prepare repeatedModel)
   let repeated ← unwrap (evaluate repeatedPrepared (stateA 0.7 (-0.9)))
   for l in modelA.links do
