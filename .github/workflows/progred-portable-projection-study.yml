@@ -1,0 +1,90 @@
+name: Native portable projection typed IR study
+on:
+  push:
+    branches: ['studies/progred-portable-projection/typed-ir-native']
+    paths:
+      - '.github/workflows/progred-portable-projection-study.yml'
+      - 'Progred/PortableProjection.lean'
+      - 'Spike/PortableProjectionCheck.lean'
+      - 'Spike/Play.lean'
+      - 'lakefile.lean'
+permissions:
+  contents: read
+concurrency:
+  group: progred-portable-projection-study-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  computed-projection:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/studies/progred-portable-projection/typed-ir-native'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      LEAN_NUM_THREADS: "2"
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 2, persist-credentials: false}
+      - name: Verify exact candidate source scope
+        run: |
+          set -euo pipefail
+          mkdir -p portable-study-evidence
+          test "$(git rev-parse HEAD^)" = 555f689389324d1be95ca8ef051707885a112763
+          test "$(git rev-parse HEAD^1^{tree})" = 21addb0b2d3461179bb8b7c26c9fb1faf05d05d0
+          test "$(git hash-object --no-filters 'Progred/PortableProjection.lean')" = 797a36fe226305275621287dda710ea2442d6bc7
+          test "$(git hash-object --no-filters 'Spike/PortableProjectionCheck.lean')" = f778aad3948c668f95667adadc6a583c74fe8e28
+          test "$(git hash-object --no-filters 'Spike/Play.lean')" = 4784ab191a094b68cd16269906b678a8e3f9ff68
+          test "$(git hash-object --no-filters 'lakefile.lean')" = 7786a7606878f207ce65a47ffba39830dafac71b
+          expected="$(printf '%s\n' '.github/workflows/progred-portable-projection-study.yml' 'Progred/PortableProjection.lean' 'Spike/Play.lean' 'Spike/PortableProjectionCheck.lean' 'lakefile.lean')"
+          test "$(git diff --name-only HEAD^ HEAD | LC_ALL=C sort)" = "$expected"
+          git rev-parse HEAD | tee portable-study-evidence/commit.txt
+          git rev-parse HEAD^{tree} | tee portable-study-evidence/tree.txt
+          git diff --exit-code
+      - name: Existing native prerequisites
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends build-essential zstd libharfbuzz-dev libicu-dev pkg-config
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/lean-4.34.0-linux.tar.zst
+          key: lean-native-caaa98356098c85dc0fcbbd28e1ec66f39eb6551829972b752ff20e1286b646b
+      - name: Verify pinned official Lean native toolchain
+        run: |
+          set -euo pipefail
+          test "$(cat lean-toolchain)" = 'leanprover/lean4:v4.34.0'
+          archive="$RUNNER_TEMP/lean-4.34.0-linux.tar.zst"
+          if [ ! -f "$archive" ]; then
+            curl --fail --location --retry 3 https://github.com/leanprover/lean4/releases/download/v4.34.0/lean-4.34.0-linux.tar.zst --output "$archive"
+          fi
+          echo "caaa98356098c85dc0fcbbd28e1ec66f39eb6551829972b752ff20e1286b646b  $archive" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/lean-native"
+          tar --zstd -xf "$archive" -C "$RUNNER_TEMP/lean-native" --strip-components=1
+          "$RUNNER_TEMP/lean-native/bin/lean" --version | grep -F 'version 4.34.0'
+          echo "$RUNNER_TEMP/lean-native/bin" >> "$GITHUB_PATH"
+      - name: Build actual native editor replay and typed IR study
+        run: |
+          set -euo pipefail
+          start=$SECONDS
+          rc=0
+          lake build progred_play Progred +Progred.Main:olean 2>&1 | tee portable-study-evidence/build.log || rc=$?
+          printf 'Native study build: %s seconds, status %s\n' "$((SECONDS-start))" "$rc" | tee portable-study-evidence/build-time.txt
+          test "$rc" = 0
+          test -x .lake/build/bin/progred_play
+      - name: Actual computed projection authoring plus typed IR parity
+        run: |
+          set -euo pipefail
+          start=$SECONDS
+          rc=0
+          .lake/build/bin/progred_play computed-projection-test 2>&1 | tee portable-study-evidence/computed-projection.log || rc=$?
+          printf 'Native computed projection: %s seconds, status %s\n' "$((SECONDS-start))" "$rc" | tee portable-study-evidence/test-time.txt
+          test "$rc" = 0
+          grep -Fx 'Portable projection phase 1: actual native graph, exact shared IR/native and bounded output, acyclic helper/let/application/conditional, stable identities, unsupported/recursive/arity/type/label/shadow and resource/output guards passed' portable-study-evidence/computed-projection.log
+          grep -Fx 'Computed projection: actual blank graph authored lambda, checked field and binder identities, independent and editor per-instance results, exact history and persistence passed' portable-study-evidence/computed-projection.log
+          git diff --exit-code
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: portable-projection-typed-ir-study-evidence
+          path: |
+            portable-study-evidence/*.txt
+            portable-study-evidence/*.log
+          if-no-files-found: error
+          retention-days: 3

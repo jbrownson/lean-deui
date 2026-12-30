@@ -5,6 +5,7 @@ import Spike.Walk
 import Progred.Outside
 import Spike.Script
 import Spike.Shown
+import Spike.PortableProjectionCheck
 import Deui.WebWire
 
 /-! Plays keys through the editor with no window, printing what it would
@@ -3146,6 +3147,17 @@ private unsafe def checkComputedProjection (rt : Run.Runtime) (check : Bool → 
     edited.m.doc.definition? functionId == some lambdaSource)
     "Edit one live input through the computed projection, only its stored field changes"
   answers edited 35 50
+  let some portableLeft := edited.m.at? first | throw (IO.userError "Portable source first record missing")
+  let some portableRight := edited.m.at? peer | throw (IO.userError "Portable source second record missing")
+  let localSteps (path : Path) : IO TreePath := do
+    let tail := path.drop lambdaPath.length
+    let steps := tail.filterMap Step.tree?
+    check (lambdaPath.isPrefixOf path && steps.length == tail.length)
+      "Portable acceptance needs actual inline source location"
+    return steps
+  Spike.PortableProjectionCheck.checkActual rt edited.m.doc id functionId binder minutes
+    (← localSteps addPath) (← localSteps countPath) (← localSteps fieldPath) (← localSteps partArg)
+    portableLeft portableRight
   snap "computed-projection-after" edited
   let undone ← play edited "<c-z>"
   check (sameDocument undone.m.doc output.m.doc) "Undo restores exact graph"
