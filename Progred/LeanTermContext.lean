@@ -85,7 +85,7 @@ private def definitionAt (doc : Document) (m : DecodedModule) (request : TermReq
 private def uniqueDefinition (doc : Document) (m : DecodedModule) (request : TermRequest)
     (localBinder : Bool) (observations : Array (Nat × Syntax)) : Option TermDefinition := do
   guard (!observations.isEmpty && observations.size ≤ 32)
-  let targets ← observations.toList.mapM fun (index,stx) =>
+  let targets : List TermDefinition ← observations.toList.mapM fun (index,stx) =>
     definitionAt doc m request localBinder index stx
   let [only] := targets.eraseDups | none
   return only
@@ -144,7 +144,8 @@ private def resolvedDefinition (doc : Document) (m : DecodedModule) (compiled : 
   -- Only an original identifier use with one agreed compiler identity is
   -- linkable. Numeric terms, binders, different interpretations and
   -- generated/unavailable references still have their existing context.
-  let some (id,false) := Server.identOf cs[0]!.ctx (.ofTermInfo cs[0]!.info) | return none
+  let some first := cs[0]? | return none
+  let some (id,false) := Server.identOf first.ctx (.ofTermInfo first.info) | return none
   unless cs.all (fun c =>
       (c.info.stx matches .ident (.original ..) _ _ _) &&
       Server.identOf c.ctx (.ofTermInfo c.info) == some (id,false)) do return none
