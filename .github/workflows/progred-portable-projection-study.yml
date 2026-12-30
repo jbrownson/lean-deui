@@ -27,13 +27,13 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p portable-study-evidence
-          test "$(git rev-parse HEAD^)" = 555f689389324d1be95ca8ef051707885a112763
-          test "$(git rev-parse HEAD^1^{tree})" = 21addb0b2d3461179bb8b7c26c9fb1faf05d05d0
+          test "$(git rev-parse HEAD^)" = 5d546088c4700ec2bd3c4a0c3afb2f5025f9a358
+          test "$(git rev-parse HEAD^1^{tree})" = 1d6228fa2a9dbe20680f22f6e33e53059fdcf476
           test "$(git hash-object --no-filters 'Progred/PortableProjection.lean')" = 797a36fe226305275621287dda710ea2442d6bc7
-          test "$(git hash-object --no-filters 'Spike/PortableProjectionCheck.lean')" = f778aad3948c668f95667adadc6a583c74fe8e28
+          test "$(git hash-object --no-filters 'Spike/PortableProjectionCheck.lean')" = 70c6c3ae79c2d7b200dcf150bb0bab037b1bceb2
           test "$(git hash-object --no-filters 'Spike/Play.lean')" = 4784ab191a094b68cd16269906b678a8e3f9ff68
           test "$(git hash-object --no-filters 'lakefile.lean')" = 7786a7606878f207ce65a47ffba39830dafac71b
-          expected="$(printf '%s\n' '.github/workflows/progred-portable-projection-study.yml' 'Progred/PortableProjection.lean' 'Spike/Play.lean' 'Spike/PortableProjectionCheck.lean' 'lakefile.lean')"
+          expected="$(printf '%s\n' '.github/workflows/progred-portable-projection-study.yml' 'Spike/PortableProjectionCheck.lean')"
           test "$(git diff --name-only HEAD^ HEAD | LC_ALL=C sort)" = "$expected"
           git rev-parse HEAD | tee portable-study-evidence/commit.txt
           git rev-parse HEAD^{tree} | tee portable-study-evidence/tree.txt

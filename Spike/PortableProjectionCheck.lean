@@ -111,24 +111,30 @@ unsafe def checkActual (rt : Run.Runtime) (doc : Document)
   check (doc.definition? fn == some source && (doc.definition? helper).isNone)
     "Synthetic helper parity must not mutate the real editor graph"
 
-  let refuse (candidate : Document) : IO Unit :=
-    check (failed (PortableProjection.decodeProjection candidate kind))
-      "Unsupported graph unexpectedly became portable"
+  IO.println "Portable candidate positive parity passed: actual native graph, direct named helper and explicit application"
+  let refuse (name : String) (candidate : Document) : IO Unit := do
+    match PortableProjection.decodeProjection candidate kind with
+    | .error reason => IO.println s!"Portable rejection {name}: {reason}"
+    | .ok accepted =>
+      let detail := match accepted.evaluate left with
+        | .error reason => "bounded runtime rejected it: " ++ reason
+        | .ok _ => "bounded runtime returned a layout"
+      throw (IO.userError s!"Unsupported graph unexpectedly became portable ({name}); {detail}")
   let wrongType ← changedSource doc fn source addPath (.text "Not Nat")
-  refuse wrongType
+  refuse "wrong typed primitive argument" wrongType
   let wrongLabel ← changedSource doc fn source partPath (.cell unknown)
-  refuse wrongLabel
-  refuse {doc with cells := doc.cells.erase binder}
+  refuse "undeclared label" wrongLabel
+  refuse "missing binder" {doc with cells := doc.cells.erase binder}
   let missingArg ← changedSource helperDoc fn source addPath
     (Value.ofKind Kinds.call [(Kinds.function,.cell helper)])
-  refuse missingArg
+  refuse "missing helper argument" missingArg
   let selfCall := Value.ofKind Kinds.call [(Kinds.function,.cell helper),(param,.cell param)]
   let recursiveSource ← requireSome (helperSource.set [.key Kinds.body] selfCall) "Recursive test fixture"
-  refuse {composed with cells := composed.cells.insert helper recursiveSource}
-  refuse {doc with cells := doc.cells.insert Builtin.Layout.column (Builtin.kind "shadow" [])}
+  refuse "recursive helper" {composed with cells := composed.cells.insert helper recursiveSource}
+  refuse "shadowed builtin" {doc with cells := doc.cells.insert Builtin.Layout.column (Builtin.kind "shadow" [])}
   let unboundedRange ← invoke rangeId [.u64 1000000]
   let unbounded ← changedSource doc fn source addPath unboundedRange
-  refuse unbounded
+  refuse "unsupported unbounded range" unbounded
   let shortPlan := {plan with limits := {plan.limits with evalWork := 1}}
   let smallNatPlan := {plan with limits := {plan.limits with maxNat := 40}}
   check (failed (PortableProjection.decodeProjection doc kind {decodeWork := 1}) &&
