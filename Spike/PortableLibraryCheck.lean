@@ -1,5 +1,6 @@
 import Progred.PortableLibrary
 import Progred.Model
+import Progred.GraphClosure
 
 /-! Actual local authored marked source exported through ordinary GID,
 strict bounded intake and independently checked closure. No host attach,
@@ -68,9 +69,10 @@ private def envelopeChecks : IO Unit := do
   let exact ← requireResult (PortableIntake.load (GidText.writeCompactIds sample).toUTF8)
   check (sameDocument exact.document sample)
     "Quoted delimiter/escape/non-ASCII ordinary GID remains exact through preflight"
-  let many : Document := {cells := (List.range (PortableIntake.maxCells+1)).foldl
-    (fun cells i => cells.insert ⟨0xffffffffffffffff,UInt64.ofNat i⟩ (.u64 0))
-    ({} : Std.ExtTreeMap CellId Value)}
+  let manyCells : Std.ExtTreeMap CellId Value :=
+    (List.range (PortableIntake.maxCells+1)).foldl
+      (fun cells i => cells.insert ⟨0xffffffffffffffff,UInt64.ofNat i⟩ (.u64 0)) {}
+  let many : Document := {cells := manyCells}
   check (rejectedFor (PortableOwnership.checkRawDocument many) "cell bound")
     "Materialized raw source cap precedes closure traversal"
   IO.println "Portable phase 4A file envelope: byte/token/depth/atom/blob/name/UTF-8/cell/identity bounds and ordinary quoted GID parity passed"

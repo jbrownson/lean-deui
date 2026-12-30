@@ -44,8 +44,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p portable-study-evidence
-          test "$(git rev-parse HEAD^)" = a0f45881c5385eb1de7d019fb205dc68d67cd47d
-          test "$(git rev-parse HEAD^1^{tree})" = 61b2ab8f7abbc6d203e38687a87b71fdc534b843
+          test "$(git rev-parse HEAD^)" = e072baf2257f1a99ff1d78bae3786f8584510e59
+          test "$(git rev-parse HEAD^1^{tree})" = 7e9bd1146bd0f5a1749ef2666918f0fe58f78908
           test "$(git hash-object --no-filters 'Progred/PortableProjection.lean')" = aeed5fe22ee4af44f2b20c349f107140fd346318
           test "$(git hash-object --no-filters 'Progred/Kinds.lean')" = 348662b0c0042c92e87ea25359007db7e73337e1
           test "$(git hash-object --no-filters 'Progred/Builtin.lean')" = 2f59c8cabac7c616987aee66dfc826a311000f7e
@@ -66,8 +66,8 @@ jobs:
           test "$(git hash-object --no-filters 'Progred/Laws.lean')" = e72da311ce742bb17d29b6504ca61a9d23354008
           test "$(git hash-object --no-filters 'Progred/PortableIntake.lean')" = 17d7c471449520136341b03703039f44a4c6647e
           test "$(git hash-object --no-filters 'Progred/PortableLibrary.lean')" = e3b0b4cee23ffae7595b6786dce78d59386ae71a
-          test "$(git hash-object --no-filters 'Spike/PortableLibraryCheck.lean')" = d572fdd93b4fde4832196de7690a6e4c2f1b4230
-          expected="$(printf '%s\n' '.github/workflows/progred-portable-projection-study.yml' 'Progred/Builtin.lean' 'Progred/Kinds.lean' 'Progred/LibraryAttach.lean' 'Progred/PortableIntake.lean' 'Progred/PortableLibrary.lean' 'Progred/PortableOwnership.lean' 'Spike/Play.lean' 'Spike/PortableLibraryCheck.lean' 'lakefile.lean')"
+          test "$(git hash-object --no-filters 'Spike/PortableLibraryCheck.lean')" = 9c58852c2161f252cbe4ad5a69eb84c16325654e
+          expected="$(printf '%s\n' '.github/workflows/progred-portable-projection-study.yml' 'Spike/PortableLibraryCheck.lean')"
           test "$(git diff --name-only HEAD^ HEAD | LC_ALL=C sort)" = "$expected"
           git rev-parse HEAD | tee portable-study-evidence/commit.txt
           git rev-parse HEAD^{tree} | tee portable-study-evidence/tree.txt
