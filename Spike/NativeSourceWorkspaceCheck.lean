@@ -2892,9 +2892,9 @@ private unsafe def selectTermToken (give : Outside.Effects) (start : Boxed.Windo
   let some entry := outlineEntry? start declaration | throw (IO.userError s!"Missing term declaration {declaration}")
   let view ← focusEntry give start entry
   let paths ← get (LeanAuthoritative.editablePaths view.m.doc)
-  let matches := paths.filter (fun (_,owner,p) =>
+  let spellingOccurrences := paths.filter (fun (_,owner,p) =>
     owner == entry.path && view.m.doc.at? p == some (.text spelling))
-  let some (anchor,_,path) := matches[occurrence]? |
+  let some (anchor,_,path) := spellingOccurrences[occurrence]? |
     throw (IO.userError s!"No actual scalar spelling {spelling} at occurrence {occurrence}")
   let mut target := none
   for (base,piece) in view.presented.placed do
@@ -2955,7 +2955,8 @@ private unsafe def followCheckedDefinition (give : Outside.Effects)
   let label := if expected.localBinder then "Go to binding" else "Go to declaration"
   let some rowIndex := rows.findIdx? (·.name == label) |
     throw (IO.userError "Actual resolved source row absent")
-  let .openDefinition offered := rows[rowIndex]!.target |
+  let some row := rows[rowIndex]? | throw (IO.userError "Missing selected checked source row")
+  let .openDefinition offered := row.target |
     throw (IO.userError "Source row did not carry a real focus")
   check (offered == target) "Source row inferred a different location"
   -- A forged self-link cannot acquire a navigation row, even if the
