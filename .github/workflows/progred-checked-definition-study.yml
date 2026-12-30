@@ -1,0 +1,86 @@
+name: Native checked definition acceptance study
+on:
+  push:
+    branches: ['studies/progred-checked-definition/term-context-native']
+    paths:
+      - '.github/workflows/progred-checked-definition-study.yml'
+      - 'Spike/NativeSourceWorkspaceCheck.lean'
+permissions:
+  contents: read
+concurrency:
+  group: progred-checked-definition-study-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  term-context:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/studies/progred-checked-definition/term-context-native'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      LEAN_NUM_THREADS: "2"
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 2, persist-credentials: false}
+      - name: Verify exact isolated source and test correction
+        run: |
+          set -euo pipefail
+          mkdir -p term-study-evidence/actual
+          test "$(git rev-parse HEAD^)" = b21fea46608eaed0ada51993ceb6822cfedc6b92
+          test "$(git rev-parse HEAD^1^{tree})" = 228ba3d70f7e004bf1c43bd7090911511d099a59
+          test "$(git hash-object --no-filters Spike/NativeSourceWorkspaceCheck.lean)" = a6e9ff9caa4741fc04a6862bf9047e8709af186c
+          expected="$(printf '%s\n' '.github/workflows/progred-checked-definition-study.yml' 'Spike/NativeSourceWorkspaceCheck.lean')"
+          test "$(git diff --name-only HEAD^ HEAD | LC_ALL=C sort)" = "$expected"
+          git rev-parse HEAD | tee term-study-evidence/commit.txt
+          git rev-parse HEAD^{tree} | tee term-study-evidence/tree.txt
+          git diff --exit-code
+      - name: Native prerequisites
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends build-essential zstd libharfbuzz-dev libicu-dev pkg-config
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/lean-4.34.0-linux.tar.zst
+          key: lean-native-caaa98356098c85dc0fcbbd28e1ec66f39eb6551829972b752ff20e1286b646b
+      - name: Verify exact official native toolchain
+        run: |
+          set -euo pipefail
+          test "$(cat lean-toolchain)" = 'leanprover/lean4:v4.34.0'
+          archive="$RUNNER_TEMP/lean-4.34.0-linux.tar.zst"
+          if [ ! -f "$archive" ]; then
+            curl --fail --location --retry 3 https://github.com/leanprover/lean4/releases/download/v4.34.0/lean-4.34.0-linux.tar.zst --output "$archive"
+          fi
+          echo "caaa98356098c85dc0fcbbd28e1ec66f39eb6551829972b752ff20e1286b646b  $archive" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/lean-native"
+          tar --zstd -xf "$archive" -C "$RUNNER_TEMP/lean-native" --strip-components=1
+          "$RUNNER_TEMP/lean-native/bin/lean" --version | grep -F 'version 4.34.0'
+          echo "$RUNNER_TEMP/lean-native/bin" >> "$GITHUB_PATH"
+      - name: Build ordinary native worker and exact acceptance
+        run: |
+          set -euo pipefail
+          start=$SECONDS
+          rc=0
+          lake build native_source_workspace_check Progred +Progred.Main:olean 2>&1 | tee term-study-evidence/build.log || rc=$?
+          printf 'Native build: %s seconds, status %s\n' "$((SECONDS-start))" "$rc" | tee term-study-evidence/build-time.txt
+          test "$rc" = 0
+          test -x .lake/build/bin/native_source_workspace_check
+      - name: Actual native checked term context and editor events
+        run: |
+          set -euo pipefail
+          start=$SECONDS
+          rc=0
+          .lake/build/bin/native_source_workspace_check --term-context-only "$PWD" "$PWD/term-study-evidence/actual" 2>&1 | tee term-study-evidence/term-context.log || rc=$?
+          printf 'Native term-context: %s seconds, status %s\n' "$((SECONDS-start))" "$rc" | tee term-study-evidence/test-time.txt
+          test "$rc" = 0
+          test "$(cat term-study-evidence/actual/term-context-verified.txt)" = true
+          grep -F 'Actual native toolpaths binding and declaration source navigation' term-study-evidence/term-context.log
+          git diff --exit-code
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: checked-definition-study-evidence
+          path: |
+            term-study-evidence/*.txt
+            term-study-evidence/*.log
+            term-study-evidence/actual/*-report.json
+            term-study-evidence/actual/*-verified.txt
+          if-no-files-found: error
+          retention-days: 3
