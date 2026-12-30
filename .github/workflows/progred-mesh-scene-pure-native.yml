@@ -1,0 +1,109 @@
+name: MeshScene pure native acceptance (isolated)
+on:
+  push:
+    branches: [studies/progred-mesh-scene/pure-native]
+    paths: ['.github/workflows/progred-mesh-scene-pure-native.yml', 'Progred/MeshScene.lean', 'Spike/MeshSceneCheck.lean']
+permissions:
+  contents: read
+jobs:
+  mesh-scene:
+    if: github.ref == 'refs/heads/studies/progred-mesh-scene/pure-native' && github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      LEAN_NUM_THREADS: "2"
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, fetch-depth: 2}
+      - name: Exact additive visual reference and existing GID authority
+        shell: bash
+        run: |
+          set -euo pipefail
+          base=878f8ed14ef51f18219955730f36743b4525adae
+          test "$(git rev-list --parents -n1 HEAD)" = "$(git rev-parse HEAD) $base"
+          test "$(git rev-parse "$base^{tree}")" = d278f81d87046c0725406d2579eb12413a8779db
+          test "$(git ls-tree -r "$base" | wc -l)" -eq 812
+          test "$(git ls-tree -r HEAD | wc -l)" -eq 815
+          diff -u <(printf 'A\t%s\n' '.github/workflows/progred-mesh-scene-pure-native.yml' 'Progred/MeshScene.lean' 'Spike/MeshSceneCheck.lean') <(git diff --name-status --no-renames "$base" HEAD | LC_ALL=C sort)
+          test "$(git rev-parse HEAD:Progred/MeshScene.lean)" = 43f03d30d9bb21ad8bf2e4b1bcc2b1b15bfd781a
+          test "$(git rev-parse HEAD:Spike/MeshSceneCheck.lean)" = ba03c6a33d05ab3b14d52d488fdbbdf7466169d6
+          test "$(git hash-object Progred/IndexedGeometry.lean)" = 6d3cd6c0b57ae4488cfb99268876ffc5466a3273
+          test "$(git hash-object Spike/IndexedGeometryCheck.lean)" = db8456327ffb17eeb53d7e4ea9e21cd78fd561ac
+          test "$(git hash-object lakefile.lean)" = 0a2550871838c4208dca50f08a5eee49f03dfa44
+          test "$(git hash-object lean-toolchain)" = 12359f928f18e4a89ebd1444a0310b025931b17d
+          test "$(git hash-object Progred/Toolpaths.lean.gid)" = 1b990f128c1c533314ffd3dac2dc616eb39a038e
+          test ! -e Progred/Toolpaths.lean
+          test "$(git hash-object Progred/CamReview.lean)" = b64d0b8d10d4d9dfdd5504117f96c7e586168514
+          test "$(git hash-object Progred/IdealSweep.lean)" = 621593e67b2fa6b775fa455725903b0713f6e7bc
+          test "$(git hash-object Progred/Producer.lean)" = c283a7add0e20ef24467d0585555d509d0f0a798
+          test "$(git hash-object Progred/CAD.lean)" = abdb205d76c22662c21ce2f2117ad94bb287b990
+          git diff --quiet HEAD --
+      - name: Ephemeral headless native prerequisites only
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends build-essential zstd libharfbuzz-dev libicu-dev pkg-config
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/lean-4.34.0-linux.tar.zst
+          key: lean-native-caaa98356098c85dc0fcbbd28e1ec66f39eb6551829972b752ff20e1286b646b
+      - name: Exact official native Lean toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(cat lean-toolchain)" = 'leanprover/lean4:v4.34.0'
+          archive="$RUNNER_TEMP/lean-4.34.0-linux.tar.zst"
+          if [[ ! -f "$archive" ]]; then
+            curl --fail --location --retry 3 https://github.com/leanprover/lean4/releases/download/v4.34.0/lean-4.34.0-linux.tar.zst --output "$archive"
+          fi
+          printf 'caaa98356098c85dc0fcbbd28e1ec66f39eb6551829972b752ff20e1286b646b  %s\n' "$archive" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/lean-native"
+          tar --zstd -xf "$archive" -C "$RUNNER_TEMP/lean-native" --strip-components=1
+          "$RUNNER_TEMP/lean-native/bin/lean" --version | grep -F 'version 4.34.0'
+          echo "$RUNNER_TEMP/lean-native/bin" >> "$GITHUB_PATH"
+      - name: Build and run exact synthetic pure mesh scene acceptance
+        shell: bash
+        run: |
+          set -euo pipefail
+          backup="$RUNNER_TEMP/mesh-scene-Lakefile.original"
+          stdout="$RUNNER_TEMP/mesh-scene.stdout"
+          stderr="$RUNNER_TEMP/mesh-scene.stderr"
+          test ! -e "$backup"
+          test "$(git hash-object lakefile.lean)" = 0a2550871838c4208dca50f08a5eee49f03dfa44
+          cp -p -- lakefile.lean "$backup"
+          restore() {
+            local result=$?
+            trap - EXIT
+            cp -p -- "$backup" lakefile.lean
+            cmp -s -- "$backup" lakefile.lean
+            test "$(git hash-object lakefile.lean)" = 0a2550871838c4208dca50f08a5eee49f03dfa44
+            rm -- "$backup"
+            rm -f -- "$stdout" "$stderr"
+            test "$(git hash-object Progred/Toolpaths.lean.gid)" = 1b990f128c1c533314ffd3dac2dc616eb39a038e
+            test ! -e Progred/Toolpaths.lean
+            git diff --quiet HEAD --
+            printf 'Exact Lakefile restored; tracked source and GID authority unchanged\n'
+            exit "$result"
+          }
+          trap restore EXIT
+          # Runner-local test target only; no product Lakefile diff.
+          cat >> lakefile.lean <<'LAKE'
+
+          lean_exe mesh_scene_check where
+            root := `Spike.MeshSceneCheck
+          LAKE
+          test "$(git hash-object lakefile.lean)" = d5c87a1e52b6eef19cbf2e4e608241e00a152b1a
+          time lake build mesh_scene_check
+          test -x .lake/build/bin/mesh_scene_check
+          test ! -e .lake/build/native/screen.o
+          set +e
+          { time timeout 300 .lake/build/bin/mesh_scene_check; } >"$stdout" 2>"$stderr"
+          result=$?
+          set -e
+          cat "$stdout"
+          cat "$stderr" >&2
+          test "$result" = 0
+          grep -Fx 'Pure visual mesh reference: shared definition, exact distinct picks, parent placement, depth/order/selection, partial status, strict negatives.' "$stdout"
+          test "$(wc -l < "$stdout")" -eq 1
+          printf 'Exact synthetic MeshScene native assertions passed; visual reference only\n'
