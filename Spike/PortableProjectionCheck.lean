@@ -1,4 +1,7 @@
 import Progred.PortableProjection
+import Progred.PortableOwnership
+import Progred.LibraryAttach
+import Progred.GraphClosure
 
 /-! Focused candidate acceptance used by the existing actual native
 computed-projection authoring replay. The first fixture is not generated
@@ -237,6 +240,155 @@ private def checkBatch (doc : Document) (kind minutes : CellId)
       "Host-facing caller bypassed a hard cap"
   IO.println s!"Portable phase 2 shared ordered batch: decode {batch.decodeWork}, eval {batch.evalWork}, total {batch.totalWork} work units; exact-fit, one-less, count, cap and atomic guards passed"
 
+/-- The actual source graph remains the fixture, but mark and invalid
+source variants here are deliberately synthetic. Verify ownership and
+native conversion guards first, before exposing the local profile or
+altering the ordinary editor's job scheduler. -/
+private unsafe def checkOwnership (rt : Run.Runtime) (doc : Document)
+    (kind fn binder minutes gear stop : CellId) (source left right : Value) : IO Unit := do
+  let definition ← requireSome (doc.definition? kind) "Portable ownership kind definition missing"
+  let marked ← requireSome (definition.set [.key Kinds.projectionProfile] (.cell Kinds.portableProjectionV1))
+    "Portable ownership synthetic marker"
+  let markedDoc := {doc with cells := doc.cells.insert kind marked}
+  let scope := PortableOwnership.classify markedDoc Builtin.library
+  let owned ← requireSome (scope.snapshot? kind) "Portable ownership snapshot missing"
+  check (scope.hasProfiles && scope.problem.isNone && owned.problem.isNone &&
+    owned.profile == .cell Kinds.portableProjectionV1 &&
+    owned.source.root.isNone &&
+    owned.source.cells.toList == (Model.reach markedDoc [kind]).toList &&
+    [kind,fn,binder,minutes,gear,stop].all scope.owns)
+    "Portable owner must include exact existing reachable cells, not just successfully decoded syntax"
+  let plan ← getResult (PortableProjection.decodeProjection owned.source kind)
+  let batch ← getResult (plan.evaluateBatch [left,right])
+  check (batch.values == [expected minutes 35,expected minutes 50])
+    "Checked plan from exact owned source must not use the ambient document"
+  let blockedNative {α : Type} (r : Except Skinny.Failure α) : Bool :=
+    match r with
+    | .error reason => reason.message.contains "portable-owned cell"
+    | .ok _ => false
+  let completionTerm := Lean.Unhygienic.run
+    ((Skinny.term markedDoc Builtin.library [] none (.cell fn)).run {numberNodes := false}).run
+  check (blockedNative (Skinny.function markedDoc Builtin.library (.cell fn)) &&
+    blockedNative (Skinny.convert markedDoc Builtin.library (.cell fn)) &&
+    blockedNative (Skinny.functionWithScope scope (.cell fn)) &&
+    blockedNative (Skinny.layerWithScope scope (.cell fn)) &&
+    blockedNative completionTerm)
+    "Ordinary native conversion and direct completion term paths must reject actual portable source resolution"
+
+  let ids ← [0,1,2,3,4,5].mapM fun _ => CellId.new
+  let [wrapper,unrelated,param,badEval,unknown,peerKind] := ids | throw (IO.userError "Fresh test IDs")
+  check (ids.eraseDups == ids && ids.all (fun id => (doc.definition? id).isNone &&
+    !(Builtin.library.any (fun p => p.1 == id)))) "Ownership test fresh IDs"
+  let shared := PortableOwnership.classify {markedDoc with cells := markedDoc.cells.insert peerKind marked} Builtin.library
+  check (shared.snapshots.length == 2 && shared.owns kind && shared.owns peerKind && shared.owns fn)
+    "Two source kinds sharing one real helper must preserve each owner and union the protected identities"
+  let protectedCall := Value.ofKind Kinds.call [(Kinds.function,.cell fn),(binder,.u64 0)]
+  check (blockedNative (Skinny.convertWithScope scope protectedCall))
+    "Ordinary native call target resolution must also reject portable-owned identity"
+  let wrap := Value.ofKind Kinds.valueWrapper [(Kinds.name,.text "indirect"),(Kinds.value,.cell fn)]
+  let indirect := {markedDoc with cells := markedDoc.cells.insert wrapper wrap}
+  check (blockedNative (Skinny.convert indirect Builtin.library (.cell wrapper)))
+    "Indirect native lookup through ordinary wrapper cannot bypass source protection"
+
+  -- A label used as data is not a semantic lookup of its owned cell.
+  let partExpr ← invoke Builtin.Layout.part [.cell minutes]
+  check ((Skinny.convert markedDoc Builtin.library partExpr).isOk)
+    "A shared field identity passed as a label must not be treated as a native executable dependency"
+
+  -- Same display name, distinct identity, unrelated local native positive
+  -- control. Ordinary Skinny and rt.function still work for this source.
+  let ordinaryBody ← invoke Builtin.Layout.words [.text "ordinary"]
+  let ordinary := Value.ofKind Kinds.lambda [
+    (Kinds.name,(source.field? Kinds.name).getD (.text "routeLayout")),
+    (Kinds.params,Value.listOf [.cell param]),(Kinds.returns,.cell (cell! "b10000144026143f1a60fb665f5d0014")),
+    (Kinds.body,ordinaryBody)]
+  let parameter : Value := .record (Ordered.ofList [
+    (Kinds.name,.text "ordinary record"),(Kinds.type_,.cell (cell! "b10000144026143f1a60fb665f5d0014"))])
+  let ordinaryDoc := {indirect with cells := (indirect.cells.insert unrelated ordinary).insert param parameter}
+  let ordinaryScope := PortableOwnership.classify ordinaryDoc Builtin.library
+  check (!ordinaryScope.owns unrelated && !ordinaryScope.owns param && ordinaryScope.owns fn)
+    "Same-name unrelated ordinary source was accidentally protected"
+  let .ok (commands,term) := Skinny.functionWithScope ordinaryScope (.cell unrelated) |
+    throw (IO.userError "Unrelated ordinary native function rejected by shared ownership guard")
+  let .ok original ← rt.function commands term |
+    throw (IO.userError "Unrelated ordinary native runtime failed")
+  check (original left == Progred.Prelude.words "ordinary")
+    "Shared policy must not disable ordinary native projections en masse"
+  let borrowedType ← requireSome (parameter.set [.key Kinds.type_] (.cell fn)) "Protected parameter type fixture"
+  let typeScope := PortableOwnership.classify {ordinaryDoc with cells := ordinaryDoc.cells.insert param borrowedType} Builtin.library
+  check (blockedNative (Skinny.functionWithScope typeScope (.cell unrelated)))
+    "Ordinary parameter type resolution cannot bypass the same ownership guard"
+
+  -- A malformed portable helper still belongs to protected source; even
+  -- a closed evaluation (which needs no native cell lookup) must be
+  -- excluded by owner-aware expression discovery before auto jobs.
+  let forbidden := Value.ofKind Kinds.evaluation [(Kinds.expression,.u64 999)]
+  let badSource ← requireSome (source.set [.key Kinds.body] forbidden) "Invalid source fixture"
+  let permitted := Value.ofKind Kinds.evaluation [(Kinds.expression,.u64 17)]
+  let invalid := {ordinaryDoc with cells := (ordinaryDoc.cells.insert fn badSource).insert badEval permitted}
+  let invalidScope := PortableOwnership.classify invalid Builtin.library
+  let invalidOwned ← requireSome (invalidScope.snapshot? kind) "Invalid source lost ownership"
+  let expressions ← getResult invalidScope.guardedExpressions
+  check (invalidScope.owns fn && invalidScope.owns binder &&
+    failed (PortableProjection.decodeProjection invalidOwned.source kind) &&
+    expressions.contains (.u64 17) && !(expressions.contains (.u64 999)) &&
+    blockedNative (Skinny.functionWithScope invalidScope (.cell fn)))
+    "Unsupported nested evaluation must stay source-owned while unrelated ordinary evaluation is discovered"
+
+  let unknownDefinition ← requireSome (marked.set [.key Kinds.projectionProfile] (.text "unknown"))
+    "Unknown profile fixture"
+  let unknownScope := PortableOwnership.classify {markedDoc with cells := markedDoc.cells.insert kind unknownDefinition} Builtin.library
+  let unknownOwned ← requireSome (unknownScope.snapshot? kind) "Unknown marker lost source ownership"
+  check (unknownOwned.problem.isSome && unknownScope.owns fn &&
+    blockedNative (Skinny.functionWithScope unknownScope (.cell fn)))
+    "Malformed profile is a protected declaration, not native fallback"
+  let recursiveSource ← requireSome (source.set [.key Kinds.body] (.cell fn)) "Cycle fixture"
+  let recurrent := PortableOwnership.classify {markedDoc with cells := markedDoc.cells.insert fn recursiveSource} Builtin.library
+  let recurrentOwned ← requireSome (recurrent.snapshot? kind) "Raw cyclic source should still be owned"
+  check (recurrent.owns fn && recurrent.owns binder &&
+    failed (PortableProjection.decodeProjection recurrentOwned.source kind))
+    "Ownership must terminate and keep a recursive source protected"
+
+  let borrowedSource ← requireSome (source.set [.key Kinds.body] (.cell unknown)) "Borrowed source fixture"
+  let borrowed := {markedDoc with cells := markedDoc.cells.insert fn borrowedSource}
+  let borrowedScope := PortableOwnership.classify borrowed ((unknown,.u64 99)::Builtin.library)
+  let borrowedOwned ← requireSome (borrowedScope.snapshot? kind) "Borrowed source lost ownership"
+  check (borrowedOwned.problem.isSome && borrowedScope.owns fn && !borrowedScope.owns unknown &&
+    (borrowedOwned.source.definition? unknown).isNone &&
+    failed (PortableProjection.decodeProjection borrowedOwned.source kind) &&
+    blockedNative (Skinny.functionWithScope borrowedScope (.cell fn)))
+    "Portable source cannot borrow an otherwise available ambient library cell"
+  let legacy := PortableOwnership.classify doc ((kind,marked)::Builtin.library)
+  check (legacy.problem.isSome && (match Skinny.convertWithScope legacy (.u64 1) with
+    | .error _ => true | .ok _ => false))
+    "A marker passed through legacy loaded data cannot grant native execution"
+  let inline := PortableOwnership.classify {doc with root := some (Value.listOf [marked])} Builtin.library
+  check (failed inline.guardedExpressions)
+    "An observed malformed inline profile must stop ordinary expression discovery"
+  let inlineRoot := PortableOwnership.classify {doc with root := some marked} Builtin.library
+  check (inlineRoot.problem.isSome) "A root inline declaration cannot grant portable policy"
+
+  let hugeSource ← requireSome (source.set [.key Kinds.body]
+    (.text (String.ofList (List.replicate 310000 'x')))) "Ownership budget fixture"
+  let hugeDoc := {markedDoc with cells := markedDoc.cells.insert fn hugeSource}
+  let hugeScope := PortableOwnership.classify hugeDoc Builtin.library
+  check (hugeScope.problem.isSome && hugeScope.snapshots.isEmpty &&
+    failed (hugeScope.nativeLookup unrelated) && failed hugeScope.guardedExpressions &&
+    (match Skinny.convertWithScope hugeScope (.u64 1) with | .error _ => true | .ok _ => false))
+    "Incomplete ownership cannot install a partial native policy"
+
+  let staticKind ← requireSome (marked.set [.key Kinds.projection] (Progred.Prelude.words "static"))
+    "Static profile refusal fixture"
+  let staticDoc := {doc with cells := doc.cells.insert kind staticKind}
+  let staticSource : Document := {cells := Model.reach staticDoc [kind]}
+  let plainKind ← requireSome (staticKind.without [.key Kinds.projectionProfile]) "Plain static counterpart"
+  let plainDoc := {doc with cells := doc.cells.insert kind plainKind}
+  let plainSource : Document := {cells := Model.reach plainDoc [kind]}
+  check ((LibraryAttach.validate plainSource).isOk &&
+    rejectedFor (LibraryAttach.validate staticSource) "Portable projection profiles")
+    "The identical static layout remains attachable only without a portable marker"
+  IO.println "Portable phase 3A ownership/guard: exact closure and invalid source ownership, direct/indirect native refusal, passive labels, unrelated native positive, legacy/inline and static rejection passed"
+
 unsafe def checkActual (rt : Run.Runtime) (doc : Document)
     (kind fn binder minutes gear stop : CellId) (addPath countPath fieldPath partPath : TreePath)
     (left right : Value) : IO Unit := do
@@ -350,6 +502,7 @@ unsafe def checkActual (rt : Run.Runtime) (doc : Document)
     "A non-layout Value cannot be displayed as a portable layout"
   checkAllContracts rt doc kind fn binder minutes gear stop source left right
   checkBatch doc kind minutes plan left right
+  checkOwnership rt doc kind fn binder minutes gear stop source left right
   IO.println "Portable projection phase 1: actual native graph, exact shared IR/native and bounded output, acyclic helper/let/application/conditional, stable identities, unsupported/recursive/arity/type/label/shadow and resource/output guards passed"
 
 end Spike.PortableProjectionCheck

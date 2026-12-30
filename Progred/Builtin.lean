@@ -413,7 +413,8 @@ def library : Library :=
     (Kinds.params, named "params"), (Kinds.body, named "body"), (Kinds.function, named "function"),
     (Kinds.value, named "value"), (Kinds.expression, named "expression"),
     (Kinds.leanFunction, named "lean function"), (Kinds.type_, named "type"), (Kinds.returns, named "returns"),
-    (Kinds.projection, named "projection"), (Kinds.offers, named "offers"), (Kinds.libraries, named "libraries"), (Kinds.staticLibraries, named "static libraries"),
+    (Kinds.projection, named "projection"), (Kinds.projectionProfile, named "projection profile"),
+    (Kinds.portableProjectionV1, named "Portable v1"), (Kinds.offers, named "offers"), (Kinds.libraries, named "libraries"), (Kinds.staticLibraries, named "static libraries"),
     (Kinds.binding, named "binding"),
     (Kinds.true_, Value.ofKind Kinds.valueWrapper
       [(Kinds.name, Value.text "true"), (Kinds.value, Value.literal Kinds.bool [1])]),

@@ -5,6 +5,11 @@ on:
     paths:
       - '.github/workflows/progred-portable-projection-study.yml'
       - 'Progred/PortableProjection.lean'
+      - 'Progred/Kinds.lean'
+      - 'Progred/Builtin.lean'
+      - 'Progred/PortableOwnership.lean'
+      - 'Progred/Skinny.lean'
+      - 'Progred/LibraryAttach.lean'
       - 'Spike/PortableProjectionCheck.lean'
       - 'Spike/Play.lean'
       - 'lakefile.lean'
@@ -27,13 +32,18 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p portable-study-evidence
-          test "$(git rev-parse HEAD^)" = 218c32745d985d280a0d831baf9d5d8e34e8099f
-          test "$(git rev-parse HEAD^1^{tree})" = e1c1d4339be1757cc030043f2386b8eee3855b74
+          test "$(git rev-parse HEAD^)" = c090efa16e2b06076b3230d215a867a6775bd4bc
+          test "$(git rev-parse HEAD^1^{tree})" = 21c5a32a8131223e51d3f825c03f8db23ede2aea
           test "$(git hash-object --no-filters 'Progred/PortableProjection.lean')" = aeed5fe22ee4af44f2b20c349f107140fd346318
-          test "$(git hash-object --no-filters 'Spike/PortableProjectionCheck.lean')" = 20cd5f8cdcfac01e3975cebfe35ef15ed5714d65
+          test "$(git hash-object --no-filters 'Progred/Kinds.lean')" = ada9533fa7a1166508cd5c608c2b37b6accbf6c3
+          test "$(git hash-object --no-filters 'Progred/Builtin.lean')" = 2b45c06417cb9e137451c3742c01a6c37a3e6a8f
+          test "$(git hash-object --no-filters 'Progred/PortableOwnership.lean')" = 30ba6395146d0a72be5b03cc5e98af9b04cf516a
+          test "$(git hash-object --no-filters 'Progred/Skinny.lean')" = e1582d5ecbbea32aeb3ccabf94edfeef99f7b8b2
+          test "$(git hash-object --no-filters 'Progred/LibraryAttach.lean')" = 9a6eb5dd3ad9ef1da50224d02d33f54c51186f0e
+          test "$(git hash-object --no-filters 'Spike/PortableProjectionCheck.lean')" = becc914400bedeb6159ec19081bd358816603388
           test "$(git hash-object --no-filters 'Spike/Play.lean')" = 2e4a9d337960065fd89e7294c2759436bf67c149
           test "$(git hash-object --no-filters 'lakefile.lean')" = 7786a7606878f207ce65a47ffba39830dafac71b
-          expected="$(printf '%s\n' '.github/workflows/progred-portable-projection-study.yml' 'Progred/PortableProjection.lean' 'Spike/Play.lean' 'Spike/PortableProjectionCheck.lean')"
+          expected="$(printf '%s\n' '.github/workflows/progred-portable-projection-study.yml' 'Progred/Builtin.lean' 'Progred/Kinds.lean' 'Progred/LibraryAttach.lean' 'Progred/PortableOwnership.lean' 'Progred/Skinny.lean' 'Spike/PortableProjectionCheck.lean')"
           test "$(git diff --name-only HEAD^ HEAD | LC_ALL=C sort)" = "$expected"
           git rev-parse HEAD | tee portable-study-evidence/commit.txt
           git rev-parse HEAD^{tree} | tee portable-study-evidence/tree.txt
@@ -76,6 +86,7 @@ jobs:
           .lake/build/bin/progred_play computed-projection-test 2>&1 | tee portable-study-evidence/computed-projection.log || rc=$?
           printf 'Native computed projection: %s seconds, status %s\n' "$((SECONDS-start))" "$rc" | tee portable-study-evidence/test-time.txt
           test "$rc" = 0
+          grep -Fx 'Portable phase 3A ownership/guard: exact closure and invalid source ownership, direct/indirect native refusal, passive labels, unrelated native positive, legacy/inline and static rejection passed' portable-study-evidence/computed-projection.log
           grep -Fx 'Portable phase 2 all 19 primitive contracts: independent original/native/bounded exact representative cases, including ordered duplicates, absent fields, machine number and text defaults passed' portable-study-evidence/computed-projection.log
           grep -E '^Portable phase 2 shared ordered batch: decode [0-9]+, eval [0-9]+, total [0-9]+ work units; exact-fit, one-less, count, cap and atomic guards passed$' portable-study-evidence/computed-projection.log
           grep -Fx 'Portable projection phase 1: actual native graph, exact shared IR/native and bounded output, acyclic helper/let/application/conditional, stable identities, unsupported/recursive/arity/type/label/shadow and resource/output guards passed' portable-study-evidence/computed-projection.log

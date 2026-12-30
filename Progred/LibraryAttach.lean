@@ -100,7 +100,9 @@ def staticData : Value → Bool
   | .list items => staticItems items
   | .record fields =>
     let k := (Value.record fields).kind?
-    !k.any executableKind && staticFields (k == some Kinds.def_) fields
+    !k.any executableKind &&
+      !(k == some Kinds.def_ && (fields.get? Kinds.projectionProfile).isSome) &&
+      staticFields (k == some Kinds.def_) fields
 
 def staticItems {allows : Position → Prop} : Items allows → Bool
   | .nil => true
@@ -158,6 +160,8 @@ def validate (d : Document) : Except String Library := do
   if cells.isEmpty then throw "This GID has no reusable cell definitions."
   let known := (cells ++ Builtin.library).foldl (fun ids e => ids.insert e.1) ({} : Std.TreeSet CellId)
   for (id,value) in cells do
+    if value.kind? == some Kinds.def_ && (value.field? Kinds.projectionProfile).isSome then
+      throw "Portable projection profiles cannot be attached as static GID definitions."
     unless staticData value do
       throw s!"Library definition {d.shown Builtin.library id} contains executable or computed projection source. Attach static GID definitions only."
     for used in GidText.mentions value do
