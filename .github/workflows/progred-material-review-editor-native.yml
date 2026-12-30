@@ -14,7 +14,7 @@ jobs:
       LEAN_NUM_THREADS: "2"
     steps:
       - uses: actions/checkout@v4
-        with: {persist-credentials: false, fetch-depth: 11}
+        with: {persist-credentials: false, fetch-depth: 12}
       - name: Exact editor candidate, ancestors, prior typed witnesses and graph baseline pins
         shell: bash
         run: |
@@ -29,7 +29,11 @@ jobs:
           topfix=f3b7862e0b1f94d8e1e0a3577603a4d8de3473e2
           parentfix=5cb1cb6fde3c59c68aa0ea7ca84b0a1067dd78b6
           pointfix=4e11fc4cc1655a810f6c98c05cb9b0002211754f
-          test "$(git rev-list --parents -n1 HEAD)" = "$(git rev-parse HEAD) $pointfix"
+          evidencefix=5b89dcaa2d2025f9603efe443d1f898057792fd0
+          test "$(git rev-list --parents -n1 HEAD)" = "$(git rev-parse HEAD) $evidencefix"
+          test "$(git rev-parse "$evidencefix^")" = "$pointfix"
+          test "$(git rev-parse "$evidencefix^{tree}")" = fc4306fd95f281b62a535a43dd91be8a230833ec
+          diff -u <(printf 'M\t%s\n' '.github/workflows/progred-material-review-editor-native.yml' 'Spike/MaterialReviewEditorCheck.lean' | LC_ALL=C sort) <(git diff --name-status --no-renames "$evidencefix" HEAD | LC_ALL=C sort)
           test "$(git rev-parse "$pointfix^")" = "$parentfix"
           test "$(git rev-parse "$pointfix^{tree}")" = ea84f8f6a4d60b059392e6df7e64f54cc809bb4a
           diff -u <(printf 'M\t%s\n' '.github/workflows/progred-material-review-editor-native.yml' 'Spike/MaterialReviewEditorCheck.lean' | LC_ALL=C sort) <(git diff --name-status --no-renames "$pointfix" HEAD | LC_ALL=C sort)
@@ -54,7 +58,7 @@ jobs:
           test "$(git rev-parse "$pure^")" = "$original"
           diff -u <({ printf 'A\t%s\n' '.github/workflows/progred-material-review-editor-native.yml' 'Spike/MaterialReviewEditorCheck.lean'; printf 'M\t%s\n' 'Progred/Moves.lean' 'examples/material-review.gid'; } | LC_ALL=C sort) <(git diff --name-status --no-renames "$base" HEAD | LC_ALL=C sort)
           test "$(git rev-parse HEAD:Progred/Moves.lean)" = 2cce860127cb4e641feba1c0d35d2b7103776b08
-          test "$(git rev-parse HEAD:Spike/MaterialReviewEditorCheck.lean)" = 1f0601b94c5d6b96a0f452ec127444b0e3c32d36
+          test "$(git rev-parse HEAD:Spike/MaterialReviewEditorCheck.lean)" = cc3e959b16a7b642f381a1106428d390d8446db6
           test "$(git rev-parse HEAD:examples/material-review.gid)" = 360612fd7dc6856f8c0892121f982dea5fb867f7
           test "$(git rev-parse HEAD:Progred/MaterialReview.lean)" = 3f1e36e92418106116249b5a89393f53116a5232
           test "$(git rev-parse HEAD:Spike/MaterialReviewCheck.lean)" = 12fbda01dd1d8c5652fd080b2fb9d78f9a93d689

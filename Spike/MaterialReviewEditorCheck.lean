@@ -765,7 +765,7 @@ unsafe def fidget (rt : Run.Runtime) (path : String) (oldPixels : ByteArray × B
         if visitKey current.m.here == visitKey notebookVisit then break
         current ← back ctx current
       check (visitKey current.m.here == visitKey notebookVisit) "Ordinary Back did not restore pre-report whole notebook visit"
-    return current
+    pure current
   let w ← showEvidence ctx w evidenceLoc evidencePanel ["No material observed at these samples","No witness"]
   check (inScene w "No material observed at these samples" && inScene w "No witness")
     "Actual selected evidence panel did not render no-witness uncertainty"
