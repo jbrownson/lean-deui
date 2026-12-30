@@ -1,5 +1,9 @@
 {
   "binders": {
+    "material_review_view": 79b534a4d33794edbd64f0e2c19a99ff,
+    "def_": a9a53af4187f4715f1eebdf58e0c65c0,
+    "fields": 003bb68cfb673326a483cd31b03ba27f,
+    "projection": 873503e2e37a1722a0dd21399be9ee7f,
     "mr_report_group": bb2cbbd946fdc541b4a622968ba12c9c,
     "absolute": 60c2947550c7bc6d4db0ad71bbe06951,
     "absolute_x": 3a47b1bd8d028d173a89497d9c3a074d,
@@ -137,6 +141,18 @@
     "world_sweep_group_radius": eb8735017591425d9ee8a2abfc955ca1,
   },
   "cells": {
+    material_review_view: {
+      isa: def_,
+      name: "Material review view",
+      fields: [],
+      projection: {
+        isa: call,
+        function: drawing,
+        drawing_width: {isa: u64, bytes: 0x6801000000000000},
+        drawing_height: {isa: u64, bytes: 0x8a02000000000000},
+        drawing_shapes: [{isa: async, expression: {isa: call, function: mr_review}}],
+      },
+    },
     mr_earlier_enabled: {isa: valueWrapper, name: "earlier cut enabled", value: {isa: bool, bytes: 0x01}},
     mr_select_witnessed: {isa: valueWrapper, name: "sample-witness selection", value: {isa: bool, bytes: 0x01}},
     mr_report_enabled: {isa: valueWrapper, name: "show sample evidence", value: {isa: bool, bytes: 0x00}},
@@ -584,16 +600,7 @@
       mr_earlier_enabled,
       mr_select_witnessed,
       mr_material,
-      {
-        isa: evaluation,
-        expression: {
-          isa: call,
-          function: drawing,
-          drawing_width: {isa: u64, bytes: 0x6801000000000000},
-          drawing_height: {isa: u64, bytes: 0x8a02000000000000},
-          drawing_shapes: [{isa: async, expression: {isa: call, function: mr_review}}],
-        },
-      },
+      {isa: material_review_view},
       mr_report_enabled,
       mr_report_group,
       mr_report_row,

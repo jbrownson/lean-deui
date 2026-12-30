@@ -366,13 +366,17 @@ def findProducerOcc (m : Model) (page : Page) (source : Location) (revision : Na
   return only
 
 /-- A dedicated read-only producer link wraps the ordinary exact occurrence
-selection. On a stale or unresolved source, consume the command press without
-falling through to graph editing or other controls. -/
+selection and remembers its return address in the ordinary Back trail. On a
+stale or unresolved source, consume the command press without changing the
+trail or falling through to graph editing or other controls. -/
 def producerPress (m : Model) (page : Page) (p : Point) : Option Model :=
   match linkUnder page p with
   | some (.producer source revision, _, _) =>
     some <| match findProducerOcc m page source revision with
-      | some occurrence => { m.select occurrence with reveal := true }
+      | some occurrence =>
+        let trail := if m.selection.map (·.path) == some occurrence.path then m.trail
+          else m.here :: m.trail
+        { m.select occurrence with reveal := true, trail }
       | none => m
   | _ => none
 
