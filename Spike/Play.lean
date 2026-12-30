@@ -3360,10 +3360,33 @@ private unsafe def checkPortableCrossDocument (rt : Run.Runtime) (marked : Boxed
   -- An incomplete actual source draft can be edited/saved but cannot
   -- replace a consumer's last checked immutable source snapshot.
   let changedPoint ← firstTextPoint savedSource (.u64 6) (· == literalPath)
-  let erase ← play sourceHost savedSource (tap changedPoint ++ " <esc> <delete>")
-  check (erase.m.at? literalPath == none && erase.m.sourceOnly &&
+  let sourceLocation : Location := ⟨.cell functionId,steps⟩
+  let tapped ← play sourceHost savedSource (tap changedPoint)
+  check (tapped.m.selection.any (fun sel => sel.path == literalPath && sel.stage == .edge) &&
+    tapped.m.doc.location? literalPath == some sourceLocation &&
+    tapped.m.doc.writable tapped.m.library literalPath && tapped.m.at? literalPath == some (.u64 6))
+    "Physical tap selects the exact writable local source literal"
+  let escaped ← play sourceHost tapped "<esc>"
+  let attempted ← play sourceHost escaped "<delete>"
+  check (escaped.m.selection.isNone && attempted.m.selection.isNone &&
+    sameDocument attempted.m.doc savedSource.m.doc && attempted.m.at? literalPath == some (.u64 6) &&
+    attempted.m.sourceOnly && (Outside.jobs attempted.m).isEmpty && attempted.m.currentResults.isEmpty)
+    "Actual Escape deselects an existing line; following Delete is a verified no-write operation"
+  IO.println "Portable phase 4B draft diagnostic: Escape/Delete deselects without graph write"
+  let selectedAgain ← play sourceHost attempted
+    (tap (← firstTextPoint attempted (.u64 6) (· == literalPath)))
+  check (selectedAgain.m.selection.any (fun sel => sel.path == literalPath && sel.stage == .edge &&
+    sel.editing.all (fun e => !e.picker && !(selectedAgain.m.typedIn sel e).selecting)) &&
+    selectedAgain.m.doc.location? literalPath == some sourceLocation &&
+    selectedAgain.m.doc.writable selectedAgain.m.library literalPath && selectedAgain.m.can .cut)
+    "Ordinary Cut is offered on the exact source edge, with no text selection"
+  let erase ← play sourceHost selectedAgain "<c-x>"
+  let intendedErase := selectedAgain.m.doc.written sourceLocation none
+  check (sameDocument erase.m.doc intendedErase && erase.m.undo.length == selectedAgain.m.undo.length+1 &&
+    erase.m.at? literalPath == none && erase.m.sourceOnly &&
     (Outside.jobs erase.m).isEmpty && erase.m.currentResults.isEmpty)
-    "A physical missing-helper edit remains inert rather than falling back"
+    "A physical missing-helper edit removes exactly one source edge and remains inert rather than falling back"
+  IO.println "Portable phase 4B draft diagnostic: exact physical Cut removes source literal with one Undo step"
   let draftSaved ← play sourceHost erase "<c-s>"
   check (!draftSaved.m.dirty && draftSaved.m.file == some sourcePath &&
     (PortableLibrary.loadSourceDraft (← IO.FS.readFile sourcePath).toUTF8).isOk &&

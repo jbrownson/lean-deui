@@ -50,8 +50,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p portable-study-evidence
-          test "$(git rev-parse HEAD^)" = d79228253d62886a6da588d331344210092b748a
-          test "$(git rev-parse HEAD^1^{tree})" = 6a7e35bce2405362365f3789ed128b9463d8c7fc
+          test "$(git rev-parse HEAD^)" = 982e8e429b00f81315b3407b25ec4b4b16f51ded
+          test "$(git rev-parse HEAD^1^{tree})" = 4ec8a85f66c24a24797e8f36ef6d30d789e9fd2a
           test "$(git hash-object --no-filters 'Progred/PortableProjection.lean')" = aeed5fe22ee4af44f2b20c349f107140fd346318
           test "$(git hash-object --no-filters 'Progred/Kinds.lean')" = 348662b0c0042c92e87ea25359007db7e73337e1
           test "$(git hash-object --no-filters 'Progred/Builtin.lean')" = 2f59c8cabac7c616987aee66dfc826a311000f7e
@@ -59,7 +59,7 @@ jobs:
           test "$(git hash-object --no-filters 'Progred/Skinny.lean')" = 23b6f052cfde566f20970625193f107613843027
           test "$(git hash-object --no-filters 'Progred/LibraryAttach.lean')" = 9c646086df59ee16f6d0a45a30b6484097ea2206
           test "$(git hash-object --no-filters 'Spike/PortableProjectionCheck.lean')" = becc914400bedeb6159ec19081bd358816603388
-          test "$(git hash-object --no-filters 'Spike/Play.lean')" = 5e49777d67a42eabbe39c34965403a315ab5b5e3
+          test "$(git hash-object --no-filters 'Spike/Play.lean')" = 422824ab57ba5c882742b3b9a0470f15752e2ada
           test "$(git hash-object --no-filters 'lakefile.lean')" = 63e48565e8881a751b26559098b4a75f14f4eb3c
           test "$(git hash-object --no-filters 'Progred/Display.lean')" = 18ff47e1abfe62c3ad8d736b21adedebc66bd10a
           test "$(git hash-object --no-filters 'Progred/Derived/Own.lean')" = 082f3099bc0abfd4615a1fa66c180de828f3fd97
@@ -138,6 +138,8 @@ jobs:
           grep -Fx 'Portable phase 4B actual two-document attach, independent physical edit, readonly source and consumer Save passed' portable-study-evidence/computed-projection.log
           grep -Fx 'Portable phase 4B exact imported provenance, native refusal and mixed static/portable attachment passed' portable-study-evidence/computed-projection.log
           grep -Fx 'Portable phase 4B actual source Go to Definition, helper Save and consumer Reload passed' portable-study-evidence/computed-projection.log
+          grep -Fx 'Portable phase 4B draft diagnostic: Escape/Delete deselects without graph write' portable-study-evidence/computed-projection.log
+          grep -Fx 'Portable phase 4B draft diagnostic: exact physical Cut removes source literal with one Undo step' portable-study-evidence/computed-projection.log
           grep -Fx 'Portable phase 4B invalid source draft, atomic failed Reload, repair, exact consumer Save/Open and source-only downgrade fence passed' portable-study-evidence/computed-projection.log
           grep -Fx 'Portable phase 4B real pre/post consumer Scene evidence retained in the test output directory' portable-study-evidence/computed-projection.log
           mapfile -t scenes < <(find .lake/build/portable-crossdoc-evidence -type f \( -name 'consumer-before-scene.json' -o -name 'consumer-after-scene.json' \) | LC_ALL=C sort)
