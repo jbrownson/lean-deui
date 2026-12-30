@@ -103,17 +103,83 @@ structure Limits where
   depth : Nat := 96
   /-- Counts graph walk steps, including blob/position bytes. -/
   decodeWork : Nat := 150000
-  /-- A shared budget for input, actual computation, intermediate and
-  final values. Used per evaluation, not a wall-clock claim. -/
+  /-- Work for a complete ordered batch, not per record. -/
   evalWork : Nat := 150000
+  /-- Aggregate cap across the decode and one evaluation batch. -/
+  batchWork : Nat := 300000
+  maxRecords : Nat := 64
+  maxListEntries : Nat := 1024
+  maxTextBytes : Nat := 16384
   maxNat : Nat := 2^128
+
+/-- Host callers can request stricter bounds, not turn the portable
+profile into an unbounded evaluator. These are work/shape bounds,
+not a wall-clock or whole-process RSS guarantee. -/
+def Limits.withinCaps (l : Limits) : Bool :=
+  decide (l.depth ≤ 128 ∧ l.decodeWork ≤ 150000 ∧ l.evalWork ≤ 150000 ∧
+    l.batchWork ≤ 300000 ∧ l.maxRecords ≤ 64 ∧ l.maxListEntries ≤ 1024 ∧
+    l.maxTextBytes ≤ 16384 ∧ l.maxNat ≤ 2^128)
+
+theorem Limits.defaultWithinCaps : ({} : Limits).withinCaps = true := by decide
 
 private abbrev Work := StateT Nat (Except String)
 
+private def spend (left n : Nat) : Except String Nat :=
+  if n ≤ left then .ok (left-n) else .error "Portable projection work budget exhausted"
+
+private theorem spend_nonincreasing (left n remain : Nat)
+    (h : spend left n = .ok remain) : remain ≤ left := by
+  unfold spend at h
+  split at h
+  · cases h
+    exact Nat.sub_le _ _
+  · contradiction
+
 private def charge (n : Nat := 1) : Work Unit := do
   let left ← get
-  unless n ≤ left do throw "Portable projection work budget exhausted"
-  set (left-n)
+  match spend left n with
+  | .error e => throw e
+  | .ok remain => set remain
+
+/-- Refuse before constructing another list or forcing the length of an
+arbitrarily long input. Only the allowed prefix is traversed. -/
+private def boundedCount {α : Type} : Nat → List α → Option Nat
+  | _, [] => some 0
+  | 0, _ :: _ => none
+  | n+1, _ :: xs => (boundedCount n xs).map Nat.succ
+
+private theorem boundedCount_sound {α : Type} (cap : Nat) (xs : List α) (n : Nat)
+    (h : boundedCount cap xs = some n) : n = xs.length ∧ n ≤ cap := by
+  induction cap generalizing xs n with
+  | zero =>
+    cases xs with
+    | nil => simp [boundedCount] at h; subst n; simp
+    | cons _ _ => simp [boundedCount] at h
+  | succ cap ih =>
+    cases xs with
+    | nil => simp [boundedCount] at h; subst n; simp
+    | cons _ xs =>
+      cases e : boundedCount cap xs with
+      | none => simp [boundedCount,e] at h
+      | some count =>
+        obtain ⟨lengthEq,smaller⟩ := ih xs count e
+        simp [boundedCount,e] at h
+        simp only [List.length_cons]
+        constructor <;> omega
+
+private def chargeText (limits : Limits) (size : Nat) : Work Unit := do
+  unless size ≤ limits.maxTextBytes do throw "Portable text size bound exceeded"
+  charge (size+1)
+
+private def rawTextBudget (limits : Limits) (v : Value) : Work Unit := do
+  if let some bytes := v.literal? Kinds.text then
+    let some n := boundedCount limits.maxTextBytes bytes |
+      throw "Portable text size bound exceeded"
+    chargeText limits n
+
+private def chargeList (limits : Limits) (n : Nat) : Work Unit := do
+  unless n ≤ limits.maxListEntries do throw "Portable list entry bound exceeded"
+  charge (n+1)
 
 /-- Check stored tree shape before operations such as toList, text? and
 layout decoding. Each step consumes fuel; a list position and blob are
@@ -155,11 +221,27 @@ private def scanned (depth : Nat) (v : Value) : Work Unit := do
   | .error reason => throw reason
   | .ok remain => set remain
 
-private def checkType (expected : Option Ty) (actual : Typed) : Work Typed := do
-  if let some ty := expected then
-    unless actual.ty == ty do
-      throw s!"Portable projection expected {reprStr ty}, got {reprStr actual.ty}"
-  return actual
+private def validateType (expected : Option Ty) (actual : Typed) : Except String Typed :=
+  match expected with
+  | none => .ok actual
+  | some ty =>
+    if actual.ty = ty then .ok actual
+    else .error s!"Portable projection expected {reprStr ty}, got {reprStr actual.ty}"
+
+private theorem validateType_sound (expected : Ty) (actual checked : Typed)
+    (h : validateType (some expected) actual = .ok checked) :
+    checked.ty = expected := by
+  simp only [validateType] at h
+  split at h
+  · next equal =>
+    cases h
+    exact equal
+  · contradiction
+
+private def checkType (expected : Option Ty) (actual : Typed) : Work Typed :=
+  match validateType expected actual with
+  | .ok checked => pure checked
+  | .error e => throw e
 
 /-- Keep the expected-type boundary outside the action that decodes the
 candidate. An early return in a nested do branch completes that action,
@@ -190,8 +272,8 @@ private def exactKeys (v : Value) (allowed : List CellId) : Work Unit := do
 
 private def exactCells (v : Value) : Work (List CellId) := do
   let .list items := v | throw "Portable parameters/fields must be a list"
+  unless items.size ≤ 128 do throw "Portable identity list exceeds 128 entries"
   let raw := items.toList
-  unless raw.length ≤ 128 do throw "Portable identity list exceeds 128 entries"
   let xs ← raw.mapM (fun p => asCell p.2)
   unless xs.eraseDups == xs do throw "Repeated portable cell identity"
   -- On accepted shapes this is the existing compiler's actual order;
@@ -303,6 +385,7 @@ private def decode (limits : Limits) (doc : Document) (labels : List CellId) :
         decode limits doc labels depth [] (id :: visiting) expected source
       | .blob _ => throw "A blob is not a portable expression"
       | .list items => do
+        chargeList limits items.size
         let values := items.toList.map Prod.snd
         let item ←
           match expected with
@@ -314,7 +397,10 @@ private def decode (limits : Limits) (doc : Document) (labels : List CellId) :
         let xs ← values.mapM (fun x => decode limits doc labels depth bound visiting (some item) x)
         return ⟨.list item,.list item (xs.map (·.expr))⟩
       | .record _ => do
-        if let some s := v.text? then return ⟨.text,.text s⟩
+        if (v.literal? Kinds.text).isSome then
+          rawTextBudget limits v
+          let some text := v.text? | throw "Malformed portable text literal"
+          return ⟨.text,.text text⟩
         if let some n := v.u64? then
           unless n ≤ limits.maxNat do throw "Portable Nat bound exceeded"
           return ⟨.nat,.nat n⟩
@@ -385,18 +471,27 @@ private def decode (limits : Limits) (doc : Document) (labels : List CellId) :
               applyOne current a) f
         else throw "Unsupported portable record expression")
 
+/-- Checked representation. Outside this module, ordinary Lean callers
+cannot construct a plan or replace its expression, source scope or limits
+with unchecked data. This is not protection against arbitrary unsafe Lean
+or a complete imported source-file provenance policy. -/
 structure Plan where
+  private mk ::
   kind : CellId
-  labels : List CellId
-  term : Expr
-  limits : Limits
+  private labels : List CellId
+  private term : Expr
+  private limits : Limits
+  private decodeSpent : Nat
 
-/-- Decode an existing local graph definition. This is the candidate
-representation only; no library policy or user-facing routing is added.
-A future attachment validator must additionally check the complete source
-closure and provenance, not trust an externally forged Plan. -/
+/-- Decode an existing graph definition once, with host-capped limits.
+This is the candidate representation only; no library policy or
+user-facing routing is added. A future attachment validator must check
+the complete source closure and immutable provenance before creating a
+snapshot. The checked plan never serializes as graph data. -/
 def decodeProjection (doc : Document) (kind : CellId) (limits : Limits := {}) : Except String Plan := do
-  let action : Work Plan := do
+  unless limits.withinCaps do throw "Portable limits exceed the fixed host profile"
+  let cap := min limits.decodeWork limits.batchWork
+  let action : Work (List CellId × Expr) := do
     let definition ← localDefinition limits doc kind
     unless definition.kind? == some Kinds.def_ do throw "Portable projection requires a kind definition"
     let labels ← exactCells (← needed definition Kinds.fields)
@@ -405,9 +500,10 @@ def decodeProjection (doc : Document) (kind : CellId) (limits : Limits := {}) : 
       pure ()
     let source ← needed definition Kinds.projection
     let result ← decode limits doc labels limits.depth [] [] (some (.arrow .value .value)) source
-    return ⟨kind,labels,result.expr,limits⟩
-  let (plan,_) ← action.run limits.decodeWork
-  return plan
+    return (labels,result.expr)
+  let ((labels,term),remain) ← action.run cap
+  unless remain ≤ cap do throw "Portable decoder budget invariant violated"
+  return ⟨kind,labels,term,limits,cap-remain⟩
 
 /-- Pure evaluator values, with lexical closures and no editor, IO or Lean
 compiler capability. -/
@@ -422,9 +518,15 @@ private def boundedNat (limits : Limits) (n : Nat) : Work Data := do
   unless n ≤ limits.maxNat do throw "Portable Nat bound exceeded"
   return .nat n
 
-private def checkedText (s : String) : Work Data := do
-  charge (s.utf8ByteSize+1)
+private def checkedText (limits : Limits) (s : String) : Work Data := do
+  chargeText limits s.utf8ByteSize
   return .text s
+
+/-- The host Nat cap is 2^128, under 40 decimal digits. Count digits
+before rendering to text, without constructing the string. -/
+private def decimalDigits : Nat → Nat → Nat
+  | 0, _ => 0
+  | fuel+1, n => if n < 10 then 1 else 1 + decimalDigits fuel (n/10)
 
 private def checkedValue (limits : Limits) (v : Value) : Work Data := do
   scanned limits.depth v
@@ -434,53 +536,91 @@ private def rawValue : Data → Work Value
   | .value v => pure v
   | _ => throw "Portable IR value type mismatch"
 
+/-- Check count and semantic child size before materializing the
+Position.spread list and wrapper. With the explicit <=1024 profile cap,
+positions made by the existing spread algorithm use at most two bytes;
+charge a conservative per-entry allowance for its lists/position bytes.
+This is not a proof of compiler allocation or CPU cycles. -/
+private def prepareChildren (limits : Limits) (xs : List Data) : Work (List Value) := do
+  let some n := boundedCount limits.maxListEntries xs | throw "Portable layout child bound exceeded"
+  charge (16*(n+1))
+  let values ← xs.mapM rawValue
+  for value in values do scanned limits.depth value
+  return values
+
+private def prepareWrapper (limits : Limits) (value : Value) : Work Unit := do
+  charge 16
+  scanned limits.depth value
+
 /-- Semantic operations call the original Prelude and Lean functions,
 not an imitation of their layout/data formats. Every composite output
 is checked against the remaining shared budget before it is retained. -/
 private def execute (limits : Limits) (p : Prim) (args : List Data) : Work Data := do
   charge
   match p, args with
-  | .addNat, [.nat a,.nat b] => boundedNat limits (a+b)
+  | .addNat, [.nat a,.nat b] =>
+    unless b ≤ limits.maxNat ∧ a ≤ limits.maxNat-b do throw "Portable Nat bound exceeded"
+    boundedNat limits (a+b)
   | .lessNat, [.nat a,.nat b] => pure (.bool (decide (a<b)))
   | .equalsNat, [.nat a,.nat b] => pure (.bool (a == b))
-  | .showNat, [.nat n] => checkedText (toString n)
+  | .showNat, [.nat n] =>
+    unless n ≤ limits.maxNat do throw "Portable Nat bound exceeded"
+    charge 40
+    let digits := decimalDigits 40 n
+    chargeText limits digits
+    checkedText limits (toString n)
   | .notBool, [.bool b] => pure (.bool (!b))
   | .field, [.value v,.label id] =>
     scanned limits.depth v
     checkedValue limits (Prelude.field v id.hex)
-  | .part, [.label id] => checkedValue limits (Prelude.part id.hex)
+  | .part, [.label id] =>
+    charge 48
+    checkedValue limits (Prelude.part id.hex)
   | .count, [.value v] =>
     scanned limits.depth v
     boundedNat limits (Prelude.count v)
   | .content, [.value v] =>
     scanned limits.depth v
-    checkedText (Prelude.content v)
+    rawTextBudget limits v
+    checkedText limits (Prelude.content v)
   | .hasField, [.value v,.label id] =>
     scanned limits.depth v
     pure (.bool (Prelude.hasField v id.hex))
   | .elements, [.value v] =>
     scanned limits.depth v
-    let xs := Prelude.elements v
-    charge xs.length
-    pure (.list (xs.map .value))
+    let n := match v with
+      | .list items => items.size
+      | _ => 0
+    chargeList limits n
+    charge n
+    pure (.list ((Prelude.elements v).map .value))
   | .lengthValues, [.list xs] =>
-    charge xs.length
-    boundedNat limits xs.length
+    let some n := boundedCount limits.maxListEntries xs | throw "Portable list entry bound exceeded"
+    chargeList limits n
+    boundedNat limits n
   | .row, [.list xs] =>
-    charge xs.length
-    checkedValue limits (Prelude.row (← xs.mapM rawValue))
+    let values ← prepareChildren limits xs
+    checkedValue limits (Prelude.row values)
   | .column, [.list xs] =>
-    charge xs.length
-    checkedValue limits (Prelude.column (← xs.mapM rawValue))
+    let values ← prepareChildren limits xs
+    checkedValue limits (Prelude.column values)
   | .words, [.text s] =>
-    charge s.utf8ByteSize
+    chargeText limits s.utf8ByteSize
+    charge 16
     checkedValue limits (Prelude.words s)
   | .faint, [.text s] =>
-    charge s.utf8ByteSize
+    chargeText limits s.utf8ByteSize
+    charge 16
     checkedValue limits (Prelude.faint s)
-  | .indent, [.value v] => checkedValue limits (Prelude.indent v)
-  | .center, [.value v] => checkedValue limits (Prelude.center v)
-  | .border, [.value v] => checkedValue limits (Prelude.border v)
+  | .indent, [.value v] =>
+    prepareWrapper limits v
+    checkedValue limits (Prelude.indent v)
+  | .center, [.value v] =>
+    prepareWrapper limits v
+    checkedValue limits (Prelude.center v)
+  | .border, [.value v] =>
+    prepareWrapper limits v
+    checkedValue limits (Prelude.border v)
   | _,_ => throw "Portable IR primitive type/arity mismatch"
 
 private def eval (limits : Limits) : Nat → Env → Expr → Work Data
@@ -489,7 +629,7 @@ private def eval (limits : Limits) : Nat → Env → Expr → Work Data
     charge
     match expr with
     | .nat n => boundedNat limits n
-    | .text s => checkedText s
+    | .text s => checkedText limits s
     | .bool b => pure (.bool b)
     | .label id => pure (.label id)
     | .var id =>
@@ -505,7 +645,8 @@ private def eval (limits : Limits) : Nat → Env → Expr → Work Data
       let a ← eval limits depth env arg
       eval limits depth ((id,a)::captured) body
     | .list _ xs => do
-      charge xs.length
+      let some n := boundedCount limits.maxListEntries xs | throw "Portable list entry bound exceeded"
+      chargeList limits n
       .list <$> xs.mapM (fun x => eval limits depth env x)
     | .prim p xs => do
       let args ← xs.mapM (fun x => eval limits depth env x)
@@ -530,12 +671,15 @@ private def checkLayout (limits : Limits) (labels : List CellId) :
       let key := if id == Builtin.Layout.row then Builtin.Layout.rowChildren else Builtin.Layout.columnChildren
       exactKeys v [Kinds.isa,Kinds.function,key]
       let .list items ← needed v key | throw "Portable layout children must be a list"
+      chargeList limits items.size
       for (_, child) in items.toList do
         checkLayout limits labels depth child
     else if id == Builtin.Layout.words || id == Builtin.Layout.faint then
       let key := if id == Builtin.Layout.words then Builtin.Layout.wordsContent else Builtin.Layout.faintContent
       exactKeys v [Kinds.isa,Kinds.function,key]
-      unless ((← needed v key).text?).isSome do throw "Portable layout content must be text"
+      let content ← needed v key
+      rawTextBudget limits content
+      unless content.text?.isSome do throw "Portable layout content must be text"
     else if id == Builtin.Layout.indent || id == Builtin.Layout.center || id == Builtin.Layout.border then
       let key := if id == Builtin.Layout.indent then Builtin.Layout.indentChild
         else if id == Builtin.Layout.center then Builtin.Layout.centerChild else Builtin.Layout.borderChild
@@ -547,22 +691,48 @@ private def checkLayout (limits : Limits) (labels : List CellId) :
       unless labels.contains label do throw "Portable output targets an undeclared field"
     else throw "Unsupported portable output layout"
 
-/-- Bounded pure projection. The input, reachable evaluation work and
-output are all bounded before Node.read verifies the no-pending-jobs
-layout boundary. Exhaustion is a visible error; no compiler fallback. -/
-def Plan.evaluate (plan : Plan) (record : Value) : Except String Value := do
-  let action : Work Value := do
-    let limits := plan.limits
-    scanned limits.depth record
-    unless record.kind? == some plan.kind do throw "Portable projection record has the wrong kind"
+structure BatchResult where
+  values : List Value
+  records : Nat
+  decodeWork : Nat
+  evalWork : Nat
+
+def BatchResult.totalWork (r : BatchResult) : Nat := r.decodeWork + r.evalWork
+
+/-- Decode work is charged once to this batch; evaluator work for one
+ordered batch shares one remaining budget. Compute the closure once,
+then apply to each record. The caller gets all results in order or one
+error, never a partially accepted prefix. This is not a cross-document
+or cross-kind global budget; a future host must meter whole passes. -/
+def Plan.evaluateBatch (plan : Plan) (records : List Value) : Except String BatchResult := do
+  let limits := plan.limits
+  let some n := boundedCount limits.maxRecords records | throw "Portable batch record bound exceeded"
+  unless plan.decodeSpent ≤ limits.batchWork do throw "Portable decode/batch budget invariant violated"
+  let cap := min limits.evalWork (limits.batchWork-plan.decodeSpent)
+  let action : Work (List Value) := do
+    charge n
+    if records.isEmpty then return []
     let .closure id body env ← eval limits limits.depth [] plan.term |
       throw "Portable projection is not a function"
-    let .value result ← eval limits limits.depth ((id,.value record)::env) body |
-      throw "Portable projection did not return Value"
-    checkLayout limits plan.labels limits.depth result
-    unless (Node.read result).isSome do throw "Portable projection did not yield a static layout"
-    return result
-  let (value,_) ← action.run plan.limits.evalWork
+    records.mapM fun record => do
+      scanned limits.depth record
+      unless record.kind? == some plan.kind do throw "Portable projection record has the wrong kind"
+      let .value result ← eval limits limits.depth ((id,.value record)::env) body |
+        throw "Portable projection did not return Value"
+      checkLayout limits plan.labels limits.depth result
+      unless (Node.read result).isSome do throw "Portable projection did not yield a static layout"
+      return result
+  let (values,remain) ← action.run cap
+  unless remain ≤ cap do throw "Portable evaluation budget invariant violated"
+  let spent := cap-remain
+  unless plan.decodeSpent+spent ≤ limits.batchWork do throw "Portable aggregate budget invariant violated"
+  return ⟨values,n,plan.decodeSpent,spent⟩
+
+/-- Single record compatibility, with exactly the same batch/profile
+semantics. Product callers must not reset budget once per record. -/
+def Plan.evaluate (plan : Plan) (record : Value) : Except String Value := do
+  let batch ← plan.evaluateBatch [record]
+  let [value] := batch.values | throw "Portable singleton result invariant violated"
   return value
 
 /-- Native lowering of the same typed IR, for checked parity experiments

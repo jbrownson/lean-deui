@@ -3155,7 +3155,7 @@ private unsafe def checkComputedProjection (rt : Run.Runtime) (check : Bool → 
     check (lambdaPath.isPrefixOf path && steps.length == tail.length)
       "Portable acceptance needs actual inline source location"
     return steps
-  Spike.PortableProjectionCheck.checkActual rt edited.m.doc id functionId binder minutes
+  Spike.PortableProjectionCheck.checkActual rt edited.m.doc id functionId binder minutes gear stop
     (← localSteps addPath) (← localSteps countPath) (← localSteps fieldPath) (← localSteps partArg)
     portableLeft portableRight
   snap "computed-projection-after" edited
