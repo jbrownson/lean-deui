@@ -41,8 +41,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p portable-study-evidence
-          test "$(git rev-parse HEAD^)" = ff0af46a8a13f7ee50f9328c12d2e27ea714a382
-          test "$(git rev-parse HEAD^1^{tree})" = c5bd226d5bfa225db38eec5678182d6a0af685f8
+          test "$(git rev-parse HEAD^)" = bc3dd8445ba75389aebc981c6e2371f97b94ab73
+          test "$(git rev-parse HEAD^1^{tree})" = f31391786a3123a97f39a26812dbead430065828
           test "$(git hash-object --no-filters 'Progred/PortableProjection.lean')" = aeed5fe22ee4af44f2b20c349f107140fd346318
           test "$(git hash-object --no-filters 'Progred/Kinds.lean')" = ada9533fa7a1166508cd5c608c2b37b6accbf6c3
           test "$(git hash-object --no-filters 'Progred/Builtin.lean')" = 2b45c06417cb9e137451c3742c01a6c37a3e6a8f
@@ -50,7 +50,7 @@ jobs:
           test "$(git hash-object --no-filters 'Progred/Skinny.lean')" = 23b6f052cfde566f20970625193f107613843027
           test "$(git hash-object --no-filters 'Progred/LibraryAttach.lean')" = 9a6eb5dd3ad9ef1da50224d02d33f54c51186f0e
           test "$(git hash-object --no-filters 'Spike/PortableProjectionCheck.lean')" = becc914400bedeb6159ec19081bd358816603388
-          test "$(git hash-object --no-filters 'Spike/Play.lean')" = 26e4aed6f0283bacd5b0885ab22b9dc94070a3c1
+          test "$(git hash-object --no-filters 'Spike/Play.lean')" = f895dd9bf315844cac183658840bdaadc25a97ce
           test "$(git hash-object --no-filters 'lakefile.lean')" = 7786a7606878f207ce65a47ffba39830dafac71b
           test "$(git hash-object --no-filters 'Progred/Display.lean')" = 18ff47e1abfe62c3ad8d736b21adedebc66bd10a
           test "$(git hash-object --no-filters 'Progred/Derived/Own.lean')" = 082f3099bc0abfd4615a1fa66c180de828f3fd97
@@ -61,7 +61,7 @@ jobs:
           test "$(git hash-object --no-filters 'Progred/Menu.lean')" = 842fc33cc6849e3c83d6e0428196628401770b1b
           test "$(git hash-object --no-filters 'Progred/Boxed.lean')" = d553f9447db8ee79e0cf38a01508612180594279
           test "$(git hash-object --no-filters 'Progred/Laws.lean')" = e72da311ce742bb17d29b6504ca61a9d23354008
-          expected="$(printf '%s\n' '.github/workflows/progred-portable-projection-study.yml' 'Progred/Laws.lean')"
+          expected="$(printf '%s\n' '.github/workflows/progred-portable-projection-study.yml' 'Spike/Play.lean')"
           test "$(git diff --name-only HEAD^ HEAD | LC_ALL=C sort)" = "$expected"
           git rev-parse HEAD | tee portable-study-evidence/commit.txt
           git rev-parse HEAD^{tree} | tee portable-study-evidence/tree.txt

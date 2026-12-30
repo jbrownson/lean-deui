@@ -1457,7 +1457,7 @@ private unsafe def checkLayers (rt : Run.Runtime) (check : Bool → String → I
     let (answers, _) ← Outside.project rt run cache m now later (fun _ _ => pure ())
     return answers.map fun
       | .layer _ _ r => r
-      | .computed .. => LayerResult.failed "Unexpected whole projection"
+      | .computed .. | .portable .. | .portableFailure .. => LayerResult.failed "Unexpected whole projection"
   let initial ← render tree.m
   check ((← calls.get) == 3 && initial.all (fun
     | .ready (_ :: _) => true
