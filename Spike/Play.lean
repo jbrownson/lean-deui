@@ -6,6 +6,7 @@ import Progred.Outside
 import Spike.Script
 import Spike.Shown
 import Spike.PortableProjectionCheck
+import Spike.PortableLibraryCheck
 import Deui.WebWire
 
 /-! Plays keys through the editor with no window, printing what it would
@@ -3322,6 +3323,8 @@ private unsafe def checkComputedProjection (rt : Run.Runtime) (check : Bool → 
   check (manual.isEmpty && manualErrs.isEmpty && (← calls.get) == 0)
     "Protected owner cannot enter a deliberately supplied ordinary job"
   IO.println "Portable phase 3B native local authoring: real marker event, output parity, rapid Undo/unmark and native-refusal sentinel passed"
+  Spike.PortableLibraryCheck.checkActual marked.m.doc marked.m.library id functionId
+    (← localSteps baseArg) portableLeft portableRight (expected 35) (expected 50)
 
   -- Change only the real graph helper's literal, not either record or
   -- the kind's source reference. The old reply is no longer authority.

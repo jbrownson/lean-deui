@@ -21,6 +21,9 @@ on:
       - 'Progred/Model.lean'
       - 'Progred/Outside.lean'
       - 'Progred/Protocol.lean'
+      - 'Progred/PortableIntake.lean'
+      - 'Progred/PortableLibrary.lean'
+      - 'Spike/PortableLibraryCheck.lean'
       - 'lakefile.lean'
 permissions:
   contents: read
@@ -41,17 +44,17 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p portable-study-evidence
-          test "$(git rev-parse HEAD^)" = 90c8a1ae02e41a1a47f55b1883d43fa2373108cb
-          test "$(git rev-parse HEAD^1^{tree})" = e719eceaac2f5b7d7c5287ecb9a72edef2231228
+          test "$(git rev-parse HEAD^)" = a0f45881c5385eb1de7d019fb205dc68d67cd47d
+          test "$(git rev-parse HEAD^1^{tree})" = 61b2ab8f7abbc6d203e38687a87b71fdc534b843
           test "$(git hash-object --no-filters 'Progred/PortableProjection.lean')" = aeed5fe22ee4af44f2b20c349f107140fd346318
-          test "$(git hash-object --no-filters 'Progred/Kinds.lean')" = ada9533fa7a1166508cd5c608c2b37b6accbf6c3
-          test "$(git hash-object --no-filters 'Progred/Builtin.lean')" = 2b45c06417cb9e137451c3742c01a6c37a3e6a8f
-          test "$(git hash-object --no-filters 'Progred/PortableOwnership.lean')" = 66ba311b9444264c17cf58615f435ade35a349d9
+          test "$(git hash-object --no-filters 'Progred/Kinds.lean')" = 348662b0c0042c92e87ea25359007db7e73337e1
+          test "$(git hash-object --no-filters 'Progred/Builtin.lean')" = 2f59c8cabac7c616987aee66dfc826a311000f7e
+          test "$(git hash-object --no-filters 'Progred/PortableOwnership.lean')" = 8ca8d801e469a5cc84550ea57b4048fc1e015a07
           test "$(git hash-object --no-filters 'Progred/Skinny.lean')" = 23b6f052cfde566f20970625193f107613843027
-          test "$(git hash-object --no-filters 'Progred/LibraryAttach.lean')" = 9a6eb5dd3ad9ef1da50224d02d33f54c51186f0e
+          test "$(git hash-object --no-filters 'Progred/LibraryAttach.lean')" = 9c646086df59ee16f6d0a45a30b6484097ea2206
           test "$(git hash-object --no-filters 'Spike/PortableProjectionCheck.lean')" = becc914400bedeb6159ec19081bd358816603388
-          test "$(git hash-object --no-filters 'Spike/Play.lean')" = 02ab08ac939566eaa47de527837d2a3fae82818a
-          test "$(git hash-object --no-filters 'lakefile.lean')" = 7786a7606878f207ce65a47ffba39830dafac71b
+          test "$(git hash-object --no-filters 'Spike/Play.lean')" = 02ae5c9964d0fd26cc281b317107a53e5ca93f8e
+          test "$(git hash-object --no-filters 'lakefile.lean')" = 63e48565e8881a751b26559098b4a75f14f4eb3c
           test "$(git hash-object --no-filters 'Progred/Display.lean')" = 18ff47e1abfe62c3ad8d736b21adedebc66bd10a
           test "$(git hash-object --no-filters 'Progred/Derived/Own.lean')" = 082f3099bc0abfd4615a1fa66c180de828f3fd97
           test "$(git hash-object --no-filters 'Progred/Model.lean')" = b7f77198884ad41c023c6ca7efde554c39aa9cb3
@@ -61,7 +64,10 @@ jobs:
           test "$(git hash-object --no-filters 'Progred/Menu.lean')" = 842fc33cc6849e3c83d6e0428196628401770b1b
           test "$(git hash-object --no-filters 'Progred/Boxed.lean')" = d553f9447db8ee79e0cf38a01508612180594279
           test "$(git hash-object --no-filters 'Progred/Laws.lean')" = e72da311ce742bb17d29b6504ca61a9d23354008
-          expected="$(printf '%s\n' '.github/workflows/progred-portable-projection-study.yml' 'Spike/Play.lean')"
+          test "$(git hash-object --no-filters 'Progred/PortableIntake.lean')" = 17d7c471449520136341b03703039f44a4c6647e
+          test "$(git hash-object --no-filters 'Progred/PortableLibrary.lean')" = e3b0b4cee23ffae7595b6786dce78d59386ae71a
+          test "$(git hash-object --no-filters 'Spike/PortableLibraryCheck.lean')" = d572fdd93b4fde4832196de7690a6e4c2f1b4230
+          expected="$(printf '%s\n' '.github/workflows/progred-portable-projection-study.yml' 'Progred/Builtin.lean' 'Progred/Kinds.lean' 'Progred/LibraryAttach.lean' 'Progred/PortableIntake.lean' 'Progred/PortableLibrary.lean' 'Progred/PortableOwnership.lean' 'Spike/Play.lean' 'Spike/PortableLibraryCheck.lean' 'lakefile.lean')"
           test "$(git diff --name-only HEAD^ HEAD | LC_ALL=C sort)" = "$expected"
           git rev-parse HEAD | tee portable-study-evidence/commit.txt
           git rev-parse HEAD^{tree} | tee portable-study-evidence/tree.txt
@@ -112,6 +118,9 @@ jobs:
           grep -E '^Portable phase 3B worker timing \(ms\): ordinary ack=[0-9]+, final=[0-9]+; portable ack=[0-9]+, final=[0-9]+$' portable-study-evidence/computed-projection.log
           grep -Fx 'Portable phase 3B native local authoring: real marker event, output parity, rapid Undo/unmark and native-refusal sentinel passed' portable-study-evidence/computed-projection.log
           grep -Fx 'Portable phase 3B current answers: helper-only physical edit, stale reply refusal, exact Undo/Redo/Save/Open, unsupported owned auto evaluation exclusion, unrelated native positive passed' portable-study-evidence/computed-projection.log
+          grep -Fx 'Portable phase 4A file envelope: byte/token/depth/atom/blob/name/UTF-8/cell/identity bounds and ordinary quoted GID parity passed' portable-study-evidence/computed-projection.log
+          grep -E '^Portable phase 4A actual descriptor: [0-9]+ bytes, [0-9]+ tokens, [0-9]+ cells; exact authored closure and independent portable record outputs passed$' portable-study-evidence/computed-projection.log
+          grep -Fx 'Portable phase 4A strict descriptor negatives: canonical format, static/unknown/nested/extra/multiple/builtin/borrowed source, wrong type/draft, collision refusal passed' portable-study-evidence/computed-projection.log
           git diff --exit-code
       - uses: actions/upload-artifact@v4
         if: always()

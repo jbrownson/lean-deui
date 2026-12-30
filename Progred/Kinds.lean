@@ -54,6 +54,14 @@ def projection := cell! "873503e2e37a1722a0dd21399be9ee7f"
 ordinary graph metadata, not a launch setting or execution permission. -/
 def projectionProfile := cell! "02ef2de56c1409a85e5e45ace1828de3"
 def portableProjectionV1 := cell! "6a0256c292fce135c9caa008a066dda8"
+/-- Reserved ordinary graph descriptor and persisted reference identities.
+The descriptor carries a single exact portable source kind, never a
+compiler permission. Host validation supplies the actual source capsule. -/
+def portableLibraryDescriptor := cell! "3e8d9bc68e84244d195f22f7722944df"
+def portableLibraryRoot := cell! "4aacf18acfe234099f8483f5b8d44335"
+def portableLibraries := cell! "62ab8bf6b9aa267101beb858d68a2655"
+def portableLibraryRef := cell! "1f1a06d2f677bea2c18d33f2666df146"
+def portableLibraryPath := cell! "fb3fcfde2b12db0784fae4d70fb64713"
 /-- A parameter's type, on the parameter's definition, and what a lambda
 returns, on the lambda: Skinny expressions that are types. New here. -/
 def type_ := cell! "c66b9576e877d337b605e9dea35a2c11"

@@ -258,4 +258,117 @@ def Scope.records (s : Scope) (kind : CellId) (budget : Nat) : Except String Rec
   let (records,left) ← s.doc.cells.toList.foldlM (fun state (_,v) => one state v) start
   return ⟨records.toList,budget-left⟩
 
+/-! Exact ordinary portable library descriptors and bounded raw capsules.
+The capsule is an ownership certificate, not compiler permission or a
+promise that a projection has a supported type. The host typed intake
+checks a Plan before installation, and use checks again. -/
+
+def descriptor (seed : CellId) : Value :=
+  Value.ofKind Kinds.portableLibraryDescriptor [
+    (Kinds.projectionProfile,.cell Kinds.portableProjectionV1),
+    (Kinds.portableLibraryRoot,.cell seed)]
+
+/-- Detect the reserved envelope even if its version or shape is wrong.
+Legacy readers must not treat a renamed descriptor as ordinary code. -/
+def hasDescriptor (d : Document) : Bool :=
+  d.root.any fun root =>
+    root.kind? == some Kinds.portableLibraryDescriptor ||
+    (root.field? Kinds.portableLibraryRoot).isSome
+
+def descriptorSeed (d : Document) : Except String CellId := do
+  let some root := d.root | throw "Portable library descriptor root is missing"
+  let some (.cell seed) := root.field? Kinds.portableLibraryRoot |
+    throw "Portable library root must be an exact cell identity"
+  unless root == descriptor seed do
+    throw "Unknown, nested or malformed portable library descriptor"
+  return seed
+
+/-- Raw document work is bounded before any exact closure walk. The
+input parser separately bounds actual bytes, tokens and syntax depth
+before materializing a document. This is not a general RSS bound. -/
+def checkRawDocument (d : Document) : Except String Nat := do
+  unless d.cells.size ≤ 4096 do throw "Portable library document cell bound exceeded"
+  let action : Budget Unit := do
+    if let some root := d.root then scanValue root
+    for (_,v) in d.cells.toList do
+      spend 1
+      scanValue v
+  let (_,left) ← action.run 300000
+  unless left ≤ 300000 do throw "Portable library raw budget invariant violated"
+  return 300000-left
+
+/-- Private exact immutable raw source. No graph field, native lowering,
+ambient library or arbitrary caller can supply its constructor. -/
+structure OwnedLibrary where
+  private mk ::
+  private seed : CellId
+  private definitions : Library
+  deriving DecidableEq
+
+def OwnedLibrary.kind (s : OwnedLibrary) : CellId := s.seed
+
+def OwnedLibrary.cells (s : OwnedLibrary) : Library := s.definitions
+
+def OwnedLibrary.source (s : OwnedLibrary) : Document :=
+  {cells := s.definitions.foldl (fun cells (id,value) => cells.insert id value)
+    ({} : Std.ExtTreeMap CellId Value)}
+
+private def ownedExact (seed : CellId) (all reached : Library) : Except String OwnedLibrary :=
+  if all = reached then .ok ⟨seed,all⟩
+  else .error "Portable library must contain exactly the selected kind's complete reachable closure"
+
+private theorem ownedExact_cells (seed : CellId) (all reached : Library) (owned : OwnedLibrary)
+    (h : ownedExact seed all reached = .ok owned) :
+    owned.kind = seed ∧ owned.cells = all ∧ all = reached := by
+  unfold ownedExact at h
+  split at h
+  · rename_i same
+    cases h
+    exact ⟨rfl,rfl,same⟩
+  · contradiction
+
+mutual
+private def librarySourceData : Value → Bool
+  | .cell _ | .blob _ => true
+  | .list xs => librarySourceItems xs
+  | .record fields =>
+    let k := (Value.record fields).kind?
+    !(k == some Kinds.portableLibraryDescriptor || k == some Kinds.portableLibraryRef ||
+      (fields.get? Kinds.portableLibraryRoot).isSome ||
+      (fields.get? Kinds.portableLibraries).isSome ||
+      (fields.get? Kinds.libraries).isSome || (fields.get? Kinds.staticLibraries).isSome ||
+      (k != some Kinds.def_ && (fields.get? Kinds.projectionProfile).isSome)) &&
+      librarySourceFields fields
+
+private def librarySourceItems {allows : Position → Prop} : Items allows → Bool
+  | .nil => true
+  | .cons _ _ v rest => librarySourceData v && librarySourceItems rest
+
+private def librarySourceFields {allows : CellId → Prop} : Fields allows → Bool
+  | .nil => true
+  | .cons _ _ v rest => librarySourceData v && librarySourceFields rest
+end
+
+/-- A source capsule accepts one marked actual root kind and exactly
+its local raw closure. An extra dormant definition, nested descriptor,
+unknown profile, unresolved reference or builtin collision is not
+permission. Typed acceptance belongs to the separate portable intake. -/
+def certifyDescriptor (d : Document) : Except String OwnedLibrary := do
+  let seed ← descriptorSeed d
+  let _ ← checkRawDocument d
+  let all := Library.ofDocument d
+  let reserved := Builtin.library.foldl (fun ids entry => ids.insert entry.1)
+    ({} : Std.TreeSet CellId)
+  for (id,v) in all do
+    if reserved.contains id then throw s!"Portable library cell {id.short} collides with a builtin"
+    unless librarySourceData v do
+      throw "Nested portable library descriptor, reference or dependency is not source data"
+  let scope := classify d Builtin.library
+  if let some e := scope.problem then throw e
+  unless scope.snapshots.length == 1 do throw "Portable library requires one actual marked kind"
+  let some source := scope.snapshot? seed |
+    throw "Portable library root is not the marked kind"
+  if let some e := source.problem then throw e
+  ownedExact seed all (Library.ofDocument source.source)
+
 end Progred.PortableOwnership
