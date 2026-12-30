@@ -50,8 +50,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p portable-study-evidence
-          test "$(git rev-parse HEAD^)" = 982e8e429b00f81315b3407b25ec4b4b16f51ded
-          test "$(git rev-parse HEAD^1^{tree})" = 4ec8a85f66c24a24797e8f36ef6d30d789e9fd2a
+          test "$(git rev-parse HEAD^)" = 9d1441bc5e2c6e66c292ea65cbd71243eff8f94a
+          test "$(git rev-parse HEAD^1^{tree})" = 59beba03ac3460fc17c564c09cdedebc21e562ed
           test "$(git hash-object --no-filters 'Progred/PortableProjection.lean')" = aeed5fe22ee4af44f2b20c349f107140fd346318
           test "$(git hash-object --no-filters 'Progred/Kinds.lean')" = 348662b0c0042c92e87ea25359007db7e73337e1
           test "$(git hash-object --no-filters 'Progred/Builtin.lean')" = 2f59c8cabac7c616987aee66dfc826a311000f7e
@@ -79,7 +79,7 @@ jobs:
           test "$(git hash-object --no-filters 'Progred/NativeCheck.lean')" = 79388370901e8c9c151dc7909757ac1d7dd09f8c
           test "$(git hash-object --no-filters 'Progred/NativeEquationSwap.lean')" = b35d69b42edb26badd9933d6bebe5538d88f6cfd
           test "$(git hash-object --no-filters 'Progred/Graph.lean')" = 8138fe61cf228b51f816f3eb4067fcb5b5eaa5ab
-          expected="$(printf '%s\n' '.github/workflows/progred-portable-projection-study.yml' 'Spike/Play.lean')"
+          expected="$(printf '%s\n' '.github/workflows/progred-portable-projection-study.yml')"
           test "$(git diff --name-only HEAD^ HEAD | LC_ALL=C sort)" = "$expected"
           git rev-parse HEAD | tee portable-study-evidence/commit.txt
           git rev-parse HEAD^{tree} | tee portable-study-evidence/tree.txt
@@ -119,7 +119,8 @@ jobs:
           set -euo pipefail
           start=$SECONDS
           rc=0
-          .lake/build/bin/progred_play computed-projection-test .lake/build/portable-crossdoc-evidence 2>&1 | tee portable-study-evidence/computed-projection.log || rc=$?
+          .lake/build/bin/progred_play computed-projection-test .lake/build/portable-crossdoc-evidence 2>portable-study-evidence/computed-projection.stderr.log | tee portable-study-evidence/computed-projection.log || rc=$?
+          cat portable-study-evidence/computed-projection.stderr.log >&2
           printf 'Native computed projection: %s seconds, status %s\n' "$((SECONDS-start))" "$rc" | tee portable-study-evidence/test-time.txt
           test "$rc" = 0
           grep -Fx 'Portable phase 3A ownership/guard: exact closure and invalid source ownership, direct/indirect native refusal, passive labels, unrelated native positive, legacy/inline and static rejection passed' portable-study-evidence/computed-projection.log
