@@ -1093,7 +1093,7 @@ private theorem setPortableProjection_valid (r : Model.Reading) (m : Model) (ena
   | some target =>
     simp only
     let path := target.path ++ [.key Kinds.projectionProfile]
-    let edit := if enable then Write.set path (.cell Kinds.portableProjectionV1) else Write.delete path
+    let edit : Model.Write := if enable then .set path (.cell Kinds.portableProjectionV1) else .delete path
     cases hw : m.write [edit] with
     | none =>
       simp [edit, path, hw] at *

@@ -41,8 +41,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p portable-study-evidence
-          test "$(git rev-parse HEAD^)" = 9687a2d103107a0d0c5618e928bb5c4d84f49e4d
-          test "$(git rev-parse HEAD^1^{tree})" = 48fa6fdfa4a8603a234d2a428804652d33136ab6
+          test "$(git rev-parse HEAD^)" = ff0af46a8a13f7ee50f9328c12d2e27ea714a382
+          test "$(git rev-parse HEAD^1^{tree})" = c5bd226d5bfa225db38eec5678182d6a0af685f8
           test "$(git hash-object --no-filters 'Progred/PortableProjection.lean')" = aeed5fe22ee4af44f2b20c349f107140fd346318
           test "$(git hash-object --no-filters 'Progred/Kinds.lean')" = ada9533fa7a1166508cd5c608c2b37b6accbf6c3
           test "$(git hash-object --no-filters 'Progred/Builtin.lean')" = 2b45c06417cb9e137451c3742c01a6c37a3e6a8f
@@ -60,8 +60,8 @@ jobs:
           test "$(git hash-object --no-filters 'Progred/Editing.lean')" = cd17581d1d56d9acf9b369fd970f27bd8f73cc4e
           test "$(git hash-object --no-filters 'Progred/Menu.lean')" = 842fc33cc6849e3c83d6e0428196628401770b1b
           test "$(git hash-object --no-filters 'Progred/Boxed.lean')" = d553f9447db8ee79e0cf38a01508612180594279
-          test "$(git hash-object --no-filters 'Progred/Laws.lean')" = 675c211c2630687675d314735ac427df45251e23
-          expected="$(printf '%s\n' '.github/workflows/progred-portable-projection-study.yml' 'Progred/Boxed.lean' 'Progred/Derived/Own.lean' 'Progred/Display.lean' 'Progred/Editing.lean' 'Progred/Laws.lean' 'Progred/Menu.lean' 'Progred/Model.lean' 'Progred/Outside.lean' 'Progred/PortableOwnership.lean' 'Progred/Protocol.lean' 'Spike/Play.lean')"
+          test "$(git hash-object --no-filters 'Progred/Laws.lean')" = e72da311ce742bb17d29b6504ca61a9d23354008
+          expected="$(printf '%s\n' '.github/workflows/progred-portable-projection-study.yml' 'Progred/Laws.lean')"
           test "$(git diff --name-only HEAD^ HEAD | LC_ALL=C sort)" = "$expected"
           git rev-parse HEAD | tee portable-study-evidence/commit.txt
           git rev-parse HEAD^{tree} | tee portable-study-evidence/tree.txt
