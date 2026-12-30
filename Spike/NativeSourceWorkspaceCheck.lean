@@ -2964,7 +2964,7 @@ private unsafe def followCheckedDefinition (give : Outside.Effects)
   let invalid := {report with term := report.term.map fun t =>
     {t with definition := some {expected with anchor := t.request.anchor}}}
   check ((Graph.checkedDefinitionRow? checked.m invalid).isNone &&
-    (CheckReport.fromWire (CheckReport.toWire invalid)).isError)
+    ((CheckReport.fromWire (CheckReport.toWire invalid)) matches .error _))
     "A malformed self-link became an actual destination"
   if !expected.localBinder then
     let invalidOwner := {report with term := report.term.map fun t =>
