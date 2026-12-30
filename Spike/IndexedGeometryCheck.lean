@@ -259,9 +259,10 @@ def run : IO Unit := do
     "An authored path has a nonfinite tool target."
   let emptyRow := Producer.capture sourceA
     (worldSweepGroup axisA.direction (.ok [[]]) 1.5)
-  expectError (IndexedGeometry.review (some profile) [{s with tree :=
-    fixtureTree emptyRow b, bindings := [{bindingA with intents :=
-      [boundary "entry" "retract"]},bindingB]}]) "Empty authored stroke requires explicit removal"
+  let emptyBinding := { bindingA with intents := [boundary "entry" "retract"] }
+  let emptySetup := { s with tree := fixtureTree emptyRow b, bindings := [emptyBinding,bindingB] }
+  expectError (IndexedGeometry.review (some profile) [emptySetup])
+    "Empty authored stroke requires explicit removal"
   IO.println "Refused missing/unreachable/ambiguous profile, reflected/nonfinite/out-of-bound transforms, units, mount, ordering, tool/row/intent gaps."
 
 end Progred.IndexedGeometryChecks

@@ -19,12 +19,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          base=555f689389324d1be95ca8ef051707885a112763
+          base=2d46086c04334962d0d4491e4c92eef1647e23b1
           test "$(git rev-list --parents -n1 HEAD)" = "$(git rev-parse HEAD) $base"
-          test "$(git rev-parse "$base^{tree}")" = 21addb0b2d3461179bb8b7c26c9fb1faf05d05d0
-          diff -u <(printf 'A\t%s\n' '.github/workflows/progred-indexed-geometry-pure-native.yml' 'Progred/IndexedGeometry.lean' 'Spike/IndexedGeometryCheck.lean') <(git diff --name-status --no-renames "$base" HEAD | LC_ALL=C sort)
+          test "$(git rev-parse "$base^{tree}")" = a9a1b462d22d946ca1045a00522c569df61b2d61
+          diff -u <(printf 'M\t%s\n' '.github/workflows/progred-indexed-geometry-pure-native.yml' 'Spike/IndexedGeometryCheck.lean') <(git diff --name-status --no-renames "$base" HEAD | LC_ALL=C sort)
           test "$(git rev-parse HEAD:Progred/IndexedGeometry.lean)" = 6d3cd6c0b57ae4488cfb99268876ffc5466a3273
-          test "$(git rev-parse HEAD:Spike/IndexedGeometryCheck.lean)" = c2e1cf4bf56bc9937c9aceaa39549d237802118e
+          test "$(git rev-parse HEAD:Spike/IndexedGeometryCheck.lean)" = db8456327ffb17eeb53d7e4ea9e21cd78fd561ac
           test "$(git hash-object lakefile.lean)" = 0a2550871838c4208dca50f08a5eee49f03dfa44
           test "$(git hash-object Progred/Toolpaths.lean.gid)" = 1b990f128c1c533314ffd3dac2dc616eb39a038e
           test ! -e Progred/Toolpaths.lean
