@@ -345,6 +345,28 @@ def termSummary (m : Model) (report : CheckReport) : String :=
   | some _,none => " · Term inspection expired; check again"
   | _,some t => " · " ++ (if t.state.isSome then "Checked term context" else "Exact term context unavailable")
 
+/-- Read-only link from a current checked use to its exact stored target.
+A local binding uses the source-backed field; a same-module declaration
+opens the canonical structured reading view, after verifying the exact
+identifier anchor in it. Never open an external module or infer a target
+from a label. Existing text editing guards are untouched. -/
+def checkedDefinitionRow? (m : Model) (report : CheckReport) : Option Row := do
+  let t ← currentTerm? m report
+  let state ← t.state
+  let destination ← t.definition
+  guard (!state.binder && destination.anchor != t.request.anchor &&
+    (!destination.localBinder || destination.owner == t.request.owner))
+  discard <| LeanData.editableSpellingInCommand? m.doc t.request.owner t.request.anchor
+  let canonical ← sourceDeclaration? m destination.owner
+  let path ← LeanData.editableSpellingInCommand? m.doc destination.owner destination.anchor
+  let place ← m.doc.location? path
+  guard (canonical.path.isPrefixOf path && place.start == .cell destination.owner)
+  let spelling ← (m.doc.at? path).bind Value.text?
+  let target : Display.Focus := if destination.localBinder then ⟨path,place⟩ else canonical
+  return ⟨if destination.localBinder then "Go to binding" else "Go to declaration",
+    spelling ++ (if destination.localBinder then " · local binding" else " · this module"),
+    .openDefinition target,some destination.owner⟩
+
 def checkedTermRows (m : Model) (report : CheckReport) : List Row := Id.run do
   let some t := currentTerm? m report | return []
   let some state := t.state |
@@ -359,7 +381,7 @@ def checkedTermRows (m : Model) (report : CheckReport) : List Row := Id.run do
   let lines := typeLines.tail ++ expectedLines ++ contextLines ++
     (if state.truncated then ["Some context or text omitted"] else [])
   return [⟨primary,heading,.messageLine,none⟩] ++
-    lines.map (fun line => ⟨line,"",.messageLine,none⟩) ++
+    (checkedDefinitionRow? m report).toList ++ lines.map (fun line => ⟨line,"",.messageLine,none⟩) ++
     [⟨"Copy checked context","Snapshot",.copy (String.intercalate "\n" (primary :: lines)),none⟩]
 
 def tacticAt? (m : Model) (report : CheckReport) (index : Nat) : Option TacticState := do

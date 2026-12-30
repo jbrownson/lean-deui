@@ -2888,13 +2888,14 @@ unsafe def sequencesOnly (root outPath : String) (splice : Option String := none
 
 /-- Actual live text link, no synthesized UI selection. -/
 private unsafe def selectTermToken (give : Outside.Effects) (start : Boxed.Window)
-    (declaration spelling : String) : IO (Boxed.Window × CellId) := do
+    (declaration spelling : String) (occurrence : Nat := 0) : IO (Boxed.Window × CellId) := do
   let some entry := outlineEntry? start declaration | throw (IO.userError s!"Missing term declaration {declaration}")
   let view ← focusEntry give start entry
   let paths ← get (LeanAuthoritative.editablePaths view.m.doc)
-  let some (anchor,_,path) := paths.find? (fun (_,owner,p) =>
-    owner == entry.path && view.m.doc.at? p == some (.text spelling)) |
-    throw (IO.userError s!"No actual scalar spelling {spelling}")
+  let matches := paths.filter (fun (_,owner,p) =>
+    owner == entry.path && view.m.doc.at? p == some (.text spelling))
+  let some (anchor,_,path) := matches[occurrence]? |
+    throw (IO.userError s!"No actual scalar spelling {spelling} at occurrence {occurrence}")
   let mut target := none
   for (base,piece) in view.presented.placed do
     for (mark,origin,room) in piece.fitted.placed.rooms do
@@ -2930,6 +2931,62 @@ private unsafe def checkedTerm (give : Outside.Effects) (w : Boxed.Window) (anch
     rows.any (·.name == state.spelling ++ " : " ++ (state.type.splitOn "\n").headD "")) "Actual term type/context not displayed"
   return (checked,report,state)
 
+private def knownCell (hex : String) : IO CellId := do
+  let some id := CellId.ofHex? hex | throw (IO.userError "Bad pinned actual source identity")
+  return id
+
+/-- Use the ordinary browser row and Back, checking the actual canonical
+destination rather than merely that a row or matching spelling exists. -/
+private unsafe def followCheckedDefinition (give : Outside.Effects)
+    (selected checked : Boxed.Window) (report : CheckReport) (expected : TermDefinition) :
+    IO (Boxed.Window × Boxed.Window) := do
+  let some actual := report.term.bind (·.definition) |
+    throw (IO.userError "Checked use has no resolved source anchor")
+  check (actual == expected) "Compiler reference reached the wrong source identity"
+  let some spelling := LeanData.activeEditableSpelling? checked.m.doc expected.anchor |
+    throw (IO.userError "Expected exact active target spelling")
+  let some canonical := Graph.sourceDeclaration? checked.m expected.owner |
+    throw (IO.userError "Expected exact active declaring command")
+  let some place := checked.m.doc.location? spelling |
+    throw (IO.userError "Expected exact target location")
+  let target : Display.Focus := if expected.localBinder then ⟨spelling,place⟩ else canonical
+  let b ← browser checked
+  let rows := checked.m.browseRows b
+  let label := if expected.localBinder then "Go to binding" else "Go to declaration"
+  let some rowIndex := rows.findIdx? (·.name == label) |
+    throw (IO.userError "Actual resolved source row absent")
+  let .openDefinition offered := rows[rowIndex]!.target |
+    throw (IO.userError "Source row did not carry a real focus")
+  check (offered == target) "Source row inferred a different location"
+  -- A forged self-link cannot acquire a navigation row, even if the
+  -- displayed term type agrees.
+  let invalid := {report with term := report.term.map fun t =>
+    {t with definition := some {expected with anchor := t.request.anchor}}}
+  check ((Graph.checkedDefinitionRow? checked.m invalid).isNone &&
+    (CheckReport.fromWire (CheckReport.toWire invalid)).isError)
+    "A malformed self-link became an actual destination"
+  if !expected.localBinder then
+    let invalidOwner := {report with term := report.term.map fun t =>
+      {t with definition := some {expected with owner := t.request.owner}}}
+    check ((Graph.checkedDefinitionRow? checked.m invalidOwner).isNone)
+      "A valid anchor paired with the wrong active command gained a link"
+  let some text := (checked.m.doc.at? spelling).bind Value.text? |
+    throw (IO.userError "Missing real target text")
+  let followed ← click give checked (.prompt (Model.browserRow + rowIndex))
+  check (followed.m.prompt.isNone && followed.m.focus == some target &&
+    followed.m.documentRevision == selected.m.documentRevision &&
+    followed.m.file == selected.m.file && followed.m.stepsFromSave == selected.m.stepsFromSave)
+    "Following a reference did not open its exact native destination"
+  sameReading selected followed
+  check ((sourceRows followed).any (·.contains text)) "Exact destination text not visible in actual scene"
+  checkWindow followed
+  let backed ← play give followed "<c-[>"
+  check (sameExportState selected.m backed.m &&
+    backed.m.trail.map (fun v => (v.focus,v.selection)) ==
+      selected.m.trail.map (fun v => (v.focus,v.selection)))
+    "Back did not return to the original source use and reading trail"
+  return (followed,backed)
+
 unsafe def termContextOnly (root outPath : String) : IO Unit := do
   let out := System.FilePath.mk outPath
   IO.FS.createDirAll out
@@ -2943,13 +3000,17 @@ unsafe def termContextOnly (root outPath : String) : IO Unit := do
   let initial := (← Outside.given give initial).1.sent
   let scrubPath := ws.root / "Progred/Scrub.lean.gid"
   let completionPath := ws.root / "Progred/Completion.lean.gid"
+  let toolsPath := ws.root / "Progred/Toolpaths.lean.gid"
   let scrubBytes ← IO.FS.readBinFile scrubPath
   let completionBytes ← IO.FS.readBinFile completionPath
+  let toolsBytes ← IO.FS.readBinFile toolsPath
   let scrub ← savedSequence give initial scrubPath
   let (selected,anchor) ← selectTermToken give scrub "def gain" "48"
   let (checked,report,state) ← checkedTerm give selected anchor
-  check (state.type == "Float" && !state.binder && state.locals.contains "y : Float")
-    "Actual Scrub.gain numeric term did not have Float type and y context"
+  check (state.type == "Float" && !state.binder && state.locals.contains "y : Float" &&
+    (report.term.bind (·.definition)).isNone &&
+    (Graph.checkedDefinitionRow? checked.m report).isNone)
+    "Actual Scrub.gain numeric term did not have Float type and y context, or gained a false source link"
   snap out "term-scrub" checked
   IO.FS.writeFile (out / "term-scrub-report.json") (CheckReport.toWire report).compress
   let ready ← play give (← play give checked "<esc>") "<c-[>"
@@ -2961,7 +3022,8 @@ unsafe def termContextOnly (root outPath : String) : IO Unit := do
     throw (IO.userError "Missing ambiguous term report")
   let some inspection := Graph.currentTerm? unavailable.m ambiguousReport |
     throw (IO.userError "Missing unavailable compiler context")
-  check (inspection.request.anchor == anchor && inspection.state.isNone &&
+  check (inspection.request.anchor == anchor && inspection.state.isNone && inspection.definition.isNone &&
+    (Graph.checkedDefinitionRow? unavailable.m ambiguousReport).isNone &&
     inspection.problem.any (·.contains "Multiple elaborated interpretations"))
     "Ambiguous genuine term info was silently chosen"
   snap out "term-ambiguous" unavailable
@@ -2969,14 +3031,76 @@ unsafe def termContextOnly (root outPath : String) : IO Unit := do
   let completion ← savedSequence give ready completionPath
   let (selected,anchor) ← selectTermToken give completion "def enclosing" "path"
   let (checked,report,state) ← checkedTerm give selected anchor
-  check (state.type == "Path" && state.binder && state.locals.contains "m : Model")
-    "Actual Completion.enclosing binder context missing"
+  check (state.type == "Path" && state.binder && state.locals.contains "m : Model" &&
+    (report.term.bind (·.definition)).isNone)
+    "Actual Completion.enclosing binder context missing, or binder gained a self-link"
   snap out "term-completion" checked
   IO.FS.writeFile (out / "term-completion-report.json") (CheckReport.toWire report).compress
   let ready ← play give (← play give checked "<esc>") "<c-[>"
+  let tools ← savedSequence give ready toolsPath
+  -- These are actual source anchors in the saved implementation module:
+  -- the use in the definition body, not its same-spelled parameter.
+  let (selected,anchor) ← selectTermToken give tools "def removeSweeps" "stock" 1
+  check (anchor == (← knownCell "1b8a440323d0a8376454d22a10bf4c9e")) "Wrong actual stock use"
+  let stockDefinition : TermDefinition := ⟨← knownCell "07c0699a6bc83e635d3a5635fca42720",
+    ← knownCell "0adeacea9022083a5edacc0e377e6328",true⟩
+  let (checked,report,_) ← checkedTerm give selected anchor
+  snap out "term-toolpaths-stock-use" checked
+  IO.FS.writeFile (out / "term-toolpaths-stock-report.json") (CheckReport.toWire report).compress
+  let (binding,backed) ← followCheckedDefinition give selected checked report stockDefinition
+  snap out "term-toolpaths-stock-binding" binding
+  let ready ← play give backed "<c-[>"
+  let (selected,anchor) ← selectTermToken give ready "def removeSweeps" "sweptVolume"
+  check (anchor == (← knownCell "ad970910f86f15f3ca8f27e55178e35d")) "Wrong actual swept-volume use"
+  let volumeDefinition : TermDefinition := ⟨← knownCell "994d7dcdb2cd7701c749303d15a1b977",
+    ← knownCell "f23899be7eced48356a28086e40acf09",false⟩
+  let (checked,report,_) ← checkedTerm give selected anchor
+  snap out "term-toolpaths-volume-use" checked
+  IO.FS.writeFile (out / "term-toolpaths-volume-report.json") (CheckReport.toWire report).compress
+  let (declared,backed) ← followCheckedDefinition give selected checked report volumeDefinition
+  snap out "term-toolpaths-volume-declaration" declared
+  let ready ← play give backed "<c-[>"
   let mathPath := ws.root / "examples/TermContextMath.lean"
   let original ← IO.FS.readBinFile mathPath
   let math ← importNumericSource give ready mathPath.toString
+  -- The scoped variable and actual local binder spell the same. Only the
+  -- inner binder in the genuine declaration is an eligible destination.
+  let some localEntry := outlineEntry? math "def localShadow" |
+    throw (IO.userError "Missing actual shadowing declaration")
+  let paths ← get (LeanAuthoritative.editablePaths math.m.doc)
+  let [(localAnchor,_,_), (localUse,_,_)] := paths.filter (fun (_,owner,p) =>
+    owner == localEntry.path && math.m.doc.at? p == some (.text "x")) |
+    throw (IO.userError "Missing two original shadowed binder/use occurrences")
+  let (selected,anchor) ← selectTermToken give math "def localShadow" "x" 1
+  check (anchor == localUse && localAnchor != localUse) "Wrong actual shadowed use"
+  let (checked,report,_) ← checkedTerm give selected anchor
+  let (binding,backed) ← followCheckedDefinition give selected checked report ⟨localEntry.id,localAnchor,true⟩
+  snap out "term-shadowed-local-binding" binding
+  IO.FS.writeFile (out / "term-shadowed-local-report.json") (CheckReport.toWire report).compress
+  let ready ← play give backed "<c-[>"
+  -- Two namespace declarations have identical displayed headings. The
+  -- source fixture's ordered inner declaration is the independent oracle;
+  -- the product uses only the compiler identity, not this label.
+  let [outer,inner] := (Graph.outline ready.m).filter (·.name == "def shared") |
+    throw (IO.userError "Missing two distinct same-spelling declarations")
+  let some outerId := outer.cell | throw (IO.userError "Outer declaration has no identity")
+  let some innerId := inner.cell | throw (IO.userError "Inner declaration has no identity")
+  let .openDefinition innerFocus := inner.target | throw (IO.userError "No inner source occurrence")
+  let [(innerAnchor,_,_)] := paths.filter (fun (_,owner,p) =>
+    owner == innerFocus.path && math.m.doc.at? p == some (.text "shared")) |
+    throw (IO.userError "Missing actual inner declaration name anchor")
+  check (outerId != innerId) "Shadow declarations share a graph identity"
+  let (selected,anchor) ← selectTermToken give ready "def chosen" "shared"
+  let (checked,shadowReport,_) ← checkedTerm give selected anchor
+  let (declared,backed) ← followCheckedDefinition give selected checked shadowReport ⟨innerId,innerAnchor,false⟩
+  snap out "term-shadowed-namespace-declaration" declared
+  IO.FS.writeFile (out / "term-shadowed-namespace-report.json") (CheckReport.toWire shadowReport).compress
+  let ready ← play give backed "<c-[>"
+  let (selected,anchor) ← selectTermToken give ready "def importedType" "Nat"
+  let (checked,report,_) ← checkedTerm give selected anchor
+  check ((report.term.bind (·.definition)).isNone && (Graph.checkedDefinitionRow? checked.m report).isNone)
+    "Imported constant acquired a fabricated same-module source link"
+  let math ← play give (← play give checked "<esc>") "<c-[>"
   let (selected,anchor) ← selectTermToken give math "def keep" "v"
   let (checked,dependent,depState) ← checkedTerm give selected anchor
   check (depState.type == "Fin (n + 1)" && depState.binder && depState.locals.contains "n : Nat")
@@ -2991,15 +3115,24 @@ unsafe def termContextOnly (root outPath : String) : IO Unit := do
   IO.FS.writeFile (out / "term-math-report.json") (CheckReport.toWire report).compress
   let ready ← play give (← play give checked "<esc>") "<c-[>"
   let (edited,_,_) ← editNumericSource give ready "def area" "2" "3"
-  check ((Graph.currentTerm? edited.m report).isNone && (Graph.checkedTermRows edited.m report).isEmpty)
-    "Edited graph exposed stale checked term context"
+  check ((Graph.currentTerm? edited.m report).isNone && (Graph.checkedTermRows edited.m report).isEmpty &&
+    (Graph.currentTerm? edited.m shadowReport).isNone &&
+    (Graph.checkedDefinitionRow? edited.m shadowReport).isNone)
+    "Edited graph exposed stale checked term context or definition link"
   let card ← play give edited "<c-s-k>"
   let failed ← click give card (.prompt Model.browserRow)
   let .checkResults bad := (← browser failed).view | throw (IO.userError "Missing invalid edit report")
   check (!bad.checked && bad.term.isNone) "Invalid proof reported checked term context"
   let restored ← play give (← play give failed "<esc>") "<c-z>"
-  check (sameDoc restored.m.doc math.m.doc && (Graph.currentTerm? restored.m report).isNone)
-    "Undo revived stale context or changed graph"
+  check (sameDoc restored.m.doc math.m.doc && (Graph.currentTerm? restored.m report).isNone &&
+    (Graph.checkedDefinitionRow? restored.m shadowReport).isNone)
+    "Undo revived stale context/definition or changed graph"
+  let redone ← play give restored "<c-y>"
+  check (!sameDoc redone.m.doc math.m.doc && (Graph.checkedDefinitionRow? redone.m shadowReport).isNone)
+    "Redo revived a stale definition link"
+  let restored ← play give redone "<c-z>"
+  check (sameDoc restored.m.doc math.m.doc && (Graph.checkedDefinitionRow? restored.m shadowReport).isNone)
+    "Undo after Redo revived a stale definition link"
   let ready ← play give restored "<c-[>"
   let (selected,anchor) ← selectTermToken give ready "def area" "2"
   let (checked,fresh,again) ← checkedTerm give selected anchor
@@ -3007,10 +3140,18 @@ unsafe def termContextOnly (root outPath : String) : IO Unit := do
     (← get (LeanData.exportBytes checked.m.doc)) == original.data.toList &&
     (← IO.FS.readBinFile mathPath) == original &&
     (← IO.FS.readBinFile scrubPath) == scrubBytes &&
-    (← IO.FS.readBinFile completionPath) == completionBytes)
+    (← IO.FS.readBinFile completionPath) == completionBytes &&
+    (← IO.FS.readBinFile toolsPath) == toolsBytes)
     "Fresh checked context after Undo failed exact bytes or identity"
+  let ready ← play give (← play give checked "<esc>") "<c-[>"
+  let (selected,anchor) ← selectTermToken give ready "def chosen" "shared"
+  let (checked,renewed,_) ← checkedTerm give selected anchor
+  check ((renewed.term.bind (·.definition)) == some ⟨innerId,innerAnchor,false⟩ &&
+    renewed.term.map (·.request.nonce) != shadowReport.term.map (·.request.nonce) &&
+    (Graph.checkedDefinitionRow? checked.m renewed).isSome)
+    "Fresh checked source link not restored after Undo/Redo"
   IO.FS.writeFile (out / "term-context-verified.txt") "true\n"
-  IO.println "Actual native Scrub Float term, Completion Path binder, Nat term context, invalid proof/no context, stale edit/Undo and exact recheck all passed"
+  IO.println "Actual native toolpaths binding and declaration source navigation, local and namespace shadowing, external/unlinked and ambiguous/stale guards, Back, exact context and bytes all passed"
 
 /-- Isolate one ordinary source open through the actual native AsyncEval
     host, without retaining earlier source documents in a regression stack. -/

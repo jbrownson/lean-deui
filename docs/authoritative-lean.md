@@ -308,9 +308,20 @@ The existing proof-state check still works when a declaration itself is
 focused. Current coverage is editable scalar identifiers and numbers,
 not arbitrary rendered expressions or all custom syntax. Compiler
 implementation details are omitted from the local context and bounded
-output is marked. The displayed check report is read-only; editing or
-Undo requires a fresh check, and failed checks show no term context.
-The graph, Save state and source bytes remain unchanged.
+output is marked. When an exact selected identifier use resolves to one original active
+source anchor in this checked module, the result also offers **Go to
+binding** or **Go to declaration**. A local binder link follows Lean's
+actual reference identity and binder aliases within the selected command
+to the existing source-backed field. A same-module constant opens its
+canonical structured declaration after validating its identifier anchor.
+Back returns to the exact source use. Imported/external definitions,
+generated or unanchored syntax, numeric terms, self-links, conflicting
+binder observations and exhausted inspection budgets have no invented
+destination. This uses the existing explicit trusted check, not
+automatic elaboration or a new source-editor mode. The displayed check
+report is read-only; editing or Undo/Redo requires a fresh check, and
+failed checks show no term context. The graph, Save state, history and
+source bytes remain unchanged.
 
 ## Optional compact GID text
 

@@ -144,16 +144,33 @@ private def readTermState (j : Json) : Except String TermState := do
   return ⟨spelling,type,expected,← (← j.getObjVal? "binder").getBool?,
     ← items.toList.mapM readTermText,total,truncated⟩
 
+private def termDefinitionJson (d : TermDefinition) : Json :=
+  Json.mkObj [("owner",toJson d.owner.hex),("anchor",toJson d.anchor.hex),
+    ("localBinder",toJson d.localBinder)]
+
+private def readTermDefinition (j : Json) : Except String TermDefinition := do
+  return ⟨← readCell (← j.getObjVal? "owner"),← readCell (← j.getObjVal? "anchor"),
+    ← (← j.getObjVal? "localBinder").getBool?⟩
+
 private def termJson (t : TermInspection) : Json :=
   Json.mkObj [("request",termRequestJson t.request),("state",optionJson termStateJson t.state),
-    ("problem",optionJson toJson t.problem)]
+    ("problem",optionJson toJson t.problem),("definition",optionJson termDefinitionJson t.definition)]
 
 private def readTerm (j : Json) : Except String TermInspection := do
   let request ← readTermRequest (← j.getObjVal? "request")
   let state ← readOption readTermState (← j.getObjVal? "state")
   let problem ← readOption boundedText (← j.getObjVal? "problem")
+  -- An older ephemeral report has no definition field. A present malformed
+  -- field is not silently ignored.
+  let definition ← match j.getObjVal? "definition" with
+    | .ok value => readOption readTermDefinition value
+    | .error _ => pure none
   unless state.isSome != problem.isSome do throw "Malformed term inspection availability"
-  return ⟨request,state,problem⟩
+  if let some d := definition then
+    unless state.any (fun s => !s.binder) && d.anchor != request.anchor &&
+        (!d.localBinder || d.owner == request.owner) do
+      throw "Malformed term definition target"
+  return ⟨request,state,problem,definition⟩
 
 def toWire (r : CheckReport) : Json :=
   Json.mkObj [("schema",toJson "ProgredCheck/1"),("checked",toJson r.checked),

@@ -626,6 +626,27 @@ def activeEditableSpelling? (doc : Document) (anchor : CellId) : Option Path := 
   let [path] := active.flatMap Prod.snd | none
   return path
 
+/-- An owner-scoped read target in an already checked immutable snapshot.
+The worker verified the whole source plan. Revalidate its active command
+and exact unique local anchor at presentation without rescanning every
+command whenever the checked report is drawn. This is not edit authority:
+ordinary source text links still use the complete active-anchor guard. -/
+def editableSpellingInCommand? (doc : Document) (owner anchor : CellId) : Option Path := do
+  guard (isAuthoritative doc)
+  let root ← doc.root
+  let ids ← editableIds? root
+  guard (ids.contains anchor && ids.eraseDups == ids && editableMode doc anchor)
+  let .list entries ← root.field? Kinds.entries | none
+  let [(pos,_)] := entries.toList.filter (fun (_,v) => v == .cell owner) | none
+  let record ← doc.definition? owner
+  guard (record.kind? == some block)
+  let sec ← record.field? syntaxTree
+  let .list body ← sec.field? Kinds.sectionBody | none
+  let [(first,piece)] := body.toList | none
+  let [path] ← activeAnchorPaths anchor
+    [.key Kinds.entries,.element pos,.follow,.key syntaxTree,.key Kinds.sectionBody,.element first] piece | none
+  return path
+
 /-- Only a current writable field at one uniquely active source anchor
     is linkable in an authoritative block. The generic case does not
     acquire special source-authoring privileges. -/

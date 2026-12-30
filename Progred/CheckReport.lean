@@ -82,10 +82,20 @@ structure TermState where
   truncated : Bool := false
   deriving DecidableEq, Inhabited
 
+/-- Where Lean resolved a selected use, if a unique original binder or
+same-module declaration identifier has a real active source anchor. The
+compiler's transient FVarId/reference identity never leaves its process. -/
+structure TermDefinition where
+  owner : CellId
+  anchor : CellId
+  localBinder : Bool
+  deriving DecidableEq, Inhabited
+
 structure TermInspection where
   request : TermRequest
   state : Option TermState := none
   problem : Option String := none
+  definition : Option TermDefinition := none
   deriving DecidableEq, Inhabited
 
 structure CheckReport where
