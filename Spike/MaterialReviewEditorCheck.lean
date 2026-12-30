@@ -471,8 +471,10 @@ unsafe def openSection (ctx : Context) (w : Boxed.Window) (title : String) :
 
 unsafe def group (ctx : Context) (w : Boxed.Window) (title : String) :
     IO Boxed.Window := do
-  let some h := (texts ⟨0,0⟩ w.scene).find? (·.text == title)
-    | throw (IO.userError s!"No actual review group {title}")
+  let hits := (texts ⟨0,0⟩ w.scene).filter fun h => visible w h.point
+  let labels := (hits.filter fun h => h.text.startsWith "›").map (·.text)
+  let some h := hits.find? (·.text == title)
+    | throw (IO.userError s!"No actual review group {title}; scroll={w.scroll.count}; visible group labels={labels}")
   let p := h.point + (⟨Offset.ofDevice 4,Offset.ofDevice (-5)⟩ : Point)
   check (visible w p) "Actual review group is not within the visible window"
   settle ctx (← tick ctx w (clickEvent p))
@@ -624,7 +626,11 @@ unsafe def fidget (rt : Run.Runtime) (path : String) (oldPixels : ByteArray × B
   -- invented selection/fold state, before following the linked glyph.
   let w ← openSection ctx w "Model details"
   let w ← openSection ctx w "Optional top material-aware review"
-  let w ← tick ctx w [.scroll 1000 800 0 100]
+  -- Return from the long optional-details section by the ordinary wheel.
+  -- A fixed wheel distance need not reach the timeline at the page top.
+  let dy := coord w.scroll.count / (w.d.px 40).count.toFloat + 1
+  let w ← tick ctx w [.scroll 1000 800 0 dy]
+  check (w.scroll.count == 0) "Normal wheel did not return to the page top"
   let w ← group ctx w "› Sample-witness repeat"
   let w ← group ctx w "› Diagonal B"
   let w ← settle ctx (← keys ctx w "<home>")
