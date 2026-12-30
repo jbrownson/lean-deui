@@ -2993,8 +2993,6 @@ private unsafe def checkLibraryExport (rt : Run.Runtime) (out : System.FilePath)
 
 
 
-/-- Acceptance only: a new data-dependent projection from ordinary editor inputs.
-No fixture/model writes, direct offer.take or hidden layout constructor authoring. -/
 /-- Real ordinary native file events and separate editor instances.
 The source is the specific local marked kind authored earlier in this
 same replay; the consumer starts empty and creates two genuine instances.
@@ -3097,8 +3095,8 @@ private unsafe def checkPortableCrossDocument (rt : Run.Runtime) (marked : Boxed
     let legacy ← Outside.loadLibraries Outside.Files.onDisk "" [nestedPath]
     check (legacy.cells.isEmpty && legacy.sources.isEmpty && legacy.portableProblem.isSome)
       "Legacy loader refuses nested exact reserved portable schema, including malformed explicit mark"
-  let historical : Document := {cells := ({} : Std.ExtTreeMap CellId Value).insert nestedId
-    (Value.ofKind Kinds.evaluation [(Kinds.expression,.u64 17)])}
+  let historicalValue := Value.ofKind Kinds.evaluation [(Kinds.expression,.u64 17)]
+  let historical : Document := {cells := ({} : Std.ExtTreeMap CellId Value).insert nestedId historicalValue}
   IO.FS.writeFile legacyPath (GidText.writeCompactIds historical)
   let allowedLegacy ← Outside.loadLibraries Outside.Files.onDisk "" [legacyPath]
   check (allowedLegacy.cells == Library.ofDocument historical && allowedLegacy.portableProblem.isNone)
@@ -3404,6 +3402,8 @@ private unsafe def checkPortableCrossDocument (rt : Run.Runtime) (marked : Boxed
   for file in [ordinaryAlias,portableAlias,sourcePath,consumerPath,renamedPath,oversize,invalidUTF8,staticPath,nestedPath,legacyPath] do
     IO.FS.removeFile file
 
+/-- Acceptance only: a new data-dependent projection from ordinary editor inputs.
+No fixture/model writes, direct offer.take or hidden layout constructor authoring. -/
 private unsafe def checkComputedProjection (rt : Run.Runtime) (check : Bool → String → IO Unit)
     (text : Boxed.Window → String)
     (play : Boxed.Window → String → IO Boxed.Window) (blank : Boxed.Window)
