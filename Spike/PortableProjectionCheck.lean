@@ -122,6 +122,20 @@ unsafe def checkActual (rt : Run.Runtime) (doc : Document)
       throw (IO.userError s!"Unsupported graph unexpectedly became portable ({name}); {detail}")
   let wrongType ← changedSource doc fn source addPath (.text "Not Nat")
   refuse "wrong typed primitive argument" wrongType
+  let wrongVariable ← changedSource doc fn source addPath (.cell binder)
+  refuse "wrong typed lexical variable" wrongVariable
+  let wrongReturn ← changedSource doc fn source [.key Kinds.body] (.text "Not Value")
+  refuse "wrong typed projection result" wrongReturn
+  let wrongList ← invoke Builtin.Layout.column [Value.listOf [.text "Not Value"]]
+  let wrongListDoc ← changedSource doc fn source [.key Kinds.body] wrongList
+  refuse "wrong typed list item" wrongListDoc
+  let wrongHelper ← requireSome (helperSource.set [.key Kinds.body] (.text "Not Nat")) "Wrong helper result fixture"
+  refuse "wrong typed helper result" {composed with cells := composed.cells.insert helper wrongHelper}
+  let wrongCondition ← invoke ifId [compareN,.cell adjusted,.text "Not Nat"]
+  let wrongBranch ← requireSome (helperSource.set [.key Kinds.body,.key Kinds.body] wrongCondition) "Wrong branch fixture"
+  refuse "wrong typed conditional branch" {composed with cells := composed.cells.insert helper wrongBranch}
+  let wrongBinding ← requireSome (helperSource.set [.key Kinds.body,.key Kinds.value] (.text "Not Nat")) "Wrong let fixture"
+  refuse "wrong typed let binding" {composed with cells := composed.cells.insert helper wrongBinding}
   let wrongLabel ← changedSource doc fn source partPath (.cell unknown)
   refuse "undeclared label" wrongLabel
   refuse "missing binder" {doc with cells := doc.cells.erase binder}

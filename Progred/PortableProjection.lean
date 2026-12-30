@@ -161,6 +161,13 @@ private def checkType (expected : Option Ty) (actual : Typed) : Work Typed := do
       throw s!"Portable projection expected {reprStr ty}, got {reprStr actual.ty}"
   return actual
 
+/-- Keep the expected-type boundary outside the action that decodes the
+candidate. An early return in a nested do branch completes that action,
+not this mandatory check. Every recursive use goes through decode. -/
+private def checkedDecode (expected : Option Ty) (action : Work Typed) : Work Typed := do
+  let actual ← action
+  checkType expected actual
+
 private def needed (v : Value) (key : CellId) : Work Value := do
   let some found := v.field? key | throw s!"Missing portable argument {key.short}"
   return found
@@ -272,10 +279,10 @@ there is no symbol or display-name resolution. -/
 private def decode (limits : Limits) (doc : Document) (labels : List CellId) :
     Nat → Bound → List CellId → Option Ty → Value → Work Typed
   | 0, _, _, _, _ => throw "Portable expression depth exhausted"
-  | depth+1, bound, visiting, expected, v => do
-    charge (1 + bound.length + visiting.length + labels.length)
-    scanned limits.depth v
-    let answer : Typed ←
+  | depth+1, bound, visiting, expected, v =>
+    checkedDecode expected (do
+      charge (1 + bound.length + visiting.length + labels.length)
+      scanned limits.depth v
       match v with
       | .cell id => do
         if let some (_, t) := bound.find? (fun p => p.1 == id) then
@@ -376,8 +383,7 @@ private def decode (limits : Limits) (doc : Document) (labels : List CellId) :
               let .arrow input _ := current.ty | throw "Portable helper arity mismatch"
               let a ← decode limits doc labels depth bound visiting (some input) (← needed v key)
               applyOne current a) f
-        else throw "Unsupported portable record expression"
-    checkType expected answer
+        else throw "Unsupported portable record expression")
 
 structure Plan where
   kind : CellId
