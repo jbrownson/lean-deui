@@ -1,0 +1,106 @@
+name: IndexedGeometry pure native acceptance (isolated)
+on:
+  push:
+    branches: [studies/progred-indexed-geometry/pure-native]
+    paths: ['.github/workflows/progred-indexed-geometry-pure-native.yml', 'Progred/IndexedGeometry.lean', 'Spike/IndexedGeometryCheck.lean']
+permissions:
+  contents: read
+jobs:
+  indexed-geometry:
+    if: github.ref == 'refs/heads/studies/progred-indexed-geometry/pure-native' && github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      LEAN_NUM_THREADS: "2"
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, fetch-depth: 2}
+      - name: Exact source-only candidate and existing GID authority
+        shell: bash
+        run: |
+          set -euo pipefail
+          base=555f689389324d1be95ca8ef051707885a112763
+          test "$(git rev-list --parents -n1 HEAD)" = "$(git rev-parse HEAD) $base"
+          test "$(git rev-parse "$base^{tree}")" = 21addb0b2d3461179bb8b7c26c9fb1faf05d05d0
+          diff -u <(printf 'A\t%s\n' '.github/workflows/progred-indexed-geometry-pure-native.yml' 'Progred/IndexedGeometry.lean' 'Spike/IndexedGeometryCheck.lean') <(git diff --name-status --no-renames "$base" HEAD | LC_ALL=C sort)
+          test "$(git rev-parse HEAD:Progred/IndexedGeometry.lean)" = 6d3cd6c0b57ae4488cfb99268876ffc5466a3273
+          test "$(git rev-parse HEAD:Spike/IndexedGeometryCheck.lean)" = c2e1cf4bf56bc9937c9aceaa39549d237802118e
+          test "$(git hash-object lakefile.lean)" = 0a2550871838c4208dca50f08a5eee49f03dfa44
+          test "$(git hash-object Progred/Toolpaths.lean.gid)" = 1b990f128c1c533314ffd3dac2dc616eb39a038e
+          test ! -e Progred/Toolpaths.lean
+          test "$(git hash-object Progred/CamReview.lean)" = b64d0b8d10d4d9dfdd5504117f96c7e586168514
+          test "$(git hash-object Progred/IdealSweep.lean)" = 621593e67b2fa6b775fa455725903b0713f6e7bc
+          test "$(git hash-object Progred/Producer.lean)" = c283a7add0e20ef24467d0585555d509d0f0a798
+          test "$(git hash-object Progred/CAD.lean)" = abdb205d76c22662c21ce2f2117ad94bb287b990
+          git diff --quiet HEAD --
+      - name: Ephemeral headless native prerequisites only
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends build-essential zstd libharfbuzz-dev libicu-dev pkg-config
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/lean-4.34.0-linux.tar.zst
+          key: lean-native-caaa98356098c85dc0fcbbd28e1ec66f39eb6551829972b752ff20e1286b646b
+      - name: Exact official native Lean toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(cat lean-toolchain)" = 'leanprover/lean4:v4.34.0'
+          archive="$RUNNER_TEMP/lean-4.34.0-linux.tar.zst"
+          if [[ ! -f "$archive" ]]; then
+            curl --fail --location --retry 3 https://github.com/leanprover/lean4/releases/download/v4.34.0/lean-4.34.0-linux.tar.zst --output "$archive"
+          fi
+          printf 'caaa98356098c85dc0fcbbd28e1ec66f39eb6551829972b752ff20e1286b646b  %s\n' "$archive" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/lean-native"
+          tar --zstd -xf "$archive" -C "$RUNNER_TEMP/lean-native" --strip-components=1
+          "$RUNNER_TEMP/lean-native/bin/lean" --version | grep -F 'version 4.34.0'
+          echo "$RUNNER_TEMP/lean-native/bin" >> "$GITHUB_PATH"
+      - name: Build and run exact pure indexed geometry native acceptance
+        shell: bash
+        run: |
+          set -euo pipefail
+          backup="$RUNNER_TEMP/indexed-geometry-Lakefile.original"
+          stdout="$RUNNER_TEMP/indexed-geometry.stdout"
+          stderr="$RUNNER_TEMP/indexed-geometry.stderr"
+          test ! -e "$backup"
+          test "$(git hash-object lakefile.lean)" = 0a2550871838c4208dca50f08a5eee49f03dfa44
+          cp -p -- lakefile.lean "$backup"
+          restore() {
+            local result=$?
+            trap - EXIT
+            cp -p -- "$backup" lakefile.lean
+            cmp -s -- "$backup" lakefile.lean
+            test "$(git hash-object lakefile.lean)" = 0a2550871838c4208dca50f08a5eee49f03dfa44
+            rm -- "$backup"
+            rm -f -- "$stdout" "$stderr"
+            test "$(git hash-object Progred/Toolpaths.lean.gid)" = 1b990f128c1c533314ffd3dac2dc616eb39a038e
+            test ! -e Progred/Toolpaths.lean
+            git diff --quiet HEAD --
+            printf 'Exact Lakefile restored; tracked source and GID authority unchanged\n'
+            exit "$result"
+          }
+          trap restore EXIT
+          # Runner-local test target only; no product Lakefile diff.
+          cat >> lakefile.lean <<'LAKE'
+
+          lean_exe indexed_geometry_check where
+            root := `Spike.IndexedGeometryCheck
+          LAKE
+          test "$(git hash-object lakefile.lean)" = 3fec1405a28d366afbe7cd3feec4bb9b256b405c
+          time lake build indexed_geometry_check
+          test -x .lake/build/bin/indexed_geometry_check
+          test ! -e .lake/build/native/screen.o
+          set +e
+          { time timeout 300 .lake/build/bin/indexed_geometry_check; } >"$stdout" 2>"$stderr"
+          result=$?
+          set -e
+          cat "$stdout"
+          cat "$stderr" >&2
+          test "$result" = 0
+          grep -Fx 'Synthetic two tilted poses: exact source/row/setup order, independent tip/axis forward and inverse parity, no sphere-centre substitution.' "$stdout"
+          grep -Fx 'Unobserved geometry retained exact path/tips/axis/intent, no fabricated source location; observed sibling retained.' "$stdout"
+          grep -Fx 'Refused missing/unreachable/ambiguous profile, reflected/nonfinite/out-of-bound transforms, units, mount, ordering, tool/row/intent gaps.' "$stdout"
+          test "$(wc -l < "$stdout")" -eq 3
+          printf 'Exact synthetic IndexedGeometry native assertions passed; no machine or NC output\n'
