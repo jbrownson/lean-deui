@@ -601,6 +601,60 @@ unsafe def producerGate (ctx : Context) (w : Boxed.Window) (source : Location)
   IO.println "PASS actual observed material source Ctrl-click/Back, exact authored Location, stale/unobserved and repeat no-op, absolute prefix/camera/history"
   return returned
 
+/-- Read the current actual editor evaluation of the chosen stored call,
+not a separately evaluated stand-in. Both report fields must be present. -/
+def currentEvidence (w : Boxed.Window) (loc : Location) (panel : CellId) :
+    IO (String × String) := do
+  check (!w.m.stale) "Actual evidence evaluation is stale"
+  let some expr := w.m.doc.valueAt loc
+    | throw (IO.userError "Current stored evidence call is missing")
+  check (expr.field? Kinds.function == some (.cell panel))
+    "Current stored evidence call is not the actual chosen panel"
+  let some (_,outcome) := w.m.results.find? (fun (e,_) => e == expr)
+    | throw (IO.userError s!"No current evaluation for actual evidence call; revision={w.m.reviewRevision}; focus={w.m.focus.isSome}; scroll={w.scroll.count}")
+  let node ← match outcome with
+    | .layout node _ => pure node
+    | .failed message _ => throw (IO.userError s!"Actual evidence evaluation failed: {message}")
+    | .value shown typeText => throw (IO.userError s!"Actual evidence evaluation did not return layout: {shown}, {typeText}")
+  check (node.field? Kinds.function == some (.cell Builtin.Layout.column))
+    "Actual evidence evaluation is not the ordinary report column"
+  let some (.list items) := node.field? Builtin.Layout.columnChildren
+    | throw (IO.userError "Actual evidence evaluation lost report values")
+  let [(_,a),(_,b)] := items.toList
+    | throw (IO.userError "Actual evidence evaluation has unexpected report fields")
+  let some summary := (a.field? Builtin.Layout.faintContent).bind Value.text?
+    | throw (IO.userError "Actual evidence evaluation lost its summary")
+  let some detail := (b.field? Builtin.Layout.faintContent).bind Value.text?
+    | throw (IO.userError "Actual evidence evaluation lost its row evidence")
+  return (summary,detail)
+
+/-- Exact actual laid text placement guides ordinary wheel navigation only.
+The final assertions still require the real visible Scene text. -/
+unsafe def showEvidence (ctx : Context) (initial : Boxed.Window) (loc : Location)
+    (panel : CellId) (needles : List String) : IO Boxed.Window := do
+  check (!(← ctx.async.busy)) "Actual evidence evaluation still pending"
+  let (summary,detail) ← currentEvidence initial loc panel
+  check (needles.all fun needle => summary.contains needle || detail.contains needle)
+    s!"Actual current evidence did not contain expected report text; summary={summary}; detail={detail}"
+  let mut w := initial
+  for needle in needles do
+    for _ in [:4] do
+      let visibleHit := (texts ⟨0,0⟩ w.scene).any fun h =>
+        h.text.contains needle && visible w h.point && h.point.y.count ≥ Int.ofNat w.bar.count
+      if visibleHit then break
+      let laid := w.page.placed.flatMap fun (base,piece) =>
+        texts (w.origin+base) piece.fitted.placed.scene
+      let some hit := laid.find? (fun h => h.text.contains needle)
+        | throw (IO.userError s!"Expected current report text is not laid out: {needle}; focus={w.m.focus.isSome}; scroll={w.scroll.count}; summary={summary}; detail={detail}")
+      let dy := (w.height.count.toFloat / 2 - coord hit.point.y.count) / (w.d.px 40).count.toFloat
+      w ← tick ctx w [.scroll 1000 800 0 dy]
+    check ((texts ⟨0,0⟩ w.scene).any fun h =>
+      h.text.contains needle && visible w h.point && h.point.y.count ≥ Int.ofNat w.bar.count)
+      s!"Current actual report text not visible after ordinary wheel: {needle}; focus={w.m.focus.isSome}; scroll={w.scroll.count}"
+  let after ← currentEvidence w loc panel
+  check (after == (summary,detail)) "Ordinary evidence scrolling changed current report"
+  return w
+
 unsafe def fidget (rt : Run.Runtime) (path : String) (oldPixels : ByteArray × ByteArray) : IO Unit := do
   let ctx ← context rt
   let original ← CamExport.readDoc path
@@ -676,6 +730,8 @@ unsafe def fidget (rt : Run.Runtime) (path : String) (oldPixels : ByteArray × B
     (texts ⟨0,0⟩ parent.scene).any (fun h => h.text == "› Diagonal B" && visible parent h.point))
     "Actual parent action lost preceding stock, camera, document/history or visible B row"
   let w ← producerGate ctx parent source key total 4604
+  let notebookVisit := w.m.here
+  check notebookVisit.focus.isNone "Expected whole notebook after producer Back"
   -- Select the existing ordinary evidence evaluation by following the
   -- lightweight off-function's unique root evaluation use, then choose the panel.
   let w ← browseDefinition ctx w "top material evidence off" evidenceOff
@@ -696,7 +752,21 @@ unsafe def fidget (rt : Run.Runtime) (path : String) (oldPixels : ByteArray × B
     selected.path.getLast? == some (.key Kinds.function) &&
     (use.m.doc.location? selected.path).any (·.start == .root))
     "Find Uses did not navigate to the actual root evidence evaluation callee"
+  let some evidenceLoc := use.m.doc.location? selected.path.dropLast
+    | throw (IO.userError "Actual chosen evidence expression has no storage location")
   let w ← settle ctx (← choose ctx use "top material evidence panel" "function" evidencePanel)
+  let (summary,detail) ← currentEvidence w evidenceLoc evidencePanel
+  check (summary.contains "No witness" && detail.contains "No material observed at these samples")
+    s!"Actual chosen report returned unexpected current content; summary={summary}; detail={detail}"
+  let w ← do
+    let mut current := w
+    if current.m.focus.isSome then
+      for _ in [:4] do
+        if visitKey current.m.here == visitKey notebookVisit then break
+        current ← back ctx current
+      check (visitKey current.m.here == visitKey notebookVisit) "Ordinary Back did not restore pre-report whole notebook visit"
+    return current
+  let w ← showEvidence ctx w evidenceLoc evidencePanel ["No material observed at these samples","No witness"]
   check (inScene w "No material observed at these samples" && inScene w "No witness")
     "Actual selected evidence panel did not render no-witness uncertainty"
   let w ← browseDefinition ctx w "material evidence group" groupId
@@ -704,6 +774,7 @@ unsafe def fidget (rt : Run.Runtime) (path : String) (oldPixels : ByteArray × B
   let w ← browseDefinition ctx w "material evidence row" rowId
   let w ← back ctx (← editNumber ctx w ⟨.cell rowId,[.key Kinds.value]⟩
     (toString positive.ordinal) (Value.u64 positive.ordinal.toUInt64))
+  let w ← showEvidence ctx w evidenceLoc evidencePanel ["probes witnessed material","First witness:"]
   check (inScene w "probes witnessed material" && inScene w "First witness:")
     "Actual selected B-row evidence was not rendered"
   let withReport := exported w
@@ -713,9 +784,11 @@ unsafe def fidget (rt : Run.Runtime) (path : String) (oldPixels : ByteArray × B
   let some (pos,_) := items.toList.head? | throw (IO.userError "Actual fidget probe list empty")
   let w ← browseDefinition ctx w "material probe times" times
   let invalid ← back ctx (← editNumber ctx w ⟨.cell times,[.key Kinds.value,.element pos]⟩ "2" (Value.f64 2))
+  let invalid ← showEvidence ctx invalid evidenceLoc evidencePanel ["Material witness times must be 1..8 finite samples in [0,1]"]
   check ((timelineRaster invalid).isNone && inScene invalid "Material witness times must be 1..8 finite samples in [0,1]")
     "Actual selected fidget preview did not expose invalid sample policy"
   let w ← settle ctx (← keys ctx invalid "<c-z>")
+  let w ← showEvidence ctx w evidenceLoc evidencePanel ["First witness:"]
   check (exported w == withReport && inScene w "First witness:" &&
     (currentReview w).any (fun (_,n,p,_) => n == total && !p))
     "Actual fidget sample repair failed to restore plan and selected evidence"
@@ -723,6 +796,7 @@ unsafe def fidget (rt : Run.Runtime) (path : String) (oldPixels : ByteArray × B
   let t ← IO.monoNanosNow
   let changed ← boolean ctx w bothId true
   let w ← settle ctx (← keys ctx changed "<c-[>") "both first, witnessed repeat" (some t)
+  let w ← showEvidence ctx w evidenceLoc evidencePanel ["No material observed at these samples"]
   let both ← plan rt w pid
   let some bothStage := both.trace[2]? | throw (IO.userError "Both-first stage absent")
   let some b := bothStage.batch | throw (IO.userError "Both-first batch absent")
@@ -733,8 +807,10 @@ unsafe def fidget (rt : Run.Runtime) (path : String) (oldPixels : ByteArray × B
     "Actual both-first control lost earlier rough prefix or retained observed repeat material"
   let afterBoth := exported w
   let w ← settle ctx (← keys ctx w "<c-z>")
+  let w ← showEvidence ctx w evidenceLoc evidencePanel ["First witness:"]
   check (exported w == withReport && inScene w "First witness:") "Actual fidget Undo lost witness evidence"
   let w ← settle ctx (← keys ctx w "<c-y>")
+  let w ← showEvidence ctx w evidenceLoc evidencePanel ["No material observed at these samples"]
   check (exported w == afterBoth && inScene w "No material observed at these samples") "Actual fidget Redo lost no-witness evidence"
   let w ← saveOpen ctx w path
   let w ← settle ctx (← tick ctx w [.resize 1440 1900])
