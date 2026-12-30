@@ -496,7 +496,7 @@ def producerPoint (w : Boxed.Window) (source : Location) (key : ViewKey)
     (path : List Nat) : Option Point := Id.run do
   let page := w.presented
   let rev := w.m.reviewRevision
-  let mut foundPoints := []
+  let mut foundPoints : List Deui.Point := []
   for (base,piece) in page.placed do
     for (mark,origin,_) in piece.fitted.placed.rooms do
       if let .drawing links := mark then
