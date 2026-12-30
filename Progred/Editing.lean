@@ -1609,7 +1609,7 @@ def kindBesideTarget? (m : Model) : Option Display.Focus := do
 /-- A projection can be seeded from either the nearest instance's
 authored kind or a selected real kind definition. In both cases the
 actual local cell is the target, not an instance or a copied schema. -/
-def starterTarget? (m : Model) : Option (Display.Focus × List CellId) := do
+private def writableKindTarget? (m : Model) : Option (Display.Focus × Value) := do
   let sel ← m.selection
   guard (sel.stage == .edge && sel.editing.all (·.inLine) &&
     m.drag.isNone && m.scrub.isNone && m.viewDrag.isNone)
@@ -1629,8 +1629,35 @@ def starterTarget? (m : Model) : Option (Display.Focus × List CellId) := do
     m.doc.writable m.library target.path)
   let definition ← m.doc.definition? id
   guard (m.at? target.path == some definition)
+  return (target,definition)
+
+def starterTarget? (m : Model) : Option (Display.Focus × List CellId) := do
+  let (target,definition) ← m.writableKindTarget?
   let fields ← ProjectionStarter.declared? definition
-  return (target, fields)
+  return (target,fields)
+
+/-- The action changes one ordinary field on an actual local kind.
+It is not an editor mode or a new syntax. A malformed profile is also
+explicitly removable, but never falls back while it remains declared. -/
+def portableTarget? (m : Model) (enable : Bool) : Option Display.Focus := do
+  guard (m.nativeLibraries && !LeanData.compilerGraphMarked m.doc)
+  let (target,definition) ← m.writableKindTarget?
+  let marked := (definition.field? Kinds.projectionProfile).isSome
+  guard (if enable then !marked && (definition.field? Kinds.projection).isSome else marked)
+  return target
+
+def setPortableProjection (r : Reading) (m : Model) (enable : Bool) : Model :=
+  match m.portableTarget? enable with
+  | none => m
+  | some target =>
+    let path := target.path ++ [.key Kinds.projectionProfile]
+    let edit := if enable then Write.set path (.cell Kinds.portableProjectionV1) else Write.delete path
+    match m.write [edit] with
+    | none => m
+    | some made =>
+      match m.selection with
+      | some sel => { restDrawn r made sel.path with reveal := true }
+      | none => made
 
 /-- Install exactly one ordinary projection field. Selection remains on
 the originating occurrence (or its nearest drawn ancestor); all existing
@@ -2071,6 +2098,8 @@ def can (m : Model) : Command → Bool
   | .browseOutline => (Display.notebookEntries? m.doc.root).isSome
   | .defineKind => m.kindDraft?.isSome
   | .createProjectionStarter => m.starterTarget?.isSome
+  | .makePortableProjection => (m.portableTarget? true).isSome
+  | .clearPortableProjection => (m.portableTarget? false).isSome
   | .editKind => m.kindTarget?.isSome
   | .editKindBeside => m.kindBesideTarget?.isSome
   | .moveEarlier => (m.moveSite? false).isSome
@@ -2171,6 +2200,8 @@ def perform (r : Reading) (m : Model) : Command → Model
     | some (path, place, expected) => {m with prompt := some (.browse {view := .defineKind path place expected})}
     | none => m
   | .createProjectionStarter => createProjectionStarter r m
+  | .makePortableProjection => setPortableProjection r m true
+  | .clearPortableProjection => setPortableProjection r m false
   | .editKind =>
     match m.kindTarget? with
     | some f => visit r m ⟨some f, none⟩ (m.here :: m.trail)

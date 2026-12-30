@@ -1085,6 +1085,28 @@ private theorem createProjectionStarter_valid (r : Model.Reading) (m : Model) :
         exact (restDrawn_silent r made sel.path).toFold.trans
           ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, id⟩
 
+private theorem setPortableProjection_valid (r : Model.Reading) (m : Model) (enable : Bool) :
+    ValidStep m (Model.setPortableProjection r m enable) := by
+  unfold Model.setPortableProjection
+  cases hs : m.portableTarget? enable with
+  | none => exact ValidStep.refl m
+  | some target =>
+    simp only
+    let path := target.path ++ [.key Kinds.projectionProfile]
+    let edit := if enable then Write.set path (.cell Kinds.portableProjectionV1) else Write.delete path
+    cases hw : m.write [edit] with
+    | none =>
+      simp [edit, path, hw] at *
+      exact ValidStep.refl m
+    | some made =>
+      simp only
+      apply write_false_fold_valid hw
+      cases hsel : m.selection with
+      | none => exact FoldStep.refl made
+      | some sel =>
+        exact (restDrawn_silent r made sel.path).toFold.trans
+          ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, id⟩
+
 theorem perform_valid (r : Model.Reading) (m : Model) (c : Command) (hmenu : m.menu = none) :
     ValidStep m (Model.perform r m c) := by
   cases c with
@@ -1119,6 +1141,8 @@ theorem perform_valid (r : Model.Reading) (m : Model) (c : Command) (hmenu : m.m
     · exact ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, fun _ _ hq => hq, fun _ => Or.inl hmenu⟩
     · exact ValidStep.refl m
   | createProjectionStarter => exact createProjectionStarter_valid r m
+  | makePortableProjection => exact setPortableProjection_valid r m true
+  | clearPortableProjection => exact setPortableProjection_valid r m false
   | moveEarlier => exact moveList_valid r m false
   | moveLater => exact moveList_valid r m true
   | editKind =>
@@ -1714,7 +1738,7 @@ theorem promptAccepted_valid (m : Model) (p : Prompt) (hp : m.prompt = some p) :
       · intro _ hpn _; rw [hp] at hpn; cases hpn
       · intro _; exact Or.inr rfl
     | save | saveAs | exportLean | exportLibrary | undo | redo | cut | copy | paste | attachLibrary | reloadLibraries
-    | goBack | goDefinition | fieldDefinition | findUses | browseCells | appendNat | swapEquations | insertEquation | replaceTerm | browseOutline | checkLean | defineKind | createProjectionStarter | editKind | editKindBeside | moveEarlier | moveLater
+    | goBack | goDefinition | fieldDefinition | findUses | browseCells | appendNat | swapEquations | insertEquation | replaceTerm | browseOutline | checkLean | defineKind | createProjectionStarter | makePortableProjection | clearPortableProjection | editKind | editKindBeside | moveEarlier | moveLater
     | selectParent | selectAll | collapse | expand | toggleProjection | presetAll | presetPlain | presetRaw | openBeside | splitPane | switchPane =>
       refine ⟨rfl, .nothing rfl rfl rfl, fun hr ht => hr ht, ?_, ?_⟩
       · intro _ hpn _; rw [hp] at hpn; cases hpn

@@ -90,6 +90,8 @@ inductive Command where
   | browseOutline
   | defineKind
   | createProjectionStarter
+  | makePortableProjection
+  | clearPortableProjection
   | editKind
   | editKindBeside
   | moveEarlier
@@ -140,6 +142,8 @@ def label : Command → String
   | .browseOutline => "Notebook Outline…"
   | .defineKind => "Create Kind from Record…"
   | .createProjectionStarter => "Create Projection from Fields"
+  | .makePortableProjection => "Use Bounded Projection"
+  | .clearPortableProjection => "Use Local Compiler"
   | .editKind => "Edit Kind Definition"
   | .editKindBeside => "Edit Kind Beside"
   | .moveEarlier => "Move Item Earlier"
@@ -202,6 +206,8 @@ def shortcut : Command → Char × Bool
   | .browseOutline => ('j', false)
   | .defineKind => ('d', true)
   | .createProjectionStarter => ('r', true)
+  | .makePortableProjection => ('v', true)
+  | .clearPortableProjection => ('u', true)
   | .editKind => ('p', true)
   | .editKindBeside => ('j', true)
   | .moveEarlier => ('b', true)
@@ -248,7 +254,7 @@ def all : List Menu := [
   ⟨"File", [.command .new, .command .open_, .command .import_, .command .sourceWorkspace, .separator, .command .attachLibrary, .command .reloadLibraries, .command .exportLibrary, .separator, .command .save, .command .saveAs, .command .exportLean, .separator,
     .command .quit]⟩,
   ⟨"Edit", [.command .undo, .command .redo, .separator, .command .cut, .command .copy, .command .paste,
-    .separator, .command .selectParent, .command .selectAll, .separator, .command .appendNat, .command .swapEquations, .command .insertEquation, .command .replaceTerm, .command .checkLean, .separator, .command .defineKind, .command .createProjectionStarter, .separator, .command .moveEarlier, .command .moveLater]⟩,
+    .separator, .command .selectParent, .command .selectAll, .separator, .command .appendNat, .command .swapEquations, .command .insertEquation, .command .replaceTerm, .command .checkLean, .separator, .command .defineKind, .command .createProjectionStarter, .command .makePortableProjection, .command .clearPortableProjection, .separator, .command .moveEarlier, .command .moveLater]⟩,
   ⟨"View", [.command .presetAll, .command .presetPlain, .command .presetRaw,
     .command .toggleProjection, .separator,
     .command .splitPane, .command .switchPane, .command .openBeside, .separator, .command .collapse, .command .expand]⟩,
@@ -263,7 +269,7 @@ def contextIndex : Nat := all.length
 /-- Structural actions, in reading order. Availability is determined by
 the very same graph checks as the menu bar and keyboard shortcuts. -/
 def contextGroups : List (List Command) := [
-  [.defineKind, .createProjectionStarter, .editKind, .editKindBeside, .toggleProjection, .exportLibrary],
+  [.defineKind, .createProjectionStarter, .makePortableProjection, .clearPortableProjection, .editKind, .editKindBeside, .toggleProjection, .exportLibrary],
   [.moveEarlier, .moveLater, .swapEquations],
   [.goDefinition, .fieldDefinition, .findUses, .openBeside],
   [.collapse, .expand]

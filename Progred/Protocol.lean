@@ -275,6 +275,39 @@ theorem current_eval (m : Model) (out : EvalOutput) (h : m.stale = false) :
   split <;> split <;> split <;> rename_i hr hl he <;> simp only [bne_iff_ne, ne_eq, Decidable.not_not] at hr hl he <;>
     refine ⟨rfl, ?_, ?_, ?_⟩ <;> first | rfl | symm; assumption
 
+/-- Additional authority check for actual portable-profile passes. The
+existing generation/queue guard still decides supersession; a portable
+reply also carries the exact authored revisions. Initial/progressive
+pictures cannot clear the conservative ownership fence. -/
+def applyProfileEval (m : Model) (out : EvalOutput) (final : Bool) (active : Bool := false) : Model × Bool :=
+  if out.layouts.any (fun a => !a.currentAt m.documentRevision m.reviewRevision) then (m,false)
+  else
+    let observed := active || out.layouts.any ProjectionAnswer.isPortable
+    let fenced := if observed && !m.portableActive then
+        {m with portableActive := true, portableDirty := true}
+      else m
+    let (made,changed) := applyEval fenced out.results out.layouts out.projErrs
+    let after := if final then made.acceptPortable observed else made
+    (after, changed || m.portableActive != after.portableActive ||
+      m.portableDirty != after.portableDirty)
+
+/-- Actual worker replies use this guard for both initial/progressive
+and final answers, but only the accepted final result releases the fence. -/
+def finishedProfile (m : Model) (queued : Option Model) (out : EvalOutput)
+    (final : Bool) (active : Bool := false) : Model × Bool :=
+  if m.stale || queued.isSome then (m,false)
+  else applyProfileEval m out final active
+
+theorem superseded_profile_eval (m : Model) (queued : Option Model) (out : EvalOutput)
+    (final active : Bool) (h : m.stale = true ∨ queued.isSome = true) :
+    finishedProfile m queued out final active = (m,false) := by
+  simp only [finishedProfile, Bool.or_eq_true_iff.mpr h, ite_true]
+
+theorem stale_profile_revision (m : Model) (out : EvalOutput) (final active : Bool)
+    (h : out.layouts.any (fun a => !a.currentAt m.documentRevision m.reviewRevision) = true) :
+    applyProfileEval m out final active = (m,false) := by
+  simp only [applyProfileEval, h, ite_true]
+
 /-! ## File Laws -/
 
 /-- **Save then open gives the exact same document**: serializing `m` via

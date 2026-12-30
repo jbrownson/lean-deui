@@ -1,4 +1,5 @@
 import Progred.LibraryAttach
+import Progred.PortableProjection
 import Progred.NativeField
 import Progred.IdealField
 import Progred.IdealTimelineRender
@@ -50,13 +51,28 @@ def named (m : Model) (message : String) : String := Id.run do
     i := i + 1
   return out
 
+/-- One exact preflight per actual evaluation/projection effect. Before
+any native conversion, discover evaluation owners and reject an observed
+inline marker or failed source classification for the entire pass. -/
+private structure Preflight where
+  scope : PortableOwnership.Scope
+  expressions : List Value
+  problem : Option String
+
+private def prepare (m : Model) : Preflight :=
+  let scope := PortableOwnership.classify m.doc m.library
+  match scope.guardedExpressions with
+  | .ok expressions => ⟨scope,expressions,none⟩
+  | .error e => ⟨scope,[],some e⟩
+
 /-- What each evaluation in the document gives. -/
-unsafe def evaluate (rt : Run.Runtime) (memo : Memo) (m : Model) : IO (List (Value × Outcome)) := do
+private unsafe def evaluatePrepared (rt : Run.Runtime) (memo : Memo) (m : Model)
+    (p : Preflight) : IO (List (Value × Outcome)) := do
   let mut known ← memo.get
   let mut count := 0
   let mut results := #[]
-  for e in Skinny.expressions m.doc do
-    match Skinny.convert m.doc m.library e with
+  for e in p.expressions do
+    match Skinny.convertWithScope p.scope e with
     | .error f => results := results.push (e, Outcome.failed f.message)
     | .ok (commands, term, nodes) =>
       let (answer, next) ← Evaluation.ask (fun q => rt.eval q.commands q.term) known ⟨commands, term⟩
@@ -77,6 +93,9 @@ unsafe def evaluate (rt : Run.Runtime) (memo : Memo) (m : Model) : IO (List (Val
   memo.set (Evaluation.keep known count)
   return results.toList
 
+unsafe def evaluate (rt : Run.Runtime) (memo : Memo) (m : Model) : IO (List (Value × Outcome)) :=
+  evaluatePrepared rt memo m (prepare m)
+
 /-- Every record of a kind in a value, after those found. -/
 partial def recordsOf (k : CellId) (found : Array Value) : Value → Array Value
   | .cell _ | .blob _ => found
@@ -90,30 +109,58 @@ closed Lean expression, independent of the other layers and the record. -/
 inductive Job where
   | function (kind : CellId) (source expression : Value)
   | layer (kind : CellId) (request : LayerRequest)
+  | portable (kind : CellId)
+  | portableFailure (kind : CellId) (message : String)
 
 def Job.deferred : Job → Bool
   | .function _ source _ => source.kind? == some Kinds.async
   | .layer _ job => job.deferred
+  | .portable .. | .portableFailure .. => false
+
+/-- Even a valid-looking static alias must not schedule an ordinary layer
+from portable-owned graph cells. Ordinary semantic references deeper in
+an expression cross the common Skinny lookup guard. -/
+private def nativeOwnerAllowed (p : Preflight) (kind : CellId) : Bool :=
+  if p.problem.isSome then false
+  else if !p.scope.hasProfiles then true
+  else
+    !p.scope.owns kind &&
+    match p.scope.document.lookup? p.scope.library kind with
+    | none => true
+    | some d => (PortableOwnership.profile? d).isNone &&
+      match d.field? Kinds.projection with
+      | some (.cell id) => !p.scope.owns id
+      | _ => true
 
 /-- Read the layout without running the program. A projection that is a
 function can itself be wrapped in async. -/
-def jobs (m : Model) : List Job := Id.run do
+private def jobsPrepared (m : Model) (p : Preflight) : List Job := Id.run do
   let mut work : Array Job := #[]
+  if let some e := p.problem then
+    let marks := (m.doc.cells.toList ++ m.extraLib.val).filterMap fun (id,v) =>
+      if (PortableOwnership.profile? v).isSome then some id else none
+    return (if marks.isEmpty then [Kinds.def_] else marks.eraseDups).map (fun k => .portableFailure k e)
   for (kind, d) in m.doc.cells.toList ++ m.extraLib.val do
     unless d.kind? == some Kinds.def_ do continue
     unless m.doc.lookup? m.library kind == some d do continue
-    let some p := d.field? Kinds.projection | continue
-    let source := match p with
-      | .cell x => (m.doc.lookup? m.library x).getD p
-      | _ => p
+    if (PortableOwnership.profile? d).isSome then
+      work := work.push (.portable kind)
+      continue
+    unless nativeOwnerAllowed p kind do continue
+    let some projection := d.field? Kinds.projection | continue
+    let source := match projection with
+      | .cell x => (m.doc.lookup? m.library x).getD projection
+      | _ => projection
     if let some node := Node.readProjection source then
       for job in node.requests.eraseDups do
         work := work.push (.layer kind job)
     else
       let expression := if source.kind? == some Kinds.async then
-          (source.field? Kinds.expression).getD source else p
+          (source.field? Kinds.expression).getD source else projection
       work := work.push (.function kind source expression)
   return work.toList
+
+def jobs (m : Model) : List Job := jobsPrepared m (prepare m)
 
 abbrev LayerAnswer := Except (List Run.Problem) (List Graphic)
 
@@ -835,8 +882,47 @@ structure PassProgress where
 def PassProgress.current (p : PassProgress) : IO Bool := do
   p.active.atomically do return (← get) == p.generation
 
-unsafe def projectMaybe (rt : Run.Runtime) (run : Evaluation.Request → IO LayerAnswer)
-    (cache : IO.Ref Projections) (m : Model) (now later : List Job)
+private def portableSource (scope : PortableOwnership.Scope) (kind : CellId) : Option Value := do
+  let d ← scope.document.definition? kind
+  let source ← d.field? Kinds.projection
+  return match source with
+    | .cell id => (scope.document.definition? id).getD source
+    | _ => source
+
+/-- A single portable batch has one checked source and one bounded ordered
+result; no native fallback, no partial record prefix. Host-wide remaining
+budgets are carried separately across all marked kinds. -/
+private def boundedProjection (m : Model) (p : Preflight) (kind : CellId)
+    (recordsWork evalWork : Nat) : List ProjectionAnswer × Nat × Nat := Id.run do
+  let failed := fun (message : String) => [ProjectionAnswer.portableFailure kind message m.documentRevision m.reviewRevision]
+  if let some e := p.problem then return (failed e,recordsWork,evalWork)
+  let some snapshot := p.scope.snapshot? kind |
+    return (failed "No exact local portable source",recordsWork,evalWork)
+  if let some e := snapshot.problem then return (failed e,recordsWork,evalWork)
+  let some source := portableSource p.scope kind |
+    return (failed "Portable projection source is missing",recordsWork,evalWork)
+  match p.scope.records kind recordsWork with
+  | .error e => return (failed e,0,evalWork)
+  | .ok batch =>
+    let recordLeft := recordsWork-batch.spent
+    let result : Except String PortableProjection.BatchResult := do
+      let limits : PortableProjection.Limits := {batchWork := evalWork}
+      let plan ← PortableProjection.decodeProjection snapshot.source kind limits
+      plan.evaluateBatch batch.records
+    match result with
+    | .error e => return (failed e,recordLeft,0)
+    | .ok accepted =>
+      unless accepted.totalWork ≤ evalWork do
+        return (failed "Portable pass work budget invariant violated",recordLeft,0)
+      unless accepted.values.length == batch.records.length &&
+          accepted.values.all (fun v => (Node.read v).isSome) do
+        return (failed "Portable projection did not give a layout for each record",recordLeft,0)
+      let answers := (batch.records.zip accepted.values).map fun (record,layout) =>
+        ProjectionAnswer.portable kind source record layout m.documentRevision m.reviewRevision
+      return (answers,recordLeft,evalWork-accepted.totalWork)
+
+private unsafe def projectPrepared (rt : Run.Runtime) (run : Evaluation.Request → IO LayerAnswer)
+    (cache : IO.Ref Projections) (m : Model) (p : Preflight) (now later : List Job)
     (publish : List ProjectionAnswer → List (CellId × String) → IO Unit)
     (progress : Option PassProgress) (viewControls : Bool := true) : IO (Option (List ProjectionAnswer × List (CellId × String))) := do
   let known ← cache.get
@@ -848,18 +934,28 @@ unsafe def projectMaybe (rt : Run.Runtime) (run : Evaluation.Request → IO Laye
   let mut viewRevisionHits := 0
   let mut out : Array ProjectionAnswer := #[]
   let mut errs := #[]
+  let mut recordWork := 150000
+  let mut evalWork := 300000
   for (immediate, group) in [(true, now), (false, later)] do
     for job in group do
       if let some p := progress then
         if !(← p.current) then return none
       match job with
+      | .portable kind =>
+        let (answers,recordLeft,evalLeft) := boundedProjection m p kind recordWork evalWork
+        recordWork := recordLeft
+        evalWork := evalLeft
+        out := out ++ answers.toArray
+      | .portableFailure kind message =>
+        out := out.push (.portableFailure kind message m.documentRevision m.reviewRevision)
       | .layer kind request =>
-        match Skinny.layer m.doc m.library request.expression with
+        unless nativeOwnerAllowed p kind do continue
+        match Skinny.layerWithScope p.scope request.expression with
         | .error f => out := out.push (.layer kind request (.failed f.message))
         | .ok (commands, term) =>
           let q : Evaluation.Request := ⟨commands, term⟩
           let key : ViewKey := ⟨kind,request.expression,request.deferred⟩
-          let hadReady := m.layouts.val.any fun
+          let hadReady := m.currentLayouts.val.any fun
             | .layer k job (.ready gs) => k == kind && job == request &&
                 gs.any (fun g => g.linkOf.any LinkTarget.viewInteractive)
             | _ => false
@@ -909,7 +1005,8 @@ unsafe def projectMaybe (rt : Run.Runtime) (run : Evaluation.Request → IO Laye
             | .error ps => .failed (named m ((ps.head?.map (·.message)).getD "Layer failed"))
           out := out.push (.layer kind request result)
       | .function c source expression =>
-        match Skinny.function m.doc m.library expression with
+        unless nativeOwnerAllowed p c do continue
+        match Skinny.functionWithScope p.scope expression with
         | .error f => errs := errs.push (c, f.message)
         | .ok (commands, term) =>
           let (answer, next) ← Evaluation.ask (fun q => rt.function q.commands q.term)
@@ -933,6 +1030,13 @@ unsafe def projectMaybe (rt : Run.Runtime) (run : Evaluation.Request → IO Laye
     layers := Evaluation.keep layers layerCount
     viewAnswers := viewAnswers, viewRevisionHits := p.viewRevisionHits+viewRevisionHits}
   return some (out.toList, errs.toList)
+
+unsafe def projectMaybe (rt : Run.Runtime) (run : Evaluation.Request → IO LayerAnswer)
+    (cache : IO.Ref Projections) (m : Model) (now later : List Job)
+    (publish : List ProjectionAnswer → List (CellId × String) → IO Unit)
+    (progress : Option PassProgress) (viewControls : Bool := true) :
+    IO (Option (List ProjectionAnswer × List (CellId × String))) :=
+  projectPrepared rt run cache m (prepare m) now later publish progress viewControls
 
 /-- Existing synchronous and standalone callers retain the original final
 answer API, with no progressive effect or cancellation. -/
@@ -1365,8 +1469,23 @@ def Effects.input (effects : Effects) (w : Boxed.Window) (event : App.Event) : I
   let some clip := proposed.m.copied | return proposed
   return Protocol.finishInput w proposed (← effects.copy clip)
 
+/-- Ownership of the actual picker occurrence, before the existing
+Lean completion worker is asked. Unknown locations in a marked scope
+are not native permission. Preserve ordinary pending-hole behavior when
+there are no declared/observed profiles. -/
+def nativePickerAllowed (m : Model) (path : Path) : Bool :=
+  let p := prepare m
+  if p.problem.isSome then false
+  else if !p.scope.hasProfiles then true
+  else match m.doc.location? path with
+    | none => false
+    | some place => match place.start with
+      | .cell id => !p.scope.owns id
+      | .root => true
+
 private def pickerAnswer (rt : Run.Runtime) (index : IO.Ref Completion.Index)
     (m : Model) (path : Path) : IO (Option PickerHints) := do
+  if (Completion.context? m path).isNone || !nativePickerAllowed m path then return none
   let hints ← Completion.ask rt index m path
   return hints.map fun answer =>
     { heading := named m answer.heading
@@ -1393,10 +1512,13 @@ unsafe def edits (rt : Run.Runtime) (index : IO.Ref Completion.Index) (memo : Me
   let mut m' := m'
   let mut changed := changed
   if m'.stale then
-    let (now, later) := (jobs m').partition (!·.deferred)
-    let (layouts, projErrs) ← project rt (runLayerCached rt cache) cache m' now later (fun _ _ => pure ()) true
-    let results ← evaluate rt memo m'
-    let (m'', _) := Protocol.applyEval m' results layouts projErrs
+    let p := prepare m'
+    let (now, later) := (jobsPrepared m' p).partition (!·.deferred)
+    let some (layouts, projErrs) ← projectPrepared rt (runLayerCached rt cache) cache m' p now later
+      (fun _ _ => pure ()) none true | throw (IO.userError "Synchronous projection was cancelled")
+    let results ← evaluatePrepared rt memo m' p
+    let (m'', _) := Protocol.applyProfileEval m' ⟨results,layouts,projErrs⟩ true
+      (p.scope.hasProfiles || p.problem.isSome)
     m' := { m'' with stale := false }
     changed := true
   return if changed then m'.emitted else []⟩
@@ -1475,11 +1597,12 @@ structure ProgressReply where
   output : Protocol.EvalOutput
 
 structure Running where
-  sampleUntil : Nat
+  sampleUntil : Std.Mutex Nat
   first : Option (Task (Option Protocol.EvalOutput))
   final : Task (Except IO.Error (Option Protocol.EvalOutput))
   generation : Nat
   progress : Std.Mutex (Option ProgressReply)
+  profile : Std.Mutex Bool
   lastProgress : Nat := 0
 
 /-- Only one worker writes the definition index. An obsolete worker can
@@ -1568,7 +1691,7 @@ def AsyncEval.poll (a : AsyncEval) (m : Model) : IO (Model × Bool) := do
     a.task.set none
     match running.final.get with
     | .ok (some out) =>
-      if current then return Protocol.finished m (← a.queued.get) out
+      if current then return Protocol.finishedProfile m (← a.queued.get) out true (← running.profile.atomically get)
       else return (m,false)
     | .ok none => return if current then clearProgress m else (m,false)
     | .error e =>
@@ -1580,12 +1703,12 @@ def AsyncEval.poll (a : AsyncEval) (m : Model) : IO (Model × Bool) := do
       a.task.set (some running)
       if current then
         if let some out := first.get then
-          return Protocol.finished m (← a.queued.get) out
+          return Protocol.finishedProfile m (← a.queued.get) out false (← running.profile.atomically get)
   if current then
     if let some reply ← running.progress.atomically get then
       if reply.sequence > running.lastProgress then
         a.task.set (some {running with lastProgress := reply.sequence})
-        return Protocol.finished m (← a.queued.get) reply.output
+        return Protocol.finishedProfile m (← a.queued.get) reply.output false (← running.profile.atomically get)
   return (m, false)
 
 /-- Collect motion while the current picture finishes. Always break for
@@ -1605,7 +1728,7 @@ unsafe def AsyncEval.sample (a : AsyncEval) (give : Effects)
   if (← a.queued.get).isSome then return ← ordinary events
   let mut held := [events]
   while !(← IO.hasFinished running.final) do
-    if (← IO.monoMsNow) >= running.sampleUntil then return ← ordinary held.reverse.flatten
+    if (← IO.monoMsNow) >= (← running.sampleUntil.atomically get) then return ← ordinary held.reverse.flatten
     let more ← read 2
     if more.isEmpty then continue
     held := more :: held
@@ -1630,21 +1753,21 @@ def sameProjection (a b : ProjectionAnswer) : Bool :=
 
 def interim (m : Model) (layouts : List ProjectionAnswer) (errors : List (CellId × String)) :
     Protocol.EvalOutput :=
-  let previous := m.layouts.val.filter fun answer =>
+  let previous := m.currentLayouts.val.filter fun answer =>
     !isProgress answer && !(layouts.any (sameProjection answer)) &&
     (match answer with
     | .layer _ job _ => job.deferred
-    | .computed source .. => source.kind? == some Kinds.async)
-  ⟨m.results, layouts ++ previous, errors⟩
+    | .computed source .. => source.kind? == some Kinds.async
+    | _ => false)
+  ⟨m.currentResults, layouts ++ previous, errors⟩
 
 unsafe def startPass (rt : Run.Runtime) (memo : Memo) (cache : IO.Ref Projections)
     (m : Model) (active : Std.Mutex Nat) (generation : Nat) (wake : AsyncWake.Callback := none) : IO Running := do
-  let (now, later) := (jobs m).partition (!·.deferred)
-  let sampleUntil ← if later.any (· matches .layer ..) then
-      if m.viewDrag.isSome then pure ((← IO.monoMsNow) + 12)
-      else if m.scrub.isSome then pure ((← IO.monoMsNow) + 55)
-      else pure 0
-    else pure 0
+  -- Source discovery, ownership, and expression traversal belong to
+  -- the worker. The owner publishes an exact immutable model generation,
+  -- without a full document scan or a wait for the first projection.
+  let sampleUntil ← Std.Mutex.new 0
+  let profile ← Std.Mutex.new false
   let first ← IO.Promise.new
   let progress ← Std.Mutex.new (none : Option ProgressReply)
   let sequence ← IO.mkRef 0
@@ -1656,22 +1779,30 @@ unsafe def startPass (rt : Run.Runtime) (memo : Memo) (cache : IO.Ref Projection
       progress.atomically (set (some reply))
       AsyncWake.signal wake (.progress generation n)⟩
   let final ← IO.asTask do
-    let some (layouts, errors) ← projectMaybe rt (runLayerCached rt cache) cache m now later
+    let p := prepare m
+    let (now, later) := (jobsPrepared m p).partition (!·.deferred)
+    if !(← pass.current) then return none
+    profile.atomically (set (p.scope.hasProfiles || p.problem.isSome))
+    let deadline ← if later.any (· matches .layer ..) then
+        if m.viewDrag.isSome then pure ((← IO.monoMsNow) + 12)
+        else if m.scrub.isSome then pure ((← IO.monoMsNow) + 55)
+        else pure 0
+      else pure 0
+    sampleUntil.atomically (set deadline)
+    let some (layouts, errors) ← projectPrepared rt (runLayerCached rt cache) cache m p now later
         (fun layouts errors => do
           first.resolve (interim m layouts errors)
           if (← active.atomically get) == generation then AsyncWake.signal wake (.first generation)) (some pass) | return none
     if !(← pass.current) then return none
-    let results ← evaluate rt memo m
+    let results ← evaluatePrepared rt memo m p
     if !(← pass.current) then return none
     return some (⟨results, layouts, errors⟩ : Protocol.EvalOutput)
   -- Even an obsolete completion wakes cleanup so the latest queued pass
   -- can start; only AsyncEval.poll decides which model answer is current.
   AsyncWake.after wake (.finished generation) final
-  if now.isEmpty then return ⟨sampleUntil, none, final,generation,progress,0⟩
-  let untilMs := (← IO.monoMsNow) + 32
-  while !(← first.isResolved) && !(← IO.hasFinished final) && (← IO.monoMsNow) < untilMs do
-    IO.sleep 1
-  return ⟨sampleUntil, some first.result?, final,generation,progress,0⟩
+  -- A no-immediate-job pass simply completes without a first picture.
+  -- Cancellation/final completion is always polled before the promise.
+  return ⟨sampleUntil, some first.result?, final,generation,progress,profile,0⟩
 
 /-- One playback tick only after the selected previous frame was accepted.
 Cursor movement is bounded, and cannot starve the queued generation.
@@ -1681,7 +1812,7 @@ def playbackTick (m : Model) (now : Nat) : Model :=
   | none => m
   | some key =>
     if m.prompt.isSome || now < m.viewNextTick then m else
-    let scope := m.layouts.val.findSome? fun
+    let scope := m.currentLayouts.val.findSome? fun
       | .layer _ _ (.ready gs) => gs.findSome? fun g =>
         match g.linkOf with
         | some (.viewControl k .play total _) => if k == key then some (total,0,total) else none

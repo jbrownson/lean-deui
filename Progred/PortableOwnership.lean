@@ -210,4 +210,52 @@ def Scope.guardedExpressions (s : Scope) : Except String (List Value) := do
     if s.owns id then pure found else expressionsInto found v) root
   return result.toList.eraseDups
 
+/-- Candidate record discovery has a separate pass-wide budget in the host.
+Raw values are scanned before any matching-kind lookup or record collection.
+Repeated occurrences remain ordered, rather than doing uncharged structural
+deduplication. The evaluator validates each record before using it. -/
+structure RecordBatch where
+  records : List Value
+  spent : Nat
+
+private def collectRecords (kind : CellId) :
+    Nat → List Pending → Array Value → Except String (Array Value × Nat)
+  | left, [], found => .ok (found,left)
+  | 0, _ :: _, _ => .error "Portable record discovery budget exhausted"
+  | left+1, item :: todo, found =>
+    match item with
+    | .value 0 _ _ => .error "Portable record discovery depth exhausted"
+    | .value (d+1) _ v =>
+      match v with
+      | .cell _ | .blob _ => collectRecords kind left todo found
+      | .list xs => collectRecords kind left (.items d xs :: todo) found
+      | .record fs =>
+        if v.kind? == some kind then
+          if found.size ≥ 64 then .error "Portable record count exceeds the current host profile"
+          else collectRecords kind left (.fields d fs :: todo) (found.push v)
+        else collectRecords kind left (.fields d fs :: todo) found
+    | .fields d fs =>
+      match fs with
+      | .nil => collectRecords kind left todo found
+      | .cons _ _ v tail => collectRecords kind left (.value d false v :: .fields d tail :: todo) found
+    | .items d xs =>
+      match xs with
+      | .nil => collectRecords kind left todo found
+      | .cons _ _ v tail => collectRecords kind left (.value d false v :: .items d tail :: todo) found
+    | .bytes _ => collectRecords kind left todo found
+
+def Scope.records (s : Scope) (kind : CellId) (budget : Nat) : Except String RecordBatch := do
+  if let some e := s.problem then throw e
+  unless (s.snapshot? kind).isSome do throw "No portable source snapshot"
+  unless budget ≤ 150000 && s.doc.cells.size < budget do
+    throw "Portable record discovery cell/work bound exceeded"
+  let one (state : Array Value × Nat) (v : Value) : Except String (Array Value × Nat) := do
+    let left ← scan state.2 [.value 96 true v]
+    collectRecords kind left [.value 96 true v] state.1
+  let start ← match s.doc.root with
+    | none => pure (#[],budget-s.doc.cells.size)
+    | some v => one (#[],budget-s.doc.cells.size) v
+  let (records,left) ← s.doc.cells.toList.foldlM (fun state (_,v) => one state v) start
+  return ⟨records.toList,budget-left⟩
+
 end Progred.PortableOwnership

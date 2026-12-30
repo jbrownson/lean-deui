@@ -1711,7 +1711,7 @@ private unsafe def checkScrubbing (give : Outside.Effects)
   let mock (untilMs : Nat) (final : Task (Except IO.Error (Option Protocol.EvalOutput))) :
       IO Outside.Running := do
     let generation ← async.generation.atomically get
-    return ⟨untilMs, none, final, generation, ← Std.Mutex.new none, 0⟩
+    return ⟨← Std.Mutex.new untilMs, none, final, generation, ← Std.Mutex.new none, ← Std.Mutex.new false, 0⟩
   let prior := pressed.step (.move (x + 40) y)
   let waiting := (prior.edited [.rest { prior.m with stale := false }]).sent
   let reply : Protocol.EvalOutput :=
@@ -3172,6 +3172,215 @@ private unsafe def checkComputedProjection (rt : Run.Runtime) (check : Bool → 
   answers reopened 35 50
   IO.println "Computed projection: actual blank graph authored lambda, checked field and binder identities, independent and editor per-instance results, exact history and persistence passed"
 
+  -- Use the same authoring workflow, ordinary record and actual kind
+  -- action, not a CLI profile or an alternate projected editor.
+  let selected ← play reopened (tap (← firstTextPoint reopened (.u64 30) (· == first ++ [.key minutes])))
+  check (selected.m.can .makePortableProjection) "Actual native instance offers the bounded profile action"
+  let kindPath := first ++ [.key Kinds.isa,.follow]
+  let profilePath := kindPath ++ [.key Kinds.projectionProfile]
+  let some wanted := selected.m.doc.set profilePath (.cell Kinds.portableProjectionV1) |
+    throw (IO.userError "Actual profile field must belong to the kind cell")
+  let rawInput (w : Boxed.Window) (keys : String) : Boxed.Window :=
+    (script keys).foldl (fun w e => w.input e) w.sent
+  let pending := rawInput selected "<c-s-v>"
+  check (sameDocument pending.m.doc wanted && pending.m.portableDirty &&
+    pending.m.currentLayouts.val.isEmpty && pending.m.currentResults.isEmpty)
+    "Physical mark event fences old ordinary answers before any worker response"
+  let rapidUndo := rawInput pending "<c-z>"
+  check (sameDocument rapidUndo.m.doc selected.m.doc && rapidUndo.m.portableDirty &&
+    rapidUndo.m.currentLayouts.val.isEmpty)
+    "Rapid mark then Undo before the first worker reply cannot resurrect ordinary answers"
+  let rapidClear := rawInput pending "<c-s-u>"
+  check (sameDocument rapidClear.m.doc selected.m.doc && rapidClear.m.portableDirty &&
+    rapidClear.m.currentLayouts.val.isEmpty)
+    "Rapid mark then Use Local Compiler before the first worker reply remains fenced"
+
+  -- Actual async owner/worker split. The source scan happens in the
+  -- worker; measure acknowledgement separately from the final pass.
+  let pendingReady : Model := {pending.m with stale := false}
+  let ordinaryAt ← IO.monoMsNow
+  let ordinaryPass ← Outside.startPass rt (← IO.mkRef []) (← IO.mkRef {}) selected.m
+    (← Std.Mutex.new 0) 0
+  let ordinaryAck ← IO.monoMsNow
+  let .ok (some ordinaryFinal) := ordinaryPass.final.get |
+    throw (IO.userError "Unmarked native worker did not finish")
+  let ordinaryDone ← IO.monoMsNow
+  check (ordinaryFinal.layouts == selected.m.layouts.val &&
+    ordinaryFinal.projErrs == selected.m.projectionErrors.val)
+    "Ordinary native worker still supplies exactly the original answer"
+  let portableAt ← IO.monoMsNow
+  let portablePass ← Outside.startPass rt (← IO.mkRef []) (← IO.mkRef {}) pendingReady
+    (← Std.Mutex.new 0) 0
+  let portableAck ← IO.monoMsNow
+  let some firstTask := portablePass.first | throw (IO.userError "Missing actual interim promise")
+  let some early := firstTask.get | throw (IO.userError "Missing actual portable interim picture")
+  let interim := Protocol.finishedProfile pendingReady none early false (← portablePass.profile.atomically get)
+  check (interim.1.portableDirty && interim.1.currentResults.isEmpty &&
+    interim.1.currentLayouts.val.any ProjectionAnswer.isPortable)
+    "Actual interim worker picture may show current bounded output, but cannot un-fence native results"
+  let .ok (some portableFinal) := portablePass.final.get |
+    throw (IO.userError "Portable final worker did not finish")
+  let portableDone ← IO.monoMsNow
+  let final := Protocol.finishedProfile interim.1 none portableFinal true (← portablePass.profile.atomically get)
+  check (!final.1.portableDirty && final.1.portableActive &&
+    final.1.currentLayouts.val == portableFinal.layouts)
+    "Only actual final worker reply releases the current portable fence"
+  IO.println s!"Portable phase 3B worker timing (ms): ordinary ack={ordinaryAck-ordinaryAt}, final={ordinaryDone-ordinaryAt}; portable ack={portableAck-portableAt}, final={portableDone-portableAt}"
+
+  let marked ← play selected "<c-s-v>"
+  let portableAnswers (w : Boxed.Window) (n m : Nat) : IO Unit := do
+    let some left := w.m.at? first | throw (IO.userError "Portable first record missing")
+    let some right := w.m.at? peer | throw (IO.userError "Portable second record missing")
+    let answer (record : Value) (n : Nat) := w.m.currentLayouts.val.any fun
+      | .portable owner _ data result d r =>
+        owner == id && record == data && result == expected n &&
+          d == w.m.documentRevision && r == w.m.reviewRevision
+      | _ => false
+    check (answer left n && answer right m &&
+      !(w.m.currentLayouts.val.any (· matches .computed ..)) &&
+      w.m.currentProjectionErrors.val.isEmpty &&
+      (text w).contains (toString n) && (text w).contains (toString m))
+      "Actual portable projection shows independent ordered results and no ordinary fallback"
+  check (sameDocument marked.m.doc wanted && marked.m.undo.length == selected.m.undo.length+1 &&
+    marked.m.portableActive && !marked.m.portableDirty && marked.m.can .clearPortableProjection)
+    "One actual native graph edit declares the kind profile; no launch mode"
+  portableAnswers marked 35 50
+  check (!Outside.nativePickerAllowed marked.m baseArg &&
+    Outside.nativePickerAllowed selected.m baseArg &&
+    Outside.nativePickerAllowed marked.m (first ++ [.key minutes]))
+    "Actual protected source occurrence cannot ask native completion; ordinary instance and unmarked source retain their path"
+
+  -- Fresh runtime and caches. The ordinary projection compiler must
+  -- explicitly fail without the Prelude flag, but the actual marked host
+  -- route succeeds from the checked bounded source. No layer callback.
+  let sentinel := {rt with prelude := false}
+  let .error _ ← sentinel.function commands term |
+    throw (IO.userError "Native refusal sentinel did not refuse")
+  let calls ← IO.mkRef 0
+  let runLayer : Evaluation.Request → IO Outside.LayerAnswer := fun _ => do
+    calls.modify (·+1)
+    return .error [⟨0,"Unexpected native layer fallback"⟩]
+  let cache ← IO.mkRef ({} : Outside.Projections)
+  let (now,later) := (Outside.jobs marked.m).partition (!·.deferred)
+  check (now.any (fun j => match j with | .portable owner => owner == id | _ => false) &&
+    !(now.any fun j => j matches .function ..) && later.isEmpty)
+    "The real host scheduler chooses only the bounded job"
+  let (bounded,errs) ← Outside.project sentinel runLayer cache marked.m now later (fun _ _ => pure ())
+  check (bounded == marked.m.currentLayouts.val && errs.isEmpty && (← calls.get) == 0)
+    "Independent Prelude-disabled native refusal sentinel cannot be bypassed by portable route"
+  let exactScope := PortableOwnership.classify marked.m.doc marked.m.library
+  let .ok records := exactScope.records id 150000 |
+    throw (IO.userError "Actual bounded record discovery failed")
+  check (records.records == [portableLeft,portableRight] && records.spent > 0 &&
+    (exactScope.records id records.spent).isOk &&
+    !(exactScope.records id (records.spent-1)).isOk)
+    "Actual record discovery preserves source order and obeys its shared charged budget"
+  let manyDoc := {marked.m.doc with root := some (Value.listOf (List.replicate 65 portableLeft))}
+  let many := marked.m.opened manyDoc none
+  let (manyNow,manyLater) := (Outside.jobs many).partition (!·.deferred)
+  let (manyAnswers,manyErrors) ← Outside.project sentinel runLayer cache many manyNow manyLater (fun _ _ => pure ())
+  check (manyAnswers.any (fun a => match a with | .portableFailure owner .. => owner == id | _ => false) &&
+    !(manyAnswers.any (· matches .portable ..)) && manyErrors.isEmpty)
+    "Actual host refuses record count overflow rather than displaying a partial batch"
+  let emptyDoc := {marked.m.doc with root := none}
+  let emptyModel : Model := {doc := emptyDoc}
+  let emptyPass ← Outside.startPass sentinel (← IO.mkRef []) (← IO.mkRef {}) emptyModel
+    (← Std.Mutex.new 0) 0
+  let .ok (some emptyFinal) := emptyPass.final.get |
+    throw (IO.userError "Empty marked profile worker did not finish")
+  let emptyAccepted := Protocol.finishedProfile {emptyModel with stale := false} none emptyFinal true
+    (← emptyPass.profile.atomically get)
+  check (emptyFinal.layouts.isEmpty && emptyAccepted.1.portableActive &&
+    !emptyAccepted.1.portableDirty)
+    "Worker carries exact profile presence even with zero records and no output tag, without an owner-side document scan"
+  let (manual,manualErrs) ← Outside.project sentinel runLayer cache marked.m
+    [.function id lambdaSource (.cell functionId)] [] (fun _ _ => pure ())
+  check (manual.isEmpty && manualErrs.isEmpty && (← calls.get) == 0)
+    "Protected owner cannot enter a deliberately supplied ordinary job"
+  IO.println "Portable phase 3B native local authoring: real marker event, output parity, rapid Undo/unmark and native-refusal sentinel passed"
+
+  -- Change only the real graph helper's literal, not either record or
+  -- the kind's source reference. The old reply is no longer authority.
+  let focused ← play marked "<c-s-p>"
+  let literal ← firstTextPoint focused (.u64 5) (· == baseArg)
+  let literalSelected ← play focused (tap literal)
+  let dirty := rawInput literalSelected "<c-a> 6 <enter>"
+  check (dirty.m.portableDirty && dirty.m.currentLayouts.val.isEmpty &&
+    dirty.m.doc.root == marked.m.doc.root && dirty.m.documentRevision != marked.m.documentRevision)
+    "Helper-only graph edit hides the old picture before outside work"
+  let oldReply : Protocol.EvalOutput := ⟨[],marked.m.currentLayouts.val,[]⟩
+  let rejected := Protocol.finishedProfile {dirty.m with stale := false} none oldReply true
+  check (!rejected.2 && rejected.1.portableDirty && rejected.1.currentLayouts.val.isEmpty)
+    "Even a delivered older tagged reply cannot clear the current fence"
+  let changed ← play literalSelected "<c-a> 6 <enter> <c-[>"
+  portableAnswers changed 36 51
+  let restored ← play changed "<c-z>"
+  let restored ← if restored.m.focus.isSome then play restored "<c-[>" else pure restored
+  portableAnswers restored 35 50
+  let replay ← play restored "<c-s-z>"
+  let replay ← if replay.m.focus.isSome then play replay "<c-[>" else pure replay
+  portableAnswers replay 36 51
+  let savedMarked ← play replay "<c-s-s> <c-a> portable-stop.gid <enter>"
+  let loadedMarked ← play savedMarked "<c-n> <c-o> portable-stop.gid <enter>"
+  check (sameDocument loadedMarked.m.doc replay.m.doc && loadedMarked.m.undo.isEmpty &&
+    loadedMarked.m.portableActive && !loadedMarked.m.portableDirty)
+    "Saved graph restores the exact marked profile, authorship and fresh results"
+  portableAnswers loadedMarked 36 51
+  let selectedAgain ← play loadedMarked (tap (← firstTextPoint loadedMarked (.u64 30) (· == first ++ [.key minutes])))
+  let cleared ← play selectedAgain "<c-s-u>"
+  check (!cleared.m.portableActive && !cleared.m.portableDirty &&
+    ((cleared.m.doc.definition? id).bind (·.field? Kinds.projectionProfile)).isNone &&
+    cleared.m.currentLayouts.val.any (· matches .computed ..) &&
+    !(cleared.m.currentLayouts.val.any ProjectionAnswer.isPortable))
+    "Explicit unmark returns to ordinary local compiler only after its fresh final answer"
+
+  -- Independently challenge the actual automatic routes with poorly
+  -- typed owned source, not merely a direct Skinny lookup test.
+  let other ← CellId.new
+  check ((marked.m.doc.definition? other).isNone && !(Builtin.library.any (·.1 == other)))
+    "Fresh unrelated evaluation identity"
+  let forbidden := Value.ofKind Kinds.evaluation [(Kinds.expression,.u64 999)]
+  let permitted := Value.ofKind Kinds.evaluation [(Kinds.expression,.u64 17)]
+  let some badFn := lambdaSource.set [.key Kinds.body] forbidden |
+    throw (IO.userError "Malformed owned source fixture")
+  let badDoc := {marked.m.doc with cells := (marked.m.doc.cells.insert functionId badFn).insert other permitted}
+  let bad := marked.m.opened badDoc none
+  let (now,later) := (Outside.jobs bad).partition (!·.deferred)
+  let (badLayouts,badErrors) ← Outside.project sentinel runLayer cache bad now later (fun _ _ => pure ())
+  let actualEval ← Outside.evaluate rt (← IO.mkRef []) bad
+  check (badLayouts.any (fun a => match a with | .portableFailure owner .. => owner == id | _ => false) &&
+    !(badLayouts.any (· matches .computed ..)) && badErrors.isEmpty &&
+    !(actualEval.any (·.1 == .u64 999)) &&
+    actualEval.any (fun (v,o) => v == .u64 17 && (o matches .value ..)) &&
+    (← calls.get) == 0)
+    "Actual auto evaluation excludes the invalid portable-owned source while unrelated native evaluation remains usable"
+  let badReply : Protocol.EvalOutput := ⟨actualEval,badLayouts,badErrors⟩
+  let badAccepted := (Protocol.applyProfileEval bad badReply true).1
+  check (!badAccepted.currentProjectionErrors.val.isEmpty) "Actual bounded failure is shown through current error projection"
+  let some newlyOwnedFn := badFn.set [.key Kinds.body] (.cell other) |
+    throw (IO.userError "Actual changed ownership source fixture")
+  let some newOwner := badAccepted.write [.define functionId newlyOwnedFn] |
+    throw (IO.userError "New source ownership edit")
+  let newEval ← Outside.evaluate rt (← IO.mkRef []) newOwner
+  check (newOwner.portableDirty && newOwner.currentResults.isEmpty &&
+    newOwner.currentProjectionErrors.val.isEmpty && !(newEval.any (·.1 == .u64 17)))
+    "A formerly ordinary evaluation becomes protected by an actual helper-only graph reference edit; stale errors also disappear"
+  let some definition := marked.m.doc.definition? id | throw (IO.userError "Actual kind source missing")
+  let some staticKind := definition.set [.key Kinds.projection] (Progred.Prelude.words "static") |
+    throw (IO.userError "Static profile fixture")
+  let staticDoc := {marked.m.doc with cells := marked.m.doc.cells.insert id staticKind}
+  let static := marked.m.opened staticDoc none
+  let (staticNow,staticLater) := (Outside.jobs static).partition (!·.deferred)
+  let (staticAnswers,_) ← Outside.project sentinel runLayer cache static staticNow staticLater (fun _ _ => pure ())
+  check (staticAnswers.any (fun a => match a with | .portableFailure owner .. => owner == id | _ => false) &&
+    (Derived.projection (static.doc.lookup? static.library) staticAnswers id).isNone)
+    "A marked static projection does not escape the checked profile through Node.readProjection"
+  let corrected := badAccepted.opened marked.m.doc none
+  check (corrected.currentProjectionErrors.val.isEmpty && corrected.currentLayouts.val.isEmpty)
+    "Replacement clears stale portable failure and output"
+  IO.println "Portable phase 3B current answers: helper-only physical edit, stale reply refusal, exact Undo/Redo/Save/Open, unsupported owned auto evaluation exclusion, unrelated native positive passed"
+
+
 private def checkLayoutExpression (check : Bool → String → IO Unit) (text : Boxed.Window → String)
     (play : Boxed.Window → String → IO Boxed.Window) (blank : Boxed.Window)
     (out : Option System.FilePath := none) : IO Unit := do
@@ -3962,7 +4171,8 @@ unsafe def main (args : List String) : IO Unit := do
       String.intercalate "\n" (w.presented.pieces.flatMap fun p => plainOf p.fitted.placed)
     let blank ← start
     if words.head? == some "computed-projection-test" then
-      return ← checkComputedProjection rt check text play blank (words[1]?.map System.FilePath.mk)
+      let nativeBlank := blank.edited ({blank.m with nativeLibraries := true} : Model).emitted
+      return ← checkComputedProjection rt check text play nativeBlank (words[1]?.map System.FilePath.mk)
     checkKindAuthoring check text play blank (words[1]?.map System.FilePath.mk)
     if words.head? != some "kind-test" then checkListReorder check play blank (words[1]?.map System.FilePath.mk)
     if ["context-test", "starter-test", "layout-test"].contains (words.headD "") then checkContextActions check play blank (words[1]?.map System.FilePath.mk)

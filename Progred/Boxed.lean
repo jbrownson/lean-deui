@@ -495,7 +495,7 @@ def layerResult (answers : List ProjectionAnswer) : DrawingLayer → Option Laye
   | .graphic g => some (.ready [g])
   | .request job => answers.findSome? fun
     | .layer _ key result => if key == job then some result else none
-    | .computed .. => none
+    | _ => none
 
 /-- Draw successful layers in document order. A pending or failed layer
 leaves the others visible, with one notice inside the canvas. -/
@@ -586,7 +586,7 @@ fields are shallow child slots, not document values. Only a computed
 record projection supplies data with which to bind an action. -/
 def choiceFields (answers : List ProjectionAnswer) : List (CellId × Value) :=
   (answers.findSome? fun
-    | .computed _ (.record fields) _ => some fields.toList
+    | .computed _ (.record fields) _ | .portable _ _ (.record fields) _ _ _ => some fields.toList
     | _ => none).getD []
 
 /-- A record, drawn by a layout: its parts are the record's own, at their
@@ -607,7 +607,7 @@ def layout (path : Path) (fields : List (CellId × Value)) : Node → Form
   | .linkedMono content tone address =>
     let linked : Option TextLink := do
       let record ← w.layouts.findSome? fun
-        | .computed _ (.record fields) _ => some (.record fields)
+        | .computed _ (.record fields) _ | .portable _ _ (.record fields) _ _ _ => some (.record fields)
         | _ => none
       guard (!address.steps.isEmpty && record.at? address.steps == some (Value.text content) &&
         !content.isEmpty && !(content.contains '\n') && !(content.toList.any Char.isWhitespace))

@@ -184,7 +184,18 @@ shared by every occurrence of the kind containing that drawing. -/
 inductive ProjectionAnswer where
   | computed (source record layout : Value)
   | layer (kind : CellId) (job : LayerRequest) (result : LayerResult)
+  | portable (kind : CellId) (source record layout : Value) (documentRevision reviewRevision : Nat)
+  | portableFailure (kind : CellId) (message : String) (documentRevision reviewRevision : Nat)
   deriving DecidableEq, Inhabited
+
+/-- Portable answers are never valid for an earlier authored revision. -/
+def ProjectionAnswer.currentAt (document review : Nat) : ProjectionAnswer → Bool
+  | .portable _ _ _ _ d r | .portableFailure _ _ d r => d == document && r == review
+  | _ => true
+
+def ProjectionAnswer.isPortable : ProjectionAnswer → Bool
+  | .portable .. | .portableFailure .. => true
+  | _ => false
 
 /-- What the projection is of, besides the document. -/
 structure Shown where
