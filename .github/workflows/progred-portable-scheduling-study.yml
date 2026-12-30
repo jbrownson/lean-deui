@@ -1,4 +1,4 @@
-name: Paired native unmarked portable scheduler study
+name: Paired native unmarked portable wake remainder
 on:
   push:
     branches: ['studies/progred-portable-projection/scheduling-paired']
@@ -11,10 +11,10 @@ concurrency:
   group: progred-portable-scheduling-study-${{ github.ref }}
   cancel-in-progress: false
 jobs:
-  paired-native-headless:
+  paired-native-wake-headless:
     if: github.event_name == 'push' && github.ref == 'refs/heads/studies/progred-portable-projection/scheduling-paired'
     runs-on: ubuntu-24.04
-    timeout-minutes: 50
+    timeout-minutes: 30
     env:
       LEAN_NUM_THREADS: "2"
       PYTHONUNBUFFERED: "1"
@@ -29,9 +29,9 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p scheduling-evidence
-          test "$(git rev-parse HEAD^)" = a0f45881c5385eb1de7d019fb205dc68d67cd47d
-          test "$(git rev-parse HEAD^1^{tree})" = 61b2ab8f7abbc6d203e38687a87b71fdc534b843
-          test "$(git hash-object --no-filters '.github/scripts/progred-portable-scheduling-study.py')" = 1a54250493dfeb1d8344944953d3cbb87c78b461
+          test "$(git rev-parse HEAD^)" = 24704abf992e8fc9eccf797baebb6f36926ce174
+          test "$(git rev-parse HEAD^1^{tree})" = 7ac5f03eaa4c205f70a1ff865ea62f11b36a5d1c
+          test "$(git hash-object --no-filters '.github/scripts/progred-portable-scheduling-study.py')" = f0eaf0727240543a6733b69cb570ac1c009c448f
           expected="$(printf '%s\n' '.github/scripts/progred-portable-scheduling-study.py' '.github/workflows/progred-portable-scheduling-study.yml')"
           test "$(git diff --name-only HEAD^ HEAD | LC_ALL=C sort)" = "$expected"
           git rev-parse HEAD | tee scheduling-evidence/runner-commit.txt
@@ -84,7 +84,7 @@ jobs:
             python3 --version
             printf 'LEAN_NUM_THREADS=%s\n' "$LEAN_NUM_THREADS"
           } | tee runner/scheduling-evidence/host.txt
-      - name: Actual same-host ordinary native controls and paired measurements
+      - name: Actual same-host ordinary native wake-only remainder
         working-directory: runner
         run: |
           set -euo pipefail
@@ -96,7 +96,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: portable-scheduling-paired-headless-evidence
+          name: portable-wake-remainder-headless-evidence
           path: |
             runner/scheduling-evidence/*.log
             runner/scheduling-evidence/*.json
