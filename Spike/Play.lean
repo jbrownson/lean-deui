@@ -3174,7 +3174,31 @@ private unsafe def checkComputedProjection (rt : Run.Runtime) (check : Bool → 
 
   -- Use the same authoring workflow, ordinary record and actual kind
   -- action, not a CLI profile or an alternate projected editor.
-  let selected ← play reopened (tap (← firstTextPoint reopened (.u64 30) (· == first ++ [.key minutes])))
+  let roomPaths (w : Boxed.Window) : Array Path := Id.run do
+    let mut paths := #[]
+    for (_,piece) in w.presented.placed do
+      for (mark,_,_) in piece.fitted.placed.rooms do
+        if let .text path := mark then paths := paths.push path
+    return paths
+  let describePath (path : Path) : String := String.intercalate "/" (path.map fun
+    | .key id => id.short
+    | .element _ => "#"
+    | .follow => "→")
+  let point (w : Boxed.Window) (stage : String) (value : Value) (path : Path) : IO Point := do
+    IO.println s!"Portable phase 3B locating {stage}: {describePath path}"
+    try
+      let found ← firstTextPoint w value (· == path)
+      IO.println s!"Portable phase 3B exact editable room found: {stage}"
+      return found
+    catch error =>
+      let paths := roomPaths w
+      let location := w.m.doc.location? path
+      IO.println s!"Portable phase 3B editable room diagnostic for {stage}: path exists={w.m.at? path == some value}, exact room={paths.contains path}, focus={(w.m.focus.map (fun f => describePath f.path)).getD "root"}, rooms={paths.size}"
+      IO.println s!"Same-location rooms: {(paths.filter (fun p => location.isSome && w.m.doc.location? p == location)).map describePath}"
+      IO.println s!"Same-value rooms: {(paths.filter (fun p => w.m.at? p == some value)).map describePath}"
+      IO.println s!"Actual presented text:\n{text w}"
+      throw error
+  let selected ← play reopened (tap (← point reopened "first instance input before mark" (.u64 30) (first ++ [.key minutes])))
   check (selected.m.can .makePortableProjection) "Actual native instance offers the bounded profile action"
   let kindPath := first ++ [.key Kinds.isa,.follow]
   let profilePath := kindPath ++ [.key Kinds.projectionProfile]
@@ -3314,8 +3338,40 @@ private unsafe def checkComputedProjection (rt : Run.Runtime) (check : Bool → 
     focused.m.doc.location? currentBase == some originalPlace &&
     focused.m.at? currentBase == some (.u64 5))
     "Actual active occurrence resolves the same original authored function cell and relative helper path"
-  let literal ← firstTextPoint focused (.u64 5) (· == currentBase)
-  let literalSelected ← play focused (tap literal)
+  -- The original authoring kept the cell open, but a saved kind may
+  -- display a normal closed function reference on a later visit. Use
+  -- only the actual visible reference and normal Go to Definition.
+  let (editableSource,editablePath) ← if (roomPaths focused).contains currentBase then do
+    IO.println "Portable phase 3B helper source: direct kind occurrence is open"
+    pure (focused,currentBase)
+  else do
+    let paths := roomPaths focused
+    IO.println s!"Portable phase 3B helper source: direct occurrence not drawn, exact-location rooms={(paths.filter (fun p => focused.m.doc.location? p == some originalPlace)).map describePath}"
+    IO.println s!"Kind source presented text:\n{text focused}"
+    let reference := activeFocus.path ++ [.key Kinds.projection]
+    check (focused.m.at? reference == some (.cell functionId))
+      "Actual active kind contains the exact original projection reference"
+    let link ← placedMarkPoint focused (fun mark => mark.stop?.any (fun o =>
+      (o.path == reference && o.cell == some functionId) ||
+      (o.path == reference ++ [.follow,.key Kinds.name])))
+    let linked ← play focused (tap link)
+    check (linked.m.selectedCell == some functionId && linked.m.can .goDefinition)
+      "Physical projection reference selects the exact authored function identity"
+    let followed ← play linked "<c-g>"
+    let some openedFunction := followed.m.focus |
+      throw (IO.userError "Native Go to Definition did not focus the actual function")
+    let suffix := steps.map fun
+      | .key key => Step.key key
+      | .element pos => Step.element pos
+    let openedBase := openedFunction.path ++ suffix
+    check (openedFunction.place.start == .cell functionId && openedFunction.place.steps.isEmpty &&
+      followed.m.doc.location? openedBase == some originalPlace &&
+      followed.m.at? openedBase == some (.u64 5) && sameDocument followed.m.doc marked.m.doc)
+      "Normal native follow reaches original authored function and exact helper path without writing"
+    IO.println "Portable phase 3B helper source: physically followed projection reference to exact function"
+    pure (followed,openedBase)
+  let literal ← point editableSource "helper source literal" (.u64 5) editablePath
+  let literalSelected ← play editableSource (tap literal)
   let dirty := rawInput literalSelected "<c-a> 6 <enter>"
   let some wantedHelper := marked.m.doc.set baseArg (.u64 6) |
     throw (IO.userError "Exact expected helper graph change missing")
@@ -3327,23 +3383,33 @@ private unsafe def checkComputedProjection (rt : Run.Runtime) (check : Bool → 
   let rejected := Protocol.finishedProfile {dirty.m with stale := false} none oldReply true
   check (!rejected.2 && rejected.1.portableDirty && rejected.1.currentLayouts.val.isEmpty)
     "Even a delivered older tagged reply cannot clear the current fence"
-  let changed ← play literalSelected "<c-a> 6 <enter> <c-[>"
+  let backToInstances (w : Boxed.Window) : IO Boxed.Window := do
+    let mut returned := w
+    for _ in [:3] do
+      if returned.m.focus.isNone then break
+      returned ← play returned "<c-[>"
+    check (returned.m.focus.isNone && sameDocument returned.m.doc w.m.doc &&
+      returned.m.undo.length == w.m.undo.length)
+      "Return through normal native Back trail without another graph edit"
+    return returned
+  let changed ← backToInstances (← play literalSelected "<c-a> 6 <enter>")
   portableAnswers changed 36 51
-  let restored ← play changed "<c-z>"
-  let restored ← if restored.m.focus.isSome then play restored "<c-[>" else pure restored
+  IO.println "Portable phase 3B helper physical edit and stale reply guard passed"
+  let restored ← backToInstances (← play changed "<c-z>")
   check (sameDocument restored.m.doc marked.m.doc) "Portable helper Undo restores the exact source graph"
   portableAnswers restored 35 50
-  let replay ← play restored "<c-s-z>"
-  let replay ← if replay.m.focus.isSome then play replay "<c-[>" else pure replay
+  let replay ← backToInstances (← play restored "<c-s-z>")
   check (sameDocument replay.m.doc changed.m.doc) "Portable helper Redo restores the exact edited source graph"
   portableAnswers replay 36 51
+  IO.println "Portable phase 3B helper exact Undo/Redo passed"
   let savedMarked ← play replay "<c-s-s> <c-a> portable-stop.gid <enter>"
   let loadedMarked ← play savedMarked "<c-n> <c-o> portable-stop.gid <enter>"
   check (sameDocument loadedMarked.m.doc replay.m.doc && loadedMarked.m.undo.isEmpty &&
     loadedMarked.m.portableActive && !loadedMarked.m.portableDirty)
     "Saved graph restores the exact marked profile, authorship and fresh results"
   portableAnswers loadedMarked 36 51
-  let selectedAgain ← play loadedMarked (tap (← firstTextPoint loadedMarked (.u64 30) (· == first ++ [.key minutes])))
+  IO.println "Portable phase 3B exact marked Save/Open passed"
+  let selectedAgain ← play loadedMarked (tap (← point loadedMarked "first instance after marked Save/Open" (.u64 30) (first ++ [.key minutes])))
   let cleared ← play selectedAgain "<c-s-u>"
   check (!cleared.m.portableActive && !cleared.m.portableDirty &&
     ((cleared.m.doc.definition? id).bind (·.field? Kinds.projectionProfile)).isNone &&
