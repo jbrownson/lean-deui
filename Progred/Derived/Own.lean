@@ -112,10 +112,16 @@ def projection (layouts : List ProjectionAnswer) (k : CellId) : Option Node :=
     let source := match p with
       | .cell c => (look c).getD p
       | _ => p
-    (Node.readProjection source).orElse fun _ =>
+    if (look k).any (fun d => (d.field? Kinds.projectionProfile).isSome) then
       layouts.findSome? fun
-        | .computed f _ result => if f == source then Node.read result else none
-        | .layer .. => none
+        | .portable owner f _ result _ _ =>
+          if owner == k && f == source then Node.read result else none
+        | _ => none
+    else
+      (Node.readProjection source).orElse fun _ =>
+        layouts.findSome? fun
+          | .computed f _ result => if f == source then Node.read result else none
+          | _ => none
 
 theorem declared_of_projection (layouts : List ProjectionAnswer) (k : CellId) (node : Node)
     (h : projection look layouts k = some node) : (declaredProjection look k).isSome = true := by
@@ -263,6 +269,8 @@ def layoutsFor (layouts : List ProjectionAnswer) (l : Label) : List ProjectionAn
     layouts.filter fun
       | .computed _ record _ => record.kind? == k && record == v
       | .layer kind _ _ => k == some kind
+      | .portable kind _ record _ _ _ => k == some kind && record == v
+      | .portableFailure .. => false
   | none => []
 
 /-- The values errors are about, as a node sees them: its own, and those a

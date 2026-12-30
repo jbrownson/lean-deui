@@ -3,6 +3,7 @@ import Progred.Builtin
 import Progred.Display
 import Progred.Run
 import Progred.Prelude
+import Progred.PortableOwnership
 
 /-!
 Skinny: the subset of Lean a document is written in. A value becomes Lean
@@ -46,10 +47,35 @@ structure State where
   to themselves. -/
   defining : List CellId := []
   recursive : List CellId := []
+  /-- Exact source policy, installed by each public conversion entry point. -/
+  private nativeScope : Option PortableOwnership.Scope := none
 
 abbrev M := StateT State (ExceptT Failure Unhygienic)
 
 def fail {α : Type} (node : Nat) (message : String) : M α := throw ⟨node, message⟩
+
+/-- Every public conversion starts with the actual immutable graph and
+library view. Existing direct recursive callers cannot acquire a bare
+allow-all policy just by omitting an argument. -/
+private def nativeScope (doc : Document) (lib : Library) : M PortableOwnership.Scope := do
+  if let some seen := (← get).nativeScope then return seen
+  let scope := PortableOwnership.classify doc lib
+  modify fun s => {s with nativeScope := some scope}
+  return scope
+
+private def checkNativeScope (doc : Document) (lib : Library) : M Unit := do
+  let scope ← nativeScope doc lib
+  if let some reason := scope.problem then fail 0 reason
+
+private def nativeLookup (doc : Document) (lib : Library) (id : CellId) (node : Nat := 0) : M (Option Value) := do
+  let scope ← nativeScope doc lib
+  match scope.nativeLookup id with
+  | .error reason => fail node reason
+  | .ok result => pure result
+
+private def beginScope (scope : PortableOwnership.Scope) : M Unit := do
+  if let some reason := scope.problem then fail 0 reason
+  modify fun s => {s with nativeScope := some scope}
 
 def node (at_ : Where) : M Nat := modifyGet fun s =>
   if s.numberNodes then (s.nodes.size + 1, { s with nodes := s.nodes.push at_ }) else (0, s)
@@ -315,14 +341,15 @@ private def captureTerm (source : Option ProducerCursor) (value : Term) : M Term
 mutual
 
 /-- A value as a Lean term. `bound` are the parameters in scope. -/
-partial def termAt (bound : List CellId) (at_ : Where) (source : Option ProducerCursor) (v : Value) : M Term := do
+private partial def termAtCore (bound : List CellId) (at_ : Where) (source : Option ProducerCursor) (v : Value) : M Term := do
+  checkNativeScope doc lib
   if ← selected at_ then return ← `(?$(mkIdent `focus))
   let n ← node at_
   let tagged (t : Term) : Term := ⟨Run.tagOuter n t.raw⟩
   match v with
   | .cell c =>
     if bound.contains c then return tagged (ident "p_" c)
-    match doc.lookup? lib c with
+    match ← nativeLookup doc lib c n with
     | none => fail n s!"{doc.shown lib c} has no definition"
     | some d =>
       if d.kind? == some Kinds.lambda || d.kind? == some Kinds.valueWrapper then
@@ -332,7 +359,7 @@ partial def termAt (bound : List CellId) (at_ : Where) (source : Option Producer
           modify fun s => { s with recursive := c :: s.recursive }
         else if s.defining.contains c then
           fail n s!"{doc.shown lib c} is defined by way of another definition that uses it, which isn't supported yet"
-        else define c d
+        else defineCore c d
         return tagged (ident "d_" c)
       else if d.kind? == some Kinds.leanFunction then
         -- A supplied function, as a value: a function of its parameters.
@@ -352,17 +379,17 @@ partial def termAt (bound : List CellId) (at_ : Where) (source : Option Producer
             if l == Kinds.name then fail n s!"{doc.shown lib c} is only a name: it has no value"
             else
               modify fun s => { s with defining := c :: s.defining }
-              let r ← termAt bound (into at_ [.follow]) none d
+              let r ← termAtCore bound (into at_ [.follow]) none d
               modify fun s => { s with defining := s.defining.erase c }
               return r
           | _ =>
             modify fun s => { s with defining := c :: s.defining }
-            let r ← termAt bound (into at_ [.follow]) none d
+            let r ← termAtCore bound (into at_ [.follow]) none d
             modify fun s => { s with defining := s.defining.erase c }
             return r
   | .blob _ => fail n "a blob isn't an expression"
   | .list items => do
-    let parts ← items.toList.mapM fun (p, x) => termAt bound (into at_ [.element p]) (sourceInto source (.element p)) x
+    let parts ← items.toList.mapM fun (p, x) => termAtCore bound (into at_ [.element p]) (sourceInto source (.element p)) x
     return tagged (← `([$(parts.toArray),*]))
   | .record _ =>
     if let some s := v.text? then return tagged ⟨Syntax.mkStrLit s⟩
@@ -378,52 +405,52 @@ partial def termAt (bound : List CellId) (at_ : Where) (source : Option Producer
         let bodyAt := into at_ [.key Kinds.body]
         let body ← match v.field? Kinds.body with
           | none => missing bodyAt n "a lambda needs a body"
-          | some b => termAt (params ++ bound) bodyAt (sourceInto source (.key Kinds.body)) b
+          | some b => termAtCore (params ++ bound) bodyAt (sourceInto source (.key Kinds.body)) b
         let body ← match v.field? Kinds.returns with
           | some r => do
-            let type ← termAt bound (into at_ [.key Kinds.returns]) (sourceInto source (.key Kinds.returns)) r
+            let type ← termAtCore bound (into at_ [.key Kinds.returns]) (sourceInto source (.key Kinds.returns)) r
             `(($body : $type))
           | none => pure body
         if params.isEmpty then return tagged body
         let binders ← params.mapM fun p => do
-          match ← paramType bound p with
+          match ← paramTypeCore bound p with
           | some type => `(Lean.Parser.Term.funBinder| ($(ident "p_" p) : $type))
           | none => `(Lean.Parser.Term.funBinder| $(ident "p_" p):ident)
         return tagged (← `(fun $(binders.toArray)* => $body))
       else if k == Kinds.let_ then
         match v.field? Kinds.binding, v.field? Kinds.value, v.field? Kinds.body with
         | some (.cell b), some val, some bod =>
-          let valTerm ← termAt bound (into at_ [.key Kinds.value]) (sourceInto source (.key Kinds.value)) val
-          let bodTerm ← termAt (b :: bound) (into at_ [.key Kinds.body]) (sourceInto source (.key Kinds.body)) bod
-          match ← paramType bound b with
+          let valTerm ← termAtCore bound (into at_ [.key Kinds.value]) (sourceInto source (.key Kinds.value)) val
+          let bodTerm ← termAtCore (b :: bound) (into at_ [.key Kinds.body]) (sourceInto source (.key Kinds.body)) bod
+          match ← paramTypeCore bound b with
           | some type => return tagged (← `(let $(ident "p_" b) : $type := $valTerm; $bodTerm))
           | none => return tagged (← `(let $(ident "p_" b) := $valTerm; $bodTerm))
         | none, _, _ => fail n "a let needs a binding"
         | some (.cell _), none, _ => fail n "a let needs a value"
         | some (.cell _), some _, none => fail n "a let needs a body"
         | some _, _, _ => fail n "a let's binding must be a cell"
-      else if k == Kinds.call then callAt bound at_ source n v
+      else if k == Kinds.call then callAtCore bound at_ source n v
       else if k == Kinds.valueWrapper then
         match v.field? Kinds.value with
-        | some x => termAt bound (into at_ [.key Kinds.value]) (sourceInto source (.key Kinds.value)) x
+        | some x => termAtCore bound (into at_ [.key Kinds.value]) (sourceInto source (.key Kinds.value)) x
         | none => fail n "this has no value yet"
       else if k == Kinds.evaluation then
         match v.field? Kinds.expression with
-        | some x => termAt bound (into at_ [.key Kinds.expression]) (sourceInto source (.key Kinds.expression)) x
+        | some x => termAtCore bound (into at_ [.key Kinds.expression]) (sourceInto source (.key Kinds.expression)) x
         | none => fail n "an evaluation needs an expression"
       else fail n s!"a {doc.shown lib k} isn't an expression"
     | none => fail n "a record isn't an expression"
 
 /-- A call: its function applied to its arguments, in the order of the
 function's parameters. -/
-partial def callAt (bound : List CellId) (at_ : Where) (source : Option ProducerCursor) (n : Nat) (v : Value) : M Term := do
+private partial def callAtCore (bound : List CellId) (at_ : Where) (source : Option ProducerCursor) (n : Nat) (v : Value) : M Term := do
   let tagged (t : Term) : Term := ⟨Run.tagOuter n t.raw⟩
   match v.field? Kinds.function with
   | none => fail n "a call needs a function"
   | some fn =>
-    let target := match fn with
-      | .cell c => (doc.lookup? lib c).map (c, ·)
-      | _ => none
+    let target : Option (CellId × Value) ← match fn with
+      | .cell c => (fun found => found.map (fun d => (c,d))) <$> nativeLookup doc lib c n
+      | _ => pure none
     let params := match target with
       | some (_, d) => cellsOf (d.field? Kinds.params)
       | none => []
@@ -435,7 +462,7 @@ partial def callAt (bound : List CellId) (at_ : Where) (source : Option Producer
           match a with
           | .cell c => pure (⟨Syntax.mkStrLit c.hex⟩ : Term)
           | _ => fail n s!"{doc.shown lib p} takes a field's label"
-        else termAt bound (into at_ [.key p]) (sourceInto source (.key p)) a
+        else termAtCore bound (into at_ [.key p]) (sourceInto source (.key p)) a
       | none => missing (into at_ [.key p]) n s!"no {doc.shown lib p} given"
     match target with
     | some (c, d) =>
@@ -449,36 +476,36 @@ partial def callAt (bound : List CellId) (at_ : Where) (source : Option Producer
           return tagged (← supplied f.name args.toArray)
         | none => fail n s!"{doc.shown lib c} isn't a function Lean supplies"
       else
-        let f ← termAt bound (into at_ [.key Kinds.function]) (sourceInto source (.key Kinds.function)) fn
+        let f ← termAtCore bound (into at_ [.key Kinds.function]) (sourceInto source (.key Kinds.function)) fn
         return tagged (← `(($f $(args.toArray)*)))
     | none =>
-      let f ← termAt bound (into at_ [.key Kinds.function]) (sourceInto source (.key Kinds.function)) fn
+      let f ← termAtCore bound (into at_ [.key Kinds.function]) (sourceInto source (.key Kinds.function)) fn
       return tagged f
 
 /-- A parameter's type, if its definition gives one. -/
-partial def paramType (bound : List CellId) (p : CellId) : M (Option Term) := do
-  match (doc.lookup? lib p).bind (·.field? Kinds.type_) with
-  | some type => return some (← termAt bound none none type)
+private partial def paramTypeCore (bound : List CellId) (p : CellId) : M (Option Term) := do
+  match (← nativeLookup doc lib p).bind (·.field? Kinds.type_) with
+  | some type => return some (← termAtCore bound none none type)
   | none => return none
 
 /-- A cell's definition as a Lean definition, elaborated once, before what
 uses it. One that refers to itself is a `partial def`, which needs its
 parameters' types and what it returns. -/
-partial def define (c : CellId) (d : Value) : M Unit := do
+private partial def defineCore (c : CellId) (d : Value) : M Unit := do
   if (← get).defined.contains c then return
   modify fun s => { s with defining := c :: s.defining }
   let source : Option ProducerCursor := if (doc.definition? c).isSome then some ⟨c,[]⟩ else none
-  let body ← termAt [] none source d
+  let body ← termAtCore [] none source d
   let command ←
     if (← get).recursive.contains c then
       let params := cellsOf (d.field? Kinds.params)
-      let types ← params.mapM fun p => paramType [] p
+      let types ← params.mapM fun p => paramTypeCore [] p
       let returns ← match d.field? Kinds.returns with
-        | some r => some <$> termAt [] none (sourceInto source (.key Kinds.returns)) r
+        | some r => some <$> termAtCore [] none (sourceInto source (.key Kinds.returns)) r
         | none => pure none
       match returns, d.field? Kinds.body, d.kind? == some Kinds.lambda && types.all (·.isSome) with
       | some returns, some b, true =>
-        let inner ← termAt params none (sourceInto source (.key Kinds.body)) b
+        let inner ← termAtCore params none (sourceInto source (.key Kinds.body)) b
         let binders ← (params.zip types).mapM fun (p, type) =>
           `(Lean.Parser.Term.bracketedBinderF| ($(ident "p_" p) : $(type.getD ⟨.missing⟩)))
         `(command| partial def $(ident "d_" c) $(binders.toArray)* : $returns := $inner)
@@ -490,27 +517,75 @@ partial def define (c : CellId) (d : Value) : M Unit := do
 
 end
 
+/-- Keep the public source conversion helpers rooted in a fresh exact
+scope. Recursive implementations alone can reuse the private cached
+scope, so passing a prior State to another document is not permission. -/
+def termAt (bound : List CellId) (at_ : Where) (source : Option ProducerCursor) (v : Value) : M Term := do
+  let scope := PortableOwnership.classify doc lib
+  beginScope scope
+  termAtCore scope.document scope.library bound at_ source v
+
+def callAt (bound : List CellId) (at_ : Where) (source : Option ProducerCursor) (n : Nat) (v : Value) : M Term := do
+  let scope := PortableOwnership.classify doc lib
+  beginScope scope
+  callAtCore scope.document scope.library bound at_ source n v
+
+def paramType (bound : List CellId) (p : CellId) : M (Option Term) := do
+  let scope := PortableOwnership.classify doc lib
+  beginScope scope
+  paramTypeCore scope.document scope.library bound p
+
+def define (c : CellId) (d : Value) : M Unit := do
+  let scope := PortableOwnership.classify doc lib
+  beginScope scope
+  let _ ← nativeLookup scope.document scope.library c
+  defineCore scope.document scope.library c d
+
+def termWithScope (scope : PortableOwnership.Scope) (bound : List CellId) (at_ : Where) (v : Value) : M Term := do
+  beginScope scope
+  termAtCore scope.document scope.library bound at_ none v
+
 /-- Existing completion/diagnostic interface deliberately supplies no source
 for a detached term. Named definitions establish their own stored owner. -/
 def term (bound : List CellId) (at_ : Where) (v : Value) : M Term :=
-  termAt doc lib bound at_ none v
+  termWithScope (PortableOwnership.classify doc lib) bound at_ v
 
-def call (bound : List CellId) (at_ : Where) (n : Nat) (v : Value) : M Term :=
-  callAt doc lib bound at_ none n v
+def call (bound : List CellId) (at_ : Where) (n : Nat) (v : Value) : M Term := do
+  let scope := PortableOwnership.classify doc lib
+  beginScope scope
+  callAtCore scope.document scope.library bound at_ none n v
+
+/-- A preclassified scope carries the *same* immutable document/library
+view as its semantic lookup policy, rather than accepting an unrelated
+caller-provided document with a borrowed allow-list. -/
+def convertWithScope (scope : PortableOwnership.Scope) (expression : Value) :
+    Except Failure (Array Syntax × Syntax × Array Where) :=
+  match Unhygienic.run ((termWithScope scope [] (some []) expression).run {}).run with
+  | .ok (t, s) => .ok (s.commands, t.raw, s.nodes)
+  | .error f => .error f
 
 /-- An expression as Lean: the definitions it needs, in order, its term,
 and where each numbered node's value is; or what's wrong with it. -/
 def convert (expression : Value) : Except Failure (Array Syntax × Syntax × Array Where) :=
-  match Unhygienic.run ((term doc lib [] (some []) expression).run {}).run with
-  | .ok (t, s) => .ok (s.commands, t.raw, s.nodes)
+  convertWithScope (PortableOwnership.classify doc lib) expression
+
+def layerWithScope (scope : PortableOwnership.Scope) (expression : Value) : Except Failure (Array Syntax × Syntax) :=
+  let made : M Term := do
+    let shapes ← termWithScope scope [] none expression
+    `(Progred.Prelude.layerOutput $shapes)
+  match Unhygienic.run (made.run {}).run with
+  | .ok (t, s) => .ok (s.commands, t.raw)
   | .error f => .error f
 
 /-- A drawing layer produces a pure typed request or ordinary drawing values.
 The outside evaluator, not authored code, chooses how to fulfill the request. -/
 def layer (expression : Value) : Except Failure (Array Syntax × Syntax) :=
+  layerWithScope (PortableOwnership.classify doc lib) expression
+
+def functionWithScope (scope : PortableOwnership.Scope) (projection : Value) : Except Failure (Array Syntax × Syntax) :=
   let made : M Term := do
-    let shapes ← term doc lib [] none expression
-    `(Progred.Prelude.layerOutput $shapes)
+    let f ← termWithScope scope [] none projection
+    `(($f : Progred.Value → Progred.Value))
   match Unhygienic.run (made.run {}).run with
   | .ok (t, s) => .ok (s.commands, t.raw)
   | .error f => .error f
@@ -518,12 +593,7 @@ def layer (expression : Value) : Except Failure (Array Syntax × Syntax) :=
 /-- A projection that's a function, as Lean: the definitions it needs, and
 its term, a function from a record to its layout. -/
 def function (projection : Value) : Except Failure (Array Syntax × Syntax) :=
-  let made : M Term := do
-    let f ← term doc lib [] none projection
-    `(($f : Progred.Value → Progred.Value))
-  match Unhygienic.run (made.run {}).run with
-  | .ok (t, s) => .ok (s.commands, t.raw)
-  | .error f => .error f
+  functionWithScope (PortableOwnership.classify doc lib) projection
 
 /-- Every evaluation's expression in a document. -/
 def expressions : List Value :=

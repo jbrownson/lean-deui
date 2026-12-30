@@ -3,8 +3,11 @@ import Embedded.OddSquares
 import Embedded.PlayFixtures
 import Spike.Walk
 import Progred.Outside
+import Progred.NativeExport
 import Spike.Script
 import Spike.Shown
+import Spike.PortableProjectionCheck
+import Spike.PortableLibraryCheck
 import Deui.WebWire
 
 /-! Plays keys through the editor with no window, printing what it would
@@ -1456,7 +1459,7 @@ private unsafe def checkLayers (rt : Run.Runtime) (check : Bool → String → I
     let (answers, _) ← Outside.project rt run cache m now later (fun _ _ => pure ())
     return answers.map fun
       | .layer _ _ r => r
-      | .computed .. => LayerResult.failed "Unexpected whole projection"
+      | .computed .. | .portable .. | .portableFailure .. => LayerResult.failed "Unexpected whole projection"
   let initial ← render tree.m
   check ((← calls.get) == 3 && initial.all (fun
     | .ready (_ :: _) => true
@@ -1710,7 +1713,7 @@ private unsafe def checkScrubbing (give : Outside.Effects)
   let mock (untilMs : Nat) (final : Task (Except IO.Error (Option Protocol.EvalOutput))) :
       IO Outside.Running := do
     let generation ← async.generation.atomically get
-    return ⟨untilMs, none, final, generation, ← Std.Mutex.new none, 0⟩
+    return ⟨← Std.Mutex.new untilMs, none, final, generation, ← Std.Mutex.new none, ← Std.Mutex.new false, 0⟩
   let prior := pressed.step (.move (x + 40) y)
   let waiting := (prior.edited [.rest { prior.m with stale := false }]).sent
   let reply : Protocol.EvalOutput :=
@@ -2644,7 +2647,7 @@ private unsafe def checkLibraryAttach (rt : Run.Runtime) (out : System.FilePath)
     attached.m.doc.definition? kind == none && attached.m.doc.lookup? attached.m.library kind == some definition &&
     attached.m.undo.length == consumer.m.undo.length + 1 && attached.m.file == consumer.m.file &&
     attached.m.dirty && attached.m.selection == consumer.m.selection &&
-    attached.m.documentSources == [⟨sourcePath,exported.map Prod.fst⟩])
+    attached.m.documentSources == [{path := sourcePath, ids := exported.map Prod.fst}])
     s!"Attach must retain original document and add only one path plus readonly definitions: {text attached}"
   let undone ← play attached "<c-z>"
   check (sameSnapshot undone.m {consumer.m with redo := undone.m.redo} && undone.m.doc.definition? kind == none) "Attach one Undo restores graph and attribution"
@@ -2724,10 +2727,10 @@ private unsafe def checkLibraryAttach (rt : Run.Runtime) (out : System.FilePath)
   IO.FS.writeFile executable (GidText.write bad Builtin.library)
   let clean ← rejected clean executable "unresolved cell"
   let stale := Protocol.libraryAttached {consumer.m with openAsked := some (.attachLibrary sourcePath)}
-    sourcePath (.ok (expected,exported,[⟨sourcePath,exported.map Prod.fst⟩]))
+    sourcePath (.ok (expected,exported,[{path := sourcePath, ids := exported.map Prod.fst}]))
   check (sameSnapshot stale consumer.m) "Unsolicited/stale success cannot modify another graph"
   let unrelated := {consumer.m with openAsked := some (.file "other.gid")}
-  let ignored := Protocol.libraryAttached unrelated sourcePath (.ok (expected,exported,[⟨sourcePath,exported.map Prod.fst⟩]))
+  let ignored := Protocol.libraryAttached unrelated sourcePath (.ok (expected,exported,[{path := sourcePath, ids := exported.map Prod.fst}]))
   check (ignored.openAsked == unrelated.openAsked && sameSnapshot ignored unrelated)
     "Stale response cannot clear another outstanding file request"
   -- The notebook footer is ordinary editable graph metadata. Changing a
@@ -2816,7 +2819,7 @@ private unsafe def checkLibraryExport (rt : Run.Runtime) (out : System.FilePath)
   let clipboard ← Outside.Clipboard.inMemory
   let payload : Outside.ExportPayload := fun m kind => match kind with
     | .staticLibrary id => pure (StaticLibrary.exportPayload m id)
-    | .leanSource => pure (.error "Not a source export")
+    | .leanSource | .portableLibrary _ => pure (.error "Not a static library export")
   let give := Outside.edits rt (← IO.mkRef {}) (← IO.mkRef []) (← IO.mkRef {})
     Outside.Files.onDisk .none clipboard payload
   let play (w : Boxed.Window) (keys : String) : IO Boxed.Window := do
@@ -2990,6 +2993,438 @@ private unsafe def checkLibraryExport (rt : Run.Runtime) (out : System.FilePath)
 
 
 
+/-- Real ordinary native file events and separate editor instances.
+The source is the specific local marked kind authored earlier in this
+same replay; the consumer starts empty and creates two genuine instances.
+No host library or source metadata is injected into either editor. -/
+private unsafe def checkPortableCrossDocument (rt : Run.Runtime) (marked : Boxed.Window)
+    (id functionId minutes : CellId) (first : Path) (steps : TreePath)
+    (out : Option System.FilePath) : IO Unit := do
+  let check (ok : Bool) (message : String) : IO Unit := unless ok do throw (IO.userError message)
+  let makeHost : IO Outside.Effects := do
+    let clipboard ← Outside.Clipboard.inMemory
+    return Outside.edits rt (← IO.mkRef {}) (← IO.mkRef []) (← IO.mkRef {})
+      Outside.Files.onDisk .none clipboard NativeExport.payload
+  let sourceHost ← makeHost
+  let consumerHost ← makeHost
+  let play (give : Outside.Effects) (w : Boxed.Window) (keys : String) : IO Boxed.Window := do
+    let mut w := w.sent
+    for event in script keys do
+      let (next, problems) ← played give w [event]
+      for problem in problems ++ wrong next do throw (IO.userError s!"{keys} — {problem}")
+      w := next
+    return w
+  let text (w : Boxed.Window) := String.intercalate "\n" (w.presented.pieces.flatMap fun p => plainOf p.fitted.placed)
+  let choose (give : Outside.Effects) (w : Boxed.Window) (path : String) : IO Boxed.Window :=
+    play give w ("<c-a> " ++ path.replace " " " <space> " ++ " <enter>")
+  let sameSnapshot (a b : Model) := sameDocument a.doc b.doc && a.extraLib.val == b.extraLib.val &&
+    a.documentSources == b.documentSources && a.undo.length == b.undo.length &&
+    a.redo.length == b.redo.length && a.dirty == b.dirty && a.file == b.file &&
+    a.documentRevision == b.documentRevision && a.reviewRevision == b.reviewRevision
+  let cwd ← IO.currentDir
+  let base := out.getD ".lake/build/portable-crossdoc"
+  let dir := (if base.isAbsolute then base else cwd / base) / ("run-" ++ (← CellId.new).hex)
+  IO.FS.createDirAll dir
+  let sourcePath := (dir / "Stop.portable.gid").toString
+  let consumerPath := (dir / "Trip.gid").toString
+  let renamedPath := (dir / "renamed.gid").toString
+  let oversize := (dir / "oversize.portable.gid").toString
+  let invalidUTF8 := (dir / "bad-utf8.portable.gid").toString
+  let staticPath := (dir / "companion.library.gid").toString
+  let ordinaryAlias := (dir / "ordinary-alias.gid").toString
+  let portableAlias := (dir / "portable-alias.portable.gid").toString
+  let nestedPath := (dir / "nested-reserved.gid").toString
+  let legacyPath := (dir / "historical-evaluation.gid").toString
+  let link (target alias : String) : IO Unit := do
+    let result ← IO.Process.output {cmd := "ln", args := #["-s",target,alias]}
+    check (result.exitCode == 0) s!"Could not create isolated file alias: {result.stderr}"
+
+  -- The real host has both file capabilities. Carry the exact authored
+  -- local graph and selection into a new on-disk editor, not a new fixture.
+  let working := marked.edited ({marked.m with nativeLibraries := true,nativeExport := true} : Model).emitted
+  let input ← firstTextPoint working (.u64 30) (· == first ++ [.key minutes])
+  let focused ← play sourceHost working (tap input ++ " <c-s-p>")
+  check (focused.m.focus.any (·.place == ⟨.cell id,[]⟩) &&
+    StaticLibrary.target? focused.m == some id && focused.m.can .exportLibrary)
+    "Portable export requires the actual authored local kind selection"
+  let request ← play sourceHost focused "<c-s-w>"
+  check (match request.m.prompt with
+    | some (.path (.export_ (.portableLibrary kind) rev) field _) =>
+      kind == id && rev == focused.m.documentRevision && field.text.endsWith "Stop.portable.gid"
+    | _ => false) "The visible export action chooses the bounded source file policy"
+  let exported ← choose sourceHost request sourcePath
+  check (sameSnapshot exported.m focused.m && exported.m.prompt.isNone &&
+    exported.m.currentLayouts.val == focused.m.currentLayouts.val)
+    "Exclusive portable export never changes the active working graph or answers"
+  let sourceBytes ← IO.FS.readFile sourcePath
+  let .ok accepted := PortableLibrary.validateBytes sourceBytes.toUTF8 |
+    throw (IO.userError "Actual native export did not produce a valid portable file")
+  check (accepted.kind == id && accepted.cells.all (fun (c,v) => marked.m.doc.definition? c == some v))
+    "The actual exported source retains exact authored cell identities"
+  IO.println "Portable phase 4B actual native export passed"
+
+  let bounded ← Outside.Files.onDisk.readBounded sourcePath PortableIntake.maxFileBytes
+  check ((match bounded with | .ok bytes => bytes == sourceBytes.toUTF8 | .error _ => false)) "Actual bounded on-disk reader returns exact allowed bytes"
+  IO.FS.writeBinFile oversize (ByteArray.mk (Array.replicate (PortableIntake.maxFileBytes+1) 0))
+  IO.FS.writeBinFile invalidUTF8 (ByteArray.mk #[0xff])
+  IO.FS.writeFile renamedPath sourceBytes
+  link sourcePath ordinaryAlias
+  link renamedPath portableAlias
+  let large ← Outside.Files.onDisk.readBounded oversize PortableIntake.maxFileBytes
+  let bad ← Outside.readSaved Outside.Files.onDisk invalidUTF8 []
+  let renamed ← Outside.readSaved Outside.Files.onDisk renamedPath []
+  let aliased ← Outside.readSaved Outside.Files.onDisk ordinaryAlias []
+  let downgraded ← Outside.readSaved Outside.Files.onDisk portableAlias []
+  check (!large.isOk && !bad.isOk && !renamed.isOk && !aliased.isOk && !downgraded.isOk)
+    "Actual bounded reader rejects oversize/invalid bytes and renamed descriptor cannot enter ordinary Open"
+  let oldRead ← IO.mkRef (0 : Nat)
+  let noFallback : Outside.Files := {Outside.Files.onDisk with
+    read := fun _ => do oldRead.modify (·+1); return .error "Unbounded read sentinel"
+    readBounded := fun _ _ => pure (.error "Bounded reader refused")}
+  let blocked ← Outside.readSaved noFallback sourcePath []
+  check (!blocked.isOk && (← oldRead.get) == 0) "A real portable Open cannot fall back to the ordinary reader"
+  let old ← Outside.loadLibraries Outside.Files.onDisk "" [sourcePath,renamedPath,ordinaryAlias]
+  check (old.cells.isEmpty && old.sources.isEmpty && old.portableProblem.isSome)
+    "Legacy paths cannot silently install marked portable source, even after renaming"
+  let nestedId ← CellId.new
+  let otherRef : PortableOwnership.Reference := ⟨sourcePath,id⟩
+  for reserved in [PortableOwnership.descriptor id, otherRef.value,
+      Value.ofKind Kinds.notebook [(Kinds.projectionProfile,.text "malformed")]] do
+    let wrapped : Document := {cells := ({} : Std.ExtTreeMap CellId Value).insert nestedId (Value.listOf [reserved])}
+    IO.FS.writeFile nestedPath (GidText.writeCompactIds wrapped)
+    let legacy ← Outside.loadLibraries Outside.Files.onDisk "" [nestedPath]
+    check (legacy.cells.isEmpty && legacy.sources.isEmpty && legacy.portableProblem.isSome)
+      "Legacy loader refuses nested exact reserved portable schema, including malformed explicit mark"
+  let historicalValue := Value.ofKind Kinds.evaluation [(Kinds.expression,.u64 17)]
+  let historical : Document := {cells := ({} : Std.ExtTreeMap CellId Value).insert nestedId historicalValue}
+  IO.FS.writeFile legacyPath (GidText.writeCompactIds historical)
+  let allowedLegacy ← Outside.loadLibraries Outside.Files.onDisk "" [legacyPath]
+  check (allowedLegacy.cells == Library.ofDocument historical && allowedLegacy.portableProblem.isNone)
+    "Historical ordinary executable legacy data semantics remain unchanged"
+  let nulRef : PortableOwnership.Reference := ⟨sourcePath ++ "\x00.portable.gid",id⟩
+  let nulRead ← Outside.Files.onDisk.readBounded nulRef.path PortableIntake.maxFileBytes
+  check (!(PortableOwnership.Reference.read nulRef.value).isOk && !nulRead.isOk)
+    "Portable reference and actual file read refuse NUL-bearing paths"
+  IO.println "Portable phase 4B bounded actual disk intake and legacy downgrade refusals passed"
+
+  let blank := (← Outside.given consumerHost (unseen {nativeLibraries := true,nativeExport := true} 1500)).1.sent
+  let consumer ← play consumerHost blank (r#"%1500,950 <tab> <enter> "Trip <space> plan <enter>"#)
+  let attached ← choose consumerHost (← play consumerHost consumer "<c-s-a>") sourcePath
+  let .ok refs := PortableOwnership.references attached.m.doc |
+    throw (IO.userError "Consumer lacks exact persisted portable reference")
+  let [ref] := refs | throw (IO.userError "Consumer should have one portable reference")
+  let [source] := attached.m.documentSources | throw (IO.userError "Missing exact host source attribution")
+  let some binding := source.portable | throw (IO.userError "Missing validated source capsule")
+  check (ref.path == sourcePath && ref.kind == id && binding.reference == ref &&
+    binding.source.cells == accepted.cells && source.ids == accepted.cells.map Prod.fst &&
+    attached.m.doc.cells.toList == consumer.m.doc.cells.toList &&
+    attached.m.doc.definition? id == none && attached.m.undo.length == consumer.m.undo.length+1)
+    "Actual attach adds only the declared reference and exact readonly source capsule"
+  let undone ← play consumerHost attached "<c-z>"
+  check (sameDocument undone.m.doc consumer.m.doc && undone.m.documentSources.isEmpty &&
+    undone.m.extraLib.val == consumer.m.extraLib.val) "Attach Undo removes both reference and immutable host source"
+  let redone ← play consumerHost undone "<c-s-z>"
+  check (sameDocument redone.m.doc attached.m.doc && redone.m.documentSources == attached.m.documentSources &&
+    redone.m.extraLib.val == attached.m.extraLib.val) "Attach Redo restores exact provenance and graph"
+
+  let creating ← play consumerHost redone "<enter> Stop <enter>"
+  let some item := creating.m.selection.map (·.path.dropLast) | throw (IO.userError "No imported Stop instance")
+  check ((creating.m.at? item).bind Value.kind? == some id)
+    s!"Actual generic picker constructs the exact imported kind: {text creating}"
+  let minutePath := item ++ [.key minutes]
+  let at_ ← placedMarkPoint creating (fun mark => mark.stop?.any (fun o =>
+    o.path == minutePath && o.kind == .hole))
+  let filled ← play consumerHost creating (tap at_ ++ " 30 <enter>")
+  check (filled.m.at? minutePath == some (.u64 30) && filled.m.doc.definition? id == none)
+    "Actual projected field uses the consumer-local minutes value"
+  let lifted ← play consumerHost filled "<c-u>"
+  check (lifted.m.selection.any (·.path == item)) "Select actual whole consumer instance for copy"
+  let copied ← play consumerHost lifted "<c-c> <enter> <c-v>"
+  let some peer := copied.m.selection.map (·.path) | throw (IO.userError "No second consumer record")
+  check (peer != item && copied.m.at? peer == copied.m.at? item)
+    "Actual ordinary copy creates independent record occurrence without cloning source"
+  let peerPoint ← firstTextPoint copied (.u64 30) (· == peer ++ [.key minutes])
+  let edited ← play consumerHost copied (tap peerPoint ++ " <c-a> 45 <enter>")
+  let expect (n : Nat) := Progred.Prelude.column [
+    Progred.Prelude.part minutes.hex, Progred.Prelude.faint "Total including 5 min buffer",
+    Progred.Prelude.words (toString n)]
+  let answers (w : Boxed.Window) (a b : Nat) : IO Unit := do
+    let some left := w.m.at? item | throw (IO.userError "Consumer first record missing")
+    let some right := w.m.at? peer | throw (IO.userError "Consumer second record missing")
+    let answer (record : Value) (n : Nat) := w.m.currentLayouts.val.any fun
+      | .portable owner _ data result d r =>
+        owner == id && data == record && result == expect n &&
+          d == w.m.documentRevision && r == w.m.reviewRevision
+      | _ => false
+    check (answer left a && answer right b &&
+      !w.m.currentLayouts.val.any (· matches .computed ..) && w.m.currentProjectionErrors.val.isEmpty &&
+      (text w).contains (toString a) && (text w).contains (toString b))
+      s!"Exact independent bounded imported answers {a}/{b}, current revision; no native fallback"
+  answers edited 35 50
+  check (edited.m.at? minutePath == some (.u64 30) &&
+    edited.m.at? (peer ++ [.key minutes]) == some (.u64 45) &&
+    edited.m.doc.definition? id == none && edited.m.documentSources == attached.m.documentSources)
+    "Physical edit changes only peer consumer data and never an imported definition"
+  let readonly ← play consumerHost edited "<c-s-p>"
+  check (sameSnapshot readonly.m edited.m && readonly.m.focus == edited.m.focus)
+    "Imported kind is not locally editable"
+  let clean ← choose consumerHost (← play consumerHost readonly "<c-s>") consumerPath
+  check (!clean.m.dirty && clean.m.file == some consumerPath &&
+    (PortableOwnership.references clean.m.doc).isOk)
+    "Consumer Save persists reference, not imported cells"
+  let savedText ← IO.FS.readFile consumerPath
+  let .ok savedDoc := GidText.load [] savedText | throw (IO.userError "Consumer source IDs must survive Save")
+  check (sameDocument savedDoc clean.m.doc && savedDoc.definition? id == none)
+    "Ordinary GID stores consumer-owned graph and exact reference only"
+  let forbidden ← choose consumerHost (← play consumerHost clean "<c-s-s>") ordinaryAlias
+  check (sameSnapshot forbidden.m clean.m && (← IO.FS.readFile sourcePath) == sourceBytes &&
+    (match forbidden.m.prompt with | some (.path .save _ problem) => problem.isSome | _ => false))
+    "Ordinary consumer Save As through an actual alias cannot overwrite the portable source"
+  let clean ← play consumerHost forbidden "<esc>"
+  let some (.record rootFields) := clean.m.doc.root |
+    throw (IO.userError "Actual mixed consumer root missing")
+  let overloaded := {clean.m.doc with root := some (.record
+    (rootFields.set Kinds.staticLibraries trivial (Value.listOf (List.replicate 16 (.text staticPath)))))}
+  let pathChecks ← IO.mkRef (0 : Nat)
+  let noPathWork : Outside.Files := {Outside.Files.onDisk with
+    canonical := fun _ => do pathChecks.modify (·+1); return .error "Canonicalization sentinel"
+    read := fun _ => do pathChecks.modify (·+1); return .error "Read sentinel"
+    readBounded := fun _ _ => do pathChecks.modify (·+1); return .error "Bounded read sentinel"}
+  let overflow ← Outside.loadDocumentLibraries noPathWork consumerPath overloaded []
+  check ((match overflow with | .error reason => reason.contains "file count" | .ok _ => false) &&
+    (← pathChecks.get) == 0)
+    "Actual portable consumer plus 16 static declarations exceeds joint host cap before any canonicalization or read"
+  let selectedReads ← IO.mkRef (0 : Nat)
+  let changingSelected : Outside.Files := {Outside.Files.onDisk with read := fun path => do
+    let result ← Outside.Files.onDisk.read path
+    if path == consumerPath then
+      let n ← selectedReads.modifyGet fun n => (n,n+1)
+      if n > 0 then return result.map (· ++ " ")
+    return result}
+  let selectedRace ← Outside.readSaved changingSelected consumerPath [] false
+  check (!selectedRace.isOk && (← selectedReads.get) == 2)
+    "Synchronous portable consumer Open repeats exact selected bytes and refuses even whitespace changes"
+  let sourceReads ← IO.mkRef (0 : Nat)
+  let changingSource : Outside.Files := {Outside.Files.onDisk with readBounded := fun path limit => do
+    let result ← Outside.Files.onDisk.readBounded path limit
+    if path == sourcePath then
+      let n ← sourceReads.modifyGet fun n => (n,n+1)
+      if n > 0 then return result.map (· ++ ByteArray.mk #[32])
+    return result}
+  let sourceRace ← Outside.readSaved changingSource consumerPath [] false
+  check (!sourceRace.isOk && (← sourceReads.get) == 2)
+    "Portable source exact repeated bounded bytes refuse a changed snapshot before Open installs it"
+  IO.println "Portable phase 4B actual two-document attach, independent physical edit, readonly source and consumer Save passed"
+
+  let scope := PortableOwnership.classifyWithSources clean.m.doc clean.m.library [binding]
+  check (scope.problem.isNone && scope.owns id && scope.owns functionId &&
+    !(scope.nativeLookup functionId).isOk && !Outside.nativePickerAllowed clean.m minutePath)
+    "Imported capsule source stays out of ordinary compiler and picker"
+  let forged := {clean.m.doc with cells := clean.m.doc.cells.insert functionId (.u64 7)}
+  check ((PortableOwnership.classifyWithSources forged clean.m.library [binding]).problem.isSome &&
+    (PortableOwnership.classifyWithSources clean.m.doc clean.m.library []).problem.isSome &&
+    (PortableOwnership.classifyWithSources clean.m.doc ((functionId,.u64 9)::clean.m.library) [binding]).problem.isSome)
+    "Local shadow, missing metadata and conflicting installed cell all refuse native execution"
+  let some (.list refItems) := clean.m.doc.root.bind (·.field? Kinds.portableLibraries) |
+    throw (IO.userError "Actual consumer reference occurrence missing")
+  let some (refPosition,_) := refItems.toList.head? |
+    throw (IO.userError "Actual consumer reference position missing")
+  let some altered := clean.m.doc.set [.key Kinds.portableLibraries,.element refPosition,
+    .key Kinds.portableLibraryPath] (.text (dir / "other.portable.gid").toString) |
+    throw (IO.userError "Exact changed reference graph missing")
+  check ((PortableOwnership.classifyWithSources altered clean.m.library [binding]).problem.isSome)
+    "An ordinary graph edit of the persisted reference cannot forge installed source authority"
+  let directId ← CellId.new
+  let aliasId ← CellId.new
+  let indirectId ← CellId.new
+  let ordinaryId ← CellId.new
+  let evaluation (expr : Value) := Value.ofKind Kinds.evaluation [(Kinds.expression,expr)]
+  let evalCells := clean.m.doc.cells.insert directId (evaluation (.cell functionId))
+  let evalCells := evalCells.insert aliasId (.cell functionId)
+  let evalCells := evalCells.insert indirectId (evaluation (.cell aliasId))
+  let evalCells := evalCells.insert ordinaryId (evaluation (.u64 17))
+  let evaluationDoc := {clean.m.doc with cells := evalCells}
+  let evaluationModel := clean.m.opened evaluationDoc clean.m.file
+    (clean.m.extraLib.val.drop clean.m.sessionLib.length) clean.m.documentSources
+  let outcomes ← Outside.evaluate rt (← IO.mkRef []) evaluationModel
+  let refused (expr : Value) := outcomes.any fun
+    | (v,.failed reason _) => v == expr && reason.contains "portable-owned cell"
+    | _ => false
+  check (refused (.cell functionId) && refused (.cell aliasId) &&
+    outcomes.any (fun (v,o) => v == .u64 17 && (o matches .value ..)))
+    "Actual same attached consumer's direct/indirect ordinary eval of imported source fails exact ownership guard; unrelated native evaluation succeeds"
+  let nativeSentinel := {rt with prelude := false}
+  let calls ← IO.mkRef (0 : Nat)
+  let run : Evaluation.Request → IO Outside.LayerAnswer := fun _ => do
+    calls.modify (·+1)
+    return .error [⟨0,"Unexpected imported native layer"⟩]
+  let (now,later) := (Outside.jobs clean.m).partition (!·.deferred)
+  let (actual,errs) ← Outside.project nativeSentinel run (← IO.mkRef {}) clean.m now later (fun _ _ => pure ())
+  check (actual == clean.m.currentLayouts.val && errs.isEmpty && (← calls.get) == 0 &&
+    now.any (fun j => match j with | .portable owner => owner == id | _ => false) &&
+    !now.any (· matches .function ..) && later.isEmpty)
+    "Actual consumer scheduler is bounded with a new Prelude-disabled runtime and no native layer call"
+
+  let staticId ← CellId.new
+  let staticDoc : Document := {cells := ({} : Std.ExtTreeMap CellId Value).insert staticId (.text "Companion")}
+  check ((LibraryAttach.validate staticDoc).isOk) "Disjoint data-only companion fixture"
+  IO.FS.writeFile staticPath (GidText.writeCompactIds staticDoc)
+  let mixed ← choose consumerHost (← play consumerHost clean "<c-s-a>") staticPath
+  check (mixed.m.documentSources.length == 2 && mixed.m.doc.definition? staticId == none &&
+    mixed.m.doc.lookup? mixed.m.library staticId == some (.text "Companion") &&
+    mixed.m.documentSources.any (fun s => s.portable == some binding))
+    "Actual static attachment after portable source retains disjoint exact provenance"
+  answers mixed 35 50
+  let backFromMixed ← play consumerHost mixed "<c-z>"
+  check (sameDocument backFromMixed.m.doc clean.m.doc &&
+    backFromMixed.m.documentSources == clean.m.documentSources &&
+    backFromMixed.m.extraLib.val == clean.m.extraLib.val)
+    "Mixed attachment Undo restores exact previous portable snapshot"
+
+  IO.println "Portable phase 4B exact imported provenance, native refusal and mixed static/portable attachment passed"
+
+  -- Open the exported descriptor in an independent ordinary native editor.
+  -- Its source remains inert even with a valid checked projection body.
+  let authorBlank := (← Outside.given sourceHost (unseen {nativeLibraries := true,nativeExport := true} 1500)).1.sent
+  let sourceOpen ← choose sourceHost (← play sourceHost authorBlank "<c-o>") sourcePath
+  check (sourceOpen.m.sourceOnly && sourceOpen.m.file == some sourcePath && sourceOpen.m.portableActive &&
+    sourceOpen.m.currentLayouts.val.isEmpty && (Outside.jobs sourceOpen.m).isEmpty &&
+    !sourceOpen.m.can .attachLibrary && !Outside.nativePickerAllowed sourceOpen.m [])
+    "Native source-only Open is inert; no document or launch mode selection"
+  let unmarked : Document := {root := some (Value.ofKind Kinds.evaluation [(Kinds.expression,.u64 999)])}
+  let editedEnvelope := sourceOpen.m.opened unmarked (some sourcePath)
+  let inert ← Outside.evaluate rt (← IO.mkRef []) editedEnvelope
+  check (editedEnvelope.sourceOnly && inert.isEmpty && (Outside.jobs editedEnvelope).isEmpty &&
+    !Outside.nativePickerAllowed editedEnvelope [])
+    "Exact source-file policy stays inert even with a completely removed descriptor/profile and an ordinary evaluation"
+  let compilerMarked : Document := {root := some (Value.ofKind Kinds.notebook [
+    (LeanData.compilerGraphVersionField,.text "Lean4.34/EditorSyntax2")])}
+  let spoofed := {(sourceOpen.m.opened compilerMarked (some sourcePath)) with
+    nativeAppend := true,nativeCheck := true,nativeEquationSwap := true,nativeExport := true}
+  let spoofedExport ← NativeExport.payload spoofed .leanSource
+  check (LeanData.isAuthoritative spoofed.doc && spoofed.sourceOnly && !spoofed.canAppendNat &&
+    !spoofed.can .checkLean && !spoofed.can .exportLean && !spoofedExport.isOk)
+    "A compiler schema edited into a source-only draft cannot enable trusted append, check or export"
+  let descriptorRef := [.key Kinds.portableLibraryRoot]
+  let rootPoint ← placedMarkPoint sourceOpen (fun mark => mark.stop?.any (fun o =>
+    (o.path == descriptorRef && o.cell == some id) ||
+    o.path == descriptorRef ++ [.follow,.key Kinds.name]))
+  let selectedKind ← play sourceHost sourceOpen (tap rootPoint)
+  check (selectedKind.m.selectedCell == some id && selectedKind.m.can .goDefinition)
+    "The visible descriptor root references the exact editable source kind"
+  let openedKind ← play sourceHost selectedKind "<c-g>"
+  let some kindFocus := openedKind.m.focus | throw (IO.userError "Source kind focus missing")
+  check (kindFocus.place == ⟨.cell id,[]⟩ && openedKind.m.doc.writable openedKind.m.library kindFocus.path)
+    "Normal native Go to Definition reaches the actual local source"
+  let proj := kindFocus.path ++ [.key Kinds.projection]
+  let some (.cell fn) := openedKind.m.at? proj | throw (IO.userError "Source projection reference missing")
+  check (fn == functionId) "Exact originally authored projection helper"
+  let fnPoint ← placedMarkPoint openedKind (fun mark => mark.stop?.any (fun o =>
+    (o.path == proj && o.cell == some functionId) ||
+    o.path == proj ++ [.follow,.key Kinds.name]))
+  let selectedFn ← play sourceHost openedKind (tap fnPoint)
+  check (selectedFn.m.selectedCell == some functionId && selectedFn.m.can .goDefinition)
+    "Actual helper reference is selected by its graph identity"
+  let openedFn ← play sourceHost selectedFn "<c-g>"
+  let some functionFocus := openedFn.m.focus | throw (IO.userError "Source helper focus missing")
+  let literalPath := functionFocus.path ++ steps.map (fun
+    | .key key => Step.key key | .element pos => Step.element pos)
+  check (openedFn.m.doc.location? literalPath == some ⟨.cell functionId,steps⟩ &&
+    openedFn.m.at? literalPath == some (.u64 5))
+    "Source editor visits the same exact helper occurrence authored before export"
+  let literal ← firstTextPoint openedFn (.u64 5) (· == literalPath)
+  let changed ← play sourceHost openedFn (tap literal ++ " <c-a> 6 <enter>")
+  let some expected := (sourceOpen.m.doc.definition? functionId).bind (·.set steps (.u64 6)) |
+    throw (IO.userError "Exact expected source helper change missing")
+  check (changed.m.doc.definition? functionId == some expected && changed.m.doc.root == sourceOpen.m.doc.root &&
+    changed.m.sourceOnly && changed.m.currentLayouts.val.isEmpty && (Outside.jobs changed.m).isEmpty)
+    "Physical helper edit changes one local exact source cell and remains inert"
+  let savedSource ← play sourceHost changed "<c-s>"
+  check (!savedSource.m.dirty && savedSource.m.file == some sourcePath)
+    "Source Save writes canonical portable graph without native evaluation"
+  let updatedBytes ← IO.FS.readFile sourcePath
+  let .ok updated := PortableLibrary.validateBytes updatedBytes.toUTF8 |
+    throw (IO.userError "Edited source did not remain typed and canonical")
+  check (updated.kind == id && updated.cells.map Prod.fst == accepted.cells.map Prod.fst &&
+    updated.cells.lookup functionId == some expected)
+    "Source helper update retains every original attached identity"
+  let reloaded ← play consumerHost clean "<c-s-e>"
+  check (sameDocument reloaded.m.doc clean.m.doc && reloaded.m.undo.length == clean.m.undo.length &&
+    reloaded.m.redo.length == clean.m.redo.length && reloaded.m.dirty == clean.m.dirty &&
+    reloaded.m.documentRevision == clean.m.documentRevision && reloaded.m.reviewRevision != clean.m.reviewRevision &&
+    reloaded.m.documentSources != clean.m.documentSources)
+    "Explicit Reload updates only accepted external snapshot and current review revision"
+  answers reloaded 36 51
+  IO.println "Portable phase 4B actual source Go to Definition, helper Save and consumer Reload passed"
+
+  -- An incomplete actual source draft can be edited/saved but cannot
+  -- replace a consumer's last checked immutable source snapshot.
+  let changedPoint ← firstTextPoint savedSource (.u64 6) (· == literalPath)
+  let sourceLocation : Location := ⟨.cell functionId,steps⟩
+  let tapped ← play sourceHost savedSource (tap changedPoint)
+  check (tapped.m.selection.any (fun sel => sel.path == literalPath && sel.stage == .edge) &&
+    tapped.m.doc.location? literalPath == some sourceLocation &&
+    tapped.m.doc.writable tapped.m.library literalPath && tapped.m.at? literalPath == some (.u64 6))
+    "Physical tap selects the exact writable local source literal"
+  let escaped ← play sourceHost tapped "<esc>"
+  let attempted ← play sourceHost escaped "<delete>"
+  check (escaped.m.selection.isNone && attempted.m.selection.isNone &&
+    sameDocument attempted.m.doc savedSource.m.doc && attempted.m.at? literalPath == some (.u64 6) &&
+    attempted.m.sourceOnly && (Outside.jobs attempted.m).isEmpty && attempted.m.currentResults.isEmpty)
+    "Actual Escape deselects an existing line; following Delete is a verified no-write operation"
+  IO.println "Portable phase 4B draft diagnostic: Escape/Delete deselects without graph write"
+  let selectedAgain ← play sourceHost attempted
+    (tap (← firstTextPoint attempted (.u64 6) (· == literalPath)))
+  check (selectedAgain.m.selection.any (fun sel => sel.path == literalPath && sel.stage == .edge &&
+    sel.editing.all (fun e => !e.picker && !(selectedAgain.m.typedIn sel e).selecting)) &&
+    selectedAgain.m.doc.location? literalPath == some sourceLocation &&
+    selectedAgain.m.doc.writable selectedAgain.m.library literalPath && selectedAgain.m.can .cut)
+    "Ordinary Cut is offered on the exact source edge, with no text selection"
+  let erase ← play sourceHost selectedAgain "<c-x>"
+  let intendedErase := selectedAgain.m.doc.written sourceLocation none
+  check (sameDocument erase.m.doc intendedErase && erase.m.undo.length == selectedAgain.m.undo.length+1 &&
+    erase.m.at? literalPath == none && erase.m.sourceOnly &&
+    (Outside.jobs erase.m).isEmpty && erase.m.currentResults.isEmpty)
+    "A physical missing-helper edit removes exactly one source edge and remains inert rather than falling back"
+  IO.println "Portable phase 4B draft diagnostic: exact physical Cut removes source literal with one Undo step"
+  let draftSaved ← play sourceHost erase "<c-s>"
+  check (!draftSaved.m.dirty && draftSaved.m.file == some sourcePath &&
+    (PortableLibrary.loadSourceDraft (← IO.FS.readFile sourcePath).toUTF8).isOk &&
+    !(PortableLibrary.validateBytes (← IO.FS.readFile sourcePath).toUTF8).isOk)
+    "An invalid typed draft is saved/readable as source, but is not attachable"
+  let failed ← play consumerHost reloaded "<c-s-e>"
+  check (sameSnapshot failed.m reloaded.m && failed.m.currentLayouts.val == reloaded.m.currentLayouts.val &&
+    (match failed.m.prompt with | some (.browse b) => b.problem.isSome | _ => false))
+    "Failed consumer Reload leaves exact graph, accepted source, current answers and history unchanged"
+  let corrected ← play sourceHost draftSaved "<c-z> <c-s>"
+  check ((PortableLibrary.validateBytes (← IO.FS.readFile sourcePath).toUTF8).isOk &&
+    corrected.m.currentResults.isEmpty && !corrected.m.dirty)
+    "Actual source Undo and Save repairs the invalid draft without native execution"
+  let recovered ← play consumerHost failed "<esc> <c-s-e>"
+  answers recovered 36 51
+  let reopened ← choose consumerHost (← play consumerHost recovered "<c-n> <c-o>") consumerPath
+  check (sameDocument reopened.m.doc recovered.m.doc && reopened.m.undo.isEmpty &&
+    reopened.m.doc.definition? id == none && reopened.m.documentSources == recovered.m.documentSources)
+    "Consumer Open reconstructs accepted exact portable attachment from persisted reference"
+  answers reopened 36 51
+  let forbiddenSave ← choose sourceHost (← play sourceHost corrected "<c-s-s>") (dir / "downgrade.gid").toString
+  check (forbiddenSave.m.file == some sourcePath &&
+    !(← (dir / "downgrade.gid").pathExists) && forbiddenSave.m.sourceOnly &&
+    (match forbiddenSave.m.prompt with | some (.path .save _ problem) => problem.isSome | _ => false))
+    "Actual source-only Save As cannot downgrade to ordinary trusted GID"
+  let rejectedAlias ← choose sourceHost (← play sourceHost corrected "<c-s-s>") portableAlias
+  check (rejectedAlias.m.file == some sourcePath && rejectedAlias.m.sourceOnly &&
+    (← IO.FS.readFile renamedPath) == sourceBytes &&
+    (match rejectedAlias.m.prompt with | some (.path .save _ problem) => problem.isSome | _ => false))
+    "Source-only Save As through actual portable-named alias to ordinary target refuses downgrade"
+  IO.println "Portable phase 4B invalid source draft, atomic failed Reload, repair, exact consumer Save/Open and source-only downgrade fence passed"
+  if out.isSome then
+    IO.FS.writeFile (dir / "consumer-before-scene.json") (WebWire.resetPacket clean.scene Editor.paper).compress
+    IO.FS.writeFile (dir / "consumer-after-scene.json") (WebWire.resetPacket reloaded.scene Editor.paper).compress
+    IO.println "Portable phase 4B real pre/post consumer Scene evidence retained in the test output directory"
+  for file in [ordinaryAlias,portableAlias,sourcePath,consumerPath,renamedPath,oversize,invalidUTF8,staticPath,nestedPath,legacyPath] do
+    IO.FS.removeFile file
+
 /-- Acceptance only: a new data-dependent projection from ordinary editor inputs.
 No fixture/model writes, direct offer.take or hidden layout constructor authoring. -/
 private unsafe def checkComputedProjection (rt : Run.Runtime) (check : Bool → String → IO Unit)
@@ -3146,6 +3581,17 @@ private unsafe def checkComputedProjection (rt : Run.Runtime) (check : Bool → 
     edited.m.doc.definition? functionId == some lambdaSource)
     "Edit one live input through the computed projection, only its stored field changes"
   answers edited 35 50
+  let some portableLeft := edited.m.at? first | throw (IO.userError "Portable source first record missing")
+  let some portableRight := edited.m.at? peer | throw (IO.userError "Portable source second record missing")
+  let localSteps (path : Path) : IO TreePath := do
+    let tail := path.drop lambdaPath.length
+    let steps := tail.filterMap Step.tree?
+    check (lambdaPath.isPrefixOf path && steps.length == tail.length)
+      "Portable acceptance needs actual inline source location"
+    return steps
+  Spike.PortableProjectionCheck.checkActual rt edited.m.doc id functionId binder minutes gear stop
+    (← localSteps addPath) (← localSteps countPath) (← localSteps fieldPath) (← localSteps partArg)
+    portableLeft portableRight
   snap "computed-projection-after" edited
   let undone ← play edited "<c-z>"
   check (sameDocument undone.m.doc output.m.doc) "Undo restores exact graph"
@@ -3159,6 +3605,301 @@ private unsafe def checkComputedProjection (rt : Run.Runtime) (check : Bool → 
     "Ordinary Save/Open restores the exact graph, stable identities and computed source"
   answers reopened 35 50
   IO.println "Computed projection: actual blank graph authored lambda, checked field and binder identities, independent and editor per-instance results, exact history and persistence passed"
+
+  -- Use the same authoring workflow, ordinary record and actual kind
+  -- action, not a CLI profile or an alternate projected editor.
+  let roomPaths (w : Boxed.Window) : Array Path := Id.run do
+    let mut paths := #[]
+    for (_,piece) in w.presented.placed do
+      for (mark,_,_) in piece.fitted.placed.rooms do
+        if let .text path := mark then paths := paths.push path
+    return paths
+  let describePath (path : Path) : String := String.intercalate "/" (path.map fun
+    | .key id => id.short
+    | .element _ => "#"
+    | .follow => "→")
+  let point (w : Boxed.Window) (stage : String) (value : Value) (path : Path) : IO Point := do
+    IO.println s!"Portable phase 3B locating {stage}: {describePath path}"
+    try
+      let found ← firstTextPoint w value (· == path)
+      IO.println s!"Portable phase 3B exact editable room found: {stage}"
+      return found
+    catch error =>
+      let paths := roomPaths w
+      let location := w.m.doc.location? path
+      IO.println s!"Portable phase 3B editable room diagnostic for {stage}: path exists={w.m.at? path == some value}, exact room={paths.contains path}, focus={(w.m.focus.map (fun f => describePath f.path)).getD "root"}, rooms={paths.size}"
+      IO.println s!"Same-location rooms: {(paths.filter (fun p => location.isSome && w.m.doc.location? p == location)).map describePath}"
+      IO.println s!"Same-value rooms: {(paths.filter (fun p => w.m.at? p == some value)).map describePath}"
+      IO.println s!"Actual presented text:\n{text w}"
+      throw error
+  let selected ← play reopened (tap (← point reopened "first instance input before mark" (.u64 30) (first ++ [.key minutes])))
+  check (selected.m.can .makePortableProjection) "Actual native instance offers the bounded profile action"
+  let kindPath := first ++ [.key Kinds.isa,.follow]
+  let profilePath := kindPath ++ [.key Kinds.projectionProfile]
+  let some wanted := selected.m.doc.set profilePath (.cell Kinds.portableProjectionV1) |
+    throw (IO.userError "Actual profile field must belong to the kind cell")
+  let rawInput (w : Boxed.Window) (keys : String) : Boxed.Window :=
+    (script keys).foldl (fun w e => w.input e) w.sent
+  let pending := rawInput selected "<c-s-v>"
+  check (sameDocument pending.m.doc wanted && pending.m.portableDirty &&
+    pending.m.currentLayouts.val.isEmpty && pending.m.currentResults.isEmpty)
+    "Physical mark event fences old ordinary answers before any worker response"
+  let rapidUndo := rawInput pending "<c-z>"
+  check (sameDocument rapidUndo.m.doc selected.m.doc && rapidUndo.m.portableDirty &&
+    rapidUndo.m.currentLayouts.val.isEmpty)
+    "Rapid mark then Undo before the first worker reply cannot resurrect ordinary answers"
+  let rapidClear := rawInput pending "<c-s-u>"
+  check (sameDocument rapidClear.m.doc selected.m.doc && rapidClear.m.portableDirty &&
+    rapidClear.m.currentLayouts.val.isEmpty)
+    "Rapid mark then Use Local Compiler before the first worker reply remains fenced"
+
+  -- Actual async owner/worker split. The source scan happens in the
+  -- worker; measure acknowledgement separately from the final pass.
+  let pendingReady : Model := {pending.m with stale := false}
+  let ordinaryAt ← IO.monoMsNow
+  let ordinaryPass ← Outside.startPass rt (← IO.mkRef []) (← IO.mkRef {}) selected.m
+    (← Std.Mutex.new 0) 0
+  let ordinaryAck ← IO.monoMsNow
+  let .ok (some ordinaryFinal) := ordinaryPass.final.get |
+    throw (IO.userError "Unmarked native worker did not finish")
+  let ordinaryDone ← IO.monoMsNow
+  check (ordinaryFinal.layouts == selected.m.layouts.val &&
+    ordinaryFinal.projErrs == selected.m.projectionErrors.val)
+    "Ordinary native worker still supplies exactly the original answer"
+  let portableAt ← IO.monoMsNow
+  let portablePass ← Outside.startPass rt (← IO.mkRef []) (← IO.mkRef {}) pendingReady
+    (← Std.Mutex.new 0) 0
+  let portableAck ← IO.monoMsNow
+  let some firstTask := portablePass.first | throw (IO.userError "Missing actual interim promise")
+  let some early := firstTask.get | throw (IO.userError "Missing actual portable interim picture")
+  let interim := Protocol.finishedProfile pendingReady none early false (← portablePass.profile.atomically get)
+  check (interim.1.portableDirty && interim.1.currentResults.isEmpty &&
+    interim.1.currentLayouts.val.any ProjectionAnswer.isPortable)
+    "Actual interim worker picture may show current bounded output, but cannot un-fence native results"
+  let .ok (some portableFinal) := portablePass.final.get |
+    throw (IO.userError "Portable final worker did not finish")
+  let portableDone ← IO.monoMsNow
+  let final := Protocol.finishedProfile interim.1 none portableFinal true (← portablePass.profile.atomically get)
+  check (!final.1.portableDirty && final.1.portableActive &&
+    final.1.currentLayouts.val == portableFinal.layouts)
+    "Only actual final worker reply releases the current portable fence"
+  IO.println s!"Portable phase 3B worker timing (ms): ordinary ack={ordinaryAck-ordinaryAt}, final={ordinaryDone-ordinaryAt}; portable ack={portableAck-portableAt}, final={portableDone-portableAt}"
+
+  let marked ← play selected "<c-s-v>"
+  let portableAnswers (w : Boxed.Window) (n m : Nat) : IO Unit := do
+    let some left := w.m.at? first | throw (IO.userError "Portable first record missing")
+    let some right := w.m.at? peer | throw (IO.userError "Portable second record missing")
+    let answer (record : Value) (n : Nat) := w.m.currentLayouts.val.any fun
+      | .portable owner _ data result d r =>
+        owner == id && record == data && result == expected n &&
+          d == w.m.documentRevision && r == w.m.reviewRevision
+      | _ => false
+    check (answer left n && answer right m &&
+      !(w.m.currentLayouts.val.any (· matches .computed ..)) &&
+      w.m.currentProjectionErrors.val.isEmpty &&
+      (text w).contains (toString n) && (text w).contains (toString m))
+      "Actual portable projection shows independent ordered results and no ordinary fallback"
+  check (sameDocument marked.m.doc wanted && marked.m.undo.length == selected.m.undo.length+1 &&
+    marked.m.portableActive && !marked.m.portableDirty && marked.m.can .clearPortableProjection)
+    "One actual native graph edit declares the kind profile; no launch mode"
+  portableAnswers marked 35 50
+  check (!Outside.nativePickerAllowed marked.m baseArg &&
+    Outside.nativePickerAllowed selected.m baseArg &&
+    Outside.nativePickerAllowed marked.m (first ++ [.key minutes]))
+    "Actual protected source occurrence cannot ask native completion; ordinary instance and unmarked source retain their path"
+
+  -- Fresh runtime and caches. The ordinary projection compiler must
+  -- explicitly fail without the Prelude flag, but the actual marked host
+  -- route succeeds from the checked bounded source. No layer callback.
+  let sentinel := {rt with prelude := false}
+  let .error _ ← sentinel.function commands term |
+    throw (IO.userError "Native refusal sentinel did not refuse")
+  let calls ← IO.mkRef 0
+  let runLayer : Evaluation.Request → IO Outside.LayerAnswer := fun _ => do
+    calls.modify (·+1)
+    return .error [⟨0,"Unexpected native layer fallback"⟩]
+  let cache ← IO.mkRef ({} : Outside.Projections)
+  let (now,later) := (Outside.jobs marked.m).partition (!·.deferred)
+  check (now.any (fun j => match j with | .portable owner => owner == id | _ => false) &&
+    !(now.any fun j => j matches .function ..) && later.isEmpty)
+    "The real host scheduler chooses only the bounded job"
+  let (bounded,errs) ← Outside.project sentinel runLayer cache marked.m now later (fun _ _ => pure ())
+  check (bounded == marked.m.currentLayouts.val && errs.isEmpty && (← calls.get) == 0)
+    "Independent Prelude-disabled native refusal sentinel cannot be bypassed by portable route"
+  let exactScope := PortableOwnership.classify marked.m.doc marked.m.library
+  let .ok records := exactScope.records id 150000 |
+    throw (IO.userError "Actual bounded record discovery failed")
+  check (records.records == [portableLeft,portableRight] && records.spent > 0 &&
+    (exactScope.records id records.spent).isOk &&
+    !(exactScope.records id (records.spent-1)).isOk)
+    "Actual record discovery preserves source order and obeys its shared charged budget"
+  let manyDoc := {marked.m.doc with root := some (Value.listOf (List.replicate 65 portableLeft))}
+  let many := marked.m.opened manyDoc none
+  let (manyNow,manyLater) := (Outside.jobs many).partition (!·.deferred)
+  let (manyAnswers,manyErrors) ← Outside.project sentinel runLayer cache many manyNow manyLater (fun _ _ => pure ())
+  check (manyAnswers.any (fun a => match a with | .portableFailure owner .. => owner == id | _ => false) &&
+    !(manyAnswers.any (· matches .portable ..)) && manyErrors.isEmpty)
+    "Actual host refuses record count overflow rather than displaying a partial batch"
+  let emptyDoc := {marked.m.doc with root := none}
+  let emptyModel : Model := {doc := emptyDoc}
+  let emptyPass ← Outside.startPass sentinel (← IO.mkRef []) (← IO.mkRef {}) emptyModel
+    (← Std.Mutex.new 0) 0
+  let .ok (some emptyFinal) := emptyPass.final.get |
+    throw (IO.userError "Empty marked profile worker did not finish")
+  let emptyAccepted := Protocol.finishedProfile {emptyModel with stale := false} none emptyFinal true
+    (← emptyPass.profile.atomically get)
+  check (emptyFinal.layouts.isEmpty && emptyAccepted.1.portableActive &&
+    !emptyAccepted.1.portableDirty)
+    "Worker carries exact profile presence even with zero records and no output tag, without an owner-side document scan"
+  let (manual,manualErrs) ← Outside.project sentinel runLayer cache marked.m
+    [.function id lambdaSource (.cell functionId)] [] (fun _ _ => pure ())
+  check (manual.isEmpty && manualErrs.isEmpty && (← calls.get) == 0)
+    "Protected owner cannot enter a deliberately supplied ordinary job"
+  IO.println "Portable phase 3B native local authoring: real marker event, output parity, rapid Undo/unmark and native-refusal sentinel passed"
+  Spike.PortableLibraryCheck.checkActual marked.m.doc marked.m.library id functionId
+    (← localSteps baseArg) portableLeft portableRight (expected 35) (expected 50)
+  checkPortableCrossDocument rt marked id functionId minutes first (← localSteps baseArg) out
+
+  -- Change only the real graph helper's literal, not either record or
+  -- the kind's source reference. The old reply is no longer authority.
+  let focused ← play marked "<c-s-p>"
+  let some activeFocus := focused.m.focus |
+    throw (IO.userError "Actual marked instance did not open its kind source")
+  let relativeBase := baseArg.drop focus.path.length
+  let currentBase := activeFocus.path ++ relativeBase
+  let some originalPlace := marked.m.doc.location? baseArg |
+    throw (IO.userError "Original authored helper location missing")
+  let steps ← localSteps baseArg
+  check (focus.path.isPrefixOf baseArg && activeFocus.place == focus.place &&
+    originalPlace.start == .cell functionId && originalPlace.steps == steps &&
+    focused.m.doc.location? currentBase == some originalPlace &&
+    focused.m.at? currentBase == some (.u64 5))
+    "Actual active occurrence resolves the same original authored function cell and relative helper path"
+  -- The original authoring kept the cell open, but a saved kind may
+  -- display a normal closed function reference on a later visit. Use
+  -- only the actual visible reference and normal Go to Definition.
+  let (editableSource,editablePath) ← if (roomPaths focused).contains currentBase then do
+    IO.println "Portable phase 3B helper source: direct kind occurrence is open"
+    pure (focused,currentBase)
+  else do
+    let paths := roomPaths focused
+    IO.println s!"Portable phase 3B helper source: direct occurrence not drawn, exact-location rooms={(paths.filter (fun p => focused.m.doc.location? p == some originalPlace)).map describePath}"
+    IO.println s!"Kind source presented text:\n{text focused}"
+    let reference := activeFocus.path ++ [.key Kinds.projection]
+    check (focused.m.at? reference == some (.cell functionId))
+      "Actual active kind contains the exact original projection reference"
+    let link ← placedMarkPoint focused (fun mark => mark.stop?.any (fun o =>
+      (o.path == reference && o.cell == some functionId) ||
+      (o.path == reference ++ [.follow,.key Kinds.name])))
+    let linked ← play focused (tap link)
+    check (linked.m.selectedCell == some functionId && linked.m.can .goDefinition)
+      "Physical projection reference selects the exact authored function identity"
+    let followed ← play linked "<c-g>"
+    let some openedFunction := followed.m.focus |
+      throw (IO.userError "Native Go to Definition did not focus the actual function")
+    let suffix := steps.map fun
+      | .key key => Step.key key
+      | .element pos => Step.element pos
+    let openedBase := openedFunction.path ++ suffix
+    check (openedFunction.place.start == .cell functionId && openedFunction.place.steps.isEmpty &&
+      followed.m.doc.location? openedBase == some originalPlace &&
+      followed.m.at? openedBase == some (.u64 5) && sameDocument followed.m.doc marked.m.doc)
+      "Normal native follow reaches original authored function and exact helper path without writing"
+    IO.println "Portable phase 3B helper source: physically followed projection reference to exact function"
+    pure (followed,openedBase)
+  let literal ← point editableSource "helper source literal" (.u64 5) editablePath
+  let literalSelected ← play editableSource (tap literal)
+  let dirty := rawInput literalSelected "<c-a> 6 <enter>"
+  let some wantedHelper := marked.m.doc.set baseArg (.u64 6) |
+    throw (IO.userError "Exact expected helper graph change missing")
+  check (dirty.m.portableDirty && dirty.m.currentLayouts.val.isEmpty &&
+    sameDocument dirty.m.doc wantedHelper && dirty.m.doc.root == marked.m.doc.root &&
+    dirty.m.documentRevision != marked.m.documentRevision)
+    "Helper-only graph edit hides the old picture before outside work"
+  let oldReply : Protocol.EvalOutput := ⟨[],marked.m.currentLayouts.val,[]⟩
+  let rejected := Protocol.finishedProfile {dirty.m with stale := false} none oldReply true
+  check (!rejected.2 && rejected.1.portableDirty && rejected.1.currentLayouts.val.isEmpty)
+    "Even a delivered older tagged reply cannot clear the current fence"
+  let backToInstances (w : Boxed.Window) : IO Boxed.Window := do
+    let mut returned := w
+    for _ in [:3] do
+      if returned.m.focus.isNone then break
+      returned ← play returned "<c-[>"
+    check (returned.m.focus.isNone && sameDocument returned.m.doc w.m.doc &&
+      returned.m.undo.length == w.m.undo.length)
+      "Return through normal native Back trail without another graph edit"
+    return returned
+  let changed ← backToInstances (← play literalSelected "<c-a> 6 <enter>")
+  portableAnswers changed 36 51
+  IO.println "Portable phase 3B helper physical edit and stale reply guard passed"
+  let restored ← backToInstances (← play changed "<c-z>")
+  check (sameDocument restored.m.doc marked.m.doc) "Portable helper Undo restores the exact source graph"
+  portableAnswers restored 35 50
+  let replay ← backToInstances (← play restored "<c-s-z>")
+  check (sameDocument replay.m.doc changed.m.doc) "Portable helper Redo restores the exact edited source graph"
+  portableAnswers replay 36 51
+  IO.println "Portable phase 3B helper exact Undo/Redo passed"
+  let savedMarked ← play replay "<c-s-s> <c-a> portable-stop.gid <enter>"
+  let loadedMarked ← play savedMarked "<c-n> <c-o> portable-stop.gid <enter>"
+  check (sameDocument loadedMarked.m.doc replay.m.doc && loadedMarked.m.undo.isEmpty &&
+    loadedMarked.m.portableActive && !loadedMarked.m.portableDirty)
+    "Saved graph restores the exact marked profile, authorship and fresh results"
+  portableAnswers loadedMarked 36 51
+  IO.println "Portable phase 3B exact marked Save/Open passed"
+  let selectedAgain ← play loadedMarked (tap (← point loadedMarked "first instance after marked Save/Open" (.u64 30) (first ++ [.key minutes])))
+  let cleared ← play selectedAgain "<c-s-u>"
+  check (!cleared.m.portableActive && !cleared.m.portableDirty &&
+    ((cleared.m.doc.definition? id).bind (·.field? Kinds.projectionProfile)).isNone &&
+    cleared.m.currentLayouts.val.any (· matches .computed ..) &&
+    !(cleared.m.currentLayouts.val.any ProjectionAnswer.isPortable))
+    "Explicit unmark returns to ordinary local compiler only after its fresh final answer"
+
+  -- Independently challenge the actual automatic routes with poorly
+  -- typed owned source, not merely a direct Skinny lookup test.
+  let other ← CellId.new
+  check ((marked.m.doc.definition? other).isNone && !(Builtin.library.any (·.1 == other)))
+    "Fresh unrelated evaluation identity"
+  let forbidden := Value.ofKind Kinds.evaluation [(Kinds.expression,.u64 999)]
+  let permitted := Value.ofKind Kinds.evaluation [(Kinds.expression,.u64 17)]
+  let some badFn := lambdaSource.set [.key Kinds.body] forbidden |
+    throw (IO.userError "Malformed owned source fixture")
+  let badDoc := {marked.m.doc with cells := (marked.m.doc.cells.insert functionId badFn).insert other permitted}
+  let bad := marked.m.opened badDoc none
+  let (now,later) := (Outside.jobs bad).partition (!·.deferred)
+  let (badLayouts,badErrors) ← Outside.project sentinel runLayer cache bad now later (fun _ _ => pure ())
+  let actualEval ← Outside.evaluate rt (← IO.mkRef []) bad
+  check (badLayouts.any (fun a => match a with | .portableFailure owner .. => owner == id | _ => false) &&
+    !(badLayouts.any (· matches .computed ..)) && badErrors.isEmpty &&
+    !(actualEval.any (·.1 == .u64 999)) &&
+    actualEval.any (fun (v,o) => v == .u64 17 && (o matches .value ..)) &&
+    (← calls.get) == 0)
+    "Actual auto evaluation excludes the invalid portable-owned source while unrelated native evaluation remains usable"
+  let badReply : Protocol.EvalOutput := ⟨actualEval,badLayouts,badErrors⟩
+  let badAccepted := (Protocol.applyProfileEval bad badReply true).1
+  check (!badAccepted.currentProjectionErrors.val.isEmpty) "Actual bounded failure is shown through current error projection"
+  let some newlyOwnedFn := badFn.set [.key Kinds.body] (.cell other) |
+    throw (IO.userError "Actual changed ownership source fixture")
+  let some newOwner := badAccepted.write [.define functionId newlyOwnedFn] |
+    throw (IO.userError "New source ownership edit")
+  let newEval ← Outside.evaluate rt (← IO.mkRef []) newOwner
+  check (newOwner.portableDirty && newOwner.currentResults.isEmpty &&
+    newOwner.currentProjectionErrors.val.isEmpty && !(newEval.any (·.1 == .u64 17)))
+    "A formerly ordinary evaluation becomes protected by an actual helper-only graph reference edit; stale errors also disappear"
+  let some definition := marked.m.doc.definition? id | throw (IO.userError "Actual kind source missing")
+  let some staticKind := definition.set [.key Kinds.projection] (Progred.Prelude.words "static") |
+    throw (IO.userError "Static profile fixture")
+  let staticDoc := {marked.m.doc with cells := marked.m.doc.cells.insert id staticKind}
+  let static := marked.m.opened staticDoc none
+  let (staticNow,staticLater) := (Outside.jobs static).partition (!·.deferred)
+  let (staticAnswers,_) ← Outside.project sentinel runLayer cache static staticNow staticLater (fun _ _ => pure ())
+  check (staticAnswers.any (fun a => match a with | .portableFailure owner .. => owner == id | _ => false) &&
+    (Derived.projection (static.doc.lookup? static.library) staticAnswers id).isNone)
+    "A marked static projection does not escape the checked profile through Node.readProjection"
+  let corrected := badAccepted.opened marked.m.doc none
+  check (corrected.currentProjectionErrors.val.isEmpty && corrected.currentLayouts.val.isEmpty)
+    "Replacement clears stale portable failure and output"
+  IO.println "Portable phase 3B current answers: helper-only physical edit, stale reply refusal, exact Undo/Redo/Save/Open, unsupported owned auto evaluation exclusion, unrelated native positive passed"
+
 
 private def checkLayoutExpression (check : Bool → String → IO Unit) (text : Boxed.Window → String)
     (play : Boxed.Window → String → IO Boxed.Window) (blank : Boxed.Window)
@@ -3500,7 +4241,8 @@ unsafe def smoke (rt : Run.Runtime) (give : Outside.Effects) (start : Boxed.Wind
   checkContextActions check play blank
   checkProjectionStarter check text play blank
   checkLayoutExpression check text play blank
-  checkComputedProjection rt check text play blank
+  let nativeComputed := blank.edited ({blank.m with nativeLibraries := true} : Model).emitted
+  checkComputedProjection rt check text play nativeComputed
   checkContainers check text play blank
   checkBlobs check text play blank
   checkCompletions check play blank
@@ -3950,7 +4692,8 @@ unsafe def main (args : List String) : IO Unit := do
       String.intercalate "\n" (w.presented.pieces.flatMap fun p => plainOf p.fitted.placed)
     let blank ← start
     if words.head? == some "computed-projection-test" then
-      return ← checkComputedProjection rt check text play blank (words[1]?.map System.FilePath.mk)
+      let nativeBlank := blank.edited ({blank.m with nativeLibraries := true} : Model).emitted
+      return ← checkComputedProjection rt check text play nativeBlank (words[1]?.map System.FilePath.mk)
     checkKindAuthoring check text play blank (words[1]?.map System.FilePath.mk)
     if words.head? != some "kind-test" then checkListReorder check play blank (words[1]?.map System.FilePath.mk)
     if ["context-test", "starter-test", "layout-test"].contains (words.headD "") then checkContextActions check play blank (words[1]?.map System.FilePath.mk)

@@ -224,7 +224,8 @@ candidate laws (`Spike/Candidates.lean`): statements with no proofs, built
 so that each still means something of the code as it is. -/
 lean_lib Spike where
   roots := #[`Spike.Walk, `Spike.Script, `Spike.Notebook, `Spike.Shown, `Spike.Candidates,
-    `Spike.StockMemoChecks, `Spike.ProgressiveScheduleCheck]
+    `Spike.StockMemoChecks, `Spike.ProgressiveScheduleCheck, `Spike.PortableProjectionCheck,
+    `Spike.PortableLibraryCheck]
 
 /-- Prints how wide some texts are in each font. -/
 lean_exe text_widths where

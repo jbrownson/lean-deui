@@ -3,6 +3,8 @@
 A projection is a graph value, not an application-specific form. You can
 make a reusable kind and projection in a normal notebook, save it as an
 ordinary GID, then use it in another notebook without copying its cells.
+This guide covers the static data format. To reuse a checked computed
+projection instead, see [bounded portable projection libraries](kind-authoring.md#reuse-a-computed-projection-in-another-document).
 
 1. Create a record and give it a kind with **Create Kind from Record**.
    Select it and choose **Create Projection from Fields**. Navigate to
@@ -69,8 +71,8 @@ a working library document.
 
 ## Explicit static data boundary
 
-The initial attach workflow intentionally accepts self-contained static GID
-definitions. It does not execute imported Lean source, graph functions,
+The static attachment format intentionally accepts self-contained static
+GID definitions. It does not execute imported Lean source, graph functions,
 evaluation requests, dynamic projection computations or asynchronous jobs.
 A kind's projection may contain ordinary recognized layout calls, provided
 the layout decodes with no pending layer requests. All referenced cells
@@ -88,9 +90,14 @@ static file has become invalid, executable, missing, or conflicts with
 the document/session/other library IDs, Open fails rather than silently
 installing a partial or unvalidated library snapshot. The legacy
 **libraries** list and its historically trusted loader remain distinct;
-a document containing only legacy paths retains its old behavior. For
-marked documents, canonical path conflicts between the two lists are
-rejected. Reload explicitly validates all listed files as static.
+a document containing only legacy paths retains its historically trusted
+behavior, including ordinary executable definitions, except that reserved
+portable library schema cannot enter
+through that loader. For marked documents, canonical path conflicts between
+the two lists are rejected. Reload validates all listed files as static
+in a static-only document. Explicit disjoint static libraries may also
+coexist with separately checked portable references; those follow the
+portable policy, never this static exception.
 An open graph tracks the loaded cells' exact identities; across sessions the
 path is persisted, not a content hash or historical snapshot. Moving the
 file therefore requires editing its path and reloading; changing contents

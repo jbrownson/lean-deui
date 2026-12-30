@@ -71,8 +71,13 @@ and headless editor tests are not real Cocoa window or GPU validation.
    sharing a library, attach it in a fresh consumer on the recipient's
    machine; if an existing library moves, update its stored path and reload.
 
-See [kind authoring](kind-authoring.md) and [static libraries](static-libraries.md)
-for the complete replayed workflow and validation boundaries.
+For a computed layout rather than static parts, the same kind workflow
+can use **Edit → Use Bounded Projection** and then export the definition
+as `.portable.gid`. Attach it in another notebook; edit the source file
+separately, Save and Reload in the consumer. The new records remain
+ordinary editable data. See [kind authoring and reusable computed projections](kind-authoring.md#reuse-a-computed-projection-in-another-document)
+and [static libraries](static-libraries.md) for the complete replayed
+workflows and validation boundaries.
 
 ## Geometry and Lean use the same editor
 

@@ -443,6 +443,14 @@ for closure, readonly source and validation rules. The older manually authored
 `libraries` path-list format is still a document encoding, not the preferred
 first-use workflow.
 
+For an eligible computed projection, choose **Edit → Use Bounded
+Projection** on its kind, then export that actual local definition as
+`.portable.gid`. Attach it in a different notebook and edit new
+instances there; the imported source is readonly and evaluated only by
+the bounded profile. Open the source file to edit it, Save, then Reload
+in the consumer. See [reusing computed projections](docs/kind-authoring.md#reuse-a-computed-projection-in-another-document)
+for the exact native workflow and v1 limits.
+
 A library can contribute a template with a **starting point** cell.
 Give it a name and a value. Choosing it puts that value at the root in
 one undo step. Cell references still point to the same definitions, so

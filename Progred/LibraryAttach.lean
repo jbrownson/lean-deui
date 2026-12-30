@@ -100,7 +100,11 @@ def staticData : Value → Bool
   | .list items => staticItems items
   | .record fields =>
     let k := (Value.record fields).kind?
-    !k.any executableKind && staticFields (k == some Kinds.def_) fields
+    !k.any executableKind &&
+      !(k == some Kinds.def_ && (fields.get? Kinds.projectionProfile).isSome) &&
+      !(k == some Kinds.portableLibraryDescriptor || k == some Kinds.portableLibraryRef ||
+        (fields.get? Kinds.portableLibraries).isSome || (fields.get? Kinds.portableLibraryRoot).isSome) &&
+      staticFields (k == some Kinds.def_) fields
 
 def staticItems {allows : Position → Prop} : Items allows → Bool
   | .nil => true
@@ -151,6 +155,10 @@ references are still ordinary cell identities and may be cyclic. -/
 def validate (d : Document) : Except String Library := do
   if LeanData.compilerGraphMarked d then
     throw "An authoritative Lean source graph is not a static GID library."
+  if d.root.any (fun root => root.kind? == some Kinds.portableLibraryDescriptor ||
+      root.kind? == some Kinds.portableLibraryRef ||
+      (root.field? Kinds.portableLibraries).isSome || (root.field? Kinds.portableLibraryRoot).isSome) then
+    throw "A portable library descriptor or reference is not a static GID library."
   let dependencies ← paths d
   unless dependencies.isEmpty do
     throw "Attach a self-contained library; nested library paths are not loaded."
@@ -158,6 +166,8 @@ def validate (d : Document) : Except String Library := do
   if cells.isEmpty then throw "This GID has no reusable cell definitions."
   let known := (cells ++ Builtin.library).foldl (fun ids e => ids.insert e.1) ({} : Std.TreeSet CellId)
   for (id,value) in cells do
+    if value.kind? == some Kinds.def_ && (value.field? Kinds.projectionProfile).isSome then
+      throw "Portable projection profiles cannot be attached as static GID definitions."
     unless staticData value do
       throw s!"Library definition {d.shown Builtin.library id} contains executable or computed projection source. Attach static GID definitions only."
     for used in GidText.mentions value do

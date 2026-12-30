@@ -1609,7 +1609,7 @@ def kindBesideTarget? (m : Model) : Option Display.Focus := do
 /-- A projection can be seeded from either the nearest instance's
 authored kind or a selected real kind definition. In both cases the
 actual local cell is the target, not an instance or a copied schema. -/
-def starterTarget? (m : Model) : Option (Display.Focus × List CellId) := do
+private def writableKindTarget? (m : Model) : Option (Display.Focus × Value) := do
   let sel ← m.selection
   guard (sel.stage == .edge && sel.editing.all (·.inLine) &&
     m.drag.isNone && m.scrub.isNone && m.viewDrag.isNone)
@@ -1629,8 +1629,35 @@ def starterTarget? (m : Model) : Option (Display.Focus × List CellId) := do
     m.doc.writable m.library target.path)
   let definition ← m.doc.definition? id
   guard (m.at? target.path == some definition)
+  return (target,definition)
+
+def starterTarget? (m : Model) : Option (Display.Focus × List CellId) := do
+  let (target,definition) ← m.writableKindTarget?
   let fields ← ProjectionStarter.declared? definition
-  return (target, fields)
+  return (target,fields)
+
+/-- The action changes one ordinary field on an actual local kind.
+It is not an editor mode or a new syntax. A malformed profile is also
+explicitly removable, but never falls back while it remains declared. -/
+def portableTarget? (m : Model) (enable : Bool) : Option Display.Focus := do
+  guard (m.nativeLibraries && !LeanData.compilerGraphMarked m.doc)
+  let (target,definition) ← m.writableKindTarget?
+  let marked := (definition.field? Kinds.projectionProfile).isSome
+  guard (if enable then !marked && (definition.field? Kinds.projection).isSome else marked)
+  return target
+
+def setPortableProjection (r : Reading) (m : Model) (enable : Bool) : Model :=
+  match m.portableTarget? enable with
+  | none => m
+  | some target =>
+    let path := target.path ++ [.key Kinds.projectionProfile]
+    let edit := if enable then Write.set path (.cell Kinds.portableProjectionV1) else Write.delete path
+    match m.write [edit] with
+    | none => m
+    | some made =>
+      match m.selection with
+      | some sel => { restDrawn r made sel.path with reveal := true }
+      | none => made
 
 /-- Install exactly one ordinary projection field. Selection remains on
 the originating occurrence (or its nearest drawn ancestor); all existing
@@ -2021,13 +2048,13 @@ def paneRoot (m : Model) : Path := (m.focus.map (·.path)).getD []
 /-- Only a native host can offer the checked compiler action. An imported
 source snapshot or a focused declaration is not a module-end authoring site. -/
 def canAppendNat (m : Model) : Bool :=
-  m.nativeAppend && LeanData.isAuthoritative m.doc && m.focus.isNone
+  m.nativeAppend && !m.sourceOnly && LeanData.isAuthoritative m.doc && m.focus.isNone
 
 /-- Whether a command would do anything now: a menu shows the ones that
 wouldn't dimmed, and doesn't take them. -/
 def can (m : Model) : Command → Bool
   | .new | .open_ | .example _ | .save | .saveAs | .quit => true
-  | .exportLean => m.nativeExport && LeanData.isAuthoritative m.doc && m.exportAsked.isNone
+  | .exportLean => m.nativeExport && !m.sourceOnly && LeanData.isAuthoritative m.doc && m.exportAsked.isNone
   | .exportLibrary => m.exportAsked.isNone && (StaticLibrary.target? m).isSome
   | .undo => !m.undo.isEmpty
   | .redo => !m.redo.isEmpty
@@ -2062,15 +2089,18 @@ def can (m : Model) : Command → Bool
   | .swapEquations => (Graph.equationOwner? m).isSome && m.equationSwapAsked.isNone
   | .insertEquation => (Graph.equationOwner? m).isSome && m.equationInsertAsked.isNone
   | .replaceTerm => (Graph.draftOwner? m .term).isSome && m.equationInsertAsked.isNone
-  | .checkLean => m.nativeCheck && LeanData.isAuthoritative m.doc && !m.checkAsked
+  | .checkLean => m.nativeCheck && !m.sourceOnly && LeanData.isAuthoritative m.doc && !m.checkAsked
   | .sourceWorkspace | .import_ => m.nativeSource
-  | .attachLibrary => m.nativeLibraries && !LeanData.compilerGraphMarked m.doc && m.libraryDraft.isNone
-  | .reloadLibraries => m.nativeLibraries && !LeanData.compilerGraphMarked m.doc && m.libraryDraft.isNone &&
+  | .attachLibrary => m.nativeLibraries && !m.sourceOnly && !LeanData.compilerGraphMarked m.doc && m.libraryDraft.isNone
+  | .reloadLibraries => m.nativeLibraries && !m.sourceOnly && !LeanData.compilerGraphMarked m.doc && m.libraryDraft.isNone &&
       ((m.doc.root.bind (·.field? Kinds.libraries)).isSome ||
-        (m.doc.root.bind (·.field? Kinds.staticLibraries)).isSome || !m.documentSources.isEmpty)
+        (m.doc.root.bind (·.field? Kinds.staticLibraries)).isSome ||
+        PortableOwnership.hasReferences m.doc || !m.documentSources.isEmpty)
   | .browseOutline => (Display.notebookEntries? m.doc.root).isSome
   | .defineKind => m.kindDraft?.isSome
   | .createProjectionStarter => m.starterTarget?.isSome
+  | .makePortableProjection => (m.portableTarget? true).isSome
+  | .clearPortableProjection => (m.portableTarget? false).isSome
   | .editKind => m.kindTarget?.isSome
   | .editKindBeside => m.kindBesideTarget?.isSome
   | .moveEarlier => (m.moveSite? false).isSome
@@ -2171,6 +2201,8 @@ def perform (r : Reading) (m : Model) : Command → Model
     | some (path, place, expected) => {m with prompt := some (.browse {view := .defineKind path place expected})}
     | none => m
   | .createProjectionStarter => createProjectionStarter r m
+  | .makePortableProjection => setPortableProjection r m true
+  | .clearPortableProjection => setPortableProjection r m false
   | .editKind =>
     match m.kindTarget? with
     | some f => visit r m ⟨some f, none⟩ (m.here :: m.trail)
@@ -2194,8 +2226,13 @@ def perform (r : Reading) (m : Model) : Command → Model
       match StaticLibrary.target? m with
       | none => m
       | some id =>
-        m.askingFile (.export_ (.staticLibrary id) m.documentRevision)
-          ((m.file.map folderOf).getD "" ++ StaticLibrary.suggestedName m id)
+        let name := StaticLibrary.suggestedName m id
+        let portable := m.sourceOnly || (m.doc.definition? id).any (fun d =>
+          (PortableOwnership.profile? d).isSome)
+        let kind := if portable then ExportKind.portableLibrary id else .staticLibrary id
+        let name := if portable then (name.dropEnd 12).toString ++ ".portable.gid" else name
+        m.askingFile (.export_ kind m.documentRevision)
+          ((m.file.map folderOf).getD "" ++ name)
     else m
   | .exportLean =>
     if m.can .exportLean then

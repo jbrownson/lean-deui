@@ -1,5 +1,6 @@
 import Progred.Derived.Part
 import Progred.Menu
+import Progred.PortableOwnership
 import Deui.Lists
 
 /-!
@@ -24,6 +25,7 @@ browser uses the original path to distinguish files with the same name. -/
 structure LibrarySource where
   path : String
   ids : List CellId
+  portable : Option PortableOwnership.Binding := none
   deriving DecidableEq
 
 /-- A change to what the view reads of the editor's state. Each says what
@@ -234,6 +236,10 @@ structure Model extends Read where
   /-- Group paths are occurrence-local and invalidated on authored changes. -/
   viewGroupPaths : List (ViewKey × List Nat) := []
   reviewRevision : Nat := 0
+  /-- Transient conservative invalidation while a portable profile or an
+  ownership-changing transition is awaiting its current final pass. -/
+  portableActive : Bool := false
+  portableDirty : Bool := false
   /-- Ephemeral camera by graph-authored drawing identity, not document edits. -/
   viewCameras : List (ViewKey × OrbitAngles) := []
   /-- Last orbit request identifies a pure viewing gesture, not a graph write. -/
@@ -338,9 +344,49 @@ def onRight (m : Model) : Bool := m.split.any (·.2)
 def paneFolds (m : Model) : List (Path × Bool) :=
   if m.onRight then m.folds.right else m.folds.left
 
+private def markedValue (v : Value) : Bool :=
+  v.kind? == some Kinds.def_ && (v.field? Kinds.projectionProfile).isSome
+
+private def markedRoot (doc : Document) : Bool :=
+  doc.root.any markedValue || PortableOwnership.hasDescriptor doc || PortableOwnership.hasReferences doc
+
+private def markedDocument (doc : Document) : Bool :=
+  markedRoot doc || doc.cells.toList.any (fun (_,v) => markedValue v)
+
+def sourceOnly (m : Model) : Bool :=
+  m.file.any PortableOwnership.isPortablePath || PortableOwnership.hasDescriptor m.doc
+
+private def markedLibrary (lib : Library) : Bool := lib.any (fun (_,v) => markedValue v)
+
+/-- The ordinary no-profile path preserves its original shared answer object.
+While ownership may have changed, hide all prior native results, even when
+the source text or previously rendered record happened to compare equal.
+Current tagged portable answers can arrive in an interim picture. -/
+def currentLayouts (m : Model) : Shared (List ProjectionAnswer) :=
+  if !m.portableActive && !m.portableDirty then m.layouts
+  else ⟨m.layouts.val.filter fun a =>
+    a.currentAt m.documentRevision m.reviewRevision && (!m.portableDirty || a.isPortable)⟩
+
+def currentResults (m : Model) : List (Value × Outcome) :=
+  if m.portableDirty then [] else m.results
+
+def currentProjectionErrors (m : Model) : Shared (List (CellId × String)) :=
+  if !m.portableActive && !m.portableDirty then m.projectionErrors
+  else
+    let native := if m.portableDirty then [] else m.projectionErrors.val
+    let portable := m.currentLayouts.val.filterMap fun
+      | .portableFailure kind reason _ _ => some (kind,reason)
+      | _ => none
+    ⟨native ++ portable⟩
+
+/-- Called only when the existing supersession guard accepts a final pass.
+Interim pictures cannot re-enable an invalidated answer. -/
+def acceptPortable (m : Model) (active : Bool) : Model :=
+  {m with portableActive := active, portableDirty := false}
+
 def shown (m : Model) : Shown :=
-  { doc := m.doc, library := m.library, selection := m.selection, folds := m.paneFolds, results := m.results,
-    layouts := m.layouts.val, preset := m.preset, projectionErrors := m.projectionErrors.val }
+  { doc := m.doc, library := m.library, selection := m.selection, folds := m.paneFolds, results := m.currentResults,
+    layouts := m.currentLayouts.val, preset := m.preset, projectionErrors := m.currentProjectionErrors.val }
 
 def captureLibrary (m : Model) : LibraryDraft := ⟨m.doc.root, m.file⟩
 
@@ -376,13 +422,15 @@ def projectedDisclosure (m : Model) (v : Value) : Bool :=
     guard (!m.preset.hiddenKinds.contains k)
     let look := m.doc.lookup? m.library
     if (declaredProjection look k).isSome then
-      let layouts := m.layouts.val.filter fun
+      let layouts := m.currentLayouts.val.filter fun
         | .computed _ record _ => record.kind? == some k && record == v
         | .layer kind _ _ => k == kind
+        | .portable kind _ record _ _ _ => k == kind && record == v
+        | .portableFailure .. => false
       Derived.projection look layouts k
     else if k == Kinds.evaluation then
       let expr ← v.field? Kinds.expression
-      let (_, outcome) ← m.results.find? (·.1 == expr)
+      let (_, outcome) ← m.currentResults.find? (·.1 == expr)
       match outcome with
       | .layout result _ => Node.read result
       | _ => none
@@ -426,8 +474,8 @@ def seen (m : Model) : Display.Seen :=
         | _ => []
       else []
     | none => []
-  { selection, folds := Display.visibleFolds m.paneFolds m.selection m.sectionAt, results := m.results, layouts := m.layouts, named,
-    preset := m.preset, projectionErrors := m.projectionErrors, extraLib := m.extraLib, focus := m.focus }
+  { selection, folds := Display.visibleFolds m.paneFolds m.selection m.sectionAt, results := m.currentResults, layouts := m.currentLayouts, named,
+    preset := m.preset, projectionErrors := m.currentProjectionErrors, extraLib := m.extraLib, focus := m.focus }
 
 /-! ## Changes
 
@@ -443,12 +491,38 @@ private def documentRevisionAfter (revision : Nat) : Change → Nat
   | .write .. | .document .. => revision + 1
   | _ => revision
 
+/-- In the ordinary no-profile case only the definition at the affected
+cell needs examination, not the entire document or library. Once active,
+keep the conservative fence even across rapid mark/Undo/unmark.
+Whole-document replacement and explicit library refresh are rare. -/
+private def portableChange (m : Model) (c : Change) (after : Read) : Bool :=
+  match c with
+  | .write place _ =>
+    let relevant := match place.steps.head? with
+      | none => true
+      | some (.key key) => key == Kinds.isa || key == Kinds.projectionProfile ||
+          key == Kinds.portableLibraryRoot || key == Kinds.portableLibraries
+      | _ => false
+    m.portableActive || m.portableDirty || m.sourceOnly ||
+      (relevant && (match place.start with
+      | .cell id => (after.doc.definition? id).any markedValue
+      | .root => markedRoot after.doc))
+  | .document d lib _ =>
+    m.portableActive || m.portableDirty || m.sourceOnly || markedDocument d || markedLibrary lib.val
+  | .libraryView lib _ =>
+    m.portableActive || m.portableDirty || m.sourceOnly || markedLibrary lib.val
+  | _ => false
+
 /-- A model with a change made to what the view reads, taken up anew: the
 window's state, which an edit is made to. -/
 def _root_.Progred.Change.apply (c : Change) (m : Model) : Model :=
+  let after := c.read m.toRead
+  let portable := portableChange m c after
   { m with
-    toRead := c.read m.toRead, log := [], base := c.read m.toRead
-    documentRevision := documentRevisionAfter m.documentRevision c, noted := rfl }
+    toRead := after, log := [], base := after
+    documentRevision := documentRevisionAfter m.documentRevision c,
+    portableActive := m.portableActive || portable,
+    portableDirty := m.portableDirty || portable, noted := rfl }
 
 /-- The model changed, the change noted. Not for other files: what they
 change is an aside (`change`) or a step (`enact`). -/
@@ -460,13 +534,17 @@ private def noting (m : Model) (c : Change) : Model :=
     | .write .. | .document .. | .libraryView .. => true
     | _ => false
   let lostGroup := changed && !m.viewGroupPaths.isEmpty
+  let after := c.read m.toRead
+  let portable := portableChange m c after
   { m with
     viewGroupPaths := if changed then [] else m.viewGroupPaths,
     reviewRevision := if changed then m.reviewRevision+1 else m.reviewRevision,
+    portableActive := m.portableActive || portable,
+    portableDirty := m.portableDirty || portable,
     viewFocus := if lostGroup then none else m.viewFocus,
     viewDrag := if lostGroup then none else m.viewDrag,
     viewPlaying := if lostGroup then none else m.viewPlaying,
-    toRead := c.read m.toRead, log := c :: m.log, columnGoal,
+    toRead := after, log := c :: m.log, columnGoal,
     documentRevision := documentRevisionAfter m.documentRevision c,
     pickerReply := PickerHints.advance m.selection m.pickerReply c, noted := by rw [List.foldr_cons, ← m.noted] }
 

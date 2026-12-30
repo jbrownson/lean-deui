@@ -96,8 +96,92 @@ of the authored function and the editor's per-record results. It also
 checks exact stable field and binder identities, one-step input edits,
 Undo/Redo and Save/Open. Run it with
 `.lake/build/bin/progred_play computed-projection-test`. This is one
-verified computed authoring workflow; executable projections are distinct
-from the deliberately static, read-only library attachment format.
+verified computed authoring workflow. Static libraries remain a separate
+read-only data format; eligible computed source can be reused through the
+explicit bounded portable library format below.
+
+## Reuse a computed projection in another document
+
+The travel-time projection above is also a reusable, **bounded portable
+projection**. Its consumer owns the records and their values; the library
+owns the shared kind, field identities and projection function.
+
+1. In the working notebook, select a Stop instance and choose **Edit →
+   Use Bounded Projection** (Ctrl/Cmd+Shift+V). This marks the actual kind,
+   not the whole editor. Its supported function is checked and evaluated
+   by the bounded portable evaluator. Unsupported source gives a
+   diagnostic rather than falling back to the native compiler.
+2. **Navigate → Edit Kind Definition**, then **File → Export Definition
+   as Library…** (Ctrl/Cmd+Shift+W). Choose a fresh
+   `Stop.portable.gid`. Export retains exactly this kind's self-contained
+   source closure, including actual helper/field IDs; it does not copy
+   the notebook's instances or unrelated definitions, or change the
+   working file. Ordinary static definitions still export as
+   `.library.gid`.
+3. In a new notebook choose **File → Attach Library…**
+   (Ctrl/Cmd+Shift+A) and select `Stop.portable.gid`. Create a Stop from
+   the normal picker, enter minutes 30, copy the instance and edit its
+   minutes to 45. The two totals are 35 and 50. The library's source
+   definitions are read-only in this notebook; the instances' actual
+   fields are editable. Attachment is one Undo/Redo step including
+   source attribution. Save the consumer as an ordinary `.gid`.
+4. Open `Stop.portable.gid` itself in another editor window/instance
+   (or save the consumer before opening it). Its descriptor points to
+   the actual editable source kind. Select that reference and use
+   **Navigate → Go to Definition** (Ctrl/Cmd+G); follow the kind's
+   projection reference to `routeLayout` the same way. Change the
+   helper literal 5 to 6, and Save the source. No native evaluation
+   runs inside this source-only file. Back in the consumer, choose
+   **File → Reload Libraries** (Ctrl/Cmd+Shift+E). Its values are still
+   30 and 45, but the totals become 36 and 51.
+5. If you make the helper incomplete (for example, Cut the selected
+   literal as a graph value with no text selected), the source can
+   still be saved as an editable draft within its descriptor envelope.
+   Reload in the consumer refuses the invalid function and retains
+   the last accepted source, outputs, document and history. Undo the
+   source edit and Save, then Reload again. Opening the saved consumer
+   in a new session revalidates its declared library before installing
+   it; an invalid attachment is not silently installed.
+
+The consumer saves an ordinary **portable libraries** reference with the
+source path, root kind ID and profile, not a copy of the library cells.
+The native cell browser identifies the originating portable file. For
+sharing, give the recipient the portable source file and let them attach
+it at their own local path. A source update is explicit: Reload checks
+the file again with stable identities; it does not follow a new library
+through some ambient name or dependency.
+
+### What the first portable profile supports
+
+Portable v1 checks an ordinary graph `Value → Value` projection.
+It supports typed lambda, let, application, conditional and acyclic
+helpers, values/lists and exact field identities, with fixed contracts
+for `add`, `less`, `equals`, `show`, `not`, `field`, `part`,
+`count`, `content`, `hasField`, `elements`, `length`,
+`row`, `column`, `words`, `faint`, `indent`, `center` and
+`border`. It does not run arbitrary Lean, recursion, IO, asynchronous
+drawing/resource requests or borrowed/nested file dependencies. Only
+the bounded evaluator executes imported portable projections. In a
+consumer with portable attachments, native compiler-based picker hints
+are conservatively unavailable; ordinary graph offers work.
+
+Current limits include 256 KiB per portable source file, 4,096 source
+cells, up to eight marked kinds (local plus attached), 8,192 total
+attached portable source cells, 64 record occurrences per kind, 1,024
+list elements and 16 KiB of text per supported value. A whole pass has
+shared record-discovery and decode/evaluation work budgets. Disjoint
+static libraries can coexist with portable references (at most 16
+explicit files in such a mixed consumer); legacy unvalidated library
+path lists cannot mix with them. Ordinary static-only attachment is
+unchanged.
+
+These are deliberately conservative typed/work/shape and source-ownership
+checks, not a universal untrusted-GID parser, process sandbox, wall-clock
+or memory guarantee. Ordinary local computed projections can still use
+the existing trusted native compiler. A `.portable.gid` source must keep
+that source-only filename policy even while incomplete; renaming the
+descriptor or saving through an ordinary alias does not authorize native
+execution.
 
 ## Boundaries and laws
 
@@ -141,4 +225,10 @@ and keyboard events. It authors the notebook from scratch, checks exact
 document/history effects, stale/refused cases and folded shared identity, changes its shared
 projection, saves and reopens it, and optionally writes its actual
 laid-out Scene packets plus the authored GID. The application does
-not use the replay or any authoring script at runtime.
+not use the replay or any authoring script at runtime. The additional
+`computed-projection-test` uses two independent disk-backed native editor
+instances and checks the exact export, attachment, readonly source,
+physical input/helper edits, failed Reload, repair and consumer Save/Open
+workflow above. It separately challenges all 19 primitive contracts and
+the actual bounded host refusal paths. These are headless native replays,
+not physical desktop/window or general Lean-execution tests.
