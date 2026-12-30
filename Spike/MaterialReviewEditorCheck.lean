@@ -437,28 +437,37 @@ unsafe def oldDefault (rt : Run.Runtime) (path : String) : IO (ByteArray × Byte
 
 /-- Section headers, as drawn with their normal disclosure hit targets.
 No direct fold-list mutation or hidden demo mode. -/
-def sectionControl (w : Boxed.Window) (title : String) : Option (Path × Point) := Id.run do
-  for (base,piece) in w.presented.placed do
+def sectionControls (w : Boxed.Window) (page : Boxed.Page) : List (String × Path × Point) := Id.run do
+  let mut hits := []
+  for (base,piece) in page.placed do
     for (mark,origin,room) in piece.fitted.placed.rooms do
       if let .target .disclosure := mark then
         let p := origin + (⟨room.width.half,0⟩ : Point)
         if let some hit := Boxed.hitAt piece p then
-          if w.m.at? (hit.target.path ++ [.key Kinds.name]) == some (.text title) then
-            let screen := w.origin+base+p
-            if visible w screen then return some (hit.target.path,screen)
-  return none
+          if let some title := (w.m.at? (hit.target.path ++ [.key Kinds.name])).bind Value.text? then
+            hits := hits ++ [(title,hit.target.path,w.origin+base+p)]
+  return hits
 
 unsafe def openSection (ctx : Context) (w : Boxed.Window) (title : String) :
     IO Boxed.Window := do
   let mut w := w
-  for _ in [:40] do
-    if let some (path,point) := sectionControl w title then
+  for _ in [:4] do
+    let presented := (sectionControls w w.presented).find? fun (name,_,point) =>
+      name == title && visible w point && point.y.count ≥ Int.ofNat w.bar.count
+    if let some (_,path,point) := presented then
       if Display.containerClosed w.m.paneFolds path then
         w ← settle ctx (← tick ctx w (clickEvent point))
       check (!Display.containerClosed w.m.paneFolds path) "Ordinary section did not disclose"
       return w
-    w ← tick ctx w [.scroll 1000 800 0 (-3)]
-  throw (IO.userError s!"Actual section disclosure not reachable: {title}")
+    -- Discover the actual laid-out disclosure geometry, but navigate to it
+    -- using the ordinary wheel. A target must still be presented to click.
+    let all := sectionControls w w.page
+    let some (_,_,point) := all.find? (fun (name,_,_) => name == title)
+      | throw (IO.userError s!"Actual section disclosure absent: {title}; scroll={w.scroll.count}; laid-out titles/y={(all.map fun (name,_,p) => (name,p.y.count))}")
+    let dy := (w.height.count.toFloat / 2 - coord point.y.count) / (w.d.px 40).count.toFloat
+    w ← tick ctx w [.scroll 1000 800 0 dy]
+  let titles := (sectionControls w w.page).map fun (name,_,p) => (name,p.y.count)
+  throw (IO.userError s!"Actual section disclosure not reachable: {title}; scroll={w.scroll.count}; laid-out titles/y={titles}")
 
 unsafe def group (ctx : Context) (w : Boxed.Window) (title : String) :
     IO Boxed.Window := do
