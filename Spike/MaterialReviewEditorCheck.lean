@@ -490,10 +490,30 @@ def producerLocal (page : Boxed.Page) (source : Location) (rev : Nat) : Option P
               return some point
   return none
 
-def producerPoint (w : Boxed.Window) (source : Location) : Option Point := do
-  let p ← producerLocal w.presented source w.m.reviewRevision
-  let screen := w.origin+p
-  if visible w screen then some screen else none
+/-- Exact visible producer rectangle on the actual requested review row.
+The row control and its producer glyph share their drawn vertical origin. -/
+def producerPoint (w : Boxed.Window) (source : Location) (key : ViewKey)
+    (path : List Nat) : Option Point := Id.run do
+  let page := w.presented
+  let rev := w.m.reviewRevision
+  let mut foundPoints := []
+  for (base,piece) in page.placed do
+    for (mark,origin,_) in piece.fitted.placed.rooms do
+      if let .drawing links := mark then
+        for link in links do
+          if link.target == .producer source rev && (links.any fun row =>
+            match row.target with
+            | .viewControl actualKey (.focusGroup actualPath _ _ revision) _ _ =>
+              actualKey == key && actualPath == path && revision == rev &&
+                row.origin.y == link.origin.y
+            | _ => false) then
+            let point := base+origin+link.origin+(⟨link.room.width.half,link.room.height.half⟩ : Point)
+            let screen := w.origin+point
+            if visible w screen && (Boxed.linkUnder page point).any (fun (target,_,_) => target == link.target) then
+              foundPoints := foundPoints ++ [screen]
+  match foundPoints.eraseDups with
+  | [only] => return some only
+  | _ => return none
 
 /-- Independently exercise unresolved/ambiguous choices of the same
 actual stored source and actual producer graphic. On a temporary pure
@@ -531,7 +551,8 @@ def sourceGuardGate (w : Boxed.Window) (source : Location) : IO Unit := do
 
 unsafe def producerGate (ctx : Context) (w : Boxed.Window) (source : Location)
     (key : ViewKey) (total prefix_ : Nat) : IO Boxed.Window := do
-  let some point := producerPoint w source | throw (IO.userError "Real observed batch source glyph unavailable")
+  let some point := producerPoint w source key [2,1]
+    | throw (IO.userError "Real observed batch source glyph unavailable on unique actual Diagonal B row")
   let some occurrence := Boxed.findProducerOcc w.m w.presented source w.m.reviewRevision
     | throw (IO.userError "Actual source glyph has no unique projected occurrence")
   check (w.m.doc.location? occurrence.path == some source) "Producer glyph resolved wrong stored location"
@@ -641,9 +662,20 @@ unsafe def fidget (rt : Run.Runtime) (path : String) (oldPixels : ByteArray × B
   let px := coord h.point.x.count + 175
   let py := coord h.point.y.count - 190
   let orbited ← settle ctx (← tick ctx w [.press px py 0 true,.move (px+24) (py+12),.press (px+24) (py+12) 0 false])
-  check (!(orbited.m.viewCamera key).defaultView && orbited.m.viewCursor key total == 4604)
-    "Actual material-review orbital view did not retain absolute prefix"
-  let w ← producerGate ctx orbited source key total 4604
+  check (!(orbited.m.viewCamera key).defaultView && orbited.m.viewCursor key total == 4604 &&
+    orbited.m.viewGroupPath key == [2,1])
+    "Actual material-review orbital view did not retain leaf scope and absolute prefix"
+  -- A focused leaf has no self row. Use its actual parent button to expose
+  -- the observed B row glyph without changing the preceding stock or camera.
+  let parent ← group ctx orbited "↑ Sample-witness repeat"
+  check (parent.m.viewGroupPath key == [2] && parent.m.viewCursor key total == 4604 &&
+    parent.m.viewCamera key == orbited.m.viewCamera key &&
+    exported parent == exported orbited &&
+    SavedOpen.sameHistory parent.m.undo orbited.m.undo &&
+    SavedOpen.sameHistory parent.m.redo orbited.m.redo &&
+    (texts ⟨0,0⟩ parent.scene).any (fun h => h.text == "› Diagonal B" && visible parent h.point))
+    "Actual parent action lost preceding stock, camera, document/history or visible B row"
+  let w ← producerGate ctx parent source key total 4604
   -- Select the existing ordinary evidence evaluation by following the
   -- lightweight off-function's unique root evaluation use, then choose the panel.
   let w ← browseDefinition ctx w "top material evidence off" evidenceOff
