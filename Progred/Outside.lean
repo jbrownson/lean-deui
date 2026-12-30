@@ -1,5 +1,6 @@
 import Progred.LibraryAttach
 import Progred.PortableProjection
+import Progred.PortableLibrary
 import Progred.NativeField
 import Progred.IdealField
 import Progred.IdealTimelineRender
@@ -58,12 +59,16 @@ private structure Preflight where
   scope : PortableOwnership.Scope
   expressions : List Value
   problem : Option String
+  sourceOnly : Bool
+  hasAttached : Bool
 
 private def prepare (m : Model) : Preflight :=
-  let scope := PortableOwnership.classify m.doc m.library
-  match scope.guardedExpressions with
-  | .ok expressions => ⟨scope,expressions,none⟩
-  | .error e => ⟨scope,[],some e⟩
+  let bindings := m.documentSources.reverse.filterMap (·.portable)
+  let scope := PortableOwnership.classifyWithSources m.doc m.library bindings
+  if m.sourceOnly then ⟨scope,[],none,true,!bindings.isEmpty⟩
+  else match scope.guardedExpressions with
+  | .ok expressions => ⟨scope,expressions,none,false,!bindings.isEmpty⟩
+  | .error e => ⟨scope,[],some e,false,!bindings.isEmpty⟩
 
 /-- What each evaluation in the document gives. -/
 private unsafe def evaluatePrepared (rt : Run.Runtime) (memo : Memo) (m : Model)
@@ -121,7 +126,7 @@ def Job.deferred : Job → Bool
 from portable-owned graph cells. Ordinary semantic references deeper in
 an expression cross the common Skinny lookup guard. -/
 private def nativeOwnerAllowed (p : Preflight) (kind : CellId) : Bool :=
-  if p.problem.isSome then false
+  if p.sourceOnly || p.problem.isSome then false
   else if !p.scope.hasProfiles then true
   else
     !p.scope.owns kind &&
@@ -136,6 +141,7 @@ private def nativeOwnerAllowed (p : Preflight) (kind : CellId) : Bool :=
 function can itself be wrapped in async. -/
 private def jobsPrepared (m : Model) (p : Preflight) : List Job := Id.run do
   let mut work : Array Job := #[]
+  if p.sourceOnly then return []
   if let some e := p.problem then
     let marks := (m.doc.cells.toList ++ m.extraLib.val).filterMap fun (id,v) =>
       if (PortableOwnership.profile? v).isSome then some id else none
@@ -882,11 +888,11 @@ structure PassProgress where
 def PassProgress.current (p : PassProgress) : IO Bool := do
   p.active.atomically do return (← get) == p.generation
 
-private def portableSource (scope : PortableOwnership.Scope) (kind : CellId) : Option Value := do
-  let d ← scope.document.definition? kind
+private def portableSource (doc : Document) (kind : CellId) : Option Value := do
+  let d ← doc.definition? kind
   let source ← d.field? Kinds.projection
   return match source with
-    | .cell id => (scope.document.definition? id).getD source
+    | .cell id => (doc.definition? id).getD source
     | _ => source
 
 /-- A single portable batch has one checked source and one bounded ordered
@@ -895,11 +901,12 @@ budgets are carried separately across all marked kinds. -/
 private def boundedProjection (m : Model) (p : Preflight) (kind : CellId)
     (recordsWork evalWork : Nat) : List ProjectionAnswer × Nat × Nat := Id.run do
   let failed := fun (message : String) => [ProjectionAnswer.portableFailure kind message m.documentRevision m.reviewRevision]
+  if p.sourceOnly then return ([],recordsWork,evalWork)
   if let some e := p.problem then return (failed e,recordsWork,evalWork)
   let some snapshot := p.scope.snapshot? kind |
-    return (failed "No exact local portable source",recordsWork,evalWork)
+    return (failed "No exact portable source",recordsWork,evalWork)
   if let some e := snapshot.problem then return (failed e,recordsWork,evalWork)
-  let some source := portableSource p.scope kind |
+  let some source := portableSource snapshot.source kind |
     return (failed "Portable projection source is missing",recordsWork,evalWork)
   match p.scope.records kind recordsWork with
   | .error e => return (failed e,0,evalWork)
@@ -1062,6 +1069,9 @@ def Clipboard.inMemory : IO Clipboard := do
 goes wrong reading or writing one is said, in a line. -/
 structure Files where
   read : String → IO (Except String String)
+  /-- No implicit unbounded fallback for portable source intake. -/
+  readBounded : String → Nat → IO (Except String ByteArray) :=
+    fun _ _ => pure (.error "Bounded portable file intake is unavailable in this host")
   write : String → String → IO (Except String Unit)
   /-- Publication may only create a fresh path; no replace race. -/
   create : String → String → IO (Except String Unit)
@@ -1080,8 +1090,32 @@ private opaque replaceFile (path text : @& String) : IO Unit
 @[extern "progred_create_file"]
 private opaque createFile (path text : @& String) : IO Unit
 
+/-- Check the declared limit before opening, then cap every actual read
+at the remaining allowance plus one byte. Metadata is only an early
+regular-file/size rejection; growth during reading cannot exceed max+1. -/
+def readDiskBounded (path : String) (limit : Nat) : IO (Except String ByteArray) := do
+  if limit > PortableIntake.maxFileBytes then return .error "Portable input limit exceeds host cap"
+  if path.contains '\x00' then return .error "Portable file path contains NUL"
+  try
+    let name : System.FilePath := path
+    let meta ← name.metadata
+    unless meta.type == .file do return .error "Portable source must be a regular file"
+    if meta.byteSize.toNat > limit then return .error "Portable library file byte bound exceeded"
+    IO.FS.withFile name .read fun handle => do
+      let mut acc : ByteArray := ByteArray.empty
+      while acc.size ≤ limit do
+        if ← IO.checkCanceled then return .error "Portable file read cancelled"
+        let count := min 4096 (limit + 1 - acc.size)
+        let chunk ← handle.read count.toUSize
+        if chunk.isEmpty then return .ok acc
+        if chunk.size > count then return .error "Portable file reader exceeded its request"
+        acc := acc ++ chunk
+      return .error "Portable library file byte bound exceeded"
+  catch e => return .error (problemOf e)
+
 def Files.onDisk : Files where
   read path := try return .ok (← IO.FS.readFile path) catch e => return .error (problemOf e)
+  readBounded := readDiskBounded
   write path text := try return .ok (← replaceFile path text) catch e => return .error (problemOf e)
   canonical path := try return .ok (← IO.FS.realPath path).toString catch e => return .error (problemOf e)
   create path text := try return .ok (← createFile path text) catch e => return .error (problemOf e)
@@ -1094,6 +1128,14 @@ def Files.inMemory (else_ : Option String := none) : IO Files := do
     read := fun path => do
       match ((← held.get).lookup path).orElse fun _ => else_ with
       | some text => return .ok text
+      | none => return .error s!"no file {path}"
+    readBounded := fun path limit => do
+      if limit > PortableIntake.maxFileBytes then return .error "Portable input limit exceeds host cap"
+      if path.contains '\x00' then return .error "Portable file path contains NUL"
+      match ((← held.get).lookup path).orElse fun _ => else_ with
+      | some text =>
+        if text.utf8ByteSize ≤ limit then return .ok text.toUTF8
+        else return .error "Portable library file byte bound exceeded"
       | none => return .error s!"no file {path}"
     write := fun path text => do
       held.modify fun files => (path, text) :: files.filter (·.1 != path)
@@ -1143,6 +1185,31 @@ def asked (dialogs : Dialogs) (m : Model) : IO (Option Model) := do
 structure LoadedLibraries where
   cells : Library := []
   sources : List LibrarySource := []
+  checks : List (String × ByteArray) := []
+  portableProblem : Option String := none
+
+/- Legacy ordinary libraries retain their historical executable data
+semantics, but cannot disguise reserved portable schema inside arbitrary
+stored records/lists. This check runs on already parsed legacy data;
+it is not a bound on the ordinary parser or a native sandbox. -/
+mutual
+private def legacyPortableValue : Value → Bool
+  | .cell _ | .blob _ => false
+  | .list xs => legacyPortableItems xs
+  | v@(.record fs) =>
+    v.kind? == some Kinds.portableLibraryDescriptor || v.kind? == some Kinds.portableLibraryRef ||
+    (fs.get? Kinds.portableLibraries).isSome || (fs.get? Kinds.portableLibraryRoot).isSome ||
+    (fs.get? Kinds.portableLibraryPath).isSome || (fs.get? Kinds.projectionProfile).isSome ||
+    legacyPortableFields fs
+
+private def legacyPortableItems {allows : Position → Prop} : Items allows → Bool
+  | .nil => false
+  | .cons _ _ v rest => legacyPortableValue v || legacyPortableItems rest
+
+private def legacyPortableFields {allows : CellId → Prop} : Fields allows → Bool
+  | .nil => false
+  | .cons _ _ v rest => legacyPortableValue v || legacyPortableFields rest
+end
 
 /-- Load external `.gid` library documents from file paths (resolving relative
 paths against `baseDir`) and merge their cell definitions into one `Library`. -/
@@ -1150,12 +1217,30 @@ def loadLibraries (files : Files) (baseDir : String) (paths : List String) : IO 
   let mut acc : LoadedLibraries := {}
   for p in paths do
     let resolved := if p.startsWith "/" || baseDir.isEmpty then p else baseDir ++ p
+    if resolved.contains '\x00' then
+      let reason := "Library path contains NUL"
+      IO.eprintln reason
+      acc := {acc with portableProblem := some reason}
+      continue
+    let actual ← files.canonical resolved
+    if PortableOwnership.isPortablePath resolved ||
+        (match actual with | .ok path => PortableOwnership.isPortablePath path | .error _ => false) then
+      let reason := s!"Portable library {resolved} needs an explicit validated reference"
+      IO.eprintln reason
+      acc := {acc with portableProblem := some reason}
+      continue
     match ← files.read resolved with
     | .ok text =>
       match ← GidText.parse text with
       | .ok d =>
         let cells := Library.ofDocument d
-        acc := ⟨Library.merge cells acc.cells, ⟨resolved, cells.map Prod.fst⟩ :: acc.sources⟩
+        if d.root.any legacyPortableValue || cells.any (fun (_,v) => legacyPortableValue v) then
+          let reason := s!"Portable library {resolved} cannot be loaded through the legacy path list"
+          IO.eprintln reason
+          acc := {acc with portableProblem := some reason}
+        else
+          acc := {acc with cells := Library.merge cells acc.cells,
+            sources := {path := resolved, ids := cells.map Prod.fst} :: acc.sources}
       | .error e => IO.eprintln s!"library {resolved}: {e}"
     | .error e => IO.eprintln s!"library {resolved}: {e}"
   return acc
@@ -1168,11 +1253,11 @@ readonly snapshot, even if the first files were valid. -/
 private abbrev LibraryLoad := ExceptT String IO
 
 private def canonicalLibrary (files : Files) (base path : String) : LibraryLoad String := do
-  if path.isEmpty then throw "Choose a saved GID library path."
+  if path.isEmpty || path.contains '\x00' then throw "Choose a nonempty saved GID library path without NUL."
   let resolved := if (System.FilePath.mk path).isAbsolute || base.isEmpty then path else base ++ path
   let result ← ExceptT.lift (files.canonical resolved)
   let actual ← liftExcept (result.mapError fun reason => s!"Library {path}: {reason}")
-  unless actual.endsWith ".gid" do throw s!"Library must be a saved .gid file: {path}"
+  unless actual.endsWith ".gid" && !actual.contains '\x00' do throw s!"Library must be a saved .gid file: {path}"
   return actual
 
 private def canonicalLibraries (files : Files) (base : String) (paths : List String) :
@@ -1194,6 +1279,7 @@ private def rejectSelfLibrary (files : Files) (m : Model) (path : String) : Libr
 private def checkedLibrary (files : Files) (m : Model) (others : Library) (path : String) :
     LibraryLoad LoadedLibraries := do
   rejectSelfLibrary files m path
+  if PortableOwnership.isPortablePath path then throw "Portable source requires a validated portable reference"
   let raw ← ExceptT.lift (files.read path)
   let text ← liftExcept (raw.mapError fun reason => s!"Library {path}: {reason}")
   -- A library must carry stable explicit cell IDs. Unlike importing a
@@ -1201,7 +1287,7 @@ private def checkedLibrary (files : Files) (m : Model) (others : Library) (path 
   let d ← liftExcept ((GidText.load [] text).mapError fun reason => s!"Library {path}: {reason}")
   let cells ← liftExcept ((LibraryAttach.validate d).mapError fun reason => s!"Library {path}: {reason}")
   liftExcept (LibraryAttach.disjoint m.doc others cells)
-  return ⟨cells, [⟨path, cells.map Prod.fst⟩]⟩
+  return {cells, sources := [{path, ids := cells.map Prod.fst}]}
 
 /-- Do not silently reload a path that the user edited or whose previous
 file went away. Explicit Reload is the repair path; until it succeeds
@@ -1223,19 +1309,186 @@ private def existingLibraries (files : Files) (m : Model) (declared : List Strin
   unless ids.eraseDups == ids && documentCells.all (fun (_,v) => LibraryAttach.staticData v) do
     throw "Existing libraries are not a disjoint static snapshot. Reload static libraries explicitly."
   liftExcept (LibraryAttach.disjoint m.doc session documentCells)
-  return (canonical, ⟨documentCells, m.documentSources⟩)
+  return (canonical, {cells := documentCells, sources := m.documentSources})
+
+/-- The explicit portable route never allocates source IDs, follows a
+dependency, invokes native code or falls back to the ordinary reader. -/
+private def checkedPortable (files : Files) (m : Model) (others : Library) (path : String)
+    (expected : Option PortableOwnership.Reference) : LibraryLoad LoadedLibraries := do
+  rejectSelfLibrary files m path
+  unless PortableOwnership.isPortablePath path do throw "Portable library path must end in .portable.gid"
+  let raw ← liftExcept (← ExceptT.lift (files.readBounded path PortableIntake.maxFileBytes))
+  let accepted ← liftExcept ((PortableLibrary.validateBytes raw).mapError (fun e => s!"Library {path}: {e}"))
+  let ref := expected.getD ⟨path,accepted.kind⟩
+  let binding ← liftExcept (PortableOwnership.bindSource ref accepted.source)
+  let cells := accepted.cells
+  liftExcept (LibraryAttach.disjoint m.doc others cells)
+  return {cells, sources := [{path, ids := cells.map Prod.fst, portable := some binding}],
+    checks := [(path,raw)]}
+
+/-- Repeat bounded intake at the exact canonical path before a changed
+snapshot can be installed. Exact bytes, not a modification-time guess. -/
+private def verifyPortable (files : Files) (checks : List (String × ByteArray)) : LibraryLoad Unit := do
+  for (path,before) in checks do
+    let actual ← liftExcept (← ExceptT.lift (files.canonical path))
+    unless actual == path do throw "Portable library path changed during validation"
+    let after ← liftExcept (← ExceptT.lift (files.readBounded path PortableIntake.maxFileBytes))
+    unless before == after do throw "Portable library source changed during validation; reload again"
+
+private def verifyBindings (files : Files) (base : String) (sources : List LibrarySource) : LibraryLoad Unit := do
+  for source in sources do
+    if let some binding := source.portable then
+      let actual ← canonicalLibrary files base binding.reference.path
+      unless actual == source.path && PortableOwnership.isPortablePath actual do
+        throw "The declared portable source path changed during validation"
+
+private def mergedSnapshot (incoming old : LoadedLibraries) : LoadedLibraries :=
+  {cells := Library.merge incoming.cells old.cells,
+   sources := incoming.sources ++ old.sources,
+   checks := incoming.checks ++ old.checks}
+
+private def maxExplicitFiles : Nat := 16
+
+private def boundedStaticPaths : Nat → Elements → Except String (List String)
+  | _, .nil => .ok []
+  | 0, .cons .. => .error "Mixed portable/static library file count exceeds host limit"
+  | left+1, .cons _ _ v rest => do
+    let some path := v.text? | throw "Static library paths must be exact text"
+    unless !path.isEmpty && !path.contains '\x00' && path.utf8ByteSize ≤ 4096 do
+      throw "Static library path is empty, malformed or too long"
+    return path :: (← boundedStaticPaths left rest)
+
+/-- Canonical explicit static paths followed by exact portable references.
+A portable consumer must have no unattributed legacy library path list.
+Bound the combined list *before* materializing paths or reading files. -/
+private def explicitDeclarations (files : Files) (base : String) (doc : Document) :
+    LibraryLoad (List (String × Option PortableOwnership.Reference)) := do
+  match doc.root.bind (·.field? Kinds.libraries) with
+  | none | some (.list .nil) => pure ()
+  | _ => throw "Portable libraries cannot mix with legacy unvalidated library paths"
+  let refs ← liftExcept (PortableOwnership.references doc)
+  let statics ← match doc.root.bind (·.field? Kinds.staticLibraries) with
+    | none => pure []
+    | some (.list items) => liftExcept (boundedStaticPaths (maxExplicitFiles-refs.length) items)
+    | _ => throw "Static library paths must be a list"
+  let paths := statics ++ refs.map (·.path)
+  let canonical ← canonicalLibraries files base paths
+  unless statics.all (fun p => !PortableOwnership.isPortablePath p) &&
+      (canonical.take statics.length).all (fun p => !PortableOwnership.isPortablePath p) &&
+      (canonical.drop statics.length).all PortableOwnership.isPortablePath do
+    throw "A static or portable library filename disagrees with its declared policy"
+  let kinds := statics.map (fun _ => none) ++ refs.map some
+  return canonical.zip kinds
+
+private def mixedActive (m : Model) : Bool :=
+  PortableOwnership.hasReferences m.doc || m.documentSources.any (fun s => s.portable.isSome)
+
+/-- Existing explicit snapshots are partitioned by exact host-recorded
+identity order, not recreated from graph references or reread silently. -/
+private def existingMixed (m : Model)
+    (declared : List (String × Option PortableOwnership.Reference)) :
+    LibraryLoad (List LoadedLibraries) := do
+  let sources := m.documentSources
+  let expected := declared.reverse
+  unless expected.length == sources.length do
+    throw "The library list has changed; reload the exact sources first"
+  let actual := m.extraLib.val
+  let session := m.sessionLib
+  unless actual.take session.length == session do throw "The session library snapshot changed"
+  let mut cells := actual.drop session.length
+  let mut groups : List LoadedLibraries := []
+  for ((path,ref),source) in expected.zip sources do
+    unless source.path == path && source.portable.map PortableOwnership.Binding.reference == ref do
+      throw "The library identity or profile changed; reload the exact sources first"
+    let own := cells.take source.ids.length
+    cells := cells.drop source.ids.length
+    unless own.map Prod.fst == source.ids do throw "The installed library identity order is stale"
+    match source.portable with
+    | some binding =>
+      unless own == binding.source.cells do throw "The installed portable snapshot is stale"
+    | none =>
+      unless own.all (fun (_,v) => LibraryAttach.staticData v) do
+        throw "An existing static library is not a validated data snapshot"
+    groups := {cells := own, sources := [source]} :: groups
+  unless cells.isEmpty do throw "The installed library snapshot has unattributed cells"
+  let documentCells := actual.drop session.length
+  let ids := documentCells.map Prod.fst
+  unless ids.eraseDups == ids do throw "An existing library has overlapping identities"
+  liftExcept (LibraryAttach.disjoint m.doc session documentCells)
+  return groups
+
+private def loadExplicit (files : Files) (m : Model)
+    (declared : List (String × Option PortableOwnership.Reference))
+    (retain : Bool) : LibraryLoad LoadedLibraries := do
+  let mut snapshot : LoadedLibraries := {}
+  for (path,ref) in declared do
+    let others := Library.merge m.sessionLib snapshot.cells
+    let incoming ← match ref with
+      | none => checkedLibrary files m others path
+      | some expected => checkedPortable files m others path (some expected)
+    if retain then
+      for previous in m.documentSources do
+        let sameRoot := match previous.portable,ref with
+          | some old,some now => old.reference.kind == now.kind
+          | _,_ => false
+        if previous.path == path || sameRoot then
+          if let some old := previous.portable then
+            if ref == some old.reference && previous.path != path then
+              throw "The portable source's canonical path changed; correct the declared reference first"
+          let ids := incoming.cells.foldl (fun (set : Std.TreeSet CellId) (id,_) => set.insert id) {}
+          unless previous.ids.all ids.contains do
+            throw s!"Library {path} removed existing cell identities. Previous readonly snapshot retained."
+          if let some old := previous.portable then
+            unless ref.any (fun now => now.kind == old.reference.kind) do
+              throw "Portable library root identity or profile changed"
+    snapshot := mergedSnapshot incoming snapshot
+  verifyPortable files snapshot.checks
+  verifyBindings files ((m.file.map Model.folderOf).getD "") snapshot.sources
+  return snapshot
+
+private def attachExplicit (files : Files) (m : Model) (path : String) :
+    LibraryLoad (Document × Library × List LibrarySource) := do
+  let base := (m.file.map Model.folderOf).getD ""
+  let declared ← explicitDeclarations files base m.doc
+  unless declared.length < maxExplicitFiles do
+    throw "Mixed portable/static library file count exceeds host limit"
+  let groups ← existingMixed m declared
+  if declared.any (fun (old,_) => old == path) then throw "That library is already attached"
+  let others := m.extraLib.val
+  let incoming ← if PortableOwnership.isPortablePath path then
+    checkedPortable files m others path none
+    else checkedLibrary files m others path
+  let d ← match incoming.sources.head?.bind (·.portable) with
+    | some binding => liftExcept (PortableOwnership.appendReference m.doc binding.reference)
+    | none => liftExcept (LibraryAttach.appended m.doc path)
+  let updated ← explicitDeclarations files base d
+  let all := groups ++ [incoming]
+  let mut snapshot : LoadedLibraries := {}
+  for (actual,ref) in updated do
+    let some group := all.find? (fun g => g.sources.any fun s =>
+      s.path == actual && s.portable.map PortableOwnership.Binding.reference == ref) |
+      throw "The newly declared library has no exact validated source"
+    snapshot := mergedSnapshot group snapshot
+  verifyPortable files snapshot.checks
+  verifyBindings files base snapshot.sources
+  return (d,snapshot.cells,snapshot.sources)
 
 def attachLibrary (files : Files) (m : Model) (path : String) :
     IO (Except String (Document × Library × List LibrarySource)) :=
   (do
     unless m.currentLibraryDraft && m.openAsked == some (.attachLibrary path) &&
-      !LeanData.compilerGraphMarked m.doc do throw "This library request no longer belongs to the current ordinary GID document."
-    let declared ← liftExcept (LibraryAttach.paths m.doc)
+      !LeanData.compilerGraphMarked m.doc && !m.sourceOnly do throw "This library request no longer belongs to the current ordinary GID document."
+    let declared ← if mixedActive m || PortableOwnership.isPortablePath path then pure []
+      else liftExcept (LibraryAttach.paths m.doc)
     let base := (m.file.map Model.folderOf).getD ""
     -- A dialog usually supplies an absolute path. A typed relative path
     -- is interpreted from the current document's folder.
     let actual ← canonicalLibrary files base path
     rejectSelfLibrary files m actual
+    unless PortableOwnership.isPortablePath path == PortableOwnership.isPortablePath actual do
+      throw "Portable library aliases must preserve the .portable.gid filename policy"
+    if PortableOwnership.isPortablePath actual || mixedActive m then
+      return ← attachExplicit files m actual
     let (canonical, old) ← existingLibraries files m declared
     if canonical.contains actual then throw "That library is already attached."
     let d ← liftExcept (LibraryAttach.appended m.doc actual)
@@ -1246,9 +1499,16 @@ def attachLibrary (files : Files) (m : Model) (path : String) :
 def reloadLibraries (files : Files) (m : Model) : IO (Except String (Library × List LibrarySource)) :=
   (do
     unless m.currentLibraryDraft && m.openAsked == some .reloadLibraries &&
-      !LeanData.compilerGraphMarked m.doc do throw "This library request no longer belongs to the current ordinary GID document."
+      !LeanData.compilerGraphMarked m.doc && !m.sourceOnly do throw "This library request no longer belongs to the current ordinary GID document."
+    let base := (m.file.map Model.folderOf).getD ""
+    if mixedActive m then
+      let declared ← explicitDeclarations files base m.doc
+      let snapshot ← loadExplicit files m declared true
+      return (snapshot.cells,snapshot.sources)
     let declared ← liftExcept (LibraryAttach.paths m.doc)
-    let canonical ← canonicalLibraries files ((m.file.map Model.folderOf).getD "") declared
+    let canonical ← canonicalLibraries files base declared
+    if declared.any PortableOwnership.isPortablePath || canonical.any PortableOwnership.isPortablePath then
+      throw "Portable library source requires an explicit validated reference"
     let mut snapshot : LoadedLibraries := {}
     for path in canonical do
       let incoming ← checkedLibrary files m (Library.merge m.sessionLib snapshot.cells) path
@@ -1259,7 +1519,8 @@ def reloadLibraries (files : Files) (m : Model) : IO (Except String (Library × 
             let ids := (incoming.cells.map Prod.fst).foldl (fun (set : Std.TreeSet CellId) id => set.insert id) {}
             unless previous.ids.all ids.contains do
               throw s!"Library {path} removed existing cell identities. Previous readonly snapshot retained."
-      snapshot := ⟨Library.merge incoming.cells snapshot.cells, incoming.sources ++ snapshot.sources⟩
+      snapshot := {cells := Library.merge incoming.cells snapshot.cells,
+        sources := incoming.sources ++ snapshot.sources, checks := incoming.checks ++ snapshot.checks}
     return (snapshot.cells,snapshot.sources)
    : LibraryLoad _).run
 
@@ -1269,8 +1530,19 @@ paths are all validated before the opened graph is installed. No partial
 snapshot is returned on error. -/
 def loadDocumentLibraries (files : Files) (path : String) (doc : Document)
     (session : Library := []) : IO (Except String LoadedLibraries) := do
+  if PortableOwnership.hasDescriptor doc then
+    return .error "Open a portable source descriptor with its .portable.gid filename"
+  if PortableOwnership.hasReferences doc then
+    return ← (do
+      if LeanData.compilerGraphMarked doc then throw "Authoritative Lean source graphs cannot attach portable GID libraries"
+      let declared ← explicitDeclarations files (Model.folderOf path) doc
+      let m : Model := {doc, file := some path, sessionLib := session}
+      loadExplicit files m declared false : LibraryLoad _).run
   unless LibraryAttach.hasStatic doc do
-    return .ok (← loadLibraries files (Model.folderOf path) doc.libraryPaths)
+    let legacy ← loadLibraries files (Model.folderOf path) doc.libraryPaths
+    return match legacy.portableProblem with
+    | some e => .error e
+    | none => .ok legacy
   (do
     if LeanData.compilerGraphMarked doc then throw "Authoritative Lean source graphs cannot attach static GID libraries."
     let base := Model.folderOf path
@@ -1279,12 +1551,17 @@ def loadDocumentLibraries (files : Files) (path : String) (doc : Document)
     -- In a marked graph prove the two path lists are disjoint as well
     -- as the static definitions. Legacy-only documents are unchanged.
     let canonical ← canonicalLibraries files base (legacy ++ staticPaths)
+    if staticPaths.any PortableOwnership.isPortablePath ||
+        (canonical.drop legacy.length).any PortableOwnership.isPortablePath then
+      throw "Static library paths cannot refer to portable source"
     let old ← ExceptT.lift (loadLibraries files base legacy)
+    if let some e := old.portableProblem then throw e
     let mut snapshot := old
     let m : Model := {doc, file := some path, sessionLib := session}
     for actual in canonical.drop legacy.length do
       let incoming ← checkedLibrary files m (Library.merge session snapshot.cells) actual
-      snapshot := ⟨Library.merge incoming.cells snapshot.cells, incoming.sources ++ snapshot.sources⟩
+      snapshot := {cells := Library.merge incoming.cells snapshot.cells,
+        sources := incoming.sources ++ snapshot.sources, checks := incoming.checks ++ snapshot.checks}
     return snapshot
    : LibraryLoad _).run
 
@@ -1314,19 +1591,25 @@ private def exportCanonical (p : String) : IO String := do
 /-- Protect active graph and source paths even if their old file is absent;
 the exclusive publisher additionally rejects all existing entries. -/
 def exportPathProblem (m : Model) (req : ExportRequest) : IO (Option String) := do
+  if m.sourceOnly && !(req.kind matches .portableLibrary _) then
+    return some "Portable source drafts cannot be exported as ordinary native source or static libraries"
   if req.revision != m.documentRevision then
     return some "The document changed; cancel and choose Export again"
   if req.path.isEmpty || req.path.contains '\x00' then return some "Choose a nonempty export filename"
   let valid := match req.kind with
     | .leanSource => req.path.endsWith ".lean"
-    | .staticLibrary _ => req.path.endsWith ".gid" && !req.path.endsWith ".lean.gid"
+    | .staticLibrary _ => req.path.endsWith ".gid" && !req.path.endsWith ".lean.gid" && !PortableOwnership.isPortablePath req.path
+    | .portableLibrary _ => PortableOwnership.isPortablePath req.path
   if !valid then return some (match req.kind with
     | .leanSource => "Choose an ordinary Lean source filename ending in .lean"
-    | .staticLibrary _ => "Choose a standalone library filename ending in .gid")
+    | .staticLibrary _ => "Choose a standalone static library filename ending in .gid"
+    | .portableLibrary _ => "Choose a portable library filename ending in .portable.gid")
   let base := (m.file.map Model.folderOf).getD ""
   let .ok paths := LibraryAttach.paths m.doc |
     return some "Document library paths must be valid before export"
-  let declared := paths.map (fun x => if (System.FilePath.mk x).isAbsolute then x else base ++ x)
+  let .ok portable := PortableOwnership.references m.doc |
+    return some "Portable library references must be valid before export"
+  let declared := (paths ++ portable.map (·.path)).map (fun x => if (System.FilePath.mk x).isAbsolute then x else base ++ x)
   let sources := m.sessionSources.map (·.path) ++ m.documentSources.map (·.path)
   let labels := (LeanData.sourcePath? m.doc).toList ++
     ((m.doc.root.bind (·.field? LeanData.compilerFileField)).bind Value.text?).toList
@@ -1355,12 +1638,37 @@ Native open additionally verifies the selected file did not change during
 the decode, and checks cancellation before each subsequent read. -/
 def readSaved (files : Files) (path : String) (session : Library)
     (verifyCurrent : Bool := false) : IO (Except String SavedOpen.Loaded) := do
+  if path.contains '\x00' then return .error "Saved file path contains NUL"
   let files' : Files := if verifyCurrent then {files with
     read := fun p => do
       if ← IO.checkCanceled then return .error "Open cancelled" else files.read p
+    readBounded := fun p n => do
+      if ← IO.checkCanceled then return .error "Open cancelled" else files.readBounded p n
     canonical := fun p => do
       if ← IO.checkCanceled then return .error "Open cancelled" else files.canonical p}
     else files
+  let canonical ← files'.canonical path
+  if PortableOwnership.isPortablePath path then
+    let .ok actual := canonical | return .error "Cannot resolve portable source path"
+    unless PortableOwnership.isPortablePath actual && !actual.contains '\x00' do
+      return .error "Portable source alias must preserve its .portable.gid filename"
+    let rawResult ← files'.readBounded actual PortableIntake.maxFileBytes
+    let raw ← match rawResult with
+      | .ok bytes => pure bytes
+      | .error e => return .error e
+    let doc ← match PortableLibrary.loadSourceDraft raw with
+      | .ok d => pure d
+      | .error e => return .error e
+    let verify : IO (Except String Unit) :=
+      (do
+        let atPath ← liftExcept (← ExceptT.lift (files'.canonical path))
+        unless atPath == actual do throw "Portable source path changed during open"
+        verifyPortable files' [(actual,raw)] : LibraryLoad Unit).run
+    match ← verify with
+    | .error e => return .error e
+    | .ok _ => return .ok ⟨doc,[],[],verify⟩
+  if (match canonical with | .ok actual => PortableOwnership.isPortablePath actual | .error _ => false) then
+    return .error "Open a portable source with its .portable.gid filename"
   match ← files'.read path with
   | .error e => return .error e
   | .ok text =>
@@ -1373,16 +1681,30 @@ def readSaved (files : Files) (path : String) (session : Library)
       match ← loadDocumentLibraries files' path doc session with
       | .error e => return .error e
       | .ok libraries =>
-        let verify : IO (Except String Unit) := if verifyCurrent then do
-          if ← IO.checkCanceled then return .error "Open cancelled"
-          match ← files'.read path with
-          | .ok after => return if text == after then .ok () else .error "Saved file changed during open. Choose it again."
-          | .error e => return .error e
-          else pure (.ok ())
+        let verify : IO (Except String Unit) :=
+          (do
+            if verifyCurrent || PortableOwnership.hasReferences doc then
+              if ← ExceptT.lift IO.checkCanceled then throw "Open cancelled"
+              let after ← liftExcept (← ExceptT.lift (files'.read path))
+              unless text == after do throw "Saved file changed during open. Choose it again."
+            verifyPortable files' libraries.checks
+            verifyBindings files' (Model.folderOf path) libraries.sources : LibraryLoad Unit).run
         match ← verify with
         | .error e => return .error e
         | .ok _ => return .ok ⟨doc,libraries.cells,libraries.sources,verify⟩
 
+/-- A source-only save cannot follow an existing alias to an ordinary
+GID target. If the current file no longer resolves, do not silently
+recreate it; a fresh Save As uses the existing exclusive publisher. -/
+private def writePortableDraft (files : Files) (m : Model) (path : String)
+    (text : String) : IO (Except String Unit) := do
+  if path.contains '\x00' then return .error "Portable source path contains NUL"
+  match ← files.canonical path with
+  | .ok actual =>
+    if PortableOwnership.isPortablePath actual && !actual.contains '\x00' then files.write actual text
+    else pure (.error "Portable source target must retain its .portable.gid filename")
+  | .error e =>
+    if m.file == some path then pure (.error e) else files.create path text
 
 /-- Synchronous outside I/O pass shared by `edits` and `editsAsync`: fetches
 fresh IDs, clipboard, platform dialog answers, and file read/write outcomes,
@@ -1414,13 +1736,27 @@ def syncPass (files : Files) (dialogs : Dialogs) (clipboard : Clipboard) (m : Mo
     m' := Protocol.exported m' request (← publishExport files exportPayload m' request)
     changed := true
   if let some path := m'.saveAsked then
-    let request := Protocol.save m' path
-    -- A Lean snapshot or authoritative module is still a GID document.
-    -- Do not let the fallback path field overwrite ordinary Lean source.
-    let result ← match LeanData.savePathProblem? m'.doc path with
-      | some problem => pure (.error problem)
-      | none => files.write path request.1
-    m' := request.2 result
+    -- A portable draft is inert even if its mark was removed or edited.
+    -- Never silently save an ordinary file as source, or a source as ordinary.
+    if m'.sourceOnly || PortableOwnership.isPortablePath path then
+      let result ← if !m'.sourceOnly || !PortableOwnership.isPortablePath path then
+        pure (.error "Portable source drafts must retain their .portable.gid filename policy")
+        else match PortableLibrary.draftPayload m'.doc with
+          | .error e => pure (.error e)
+          | .ok text => writePortableDraft files m' path text
+      m' := Protocol.saved m' path result
+    else
+      let request := Protocol.save m' path
+      -- A Lean snapshot or authoritative module is still a GID document.
+      -- Do not let the fallback path field overwrite ordinary Lean source.
+      let result ← match LeanData.savePathProblem? m'.doc path with
+        | some problem => pure (.error problem)
+        | none => do
+          let actual ← files.canonical path
+          if (match actual with | .ok name => PortableOwnership.isPortablePath name | .error _ => false) then
+            pure (.error "Ordinary documents cannot overwrite a portable source through an alias")
+          else files.write path request.1
+      m' := request.2 result
     changed := true
   if let some request := m'.openAsked then
     match request with
@@ -1475,7 +1811,7 @@ are not native permission. Preserve ordinary pending-hole behavior when
 there are no declared/observed profiles. -/
 def nativePickerAllowed (m : Model) (path : Path) : Bool :=
   let p := prepare m
-  if p.problem.isSome then false
+  if p.sourceOnly || p.hasAttached || p.problem.isSome then false
   else if !p.scope.hasProfiles then true
   else match m.doc.location? path with
     | none => false
@@ -1518,7 +1854,7 @@ unsafe def edits (rt : Run.Runtime) (index : IO.Ref Completion.Index) (memo : Me
       (fun _ _ => pure ()) none true | throw (IO.userError "Synchronous projection was cancelled")
     let results ← evaluatePrepared rt memo m' p
     let (m'', _) := Protocol.applyProfileEval m' ⟨results,layouts,projErrs⟩ true
-      (p.scope.hasProfiles || p.problem.isSome)
+      (p.sourceOnly || p.scope.hasProfiles || p.problem.isSome)
     m' := { m'' with stale := false }
     changed := true
   return if changed then m'.emitted else []⟩
@@ -1782,7 +2118,7 @@ unsafe def startPass (rt : Run.Runtime) (memo : Memo) (cache : IO.Ref Projection
     let p := prepare m
     let (now, later) := (jobsPrepared m p).partition (!·.deferred)
     if !(← pass.current) then return none
-    profile.atomically (set (p.scope.hasProfiles || p.problem.isSome))
+    profile.atomically (set (p.sourceOnly || p.scope.hasProfiles || p.problem.isSome))
     let deadline ← if later.any (· matches .layer ..) then
         if m.viewDrag.isSome then pure ((← IO.monoMsNow) + 12)
         else if m.scrub.isSome then pure ((← IO.monoMsNow) + 55)

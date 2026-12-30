@@ -160,7 +160,7 @@ snapshot until the worker responds; diagnostic navigation therefore
 reads that same document from its transient modal page. -/
 unsafe def respond (m : Model) : IO Model := do
   unless m.checkAsked do return m
-  unless m.nativeCheck && LeanData.isAuthoritative m.doc do
+  unless m.nativeCheck && !m.sourceOnly && LeanData.isAuthoritative m.doc do
     return { m with checkAsked := false }
   let some (.browse browser) := m.prompt | return { m with checkAsked := false }
   unless browser.view == .checkLean do return { m with checkAsked := false }

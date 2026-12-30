@@ -1,6 +1,7 @@
 import Progred.Outside
 import Progred.LeanAuthoritative
 import Progred.StaticLibrary
+import Progred.PortableLibrary
 
 /-! Native ordinary Lean source export. Same direct graph decoder and
 pinned numeral lexical extent validator as the command-line exporter.
@@ -19,7 +20,14 @@ def leanPayload (m : Model) : IO (Except String String) := do
   catch e => return .error (toString e)
 
 def payload : Outside.ExportPayload
-  | m, .leanSource => leanPayload m
-  | m, .staticLibrary cell => pure (StaticLibrary.exportPayload m cell)
+  | m, .leanSource =>
+    if m.sourceOnly then pure (.error "Portable source drafts are not Lean modules") else leanPayload m
+  | m, .staticLibrary cell =>
+    if m.sourceOnly then pure (.error "Portable source drafts cannot be exported as static libraries")
+    else pure (StaticLibrary.exportPayload m cell)
+  | m, .portableLibrary cell =>
+    if m.nativeLibraries && m.nativeExport && (m.doc.definition? cell).isSome then
+      pure (PortableLibrary.exportPayload m.doc m.library cell)
+    else pure (.error "Portable export requires a writable local definition in the native editor")
 
 end Progred.NativeExport

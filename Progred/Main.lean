@@ -125,6 +125,7 @@ unsafe def main (args : List String) : IO Unit := do
       | .attachLibrary => Screen.askFile false "GID library" "gid" start
       | .export_ .leanSource _ => Screen.askFile true "Lean source" "lean" start
       | .export_ (.staticLibrary _) _ => Screen.askFile true "GID library" "gid" start
+      | .export_ (.portableLibrary _) _ => Screen.askFile true "Portable GID library" "gid" start
     answer := Screen.fileAnswer
     ask := fun question accept => Screen.ask "Progred" question accept "Cancel" }
   let give := NativeAuthoring.withAppend (Outside.editsAsync rt memo projections async Outside.Files.onDisk dialogs systemClipboard NativeExport.payload)

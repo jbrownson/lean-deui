@@ -317,12 +317,14 @@ end Menu
 inductive ExportKind where
   | leanSource
   | staticLibrary (cell : CellId)
+  | portableLibrary (cell : CellId)
   deriving DecidableEq
 
 instance : Repr ExportKind where
   reprPrec k _ := match k with
     | .leanSource => "leanSource"
     | .staticLibrary c => "staticLibrary " ++ c.hex
+    | .portableLibrary c => "portableLibrary " ++ c.hex
 
 structure ExportRequest where
   kind : ExportKind

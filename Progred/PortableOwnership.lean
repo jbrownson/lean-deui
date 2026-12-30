@@ -158,11 +158,11 @@ returns a complete blocked scope, not partial native permission.
 This shallow marker discovery does not claim to inspect every malicious
 inline structure in an arbitrary unmarked GID; guardedExpressions
 also refuses any malformed inline marker it observes before auto work. -/
-def classify (doc : Document) (lib : Library) : Scope :=
+private def classifyLocal (doc : Document) (lib : Library) (permitted : Std.TreeSet CellId) : Scope :=
   let blocked (reason : String) : Scope := ⟨doc,lib,{},[],some reason⟩
   if (doc.root.bind profile?).isSome then
     blocked "A portable projection profile must belong to an actual local kind cell"
-  else if lib.any (fun (_,v) => (profile? v).isSome) then
+  else if lib.any (fun (id,v) => (profile? v).isSome && !permitted.contains id) then
     blocked "Portable profiles in legacy libraries are not supported"
   else
     let marks := doc.cells.toList.filterMap fun (id,v) =>
@@ -178,6 +178,9 @@ def classify (doc : Document) (lib : Library) : Scope :=
           source.source.cells.toList.foldl (fun ids (id,_) => ids.insert id) ids)
           ({} : Std.TreeSet CellId)
         ⟨doc,lib,owned,snapshots,none⟩
+
+def classify (doc : Document) (lib : Library) : Scope :=
+  classifyLocal doc lib {}
 
 /-- Same stored evaluation-expression collection as Display.expressionsIn,
 but with two important policy boundaries. The caller omits protected
@@ -370,5 +373,125 @@ def certifyDescriptor (d : Document) : Except String OwnedLibrary := do
     throw "Portable library root is not the marked kind"
   if let some e := source.problem then throw e
   ownedExact seed all (Library.ofDocument source.source)
+
+/-- The persisted reference describes a source's identity, not permission
+to run native code. Only the validated host binding below supplies source. -/
+structure Reference where
+  path : String
+  kind : CellId
+  deriving DecidableEq
+
+def Reference.value (r : Reference) : Value :=
+  Value.ofKind Kinds.portableLibraryRef [
+    (Kinds.portableLibraryPath,.text r.path),
+    (Kinds.portableLibraryRoot,.cell r.kind),
+    (Kinds.projectionProfile,.cell Kinds.portableProjectionV1)]
+
+def isPortablePath (path : String) : Bool := path.endsWith ".portable.gid"
+
+def Reference.read (v : Value) : Except String Reference := do
+  let some path := (v.field? Kinds.portableLibraryPath).bind Value.text? |
+    throw "Portable library path must be exact nonempty text"
+  let some (.cell kind) := v.field? Kinds.portableLibraryRoot |
+    throw "Portable library reference must name an exact root kind"
+  let ref : Reference := ⟨path,kind⟩
+  unless !path.isEmpty && !path.contains '\x00' && path.utf8ByteSize ≤ 4096 && isPortablePath path && v == ref.value do
+    throw "Unknown or malformed portable library reference"
+  return ref
+
+def hasReferences (d : Document) : Bool :=
+  (d.root.bind (·.field? Kinds.portableLibraries)).isSome
+
+private def referenceItems (d : Document) : Except String Elements :=
+  match d.root.bind (·.field? Kinds.portableLibraries) with
+  | none => .ok .nil
+  | some (.list items) => .ok items
+  | _ => .error "Portable library references must be a list"
+
+private def readReferences : Nat → Elements → Except String (List Reference)
+  | _, .nil => .ok []
+  | 0, .cons .. => .error "Portable library reference count exceeds host limit"
+  | left+1, .cons _ _ v rest => do
+    let ref ← Reference.read v
+    return ref :: (← readReferences left rest)
+
+def references (d : Document) : Except String (List Reference) := do
+  let items ← referenceItems d
+  let refs ← readReferences 8 items
+  unless (refs.map (·.path)).eraseDups.length == refs.length &&
+      (refs.map (·.kind)).eraseDups.length == refs.length do
+    throw "Duplicate portable library path or root identity"
+  return refs
+
+def appendReference (d : Document) (ref : Reference) : Except String Document := do
+  let _ ← Reference.read ref.value
+  let refs ← references d
+  unless refs.length < 8 &&
+      !refs.any (fun old => old.path == ref.path || old.kind == ref.kind) do
+    throw "Portable library is already attached or the host limit is reached"
+  let items ← referenceItems d
+  let p := Position.between (items.toList.getLast?.map Prod.fst) none
+  let next := items.set p trivial ref.value
+  unless next.toList == items.toList ++ [(p,ref.value)] do
+    throw "Could not allocate a fresh portable library reference"
+  match d.root with
+  | none =>
+    return {d with root := some (Value.ofKind Kinds.notebook [
+      (Kinds.entries,Value.listOf []), (Kinds.portableLibraries,.list next)])}
+  | some (.record fs) =>
+    return {d with root := some (.record (fs.set Kinds.portableLibraries trivial (.list next)))}
+  | _ => throw "Attach a library to a record or notebook"
+
+structure Binding where
+  private mk ::
+  private ref : Reference
+  private capsule : OwnedLibrary
+  deriving DecidableEq
+
+def Binding.reference (b : Binding) : Reference := b.ref
+def Binding.source (b : Binding) : OwnedLibrary := b.capsule
+
+def bindSource (ref : Reference) (source : OwnedLibrary) : Except String Binding := do
+  let _ ← Reference.read ref.value
+  unless ref.kind == source.kind do throw "Portable library root identity changed"
+  return ⟨ref,source⟩
+
+/-- The immutable accepted capsules must match the exact current flattened
+library, with each owned id present once, never shadowed by a local cell
+or another library. A renamed/edited persisted reference cannot create
+host provenance. Unmatched legacy markers still block all native work. -/
+def classifyWithSources (doc : Document) (lib : Library) (bindings : List Binding) : Scope := Id.run do
+  let blocked (reason : String) : Scope := ⟨doc,lib,{},[],some reason⟩
+  let refs ← match references doc with
+    | .error e => return blocked e
+    | .ok xs => pure xs
+  unless refs == bindings.map Binding.reference do
+    return blocked "Portable library references changed; reload the exact sources first"
+  if bindings.isEmpty then return classify doc lib
+  let mut permitted : Std.TreeSet CellId := {}
+  let mut cells : CellTable := {}
+  let mut sourceSnaps : List Snapshot := []
+  for b in bindings do
+    let source := b.source
+    if permitted.contains source.kind then return blocked "Duplicate portable root ownership"
+    permitted := permitted.insert source.kind
+    for (id,v) in source.cells do
+      if cells.size ≥ 8192 || (cells[id]?).isSome || (doc.definition? id).isSome then
+        return blocked "Portable library identity collision or total source cell cap exceeded"
+      cells := cells.insert id v
+    sourceSnaps := ⟨source.kind,.cell Kinds.portableProjectionV1,source.source,none⟩ :: sourceSnaps
+  let mut seen : Std.TreeSet CellId := {}
+  for (id,v) in lib do
+    if let some expected := cells[id]? then
+      if seen.contains id || v != expected then
+        return blocked "Portable library provenance differs from the exact installed source"
+      seen := seen.insert id
+  unless seen.size == cells.size do return blocked "Portable library source cell is missing"
+  let local := classifyLocal doc lib permitted
+  if let some e := local.problem then return blocked e
+  if local.snapshots.length + sourceSnaps.length > 8 then
+    return blocked "Portable marked kind count exceeds the current host profile"
+  let owned := cells.toList.foldl (fun ids (id,_) => ids.insert id) local.owned
+  return ⟨doc,lib,owned,local.snapshots ++ sourceSnaps.reverse,none⟩
 
 end Progred.PortableOwnership

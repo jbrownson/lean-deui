@@ -257,7 +257,7 @@ def Job.view (job : Job) : BrowseView :=
   | .insert r => .equationInsertWorking r job.generation
 
 def Job.current (job : Job) (m : Model) : Bool :=
-  m.documentRevision == job.operation.revision && Graph.structuralOwner? m == some job.operation.owner &&
+  !m.sourceOnly && m.documentRevision == job.operation.revision && Graph.structuralOwner? m == some job.operation.owner &&
     (m.prompt.any fun | .browse b => b.view == job.view | _ => false)
 
 structure Running where
@@ -276,17 +276,18 @@ def Work.busy (work : Work) : IO Bool := do
   return (← work.running.get).isSome || (← work.queued.get).isSome
 
 private def requestValid (m : Model) (b : Browser) (req : LeanEquationEdit.Request) : Bool :=
-  m.nativeEquationSwap && b.view == .equationSwap req.owner &&
+  m.nativeEquationSwap && !m.sourceOnly && b.view == .equationSwap req.owner &&
   Graph.equationOwner? m == some req.owner && m.documentRevision == req.revision &&
   (m.doc.definition? req.owner).any (fun v => (LeanEquationEdit.findChoice v req.left req.right).isSome)
 
 private def insertRequestValid (m : Model) (b : Browser) (req : LeanEquationEdit.InsertRequest) : Bool :=
-  m.nativeEquationSwap && b.view == .equationInsertDraft req.owner req.target req.revision req.kind &&
+  m.nativeEquationSwap && !m.sourceOnly && b.view == .equationInsertDraft req.owner req.target req.revision req.kind &&
   b.query.text == req.text && LeanEquationEdit.validFor req.kind req.text &&
   Graph.draftOwner? m req.kind == some req.owner && m.documentRevision == req.revision &&
   (m.doc.definition? req.owner).any (fun v => LeanEquationEdit.targetExists v req.target req.kind)
 
 unsafe def Work.begin (work : Work) (m : Model) (prior : Browser) (op : LeanEquationEdit.Operation) : IO Model := do
+  if m.sourceOnly then return {m with equationSwapAsked := none,equationInsertAsked := none}
   let generation ← work.next.modifyGet (fun n => (n,n+1))
   let job : Job := ⟨op,generation,prior,checked m.doc op⟩
   work.queued.set (some job)

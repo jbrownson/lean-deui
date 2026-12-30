@@ -2048,13 +2048,13 @@ def paneRoot (m : Model) : Path := (m.focus.map (·.path)).getD []
 /-- Only a native host can offer the checked compiler action. An imported
 source snapshot or a focused declaration is not a module-end authoring site. -/
 def canAppendNat (m : Model) : Bool :=
-  m.nativeAppend && LeanData.isAuthoritative m.doc && m.focus.isNone
+  m.nativeAppend && !m.sourceOnly && LeanData.isAuthoritative m.doc && m.focus.isNone
 
 /-- Whether a command would do anything now: a menu shows the ones that
 wouldn't dimmed, and doesn't take them. -/
 def can (m : Model) : Command → Bool
   | .new | .open_ | .example _ | .save | .saveAs | .quit => true
-  | .exportLean => m.nativeExport && LeanData.isAuthoritative m.doc && m.exportAsked.isNone
+  | .exportLean => m.nativeExport && !m.sourceOnly && LeanData.isAuthoritative m.doc && m.exportAsked.isNone
   | .exportLibrary => m.exportAsked.isNone && (StaticLibrary.target? m).isSome
   | .undo => !m.undo.isEmpty
   | .redo => !m.redo.isEmpty
@@ -2089,12 +2089,13 @@ def can (m : Model) : Command → Bool
   | .swapEquations => (Graph.equationOwner? m).isSome && m.equationSwapAsked.isNone
   | .insertEquation => (Graph.equationOwner? m).isSome && m.equationInsertAsked.isNone
   | .replaceTerm => (Graph.draftOwner? m .term).isSome && m.equationInsertAsked.isNone
-  | .checkLean => m.nativeCheck && LeanData.isAuthoritative m.doc && !m.checkAsked
+  | .checkLean => m.nativeCheck && !m.sourceOnly && LeanData.isAuthoritative m.doc && !m.checkAsked
   | .sourceWorkspace | .import_ => m.nativeSource
-  | .attachLibrary => m.nativeLibraries && !LeanData.compilerGraphMarked m.doc && m.libraryDraft.isNone
-  | .reloadLibraries => m.nativeLibraries && !LeanData.compilerGraphMarked m.doc && m.libraryDraft.isNone &&
+  | .attachLibrary => m.nativeLibraries && !m.sourceOnly && !LeanData.compilerGraphMarked m.doc && m.libraryDraft.isNone
+  | .reloadLibraries => m.nativeLibraries && !m.sourceOnly && !LeanData.compilerGraphMarked m.doc && m.libraryDraft.isNone &&
       ((m.doc.root.bind (·.field? Kinds.libraries)).isSome ||
-        (m.doc.root.bind (·.field? Kinds.staticLibraries)).isSome || !m.documentSources.isEmpty)
+        (m.doc.root.bind (·.field? Kinds.staticLibraries)).isSome ||
+        PortableOwnership.hasReferences m.doc || !m.documentSources.isEmpty)
   | .browseOutline => (Display.notebookEntries? m.doc.root).isSome
   | .defineKind => m.kindDraft?.isSome
   | .createProjectionStarter => m.starterTarget?.isSome
@@ -2225,8 +2226,13 @@ def perform (r : Reading) (m : Model) : Command → Model
       match StaticLibrary.target? m with
       | none => m
       | some id =>
-        m.askingFile (.export_ (.staticLibrary id) m.documentRevision)
-          ((m.file.map folderOf).getD "" ++ StaticLibrary.suggestedName m id)
+        let name := StaticLibrary.suggestedName m id
+        let portable := m.sourceOnly || (m.doc.definition? id).any (fun d =>
+          (PortableOwnership.profile? d).isSome)
+        let kind := if portable then ExportKind.portableLibrary id else .staticLibrary id
+        let name := if portable then (name.dropEnd 12).toString ++ ".portable.gid" else name
+        m.askingFile (.export_ kind m.documentRevision)
+          ((m.file.map folderOf).getD "" ++ name)
     else m
   | .exportLean =>
     if m.can .exportLean then

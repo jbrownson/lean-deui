@@ -13,7 +13,7 @@ namespace Progred.PortableLibrary
 open Progred
 
 /-- Explicit bounded source-file policy, not an editor launch mode. -/
-def sourcePath (path : String) : Bool := path.endsWith ".portable.gid"
+def sourcePath (path : String) : Bool := PortableOwnership.isPortablePath path
 
 /-- Known descriptor envelope for an inert source authoring draft.
 The caller must ensure no automatic native jobs for this source document.
@@ -28,6 +28,19 @@ def loadSourceDraft (bytes : ByteArray) : Except String Document := do
   unless definition.kind? == some Kinds.def_ do
     throw "Portable source descriptor root is not an actual local kind"
   return loaded.document
+
+/-- Save an authoring draft without granting attachment permission.
+The raw whole document is capped before serializing, and the resulting
+canonical bytes cross the same bounded parser again. Typed-invalid drafts
+can be repaired and saved; strict attachment still refuses them. -/
+def draftPayload (d : Document) : Except String String := do
+  let _ ← PortableOwnership.descriptorSeed d
+  let _ ← PortableOwnership.checkRawDocument d
+  let text := GidText.writeCompactIds d
+  let decoded ← loadSourceDraft text.toUTF8
+  unless decoded.root == d.root && decoded.cells.toList == d.cells.toList do
+    throw "Portable source draft roundtrip changed the graph"
+  return text
 
 /-- Only checked file intake constructs this stronger typed wrapper.
 The host later stores its immutable raw source and re-decodes at each

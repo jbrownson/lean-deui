@@ -444,7 +444,7 @@ def rows (m : Model) : BrowseView → List Row
   | .equationInsert owner .term => termRows m owner
   | .equationInsertDraft _ _ _ _ | .equationSwapWorking _ _ | .equationInsertWorking _ _ => []
   | .checkLean =>
-    if m.nativeCheck && LeanData.isAuthoritative m.doc then
+    if m.nativeCheck && !m.sourceOnly && LeanData.isAuthoritative m.doc then
       [⟨"Run trusted Lean check", "Current unsaved graph", .runCheck, none⟩]
     else []
   | .checkResults report =>
@@ -455,7 +455,9 @@ def rows (m : Model) : BrowseView → List Row
     if index < report.diagnostics.length then diagnosticRows m report index else tacticRows m report index
   | .libraries =>
     let files := (m.sessionSources ++ m.documentSources).map (·.path) |>.eraseDups
-    (files.map fun path => ⟨fileName path, path, .inspect (.libraryFile path), none⟩) ++ catalog m true
+    (files.map fun path =>
+      let portable := (m.documentSources.find? (fun s => s.path == path)).any (fun s => s.portable.isSome)
+      ⟨fileName path, (if portable then "Bounded portable · " ++ path else path), .inspect (.libraryFile path), none⟩) ++ catalog m true
   | .libraryFile path =>
     (catalog m true).filter fun row => row.cell.any fun c => origin? m c == some path
   | .definition c steps => details m c steps

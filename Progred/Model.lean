@@ -1,5 +1,6 @@
 import Progred.Derived.Part
 import Progred.Menu
+import Progred.PortableOwnership
 import Deui.Lists
 
 /-!
@@ -24,6 +25,7 @@ browser uses the original path to distinguish files with the same name. -/
 structure LibrarySource where
   path : String
   ids : List CellId
+  portable : Option PortableOwnership.Binding := none
   deriving DecidableEq
 
 /-- A change to what the view reads of the editor's state. Each says what
@@ -345,8 +347,14 @@ def paneFolds (m : Model) : List (Path × Bool) :=
 private def markedValue (v : Value) : Bool :=
   v.kind? == some Kinds.def_ && (v.field? Kinds.projectionProfile).isSome
 
+private def markedRoot (doc : Document) : Bool :=
+  doc.root.any markedValue || PortableOwnership.hasDescriptor doc || PortableOwnership.hasReferences doc
+
 private def markedDocument (doc : Document) : Bool :=
-  doc.root.any markedValue || doc.cells.toList.any (fun (_,v) => markedValue v)
+  markedRoot doc || doc.cells.toList.any (fun (_,v) => markedValue v)
+
+def sourceOnly (m : Model) : Bool :=
+  m.file.any PortableOwnership.isPortablePath || PortableOwnership.hasDescriptor m.doc
 
 private def markedLibrary (lib : Library) : Bool := lib.any (fun (_,v) => markedValue v)
 
@@ -492,16 +500,17 @@ private def portableChange (m : Model) (c : Change) (after : Read) : Bool :=
   | .write place _ =>
     let relevant := match place.steps.head? with
       | none => true
-      | some (.key key) => key == Kinds.isa || key == Kinds.projectionProfile
+      | some (.key key) => key == Kinds.isa || key == Kinds.projectionProfile ||
+          key == Kinds.portableLibraryRoot || key == Kinds.portableLibraries
       | _ => false
-    m.portableActive || m.portableDirty ||
+    m.portableActive || m.portableDirty || m.sourceOnly ||
       (relevant && (match place.start with
       | .cell id => (after.doc.definition? id).any markedValue
-      | .root => after.doc.root.any markedValue))
+      | .root => markedRoot after.doc))
   | .document d lib _ =>
-    m.portableActive || m.portableDirty || markedDocument d || markedLibrary lib.val
+    m.portableActive || m.portableDirty || m.sourceOnly || markedDocument d || markedLibrary lib.val
   | .libraryView lib _ =>
-    m.portableActive || m.portableDirty || markedLibrary lib.val
+    m.portableActive || m.portableDirty || m.sourceOnly || markedLibrary lib.val
   | _ => false
 
 /-- A model with a change made to what the view reads, taken up anew: the
