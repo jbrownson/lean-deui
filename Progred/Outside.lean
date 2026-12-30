@@ -1098,9 +1098,9 @@ def readDiskBounded (path : String) (limit : Nat) : IO (Except String ByteArray)
   if path.contains '\x00' then return .error "Portable file path contains NUL"
   try
     let name : System.FilePath := path
-    let meta ← name.metadata
-    unless meta.type == .file do return .error "Portable source must be a regular file"
-    if meta.byteSize.toNat > limit then return .error "Portable library file byte bound exceeded"
+    let fileInfo ← name.metadata
+    unless fileInfo.type == .file do return .error "Portable source must be a regular file"
+    if fileInfo.byteSize.toNat > limit then return .error "Portable library file byte bound exceeded"
     IO.FS.withFile name .read fun handle => do
       let mut acc : ByteArray := ByteArray.empty
       while acc.size ≤ limit do
@@ -1239,7 +1239,8 @@ def loadLibraries (files : Files) (baseDir : String) (paths : List String) : IO 
           IO.eprintln reason
           acc := {acc with portableProblem := some reason}
         else
-          acc := {acc with cells := Library.merge cells acc.cells,
+          acc := {acc with
+            cells := Library.merge cells acc.cells
             sources := {path := resolved, ids := cells.map Prod.fst} :: acc.sources}
       | .error e => IO.eprintln s!"library {resolved}: {e}"
     | .error e => IO.eprintln s!"library {resolved}: {e}"
@@ -1323,7 +1324,9 @@ private def checkedPortable (files : Files) (m : Model) (others : Library) (path
   let binding ← liftExcept (PortableOwnership.bindSource ref accepted.source)
   let cells := accepted.cells
   liftExcept (LibraryAttach.disjoint m.doc others cells)
-  return {cells, sources := [{path, ids := cells.map Prod.fst, portable := some binding}],
+  return {
+    cells := cells
+    sources := [{path := path, ids := cells.map Prod.fst, portable := some binding}]
     checks := [(path,raw)]}
 
 /-- Repeat bounded intake at the exact canonical path before a changed
@@ -1519,8 +1522,10 @@ def reloadLibraries (files : Files) (m : Model) : IO (Except String (Library × 
             let ids := (incoming.cells.map Prod.fst).foldl (fun (set : Std.TreeSet CellId) id => set.insert id) {}
             unless previous.ids.all ids.contains do
               throw s!"Library {path} removed existing cell identities. Previous readonly snapshot retained."
-      snapshot := {cells := Library.merge incoming.cells snapshot.cells,
-        sources := incoming.sources ++ snapshot.sources, checks := incoming.checks ++ snapshot.checks}
+      snapshot := {
+        cells := Library.merge incoming.cells snapshot.cells
+        sources := incoming.sources ++ snapshot.sources
+        checks := incoming.checks ++ snapshot.checks}
     return (snapshot.cells,snapshot.sources)
    : LibraryLoad _).run
 
@@ -1560,8 +1565,10 @@ def loadDocumentLibraries (files : Files) (path : String) (doc : Document)
     let m : Model := {doc, file := some path, sessionLib := session}
     for actual in canonical.drop legacy.length do
       let incoming ← checkedLibrary files m (Library.merge session snapshot.cells) actual
-      snapshot := {cells := Library.merge incoming.cells snapshot.cells,
-        sources := incoming.sources ++ snapshot.sources, checks := incoming.checks ++ snapshot.checks}
+      snapshot := {
+        cells := Library.merge incoming.cells snapshot.cells
+        sources := incoming.sources ++ snapshot.sources
+        checks := incoming.checks ++ snapshot.checks}
     return snapshot
    : LibraryLoad _).run
 
