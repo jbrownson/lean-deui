@@ -32,18 +32,18 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p portable-study-evidence
-          test "$(git rev-parse HEAD^)" = c090efa16e2b06076b3230d215a867a6775bd4bc
-          test "$(git rev-parse HEAD^1^{tree})" = 21c5a32a8131223e51d3f825c03f8db23ede2aea
+          test "$(git rev-parse HEAD^)" = 2f9801675339ca3b7a4777d61759ef44f822b9a1
+          test "$(git rev-parse HEAD^1^{tree})" = 9d1c4e58911600f829cc2b8a080a3859f420ed24
           test "$(git hash-object --no-filters 'Progred/PortableProjection.lean')" = aeed5fe22ee4af44f2b20c349f107140fd346318
           test "$(git hash-object --no-filters 'Progred/Kinds.lean')" = ada9533fa7a1166508cd5c608c2b37b6accbf6c3
           test "$(git hash-object --no-filters 'Progred/Builtin.lean')" = 2b45c06417cb9e137451c3742c01a6c37a3e6a8f
           test "$(git hash-object --no-filters 'Progred/PortableOwnership.lean')" = 30ba6395146d0a72be5b03cc5e98af9b04cf516a
-          test "$(git hash-object --no-filters 'Progred/Skinny.lean')" = e1582d5ecbbea32aeb3ccabf94edfeef99f7b8b2
+          test "$(git hash-object --no-filters 'Progred/Skinny.lean')" = 23b6f052cfde566f20970625193f107613843027
           test "$(git hash-object --no-filters 'Progred/LibraryAttach.lean')" = 9a6eb5dd3ad9ef1da50224d02d33f54c51186f0e
           test "$(git hash-object --no-filters 'Spike/PortableProjectionCheck.lean')" = becc914400bedeb6159ec19081bd358816603388
           test "$(git hash-object --no-filters 'Spike/Play.lean')" = 2e4a9d337960065fd89e7294c2759436bf67c149
           test "$(git hash-object --no-filters 'lakefile.lean')" = 7786a7606878f207ce65a47ffba39830dafac71b
-          expected="$(printf '%s\n' '.github/workflows/progred-portable-projection-study.yml' 'Progred/Builtin.lean' 'Progred/Kinds.lean' 'Progred/LibraryAttach.lean' 'Progred/PortableOwnership.lean' 'Progred/Skinny.lean' 'Spike/PortableProjectionCheck.lean')"
+          expected="$(printf '%s\n' '.github/workflows/progred-portable-projection-study.yml' 'Progred/Skinny.lean')"
           test "$(git diff --name-only HEAD^ HEAD | LC_ALL=C sort)" = "$expected"
           git rev-parse HEAD | tee portable-study-evidence/commit.txt
           git rev-parse HEAD^{tree} | tee portable-study-evidence/tree.txt

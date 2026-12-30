@@ -448,8 +448,8 @@ private partial def callAtCore (bound : List CellId) (at_ : Where) (source : Opt
   match v.field? Kinds.function with
   | none => fail n "a call needs a function"
   | some fn =>
-    let target ← match fn with
-      | .cell c => do return (← nativeLookup doc lib c n).map (c, ·)
+    let target : Option (CellId × Value) ← match fn with
+      | .cell c => (fun found => found.map (fun d => (c,d))) <$> nativeLookup doc lib c n
       | _ => pure none
     let params := match target with
       | some (_, d) => cellsOf (d.field? Kinds.params)
@@ -517,8 +517,6 @@ private partial def defineCore (c : CellId) (d : Value) : M Unit := do
 
 end
 
-/-- Existing completion/diagnostic interface deliberately supplies no source
-for a detached term. Named definitions establish their own stored owner. -/
 /-- Keep the public source conversion helpers rooted in a fresh exact
 scope. Recursive implementations alone can reuse the private cached
 scope, so passing a prior State to another document is not permission. -/
@@ -547,6 +545,8 @@ def termWithScope (scope : PortableOwnership.Scope) (bound : List CellId) (at_ :
   beginScope scope
   termAtCore scope.document scope.library bound at_ none v
 
+/-- Existing completion/diagnostic interface deliberately supplies no source
+for a detached term. Named definitions establish their own stored owner. -/
 def term (bound : List CellId) (at_ : Where) (v : Value) : M Term :=
   termWithScope (PortableOwnership.classify doc lib) bound at_ v
 
