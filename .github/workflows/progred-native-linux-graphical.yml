@@ -1,19 +1,33 @@
 name: Native Linux actual graphical acceptance (opt-in)
-# Opt-in until the first full graphical run verifies this exact CI recipe.
+# Main stays manual; one named isolated study verifies the shipped native editor.
 on:
   workflow_dispatch:
+  push:
+    branches: [studies/progred-linux-current/graphical-native]
+    paths: ['.github/workflows/progred-native-linux-graphical.yml', 'Spike/window.sh', 'scripts/ci-native-linux-first-window.sh']
 permissions:
   contents: read
 jobs:
   linux-graphical:
-    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dot/complete-progred'
+    if: (github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch') || github.ref == 'refs/heads/studies/progred-linux-current/graphical-native'
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     env:
       LEAN_NUM_THREADS: '2'
     steps:
       - uses: actions/checkout@v4
-        with: {persist-credentials: false}
+        with: {persist-credentials: false, fetch-depth: 2}
+      - name: Exact isolated source and harness scope
+        if: github.ref == 'refs/heads/studies/progred-linux-current/graphical-native'
+        shell: bash
+        run: |
+          set -euo pipefail
+          base=555f689389324d1be95ca8ef051707885a112763
+          test "$(git rev-list --parents -n1 HEAD)" = "$(git rev-parse HEAD) $base"
+          diff -u <(printf '%s\n' '.github/workflows/progred-native-linux-graphical.yml' 'Spike/window.sh' 'scripts/ci-native-linux-first-window.sh') <(git diff --name-only --no-renames "$base" HEAD | LC_ALL=C sort)
+          test "$(git rev-parse HEAD:Spike/window.sh)" = 5ee4a373782dd8d27d8e72a6bd57874711506e94
+          test "$(git rev-parse HEAD:scripts/ci-native-linux-first-window.sh)" = 445489eaa834c9b88b579dc85aa1bf6c818de225
+          git diff --exit-code HEAD --
       - name: Ephemeral runner prerequisites only
         shell: bash
         run: |
@@ -95,10 +109,47 @@ jobs:
           .lake/build/bin/native_deps_check | tee graphical-evidence/native-deps.txt
           PROGRED_WINDOW_EVIDENCE="$PWD/graphical-evidence/window-regression" bash Spike/window.sh | tee graphical-evidence/window-regression.log
           grep -F 'Window test passed' graphical-evidence/window-regression.log
-          printf 'true\n' > graphical-evidence/verified.txt
+          git diff --exit-code HEAD --
+      - name: Digest synthetic window evidence without sharing raw files
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd graphical-evidence
+          test -s first-window.png
+          test -s tour-window.png
+          test -s window-regression/notes.gid
+          test "$(cat window-regression/difference)" = 0
+          cp window-regression/difference final-pair-pixel-difference.txt
+          frames=(first-window.png tour-window.png window-regression/*.png)
+          sha256sum "${frames[@]}" > presented-frame-sha256.txt
+          sha256sum window-regression/notes.gid > synthetic-document-sha256.txt
+          cat presented-frame-sha256.txt synthetic-document-sha256.txt final-pair-pixel-difference.txt
+          rm -- "${frames[@]}" window-regression/notes.gid
+          printf 'true\n' > verified.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: progred-linux-actual-graphical-evidence
-          path: graphical-evidence/
+          # Explicit allowlist: no screenshots, GID, runtime, source, raw launch logs or nested artifact directories.
+          path: |
+            graphical-evidence/source-commit.txt
+            graphical-evidence/versions.txt
+            graphical-evidence/missing-sdk.txt
+            graphical-evidence/deps-check.txt
+            graphical-evidence/deps.txt
+            graphical-evidence/build-before.txt
+            graphical-evidence/build-after.txt
+            graphical-evidence/build-hash.txt
+            graphical-evidence/x11-ready.log
+            graphical-evidence/vulkaninfo.txt
+            graphical-evidence/title.txt
+            graphical-evidence/pixel-difference.txt
+            graphical-evidence/first-window.log
+            graphical-evidence/native-deps.txt
+            graphical-evidence/window-regression.log
+            graphical-evidence/presented-frame-sha256.txt
+            graphical-evidence/synthetic-document-sha256.txt
+            graphical-evidence/final-pair-pixel-difference.txt
+            graphical-evidence/verified.txt
+          retention-days: 3
           if-no-files-found: warn

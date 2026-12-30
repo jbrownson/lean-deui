@@ -7,11 +7,42 @@ export FIRST_WINDOW_EVIDENCE="$1"
 export original_display="${DISPLAY:-}"
 unset DISPLAY WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS SESSION_MANAGER
 export SDL_VIDEODRIVER=x11
-exec xvfb-run -a -s '-screen 0 1440x960x24' timeout 120 bash -eu <<'WINDOW'
+exec xvfb-run -a -e "$FIRST_WINDOW_EVIDENCE/xvfb.log" -s '-screen 0 1440x960x24' timeout 120 bash -Eeu <<'WINDOW'
+trap 'echo "First-window gate failed at line $LINENO (status $?): $BASH_COMMAND" >&2' ERR
 test -n "$DISPLAY" && test "$DISPLAY" != "$original_display"
 test -n "$XAUTHORITY"
-# Record the real software Vulkan adapter under the same private X server.
-vulkaninfo --summary > "$FIRST_WINDOW_EVIDENCE/vulkaninfo.txt" 2>&1
+# Xvfb signalling startup does not itself prove a working drawable X11
+# connection. Check the actual private display before querying Vulkan.
+waitX11() {
+  local geometry i
+  for i in {1..20}; do
+    if geometry=$(timeout 2 xdotool getdisplaygeometry 2>>"$FIRST_WINDOW_EVIDENCE/x11-ready.log"); then
+      printf 'X11 geometry: %s (attempt %s)\n' "$geometry" "$i" | tee -a "$FIRST_WINDOW_EVIDENCE/x11-ready.log"
+      [[ "$geometry" == '1440 960' ]] || { echo 'Unexpected private X11 geometry' >&2; return 1; }
+      return 0
+    fi
+    printf 'X11 connection unavailable (attempt %s)\n' "$i" >> "$FIRST_WINDOW_EVIDENCE/x11-ready.log"
+    sleep .2
+  done
+  cat "$FIRST_WINDOW_EVIDENCE/x11-ready.log" >&2
+  return 1
+}
+# Record the real software Vulkan adapter under that exact private display.
+# Retry only the observed transient XCB connection failure, never an adapter,
+# surface or other Vulkan error. Progred itself still runs exactly once.
+ready=0
+for attempt in {1..3}; do
+  waitX11
+  if timeout 20 vulkaninfo --summary > "$FIRST_WINDOW_EVIDENCE/vulkaninfo.txt" 2>&1; then
+    ready=1
+    break
+  fi
+  cp "$FIRST_WINDOW_EVIDENCE/vulkaninfo.txt" "$FIRST_WINDOW_EVIDENCE/vulkaninfo-attempt-$attempt.txt"
+  cat "$FIRST_WINDOW_EVIDENCE/vulkaninfo.txt" >&2
+  grep -Fq 'XCB failed to connect to the X server' "$FIRST_WINDOW_EVIDENCE/vulkaninfo.txt" || exit 1
+  sleep .3
+done
+[[ "$ready" == 1 ]] || { echo 'Private Vulkan XCB preflight never succeeded' >&2; exit 1; }
 grep -Ei 'llvmpipe|lavapipe' "$FIRST_WINDOW_EVIDENCE/vulkaninfo.txt"
 # Ordinary make run: no filenames, projection modes or hidden launch args.
 # The bounded X server and timeout own the entire test process group.
