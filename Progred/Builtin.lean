@@ -308,6 +308,26 @@ def functions : List Function := [
   ⟨cell! "f4ff2291f913a4c203b1f90ea7313677", "checked raster levels", [(cell! "532b2ee98c6771f64eed0489bfc9ac7c", "plan"), (cell! "95580c26812bdac66a340e667c158eb6", "indices")], none⟩,
   ⟨cell! "e3e7cd7b3acb4a2acbc9548e11fe848e", "raster level paths", [(cell! "751a837e72f5affd65222398d61ded49", "plan"), (cell! "9803e41bca6076c725db4f3dad0e8e37", "index")], none⟩,
   ⟨cell! "36313fc062a1df3a677232a7fb1f3bf6", "raster plan summary", [(cell! "18e07c629d27864dd0246948c122f079", "plan")], none⟩,
+  ⟨cell! "66a13b2fe4c35444331e16c7a4326748", "Material Snapshot", [], none⟩,
+  ⟨cell! "551783d06987445fc067a91a6072ea7d", "Material Candidate", [], none⟩,
+  ⟨cell! "0f94e9394d2980d31d00601bf079fad6", "Material Probe Policy", [], none⟩,
+  ⟨cell! "7e38346cdb957971ed17ec068c5e0dba", "Material Observation", [], none⟩,
+  ⟨cell! "c1a7ad05304f57980ee58440a7fa61c0", "Material Selection", [], none⟩,
+  ⟨cell! "c78002c7bfd077a7ae4db273b56fa747", "Material Stage", [], none⟩,
+  ⟨cell! "4e8153d1aa82a1d78bf249b70b1eba7b", "Material Plan", [], none⟩,
+  ⟨cell! "bbe744b7849407258037b0faf26ff8a6", "material candidate", [(cell! "daa9474acf5f5135629a7aac5b944521", "label"), (cell! "4b9c456f763ae41555a2827b8cf549a8", "paths")], none⟩,
+  ⟨cell! "44a8e01f7236dafe16eb4a5c79433d97", "observed material candidate", [(cell! "70e7396972dfe26e87bfccda65ad6fdd", "label"), (cell! "5acaf2f54cf59e0434b65603fadae930", "paths")], none⟩,
+  ⟨cell! "228fa5196f3e3504f593d794e9254c0e", "material probe policy", [(cell! "3f72d57f6b1ce98f74255f7ee4d09398", "times"), (cell! "3d030df50746fd288c02b16d47f42437", "offsets")], none⟩,
+  ⟨cell! "729e2c24eca574a7328368f408248508", "standard material probes", [], none⟩,
+  ⟨cell! "a500dc2bb187b40fc2cb5b472055b1f3", "observe preceding material", [(cell! "c7abd41d36b05633dac0c80e5f60102c", "preceding stock"), (cell! "25fd4980a8976a87f670be58c0b2ae12", "candidates"), (cell! "2fbc8d694e52a3948307facde3bf4296", "samples")], none⟩,
+  ⟨cell! "6f891b2e9401916c91ec49e4143e765d", "keep all candidate rows", [], none⟩,
+  ⟨cell! "53d801b93e81711bf0b1780c9e299139", "sample-witness-selected rows", [], none⟩,
+  ⟨cell! "db9a3f45656874fc71fe667c6556dc17", "plain material stage", [(cell! "1ffb85f962512184fb56e25029909d63", "tree")], none⟩,
+  ⟨cell! "8d11665142745e88b3003b057b20d1af", "witness material stage", [(cell! "cb2e356bbe6a626bdc6ec9d07ab2c6d3", "label"), (cell! "f57721a3bd5f7356ccaaed3fe93766b0", "observed batch"), (cell! "74e94e4af0ca875e27d077b82ce9689c", "selection")], none⟩,
+  ⟨cell! "45f95226b773e9fbe5f782cd7fa10999", "compose material review", [(cell! "33417100f2964a662510adaaeaf7b8af", "initial stock"), (cell! "efa2bdd39727a73a7d3d04a6790b82e4", "label"), (cell! "b6ff3ea8eccd15ca617125785da467ab", "stages")], none⟩,
+  ⟨cell! "72605dab9d44c8cdbd892e387888e97d", "material review preview", [(cell! "f63619c1fe0230953ec8bf65db9a4471", "plan"), (cell! "083223086c2aa204ae39c393c9082821", "size"), (cell! "98b927f20ff8df2d8c065be775294940", "material"), (cell! "88da08bc8780afe1ae8601f9aca56328", "resolution")], none⟩,
+  ⟨cell! "3a3bb53c9d3c49ad09a02b1c63d8bbdf", "material review report", [(cell! "e89d36d58ba1f40d749f27eb0dd7f560", "plan")], none⟩,
+  ⟨cell! "bd4c4f1ec2f88d9a024399705b66ef63", "material row evidence", [(cell! "9fcc2d852808559d343765664866f9cc", "plan"), (cell! "6cae01532cb9822cd283aeb9011112d8", "stage"), (cell! "34172305127eec2bf1b309eb1c13f58d", "group"), (cell! "df1b77ed338022a45df6649e67e8bcef", "row")], none⟩,
   ⟨cell! "f1a06bbe69b549c58bfd602ca537d36c", "ideal timeline request", [(cell! "0ea4e2239e1944dfb6b96888a5f98ae3", "solid"), (cell! "4ca42d6a295a47f682ed0d14c1cbff48", "size"), (cell! "dcf5c18347a44f7fbd0757399097d20a", "material"), (cell! "90a723af8adb400ca48ddfb57bd83823", "groups"), (cell! "cdca6cf220194bda8cbbd228fcf1abda", "resolution")], none⟩,
   ⟨cell! "8f5a7c91d8d54b9ea11c570c0000000e", "ideal swept surface preview", [(cell! "8f5a7c91d8d54b9ea11c570c0000000f", "solid"), (cell! "8f5a7c91d8d54b9ea11c570c00000010", "size"), (cell! "8f5a7c91d8d54b9ea11c570c00000011", "radius"), (cell! "8f5a7c91d8d54b9ea11c570c00000012", "material"), (cell! "8f5a7c91d8d54b9ea11c570c00000013", "paths"), (cell! "8f5a7c91d8d54b9ea11c570c00000014", "resolution")], none⟩,
   ⟨cell! "5b8403dfab399eb2db98996755b78291", "indexed machining program", [(cell! "d3109eebaf529c45778ec551d90d4ab3", "solid"), (cell! "69766625242abf2a08b739ada1d728b2", "stock"), (cell! "fdc4901b026b527ac9929d7af32bb0b4", "radius"), (cell! "92d8f1b90f12cc66b075b67aae8d97b6", "stepover"), (cell! "9f3b585672772392288f053a4bc9606b", "stepdown"), (cell! "9ada9084074c09ea8d81e3274d7e3ec0", "floor"), (cell! "496a5562734e8baec4b35f806c103ef6", "allowance"), (cell! "e5b2f68849e3b8af4c19b3d20d64359a", "clearance"), (cell! "892c74e3a8c623105fa9c2cadf346564", "face"), (cell! "956ec5ccd2116ab9dd94220e1066022c", "feed"), (cell! "54642c4e4e546cceab4da52495674d8d", "plunge"), (cell! "24ac0ed4c74e37882b51e37c49aaf31d", "rpm"), (cell! "31bea19332233d3d5a9e320b1073ddc6", "paths")], none⟩,
@@ -368,7 +388,8 @@ def functions : List Function := [
 
 /-- Whether a function is a type, or makes one. -/
 def Function.isType (f : Function) : Bool :=
-  ["Nat", "Int", "Float", "ScalarExpr", "FieldExpr", "Text", "Bool", "List", "Function", "Value", "Machining Program", "Point 3D", "Toolpaths", "Sweep Group", "Sweep Review Tree", "Sampled Raster Plan", "Sampled Slice"].contains f.name
+  ["Nat", "Int", "Float", "ScalarExpr", "FieldExpr", "Text", "Bool", "List", "Function", "Value", "Machining Program", "Point 3D", "Toolpaths", "Sweep Group", "Sweep Review Tree", "Sampled Raster Plan", "Sampled Slice",
+    "Material Snapshot", "Material Candidate", "Material Probe Policy", "Material Observation", "Material Selection", "Material Stage", "Material Plan"].contains f.name
 
 def function? (c : CellId) : Option Function := functions.find? (·.id == c)
 

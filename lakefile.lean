@@ -130,7 +130,7 @@ input_dir menuExampleFiles where
   filter := .fileName #[
     "tour.gid", "projections.gid", "iop-tree.gid", "fidget-cube.gid",
     "nonogram.gid", "evidence.gid", "editor-source.gid",
-    "programmable-slice.gid", "adaptive-slice.gid", "layer-strategy.gid", "region-strategy.gid", "clearance-study.gid", "woven-orb.gid", "fidget-cube-ideal-timeline.gid"]
+    "programmable-slice.gid", "adaptive-slice.gid", "layer-strategy.gid", "region-strategy.gid", "clearance-study.gid", "woven-orb.gid", "fidget-cube-ideal-timeline.gid", "material-review.gid"]
 
 input_file oddSquaresFile where
   path := "examples/odd-squares.gid"
@@ -919,3 +919,15 @@ lean_exe raster_review_check where
 
 lean_exe grouped_cam_kernel_check where
   root := `Spike.GroupedCamKernelCheck
+
+/-- Independent material witness oracle and authored graph/native replay. -/
+lean_exe material_review_check where
+  root := `Spike.MaterialReviewCheck
+
+lean_exe material_review_graph_check where
+  root := `Spike.MaterialReviewGraphCheck
+  supportInterpreter := true
+
+lean_exe material_review_editor_check where
+  root := `Spike.MaterialReviewEditorCheck
+  supportInterpreter := true

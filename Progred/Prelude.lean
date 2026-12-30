@@ -4,6 +4,7 @@ import Progred.CAD
 import Progred.Toolpaths
 import Progred.CamReview
 import Progred.RasterReview
+import Progred.MaterialReview
 import Progred.Slicing
 import Progred.Symbolic
 import Progred.ColumnSpecialization
@@ -143,6 +144,71 @@ def idealTimelineRequest (f : Symbolic.Field) (size : Float)
 def groupedIdealTimelineRequest (initial : Symbolic.Field) (size : Float)
     (material : String) (tree : CamReview.AuthoredTree) (resolution : Nat) : LayerOutput :=
   .idealTimeline ⟨initial,size,material,.grouped tree,resolution⟩
+
+def materialSampling (times : List Float) (offsets : List CAD.Point) : CAD.MaterialReview.Sampling :=
+  ⟨times,offsets⟩
+
+def plainMaterialStage (tree : CamReview.AuthoredTree) : CAD.MaterialReview.StageResult :=
+  .ok (.plain tree)
+
+/-- An explicit observed graph expression returns a checked observation.
+Preserve its actual compiler-supplied source when sequencing the result. -/
+def witnessMaterialStage (label : String)
+    (batch : Producer.Observed (Except String CAD.MaterialReview.RestBatch))
+    (selection : CAD.MaterialReview.Selection) : CAD.MaterialReview.StageResult := do
+  let b ← batch.value
+  return .witness label ⟨b,batch.source⟩ selection
+
+/-- Reuse the ordinary grouped preview; the rendered initial stock is
+the exact same field that supplied the material observations. -/
+def materialReviewPreview (answer : CAD.MaterialReview.Answer) (size : Float)
+    (material : String) (resolution : Nat) : LayerOutput :=
+  match answer with
+  | .error e => .compact [.label (12*16) (30*16) e 12 0xde5746]
+  | .ok plan => groupedIdealTimelineRequest plan.initial size material plan.tree resolution
+
+def materialWitnessNotice : String :=
+  "Finite sampled material witnesses only. No witness is not an empty-space or machine-safety proof."
+
+private def materialGroupReport (g : CAD.MaterialReview.GroupEvidence) : String :=
+  let n := g.rows.foldl (fun acc e => acc+e.tested) 0
+  let hits := g.rows.foldl (fun acc e => acc+e.witnessed) 0
+  let rows := (g.rows.filter (fun e => decide (e.witnessed > 0))).length
+  s!"  Candidate {g.ordinal}: {g.label} · {rows}/{g.rows.length} rows witnessed · {hits}/{n} probes"
+
+def materialReviewReport (answer : CAD.MaterialReview.Answer) : String :=
+  match answer with
+  | .error e => "Material review refused: " ++ e
+  | .ok plan =>
+    let lines := plan.trace.flatMap fun t =>
+      let name := ((plan.prepared.spans.bind (·.at? [t.ordinal])).map ReviewTree.SpanTree.label).getD "Stage"
+      let head := s!"{t.ordinal}: {name} · {t.span.count} sweeps after {t.span.first}"
+      match t.batch, t.selection with
+      | some b, some choice =>
+        let policy := match choice with
+          | .all => "Keep all candidate rows"
+          | .witnessed => "Keep rows with sampled witnesses"
+        [head,policy] ++ b.value.groups.map materialGroupReport
+      | _,_ => [head]
+    String.intercalate "\n" (materialWitnessNotice :: lines)
+
+private def materialRowText (p : CAD.MaterialReview.Plan) (stage group row : Nat) :
+    Except String String := do
+  let some t := p.trace[stage]? | throw "No such material review stage"
+  let some b := t.batch | throw "Stage has no material witness observation"
+  let some g := b.value.groups[group]? | throw "No such candidate group"
+  let some e := g.rows[row]? | throw "No such candidate row"
+  let status := if e.witnessed == 0 then "No material observed at these samples" else
+    s!"{e.witnessed}/{e.tested} probes witnessed material"
+  let first := match e.firstWitness with
+    | none => ""
+    | some w => s!"\nFirst witness: segment {w.segmentIndex}, time {w.timeIndex}, offset {w.offsetIndex}, point ({w.point.x}, {w.point.y}, {w.point.z})"
+  return s!"Stage {stage}, candidate {g.ordinal}, row {e.ordinal}: {status} ({e.tested} tested){first}\n{materialWitnessNotice}"
+
+def materialRowEvidence (answer : CAD.MaterialReview.Answer) (stage group row : Nat) : String :=
+  match answer.bind (fun p => materialRowText p stage group row) with
+  | .ok text => text
+  | .error e => "Material row evidence unavailable: " ++ e
 
 def layerOutput [ToLayer α] (v : α) : LayerOutput := ToLayer.output v
 

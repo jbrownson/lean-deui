@@ -2,6 +2,7 @@ import Progred.LeanEquationEditLaws
 import Progred.GidText.CompactPositions
 import Progred.Toolpaths
 import Progred.RasterReview
+import Progred.MaterialReview
 import Progred.Slicing
 import Progred.StockTimeline
 import Progred.IdealTimelineRender
@@ -1399,3 +1400,20 @@ or a new axiom. -/
 
 /-- info: 'Progred.CAD.RasterReview.checkedSelection_limits' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Progred.CAD.RasterReview.checkedSelection_limits
+
+/-! ## Sequential material review: Boolean membership and row selection -/
+
+/-- info: 'Progred.CAD.MaterialReview.remaining_empty' depends on axioms: [propext] -/
+#guard_msgs in #print axioms Progred.CAD.MaterialReview.remaining_empty
+
+/-- info: 'Progred.CAD.MaterialReview.remaining_subset' depends on axioms: [propext] -/
+#guard_msgs in #print axioms Progred.CAD.MaterialReview.remaining_subset
+
+/-- info: 'Progred.CAD.MaterialReview.remaining_append' depends on axioms: [propext] -/
+#guard_msgs in #print axioms Progred.CAD.MaterialReview.remaining_append
+
+/-- info: 'Progred.CAD.MaterialReview.witnessedRows_length_le' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Progred.CAD.MaterialReview.witnessedRows_length_le
+
+/-- info: 'Progred.CAD.MaterialReview.GroupEvidence.all_exact' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Progred.CAD.MaterialReview.GroupEvidence.all_exact

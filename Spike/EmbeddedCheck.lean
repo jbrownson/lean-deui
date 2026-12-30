@@ -13,7 +13,7 @@ def menuFiles : List (Example × String) := [
   (.tree, "iop-tree.gid"), (.fidgetCube, "fidget-cube.gid"),
   (.nonogram, "nonogram.gid"), (.evidence, "evidence.gid"),
   (.editorSource, "editor-source.gid"), (.programmableSlice, "programmable-slice.gid"), (.adaptiveSlice, "adaptive-slice.gid"), (.layerStrategy, "layer-strategy.gid"), (.regionStrategy, "region-strategy.gid"), (.clearanceStudy, "clearance-study.gid"),
-  (.wovenOrb, "woven-orb.gid"), (.idealTimeline, "fidget-cube-ideal-timeline.gid")]
+  (.wovenOrb, "woven-orb.gid"), (.idealTimeline, "fidget-cube-ideal-timeline.gid"), (.materialReview, "material-review.gid")]
 
 def fixtureFiles : List (String × String) := [
   ("odd-squares.gid", Embedded.oddSquares),

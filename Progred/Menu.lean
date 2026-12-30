@@ -29,6 +29,7 @@ inductive Example where
   | clearanceStudy
   | wovenOrb
   | idealTimeline
+  | materialReview
   deriving DecidableEq, Repr, Inhabited
 
 /-- A file keeps its path when opened. A bundled example opens as a copy. -/
@@ -157,6 +158,7 @@ def label : Command → String
   | .example .regionStrategy => "Spatially composed layer strategies"
   | .example .clearanceStudy => "Nominal geometry and process clearance"
   | .example .idealTimeline => "Ideal swept-volume timeline"
+  | .example .materialReview => "Material-aware machining review"
   | .example .wovenOrb => "Woven orb · implicit field"
 
 /-- The key that asks for a command, with Ctrl or Cmd held, and whether
@@ -219,6 +221,7 @@ def shortcut : Command → Char × Bool
   | .example .regionStrategy => ('4', true)
   | .example .clearanceStudy => ('3', true)
   | .example .idealTimeline => ('9', true)
+  | .example .materialReview => ('2', true)
   | .example .wovenOrb => ('8', true)
 
 /-- The key, as a menu shows it. -/
@@ -254,7 +257,7 @@ def all : List Menu := [
     .command .splitPane, .command .switchPane, .command .openBeside, .separator, .command .collapse, .command .expand]⟩,
   ⟨"Navigate", [.command .goBack, .command .goDefinition, .command .findUses,
     .command .fieldDefinition, .separator, .command .browseOutline, .command .browseCells, .separator, .command .editKind, .command .editKindBeside]⟩,
-  ⟨"Examples", [.command (.example .tour), .command (.example .projections), .command (.example .tree), .command (.example .fidgetCube), .command (.example .idealTimeline), .command (.example .wovenOrb), .command (.example .programmableSlice), .command (.example .adaptiveSlice), .command (.example .layerStrategy), .command (.example .regionStrategy), .command (.example .clearanceStudy), .separator, .command (.example .nonogram), .command (.example .evidence), .command (.example .editorSource)]⟩]
+  ⟨"Examples", [.command (.example .tour), .command (.example .projections), .command (.example .tree), .command (.example .fidgetCube), .command (.example .idealTimeline), .command (.example .materialReview), .command (.example .wovenOrb), .command (.example .programmableSlice), .command (.example .adaptiveSlice), .command (.example .layerStrategy), .command (.example .regionStrategy), .command (.example .clearanceStudy), .separator, .command (.example .nonogram), .command (.example .evidence), .command (.example .editorSource)]⟩]
 
 /-- The occurrence's local menu shares the normal menu protocol but
 does not occupy another global menu-bar heading. -/

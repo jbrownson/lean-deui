@@ -20,4 +20,5 @@ def Progred.Example.source : Progred.Example → String
   | .regionStrategy => Progred.Embedded.regionStrategy
   | .clearanceStudy => Progred.Embedded.clearanceStudy
   | .idealTimeline => Progred.Embedded.idealTimeline
+  | .materialReview => Progred.Embedded.materialReview
   | .wovenOrb => Progred.Embedded.wovenOrb

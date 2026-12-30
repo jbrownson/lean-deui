@@ -17,6 +17,7 @@ def layerStrategy : String := include_str "../examples/layer-strategy.gid"
 def regionStrategy : String := include_str "../examples/region-strategy.gid"
 def clearanceStudy : String := include_str "../examples/clearance-study.gid"
 def idealTimeline : String := include_str "../examples/fidget-cube-ideal-timeline.gid"
+def materialReview : String := include_str "../examples/material-review.gid"
 def wovenOrb : String := include_str "../examples/woven-orb.gid"
 
 end Progred.Embedded
